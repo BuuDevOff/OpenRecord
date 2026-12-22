@@ -71,12 +71,11 @@ own or offered in the recovery report.
 
 ## Consequences
 
-- The composition root still has to build a `DiskSpaceMonitor` per
-  recording with `FsVolumeSpace` and `FsEmergencyReserve`, poll it every
-  2 seconds off the mux thread, stop the outputs on `StopWithReserve`,
-  show `Warn` through the notifier and show `status()` in Production.
-  The levels are in the preferences since; the reserve size is not (see
-  "Levels in the preferences" below).
+- The app builds a `DiskSpaceMonitor` with `FsVolumeSpace` and
+  `FsEmergencyReserve` around the Record control's recorder, polls it
+  off the mux thread and stops on `StopWithReserve` (see "Wiring in the
+  app" below). The levels are in the preferences since; the reserve
+  size is not (see "Levels in the preferences" below).
 - Between `create_new` and the lock there is a short window in which a
   concurrent `clear_stale` of another process could remove a new
   reserve; the holder's release then finds it gone and succeeds.
@@ -194,8 +193,23 @@ clean and, for MP4, every sample read back. A journal (the recovery's
 in the reserve and the file still scans clean. Without the valve the
 full write ends the recording and the scan finds its complete fragments.
 
+In the app, the composition root makes one valve and gives it to the
+space watch and to both launchers: the program recorder
+(`ProgramRecorder::with_valve`, NVENC on the program pipeline) and the
+launcher of the pipeline of its own (`AvLauncher::with_valve`, rav1e).
+Each passes every recording's file and journal through it, the later
+parts of a split recording included (ADR-0176). The desktop tests
+`a_full_volume_on_the_program_gives_the_reserve_back_and_the_watch_stops_it`
+and `a_full_volume_gives_the_reserve_back_and_the_watch_stops_the_recording`
+record the test pattern through each of them under the app's own
+`watch_space`, on a volume that refuses writes while a reserve file
+exists: the watch stops the recording with the full-disk reason, no
+reserve is left and the file reads back whole with a final journal
+record.
+
 Not verified: a real volume filling up (the test's volume refuses
 writes on a flag and writes nothing when it does, so a journal record
 cut by a partial write is not tested), whether deleting the reserve
-frees its blocks at once there, and the app's use: the desktop launcher
-does not pass its outputs through a valve yet.
+frees its blocks at once there, and the launcher the app builds, which
+opens the GPU at its first start: the tests build the two launchers
+with a test pattern instead.
