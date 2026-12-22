@@ -426,7 +426,11 @@ impl Inputs {
                 if source.kind == input.kind && source.region == input.region {
                     // Another collection's source does not go on with what
                     // this one's played, even the same file.
-                    if same_collection || !input.plays() {
+                    if same_collection {
+                        return true;
+                    }
+                    if !input.plays() {
+                        changed |= input.drop_held();
                         return true;
                     }
                 } else if same_collection {

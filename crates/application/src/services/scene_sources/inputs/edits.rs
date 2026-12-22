@@ -170,6 +170,15 @@ impl Input {
         rule.until_ns.is_some_and(|until| now >= until) || (self.problem().is_some() && believed)
     }
 
+    /// Let go of a picture held for an edit; `true` when there was one.
+    pub(super) fn drop_held(&mut self) -> bool {
+        let held = self.held.take().is_some();
+        if held {
+            self.frame = None;
+        }
+        held
+    }
+
     /// Take what arrived by `now`, captured frames on the GPU included
     /// with `gpu_frames`; `true` when something changed.
     pub(super) fn poll(&mut self, now: Timestamp, gpu_frames: bool) -> bool {

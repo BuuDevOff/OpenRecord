@@ -262,3 +262,14 @@ fn another_collection_keeps_a_like_capture_but_no_other_picture() {
     rig.edit(display("one", "First", false));
     assert!(!rig.drawn(), "the former collection's picture is not kept");
 }
+
+#[test]
+fn a_picture_held_for_an_edit_does_not_cross_a_collection_switch() {
+    let mut rig = Rig::shown();
+    rig.edit(display("two", "Second", true));
+    assert!(rig.drawn());
+    // The other collection has a source with this number and settings.
+    rig.inputs.follow_collection(1);
+    rig.show();
+    assert!(!rig.drawn(), "a display of the former collection is shown");
+}

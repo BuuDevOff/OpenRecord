@@ -79,7 +79,8 @@ view, and the device says it is busy meanwhile.
 **Nothing crosses a collection switch.** No picture is held, no video,
 playlist or slideshow goes on, and the places kept for sources off the air
 are forgotten. A capture with the very same settings runs on, since it
-shows the same thing. The studio raises its revision at every switch, even
+shows the same thing, though without a picture held for an edit. The
+studio raises its revision at every switch, even
 when no scene number changed, and forgets the Program changes made before;
 a track ends its transition when the collection it reads is another one.
 The active scene and its collection are read under one lock.
