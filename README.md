@@ -161,8 +161,6 @@ tried" means nobody has done it by hand in the app's window yet.
 Code with tests that the app does not use yet:
 
 - projector windows on another display;
-- chat and alert widgets on the canvas: they can be added and set up, and
-  the canvas says they are not drawn;
 - sending the stream title and category to the platforms: they are saved
   with the destination only;
 - the signed plugin registry: the Marketplace tab is a placeholder;

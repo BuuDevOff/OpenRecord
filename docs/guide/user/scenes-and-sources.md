@@ -56,8 +56,8 @@ What each kind does in this build:
 | **Audio file** | Heard, not drawn | **Choose audio file…**, **At the end** and **When shown** (**Restart** or **Play on**). Each audio file source gets an input in the mixer, sent to the Master bus, and is heard while the active scene shows it. |
 | **Color** | Preview, Record, Go Live | A solid colour of a chosen size. |
 | **Text** | Preview, Record, Go Live | **Edit text…**, alignment, size, colour and outline, drawn with the system's fonts. |
-| **Chat widget** | Not drawn yet | It can be added and set from its menu (font, text size and colour, background, names in platform colours, badges, how long messages stay, how many show), but the canvas does not draw it yet: its status says "The chat widget is not drawn on the canvas yet." |
-| **Alert widget** | Not drawn yet | It can be added and set from its menu (which alerts it shows, accent colour, animation, how long each alert stays), and **Test alerts** queue a test alert on it, but the canvas does not draw it yet: its status says "The alert widget is not drawn on the canvas yet." No platform sends alerts to it in this build. |
+| **Chat widget** | Preview, Record, Go Live | The messages of the chats you joined by opening the chat drawer; adding the widget joins none, so it is empty until then. Its menu sets the font, the text size and colour, the background, names in platform colours, badges, how long messages stay, how many show and from which platforms. |
+| **Alert widget** | Preview, Record, Go Live | Its menu sets which alerts it shows, the accent colour, the animation and how long each alert stays. **Test alerts** queue a test alert on it: if you are recording or live, the recording and your viewers see it too. **Skip the alert shown** and **Clear the alerts waiting** act everywhere at once. No platform sends alerts to it in this build. |
 
 **The virtual camera** draws displays, windows, video devices, images,
 slideshows of chosen images and colours. In this build it does not draw

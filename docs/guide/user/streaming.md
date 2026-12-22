@@ -83,8 +83,10 @@ search messages (**Search messages**), filter by user, show only
 messages with or without links, and pin the drawer. Messages show their
 time in your time zone.
 
-The chat widget source is not drawn on the canvas yet
-([Scenes and sources](scenes-and-sources.md#adding-a-source)).
+A **Chat widget** in a scene shows the same messages in the preview, the
+recording, the stream and the virtual camera
+([Scenes and sources](scenes-and-sources.md#adding-a-source)). The
+drawer's filters do not apply to it: it has its own.
 
 ## Virtual camera
 

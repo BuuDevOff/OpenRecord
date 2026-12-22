@@ -122,7 +122,7 @@ Each topic page gives the details.
   streamed, not drawn in the window).
 - Choosing the studio mode transition, and fades in recordings and
   streams (they cut).
-- Drawing the chat and alert widgets on the canvas; the sound of video
+- Alerts from the platforms for the alert widget; the sound of video
   files.
 - The input device list and buffer sizes on the Audio page; sources for
   one application's sound.
