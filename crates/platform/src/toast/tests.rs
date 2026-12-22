@@ -190,6 +190,22 @@ fn the_app_id_is_one_windows_accepts() {
     );
 }
 
+/// Opening only asks Windows about the app id: it shows nothing and
+/// writes nothing. What it answers depends on the machine (an installed
+/// Open Record registers the id); a development machine, where no Start
+/// menu shortcut carries it, is refused.
+#[test]
+fn opening_asks_windows_and_answers_in_time() {
+    let started = Instant::now();
+    let opened = SystemToasts::open();
+    println!("toasts: {:?}", opened.as_ref().map(|_| ()));
+    assert!(started.elapsed() <= OPEN_WAIT + PATIENCE);
+    #[cfg(not(windows))]
+    assert_eq!(opened.unwrap_err(), ToastsUnavailable::Unsupported);
+    #[cfg(windows)]
+    assert_ne!(opened.err(), Some(ToastsUnavailable::Unsupported));
+}
+
 /// Shows a real toast when the installer's shortcut registered the app
 /// id; says why not otherwise. Not run by default: it puts a notification
 /// on the screen of the machine running it.
