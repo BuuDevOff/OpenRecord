@@ -134,6 +134,7 @@ use openrecord_application::ports::program::StillImageLoader;
 use openrecord_application::ports::recorder::{Recorder, RecordingLauncher, SceneOnAir};
 use openrecord_application::ports::resources::OutputMeters;
 use openrecord_application::ports::updates::UpdateInstaller;
+use openrecord_application::services::adaptive_policy::AdaptiveLoop;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::capabilities::CapabilityService;
 use openrecord_application::services::destination_audio_sync::RoutingAwareDestinations;
@@ -146,6 +147,7 @@ use openrecord_application::services::program_preview::{
 use openrecord_application::services::recorder::RecorderService;
 use openrecord_application::services::recorder_space::{SpaceStopHook, SpaceValve};
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
+use openrecord_application::services::safe_mode::StartupMode;
 use openrecord_application::services::scene::{SaveState, SceneCollections, SceneService};
 use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
@@ -204,16 +206,7 @@ fn main() {
     let run = first.begin_run();
     // Adapters replace the remaining in-memory services as they are wired.
     let (services, persistent) = with_persistent_destinations(UiServices::in_memory());
-    let (services, routing) = if lifecycle::opens_saved_routing(run.mode(), persistent) {
-        with_audio_routing(services)
-    } else {
-        (services, None)
-    };
-    let services = if persistent && routing.is_none() {
-        noting_removed_destinations(services)
-    } else {
-        services
-    };
+    let (services, routing) = with_saved_routing(services, run.mode(), persistent);
     let services = services.with_destination_service();
     // Stream profiles are checked against this computer's encoders once
     // a thread of its own has probed them (ADR-0178).
@@ -333,13 +326,8 @@ fn main() {
         .then(|| Arc::clone(&services.scenes.service));
     services.startup = run.window_opens();
     openrecord_ui::run(services);
-    // The adaptive policy's thread takes no more readings, but the one in
-    // progress can wait on an output stuck in its start or stop: the exit
-    // joins it last, within its budget. Then the followers, in order.
-    if let Some(mut adaptive) = adaptive {
-        adaptive.ask_stop();
-        run.end_at_exit("adaptive policy", adaptive);
-    }
+    // The adaptive policy's thread first, then the followers, in order.
+    end_adaptive(&run, adaptive);
     drop((replay_settings, conditions));
     // Skipped when the operating system ends the process instead; in four
     // phases within one budget (ADR-0265).
@@ -1241,6 +1229,35 @@ fn flush_scenes_on_exit(service: &SceneService) {
         Ok(()) => info!(revision = service.revision(), "scene collection saved"),
         Err(error) => warn!(%error, "the latest scene changes could not be saved"),
     }
+}
+
+/// Take no more readings of the adaptive policy. The one in progress can
+/// wait on an output stuck in its start or stop, so the exit of `run`
+/// joins the thread last, within its budget.
+fn end_adaptive(run: &lifecycle::Run, adaptive: Option<AdaptiveLoop>) {
+    if let Some(mut adaptive) = adaptive {
+        adaptive.ask_stop();
+        run.end_at_exit("adaptive policy", adaptive);
+    }
+}
+
+/// `services` with the saved audio routing on a normal start beside a
+/// `saved` destination list, and that routing. While it stays closed, the
+/// destinations removed from a saved list are noted.
+fn with_saved_routing(
+    services: UiServices,
+    mode: StartupMode,
+    saved: bool,
+) -> (UiServices, Option<Arc<AudioRoutingService>>) {
+    let (services, routing) = if lifecycle::opens_saved_routing(mode, saved) {
+        with_audio_routing(services)
+    } else {
+        (services, None)
+    };
+    if saved && routing.is_none() {
+        return (noting_removed_destinations(services), None);
+    }
+    (services, routing)
 }
 
 /// Open `audio-routing.json` next to the destination list (ADR-0021) and
