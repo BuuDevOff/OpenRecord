@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 21:
+//! Format, version 22:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 21,
+//!   "version": 22,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -111,9 +111,15 @@
 //!   "delay_folder": "E:\\Delay",
 //!   "language": "fr",
 //!   "recovery": { "scan_at_start": false },
-//!   "background_hotkeys": ["production::ToggleRecord"]
+//!   "background_hotkeys": ["production::ToggleRecord"],
+//!   "system_notifications": false
 //! }
 //! ```
+//!
+//! `system_notifications` says whether background events are told to the
+//! system too while the window is not in front (ADR-0247); `true` until
+//! the user turns them off. Version 21 is the same without it, which then
+//! reads as `true`.
 //!
 //! `background_hotkeys` lists the shortcuts the user lets work while Open
 //! Record is in the background (ADR-0248), by the identifier of their
@@ -194,7 +200,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 21. Every field is read
+//! versions are read and rewritten as version 22. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -265,7 +271,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 21;
+const VERSION: u64 = 22;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -351,6 +357,7 @@ struct Saved {
     language: Option<String>,
     recovery: Option<RecoveryPreferences>,
     background_hotkeys: BackgroundHotkeys,
+    system_notifications: bool,
 }
 
 impl Default for Saved {
@@ -378,6 +385,7 @@ impl Default for Saved {
             language: None,
             recovery: None,
             background_hotkeys: BackgroundHotkeys::new(),
+            system_notifications: true,
         }
     }
 }
@@ -856,6 +864,19 @@ impl PreferencesStore for JsonPreferencesStore {
         };
         self.write(&mut current, next)
     }
+
+    fn system_notifications(&self) -> Result<bool, ApplicationError> {
+        Ok(self.lock().system_notifications)
+    }
+
+    fn save_system_notifications(&self, on: bool) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        let next = Saved {
+            system_notifications: on,
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
 }
 
 /// Why a file could not be read.
@@ -886,7 +907,8 @@ struct Envelope {
 /// versions 1 to 15 no `window`, versions 1 to 16 no
 /// `adaptive_policy`, versions 1 to 17 no `instant_delay`, versions 1
 /// to 18 no `delay_folder`, versions 1 to 19 no `language` or
-/// `recovery` and versions 1 to 20 no `background_hotkeys`.
+/// `recovery`, versions 1 to 20 no `background_hotkeys` and versions 1
+/// to 21 no `system_notifications`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -956,6 +978,9 @@ struct File {
     /// Missing before version 21: none.
     #[serde(default)]
     background_hotkeys: Vec<String>,
+    /// Missing before version 22: on.
+    #[serde(default = "on")]
+    system_notifications: bool,
 }
 
 /// What the startup recovery is told (ADR-0249).
@@ -1209,6 +1234,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         language,
         recovery: file.recovery.as_ref().map(decode_recovery),
         background_hotkeys: decode_background_hotkeys(&file.background_hotkeys)?,
+        system_notifications: file.system_notifications,
         window: file.window.map(decode_window).transpose()?,
         recording_selection: file.selection.as_ref().map(decode_selection).transpose()?,
         file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
@@ -1639,6 +1665,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
             scan_at_start: recovery.scan_at_start,
         }),
         background_hotkeys: saved.background_hotkeys.iter().map(str::to_owned).collect(),
+        system_notifications: saved.system_notifications,
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -1694,7 +1721,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 21";
+    const CURRENT_VERSION: &str = "\"version\": 22";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
@@ -3327,6 +3354,34 @@ mod tests {
             open(&path).interface_language().unwrap().as_deref(),
             Some("de")
         );
+    }
+
+    #[test]
+    fn a_version_21_file_reads_with_system_notifications_on_and_keeps_them_off() {
+        let dir = TempDir::new("prefs-v21");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":21,"check_for_updates":false,"background_hotkeys":["production::ToggleRecord"]}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert!(store.system_notifications().unwrap(), "on until turned off");
+        store.save_system_notifications(false).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert!(!store.system_notifications().unwrap());
+        assert!(!store.checks_for_updates().unwrap());
+        assert!(store
+            .background_hotkeys()
+            .unwrap()
+            .contains("production::ToggleRecord"));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(CURRENT_VERSION), "{text}");
+        assert!(text.contains("\"system_notifications\": false"), "{text}");
+        store.save_system_notifications(true).unwrap();
+        drop(store);
+        assert!(open(&path).system_notifications().unwrap());
     }
 
     #[test]
