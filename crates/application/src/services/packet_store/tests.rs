@@ -7,6 +7,7 @@
 mod concurrent;
 mod fuzz;
 mod hand_off;
+mod moving;
 mod random;
 mod retention;
 

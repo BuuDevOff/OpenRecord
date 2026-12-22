@@ -47,6 +47,13 @@
 //! oldest ones out, and [`StoreStats::short_bytes`] counts what retention
 //! wanted but the capacity could not keep.
 //!
+//! **Changing the medium.** [`StoreWriter::move_to`] moves the store onto
+//! another medium while it runs (a longer delay needs a larger ring file,
+//! the replay buffer alone needs memory only): [`StoreWriter::move_step`]
+//! copies what is held a little at a time, between appends, at the same
+//! positions, then the store reads and writes the new medium. No position
+//! changes, so no cursor, keyframe or epoch does.
+//!
 //! Positions are logical byte offsets that only grow (see
 //! [`crate::ports::packet_store`]). Once warm (every medium segment
 //! written once, the index and the caller's read buffer at their size),
@@ -59,7 +66,7 @@ mod record;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -414,7 +421,10 @@ struct Meta {
 
 #[derive(Debug)]
 struct Shared {
-    medium: Box<dyn PacketMedium>,
+    /// Replaced only by the writer, once the new medium holds everything
+    /// held ([`StoreWriter::move_step`]). A read clones the handle, so it
+    /// ends on the medium it began with, whose bytes no one writes again.
+    medium: RwLock<Arc<dyn PacketMedium>>,
     settings: StoreSettings,
     /// The oldest position held. Raised before the bytes are reused.
     tail: AtomicU64,
@@ -432,6 +442,11 @@ fn duration_between(from: i64, to: i64) -> Duration {
 }
 
 impl Shared {
+    fn medium(&self) -> Arc<dyn PacketMedium> {
+        // The section only clones or replaces the handle.
+        Arc::clone(&self.medium.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
     fn meta(&self) -> MutexGuard<'_, Meta> {
         // Every section leaves the metadata whole before it can panic.
         self.meta.lock().unwrap_or_else(PoisonError::into_inner)
@@ -469,7 +484,7 @@ impl Shared {
 
     fn read_header(&self, position: u64) -> Result<([u8; HEADER_LEN], Header), StoreError> {
         let mut raw = [0_u8; HEADER_LEN];
-        self.medium.read_at(position, &mut raw)?;
+        self.medium().read_at(position, &mut raw)?;
         let header = Header::decode(&raw).ok_or(StoreError::Corrupt { position })?;
         Ok((raw, header))
     }
@@ -486,6 +501,28 @@ pub struct PacketStore {
 #[derive(Debug)]
 pub struct StoreWriter {
     shared: Arc<Shared>,
+    /// The medium the store moves to, while it moves.
+    moving: Option<Move>,
+}
+
+/// A move to another medium in progress.
+#[derive(Debug)]
+struct Move {
+    to: Arc<dyn PacketMedium>,
+    /// Everything held before this position is in `to` already.
+    copied: u64,
+    buffer: Vec<u8>,
+}
+
+/// How far a move to another medium is ([`StoreWriter::move_step`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moving {
+    /// The store is not moving.
+    Settled,
+    /// Held content is left to copy.
+    Copying,
+    /// The store reads and writes the new medium from now on.
+    Moved,
 }
 
 impl PacketStore {
@@ -511,7 +548,7 @@ impl PacketStore {
             closed_overruns: 0,
         };
         let shared = Arc::new(Shared {
-            medium,
+            medium: RwLock::new(Arc::from(medium)),
             settings,
             tail: AtomicU64::new(0),
             head: AtomicU64::new(0),
@@ -521,7 +558,10 @@ impl PacketStore {
             Self {
                 shared: Arc::clone(&shared),
             },
-            StoreWriter { shared },
+            StoreWriter {
+                shared,
+                moving: None,
+            },
         )
     }
 
@@ -618,6 +658,12 @@ impl PacketStore {
             .map(|(_, tracks)| Arc::clone(tracks))
     }
 
+    /// The capture time of the newest record, in nanoseconds of the media
+    /// clock; `None` while nothing was appended.
+    pub fn newest_capture(&self) -> Option<Timestamp> {
+        self.shared.meta().newest_capture.map(Timestamp::from_nanos)
+    }
+
     /// The content kept now: the largest delay of the open cursors plus
     /// the GOP margin.
     pub fn retention(&self) -> Duration {
@@ -645,9 +691,10 @@ impl PacketStore {
         let tail = self.shared.tail.load(Ordering::SeqCst);
         let head = self.shared.head.load(Ordering::Acquire);
         let cursors = meta.cursors.iter().flatten();
+        let medium = self.shared.medium();
         StoreStats {
-            capacity: self.shared.medium.capacity(),
-            allocated: self.shared.medium.allocated(),
+            capacity: medium.capacity(),
+            allocated: medium.allocated(),
             held_bytes: head - tail,
             oldest: tail,
             newest: head,
@@ -681,6 +728,72 @@ impl StoreWriter {
         PacketStore {
             shared: Arc::clone(&self.shared),
         }
+    }
+
+    /// The bytes held at most: of the medium in use, and while moving of
+    /// the one moved to as well.
+    fn capacity(&self, medium: &dyn PacketMedium) -> u64 {
+        let capacity = medium.capacity();
+        self.moving
+            .as_ref()
+            .map_or(capacity, |moving| capacity.min(moving.to.capacity()))
+    }
+
+    /// Move the store onto `medium`, empty and written by nobody else:
+    /// [`Self::move_step`] copies what is held there. What does not fit a
+    /// smaller medium is let go, the oldest first. A move in progress is
+    /// given up for this one.
+    pub fn move_to(&mut self, medium: Box<dyn PacketMedium>) {
+        let shared = Arc::clone(&self.shared);
+        let mut meta = shared.meta();
+        self.moving = Some(Move {
+            to: Arc::from(medium),
+            copied: 0,
+            buffer: Vec::new(),
+        });
+        let head = shared.head.load(Ordering::Relaxed);
+        if let Some(newest) = meta.newest_capture {
+            let capacity = self.capacity(shared.medium().as_ref());
+            self.make_room(&mut meta, head, 0, newest, capacity);
+        }
+    }
+
+    /// Copy up to `bytes` more of what is held to the medium the store
+    /// moves to, and go over to it once it holds everything. Called
+    /// between appends, so a long copy never keeps packets waiting.
+    ///
+    /// # Errors
+    ///
+    /// A medium's failure: the move is given up and the store stays on
+    /// the medium it had.
+    pub fn move_step(&mut self, bytes: usize) -> Result<Moving, StoreError> {
+        let Some(mut moving) = self.moving.take() else {
+            return Ok(Moving::Settled);
+        };
+        // Only this writer moves both.
+        let head = self.shared.head.load(Ordering::Relaxed);
+        let from = self.shared.tail.load(Ordering::Relaxed);
+        moving.copied = moving.copied.max(from);
+        let left = usize::try_from(head - moving.copied).unwrap_or(usize::MAX);
+        let piece = left.min(bytes.max(1));
+        if piece > 0 {
+            moving.buffer.resize(piece, 0);
+            self.shared
+                .medium()
+                .read_at(moving.copied, &mut moving.buffer)?;
+            moving.to.write_at(moving.copied, &moving.buffer)?;
+            moving.copied += piece as u64;
+        }
+        if moving.copied < head {
+            self.moving = Some(moving);
+            return Ok(Moving::Copying);
+        }
+        *self
+            .shared
+            .medium
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = moving.to;
+        Ok(Moving::Moved)
     }
 
     /// Begin an epoch: a new encoder session with `tracks`, the video
@@ -742,7 +855,7 @@ impl StoreWriter {
         let bytes: usize = parts.iter().map(|part| part.as_ref().len()).sum();
         let length = u32::try_from(bytes).map_err(|_| StoreError::TooLarge {
             size: bytes as u64,
-            capacity: self.shared.medium.capacity(),
+            capacity: self.shared.medium().capacity(),
         })?;
         let mut meta = self.shared.meta();
         let Some((epoch, tracks)) = meta.epoch.as_ref() else {
@@ -827,7 +940,8 @@ impl StoreWriter {
         mut header: Header,
         parts: &[P],
     ) -> Result<u64, StoreError> {
-        let capacity = self.shared.medium.capacity();
+        let medium = self.shared.medium();
+        let capacity = self.capacity(medium.as_ref());
         let size = header.size();
         if size > capacity {
             return Err(StoreError::TooLarge { size, capacity });
@@ -836,12 +950,12 @@ impl StoreWriter {
         header.checksum = checksum(&raw, parts);
         raw[16..20].copy_from_slice(&header.checksum.to_le_bytes());
         let head = self.shared.head.load(Ordering::Relaxed);
-        self.make_room(meta, head, size, header.capture);
-        self.shared.medium.write_at(head, &raw)?;
+        self.make_room(meta, head, size, header.capture, capacity);
+        medium.write_at(head, &raw)?;
         let mut at = head + HEADER_LEN as u64;
         for part in parts {
             let part = part.as_ref();
-            self.shared.medium.write_at(at, part)?;
+            medium.write_at(at, part)?;
             at += part.len() as u64;
         }
         self.shared.head.store(head + size, Ordering::Release);
@@ -856,9 +970,9 @@ impl StoreWriter {
     }
 
     /// Let go of what retention no longer needs, then of the oldest
-    /// records until `size` more bytes fit. Publishes the new oldest
+    /// records until `size` more bytes fit `capacity`. Publishes the new oldest
     /// position before any byte is reused.
-    fn make_room(&self, meta: &mut Meta, head: u64, size: u64, capture: i64) {
+    fn make_room(&self, meta: &mut Meta, head: u64, size: u64, capture: i64, capacity: u64) {
         let shared = &self.shared;
         let mut tail = shared.tail.load(Ordering::Relaxed);
         let newest = meta
@@ -877,7 +991,6 @@ impl StoreWriter {
             }
         }
         // Capacity: push the oldest records out until the new one fits.
-        let capacity = shared.medium.capacity();
         let mut pushed = false;
         while head + size - tail > capacity {
             match shared.read_header(tail) {
@@ -943,6 +1056,14 @@ impl Cursor {
     /// The position the next read starts at.
     pub fn position(&self) -> u64 {
         self.position
+    }
+
+    /// The store it reads.
+    #[must_use]
+    pub fn store(&self) -> PacketStore {
+        PacketStore {
+            shared: Arc::clone(&self.shared),
+        }
     }
 
     /// The delay the cursor plays at.
@@ -1046,7 +1167,7 @@ impl Cursor {
         // Bytes the writer reused while they were read are not a record.
         self.held(position)?;
         let (raw, header) = read?;
-        if u64::from(header.length) + HEADER_LEN as u64 > self.shared.medium.capacity() {
+        if u64::from(header.length) + HEADER_LEN as u64 > self.shared.medium().capacity() {
             return Err(StoreError::Corrupt { position });
         }
         if self.epoch != Some(header.epoch) {
@@ -1058,7 +1179,7 @@ impl Cursor {
             payload.resize(header.length as usize, 0);
             let read = self
                 .shared
-                .medium
+                .medium()
                 .read_at(position + HEADER_LEN as u64, payload);
             self.held(position)?;
             read?;

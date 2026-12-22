@@ -19,6 +19,15 @@
 //! store. The medium goes back (its memory freed, its file deleted) once
 //! no cursor of the store is left either.
 //!
+//! **One store for both.** The medium follows what the store is held for
+//! ([`StoreNeeds`]): memory alone for the replay buffer, the delay's own
+//! storage once an Instant Delay is on, memory again after it. When that
+//! changes, or the delay needs a larger medium ([`StoreHook::refit`]), the
+//! writer moves what is held to the new medium between packets
+//! ([`StoreWriter::move_to`]): the session, its epochs, every position and
+//! every cursor stay, so a delay that starts finds the replay's content
+//! and the replay keeps its window.
+//!
 //! **Epochs and keyframes.** Each activation is a session. A pipeline's
 //! [`StoreTap`] notices a new session at its next packet, begins an epoch
 //! with the pipeline's tracks and asks the encoder for a keyframe, so the
@@ -37,7 +46,9 @@
 //! **Tracks.** The store keeps what a delayed stream sends: the video as
 //! track 0, then the stream's audio tracks in the stream's order, as a
 //! lane fed by a cursor maps them ([`crate::services::delay_timeline`]).
-//! Audio tracks the stream does not carry are not stored.
+//! The recorded audio tracks the stream does not carry come after them, and
+//! their packets are stored only while the replay buffer holds the store
+//! ([`StoreTap::offer_extra`]).
 
 #[cfg(test)]
 pub(crate) mod fakes;
@@ -46,7 +57,7 @@ mod tests;
 
 use std::fmt;
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -54,11 +65,13 @@ use std::time::Duration;
 use openrecord_media_core::{MediaClock, Timestamp};
 use thiserror::Error;
 
-use super::hand_off::{hand_off, HandOffSettings, Offer, StoreFeed};
-use super::{MemoryMedium, PacketStore, StoreSettings, StoreStats};
+use super::hand_off::{hand_off, HandOffSettings, Offer, StoreFeed, StoreIntake};
+use super::{MemoryMedium, Moving, PacketStore, StoreSettings, StoreStats, StoreWriter};
 use crate::ports::encoding::EncodedPacket;
 use crate::ports::muxing::{TrackConfig, TrackIndex};
-use crate::ports::packet_store::{MediumError, PacketMedium, PacketMediumSource};
+use crate::ports::packet_store::{
+    MediumError, PacketMedium, PacketMediumSource, ReplayNeed, StoreNeeds,
+};
 
 /// Name of the store's writer thread, which runs only while the store is
 /// held.
@@ -67,6 +80,10 @@ pub const WRITER_THREAD: &str = "openrecord-store-writer";
 /// How long the writer waits for a packet before it looks again; it
 /// returns at once when the fan-out's end goes.
 const PUMP_WAIT: Duration = Duration::from_millis(100);
+
+/// Bytes copied to a new medium between two looks at the queue: a few
+/// milliseconds of a disk's time, far less than the hand-off holds.
+const MOVE_PIECE: usize = 4 * 1024 * 1024;
 
 /// Who keeps the store awake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -161,22 +178,56 @@ pub struct HookStatus {
     pub store: Option<StoreStats>,
 }
 
+/// The medium the writer is asked to move the store to.
+type NextMedium = Arc<Mutex<Option<Box<dyn PacketMedium>>>>;
+
 /// The store while awake.
 #[derive(Debug)]
 struct Awake {
     store: PacketStore,
     writer: JoinHandle<()>,
+    next: NextMedium,
+}
+
+/// The writer thread's work: append what is queued, and between two looks
+/// at the queue move the store to the medium asked for, until the
+/// fan-out's end is gone.
+fn write_store(intake: &mut StoreIntake, writer: &mut StoreWriter, next: &NextMedium) {
+    let mut wait = PUMP_WAIT;
+    while intake.pump(writer, wait).is_ok() {
+        if let Some(medium) = lock(next).take() {
+            writer.move_to(medium);
+        }
+        wait = match writer.move_step(MOVE_PIECE) {
+            Ok(Moving::Copying) => Duration::ZERO,
+            Ok(Moving::Settled | Moving::Moved) => PUMP_WAIT,
+            Err(error) => {
+                tracing::warn!(%error, "the packet store stays on the medium it had");
+                PUMP_WAIT
+            }
+        };
+    }
 }
 
 #[derive(Debug, Default)]
 struct State {
     delay: usize,
     replay: usize,
+    /// What the replay's holder asked for last.
+    replay_need: Option<ReplayNeed>,
     awake: Option<Awake>,
     activations: u64,
 }
 
 impl State {
+    /// What the store is held for now.
+    fn needs(&self) -> StoreNeeds {
+        StoreNeeds {
+            delay: self.delay > 0,
+            replay: self.replay_need.filter(|_| self.replay > 0),
+        }
+    }
+
     fn count(&mut self, holder: Holder) -> &mut usize {
         match holder {
             Holder::Delay => &mut self.delay,
@@ -195,6 +246,9 @@ pub struct StoreHook {
     state: Mutex<State>,
     /// The activation in force, 0 while dormant.
     session: AtomicU64,
+    /// Whether the replay buffer holds the store: the recorded audio
+    /// tracks the stream does not carry are stored then.
+    extras: AtomicBool,
     /// The fan-out's end of the hand-off, while awake.
     feed: Mutex<Option<StoreFeed>>,
     unstamped: AtomicU64,
@@ -226,29 +280,106 @@ impl StoreHook {
             settings,
             state: Mutex::new(State::default()),
             session: AtomicU64::new(0),
+            extras: AtomicBool::new(false),
             feed: Mutex::new(None),
             unstamped: AtomicU64::new(0),
         }
     }
 
     /// Keep the store awake for `holder` until the hold is dropped,
-    /// waking it if it slept. Call it off the fan-out's thread: waking
-    /// makes the medium, which for a ring file allocates it on disk.
+    /// waking it if it slept, on a medium for everything it is held for.
+    /// Call it off the fan-out's thread: waking makes the medium, which
+    /// for a ring file allocates it on disk.
     ///
     /// # Errors
     ///
-    /// [`HookError`] when the store could not wake; nothing is held then.
+    /// [`HookError`] when the store could not wake or its medium could not
+    /// be made; nothing is held then, and a store already awake goes on
+    /// as it was.
     pub fn hold(self: &Arc<Self>, holder: Holder) -> Result<StoreHold, HookError> {
+        self.hold_with(holder, None)
+    }
+
+    /// [`Self::hold`] for the replay buffer, which needs `need`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::hold`].
+    pub fn hold_replay(self: &Arc<Self>, need: ReplayNeed) -> Result<StoreHold, HookError> {
+        self.hold_with(Holder::Replay, Some(need))
+    }
+
+    fn hold_with(
+        self: &Arc<Self>,
+        holder: Holder,
+        need: Option<ReplayNeed>,
+    ) -> Result<StoreHold, HookError> {
         let mut state = lock(&self.state);
-        if state.awake.is_none() {
-            state.awake = Some(self.wake(state.activations + 1)?);
-            state.activations += 1;
-        }
+        let (before, asked) = (state.needs(), state.replay_need);
         *state.count(holder) += 1;
+        state.replay_need = need.or(asked);
+        let result = if state.awake.is_none() {
+            self.wake(state.activations + 1, &state.needs())
+                .map(|awake| {
+                    state.awake = Some(awake);
+                    state.activations += 1;
+                })
+        } else if state.needs() == before {
+            Ok(())
+        } else {
+            self.ask_medium(&state)
+        };
+        if let Err(error) = result {
+            *state.count(holder) -= 1;
+            state.replay_need = asked;
+            return Err(error);
+        }
+        self.extras.store(state.replay > 0, Ordering::Release);
         Ok(StoreHold {
             hook: Arc::clone(self),
             holder,
         })
+    }
+
+    /// Ask the medium source again and move the store there: what a
+    /// holder needs grew or shrank. Nothing to do while dormant. Returns
+    /// once the medium is made; the writer copies what is held meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// [`HookError::Medium`] when it could not be made: the store goes on
+    /// as it was.
+    pub fn refit(&self) -> Result<(), HookError> {
+        let state = lock(&self.state);
+        if state.awake.is_none() {
+            return Ok(());
+        }
+        self.ask_medium(&state)
+    }
+
+    /// [`Self::refit`] for a replay buffer that now needs `need`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::refit`].
+    pub fn refit_replay(&self, need: ReplayNeed) -> Result<(), HookError> {
+        let mut state = lock(&self.state);
+        let asked = state.replay_need.replace(need);
+        if state.awake.is_none() || state.replay == 0 || asked == Some(need) {
+            return Ok(());
+        }
+        self.ask_medium(&state)
+            .inspect_err(|_| state.replay_need = asked)
+    }
+
+    /// Make the medium for what the store is held for now and hand it to
+    /// the writer.
+    fn ask_medium(&self, state: &State) -> Result<(), HookError> {
+        if let Some(awake) = &state.awake {
+            let medium = self.media.open_for(&state.needs())?;
+            *lock(&awake.next) = Some(medium);
+        }
+        Ok(())
     }
 
     /// The store while awake, for cursors.
@@ -277,27 +408,42 @@ impl StoreHook {
 
     /// Make the store, the hand-off and the writer of activation
     /// `session`, and open the fan-out's end.
-    fn wake(&self, session: u64) -> Result<Awake, HookError> {
-        let medium = self.media.open()?;
+    fn wake(&self, session: u64, needs: &StoreNeeds) -> Result<Awake, HookError> {
+        let medium = self.media.open_for(needs)?;
         let (store, mut writer) = PacketStore::new(medium, self.settings.store);
         let (feed, mut intake) = hand_off(self.settings.hand_off);
-        let work = Box::new(move || while intake.pump(&mut writer, PUMP_WAIT).is_ok() {});
+        let next = NextMedium::default();
+        let asked = Arc::clone(&next);
+        let work = Box::new(move || write_store(&mut intake, &mut writer, &asked));
         let writer = self
             .threads
             .spawn(work)
             .map_err(|error| HookError::Thread(error.to_string()))?;
         *lock(&self.feed) = Some(feed);
         self.session.store(session, Ordering::Release);
-        Ok(Awake { store, writer })
+        Ok(Awake {
+            store,
+            writer,
+            next,
+        })
     }
 
     /// Let go of one hold of `holder`; the last one puts the store to
     /// sleep.
     fn release(&self, holder: Holder) {
         let mut state = lock(&self.state);
+        let before = state.needs();
         let count = state.count(holder);
         *count = count.saturating_sub(1);
+        self.extras.store(state.replay > 0, Ordering::Release);
         if state.delay > 0 || state.replay > 0 {
+            // The delay's storage goes back when the replay stays alone;
+            // the delay keeps its own without the replay.
+            if before.delay && !state.needs().delay {
+                if let Err(error) = self.ask_medium(&state) {
+                    tracing::warn!(%error, "the packet store stays on the delay's storage");
+                }
+            }
             return;
         }
         let Some(awake) = state.awake.take() else {
@@ -399,8 +545,9 @@ pub struct StoreTap {
 }
 
 impl StoreTap {
-    /// A tap of `hook` storing `tracks` (the video, then the stream's
-    /// audio tracks in the stream's order) of a pipeline on `clock`.
+    /// A tap of `hook` storing `tracks` (the video, the stream's audio
+    /// tracks in the stream's order, then the recorded ones it does not
+    /// carry) of a pipeline on `clock`.
     #[must_use]
     pub fn new(hook: Arc<StoreHook>, tracks: Vec<TrackConfig>, clock: Arc<dyn MediaClock>) -> Self {
         Self {
@@ -410,6 +557,12 @@ impl StoreTap {
             session: 0,
             keyframe: false,
         }
+    }
+
+    /// The hook it taps into.
+    #[must_use]
+    pub fn hook(&self) -> Arc<StoreHook> {
+        Arc::clone(&self.hook)
     }
 
     /// Store video `packet` while the store is awake. `true` once after
@@ -430,6 +583,19 @@ impl StoreTap {
             let now = self.clock.now();
             self.hook
                 .offer(session, usize::from(index) + 1, packet, false, now);
+        }
+    }
+
+    /// Store audio `packet` of track `track` of the tap's tracks, a
+    /// recorded track the stream does not carry, while the replay buffer
+    /// holds the store.
+    pub fn offer_extra(&mut self, track: TrackIndex, packet: &EncodedPacket) {
+        if !self.hook.extras.load(Ordering::Acquire) {
+            return;
+        }
+        if let Some(session) = self.sync() {
+            let now = self.clock.now();
+            self.hook.offer(session, track, packet, false, now);
         }
     }
 

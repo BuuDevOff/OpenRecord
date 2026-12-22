@@ -64,6 +64,28 @@ pub trait PacketMedium: Send + Sync + fmt::Debug {
     fn read_at(&self, position: u64, out: &mut [u8]) -> Result<(), MediumError>;
 }
 
+/// What the holders of an awake store ask its medium for (TASK.md 17.2c,
+/// 17.2d).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StoreNeeds {
+    /// An Instant Delay is on.
+    pub delay: bool,
+    /// The replay buffer is on.
+    pub replay: Option<ReplayNeed>,
+}
+
+/// What the replay buffer asks of the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplayNeed {
+    /// The seconds a save takes.
+    pub seconds: u32,
+    /// The memory it may take while it is the store's only holder.
+    pub max_bytes: u64,
+    /// The recorded audio tracks the stream does not carry, together, in
+    /// kilobits per second.
+    pub extra_kbps: u32,
+}
+
 /// Where the packet store's medium comes from when the store wakes up
 /// (TASK.md 17.2c): memory for the RAM-only mode, the ring file of
 /// `openrecord-storage` for the SSD-first and hybrid modes. A source is
@@ -78,6 +100,19 @@ pub trait PacketMediumSource: Send + Sync + fmt::Debug {
     /// [`MediumError::Failed`] when no medium can be made (no space, no
     /// folder, a failed allocation of the file).
     fn open(&self) -> Result<Box<dyn PacketMedium>, MediumError>;
+
+    /// A new, empty medium for what `needs` says the store is held for:
+    /// asked when the store wakes and each time that changes, and the
+    /// store then moves to it. The same medium whatever the needs by
+    /// default.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open`].
+    fn open_for(&self, needs: &StoreNeeds) -> Result<Box<dyn PacketMedium>, MediumError> {
+        let _ = needs;
+        self.open()
+    }
 }
 
 /// What a delayed stream writes, to size its storage (TASK.md 17.3e).

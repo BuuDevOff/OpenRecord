@@ -279,3 +279,143 @@ fn memory_media_take_no_memory_until_written() {
     assert_eq!(medium.capacity(), 1 << 20);
     assert_eq!(medium.allocated(), 0);
 }
+
+/// Media sized by what the store is held for, kept to be counted.
+#[derive(Debug, Default)]
+struct SizedMedia {
+    asked: Mutex<Vec<StoreNeeds>>,
+    refuse: AtomicBool,
+}
+
+const REPLAY_BYTES: u64 = 1024 * 1024;
+const DELAY_BYTES: u64 = 8 * 1024 * 1024;
+
+impl PacketMediumSource for SizedMedia {
+    fn open(&self) -> Result<Box<dyn PacketMedium>, MediumError> {
+        Err(MediumError::Failed("asked without needs".into()))
+    }
+
+    fn open_for(&self, needs: &StoreNeeds) -> Result<Box<dyn PacketMedium>, MediumError> {
+        if self.refuse.load(Ordering::SeqCst) {
+            return Err(MediumError::Failed("no room".into()));
+        }
+        lock(&self.asked).push(*needs);
+        let capacity = if needs.delay {
+            DELAY_BYTES
+        } else {
+            REPLAY_BYTES
+        };
+        Ok(Box::new(MemoryMedium::new(capacity)))
+    }
+}
+
+const REPLAY: ReplayNeed = ReplayNeed {
+    seconds: 15,
+    max_bytes: REPLAY_BYTES,
+    extra_kbps: 0,
+};
+
+#[test]
+fn the_store_moves_with_what_it_is_held_for_and_keeps_its_content_and_session() {
+    let media = Arc::new(SizedMedia::default());
+    let threads = Arc::new(CountingThreads::default());
+    let hook = Arc::new(StoreHook::with_threads(
+        Arc::clone(&media) as Arc<dyn PacketMediumSource>,
+        Arc::clone(&threads) as Arc<dyn WriterThreads>,
+        HookSettings::default(),
+    ));
+    let mut tap = tap(&hook);
+    let capacity = || hook.store().expect("awake").stats().capacity;
+    let replay = hook.hold_replay(REPLAY).expect("wakes");
+    let store = replay.store().expect("awake");
+    let mut reader = store
+        .open_cursor(openrecord_domain::stream::delay::StreamDelay::MAX)
+        .expect("a cursor");
+    assert_eq!(capacity(), REPLAY_BYTES);
+    assert!(tap.offer_video(&frame(0, 4_000)));
+    for index in 1..60 {
+        tap.offer_video(&frame(index, 4_000));
+    }
+    wait_until("the replay's packets", || stored(&hook) == 60);
+
+    // A delay starts: larger storage, the same content and session.
+    let delay = hook.hold(Holder::Delay).expect("joins");
+    assert!(!tap.offer_video(&frame(60, 4_000)), "no new keyframe asked");
+    wait_until("the larger medium", || capacity() == DELAY_BYTES);
+    let mut payload = Vec::new();
+    let mut read = 0;
+    while let crate::services::packet_store::Read::Packet(_) =
+        crate::services::packet_store::tests::next_record(&mut reader, &mut payload)
+            .expect("held through the move")
+    {
+        read += 1;
+    }
+    assert!(read >= 60, "{read} packets read back");
+    assert_eq!(hook.status().activations, 1);
+    assert_eq!(threads.started(), 1, "the same writer");
+
+    // The delay ends: memory again, for the replay alone.
+    drop(delay);
+    wait_until("the replay's memory", || capacity() == REPLAY_BYTES);
+    assert_eq!(
+        *lock(&media.asked),
+        [
+            StoreNeeds {
+                delay: false,
+                replay: Some(REPLAY)
+            },
+            StoreNeeds {
+                delay: true,
+                replay: Some(REPLAY)
+            },
+            StoreNeeds {
+                delay: false,
+                replay: Some(REPLAY)
+            },
+        ]
+    );
+    drop(reader);
+    drop(replay);
+    assert!(hook.store().is_none());
+}
+
+#[test]
+fn a_medium_that_cannot_be_made_for_a_second_holder_leaves_the_first_as_it_was() {
+    let media = Arc::new(SizedMedia::default());
+    let hook = Arc::new(StoreHook::new(
+        Arc::clone(&media) as Arc<dyn PacketMediumSource>,
+        HookSettings::default(),
+    ));
+    let replay = hook.hold_replay(REPLAY).expect("wakes");
+    media.refuse.store(true, Ordering::SeqCst);
+    assert!(hook.hold(Holder::Delay).is_err());
+    assert!(hook.refit().is_err());
+    let status = hook.status();
+    assert_eq!((status.delay_holds, status.replay_holds), (0, 1));
+    assert_eq!(status.store.expect("awake").capacity, REPLAY_BYTES);
+    drop(replay);
+    assert!(!hook.status().active);
+}
+
+#[test]
+fn the_recording_s_own_tracks_are_stored_only_while_the_replay_holds_the_store() {
+    let fixture = fixture();
+    let mut tap = StoreTap::new(
+        Arc::clone(&fixture.hook),
+        vec![video_track(), audio_track(), audio_track()],
+        Arc::new(ManualMediaClock::new()),
+    );
+    let delay = fixture.hook.hold(Holder::Delay).expect("wakes");
+    tap.offer_video(&frame(0, 100));
+    tap.offer_extra(2, &audio(0));
+    tap.offer_video(&frame(1, 100));
+    wait_until("the video", || stored(&fixture.hook) == 2);
+    let replay = fixture.hook.hold(Holder::Replay).expect("joins");
+    tap.offer_extra(2, &audio(1));
+    wait_until("the recording's track", || stored(&fixture.hook) == 3);
+    drop(replay);
+    tap.offer_extra(2, &audio(2));
+    tap.offer_video(&frame(2, 100));
+    wait_until("the video alone", || stored(&fixture.hook) == 4);
+    drop(delay);
+}
