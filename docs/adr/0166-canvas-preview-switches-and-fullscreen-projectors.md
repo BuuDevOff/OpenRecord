@@ -82,7 +82,9 @@ Constraints:
   canvas's aspect ratio and centred. It takes the focus; Escape (without
   modifiers) closes it. It starts its frame feed (a `ProgramPreview`) at
   the picture's size in physical pixels, polls it about 60 times a
-  second, and stops it once when it closes or is released.
+  second, and stops it once when it closes or is released. Every feed
+  call and the copy of each new frame run on the background executor,
+  as the preview stage's do, since `stop` waits for captures to close.
 - `GpuiProjectorWindows` is the adapter: screens from `App::displays`
   (key: the display's UUID, or its GPUI number), a window opened with
   `WindowBounds::Fullscreen(display.bounds())`, `display_id`, no title
@@ -129,7 +131,13 @@ Constraints:
   with Escape and follow display, canvas and scene changes; no test opens
   a real window.
 - Negative: the switches are kept for the session only; the projector's
-  feed polls instead of being woken by the feed's frame subscription.
+  feed polls instead of being woken by the feed's frame subscription. No
+  feed draws what a projector asks for yet: `ProgramPreviewService` draws
+  the active scene on one canvas size, so a scene projector, or a canvas
+  other than the one that service is configured for, would show the
+  wrong picture until a feed per source exists. Two paths have no test:
+  the window system's own close (GPUI's test platform does not expose a
+  should-close simulation) and a window GPUI fails to open.
 - Follow-up, not done here: saving the switches in the preferences; a
   switch beside each canvas in the preview stage; a projector menu (on a
   canvas and a scene) listing the screens; the composition root
