@@ -176,8 +176,6 @@ impl ProgramRecorder {
     /// through `valve`, the one the space watch holds the reserve with
     /// (`SpaceWatchedRecorder::with_valve`, ADR-0084). The launcher of a
     /// pipeline of its own takes the same valve on its own.
-    // Used once the composition root passes its valve here too.
-    #[cfg_attr(not(test), allow(dead_code))]
     #[must_use]
     pub fn with_valve(mut self, valve: SpaceValve) -> Self {
         self.valve = Some(valve);

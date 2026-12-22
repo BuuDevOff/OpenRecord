@@ -42,9 +42,6 @@ use openrecord_media_core::{FrameRate, FrameStorage, MediaClock};
 use openrecord_nvenc::NvencBackend;
 use tracing::{info, warn};
 
-// The virtual camera's canvases (ADR-0180): used once the composition
-// root feeds the camera with `camera::fed_camera`.
-#[cfg_attr(not(test), allow(dead_code))]
 pub mod camera;
 mod filterer;
 #[cfg(test)]
@@ -511,8 +508,6 @@ impl WindowsProgram {
     /// kept in `preferences` (Settings > Video, ADR-0130): its size, frame
     /// rate and colour, read at each start. The primary display, when no
     /// scene is composed, keeps the video path's canvas.
-    // Used once the composition root hands the preferences here.
-    #[cfg_attr(not(test), allow(dead_code))]
     #[must_use]
     pub fn with_canvases(mut self, preferences: Arc<dyn PreferencesStore>) -> Self {
         self.canvases = Some(preferences);

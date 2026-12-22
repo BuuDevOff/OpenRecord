@@ -373,8 +373,6 @@ pub fn container_refusal(refused: &Incompatibility) -> String {
 /// # Errors
 ///
 /// The sentence for the first codec `container` refuses.
-// Used once the program recorder checks its sound tracks up front.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn refuse_by_name(
     container: RecordingContainer,
     video: VideoCodec,
@@ -392,8 +390,6 @@ pub fn refuse_by_name(
 ///
 /// [`LaunchError::Failed`] with the sentence for the first codec
 /// `container` refuses.
-// Used once the program recorder checks its sound tracks up front.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn check_codecs(
     container: RecordingContainer,
     video: VideoCodec,
