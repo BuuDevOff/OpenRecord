@@ -20,6 +20,8 @@
   `crates/compositor/tests/d3d11_preview_effects.rs`.
 - **Supersedes / superseded by:** none. Carries out what ADR-0127, ADR-0139
   and ADR-0141 left to the program preview.
+- **Amended by:** ADR-0195 (decision 5: with a transition renderer, a
+  fade or a wipe is drawn mixed instead of as a cut).
 
 ## Context
 
