@@ -58,7 +58,9 @@ solo is applied:
   monitoring bus of the routes. Post-fader, so its fader and mute act on
   what is heard, as on every other route.
 - An input monitored *only* keeps no other connection, pre- or
-  post-fader, except into a Monitor bus, and none of the custom
+  post-fader, except into a Monitor bus that feeds no recorded or
+  streamed output (`separation_issues`; a connection the user drew into
+  one that does is left out too), and none of the custom
   destination mixes that list it: its audio reaches no recorded track,
   no streaming mix, no VOD track and no destination. These connections
   are left out of the plan rather than muted: the feedback guard of
@@ -133,6 +135,13 @@ off; an unknown value makes the file corrupt, as any other.
   offline engine).
 - Monitoring a headset microphone on the same headset stays refused by
   the guard, as ADR-0113 decided; no override yet.
+- The send is skipped when the input already reaches the monitor
+  through a bus. If the guard then mutes that bus's feed into the
+  Monitor bus because of another source (Master carrying Desktop Audio
+  on the default speakers), the input is not heard on the monitor
+  either: the guard names it in `also_silenced`, but the plan does not
+  add the send back. Rebuilding the sends after the guard runs is left
+  for when the app wires the guard.
 
 ### Not done yet
 
@@ -159,7 +168,9 @@ off; an unknown value makes the file corrupt, as any other.
   file and in presets; a version 4 file, with or without the field,
   reads every input off; an unknown mode is corrupt.
 - `crates/application/src/services/audio_plan.rs`: monitor only keeps
-  the send and drops the post-fader, pre-fader and custom-mix routes;
+  the send and drops the post-fader, pre-fader and custom-mix routes,
+  and a connection of the user's into a Monitor bus that feeds a
+  recorded track;
   monitor and output adds one send and none when Master already feeds
   the Monitor bus, unless Master or its feed is muted; no send into a
   leaking Monitor bus, without a route, or for Desktop Audio on the
