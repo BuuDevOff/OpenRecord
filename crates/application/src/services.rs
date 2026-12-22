@@ -10,6 +10,7 @@ pub mod canvas_previews;
 pub mod capabilities;
 pub mod chat;
 pub mod delay_controller;
+pub mod delay_live_audio;
 pub mod delay_protection;
 pub mod delay_timeline;
 pub mod destination_audio_sync;
