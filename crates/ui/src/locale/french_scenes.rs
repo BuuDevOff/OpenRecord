@@ -141,6 +141,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SourceKindText, "Texte"),
     (Key::SourceKindSlideshow, "Diaporama"),
     (Key::SourceKindVideoFile, "Fichier vidéo"),
+    (Key::SourceKindMediaPlaylist, "Playlist de médias"),
+    (Key::SourceKindAudioFile, "Fichier audio"),
     // Rows, captions and questions.
     (Key::ScenesMissing, "Introuvable"),
     (Key::ScenesGroup, "Groupe"),
@@ -275,6 +277,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SlideshowNoImage, "Aucune image choisie."),
     (Key::SlideshowOneImage, "{count}\u{a0}image"),
     (Key::SlideshowImages, "{count}\u{a0}images"),
+    (Key::PlaylistOneVideo, "{count}\u{a0}vidéo"),
+    (Key::PlaylistVideos, "{count}\u{a0}vidéos"),
     (Key::SlideshowAFolder, "Un dossier"),
     (Key::SlideshowFolder, "Dossier\u{a0}: {name}"),
     (Key::SlideshowChooseImages, "Choisir des images…"),

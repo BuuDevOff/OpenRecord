@@ -128,6 +128,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SourceKindText, "Text"),
     (Key::SourceKindSlideshow, "Slideshow"),
     (Key::SourceKindVideoFile, "Video file"),
+    (Key::SourceKindMediaPlaylist, "Media playlist"),
+    (Key::SourceKindAudioFile, "Audio file"),
     // Rows, captions and questions.
     (Key::ScenesMissing, "Missing"),
     (Key::ScenesGroup, "Group"),
@@ -219,6 +221,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SlideshowNoImage, "No image chosen."),
     (Key::SlideshowOneImage, "{count} image"),
     (Key::SlideshowImages, "{count} images"),
+    (Key::PlaylistOneVideo, "{count} video"),
+    (Key::PlaylistVideos, "{count} videos"),
     (Key::SlideshowAFolder, "A folder"),
     (Key::SlideshowFolder, "Folder: {name}"),
     (Key::SlideshowChooseImages, "Choose images…"),

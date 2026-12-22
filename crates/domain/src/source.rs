@@ -9,8 +9,9 @@
 //! planned for the first compositor; other kinds are added with their
 //! render path and a schema version bump: the slideshow (ADR-0165) and
 //! the video file (ADR-0193), the chat widget (ADR-0232) and the alert
-//! widget (ADR-0239) came that way, and game, browser, media playlist,
-//! network, plugin and audio file are still to come.
+//! widget (ADR-0239), the media playlist and the audio file (ADR-0274)
+//! came that way, and game, browser, network and plugin are still to
+//! come.
 //! Kinds that capture something only name their target: the domain never
 //! opens a display, window, device or file.
 
@@ -113,6 +114,11 @@ pub enum SourceKind {
     /// cheers, donations), drawn for the audience one at a time
     /// (ADR-0239).
     AlertWidget(AlertWidget),
+    /// Video files played one after the other (ADR-0274).
+    MediaPlaylist(MediaPlaylist),
+    /// A sound file played by the audio engine while its scene is shown;
+    /// it has no picture (ADR-0274).
+    AudioFile(AudioFile),
 }
 
 /// The size and frame rate chosen for a video device source (ADR-0164).
@@ -153,6 +159,10 @@ pub enum SourceKindTag {
     ChatWidget,
     /// [`SourceKind::AlertWidget`].
     AlertWidget,
+    /// [`SourceKind::MediaPlaylist`].
+    MediaPlaylist,
+    /// [`SourceKind::AudioFile`].
+    AudioFile,
 }
 
 /// How the lines of a text source line up with each other.
@@ -209,13 +219,15 @@ pub const DEFAULT_TEXT_RGBA: u32 = 0xFF_FF_FF_FF;
 
 impl SourceKindTag {
     /// Every kind, in the order menus list them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Display,
         Self::Window,
         Self::VideoDevice,
         Self::Image,
         Self::Slideshow,
         Self::VideoFile,
+        Self::MediaPlaylist,
+        Self::AudioFile,
         Self::Color,
         Self::Text,
         Self::ChatWidget,
@@ -237,6 +249,8 @@ impl SourceKindTag {
             Self::VideoFile => "Video file",
             Self::ChatWidget => "Chat widget",
             Self::AlertWidget => "Alert widget",
+            Self::MediaPlaylist => "Media playlist",
+            Self::AudioFile => "Audio file",
         }
     }
 
@@ -280,6 +294,8 @@ impl SourceKindTag {
             Self::VideoFile => SourceKind::VideoFile(VideoFile::default()),
             Self::ChatWidget => SourceKind::ChatWidget(ChatWidget::default()),
             Self::AlertWidget => SourceKind::AlertWidget(AlertWidget::default()),
+            Self::MediaPlaylist => SourceKind::MediaPlaylist(MediaPlaylist::default()),
+            Self::AudioFile => SourceKind::AudioFile(AudioFile::default()),
         }
     }
 }
@@ -299,6 +315,8 @@ impl SourceKind {
             Self::VideoFile(_) => SourceKindTag::VideoFile,
             Self::ChatWidget(_) => SourceKindTag::ChatWidget,
             Self::AlertWidget(_) => SourceKindTag::AlertWidget,
+            Self::MediaPlaylist(_) => SourceKindTag::MediaPlaylist,
+            Self::AudioFile(_) => SourceKindTag::AudioFile,
         }
     }
 
@@ -314,7 +332,9 @@ impl SourceKind {
             | Self::Slideshow(_)
             | Self::VideoFile(_)
             | Self::ChatWidget(_)
-            | Self::AlertWidget(_) => None,
+            | Self::AlertWidget(_)
+            | Self::MediaPlaylist(_)
+            | Self::AudioFile(_) => None,
         }
     }
 
@@ -379,6 +399,8 @@ mod tests {
                 "Image",
                 "Slideshow",
                 "Video file",
+                "Media playlist",
+                "Audio file",
                 "Color",
                 "Text",
                 "Chat widget",
@@ -418,6 +440,8 @@ mod tests {
             SourceKindTag::Image,
             SourceKindTag::Slideshow,
             SourceKindTag::VideoFile,
+            SourceKindTag::MediaPlaylist,
+            SourceKindTag::AudioFile,
             SourceKindTag::Text,
         ] {
             assert_eq!(tag.default_kind().intrinsic_size(), None);

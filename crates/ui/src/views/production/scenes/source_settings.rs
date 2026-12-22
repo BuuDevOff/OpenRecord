@@ -219,6 +219,8 @@ pub(super) fn settings_lines(
         SourceKind::AlertWidget(widget) => {
             lines.extend(super::widget_settings::alert_widget_lines(id, widget));
         }
+        // Their settings come with their menus.
+        SourceKind::MediaPlaylist(_) | SourceKind::AudioFile(_) => {}
         SourceKind::VideoDevice { device, mode } => {
             lines.extend(device_lines(
                 id,

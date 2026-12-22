@@ -481,6 +481,12 @@ impl Input {
             SourceKind::AlertWidget(_) => {
                 State::Problem("The alert widget is not drawn on the canvas yet.".into())
             }
+            SourceKind::MediaPlaylist(_) => {
+                State::Problem("Media playlists are not played yet.".into())
+            }
+            // Heard through the audio engine, never drawn: no frame and
+            // nothing to report.
+            SourceKind::AudioFile(_) => State::Ready,
             SourceKind::Slideshow(show) => {
                 // Each slideshow shuffles its own way, and again each
                 // time it starts.

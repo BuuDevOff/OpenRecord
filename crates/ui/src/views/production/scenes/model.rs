@@ -13,7 +13,9 @@ use openrecord_domain::scene::limits::{MAX_NAME_CHARS, MAX_NESTING_DEPTH};
 use openrecord_domain::scene::{
     ItemContent, ItemLocation, NameProblem, Scene, SceneCollection, SceneError, SceneItem,
 };
-use openrecord_domain::source::{AlertWidget, ChatWidget, Slides, SourceKind, SourceKindTag};
+use openrecord_domain::source::{
+    AlertWidget, AudioFile, ChatWidget, Slides, SourceKind, SourceKindTag, VideoFile,
+};
 
 use crate::locale::{current, fill, text, Key, Language};
 use crate::services::ScenePersistence;
@@ -40,6 +42,8 @@ pub fn kind_label(tag: SourceKindTag) -> &'static str {
         SourceKindTag::VideoFile => Key::SourceKindVideoFile,
         SourceKindTag::ChatWidget => Key::SourceKindChatWidget,
         SourceKindTag::AlertWidget => Key::SourceKindAlertWidget,
+        SourceKindTag::MediaPlaylist => Key::SourceKindMediaPlaylist,
+        SourceKindTag::AudioFile => Key::SourceKindAudioFile,
     };
     text(key, current())
 }
@@ -301,10 +305,22 @@ pub fn source_caption(kind: &SourceKind) -> String {
             },
             Slides::Folder(folder) => file_name(folder).to_owned(),
         },
-        SourceKind::VideoFile(video) => video
-            .file
+        SourceKind::VideoFile(VideoFile { file, .. })
+        | SourceKind::AudioFile(AudioFile { file, .. }) => file
             .as_deref()
             .map_or_else(not_chosen, |file| file_name(file).to_owned()),
+        SourceKind::MediaPlaylist(playlist) => match playlist.len() {
+            0 => not_chosen(),
+            count => fill(
+                if count == 1 {
+                    Key::PlaylistOneVideo
+                } else {
+                    Key::PlaylistVideos
+                },
+                current(),
+                &[("count", &count.to_string())],
+            ),
+        },
     };
     format!("{label} · {detail}")
 }

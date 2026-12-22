@@ -370,6 +370,38 @@ mod tests {
     }
 
     #[test]
+    fn the_list_and_every_path_are_checked() {
+        use crate::scene::check::{source_kind, SourceProblem};
+        use crate::scene::SceneError;
+        use crate::source::SourceKind;
+
+        let check = |playlist: MediaPlaylist| source_kind(&SourceKind::MediaPlaylist(playlist));
+        let refused = |problem| Err(SceneError::InvalidSource(problem));
+        assert_eq!(check(MediaPlaylist::default()), Ok(()));
+        assert_eq!(check(list(MAX_PLAYLIST_FILES)), Ok(()));
+        assert_eq!(
+            check(list(MAX_PLAYLIST_FILES + 1)),
+            refused(SourceProblem::PlaylistCount)
+        );
+        let with = |file: String| MediaPlaylist {
+            files: vec!["a.mp4".into(), file],
+            ..MediaPlaylist::default()
+        };
+        assert_eq!(
+            check(with(String::new())),
+            refused(SourceProblem::PathEmpty)
+        );
+        assert_eq!(
+            check(with("v".repeat(4097))),
+            refused(SourceProblem::PathTooLong)
+        );
+        assert_eq!(
+            check(with("a\u{7}b.mp4".into())),
+            refused(SourceProblem::PathControlCharacter)
+        );
+    }
+
+    #[test]
     fn files_are_added_removed_and_moved_within_the_limit() {
         let playlist = list(2);
         let added = playlist.with_files_added(["new.mp4".to_owned()]).unwrap();

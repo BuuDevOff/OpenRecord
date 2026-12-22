@@ -1,11 +1,11 @@
-//! On-disk format of the scene collection, version 10 (ADR-0026,
+//! On-disk format of the scene collection, version 11 (ADR-0026,
 //! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193,
-//! ADR-0232, ADR-0239).
+//! ADR-0232, ADR-0239, ADR-0274).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 10,
+//!   "version": 11,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -60,7 +60,11 @@
 //!   `background_rgba`, `opacity_percent`, `spacing_px`, `padding_px`,
 //!   `badges`, `lifetime_secs` `null` or seconds, `max_messages`,
 //!   `platforms` a list of platform identifiers, `links` one of `any`,
-//!   `only_links` and `no_links`). A capture target is `{ "key", "label"
+//!   `only_links` and `no_links`), and `media_playlist` (`files` a list
+//!   of paths, `looping`, `order` either `{ "type": "in_order" }` or `{
+//!   "type": "shuffled", "seed" }`, `restart_on_activate`, `paused`,
+//!   `cue` `{ "position", "serial" }`), and `audio_file` (`file`,
+//!   `looping`, `restart_on_activate`). A capture target is `{ "key", "label"
 //!   }`; colours are `"#rrggbbaa"`.
 //!   Every source has a `region`: `null`, or for a display source the
 //!   part of the display it keeps, `{ "x", "y", "width", "height" }` in
@@ -102,7 +106,8 @@
 //! display; version 7 had no video file kind, so its step changes
 //! nothing (ADR-0193), nor does version 8's, which had no chat widget
 //! kind (ADR-0232), nor version 9's, which had no alert widget kind
-//! (ADR-0239). The types keep the suffix of the version that
+//! (ADR-0239), nor version 10's, which had no media playlist and no audio
+//! file kinds (ADR-0274). The types keep the suffix of the version that
 //! introduced them. They are private so that
 //! the domain stays free of serde.
 
@@ -118,9 +123,9 @@ use openrecord_domain::scene::{
     SourceFilter, Transform, Vec2,
 };
 use openrecord_domain::source::{
-    AlertAnimation, AlertWidget, CaptureTarget, ChatFont, ChatWidget, ChatWidgetFilter,
-    SlideTransition, Slides, Slideshow, SlideshowEnd, Source, SourceKind, SourceRegion, TextAlign,
-    TextOutline, VideoFile, VideoModeChoice,
+    AlertAnimation, AlertWidget, AudioFile, CaptureTarget, ChatFont, ChatWidget, ChatWidgetFilter,
+    MediaPlaylist, PlaylistCue, PlaylistOrder, SlideTransition, Slides, Slideshow, SlideshowEnd,
+    Source, SourceKind, SourceRegion, TextAlign, TextOutline, VideoFile, VideoModeChoice,
 };
 use serde::{Deserialize, Serialize};
 
@@ -128,7 +133,7 @@ use serde::{Deserialize, Serialize};
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 10;
+pub(super) const VERSION: u64 = 11;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -151,6 +156,7 @@ pub(super) struct Migration {
 /// version 0 file is not valid.
 pub(super) const MIGRATIONS: &[Migration] = &[
     V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8, V8_TO_V9, V9_TO_V10,
+    V10_TO_V11,
 ];
 
 /// Version 1 to 2: every item, group members included, gets the blend
@@ -355,6 +361,19 @@ fn v9_to_v10(_: &mut serde_json::Value) -> Result<(), ()> {
     Ok(())
 }
 
+/// Version 10 to 11: nothing to change, since version 10 had no media
+/// playlist and no audio file source (ADR-0274).
+pub(super) const V10_TO_V11: Migration = Migration {
+    from: 10,
+    apply: v10_to_v11,
+};
+
+// The signature every step shares.
+#[allow(clippy::unnecessary_wraps)]
+fn v10_to_v11(_: &mut serde_json::Value) -> Result<(), ()> {
+    Ok(())
+}
+
 /// A valid file.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Decoded {
@@ -477,6 +496,76 @@ enum KindV1 {
     ChatWidget(ChatWidgetV9),
     /// Since version 10.
     AlertWidget(AlertWidgetV10),
+    /// Since version 11.
+    MediaPlaylist(MediaPlaylistV11),
+    /// Since version 11.
+    AudioFile {
+        file: Option<String>,
+        looping: bool,
+        restart_on_activate: bool,
+    },
+}
+
+/// The settings of a media playlist (ADR-0274).
+#[derive(Serialize, Deserialize)]
+struct MediaPlaylistV11 {
+    files: Vec<String>,
+    looping: bool,
+    order: PlaylistOrderV11,
+    restart_on_activate: bool,
+    paused: bool,
+    cue: PlaylistCueV11,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum PlaylistOrderV11 {
+    InOrder,
+    Shuffled { seed: u64 },
+}
+
+#[derive(Serialize, Deserialize)]
+struct PlaylistCueV11 {
+    position: u64,
+    serial: u32,
+}
+
+impl From<&MediaPlaylist> for MediaPlaylistV11 {
+    fn from(playlist: &MediaPlaylist) -> Self {
+        Self {
+            files: playlist.files.clone(),
+            looping: playlist.looping,
+            order: match playlist.order {
+                PlaylistOrder::InOrder => PlaylistOrderV11::InOrder,
+                PlaylistOrder::Shuffled { seed } => PlaylistOrderV11::Shuffled { seed },
+            },
+            restart_on_activate: playlist.restart_on_activate,
+            paused: playlist.paused,
+            cue: PlaylistCueV11 {
+                position: playlist.cue.position,
+                serial: playlist.cue.serial,
+            },
+        }
+    }
+}
+
+impl From<MediaPlaylistV11> for MediaPlaylist {
+    fn from(playlist: MediaPlaylistV11) -> Self {
+        Self {
+            files: playlist.files,
+            looping: playlist.looping,
+            order: match playlist.order {
+                PlaylistOrderV11::InOrder => PlaylistOrder::InOrder,
+                PlaylistOrderV11::Shuffled { seed } => PlaylistOrder::Shuffled { seed },
+            },
+            restart_on_activate: playlist.restart_on_activate,
+            paused: playlist.paused,
+            cue: PlaylistCue {
+                position: playlist.cue.position,
+                serial: playlist.cue.serial,
+            },
+        }
+    }
 }
 
 /// The settings of an alert widget (ADR-0239).
@@ -1096,6 +1185,14 @@ impl From<&SourceKind> for KindV1 {
             },
             SourceKind::ChatWidget(widget) => Self::ChatWidget(ChatWidgetV9::from(widget)),
             SourceKind::AlertWidget(widget) => Self::AlertWidget(AlertWidgetV10::from(widget)),
+            SourceKind::MediaPlaylist(playlist) => {
+                Self::MediaPlaylist(MediaPlaylistV11::from(playlist))
+            }
+            SourceKind::AudioFile(audio) => Self::AudioFile {
+                file: audio.file.clone(),
+                looping: audio.looping,
+                restart_on_activate: audio.restart_on_activate,
+            },
         }
     }
 }
@@ -1375,6 +1472,16 @@ impl SourceV1 {
             }),
             KindV1::ChatWidget(widget) => SourceKind::ChatWidget(widget.into_widget()?),
             KindV1::AlertWidget(widget) => SourceKind::AlertWidget(widget.into_widget()?),
+            KindV1::MediaPlaylist(playlist) => SourceKind::MediaPlaylist(playlist.into()),
+            KindV1::AudioFile {
+                file,
+                looping,
+                restart_on_activate,
+            } => SourceKind::AudioFile(AudioFile {
+                file,
+                looping,
+                restart_on_activate,
+            }),
         };
         let mut source = Source::new(SourceId::from_raw(self.id), self.name, kind);
         source.region = self
@@ -1567,6 +1674,8 @@ mod alert_widget_tests;
 mod chat_widget_tests;
 #[cfg(test)]
 mod effects_tests;
+#[cfg(test)]
+mod media_tests;
 #[cfg(test)]
 mod region_tests;
 #[cfg(test)]

@@ -24,8 +24,8 @@ use super::item::{ItemContent, Scene, SceneItem};
 use super::limits::{
     MAX_CAPTURE_KEY_BYTES, MAX_CAPTURE_LABEL_BYTES, MAX_DEVICE_FPS, MAX_EDGE, MAX_FILTERS,
     MAX_ITEMS, MAX_ITEMS_PER_SCENE, MAX_NAME_CHARS, MAX_NESTING_DEPTH, MAX_PATH_BYTES,
-    MAX_POSITION, MAX_ROTATION_DEG, MAX_SCALE, MAX_SCENES, MAX_SLIDES, MAX_SOURCES, MAX_TEXT_CHARS,
-    MAX_TEXT_OUTLINE_PX, MAX_TEXT_SIZE_PX,
+    MAX_PLAYLIST_FILES, MAX_POSITION, MAX_ROTATION_DEG, MAX_SCALE, MAX_SCENES, MAX_SLIDES,
+    MAX_SOURCES, MAX_TEXT_CHARS, MAX_TEXT_OUTLINE_PX, MAX_TEXT_SIZE_PX,
 };
 use super::transform::{Alignment, Transform, Vec2};
 
@@ -97,13 +97,14 @@ pub enum SourceProblem {
     TextSize,
     /// The text outline is not between 1 and 64 pixels wide.
     TextOutline,
-    /// The path of an image, a slideshow or a video file is empty.
+    /// The path of an image, a slideshow, a video, a playlist or an audio
+    /// file is empty.
     PathEmpty,
-    /// The path of an image, a slideshow or a video file is longer than
-    /// 4096 bytes.
+    /// The path of an image, a slideshow, a video, a playlist or an audio
+    /// file is longer than 4096 bytes.
     PathTooLong,
-    /// The path of an image, a slideshow or a video file contains a
-    /// control character.
+    /// The path of an image, a slideshow, a video, a playlist or an audio
+    /// file contains a control character.
     PathControlCharacter,
     /// The capture key is empty.
     CaptureKeyEmpty,
@@ -117,6 +118,8 @@ pub enum SourceProblem {
     Size,
     /// A slideshow lists more than 1000 images.
     SlideCount,
+    /// A media playlist lists more than 1000 files (ADR-0274).
+    PlaylistCount,
     /// A slideshow shows each image for less than half a second or more
     /// than an hour, or fades for longer than that or than 10 seconds.
     SlideTiming,
@@ -152,6 +155,7 @@ impl fmt::Display for SourceProblem {
             Self::CaptureControlCharacter => "the capture target contains a control character",
             Self::Size => "the size is not between 1 and 16384 pixels",
             Self::SlideCount => "the slideshow lists more than 1000 images",
+            Self::PlaylistCount => "the media playlist lists more than 1000 files",
             Self::SlideTiming => {
                 "the slide duration is not between 0.5 seconds and an hour, or the fade is \
                  longer than it or than 10 seconds"
@@ -482,6 +486,14 @@ pub(crate) fn source_kind(kind: &SourceKind) -> Result<(), SceneError> {
         SourceKind::Image { file } => file.as_deref().map_or(Ok(()), image_path),
         SourceKind::Slideshow(show) => slideshow(show),
         SourceKind::VideoFile(video) => video.file.as_deref().map_or(Ok(()), image_path),
+        SourceKind::AudioFile(audio) => audio.file.as_deref().map_or(Ok(()), image_path),
+        SourceKind::MediaPlaylist(playlist) => {
+            if playlist.files.len() > MAX_PLAYLIST_FILES {
+                Err(SourceProblem::PlaylistCount)
+            } else {
+                playlist.files.iter().try_for_each(|file| image_path(file))
+            }
+        }
         SourceKind::ChatWidget(widget) => widget
             .problem()
             .map_or(Ok(()), |problem| Err(SourceProblem::ChatWidget(problem))),

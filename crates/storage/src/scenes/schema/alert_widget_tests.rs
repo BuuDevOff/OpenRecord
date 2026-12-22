@@ -69,7 +69,7 @@ fn an_alert_widget_round_trips_and_is_spelled_as_documented() {
     assert_eq!(back.migrated_from, None);
     assert_eq!(back.document, document);
     let value = to_value(&document);
-    assert_eq!(value["version"], 10);
+    assert_eq!(value["version"], VERSION);
     let sources = &value["collection"]["sources"];
     assert_eq!(
         sources[0]["kind"],
