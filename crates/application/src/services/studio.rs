@@ -10,6 +10,10 @@
 //!
 //! The Program of a canvas is what its recordings, streams and virtual
 //! camera receive; the Preview is a scene to compose for the user only.
+//! In studio mode each Program is composed from a copy of the collection
+//! taken at its last Transition ([`StudioService::program_scenes`]), so
+//! edits made in the Preview stay off the Program until the next one
+//! (ADR-0273).
 //! This service holds no capture, compositor or encoder port: studio
 //! mode is state, and the Preview needs no capture or encoder session of
 //! its own.
@@ -34,9 +38,14 @@ use openrecord_domain::studio::{
     CanvasTarget, ProgramChange, Studio, StudioCanvas, StudioError, Transition,
 };
 
+use self::frozen::{Followed, FrozenPrograms};
+
 use crate::ports::recorder::SceneOnAir;
 use crate::services::scene::SceneService;
 
+mod frozen;
+#[cfg(test)]
+mod frozen_tests;
 pub mod shared_capture;
 pub mod stingers;
 mod track;
@@ -87,6 +96,8 @@ struct State {
     /// The scene service's [`SceneService::opened`] the studio was last
     /// repaired against.
     opened: u64,
+    /// The collections the Programs are composed from in studio mode.
+    frozen: FrozenPrograms,
 }
 
 /// Studio mode on the PC and Mobile canvases. See the module
@@ -129,6 +140,7 @@ impl StudioService {
                 studio,
                 last: [None; 2],
                 opened,
+                frozen: FrozenPrograms::default(),
             }),
             revision: Arc::new(AtomicU64::new(0)),
             subscribers: Mutex::new(Vec::new()),
@@ -177,6 +189,16 @@ impl StudioService {
         self.state().last[index(canvas)]
     }
 
+    /// The collection the Program of `canvas` is composed from in studio
+    /// mode: a copy taken when that Program was last taken from the
+    /// Preview, so edits made since stay off it. `None` outside studio
+    /// mode, where the Program is composed from the scene service's live
+    /// collection. Taking or dropping a copy raises
+    /// [`revision`](Self::revision).
+    pub fn program_scenes(&self, canvas: StudioCanvas) -> Option<Arc<SceneCollection>> {
+        self.state().frozen.get(canvas)
+    }
+
     /// A counter that grows with every change. Lock-free, so a canvas
     /// loop can poll it.
     pub fn revision(&self) -> u64 {
@@ -217,9 +239,14 @@ impl StudioService {
     /// After a collection switch the repair keeps no scene of the former
     /// collection, even one whose identifier the new collection reuses:
     /// every Program and Preview goes to the new active scene, with a cut.
+    ///
+    /// `taken` names the canvases whose Program the command takes from
+    /// the Preview (a Transition or a Swap): their copies of the
+    /// collection are taken again even when no scene changed.
     fn apply<T>(
         &self,
         scene: Option<SceneId>,
+        taken: Option<CanvasTarget>,
         command: impl FnOnce(&mut Studio) -> Result<(T, Vec<ProgramChange>), StudioError>,
     ) -> Result<(T, Vec<ProgramChange>), StudioError> {
         // Before the snapshot: see `SceneService::opened`.
@@ -238,8 +265,19 @@ impl StudioService {
         );
         let (value, mut made) = command(&mut studio)?;
         changes.append(&mut made);
+        let switched = state.opened != opened;
         state.opened = opened;
-        if studio == before {
+        let refrozen = state.frozen.follow(
+            &Followed {
+                before: &before,
+                after: &studio,
+                switched,
+                changes: &changes,
+                taken,
+            },
+            &collection,
+        );
+        if studio == before && !refrozen {
             return Ok((value, changes));
         }
         state.studio = studio;
@@ -260,10 +298,13 @@ impl StudioService {
     fn apply_changes(
         &self,
         scene: Option<SceneId>,
+        taken: Option<CanvasTarget>,
         command: impl FnOnce(&mut Studio) -> Result<Vec<ProgramChange>, StudioError>,
     ) -> Result<Vec<ProgramChange>, StudioError> {
-        self.apply(scene, |studio| command(studio).map(|changes| ((), changes)))
-            .map(|((), changes)| changes)
+        self.apply(scene, taken, |studio| {
+            command(studio).map(|changes| ((), changes))
+        })
+        .map(|((), changes)| changes)
     }
 
     /// [`apply`](Self::apply) for a command that changes no Program.
@@ -272,7 +313,7 @@ impl StudioService {
         scene: Option<SceneId>,
         command: impl FnOnce(&mut Studio) -> Result<bool, StudioError>,
     ) -> Result<bool, StudioError> {
-        self.apply(scene, |studio| {
+        self.apply(scene, None, |studio| {
             command(studio).map(|flag| (flag, Vec::new()))
         })
         .map(|(flag, _)| flag)
@@ -284,7 +325,7 @@ impl StudioService {
     /// the scene service reports a change; every command also does it
     /// first.
     pub fn reconcile(&self) -> Vec<ProgramChange> {
-        self.apply_changes(None, |_| Ok(Vec::new()))
+        self.apply_changes(None, None, |_| Ok(Vec::new()))
             .unwrap_or_default()
     }
 
@@ -341,7 +382,9 @@ impl StudioService {
         target: CanvasTarget,
         scene: SceneId,
     ) -> Result<Vec<ProgramChange>, StudioError> {
-        self.apply_changes(Some(scene), |studio| studio.set_program(target, scene))
+        self.apply_changes(Some(scene), None, |studio| {
+            studio.set_program(target, scene)
+        })
     }
 
     /// The user picked `scene`: the Preview in studio mode, on air
@@ -351,19 +394,22 @@ impl StudioService {
         target: CanvasTarget,
         scene: SceneId,
     ) -> Result<Vec<ProgramChange>, StudioError> {
-        self.apply_changes(Some(scene), |studio| Ok(studio.pick_scene(target, scene)))
+        self.apply_changes(Some(scene), None, |studio| {
+            Ok(studio.pick_scene(target, scene))
+        })
     }
 
-    /// Send the Previews of the `target` canvases on air. Refused outside
+    /// Send the Previews of the `target` canvases on air, with the edits
+    /// made in them since their Programs were last taken. Refused outside
     /// studio mode.
     pub fn transition(&self, target: CanvasTarget) -> Result<Vec<ProgramChange>, StudioError> {
-        self.apply_changes(None, |studio| studio.transition(target))
+        self.apply_changes(None, Some(target), |studio| studio.transition(target))
     }
 
     /// Send the Previews of the `target` canvases on air and put the
     /// former Programs in the Previews. Refused outside studio mode.
     pub fn swap(&self, target: CanvasTarget) -> Result<Vec<ProgramChange>, StudioError> {
-        self.apply_changes(None, |studio| studio.swap(target))
+        self.apply_changes(None, Some(target), |studio| studio.swap(target))
     }
 }
 
