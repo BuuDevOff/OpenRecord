@@ -7,14 +7,17 @@ use std::sync::Arc;
 
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::in_memory::InMemoryPreferencesStore;
-use openrecord_application::ports::preferences::{PreferencesStore, RecoveryPreferences};
+use openrecord_application::ports::preferences::{
+    DiskSpaceLimits, PreferencesStore, RecoveryPreferences,
+};
 use openrecord_application::ports::recovery::{
     Discarded, RecoveryError, RecoveryPort, RecoveryScan, RepairExtent, RepairOutput, SessionScan,
     Validation,
 };
 use openrecord_application::ports::startup_recovery::{RecoveryList, RecoveryStatus};
+use openrecord_recovery::SpaceProbe;
 
-use super::{start, start_over, OutputsInUse};
+use super::{start, start_over, OutputsInUse, RepairSpace};
 
 /// A recovery port that finds nothing and counts its scans.
 #[derive(Default)]
@@ -63,8 +66,8 @@ fn switched(on: bool) -> InMemoryPreferencesStore {
     preferences
 }
 
-fn folder() -> Option<PathBuf> {
-    Some(PathBuf::from("Videos/Open Record"))
+fn folder() -> PathBuf {
+    PathBuf::from("Videos/Open Record")
 }
 
 #[test]
@@ -72,7 +75,7 @@ fn turned_off_nothing_is_scanned_until_the_user_asks() {
     let port = Arc::new(Port::default());
     let (recovery, scan) = start_over(
         Arc::clone(&port) as _,
-        folder(),
+        Some(folder()),
         Arc::new(OutputsInUse::default()),
         &switched(false),
     );
@@ -95,7 +98,7 @@ fn turned_on_or_never_chosen_the_folder_is_scanned_at_startup() {
         let port = Arc::new(Port::default());
         let (recovery, scan) = start_over(
             Arc::clone(&port) as _,
-            folder(),
+            Some(folder()),
             Arc::new(OutputsInUse::default()),
             &preferences,
         );
@@ -109,16 +112,33 @@ fn turned_on_or_never_chosen_the_folder_is_scanned_at_startup() {
 }
 
 #[test]
+fn a_repair_leaves_the_stop_level_of_the_settings_free() {
+    const GIB: u64 = 1 << 30;
+    let preferences: Arc<dyn PreferencesStore> = Arc::new(InMemoryPreferencesStore::default());
+    let space = RepairSpace(Arc::clone(&preferences));
+    assert_eq!(space.keep_free(), GIB, "the default stop level");
+    // Raised in Settings after the start: the next repair follows it.
+    preferences
+        .save_disk_space_limits(Some(DiskSpaceLimits {
+            warn_below_gib: 30,
+            stop_below_gib: 20,
+        }))
+        .unwrap();
+    assert_eq!(space.keep_free(), 20 * GIB);
+}
+
+#[test]
 fn the_app_s_own_recovery_honours_the_switch() {
     let directory = std::env::temp_dir().join(format!(
         "openrecord-startup-scan-off-{}",
         std::process::id()
     ));
     std::fs::create_dir_all(&directory).unwrap();
+    let preferences: Arc<dyn PreferencesStore> = Arc::new(switched(false));
     let recovery = start(
         Some(&directory),
         Arc::new(OutputsInUse::default()),
-        &switched(false),
+        &preferences,
     );
     assert_eq!(recovery.status(), RecoveryStatus::NotScanned);
     recovery.scan().unwrap();
