@@ -148,7 +148,8 @@ tried" means nobody has done it by hand in the app's window yet.
 - **Virtual camera.** The Virtual camera control of the Production tab
   installs the Windows camera component (one permission prompt); Settings >
   Virtual camera names it and removes it. The camera is fed with
-  the active scene while another application watches it. The install ran
+  the studio's Program, or the active scene outside studio mode, while
+  another application watches it. The install ran
   on the owner's machine; the camera has not yet been seen in another
   application.
 - **Plugins.** Settings > Plugins installs a plugin from its files, signed
