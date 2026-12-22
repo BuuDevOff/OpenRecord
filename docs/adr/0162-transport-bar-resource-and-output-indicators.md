@@ -87,9 +87,11 @@ stream's Retry.
    take the places of video memory and the GPU's engines (the encoder's
    load before the GPU's), which the Performance panel shows. Whatever
    a readout leaves out that is high is marked by a dot on its top
-   right corner, a badge that takes no room, with the sentences of what
-   it marks in its tooltip. Dropped frames show only while recording or
-   live, as the design had it.
+   right corner, a badge that takes no room. Its tooltip names what it
+   marks in one short line ("Also high: GPU 100 %; disk 1023 MiB."),
+   which fits the smallest window; the sentences stay in each figure's
+   tooltip and in the accessible description. Dropped frames show only
+   while recording or live, as the design had it.
 5. **Texts are made per sample**, when the figures change, never while
    drawing; an unchanged sample redraws nothing.
 
@@ -99,8 +101,9 @@ stream's Retry.
   checked at 3:1 against the panels; 11 px text needs 4.5:1. Rejected
   for a line under the figure, and error text for very high.
 - **One tooltip on the whole readout.** The bubble is one line; the
-  sentences of five figures do not fit a 926 px window. Each figure
-  has its own, and the badge's lists only what is left out.
+  sentences of five figures do not fit a 926 px window (one sentence
+  alone measured 818 px wide with the test fonts). Each figure has its
+  own, and the badge's names what is left out, with its figure.
 - **A fifth figure in the full bar.** Measured in the headless test:
   the readout grew from 344 to 416 px and the bar ran 20 px past a
   1200 px window with a stream and a recording running. Rejected for
@@ -138,9 +141,10 @@ stream's Retry.
   rise and share, of the disk's levels, of priming and stopped
   sampling, of the figures each bar keeps and of the sentences.
 - Headless GPUI tests (nothing on screen): each indicator drawn with
-  its level while a recording runs, left out while nothing runs, a
-  figure's tooltip above it inside the window, the badge of the
-  compact bar, and the bar fitting with a recording at 99:59:59, a
+  its level while a recording runs, left out while nothing runs, the
+  tooltip of every figure and of the badge above it and inside the
+  window at 926 and 1200 px, the badge of the compact bar, and the bar
+  fitting with a recording at 99:59:59, a
   stream on two channels (one failed) and every indicator in alarm at
   926, 1199, 1200, 1279, 1280, 1359, 1360 and 1440 px.
 - Not verified: anything on screen, a real adapter, Linux and macOS.
