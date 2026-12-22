@@ -544,3 +544,74 @@ fn the_page_says_when_the_delay_applies_once_the_app_runs_an_instant_delay() {
         assert_ne!(crate::locale::text(with, language), "");
     }
 }
+
+/// The quick control saves `seconds` as the delay, as the Production tab
+/// does behind the page.
+fn quick_control_saves(preferences: &InMemoryPreferencesStore, seconds: u32) {
+    let kept = preferences.delay_preferences().unwrap().unwrap_or_default();
+    preferences
+        .save_delay_preferences(&DelayPreferences {
+            target: delay(seconds),
+            ..kept
+        })
+        .unwrap();
+}
+
+#[test]
+fn an_edit_of_the_page_keeps_the_delay_the_quick_control_saved_meanwhile() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (mut cx, view) = open(&preferences);
+    quick_control_saves(&preferences, 60);
+
+    let ask = control(&view, &cx, ASK, 0);
+    tab_to(&mut cx, &ask, "the switch");
+    press(&mut cx, "space");
+    assert!(!saved(&preferences).confirm_large_drop);
+    assert_eq!(saved(&preferences).target, delay(60), "after the switch");
+
+    quick_control_saves(&preferences, 90);
+    let [_, _, name] = inputs(&view, &cx);
+    retype(&mut cx, &name, "Ranked");
+    press(&mut cx, "enter");
+    assert_eq!(saved(&preferences).presets.len(), 1);
+    assert_eq!(saved(&preferences).target, delay(90), "after the preset");
+}
+
+#[test]
+fn the_page_shows_the_delay_saved_since_it_was_left_and_keeps_one_being_edited() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (mut cx, view) = open(&preferences);
+    let come_back = |cx: &mut VisualTestContext| {
+        view.update(cx, SettingsView::leave);
+        quick_control_saves(&preferences, 60);
+        frame(cx);
+        frame(cx);
+    };
+    come_back(&mut cx);
+    assert_eq!(texts(&view, &mut cx), ["60", "01:00"]);
+
+    // A delay typed and not saved stays, over the one saved now.
+    let [seconds, _, _] = inputs(&view, &cx);
+    retype(&mut cx, &seconds, "45");
+    come_back(&mut cx);
+    assert_eq!(texts(&view, &mut cx), ["45", "00:45"]);
+    assert_eq!(
+        view.read_with(&cx, |view, _| view.delay.saved().map(|saved| saved.target)),
+        Some(delay(60))
+    );
+}
+
+#[test]
+fn a_large_drop_from_a_delay_saved_meanwhile_asks_first() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (mut cx, view) = open(&preferences);
+    quick_control_saves(&preferences, 600);
+    let [seconds, _, _] = inputs(&view, &cx);
+    retype(&mut cx, &seconds, "10");
+    press(&mut cx, "enter");
+    assert_eq!(saved(&preferences).target, delay(600), "not lowered yet");
+    assert_eq!(
+        view.read_with(&cx, |view, _| view.delay.confirming()),
+        Some(delay(10))
+    );
+}

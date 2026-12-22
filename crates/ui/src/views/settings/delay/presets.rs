@@ -11,7 +11,7 @@ use openrecord_application::ports::preferences::{
 use openrecord_domain::stream::delay::DelayUnit;
 
 use super::draft::{preset_error_key, shown};
-use super::{Change, Rename};
+use super::{Change, Rename, Unmade};
 use crate::components::{
     button, field, glass_panel, section_header, ButtonKind, FieldMessage, TextInput, TextInputEvent,
 };
@@ -82,9 +82,14 @@ impl SettingsView {
             return;
         }
         let name = fields.name.read(cx).text().to_owned();
+        let delay = self.delay.draft.value();
         let mut next = saved;
-        match next.add_preset(&name, self.delay.draft.value()) {
-            Ok(()) => self.persist_delay(next, Change::PresetAdded, cx),
+        match next.add_preset(&name, delay) {
+            Ok(()) => self.persist_delay(
+                move |saved| saved.add_preset(&name, delay).map_err(Unmade::Preset),
+                Change::PresetAdded,
+                cx,
+            ),
             Err(problem) => {
                 self.delay.add_problem = Some(problem);
                 cx.notify();
@@ -158,8 +163,13 @@ impl SettingsView {
         }
         let name = rename.input.read(cx).text().to_owned();
         let mut next = saved;
-        match next.rename_preset(rename.index, &name) {
-            Ok(()) => self.persist_delay(next, Change::PresetRenamed, cx),
+        let index = rename.index;
+        match next.rename_preset(index, &name) {
+            Ok(()) => self.persist_delay(
+                move |saved| saved.rename_preset(index, &name).map_err(Unmade::Preset),
+                Change::PresetRenamed,
+                cx,
+            ),
             Err(problem) => {
                 if let Some(rename) = self.delay.renaming.as_mut() {
                     rename.problem = Some(problem);
@@ -185,7 +195,11 @@ impl SettingsView {
         };
         if next.remove_preset(index).is_ok() {
             self.delay.renaming = None;
-            self.persist_delay(next, Change::PresetDeleted, cx);
+            self.persist_delay(
+                move |saved| saved.remove_preset(index).map(drop).map_err(Unmade::Preset),
+                Change::PresetDeleted,
+                cx,
+            );
         }
     }
 

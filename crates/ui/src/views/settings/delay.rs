@@ -31,8 +31,8 @@ mod tests;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Div, Entity, Focusable, FontWeight, KeyDownEvent,
-    Role, SharedString, Stateful, Subscription, Toggled,
+    div, prelude::*, AnyElement, App, Context, Div, Entity, Focusable, FontWeight, Global,
+    KeyDownEvent, Role, SharedString, Stateful, Subscription, Toggled,
 };
 use openrecord_application::ports::preferences::{
     is_large_drop, DelayPreferences, PreferencesStore, PresetError,
@@ -108,6 +108,25 @@ enum Change {
     PresetDeleted,
 }
 
+/// Why an edit of the saved settings was not made.
+#[derive(Debug)]
+enum Unmade {
+    /// The target, put over the one saved now, is a large drop the user
+    /// wants to be asked about.
+    LargeDrop(DelayPreferences, StreamDelay),
+    /// The preset does not fit the ones saved now.
+    Preset(PresetError),
+    /// The store refused, for this reason.
+    NotSaved(String),
+}
+
+/// Counts the saves of this page, for the quick control of the
+/// Production tab, which reads the settings again at each.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct DelaySettingsSaved(u64);
+
+impl Global for DelaySettingsSaved {}
+
 /// The fields of the page and their subscriptions, which live and die
 /// with them.
 #[derive(Debug)]
@@ -145,6 +164,9 @@ struct Rename {
 pub(super) struct DelayPage {
     /// The settings as last read or saved; `None` until the first answer.
     saved: Option<DelayPreferences>,
+    /// The page was left since `saved` was read: the quick control may
+    /// have saved another delay, so the page reads again when shown.
+    stale: bool,
     /// A read is in flight.
     reading: bool,
     /// A save is in flight.
@@ -166,14 +188,24 @@ pub(super) struct DelayPage {
 }
 
 impl DelayPage {
-    /// Whether nothing was read and nothing asked yet.
+    /// Whether the settings are to be read: never yet, or not since the
+    /// page was left.
     fn needs_read(&self) -> bool {
-        self.saved.is_none() && !self.reading
+        (self.saved.is_none() || self.stale) && !self.reading && !self.saving
+    }
+
+    /// Whether the user changed the delay without saving it.
+    fn is_edited(&self) -> bool {
+        self.saved
+            .as_ref()
+            .is_some_and(|saved| self.draft != DelayDraft::new(saved.target))
     }
 
     /// The page is left: a question it asked and a rename it opened are
-    /// dropped. The draft stays.
+    /// dropped, and the settings are read again when it comes back. A
+    /// delay being edited stays.
     pub(super) fn leave(&mut self) {
+        self.stale = true;
         self.confirming = None;
         self.renaming = None;
     }
@@ -255,6 +287,7 @@ impl SettingsView {
             return;
         };
         self.delay.reading = true;
+        self.delay.stale = false;
         cx.spawn(async move |this, cx| {
             let settings = cx
                 .background_executor()
@@ -265,9 +298,19 @@ impl SettingsView {
                 .unwrap_or_default();
             this.update(cx, |view, cx| {
                 view.delay.reading = false;
-                view.delay.draft = DelayDraft::new(settings.target);
+                if view.delay.saving {
+                    // A save started meanwhile: what it saves is newer.
+                    return;
+                }
+                let edited = view.delay.is_edited();
+                let target = settings.target;
                 view.delay.saved = Some(settings);
-                view.make_delay_fields(cx);
+                if view.delay.fields.is_none() {
+                    view.delay.draft = DelayDraft::new(target);
+                    view.make_delay_fields(cx);
+                } else if !edited && view.delay.draft.value() != target {
+                    view.set_delay_draft(target, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -385,22 +428,37 @@ impl SettingsView {
             return;
         }
         if saved.confirm_large_drop && is_large_drop(saved.target, target) {
-            self.delay.confirming = Some(target);
-            self.pending_focus = Some(self.focus.get(KEEP, 0, cx));
-            cx.notify();
+            self.ask_delay_drop(target, cx);
             return;
         }
-        self.persist_delay(DelayPreferences { target, ..saved }, Change::Setting, cx);
+        self.persist_delay(
+            move |saved| {
+                // The delay saved now may be higher than the one shown.
+                if saved.confirm_large_drop && is_large_drop(saved.target, target) {
+                    return Err(Unmade::LargeDrop(saved.clone(), target));
+                }
+                saved.target = target;
+                Ok(())
+            },
+            Change::Setting,
+            cx,
+        );
+    }
+
+    /// Ask before `target`, a large drop from the saved delay.
+    fn ask_delay_drop(&mut self, target: StreamDelay, cx: &mut Context<'_, Self>) {
+        self.delay.confirming = Some(target);
+        self.pending_focus = Some(self.focus.get(KEEP, 0, cx));
+        cx.notify();
     }
 
     /// The user confirmed the drop: save it.
     fn confirm_delay_drop(&mut self, cx: &mut Context<'_, Self>) {
-        let (Some(target), Some(saved)) = (self.delay.confirming.take(), self.delay.saved.clone())
-        else {
+        let Some(target) = self.delay.confirming.take() else {
             return;
         };
         self.focus_delay_field(cx);
-        self.persist_delay(DelayPreferences { target, ..saved }, Change::Setting, cx);
+        self.set_delay_setting(move |saved| saved.target = target, cx);
     }
 
     /// The user kept the saved delay: the draft goes back to it.
@@ -419,39 +477,86 @@ impl SettingsView {
         }
     }
 
-    /// Save `next` on the background executor; `change` says what
-    /// follows a success.
+    /// Save one setting, changed by `edit`.
+    fn set_delay_setting(
+        &mut self,
+        edit: impl FnOnce(&mut DelayPreferences) + Send + 'static,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.persist_delay(
+            move |saved| {
+                edit(saved);
+                Ok(())
+            },
+            Change::Setting,
+            cx,
+        );
+    }
+
+    /// Make `edit` to the settings saved now, on the background executor:
+    /// the quick control of the Production tab saves its delay in the
+    /// same record, so the copy this page shows is never written back
+    /// whole. `change` says what follows a success.
     fn persist_delay(
         &mut self,
-        next: DelayPreferences,
+        edit: impl FnOnce(&mut DelayPreferences) -> Result<(), Unmade> + Send + 'static,
         change: Change,
         cx: &mut Context<'_, Self>,
     ) {
         if self.delay.saving {
             return;
         }
-        let Some(preferences) = preferences(cx) else {
+        let (Some(preferences), Some(shown)) = (preferences(cx), self.delay.saved.clone()) else {
             return;
         };
         self.delay.saving = true;
         self.delay.notice = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let kept = next.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { preferences.save_delay_preferences(&kept) })
-                .await
-                .map_err(|error| error.to_string());
+                .spawn(async move {
+                    // Settings that cannot be read are saved over with the
+                    // ones shown.
+                    let mut next = match preferences.delay_preferences() {
+                        Ok(saved) => saved.unwrap_or_default(),
+                        Err(_) => shown,
+                    };
+                    edit(&mut next)?;
+                    preferences
+                        .save_delay_preferences(&next)
+                        .map_err(|error| Unmade::NotSaved(error.to_string()))?;
+                    Ok(next)
+                })
+                .await;
             this.update(cx, |view, cx| {
                 view.delay.saving = false;
                 match result {
-                    Ok(()) => {
+                    Ok(next) => {
+                        let edited = view.delay.is_edited();
+                        let target = next.target;
                         view.delay.saved = Some(next);
+                        if !edited && view.delay.draft.value() != target {
+                            view.set_delay_draft(target, cx);
+                        }
                         view.delay.notice = Some(DelayNotice::Saved);
                         view.after_delay_save(change, cx);
+                        let saves = cx.default_global::<DelaySettingsSaved>().0;
+                        cx.set_global(DelaySettingsSaved(saves.wrapping_add(1)));
                     }
-                    Err(reason) => view.delay.notice = Some(DelayNotice::NotSaved(reason)),
+                    Err(Unmade::LargeDrop(saved, target)) => {
+                        view.delay.saved = Some(saved);
+                        view.ask_delay_drop(target, cx);
+                    }
+                    Err(Unmade::Preset(problem)) => {
+                        // The presets shown are not the ones saved.
+                        view.delay.stale = true;
+                        let reason = text(draft::preset_error_key(problem), locale::language(cx));
+                        view.delay.notice = Some(DelayNotice::NotSaved(reason.to_owned()));
+                    }
+                    Err(Unmade::NotSaved(reason)) => {
+                        view.delay.notice = Some(DelayNotice::NotSaved(reason));
+                    }
                 }
                 cx.notify();
             })
@@ -585,10 +690,9 @@ impl SettingsView {
                 return;
             };
             let _ = this.update(cx, |view, cx| {
-                if let Some(saved) = view.delay.saved.clone() {
-                    if saved.unit != unit {
-                        view.persist_delay(DelayPreferences { unit, ..saved }, Change::Setting, cx);
-                    }
+                let shown = view.delay.saved.as_ref().map(|saved| saved.unit);
+                if shown.is_some_and(|shown| shown != unit) {
+                    view.set_delay_setting(move |saved| saved.unit = unit, cx);
                 }
             });
         });
@@ -857,13 +961,7 @@ impl SettingsView {
                 palette,
             )
             .on_click(cx.listener(move |view, _, _, cx| {
-                if let Some(saved) = view.delay.saved.clone() {
-                    let next = DelayPreferences {
-                        confirm_large_drop: !saved.confirm_large_drop,
-                        ..saved
-                    };
-                    view.persist_delay(next, Change::Setting, cx);
-                }
+                view.set_delay_setting(move |saved| saved.confirm_large_drop = !on, cx);
             }));
         panel.child(
             div()
