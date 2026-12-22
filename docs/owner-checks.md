@@ -309,6 +309,75 @@ From the same entry.
   window that sets `WDA_MONITOR` or `WDA_EXCLUDEFROMCAPTURE` saying
   Protected or Excluded.
 
+## Cross-section rounds 7 to 11 and the review: do these first
+
+These follow defects that the tests over fakes had not shown. Each fix
+has its own test, but none was tried on the real hardware.
+
+- [ ] Record your screen for ten seconds with NVENC, then a window, and
+  play both files. The picture is there. Until `6c3a8b7b` displays and
+  windows were missing from Record, Go Live with NVENC and the virtual
+  camera, while the preview showed them.
+- [ ] Record a screen that does not move, with 5 B-frames chosen on
+  Settings > Output, for a minute. The recording goes on. (`1c09d891`)
+- [ ] After a graphics driver update, or Win+Ctrl+Shift+B, press Record
+  again without restarting Open Record. It records. (`22e08fcf`)
+- [ ] Save a replay and close the window at once. The app waits, and the
+  replay is whole. (`20d0f578`)
+- [ ] Close the window while recording and streaming to a test
+  destination. The file is whole and the log lists each exit step.
+  (ADR-0265)
+- [ ] Start `openrecord --safe-mode` once. A strip above the tabs says
+  so, and the saved scenes come back at the next normal start.
+- [ ] Transform editor (Ctrl+E on an item, ADR-0272): type values, use
+  Tab and the arrow keys, then drag several selected items. Look at it at
+  100 % and 150 % interface scale.
+- [ ] Turn on monitoring for one input, with headphones. It is heard, and
+  no feedback starts when the device is changed. (ADR-0254)
+- [ ] Settings > Advanced: export the settings, import them, then reset,
+  restarting after each. The replaced files are kept beside the new ones,
+  and after a reset the stream keys are gone from Credential Manager.
+  (ADR-0159)
+
+With a device or an account:
+
+- [ ] A webcam and a capture card:
+  `cargo test -p openrecord-capture --test mf_video_device_capture_live -- --ignored --nocapture`,
+  then as a source in a scene; unplug it and plug it back. (ADR-0271)
+- [ ] The Recycle Bin, on a file made for it, on the system drive, a USB
+  drive and a network share:
+  `OPENRECORD_RECYCLE_CHECK=<file> cargo test -p openrecord-platform --lib live_recycle_of_a_file_named_by_hand -- --ignored --nocapture`.
+  Only the first goes to the bin; the others are refused and kept.
+  (ADR-0241)
+- [ ] Platform sign-in: register Open Record with Twitch or YouTube, fill
+  `oauth-providers.json` (`docs/accounts/oauth.md`), then Connect,
+  Refresh and Disconnect a test destination. (ADR-0253)
+- [ ] The benchmarks, on an idle machine: the commands `bench list`
+  prints, then the OBS protocol of `docs/benchmarks.md`. (ADR-0281)
+
+Decisions these rounds ask for:
+
+- [ ] Ctrl+Shift+N opens the notifications (ADR-0206) and also lowers the
+  Instant Delay (ADR-0236); in Production the delay wins. Suggested: other
+  default keys for the delay, so a slip never weakens the protection.
+- [ ] One instance of Open Record at a time? Today several can run, share
+  the same settings files, and a third start within 30 seconds opens in
+  safe mode. Suggested: a second start brings the open window forward.
+  (ADR-0219)
+- [ ] Which destinations Competitive Protection covers by default.
+  Proposed: every platform of the catalog, self-hosted ones included; only
+  the custom server is exempt, and each destination can be changed.
+  (ADR-0235)
+- [ ] The installer's Start menu shortcut must carry the application id
+  `BuuDevOff.OpenRecord`, or Windows refuses the toasts; the call that
+  adopts the id at start ships in the same release. (ADR-0247)
+- [ ] When the capture or the encoder fails while live, the stream ends
+  and says why. Should it restart by itself?
+- [ ] When the sound cannot start, only Record says so. Should the Live
+  screen say it too?
+- [ ] The alpha, beta and stable gates proposed in
+  `docs/progress/release-review.md`.
+
 ## Install and virtual camera
 
 - [ ] The Windows setup of the last release installs, starts and
