@@ -23,7 +23,7 @@ use openrecord_domain::projector::ProjectorSource;
 use openrecord_domain::source::CaptureTarget;
 
 use super::control::{self, WATCH_PERIOD};
-use super::ProjectorHost;
+use super::{window_opened, ProjectorHost};
 use crate::locale::{text, Key, Language};
 use crate::native::notifications::said;
 use crate::services::UiServices;
@@ -436,6 +436,43 @@ fn both_menus_name_the_displays_as_the_picker_of_the_sources_does() {
             .update(|_, cx| ProjectorHost::projectors(cx)[0].screen.clone());
         assert_eq!(screen, second, "scene menu: {scene_menu}");
     }
+}
+
+#[test]
+fn a_projector_window_that_cannot_open_says_so_and_is_forgotten() {
+    let mut rig = rig();
+    rig.cx.update(|_, cx| {
+        let screen = ProjectorHost::screens(cx)[0].key.clone();
+        control::toggle(ProjectorSource::Canvas(PC), &screen, cx);
+        // What GPUI answers when the system refuses the window.
+        let id = ProjectorHost::projectors(cx)[0].id;
+        window_opened(id, &Err(std::io::Error::other("refused").into()), cx);
+    });
+    rig.watch();
+    assert_eq!(rig.showing(), []);
+    assert_eq!(rig.windows(), 1);
+    assert_eq!(rig.said(), [english(Key::ProjectorNotOpened)]);
+}
+
+#[test]
+fn a_projector_closed_by_the_system_is_forgotten_and_can_open_again() {
+    let mut rig = rig();
+    rig.open(ProjectorSource::Canvas(PC));
+    let window = rig.cx.cx.update(|cx| {
+        let main = rig.main;
+        cx.windows().into_iter().find(|window| *window != main)
+    });
+    // Alt+F4, or Close in the taskbar.
+    let mut projector = VisualTestContext::from_window(window.expect("the projector"), &rig.cx.cx);
+    assert!(projector.simulate_close());
+    projector.update(|window, _| window.remove_window());
+    rig.frames(2);
+    assert_eq!(rig.showing(), []);
+    assert_eq!(rig.windows(), 1);
+    assert_eq!(rig.said(), Vec::<String>::new(), "the user closed it");
+    rig.open(ProjectorSource::Canvas(PC));
+    assert_eq!(rig.showing(), [ProjectorSource::Canvas(PC)]);
+    assert_eq!(rig.windows(), 2);
 }
 
 #[test]

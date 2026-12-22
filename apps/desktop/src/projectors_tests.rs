@@ -4,6 +4,7 @@
 //! Drawn on the CPU over a capture that counts its calls; no window, no
 //! display, no device and no GPU is used.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,10 +14,14 @@ use openrecord_application::ports::capture::{
     CaptureError, PermissionKind, PermissionState, VideoCaptureConfig, VideoCaptureOpenResult,
     VideoCapturePort, VideoCaptureSourceDescriptor,
 };
+use openrecord_application::ports::compositor::{CompositorError, StingerMoment, StingerOverlay};
 use openrecord_application::ports::program::{PreviewStatus, ProgramPreview};
 use openrecord_application::ports::projector::ProjectorWindow;
 use openrecord_application::services::program_preview::PreviewPorts;
 use openrecord_application::services::source_status::SourceReconnects;
+use openrecord_application::services::studio::stingers::{
+    LoadedStinger, StingerLoader, StudioStingers,
+};
 use openrecord_application::ApplicationError;
 use openrecord_capture::ImageFileLoader;
 use openrecord_compositor::CpuPreviewRenderer;
@@ -25,7 +30,9 @@ use openrecord_domain::ids::{CanvasId, SceneId};
 use openrecord_domain::projector::{ProjectorId, ProjectorSource, Screen, ScreenBounds, ScreenKey};
 use openrecord_domain::source::SourceKind;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas, Transition};
-use openrecord_media_core::{MediaClock, SystemMediaClock};
+use openrecord_media_core::{
+    ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, Timestamp, VideoFrame,
+};
 use openrecord_ui::UiServices;
 
 use super::drawn_with;
@@ -37,6 +44,7 @@ const MOBILE: CanvasId = CanvasId::from_raw(2);
 const RED: [u8; 3] = [255, 0, 0];
 const GREEN: [u8; 3] = [0, 255, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
+const WHITE: [u8; 3] = [255, 255, 255];
 
 /// Counts every call; no scene here shows a capture.
 #[derive(Default)]
@@ -66,6 +74,35 @@ impl VideoCapturePort for CountedCapture {
         Err(CaptureError::InitializationFailed(
             "no capture in this test".to_owned(),
         ))
+    }
+}
+
+/// A stinger that covers the canvas in white, whatever the folder.
+struct WhiteStinger;
+
+impl StingerOverlay for WhiteStinger {
+    fn moment(&self, _: Timestamp, now: Timestamp) -> Result<StingerMoment, CompositorError> {
+        Ok(StingerMoment {
+            overlay: Some(VideoFrame::Cpu {
+                format: PixelFormat::Bgra8,
+                width: 1,
+                height: 1,
+                stride: 4,
+                data: Arc::from([255_u8; 4]),
+                color_space: ColorSpace::SRGB,
+                pts: now,
+            }),
+            incoming: true,
+        })
+    }
+}
+
+impl StingerLoader for WhiteStinger {
+    fn load(&self, _: &Path, _: FrameRate, _: Duration) -> Result<LoadedStinger, String> {
+        Ok(LoadedStinger {
+            overlay: Arc::new(Self),
+            frames: 20,
+        })
     }
 }
 
@@ -100,7 +137,12 @@ fn app(capture: &Arc<CountedCapture>) -> (UiServices, [SceneId; 3]) {
         renderer,
     };
     let view = ports(Arc::new(CpuPreviewRenderer::new()));
-    let services = crate::with_studio(services, view, Arc::clone(&clock), &media);
+    let mut services = crate::with_studio(services, view, Arc::clone(&clock), &media);
+    let studio = Arc::clone(services.studio.service.as_ref().unwrap());
+    services.studio.stingers = Some(Arc::new(StudioStingers::new(
+        studio,
+        Arc::new(WhiteStinger),
+    )));
     let renderer = Box::new(|| Arc::new(CpuPreviewRenderer::new()) as _);
     let services = drawn_with(services, clock, Box::new(ports), renderer, media);
     (services, made)
@@ -214,4 +256,33 @@ fn a_projector_draws_the_program_the_preview_or_its_scene() {
         assert!(feed.latest().is_none());
     }
     assert_eq!(capture.0.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_projector_plays_the_stinger_of_its_canvas() {
+    let capture = Arc::new(CountedCapture::default());
+    let (services, [_, green, _]) = app(&capture);
+    let studio = Arc::clone(services.studio.service.as_ref().unwrap());
+    studio.enter();
+    studio.pick_scene(CanvasTarget::Both, green).unwrap();
+    // One projector is open as the stinger is chosen, the other opens
+    // after.
+    let program = feed(&services, ProjectorSource::Canvas(PC));
+    program.start(192, 108);
+    wait_for(&*program, RED);
+    // Twenty seconds long, so that a loaded machine sees it play.
+    let stingers = services.studio.stingers.as_ref().unwrap();
+    stingers
+        .choose(
+            CanvasTarget::Both,
+            Path::new("stinger"),
+            FrameRate { num: 1, den: 1 },
+        )
+        .unwrap();
+    let mobile = feed(&services, ProjectorSource::Canvas(MOBILE));
+    mobile.start(108, 192);
+    wait_for(&*mobile, RED);
+    studio.transition(CanvasTarget::Both).unwrap();
+    wait_for(&*program, WHITE);
+    wait_for(&*mobile, WHITE);
 }
