@@ -101,6 +101,7 @@ mod recording;
 mod recovery;
 mod settings_backup;
 mod sound;
+mod stats;
 mod studio_wiring;
 
 use std::path::Path;
@@ -289,7 +290,7 @@ fn main() {
     services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
     // The Go Live control (ADR-0072): the enabled destinations of the
     // destination service, over the program pipeline.
-    let live = go_live(&mut services, program.outputs);
+    let live = go_live(&mut services, program.outputs, &audio);
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio);
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
@@ -447,12 +448,19 @@ fn routing_conditions(
 /// the Channels panel and the transport bar. Before a start the upload is
 /// checked, and it streams to the relay when one is on (ADR-0179), as
 /// [`upload_service`] keeps them.
-fn go_live(services: &mut UiServices, outputs: Arc<ProgramOutputs>) -> Arc<LiveService> {
+fn go_live(
+    services: &mut UiServices,
+    outputs: Arc<ProgramOutputs>,
+    audio: &Arc<sound::AppAudio>,
+) -> Arc<LiveService> {
     let streaming = Arc::new(StreamingService::new(
         Arc::new(RtmpTransport::new(RtmpConfig::default())),
         StreamingConfig::default(),
     ));
     services.stream_status = Arc::clone(&streaming) as _;
+    // The Stats panel's media figures, over these destinations, `audio`'s
+    // engine and the program pipeline (ADR-0267).
+    stats::with_media_meters(services, audio, &outputs);
     // Saved beside the destination list when it is the saved one.
     let upload_dir = (services.persistence == Persistence::Saved)
         .then(openrecord_storage::config_dir)
@@ -965,11 +973,15 @@ fn with_program_preview(mut services: UiServices) -> UiServices {
         images: Arc::new(ImageFileLoader::new()),
         renderer,
     };
-    let preview = Arc::new(program_preview(
-        Arc::clone(&services.scenes.service),
-        ports(preview::renderer(Arc::clone(&clock))),
-        &media,
-    ));
+    // Capture to preview, for the Stats panel (ADR-0267).
+    let preview = Arc::new(
+        program_preview(
+            Arc::clone(&services.scenes.service),
+            ports(preview::renderer(Arc::clone(&clock))),
+            &media,
+        )
+        .with_render_metrics(Arc::clone(stats::media_metrics()) as _, Arc::clone(&clock)),
+    );
     services.capture_targets = Arc::clone(&preview) as _;
     services.preview = preview;
     let program = ports(preview::renderer(Arc::clone(&clock)));
