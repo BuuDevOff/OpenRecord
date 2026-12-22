@@ -215,8 +215,9 @@ pub const CANNOT_PAUSE: &str = "This recording cannot be paused.";
 /// What a build records with: the source, the encoder and the container,
 /// chosen by the composition root.
 pub trait RecordingLauncher: Send + Sync {
-    /// What a recording will capture, or why nothing can be recorded. May
-    /// probe the hardware, so it is called once and remembered.
+    /// What a recording started now captures, or why nothing can be
+    /// recorded. The first call may probe the hardware; the later ones are
+    /// asked with each status, so they only read what is known.
     ///
     /// # Errors
     ///

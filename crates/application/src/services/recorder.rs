@@ -115,7 +115,8 @@ pub struct RecorderService {
     folder: Arc<dyn RecordingFolder>,
     /// The scene on air, for `{scene}`.
     scene: Option<Arc<dyn SceneOnAir>>,
-    setup: OnceLock<Result<String, String>>,
+    /// Why nothing can be recorded, when the first setup said so.
+    probed: OnceLock<Result<(), String>>,
     /// Shared with the thread that stops a recording that ended on its
     /// own.
     state: Arc<Mutex<State>>,
@@ -124,7 +125,7 @@ pub struct RecorderService {
 impl std::fmt::Debug for RecorderService {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RecorderService")
-            .field("setup", &self.setup.get())
+            .field("probed", &self.probed.get())
             .finish_non_exhaustive()
     }
 }
@@ -138,7 +139,7 @@ impl RecorderService {
             launcher,
             folder,
             scene: None,
-            setup: OnceLock::new(),
+            probed: OnceLock::new(),
             state: Arc::new(Mutex::new(State::Idle {
                 last: None,
                 problem: None,
@@ -154,9 +155,21 @@ impl RecorderService {
         self
     }
 
-    /// What the launcher records with, probed once.
-    fn setup(&self) -> &Result<String, String> {
-        self.setup.get_or_init(|| self.launcher.setup())
+    /// What the launcher records now. The first call probes, and a refusal
+    /// it gives holds from then on; after that the launcher is asked each
+    /// time, since the scene, its canvas and the encoder may change.
+    fn setup(&self) -> Result<String, String> {
+        let mut first = None;
+        let probed = self.probed.get_or_init(|| {
+            let setup = self.launcher.setup();
+            first = Some(setup.clone());
+            setup.map(drop)
+        });
+        match (first, probed) {
+            (Some(setup), _) => setup,
+            (None, Err(reason)) => Err(reason.clone()),
+            (None, Ok(())) => self.launcher.setup(),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -323,7 +336,7 @@ impl RecorderService {
 
 impl Recorder for RecorderService {
     fn status(&self) -> RecorderStatus {
-        // Probed before the lock, so a first, slow probe never holds it.
+        // Asked before the lock, so a first, slow probe never holds it.
         let setup = self.setup();
         let mut state = self.lock();
         if let State::Recording { run, .. } = &*state {
@@ -334,13 +347,11 @@ impl Recorder for RecorderService {
         match &*state {
             State::Idle { last, problem } => match setup {
                 Ok(setup) => RecorderStatus::Ready {
-                    setup: setup.clone(),
+                    setup,
                     last: last.clone(),
                     problem: problem.clone(),
                 },
-                Err(reason) => RecorderStatus::Unavailable {
-                    reason: reason.clone(),
-                },
+                Err(reason) => RecorderStatus::Unavailable { reason },
             },
             State::Starting { .. } => RecorderStatus::Starting,
             State::Recording { path, run } => RecorderStatus::Recording {
@@ -355,7 +366,7 @@ impl Recorder for RecorderService {
 
     fn start(&self) -> Result<PathBuf, RecorderError> {
         if let Err(reason) = self.setup() {
-            return Err(RecorderError::Unavailable(reason.clone()));
+            return Err(RecorderError::Unavailable(reason));
         }
         {
             let mut state = self.lock();
@@ -947,8 +958,8 @@ mod tests {
         );
     }
 
-    /// A launcher that says what it is given, and whose recordings stop
-    /// before their first picture.
+    /// A launcher whose sentence follows what it records, and whose
+    /// recordings stop before their first picture.
     struct Changing(Mutex<&'static str>);
 
     impl RecordingLauncher for Changing {
@@ -978,6 +989,19 @@ mod tests {
                 complete: false,
             })
         }
+    }
+
+    #[test]
+    fn the_setup_follows_the_scene_and_the_encoder() {
+        let launcher = Arc::new(Changing(Mutex::new("Primary display")));
+        let recorder = RecorderService::new(Arc::clone(&launcher) as _, folder());
+        let setup = || match recorder.status() {
+            RecorderStatus::Ready { setup, .. } => setup,
+            other => panic!("not ready: {other:?}"),
+        };
+        assert_eq!(setup(), "Primary display");
+        *launcher.0.lock().unwrap() = "The active scene";
+        assert_eq!(setup(), "The active scene");
     }
 
     #[test]
