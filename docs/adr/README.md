@@ -164,6 +164,7 @@ supersede an earlier one; we never edit history.
 | [0215](0215-plugin-host-interface-over-stdio.md) | The plugin host interface, a versioned protocol on standard input and output | proposed |
 | [0216](0216-upgrade-fixtures-soak-tests-and-the-hardware-test-plan.md) | Upgrade fixtures, soak and leak tests, and the hardware test plan | proposed |
 | [0219](0219-graceful-shutdown-crash-logs-safe-mode-and-telemetry-consent.md) | Graceful shutdown, redacted crash logs, safe mode and the telemetry consent | proposed |
+| [0220](0220-opt-in-adaptive-resource-policy.md) | An opt-in adaptive resource policy that never lowers a recording without leave | proposed |
 
 ## Writing a new ADR
 
