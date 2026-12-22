@@ -26,6 +26,7 @@ use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::views::production::ProductionView;
 use crate::views::routing_modes::{routing_mode, SessionRoutingMode};
+use crate::views::screen_reader;
 
 /// A tab of the mixer dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -196,8 +197,9 @@ pub(super) fn tabs(
 }
 
 /// What the open dock shows under its header: the strips, drawn from
-/// their cache unless they changed, or the patchbay.
-pub(super) fn content(view: &ProductionView, cx: &gpui::App) -> AnyElement {
+/// their cache unless they changed or `read`, a screen reader is
+/// attached (`views/screen_reader.rs`), or the patchbay.
+pub(super) fn content(view: &ProductionView, read: bool, cx: &gpui::App) -> AnyElement {
     match (view.mixer_dock.tab(), view.mixer_dock.patchbay()) {
         // The patchbay gives way in Simple mode as soon as the mode
         // changes; the strips are drawn until then.
@@ -207,11 +209,11 @@ pub(super) fn content(view: &ProductionView, cx: &gpui::App) -> AnyElement {
             .min_h(px(0.0))
             .child(patchbay.clone())
             .into_any_element(),
-        _ => view
-            .mixer
-            .clone()
-            .cached(StyleRefinement::default().w_full().flex_1().min_h(px(0.0)))
-            .into_any_element(),
+        _ => screen_reader::cached(
+            view.mixer.clone(),
+            StyleRefinement::default().w_full().flex_1().min_h(px(0.0)),
+            read,
+        ),
     }
 }
 

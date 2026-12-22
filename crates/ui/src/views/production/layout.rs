@@ -115,7 +115,7 @@ impl Parts {
             stage: workspace.stage_host.clone(),
             right: (shown && !layout.collapsed.right_rail)
                 .then(|| right_rail(view, palette, window, cx)),
-            mixer: shown.then(|| mixer::render(view, palette, cx)),
+            mixer: shown.then(|| mixer::render(view, palette, window, cx)),
             splitters: [part(Handle::Left), part(Handle::Right), part(Handle::Mixer)],
             palette: *palette,
             arranged: Rc::clone(&workspace.arranged),

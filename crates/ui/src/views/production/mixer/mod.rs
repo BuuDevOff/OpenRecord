@@ -32,7 +32,7 @@ mod rows;
 mod tests;
 mod trim;
 
-use gpui::{prelude::*, px, Context, Div, Role};
+use gpui::{prelude::*, px, Context, Div, Role, Window};
 use openrecord_application::ports::workspace::MixerDock;
 
 pub(super) use self::dock::DockTabs;
@@ -49,6 +49,7 @@ use crate::theme::Palette;
 pub(super) fn render(
     view: &ProductionView,
     palette: &Palette,
+    window: &Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     let layout = view.workspace.layout();
@@ -94,9 +95,10 @@ pub(super) fn render(
     } else {
         // Sized by the workspace; at its lowest the strips are cut rather
         // than pushing out of the panel.
+        let read = window.is_a11y_active();
         panel
             .min_h(px(0.0))
             .overflow_hidden()
-            .child(dock::content(view, cx))
+            .child(dock::content(view, read, cx))
     }
 }
