@@ -65,7 +65,7 @@ atomically, so a crash leaves the old or the new contents.
 | File | Holds | Personal data in it | Kept until | In a settings archive |
 |---|---|---|---|---|
 | `preferences.json` | Appearance, update check on or off, recordings folder, file name pattern, file splitting, canvases, shortcuts, disk space thresholds, virtual camera name, main window placement | The recordings folder's path | Changed or reset | Yes |
-| `workspace.json` | Layout of the Production tab | None | Changed or reset | Yes |
+| `workspace.json` | Layout of the Production tab, and where its panels' own windows were | The identifiers the system gives the displays those windows were on | Changed or reset | Yes |
 | `scene-collections/` (one file per collection, and `current`) | Scenes, sources, their filters and transitions | Source labels, which for a window source is the window's title; executable names and window classes; paths of image, video, slideshow and stinger files; the text of text sources | Deleted in the app, or reset | Yes |
 | `scenes.json` | The single scene file of older versions | As above | Left as it was after it is copied into `scene-collections/` once; Open Record does not delete it | Yes, while it exists |
 | `audio-routing.json` | Inputs, buses, tracks, effects, monitoring | Names the user gave to inputs; audio device identifiers and device name hints; executable names of captured applications; paths of audio files | Changed or reset | Yes |

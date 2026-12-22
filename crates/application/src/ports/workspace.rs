@@ -7,6 +7,7 @@
 //! changes what is saved. An adapter refuses to store or return a state
 //! that [`WorkspaceState::is_valid`] rejects.
 
+use super::panel_windows::PanelWindows;
 use crate::errors::ApplicationError;
 
 /// The most layouts the user can save.
@@ -206,6 +207,25 @@ pub trait WorkspaceStore: Send + Sync {
     /// Save `state`, replacing the saved one. Fails without changing
     /// anything when `state` is not valid.
     fn save(&self, state: &WorkspaceState) -> Result<(), ApplicationError>;
+
+    /// The windows of the panels that left the main window (ADR-0315), as
+    /// last saved: none by default. Answers from memory, like
+    /// [`WorkspaceStore::load`]. A store that does not keep them reads as
+    /// none.
+    fn panel_windows(&self) -> Result<PanelWindows, ApplicationError> {
+        Ok(PanelWindows::default())
+    }
+
+    /// Keep `windows`, replacing those saved; the state of
+    /// [`WorkspaceStore::save`] stays as it was. Call it from a background
+    /// executor too. Fails without changing anything when the store does
+    /// not keep them.
+    fn save_panel_windows(&self, windows: &PanelWindows) -> Result<(), ApplicationError> {
+        let _ = windows;
+        Err(ApplicationError::NotImplemented(
+            "this workspace store does not keep the panels' windows",
+        ))
+    }
 }
 
 #[cfg(test)]

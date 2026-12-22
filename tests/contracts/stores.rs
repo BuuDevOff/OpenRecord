@@ -18,8 +18,10 @@ use std::sync::Arc;
 
 use openrecord_application::ports::audio_routing::AudioRoutingRepository;
 use openrecord_application::ports::destinations::DestinationRepository;
+use openrecord_application::ports::panel_windows::{PanelKind, PanelWindows};
 use openrecord_application::ports::preferences::{
     AppearancePreferences, AppearanceTheme, BackdropMaterial, DiskSpaceLimits, PreferencesStore,
+    WindowPlacement,
 };
 use openrecord_application::ports::scenes::{SceneCollectionRepository, SceneDocument};
 use openrecord_application::ports::workspace::{
@@ -249,8 +251,28 @@ pub fn workspace(open: &dyn Fn() -> Arc<dyn WorkspaceStore>) {
         state,
         "a refused state changed the saved one"
     );
+    // The panels' windows are kept apart: neither save changes the other.
+    assert_eq!(store.panel_windows().unwrap(), PanelWindows::default());
+    let mut windows = PanelWindows::default();
+    assert!(windows.place(
+        PanelKind::Chat,
+        WindowPlacement {
+            x: 10,
+            y: 20,
+            width: 360,
+            height: 640,
+            maximized: false,
+            display: None,
+        }
+    ));
+    store.save_panel_windows(&windows).unwrap();
+    assert_eq!(store.load().unwrap(), state);
+    store.save(&state).unwrap();
+    assert_eq!(store.panel_windows().unwrap(), windows);
     drop(store);
-    assert_eq!(open().load().unwrap(), state, "kept after a reopen");
+    let reopened = open();
+    assert_eq!(reopened.load().unwrap(), state, "kept after a reopen");
+    assert_eq!(reopened.panel_windows().unwrap(), windows);
 }
 
 // ------------------------------------------------------------ audio routing

@@ -2,7 +2,8 @@
 //! [`WORKSPACE_FILE`] in [`crate::paths::config_dir`] (ADR-0041).
 //!
 //! The file holds the current layout, at most eight saved layouts and the
-//! display settings (how much the interface moves). Losing it costs the
+//! display settings (how much the interface moves), and the windows of the
+//! panels that left the main window (ADR-0315). Losing it costs the
 //! user a few drags, so it is handled more lightly than the destination
 //! list (ADR-0014):
 //!
@@ -23,12 +24,12 @@
 //! [`WorkspaceStore::save`] from a background executor. Errors never carry
 //! the file's path, which holds the user's name.
 //!
-//! Format, version 2:
+//! Format, version 3:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.workspace",
-//!   "version": 2,
+//!   "version": 3,
 //!   "layout": {
 //!     "left_rail": 232,
 //!     "right_rail": 296,
@@ -38,13 +39,21 @@
 //!     "preview_only": false
 //!   },
 //!   "saved": [ { "name": "Streaming", "layout": { "...": "as above" } } ],
-//!   "display": { "motion": "full" }
+//!   "display": { "motion": "full" },
+//!   "panels": [ {
+//!     "panel": "chat", "open": true,
+//!     "x": 100, "y": 80, "width": 360, "height": 640,
+//!     "maximized": false, "display": "an identifier, or null"
+//!   } ]
 //! }
 //! ```
 //!
 //! `mixer_dock` is `"bottom"` or `"right"`; `motion` is `"full"` or
 //! `"reduced"`. Version 1 is the same with an empty `display`, which reads
 //! as full motion; it is read and rewritten as version 2 by the next save.
+//! `panel` is a [`PanelKind::id`]; `panels` came with version 3, which is
+//! written only once a panel has left the main window, so that an older
+//! build still reads the layout of a user who never moved one.
 //! Unknown fields are ignored when reading and lost when the file is
 //! written again: a change that adds a field must therefore raise
 //! `version`.
@@ -56,6 +65,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use openrecord_application::errors::ApplicationError;
+use openrecord_application::ports::panel_windows::{PanelKind, PanelWindow, PanelWindows};
+use openrecord_application::ports::preferences::WindowPlacement;
 use openrecord_application::ports::workspace::{
     CollapsedPanels, DisplayPreferences, MixerDock, Motion, SavedLayout, WorkspaceLayout,
     WorkspaceState, WorkspaceStore,
@@ -70,8 +81,11 @@ pub const WORKSPACE_FILE: &str = "workspace.json";
 
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.workspace";
-/// The version this build writes, and the newest it reads.
-const VERSION: u64 = 2;
+/// The newest version this build reads, written once a panel has left the
+/// main window.
+const VERSION: u64 = 3;
+/// The version written while no panel ever did.
+const VERSION_WITHOUT_PANELS: u64 = 2;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -122,7 +136,14 @@ pub struct OpenedWorkspace {
 /// The workspace state, kept in a JSON file.
 pub struct JsonWorkspaceStore {
     path: PathBuf,
-    state: Mutex<WorkspaceState>,
+    kept: Mutex<Kept>,
+}
+
+/// What the file holds.
+#[derive(Debug, Clone, Default)]
+struct Kept {
+    state: WorkspaceState,
+    panels: PanelWindows,
 }
 
 impl fmt::Debug for JsonWorkspaceStore {
@@ -136,35 +157,50 @@ impl JsonWorkspaceStore {
     /// what happens to a missing, corrupt or other-version file.
     pub fn open(path: impl AsRef<Path>) -> Result<OpenedWorkspace, WorkspaceFileError> {
         let path = std::path::absolute(path.as_ref()).map_err(WorkspaceFileError::Path)?;
-        let (state, unread) = match fs::read(&path) {
+        let (kept, unread) = match fs::read(&path) {
             Ok(bytes) => match decode(&bytes) {
-                Ok(state) => (state, None),
-                Err(unread) => (WorkspaceState::default(), Some(unread)),
+                Ok(kept) => (kept, None),
+                Err(unread) => (Kept::default(), Some(unread)),
             },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                (WorkspaceState::default(), None)
-            }
-            Err(_) => (WorkspaceState::default(), Some(Unread::Inaccessible)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (Kept::default(), None),
+            Err(_) => (Kept::default(), Some(Unread::Inaccessible)),
         };
         Ok(OpenedWorkspace {
             store: Self {
                 path,
-                state: Mutex::new(state),
+                kept: Mutex::new(kept),
             },
             unread,
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, WorkspaceState> {
+    fn lock(&self) -> MutexGuard<'_, Kept> {
         // Memory changes only after a successful write, so a panic while
         // the lock was held left memory consistent with the file.
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Write what `change` makes of what is kept, then keep it. The lock is
+    /// held throughout, so a save of the layout and one of the panels'
+    /// windows never undo each other.
+    fn write(&self, change: impl FnOnce(&mut Kept)) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        let mut next = current.clone();
+        change(&mut next);
+        let failed = |error: io::Error| {
+            ApplicationError::Adapter(format!("cannot write the workspace file: {error}"))
+        };
+        let bytes = encode(&next).map_err(|error| failed(io::Error::other(error)))?;
+        create_private_dir_all(parent_dir(&self.path)).map_err(failed)?;
+        write_atomic(&self.path, &bytes).map_err(failed)?;
+        *current = next;
+        Ok(())
     }
 }
 
 impl WorkspaceStore for JsonWorkspaceStore {
     fn load(&self) -> Result<WorkspaceState, ApplicationError> {
-        Ok(self.lock().clone())
+        Ok(self.lock().state.clone())
     }
 
     fn save(&self, state: &WorkspaceState) -> Result<(), ApplicationError> {
@@ -173,15 +209,15 @@ impl WorkspaceStore for JsonWorkspaceStore {
                 "the workspace state is not valid".to_owned(),
             ));
         }
-        let mut current = self.lock();
-        let failed = |error: io::Error| {
-            ApplicationError::Adapter(format!("cannot write the workspace file: {error}"))
-        };
-        let bytes = encode(state).map_err(|error| failed(io::Error::other(error)))?;
-        create_private_dir_all(parent_dir(&self.path)).map_err(failed)?;
-        write_atomic(&self.path, &bytes).map_err(failed)?;
-        current.clone_from(state);
-        Ok(())
+        self.write(|kept| kept.state.clone_from(state))
+    }
+
+    fn panel_windows(&self) -> Result<PanelWindows, ApplicationError> {
+        Ok(self.lock().panels.clone())
+    }
+
+    fn save_panel_windows(&self, windows: &PanelWindows) -> Result<(), ApplicationError> {
+        self.write(|kept| kept.panels.clone_from(windows))
     }
 }
 
@@ -201,6 +237,21 @@ struct File {
     saved: Vec<StoredSaved>,
     #[serde(default)]
     display: StoredDisplay,
+    /// The panels' windows. None before version 3.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    panels: Vec<StoredPanel>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredPanel {
+    panel: String,
+    open: bool,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    maximized: bool,
+    display: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -234,7 +285,7 @@ struct StoredDisplay {
     motion: Option<String>,
 }
 
-fn decode(bytes: &[u8]) -> Result<WorkspaceState, Unread> {
+fn decode(bytes: &[u8]) -> Result<Kept, Unread> {
     let envelope: Envelope = serde_json::from_slice(bytes).map_err(|_| Unread::Corrupt)?;
     if envelope.format != FORMAT {
         return Err(Unread::Corrupt);
@@ -266,7 +317,30 @@ fn decode(bytes: &[u8]) -> Result<WorkspaceState, Unread> {
     if !state.is_valid() {
         return Err(Unread::Corrupt);
     }
-    Ok(state)
+    // A panel this build does not have is left out, not a reason to lose
+    // the layout.
+    let panels = file
+        .panels
+        .into_iter()
+        .filter_map(|stored| {
+            Some(PanelWindow {
+                panel: PanelKind::from_id(&stored.panel)?,
+                open: stored.open,
+                placement: WindowPlacement {
+                    x: stored.x,
+                    y: stored.y,
+                    width: stored.width,
+                    height: stored.height,
+                    maximized: stored.maximized,
+                    display: stored.display,
+                },
+            })
+        })
+        .collect();
+    Ok(Kept {
+        state,
+        panels: PanelWindows::new(panels).ok_or(Unread::Corrupt)?,
+    })
 }
 
 fn layout_from(stored: &StoredLayout) -> Result<WorkspaceLayout, Unread> {
@@ -309,10 +383,28 @@ fn stored(layout: &WorkspaceLayout) -> StoredLayout {
 }
 
 /// Serialise the state: pretty-printed, with a final newline.
-fn encode(state: &WorkspaceState) -> serde_json::Result<Vec<u8>> {
+fn encode(Kept { state, panels }: &Kept) -> serde_json::Result<Vec<u8>> {
+    let panels: Vec<StoredPanel> = panels
+        .all()
+        .iter()
+        .map(|window| StoredPanel {
+            panel: window.panel.id().to_owned(),
+            open: window.open,
+            x: window.placement.x,
+            y: window.placement.y,
+            width: window.placement.width,
+            height: window.placement.height,
+            maximized: window.placement.maximized,
+            display: window.placement.display.clone(),
+        })
+        .collect();
     let file = File {
         format: FORMAT.to_owned(),
-        version: VERSION,
+        version: if panels.is_empty() {
+            VERSION_WITHOUT_PANELS
+        } else {
+            VERSION
+        },
         layout: stored(&state.layout),
         saved: state
             .saved
@@ -331,6 +423,7 @@ fn encode(state: &WorkspaceState) -> serde_json::Result<Vec<u8>> {
                 .to_owned(),
             ),
         },
+        panels,
     };
     let mut bytes = serde_json::to_vec_pretty(&file)?;
     bytes.push(b'\n');
@@ -423,6 +516,67 @@ mod tests {
         assert_eq!(open(&path).load().unwrap(), WorkspaceState::default());
     }
 
+    fn chat_window(open: bool) -> PanelWindows {
+        PanelWindows::new(vec![PanelWindow {
+            panel: PanelKind::Chat,
+            open,
+            placement: WindowPlacement {
+                x: -1_900,
+                y: 40,
+                width: 360,
+                height: 700,
+                maximized: false,
+                display: Some("1111-2222".to_owned()),
+            },
+        }])
+        .expect("one window")
+    }
+
+    #[test]
+    fn the_panels_windows_are_kept_beside_the_layout_and_neither_save_undoes_the_other() {
+        let dir = TempDir::new("workspace-panels");
+        let path = dir.path().join(WORKSPACE_FILE);
+        let store = open(&path);
+        assert_eq!(store.panel_windows().unwrap(), PanelWindows::default());
+        store.save(&sample()).unwrap();
+        store.save_panel_windows(&chat_window(true)).unwrap();
+        assert_eq!(store.load().unwrap(), sample());
+        store.save(&WorkspaceState::default()).unwrap();
+        assert_eq!(store.panel_windows().unwrap(), chat_window(true));
+        drop(store);
+
+        let store = open(&path);
+        assert_eq!(store.load().unwrap(), WorkspaceState::default());
+        assert_eq!(store.panel_windows().unwrap(), chat_window(true));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"version\": 3"), "{text}");
+        assert!(text.contains("\"panel\": \"chat\""), "{text}");
+        store.save_panel_windows(&chat_window(false)).unwrap();
+        drop(store);
+        assert_eq!(open(&path).panel_windows().unwrap(), chat_window(false));
+    }
+
+    #[test]
+    fn a_panel_of_another_build_is_left_out_and_a_bad_place_is_corrupt() {
+        let file = |panel: &str, width: i32| {
+            format!(
+                r#"{{"format":"openrecord.workspace","version":3,"layout":{{"left_rail":240,"right_rail":296,"mixer":160,"collapsed":{{"left_rail":false,"right_rail":false,"mixer":false}},"mixer_dock":"bottom","preview_only":false}},"panels":[{{"panel":"{panel}","open":true,"x":0,"y":0,"width":{width},"height":300,"maximized":false,"display":null}}]}}"#
+            )
+        };
+        let dir = TempDir::new("workspace-panels-read");
+        let path = dir.path().join(WORKSPACE_FILE);
+        fs::write(&path, file("timeline", 300)).unwrap();
+        let store = open(&path);
+        assert_eq!(store.load().unwrap().layout.left_rail, 240);
+        assert_eq!(store.panel_windows().unwrap(), PanelWindows::default());
+
+        fs::write(&path, file("chat", 300)).unwrap();
+        assert_eq!(open(&path).panel_windows().unwrap().all().len(), 1);
+        fs::write(&path, file("chat", 0)).unwrap();
+        let opened = JsonWorkspaceStore::open(&path).unwrap();
+        assert_eq!(opened.unread, Some(Unread::Corrupt));
+    }
+
     #[test]
     fn a_version_1_file_reads_with_full_motion_and_is_rewritten_as_version_2() {
         let dir = TempDir::new("workspace-version-1");
@@ -477,8 +631,8 @@ mod tests {
     fn an_unknown_version_reads_as_the_defaults_and_is_kept_until_the_next_save() {
         unread_until_saved(
             "workspace-newer",
-            br#"{"format":"openrecord.workspace","version":3,"layout":{}}"#,
-            Unread::OtherVersion(3),
+            br#"{"format":"openrecord.workspace","version":4,"layout":{}}"#,
+            Unread::OtherVersion(4),
         );
         unread_until_saved(
             "workspace-older",

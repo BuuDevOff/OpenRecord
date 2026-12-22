@@ -27,6 +27,7 @@ pub mod notifications;
 pub mod oauth;
 pub mod packet_store;
 pub mod platform;
+pub mod panel_windows;
 pub mod plugin_host;
 pub mod plugin_process;
 pub mod plugins;

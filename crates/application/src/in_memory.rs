@@ -615,6 +615,7 @@ impl PreferencesStore for InMemoryPreferencesStore {
 pub struct InMemoryWorkspaceStore {
     state: Mutex<crate::ports::workspace::WorkspaceState>,
     saves: AtomicU64,
+    panels: Mutex<crate::ports::panel_windows::PanelWindows>,
 }
 
 impl InMemoryWorkspaceStore {
@@ -623,7 +624,7 @@ impl InMemoryWorkspaceStore {
     pub fn with(state: crate::ports::workspace::WorkspaceState) -> Self {
         Self {
             state: Mutex::new(state),
-            saves: AtomicU64::new(0),
+            ..Self::default()
         }
     }
 
@@ -649,6 +650,23 @@ impl crate::ports::workspace::WorkspaceStore for InMemoryWorkspaceStore {
         }
         *self.state.lock().map_err(|_| poisoned())? = state.clone();
         self.saves.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn panel_windows(
+        &self,
+    ) -> Result<crate::ports::panel_windows::PanelWindows, ApplicationError> {
+        Ok(self.panels.lock().map_err(|_| poisoned())?.clone())
+    }
+
+    fn save_panel_windows(
+        &self,
+        windows: &crate::ports::panel_windows::PanelWindows,
+    ) -> Result<(), ApplicationError> {
+        self.panels
+            .lock()
+            .map_err(|_| poisoned())?
+            .clone_from(windows);
         Ok(())
     }
 }
