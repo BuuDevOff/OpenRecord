@@ -16,6 +16,9 @@
 //! - **Secrets.** The stream key and the server URL path never reach a
 //!   log, an error or `Debug` output; only `scheme://host:port` does.
 //!
+//! The [`chat`] module reads platforms' chats: Twitch anonymously over
+//! IRC with TLS (ADR-0214).
+//!
 //! The [`provider_metadata`] module builds the requests that set a
 //! stream's title and category through a platform's API (ADR-0190); it
 //! sends nothing by itself.
@@ -30,6 +33,7 @@
 
 mod amf0;
 mod av1;
+pub mod chat;
 mod chunk;
 mod connection;
 mod endpoint;
