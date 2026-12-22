@@ -192,7 +192,9 @@ pub struct Row {
     /// Whether Convert to MP4 is offered: a finished fragmented MP4.
     pub convertible: bool,
     /// Whether Export stems is offered: a finished MP4, QuickTime or
-    /// Matroska file with an audio track.
+    /// Matroska file with an audio track, or whose tracks the scan does
+    /// not read (classic MP4 and QuickTime, ADR-0264): the export reads
+    /// them, and says so when none has sound.
     pub exportable: bool,
     /// Whether it is being recorded.
     pub recording: bool,
@@ -590,6 +592,7 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
     if let Some(container) = entry.container {
         details.push(container_label(container, language).to_owned());
     }
+    let tracks_unread = entry.video_tracks == 0 && entry.audio_tracks == 0;
     Row {
         path: entry.path.clone(),
         name: entry.name.clone().into(),
@@ -598,11 +601,11 @@ pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
         convertible: entry.container == Some(Container::FMp4)
             && entry.state == LibraryState::Complete,
         exportable: entry.state == LibraryState::Complete
-            && entry.audio_tracks > 0
-            && matches!(
-                entry.container,
-                Some(Container::FMp4 | Container::Mp4 | Container::Mov | Container::Mkv)
-            ),
+            && match entry.container {
+                Some(Container::Mp4 | Container::Mov) => entry.audio_tracks > 0 || tracks_unread,
+                Some(Container::FMp4 | Container::Mkv) => entry.audio_tracks > 0,
+                _ => false,
+            },
         recording: entry.state == LibraryState::Recording,
     }
 }
@@ -1013,6 +1016,23 @@ mod tests {
                 row(&recording, now(), Language::English).exportable,
                 offered,
                 "{state:?} {container:?} {audio}"
+            );
+        }
+        // As the library lists a recording finished in place (ADR-0264):
+        // whole, its tracks not read.
+        for (state, container, offered) in [
+            (LibraryState::Complete, Container::Mp4, true),
+            (LibraryState::Complete, Container::Mov, true),
+            (LibraryState::Complete, Container::FMp4, false),
+            (LibraryState::Interrupted, Container::Mov, false),
+        ] {
+            let mut unread = entry("Clip", state, container);
+            (unread.video_tracks, unread.audio_tracks) = (0, 0);
+            unread.codecs.clear();
+            assert_eq!(
+                row(&unread, now(), Language::English).exportable,
+                offered,
+                "{state:?} {container:?}, tracks not read"
             );
         }
     }
