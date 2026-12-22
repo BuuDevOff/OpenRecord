@@ -218,6 +218,54 @@ fn the_first_letter_says_which_way_a_line_reads() {
 }
 
 #[test]
+fn a_missing_glyph_comes_from_a_face_of_the_same_look() {
+    use resvg::usvg::fontdb;
+
+    if rasterizer().is_none() {
+        return;
+    }
+    // One installed font that has the letter, four times: the text's own
+    // face, then a bold, an italic and a regular one to fall back to.
+    let installed = super::system_fonts();
+    let query = |weight| fontdb::Query {
+        families: &[fontdb::Family::Name("Segoe UI"), fontdb::Family::SansSerif],
+        weight,
+        ..fontdb::Query::default()
+    };
+    let Some(id) = installed.query(&query(fontdb::Weight::NORMAL)) else {
+        eprintln!("no sans-serif font: the fallback is not checked here");
+        return;
+    };
+    let face = installed.face(id).expect("just found").clone();
+    let mut fonts = fontdb::Database::new();
+    let mut add = |weight, style| {
+        fonts.push_face_info(fontdb::FaceInfo {
+            weight,
+            style,
+            ..face.clone()
+        })
+    };
+    let own = add(fontdb::Weight::NORMAL, fontdb::Style::Normal);
+    let bold = add(fontdb::Weight::BOLD, fontdb::Style::Normal);
+    let italic = add(fontdb::Weight::NORMAL, fontdb::Style::Italic);
+    let regular = add(fontdb::Weight::NORMAL, fontdb::Style::Normal);
+    let mut fonts = std::sync::Arc::new(fonts);
+    let fallback = super::same_look_fallback();
+    assert_eq!(fallback('A', &[own], &mut fonts), Some(regular));
+    // None left of that look: the first that has the letter.
+    assert_eq!(fallback('A', &[own, regular], &mut fonts), Some(bold));
+    assert_eq!(
+        fallback('A', &[own, regular, bold], &mut fonts),
+        Some(italic)
+    );
+    assert_eq!(
+        fallback('A', &[own, regular, bold, italic], &mut fonts),
+        None
+    );
+    assert_eq!(fallback('\u{10FFFF}', &[own], &mut fonts), None);
+}
+
+#[test]
 fn coverage_grows_with_the_square_of_the_size() {
     let Some(text) = rasterizer() else { return };
     let small = draw(text, &layout("Open Record", 32, 0xFFFF_FFFF));

@@ -17,7 +17,8 @@
 //!
 //! A line whose first letter is of a right-to-left script is laid out
 //! right to left ([`directed`]): `usvg` takes every line as a
-//! left-to-right one otherwise.
+//! left-to-right one otherwise. A glyph the first family lacks comes from
+//! an installed face of the same weight and style if one has it.
 //!
 //! The frame is RGBA8 with straight alpha, as still images are, and
 //! transparent where there is no ink. The text is the user's content: it
@@ -30,7 +31,7 @@ use openrecord_application::ports::text::{TextLayout, TextRasterizer};
 use openrecord_domain::source::TextAlign;
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
 use resvg::tiny_skia::{Pixmap, Transform};
-use resvg::usvg::{fontdb, Node, Options, Tree};
+use resvg::usvg::{fontdb, FallbackSelectionFn, FontResolver, Node, Options, Tree};
 
 /// Largest frame side, as the compositors accept.
 pub const MAX_TEXT_SIDE: u32 = 16_384;
@@ -78,10 +79,40 @@ impl SystemFontText {
     fn parse(svg: &str, fonts: &Arc<fontdb::Database>) -> Result<Tree, String> {
         let options = Options {
             fontdb: Arc::clone(fonts),
+            font_resolver: FontResolver {
+                select_fallback: same_look_fallback(),
+                ..FontResolver::default()
+            },
             ..Options::default()
         };
         Tree::from_str(svg, &options).map_err(|_| CANNOT_DRAW.to_owned())
     }
+}
+
+/// The installed face to draw a character the font of a text lacks with:
+/// the first one that has it of the weight, style and width asked for,
+/// else the first one that has it. `usvg`'s own choice is the first
+/// installed face that has it, bold, light or italic alike.
+fn same_look_fallback() -> FallbackSelectionFn<'static> {
+    let any = FontResolver::default_fallback_selector();
+    Box::new(move |c, used, fonts| {
+        let look = |id: fontdb::ID, fonts: &fontdb::Database| {
+            fonts
+                .face(id)
+                .map(|face| (face.weight, face.style, face.stretch))
+        };
+        let wanted = look(*used.first()?, fonts);
+        let mut passed = used.to_vec();
+        let mut first = None;
+        while let Some(found) = any(c, &passed, fonts) {
+            if look(found, fonts) == wanted {
+                return Some(found);
+            }
+            first = first.or(Some(found));
+            passed.push(found);
+        }
+        first
+    })
 }
 
 const CANNOT_DRAW: &str = "The text could not be drawn.";
