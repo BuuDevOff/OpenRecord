@@ -778,6 +778,11 @@ the encoder under the load of a running capture.
 
 ### Audio with 1, 2, 6, 8 and 16 tracks: engine, taps, encoders, latency
 
+Latency per path against the latency planners, the threaded engine,
+effect chains, and encoding overhead and memory with one encoder thread
+per track (Media Foundation's own memory included) are measured in
+[`benchmarks/audio-tracks.md`](benchmarks/audio-tracks.md).
+
 AMD Ryzen 7 7800X3D, Windows 11 Pro 10.0.26300, rustc 1.100.1, release
 builds, 2026-12-22. Other builds and tests shared the machine: an
 earlier run of the same benchmarks during heavy compilation was up to
