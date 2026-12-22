@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 16:
+//! Format, version 17:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 16,
+//!   "version": 17,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -94,10 +94,21 @@
 //!     "height": 900,
 //!     "maximized": false,
 //!     "display": "6f1c2a4e-0b7d-4c1e-9a52-3d8e7f6a1b20"
+//!   },
+//!   "adaptive_policy": {
+//!     "enabled": true,
+//!     "may_lower_recording": false,
+//!     "stream_floor_percent": 50
 //!   }
 //! }
 //! ```
 //!
+//! `adaptive_policy` is the opt-in adaptive resource policy (ADR-0220):
+//! whether it acts, whether it may lower a recording that shares the
+//! stream's encoder, and the lowest share of the stream's bitrate it may
+//! go down to, 25 to 100; it is `null` while the user has not changed it
+//! (off). A floor out of bounds makes the file corrupt. Version 16 is the
+//! same without it, which then reads as `null`.
 //! `window` is where the main window was when it last moved or changed
 //! size (ADR-0206): its restored bounds in logical pixels in the
 //! desktop's coordinates, whether it was maximized and the identifier of
@@ -137,7 +148,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 16. Every field is read
+//! versions are read and rewritten as version 17. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -181,10 +192,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{
-    is_valid_auto_remux, is_valid_recordings_folder, AppearancePreferences, AppearanceTheme,
-    AudioRoutingMode, BackdropMaterial, DiskSpaceLimits, DisplaySettings, FileSplitting,
-    HotkeyOverrides, MotionChoice, PreferencesStore, PreviewDetail, ReplayPreferences,
-    WindowPlacement,
+    is_valid_auto_remux, is_valid_recordings_folder, AdaptivePolicyPreferences,
+    AppearancePreferences, AppearanceTheme, AudioRoutingMode, BackdropMaterial, DiskSpaceLimits,
+    DisplaySettings, FileSplitting, HotkeyOverrides, MotionChoice, PreferencesStore, PreviewDetail,
+    ReplayPreferences, WindowPlacement,
 };
 use openrecord_application::ports::recorder::{
     RecordedCanvases, RecordedTracks, RecordingContainer, RecordingSelection,
@@ -206,7 +217,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 16;
+const VERSION: u64 = 17;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -286,6 +297,7 @@ struct Saved {
     file_splitting: Option<FileSplitting>,
     recording_selection: Option<RecordingSelection>,
     window: Option<WindowPlacement>,
+    adaptive: Option<AdaptivePolicyPreferences>,
 }
 
 impl Default for Saved {
@@ -307,6 +319,7 @@ impl Default for Saved {
             file_splitting: None,
             recording_selection: None,
             window: None,
+            adaptive: None,
         }
     }
 }
@@ -669,6 +682,27 @@ impl PreferencesStore for JsonPreferencesStore {
         };
         self.write(&mut current, next)
     }
+
+    fn adaptive_policy(&self) -> Result<Option<AdaptivePolicyPreferences>, ApplicationError> {
+        Ok(self.lock().adaptive)
+    }
+
+    fn save_adaptive_policy(
+        &self,
+        policy: AdaptivePolicyPreferences,
+    ) -> Result<(), ApplicationError> {
+        if !policy.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the stream's lowest bitrate share is out of bounds".to_owned(),
+            ));
+        }
+        let mut current = self.lock();
+        let next = Saved {
+            adaptive: Some(policy),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
 }
 
 /// Why a file could not be read.
@@ -695,8 +729,9 @@ struct Envelope {
 /// `audio_routing_mode`, versions 1 to 10 no `recording_container`,
 /// `replay_buffer` or `auto_remux`, versions 1 to 11 no `display`,
 /// versions 1 to 12 no `hotkeys`, versions 1 to 13 no
-/// `file_splitting`, versions 1 to 14 no `recording_selection`
-/// and versions 1 to 15 no `window`.
+/// `file_splitting`, versions 1 to 14 no `recording_selection`,
+/// versions 1 to 15 no `window` and versions 1 to 16 no
+/// `adaptive_policy`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -748,6 +783,17 @@ struct File {
     /// Missing before version 16: never moved.
     #[serde(default)]
     window: Option<StoredWindow>,
+    /// Missing before version 17: off.
+    #[serde(default)]
+    adaptive_policy: Option<StoredAdaptive>,
+}
+
+/// The adaptive resource policy (ADR-0220).
+#[derive(Serialize, Deserialize)]
+struct StoredAdaptive {
+    enabled: bool,
+    may_lower_recording: bool,
+    stream_floor_percent: u8,
 }
 
 /// Where the main window was (ADR-0206).
@@ -969,6 +1015,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         return Err(DecodeError::Corrupt);
     }
     Ok(Saved {
+        adaptive: decode_adaptive(file.adaptive_policy.as_ref())?,
         window: file.window.map(decode_window).transpose()?,
         recording_selection: file.selection.as_ref().map(decode_selection).transpose()?,
         file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
@@ -1148,6 +1195,25 @@ fn decode_hotkeys(stored: &BTreeMap<String, String>) -> Result<HotkeyOverrides, 
     }
 }
 
+/// The adaptive policy kept, if any (ADR-0220).
+fn decode_adaptive(
+    stored: Option<&StoredAdaptive>,
+) -> Result<Option<AdaptivePolicyPreferences>, DecodeError> {
+    let Some(stored) = stored else {
+        return Ok(None);
+    };
+    let policy = AdaptivePolicyPreferences {
+        enabled: stored.enabled,
+        may_lower_recording: stored.may_lower_recording,
+        stream_floor_percent: stored.stream_floor_percent,
+    };
+    if policy.is_valid() {
+        Ok(Some(policy))
+    } else {
+        Err(DecodeError::Corrupt)
+    }
+}
+
 fn decode_window(stored: StoredWindow) -> Result<WindowPlacement, DecodeError> {
     let window = WindowPlacement {
         x: stored.x,
@@ -1270,6 +1336,11 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
             maximized: window.maximized,
             display: window.display.clone(),
         }),
+        adaptive_policy: saved.adaptive.map(|policy| StoredAdaptive {
+            enabled: policy.enabled,
+            may_lower_recording: policy.may_lower_recording,
+            stream_floor_percent: policy.stream_floor_percent,
+        }),
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -1325,7 +1396,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 16";
+    const CURRENT_VERSION: &str = "\"version\": 17";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
@@ -2763,6 +2834,79 @@ mod tests {
             let aside = opened.set_aside.expect("set aside");
             assert_eq!(fs::read(&aside).unwrap(), bytes.as_bytes(), "{field}");
             assert_eq!(opened.store.window_placement().unwrap(), None, "{field}");
+        }
+    }
+
+    #[test]
+    fn a_version_16_file_reads_with_the_adaptive_policy_off_and_keeps_the_rest() {
+        let dir = TempDir::new("prefs-v16");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":16,"check_for_updates":false,"window":{"x":0,"y":0,"width":960,"height":600,"maximized":false,"display":null}}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert_eq!(store.adaptive_policy().unwrap(), None);
+        let chosen = AdaptivePolicyPreferences {
+            enabled: true,
+            may_lower_recording: false,
+            stream_floor_percent: 60,
+        };
+        store.save_adaptive_policy(chosen).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.adaptive_policy().unwrap(), Some(chosen));
+        assert!(!store.checks_for_updates().unwrap());
+        assert_eq!(
+            store.window_placement().unwrap().map(|w| w.width),
+            Some(960)
+        );
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(CURRENT_VERSION), "{text}");
+        assert!(text.contains("\"may_lower_recording\": false"), "{text}");
+        assert!(text.contains("\"stream_floor_percent\": 60"), "{text}");
+    }
+
+    #[test]
+    fn an_adaptive_floor_out_of_bounds_is_refused_and_changes_nothing() {
+        let dir = TempDir::new("prefs-adaptive-refused");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let store = open(&path);
+        let chosen = AdaptivePolicyPreferences {
+            enabled: true,
+            ..AdaptivePolicyPreferences::DEFAULT
+        };
+        store.save_adaptive_policy(chosen).unwrap();
+        let before = fs::read(&path).unwrap();
+        let bad = AdaptivePolicyPreferences {
+            stream_floor_percent: 20,
+            ..chosen
+        };
+        assert!(store.save_adaptive_policy(bad).is_err());
+        assert_eq!(store.adaptive_policy().unwrap(), Some(chosen));
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn an_adaptive_policy_out_of_bounds_makes_the_file_corrupt() {
+        let cases = [
+            r#""adaptive_policy":{"enabled":true,"may_lower_recording":false,"stream_floor_percent":24}"#,
+            r#""adaptive_policy":{"enabled":true,"may_lower_recording":false,"stream_floor_percent":101}"#,
+            r#""adaptive_policy":{"enabled":true,"may_lower_recording":false,"stream_floor_percent":300}"#,
+            r#""adaptive_policy":{"enabled":true,"stream_floor_percent":50}"#,
+            r#""adaptive_policy":{"enabled":"yes","may_lower_recording":false,"stream_floor_percent":50}"#,
+            r#""adaptive_policy":true"#,
+        ];
+        for (n, field) in cases.iter().enumerate() {
+            let dir = TempDir::new(&format!("prefs-bad-adaptive-{n}"));
+            let path = dir.path().join(PREFERENCES_FILE);
+            let bytes = format!(r#"{{"format":"openrecord.preferences","version":17,{field}}}"#);
+            fs::write(&path, &bytes).unwrap();
+            let opened = JsonPreferencesStore::open(&path).unwrap();
+            let aside = opened.set_aside.expect("set aside");
+            assert_eq!(fs::read(&aside).unwrap(), bytes.as_bytes(), "{field}");
+            assert_eq!(opened.store.adaptive_policy().unwrap(), None, "{field}");
         }
     }
 }
