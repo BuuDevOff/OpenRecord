@@ -315,7 +315,7 @@ impl OnAir {
         .with_region_capture(Arc::clone(&slow) as _)
         .with_chat(Arc::new(ChatService::default()), slow);
         if let Some(devices) = devices {
-            canvas = canvas.with_video_devices(devices);
+            canvas = canvas.with_video_devices(&devices);
         }
         let config = VideoCaptureConfig {
             frame_rate: FrameRate { num: 200, den: 1 },

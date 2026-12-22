@@ -44,7 +44,7 @@ fn a_camera_is_drawn_from_its_session_and_closed_with_the_preview() {
     let catalog = FakeCatalog::with_camera();
     let capture = Arc::new(FakeCapture::default());
     let feeds = Arc::new(feeds_of(&catalog, &capture));
-    let preview = f.preview.with_video_devices(Arc::clone(&feeds));
+    let preview = f.preview.with_video_devices(&feeds);
     f.scenes.add_source(f.scene, camera(), None).unwrap();
     assert_eq!(feeds.open_sessions(), 0, "nothing opens before the preview");
 
@@ -70,7 +70,7 @@ fn a_camera_held_by_another_application_says_so() {
     capture.device().refuse = Some(crate::ports::video_devices::VideoDeviceError::Busy);
     let preview = f
         .preview
-        .with_video_devices(Arc::new(feeds_of(&catalog, &capture)));
+        .with_video_devices(&Arc::new(feeds_of(&catalog, &capture)));
     f.scenes.add_source(f.scene, camera(), None).unwrap();
     preview.start(192, 108);
     wait_for("the reason", || !not_drawn(&preview).is_empty());
@@ -94,7 +94,7 @@ fn one_camera_in_two_formats_is_drawn_twice_and_the_tree_says_which_format_runs(
         crate::ports::video_devices::VideoDeviceId::new(CAMERA),
         None,
     );
-    let preview = Arc::new(f.preview.with_video_devices(Arc::clone(&feeds)));
+    let preview = Arc::new(f.preview.with_video_devices(&feeds));
     let (same, _) = f.scenes.add_source(f.scene, camera(), None).unwrap();
     let (other, _) = f
         .scenes

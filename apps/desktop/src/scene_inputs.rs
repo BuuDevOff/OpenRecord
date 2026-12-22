@@ -142,7 +142,7 @@ macro_rules! scene_view {
             }
 
             fn devices(self, devices: Arc<VideoDeviceFeeds>) -> Self {
-                self.with_video_devices(devices)
+                self.with_video_devices(&devices)
             }
 
             fn reconnects(self, reconnects: Arc<SourceReconnects>) -> Self {

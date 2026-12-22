@@ -107,7 +107,7 @@ fn a_camera_is_drawn_on_the_program_from_the_session_the_previews_share() {
         crate::ports::video_devices::VideoDeviceId::new(CAMERA),
         None,
     );
-    let canvas = camera_canvas().with_video_devices(Arc::clone(&feeds));
+    let canvas = camera_canvas().with_video_devices(&feeds);
     let mut opened = run(&canvas);
     wait_for("the camera's layer", || canvas.shown().layers == 1);
     assert_eq!(canvas.shown().not_drawn.len(), 0);

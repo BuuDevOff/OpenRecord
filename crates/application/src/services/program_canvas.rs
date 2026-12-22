@@ -346,7 +346,7 @@ impl ProgramCanvas {
     /// sessions of `devices`, shared with the other views (ADR-0271). It
     /// is on air: its format wins over a preview's (ADR-0314).
     #[must_use]
-    pub fn with_video_devices(mut self, devices: Arc<VideoDeviceFeeds>) -> Self {
+    pub fn with_video_devices(mut self, devices: &VideoDeviceFeeds) -> Self {
         self.devices = Some(Arc::new(devices.on_air()));
         self
     }

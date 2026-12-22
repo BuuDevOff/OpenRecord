@@ -349,8 +349,8 @@ impl ProgramPreviewService {
     /// sessions of `devices`, shared with the other views (ADR-0271). A
     /// running preview is stopped first.
     #[must_use]
-    pub fn with_video_devices(mut self, devices: Arc<VideoDeviceFeeds>) -> Self {
-        self.inner_mut().devices = Some(devices);
+    pub fn with_video_devices(mut self, devices: &Arc<VideoDeviceFeeds>) -> Self {
+        self.inner_mut().devices = Some(Arc::clone(devices));
         self
     }
 
