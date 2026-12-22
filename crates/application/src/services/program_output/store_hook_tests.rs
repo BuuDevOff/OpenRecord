@@ -235,6 +235,12 @@ fn on_and_off_while_recording_makes_and_ends_one_store_each_time() {
         assert_eq!(fixture.media.opened(), round);
         assert_eq!(fixture.threads.started(), round);
         assert_eq!(fixture.launcher.capture.feed(5), 5);
+        // The frames fed while the store sleeps must reach the recording
+        // before the next round wakes it, or a late one is stored there.
+        let recorded = stored_before * 2;
+        wait_until("the frames fed while dormant recorded", || {
+            fixture.muxing.len(0) == recorded
+        });
     }
     let total = stored_before * 2;
     wait_until("every frame recorded", || fixture.muxing.len(0) == total);

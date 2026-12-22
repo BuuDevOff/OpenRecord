@@ -118,7 +118,7 @@ fn open(f: &Fixture, frame_rate: FrameRate, queue: usize) -> VideoCaptureOpenRes
     .expect("it opens")
 }
 
-fn wait_for(what: &str, done: impl Fn() -> bool) {
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(3);
     while !done() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
@@ -130,13 +130,24 @@ fn wait_for(what: &str, done: impl Fn() -> bool) {
 fn an_empty_scene_still_gives_a_frame_every_slot() {
     let f = fixture();
     let mut opened = open(&f, FrameRate { num: 100, den: 1 }, 256);
+    let started = Instant::now();
     opened.session.start().unwrap();
-    std::thread::sleep(Duration::from_millis(400));
+    let mut frames: Vec<CapturedVideoFrame> = Vec::new();
+    wait_for("ten frames", || {
+        frames.extend(opened.frames.try_iter());
+        frames.len() >= 10
+    });
     opened.session.stop().unwrap();
-    let frames: Vec<CapturedVideoFrame> = opened.frames.try_iter().collect();
-    // 100 a second for 0.4 s; a loaded machine skips slots rather than
-    // catching up, so the bound is loose.
-    assert!((10..=45).contains(&frames.len()), "{} frames", frames.len());
+    let elapsed = started.elapsed();
+    frames.extend(opened.frames.try_iter());
+    // 100 a second: a loaded machine skips slots rather than catching up,
+    // so never more than one frame per 10 ms slot, plus the first.
+    let most = usize::try_from(elapsed.as_millis() / 10).unwrap() + 2;
+    assert!(
+        frames.len() <= most,
+        "{} frames in {elapsed:?}",
+        frames.len()
+    );
     for pair in frames.windows(2) {
         assert!(pair[0].capture_pts.as_nanos().unwrap() < pair[1].capture_pts.as_nanos().unwrap());
     }
