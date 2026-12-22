@@ -82,8 +82,9 @@ impl Rule {
         let rest = &line[at..];
         match self {
             Self::PrivateKey => {
-                // `-----BEGIN <kind> PRIVATE KEY-----`, written in two
-                // pieces so this file does not hold the header.
+                // A PEM header: five dashes and `BEGIN`, the key's kind,
+                // then `PRIVATE KEY` and five dashes. Written in pieces
+                // here, so this file does not hold one.
                 rest.starts_with(concat!("-----", "BEGIN ").as_bytes())
                     && contains(rest, concat!("PRIVATE ", "KEY-----").as_bytes())
             }
