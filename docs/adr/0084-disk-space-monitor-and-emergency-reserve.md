@@ -171,10 +171,12 @@ When no reserve is held (none taken, already given back, or it could not
 be removed) or the second write fails too, the error reaches the muxer
 as before: the recording ends on its own, its bytes stay as written, and
 the recovery copies the complete fragments to a new file (ADR-0025);
-nothing is truncated. A journal record is retried whole: if the failed
-write had written part of the record, the journal reads only up to that
-part, so the recovery scan reports the finished file as whole rather
-than clean, and still never changes it.
+nothing is truncated. A journal record is retried whole. The retried
+record carries no checksum for the fragments the first try had already
+read back, which the scan accepts; if the failed write had written part
+of the record, the journal would read only up to that part, so the scan
+would report the finished file as whole rather than clean, and still
+never change it.
 
 Verified by `recorder_space` and `disk_space_monitor` unit tests over
 the stand-ins (the reserve given back once and the write done once, no
@@ -187,10 +189,13 @@ reserve file. Free space read under the stop level mid-recording, and a
 volume that refuses writes while the reserve file exists, both leave no
 reserve file when the pipeline is asked to stop, a muxer that finished,
 a journal with its final record, a recovery scan that finds the file
-clean and, for MP4, every sample read back; without the valve the full
-write ends the recording and the scan finds its complete fragments.
+clean and, for MP4, every sample read back. A journal (the recovery's
+`JournalWriter`) whose record is refused on a full disk is written again
+in the reserve and the file still scans clean. Without the valve the
+full write ends the recording and the scan finds its complete fragments.
 
 Not verified: a real volume filling up (the test's volume refuses
-writes on a flag), whether deleting the reserve frees its blocks at once
-there, and the app's use: the desktop launcher does not pass its outputs
-through a valve yet.
+writes on a flag and writes nothing when it does, so a journal record
+cut by a partial write is not tested), whether deleting the reserve
+frees its blocks at once there, and the app's use: the desktop launcher
+does not pass its outputs through a valve yet.
