@@ -32,6 +32,7 @@ pub mod resources;
 pub mod scenes;
 pub mod screenshot;
 pub mod settings_archive;
+pub mod source_status;
 pub mod startup_recovery;
 pub mod storage;
 pub mod streaming;
