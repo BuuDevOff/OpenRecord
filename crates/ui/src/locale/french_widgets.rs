@@ -102,7 +102,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AlertWidgetTestSection, "Alertes de test"),
     (
         Key::AlertWidgetTestCaption,
-        "Affichées sur ce widget seulement. Rien n’est envoyé à une plateforme.",
+        "Sur ce widget seulement. Un enregistrement ou un direct les montre.",
     ),
     (Key::AlertWidgetTest, "Tester\u{a0}: {kind}"),
     (Key::AlertWidgetSkip, "Passer l’alerte affichée"),

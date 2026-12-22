@@ -76,7 +76,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AlertWidgetTestSection, "Test alerts"),
     (
         Key::AlertWidgetTestCaption,
-        "Shown on this widget only. Nothing is sent to a platform.",
+        "On this widget only. A recording or a stream shows it.",
     ),
     (Key::AlertWidgetTest, "Test: {kind}"),
     (Key::AlertWidgetSkip, "Skip the alert shown"),

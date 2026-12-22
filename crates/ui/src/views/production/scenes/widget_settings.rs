@@ -9,7 +9,9 @@
 //! one undo step of the scene service.
 //!
 //! The alert widget's menu also sends test alerts: they go to the alert
-//! service, to this widget only, and never to a platform.
+//! service and to this widget only, on every canvas that draws it
+//! (ADR-0331): a recording or a stream that runs shows them, as the menu
+//! says.
 
 mod platforms;
 
@@ -600,7 +602,8 @@ pub(super) fn alert_widgets(collection: &SceneCollection) -> Vec<(SourceId, Aler
 impl ScenesRail {
     /// Queue a test alert of `tag` on the alert widget `source` only: the
     /// alert service learns the widgets of the scenes and the sentences of
-    /// the interface's language first. Nothing reaches a platform.
+    /// the interface's language first. Every canvas that draws the widget
+    /// shows it, a recording or a stream that runs included.
     pub(super) fn test_alert(
         &mut self,
         source: SourceId,
@@ -783,6 +786,11 @@ mod tests {
         );
         assert_eq!(shown[22], "Size for a portrait canvas");
         assert_eq!(shown[23], "# Test alerts");
+        // A test alert goes on air: the menu says so before one is sent.
+        assert_eq!(
+            shown[24],
+            "(On this widget only. A recording or a stream shows it.)"
+        );
         assert!(shown.contains(&"Test: Raids".to_owned()));
         let tests: Vec<Command> = lines
             .iter()
