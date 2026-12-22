@@ -247,16 +247,7 @@ fn main() {
     // engine's clock (ADR-0075). Record runs on them too with NVENC
     // (ADR-0090), on a pipeline of its own with rav1e.
     let images: Arc<dyn StillImageLoader> = Arc::new(ImageFileLoader::new());
-    let program = recording::program_on_canvases(
-        Arc::clone(&media_clock),
-        Arc::clone(&audio),
-        Arc::clone(&services.scenes.service),
-        Arc::clone(&images),
-        // The canvases of Settings > Video (ADR-0130), read at each start.
-        Arc::clone(&services.preferences),
-        followed_program(&services),
-        services.source_reconnects.clone(),
-    );
+    let (program, canvases) = program_and_canvases(&services, &media_clock, &audio, &images);
     // One valve between the recordings' writes and the space watch: a
     // write that finds the volume full gets the emergency reserve back
     // and stops the recording (ADR-0084).
@@ -275,6 +266,7 @@ fn main() {
             Arc::clone(&audio),
             &program,
             valve.clone(),
+            canvases.as_deref(),
         ),
         &services.preferences,
         &recordings,
@@ -310,7 +302,13 @@ fn main() {
     services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
     // The Go Live control (ADR-0072): the enabled destinations of the
     // destination service, over the program pipeline.
-    let live = go_live(&mut services, &program, &audio, &media_clock);
+    let live = go_live(
+        &mut services,
+        &program,
+        &audio,
+        &media_clock,
+        canvases.as_deref(),
+    );
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio);
     let adaptive = adaptive::start(&mut services, program.outputs);
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
@@ -353,6 +351,33 @@ struct RecordControl {
     /// The free space of its space watch, `None` when the watch could not
     /// start.
     meters: Option<Arc<dyn OutputMeters>>,
+}
+
+/// The program (ADR-0075) composing the first enabled canvas of
+/// Settings > Video, read at each start (ADR-0130), with the PC canvas's
+/// Program of the studio; and every other enabled canvas on a pipeline
+/// of its own beside it, made at the first start that asks for it
+/// (ADR-0276). Nothing is probed or opened here.
+fn program_and_canvases(
+    services: &UiServices,
+    clock: &Arc<dyn MediaClock>,
+    audio: &Arc<sound::AppAudio>,
+    images: &Arc<dyn StillImageLoader>,
+) -> (
+    recording::Program,
+    Option<Arc<recording::canvases::Canvases>>,
+) {
+    let program = recording::program_on_canvases(
+        Arc::clone(clock),
+        Arc::clone(audio),
+        Arc::clone(&services.scenes.service),
+        Arc::clone(images),
+        Arc::clone(&services.preferences),
+        followed_program(services),
+        services.source_reconnects.clone(),
+    );
+    let canvases = recording::canvases::canvases(&program, Arc::clone(&services.preferences));
+    (program, canvases)
 }
 
 /// The PC canvas's Program of the studio the studio row drives, for
@@ -469,17 +494,25 @@ fn go_live(
     program: &recording::Program,
     audio: &Arc<sound::AppAudio>,
     clock: &Arc<dyn MediaClock>,
+    canvases: Option<&recording::canvases::Canvases>,
 ) -> Arc<LiveService> {
     services.output_encoder = recording::output_encoder(program);
     let outputs = Arc::clone(&program.outputs);
     // Instant Delay on the capture's clock, dormant until a stream
     // starts with a delay set (ADR-0258).
     let delay = instant_delay::compose(services, &outputs, Arc::clone(clock));
-    let streaming = Arc::new(StreamingService::new(
-        Arc::new(RtmpTransport::new(RtmpConfig::default())),
-        StreamingConfig::default(),
-    ));
-    services.stream_status = Arc::clone(&streaming) as _;
+    let rtmp = || {
+        StreamingService::new(
+            Arc::new(RtmpTransport::new(RtmpConfig::default())),
+            StreamingConfig::default(),
+        )
+    };
+    let streaming = Arc::new(rtmp());
+    // Each destination whose profile takes another canvas streams from
+    // that canvas's pipeline, each canvas's statuses read together
+    // (ADR-0276).
+    let on_canvases = recording::canvases::canvas_live(canvases, &streaming, rtmp);
+    services.stream_status = Arc::clone(&on_canvases.status);
     // The Stats panel's media figures, over these destinations, `audio`'s
     // engine and the program pipeline (ADR-0267).
     stats::with_media_meters(services, audio, &outputs);
@@ -489,13 +522,15 @@ fn go_live(
         .flatten();
     let upload = upload_service(services, upload_dir.as_deref());
     let live = Arc::new(
-        LiveService::new(
-            outputs,
-            streaming,
-            Arc::clone(&services.destination_service),
-        )
-        .with_upload(upload)
-        .with_delay(delay),
+        on_canvases.live(
+            LiveService::new(
+                outputs,
+                streaming,
+                Arc::clone(&services.destination_service),
+            )
+            .with_upload(upload)
+            .with_delay(delay),
+        ),
     );
     services.live = Arc::clone(&live) as _;
     live

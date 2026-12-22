@@ -1,0 +1,185 @@
+//! The Mobile canvas recorded on its own pipeline beside the program
+//! (ADR-0276): through the launcher alone, and through the recorder with
+//! both canvases chosen, two files from one start. The pictures are the
+//! tests' paced patterns encoded by rav1e: no display, GPU or NVENC.
+
+use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::ports::recorder::{
+    RecordedCanvas, RecordedCanvases, RecordedTracks, RecordingChoice, RecordingSelection,
+};
+use openrecord_application::services::multi_canvas::CanvasRefusal;
+use openrecord_domain::canvas::{CanvasMode, CanvasSet};
+use openrecord_domain::ids::CanvasId;
+
+use super::super::program_record::canvases::{Beside, CanvasRecording};
+use super::*;
+
+/// The Mobile canvas's pipeline, beside the program's PC canvas.
+struct MobileBeside {
+    program: Arc<TestProgram>,
+    outputs: Arc<ProgramOutputs>,
+}
+
+impl MobileBeside {
+    fn new(clock: &Arc<dyn MediaClock>) -> Self {
+        let program = Arc::new(TestProgram::new(clock));
+        let outputs = Arc::new(ProgramOutputs::new(
+            Arc::clone(&program) as _,
+            Arc::new(Muxer::default()),
+        ));
+        Self { program, outputs }
+    }
+}
+
+fn ids() -> (CanvasId, CanvasId) {
+    let set = CanvasSet::standard();
+    (set.canvases()[0].id(), set.canvases()[1].id())
+}
+
+impl CanvasRecording for MobileBeside {
+    fn beside(&self, canvas: CanvasId) -> Result<Option<Beside>, CanvasRefusal> {
+        let (pc, mobile) = ids();
+        if canvas == pc {
+            Ok(None)
+        } else if canvas == mobile {
+            Ok(Some((
+                Arc::clone(&self.program) as Arc<dyn ProgramSide>,
+                Arc::clone(&self.outputs),
+            )))
+        } else {
+            Err(CanvasRefusal::Unknown)
+        }
+    }
+}
+
+fn choice(id: CanvasId, mode: CanvasMode) -> RecordingChoice {
+    RecordingChoice {
+        canvas: Some(RecordedCanvas {
+            id,
+            name: format!("{mode:?}"),
+            mode,
+        }),
+        tracks: RecordedTracks::All,
+    }
+}
+
+#[test]
+fn the_mobile_canvas_records_on_its_own_pipeline_and_the_pc_canvas_on_the_program() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let beside = Arc::new(MobileBeside::new(&clock));
+    let mut rig = rig(TestProgram::new(&clock));
+    rig.recorder = rig
+        .recorder
+        .with_canvases(Arc::clone(&beside) as Arc<dyn CanvasRecording>);
+    let (pc, mobile) = ids();
+    let scratch = Scratch::new("canvases-launcher");
+
+    let path = scratch.0.join("mobile.mkv");
+    let run = rig
+        .recorder
+        .launch_selected(
+            &path,
+            RecordingContainer::Matroska,
+            None,
+            &choice(mobile, CanvasMode::Mobile),
+        )
+        .expect("the Mobile canvas records");
+    assert_eq!(beside.program.launches.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.program.launches.load(Ordering::SeqCst), 0);
+    assert!(beside.outputs.is_recording() && !rig.outputs.is_recording());
+    std::thread::sleep(Duration::from_millis(900));
+    let file = run.stop().expect("it stops");
+    assert!(file.complete && file.frames > 0, "{file:?}");
+    let data = std::fs::read(&path).unwrap();
+    assert_eq!(
+        frames_read_back(&data, RecordingContainer::Matroska),
+        file.frames
+    );
+
+    // The PC canvas is the program's own.
+    let run = rig
+        .recorder
+        .launch_selected(
+            &scratch.0.join("pc.mkv"),
+            RecordingContainer::Matroska,
+            None,
+            &choice(pc, CanvasMode::Pc),
+        )
+        .expect("the PC canvas records");
+    assert_eq!(rig.program.launches.load(Ordering::SeqCst), 1);
+    assert_eq!(beside.program.launches.load(Ordering::SeqCst), 1);
+    run.stop().expect("it stops");
+
+    // A canvas the canvases refuse is not recorded, and says why.
+    let refused = rig
+        .recorder
+        .launch_selected(
+            &scratch.0.join("gone.mkv"),
+            RecordingContainer::Matroska,
+            None,
+            &choice(CanvasId::from_raw(9), CanvasMode::Mobile),
+        )
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        LaunchError::Failed(
+            "The Mobile canvas is not recorded: the chosen canvas no longer exists.".into()
+        )
+    );
+    assert!(!scratch.0.join("gone.mkv").exists());
+}
+
+#[test]
+fn both_canvases_chosen_record_two_files_from_one_start() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let beside = Arc::new(MobileBeside::new(&clock));
+    let mut rig = rig(TestProgram::new(&clock));
+    rig.recorder = rig
+        .recorder
+        .with_canvases(Arc::clone(&beside) as Arc<dyn CanvasRecording>);
+    let scratch = Scratch::new("canvases-both");
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    preferences
+        .save_recording_selection(Some(&RecordingSelection {
+            canvases: RecordedCanvases::Both,
+            tracks: RecordedTracks::All,
+        }))
+        .unwrap();
+    let folder = folder_service(
+        Arc::clone(&preferences) as Arc<dyn PreferencesStore>,
+        Some(scratch.0.join("Open Record")),
+        None,
+    );
+    let outputs = Arc::clone(&rig.outputs);
+    let program = Arc::clone(&rig.program);
+    let recorder = RecorderService::new(Arc::new(rig.recorder), folder);
+    let first = recorder.start().expect("the recording starts");
+    assert!(outputs.is_recording(), "the PC canvas on the program");
+    assert!(beside.outputs.is_recording(), "the Mobile canvas beside it");
+    assert_eq!(program.launches.load(Ordering::SeqCst), 1);
+    assert_eq!(beside.program.launches.load(Ordering::SeqCst), 1);
+    std::thread::sleep(Duration::from_millis(900));
+    let stopped = recorder.stop().expect("both stop");
+    assert_eq!(stopped.path, first);
+    assert!(!outputs.is_recording() && !beside.outputs.is_recording());
+
+    let folder = scratch.0.join("Open Record");
+    let mut recordings: Vec<PathBuf> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"))
+        })
+        .collect();
+    recordings.sort();
+    assert_eq!(recordings.len(), 2, "{recordings:?}");
+    for path in &recordings {
+        let data = std::fs::read(path).unwrap();
+        assert!(
+            frames_read_back(&data, RecordingContainer::FragmentedMp4) > 0,
+            "{path:?}"
+        );
+    }
+}

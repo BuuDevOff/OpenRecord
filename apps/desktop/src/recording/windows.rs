@@ -48,6 +48,7 @@ use openrecord_nvenc::NvencBackend;
 use tracing::{info, warn};
 
 pub mod camera;
+pub mod canvases;
 #[cfg(test)]
 mod display_backend_tests;
 mod filterer;
@@ -364,13 +365,12 @@ fn with_scene_inputs(
 /// (ADR-0061 section 14, step 3).
 fn assemble_scene(
     device: &Arc<D3d11Device>,
-    display: DisplayBackend,
+    (display, capture): (DisplayBackend, Arc<dyn VideoCapturePort>),
     clock: &Arc<dyn MediaClock>,
     scene: &SceneSource,
     program: Option<&FollowedProgram>,
     shape: SceneShape,
 ) -> (Assembly, Arc<ProgramCanvas>) {
-    let capture = Arc::from(display.port(clock, Some(device)));
     // Frame time and capture to output, for the Stats panel (ADR-0267).
     let canvas = Arc::new(with_scene_inputs(
         device_canvas(device, scene, program, Some(capture), shape, clock)
@@ -578,6 +578,11 @@ pub struct WindowsProgram {
     /// The studio canvas whose Program is composed instead of the active
     /// scene (TASK.md 5.7b).
     program: Option<FollowedProgram>,
+    /// The canvas composed beside the program (ADR-0276); `None` for the
+    /// program, which composes the first enabled canvas.
+    canvas_id: Option<openrecord_domain::ids::CanvasId>,
+    /// The capture port shared with the canvases beside it (ADR-0276).
+    shared_capture: Option<Arc<canvases::CanvasCapture>>,
 }
 
 impl std::fmt::Debug for WindowsProgram {
@@ -609,6 +614,8 @@ impl WindowsProgram {
             canvas: Mutex::new(None),
             canvases: None,
             program: None,
+            canvas_id: None,
+            shared_capture: None,
         }
     }
 
@@ -635,7 +642,10 @@ impl WindowsProgram {
 
     /// The shape the active scene is composed at when it starts now.
     fn scene_shape(&self, path: VideoPath) -> SceneShape {
-        SceneShape::read(path, self.canvases.as_deref())
+        match self.canvas_id {
+            Some(id) => SceneShape::of_canvas(path, self.canvases.as_deref(), id),
+            None => SceneShape::read(path, self.canvases.as_deref()),
+        }
     }
 
     /// Compose the active scene of `scene` with NVENC instead of capturing
@@ -651,6 +661,9 @@ impl WindowsProgram {
     /// The Program composed when the program starts now: that of the
     /// studio canvas the canvas composed has the mode of (ADR-0273).
     fn followed(&self) -> Option<FollowedProgram> {
+        if let Some(id) = self.canvas_id {
+            return self.followed_beside(id);
+        }
         studio_canvas::followed_on(self.program.as_ref(), self.canvases.as_deref())
     }
 
@@ -737,7 +750,10 @@ impl WindowsProgram {
                 let shape = self.scene_shape(prepared.path);
                 let (parts, canvas) = assemble_scene(
                     device,
-                    prepared.display,
+                    (
+                        prepared.display,
+                        self.capture_port(prepared.display, device),
+                    ),
                     &self.clock,
                     scene,
                     followed.as_ref(),
@@ -779,6 +795,7 @@ impl WindowsProgram {
 impl ProgramLauncher for WindowsProgram {
     fn setup(&self) -> Result<String, String> {
         let prepared = self.prepared();
+        self.refuses_display(prepared)?;
         Ok(if self.scene_in_use(prepared).is_some() {
             self.scene_shape(prepared.path).setup(prepared.path)
         } else {
@@ -788,6 +805,7 @@ impl ProgramLauncher for WindowsProgram {
 
     fn launch(&self, rate: ProgramRate) -> Result<ProgramPipeline, String> {
         let prepared = self.prepared();
+        self.refuses_display(prepared)?;
         // A program Record runs on encodes the recorded tracks too; one
         // Go Live alone streams from encodes the streamed mix alone.
         let shared = prepared.path == VideoPath::NvencH264;

@@ -37,6 +37,7 @@
 //! logs a path: the folder holds the account name.
 
 mod auto_remux;
+pub mod canvases;
 mod conditions;
 mod finish;
 #[cfg(windows)]
@@ -171,7 +172,9 @@ fn folder_service(
 /// can switch its rate (ADR-0090), otherwise on a pipeline of its own,
 /// the picture stamped on `clock` with the audio of `sound`, whose engine
 /// runs on the same clock. The files and journals of both write through
-/// `valve`, the one [`watch_space`] gives the recorder (ADR-0084).
+/// `valve`, the one [`watch_space`] gives the recorder (ADR-0084). A
+/// canvas composed beside the program is recorded on its own pipeline
+/// through `canvases` (ADR-0276).
 #[cfg(windows)]
 #[must_use]
 pub fn launcher(
@@ -179,6 +182,7 @@ pub fn launcher(
     sound: Arc<crate::sound::AppAudio>,
     program: &Program,
     valve: SpaceValve,
+    canvases: Option<&canvases::Canvases>,
 ) -> Arc<dyn RecordingLauncher> {
     let own = Arc::new(
         launch::AvLauncher::new(
@@ -189,14 +193,16 @@ pub fn launcher(
         )
         .with_valve(valve.clone()),
     );
-    Arc::new(
-        program_record::ProgramRecorder::new(
-            Arc::clone(&program.windows),
-            Arc::clone(&program.outputs),
-            own,
-        )
-        .with_valve(valve),
+    let recorder = program_record::ProgramRecorder::new(
+        Arc::clone(&program.windows),
+        Arc::clone(&program.outputs),
+        own,
     )
+    .with_valve(valve);
+    Arc::new(match canvases {
+        Some(canvases) => recorder.with_canvases(canvases.recording()),
+        None => recorder,
+    })
 }
 
 /// `inner`, stopped before the disk that holds `folder` is full, with
@@ -321,7 +327,10 @@ fn build_program(
             },
         );
     if let Some(canvases) = canvases {
-        program = program.with_canvases(canvases);
+        // A source shown on several canvases is captured once (ADR-0276).
+        program = program
+            .with_canvases(Arc::clone(&canvases))
+            .sharing_captures(canvases);
     }
     if let Some(followed) = followed {
         program = program.with_program(followed);
@@ -659,6 +668,7 @@ pub fn launcher(
     _sound: Arc<crate::sound::AppAudio>,
     _program: &Program,
     _valve: SpaceValve,
+    _canvases: Option<&canvases::Canvases>,
 ) -> Arc<dyn RecordingLauncher> {
     Arc::new(Unavailable)
 }

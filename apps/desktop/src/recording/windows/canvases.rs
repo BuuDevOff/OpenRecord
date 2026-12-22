@@ -1,0 +1,209 @@
+//! The canvases composed beside the program (TASK.md 5.5, 5.6 and 5.8;
+//! ADR-0276).
+//!
+//! The program composes the first enabled canvas of the set. Each other
+//! enabled canvas gets a [`WindowsProgram`] of its own made *beside* it
+//! ([`launchers_beside`]): the same NVIDIA device, so its sources are
+//! captured, composed and encoded where the program's are, the same scene
+//! source and audio engine, the canvas's own size, frame rate and colour,
+//! and the Program studio mode puts on air on the studio canvas of its
+//! mode (the Mobile Program for a Mobile canvas, ADR-0273). A canvas
+//! beside the program never falls
+//! back to capturing the primary display: with no scene on air on it, it
+//! does not start, and says so.
+//!
+//! The program and every canvas beside it open their display and window
+//! captures through one [`CanvasCapture`] ([`WindowsProgram::sharing_captures`]):
+//! a source both canvases show is captured once, at the rate of the
+//! fastest enabled canvas.
+//!
+//! Without NVENC the program captures the primary display and composes no
+//! scene: no canvas is made beside it, so the destinations and recordings
+//! of other canvases stay on the program, as before.
+//!
+//! Nothing here probes the hardware or opens anything when it is built:
+//! the program is probed at the first start that asks for a canvas.
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::{Arc, OnceLock};
+
+use openrecord_application::ports::capture::VideoCapturePort;
+use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::services::multi_canvas::canvas_capture::fastest_enabled;
+use openrecord_application::services::multi_canvas::canvas_capture::FastestRate;
+use openrecord_application::services::multi_canvas::{CanvasCapturePort, LauncherFactory};
+use openrecord_application::services::program_canvas::FollowedProgram;
+use openrecord_domain::canvas::{CanvasSet, CanvasSettings, ConfiguredCanvas};
+use openrecord_domain::ids::CanvasId;
+use openrecord_domain::studio::StudioCanvas;
+use openrecord_gpu::d3d11::D3d11Device;
+use openrecord_media_core::MediaClock;
+use tracing::{info, warn};
+
+use super::super::plan::VideoPath;
+use super::{DisplayBackend, Prepared, SceneShape, WindowsProgram};
+
+/// Why a canvas beside the program does not start: it never captures
+/// the display instead.
+pub const NO_SCENE_BESIDE: &str = "No scene is on air on this canvas yet.";
+
+/// The capture port the program and the canvases beside it share, made
+/// on the program's device at the first start that composes a scene.
+pub struct CanvasCapture {
+    fastest: FastestRate,
+    port: OnceLock<Arc<dyn VideoCapturePort>>,
+}
+
+impl std::fmt::Debug for CanvasCapture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CanvasCapture")
+            .field("made", &self.port.get().is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl CanvasCapture {
+    fn new(fastest: FastestRate) -> Self {
+        Self {
+            fastest,
+            port: OnceLock::new(),
+        }
+    }
+
+    /// The shared port: `display`'s port on `device`, every open raised
+    /// to the fastest enabled canvas's rate and shared by every canvas.
+    pub(super) fn port(
+        &self,
+        display: DisplayBackend,
+        clock: &Arc<dyn MediaClock>,
+        device: &Arc<D3d11Device>,
+    ) -> Arc<dyn VideoCapturePort> {
+        Arc::clone(self.port.get_or_init(|| {
+            let inner: Arc<dyn VideoCapturePort> = Arc::from(display.port(clock, Some(device)));
+            Arc::new(CanvasCapturePort::new(inner, Arc::clone(&self.fastest)))
+        }))
+    }
+}
+
+impl WindowsProgram {
+    /// Open the display and window captures of this program, and of every
+    /// canvas made beside it, through one port: a source both show is
+    /// captured once, at the rate of the fastest enabled canvas of the set
+    /// `preferences` keep (ADR-0276).
+    #[must_use]
+    pub fn sharing_captures(mut self, preferences: Arc<dyn PreferencesStore>) -> Self {
+        self.shared_capture = Some(Arc::new(CanvasCapture::new(fastest_enabled(preferences))));
+        self
+    }
+
+    /// A program composing `canvas` beside this one, following the
+    /// Program this one follows on the studio canvas of `canvas`'s mode;
+    /// `None` when this program composes no scene (no NVENC). Probes the
+    /// hardware once, as a start does.
+    fn beside(&self, canvas: &ConfiguredCanvas) -> Option<Self> {
+        let prepared = self.prepared();
+        if prepared.path != VideoPath::NvencH264 {
+            return None;
+        }
+        let mut beside = Self::new(self.choice, self.sound.clone(), Arc::clone(&self.clock));
+        let shared = Prepared {
+            path: prepared.path,
+            device: prepared.device.clone(),
+            display: prepared.display,
+            nvenc: prepared.nvenc.clone(),
+        };
+        if beside.prepared.set(shared).is_err() {
+            warn!("a canvas beside the program was prepared twice");
+        }
+        beside.scene.clone_from(&self.scene);
+        beside.canvases.clone_from(&self.canvases);
+        beside.program.clone_from(&self.program);
+        beside.canvas_id = Some(canvas.id());
+        beside.shared_capture.clone_from(&self.shared_capture);
+        info!(
+            canvas = canvas.id().get(),
+            "a canvas is composed beside the program"
+        );
+        Some(beside)
+    }
+}
+
+impl WindowsProgram {
+    /// The capture port of a start composing a scene on `device`: the
+    /// one shared with the canvases beside the program when it shares
+    /// them, a port of its own otherwise.
+    pub(super) fn capture_port(
+        &self,
+        display: DisplayBackend,
+        device: &Arc<D3d11Device>,
+    ) -> Arc<dyn VideoCapturePort> {
+        match &self.shared_capture {
+            Some(shared) => shared.port(display, &self.clock, device),
+            None => Arc::from(display.port(&self.clock, Some(device))),
+        }
+    }
+
+    /// The Program a canvas beside the program composes: the one this
+    /// program follows, on the studio canvas of the mode of canvas `id`
+    /// of the set kept in its preferences; on the PC canvas when that
+    /// canvas cannot be read.
+    pub(super) fn followed_beside(&self, id: CanvasId) -> Option<FollowedProgram> {
+        let program = self.program.as_ref()?;
+        let studio = settings_of(self.canvases.as_deref(), id)
+            .map_or(StudioCanvas::Pc, |settings| {
+                StudioCanvas::of_mode(settings.mode)
+            });
+        Some(program.on(studio))
+    }
+
+    /// A canvas beside the program composes its scene or nothing: never
+    /// the primary display the program falls back to.
+    ///
+    /// # Errors
+    ///
+    /// [`NO_SCENE_BESIDE`] for a canvas beside the program with no scene
+    /// on air on it.
+    pub(super) fn refuses_display(&self, prepared: &Prepared) -> Result<(), String> {
+        if self.canvas_id.is_some() && self.scene_in_use(prepared).is_none() {
+            return Err(NO_SCENE_BESIDE.to_owned());
+        }
+        Ok(())
+    }
+}
+
+impl SceneShape {
+    /// The shape of canvas `id` of the set kept in `preferences` (the
+    /// standard set when none is saved); the first enabled canvas's when
+    /// it is gone or turned off, as [`SceneShape::read`] gives it.
+    pub(super) fn of_canvas(
+        path: VideoPath,
+        preferences: Option<&dyn PreferencesStore>,
+        id: CanvasId,
+    ) -> Self {
+        settings_of(preferences, id).map_or_else(
+            || Self::read(path, preferences),
+            |settings| Self::of_settings(path, settings),
+        )
+    }
+}
+
+/// The settings of enabled canvas `id` of the set kept in `preferences`,
+/// the standard set when none is saved; `None` when it is gone, turned
+/// off or cannot be read.
+fn settings_of(preferences: Option<&dyn PreferencesStore>, id: CanvasId) -> Option<CanvasSettings> {
+    let set = preferences?
+        .canvas_set()
+        .ok()?
+        .unwrap_or_else(CanvasSet::standard);
+    let canvas = set.get(id).filter(|canvas| canvas.enabled())?;
+    Some(canvas.settings())
+}
+
+/// Makes, for each canvas other than the primary one, a program beside
+/// `program`.
+#[must_use]
+pub fn launchers_beside(program: Arc<WindowsProgram>) -> LauncherFactory<WindowsProgram> {
+    Arc::new(move |canvas: &ConfiguredCanvas| program.beside(canvas).map(Arc::new))
+}

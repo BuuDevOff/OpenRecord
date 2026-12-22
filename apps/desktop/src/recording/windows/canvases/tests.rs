@@ -1,0 +1,248 @@
+//! The canvases beside the program: made on the program's device with its
+//! capture port, at their own canvas, composing the Program of the
+//! studio canvas of their mode, and refused without a scene on air. Planning only, on the
+//! WARP software rasterizer: no capture is opened, no encoder, no GPU of
+//! the machine, and nothing is probed while the app is assembled.
+
+use std::sync::Arc;
+
+use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::ports::muxing::MuxingPort;
+use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::services::multi_canvas::{
+    CanvasOutputs, CanvasPipelines, CanvasRefusal,
+};
+use openrecord_application::services::program_canvas::FollowedProgram;
+use openrecord_application::services::program_output::{ProgramLauncher, ProgramOutputs};
+use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::studio::StudioService;
+use openrecord_capture::ImageFileLoader;
+use openrecord_domain::canvas::{CanvasMode, CanvasSet, CanvasSettings, ConfiguredCanvas, Size};
+use openrecord_domain::source::SourceKindTag;
+use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
+use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
+use openrecord_media_core::{MediaClock, SystemMediaClock};
+use openrecord_muxing::Muxer;
+
+use super::super::super::plan::VideoPath;
+use super::super::{DisplayBackend, EncoderChoice, Prepared, SceneSource, WindowsProgram};
+use super::{launchers_beside, NO_SCENE_BESIDE};
+
+/// A scene of one colour, on air on both studio canvases.
+struct OnAir {
+    scenes: Arc<SceneService>,
+    studio: Arc<StudioService>,
+    /// The PC canvas's Program, which the program follows.
+    followed: FollowedProgram,
+}
+
+fn on_air() -> OnAir {
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("On air")).unwrap();
+    scenes.set_active(scene).unwrap();
+    scenes
+        .add_source(scene, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    studio.pick_scene(CanvasTarget::Both, scene).unwrap();
+    let followed = FollowedProgram::new(Arc::clone(&studio), StudioCanvas::Pc);
+    OnAir {
+        scenes,
+        studio,
+        followed,
+    }
+}
+
+/// The app's program, built as the composition root builds it: nothing
+/// probed.
+fn program(s: &OnAir, preferences: &Arc<InMemoryPreferencesStore>) -> WindowsProgram {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    WindowsProgram::new(EncoderChoice::Auto, None, clock)
+        .with_program(s.followed.clone())
+        .with_scene(SceneSource {
+            scenes: Arc::clone(&s.scenes),
+            images: Arc::new(ImageFileLoader::new()),
+            reconnects: None,
+        })
+        .with_canvases(Arc::clone(preferences) as Arc<dyn PreferencesStore>)
+        .sharing_captures(Arc::clone(preferences) as Arc<dyn PreferencesStore>)
+}
+
+/// `program` as probed on a machine with NVENC, on the WARP device.
+fn probed_with_nvenc(program: &WindowsProgram) -> Arc<D3d11Device> {
+    let device = D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
+    let prepared = Prepared {
+        path: VideoPath::NvencH264,
+        device: Some(Arc::clone(&device)),
+        display: DisplayBackend::Duplication,
+        nvenc: None,
+    };
+    program.prepared.set(prepared).unwrap();
+    device
+}
+
+fn mobile(set: &CanvasSet) -> &ConfiguredCanvas {
+    &set.canvases()[1]
+}
+
+#[test]
+fn a_mobile_canvas_beside_the_program_follows_the_mobile_program() {
+    let s = on_air();
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let program = program(&s, &preferences);
+    let set = CanvasSet::standard();
+    let canvas = |id| program.followed_beside(id).map(|program| program.canvas());
+    assert_eq!(canvas(set.canvases()[0].id()), Some(StudioCanvas::Pc));
+    assert_eq!(canvas(mobile(&set).id()), Some(StudioCanvas::Mobile));
+    // A square canvas composes the PC Program, as the program does.
+    let mut square = CanvasSet::standard();
+    let id = mobile(&square).id();
+    square
+        .set_settings(
+            id,
+            CanvasSettings {
+                mode: CanvasMode::Square,
+                size: Size::new(1080, 1080),
+                ..mobile(&set).settings()
+            },
+        )
+        .unwrap();
+    preferences.save_canvas_set(Some(&square)).unwrap();
+    assert_eq!(canvas(id), Some(StudioCanvas::Pc));
+    // Without a studio there is nothing to follow.
+    let alone = WindowsProgram::new(EncoderChoice::Auto, None, Arc::new(SystemMediaClock::new()));
+    assert!(alone.followed_beside(id).is_none());
+}
+
+#[test]
+fn a_canvas_beside_the_program_shares_its_device_and_capture_at_its_own_shape() {
+    let s = on_air();
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let program = program(&s, &preferences);
+    let device = probed_with_nvenc(&program);
+    let set = CanvasSet::standard();
+    let beside = program
+        .beside(mobile(&set))
+        .expect("composed beside the program with NVENC");
+
+    let prepared = beside.prepared.get().expect("prepared from the program's");
+    assert_eq!(prepared.path, VideoPath::NvencH264);
+    assert!(Arc::ptr_eq(prepared.device.as_ref().unwrap(), &device));
+    assert!(Arc::ptr_eq(
+        beside.shared_capture.as_ref().unwrap(),
+        program.shared_capture.as_ref().unwrap()
+    ));
+    // One port for both, made once.
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let shared = program.shared_capture.as_ref().unwrap();
+    let first = shared.port(DisplayBackend::Duplication, &clock, &device);
+    let again =
+        beside
+            .shared_capture
+            .as_ref()
+            .unwrap()
+            .port(DisplayBackend::Duplication, &clock, &device);
+    assert!(Arc::ptr_eq(&first, &again));
+
+    // The Mobile canvas's own size and rate; the program keeps the PC's.
+    let shape = beside.scene_shape(VideoPath::NvencH264);
+    assert_eq!((shape.canvas.width, shape.canvas.height), (1080, 1920));
+    let pc = program.scene_shape(VideoPath::NvencH264);
+    assert_eq!((pc.canvas.width, pc.canvas.height), (1920, 1080));
+    assert_eq!(
+        ProgramLauncher::setup(&beside).unwrap(),
+        "The active scene, 1080×1920 at 60 fps, H.264 (NVENC)."
+    );
+}
+
+#[test]
+fn a_canvas_beside_the_program_with_no_scene_on_air_does_not_fall_back_to_the_display() {
+    let s = on_air();
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let program = program(&s, &preferences);
+    probed_with_nvenc(&program);
+    // The Mobile canvas puts an empty scene on air.
+    let empty = s.scenes.add_scene(Some("Empty")).unwrap();
+    s.studio
+        .pick_scene(CanvasTarget::One(StudioCanvas::Mobile), empty)
+        .unwrap();
+    let set = CanvasSet::standard();
+    let beside = program.beside(mobile(&set)).unwrap();
+    assert_eq!(
+        ProgramLauncher::setup(&beside).unwrap_err(),
+        NO_SCENE_BESIDE
+    );
+    let launched =
+        beside.launch(openrecord_application::services::program_output::ProgramRate::Recording);
+    assert_eq!(launched.unwrap_err(), NO_SCENE_BESIDE);
+    // The program itself still composes its scene.
+    assert!(ProgramLauncher::setup(&program).is_ok());
+}
+
+#[test]
+fn without_nvenc_no_canvas_is_composed_beside_the_program() {
+    let s = on_air();
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let program = program(&s, &preferences);
+    program
+        .prepared
+        .set(Prepared {
+            path: VideoPath::SoftwareAv1,
+            device: None,
+            display: DisplayBackend::Duplication,
+            nvenc: None,
+        })
+        .unwrap();
+    let set = CanvasSet::standard();
+    assert!(program.beside(mobile(&set)).is_none());
+}
+
+#[test]
+fn assembling_the_canvases_probes_nothing_and_opens_nothing() {
+    let s = on_air();
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let program = Arc::new(program(&s, &preferences));
+    let outputs = Arc::new(ProgramOutputs::new(
+        Arc::clone(&program) as Arc<dyn ProgramLauncher>,
+        Arc::new(Muxer::default()) as Arc<dyn MuxingPort>,
+    ));
+    let pipelines = CanvasPipelines::new(
+        Arc::clone(&preferences) as Arc<dyn PreferencesStore>,
+        Arc::clone(&program),
+        outputs,
+        Arc::new(Muxer::default()) as Arc<dyn MuxingPort>,
+        launchers_beside(Arc::clone(&program)),
+    );
+    assert!(program.prepared.get().is_none(), "nothing probed");
+    assert!(
+        program
+            .shared_capture
+            .as_ref()
+            .is_some_and(|shared| shared.port.get().is_none()),
+        "no capture port made"
+    );
+    // The PC canvas is the program's own; nothing else is made yet.
+    let pc = CanvasSet::standard().canvases()[0].id();
+    assert!(pipelines.outputs(pc).is_ok());
+    assert_eq!(
+        pipelines.made(),
+        Vec::<openrecord_domain::ids::CanvasId>::new()
+    );
+    assert!(program.prepared.get().is_none(), "still nothing probed");
+
+    // A software build composes the program alone.
+    program
+        .prepared
+        .set(Prepared {
+            path: VideoPath::SoftwareAv1,
+            device: None,
+            display: DisplayBackend::Duplication,
+            nvenc: None,
+        })
+        .unwrap();
+    let mobile_id = CanvasSet::standard().canvases()[1].id();
+    assert_eq!(
+        pipelines.outputs(mobile_id).unwrap_err(),
+        CanvasRefusal::NotComposed
+    );
+}

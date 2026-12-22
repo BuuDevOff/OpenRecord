@@ -39,7 +39,7 @@ use openrecord_application::ports::encoding::{AudioCodec, VideoCodec};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedFile, RecordedTracks, RecordingChoice,
-    RecordingContainer, RecordingLauncher, SplitRequest, ONLY_PC_CANVAS,
+    RecordingContainer, RecordingLauncher, SplitRequest,
 };
 use openrecord_application::services::mux_loop::{MuxLoopExit, SyncPolicy};
 use openrecord_application::services::pause::PauseError;
@@ -61,6 +61,7 @@ use super::windows::WindowsProgram;
 use crate::sound::NoSound;
 use encoder_place::{on_stream_note, ProgramEncode};
 
+pub(super) mod canvases;
 pub(super) mod encoder_place;
 
 /// Why a recording on the program did not start, when nothing more
@@ -154,6 +155,9 @@ pub struct ProgramRecorder {
     /// on through the emergency reserve's room when the volume is full
     /// (ADR-0084). `None`: a full write ends the recording.
     valve: Option<SpaceValve>,
+    /// The canvases composed beside the program, which record a canvas
+    /// other than its own (ADR-0276); `None`: the PC canvas alone.
+    canvases: Option<Arc<dyn canvases::CanvasRecording>>,
     /// Tests: the volume each recording's file and journal are written
     /// on, around the files the launch created, the later parts of a
     /// split recording's included.
@@ -182,6 +186,7 @@ impl ProgramRecorder {
             own,
             sessions: AtomicU64::new(0),
             valve: None,
+            canvases: None,
             #[cfg(test)]
             volume: None,
         }
@@ -265,7 +270,8 @@ impl RecordingLauncher for ProgramRecorder {
         if let Some(own) = self.launch_own(&placement, |own| own.launch_in(path, container)) {
             return own;
         }
-        self.launch_with(path, container, None, &RecordedTracks::All)
+        let on = self.on_program();
+        self.launch_with(&on, path, container, None, &RecordedTracks::All)
     }
 
     /// The program splits as the application's recordings do; a pipeline
@@ -286,13 +292,16 @@ impl RecordingLauncher for ProgramRecorder {
         }) {
             return own;
         }
-        self.launch_with(path, container, Some(split), &RecordedTracks::All)
+        let on = self.on_program();
+        self.launch_with(&on, path, container, Some(split), &RecordedTracks::All)
     }
 
-    /// The program's picture, the PC canvas, with the chosen tracks
-    /// (ADR-0191): the pipeline still encodes every track, for a stream
-    /// or the replay buffer, and the file gets the chosen ones. A pipeline
-    /// of its own records the choice as its launcher does.
+    /// The chosen canvas with the chosen tracks (ADR-0191): the program's
+    /// picture for its own canvas, the pipeline of a canvas composed
+    /// beside it for another (ADR-0276). The pipeline still encodes every
+    /// track, for a stream or the replay buffer, and the file gets the
+    /// chosen ones. A pipeline of its own records the choice as its
+    /// launcher does.
     fn launch_selected(
         &self,
         path: &Path,
@@ -300,9 +309,8 @@ impl RecordingLauncher for ProgramRecorder {
         split: Option<SplitRequest>,
         choice: &RecordingChoice,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        // One program canvas: a Mobile canvas needs a pipeline of its own.
-        if !choice.is_own_picture() {
-            return Err(LaunchError::Failed(ONLY_PC_CANVAS.into()));
+        if let Some(beside) = self.canvas_beside(choice)? {
+            return self.launch_with(&beside, path, container, split, &choice.tracks);
         }
         let placement = self.placement(container, true);
         if let Some(own) = self.launch_own(&placement, |own| {
@@ -310,16 +318,25 @@ impl RecordingLauncher for ProgramRecorder {
         }) {
             return own;
         }
-        self.launch_with(path, container, split, &choice.tracks)
+        let on = self.on_program();
+        self.launch_with(&on, path, container, split, &choice.tracks)
     }
 }
 
 impl ProgramRecorder {
-    /// Record on the program into `path` in `container`, split into parts
-    /// by `split` when there is one, the file holding the recorded tracks
-    /// `tracks` keeps.
+    /// The program and its outputs, which a recording of its own canvas
+    /// runs on.
+    fn on_program(&self) -> canvases::Beside {
+        (Arc::clone(&self.program), Arc::clone(&self.outputs))
+    }
+
+    /// Record on `(program, outputs)`, the program's or those of a canvas
+    /// beside it, into `path` in `container`, split into parts by `split`
+    /// when there is one, the file holding the recorded tracks `tracks`
+    /// keeps.
     fn launch_with(
         &self,
+        (program, outputs): &canvases::Beside,
         path: &Path,
         container: RecordingContainer,
         split: Option<SplitRequest>,
@@ -339,9 +356,9 @@ impl ProgramRecorder {
         let audio = if none_kept {
             Vec::new()
         } else {
-            self.program.audio_codecs()
+            program.audio_codecs()
         };
-        check_codecs(container, self.program.video_codec(), &audio)?;
+        check_codecs(container, program.video_codec(), &audio)?;
         if name_taken(path) {
             return Err(LaunchError::FileExists);
         }
@@ -394,24 +411,24 @@ impl ProgramRecorder {
                 }
             },
         );
-        let started = self.outputs.start_recording_of(target, split, tracks);
+        let started = outputs.start_recording_of(target, split, tracks);
         let clock = started.map_err(|error| launch_failure(&error))?;
         created.keep();
         // The pipeline may have started before, for a stream: its sound
         // is the one the recording gets.
-        let note = self.program.no_sound();
+        let note = program.no_sound();
         if let Some(reason) = note {
             warn!(reason = reason.name(), "recording without sound");
         }
         info!(
-            live = self.outputs.is_streaming(),
+            live = outputs.is_streaming(),
             container = container.short_name(),
             "recording started on the program"
         );
         Ok(Box::new(ProgramRecording {
             path: path.to_owned(),
-            program: Arc::clone(&self.program),
-            outputs: Arc::clone(&self.outputs),
+            program: Arc::clone(program),
+            outputs: Arc::clone(outputs),
             clock,
             note,
         }))
