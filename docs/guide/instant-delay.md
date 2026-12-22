@@ -91,7 +91,9 @@ The connections, the encoder and the stream go on through every change.
   connects it again.
 - **Lowering it** skips ahead at once. With **Little by little** in the
   menu, the end of each group of frames is dropped instead until the delay
-  is reached, and the control says about how long that takes. With **Save
+  is reached, and the control says about how long that takes. A delay you
+  choose on the way, still shorter than the one the stream is at, is
+  reached the same way. With **Save
   what is skipped**, what a skip jumps over is written to the recordings
   folder as `Delayed <date> <time>`.
 - **Return to live** takes the delay off, the same two ways. The stream

@@ -222,3 +222,45 @@ fn repeated_on_and_off_replaces_the_pending_command_and_never_queues() {
     assert_eq!(rig.outputs.len(), outputs);
     assert_eq!(protections(&rig).len(), changes);
 }
+
+/// Delayed by 14 s, on its way down to `to` little by little.
+fn going_down_from_14(to: u32) -> Rig {
+    let mut rig = Rig::live_for(true, 30);
+    rig.set(14);
+    assert!(rig.run_until(17 * S, |rig| rig.output() == OutputState::Delayed));
+    rig.post(
+        TargetCommand::to(delay(to))
+            .by(Lowering::Gradual)
+            .confirmed(),
+    );
+    rig.run(3 * S);
+    assert!(rig.status().built > Duration::from_secs(12));
+    rig
+}
+
+/// A new target above the one a decrease goes to and below the lag it is
+/// at is still a decrease: the output ends at that target, not at the lag
+/// it had when it was asked.
+#[test]
+fn a_target_raised_while_going_down_is_reached_from_above() {
+    for lowering in [Lowering::Gradual, Lowering::Skip] {
+        // Below it from a shorter delay, and from a return to live.
+        for from in [4, 0] {
+            let mut rig = going_down_from_14(from);
+            rig.post(TargetCommand::to(delay(8)).by(lowering));
+            let reached = rig.run_until(90 * S, |rig| {
+                let status = rig.status();
+                assert!(status.built >= Duration::from_secs(8), "{status:?}");
+                rig.output() == OutputState::Delayed
+            });
+            assert!(reached, "{lowering:?} from {from}: {:?}", rig.status());
+            let status = rig.status();
+            assert!(
+                status.built <= Duration::from_secs(10) + Duration::from_millis(100),
+                "{lowering:?} from {from}: {status:?}"
+            );
+            assert_eq!(status.state.protection, ProtectionState::Active);
+            assert_eq!(status.target, delay(8));
+        }
+    }
+}

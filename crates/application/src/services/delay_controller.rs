@@ -752,30 +752,49 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         }
         if command.delay > from {
             if self.protection.is_some() {
-                self.raise(command.delay);
+                self.raise(command);
             } else {
-                self.activate(now_ns);
+                self.activate(now_ns, command);
             }
         } else {
             self.lower(now_ns, command);
         }
     }
 
+    /// The decrease left to do when `command` raises the target while a
+    /// decrease runs: the lag may still be above the new target, and goes
+    /// on down to it, as `command` says.
+    fn decrease_left(&self, command: TargetCommand) -> Option<Reduce> {
+        let lag_ns = match self.mode {
+            Mode::Follow => self.lag_ns,
+            Mode::Fill {
+                resume: Resume::Keep(lag),
+                ..
+            } => lag,
+            _ => return None,
+        };
+        (self.reduce.is_some() && lag_ns > seconds_ns(command.delay)).then_some(Reduce {
+            lowering: command.lowering,
+            save: command.save_skipped,
+        })
+    }
+
     /// Protection on while live: filler from now, the cursor held at the
     /// GOP it plays.
-    fn activate(&mut self, now_ns: i64) {
+    fn activate(&mut self, now_ns: i64, command: TargetCommand) {
         self.protect_from(now_ns);
-        self.reduce = None;
+        self.reduce = self.decrease_left(command);
         let hold = self.hold_point();
         self.enter_fill(hold, Resume::Build, Some(OutputState::Priming));
     }
 
-    fn raise(&mut self, delay: StreamDelay) {
+    fn raise(&mut self, command: TargetCommand) {
+        let delay = command.delay;
         if let Some(protection) = self.protection.as_mut() {
             protection.delay_ns = seconds_ns(delay);
         }
         self.lane.protect(ProtectionChange::Raise(delay));
-        self.reduce = None;
+        self.reduce = self.decrease_left(command);
         self.trim = None;
         if self.mode == Mode::Follow && self.lag_ns < seconds_ns(delay) {
             let hold = self.hold_point();
