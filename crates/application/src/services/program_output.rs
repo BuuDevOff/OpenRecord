@@ -1585,6 +1585,15 @@ pub trait ProgramLauncher: Send + Sync {
         None
     }
 
+    /// The rate control an encoder opened for `rate` starts with, read
+    /// before a start for the upload estimate (ADR-0179); `None` when it
+    /// is not known. By default the one [`rate_control`](Self::rate_control)
+    /// gives; an encoder that cannot switch while it runs still says the
+    /// one it opens with.
+    fn start_rate(&self, rate: ProgramRate) -> Option<RateControlMode> {
+        self.rate_control(rate)
+    }
+
     /// The video codecs an encode of its own can have on this computer
     /// (ADR-0321), the one this launcher's encoder makes first; empty when
     /// that is not known, which is the default. May probe the hardware,

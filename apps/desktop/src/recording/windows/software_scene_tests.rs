@@ -176,6 +176,22 @@ fn a_scene_is_laid_out_on_its_canvas_and_encoded_small() {
     }
 }
 
+#[test]
+fn the_software_encoder_says_a_streams_bitrate_before_it_starts() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let program = program(white_corner(), &clock, &CanvasSet::standard());
+    let outputs = ProgramOutputs::new(
+        program as Arc<dyn ProgramLauncher>,
+        Arc::new(Muxer::default()),
+    );
+    // It cannot switch to a stream's rate while it runs, but what it opens
+    // with is what Go Live estimates the upload from.
+    assert_eq!(outputs.planned_stream(None).video_kbps, None);
+    assert_eq!(outputs.start_kbps(None), Some(1_000));
+    assert_eq!(outputs.start_kbps(Some(600)), Some(600));
+    assert_eq!(outputs.own_encode_kbps(6_000), 1_000);
+}
+
 /// The app's Record launcher over `program`, as the composition root
 /// makes it.
 fn recorder(program: &Arc<WindowsProgram>, clock: &Arc<dyn MediaClock>) -> ProgramRecorder {

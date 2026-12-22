@@ -770,7 +770,9 @@ impl LiveService {
             })
             .min();
         let planned = self.outputs.planned_stream(max_kbps);
-        let video_kbps = planned.video_kbps?;
+        let video_kbps = planned
+            .video_kbps
+            .or_else(|| self.outputs.start_kbps(max_kbps))?;
         let takes =
             |platforms: &[PlatformId]| planned.codec.is_none_or(|codec| all_take(platforms, codec));
         let (senders, fan_out) = if let Some(relay) = settings.active_relay() {
@@ -792,7 +794,9 @@ impl LiveService {
                 .map(|(destination, chosen)| Sender {
                     destination: destination.id,
                     protocol: destination.protocol,
-                    video_kbps: chosen.filter(|_| apart),
+                    video_kbps: chosen
+                        .filter(|_| apart)
+                        .map(|kbps| self.outputs.own_encode_kbps(kbps)),
                 })
                 .collect();
             (channels, FanOut::Direct)

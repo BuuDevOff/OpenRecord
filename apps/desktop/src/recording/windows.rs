@@ -1112,6 +1112,13 @@ impl ProgramLauncher for WindowsProgram {
             .then(|| self.own_rate(prepared.path, self.settled_rate(&prepared, rate), rate))
     }
 
+    /// rav1e says the average it opens a stream with too, so that Go Live
+    /// can estimate the upload (ADR-0179).
+    fn start_rate(&self, rate: ProgramRate) -> Option<RateControlMode> {
+        let prepared = self.prepared();
+        Some(self.own_rate(prepared.path, self.settled_rate(&prepared, rate), rate))
+    }
+
     fn stream_codecs(&self) -> Vec<VideoCodec> {
         stream_encode::codecs(&self.prepared())
     }

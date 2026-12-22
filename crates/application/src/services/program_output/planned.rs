@@ -26,6 +26,33 @@ pub struct PlannedStream {
 }
 
 impl ProgramOutputs {
+    /// The video bitrate an encoder opened for a stream of at most
+    /// `max_kbps` starts at, when the launcher says it: known for an
+    /// encoder that cannot switch too, unlike
+    /// [`PlannedStream::video_kbps`]. Starts nothing.
+    #[must_use]
+    pub fn start_kbps(&self, max_kbps: Option<u32>) -> Option<u32> {
+        self.launcher
+            .start_rate(ProgramRate::Stream { max_kbps })
+            .and_then(target_kbps)
+    }
+
+    /// The video bitrate of an encode of its own for a destination that
+    /// chose `kbps` (ADR-0321): that one on an encoder that switches its
+    /// rate; on one that cannot, at most what it starts at, since the
+    /// choice is a limit there.
+    #[must_use]
+    pub fn own_encode_kbps(&self, kbps: u32) -> u32 {
+        let chosen = ProgramRate::Stream {
+            max_kbps: Some(kbps),
+        };
+        if self.launcher.rate_control(chosen).is_some() {
+            return kbps;
+        }
+        self.start_kbps(Some(kbps))
+            .map_or(kbps, |most| most.min(kbps))
+    }
+
     /// What a stream started now with `max_kbps` would carry. Starts
     /// nothing. With a pipeline open (a recording or a stream runs), its
     /// codec, audio tracks and selection; otherwise the audio is assumed

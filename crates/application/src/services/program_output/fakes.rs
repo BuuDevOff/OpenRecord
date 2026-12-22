@@ -762,6 +762,9 @@ pub(crate) struct FakeLauncher {
     /// Whether it tells the pipeline the rate of each output, so that the
     /// encoder can switch (ADR-0090).
     pub(crate) switches: bool,
+    /// The most an encoder that cannot switch streams at, when it says
+    /// it before a start, as the software encoder does.
+    starts_at: Option<u32>,
     /// The clock its pipelines run on: the system's by default, a manual
     /// one for tests that place a pause on the frames' grid.
     pub(crate) clock: Option<Arc<ManualMediaClock>>,
@@ -793,6 +796,7 @@ impl FakeLauncher {
             rates: Mutex::default(),
             audio: None,
             switches: true,
+            starts_at: None,
             clock: None,
             clips: false,
             hub: OnceLock::new(),
@@ -804,6 +808,16 @@ impl FakeLauncher {
         Self {
             audio: Some(audio),
             ..Self::new(VideoCodec::H264)
+        }
+    }
+
+    /// A launcher encoding AV1 at a rate it cannot switch, saying before
+    /// a start that it streams at `starts_at` at most, if anything.
+    pub(crate) fn that_never_switches(starts_at: Option<u32>) -> Self {
+        Self {
+            switches: false,
+            starts_at,
+            ..Self::new(VideoCodec::Av1)
         }
     }
 
@@ -828,6 +842,17 @@ impl ProgramLauncher for FakeLauncher {
 
     fn rate_control(&self, rate: ProgramRate) -> Option<RateControlMode> {
         self.switches.then(|| fake_rate(rate))
+    }
+
+    fn start_rate(&self, rate: ProgramRate) -> Option<RateControlMode> {
+        match (rate, self.starts_at) {
+            (ProgramRate::Stream { max_kbps }, Some(most)) => {
+                Some(fake_rate(ProgramRate::Stream {
+                    max_kbps: Some(max_kbps.map_or(most, |max| max.min(most))),
+                }))
+            }
+            _ => self.rate_control(rate),
+        }
     }
 
     /// Its own codec, and AV1 for an encode of its own.

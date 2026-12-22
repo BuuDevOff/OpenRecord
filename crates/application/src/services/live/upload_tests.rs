@@ -245,6 +245,31 @@ fn a_bitrate_chosen_for_a_channel_is_the_one_estimated() {
 }
 
 #[test]
+fn an_encoder_that_cannot_switch_its_rate_is_estimated_at_the_one_it_starts_at() {
+    // As the software encoder: 1000 kb/s at most, said before it opens.
+    let software = FakeLauncher::that_never_switches(Some(1_000));
+    let rig = rig(software, LaneTransport::default(), None);
+    two_channels(&rig);
+    let estimate = rig.live.upload_estimate().expect("an estimate");
+    assert_eq!(estimate.need.media_kbps, 2 * (1_000 + STREAM_BITRATE_KBPS));
+    rig.upload.set_upload(Some(2_000)).unwrap();
+    let check = rig.live.upload_check();
+    assert!(check.warning().is_some(), "{check:?}");
+    // A bitrate chosen above it is a limit there, not what is sent.
+    assert_eq!(rig.outputs.own_encode_kbps(6_000), 1_000);
+    assert_eq!(rig.outputs.own_encode_kbps(700), 700);
+    assert_eq!(rig.launcher.launches(), Vec::<ProgramRate>::new());
+
+    // One that says nothing leaves the estimate unknown.
+    let silent = FakeLauncher::that_never_switches(None);
+    let rig = self::rig(silent, LaneTransport::default(), None);
+    two_channels(&rig);
+    assert_eq!(rig.live.upload_estimate(), None);
+    // One that switches streams the bitrate chosen, whatever it is.
+    assert_eq!(h264().outputs.own_encode_kbps(9_000), 9_000);
+}
+
+#[test]
 fn a_channel_switched_off_is_not_counted() {
     let rig = h264();
     let (_, custom) = two_channels(&rig);
