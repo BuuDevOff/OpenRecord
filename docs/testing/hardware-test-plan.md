@@ -1,0 +1,222 @@
+# GPU, audio and hardware test plan
+
+Which tests run where, and what each one needs (TASK.md section 14,
+ADR-0216). Every test of the workspace falls in one of the kinds below.
+CI runs the first four kinds; the others need a machine, a device or a
+person, and are run by hand with the command given.
+
+Commands are run from the repository root. `--ignored` runs only the
+ignored tests of a target; a test name after it narrows to that test.
+Benchmarks and measurements are run in release (`--release`) with
+`--nocapture` so that their figures are printed.
+
+| Kind | Where it runs | Run by |
+| --- | --- | --- |
+| [1. Fakes](#1-fakes-every-system) | every system | CI on Windows, Linux and macOS |
+| [2. WARP](#2-direct3d-11-on-warp-windows) | Windows | CI on Windows |
+| [3. Windows components](#3-windows-components-without-a-device) | Windows | CI on Windows |
+| [4. FFmpeg and ffprobe](#4-ffmpeg-and-ffprobe) | where installed | CI on Linux (required there) |
+| [5. GPU vendors](#5-gpu-encoders-nvidia-amd-intel) | NVIDIA GPU | by hand |
+| [6. Audio devices](#6-real-audio-devices) | Windows with audio endpoints | by hand |
+| [7. Displays, cameras, desktop](#7-displays-cameras-and-the-desktop-session) | interactive Windows session | by hand |
+| [8. Long runs and benchmarks](#8-long-runs-soak-and-benchmarks) | any machine, release | by hand |
+| [9. Linux and macOS](#9-linux-and-macos) | Linux, macOS | CI on those runners |
+| [10. Other outside resources](#10-other-outside-resources) | credential store, network | by hand |
+
+## 1. Fakes, every system
+
+Everything not listed in a later section: the domain and application
+rules, the adapters over in-memory or temporary files, and the media
+pipeline over fake capture, fake encoders and in-process loopback
+servers. Nothing opens a device, a window or a connection outside
+127.0.0.1.
+
+```sh
+cargo test --workspace --no-fail-fast
+```
+
+What this covers that is about hardware or failure, and its command:
+
+| What | Command |
+| --- | --- |
+| Upgrade: every older settings format loads (fixtures written by each version's code) | `cargo test -p openrecord-storage --test upgrade` |
+| Upgrade: recovery journals of versions 1 and 2 read and repair | `cargo test -p openrecord-recovery --test upgrade` |
+| Recovery fault injection: full disk, lost permission, removed device, power cut, killed process | `cargo test -p openrecord-recovery --test faults --test killed_multitrack --test salvage --test repair --test checksums` |
+| Multi-output failure isolation: a stalled, refused, dropped destination does not cost the healthy one or the recording a frame | `cargo test -p openrecord-streaming --test fanout --test live_pipeline --test going_live` |
+| Soak, short: recording and two destinations for 15 s, memory and handles bounded | `cargo test -p openrecord-streaming --test soak` |
+| Leak, short: 12 start and stop cycles, memory and handles come back | the same command |
+| Audio engine over the fake device backend: silence, overload, lost devices, rate changes, hotplug, monitoring latency | `cargo test -p openrecord-audio --test robustness --test hotplug --test monitoring --test engine_fake` |
+| Audio real-time paths allocate nothing | `cargo test -p openrecord-audio --test no_alloc --test effects_no_alloc --test sends_no_alloc --test graph_fade_no_alloc --test monitor_output_no_alloc --test node_kinds_no_alloc` |
+| CPU compositor, preview effects and transitions | `cargo test -p openrecord-compositor --test cpu_transitions --test cpu_stinger --test preview_effects --test preview_transitions --test scene_effects_pipeline --test studio_program` |
+| UI rendered headless (GPUI test windows, never on screen) | `cargo test -p openrecord-tests --test ui_render_cost --test ui_mixer_meters` and `cargo test -p openrecord-ui --test headless_smoke` |
+| The handle count of the resource monitor | `cargo test -p openrecord-platform --lib resources` |
+| The NVENC bitstream records and the committed NVENC clips, without a GPU | `cargo test -p openrecord-tests --test nvenc_records_fmp4 --test hw_codec_fixtures` |
+
+The resource monitor's readings are real on Windows, Linux and macOS;
+the soak tests print and skip a reading the system does not give, they
+never pass it silently.
+
+## 2. Direct3D 11 on WARP, Windows
+
+WARP is Windows' software rasteriser: it ships with Windows, needs no
+GPU and runs on the CI's Windows runner. These tests create a WARP device
+and, when the machine has one, the default hardware adapter as well; on a
+machine without a GPU only WARP runs.
+
+```sh
+cargo test -p openrecord-gpu --test d3d11_device --test d3d11_bridge --test d3d11_transfers
+cargo test -p openrecord-compositor --test d3d11_compositor --test d3d11_parity --test d3d11_hdr_parity --test d3d11_blend --test d3d11_filters --test d3d11_scene_filters --test d3d11_transitions --test d3d11_stinger --test d3d11_zero_copy --test d3d11_recovering_preview --test d3d11_preview_parity --test d3d11_preview_blend --test d3d11_preview_effects --test d3d11_preview_transitions --test scene_composer --test kept_filter_copies
+```
+
+The unit tests of `openrecord-gpu` (`cargo test -p openrecord-gpu --lib`)
+include WARP checks of the HDR formats. On a machine shared with other
+work, name the targets as above rather than running a crate's whole
+suite.
+
+## 3. Windows components without a device
+
+Windows only, on any Windows machine including CI. Media Foundation's
+AAC encoder and decoder and WASAPI's enumeration (zero endpoints is a
+valid answer).
+`OPENRECORD_REQUIRE_MF=1` makes a missing Media Foundation AAC codec fail
+instead of skip.
+
+```sh
+cargo test -p openrecord-audio-codecs --test mf_aac_roundtrip
+cargo test -p openrecord-tests --test six_track_mf_local
+cargo test -p openrecord-audio-devices --test wasapi_enumerate
+```
+
+## 4. FFmpeg and ffprobe
+
+These decode what the muxers and the RTMP client write with FFmpeg's
+tools, an independent reader. Without the tools they print that the
+check was skipped; `OPENRECORD_REQUIRE_FFPROBE=1` and
+`OPENRECORD_REQUIRE_FFMPEG=1` make a missing tool fail. CI installs
+FFmpeg on Linux and sets both there.
+
+```sh
+OPENRECORD_REQUIRE_FFPROBE=1 OPENRECORD_REQUIRE_FFMPEG=1 cargo test -p openrecord-muxing --test playback_ffprobe --test lossless_mkv_ffmpeg --test multitrack_layouts --test replay_buffer --test split_parts
+OPENRECORD_REQUIRE_FFPROBE=1 cargo test -p openrecord-audio-codecs --test flac_pcm_ffmpeg
+OPENRECORD_REQUIRE_FFMPEG=1 cargo test -p openrecord-streaming --test receiver_e2e
+cargo test -p openrecord-recovery --test library
+OPENRECORD_REQUIRE_FFPROBE=1 cargo test -p openrecord-tests --test av1_fmp4 --test multitrack_fixture --test multitrack_layouts_recording --test recovery_repair
+```
+
+## 5. GPU encoders: NVIDIA, AMD, Intel
+
+**NVIDIA (NVENC)**, Windows with an NVIDIA GPU and driver. The tests
+that are not ignored skip on a machine without one; the ignored ones
+are run by name.
+
+```sh
+cargo test -p openrecord-nvenc --test nvenc_live
+cargo test -p openrecord-tests --test nvenc_alloc_live
+cargo test --release -p openrecord-tests --test encode_hot_path_bench -- --ignored --nocapture --test-threads=1
+cargo test -p openrecord-tests --test nvenc_clips_live -- --ignored
+cargo test -p openrecord-desktop --bin openrecord -- --ignored recording::program_live
+```
+
+`nvenc_clips_live` writes the committed NVENC clips
+(`tests/fixtures/nvenc`) again and is run only to replace them; the
+tests that read them need no GPU (section 1). `recording::program_live` also needs an interactive desktop
+(section 7).
+
+**AMD (AMF)**: none yet; there is no AMD encoder backend.
+
+**Intel (Quick Sync)**: none yet; there is no Intel encoder backend.
+
+**A hardware Direct3D 11 adapter** of any vendor:
+
+```sh
+cargo test -p openrecord-platform --test windows_gpu_live -- --ignored
+cargo test --release -p openrecord-compositor --test d3d11_measure --test d3d11_preview_measure -- --ignored --nocapture --test-threads=1
+```
+
+## 6. Real audio devices
+
+Windows with audio endpoints. Each opens or reads a real device, so a
+person runs it knowing what plays or records.
+
+| Needs | Command |
+| --- | --- |
+| Every endpoint's details (activates an audio client on each) | `cargo test -p openrecord-audio-devices --test wasapi_details_live -- --ignored` |
+| The default playback device (opens a render stream) | `cargo test -p openrecord-audio-devices --test wasapi_render_live -- --ignored` |
+| The default microphone, and an application playing sound (process loopback) | `cargo test -p openrecord-audio-devices --test wasapi_streams_live -- --ignored` |
+| A render endpoint that is playing (clock drift) | `cargo test -p openrecord-tests --test wasapi_drift_live -- --ignored --nocapture` |
+| An audio endpoint (loopback capture) | `cargo test -p openrecord-tests --test wasapi_loopback_live -- --ignored --nocapture` |
+| The primary display and the default render endpoint together | `cargo test -p openrecord-tests --test av_multitrack_pipeline -- --ignored` |
+
+Linux (PipeWire, PulseAudio, ALSA) and macOS (Core Audio) devices: none
+yet; there is no device backend for them.
+
+## 7. Displays, cameras and the desktop session
+
+An interactive Windows session (not a service or a locked desktop). These
+capture what is on screen, so nothing private should be showing.
+
+```sh
+cargo test -p openrecord-capture --test wgc_live --test wgc_gpu_live --test wgc_region_live --test wgc_window --test dxgi_dup_live -- --ignored
+cargo test -p openrecord-capture --lib -- --ignored duplication
+cargo test -p openrecord-capture --test mf_video_devices_live -- --ignored
+cargo test -p openrecord-tests --test wgc_recording_live -- --ignored
+cargo test --release -p openrecord-tests --test gpu_recording_live -- --ignored --nocapture --test-threads=1
+cargo test --release -p openrecord-tests --test preview_live -- --ignored --nocapture --test-threads=1
+cargo test -p openrecord-desktop --bin openrecord -- --ignored recording::live
+```
+
+`mf_video_devices_live` lists the machine's cameras and capture cards and
+opens the first one's media source. Linux (PipeWire portal) and macOS
+(ScreenCaptureKit) capture: none yet.
+
+## 8. Long runs, soak and benchmarks
+
+No device: these only take long. Run them in release, one at a time, on
+an otherwise quiet machine.
+
+| What | Command |
+| --- | --- |
+| Soak: recording and two loopback destinations for minutes (`OPENRECORD_SOAK_MINUTES`, 30 by default) | `OPENRECORD_SOAK_MINUTES=30 cargo test --release -p openrecord-streaming --test soak -- --ignored --nocapture recording_and_streaming_stay_bounded_for_minutes` |
+| Leak: many start and stop cycles (`OPENRECORD_SOAK_CYCLES`, 500 by default) | `OPENRECORD_SOAK_CYCLES=500 cargo test --release -p openrecord-streaming --test soak -- --ignored --nocapture starting_and_stopping_many_times` |
+| Audio engine, three simulated hours | `cargo test --release -p openrecord-audio --test long_session -- --ignored --nocapture` |
+| Audio clock drift, one simulated hour | `cargo test --release -p openrecord-audio --test drift_two_clocks -- --ignored --nocapture` |
+| Audio benchmarks | `cargo test --release -p openrecord-audio --test bench_mix --test bench_tracks --test bench_track_paths -- --ignored --nocapture --test-threads=1` |
+| Audio encoding benchmarks (Windows, Media Foundation) | `cargo test --release -p openrecord-audio-codecs --test bench_aac --test bench_tracks --test bench_track_encoding -- --ignored --nocapture --test-threads=1` |
+| Compositor filter benchmark | `cargo test --release -p openrecord-compositor --test bench_filters -- --ignored --nocapture` |
+| CPU compositor and preview timings | `cargo test --release -p openrecord-compositor --lib -- --ignored --nocapture` |
+
+The soak and leak tests measure the whole process, so they hold a lock
+and run one at a time even when both are selected.
+
+## 9. Linux and macOS
+
+Code under `cfg(target_os = "linux")` or `cfg(target_os = "macos")`,
+with its unit tests, compiles and runs only on those systems: in CI on
+the Linux and macOS runners, by hand with the same commands there.
+
+```sh
+cargo test -p openrecord-platform --lib
+cargo test -p openrecord-storage --lib credentials
+cargo test -p openrecord-virtual-camera --lib
+cargo test -p openrecord-streaming --test rtmps_publish
+```
+
+The Linux resource monitor's `/proc` parsing is also tested on every
+system with recorded files. No Linux or macOS test needs hardware yet:
+capture, audio devices and encoders have no backend there (sections 5
+to 7).
+
+## 10. Other outside resources
+
+| Needs | Command |
+| --- | --- |
+| The operating system's credential store (writes a test entry and removes it) | `cargo test -p openrecord-storage --test os_credential_store_live -- --ignored` |
+| The network (reads the real release list over HTTPS) | `cargo test -p openrecord-updates --lib -- --ignored the_real_list_is_read_over_https` |
+
+## Adding a test
+
+A test that needs anything outside the process and the temporary folder
+is `#[ignore]` with a reason saying what it needs, or skips with a
+printed note when what it needs is absent and has an
+`OPENRECORD_REQUIRE_*` switch to make the absence fail. Add it to the
+section of what it needs, with its command.
