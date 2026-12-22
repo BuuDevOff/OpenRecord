@@ -35,6 +35,8 @@
 //! - [`monitoring`]: the latency of each path to the Monitor bus
 //!   (ADR-0113); [`MonitorOutput`] plays a bus on a render device
 //!   (ADR-0199);
+//! - [`device_settings`]: what Settings > Audio shows and sets about the
+//!   devices of the running engine, buffer sizes included (ADR-0285);
 //! - [`testing`]: test doubles that need no hardware.
 
 #![forbid(unsafe_code)]
@@ -42,6 +44,7 @@
 
 pub mod config;
 pub mod control;
+pub mod device_settings;
 pub mod dsp;
 pub mod effects;
 pub mod engine;

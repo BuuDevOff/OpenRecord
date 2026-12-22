@@ -17,6 +17,8 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+pub mod buffer_sizes;
+
 use crate::ports::audio::{
     AudioDeviceError, BufferSize, BufferSizeError, BufferSizeRange, EndpointState,
 };
