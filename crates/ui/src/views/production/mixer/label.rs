@@ -574,34 +574,38 @@ impl MenuView {
         let button = Rc::clone(&self.button);
         let language = locale::language(cx);
         let said = |key| text(key, language);
-        let mut panel = menu_panel(("mixer-label-menu", index), said(Key::LabelMenuName), palette)
-            .debug_selector(move || format!("mixer-label-menu-{index}"))
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
-                let modifiers = event.keystroke.modifiers;
-                if modifiers.control || modifiers.alt || modifiers.platform {
+        let mut panel = menu_panel(
+            ("mixer-label-menu", index),
+            said(Key::LabelMenuName),
+            palette,
+        )
+        .debug_selector(move || format!("mixer-label-menu-{index}"))
+        .track_focus(&self.focus)
+        .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
+            let modifiers = event.keystroke.modifiers;
+            if modifiers.control || modifiers.alt || modifiers.platform {
+                return;
+            }
+            let key = if modifiers.shift && event.keystroke.key == "tab" {
+                "tab"
+            } else {
+                event.keystroke.key.as_str()
+            };
+            if panel.label_menu_key(key, window, cx) {
+                cx.stop_propagation();
+            }
+        }))
+        .on_mouse_down_out(cx.listener(
+            move |panel, event: &MouseDownEvent, _: &mut Window, cx| {
+                if button
+                    .get()
+                    .is_some_and(|button| button.contains(&event.position))
+                {
                     return;
                 }
-                let key = if modifiers.shift && event.keystroke.key == "tab" {
-                    "tab"
-                } else {
-                    event.keystroke.key.as_str()
-                };
-                if panel.label_menu_key(key, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .on_mouse_down_out(cx.listener(
-                move |panel, event: &MouseDownEvent, _: &mut Window, cx| {
-                    if button
-                        .get()
-                        .is_some_and(|button| button.contains(&event.position))
-                    {
-                        return;
-                    }
-                    panel.close_label_menu(false, cx);
-                },
-            ));
+                panel.close_label_menu(false, cx);
+            },
+        ));
         for (number, entry) in entries(node).into_iter().enumerate() {
             let (label, shortcut, current) = match entry {
                 Entry::Rename => (said(Key::LabelRename), Some("F2"), None),

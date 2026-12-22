@@ -242,7 +242,10 @@ fn a_track_strip_is_renamed_from_its_name_and_the_label_is_kept() {
     let error = rig.panel.read_with(&rig.cx, |panel, _| panel.error.clone());
     assert_eq!(
         error.as_deref(),
-        Some(crate::locale::text(BAD_LABEL, crate::locale::Language::English))
+        Some(crate::locale::text(
+            BAD_LABEL,
+            crate::locale::Language::English
+        ))
     );
     type_text(&mut rig, "Commentary");
     press(&mut rig, "enter");

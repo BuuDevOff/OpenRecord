@@ -20,8 +20,8 @@ use openrecord_application::ports::preferences::AudioRoutingMode;
 
 use super::panel::MixerPanel;
 use super::patchbay::PatchbayView;
-use crate::locale::Key;
 use crate::components::ghost_button;
+use crate::locale::Key;
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::views::production::ProductionView;

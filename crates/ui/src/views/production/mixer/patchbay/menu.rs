@@ -293,7 +293,11 @@ pub(super) fn lines(
         MenuTarget::Group(group) => group_lines(document, group, language),
         MenuTarget::Link(link) => link_lines(document, selection, link, language),
         MenuTarget::Background(at) => vec![
-            entry(said(Key::PatchAddNode), Some(ADD_KEYS), Command::AddNode(at)),
+            entry(
+                said(Key::PatchAddNode),
+                Some(ADD_KEYS),
+                Command::AddNode(at),
+            ),
             blocked(
                 entry(said(Key::PatchPaste), Some(PASTE_KEYS), Command::Paste),
                 (!can_paste).then(|| said(Key::PatchNothingCopied).to_owned()),
@@ -456,10 +460,18 @@ fn link_lines(
         .first()
         .map_or(TapPoint::PreFader, |first| next_tap(document, *first));
     let tap_label = match tap {
-        TapPoint::PreFader => counted(Key::PatchMakePre, Key::PatchMakePreMany, faded.len(), language),
-        TapPoint::PostFader => {
-            counted(Key::PatchMakePost, Key::PatchMakePostMany, faded.len(), language)
-        }
+        TapPoint::PreFader => counted(
+            Key::PatchMakePre,
+            Key::PatchMakePreMany,
+            faded.len(),
+            language,
+        ),
+        TapPoint::PostFader => counted(
+            Key::PatchMakePost,
+            Key::PatchMakePostMany,
+            faded.len(),
+            language,
+        ),
     };
     let (mute_one, mute_many) = if muted {
         (Key::PatchUnmute, Key::PatchUnmuteLinks)
@@ -482,9 +494,7 @@ fn link_lines(
         ),
         blocked(
             entry(tap_label, Some(TAP_KEYS), Command::LinkTap(tap)),
-            faded
-                .is_empty()
-                .then(|| said(Key::PatchNoFader).to_owned()),
+            faded.is_empty().then(|| said(Key::PatchNoFader).to_owned()),
         ),
         Line::Separator,
         entry(

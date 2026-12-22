@@ -642,8 +642,14 @@ fn the_menus_speak_french_when_asked_to() {
         french[4..],
         ["Bleu", "Vert", "Ambre", "Rouge", "Violet", "Cyan", "Argent"]
     );
-    let background = labels(MenuTarget::Background(Point { x: 0.0, y: 0.0 }), Language::French);
-    assert_eq!(background, ["Ajouter un nœud…", "Coller", "Ajuster à la vue"]);
+    let background = labels(
+        MenuTarget::Background(Point { x: 0.0, y: 0.0 }),
+        Language::French,
+    );
+    assert_eq!(
+        background,
+        ["Ajouter un nœud…", "Coller", "Ajuster à la vue"]
+    );
     let reason = lines(
         &document,
         &scene,

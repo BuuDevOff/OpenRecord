@@ -1871,10 +1871,7 @@ fn a_change_of_language_says_the_strips_again_in_it() {
     let (fader, pan, routes) = said(&rig);
     assert_eq!(fader, format!("Fader de {name}"));
     assert_eq!(pan, "Centre");
-    assert!(
-        routes.starts_with(&format!("{name}\u{a0}: ")),
-        "{routes}"
-    );
+    assert!(routes.starts_with(&format!("{name}\u{a0}: ")), "{routes}");
     assert!(routes.ends_with("sur le retour"), "{routes}");
 
     // And back, leaving the thread in English.

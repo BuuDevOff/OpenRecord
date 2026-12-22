@@ -335,7 +335,11 @@ impl MixerPanel {
     fn edit_done(&mut self, node: NodeRef, result: Result<(), String>, cx: &mut Context<'_, Self>) {
         let index = self.index_of(node);
         if let Err(error) = result {
-            let said = fill(Key::MixerNotApplied, locale::language(cx), &[("error", &error)]);
+            let said = fill(
+                Key::MixerNotApplied,
+                locale::language(cx),
+                &[("error", &error)],
+            );
             self.error = Some(said.into());
             if let Some(row) = index.and_then(|index| self.strips.get_mut(index)) {
                 row.edits = rows::EditQueue::default();
@@ -435,7 +439,11 @@ impl MixerPanel {
     ) {
         let index = self.index_of(node);
         if let Err(error) = result {
-            let said = fill(Key::MixerTrimNotApplied, locale::language(cx), &[("error", &error)]);
+            let said = fill(
+                Key::MixerTrimNotApplied,
+                locale::language(cx),
+                &[("error", &error)],
+            );
             self.error = Some(said.into());
             if let Some(row) = index.and_then(|index| self.strips.get_mut(index)) {
                 row.trim_edits = rows::EditQueue::default();

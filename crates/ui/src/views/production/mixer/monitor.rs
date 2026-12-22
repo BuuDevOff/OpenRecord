@@ -405,8 +405,8 @@ impl MenuView {
                 },
             ));
         for (entry, mode) in MonitorMode::ALL.into_iter().enumerate() {
-            let disabled = (mode.is_monitored() && self.feeds_back)
-                .then_some(text(FEEDBACK, language).into());
+            let disabled =
+                (mode.is_monitored() && self.feeds_back).then_some(text(FEEDBACK, language).into());
             let available = disabled.is_none();
             let look = MenuItemLook {
                 label: label(mode, language).into(),

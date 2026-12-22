@@ -91,7 +91,8 @@ pub(in crate::views::production::mixer) struct SendTexts {
 
 impl SendTexts {
     fn new(from: &str, aux: &str, settings: SendSettings, language: Language) -> Self {
-        let named = |key: Key| SharedString::from(fill(key, language, &[("from", from), ("aux", aux)]));
+        let named =
+            |key: Key| SharedString::from(fill(key, language, &[("from", from), ("aux", aux)]));
         Self {
             aux: SharedString::from(aux.to_owned()),
             level: fader::label(settings.level),
@@ -320,12 +321,12 @@ impl MixerPanel {
         row.edits.in_flight = true;
         let language = locale::language(cx);
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    apply(&routing, connection, from, to, settings, gesture, language)
-                })
-                .await;
+            let result =
+                cx.background_executor()
+                    .spawn(async move {
+                        apply(&routing, connection, from, to, settings, gesture, language)
+                    })
+                    .await;
             this.update(cx, |panel, cx| panel.send_edit_done(connection, result, cx))
                 .ok();
         })
@@ -339,7 +340,11 @@ impl MixerPanel {
         cx: &mut Context<'_, Self>,
     ) {
         if let Err(error) = result {
-            let said = fill(Key::SendNotApplied, locale::language(cx), &[("error", &error)]);
+            let said = fill(
+                Key::SendNotApplied,
+                locale::language(cx),
+                &[("error", &error)],
+            );
             self.error = Some(said.into());
             if let Some(row) = self.send_row(connection) {
                 row.edits = EditQueue::default();
@@ -757,6 +762,9 @@ mod tests {
             french.level_name.as_ref(),
             "Niveau de l’envoi de Mic vers Reverb"
         );
-        assert_eq!(french.mute_name.as_ref(), "Couper l’envoi de Mic vers Reverb");
+        assert_eq!(
+            french.mute_name.as_ref(),
+            "Couper l’envoi de Mic vers Reverb"
+        );
     }
 }

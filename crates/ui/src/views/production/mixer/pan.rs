@@ -92,7 +92,11 @@ pub fn step_for_key(pan: f32, key: &str) -> Option<f32> {
 /// formats, so a view builds it when the pan changes, not per frame.
 #[must_use]
 pub fn label(pan: f32, language: Language) -> SharedString {
-    said(pan, language, [Key::PanLeftShort, Key::PanCentreShort, Key::PanRightShort])
+    said(
+        pan,
+        language,
+        [Key::PanLeftShort, Key::PanCentreShort, Key::PanRightShort],
+    )
 }
 
 /// What a screen reader says of `pan` in `language`: "Centre", "25% left",
@@ -182,7 +186,10 @@ mod tests {
         assert_eq!(spoken(0.0, Language::English).as_ref(), "Centre");
         assert_eq!(spoken(-0.5, Language::English).as_ref(), "50% left");
         assert_eq!(spoken(0.05, Language::English).as_ref(), "5% right");
-        assert_eq!(spoken(-0.5, Language::French).as_ref(), "50\u{a0}% à gauche");
+        assert_eq!(
+            spoken(-0.5, Language::French).as_ref(),
+            "50\u{a0}% à gauche"
+        );
         assert_eq!(spoken(0.05, Language::French).as_ref(), "5\u{a0}% à droite");
         assert_eq!(label(-0.25, Language::French).as_ref(), "G25");
         assert_eq!(label(1.0, Language::French).as_ref(), "D100");

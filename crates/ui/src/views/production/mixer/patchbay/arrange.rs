@@ -43,10 +43,7 @@ pub(super) const ARRANGEMENTS: [(Arrange, Key); 8] = [
     (Arrange::Align(Alignment::Bottom), Key::PatchAlignBottom),
     (Arrange::Align(Alignment::CenterX), Key::PatchAlignCentresX),
     (Arrange::Align(Alignment::CenterY), Key::PatchAlignCentresY),
-    (
-        Arrange::Distribute(Axis::Horizontal),
-        Key::PatchDistributeX,
-    ),
+    (Arrange::Distribute(Axis::Horizontal), Key::PatchDistributeX),
     (Arrange::Distribute(Axis::Vertical), Key::PatchDistributeY),
 ];
 
