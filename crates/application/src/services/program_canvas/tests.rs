@@ -210,6 +210,58 @@ fn a_source_that_cannot_be_drawn_is_said_and_the_canvas_keeps_its_pace() {
     opened.session.stop().unwrap();
 }
 
+/// Draws every text as a 3 × 2 white frame.
+struct BlockText;
+
+impl TextRasterizer for BlockText {
+    fn rasterize(&self, _layout: &crate::ports::text::TextLayout) -> Result<VideoFrame, String> {
+        Ok(VideoFrame::Cpu {
+            format: PixelFormat::Rgba8,
+            width: 3,
+            height: 2,
+            stride: 12,
+            data: Arc::from(vec![0xFF_u8; 24].into_boxed_slice()),
+            color_space: ColorSpace::SRGB,
+            pts: Timestamp::from_nanos(0),
+        })
+    }
+}
+
+#[test]
+fn a_text_source_is_composed_once_the_canvas_has_a_rasterizer() {
+    let f = fixture();
+    let (source, _) = f
+        .scenes
+        .add_source(f.scene, SourceKindTag::Text.default_kind(), None)
+        .unwrap();
+    // Without a rasterizer the text is said not to be drawn.
+    let mut opened = open(&f, FrameRate { num: 200, den: 1 }, 512);
+    opened.session.start().unwrap();
+    wait_for("the reason", || !f.canvas.shown().not_drawn.is_empty());
+    let shown = f.canvas.shown();
+    assert_eq!(shown.not_drawn[0].source, source);
+    assert_eq!(shown.not_drawn[0].reason, "Text is not drawn yet.");
+    opened.session.stop().unwrap();
+
+    let canvas = (*f.canvas).clone().with_text(Arc::new(BlockText));
+    let mut opened = block_on(canvas.open(
+        &canvas.descriptor(),
+        config(FrameRate { num: 200, den: 1 }, 512),
+    ))
+    .expect("it opens");
+    opened.session.start().unwrap();
+    wait_for("the text composed", || {
+        f.composed
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|&(layers, sources, _)| layers == 1 && sources == 1)
+    });
+    wait_for("the text shown", || canvas.shown().layers == 1);
+    assert!(canvas.shown().not_drawn.is_empty());
+    opened.session.stop().unwrap();
+}
+
 #[test]
 fn a_full_queue_drops_frames_and_says_so_on_the_next() {
     let f = fixture();

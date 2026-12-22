@@ -43,6 +43,7 @@ use crate::ports::compositor::{
     CanvasFormat, CompositorError, FrameConverter, Scene, SceneComposer,
 };
 use crate::ports::program::{NotDrawn, StillImageLoader};
+use crate::ports::text::TextRasterizer;
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::layers::{preview_scene, Skipped};
@@ -113,6 +114,8 @@ pub struct ProgramCanvas {
     ports: CanvasPorts,
     config: CanvasConfig,
     clock: Arc<dyn MediaClock>,
+    /// Draws text sources (ADR-0139); without it they are not drawn.
+    text: Option<Arc<dyn TextRasterizer>>,
     shown: Arc<Mutex<CanvasShown>>,
 }
 
@@ -143,8 +146,16 @@ impl ProgramCanvas {
             ports,
             config,
             clock,
+            text: None,
             shown: Arc::default(),
         }
+    }
+
+    /// The same canvas, drawing text sources with `text` (ADR-0139).
+    #[must_use]
+    pub fn with_text(mut self, text: Arc<dyn TextRasterizer>) -> Self {
+        self.text = Some(text);
+        self
     }
 
     /// The one source this port offers.
@@ -216,6 +227,7 @@ impl VideoCapturePort for ProgramCanvas {
             config: self.config,
             frame_rate: config.frame_rate,
             clock: Arc::clone(&self.clock),
+            text: self.text.clone(),
             composer,
             frames: frames_tx,
             source: source.id.clone(),
@@ -249,6 +261,7 @@ struct Runner {
     config: CanvasConfig,
     frame_rate: FrameRate,
     clock: Arc<dyn MediaClock>,
+    text: Option<Arc<dyn TextRasterizer>>,
     composer: Box<dyn SceneComposer>,
     frames: Sender<CapturedVideoFrame>,
     source: CaptureSourceId,
@@ -326,7 +339,8 @@ impl Runner {
             capture_unavailable: self.ports.capture_unavailable.clone(),
             images: Arc::clone(&self.ports.images),
             frame_rate: self.frame_rate,
-        });
+        })
+        .with_text(self.text.clone());
         let interval = frame_interval(self.frame_rate);
         let mut dropped_since_last = 0_u32;
         let mut failed = false;

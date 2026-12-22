@@ -5,7 +5,9 @@
 //! thread of its own. A display or a window is captured through the
 //! capture port, opened on a thread of its own so the preview never waits
 //! for it, and closed as soon as the active scene stops showing it or the
-//! source goes away. The other kinds are reported as not drawn.
+//! source goes away. A text source is drawn once into a frame by the
+//! text rasterizer, on a thread of its own, when the inputs were given
+//! one (ADR-0139). The other kinds are reported as not drawn.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -26,6 +28,7 @@ use crate::ports::capture::{
     VideoSourceKind,
 };
 use crate::ports::program::StillImageLoader;
+use crate::ports::text::{TextLayout, TextRasterizer};
 
 /// Side of the uniform frame a colour source is drawn from.
 const COLOR_FRAME_SIDE: u32 = 2;
@@ -98,6 +101,8 @@ struct Input {
 /// The inputs of the sources the preview shows.
 pub(crate) struct Inputs {
     ports: InputPorts,
+    /// Draws text sources; without it they are reported as not drawn.
+    text: Option<Arc<dyn TextRasterizer>>,
     entries: HashMap<SourceId, Input>,
     /// Grows whenever a frame, a state or the set of inputs changes.
     generation: u64,
@@ -107,9 +112,17 @@ impl Inputs {
     pub(crate) fn new(ports: InputPorts) -> Self {
         Self {
             ports,
+            text: None,
             entries: HashMap::new(),
             generation: 0,
         }
+    }
+
+    /// The same inputs, drawing text sources with `text` (ADR-0139).
+    #[must_use]
+    pub(crate) fn with_text(mut self, text: Option<Arc<dyn TextRasterizer>>) -> Self {
+        self.text = text;
+        self
     }
 
     /// Grows whenever what the inputs would draw changes.
@@ -151,7 +164,7 @@ impl Inputs {
             let Some(source) = collection.source(*id) else {
                 continue;
             };
-            let input = Input::open(&source.kind, &self.ports);
+            let input = Input::open(&source.kind, &self.ports, self.text.as_ref());
             self.entries.insert(*id, input);
             changed = true;
         }
@@ -216,7 +229,7 @@ impl Drop for Inputs {
 }
 
 impl Input {
-    fn open(kind: &SourceKind, ports: &InputPorts) -> Self {
+    fn open(kind: &SourceKind, ports: &InputPorts, text: Option<&Arc<dyn TextRasterizer>>) -> Self {
         let mut input = Self {
             kind: kind.clone(),
             state: State::Ready,
@@ -250,7 +263,15 @@ impl Input {
             SourceKind::VideoDevice { .. } => {
                 State::Problem("Video devices are not available yet.".into())
             }
-            SourceKind::Text { .. } => State::Problem("Text is not drawn yet.".into()),
+            SourceKind::Text { .. } => match (text, TextLayout::of(kind)) {
+                (Some(text), Some(layout)) => {
+                    let text = Arc::clone(text);
+                    helper("openrecord-preview-text", move || {
+                        text.rasterize(&layout).map(Opened::Image)
+                    })
+                }
+                _ => State::Problem("Text is not drawn yet.".into()),
+            },
         };
         input
     }
@@ -450,3 +471,7 @@ fn frame_size(frame: &VideoFrame) -> Size {
     let (width, height) = frame.size();
     Size::new(width, height)
 }
+
+#[cfg(test)]
+#[path = "inputs/text_tests.rs"]
+mod text_tests;
