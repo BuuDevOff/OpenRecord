@@ -32,12 +32,14 @@ use std::time::Instant;
 use openrecord_domain::chat::{
     ChatEntry, ChatFilter, ChatHistory, ChatMessage, ChatMessageId, ChatTarget, ChatTitle,
     LinkFilter, OutgoingError, OutgoingMessage, OutgoingSelector, RateLimiter, SelectError,
+    UnixMillis,
 };
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
+use openrecord_domain::source::ChatWidget;
 use openrecord_domain::stream::Destination;
 
-use crate::ports::chat::{ChatError, ChatEvent, ChatProvider, ChatStatus};
+use crate::ports::chat::{ChatError, ChatEvent, ChatProvider, ChatStatus, WidgetLine};
 pub use channels::ChannelState;
 use channels::{ChannelKey, ChannelSink, Joined};
 pub use lines::{ChatLine, DISPLAY_AUTHOR_CHARS, DISPLAY_MESSAGE_CHARS};
@@ -71,6 +73,20 @@ impl ChatView {
     pub fn lines(&self) -> Vec<ChatLine> {
         self.entries.iter().map(ChatLine::from_entry).collect()
     }
+}
+
+/// What a chat widget draws at one moment (ADR-0232).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidgetLines {
+    /// The messages, oldest first, sanitized for drawing.
+    pub lines: Vec<WidgetLine>,
+    /// The revision of the chat they were read at
+    /// ([`ChatView::revision`]).
+    pub revision: u64,
+    /// When the drawing changes next on its own, as a message reaches
+    /// the widget's lifetime; `None` when only a new revision changes
+    /// it.
+    pub redraw_at: Option<UnixMillis>,
 }
 
 /// What happened to an outgoing message at one target.
@@ -329,6 +345,30 @@ impl ChatService {
         }
     }
 
+    /// The messages `widget` draws at `now`, whatever the panel's filter:
+    /// the widget has its own ([`ChatWidget::visible`]).
+    #[must_use]
+    pub fn widget_lines(&self, widget: &ChatWidget, now: UnixMillis) -> WidgetLines {
+        let state = self.lock();
+        let shown = widget.visible(state.history.iter(), now);
+        WidgetLines {
+            redraw_at: widget.next_expiry(&shown),
+            lines: shown
+                .into_iter()
+                .map(|entry| {
+                    let line = ChatLine::from_entry(entry);
+                    WidgetLine {
+                        platform: line.platform,
+                        author: line.author,
+                        author_rgb: line.author_color,
+                        segments: line.segments,
+                    }
+                })
+                .collect(),
+            revision: state.revision,
+        }
+    }
+
     /// The current revision, see [`ChatView::revision`].
     #[must_use]
     pub fn revision(&self) -> u64 {
@@ -354,9 +394,43 @@ impl ChatService {
                 can_send: can_send(&destination.platform),
             })
             .collect();
+        self.set_targets(targets);
+    }
+
+    /// List the user's destinations as outgoing targets, as
+    /// [`ChatService::sync_destinations`] does; a target can be written to
+    /// when its channel's chat is joined through a provider that lets
+    /// Open Record write. The revision changes only when the targets do,
+    /// so a view may call it each time it refreshes.
+    pub fn sync_joined_destinations(&self, destinations: &[Destination]) {
+        let writable: BTreeSet<ChannelKey> = self
+            .lock_joined()
+            .iter()
+            .filter(|(_, joined)| joined.capabilities.write)
+            .map(|(key, _)| key.clone())
+            .collect();
+        let targets: Vec<ChatTarget> = destinations
+            .iter()
+            .map(|destination| ChatTarget {
+                destination: destination.id,
+                platform: destination.platform.clone(),
+                channel: destination.channel.clone(),
+                can_send: writable.contains(&ChannelKey::new(
+                    destination.platform.clone(),
+                    &destination.channel,
+                )),
+            })
+            .collect();
+        self.set_targets(targets);
+    }
+
+    fn set_targets(&self, targets: Vec<ChatTarget>) {
         let mut state = self.lock();
+        let before = state.outgoing.clone();
         state.outgoing.set_targets(targets);
-        state.changed();
+        if state.outgoing != before {
+            state.changed();
+        }
     }
 
     /// Every outgoing target, in order, with its selection.

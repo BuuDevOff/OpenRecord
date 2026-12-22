@@ -629,3 +629,67 @@ fn lines_are_sanitized_for_drawing() {
     let debug = format!("{lines:?}");
     assert!(!debug.contains("evil") && !debug.contains("Kap"), "{debug}");
 }
+
+#[test]
+fn a_joined_writable_chat_makes_its_destination_a_target_that_can_send() {
+    let chat = Arc::new(ChatService::default());
+    let twitch = FakeProvider::writable("twitch");
+    let youtube = FakeProvider::new("youtube", ChatCapabilities::read_only());
+    chat.join(&twitch, "channel-1").expect("joined");
+    chat.join(&youtube, "channel-2").expect("joined");
+    let destinations = [
+        destination(1, "twitch"),
+        destination(2, "youtube"),
+        destination(3, "kick"),
+    ];
+    chat.sync_joined_destinations(&destinations);
+    let can_send: Vec<bool> = chat.targets().iter().map(|t| t.target.can_send).collect();
+    assert_eq!(can_send, [true, false, false]);
+    // Listing the same targets again changes nothing, the revision
+    // included, so a view can list them each time it refreshes.
+    let revision = chat.revision();
+    chat.sync_joined_destinations(&destinations);
+    assert_eq!(chat.revision(), revision);
+    chat.select_all_targets();
+    assert_eq!(chat.selected_platforms().len(), 1);
+}
+
+#[test]
+fn a_widget_draws_the_newest_messages_it_accepts_whatever_the_panel_shows() {
+    use openrecord_domain::source::ChatWidget;
+
+    let chat = ChatService::default();
+    let at = |ms: i64, platform: &str, body: &str| {
+        ChatMessage::new(
+            PlatformId::new(platform),
+            UnixMillis::from_millis(ms),
+            ChatAuthor::new("viewer\u{202E}").with_color(0x00FF_8800),
+            [Segment::Text(body.to_owned())],
+        )
+    };
+    chat.receive(at(1_000, "twitch", "one"));
+    chat.receive(at(2_000, "youtube", "two"));
+    chat.receive(at(3_000, "twitch", "three\u{7}"));
+    // The panel's filter does not reach the widget.
+    chat.set_text_filter("nothing matches");
+    let widget = ChatWidget {
+        max_messages: 2,
+        lifetime_secs: Some(10),
+        ..ChatWidget::default()
+    };
+    let drawn = chat.widget_lines(&widget, UnixMillis::from_millis(5_000));
+    let texts: Vec<&str> = drawn
+        .lines
+        .iter()
+        .map(|line| line.segments[0].as_text())
+        .collect();
+    assert_eq!(texts, ["two", "three"], "control characters dropped");
+    assert_eq!(drawn.lines[0].author, "viewer", "bidi override dropped");
+    assert_eq!(drawn.lines[0].author_rgb, Some(0x00FF_8800));
+    assert_eq!(drawn.revision, chat.revision());
+    assert_eq!(drawn.redraw_at, Some(UnixMillis::from_millis(12_000)));
+    // Past the lifetime, the messages leave.
+    let later = chat.widget_lines(&widget, UnixMillis::from_millis(12_500));
+    assert_eq!(later.lines.len(), 1);
+    assert_eq!(later.redraw_at, Some(UnixMillis::from_millis(13_000)));
+}

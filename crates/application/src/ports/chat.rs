@@ -28,8 +28,10 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 
-use openrecord_domain::chat::{ChatMessage, ProviderId, RateLimit};
+use openrecord_domain::chat::{ChatMessage, ProviderId, RateLimit, Segment, UnixMillis};
 use openrecord_domain::platform::PlatformId;
+use openrecord_domain::source::ChatWidget;
+use openrecord_media_core::VideoFrame;
 use thiserror::Error;
 
 /// What a provider's chat allows Open Record to do.
@@ -186,6 +188,65 @@ pub trait ChatProvider: Send + Sync {
         channel: &str,
         sink: Arc<dyn ChatSink>,
     ) -> Result<Box<dyn ChatConnection>, ChatError>;
+}
+
+/// One message as a chat widget draws it (ADR-0232). Every string has
+/// passed through [`openrecord_domain::chat::sanitize::display_text`]:
+/// no control character, no bidirectional override, capped.
+#[derive(Clone, PartialEq, Eq)]
+pub struct WidgetLine {
+    /// Its platform, for the badge.
+    pub platform: PlatformId,
+    /// The author's name.
+    pub author: String,
+    /// The author's name colour, `0xRRGGBB`, if the platform gives one.
+    pub author_rgb: Option<u32>,
+    /// The content: text, and emotes drawn as their code.
+    pub segments: Vec<Segment>,
+}
+
+impl fmt::Debug for WidgetLine {
+    // Untrusted content: sizes only.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WidgetLine")
+            .field("platform", &self.platform)
+            .field("author_chars", &self.author.chars().count())
+            .field("segments", &self.segments.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Draws chat widget sources (ADR-0232).
+pub trait ChatWidgetRenderer: Send + Sync {
+    /// Draw `lines` (oldest first) with `widget`'s look into an RGBA8
+    /// frame with straight alpha, exactly `widget.size`. The newest line
+    /// is at the bottom; lines that do not fit are left out from the top,
+    /// and a line wider than the widget is cut at its right edge.
+    ///
+    /// # Errors
+    ///
+    /// Why the widget cannot be drawn (no font), in one sentence for the
+    /// user that never quotes a message.
+    fn render(&self, widget: &ChatWidget, lines: &[WidgetLine]) -> Result<VideoFrame, String>;
+}
+
+/// The local time zone, for drawing chat timestamps as the clock on the
+/// wall shows them.
+pub trait LocalClock: Send + Sync {
+    /// Minutes east of UTC at `at`, or `None` when the time zone is not
+    /// known.
+    fn utc_offset_minutes(&self, at: UnixMillis) -> Option<i32>;
+}
+
+/// A clock that knows no time zone: timestamps are drawn in UTC, and
+/// said to be.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UnknownLocalClock;
+
+impl LocalClock for UnknownLocalClock {
+    fn utc_offset_minutes(&self, _: UnixMillis) -> Option<i32> {
+        None
+    }
 }
 
 #[cfg(test)]

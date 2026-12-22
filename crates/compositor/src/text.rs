@@ -40,7 +40,7 @@ const FAMILIES: &str =
     "'Segoe UI', 'Helvetica Neue', Arial, 'DejaVu Sans', 'Liberation Sans', sans-serif";
 
 /// The system fonts, loaded once for the process.
-fn system_fonts() -> Arc<fontdb::Database> {
+pub(crate) fn system_fonts() -> Arc<fontdb::Database> {
     static FONTS: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
     Arc::clone(FONTS.get_or_init(|| {
         let mut fonts = fontdb::Database::new();
@@ -229,14 +229,14 @@ fn line_id(index: usize) -> String {
 
 /// `line` without what XML cannot carry: control characters (a carriage
 /// return included) and the two noncharacters XML forbids.
-fn clean(line: &str) -> String {
+pub(crate) fn clean(line: &str) -> String {
     line.chars()
         .filter(|c| !c.is_control() && !matches!(c, '\u{FFFE}' | '\u{FFFF}'))
         .collect()
 }
 
 /// `text` escaped for an XML text node or attribute.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -252,7 +252,7 @@ fn escape(text: &str) -> String {
 }
 
 /// `#rrggbb` and the opacity of `0xRRGGBBAA`.
-fn paint(rgba: u32) -> (String, f32) {
+pub(crate) fn paint(rgba: u32) -> (String, f32) {
     (
         format!("#{:06x}", rgba >> 8),
         f32::from((rgba & 0xFF) as u8) / 255.0,
@@ -306,7 +306,7 @@ fn svg(
 }
 
 /// The pixmap as an RGBA8 frame with straight alpha.
-fn frame(pixmap: &Pixmap) -> VideoFrame {
+pub(crate) fn frame(pixmap: &Pixmap) -> VideoFrame {
     let data: Vec<u8> = pixmap
         .pixels()
         .iter()

@@ -35,6 +35,8 @@
 //! - [`SystemFontText`]: text sources drawn into RGBA frames with the
 //!   system fonts, which the compositors place like still images
 //!   (ADR-0139).
+//! - [`SystemFontChatWidget`]: chat widget sources drawn into RGBA frames
+//!   the same way (ADR-0232).
 //!
 //! GPU compositing on Linux and macOS is later work (`TASK.md` section 4).
 
@@ -42,6 +44,7 @@
 #![deny(missing_docs)]
 
 mod blend;
+mod chat_widget;
 mod cpu;
 mod cpu_scene;
 #[cfg(windows)]
@@ -66,6 +69,7 @@ mod text;
 mod transition;
 
 pub use blend::LayerBlend;
+pub use chat_widget::SystemFontChatWidget;
 pub use cpu::CpuConverter;
 pub use cpu_scene::CpuSceneCompositor;
 #[cfg(windows)]
