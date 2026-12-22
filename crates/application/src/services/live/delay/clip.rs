@@ -4,7 +4,9 @@
 //!
 //! A [`ClipSpan`] holds a cursor of the store at the delay the span was
 //! played at, so the store keeps the span until it is written, even once
-//! the stream ended: the ring file goes when the last cursor does. The
+//! the stream ended: the ring file goes when the last cursor does. It holds
+//! the delay's storage too ([`ClipSpan::keeping`]): the replay buffer alone
+//! would move the store to its own smaller memory, and the span would go. The
 //! scheduler hands it to a [`ClipSaver`], which writes it on a thread of its
 //! own: neither the lanes nor the store's writer wait for the disk.
 //!
@@ -26,6 +28,7 @@ use thiserror::Error;
 
 use crate::ports::encoding::EncodedPacket;
 use crate::ports::muxing::{Container, MuxError, MuxSink, MuxSummary, MuxingPort, TrackConfig};
+use crate::services::packet_store::hook::StoreHold;
 use crate::services::packet_store::{Cursor, KeyframeEntry, PacketStore, Read, StoreError};
 
 /// How long the last packets may take to reach the store once they were
@@ -72,6 +75,7 @@ pub struct ClipSpan {
     from: u64,
     end: ClipEnd,
     audio: Option<usize>,
+    hold: Option<StoreHold>,
 }
 
 impl ClipSpan {
@@ -85,7 +89,16 @@ impl ClipSpan {
             from,
             end,
             audio,
+            hold: None,
         }
+    }
+
+    /// Keep the delay's storage with `hold` until the clip is written or
+    /// given up.
+    #[must_use]
+    pub fn keeping(mut self, hold: StoreHold) -> Self {
+        self.hold = Some(hold);
+        self
     }
 
     /// Its first position.
@@ -137,6 +150,7 @@ impl ClipSpan {
             key,
             end: self.end,
             tracks,
+            _hold: self.hold,
         })
     }
 }
@@ -150,6 +164,8 @@ pub struct DelayClip {
     key: KeyframeEntry,
     end: ClipEnd,
     tracks: Vec<TrackConfig>,
+    /// Dropped after the cursor.
+    _hold: Option<StoreHold>,
 }
 
 impl DelayClip {

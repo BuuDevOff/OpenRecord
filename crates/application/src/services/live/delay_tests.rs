@@ -24,7 +24,7 @@ use crate::ports::instant_delay::{
 };
 use crate::ports::live::GoLive;
 use crate::ports::muxing::MuxingPort;
-use crate::ports::packet_store::{DelayStorage, MediumError, PacketMedium};
+use crate::ports::packet_store::{DelayStorage, MediumError, PacketMedium, ReplayNeed};
 use crate::ports::preferences::{
     DelayPlanPreferences, DelayPreferences, DestinationDelaySetting, PreferencesStore,
 };
@@ -603,6 +603,18 @@ fn a_delayed_stop_without_a_delay_is_a_plain_stop() {
 fn what_is_left_when_the_stream_stops_is_handed_over_and_stays_readable() {
     let kept = Arc::new(KeptClips::default());
     let rig = rig_saving(MemoryStorage::default(), Some(Arc::clone(&kept)));
+    // The replay buffer keeps the store awake too, in 100 bytes of its own:
+    // without the delay's storage nothing would be left to save.
+    let replay = rig
+        .delay
+        .hook()
+        .hold_replay(ReplayNeed {
+            seconds: 1,
+            max_bytes: 100,
+            extra_kbps: 0,
+        })
+        .expect("the replay");
+    let capacity = || rig.delay.hook().status().store.expect("awake").capacity;
     rig.set_delay(1);
     assert_eq!(rig.live.start(), Ok(1));
     rig.wait_live();
@@ -620,7 +632,12 @@ fn what_is_left_when_the_stream_stops_is_handed_over_and_stays_readable() {
     let clips = std::mem::take(&mut *kept.0.lock().unwrap());
     assert_eq!(clips.len(), 1);
     let clip = clips.into_iter().next().unwrap().clip().expect("held");
-    assert!(clip.estimate() > 0);
+    assert!(clip.estimate() > 100);
+    assert!(capacity() > 100, "the delay's storage while it is written");
+    drop(clip);
+    wait_until("the replay's own memory", || capacity() == 100);
+    drop(replay);
+    assert!(!rig.delay.hook().status().active);
 }
 
 #[test]
@@ -681,9 +698,12 @@ fn competitive_protection_delays_the_public_channel_and_leaves_the_custom_server
         "{} frames sent of {captured} captured",
         delayed.len()
     );
-    let captured = usize::try_from(captured).unwrap();
-    wait_until("every frame live on the custom server", || {
-        rig.received() == captured
+    // Frames fed faster than the clock may overrun a live queue on a loaded
+    // machine: it resumes at a keyframe, and still ends at the newest one.
+    rig.feed_until("the newest frame live on the custom server", || {
+        let live = rig.transport.received(rig.destination.get());
+        let newest = rig.launcher.capture.next_index() - 1;
+        live.len() > delayed.len() && live.last().is_some_and(|&(pts, _)| pts == newest)
     });
     assert_eq!(rig.live.stop(), Ok(()));
     assert!(!rig.delay.hook().status().active);

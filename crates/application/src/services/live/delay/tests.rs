@@ -380,6 +380,36 @@ fn a_change_while_the_stream_starts_is_refused_in_words() {
     rig.delay.end();
 }
 
+#[test]
+fn a_stream_delayed_while_a_clip_of_the_last_one_is_written_gets_storage_of_its_own() {
+    let rig = rig();
+    // What a clip still being written holds.
+    rig.delay
+        .start_delayed(sizing(seconds(20)), at(seconds(20), vec![lane()]))
+        .expect("delayed");
+    let clip = rig
+        .delay
+        .hook()
+        .hold(crate::services::packet_store::hook::Holder::Delay)
+        .expect("held");
+    rig.delay.end();
+    assert!(rig.delay.hook().status().active, "kept for the clip");
+    rig.delay
+        .start_delayed(sizing(seconds(90)), at(seconds(90), vec![lane()]))
+        .expect("delayed again");
+    assert_eq!(
+        *rig.storage.opened_for.lock().unwrap(),
+        [sizing(seconds(20)), sizing(seconds(90))]
+    );
+    drop(clip);
+    rig.delay.end();
+    rig.assert_dormant();
+}
+
+fn lane() -> Arc<FakeLane> {
+    Arc::new(FakeLane::default())
+}
+
 /// Makes no slate, and counts how often it is asked.
 #[derive(Debug, Default)]
 struct NoSlate(AtomicUsize);

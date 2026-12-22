@@ -72,7 +72,7 @@ use openrecord_media_core::{FrameRate, MediaClock};
 use tracing::{info, warn};
 
 use self::change::Stream;
-use self::clip::ClipSaver;
+use self::clip::{ClipSaver, ClipSpan};
 use self::plan::StreamedDestination;
 use self::pumps::{DelayPumps, PlannedLane, Start};
 use crate::ports::instant_delay::{
@@ -622,7 +622,12 @@ impl InstantDelay {
         joining: Vec<Joining>,
     ) -> Result<Running, String> {
         *lock(&self.media.sizing) = Some(sizing);
+        // A clip of the stream before may still keep that one's storage.
+        let kept = self.hook.status().delay_holds > 0;
         let hold = self.hook.hold(Holder::Delay).map_err(in_words)?;
+        if kept {
+            self.hook.refit().map_err(in_words)?;
+        }
         let store = hold
             .store()
             .ok_or_else(|| "The delay could not start.".to_owned())?;
@@ -659,7 +664,17 @@ impl InstantDelay {
             let shared = Arc::clone(&shared);
             let clock = Arc::clone(&self.clock);
             let clips = self.clips.clone();
-            Box::new(move || schedule(&mut pumps, &shared, clock.as_ref(), clips.as_deref()))
+            let hook = Arc::clone(&self.hook);
+            Box::new(move || {
+                let keep = |clip: ClipSpan| match hook.hold(Holder::Delay) {
+                    Ok(hold) => clip.keeping(hold),
+                    Err(error) => {
+                        warn!(%error, "content to save may leave the store early");
+                        clip
+                    }
+                };
+                schedule(&mut pumps, &shared, clock.as_ref(), clips.as_deref(), &keep);
+            })
         };
         let thread = self.threads.spawn(work).map_err(|error| {
             warn!(%error, "the delay scheduler did not start");
@@ -753,12 +768,14 @@ impl InstantDelay {
 }
 
 /// The scheduler thread's work: a step of `pumps` every [`TICK`] until the
-/// stream stops, and one after, for what was asked last.
+/// stream stops, and one after, for what was asked last. What is to be
+/// saved goes to `clips` once `keep` holds it in the store.
 fn schedule(
     pumps: &mut DelayPumps<DelayedLane>,
     shared: &Shared,
     clock: &dyn MediaClock,
     clips: Option<&dyn ClipSaver>,
+    keep: &dyn Fn(ClipSpan) -> ClipSpan,
 ) {
     let mut each = Vec::new();
     loop {
@@ -773,7 +790,7 @@ fn schedule(
         let now = pumps.step(at);
         for clip in pumps.take_clips() {
             if let Some(clips) = clips {
-                clips.save(clip);
+                clips.save(keep(clip));
             } else {
                 warn!("nothing here saves the content the viewers do not see");
             }
