@@ -2,14 +2,13 @@
 //!
 //! This crate contains types shared by every media-handling crate: the
 //! media clock and timestamps, frame rates, pixel and sample formats,
-//! color-space descriptors, static HDR metadata and the opaque frame types that cross trait
-//! boundaries. It depends on no platform SDK, codec or other workspace
+//! color-space descriptors, static HDR metadata and the opaque frame
+//! types that cross trait boundaries. It depends on no platform SDK, codec or other workspace
 //! crate, so any layer may use it.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-pub mod bitstream;
 mod color;
 mod format;
 mod frame;
