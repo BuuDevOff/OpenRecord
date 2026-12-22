@@ -9,7 +9,9 @@
 //! Windows.Graphics.Capture, ADR-0140); every composed NV12
 //! frame is read back once (the camera's writer converts and copies on
 //! the CPU), so the camera gets CPU NV12 frames with the GPU's row pitch.
-//! Without a device, the CPU compositor composes instead, slowly.
+//! Without a device, the CPU compositor composes instead, slowly. Either
+//! way each layer passes through its item's filters first, on the same
+//! device or CPU (ADR-0127).
 //!
 //! The camera's canvas is its own: it opens its own captures and is not
 //! the program pipeline that Record and Go Live run, so the camera shows
@@ -23,14 +25,15 @@
 use std::sync::Arc;
 
 use openrecord_application::ports::compositor::{
-    CanvasFormat, CompositorError, ProgramTransition, Scene, SceneComposer, TransitionComposer,
+    CanvasFormat, CompositorError, ProgramTransition, Scene, SceneComposer, SceneFilterer,
+    TransitionComposer,
 };
 use openrecord_application::ports::virtual_camera::{CameraFeedFormat, VirtualCameraPort};
 use openrecord_application::services::program_canvas::{
     CanvasConfig, CanvasPorts, FollowedProgram, ProgramCanvas, TransitionComposerFactory,
 };
 use openrecord_application::services::virtual_camera::feed::{CameraCanvas, FedVirtualCamera};
-use openrecord_compositor::{CpuSceneCompositor, D3d11Compositor};
+use openrecord_compositor::{CpuSceneCompositor, CpuSceneFilterer, D3d11Compositor};
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device, PooledTexture};
 use openrecord_media_core::{ColorSpace, MediaClock, PixelFormat, Timestamp, VideoFrame};
@@ -99,9 +102,23 @@ fn format_canvas(
             info!(%error, "no Direct3D 11 device: the camera's canvas composes on the CPU");
         })
         .ok();
-    let (ports, transitions) = match &device {
-        Some(device) => (gpu_ports(device, scene, clock), gpu_transitions(device)),
-        None => (cpu_ports(scene, clock), cpu_transitions()),
+    // Each layer passes through its item's filters on the composer's own
+    // device or CPU before it is composed (ADR-0127), as on Record and Go
+    // Live.
+    let (ports, transitions, filterer): (_, _, Arc<dyn SceneFilterer>) = match &device {
+        Some(device) => (
+            gpu_ports(device, scene, clock),
+            gpu_transitions(device),
+            Arc::new(super::filterer::D3d11Filterer::new(
+                Arc::clone(device),
+                canvas,
+            )),
+        ),
+        None => (
+            cpu_ports(scene, clock),
+            cpu_transitions(),
+            Arc::new(CpuSceneFilterer::new()),
+        ),
     };
     let canvas = ProgramCanvas::new(
         Arc::clone(&scene.scenes),
@@ -112,7 +129,8 @@ fn format_canvas(
         },
         Arc::clone(clock),
     )
-    .with_transitions(transitions);
+    .with_transitions(transitions)
+    .with_filterer(filterer);
     let canvas = match program {
         Some(program) => canvas.with_program(program.on(studio_canvas_of(format))),
         None => canvas,
@@ -263,6 +281,10 @@ fn read_back(device: &D3d11Device, frame: &VideoFrame) -> Result<VideoFrame, Com
 #[cfg(test)]
 #[path = "camera_transition_tests.rs"]
 mod transition_tests;
+
+#[cfg(test)]
+#[path = "camera_filter_tests.rs"]
+mod filter_tests;
 
 #[cfg(test)]
 mod tests {
