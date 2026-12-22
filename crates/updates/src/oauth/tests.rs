@@ -177,7 +177,7 @@ fn sign_in_refresh_and_unlink_against_an_authorization_server() {
             .unwrap();
         let (status, page) = browser.join().unwrap();
         assert_eq!(status, 200);
-        assert!(page.contains("linked to Open Record"));
+        assert!(page.contains("received the platform's answer"));
         assert!(linked.refresh_token_stored);
         assert_eq!(
             linked.granted_scope.as_deref(),
@@ -270,6 +270,33 @@ fn a_spent_refresh_token_asks_for_a_new_sign_in() {
         OAuthError::RelinkRequired
     );
     assert!(store.load(key()).unwrap().is_none());
+}
+
+#[test]
+fn the_browser_is_not_told_the_account_is_linked_when_the_exchange_fails() {
+    let server = FakeAuthorizationServer::start();
+    let provider = provider(&server);
+    let service = OAuthService::new(
+        Arc::new(HttpOAuthTransport::plain_http_for_tests()),
+        Arc::new(LoopbackRedirectListener),
+        Arc::new(RingOAuthEntropy::new()),
+        Arc::new(InMemoryCredentialStore::default()),
+        Arc::new(ManualClock(Mutex::new(Instant::now()))),
+    );
+    server.state.lock().unwrap().token_status = Some(503);
+    let pending = service.begin(destination(), &provider).unwrap();
+    let browser = approve_in_browser(pending.authorization_url().to_owned());
+    assert_eq!(
+        service
+            .complete(pending, &provider, Duration::from_secs(20), None)
+            .unwrap_err(),
+        OAuthError::Server(503)
+    );
+    let (status, page) = browser.join().unwrap();
+    assert_eq!(status, 200);
+    assert!(!page.contains("account is linked"), "{page}");
+    assert!(page.contains("it shows whether your account is connected"));
+    assert_eq!(service.is_linked(destination()), Ok(false));
 }
 
 #[test]

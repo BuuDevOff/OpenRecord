@@ -22,9 +22,11 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often the listener looks for a connection and for cancellation.
 const POLL: Duration = Duration::from_millis(20);
 
+/// Sent before the code is exchanged and the sign-in stored, which can
+/// still fail: it must not say that the account is linked.
 const SUCCESS_PAGE: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-<title>Open Record</title></head><body><p>Your account is linked to Open Record. \
-You can close this tab and return to the app.</p></body></html>";
+<title>Open Record</title></head><body><p>Open Record received the platform's answer. \
+Close this tab and return to the app: it shows whether your account is connected.</p></body></html>";
 
 const FAILURE_PAGE: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\
 <title>Open Record</title></head><body><p>The sign-in could not be completed. \
