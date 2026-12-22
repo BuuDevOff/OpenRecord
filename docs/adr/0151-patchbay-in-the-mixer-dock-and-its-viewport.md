@@ -57,9 +57,13 @@ thread, while the service says every call may write the disk.
    field that selects the boxes whose title holds the text and brings
    each into view on Enter. Shift+A, or a double click on the
    background, opens the node creation menu searched as typed; Enter or
-   a click adds the node there. Each change is one undo step; group
-   changes on several groups are built one on the other, since each
-   replaces the whole editor layout.
+   a click adds the node there. `[` and `]` step the selected links'
+   gain by 1 dB (silence to +24 dB) and 0 puts it back to 0 dB; a link
+   not at 0 dB has its gain written on it. Each change is one undo
+   step; group changes on several groups are built one on the other,
+   since each replaces the whole editor layout. Undoing such a change brings back
+   the viewport the editor had then; the patchbay keeps its own and
+   writes it again once quiet.
 
 ## Options considered
 

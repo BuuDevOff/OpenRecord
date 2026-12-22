@@ -102,10 +102,10 @@ rules: a link the editor allows must be a link the engine accepts.
   GPUI tests (zoom about the pointer, pan, a drag as one undo step, links
   drawn and refused, selection, delete, mute, copy and paste, layout,
   minimap, culling).
-- The patchbay is not mounted in the Production view yet; mounting it,
-  the creation menu's and search's own widgets, context menus, renaming
-  and recolouring from the view, and activity fed from the live meters
-  remain to do.
+- ADR-0151 mounts the patchbay in the mixer dock, keeps its viewport,
+  feeds its activity from the live meters and adds the find field, the
+  creation menu, group renaming and link gain to the view. Context menus
+  and recolouring from the view remain to do.
 - Collapsed groups draw as one box; links to their members attach to
   it, and links inside them are hidden.
 - Inputs and processors have no colour of their own; giving them one
