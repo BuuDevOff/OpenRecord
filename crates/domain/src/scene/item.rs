@@ -2,7 +2,7 @@
 
 use crate::ids::{SceneId, SceneItemId, SourceId};
 
-use super::effects::{BlendMode, SourceFilter};
+use super::effects::{BlendMode, DisabledFilters, SourceFilter};
 use super::transform::Transform;
 
 /// What an item shows.
@@ -41,6 +41,9 @@ pub struct SceneItem {
     /// Filters applied to its source before it is drawn, in order; empty
     /// for groups and nested scenes (ADR-0127).
     pub filters: Vec<SourceFilter>,
+    /// Which of `filters` are switched off; only filters of the chain can
+    /// be (ADR-0144).
+    pub disabled_filters: DisabledFilters,
 }
 
 impl SceneItem {
@@ -57,7 +60,17 @@ impl SceneItem {
             locked: false,
             blend: BlendMode::Normal,
             filters: Vec::new(),
+            disabled_filters: DisabledFilters::NONE,
         }
+    }
+
+    /// The filters of the chain that are switched on, in order.
+    pub fn enabled_filters(&self) -> impl Iterator<Item = &SourceFilter> {
+        self.filters
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !self.disabled_filters.contains(*index))
+            .map(|(_, filter)| filter)
     }
 
     /// Whether the item is a group.

@@ -402,3 +402,100 @@ fn errors_never_print_a_mask_path() {
         assert!(!error.to_string().contains(marker), "{error}");
     }
 }
+
+fn switches(off: &[usize]) -> DisabledFilters {
+    off.iter().fold(DisabledFilters::NONE, |switches, &index| {
+        switches.with(index, true)
+    })
+}
+
+fn off(switches: DisabledFilters) -> Vec<usize> {
+    (0..16).filter(|&index| switches.contains(index)).collect()
+}
+
+#[test]
+fn switches_follow_their_filters_through_inserts_removals_and_moves() {
+    assert!(DisabledFilters::default().is_none());
+    let start = switches(&[0, 2, 5]);
+    assert_eq!(start.bits(), 0b10_0101);
+    assert_eq!(DisabledFilters::from_bits(0b10_0101), start);
+    assert_eq!(off(start.with(2, false)), [0, 5]);
+    assert_eq!(off(start.with(99, true)), [0, 2, 5]);
+    assert!(!start.contains(99));
+    // Inserting at 2 pushes the filters at 2 and past up by one.
+    assert_eq!(off(start.inserted(2)), [0, 3, 6]);
+    assert_eq!(off(start.inserted(0)), [1, 3, 6]);
+    assert_eq!(off(start.inserted(6)), [0, 2, 5]);
+    // A filter pushed past the last index loses its switch.
+    assert_eq!(off(switches(&[15]).inserted(0)), Vec::<usize>::new());
+    // Removing 2 takes its switch and pulls the later ones down.
+    assert_eq!(off(start.removed(2)), [0, 4]);
+    assert_eq!(off(start.removed(1)), [0, 1, 4]);
+    assert_eq!(off(start.removed(15)), [0, 2, 5]);
+    // Moves behave like Vec::remove then Vec::insert.
+    for (from, to) in [(0, 3), (5, 0), (2, 2), (1, 4), (4, 1)] {
+        let mut flags: Vec<bool> = (0..6).map(|index| start.contains(index)).collect();
+        let flag = flags.remove(from);
+        flags.insert(to, flag);
+        let expected: Vec<usize> = (0..6).filter(|&index| flags[index]).collect();
+        assert_eq!(off(start.moved(from, to)), expected, "{from} to {to}");
+    }
+    assert!(start.fits(6));
+    assert!(!start.fits(5));
+    assert!(DisabledFilters::NONE.fits(0));
+    assert!(switches(&[15]).fits(16));
+}
+
+#[test]
+fn a_switched_off_filter_keeps_its_place_and_leaves_the_render_list() {
+    let mut collection = SceneCollection::from_parts(
+        "Show".into(),
+        vec![color(1)],
+        vec![scene(10, vec![placed(11, 1)])],
+    )
+    .unwrap();
+    let (host, item) = (SceneId::from_raw(10), SceneItemId::from_raw(11));
+    assert_eq!(
+        collection.set_item_filter_chain(host, item, vec![warm(), key()], switches(&[0])),
+        Ok((Vec::new(), DisabledFilters::NONE))
+    );
+    let placed_item = collection.item(host, item).unwrap();
+    assert_eq!(placed_item.filters, [warm(), key()]);
+    assert_eq!(placed_item.enabled_filters().collect::<Vec<_>>(), [&key()]);
+    let no_sizes = |_: SourceId| None;
+    let (_, effects) = render_list_with_effects(&collection, host, CANVAS, &no_sizes).unwrap();
+    assert_eq!(effects[0].filters, [key()]);
+
+    // A switch past the chain is refused and changes nothing.
+    let before = collection.clone();
+    let past = SceneError::InvalidEffect(EffectProblem::SwitchPastChain);
+    assert_eq!(
+        collection.set_item_filter_chain(host, item, vec![warm()], switches(&[1])),
+        Err(past.clone())
+    );
+    assert_eq!(collection, before);
+    // Replacing the chain alone switches every filter on, and says what
+    // it replaced.
+    assert_eq!(
+        collection.set_item_filters(host, item, vec![key()]),
+        Ok(vec![warm(), key()])
+    );
+    assert!(collection
+        .item(host, item)
+        .unwrap()
+        .disabled_filters
+        .is_none());
+
+    // A document is checked the same way.
+    let mut stored = placed(11, 1);
+    stored.filters = vec![warm()];
+    stored.disabled_filters = switches(&[1]);
+    assert_eq!(refused(vec![stored]), past);
+    let mut grouped = SceneItem::new(
+        SceneItemId::from_raw(11),
+        ItemContent::Group(vec![placed(12, 1)]),
+    );
+    grouped.disabled_filters = switches(&[0]);
+    assert_eq!(refused(vec![grouped]), past);
+    assert_ne!(past.to_string(), "");
+}

@@ -1,5 +1,6 @@
-//! Blend modes and filters in the file (version 2, ADR-0127), and version
-//! 1 files read through their migration.
+//! Blend modes and filters in the file (ADR-0127), filters switched off
+//! (version 3, ADR-0144), and version 1 and 2 files read through their
+//! migrations.
 
 use openrecord_domain::scene::EffectProblem;
 use serde_json::{json, Value};
@@ -62,7 +63,8 @@ fn color_source() -> Source {
 }
 
 /// Every blend mode and every filter, with values whose `f32` bits must
-/// survive: `-0.0`, a third, and the ends of the ranges.
+/// survive: `-0.0`, a third, and the ends of the ranges; the chroma key
+/// of the first item is switched off.
 fn effects_document() -> SceneDocument {
     let correction = ColorCorrection {
         brightness: -0.0,
@@ -90,6 +92,7 @@ fn effects_document() -> SceneDocument {
                 }),
                 SourceFilter::ImageMask(ImageMask::default()),
             ],
+            disabled_filters: DisabledFilters::from_bits(0b10),
             ..source_item(3, 2)
         },
         SceneItem {
@@ -174,10 +177,10 @@ fn a_version_1_file_loads_with_normal_blend_and_no_filter() {
     assert_eq!(document.next_id, 8);
     assert_eq!(document.active, Some(SceneId::from_raw(1)));
 
-    // Written again, it is a version 2 file that reads back the same.
+    // Written again, it is a current file that reads back the same.
     let bytes = encode(&document).unwrap();
     let value: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(value["version"], 2);
+    assert_eq!(value["version"], 3);
     let main = &value["collection"]["scenes"][0]["items"];
     for item in [
         &main[0],
@@ -240,18 +243,26 @@ fn blend_modes_and_filters_are_spelled_as_documented() {
         filters[1],
         json!({
             "type": "chroma_key",
+            "enabled": false,
             "key": "#0ab1ff",
             "similarity": 0.123_456_79,
             "smoothness": 0.0,
             "spill": 1.0,
         })
     );
+    assert_eq!(filters[0]["enabled"], true);
     assert_eq!(filters[2]["type"], "image_mask");
     assert_eq!(filters[2]["channel"], "luma");
     assert_eq!(filters[2]["invert"], true);
     assert_eq!(
         filters[3],
-        json!({ "type": "image_mask", "file": null, "channel": "alpha", "invert": false })
+        json!({
+            "type": "image_mask",
+            "enabled": true,
+            "file": null,
+            "channel": "alpha",
+            "invert": false,
+        })
     );
 }
 
@@ -318,6 +329,21 @@ fn malformed_effects_are_not_valid() {
             invalid,
         ),
         (
+            "missing switch",
+            changed(|v| {
+                item(v, 0)["filters"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("enabled");
+            }),
+            DecodeError::Invalid(None),
+        ),
+        (
+            "switch not a boolean",
+            changed(|v| item(v, 0)["filters"][0]["enabled"] = json!(0)),
+            DecodeError::Invalid(None),
+        ),
+        (
             "similarity out of range",
             changed(|v| item(v, 0)["filters"][1]["similarity"] = json!(1.5)),
             effect(EffectProblem::Similarity),
@@ -332,7 +358,13 @@ fn malformed_effects_are_not_valid() {
         (
             "too many filters",
             changed(|v| {
-                let mask = json!({ "type": "image_mask", "file": null, "channel": "alpha", "invert": false });
+                let mask = json!({
+                    "type": "image_mask",
+                    "enabled": true,
+                    "file": null,
+                    "channel": "alpha",
+                    "invert": false,
+                });
                 item(v, 1).insert("filters".into(), Value::Array(vec![mask; 17]));
             }),
             effect(EffectProblem::TooManyFilters),
@@ -344,7 +376,7 @@ fn malformed_effects_are_not_valid() {
 }
 
 #[test]
-fn a_version_1_file_on_disk_is_kept_beside_its_first_version_2_save() {
+fn a_version_1_file_on_disk_is_kept_beside_its_first_save() {
     use openrecord_application::ports::scenes::SceneCollectionRepository;
 
     let dir = crate::test_support::TempDir::new("scenes-v1-effects");
@@ -363,6 +395,76 @@ fn a_version_1_file_on_disk_is_kept_beside_its_first_version_2_save() {
         V1_FILE
     );
     let value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(value["version"], 2);
+    assert_eq!(value["version"], 3);
     assert_eq!(repository.load().unwrap(), Some(effects_document()));
+}
+
+/// The effects document as a version 2 file: no `enabled` in any filter.
+fn version_2_file() -> Vec<u8> {
+    fn strip(items: &mut Value) {
+        for item in items.as_array_mut().unwrap() {
+            for filter in item["filters"].as_array_mut().unwrap() {
+                filter.as_object_mut().unwrap().remove("enabled");
+            }
+            if let Some(members) = item["content"].get_mut("items") {
+                strip(members);
+            }
+        }
+    }
+    changed(|v| {
+        v["version"] = json!(2);
+        strip(&mut v["collection"]["scenes"][0]["items"]);
+    })
+}
+
+#[test]
+fn a_version_2_file_loads_with_every_filter_switched_on() {
+    let bytes = version_2_file();
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert!(!text.contains("enabled"), "{text}");
+    let decoded = decode(&bytes).unwrap();
+    assert_eq!(decoded.migrated_from, Some(2));
+    let mut expected = effects_document();
+    let host = SceneId::from_raw(1);
+    let first = SceneItemId::from_raw(3);
+    let filters = expected
+        .collection
+        .item(host, first)
+        .unwrap()
+        .filters
+        .clone();
+    expected
+        .collection
+        .set_item_filter_chain(host, first, filters, DisabledFilters::NONE)
+        .unwrap();
+    assert_eq!(decoded.document, expected);
+    assert_eq!(filter_bits(&decoded.document), filter_bits(&expected));
+    // The group member's filter is switched on too.
+    let member = decoded
+        .document
+        .collection
+        .item(host, SceneItemId::from_raw(6))
+        .unwrap();
+    assert_eq!(member.filters.len(), 1);
+    assert!(member.disabled_filters.is_none());
+    // A version 2 file whose filter is not an object is not valid.
+    let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+    value["collection"]["scenes"][0]["items"][0]["filters"][0] = json!(7);
+    assert_eq!(
+        decode(&serde_json::to_vec(&value).unwrap()),
+        Err(DecodeError::Invalid(None))
+    );
+}
+
+#[test]
+fn a_switched_off_filter_round_trips_and_a_switch_past_the_chain_is_refused() {
+    let document = effects_document();
+    let back = decode(&encode(&document).unwrap()).unwrap().document;
+    let first = back
+        .collection
+        .item(SceneId::from_raw(1), SceneItemId::from_raw(3))
+        .unwrap();
+    assert!(first.disabled_filters.contains(1));
+    assert!(!first.disabled_filters.contains(0));
+    assert_eq!(back, document);
 }

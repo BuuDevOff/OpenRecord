@@ -470,8 +470,12 @@ pub(crate) fn filters(chain: &[SourceFilter]) -> Result<(), SceneError> {
 }
 
 /// Check the blend mode and filters of `item`: any valid chain on an item
-/// showing a source; Normal and no filter on a group or a nested scene.
+/// showing a source; Normal and no filter on a group or a nested scene;
+/// no switch past the chain on any item.
 pub(crate) fn effects(item: &SceneItem) -> Result<(), SceneError> {
+    if !item.disabled_filters.fits(item.filters.len()) {
+        return Err(SceneError::InvalidEffect(EffectProblem::SwitchPastChain));
+    }
     match item.content {
         ItemContent::Source(_) => filters(&item.filters),
         ItemContent::Scene(_) | ItemContent::Group(_) => {

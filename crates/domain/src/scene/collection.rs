@@ -6,7 +6,7 @@ use crate::ids::{SceneId, SceneItemId, SourceId};
 use crate::source::{Source, SourceKind};
 
 use super::check::{self, SceneError};
-use super::effects::{BlendMode, EffectProblem, SourceFilter};
+use super::effects::{BlendMode, DisabledFilters, EffectProblem, SourceFilter};
 use super::item::{ItemContent, Scene, SceneItem};
 use super::transform::Transform;
 
@@ -415,16 +415,34 @@ impl SceneCollection {
         Ok(std::mem::replace(&mut target.blend, blend))
     }
 
-    /// Replace the filter chain of the item; returns the previous one. A
-    /// group or a nested scene takes only an empty chain (ADR-0127).
+    /// Replace the filter chain of the item, every filter switched on;
+    /// returns the previous chain. A group or a nested scene takes only an
+    /// empty chain (ADR-0127).
     pub fn set_item_filters(
         &mut self,
         scene: SceneId,
         item: SceneItemId,
         filters: Vec<SourceFilter>,
     ) -> Result<Vec<SourceFilter>, SceneError> {
+        self.set_item_filter_chain(scene, item, filters, DisabledFilters::NONE)
+            .map(|(filters, _)| filters)
+    }
+
+    /// Replace the filter chain of the item and which of its filters are
+    /// switched off; returns the previous chain and switches, for undo. A
+    /// group or a nested scene takes only an empty chain, and only filters
+    /// of the chain can be switched off (ADR-0127, ADR-0144).
+    pub fn set_item_filter_chain(
+        &mut self,
+        scene: SceneId,
+        item: SceneItemId,
+        filters: Vec<SourceFilter>,
+        disabled: DisabledFilters,
+    ) -> Result<(Vec<SourceFilter>, DisabledFilters), SceneError> {
         let target = self.item_mut(scene, item, |current| {
-            if filters.is_empty() {
+            if !disabled.fits(filters.len()) {
+                Err(SceneError::InvalidEffect(EffectProblem::SwitchPastChain))
+            } else if filters.is_empty() {
                 Ok(())
             } else if matches!(current.content, ItemContent::Source(_)) {
                 check::filters(&filters)
@@ -432,7 +450,10 @@ impl SceneCollection {
                 Err(SceneError::InvalidEffect(EffectProblem::NotASource))
             }
         })?;
-        Ok(std::mem::replace(&mut target.filters, filters))
+        Ok((
+            std::mem::replace(&mut target.filters, filters),
+            std::mem::replace(&mut target.disabled_filters, disabled),
+        ))
     }
 }
 

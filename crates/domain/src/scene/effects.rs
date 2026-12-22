@@ -11,6 +11,11 @@
 //! (`crates/compositor/src/filters`), checked by the collection like every
 //! other invariant, so the compositor never refuses the parameters of a
 //! valid document.
+//!
+//! A filter of a chain may be switched off ([`DisabledFilters`],
+//! ADR-0144): it keeps its place and its parameters but is left out of
+//! the render list's effects, so switching it back on restores it as it
+//! was.
 
 use std::fmt;
 
@@ -125,6 +130,110 @@ pub enum SourceFilter {
     ImageMask(ImageMask),
 }
 
+/// Which filters of an item's chain are switched off: one bit per
+/// filter, bit `i` for the filter at index `i` (ADR-0144). A chain holds
+/// at most [`MAX_FILTERS`](super::limits::MAX_FILTERS) filters, so 16 bits
+/// cover it. [`Default`] switches every filter on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct DisabledFilters(u16);
+
+const _: () = assert!(super::limits::MAX_FILTERS <= u16::BITS as usize);
+
+impl DisabledFilters {
+    /// Every filter on.
+    pub const NONE: Self = Self(0);
+
+    /// The switches from their bits: bit `i` set switches the filter at
+    /// index `i` off.
+    #[must_use]
+    pub const fn from_bits(bits: u16) -> Self {
+        Self(bits)
+    }
+
+    /// The bits: bit `i` set when the filter at index `i` is off.
+    #[must_use]
+    pub const fn bits(self) -> u16 {
+        self.0
+    }
+
+    /// Whether every filter is on.
+    #[must_use]
+    pub const fn is_none(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether the filter at `index` is off. An index past 15 is always
+    /// on.
+    #[must_use]
+    pub const fn contains(self, index: usize) -> bool {
+        index < u16::BITS as usize && self.0 & (1 << index) != 0
+    }
+
+    /// The switches with the filter at `index` off (`disabled`) or on. An
+    /// index past 15 changes nothing.
+    #[must_use]
+    pub const fn with(self, index: usize, disabled: bool) -> Self {
+        if index >= u16::BITS as usize {
+            return self;
+        }
+        let bit = 1 << index;
+        Self(if disabled {
+            self.0 | bit
+        } else {
+            self.0 & !bit
+        })
+    }
+
+    /// The switches once the filter at `index` is inserted, switched on:
+    /// the filters from `index` on move up by one. A filter pushed past
+    /// index 15 loses its switch.
+    #[must_use]
+    pub const fn inserted(self, index: usize) -> Self {
+        if index >= u16::BITS as usize {
+            return self;
+        }
+        let below = self.0 & low_bits(index);
+        let above = (self.0 & !low_bits(index)) << 1;
+        Self(below | above)
+    }
+
+    /// The switches once the filter at `index` is taken out: the filters
+    /// past it move down by one.
+    #[must_use]
+    pub const fn removed(self, index: usize) -> Self {
+        if index >= u16::BITS as usize {
+            return self;
+        }
+        let below = self.0 & low_bits(index);
+        let above = (self.0 & !low_bits(index + 1)) >> 1;
+        Self(below | above)
+    }
+
+    /// The switches once the filter at `from` is taken out and put back
+    /// at `to`, counted after it was taken out, as with
+    /// `Vec::remove` then `Vec::insert`.
+    #[must_use]
+    pub const fn moved(self, from: usize, to: usize) -> Self {
+        let off = self.contains(from);
+        self.removed(from).inserted(to).with(to, off)
+    }
+
+    /// Whether every switched-off filter is one of `len` filters.
+    #[must_use]
+    pub const fn fits(self, len: usize) -> bool {
+        len >= u16::BITS as usize || self.0 & !low_bits(len) == 0
+    }
+}
+
+/// The bits under `count`: `count` ones from bit 0.
+const fn low_bits(count: usize) -> u16 {
+    if count >= u16::BITS as usize {
+        u16::MAX
+    } else {
+        (1 << count) - 1
+    }
+}
+
 /// Why a blend mode or a filter was refused. Messages never repeat a
 /// path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +267,8 @@ pub enum EffectProblem {
     MaskPathTooLong,
     /// The mask path contains a control character.
     MaskPathControlCharacter,
+    /// A filter past the end of the chain is switched off (ADR-0144).
+    SwitchPastChain,
 }
 
 impl fmt::Display for EffectProblem {
@@ -177,6 +288,7 @@ impl fmt::Display for EffectProblem {
             Self::MaskPathEmpty => "the mask path is empty",
             Self::MaskPathTooLong => "the mask path is longer than 4096 bytes",
             Self::MaskPathControlCharacter => "the mask path contains a control character",
+            Self::SwitchPastChain => "a filter past the end of the chain is switched off",
         })
     }
 }
@@ -187,7 +299,7 @@ pub struct LayerEffects {
     /// How the layer is mixed with the layers under it.
     pub blend: BlendMode,
     /// Filters applied to the layer's source, in order, before it is
-    /// drawn; empty for none.
+    /// drawn; empty for none. Filters switched off are left out.
     pub filters: Vec<SourceFilter>,
 }
 

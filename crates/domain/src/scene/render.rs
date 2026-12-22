@@ -229,7 +229,7 @@ impl Walker<'_> {
         });
         self.effects.push(LayerEffects {
             blend: item.blend,
-            filters: item.filters.clone(),
+            filters: item.enabled_filters().cloned().collect(),
         });
     }
 

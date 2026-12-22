@@ -31,8 +31,8 @@ mod transform;
 pub use check::{normalize_name, Limit, NameProblem, SceneError, SourceProblem, TransformProblem};
 pub use collection::{Placement, SceneCollection};
 pub use effects::{
-    BlendMode, ChromaKey, ColorCorrection, EffectProblem, ImageMask, LayerEffects, MaskChannel,
-    SourceFilter,
+    BlendMode, ChromaKey, ColorCorrection, DisabledFilters, EffectProblem, ImageMask, LayerEffects,
+    MaskChannel, SourceFilter,
 };
 pub use item::{find, locate, walk, ItemContent, ItemLocation, Scene, SceneItem};
 pub use render::{render_list, render_list_with_effects, Clip, RenderLayer, RenderList};

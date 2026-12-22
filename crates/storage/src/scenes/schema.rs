@@ -1,10 +1,10 @@
-//! On-disk format of the scene collection, version 2 (ADR-0026,
-//! ADR-0127).
+//! On-disk format of the scene collection, version 3 (ADR-0026,
+//! ADR-0127, ADR-0144).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 2,
+//!   "version": 3,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -25,11 +25,12 @@
 //!             "bounds": null },
 //!           "blend": "multiply",
 //!           "filters": [
-//!             { "type": "color_correction", "brightness": 0.1, "contrast": 1.0,
-//!               "saturation": 1.2, "gamma": 1.0, "hue_shift_deg": 0.0 },
-//!             { "type": "chroma_key", "key": "#00ff00", "similarity": 0.4,
-//!               "smoothness": 0.08, "spill": 0.1 },
-//!             { "type": "image_mask", "file": null, "channel": "luma", "invert": false }
+//!             { "type": "color_correction", "enabled": true, "brightness": 0.1,
+//!               "contrast": 1.0, "saturation": 1.2, "gamma": 1.0, "hue_shift_deg": 0.0 },
+//!             { "type": "chroma_key", "enabled": false, "key": "#00ff00",
+//!               "similarity": 0.4, "smoothness": 0.08, "spill": 0.1 },
+//!             { "type": "image_mask", "enabled": true, "file": null, "channel": "luma",
+//!               "invert": false }
 //!           ],
 //!           "content": { "type": "source", "source": 3 } },
 //!         { "id": 5, "name": "Top", "visible": true, "locked": false,
@@ -55,8 +56,9 @@
 //!   Filters are `color_correction` (`brightness`, `contrast`,
 //!   `saturation`, `gamma`, `hue_shift_deg`), `chroma_key` (`key` as
 //!   `"#rrggbb"`, `similarity`, `smoothness`, `spill`) and `image_mask`
-//!   (`file`, `channel` one of `alpha` and `luma`, `invert`). Every item
-//!   has both fields; a group or a nested scene has `normal` and `[]`.
+//!   (`file`, `channel` one of `alpha` and `luma`, `invert`), each with
+//!   `enabled`, `false` for a filter switched off. Every item has both
+//!   fields; a group or a nested scene has `normal` and `[]`.
 //! - Floats are written as `f32` in their shortest exact form, so a value
 //!   reads back bit for bit (`-0.0` included).
 //!
@@ -70,7 +72,8 @@
 //! written again, so any change that adds a field raises `version`. Older
 //! versions are brought up to date by [`MIGRATIONS`], one step per
 //! version, over the JSON value: version 1 had no `blend` and `filters`,
-//! and its step gives every item `normal` and `[]`. The types keep the
+//! and its step gives every item `normal` and `[]`; version 2 filters had
+//! no `enabled`, and its step switches every filter on. The types keep the
 //! suffix of the version that introduced them. They are private so that
 //! the domain stays free of serde.
 
@@ -78,9 +81,9 @@ use openrecord_application::ports::scenes::SceneDocument;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{
-    Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, ImageMask,
-    ItemContent, MaskChannel, Scene, SceneCollection, SceneError, SceneItem, SourceFilter,
-    Transform, Vec2,
+    Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, DisabledFilters,
+    ImageMask, ItemContent, MaskChannel, Scene, SceneCollection, SceneError, SceneItem,
+    SourceFilter, Transform, Vec2,
 };
 use openrecord_domain::source::{CaptureTarget, Source, SourceKind};
 use serde::{Deserialize, Serialize};
@@ -89,7 +92,7 @@ use serde::{Deserialize, Serialize};
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 2;
+pub(super) const VERSION: u64 = 3;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -110,7 +113,7 @@ pub(super) struct Migration {
 
 /// Every migration step, oldest first. There is none from version 0: a
 /// version 0 file is not valid.
-pub(super) const MIGRATIONS: &[Migration] = &[V1_TO_V2];
+pub(super) const MIGRATIONS: &[Migration] = &[V1_TO_V2, V2_TO_V3];
 
 /// Version 1 to 2: every item, group members included, gets the blend
 /// mode `normal` and no filter (ADR-0127).
@@ -126,6 +129,48 @@ fn v1_to_v2(value: &mut serde_json::Value) -> Result<(), ()> {
             let object = item.as_object_mut().ok_or(())?;
             object.insert("blend".into(), "normal".into());
             object.insert("filters".into(), serde_json::Value::Array(Vec::new()));
+            if let Some(members) = object
+                .get_mut("content")
+                .and_then(|content| content.get_mut("items"))
+            {
+                items(members)?;
+            }
+        }
+        Ok(())
+    }
+    let scenes = value
+        .get_mut("collection")
+        .and_then(|collection| collection.get_mut("scenes"))
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or(())?;
+    for scene in scenes {
+        items(scene.get_mut("items").ok_or(())?)?;
+    }
+    Ok(())
+}
+
+/// Version 2 to 3: every filter of every item, group members included,
+/// is switched on (ADR-0144).
+pub(super) const V2_TO_V3: Migration = Migration {
+    from: 2,
+    apply: v2_to_v3,
+};
+
+fn v2_to_v3(value: &mut serde_json::Value) -> Result<(), ()> {
+    // serde_json parses at most 128 levels, which bounds this recursion.
+    fn items(list: &mut serde_json::Value) -> Result<(), ()> {
+        for item in list.as_array_mut().ok_or(())? {
+            let object = item.as_object_mut().ok_or(())?;
+            let filters = object
+                .get_mut("filters")
+                .and_then(serde_json::Value::as_array_mut)
+                .ok_or(())?;
+            for filter in filters {
+                filter
+                    .as_object_mut()
+                    .ok_or(())?
+                    .insert("enabled".into(), true.into());
+            }
             if let Some(members) = object
                 .get_mut("content")
                 .and_then(|content| content.get_mut("items"))
@@ -260,7 +305,7 @@ struct ItemV1 {
     locked: bool,
     transform: TransformV1,
     blend: BlendV2,
-    filters: Vec<FilterV2>,
+    filters: Vec<FilterV3>,
     content: ContentV1,
 }
 
@@ -275,8 +320,9 @@ enum BlendV2 {
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum FilterV2 {
+enum FilterV3 {
     ColorCorrection {
+        enabled: bool,
         brightness: f32,
         contrast: f32,
         saturation: f32,
@@ -284,12 +330,14 @@ enum FilterV2 {
         hue_shift_deg: f32,
     },
     ChromaKey {
+        enabled: bool,
         key: String,
         similarity: f32,
         smoothness: f32,
         spill: f32,
     },
     ImageMask {
+        enabled: bool,
         file: Option<String>,
         channel: ChannelV2,
         invert: bool,
@@ -524,7 +572,14 @@ impl From<&SceneItem> for ItemV1 {
             locked: item.locked,
             transform: TransformV1::from(&item.transform),
             blend: BlendV2::from(item.blend),
-            filters: item.filters.iter().map(FilterV2::from).collect(),
+            filters: item
+                .filters
+                .iter()
+                .enumerate()
+                .map(|(index, filter)| {
+                    FilterV3::new(filter, !item.disabled_filters.contains(index))
+                })
+                .collect(),
             content: match &item.content {
                 ItemContent::Source(id) => ContentV1::Source { source: id.get() },
                 ItemContent::Scene(id) => ContentV1::Scene { scene: id.get() },
@@ -547,10 +602,11 @@ impl From<BlendMode> for BlendV2 {
     }
 }
 
-impl From<&SourceFilter> for FilterV2 {
-    fn from(filter: &SourceFilter) -> Self {
+impl FilterV3 {
+    fn new(filter: &SourceFilter, enabled: bool) -> Self {
         match filter {
             SourceFilter::ColorCorrection(c) => Self::ColorCorrection {
+                enabled,
                 brightness: c.brightness,
                 contrast: c.contrast,
                 saturation: c.saturation,
@@ -558,12 +614,14 @@ impl From<&SourceFilter> for FilterV2 {
                 hue_shift_deg: c.hue_shift_degrees,
             },
             SourceFilter::ChromaKey(k) => Self::ChromaKey {
+                enabled,
                 key: format_rgb(k.key),
                 similarity: k.similarity,
                 smoothness: k.smoothness,
                 spill: k.spill,
             },
             SourceFilter::ImageMask(m) => Self::ImageMask {
+                enabled,
                 file: m.file.clone(),
                 channel: match m.channel {
                     MaskChannel::Alpha => ChannelV2::Alpha,
@@ -735,6 +793,13 @@ impl TargetV1 {
 
 impl ItemV1 {
     fn into_item(self) -> Result<SceneItem, DecodeError> {
+        let mut disabled_filters = DisabledFilters::NONE;
+        let mut filters = Vec::with_capacity(self.filters.len());
+        for (index, filter) in self.filters.into_iter().enumerate() {
+            let (filter, enabled) = filter.into_filter()?;
+            disabled_filters = disabled_filters.with(index, !enabled);
+            filters.push(filter);
+        }
         Ok(SceneItem {
             id: SceneItemId::from_raw(self.id),
             name: self.name,
@@ -752,11 +817,8 @@ impl ItemV1 {
             visible: self.visible,
             locked: self.locked,
             blend: self.blend.into_blend(),
-            filters: self
-                .filters
-                .into_iter()
-                .map(FilterV2::into_filter)
-                .collect::<Result<_, _>>()?,
+            filters,
+            disabled_filters,
         })
     }
 }
@@ -772,45 +834,58 @@ impl BlendV2 {
     }
 }
 
-impl FilterV2 {
-    fn into_filter(self) -> Result<SourceFilter, DecodeError> {
+impl FilterV3 {
+    /// The filter, and whether it is switched on.
+    fn into_filter(self) -> Result<(SourceFilter, bool), DecodeError> {
         Ok(match self {
             Self::ColorCorrection {
+                enabled,
                 brightness,
                 contrast,
                 saturation,
                 gamma,
                 hue_shift_deg,
-            } => SourceFilter::ColorCorrection(ColorCorrection {
-                brightness,
-                contrast,
-                saturation,
-                gamma,
-                hue_shift_degrees: hue_shift_deg,
-            }),
+            } => (
+                SourceFilter::ColorCorrection(ColorCorrection {
+                    brightness,
+                    contrast,
+                    saturation,
+                    gamma,
+                    hue_shift_degrees: hue_shift_deg,
+                }),
+                enabled,
+            ),
             Self::ChromaKey {
+                enabled,
                 key,
                 similarity,
                 smoothness,
                 spill,
-            } => SourceFilter::ChromaKey(ChromaKey {
-                key: parse_rgb(&key)?,
-                similarity,
-                smoothness,
-                spill,
-            }),
+            } => (
+                SourceFilter::ChromaKey(ChromaKey {
+                    key: parse_rgb(&key)?,
+                    similarity,
+                    smoothness,
+                    spill,
+                }),
+                enabled,
+            ),
             Self::ImageMask {
+                enabled,
                 file,
                 channel,
                 invert,
-            } => SourceFilter::ImageMask(ImageMask {
-                file,
-                channel: match channel {
-                    ChannelV2::Alpha => MaskChannel::Alpha,
-                    ChannelV2::Luma => MaskChannel::Luma,
-                },
-                invert,
-            }),
+            } => (
+                SourceFilter::ImageMask(ImageMask {
+                    file,
+                    channel: match channel {
+                        ChannelV2::Alpha => MaskChannel::Alpha,
+                        ChannelV2::Luma => MaskChannel::Luma,
+                    },
+                    invert,
+                }),
+                enabled,
+            ),
         })
     }
 }
