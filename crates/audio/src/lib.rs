@@ -26,6 +26,8 @@
 //! - [`graph`]: the mix graph, compiled off the real-time thread;
 //! - [`rt`]: the real-time path;
 //! - [`dsp`]: channel mapping and sample-rate conversion;
+//! - [`files`]: audio files (WAV) played as inputs, behind the device
+//!   port (ADR-0173);
 //! - [`effects`]: EQ, compressor, limiter, gate and expander, delay,
 //!   reverb and noise suppression, and the effect chains run on graph
 //!   nodes; real-time safe and click-free (ADR-0071);
@@ -42,6 +44,7 @@ pub mod control;
 pub mod dsp;
 pub mod effects;
 pub mod engine;
+pub mod files;
 pub mod graph;
 pub mod meters;
 pub mod metrics;

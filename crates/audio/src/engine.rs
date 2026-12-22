@@ -25,6 +25,7 @@ use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioEndpointInfo, AudioFlow, AudioPort, RealtimeClass,
     RealtimeThreads,
 };
+use openrecord_application::ports::audio_engine::AudioFileSource;
 use openrecord_application::ports::audio_engine::{
     AudioEngineError, AudioEngineMetrics, AudioEnginePort, AudioMeterSource, AudioTapStream,
     GraphPlan, MixPlan, NodeKey, SourceKey, TapConfig, TapId,
@@ -39,6 +40,7 @@ use crate::config::{
 };
 use crate::control::{now_ns, ControlCore, ControlLinks};
 use crate::effects::chain::{ChainEdit, ChainSpec, EffectChain};
+use crate::files::{AudioFileBackend, Pacing};
 use crate::graph::compiled::CompiledGraph;
 use crate::meters::{MeterBank, MeterLevelsReader, MeterReader};
 use crate::metrics::{GraphCounters, MixerCounters};
@@ -60,6 +62,8 @@ const MAX_CATCH_UP: Duration = Duration::from_secs(1);
 struct Inner {
     core: Mutex<ControlCore>,
     backend: Arc<dyn AudioDeviceBackend>,
+    /// The backend's audio files (ADR-0173); `backend` is this wrapper.
+    files: Arc<AudioFileBackend>,
     meters: Arc<dyn AudioMeterSource>,
     levels: Arc<MeterLevelsReader>,
     stop: AtomicBool,
@@ -121,10 +125,14 @@ struct Parts {
 
 fn build(
     config: &AudioEngineConfig,
-    backend: Arc<dyn AudioDeviceBackend>,
+    devices: Arc<dyn AudioDeviceBackend>,
     clock: Arc<dyn MediaClock>,
+    pacing: Pacing,
 ) -> Result<Parts, AudioEngineError> {
     config.validate()?;
+    // Audio files play as streams behind the device port (ADR-0173).
+    let files = Arc::new(AudioFileBackend::new(devices, Arc::clone(&clock), pacing));
+    let backend: Arc<dyn AudioDeviceBackend> = Arc::clone(&files) as Arc<dyn AudioDeviceBackend>;
     let (command_tx, command_rx) = RingBuffer::new(COMMAND_CAPACITY);
     let (garbage_tx, garbage_rx) = RingBuffer::new(GARBAGE_CAPACITY);
     let meters = Arc::new(MeterBank::new(METER_SLOTS));
@@ -183,6 +191,7 @@ fn build(
     let inner = Arc::new(Inner {
         core: Mutex::new(core),
         backend,
+        files,
         levels: Arc::new(MeterLevelsReader::new(Arc::clone(&meters))),
         meters: Arc::new(MeterReader::new(meters)),
         stop: AtomicBool::new(false),
@@ -204,7 +213,7 @@ impl AudioEngine {
         clock: Arc<dyn MediaClock>,
         realtime: Arc<dyn RealtimeThreads>,
     ) -> Result<Self, AudioEngineError> {
-        let parts = build(config, backend, Arc::clone(&clock))?;
+        let parts = build(config, backend, Arc::clone(&clock), Pacing::Threaded)?;
         let inner = Arc::clone(&parts.inner);
 
         let mixer_stop = Arc::clone(&inner);
@@ -272,13 +281,15 @@ impl AudioEngine {
     }
 
     /// Build an engine without threads, and the driver that steps it.
+    /// Its audio files are paced by the driver too
+    /// ([`ManualDriver::pump_audio_files`]).
     pub fn manual(
         config: &AudioEngineConfig,
         backend: Arc<dyn AudioDeviceBackend>,
         clock: Arc<dyn MediaClock>,
     ) -> Result<(Self, ManualDriver), AudioEngineError> {
         let latency_ns = config.latency_ns();
-        let parts = build(config, backend, clock)?;
+        let parts = build(config, backend, clock, Pacing::Manual)?;
         let engine = Self {
             inner: Arc::clone(&parts.inner),
             threads: Mutex::new(None),
@@ -494,6 +505,13 @@ impl ManualDriver {
     pub fn control_tick(&mut self) {
         self.inner.core().tick(None);
     }
+
+    /// Deliver the packets of every open audio file due on the clock,
+    /// each waiting for its reader (the file pacer threads' work,
+    /// ADR-0173). Returns how many were delivered.
+    pub fn pump_audio_files(&self) -> usize {
+        self.inner.files.pump()
+    }
 }
 
 #[async_trait]
@@ -536,5 +554,13 @@ impl AudioEnginePort for AudioEngine {
 
     fn endpoints(&self) -> Result<Vec<AudioEndpointInfo>, AudioDeviceError> {
         self.inner.backend.enumerate()
+    }
+
+    fn set_audio_files(&self, files: Vec<AudioFileSource>) {
+        self.inner.files.set_files(files);
+    }
+
+    fn restart_audio_file(&self, key: SourceKey) -> bool {
+        self.inner.files.restart(key)
     }
 }

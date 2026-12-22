@@ -7,6 +7,7 @@
 
 pub mod fake_backend;
 pub mod sim_device;
+pub mod wav_file;
 
 /// A small deterministic pseudo-random generator (SplitMix64), so
 /// simulated jitter is reproducible from a seed.
