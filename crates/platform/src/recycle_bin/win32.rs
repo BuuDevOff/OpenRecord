@@ -11,10 +11,11 @@
 //! `FOF_NOCONFIRMATION`); and `SHCreateItemFromParsingName`,
 //! <https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-shcreateitemfromparsingname>.
 //!
-//! Three guards keep a file from being deleted for good (ADR-0241): the
-//! volume is checked first ([`volume`]), a progress sink stops any delete
-//! the shell would not recycle ([`sink`]), and `FOF_WANTNUKEWARNING`
-//! still asks before the shell destroys a file the other two missed.
+//! Three guards stand before a delete for good (ADR-0241): the volume is
+//! checked first ([`volume`]); a progress sink ([`sink`]) refuses any
+//! delete whose flags lack `TSF_DELETE_RECYCLE_IF_POSSIBLE` (whether the
+//! shell clears that flag when it cannot recycle is not verified); and
+//! `FOF_WANTNUKEWARNING` still asks before the shell destroys a file.
 //! A delete the shell reports without a copy in the Recycle Bin is never
 //! answered as a move there.
 
@@ -25,7 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use openrecord_application::ports::recycle_bin::RecycleError;
-use tracing::warn;
+use tracing::{debug, warn};
 use windows::core::HSTRING;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
@@ -144,11 +145,21 @@ fn perform(files: &[PathBuf]) -> Result<(), RecycleError> {
         destroyed: verdicts.destroyed(),
     };
     let answer = answer(failure, aborted, still_there, seen);
+    let trace = verdicts.trace();
+    debug!(
+        code = failure,
+        aborted,
+        ?seen,
+        ?trace,
+        ?answer,
+        "recycle operation"
+    );
     if let Err(error) = &answer {
         warn!(
             code = failure,
             aborted,
             ?seen,
+            ?trace,
             ?error,
             "the recycle bin did not take the files"
         );
@@ -298,6 +309,32 @@ mod tests {
             answer(Some(ABORTED), true, false, STOPPED),
             Ok(()),
             "the recording went to the bin; only a companion was stopped"
+        );
+    }
+
+    /// The live operation, never run by the suite: it moves a real file
+    /// to this user's Recycle Bin. Run by hand on a file made for the
+    /// check, then look in the Recycle Bin (or on the drive, for a
+    /// refusal):
+    /// `OPENRECORD_RECYCLE_CHECK=<file> cargo test -p openrecord-platform --lib live_recycle_of_a_file_named_by_hand -- --ignored --nocapture`.
+    /// The log shows the sink's numbers: `asked`, `last_flags` (128 is
+    /// `TSF_DELETE_RECYCLE_IF_POSSIBLE`) and `in_bin`.
+    #[test]
+    #[ignore = "moves a real file to this user's Recycle Bin"]
+    fn live_recycle_of_a_file_named_by_hand() {
+        let Some(file) = std::env::var_os("OPENRECORD_RECYCLE_CHECK") else {
+            println!("OPENRECORD_RECYCLE_CHECK names no file: nothing done");
+            return;
+        };
+        let _ = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_test_writer()
+            .try_init();
+        let file = PathBuf::from(file);
+        let answer = recycle(vec![file.clone()]);
+        println!(
+            "answer: {answer:?}; file still there: {}",
+            file.symlink_metadata().is_ok()
         );
     }
 }

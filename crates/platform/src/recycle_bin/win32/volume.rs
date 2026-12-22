@@ -23,7 +23,7 @@
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use openrecord_application::ports::recycle_bin::RecycleError;
 use windows::core::HSTRING;
@@ -134,10 +134,40 @@ fn text(buffer: &[u16]) -> String {
     String::from_utf16_lossy(&buffer[..end])
 }
 
+/// `path` without the `\\?\` prefix `std::fs::canonicalize` adds:
+/// `\\?\C:\x` is `C:\x`, `\\?\UNC\server\share` is `\\server\share`;
+/// any other path as it is.
+fn plain(path: &str) -> String {
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{share}")
+    } else if let Some(local) = path
+        .strip_prefix(r"\\?\")
+        .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+    {
+        local.to_owned()
+    } else {
+        path.to_owned()
+    }
+}
+
+/// Where `file` really is: its folder with links and junctions followed
+/// (a recordings folder linked to a removable drive is on that drive),
+/// and its own name, since a link itself is what is recycled. The path as
+/// given when the folder cannot be resolved.
+fn resolved(file: &Path) -> PathBuf {
+    let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+        return file.to_path_buf();
+    };
+    std::fs::canonicalize(folder).map_or_else(
+        |_| file.to_path_buf(),
+        |folder| PathBuf::from(plain(&folder.to_string_lossy())).join(name),
+    )
+}
+
 /// What the system says about the Recycle Bin of the volume `file` is on.
 /// Reads only: nothing is written, the bin is not emptied or changed.
 pub(super) fn probe(file: &Path) -> Volume {
-    let Some(root) = root_of(file) else {
+    let Some(root) = root_of(&resolved(file)) else {
         return Volume::UNKNOWN;
     };
     let root_wide = HSTRING::from(root.as_str());
@@ -341,6 +371,35 @@ mod tests {
         assert_eq!(volume_key(r"\\?\Volume\"), None);
         assert_eq!(volume_key(r"\\?\Volume{}\"), None);
         assert_eq!(volume_key(r"\\?\Volume{a\b}\"), None);
+    }
+
+    #[test]
+    fn a_canonical_path_loses_its_verbatim_prefix() {
+        assert_eq!(plain(r"\\?\C:\Videos\clip.mp4"), r"C:\Videos\clip.mp4");
+        assert_eq!(
+            plain(r"\\?\UNC\server\share\clip.mp4"),
+            r"\\server\share\clip.mp4"
+        );
+        assert_eq!(
+            plain(r"\\?\Volume{2b41a7dd-1436-11f0-87a9-f057a6a104e0}\x"),
+            r"\\?\Volume{2b41a7dd-1436-11f0-87a9-f057a6a104e0}\x",
+            "a volume path stays whole"
+        );
+        assert_eq!(plain(r"D:\clip.mp4"), r"D:\clip.mp4");
+    }
+
+    #[test]
+    fn a_file_is_found_in_its_resolved_folder() {
+        let folder = std::env::temp_dir();
+        let file = folder.join("openrecord-recycle-missing.mp4");
+        let found = resolved(&file);
+        assert_eq!(found.file_name(), file.file_name());
+        assert!(!found.to_string_lossy().starts_with(r"\\?\"));
+        let bare = Path::new("clip.mp4");
+        assert_eq!(
+            resolved(bare).file_name(),
+            Some(std::ffi::OsStr::new("clip.mp4"))
+        );
     }
 
     #[test]

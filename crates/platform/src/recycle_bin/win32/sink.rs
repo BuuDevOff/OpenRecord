@@ -1,8 +1,11 @@
-//! The progress sink that keeps the shell from deleting for good
-//! (ADR-0241). `PreDeleteItem` refuses an item whose flags lack
+//! The progress sink of the recycle operation (ADR-0241).
+//! `PreDeleteItem` refuses an item whose flags lack
 //! `TSF_DELETE_RECYCLE_IF_POSSIBLE`, which cancels its delete and every
-//! later one; `PostDeleteItem` notes an item deleted without a copy in
-//! the Recycle Bin, so such a delete is never reported as a move there.
+//! later one; whether the shell clears that flag for an item it cannot
+//! recycle is not verified, so the volume check comes before it.
+//! `PostDeleteItem` notes an item deleted without a copy in the Recycle
+//! Bin, so such a delete is never reported as a move there. The flags and
+//! counts it saw are kept for the log (numbers only, never a path).
 //!
 //! The COM object is written by hand over the vtable the `windows` crate
 //! publishes: its `#[implement]` macro expands to `::windows_core` paths,
@@ -41,6 +44,24 @@ pub(super) struct Verdicts {
     refused: AtomicBool,
     /// An item was deleted and is not in the Recycle Bin.
     destroyed: AtomicBool,
+    /// How many items `PreDeleteItem` was called for.
+    asked: AtomicU32,
+    /// The flags of the last `PreDeleteItem`.
+    last_flags: AtomicU32,
+    /// How many items `PostDeleteItem` named a copy in the Recycle Bin
+    /// for.
+    in_bin: AtomicU32,
+}
+
+/// The numbers the sink saw, for the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Trace {
+    /// Items `PreDeleteItem` was called for.
+    pub(super) asked: u32,
+    /// The flags of the last of them.
+    pub(super) last_flags: u32,
+    /// Items `PostDeleteItem` named a copy in the Recycle Bin for.
+    pub(super) in_bin: u32,
 }
 
 impl Verdicts {
@@ -52,6 +73,15 @@ impl Verdicts {
     /// Whether the shell reported an item deleted for good.
     pub(super) fn destroyed(&self) -> bool {
         self.destroyed.load(Ordering::Acquire)
+    }
+
+    /// What the shell told the sink, for the log.
+    pub(super) fn trace(&self) -> Trace {
+        Trace {
+            asked: self.asked.load(Ordering::Acquire),
+            last_flags: self.last_flags.load(Ordering::Acquire),
+            in_bin: self.in_bin.load(Ordering::Acquire),
+        }
     }
 }
 
@@ -166,14 +196,14 @@ unsafe extern "system" fn release(this: *mut c_void) -> u32 {
 }
 
 unsafe extern "system" fn pre_delete(this: *mut c_void, flags: u32, _item: *mut c_void) -> HRESULT {
+    // SAFETY: the shell calls the sink it holds a reference to.
+    let verdicts = &unsafe { sink(this) }.verdicts;
+    verdicts.asked.fetch_add(1, Ordering::AcqRel);
+    verdicts.last_flags.store(flags, Ordering::Release);
     if recycles(flags) {
         return S_OK;
     }
-    // SAFETY: the shell calls the sink it holds a reference to.
-    unsafe { sink(this) }
-        .verdicts
-        .refused
-        .store(true, Ordering::Release);
+    verdicts.refused.store(true, Ordering::Release);
     E_ABORT
 }
 
@@ -184,12 +214,15 @@ unsafe extern "system" fn post_delete(
     result: HRESULT,
     in_bin: *mut c_void,
 ) -> HRESULT {
-    if result.is_ok() && in_bin.is_null() {
-        // SAFETY: the shell calls the sink it holds a reference to.
-        unsafe { sink(this) }
-            .verdicts
-            .destroyed
-            .store(true, Ordering::Release);
+    // SAFETY: the shell calls the sink it holds a reference to.
+    let verdicts = &unsafe { sink(this) }.verdicts;
+    if !result.is_ok() {
+        return S_OK;
+    }
+    if in_bin.is_null() {
+        verdicts.destroyed.store(true, Ordering::Release);
+    } else {
+        verdicts.in_bin.fetch_add(1, Ordering::AcqRel);
     }
     S_OK
 }
@@ -281,6 +314,14 @@ mod tests {
         let answer = unsafe { sink.PreDeleteItem(RECYCLE | 0x2, None::<&IShellItem>) };
         assert_eq!(answer, Ok(()));
         assert!(!verdicts.refused());
+        assert_eq!(
+            verdicts.trace(),
+            Trace {
+                asked: 1,
+                last_flags: RECYCLE | 0x2,
+                in_bin: 0
+            }
+        );
     }
 
     #[test]
@@ -314,6 +355,7 @@ mod tests {
         let recycled = unsafe { post(raw, RECYCLE, raw, S_OK, raw) };
         assert_eq!(recycled, S_OK);
         assert!(!verdicts.destroyed());
+        assert_eq!(verdicts.trace().in_bin, 1);
         // Deleted for good: no item in the bin.
         // SAFETY: as above.
         let destroyed = unsafe { post(raw, RECYCLE, raw, S_OK, none) };

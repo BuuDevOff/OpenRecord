@@ -6,9 +6,10 @@
 //! Open Record never deletes for good (ADR-0241): a file whose drive has
 //! no Recycle Bin, whose bin removes files at once or that is larger than
 //! the bin holds is refused before the shell is asked, a progress sink
-//! stops any delete the shell would not recycle, and a delete the shell
-//! reports without a copy in the bin is answered as one for good, never
-//! as a move there. The macOS Trash and the Linux trash are not reached
+//! refuses any delete whose flags do not ask for the Recycle Bin (whether
+//! the shell clears that flag when it cannot recycle is not verified),
+//! and a delete the shell reports without a copy in the bin is answered
+//! as one for good, never as a move there. The macOS Trash and the Linux trash are not reached
 //! yet: there the port refuses by naming the system and nothing is
 //! removed.
 
