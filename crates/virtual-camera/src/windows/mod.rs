@@ -15,6 +15,9 @@
 //! reads cached for 1 s); `Running` once started; otherwise `Ready`.
 //! `start` refuses to go further unless the status is `Ready`, so it never
 //! reaches `MFCreateVirtualCamera` on a machine without the component.
+//! `feed_format` reads the format the streaming consumer negotiated from
+//! the ring, so the program is composed at that size and rate only while
+//! an application watches (ADR-0180).
 //! The reasons never name a path or an account.
 //!
 //! This is the only module of the crate besides `linux` that may use
@@ -37,10 +40,10 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::virtual_camera::{
-    CameraName, VirtualCameraPort, VirtualCameraStatus,
+    CameraFeedFormat, CameraName, VirtualCameraPort, VirtualCameraStatus,
 };
 use openrecord_application::ApplicationError;
-use openrecord_media_core::VideoFrame;
+use openrecord_media_core::{FrameRate, VideoFrame};
 use tracing::{debug, info, warn};
 
 pub use session::{CameraRequest, CameraSession, MfApi, SystemMf};
@@ -473,6 +476,28 @@ impl<E: Environment, M: MfApi> VirtualCameraPort for WindowsVirtualCamera<E, M> 
         }
         running.worker.offer(frame);
         Ok(())
+    }
+
+    /// The format the streaming consumer negotiated, read from the frame
+    /// ring; `None` while stopped, before a consumer created the ring, or
+    /// while none streams. Never waits for `start` or `stop`.
+    fn feed_format(&self) -> Option<CameraFeedFormat> {
+        if !self.active.load(Ordering::Acquire) {
+            return None;
+        }
+        let writer = self.running.try_lock().ok()?.as_ref()?.link.writer()?;
+        if !writer.reader_streaming(system::now_100ns()) {
+            return None;
+        }
+        let format = writer.requested_format(&MEDIA_FORMATS)?;
+        Some(CameraFeedFormat {
+            width: format.width,
+            height: format.height,
+            frame_rate: FrameRate {
+                num: format.fps_num,
+                den: format.fps_den,
+            },
+        })
     }
 }
 

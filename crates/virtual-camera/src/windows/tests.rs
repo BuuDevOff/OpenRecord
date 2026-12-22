@@ -533,3 +533,184 @@ fn push_frame_refuses_gpu_and_malformed_frames_while_running() {
     camera.push_frame(&bgra(64, 36, [1, 2, 3])).unwrap();
     camera.stop().unwrap();
 }
+
+/// The program canvas's composer for the feed test: a flat NV12 picture
+/// whose rows are padded, as a texture read back from the GPU is. The
+/// padding is 0, which no row of the picture holds.
+#[derive(Debug)]
+struct PaddedNv12 {
+    canvas: openrecord_application::ports::compositor::CanvasFormat,
+    luma: u8,
+}
+
+const PADDING: u32 = 64;
+
+impl openrecord_application::ports::compositor::SceneComposer for PaddedNv12 {
+    fn canvas(&self) -> openrecord_application::ports::compositor::CanvasFormat {
+        self.canvas
+    }
+
+    fn compose(
+        &mut self,
+        _scene: &openrecord_application::ports::compositor::Scene,
+        _sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, openrecord_application::ports::compositor::CompositorError> {
+        let (width, height) = (self.canvas.width, self.canvas.height);
+        let stride = width + PADDING;
+        let mut data = vec![0_u8; (stride * (height + height / 2)) as usize];
+        for (row, bytes) in data.chunks_mut(stride as usize).enumerate() {
+            let value = if row < height as usize {
+                self.luma
+            } else {
+                128
+            };
+            bytes[..width as usize].fill(value);
+        }
+        Ok(VideoFrame::Cpu {
+            format: PixelFormat::Nv12,
+            width,
+            height,
+            stride,
+            data: Arc::from(data.into_boxed_slice()),
+            color_space: ColorSpace::BT709_SDR,
+            pts,
+        })
+    }
+}
+
+struct NoImages;
+
+impl openrecord_application::ports::program::StillImageLoader for NoImages {
+    fn load(&self, _path: &Path) -> Result<VideoFrame, String> {
+        Err("No images here.".into())
+    }
+}
+
+/// A program canvas over an empty active scene, composed by
+/// [`PaddedNv12`] at the format asked for, and the formats asked for.
+fn padded_canvas() -> (
+    openrecord_application::services::virtual_camera::feed::CameraCanvas,
+    Arc<Mutex<Vec<openrecord_application::ports::virtual_camera::CameraFeedFormat>>>,
+) {
+    use openrecord_application::ports::capture::VideoCapturePort;
+    use openrecord_application::ports::compositor::{CanvasFormat, SceneComposer};
+    use openrecord_application::ports::virtual_camera::CameraFeedFormat;
+    use openrecord_application::services::program_canvas::{
+        CanvasConfig, CanvasPorts, ProgramCanvas,
+    };
+    use openrecord_application::services::scene::SceneService;
+    use openrecord_media_core::SystemMediaClock;
+
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("Main")).unwrap();
+    scenes.set_active(scene).unwrap();
+    let asked = Arc::new(Mutex::new(Vec::<CameraFeedFormat>::new()));
+    let recorded = Arc::clone(&asked);
+    let canvas = Arc::new(move |wanted: CameraFeedFormat| {
+        recorded.lock().unwrap().push(wanted);
+        let canvas = CanvasFormat {
+            width: wanted.width,
+            height: wanted.height,
+            pixel_format: PixelFormat::Nv12,
+            color_space: ColorSpace::BT709_SDR,
+        };
+        let port = ProgramCanvas::new(
+            Arc::clone(&scenes),
+            CanvasPorts {
+                capture: None,
+                capture_unavailable: "No capture here.".into(),
+                images: Arc::new(NoImages),
+                composer: Arc::new(|canvas| {
+                    Ok(Box::new(PaddedNv12 { canvas, luma: 200 }) as Box<dyn SceneComposer>)
+                }),
+            },
+            CanvasConfig {
+                canvas,
+                background: [0, 0, 0],
+            },
+            Arc::new(SystemMediaClock::new()),
+        );
+        Ok(Arc::new(port) as Arc<dyn VideoCapturePort>)
+    });
+    (canvas, asked)
+}
+
+#[test]
+fn the_program_feed_reaches_the_ring_at_the_format_the_reader_asked_for() {
+    use openrecord_application::ports::virtual_camera::CameraFeedFormat;
+    use openrecord_application::services::virtual_camera::feed::{
+        CameraFeed, FedVirtualCamera, FeedStatus, FeedTiming,
+    };
+    use openrecord_media_core::FrameRate;
+
+    let names = test_names("feed");
+    let layout = small_layout();
+    // Play the media source: create the ring and ask for 640x360 NV12 at
+    // 30 frames per second, as the camera DLL does, with no DLL loaded.
+    let created = RingMapping::create_for_test(&names.ring, &layout).unwrap();
+    let mut reader = RingReader::create(&created, layout).unwrap();
+    let format = MediaFormat::new(640, 360, Fourcc::Nv12, 30, 1);
+    reader.request(&format, 1);
+
+    let (canvas, asked) = padded_canvas();
+    let camera = Arc::new(WindowsVirtualCamera::new(
+        FakeEnvironment::ready(),
+        FakeMf::working(),
+        names,
+        layout,
+    ));
+    let feed = CameraFeed::new(Arc::clone(&camera) as _, canvas).with_timing(FeedTiming {
+        poll: Duration::from_millis(10),
+        retry: Duration::from_millis(100),
+    });
+    let camera_with_feed = FedVirtualCamera::with_feed(Arc::clone(&camera) as _, feed);
+    assert_eq!(camera_with_feed.feed_format(), None, "stopped");
+    camera_with_feed.start(&CameraName::default()).unwrap();
+
+    // Running, but nobody streams yet: nothing is composed.
+    wait_until("the writer heartbeat", || {
+        reader.writer_alive(system::now_100ns())
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(camera_with_feed.feed_format(), None);
+    assert_eq!(camera_with_feed.feed().status(), FeedStatus::Idle);
+    assert!(asked.lock().unwrap().is_empty());
+
+    reader.set_streaming(true, system::now_100ns());
+    let mut out = vec![0u8; format.frame_len().unwrap()];
+    wait_until("a program frame in the ring", || {
+        reader.heartbeat(system::now_100ns());
+        std::thread::sleep(Duration::from_millis(20));
+        matches!(
+            reader.read_latest(&format, &mut out),
+            ReadOutcome::Frame { .. }
+        )
+    });
+    let wanted = CameraFeedFormat {
+        width: 640,
+        height: 360,
+        frame_rate: FrameRate::FPS_30,
+    };
+    assert_eq!(asked.lock().unwrap().first(), Some(&wanted));
+    assert_eq!(
+        camera_with_feed.feed().status(),
+        FeedStatus::Feeding { format: wanted }
+    );
+    // The program's picture, row padding left out.
+    let (luma, chroma) = out.split_at(640 * 360);
+    assert!(luma.iter().all(|&y| y == 200));
+    assert!(chroma.iter().all(|&c| c == 128));
+    assert!(camera_with_feed.feed().frames_sent() >= 1);
+
+    // The reader stops streaming: the canvas closes.
+    reader.set_streaming(false, system::now_100ns());
+    wait_until("the feed idle", || {
+        camera_with_feed.feed().status() == FeedStatus::Idle
+    });
+
+    camera_with_feed.stop().unwrap();
+    assert_eq!(camera_with_feed.feed().status(), FeedStatus::Stopped);
+    assert!(!reader.writer_alive(system::now_100ns()));
+    assert_eq!(asked.lock().unwrap().len(), 1);
+}
