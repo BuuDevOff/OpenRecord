@@ -27,7 +27,7 @@ use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepo
 use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
     is_valid_auto_remux, is_valid_recordings_folder, AppearancePreferences, AudioRoutingMode,
-    DiskSpaceLimits, PreferencesStore, ReplayPreferences,
+    DiskSpaceLimits, DisplaySettings, PreferencesStore, ReplayPreferences,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -142,9 +142,24 @@ pub struct InMemoryPreferencesStore {
     replay: Mutex<Option<ReplayPreferences>>,
     auto_remux: Mutex<AutoRemux>,
     audio_routing_mode: Mutex<Option<AudioRoutingMode>>,
+    display: Mutex<Option<DisplaySettings>>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
+    fn display_settings(&self) -> Result<Option<DisplaySettings>, ApplicationError> {
+        Ok(*self.display.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_display_settings(&self, display: DisplaySettings) -> Result<(), ApplicationError> {
+        if !display.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the interface scale is not one of its steps".into(),
+            ));
+        }
+        *self.display.lock().map_err(|_| poisoned())? = Some(display);
+        Ok(())
+    }
+
     fn audio_routing_mode(&self) -> Result<Option<AudioRoutingMode>, ApplicationError> {
         Ok(*self.audio_routing_mode.lock().map_err(|_| poisoned())?)
     }

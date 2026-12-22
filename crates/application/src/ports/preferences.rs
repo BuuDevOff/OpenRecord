@@ -214,6 +214,89 @@ impl AudioRoutingMode {
     pub const ALL: [Self; 2] = [Self::Simple, Self::Advanced];
 }
 
+/// How much the interface moves, as the user chose it (`TASK.md` 11.8,
+/// ADR-0161).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum MotionChoice {
+    /// As the system says: reduced while the user has turned the system's
+    /// animations off, full otherwise or when the system cannot be asked.
+    #[default]
+    System,
+    /// Transitions and entrances play, whatever the system says.
+    Full,
+    /// Changes show at once, whatever the system says.
+    Reduced,
+}
+
+impl MotionChoice {
+    /// Every choice, in the order the Display section shows them.
+    pub const ALL: [Self; 3] = [Self::System, Self::Full, Self::Reduced];
+
+    /// Whether the interface reduces its motion under this choice, while
+    /// the system says `system_reduces` (`None` when it cannot be asked).
+    #[must_use]
+    pub fn reduces(self, system_reduces: Option<bool>) -> bool {
+        match self {
+            Self::System => system_reduces.unwrap_or(false),
+            Self::Full => false,
+            Self::Reduced => true,
+        }
+    }
+}
+
+/// How finely the preview stage draws the program (ADR-0095): a share of
+/// the stage's physical pixels on each side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum PreviewDetail {
+    /// Every physical pixel of the stage.
+    #[default]
+    Full,
+    /// Three quarters of the stage's size on each side.
+    Balanced,
+    /// Half of the stage's size on each side.
+    Low,
+}
+
+/// The interface scales the user may pick, in percent of the design
+/// sizes, smallest first (ADR-0161).
+pub const UI_SCALE_STEPS: [u16; 6] = [80, 90, 100, 110, 125, 150];
+
+/// The display settings of Settings > Appearance > Display (`TASK.md`
+/// 11.8, ADR-0161): the interface scale, the motion and the preview
+/// detail. The layout of the Production tab is kept with the workspace
+/// instead (ADR-0041).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DisplaySettings {
+    /// The interface scale, in percent: one of [`UI_SCALE_STEPS`].
+    pub ui_scale: u16,
+    /// How much the interface moves.
+    pub motion: MotionChoice,
+    /// How finely the preview stage draws the program.
+    pub preview: PreviewDetail,
+}
+
+impl DisplaySettings {
+    /// The interface at its design size, motion as the system says, the
+    /// preview at full detail.
+    pub const DEFAULT: Self = Self {
+        ui_scale: 100,
+        motion: MotionChoice::System,
+        preview: PreviewDetail::Full,
+    };
+
+    /// Whether the scale is one of [`UI_SCALE_STEPS`].
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        UI_SCALE_STEPS.contains(&self.ui_scale)
+    }
+}
+
+impl Default for DisplaySettings {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// The sentence of a store that cannot keep an output choice.
 const NOT_KEPT: &str = "this preferences store does not keep the output choices";
 
@@ -372,6 +455,23 @@ pub trait PreferencesStore: Send + Sync {
             "this preferences store does not keep the audio routing mode",
         ))
     }
+
+    /// The display settings (ADR-0161), or `None` when the user has not
+    /// changed them. Never an invalid value: an adapter refuses to store
+    /// or return one. A store that does not keep them reads as `None`.
+    fn display_settings(&self) -> Result<Option<DisplaySettings>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `display`. Fails without changing anything when it is not
+    /// [valid](DisplaySettings::is_valid), or when the store does not
+    /// keep it.
+    fn save_display_settings(&self, display: DisplaySettings) -> Result<(), ApplicationError> {
+        let _ = display;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the display settings",
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -525,6 +625,67 @@ mod tests {
             store.audio_routing_mode().unwrap(),
             Some(AudioRoutingMode::Simple)
         );
+    }
+
+    #[test]
+    fn the_motion_choice_follows_the_system_unless_overridden() {
+        assert_eq!(MotionChoice::default(), MotionChoice::System);
+        assert!(!MotionChoice::System.reduces(None));
+        assert!(!MotionChoice::System.reduces(Some(false)));
+        assert!(MotionChoice::System.reduces(Some(true)));
+        for system in [None, Some(false), Some(true)] {
+            assert!(!MotionChoice::Full.reduces(system), "{system:?}");
+            assert!(MotionChoice::Reduced.reduces(system), "{system:?}");
+        }
+    }
+
+    #[test]
+    fn display_settings_scale_by_their_steps_from_80_to_150_percent() {
+        assert_eq!(DisplaySettings::default(), DisplaySettings::DEFAULT);
+        assert!(DisplaySettings::DEFAULT.is_valid());
+        assert_eq!(UI_SCALE_STEPS.first(), Some(&80));
+        assert_eq!(UI_SCALE_STEPS.last(), Some(&150));
+        assert!(UI_SCALE_STEPS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(UI_SCALE_STEPS.contains(&100));
+        for ui_scale in UI_SCALE_STEPS {
+            let settings = DisplaySettings {
+                ui_scale,
+                ..DisplaySettings::DEFAULT
+            };
+            assert!(settings.is_valid(), "{ui_scale}");
+        }
+        for ui_scale in [0, 79, 95, 151, 200] {
+            let settings = DisplaySettings {
+                ui_scale,
+                ..DisplaySettings::DEFAULT
+            };
+            assert!(!settings.is_valid(), "{ui_scale}");
+        }
+    }
+
+    #[test]
+    fn the_in_memory_store_keeps_valid_display_settings_only() {
+        let store = crate::in_memory::InMemoryPreferencesStore::default();
+        assert_eq!(store.display_settings().unwrap(), None);
+        let chosen = DisplaySettings {
+            ui_scale: 125,
+            motion: MotionChoice::Reduced,
+            preview: PreviewDetail::Low,
+        };
+        store.save_display_settings(chosen).unwrap();
+        assert_eq!(store.display_settings().unwrap(), Some(chosen));
+        let refused = store.save_display_settings(DisplaySettings {
+            ui_scale: 175,
+            ..chosen
+        });
+        assert!(refused.is_err());
+        assert_eq!(store.display_settings().unwrap(), Some(chosen));
+        // A store that does not keep them reads none and refuses a save.
+        assert_eq!(Older.display_settings().unwrap(), None);
+        assert!(matches!(
+            Older.save_display_settings(chosen),
+            Err(ApplicationError::NotImplemented(_))
+        ));
     }
 
     #[test]
