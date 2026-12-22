@@ -439,6 +439,15 @@ impl CanvasStreams {
         }
     }
 
+    /// The status of every destination of the canvases' streams shown.
+    #[must_use]
+    pub fn statuses(&self) -> Vec<DestinationStatus> {
+        self.shown()
+            .iter()
+            .flat_map(|service| service.statuses())
+            .collect()
+    }
+
     /// The services whose statuses are shown.
     fn shown(&self) -> Vec<Arc<StreamingService>> {
         self.lock()
@@ -714,9 +723,7 @@ impl CanvasStatuses {
 impl StreamStatusPort for CanvasStatuses {
     fn statuses(&self) -> Vec<DestinationStatus> {
         let mut statuses = self.primary.statuses();
-        for service in self.streams.shown() {
-            statuses.extend(service.statuses());
-        }
+        statuses.extend(self.streams.statuses());
         statuses
     }
 

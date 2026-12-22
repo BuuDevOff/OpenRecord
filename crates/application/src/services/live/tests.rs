@@ -753,6 +753,99 @@ fn a_stream_whose_encoder_fails_ends_with_why_and_the_next_one_starts() {
     assert_eq!(rig.live.stop(), Ok(()));
 }
 
+/// A stream whose every channel failed ends after the grace, says why,
+/// and leaves the recording on the program running.
+#[test]
+fn a_stream_whose_every_channel_failed_ends_and_the_recording_goes_on() {
+    // The server of the second channel refuses every connection.
+    let mut rig = rig_over(
+        FakeLauncher::new(VideoCodec::H264),
+        LaneTransport {
+            refusing: HashSet::from([2]),
+            ..LaneTransport::default()
+        },
+    );
+    rig.live = rig.live.with_all_failed_grace(Duration::ZERO);
+    // The first has no key: it fails as the stream starts.
+    let first = rig.destinations.add(&draft("twitch", None), None).unwrap();
+    let refused = rig
+        .destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/own")),
+            Some(Secret::new("test-key")),
+        )
+        .unwrap();
+    assert_eq!(refused.get(), 2);
+    assert_eq!(rig.live.start(), Ok(2));
+    rig.outputs
+        .start_recording(RecordingTarget {
+            container: Container::FMp4,
+            sync_policy: SyncPolicy::Never,
+            output: RecordingOutput {
+                sink: Box::new(Vec::<u8>::new()),
+                journal: None,
+            },
+        })
+        .expect("the recording starts");
+    assert_eq!(
+        status_of(&rig, first),
+        LinkStatus::Failed {
+            reason: StreamFailure::NotConfigured
+        }
+    );
+    wait_until("the stream to end", || {
+        rig.live.status()
+            == LiveStatus::Ready {
+                problem: Some(EVERY_CHANNEL_FAILED.into()),
+            }
+    });
+    assert!(
+        rig.transport.connects(refused.get()) > 1,
+        "the reconnections came first"
+    );
+    assert!(!rig.outputs.is_streaming());
+    assert_eq!(rig.live.stop(), Err(LiveError::NotLive));
+    assert!(rig.outputs.is_recording(), "the recording goes on");
+    let before = rig.muxing.len(0);
+    assert_eq!(rig.launcher.capture.feed(6), 6);
+    wait_until("the recording's frames", || rig.muxing.len(0) == before + 6);
+    rig.outputs.stop_recording().expect("the recording stops");
+}
+
+/// The stream stays live while one channel is up, while the user stopped
+/// one alone, and during the grace, when a channel connected again keeps
+/// it.
+#[test]
+fn a_failed_channel_alone_or_a_stopped_one_does_not_end_the_stream() {
+    let mut rig = rig(FakeLauncher::new(VideoCodec::H264));
+    rig.live = rig.live.with_all_failed_grace(Duration::ZERO);
+    let healthy = rig
+        .destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/own")),
+            Some(Secret::new("test-key")),
+        )
+        .unwrap();
+    let keyless = rig.destinations.add(&draft("twitch", None), None).unwrap();
+    assert_eq!(rig.live.start(), Ok(2));
+    wait_until("the healthy channel to go live", || {
+        matches!(status_of(&rig, healthy), LinkStatus::Live { .. })
+    });
+    assert_eq!(rig.live.status(), LiveStatus::Live { destinations: 2 });
+    rig.live.stop_destination(healthy).expect("stopped alone");
+    assert_eq!(rig.live.status(), LiveStatus::Live { destinations: 2 });
+    assert_eq!(rig.live.stop(), Ok(()));
+
+    // Alone and failed, within the grace: a retry still finds a stream.
+    rig.live = rig.live.with_all_failed_grace(ALL_FAILED_GRACE);
+    rig.destinations.set_enabled(healthy, false).unwrap();
+    assert_eq!(rig.live.start(), Ok(1));
+    assert_eq!(rig.live.status(), LiveStatus::Live { destinations: 1 });
+    assert_eq!(rig.live.retry(keyless), Ok(()));
+    assert_eq!(rig.live.status(), LiveStatus::Live { destinations: 1 });
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
 #[test]
 fn a_recording_started_over_a_lost_stream_does_not_make_it_read_live() {
     let rig = rig(FakeLauncher::new(VideoCodec::H264));

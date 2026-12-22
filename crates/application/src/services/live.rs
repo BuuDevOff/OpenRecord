@@ -87,11 +87,18 @@
 //! reads ready with [`STREAM_LOST`], or the channels of that canvas alone,
 //! which read failed, while another canvas still streams.
 //!
+//! A stream whose every channel failed for good reaches nobody. It stays
+//! live for [`ALL_FAILED_GRACE`], so a channel can be connected again,
+//! then ends the same way with [`EVERY_CHANNEL_FAILED`]; a recording on
+//! the program goes on. A channel the user stopped alone keeps the stream
+//! (ADR-0234).
+//!
 //! [`ProgramAudio::routed`]: crate::services::program_output::ProgramAudio::routed
 //!
 //! [`LinkStatus::Failed`]: crate::ports::streaming::LinkStatus::Failed
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 mod canvases;
 pub mod delay;
@@ -109,7 +116,7 @@ use tracing::{info, warn};
 use self::delay::plan::{self as delay_plan, StreamedDestination};
 use self::delay::pumps::PlannedLane;
 use self::delay::{frames_per_second, InstantDelay, AUDIO_KBPS, CHECK_VIDEO_KBPS};
-pub use self::lost::STREAM_LOST;
+pub use self::lost::{ALL_FAILED_GRACE, EVERY_CHANNEL_FAILED, STREAM_LOST};
 use self::relay::{validate_relay_url, UploadService};
 use self::upload::{Sender, StreamRates, UploadEstimate};
 use crate::ports::encoding::VideoCodec;
@@ -216,9 +223,16 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 }
 
 enum State {
-    Idle { problem: Option<String> },
+    Idle {
+        problem: Option<String>,
+    },
     Starting,
-    Live { destinations: usize, relayed: bool },
+    Live {
+        destinations: usize,
+        relayed: bool,
+        /// Since when every channel reads failed.
+        all_failed_since: Option<Instant>,
+    },
     Stopping,
 }
 
@@ -244,6 +258,8 @@ pub struct LiveService {
     /// The streams of the canvases other than the program's (ADR-0276).
     canvases: Option<Arc<CanvasStreams>>,
     setup: OnceLock<Result<String, String>>,
+    /// How long every channel may read failed before the stream ends.
+    all_failed_grace: Duration,
     /// Shared with the thread that ends a stream that ended on its own.
     state: Arc<Mutex<State>>,
 }
@@ -277,6 +293,7 @@ impl LiveService {
             delay: None,
             canvases: None,
             setup: OnceLock::new(),
+            all_failed_grace: ALL_FAILED_GRACE,
             state: Arc::new(Mutex::new(State::Idle { problem: None })),
         }
     }
@@ -294,6 +311,14 @@ impl LiveService {
     #[must_use]
     pub fn with_simultaneous_policy(mut self, policy: SimultaneousPolicy) -> Self {
         self.simultaneous = policy;
+        self
+    }
+
+    /// End a stream whose every channel failed after `grace` instead of
+    /// [`ALL_FAILED_GRACE`].
+    #[must_use]
+    pub const fn with_all_failed_grace(mut self, grace: Duration) -> Self {
+        self.all_failed_grace = grace;
         self
     }
 
@@ -389,6 +414,7 @@ impl LiveService {
                 *state = State::Live {
                     destinations: started.destinations,
                     relayed: started.relayed,
+                    all_failed_since: None,
                 };
             }
             Err(error) => {
@@ -812,6 +838,7 @@ impl GoLive for LiveService {
         let setup = self.setup();
         let mut state = self.lock();
         self.end_lost(&mut state);
+        self.end_unheard(&mut state);
         match &*state {
             State::Idle { problem } => match setup {
                 Ok(_) => LiveStatus::Ready {
