@@ -16,7 +16,7 @@
 //! it), so Opus is not measured. Hardware encoders are not involved.
 //!
 //! Each track's thread opens its encoder, feeds it 100 warm-up blocks,
-//! then, once every thread is ready, 30 s of synthetic stereo (a tone of
+//! then, once every thread is ready, 300 s of synthetic stereo (a tone of
 //! its own plus low noise) in 480-frame engine blocks as fast as it can,
 //! timing `feed` + `drain` per block. The process's CPU time over that
 //! window, Media Foundation's own threads included, divided by the audio
@@ -97,7 +97,9 @@ static GLOBAL: CountingAllocator = CountingAllocator;
 const RATE: u32 = 48_000;
 const BLOCK: usize = 480;
 const BLOCKS_PER_SECOND: usize = 100;
-const SECONDS: usize = 30;
+/// Five minutes of audio per track and run, so the process CPU time,
+/// which Windows counts in 15.6 ms ticks, spans many ticks even for PCM.
+const SECONDS: usize = 300;
 const WARM_UP: usize = 100;
 const TRACKS: [usize; 5] = [1, 2, 6, 8, 16];
 const RUNS: usize = 3;
