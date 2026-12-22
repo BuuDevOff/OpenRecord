@@ -406,8 +406,15 @@ impl AppAudio {
             None => default_routing(),
         }
         .ok_or(NoSound::Routing)?;
-        let mut plan =
-            AudioRecordingPlan::from_routing(&routing, backend).map_err(|_| NoSound::Routing)?;
+        // FLAC and PCM tracks get the in-repo encoder of their sample
+        // format (ADR-0226); the container check refuses them outside
+        // Matroska before anything opens.
+        let mut plan = AudioRecordingPlan::from_routing_with(
+            &routing,
+            backend,
+            &openrecord_audio_codecs::AudioCodecRegistry::lossless_backend,
+        )
+        .map_err(|_| NoSound::Routing)?;
         if let Some(blocks) = self.hold_blocks {
             plan.hold_blocks = blocks;
         }
@@ -902,6 +909,51 @@ mod tests {
         drop(recording);
         assert!(audio.stop());
         assert!(backend.running_streams().is_empty());
+    }
+
+    #[test]
+    fn lossless_tracks_get_the_encoder_of_their_sample_format() {
+        use openrecord_application::ports::encoding::AudioCodec;
+        use openrecord_audio_codecs::flac::FLAC_S24_BACKEND;
+        use openrecord_domain::audio_routing::{AudioCodecChoice, TrackEncoding};
+
+        // Track 1 in 24-bit FLAC, Track 2 in 32-bit float PCM, the
+        // streamed Master bus in AAC.
+        let mut document = default_document();
+        document.routes.recording.truncate(2);
+        for (index, codec) in [AudioCodecChoice::Flac24, AudioCodecChoice::PcmF32]
+            .into_iter()
+            .enumerate()
+        {
+            let layout = document.tracks[index].layout;
+            document.routes.recording[index].encoding = TrackEncoding {
+                codec,
+                bitrate_kbps: codec.default_bitrate_kbps(layout).unwrap(),
+            };
+        }
+        let backend = devices();
+        let audio = AppAudio::start(
+            parts(&backend, AudioEngineConfig::default()),
+            Some(routing(AudioRoutingState {
+                document,
+                presets: Vec::new(),
+                effect_presets: Vec::new(),
+            })),
+            encoders(Some("test.aac")),
+        );
+        let recording = audio.recording_audio(Duration::from_secs(10)).unwrap();
+        let plan = &recording.plan;
+        let codecs: Vec<AudioCodec> = plan.tracks.iter().map(|t| t.encoder.codec).collect();
+        assert_eq!(codecs, [AudioCodec::Flac, AudioCodec::Pcm]);
+        assert_eq!(plan.backend_of(&plan.tracks[0]).as_str(), FLAC_S24_BACKEND);
+        assert_eq!(
+            plan.backend_of(&plan.tracks[1]).as_str(),
+            openrecord_audio_codecs::lpcm::PCM_F32LE_BACKEND
+        );
+        assert_eq!(plan.tracks[0].frame_samples, 4096);
+        plan.validate().unwrap();
+        drop(recording);
+        assert!(audio.stop());
     }
 
     #[test]
