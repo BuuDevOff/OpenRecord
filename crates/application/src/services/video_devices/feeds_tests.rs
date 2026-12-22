@@ -12,7 +12,7 @@ use crate::ports::video_devices::DevicePixelFormat;
 use crate::services::video_devices::fakes::{feeds_of, mode, FakeCapture, FakeCatalog, CAMERA};
 
 /// Wait until `done`, polling `feed`; generous for a loaded machine.
-fn wait_for(feed: &mut DeviceFeed, what: &str, done: impl Fn(&DeviceFeed) -> bool) {
+pub(super) fn wait_for(feed: &mut DeviceFeed, what: &str, done: impl Fn(&DeviceFeed) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         feed.poll();
@@ -24,7 +24,7 @@ fn wait_for(feed: &mut DeviceFeed, what: &str, done: impl Fn(&DeviceFeed) -> boo
     }
 }
 
-fn wait_until(what: &str, done: impl Fn() -> bool) {
+pub(super) fn wait_until(what: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !done() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");

@@ -9,6 +9,12 @@
 //! latest frame. The session ends when its last subscriber goes; a new
 //! session on the same device waits for the old one to let it go.
 //!
+//! Two subscribers that ask for one device in two formats have two
+//! sessions, but only one of them holds the device ([`Holders`],
+//! ADR-0296): the other never opens it beside the first, and its views
+//! are lent the pictures of the first, with the format they come in,
+//! until the device is free.
+//!
 //! A session follows its device with a [`VideoDeviceLink`] fed by a
 //! [`VideoDeviceWatch`] (ADR-0108, ADR-0164): it negotiates the mode from
 //! the source's choice, opens the device through the
@@ -24,18 +30,21 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
+use crossbeam_channel::{select, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use openrecord_media_core::VideoFrame;
 use tracing::{debug, warn};
 
 use crate::ports::video_devices::capture::{VideoDeviceCapture, VideoDeviceStream};
 use crate::ports::video_devices::{
-    VideoDeviceCatalog, VideoDeviceError, VideoDeviceEvent, VideoDeviceId,
+    VideoDeviceCatalog, VideoDeviceError, VideoDeviceEvent, VideoDeviceId, VideoDeviceInfo,
+    VideoDeviceMode,
 };
 
+use super::feed::{lock, DeviceFeed, Published, RunningFormat, Session};
+use super::holders::{Claim, Holder, Holders};
 use super::link::{LinkAction, LinkProblem, LinkState, VideoDeviceLink};
 use super::picker::{request_for, ModeChoice};
 use super::watch::{follow_poll, DevicePoll, VideoDeviceWatch};
@@ -47,9 +56,15 @@ const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// again; one just opened gets twice that for its first picture.
 const DEFAULT_SILENCE: Duration = Duration::from_secs(5);
 
-/// How long a new session waits for the ended sessions of the same device,
-/// in whatever mode, to let the device go.
+/// How long a new session waits for the ended session that held the
+/// device, in whatever mode, to let it go.
 const PREVIOUS_SESSION_WAIT: Duration = Duration::from_secs(3);
+
+/// How long a session that was lent pictures leaves the device free after
+/// the session that held it ended. A Reconnect closes a source and opens
+/// it again at once: the device goes back to it, not to a view that
+/// waited in another format.
+const HANDOVER_GRACE: Duration = Duration::from_millis(250);
 
 /// Pause after a read that brought no frame, so a stream that never
 /// blocks cannot spin.
@@ -131,25 +146,6 @@ struct FeedKey {
     choice: Option<ModeChoice>,
 }
 
-/// What a session last published.
-#[derive(Debug, Default)]
-struct Published {
-    /// Grows with every change.
-    sequence: u64,
-    frame: Option<VideoFrame>,
-    problem: Option<DeviceProblem>,
-}
-
-/// One running session, kept alive by its subscribers.
-#[derive(Debug)]
-struct Session {
-    published: Arc<Mutex<Published>>,
-    /// Set by a new subscriber: a session that stopped trying tries again.
-    retry: Arc<AtomicBool>,
-    /// Dropped with the last subscriber, which stops the thread.
-    _stop: Sender<()>,
-}
-
 /// A session in the table, and how to know its thread ended.
 struct Entry {
     session: Weak<Session>,
@@ -164,6 +160,8 @@ pub struct VideoDeviceFeeds {
     poll_interval: Duration,
     silence: Duration,
     sessions: Mutex<HashMap<FeedKey, Entry>>,
+    /// Which session holds each device.
+    holders: Arc<Holders>,
 }
 
 impl std::fmt::Debug for VideoDeviceFeeds {
@@ -187,6 +185,7 @@ impl VideoDeviceFeeds {
             poll_interval: DEFAULT_POLL_INTERVAL,
             silence: DEFAULT_SILENCE,
             sessions: Mutex::new(HashMap::new()),
+            holders: Arc::default(),
         }
     }
 
@@ -212,7 +211,8 @@ impl VideoDeviceFeeds {
         self.capture.backend_id()
     }
 
-    /// How many sessions have subscribers now.
+    /// How many sessions have subscribers now, those lent another
+    /// session's pictures included.
     #[must_use]
     pub fn open_sessions(&self) -> usize {
         self.table()
@@ -222,7 +222,7 @@ impl VideoDeviceFeeds {
     }
 
     fn table(&self) -> MutexGuard<'_, HashMap<FeedKey, Entry>> {
-        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.sessions)
     }
 
     /// Follow `device` in the mode `choice` asks for (Automatic when
@@ -238,17 +238,8 @@ impl VideoDeviceFeeds {
         });
         if let Some(session) = table.get(&key).and_then(|entry| entry.session.upgrade()) {
             session.retry.store(true, Ordering::Release);
-            return DeviceFeed::new(session);
+            return DeviceFeed::new(session, choice);
         }
-        // Every ended session still closing this device: another mode's
-        // too, or a new format would meet the old one as a busy device.
-        let previous: Vec<Receiver<()>> = table
-            .iter()
-            .filter(|(other, entry)| {
-                other.device == key.device && entry.session.strong_count() == 0
-            })
-            .map(|(_, entry)| entry.finished.clone())
-            .collect();
         let (stop_tx, stop) = crossbeam_channel::bounded(0);
         let (finished_tx, finished) = crossbeam_channel::bounded(0);
         let session = Arc::new(Session {
@@ -256,10 +247,36 @@ impl VideoDeviceFeeds {
             retry: Arc::new(AtomicBool::new(false)),
             _stop: stop_tx,
         });
+        let me = Holder {
+            session: Arc::downgrade(&session),
+            published: Arc::clone(&session.published),
+            finished: finished.clone(),
+            gave_up: false,
+        };
+        // Asked for here rather than on the thread: a source that
+        // reconnects holds its device again before a view that waits in
+        // another format can.
+        let (previous, lender) = match self.holders.claim(&key.device, &me, true, true) {
+            Claim::Held { previous } => (previous, None),
+            Claim::Lent(holder) => (None, Some(holder)),
+            // Never the answer to a session that is ready.
+            Claim::Closing(_) => (None, None),
+        };
+        if let Some(holder) = &lender {
+            let mut published = lock(&session.published);
+            published.sequence += 1;
+            published.lender = Some(Arc::clone(&holder.published));
+        }
         let runner = Runner {
             catalog: Arc::clone(&self.catalog),
             capture: Arc::clone(&self.capture),
             device: key.device.clone(),
+            holders: Arc::clone(&self.holders),
+            me,
+            lender,
+            waited: false,
+            gave_up: false,
+            modes: Arc::from([]),
             link: VideoDeviceLink::new(request_for(key.choice)),
             watch: VideoDeviceWatch::new(),
             stream: None,
@@ -277,7 +294,7 @@ impl VideoDeviceFeeds {
         };
         let spawned = std::thread::Builder::new()
             .name("openrecord-video-device".to_owned())
-            .spawn(move || runner.run(&previous));
+            .spawn(move || runner.run(previous.as_ref()));
         if let Err(error) = spawned {
             warn!(%error, "could not start a video device session thread");
             let mut published = lock(&session.published);
@@ -291,61 +308,29 @@ impl VideoDeviceFeeds {
                 finished,
             },
         );
-        DeviceFeed::new(session)
+        DeviceFeed::new(session, choice)
     }
 }
 
-/// One subscriber's view of a session: the latest frame, or why there is
-/// none.
-#[derive(Debug)]
-pub struct DeviceFeed {
-    session: Arc<Session>,
-    /// The publication last taken.
-    seen: u64,
-    frame: Option<VideoFrame>,
-    problem: Option<DeviceProblem>,
-}
-
-impl DeviceFeed {
-    fn new(session: Arc<Session>) -> Self {
-        let mut feed = Self {
-            session,
-            seen: 0,
-            frame: None,
-            problem: None,
-        };
-        feed.poll();
-        feed
+/// The devices as the settings of a source read them. A device that a
+/// session has open is not opened again to list its modes, which the
+/// device may refuse as held by another application: the session read
+/// them already.
+impl VideoDeviceCatalog for VideoDeviceFeeds {
+    fn backend_id(&self) -> &'static str {
+        self.catalog.backend_id()
     }
 
-    /// Take what the session published since the last call; `true` when
-    /// the frame or the problem changed.
-    pub fn poll(&mut self) -> bool {
-        let published = lock(&self.session.published);
-        if published.sequence == self.seen {
-            return false;
+    fn devices(&self) -> Result<Vec<VideoDeviceInfo>, VideoDeviceError> {
+        self.catalog.devices()
+    }
+
+    fn modes(&self, id: &VideoDeviceId) -> Result<Vec<VideoDeviceMode>, VideoDeviceError> {
+        match self.holders.modes(id) {
+            Some(modes) => Ok(modes.to_vec()),
+            None => self.catalog.modes(id),
         }
-        self.seen = published.sequence;
-        self.frame.clone_from(&published.frame);
-        self.problem = published.problem;
-        true
     }
-
-    /// The latest frame, if the device delivers.
-    #[must_use]
-    pub fn frame(&self) -> Option<&VideoFrame> {
-        self.frame.as_ref()
-    }
-
-    /// Why there is no frame, once the session knows.
-    #[must_use]
-    pub fn problem(&self) -> Option<DeviceProblem> {
-        self.problem
-    }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The thread of one session.
@@ -353,6 +338,18 @@ struct Runner {
     catalog: Arc<dyn VideoDeviceCatalog>,
     capture: Arc<dyn VideoDeviceCapture>,
     device: VideoDeviceId,
+    holders: Arc<Holders>,
+    /// This session, as the holder of the device.
+    me: Holder,
+    /// The session that holds the device instead of this one.
+    lender: Option<Holder>,
+    /// Whether the device was left free for a moment since its session
+    /// ended ([`HANDOVER_GRACE`]).
+    waited: bool,
+    /// Whether this session stopped trying to open the device.
+    gave_up: bool,
+    /// The modes last read of the device.
+    modes: Arc<[VideoDeviceMode]>,
     link: VideoDeviceLink,
     watch: VideoDeviceWatch,
     stream: Option<Box<dyn VideoDeviceStream>>,
@@ -379,11 +376,10 @@ struct Runner {
 }
 
 impl Runner {
-    fn run(mut self, previous: &[Receiver<()>]) {
-        let deadline = Instant::now() + PREVIOUS_SESSION_WAIT;
-        for previous in previous {
+    fn run(mut self, previous: Option<&Receiver<()>>) {
+        if let Some(previous) = previous {
             // Disconnected as soon as the previous thread let go.
-            let _ = previous.recv_deadline(deadline);
+            let _ = previous.recv_timeout(PREVIOUS_SESSION_WAIT);
         }
         let mut due = true;
         loop {
@@ -397,6 +393,13 @@ impl Runner {
                 self.read();
                 continue;
             }
+            if let Some(holder) = self.borrow_from() {
+                due = true;
+                if self.await_holder(&holder) {
+                    break;
+                }
+                continue;
+            }
             if !due && self.sleep() {
                 break;
             }
@@ -405,7 +408,75 @@ impl Runner {
         }
         // Closes the device before the next session may open it.
         self.stream = None;
+        self.holders.release(&self.device, &self.me);
         debug!("a video device session ended");
+    }
+
+    /// The session that holds the device, whose pictures this one's views
+    /// are lent; `None` once this one holds it.
+    fn borrow_from(&mut self) -> Option<Holder> {
+        let ready = self.lender.is_none() || self.waited;
+        match self
+            .holders
+            .claim(&self.device, &self.me, !self.gave_up, ready)
+        {
+            Claim::Lent(holder) => {
+                self.waited = false;
+                if !self.lender.as_ref().is_some_and(|known| known.is(&holder)) {
+                    self.set_lender(Some(&holder));
+                    self.lender = Some(holder.clone());
+                }
+                Some(holder)
+            }
+            Claim::Closing(left) => left.or_else(|| self.lender.clone()),
+            Claim::Held { previous } => {
+                if let Some(previous) = previous {
+                    let _ = previous.recv_timeout(PREVIOUS_SESSION_WAIT);
+                }
+                if self.lender.take().is_some() {
+                    self.last_error = None;
+                    self.set_lender(None);
+                    if self.gave_up {
+                        // Stopped before the other session took over.
+                        self.retry_link();
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    /// Wait for `holder` to let the device go, or for the next poll;
+    /// `true` when told to stop meanwhile.
+    fn await_holder(&mut self, holder: &Holder) -> bool {
+        let closing = !holder.has_views();
+        let time = if closing {
+            PREVIOUS_SESSION_WAIT
+        } else {
+            self.poll_interval
+        };
+        select! {
+            recv(self.stop) -> _ => true,
+            recv(holder.finished) -> _ => {
+                self.waited = true;
+                self.wait(HANDOVER_GRACE)
+            }
+            default(time) => {
+                // A session that never lets go is not waited for longer.
+                self.waited = closing;
+                false
+            }
+        }
+    }
+
+    /// Lend the pictures of `holder` to this session's views, or stop.
+    fn set_lender(&self, holder: Option<&Holder>) {
+        let mut published = lock(&self.published);
+        published.sequence += 1;
+        published.frame = None;
+        published.problem = None;
+        published.lender = holder.map(|holder| Arc::clone(&holder.published));
+        published.handover = holder.is_none();
     }
 
     /// Whether the last subscriber went.
@@ -530,6 +601,7 @@ impl Runner {
                 return;
             }
         };
+        self.modes = Arc::from(modes.as_slice());
         match self.link.select(device.clone(), &modes) {
             Ok(action) => self.act(action),
             Err(error) => {
@@ -542,6 +614,12 @@ impl Runner {
 
     /// Try again after the link stopped, as Reconnect asks.
     fn retry_link(&mut self) {
+        let holds = self.holders.set_gave_up(&self.device, &self.me, false);
+        self.gave_up = false;
+        if !holds {
+            // The loop asks for the device first.
+            return;
+        }
         if matches!(self.link.state(), LinkState::Idle) {
             self.first_failures = 0;
             return;
@@ -550,7 +628,10 @@ impl Runner {
         if let LinkAction::ReadModes(id) = &action {
             let id = id.clone();
             action = match self.catalog.modes(&id) {
-                Ok(modes) => self.link.on_modes(&id, &modes),
+                Ok(modes) => {
+                    self.modes = Arc::from(modes.as_slice());
+                    self.link.on_modes(&id, &modes)
+                }
                 Err(error) => self.link.on_modes_failed(&id, &error),
             };
         }
@@ -569,12 +650,23 @@ impl Runner {
             LinkAction::Open { id, mode, .. } => {
                 self.stream = None;
                 self.pictured = false;
+                if !self.holders.set_gave_up(&self.device, &self.me, false) {
+                    // Another session took the device while this one had
+                    // given up: it is not opened twice.
+                    self.link.on_open_failed(&VideoDeviceError::Busy);
+                    self.gave_up = false;
+                    return;
+                }
                 match self.capture.open(&id, mode) {
                     Ok(stream) => {
                         self.stream = Some(stream);
                         self.heard = Instant::now();
                         self.last_error = None;
                         self.link.on_opened();
+                        lock(&self.published).format = Some(Arc::new(RunningFormat {
+                            mode,
+                            modes: Arc::clone(&self.modes),
+                        }));
                     }
                     Err(error) => {
                         warn!(%error, "opening a video device failed");
@@ -589,9 +681,24 @@ impl Runner {
     /// Publish what the link's state means, keeping the frame while the
     /// stream runs.
     fn publish_state(&mut self) {
+        self.note_giving_up();
         let problem = self.problem();
         if problem.is_some() || !self.pictured {
             self.publish(None, problem);
+        }
+    }
+
+    /// Tell the holders when this session stops trying, so that another
+    /// one may try the device in its own format.
+    fn note_giving_up(&mut self) {
+        let gave_up = match self.link.state() {
+            LinkState::Idle => self.first_failures >= MAX_FIRST_TRIES,
+            state => matches!(state, LinkState::Stopped { .. }),
+        };
+        if gave_up != self.gave_up {
+            self.gave_up = gave_up;
+            self.holders
+                .set_gave_up(&self.device, &self.me, self.gave_up);
         }
     }
 
@@ -626,15 +733,23 @@ impl Runner {
 
     fn publish(&self, frame: Option<VideoFrame>, problem: Option<DeviceProblem>) {
         let mut published = lock(&self.published);
+        if self.stream.is_none() {
+            published.format = None;
+        }
         if frame.is_none() && published.frame.is_none() && published.problem == problem {
             return;
         }
         published.sequence += 1;
         published.frame = frame;
         published.problem = problem;
+        published.handover = false;
     }
 }
 
 #[cfg(test)]
 #[path = "feeds_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "one_device_tests.rs"]
+mod one_device_tests;
