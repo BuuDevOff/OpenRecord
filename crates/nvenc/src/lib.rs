@@ -3,10 +3,12 @@
 //! Encodes H.264 and HEVC from NV12 Direct3D 11 textures of the pipeline's
 //! shared device (ADR-0017), behind the encoder port of ADR-0005.
 //!
-//! - [`bitstream`], [`config`], [`timing`] and [`error`] are pure and
-//!   compile on every platform: Annex B and parameter-set parsing, the
-//!   `avcC`/`hvcC` records, the mapping of a `VideoEncoderConfig` to NVENC
-//!   settings, decoding timestamps and status codes.
+//! - [`config`], [`timing`] and [`error`] are pure and compile on every
+//!   platform: the mapping of a `VideoEncoderConfig` to NVENC
+//!   settings, decoding timestamps and status codes. [`bitstream`]
+//!   re-exports the shared Annex B and parameter-set parsing and the
+//!   `avcC`/`hvcC` records of `openrecord_media_core::bitstream`, and adds
+//!   the conversion to length-prefixed NAL units.
 //! - The driver interface (loaded from `nvEncodeAPI64.dll` at run time)
 //!   is Windows-only: [`library`], the FFI declarations, the session, the
 //!   encoder, the backend and the driver probe of the capability report
