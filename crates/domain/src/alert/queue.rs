@@ -261,10 +261,13 @@ impl AlertQueue {
     }
 
     /// Forget every alert, shown or waiting, and the test alerts with
-    /// them.
+    /// them. The time an alert shown had left holds nothing back any more:
+    /// the next alert is shown at once, within the rate limit.
     pub fn clear(&mut self) {
         self.waiting.clear();
-        self.playing = None;
+        if self.playing.take().is_some() {
+            self.free_at = Duration::ZERO;
+        }
     }
 }
 
@@ -419,6 +422,9 @@ mod tests {
         assert_eq!(queue.playing(), None);
         assert_eq!(queue.waiting(), 0);
         assert_eq!(queue.next_change(secs(3)), None);
+        // The alert cleared would have held the next one until 10.
+        queue.push(raid(4));
+        assert_eq!(viewers(queue.advance(secs(4))), Some(4));
     }
 
     #[test]
