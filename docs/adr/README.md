@@ -225,6 +225,7 @@ supersede an earlier one; we never edit history.
 | [0302](0302-delay-profile-storage-budgets-and-preset-shortcuts.md) | The delay's profile, storage and budgets, and a shortcut for each preset | proposed |
 | [0303](0303-hdr-sources-brought-down-to-the-sdr-program.md) | HDR sources brought down to the SDR program | proposed |
 | [0306](0306-pictures-sound-and-streams-for-plugins.md) | Pictures, sound and streams for plugins, on their two pipes | proposed |
+| [0310](0310-opus-encoder-and-opus-tracks.md) | An Opus encoder, and Opus tracks in recordings | proposed |
 | [0314](0314-one-instance-per-user-and-defaults-the-owner-chose.md) | One instance per user, and defaults the owner chose | proposed |
 | [0315](0315-production-panels-in-windows-of-their-own.md) | Production panels in windows of their own | proposed |
 | [0321](0321-scenes-on-the-software-encoder-and-encodes-per-destination.md) | Scenes on the software encoder, and an encode per destination that asks for one | proposed |
