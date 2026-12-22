@@ -28,10 +28,12 @@ the reason, before a single byte is written (ADR-0070, proposed).
   (`.mkv`) for H.264, HEVC, AAC, FLAC or PCM.
 - **Encoder in Open Record**: which encoder makes the codec today. "None
   yet" means Open Record can put such packets in a file but cannot make
-  them itself: there is no VP8, VP9 or Opus encoder yet. FLAC and PCM are
-  encoded by Open Record itself on every platform (ADR-0080). AAC is
-  encoded by Windows (Media Foundation), so audio is recorded on Windows
-  only for now.
+  them itself: there is no VP8, VP9 or Opus encoder yet. An Opus encoder
+  needs libopus (native code) or a new crate, a dependency decision not
+  taken yet (ADR-0226). FLAC and PCM are encoded by Open Record itself on
+  every platform (ADR-0080; FLAC with fixed and linear predictors,
+  ADR-0226). AAC is encoded by Windows (Media Foundation), so AAC audio is
+  recorded on Windows only for now.
 
 A video codec and an audio codec go together in a format when both have
 "yes" in its column: H.264 with AAC in MP4, AV1 with Opus in WebM, HEVC
@@ -57,10 +59,18 @@ with AAC in MKV.
   VP8 or VP9 video and Opus audio.
 
 A recording is written as fragmented MP4 unless Matroska or WebM is
-chosen in Settings > Recording (ADR-0123, ADR-0149, proposed). Classic
-MP4 and QuickTime are not offered for recordings, since they are not
-crash-safe; a finished fragmented MP4, Matroska or WebM recording can be
-remuxed to classic MP4 without re-encoding (ADR-0177, proposed).
+chosen in Settings > Recording (ADR-0123, ADR-0149, proposed). Each
+recorded track of the audio routing has its codec: AAC-LC, or FLAC (16 or
+24-bit) or PCM (16 or 24-bit integers, 32-bit floats), which only a
+Matroska recording takes; in another format the recording is refused with
+the sentence that names the codec, before anything is written (ADR-0226,
+proposed). A track recorded in FLAC or PCM is streamed through an AAC
+track of its own. The routing file keeps the choice; Settings does not
+offer it yet.
+
+Classic MP4 and QuickTime are not offered for recordings, since they are
+not crash-safe; a finished fragmented MP4, Matroska or WebM recording can
+be remuxed to classic MP4 without re-encoding (ADR-0177, proposed).
 
 ## What has been checked
 
