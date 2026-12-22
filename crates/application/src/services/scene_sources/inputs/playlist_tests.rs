@@ -51,7 +51,9 @@ fn shade_of(frame: &VideoFrame) -> u8 {
 }
 
 /// Files named `<shade>x<pictures>.mp4`: pictures 100 ms apart, picture
-/// `i` of shade `shade + i`. Any other name is refused.
+/// `i` of shade `shade + i`. One named `<shade>x<pictures>!.mp4` says it is
+/// a minute long and fails to read after those pictures. Any other name is
+/// refused.
 #[derive(Default)]
 struct FakeReader {
     opened: Arc<Mutex<Vec<String>>>,
@@ -61,6 +63,7 @@ struct FakeStream {
     shade: u8,
     pictures: u8,
     next: u8,
+    breaks: bool,
 }
 
 impl VideoFileReader for FakeReader {
@@ -70,8 +73,10 @@ impl VideoFileReader for FakeReader {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(name.clone());
+        let breaks = name.ends_with("!.mp4");
         let parsed = name
-            .strip_suffix(".mp4")
+            .strip_suffix("!.mp4")
+            .or_else(|| name.strip_suffix(".mp4"))
             .and_then(|stem| stem.split_once('x'))
             .and_then(|(shade, count)| Some((shade.parse().ok()?, count.parse().ok()?)));
         let Some((shade, pictures)) = parsed else {
@@ -81,6 +86,7 @@ impl VideoFileReader for FakeReader {
             shade,
             pictures,
             next: 0,
+            breaks,
         }))
     }
 }
@@ -90,14 +96,22 @@ impl VideoFileStream for FakeStream {
         VideoFileInfo {
             width: 2,
             height: 2,
-            duration_ns: Some(u64::from(self.pictures) * 100 * MS),
+            duration_ns: Some(if self.breaks {
+                60_000 * MS
+            } else {
+                u64::from(self.pictures) * 100 * MS
+            }),
             has_audio: false,
         }
     }
 
     fn next_picture(&mut self) -> Result<Option<VideoFilePicture>, String> {
         if self.next >= self.pictures {
-            return Ok(None);
+            return if self.breaks {
+                Err("The video file could not be read.".to_owned())
+            } else {
+                Ok(None)
+            };
         }
         let index = self.next;
         self.next += 1;
@@ -316,6 +330,58 @@ fn a_file_that_cannot_be_played_is_skipped() {
         })
     );
     assert_eq!(rig.problem(), None);
+}
+
+#[test]
+fn the_file_after_one_that_breaks_part_way_starts_from_its_beginning() {
+    let mut rig = Rig::new(
+        playlist(&["10x5!.mp4", "20x5.mp4"]),
+        Some(FakeReader::default()),
+    );
+    rig.expect_at(400, 14);
+    // The first file broke off after 500 ms: the second starts there.
+    rig.expect_at(500, 20);
+    assert_eq!(rig.playing().map(|playing| playing.position), Some(1));
+    rig.expect_at(750, 22);
+    rig.expect_at(1_000, 10);
+}
+
+#[test]
+fn a_looping_list_of_files_that_all_break_near_their_end_goes_on() {
+    let mut rig = Rig::new(
+        playlist(&["10x2!.mp4", "20x2!.mp4"]),
+        Some(FakeReader::default()),
+    );
+    for (ms, shade) in [(0, 10), (200, 20), (400, 10), (600, 20), (800, 10)] {
+        rig.expect_at(ms, shade);
+    }
+    assert_eq!(rig.problem(), None);
+}
+
+#[test]
+fn a_list_resumed_into_a_file_that_is_gone_starts_the_next_from_its_beginning() {
+    let clock = ManualMediaClock::new();
+    let reader: Arc<dyn VideoFileReader> = Arc::new(FakeReader::default());
+    // Resumed 30 s into a file that cannot be opened any more.
+    let into_ns = 30_000 * MS;
+    let mut player = super::PlaylistPlayer::open(
+        &playlist(&["gone.avi", "20x5.mp4"]),
+        clock.now(),
+        0,
+        into_ns,
+        Some(&reader),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while player.frame().is_none() {
+        assert!(Instant::now() < deadline, "waited for a picture");
+        std::thread::sleep(Duration::from_millis(2));
+        player.poll(clock.now());
+    }
+    // The helper hands over what is due: still the first picture once it
+    // had the time to send more.
+    std::thread::sleep(Duration::from_millis(50));
+    player.poll(clock.now());
+    assert_eq!(player.frame().map(shade_of), Some(20));
 }
 
 #[test]

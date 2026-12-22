@@ -65,7 +65,8 @@ dependency may be added.
    (Media Foundation on Windows), decodes three pictures ahead and waits.
    Pictures carry a playing time continuous across files, so the clock
    the inputs are given chooses the picture, as for a video file. A file
-   that cannot be opened is skipped and takes no time; when a whole pass
+   that cannot be opened is skipped and takes no time, and one that fails
+   part-way ends where its last picture does; when a whole pass
    cannot be played, the playlist says why (the reader's one sentence,
    never the path). Every file takes at least 40 ms, so a list of empty
    files cannot spin. A list that does not loop keeps its last picture.

@@ -11,7 +11,8 @@
 //! has come, and says which position and file it belongs to
 //! ([`NowPlaying`]).
 //!
-//! A file that cannot be played is skipped; when no file of a whole pass
+//! A file that cannot be played is skipped, and one that breaks part-way
+//! ends there: the next one starts where it stopped. When no file of a whole pass
 //! can be, the playlist says why. A playlist that does not loop keeps its
 //! last picture. Next and Previous open the playlist again at the cued
 //! position; pausing keeps the picture in place; one that does not restart
@@ -352,6 +353,9 @@ impl Walk<'_> {
                 Ok(Played::Stopped) => return Ok(()),
                 Err(reason) => {
                     failed += 1;
+                    // Nothing of it was shown, but a playlist resumed into
+                    // it is already that far on the clock.
+                    started_ns = started_ns.saturating_add(into_ns);
                     warn!(position, "a file of a media playlist was skipped");
                     if failed >= count {
                         return Err(if count == 1 {
@@ -389,7 +393,20 @@ impl Walk<'_> {
         }
         let mut end_ns = 0_u64;
         let mut pictures = 0_u64;
-        while let Some(picture) = stream.next_picture()? {
+        loop {
+            let picture = match stream.next_picture() {
+                Ok(Some(picture)) => picture,
+                Ok(None) => break,
+                Err(reason) if pictures == 0 => return Err(reason),
+                Err(_) => {
+                    warn!(
+                        position = playing.position,
+                        "a file of a media playlist broke off"
+                    );
+                    // It ends where its last picture does.
+                    return Ok(Played::Ended(end_ns.max(into_ns).max(SHORTEST_NS)));
+                }
+            };
             pictures += 1;
             end_ns = end_ns.max(picture.at_ns + picture.duration_ns.unwrap_or(0));
             let delivery = Delivery::Picture {
