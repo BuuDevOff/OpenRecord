@@ -87,6 +87,7 @@ use openrecord_application::services::recorder_space::{SpaceValve, SpaceWatchedR
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_application::services::remux::{AutoRemux, RemuxService};
 use openrecord_application::services::replay_buffer::ReplaySettings;
+use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_media_core::MediaClock;
 use openrecord_muxing::{FileRemuxer, Muxer};
 use openrecord_storage::{FsEmergencyReserve, FsFolderCheck, FsVolumeSpace};
@@ -253,6 +254,7 @@ pub struct Program {
 /// (ADR-0130); otherwise the primary display. With `followed`, the
 /// scene composed is that studio canvas's Program, its stinger played
 /// over its stinger transitions (ADR-0141), instead of the active scene.
+/// A source asked for through `reconnects` is opened again (ADR-0197).
 /// Nothing is probed until the first status, start or stop.
 #[must_use]
 pub fn program_on_canvases(
@@ -262,8 +264,14 @@ pub fn program_on_canvases(
     images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     preferences: Arc<dyn PreferencesStore>,
     followed: Option<FollowedProgram>,
+    reconnects: Option<Arc<SourceReconnects>>,
 ) -> Program {
-    build_program(clock, sound, scenes, images, Some(preferences), followed)
+    let scene = SceneInputs {
+        scenes,
+        images,
+        reconnects,
+    };
+    build_program(clock, sound, scene, Some(preferences), followed)
 }
 
 /// [`program_on_canvases`] at the video path's own canvas, for tests.
@@ -275,7 +283,19 @@ pub fn program(
     scenes: Arc<openrecord_application::services::scene::SceneService>,
     images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
 ) -> Program {
-    build_program(clock, sound, scenes, images, None, None)
+    let scene = SceneInputs {
+        scenes,
+        images,
+        reconnects: None,
+    };
+    build_program(clock, sound, scene, None, None)
+}
+
+/// What the program and the camera compose a scene from.
+struct SceneInputs {
+    scenes: Arc<openrecord_application::services::scene::SceneService>,
+    images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
+    reconnects: Option<Arc<SourceReconnects>>,
 }
 
 /// The program, at the canvases `canvases` keep when there are some,
@@ -284,14 +304,18 @@ pub fn program(
 fn build_program(
     clock: Arc<dyn MediaClock>,
     sound: Arc<crate::sound::AppAudio>,
-    scenes: Arc<openrecord_application::services::scene::SceneService>,
-    images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
+    scene: SceneInputs,
     canvases: Option<Arc<dyn PreferencesStore>>,
     followed: Option<FollowedProgram>,
 ) -> Program {
     let mut program =
-        windows::WindowsProgram::new(windows::EncoderChoice::Auto, Some(sound), clock)
-            .with_scene(windows::SceneSource { scenes, images });
+        windows::WindowsProgram::new(windows::EncoderChoice::Auto, Some(sound), clock).with_scene(
+            windows::SceneSource {
+                scenes: scene.scenes,
+                images: scene.images,
+                reconnects: scene.reconnects,
+            },
+        );
     if let Some(canvases) = canvases {
         program = program.with_canvases(canvases);
     }
@@ -311,7 +335,8 @@ fn build_program(
 /// watches it (ADR-0180): its canvases compose the scene on the default
 /// adapter with captures of their own, stamped on `clock`, and nothing is
 /// composed while no application watches. It is the camera port the UI
-/// drives.
+/// drives. A source asked for through `reconnects` is opened again
+/// (ADR-0197).
 #[cfg(windows)]
 #[must_use]
 pub fn fed_camera(
@@ -319,8 +344,14 @@ pub fn fed_camera(
     scenes: Arc<openrecord_application::services::scene::SceneService>,
     images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     clock: Arc<dyn MediaClock>,
+    reconnects: Option<Arc<SourceReconnects>>,
 ) -> Arc<dyn VirtualCameraPort> {
-    windows::camera::fed_camera(camera, windows::SceneSource { scenes, images }, clock)
+    let scene = windows::SceneSource {
+        scenes,
+        images,
+        reconnects,
+    };
+    windows::camera::fed_camera(camera, scene, clock)
 }
 
 /// No program canvas for the camera on this system yet: `camera` as it
@@ -332,6 +363,7 @@ pub fn fed_camera(
     _scenes: Arc<openrecord_application::services::scene::SceneService>,
     _images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     _clock: Arc<dyn MediaClock>,
+    _reconnects: Option<Arc<SourceReconnects>>,
 ) -> Arc<dyn VirtualCameraPort> {
     camera
 }
@@ -602,8 +634,7 @@ pub fn launcher(
 fn build_program(
     _clock: Arc<dyn MediaClock>,
     _sound: Arc<crate::sound::AppAudio>,
-    _scenes: Arc<openrecord_application::services::scene::SceneService>,
-    _images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
+    _scene: SceneInputs,
     _canvases: Option<Arc<dyn PreferencesStore>>,
     _followed: Option<FollowedProgram>,
 ) -> Program {
@@ -1269,6 +1300,7 @@ mod tests {
             scenes,
             Arc::new(openrecord_capture::ImageFileLoader::new()),
             Arc::new(openrecord_media_core::SystemMediaClock::new()),
+            None,
         );
         assert_eq!(fed.status(), VirtualCameraStatus::Ready);
         // Closing the window with the camera stopped does nothing.
@@ -1398,6 +1430,7 @@ mod tests {
             Arc::new(openrecord_capture::ImageFileLoader::new()),
             Arc::clone(&preferences),
             Some(FollowedProgram::new(Arc::clone(&studio), StudioCanvas::Pc)),
+            None,
         );
         // Read at each start: the program holds them, and the studio
         // whose Program it composes, on Windows.

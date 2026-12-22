@@ -141,6 +141,13 @@ fn window_sources_are_checked_for_content_protection() {
     }
 }
 
+/// The media the app gives its previews, with a Reconnect hub of their
+/// own: nothing is opened until a preview shows such a source.
+fn media() -> preview_media::PreviewMedia {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    preview_media::PreviewMedia::new(&clock, Arc::new(SourceReconnects::new()))
+}
+
 /// A folder under the system's temporary directory, removed on drop.
 struct Scratch(std::path::PathBuf);
 
@@ -275,6 +282,7 @@ fn the_preview_draws_text_sources_with_the_system_fonts() {
             images: Arc::new(ImageFileLoader::new()),
             renderer: Arc::new(openrecord_compositor::CpuPreviewRenderer::new()),
         },
+        &media(),
     );
     preview.start(192, 108);
     wait_for("the text drawn", || {
@@ -440,6 +448,7 @@ fn the_preview_passes_each_layer_through_its_filters() {
             images: Arc::new(ImageFileLoader::new()),
             renderer: Arc::new(openrecord_compositor::CpuPreviewRenderer::new()),
         },
+        &media(),
     );
     preview.start(192, 108);
     wait_for("the top layer drawn", || middle_is(&preview, [0, 255, 0]));
@@ -579,6 +588,7 @@ fn the_program_view_draws_the_program_of_the_shared_studio() {
             renderer: Arc::new(openrecord_compositor::CpuPreviewRenderer::new()),
         },
         Arc::new(SystemMediaClock::new()),
+        &media(),
     );
     let studio = Arc::clone(
         services
@@ -633,6 +643,7 @@ fn the_program_follows_the_studio_the_studio_row_drives() {
             renderer: Arc::new(openrecord_compositor::CpuPreviewRenderer::new()),
         },
         Arc::new(SystemMediaClock::new()),
+        &media(),
     );
     let studio = Arc::clone(services.studio.service.as_ref().unwrap());
     let followed = followed_program(&services).expect("the program follows the studio");

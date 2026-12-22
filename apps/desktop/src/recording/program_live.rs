@@ -396,6 +396,7 @@ fn scene_source(shows: Shows) -> SceneSource {
     SceneSource {
         scenes,
         images: Arc::new(openrecord_capture::ImageFileLoader::new()),
+        reconnects: None,
     }
 }
 

@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use futures::executor::block_on;
 use openrecord_application::ports::capture::{
-    VideoCapturePort, VideoCaptureSourceDescriptor, VideoSourceKind,
+    RegionCapturePort, VideoCapturePort, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter, SceneComposer};
 use openrecord_application::ports::encoding::{EncodingPort, RateControlMode, VideoCodec};
@@ -33,6 +33,7 @@ use openrecord_application::services::program_output::{
 };
 use openrecord_application::services::recording::RecordingError;
 use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_capture::video_file::MediaFoundationVideoFiles;
 use openrecord_capture::windows::duplication::DxgiDuplicationPort;
 use openrecord_capture::windows::WindowsCapturePort;
@@ -143,6 +144,24 @@ impl DisplayBackend {
             )),
             (Self::Wgc, None) => Box::new(WindowsCapturePort::new(Arc::clone(clock))),
             (Self::Duplication, _) => Box::new(DxgiDuplicationPort::new(Arc::clone(clock))),
+        }
+    }
+
+    /// The region capture of this backend (ADR-0107, ADR-0196), made as
+    /// [`port`](Self::port) makes its capture: it lists the same
+    /// displays, and crops each to the region a display source keeps.
+    fn region_port(
+        self,
+        clock: &Arc<dyn MediaClock>,
+        device: Option<&Arc<D3d11Device>>,
+    ) -> Arc<dyn RegionCapturePort> {
+        match (self, device) {
+            (Self::Wgc, Some(device)) => Arc::new(WindowsCapturePort::with_gpu(
+                Arc::clone(clock),
+                Arc::clone(device),
+            )),
+            (Self::Wgc, None) => Arc::new(WindowsCapturePort::new(Arc::clone(clock))),
+            (Self::Duplication, _) => Arc::new(DxgiDuplicationPort::new(Arc::clone(clock))),
         }
     }
 }
@@ -295,6 +314,26 @@ pub struct SceneSource {
     pub scenes: Arc<SceneService>,
     /// Still images of the scene.
     pub images: Arc<dyn StillImageLoader>,
+    /// Where Reconnect on a lost source is asked (ADR-0197); `None`: a
+    /// lost source stays lost until the scene stops showing it.
+    pub reconnects: Option<Arc<SourceReconnects>>,
+}
+
+/// `canvas` capturing the region of a display source through `display`'s
+/// region port on `device` (ADR-0196), and opening again the sources
+/// asked for through the reconnects of `scene` (ADR-0197).
+fn with_scene_inputs(
+    canvas: ProgramCanvas,
+    scene: &SceneSource,
+    display: DisplayBackend,
+    clock: &Arc<dyn MediaClock>,
+    device: Option<&Arc<D3d11Device>>,
+) -> ProgramCanvas {
+    let canvas = canvas.with_region_capture(display.region_port(clock, device));
+    match &scene.reconnects {
+        Some(reconnects) => canvas.with_reconnects(Arc::clone(reconnects)),
+        None => canvas,
+    }
 }
 
 /// The program canvas on the NVENC device of `prepared`: the active scene
@@ -310,13 +349,12 @@ fn assemble_scene(
     shape: SceneShape,
 ) -> (Assembly, Arc<ProgramCanvas>) {
     let capture = Arc::from(display.port(clock, Some(device)));
-    let canvas = Arc::new(device_canvas(
-        device,
+    let canvas = Arc::new(with_scene_inputs(
+        device_canvas(device, scene, program, Some(capture), shape, clock),
         scene,
-        program,
-        Some(capture),
-        shape,
+        display,
         clock,
+        Some(device),
     ));
     let converter = canvas.pass_through(FrameStorage::Gpu {
         backend: openrecord_gpu::d3d11::BACKEND,

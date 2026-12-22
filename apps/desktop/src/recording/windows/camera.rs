@@ -28,7 +28,7 @@ use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device, Pooled
 use openrecord_media_core::{ColorSpace, MediaClock, PixelFormat, Timestamp, VideoFrame};
 use tracing::{info, warn};
 
-use super::{DisplayBackend, SceneSource};
+use super::{with_scene_inputs, DisplayBackend, SceneSource};
 use crate::recording::plan::{CAPTURE_UNSUPPORTED, NO_CANVAS};
 
 /// `camera` fed with the active scene of `scene`, composed for it on the
@@ -59,12 +59,14 @@ pub(super) fn camera_canvas(
             pixel_format: PixelFormat::Nv12,
             color_space: ColorSpace::BT709_SDR,
         };
-        let ports = match D3d11Device::create(preference) {
-            Ok(device) => gpu_ports(&device, &scene, &clock),
-            Err(error) => {
+        let device = D3d11Device::create(preference)
+            .inspect_err(|error| {
                 info!(%error, "no Direct3D 11 device: the camera's canvas composes on the CPU");
-                cpu_ports(&scene, &clock)
-            }
+            })
+            .ok();
+        let ports = match &device {
+            Some(device) => gpu_ports(device, &scene, &clock),
+            None => cpu_ports(&scene, &clock),
         };
         let canvas = ProgramCanvas::new(
             Arc::clone(&scene.scenes),
@@ -74,6 +76,13 @@ pub(super) fn camera_canvas(
                 background: [0, 0, 0],
             },
             Arc::clone(&clock),
+        );
+        let canvas = with_scene_inputs(
+            canvas,
+            &scene,
+            DisplayBackend::of_system(),
+            &clock,
+            device.as_ref(),
         );
         Ok(Arc::new(canvas) as _)
     })
@@ -254,6 +263,7 @@ mod tests {
         SceneSource {
             scenes,
             images: Arc::new(NoImages),
+            reconnects: None,
         }
     }
 

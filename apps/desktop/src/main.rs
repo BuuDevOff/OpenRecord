@@ -94,6 +94,7 @@
 
 mod media;
 mod preview;
+mod preview_media;
 mod recording;
 mod recovery;
 mod settings_backup;
@@ -125,6 +126,7 @@ use openrecord_application::services::recorder::RecorderService;
 use openrecord_application::services::recorder_space::SpaceValve;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_application::services::scene::{SaveState, SceneCollections, SceneService};
+use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
 use openrecord_application::services::studio::shared_capture::SharedCapturePort;
 use openrecord_application::services::studio::stingers::StudioStingers;
@@ -227,6 +229,7 @@ fn main() {
         // The canvases of Settings > Video (ADR-0130), read at each start.
         Arc::clone(&services.preferences),
         followed_program(&services),
+        services.source_reconnects.clone(),
     );
     // One valve between the recordings' writes and the space watch: a
     // write that finds the volume full gets the emergency reserve back
@@ -268,14 +271,7 @@ fn main() {
     services.recovery = recovery::start(recordings.current().as_deref(), outputs);
     services.recordings_folder = recordings as _;
     services = with_system_ports(services);
-    // The camera composes the program while an application watches it
-    // (ADR-0180).
-    let camera = recording::fed_camera(
-        openrecord_virtual_camera::platform_virtual_camera(),
-        Arc::clone(&services.scenes.service),
-        images,
-        Arc::clone(&media_clock),
-    );
+    let camera = fed_camera(&services, images, &media_clock);
     services.virtual_camera = Arc::clone(&camera);
     services.updates = update_services();
     services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
@@ -300,6 +296,23 @@ fn main() {
         flush_scenes_on_exit(&scenes);
     }
     info!("openrecord desktop exiting");
+}
+
+/// The virtual camera, composing the program of the scenes of
+/// `services` while an application watches it (ADR-0180), with `images`
+/// and stamped on `clock`; Reconnect reopens its sources too (ADR-0197).
+fn fed_camera(
+    services: &UiServices,
+    images: Arc<dyn StillImageLoader>,
+    clock: &Arc<dyn MediaClock>,
+) -> Arc<dyn openrecord_application::ports::virtual_camera::VirtualCameraPort> {
+    recording::fed_camera(
+        openrecord_virtual_camera::platform_virtual_camera(),
+        Arc::clone(&services.scenes.service),
+        images,
+        Arc::clone(clock),
+        services.source_reconnects.clone(),
+    )
 }
 
 /// What [`record_control`] builds.
@@ -916,6 +929,11 @@ fn with_program_preview(mut services: UiServices) -> UiServices {
     let (capture, capture_unavailable) = display_capture(&clock);
     services = with_display_pictures(services, &clock);
     services = with_content_protection(services);
+    // Reconnect in the source tree and the inspector opens the source
+    // again in both previews and the program canvases (ADR-0197).
+    let reconnects = Arc::new(SourceReconnects::new());
+    let media = preview_media::PreviewMedia::new(&clock, Arc::clone(&reconnects));
+    services.source_reconnects = Some(reconnects);
     let capture =
         capture.map(|port| Arc::new(SharedCapturePort::new(port)) as Arc<dyn VideoCapturePort>);
     let ports = |renderer| PreviewPorts {
@@ -927,11 +945,12 @@ fn with_program_preview(mut services: UiServices) -> UiServices {
     let preview = Arc::new(program_preview(
         Arc::clone(&services.scenes.service),
         ports(preview::renderer(Arc::clone(&clock))),
+        &media,
     ));
     services.capture_targets = Arc::clone(&preview) as _;
     services.preview = preview;
     let program = ports(preview::renderer(Arc::clone(&clock)));
-    with_studio(services, program, clock)
+    with_studio(services, program, clock, &media)
 }
 
 /// One studio over the scene service of `services` (TASK.md 5.7a,
@@ -943,11 +962,12 @@ fn with_studio(
     services: UiServices,
     ports: PreviewPorts,
     clock: Arc<dyn MediaClock>,
+    media: &preview_media::PreviewMedia,
 ) -> UiServices {
     let scenes = Arc::clone(&services.scenes.service);
     let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
     let program = Arc::new(
-        program_preview(scenes, ports)
+        program_preview(scenes, ports, media)
             .with_program(Arc::clone(&studio), StudioCanvas::Pc, clock)
             .with_transitions(Arc::new(CpuPreviewRenderer::new())),
     );
@@ -1038,12 +1058,20 @@ fn with_video_devices(services: UiServices) -> UiServices {
 }
 
 /// The preview of the active scene of `scenes`, drawn through `ports`,
-/// with text sources drawn with the system fonts (ADR-0139) and each
-/// layer passed through its filter chain on the CPU first (ADR-0127).
-fn program_preview(scenes: Arc<SceneService>, ports: PreviewPorts) -> ProgramPreviewService {
-    ProgramPreviewService::new(scenes, ports, PreviewConfig::DEFAULT)
-        .with_text(Arc::new(SystemFontText::new()))
-        .with_filters(Arc::new(CpuSceneFilterer::new()))
+/// with text sources drawn with the system fonts (ADR-0139), each layer
+/// passed through its filter chain on the CPU first (ADR-0127), and the
+/// video files, slideshow folders, display regions and Reconnect of
+/// `media`.
+fn program_preview(
+    scenes: Arc<SceneService>,
+    ports: PreviewPorts,
+    media: &preview_media::PreviewMedia,
+) -> ProgramPreviewService {
+    media.apply(
+        ProgramPreviewService::new(scenes, ports, PreviewConfig::DEFAULT)
+            .with_text(Arc::new(SystemFontText::new()))
+            .with_filters(Arc::new(CpuSceneFilterer::new())),
+    )
 }
 
 /// Display and window capture through Windows.Graphics.Capture, or DXGI
