@@ -9,7 +9,9 @@
 
 use std::sync::Arc;
 
-use openrecord_application::ports::compositor::{CanvasFormat, CompositorError, FrameConverter};
+use openrecord_application::ports::compositor::{
+    CanvasFormat, CompositorError, FrameConverter, LayerFilter as SourceFilter,
+};
 use openrecord_application::services::recording::CANVAS_QUEUE_CAPACITY;
 use openrecord_gpu::d3d11::LayerBlend as GpuBlend;
 use openrecord_gpu::d3d11::{
@@ -23,6 +25,8 @@ use openrecord_media_core::{FrameStorage, PixelFormat, Timestamp, VideoFrame};
 use crate::blend::{check_blends, LayerBlend};
 use crate::cpu::{canvas_coefficients, place};
 use crate::cpu_scene::{RgbaImage, ALPHA_SCALE};
+use crate::d3d11_filters::D3d11SourceFilters;
+use crate::filters::{apply_layer_filter, filter_scene_with, mask_image};
 use crate::scene::{layer_geometry, Filter, LayerGeometry, Scene};
 use crate::transition::{MixParams, TransitionKind};
 
@@ -58,6 +62,9 @@ pub struct D3d11Compositor {
     output: TexturePool,
     /// Upload textures for CPU sources, one per source index.
     uploads: Vec<UploadSlot>,
+    /// Source filters on the device, created when a GPU source is first
+    /// filtered (ADR-0127).
+    filters: Option<D3d11SourceFilters>,
 }
 
 impl D3d11Compositor {
@@ -99,6 +106,7 @@ impl D3d11Compositor {
             engine,
             output,
             uploads: Vec::new(),
+            filters: None,
         })
     }
 
@@ -153,6 +161,76 @@ impl D3d11Compositor {
             .map_err(gpu_error)?;
         drop(guard);
         Ok(self.publish(output, pts))
+    }
+
+    /// [`compose`](Self::compose) with every layer's source passed through
+    /// its chain of `filters` first, one chain per layer of `scene` in
+    /// order, or none at all (ADR-0127), as
+    /// [`filter_scene`](Self::filter_scene) applies them. Matches
+    /// [`CpuSceneCompositor::compose_filtered`](crate::CpuSceneCompositor::compose_filtered)
+    /// within the tolerance of ADR-0017.
+    pub fn compose_filtered(
+        &mut self,
+        scene: &Scene,
+        filters: &[Vec<SourceFilter>],
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        let (scene, sources) = self.filter_scene(scene, filters, sources)?;
+        self.compose(&scene, &sources, pts)
+    }
+
+    /// `scene` with every layer that has a chain in `filters` pointed at a
+    /// filtered copy of its source, appended to the sources, as
+    /// [`crate::filters::filter_scene`] does on the CPU (ADR-0127). A GPU
+    /// source is filtered on this device; its image masks may be GPU
+    /// frames of the device or CPU frames. A CPU source is filtered by the
+    /// CPU reference, so its image masks must be CPU frames. Call it on
+    /// both scenes of a transition, the second time on the first call's
+    /// sources, then [`compose_transition`](Self::compose_transition).
+    ///
+    /// # Errors
+    ///
+    /// A chain count that is neither zero nor the layer count, a filter
+    /// parameter out of range, a mask that names no source, a CPU source
+    /// with a GPU mask, and the device's errors.
+    pub fn filter_scene(
+        &mut self,
+        scene: &Scene,
+        filters: &[Vec<SourceFilter>],
+        sources: &[VideoFrame],
+    ) -> Result<(Scene, Vec<VideoFrame>), CompositorError> {
+        let device = Arc::clone(self.engine.device());
+        let gpu_filters = &mut self.filters;
+        let mut sources = sources.to_vec();
+        let scene =
+            filter_scene_with(
+                scene,
+                filters,
+                &mut sources,
+                |filter, frame, originals| match frame {
+                    VideoFrame::Cpu { .. } => {
+                        if let SourceFilter::ImageMask { mask, .. } = filter {
+                            if let VideoFrame::Gpu { .. } = mask_image(originals, *mask)? {
+                                return Err(CompositorError::Unsupported(
+                                    "an image mask on a CPU source needs a CPU mask image".into(),
+                                ));
+                            }
+                        }
+                        apply_layer_filter(filter, frame, originals)
+                    }
+                    VideoFrame::Gpu { .. } => {
+                        let engine = match gpu_filters {
+                            Some(engine) => engine,
+                            None => {
+                                gpu_filters.insert(D3d11SourceFilters::new(Arc::clone(&device))?)
+                            }
+                        };
+                        engine.apply(filter, frame, originals)
+                    }
+                },
+            )?;
+        Ok((scene, sources))
     }
 
     /// [`compose`](Self::compose) with the blend mode of every layer given
@@ -434,7 +512,7 @@ pub(crate) fn gpu_source<'a>(
 }
 
 /// Upload a CPU BGRA8/RGBA8 frame into `slot`.
-fn upload<'a>(
+pub(crate) fn upload<'a>(
     slot: &'a mut UploadSlot,
     guard: &openrecord_gpu::d3d11::ContextGuard<'_>,
     frame: &VideoFrame,

@@ -6,9 +6,10 @@
 //!   converts one captured frame onto a canvas.
 //! - [`Scene`] and [`CpuSceneCompositor`]: layers with transform, crop,
 //!   scale, rotation, opacity and blending, rendered on the CPU. It is the
-//!   reference the GPU compositor is tested against. [`LayerBlend`] adds
-//!   the Additive, Multiply and Screen modes (ADR-0103), given per layer
-//!   to `compose_blended` until the port's `BlendMode` carries them.
+//!   reference the GPU compositor is tested against. Layers carry the
+//!   port's `BlendMode` (ADR-0103); `compose_blended` can override it per
+//!   layer with a [`LayerBlend`], and `compose_filtered` passes each
+//!   layer's source through its filter chain first (ADR-0127).
 //! - `D3d11Compositor` (Windows, ADR-0017): the same fit conversion and
 //!   scenes on the shared Direct3D 11 device, producing NV12 textures for
 //!   the hardware encoder without leaving the GPU.
@@ -24,10 +25,11 @@
 //!
 //! - [`filters`]: color correction, chroma key and image mask on one
 //!   source image, the CPU reference of `D3d11SourceFilters` (Windows),
-//!   which runs them on the Direct3D 11 device.
+//!   which runs them on the Direct3D 11 device, and
+//!   [`filters::filter_scene`], which attaches chains of them to scene
+//!   layers (ADR-0127).
 //!
-//! GPU compositing on Linux and macOS, and filters attached to scene
-//! layers, are later work (`TASK.md` section 4).
+//! GPU compositing on Linux and macOS is later work (`TASK.md` section 4).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]

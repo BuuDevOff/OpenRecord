@@ -14,12 +14,13 @@
 //! and turned into the constants both implementations use, so the GPU never
 //! sees a number the CPU reference did not.
 //!
-//! Not here yet: filters as part of a scene layer (the layer model belongs
-//! to the compositor port), a filter chain in the scene domain, and the
-//! source inspector that edits them.
+//! [`filter_scene`] attaches them to scene layers: one chain of the
+//! port's `LayerFilter`s per layer (ADR-0127). Not here yet: the source
+//! inspector that edits them.
 
 mod chroma_key;
 mod color;
+mod layer;
 mod mask;
 
 use std::sync::Arc;
@@ -31,6 +32,9 @@ use crate::cpu_scene::{RgbaImage, ALPHA_SCALE};
 
 pub use chroma_key::{chroma_key, key_pixel, ChromaKey, ChromaKeyConstants};
 pub use color::{color_correct, correct_color, ColorConstants, ColorCorrection};
+pub use layer::{apply_layer_filter, filter_scene};
+#[cfg(windows)]
+pub(crate) use layer::{filter_scene_with, image_mask_params, mask_image};
 pub use mask::{image_mask, mask_texel, mask_value, ImageMask, MaskChannel, MaskConstants};
 
 /// BT.709 luma weights of R', G' and B': the luma of color correction's

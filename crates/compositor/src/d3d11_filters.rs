@@ -3,23 +3,24 @@
 //! derives, so both compute the same thing.
 //!
 //! Input and output are `"d3d11"` GPU frames of the device, BGRA8 or
-//! RGBA8 of straight alpha. Outputs come from a small pool per pixel
-//! format; a frame returns its texture to the pool when its last clone
-//! drops.
+//! RGBA8 of straight alpha; a mask image may also be a CPU frame, which is
+//! uploaded. Outputs come from a small pool per pixel format; a frame
+//! returns its texture to the pool when its last clone drops.
 
 use std::sync::Arc;
 
-use openrecord_application::ports::compositor::CompositorError;
+use openrecord_application::ports::compositor::{CompositorError, LayerFilter};
 use openrecord_gpu::d3d11::{
-    dxgi_format, filter_output_bind_flags, ChromaKeyParams, ColorFilterParams, D3d11Device,
-    MaskParams, PooledTexture, SourceFilterEngine, TexturePool, TexturePoolConfig,
+    dxgi_format, filter_output_bind_flags, ChromaKeyParams, ColorFilterParams, ContextGuard,
+    D3d11Device, MaskParams, PooledTexture, SourceFilterEngine, TexturePool, TexturePoolConfig,
+    UploadSlot,
 };
 use openrecord_media_core::{PixelFormat, VideoFrame};
 
-use crate::d3d11::{gpu_error, gpu_source};
+use crate::d3d11::{gpu_error, gpu_source, upload};
 use crate::filters::{
-    ChromaKey, ChromaKeyConstants, ColorConstants, ColorCorrection, ImageMask, MaskChannel,
-    MaskConstants,
+    image_mask_params, mask_image, ChromaKey, ChromaKeyConstants, ColorConstants, ColorCorrection,
+    ImageMask, MaskChannel, MaskConstants,
 };
 
 /// Output textures kept per pixel format.
@@ -33,6 +34,8 @@ pub struct D3d11SourceFilters {
     engine: SourceFilterEngine,
     /// Output pools, created on first use: BGRA8 then RGBA8.
     pools: [Option<TexturePool>; 2],
+    /// Where a CPU mask image is uploaded.
+    mask_upload: UploadSlot,
 }
 
 impl D3d11SourceFilters {
@@ -41,6 +44,7 @@ impl D3d11SourceFilters {
         Ok(Self {
             engine: SourceFilterEngine::new(device).map_err(gpu_error)?,
             pools: [None, None],
+            mask_upload: UploadSlot::new(),
         })
     }
 
@@ -57,8 +61,10 @@ impl D3d11SourceFilters {
         source: &VideoFrame,
     ) -> Result<VideoFrame, CompositorError> {
         let params = color_params(&correction.constants()?);
-        self.run(source, |engine, guard, input, output| {
-            engine.color_correct(guard, &params, input, output)
+        self.run(source, |engine, guard, input, output, _| {
+            engine
+                .color_correct(guard, &params, input, output)
+                .map_err(gpu_error)
         })
     }
 
@@ -69,13 +75,16 @@ impl D3d11SourceFilters {
         source: &VideoFrame,
     ) -> Result<VideoFrame, CompositorError> {
         let params = chroma_key_params(&key.constants()?);
-        self.run(source, |engine, guard, input, output| {
-            engine.chroma_key(guard, &params, input, output)
+        self.run(source, |engine, guard, input, output, _| {
+            engine
+                .chroma_key(guard, &params, input, output)
+                .map_err(gpu_error)
         })
     }
 
-    /// `source` masked by `mask`, a GPU BGRA8 or RGBA8 frame of the same
-    /// device and any size, as [`crate::filters::image_mask`].
+    /// `source` masked by `mask`, a BGRA8 or RGBA8 frame of any size, as
+    /// [`crate::filters::image_mask`]: a GPU frame of the same device, or
+    /// a CPU frame, which is uploaded first.
     pub fn image_mask(
         &mut self,
         params: &ImageMask,
@@ -83,26 +92,62 @@ impl D3d11SourceFilters {
         mask: &VideoFrame,
     ) -> Result<VideoFrame, CompositorError> {
         let device = Arc::clone(self.engine.device());
-        let mask = gpu_source(mask, &device)?;
+        if let VideoFrame::Gpu { .. } = mask {
+            gpu_source(mask, &device)?;
+        }
         let source_size = gpu_source(source, &device)?.size();
         let constants = params.constants(source_size, mask.size())?;
         let params = mask_params(&constants);
-        self.run(source, |engine, guard, input, output| {
-            engine.image_mask(guard, &params, input, mask, output)
+        self.run(source, |engine, guard, input, output, mask_upload| {
+            let texture = match mask {
+                VideoFrame::Gpu { .. } => gpu_source(mask, &device)?,
+                VideoFrame::Cpu { .. } => upload(mask_upload, guard, mask)?,
+            };
+            engine
+                .image_mask(guard, &params, input, texture, output)
+                .map_err(gpu_error)
         })
     }
 
+    /// `source`, a GPU frame of the device, through `filter` (ADR-0127): an
+    /// image mask reads its image, a GPU frame of the device or a CPU
+    /// frame, from `sources`.
+    pub fn apply(
+        &mut self,
+        filter: &LayerFilter,
+        source: &VideoFrame,
+        sources: &[VideoFrame],
+    ) -> Result<VideoFrame, CompositorError> {
+        match *filter {
+            LayerFilter::ColorCorrection(correction) => {
+                self.color_correct(&correction.into(), source)
+            }
+            LayerFilter::ChromaKey(key) => self.chroma_key(&key.into(), source),
+            LayerFilter::ImageMask {
+                mask,
+                channel,
+                invert,
+            } => self.image_mask(
+                &image_mask_params(channel, invert),
+                source,
+                mask_image(sources, mask)?,
+            ),
+        }
+    }
+
     /// Run `pass` from the texture of `source` into a pooled texture and
-    /// wrap the result as a frame like `source`.
+    /// wrap the result as a frame like `source`. The pass may upload a
+    /// mask into the slot it is given.
     fn run(
         &mut self,
         source: &VideoFrame,
         pass: impl FnOnce(
             &SourceFilterEngine,
-            &openrecord_gpu::d3d11::ContextGuard<'_>,
+            &ContextGuard<'_>,
             &PooledTexture,
             &PooledTexture,
-        ) -> Result<(), openrecord_gpu::GpuError>,
+            &mut UploadSlot,
+        ) -> Result<(), CompositorError>,
     ) -> Result<VideoFrame, CompositorError> {
         let device = Arc::clone(self.engine.device());
         let input = gpu_source(source, &device)?;
@@ -145,7 +190,7 @@ impl D3d11SourceFilters {
         let output = pool.acquire(*width, *height).map_err(gpu_error)?;
         {
             let guard = device.lock_context();
-            pass(&self.engine, &guard, input, &output).map_err(gpu_error)?;
+            pass(&self.engine, &guard, input, &output, &mut self.mask_upload)?;
         }
         Ok(VideoFrame::Gpu {
             format: *format,
