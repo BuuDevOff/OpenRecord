@@ -85,6 +85,7 @@ impl FakeDelay {
 
     /// The target changes behind the interface's back, as when Settings
     /// saved another delay.
+    #[cfg(not(target_os = "macos"))]
     fn set_target(&self, target: StreamDelay) {
         self.readout.lock().expect("the lock").target = target;
     }
@@ -146,6 +147,7 @@ impl Opened {
 
     /// Whether the quick control's menu is open, the question it asks and
     /// its notice.
+    #[cfg(not(target_os = "macos"))]
     fn menu(&mut self) -> (bool, Option<DelayCommand>, Option<String>) {
         let quick = self.quick();
         quick.read_with(&self.cx, |control, _| {
