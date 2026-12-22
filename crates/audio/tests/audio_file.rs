@@ -313,6 +313,46 @@ fn a_file_that_does_not_loop_goes_silent_and_stays_open() {
 }
 
 #[test]
+fn a_loop_setting_changed_while_playing_applies_without_a_reopen() {
+    let mut rig = Rig::new(false);
+    let frames = 9_600;
+    let bytes = WavSpec::new(48_000, 2, WavSample::I16).bytes(&pattern_file(frames));
+    let path = rig.play(KEY, "bed.wav", &bytes, false);
+    rig.render(KEY, 5);
+    // Same file, same endpoint: only the setting changes.
+    rig.engine
+        .set_audio_files(vec![AudioFileSource::new(KEY, path.as_str(), true)]);
+    rig.apply(&[file_source(KEY, &path)], None);
+    // The reader had read the whole file, end included, into its ring; it
+    // sees the setting at its next wake-up (every 2 ms) and goes on from
+    // the first frame. A manual engine renders far faster than real time,
+    // so give it that moment.
+    std::thread::sleep(Duration::from_millis(50));
+    let (left, right) = rig.render(KEY, 100);
+    let start = first_sound(&left);
+    let heard = left.len() - start;
+    assert!(heard > 3 * frames, "{heard} frames heard");
+    // The file plays on through its end, three times over, from
+    // wherever the window starts.
+    let offset = (0..frames)
+        .find(|&n| {
+            let (l, r) = pattern(n);
+            #[allow(clippy::cast_possible_truncation)]
+            let found = (left[start].to_bits(), right[start].to_bits())
+                == ((l as f32).to_bits(), (r as f32).to_bits());
+            found
+        })
+        .unwrap();
+    for i in 0..heard {
+        let (l, r) = pattern((offset + i) % frames);
+        #[allow(clippy::cast_possible_truncation)]
+        let expected = (l as f32, r as f32);
+        assert_eq!((left[start + i], right[start + i]), expected, "frame {i}");
+    }
+    assert_eq!(rig.metrics(KEY).reopens, 0);
+}
+
+#[test]
 fn a_restart_plays_the_file_from_its_first_frame() {
     let mut rig = Rig::new(false);
     let frames = 9_600;

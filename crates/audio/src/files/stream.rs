@@ -269,6 +269,9 @@ impl Pacer {
                     self.finished = true;
                     continue;
                 }
+                // More of this epoch after its end: the file was set to
+                // loop after its end was read, and goes on.
+                self.finished = false;
                 self.chunk_left = chunk_frames;
                 continue;
             }

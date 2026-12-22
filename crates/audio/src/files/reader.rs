@@ -12,7 +12,11 @@
 //!
 //! A looping file is read across its end without a break: a chunk may
 //! hold the last frames and the first ones again, so a file shorter than
-//! a chunk loops as well as a long one.
+//! a chunk loops as well as a long one. The loop setting is read where
+//! the reader is, up to the ring's length ahead of what plays: turned
+//! on after the end was read, the reader goes on from the first frame
+//! after its end header; turned off, the file ends at the next end the
+//! reader reaches.
 //!
 //! The thread sleeps a little when the ring is full or the file has
 //! ended, and leaves when asked to stop or when reading fails (the
@@ -163,7 +167,14 @@ impl<R: Read + Seek> Reader<R> {
             self.ended = false;
         }
         if self.ended {
-            return Ok(false);
+            // Looping turned on after the end was read: go on from the
+            // first frame, in the same epoch.
+            if !shared.looping.load(Ordering::Acquire) {
+                return Ok(false);
+            }
+            self.seek_start()?;
+            self.ended = false;
+            shared.loops.fetch_add(1, Ordering::Relaxed);
         }
         let channels = usize::from(self.format.channels);
         // Room for a whole chunk, its header and an end header.
