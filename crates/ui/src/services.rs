@@ -508,6 +508,10 @@ pub struct UiServices {
     /// the window draws and announces. `None`: the section says the
     /// policy is not available and nothing adapts.
     pub adaptive: Option<Arc<AdaptiveService>>,
+    /// This start: safe or normal, crash logs, the telemetry consent
+    /// (ADR-0265). The in-memory services start normally, write no crash
+    /// log and keep the consent, off, in memory.
+    pub startup: crate::startup::StartupServices,
 }
 
 impl UiServices {
@@ -587,6 +591,7 @@ impl UiServices {
             settings_archive: Arc::new(UnavailableSettingsArchive),
             accounts: None,
             adaptive: None,
+            startup: crate::startup::StartupServices::in_memory(),
         }
     }
 

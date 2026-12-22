@@ -1,0 +1,51 @@
+//! The French table of the safe mode notice and of the crash logs and
+//! telemetry consent on the Privacy page (ADR-0219, ADR-0265).
+
+use super::Key;
+
+/// The keys of safe mode and of the telemetry consent with their French
+/// text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    (Key::SafeModeTitle, "Mode sans échec"),
+    (
+        Key::SafeModeAsked,
+        "Open Record a été lancé avec --safe-mode.",
+    ),
+    (
+        Key::SafeModeFailedStarts,
+        "Open Record a démarré en mode sans échec, car les {count} derniers démarrages ne \
+         sont pas allés à leur terme.",
+    ),
+    (
+        Key::SafeModeClosed,
+        "Les scènes enregistrées et leurs sources, la disposition enregistrée, le routage \
+         audio et les extensions ne sont pas ouverts, et rien n’est enregistré à leur place.",
+    ),
+    (
+        Key::SafeModeLeaveAsked,
+        "Pour quitter le mode sans échec, fermez Open Record et relancez-le sans \
+         --safe-mode.",
+    ),
+    (
+        Key::SafeModeLeaveAgain,
+        "Pour quitter le mode sans échec, fermez Open Record et relancez-le.",
+    ),
+    (
+        Key::PrivacyCrashLogs,
+        "Quand Open Record plante, il écrit un journal de plantage dans le dossier \
+         crash-logs de votre dossier de réglages, sans clés, chemins ni noms entre \
+         guillemets. Les dix derniers sont gardés, et aucun n’est jamais envoyé.",
+    ),
+    (Key::PrivacyTelemetry, "Télémétrie"),
+    (Key::PrivacyTelemetryConsent, "Autoriser la télémétrie"),
+    (
+        Key::PrivacyTelemetryHelp,
+        "Désactivée sauf si vous l’activez\u{a0}; votre réponse est gardée dans \
+         telemetry-consent.txt dans votre dossier de réglages. Cette version n’a aucun \
+         endroit où envoyer de la télémétrie, donc rien n’est envoyé dans les deux cas.",
+    ),
+    (
+        Key::PrivacyTelemetryNotSaved,
+        "Votre réponse sur la télémétrie n’a pas pu être enregistrée. {reason}",
+    ),
+];

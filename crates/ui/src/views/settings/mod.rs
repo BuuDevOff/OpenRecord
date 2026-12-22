@@ -48,6 +48,7 @@ mod search_tests;
 mod service_notice;
 mod status_pages;
 mod system_report;
+mod telemetry_consent;
 #[cfg(any(test, debug_assertions))]
 mod test_catalog;
 mod updates;

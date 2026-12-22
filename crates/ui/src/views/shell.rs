@@ -560,7 +560,7 @@ impl Render for Shell {
                     .pb(px(spacing::L))
                     .pt(px(spacing::S))
                     // Docked above the tab, so it never covers the preview.
-                    .child(self.recovery.clone())
+                    .child(super::safe_mode::above(self.recovery.clone(), &palette, cx))
                     .child(self.update.clone())
                     // A tab fades in as it rises into place when picked.
                     .child(motion::enter(

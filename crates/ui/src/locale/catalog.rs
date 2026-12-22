@@ -456,6 +456,29 @@ keys! {
     PrivacyKeysHidden = "settings.privacy.keys_hidden",
     PrivacyNoLogFile = "settings.privacy.no_log_file",
     PrivacyLater = "settings.privacy.later",
+    /// Where crash logs go and what is removed from them (ADR-0265).
+    PrivacyCrashLogs = "settings.privacy.crash_logs",
+    /// The Telemetry section of the Privacy page.
+    PrivacyTelemetry = "settings.privacy.telemetry",
+    /// The telemetry consent switch, and its accessible name.
+    PrivacyTelemetryConsent = "settings.privacy.telemetry_consent",
+    /// What the telemetry consent does: nothing is sent either way.
+    PrivacyTelemetryHelp = "settings.privacy.telemetry_help",
+    /// The telemetry answer was not saved; `{reason}` says why.
+    PrivacyTelemetryNotSaved = "settings.privacy.telemetry_not_saved",
+    // The safe mode notice above every tab (ADR-0265).
+    /// Its title.
+    SafeModeTitle = "shell.safe_mode.title",
+    /// Why: `--safe-mode` was given.
+    SafeModeAsked = "shell.safe_mode.asked",
+    /// Why: `{count}` starts in a row did not finish.
+    SafeModeFailedStarts = "shell.safe_mode.failed_starts",
+    /// What a safe start leaves closed.
+    SafeModeClosed = "shell.safe_mode.closed",
+    /// How to leave it when it was asked for.
+    SafeModeLeaveAsked = "shell.safe_mode.leave_asked",
+    /// How to leave it after starts that did not finish.
+    SafeModeLeaveAgain = "shell.safe_mode.leave_again",
     // Settings > Advanced.
     AdvancedFolderWindows = "settings.advanced.folder_windows",
     AdvancedFolderMacos = "settings.advanced.folder_macos",

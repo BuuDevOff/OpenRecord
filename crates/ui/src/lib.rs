@@ -26,6 +26,7 @@ mod native;
 mod preview_quality;
 pub mod probe;
 mod services;
+mod startup;
 mod theme;
 mod tokens;
 mod views;
@@ -37,6 +38,7 @@ pub use preview_quality::PreviewQuality;
 pub use services::{
     AudioServices, Persistence, ScenePersistence, SceneServices, UiServices, UpdateServices,
 };
+pub use startup::StartupServices;
 pub use theme::{
     Appearance, BlurMaterial, Palette, Percent, ThemeKind, ThemeSettings, MAX_FROST_ALPHA,
     MIN_TEXT_PANEL_ALPHA,

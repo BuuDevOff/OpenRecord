@@ -25,16 +25,19 @@ fn wirings() -> Vec<Wiring> {
                 ] {
                     for (recovery, records) in [(false, false), (true, true), (true, false)] {
                         for audio_routing in [Persistence::Memory, Persistence::Saved] {
-                            all.push(Wiring {
-                                destinations,
-                                preferences,
-                                scenes,
-                                audio_routing,
-                                records,
-                                updates,
-                                installs_updates,
-                                recovery,
-                            });
+                            for crash_logs in [CrashLogs::NotWritten, CrashLogs::Written] {
+                                all.push(Wiring {
+                                    destinations,
+                                    preferences,
+                                    scenes,
+                                    audio_routing,
+                                    records,
+                                    updates,
+                                    installs_updates,
+                                    recovery,
+                                    crash_logs,
+                                });
+                            }
                         }
                     }
                 }
@@ -78,7 +81,16 @@ fn the_privacy_page_says_no_telemetry_whatever_the_wiring() {
         assert!(network.iter().any(|fact| fact.contains("Go Live")));
         let storage = said(&storage_facts(wiring), Language::English);
         assert!(storage.iter().any(|fact| fact.contains("never copied")));
-        assert!(storage.iter().any(|fact| fact.contains("no log file")));
+        assert_eq!(
+            storage.iter().any(|fact| fact.contains("no log file")),
+            wiring.crash_logs == CrashLogs::NotWritten
+        );
+        assert_eq!(
+            storage
+                .iter()
+                .any(|fact| fact.contains("crash-logs") && fact.contains("none is ever sent")),
+            wiring.crash_logs == CrashLogs::Written
+        );
     }
 }
 
@@ -194,6 +206,7 @@ fn the_in_memory_services_are_described_as_such() {
             updates: UpdateChecks::Never,
             installs_updates: false,
             recovery: false,
+            crash_logs: CrashLogs::NotWritten,
         }
     );
     let without = TestAppContext::single().update(|cx| Wiring::of(cx));

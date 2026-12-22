@@ -78,6 +78,22 @@ const CATALOG_ALLOWED: &[(&str, &str)] = &[
         "a cause clause; the English is the streaming port's own StreamFailure::message, a \
          frozen port item",
     ),
+    (
+        "shell.safe_mode.title",
+        "the French name of safe mode, as Windows names it, not a failure",
+    ),
+    (
+        "shell.safe_mode.failed_starts",
+        "the French name of safe mode, as Windows names it, not a failure",
+    ),
+    (
+        "shell.safe_mode.leave_asked",
+        "the French name of safe mode, as Windows names it, not a failure",
+    ),
+    (
+        "shell.safe_mode.leave_again",
+        "the French name of safe mode, as Windows names it, not a failure",
+    ),
 ];
 
 /// Literals of `crates/ui/src` that name a failure without its cause:

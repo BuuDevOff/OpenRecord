@@ -3,9 +3,10 @@
 //! General holds the one startup setting a port saves, the look for a
 //! newer version (the same preference as the Updates page), says what
 //! else happens at startup, and holds the switch of system notifications
-//! (ADR-0247). Advanced and Privacy show no control: no port
-//! saves a thread count, a GPU choice, a log level or a retention period,
-//! and Open Record has no telemetry to turn off. Each says what is true
+//! (ADR-0247). Advanced shows no control: no port saves a thread count,
+//! a GPU choice, a log level or a retention period. Privacy holds the
+//! telemetry consent, which sends nothing either way
+//! (`telemetry_consent.rs`, ADR-0265). Each says what is true
 //! of this build, following the adapters the composition root wired
 //! ([`Wiring`]); every statement was checked against the code, so keep
 //! them true when the features land. The statements are catalog keys
@@ -51,6 +52,18 @@ pub(super) struct Wiring {
     pub installs_updates: bool,
     /// The recovery report of interrupted recordings is wired.
     pub recovery: bool,
+    /// Whether a redacted crash log is written for each panic
+    /// (ADR-0265).
+    pub crash_logs: CrashLogs,
+}
+
+/// Whether a build writes crash logs (ADR-0265).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CrashLogs {
+    /// A redacted log for each panic, in the settings folder.
+    Written,
+    /// None: no settings folder, or the hook is not installed.
+    NotWritten,
 }
 
 /// When a build looks for a newer version (ADR-0036).
@@ -78,6 +91,7 @@ impl Wiring {
                 updates: UpdateChecks::Never,
                 installs_updates: false,
                 recovery: false,
+                crash_logs: CrashLogs::NotWritten,
             };
         };
         let checks = services.updates.check.is_some();
@@ -106,6 +120,11 @@ impl Wiring {
                 services.recovery.status(),
                 RecoveryStatus::Unavailable { .. }
             ),
+            crash_logs: if services.startup.crash_logs {
+                CrashLogs::Written
+            } else {
+                CrashLogs::NotWritten
+            },
         }
     }
 }
@@ -163,7 +182,11 @@ pub(super) fn storage_facts(wiring: Wiring) -> Vec<Key> {
     if wiring.records {
         facts.push(Key::PrivacyRecordings);
     }
-    facts.extend([Key::PrivacyKeysHidden, Key::PrivacyNoLogFile]);
+    facts.push(Key::PrivacyKeysHidden);
+    facts.push(match wiring.crash_logs {
+        CrashLogs::Written => Key::PrivacyCrashLogs,
+        CrashLogs::NotWritten => Key::PrivacyNoLogFile,
+    });
     facts
 }
 
@@ -239,6 +262,7 @@ impl SettingsView {
                     &said(&storage_facts(wiring), language),
                     palette,
                 ))
+                .child(self.telemetry_section(palette, cx))
                 .child(fact_list(
                     coming_later,
                     &said(PRIVACY_LATER, language),
