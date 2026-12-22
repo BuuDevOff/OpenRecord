@@ -64,10 +64,6 @@ const CATALOG_ALLOWED: &[(&str, &str)] = &[
         "the summary when channels failed for different causes; each channel's row gives its own",
     ),
     (
-        "settings.updates.at_startup_help",
-        "a caption that describes what the startup check does, not a message about a failure",
-    ),
-    (
         "production.stream.why.tls",
         "a cause clause; the English is the streaming port's own StreamFailure::message, a \
          frozen port item",

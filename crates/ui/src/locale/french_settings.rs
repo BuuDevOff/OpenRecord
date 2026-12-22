@@ -268,8 +268,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::UpdatesAtStartupHelp,
-        "Une fois par démarrage, en arrière-plan\u{a0}; une recherche qui échoue n’affiche \
-         rien.",
+        "Une fois par démarrage, en arrière-plan\u{a0}; une recherche sans réponse \
+         n’affiche rien.",
     ),
     (Key::UpdatesCheckNow, "Rechercher maintenant"),
     (

@@ -252,7 +252,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::UpdatesAtStartupHelp,
-        "Once per start, off the screen; a failed check shows nothing.",
+        "Once per start, off the screen; a check that gets no answer shows nothing.",
     ),
     (Key::UpdatesCheckNow, "Check now"),
     (Key::UpdatesCheckNowName, "Look for a newer version now"),
