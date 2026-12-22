@@ -7,9 +7,11 @@
 //! - [`oauth`] holds the platform sign-in's adapters (ADR-0189), here
 //!   because this crate already has the HTTPS client and *ring*.
 //!
-//! Requests send nothing that identifies the user: no token, no cookie,
-//! no version, a fixed user agent. The adapters block on the network;
-//! the application calls them from a background executor.
+//! The update check's requests send nothing that identifies the user: no
+//! token, no cookie, no version, a fixed user agent. The sign-in's
+//! requests carry the user's codes and tokens to the configured platform
+//! only. The adapters block on the network; the application calls them
+//! from a background executor.
 
 #![forbid(unsafe_code)]
 

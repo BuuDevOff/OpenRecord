@@ -225,7 +225,11 @@ fn is_loopback_authority(authority: &str) -> bool {
     } else {
         authority.split(':').next().unwrap_or("")
     };
-    host.eq_ignore_ascii_case("localhost") || host == "::1" || host.starts_with("127.")
+    host.eq_ignore_ascii_case("localhost")
+        || host == "::1"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 /// An error code a platform returned (RFC 6749 sections 4.1.2.1 and
@@ -531,6 +535,9 @@ mod tests {
     fn plain_http_is_refused_outside_the_loopback_interface() {
         for url in [
             "http://id.example.test/token",
+            "http://127.evil.example/token",
+            "http://127.0.0.1.evil.example/token",
+            "http://localhost.evil.example/token",
             "ftp://id.example.test/token",
             "https://user:pass@id.example.test/token",
             "https:///token",
