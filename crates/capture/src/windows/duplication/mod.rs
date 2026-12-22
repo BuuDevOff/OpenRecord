@@ -16,11 +16,16 @@
 //! re-creates the duplication; while it cannot be re-created the session
 //! reports `SignalLost`, then `SignalRestored`.
 //!
-//! Not covered yet: the cursor is not drawn into the frames (duplication
-//! leaves it to the caller), rotated displays are delivered unrotated, and
-//! there is no zero-copy GPU delivery or HDR format.
+//! Duplication leaves the pointer out of the desktop image; when the
+//! session's `capture_cursor` asks for it, its shape is drawn into each
+//! frame where the pointer is, and a move of the pointer alone delivers
+//! the last desktop image again with the pointer redrawn (ADR-0140).
+//!
+//! Not covered yet: rotated displays are delivered unrotated, and there is
+//! no zero-copy GPU delivery or HDR format.
 
 mod output;
+mod pointer;
 mod pump;
 
 use std::fmt;
@@ -105,8 +110,8 @@ impl DxgiDuplicationPort {
     ///
     /// The duplication is created before this returns, so an output that
     /// cannot be duplicated fails here; frames are acquired only once the
-    /// session starts. The cursor is not drawn into the frames, whatever
-    /// `capture_cursor` asks.
+    /// session starts. The pointer is drawn into the frames when
+    /// `capture_cursor` asks for it.
     pub fn open_with_stats(
         &self,
         source: &VideoCaptureSourceDescriptor,
@@ -183,11 +188,16 @@ impl DxgiDuplicationPort {
         let (setup_tx, setup_rx) = bounded(1);
         let thread_shared = Arc::clone(&shared);
         let thread_stats = Arc::clone(&stats);
+        let draw_pointer = config.capture_cursor;
         let thread = std::thread::Builder::new()
             .name("openrecord-dxgi-duplication".into())
             .spawn(move || {
-                let mut duplicator =
-                    DesktopDuplicator::new(device_name, qpc_offset_nanos, thread_stats);
+                let mut duplicator = DesktopDuplicator::new(
+                    device_name,
+                    qpc_offset_nanos,
+                    thread_stats,
+                    draw_pointer,
+                );
                 let opened = pump::Duplicator::reopen(&mut duplicator);
                 let failed = opened.is_err();
                 let _ = setup_tx.send(opened);
@@ -295,6 +305,7 @@ pub struct DuplicationStats {
     acquired: AtomicU64,
     timeouts: AtomicU64,
     pointer_only: AtomicU64,
+    pointer_frames: AtomicU64,
     access_lost: AtomicU64,
     failures: AtomicU64,
     reopened: AtomicU64,
@@ -315,10 +326,17 @@ impl DuplicationStats {
         self.timeouts.load(Ordering::Relaxed)
     }
 
-    /// Acquired frames in which only the pointer changed; they deliver
-    /// nothing.
+    /// Acquired frames in which only the pointer changed. They deliver
+    /// nothing unless the pointer is drawn (see [`Self::pointer_frames`]).
     pub fn pointer_only(&self) -> u64 {
         self.pointer_only.load(Ordering::Relaxed)
+    }
+
+    /// Frames delivered because only the drawn pointer changed: the last
+    /// desktop image again, read from the staging texture, with the
+    /// pointer redrawn. Each counts as a readback.
+    pub fn pointer_frames(&self) -> u64 {
+        self.pointer_frames.load(Ordering::Relaxed)
     }
 
     /// Times the duplication reported `DXGI_ERROR_ACCESS_LOST`.

@@ -1,6 +1,7 @@
 //! The DXGI side of a duplication: find the output by its GDI device name,
 //! create a Direct3D 11 device on the adapter that drives it, duplicate it,
-//! and copy each new desktop image to the CPU through a staging texture.
+//! and copy each new desktop image to the CPU through a staging texture,
+//! with the pointer drawn in when the session asks for it (see `pointer`).
 //!
 //! Every object here is created and used on the session's capture thread.
 
@@ -25,10 +26,11 @@ use windows::Win32::Graphics::Dxgi::Common::{
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput, IDXGIOutput1,
     IDXGIOutputDuplication, IDXGIResource, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_FOUND,
-    DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+    DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_POINTER_SHAPE_INFO,
 };
 use windows::Win32::System::Performance::QueryPerformanceFrequency;
 
+use super::pointer::{Pointer, PointerShape, PointerUpdate};
 use super::pump::{AcquireError, Acquired, Duplicator, ReopenError};
 use super::DuplicationStats;
 use crate::windows::qpc_nanos;
@@ -39,6 +41,9 @@ struct Duplication {
     context: ID3D11DeviceContext,
     output: IDXGIOutputDuplication,
     staging: Option<(ID3D11Texture2D, D3D11_TEXTURE2D_DESC)>,
+    /// The staging texture holds a desktop image of this duplication, so
+    /// it can be read again to redraw the pointer over it.
+    has_image: bool,
 }
 
 /// The [`Duplicator`] of one display, identified by its GDI device name.
@@ -57,6 +62,10 @@ pub(super) struct DesktopDuplicator {
     stats: Arc<DuplicationStats>,
     current: Option<Duplication>,
     warned_rotation: bool,
+    /// Draw the pointer into the frames (`capture_cursor`).
+    draw_pointer: bool,
+    /// The pointer as the frames so far described it.
+    pointer: Pointer,
 }
 
 impl DesktopDuplicator {
@@ -64,6 +73,7 @@ impl DesktopDuplicator {
         device_name: String,
         qpc_offset_nanos: i64,
         stats: Arc<DuplicationStats>,
+        draw_pointer: bool,
     ) -> Self {
         let mut frequency = 0_i64;
         // SAFETY: the pointer is valid for writes; the call cannot fail on
@@ -77,6 +87,8 @@ impl DesktopDuplicator {
             stats,
             current: None,
             warned_rotation: false,
+            draw_pointer,
+            pointer: Pointer::default(),
         }
     }
 
@@ -92,30 +104,58 @@ impl DesktopDuplicator {
         Timestamp::from_nanos(nanos)
     }
 
-    /// Copy the acquired desktop image into CPU memory.
+    /// Copy the acquired desktop image into CPU memory, with the pointer
+    /// drawn in when the session asks for it. `pointer_changed` says
+    /// whether the drawn pointer changed with this frame.
     fn read(
         &mut self,
         info: &DXGI_OUTDUPL_FRAME_INFO,
         resource: Option<IDXGIResource>,
+        pointer_changed: bool,
     ) -> Result<Acquired, AcquireError> {
         // A zero present time means only the pointer changed: the desktop
-        // image is the previous one.
-        if info.LastPresentTime == 0 {
+        // image is the previous one. When the pointer is drawn, that image
+        // is read again from the staging texture and the pointer drawn
+        // over it where it is now.
+        let pointer_only = info.LastPresentTime == 0;
+        if pointer_only {
             self.stats.pointer_only.fetch_add(1, Ordering::Relaxed);
-            return Ok(Acquired::NoNewFrame);
+            if !(self.draw_pointer && pointer_changed) {
+                return Ok(Acquired::NoNewFrame);
+            }
         }
-        let pts = self.pts(info.LastPresentTime);
         let Some(current) = self.current.as_mut() else {
             return Err(AcquireError::AccessLost);
         };
-        let texture: ID3D11Texture2D = resource
-            .ok_or_else(|| AcquireError::Failed("no desktop image with a new frame".into()))?
-            .cast()
-            .map_err(|error| classify(&error))?;
         let started = Instant::now();
-        let image = current.copy(&texture).map_err(|error| classify(&error))?;
+        let image = if pointer_only {
+            match current.reread().map_err(|error| classify(&error))? {
+                Some(image) => image,
+                None => return Ok(Acquired::NoNewFrame),
+            }
+        } else {
+            let texture: ID3D11Texture2D = resource
+                .ok_or_else(|| AcquireError::Failed("no desktop image with a new frame".into()))?
+                .cast()
+                .map_err(|error| classify(&error))?;
+            current.copy(&texture).map_err(|error| classify(&error))?
+        };
         self.stats
             .record_readback(started.elapsed(), image.data.len() as u64);
+        let mut image = image;
+        if self.draw_pointer {
+            // The buffer was just made and is not shared yet.
+            if let Some(bytes) = Arc::get_mut(&mut image.data) {
+                self.pointer
+                    .draw(bytes, image.width, image.height, image.stride);
+            }
+        }
+        let pts = if pointer_only {
+            self.stats.pointer_frames.fetch_add(1, Ordering::Relaxed);
+            self.pts(info.LastMouseUpdateTime)
+        } else {
+            self.pts(info.LastPresentTime)
+        };
         Ok(Acquired::Frame(VideoFrame::Cpu {
             format: PixelFormat::Bgra8,
             width: image.width,
@@ -150,7 +190,9 @@ impl Duplicator for DesktopDuplicator {
             Err(error) => return Err(classify(&error)),
         }
         self.stats.acquired.fetch_add(1, Ordering::Relaxed);
-        let read = self.read(&info, resource);
+        let pointer_changed =
+            self.draw_pointer && self.pointer.update(pointer_update(&duplication, &info));
+        let read = self.read(&info, resource, pointer_changed);
         // The copy has completed (the staging map waited for it), so the
         // desktop image can go back to DWM.
         // A release that fails (the duplication was lost meanwhile) fails
@@ -178,6 +220,44 @@ impl Duplicator for DesktopDuplicator {
         self.current = Some(duplication);
         Ok(())
     }
+}
+
+/// What the acquired frame `info` of `duplication` says about the pointer:
+/// its position when it moved, and its shape when it changed. A shape that
+/// cannot be read is left out; the previous one stays in use.
+fn pointer_update(
+    duplication: &IDXGIOutputDuplication,
+    info: &DXGI_OUTDUPL_FRAME_INFO,
+) -> PointerUpdate {
+    let moved = (info.LastMouseUpdateTime != 0).then(|| {
+        let position = info.PointerPosition;
+        (
+            (position.Position.x, position.Position.y),
+            position.Visible.as_bool(),
+        )
+    });
+    let shape = (info.PointerShapeBufferSize > 0)
+        .then(|| {
+            let mut buffer = vec![0_u8; info.PointerShapeBufferSize as usize];
+            let mut required = 0_u32;
+            let mut shape = DXGI_OUTDUPL_POINTER_SHAPE_INFO::default();
+            // SAFETY: a frame is acquired and not released yet, as the call
+            // requires; the buffer is writable for the size passed, and the
+            // other out-pointers point to locals.
+            unsafe {
+                duplication.GetFramePointerShape(
+                    info.PointerShapeBufferSize,
+                    buffer.as_mut_ptr().cast(),
+                    &raw mut required,
+                    &raw mut shape,
+                )
+            }
+            .ok()?;
+            buffer.truncate(required as usize);
+            PointerShape::new(shape.Type, shape.Width, shape.Height, shape.Pitch, buffer)
+        })
+        .flatten();
+    PointerUpdate { moved, shape }
 }
 
 fn is_identity(rotation: DXGI_MODE_ROTATION) -> bool {
@@ -297,6 +377,7 @@ impl Duplication {
                 context,
                 output: duplication,
                 staging: None,
+                has_image: false,
             },
             desc.Rotation,
         ))
@@ -308,19 +389,45 @@ impl Duplication {
         // SAFETY: `desc` is a valid out-parameter for the description.
         unsafe { source.GetDesc(&raw mut desc) };
         let staging = self.staging_for(&desc)?;
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         // SAFETY: both textures belong to `self.device` and share size and
-        // format; the staging texture is CPU-readable, so it can be mapped
-        // for reading, and it is unmapped before the block ends. Only this
-        // thread uses the context.
+        // format. Only this thread uses the context.
+        unsafe { self.context.CopyResource(&staging, source) };
+        let image = self.map(&staging, &desc)?;
+        self.has_image = true;
+        Ok(image)
+    }
+
+    /// The desktop image copied last, read again from the staging
+    /// texture; `None` before the first copy.
+    fn reread(&mut self) -> windows::core::Result<Option<CpuImage>> {
+        if !self.has_image {
+            return Ok(None);
+        }
+        let Some((staging, desc)) = self.staging.clone() else {
+            return Ok(None);
+        };
+        self.map(&staging, &desc).map(Some)
+    }
+
+    /// Map the staging texture `staging`, described by `desc`, and copy it
+    /// into a new CPU buffer that keeps the GPU row pitch.
+    fn map(
+        &self,
+        staging: &ID3D11Texture2D,
+        desc: &D3D11_TEXTURE2D_DESC,
+    ) -> windows::core::Result<CpuImage> {
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: the staging texture belongs to `self.device` and is
+        // CPU-readable, so it can be mapped for reading (the map waits for
+        // any copy into it), and it is unmapped before the block ends.
+        // Only this thread uses the context.
         let data = unsafe {
-            self.context.CopyResource(&staging, source);
             self.context
-                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))?;
+                .Map(staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))?;
             let len = mapped.RowPitch as usize * desc.Height as usize;
             let bytes = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), len);
             let data: Arc<[u8]> = Arc::from(bytes);
-            self.context.Unmap(&staging, 0);
+            self.context.Unmap(staging, 0);
             data
         };
         Ok(CpuImage {
@@ -453,7 +560,8 @@ mod tests {
             .expect("a display");
         let stats = Arc::new(DuplicationStats::default());
         let opened_at = qpc_nanos();
-        let mut duplicator = DesktopDuplicator::new(primary.device_name, 0, Arc::clone(&stats));
+        let mut duplicator =
+            DesktopDuplicator::new(primary.device_name, 0, Arc::clone(&stats), true);
         assert!(matches!(
             duplicator.acquire(Duration::from_millis(1)),
             Err(AcquireError::AccessLost)
@@ -488,8 +596,12 @@ mod tests {
 
     #[test]
     fn present_times_become_non_decreasing_media_clock_times() {
-        let mut duplicator =
-            DesktopDuplicator::new(String::new(), 1_000, Arc::new(DuplicationStats::default()));
+        let mut duplicator = DesktopDuplicator::new(
+            String::new(),
+            1_000,
+            Arc::new(DuplicationStats::default()),
+            false,
+        );
         duplicator.qpc_frequency = 10_000_000;
         duplicator.last_pts = 2_500;
         // Before the open time: stamped at the open time.
