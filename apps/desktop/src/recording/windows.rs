@@ -73,6 +73,9 @@ mod scene_shape_tests;
 mod studio_canvas;
 #[cfg(test)]
 mod studio_canvas_tests;
+mod transfer_log;
+#[cfg(test)]
+mod transfer_log_tests;
 #[cfg(test)]
 mod transition_canvas_tests;
 mod transitions;
@@ -372,7 +375,8 @@ fn with_scene_inputs(
 /// The program canvas on the NVENC device of `prepared`: the active scene
 /// composed there with its sources captured on the same device (uploaded
 /// to it from the duplication), handed to NVENC with no readback
-/// (ADR-0061 section 14, step 3).
+/// (ADR-0061 section 14, step 3). What the device moved while it ran is
+/// logged at its stop (ADR-0128).
 fn assemble_scene(
     device: &Arc<D3d11Device>,
     (display, capture): (DisplayBackend, Arc<dyn VideoCapturePort>),
@@ -394,7 +398,11 @@ fn assemble_scene(
         backend: openrecord_gpu::d3d11::BACKEND,
     });
     let assembly = Assembly {
-        capture: Box::new(ProgramCanvas::clone(&canvas)),
+        capture: Box::new(transfer_log::TransferLog::new(
+            Box::new(ProgramCanvas::clone(&canvas)),
+            Arc::clone(device),
+            transfer_log::to_log(),
+        )),
         encoding: Box::new(NvencBackend::new(Arc::clone(device))),
         converter: Box::new(converter),
         source: canvas.descriptor(),
