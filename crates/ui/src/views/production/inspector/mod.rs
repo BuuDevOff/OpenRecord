@@ -12,7 +12,9 @@
 //! lands in the scene's undo history: one step per press, and one per
 //! slider drag or held key, whose values share one gesture. The
 //! inspector redraws from the service whenever the scene changes,
-//! whoever changed it, and closes when its item is gone. Every control
+//! whoever changed it, and closes when its item is gone or the scene
+//! collection is switched (identifiers are per collection, ADR-0129, so
+//! the new one may hold another item of the same number). Every control
 //! is a Tab stop; the arrow, Page, Home and End keys move a slider,
 //! Escape closes the inspector, and the undo keys step the scene's
 //! history from anywhere in it.
@@ -201,6 +203,9 @@ pub struct SourceInspector {
     service: Arc<SceneService>,
     /// The item inspected.
     target: Option<(SceneId, SceneItemId)>,
+    /// The scene service's [`SceneService::opened`] when the item was
+    /// opened.
+    opened: u64,
     /// What is shown of it.
     shown: Option<Shown>,
     /// The panel, which takes the keys no control takes.
@@ -268,8 +273,9 @@ impl SourceInspector {
             }
         });
         Self {
-            service,
             target: None,
+            opened: service.opened(),
+            service,
             shown: None,
             focus: cx.focus_handle(),
             stops: HashMap::new(),
@@ -308,6 +314,7 @@ impl SourceInspector {
     ) {
         self.end_gesture();
         self.target = Some((scene, item));
+        self.opened = self.service.opened();
         self.notice = None;
         self.sync(cx);
         self.refresh_status(cx);
@@ -338,11 +345,16 @@ impl SourceInspector {
         }
     }
 
-    /// Show the item as the service holds it; close when it is gone.
+    /// Show the item as the service holds it; close when it is gone or
+    /// its collection was switched away.
     fn sync(&mut self, cx: &mut Context<'_, Self>) {
         let Some((scene, item)) = self.target else {
             return;
         };
+        if self.service.opened() != self.opened {
+            self.close(cx);
+            return;
+        }
         let snapshot = self.service.snapshot();
         let Some(found) = snapshot.item(scene, item) else {
             self.close(cx);

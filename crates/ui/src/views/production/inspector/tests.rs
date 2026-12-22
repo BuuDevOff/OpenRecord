@@ -87,8 +87,12 @@ fn press(rig: &mut Rig, key: &'static str) {
 
 /// The inspector over a fresh scene, open on the color source's item.
 fn open() -> Rig {
+    open_on(Arc::new(SceneService::in_memory()))
+}
+
+/// [`open`] over `service`, whose collection must be empty.
+fn open_on(service: Arc<SceneService>) -> Rig {
     let mut app = TestAppContext::single();
-    let service = Arc::new(SceneService::in_memory());
     let scene = service.add_scene(Some("Main")).expect("a scene");
     let other = service.add_scene(Some("Overlay")).expect("a scene");
     let (_, item) = service
@@ -733,4 +737,38 @@ fn the_production_tab_opens_the_inspector_on_the_selected_item() {
         Some((scene, first))
     );
     assert!(cx.debug_bounds("inspector").is_some());
+}
+
+/// Identifiers are per collection (ADR-0129): a copy of the open
+/// collection holds the same numbers. After a switch to the copy, the
+/// inspector closes rather than show and edit the copy's item.
+#[test]
+fn a_collection_switch_closes_the_inspector() {
+    use openrecord_application::in_memory::InMemorySceneLibrary;
+    use openrecord_application::services::scene::SceneCollections;
+
+    let collections = SceneCollections::open(Arc::new(InMemorySceneLibrary::default()))
+        .expect("the library opens")
+        .collections;
+    let mut rig = open_on(Arc::clone(collections.service()));
+    assert_eq!(
+        rig.inspector
+            .read_with(&rig.cx, |inspector, _| inspector.target()),
+        Some((rig.scene, rig.item))
+    );
+    let copy = collections.duplicate(None).expect("the copy is made");
+    collections.switch(&copy).expect("the copy opens");
+    frames(&mut rig.cx, 2);
+
+    // The copy has an item of the same number, which stays as it was.
+    let before = item(&rig);
+    assert_eq!(
+        rig.inspector
+            .read_with(&rig.cx, |inspector, _| inspector.target()),
+        None
+    );
+    assert_eq!(rig.host.read_with(&rig.cx, |host, _| host.closed), 1);
+    press(&mut rig, "right");
+    assert_eq!(item(&rig), before);
+    assert_eq!(rig.service.undo_depth(), 0);
 }
