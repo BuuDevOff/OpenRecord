@@ -73,6 +73,7 @@ does not show that no input can.
 | AAC `AudioSpecificConfig` `asc::parse` | `openrecord-audio-codecs`, `--test fuzz_asc` | AAC-LC records, an explicit frequency, an escaped object type | no panic or hang |
 | Image file loader (PNG, JPEG, BMP, GIF, WebP) | `openrecord-capture`, `--test fuzz_image_files` | a small picture in each format | no panic or hang; at most the limit the loader gives the decoder (4 bytes × 100 million pixels + 1 MiB) + 16 MiB |
 | Stinger folders: `ImageSequenceLoader` and the compositor's `FolderStingerLoader` | `openrecord-capture`, `--test fuzz_stinger_frames` | a folder of three frames, the second one a small picture in each format; frame rates and cut points including zero and huge ones | no panic or hang; three frames of one size or a refusal naming no folder or file; every stinger moment answered; the image loader's limit + 16 MiB; 1201 frames refused before any decode |
+| Video files, through Media Foundation's source reader and the system's decoders on the CPU (Windows) | `openrecord-capture`, `--test fuzz_video_files` | H.264 in fragmented MP4, AV1 with AAC in MP4 and Matroska | no panic or hang; every picture whole and of the size it says; no refusal names the file; the good file still plays in the same process afterwards |
 | Packet store records (`openrecord-application`) | `openrecord-application`, `--lib packet_store::tests::fuzz` | the medium of a full, wrapped store of video, audio and gap records; in half the cases every CRC-32 written again over the damage | each read a record, `Corrupt` or `Overrun`, never a panic or hang; no payload longer than the medium; every record read moves the cursor; appends evict damaged records |
 | GitHub release list, `SHA256SUMS.txt` | `openrecord-updates`, `--lib fuzz_the` | answers shaped as GitHub and `sha256sum` write them | no panic or hang |
 | OAuth callback query, token endpoint answers | `openrecord-updates`, `--lib fuzz_callback` and `fuzz_token` | callbacks with escapes, an error, a doubled code; token answers of several platforms | no panic or hang |
@@ -171,8 +172,9 @@ fix the parser, and commit both together.
   inside recordings the muxer wrote.
 - **The virtual camera's Linux path** (`v4l2_abi`, `loopback`, `worker`):
   not driven; the tests run on Windows.
-- **Media Foundation readers**: video file sources and the AAC decoder go
-  through Windows' own parsers, which these tests do not drive.
+- **Windows' own parsers and codecs** are only driven through the video
+  file reader; a defect of theirs is Microsoft's to fix, and would show
+  here as a crash of the test.
 - **The packet store's ring file** (`openrecord-storage`
   `delay_ring`): the records are checked over a medium the test damages;
   the ring file's own bookkeeping is driven by its fault injection
