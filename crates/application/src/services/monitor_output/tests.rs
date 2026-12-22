@@ -585,3 +585,29 @@ fn the_watcher_follows_the_routing_and_the_devices() {
     outputs.stop();
     assert_eq!(engine.playing(), Vec::<String>::new());
 }
+
+#[test]
+fn the_playback_devices_are_the_active_render_endpoints() {
+    use crate::ports::audio_device_settings::{PlaybackDevice, PlaybackDevices};
+
+    let devices = Devices::new();
+    devices.endpoints.lock().unwrap().push(AudioEndpointInfo {
+        id: AudioEndpointId::new("unplugged"),
+        name: "unplugged".into(),
+        flow: AudioFlow::Render,
+        state: EndpointState::Unplugged,
+        is_default_console: false,
+        is_default_communications: false,
+        device_format: None,
+    });
+    devices.set_default("headset");
+    let listed = BackendPlaybackDevices::new(devices)
+        .playback_devices()
+        .unwrap();
+    let device = |id: &str, is_default| PlaybackDevice {
+        endpoint_id: id.into(),
+        name: id.into(),
+        is_default,
+    };
+    assert_eq!(listed, [device("speakers", false), device("headset", true)]);
+}

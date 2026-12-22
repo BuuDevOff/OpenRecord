@@ -37,8 +37,10 @@ use crate::ports::audio_engine::{
 use crate::services::audio_plan::monitoring::monitor_output_request;
 use crate::services::audio_routing::{AudioRoutingError, AudioRoutingService};
 
+mod devices;
 mod guard;
 
+pub use devices::BackendPlaybackDevices;
 pub use guard::MonitorGuard;
 
 /// How often the watcher looks at the routing and the open output.

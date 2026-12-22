@@ -291,6 +291,38 @@ impl AudioDeviceSettings for NoAudioDeviceSettings {
     }
 }
 
+/// A playback device the Monitor bus may play on (ADR-0254).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaybackDevice {
+    /// The endpoint's identifier, as the routing remembers it.
+    pub endpoint_id: String,
+    /// Its name, as the system shows it.
+    pub name: String,
+    /// Whether it is the default playback device now.
+    pub is_default: bool,
+}
+
+/// The playback devices Settings > Audio offers the monitor. Lists the
+/// active render endpoints and opens none: call it off the UI thread.
+pub trait PlaybackDevices: Send + Sync {
+    /// The active playback devices, in the system's order.
+    ///
+    /// # Errors
+    ///
+    /// The backend's error when its devices cannot be listed.
+    fn playback_devices(&self) -> Result<Vec<PlaybackDevice>, AudioDeviceError>;
+}
+
+/// No playback devices: a build or a test without an audio backend.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoPlaybackDevices;
+
+impl PlaybackDevices for NoPlaybackDevices {
+    fn playback_devices(&self) -> Result<Vec<PlaybackDevice>, AudioDeviceError> {
+        Err(NoAudioDeviceSettings::unavailable())
+    }
+}
+
 #[cfg(test)]
 #[path = "audio_device_settings_tests.rs"]
 mod tests;
