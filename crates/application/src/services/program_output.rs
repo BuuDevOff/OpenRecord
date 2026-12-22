@@ -67,7 +67,7 @@ use crate::ports::encoding::{
 };
 use crate::ports::muxing::{
     check_codecs, AudioTrackConfig, Codec, Container, MuxSink, MuxSummary, MuxingPort, TrackConfig,
-    VideoTrackConfig,
+    TrackIndex, VideoTrackConfig,
 };
 use crate::ports::recorder::RecordedTracks;
 use crate::ports::streaming::{AudioTrackInfo, NalFraming, StreamLayout, VideoTrackInfo};
@@ -507,6 +507,10 @@ struct AudioRoutes {
     /// For each track of the plan, its index among the stream's audio
     /// tracks, or `None` when the stream does not carry it.
     streamed: Box<[Option<u8>]>,
+    /// For each recorded track, its track in the packet store: the
+    /// stream's after the video, then the recorded ones the stream does
+    /// not carry.
+    stored: Box<[TrackIndex]>,
 }
 
 impl AudioRoutes {
@@ -519,10 +523,28 @@ impl AudioRoutes {
                 *slot = Some(index);
             }
         }
+        let mut extra = stream.len();
+        let stored = streamed
+            .iter()
+            .take(recorded)
+            .map(|index| match index {
+                Some(index) => usize::from(*index) + 1,
+                None => {
+                    extra += 1;
+                    extra
+                }
+            })
+            .collect();
         Self {
             recorded,
             streamed: streamed.into_boxed_slice(),
+            stored,
         }
+    }
+
+    /// The packet store's track of recorded track `track`.
+    fn stored(&self, track: usize) -> Option<TrackIndex> {
+        self.stored.get(track).copied()
     }
 
     /// The stream's index of plan track `track`, if the stream carries it.
@@ -769,6 +791,12 @@ fn fan_audio(
     if track >= routes.recorded {
         return;
     }
+    if routes.stream_index(track).is_none() {
+        // For the replay buffer alone, while it holds the store.
+        if let (Some(store), Some(stored)) = (&mut branches.store, routes.stored(track)) {
+            store.offer_extra(stored, packet);
+        }
+    }
     if let Some(replay) = &branches.replay {
         replay.push(track + 1, packet);
     }
@@ -869,6 +897,8 @@ pub struct ProgramPipeline {
     sound: ProgramSound,
     /// The engine tap of each recorded track, in file order.
     recorded_taps: Vec<TapId>,
+    /// The packet store's track of each recorded track, in file order.
+    stored_tracks: Box<[TrackIndex]>,
     audio: Option<AudioRuntime>,
     packet_queue_capacity: usize,
     drain_timeout: Duration,
@@ -1065,6 +1095,7 @@ impl ProgramPipeline {
             None => (None, Vec::new()),
         };
         let branches = Arc::new(Mutex::new(Branches::default()));
+        let stored_tracks = routes.stored.clone();
         let fanout = {
             let branches = Arc::clone(&branches);
             let keyframe = Arc::clone(&keyframe);
@@ -1127,6 +1158,7 @@ impl ProgramPipeline {
             video,
             sound,
             recorded_taps,
+            stored_tracks,
             audio: audio_runtime,
             packet_queue_capacity: plan.packet_queue_capacity,
             drain_timeout: plan.drain_timeout,
@@ -1226,26 +1258,70 @@ impl ProgramPipeline {
         if branches.closed {
             return false;
         }
-        if replay.begin(self.replay_tracks()).is_err() {
+        let tracks = self.replay_tracks();
+        // On the store the pipeline writes for a delay too, when it has
+        // one: the replay is one more cursor of it (TASK.md 17.2d).
+        let shared = branches.store.as_ref().is_some_and(|store| {
+            let stored = std::iter::once(0)
+                .chain(self.stored_tracks.iter().copied())
+                .collect();
+            let hook = store.hook();
+            match replay.begin_shared(&hook, tracks.clone(), stored, self.extra_kbps()) {
+                Ok(()) => true,
+                Err(error) => {
+                    warn!(%error, "the replay keeps its own memory");
+                    false
+                }
+            }
+        });
+        if shared {
+            // The store takes what it needs from the fan-out itself.
+            branches.replay = None;
+        } else if replay.begin(tracks).is_ok() {
+            // The next keyframe may be in the encoder already.
+            for (track, packet) in branches.ahead.iter() {
+                replay.push(track + 1, packet);
+            }
+            branches.replay = Some(Arc::clone(replay));
+        } else {
             return false;
         }
-        // The next keyframe may be in the encoder already.
-        for (track, packet) in branches.ahead.iter() {
-            replay.push(track + 1, packet);
-        }
-        branches.replay = Some(Arc::clone(replay));
         self.keyframe.store(true, Ordering::Release);
         true
     }
 
     /// Stop feeding the replay buffer; it keeps what it holds.
     pub fn detach_replay(&self) {
-        lock(&self.branches).replay = None;
+        let mut branches = lock(&self.branches);
+        if let Some(replay) = branches.replay.take() {
+            replay.detach();
+        }
+    }
+
+    /// The rate of the recorded audio tracks the stream does not carry,
+    /// which the packet store takes for the replay buffer alone.
+    fn extra_kbps(&self) -> u32 {
+        self.extra_tracks()
+            .map(|track| track.avg_bitrate / 1000)
+            .fold(0, u32::saturating_add)
+    }
+
+    /// The recorded audio tracks the stream does not carry, in order.
+    fn extra_tracks(&self) -> impl Iterator<Item = &AudioTrackConfig> + '_ {
+        let streamed = self.sound.stream.len();
+        self.sound
+            .recorded
+            .iter()
+            .zip(self.stored_tracks.iter())
+            .filter(move |(_, stored)| **stored > streamed)
+            .map(|(track, _)| track)
     }
 
     /// The tracks the packet store keeps of this pipeline: the video,
     /// then the stream's audio tracks in the stream's order, as a lane
-    /// fed by a cursor maps them (TASK.md 17.2c, 17.4c).
+    /// fed by a cursor maps them (TASK.md 17.2c, 17.4c), then the recorded
+    /// tracks the stream does not carry, stored for the replay buffer
+    /// alone (17.2d).
     #[must_use]
     pub fn store_tracks(&self) -> Vec<TrackConfig> {
         std::iter::once(TrackConfig::Video(self.video.track()))
@@ -1267,6 +1343,7 @@ impl ProgramPipeline {
                     max_bitrate: bitrate,
                 })
             }))
+            .chain(self.extra_tracks().cloned().map(TrackConfig::Audio))
             .collect()
     }
 
@@ -2092,7 +2169,13 @@ impl ProgramOutputs {
                 Some(replay) => {
                     pipeline.attach_replay(replay);
                 }
-                None => pipeline.detach_replay(),
+                None => {
+                    pipeline.detach_replay();
+                    if let Some(replay) = &outputs.replay {
+                        // On the pipeline's own store: its window ends here.
+                        replay.detach();
+                    }
+                }
             }
         }
         outputs.replay = replay;
@@ -2169,11 +2252,12 @@ impl ProgramOutputs {
             }
             let pipeline = self.launcher.launch(rate).map_err(OutputError::Launch)?;
             outputs.rate = Some((rate, pipeline.video().bitrate_kbps));
-            if let Some(replay) = &outputs.replay {
-                pipeline.attach_replay(replay);
-            }
+            // The store first: the replay reads it when there is one.
             if let Some(hook) = &outputs.store {
                 pipeline.attach_store(hook);
+            }
+            if let Some(replay) = &outputs.replay {
+                pipeline.attach_replay(replay);
             }
             outputs.pipeline = Some(pipeline);
         }

@@ -16,7 +16,7 @@ const GOP: i64 = 15;
 /// AAC samples per packet.
 const AAC_FRAME: i64 = 1024;
 
-fn video_track() -> TrackConfig {
+pub(super) fn video_track() -> TrackConfig {
     TrackConfig::Video(VideoTrackConfig {
         codec: VideoCodec::H264,
         width: 16,
@@ -28,7 +28,7 @@ fn video_track() -> TrackConfig {
     })
 }
 
-fn audio_track() -> TrackConfig {
+pub(super) fn audio_track() -> TrackConfig {
     TrackConfig::Audio(AudioTrackConfig {
         codec: AudioCodec::Aac,
         sample_rate: 48_000,

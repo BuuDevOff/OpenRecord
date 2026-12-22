@@ -178,7 +178,7 @@ fn a_hold_stores_the_running_pipeline_from_a_keyframe_asked_at_once() {
 }
 
 #[test]
-fn the_store_keeps_the_stream_audio_tracks_beside_the_video() {
+fn the_store_keeps_the_stream_s_audio_then_the_recording_s_beside_the_video() {
     let engine = Arc::new(FakeEngine::default());
     let fixture = fixture(FakeLauncher::with_audio(FakeAudio {
         engine: Arc::clone(&engine),
@@ -200,12 +200,20 @@ fn the_store_keeps_the_stream_audio_tracks_beside_the_video() {
     let store = fixture.hook.store().expect("awake");
     let first = store.keyframe_from(0, None).expect("a keyframe");
     let tracks = store.epoch_tracks(first.epoch).expect("tracks");
-    assert_eq!(tracks.len(), 2, "the video and the streaming mix");
-    assert!(matches!(tracks[1], TrackConfig::Audio(_)));
-    wait_until("audio in the store", || {
-        held(&store).iter().any(|packet| packet.track == 1)
-    });
-    assert!(held(&store).iter().all(|packet| packet.track <= 1));
+    assert_eq!(
+        tracks.len(),
+        4,
+        "the video, the streaming mix, then the two recorded tracks"
+    );
+    assert!(tracks[1..]
+        .iter()
+        .all(|track| matches!(track, TrackConfig::Audio(_))));
+    // The recorded tracks are stored because the replay holds the store.
+    for wanted in 1..=3 {
+        wait_until("the audio in the store", || {
+            held(&store).iter().any(|packet| packet.track == wanted)
+        });
+    }
     drop(store);
     fixture
         .outputs

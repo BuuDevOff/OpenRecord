@@ -41,9 +41,16 @@
 //! on the caller's thread or on a thread of its own ([`spawn_save`]). The
 //! saved file starts at zero on its first keyframe.
 //!
-//! Until the program pipeline feeds a store of its own (TASK.md 17.2c),
-//! the buffer writes the store it reads: [`ReplayBuffer::push`] is that
-//! store's only writer.
+//! **On the program's pipeline** ([`ReplayBuffer::begin_shared`]) the store
+//! is the one the pipeline writes for Instant Delay too
+//! ([`StoreHook`](crate::services::packet_store::hook::StoreHook), TASK.md
+//! 17.2c): the replay is a cursor of it and copies nothing. It keeps the
+//! store awake, in memory of the cap's size while no delay runs, on the
+//! delay's own storage, long enough for both, while one does. What was
+//! said of the window holds; packets the store's hand-off had to leave out
+//! make the video go on at the next keyframe. Without such a store
+//! ([`ReplayBuffer::begin`]) the buffer writes one of its own:
+//! [`ReplayBuffer::push`] is then its only writer.
 
 mod session;
 
@@ -61,9 +68,10 @@ use crate::ports::muxing::{
     Container, MuxError, MuxSink, MuxSummary, MuxingPort, TrackConfig, TrackIndex,
 };
 use crate::services::audio_lead::AudioLead;
+use crate::services::packet_store::hook::{HookError, StoreHook};
 use crate::services::packet_store::{StoreError, StoredPacket, HEADER_LEN};
 
-use session::{Refused, Session, Visited};
+use session::{Refused, Session, Shared, Visited};
 
 /// Name of a save's thread ([`spawn_save`]).
 pub const SAVE_THREAD: &str = "openrecord-replay-save";
@@ -161,6 +169,9 @@ pub enum ReplayError {
     /// The store could not be made or read.
     #[error("the replay's packet store failed: {0}")]
     Store(#[from] StoreError),
+    /// The program's store could not be kept awake.
+    #[error("the replay could not use the program's packet store: {0}")]
+    Shared(#[from] HookError),
 }
 
 /// What the buffer holds and what it left out.
@@ -216,6 +227,8 @@ struct Feed {
     /// One video frame in nanoseconds.
     frame: i64,
     session: Option<Session>,
+    /// The program's store, instead of `session`.
+    shared: Option<Shared>,
     last_video: Option<i64>,
     last_audio: Vec<Option<i64>>,
     /// Audio ahead of the newest video packet, by its track less one.
@@ -233,6 +246,7 @@ impl Feed {
             tracks: None,
             frame: 0,
             session: None,
+            shared: None,
             last_video: None,
             last_audio: Vec::new(),
             lead: AudioLead::default(),
@@ -344,6 +358,10 @@ impl Feed {
     /// that size; a new length only moves the cursor.
     fn set_settings(&mut self, settings: ReplaySettings) {
         let old = std::mem::replace(&mut self.settings, settings);
+        if let Some(shared) = &self.shared {
+            shared.set_settings(settings);
+            return;
+        }
         let (Some(session), Some(tracks)) = (self.session.as_ref(), self.tracks.as_ref()) else {
             return;
         };
@@ -396,6 +414,9 @@ impl Feed {
     }
 
     fn view(&self) -> Option<session::View> {
+        if let Some(shared) = &self.shared {
+            return shared.view(self.settings, self.frame);
+        }
         self.session
             .as_ref()
             .map(|session| session.view(self.settings, self.frame))
@@ -480,22 +501,14 @@ impl ReplayBuffer {
     /// other is audio; [`ReplayError::Store`] when the store refuses
     /// them (more than 256 tracks).
     pub fn begin(&self, tracks: Vec<TrackConfig>) -> Result<(), ReplayError> {
-        let frame = match tracks.first() {
-            Some(TrackConfig::Video(video)) => video.frame_rate.frame_duration(),
-            _ => return Err(ReplayError::Tracks),
-        };
-        if tracks[1..]
-            .iter()
-            .any(|track| !matches!(track, TrackConfig::Audio(_)))
-        {
-            return Err(ReplayError::Tracks);
-        }
+        let frame = frame_of(&tracks)?;
         let mut feed = lock(&self.feed);
         // Let go of the old store before the new one takes memory.
         feed.session = None;
+        feed.shared = None;
         let session = Session::new(feed.settings, &tracks)?;
         feed.session = Some(session);
-        feed.frame = frame.map_or(0, |frame| i64::try_from(frame.as_nanos()).unwrap_or(0));
+        feed.frame = frame;
         feed.last_video = None;
         feed.last_audio = vec![None; tracks.len() - 1];
         feed.lead.clear();
@@ -503,10 +516,51 @@ impl ReplayBuffer {
         Ok(())
     }
 
+    /// [`Self::begin`] over the store `hook` keeps for the program's
+    /// pipeline: the replay's track `i` is the store's track `stored[i]`,
+    /// the video first. `extra_kbps` is the rate of the tracks stored for
+    /// the replay alone. [`Self::push`] does nothing then.
+    ///
+    /// # Errors
+    ///
+    /// [`ReplayError::Tracks`] as [`Self::begin`], or without a stored
+    /// track for each; [`ReplayError::Shared`] when the store could not be
+    /// kept awake.
+    pub fn begin_shared(
+        &self,
+        hook: &Arc<StoreHook>,
+        tracks: Vec<TrackConfig>,
+        stored: Vec<TrackIndex>,
+        extra_kbps: u32,
+    ) -> Result<(), ReplayError> {
+        let frame = frame_of(&tracks)?;
+        if stored.len() != tracks.len() || stored.first() != Some(&0) {
+            return Err(ReplayError::Tracks);
+        }
+        let mut feed = lock(&self.feed);
+        feed.session = None;
+        // The store stays awake from one pipeline to the next.
+        let shared = Shared::new(hook, feed.settings, stored, extra_kbps)?;
+        feed.shared = Some(shared);
+        feed.frame = frame;
+        feed.last_audio.clear();
+        feed.lead.clear();
+        feed.tracks = Some(tracks);
+        Ok(())
+    }
+
+    /// The pipeline feeds the buffer no more; it keeps what it holds.
+    pub fn detach(&self) {
+        if let Some(shared) = &mut lock(&self.feed).shared {
+            shared.detach();
+        }
+    }
+
     /// Stop taking packets and let go of everything held, store included.
     pub fn end(&self) {
         let mut feed = lock(&self.feed);
         feed.session = None;
+        feed.shared = None;
         feed.tracks = None;
         feed.last_video = None;
         feed.last_audio.clear();
@@ -523,22 +577,27 @@ impl ReplayBuffer {
     /// What the buffer holds now: the window a save would write, measured
     /// from its records' headers without the buffer's lock.
     pub fn status(&self) -> ReplayStatus {
-        let (status, view, ahead) = {
+        let (status, view, ahead, max_bytes) = {
             let feed = lock(&self.feed);
-            (feed.counters(), feed.view(), feed.ahead())
+            (
+                feed.counters(),
+                feed.view(),
+                feed.ahead(),
+                feed.settings.max_bytes(),
+            )
         };
         let Some(view) = view else {
             return status;
         };
         let status = ReplayStatus {
-            memory: view.memory(),
+            memory: view.memory(max_bytes),
             ..status
         };
         let measured = view.read(false, |measure: &mut Measure, visited: Visited<'_>| {
             let packet = visited.packet;
             measure.bytes += PACKET_OVERHEAD + u64::from(packet.length);
             measure.packets += 1;
-            if packet.track == 0 && packet.is_keyframe {
+            if visited.track == 0 && packet.is_keyframe {
                 measure.gops += 1;
             }
         });
@@ -582,7 +641,7 @@ impl ReplayBuffer {
             .read(true, |held: &mut Gathered, visited: Visited<'_>| {
                 let stored = visited.packet;
                 if let (Some(payload), Ok(at)) = (visited.payload, stored.dts.as_nanos()) {
-                    held.push((at, stored.track, stored.packet(payload)));
+                    held.push((at, visited.track, stored.packet(payload)));
                 }
             })?
             .ok_or(ReplayError::Empty)?;
@@ -593,8 +652,9 @@ impl ReplayBuffer {
                 held.push((at, track, packet));
             }
         }
-        // Stable: each track keeps its own order.
-        held.sort_by_key(|(at, _, _)| *at);
+        // Stable: each track keeps its own order; the video first at a tie,
+        // so the clip starts on its keyframe.
+        held.sort_by_key(|(at, track, _)| (*at, *track != 0));
         let packets = held
             .into_iter()
             .map(|(_, track, packet)| (track, rebased(packet, origin)))
@@ -620,6 +680,28 @@ impl ReplayBuffer {
     ) -> Result<MuxSummary, ReplayError> {
         self.snapshot()?.write(muxing, container, sink)
     }
+}
+
+/// One frame of `tracks`' video in nanoseconds, 0 when it has no rate.
+///
+/// # Errors
+///
+/// [`ReplayError::Tracks`] unless the first track is video and every other
+/// is audio.
+fn frame_of(tracks: &[TrackConfig]) -> Result<i64, ReplayError> {
+    let Some((TrackConfig::Video(video), audio)) = tracks.split_first() else {
+        return Err(ReplayError::Tracks);
+    };
+    if audio
+        .iter()
+        .any(|track| !matches!(track, TrackConfig::Audio(_)))
+    {
+        return Err(ReplayError::Tracks);
+    }
+    Ok(video
+        .frame_rate
+        .frame_duration()
+        .map_or(0, |frame| i64::try_from(frame.as_nanos()).unwrap_or(0)))
 }
 
 /// `packet` with `origin` taken off both timestamps, never below zero.
@@ -714,6 +796,8 @@ pub fn spawn_save(
         .spawn(move || clip.write(muxing.as_ref(), container, sink))
 }
 
+#[cfg(test)]
+mod shared_tests;
 #[cfg(test)]
 mod store_tests;
 #[cfg(test)]

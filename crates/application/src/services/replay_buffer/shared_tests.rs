@@ -1,0 +1,249 @@
+//! The replay buffer as a cursor of the program's packet store (TASK.md
+//! 17.2d): the same window as with a store of its own, nothing copied, and
+//! the store shared with a delay.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use openrecord_media_core::{ManualMediaClock, MediaClock};
+
+use super::tests::{audio_track, video_track};
+use super::*;
+use crate::ports::encoding::{PacketFraming, VideoCodec};
+use crate::ports::packet_store::{MediumError, PacketMedium, PacketMediumSource, StoreNeeds};
+use crate::services::packet_store::hook::{Holder, HookSettings, StoreTap};
+use crate::services::packet_store::MemoryMedium;
+
+const DELAY_BYTES: u64 = 32 * MIB;
+const GOP: i64 = 30;
+
+/// Memory of the replay's cap, or a delay's larger storage.
+#[derive(Debug)]
+struct Media;
+
+impl PacketMediumSource for Media {
+    fn open(&self) -> Result<Box<dyn PacketMedium>, MediumError> {
+        Err(MediumError::Failed("asked without needs".into()))
+    }
+
+    fn open_for(&self, needs: &StoreNeeds) -> Result<Box<dyn PacketMedium>, MediumError> {
+        let replay = needs.replay.map_or(0, |replay| replay.max_bytes);
+        let bytes = if needs.delay { DELAY_BYTES } else { replay };
+        Ok(Box::new(MemoryMedium::new(bytes)))
+    }
+}
+
+/// The program's pipeline feeding the shared store: the video, the
+/// stream's mix (track 1) and one track of the recording alone (track 2).
+struct Rig {
+    hook: Arc<StoreHook>,
+    clock: Arc<ManualMediaClock>,
+    tap: StoreTap,
+    frame: i64,
+    audio: i64,
+    /// Packets offered to the store.
+    offered: u64,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let hook = Arc::new(StoreHook::new(Arc::new(Media), HookSettings::default()));
+        let clock = Arc::new(ManualMediaClock::new());
+        let tap = Self::tap(&hook, &clock);
+        Self {
+            hook,
+            clock,
+            tap,
+            frame: 0,
+            audio: 0,
+            offered: 0,
+        }
+    }
+
+    fn tap(hook: &Arc<StoreHook>, clock: &Arc<ManualMediaClock>) -> StoreTap {
+        StoreTap::new(
+            Arc::clone(hook),
+            vec![video_track(), audio_track(), audio_track()],
+            Arc::clone(clock) as Arc<dyn MediaClock>,
+        )
+    }
+
+    /// Encode `frames` frames, a keyframe each second, each stored before
+    /// the next.
+    fn run(&mut self, frames: i64) {
+        for _ in 0..frames {
+            let at = Timestamp::new(self.frame * 3_000, 90_000);
+            self.clock.set(at).unwrap();
+            while self.audio * 1_024 * 90_000 <= self.frame * 3_000 * 48_000 {
+                let at = Timestamp::new(self.audio * 1_024, 48_000);
+                let packet = EncodedPacket {
+                    video_codec: None,
+                    framing: PacketFraming::Raw,
+                    data: Bytes::from(self.audio.to_le_bytes().to_vec()),
+                    pts: at,
+                    dts: at,
+                    is_keyframe: true,
+                };
+                self.tap.offer_audio(0, &packet);
+                self.tap.offer_extra(2, &packet);
+                self.audio += 1;
+                self.offered += 2;
+            }
+            self.tap.offer_video(&EncodedPacket {
+                video_codec: Some(VideoCodec::H264),
+                framing: PacketFraming::AnnexB,
+                data: Bytes::from(vec![7; 1_000]),
+                pts: at,
+                dts: at,
+                is_keyframe: self.frame % GOP == 0,
+            });
+            self.frame += 1;
+            self.offered += 1;
+            // One frame at a time: the hand-off holds a few seconds, not a
+            // whole test's.
+            self.wait_stored();
+        }
+    }
+
+    fn wait_stored(&self) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while self
+            .hook
+            .store()
+            .is_none_or(|store| store.stats().packets < self.offered)
+        {
+            assert!(Instant::now() < deadline, "the store took too long");
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    }
+}
+
+/// A replay of `seconds` on the store of `rig`: the video, the recording's
+/// own track, then the stream's mix, as a recording may order them.
+fn replay(rig: &Rig, seconds: u32) -> ReplayBuffer {
+    let replay = ReplayBuffer::new(ReplaySettings::new(seconds, 8 * MIB).unwrap());
+    replay
+        .begin_shared(
+            &rig.hook,
+            vec![video_track(), audio_track(), audio_track()],
+            vec![0, 2, 1],
+            160,
+        )
+        .expect("on the program's store");
+    replay
+}
+
+#[test]
+fn the_window_is_read_from_the_program_s_store_with_the_recording_s_tracks() {
+    let mut rig = Rig::new();
+    let replay = replay(&rig, 2);
+    assert!(rig.hook.status().active, "it keeps the store awake");
+    assert!(matches!(replay.snapshot(), Err(ReplayError::Empty)));
+    // Twice as fed by hand: nothing is copied into a store of its own.
+    replay.push(
+        0,
+        &EncodedPacket {
+            video_codec: Some(VideoCodec::H264),
+            framing: PacketFraming::AnnexB,
+            data: Bytes::from_static(&[1]),
+            pts: Timestamp::new(0, 90_000),
+            dts: Timestamp::new(0, 90_000),
+            is_keyframe: true,
+        },
+    );
+    rig.run(10 * GOP + 10);
+    let status = replay.status();
+    assert!(status.active);
+    // 2 s and at most one group more, from a keyframe.
+    assert!(status.span >= Duration::from_secs(2), "{status:?}");
+    assert!(status.span <= Duration::from_secs(3), "{status:?}");
+    assert!(status.memory <= 8 * MIB, "{status:?}");
+    let clip = replay.snapshot().expect("held");
+    assert_eq!(clip.tracks().len(), 3);
+    let (track, first) = &clip.packets()[0];
+    assert_eq!((*track, first.is_keyframe), (0, true));
+    assert_eq!(first.dts.ticks, 0, "from zero");
+    let count = |wanted| {
+        clip.packets()
+            .iter()
+            .filter(|(track, _)| *track == wanted)
+            .count()
+    };
+    assert_eq!(count(0), 2 * 30 + 10);
+    assert_eq!(count(1), count(2), "both audio tracks");
+    assert!(count(1) >= 100);
+
+    drop(replay);
+    assert!(!rig.hook.status().active, "the store sleeps again");
+}
+
+#[test]
+fn a_delay_and_the_replay_share_one_store_and_the_replay_keeps_its_window() {
+    let mut rig = Rig::new();
+    let replay = replay(&rig, 3);
+    rig.run(5 * GOP);
+    let before = replay.snapshot().expect("held").duration();
+    let delay = rig.hook.hold(Holder::Delay).expect("joins");
+    rig.run(2 * GOP);
+    let status = rig.hook.status();
+    assert_eq!((status.delay_holds, status.replay_holds), (1, 1));
+    assert_eq!(status.activations, 1, "one store");
+    assert_eq!(status.store.expect("awake").capacity, DELAY_BYTES);
+    let held = replay.status();
+    assert!(held.span >= before, "{held:?}");
+    assert_eq!(held.memory, 0, "on the delay's storage");
+    drop(delay);
+    rig.run(GOP);
+    assert_eq!(rig.hook.status().store.expect("awake").capacity, 8 * MIB);
+    assert!(replay.status().span >= Duration::from_secs(3));
+}
+
+#[test]
+fn a_new_pipeline_begins_a_new_window_and_a_detached_replay_keeps_the_old_one() {
+    let mut rig = Rig::new();
+    let first = replay(&rig, 5);
+    rig.run(2 * GOP);
+    first.detach();
+    let kept = first.status();
+    assert_eq!(kept.gops, 2, "{kept:?}");
+    rig.run(GOP);
+    assert_eq!(first.status(), kept, "nothing more once detached");
+
+    // The next pipeline: its own encoder session, on the same store.
+    rig.tap = Rig::tap(&rig.hook, &rig.clock);
+    first
+        .begin_shared(
+            &rig.hook,
+            vec![video_track(), audio_track(), audio_track()],
+            vec![0, 2, 1],
+            160,
+        )
+        .expect("again");
+    assert_eq!(rig.hook.status().activations, 1, "the store stayed awake");
+    rig.run(GOP);
+    let clip = first.snapshot().expect("held");
+    let video = clip.packets().iter().filter(|(track, _)| *track == 0);
+    assert_eq!(video.count(), 30, "the new pipeline's alone");
+}
+
+#[test]
+fn a_length_and_a_cap_changed_reach_the_shared_store() {
+    let mut rig = Rig::new();
+    let replay = replay(&rig, 1);
+    rig.run(4 * GOP);
+    replay.set_settings(ReplaySettings::new(10, 16 * MIB).unwrap());
+    rig.run(8 * GOP);
+    assert_eq!(rig.hook.status().store.expect("awake").capacity, 16 * MIB);
+    assert!(replay.status().span >= Duration::from_secs(10));
+}
+
+#[test]
+fn tracks_without_a_stored_track_each_are_refused() {
+    let rig = Rig::new();
+    let replay = ReplayBuffer::default();
+    for stored in [vec![0], vec![1, 0], vec![]] {
+        let refused = replay.begin_shared(&rig.hook, vec![video_track(), audio_track()], stored, 0);
+        assert!(matches!(refused, Err(ReplayError::Tracks)));
+    }
+    assert!(!rig.hook.status().active);
+}

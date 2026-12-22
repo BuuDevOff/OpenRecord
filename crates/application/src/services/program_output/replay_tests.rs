@@ -7,6 +7,9 @@ use std::sync::Arc;
 use super::fakes::{wait_until, FakeAudio, FakeEngine, FakeLauncher, KeepingMuxing, GOP};
 use super::*;
 use crate::ports::encoding::VideoCodec;
+use crate::ports::packet_store::{MediumError, PacketMedium, PacketMediumSource, StoreNeeds};
+use crate::services::packet_store::hook::{HookSettings, StoreHook};
+use crate::services::packet_store::MemoryMedium;
 use crate::services::replay_buffer::{ReplayBuffer, ReplayError, ReplaySettings};
 
 /// Engine samples in one frame at 30 fps.
@@ -155,6 +158,81 @@ fn a_replay_holds_the_recorded_audio_tracks_beside_the_video() {
         );
     }
     outputs.stop_recording().expect("the recording stops");
+}
+
+/// Media sized as the app sizes them: the replay's cap in memory.
+#[derive(Debug)]
+struct ReplayMemory;
+
+impl PacketMediumSource for ReplayMemory {
+    fn open(&self) -> Result<Box<dyn PacketMedium>, MediumError> {
+        Err(MediumError::Failed("asked without needs".into()))
+    }
+
+    fn open_for(&self, needs: &StoreNeeds) -> Result<Box<dyn PacketMedium>, MediumError> {
+        let replay = needs.replay.expect("the replay alone");
+        Ok(Box::new(MemoryMedium::new(replay.max_bytes)))
+    }
+}
+
+#[test]
+fn with_the_store_s_hook_the_replay_reads_the_pipeline_s_store_and_copies_nothing() {
+    let engine = Arc::new(FakeEngine::default());
+    let launcher = Arc::new(FakeLauncher::with_audio(FakeAudio {
+        engine: Arc::clone(&engine),
+        tracks: 3,
+        recorded: 2,
+        streamed: Some(2),
+        routed: None,
+        plan: None,
+    }));
+    let muxing = Arc::new(KeepingMuxing::default());
+    let outputs = outputs(&launcher, &muxing);
+    let hook = Arc::new(StoreHook::new(
+        Arc::new(ReplayMemory),
+        HookSettings::default(),
+    ));
+    let replay = one_second();
+    // In the composition's order: the replay, then the hook.
+    outputs.set_replay(Some(Arc::clone(&replay)));
+    outputs.set_store_hook(Some(Arc::clone(&hook)));
+    assert!(!hook.status().active, "dormant until a pipeline runs");
+    record(&outputs);
+    let status = hook.status();
+    assert_eq!((status.delay_holds, status.replay_holds), (0, 1));
+    let mut fed = 0;
+    while fed < 60 {
+        engine.feed_until((fed + 10) * SAMPLES_PER_FRAME);
+        assert_eq!(launcher.capture.feed(10), 10);
+        fed += 10;
+    }
+    wait_until("60 recorded packets", || muxing.len(0) == 60);
+    wait_until("both recorded tracks in the replay", || {
+        replay.snapshot().is_ok_and(|clip| {
+            [1, 2]
+                .iter()
+                .all(|wanted| clip.packets().iter().any(|(track, _)| track == wanted))
+        })
+    });
+    outputs
+        .save_replay(Container::FMp4, Box::new(Vec::<u8>::new()))
+        .expect("the save starts")
+        .join()
+        .expect("no panic")
+        .expect("saved");
+    let tracks = muxing.tracks(1);
+    assert_eq!(tracks.len(), 3, "the video and the two recorded tracks");
+    let saved = muxing.file(1);
+    assert!(saved[0].1, "the replay starts on a keyframe");
+    // How much depends on the wall clock: the frames came all at once.
+    assert_ne!(saved.len(), 0);
+    assert!(saved.windows(2).all(|pair| pair[1].0 > pair[0].0));
+    outputs.stop_recording().expect("the recording stops");
+    // Kept after the pipeline ended, and let go with the replay.
+    assert!(replay.status().packets > 0);
+    outputs.set_replay(None);
+    drop(replay);
+    assert!(!hook.status().active, "the store sleeps again");
 }
 
 #[test]

@@ -9,6 +9,10 @@
 //! buffer's lock: "the last N seconds" start at the latest keyframe at or
 //! before the end of the newest video frame minus N, or at the oldest
 //! keyframe the store still holds when the cap let that one go.
+//!
+//! A [`Shared`] is the same window over the packet store the program's
+//! pipeline already writes ([`StoreHook`]): the replay is one more cursor
+//! of it, holds it awake, and stores nothing of its own.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,6 +24,8 @@ use openrecord_media_core::Timestamp;
 use super::{lock, ReplaySettings};
 use crate::ports::encoding::EncodedPacket;
 use crate::ports::muxing::{TrackConfig, TrackIndex};
+use crate::ports::packet_store::ReplayNeed;
+use crate::services::packet_store::hook::{HookError, StoreHold, StoreHook};
 use crate::services::packet_store::{
     Cursor, Epoch, KeyframeEntry, MemoryMedium, PacketStore, Read, StoreError, StoreSettings,
     StoreWriter, StoredPacket, HEADER_LEN,
@@ -213,12 +219,115 @@ impl Session {
             head: self.head,
             end: self.newest.map(|newest| newest.saturating_add(frame)),
             length: nanos(settings.duration()),
+            tracks: None,
         }
+    }
+}
+
+/// What the replay buffer asks of the shared store.
+fn need(settings: ReplaySettings, extra_kbps: u32) -> ReplayNeed {
+    ReplayNeed {
+        seconds: settings.seconds(),
+        max_bytes: settings.max_bytes(),
+        extra_kbps,
+    }
+}
+
+/// The replay's cursor of the store the program's pipeline writes.
+#[derive(Debug)]
+pub(super) struct Shared {
+    cursor: Arc<Mutex<Cursor>>,
+    store: PacketStore,
+    hook: Arc<StoreHook>,
+    /// Keeps the store awake; dropped after the cursor.
+    _hold: StoreHold,
+    extra_kbps: u32,
+    /// The store's track of each track of the replay.
+    tracks: Arc<[TrackIndex]>,
+    /// Nothing before this position belongs to the replay: an earlier
+    /// pipeline wrote it.
+    from: u64,
+    /// Where the pipeline stopped feeding the replay, and the capture time
+    /// of its newest record then.
+    until: Option<(u64, Option<i64>)>,
+}
+
+impl Shared {
+    /// A cursor of the store of `hook` that keeps `settings.seconds()`,
+    /// for a replay whose tracks are the store's `tracks`; `extra_kbps` is
+    /// what the store takes for the replay alone.
+    pub(super) fn new(
+        hook: &Arc<StoreHook>,
+        settings: ReplaySettings,
+        tracks: Vec<TrackIndex>,
+        extra_kbps: u32,
+    ) -> Result<Self, HookError> {
+        let hold = hook.hold_replay(need(settings, extra_kbps))?;
+        let store = hold.store().ok_or_else(|| {
+            HookError::Thread("the packet store went to sleep as it was taken".to_owned())
+        })?;
+        let cursor = store
+            .open_cursor(delay_of(settings))
+            .map_err(|error| HookError::Thread(error.to_string()))?;
+        let from = store.stats().newest;
+        Ok(Self {
+            cursor: Arc::new(Mutex::new(cursor)),
+            store,
+            hook: Arc::clone(hook),
+            _hold: hold,
+            extra_kbps,
+            tracks: tracks.into(),
+            from,
+            until: None,
+        })
+    }
+
+    /// Keep what `settings` say from now on. A medium that cannot be made
+    /// leaves the one in use.
+    pub(super) fn set_settings(&self, settings: ReplaySettings) {
+        if let Err(error) = self.hook.refit_replay(need(settings, self.extra_kbps)) {
+            tracing::warn!(%error, "the replay keeps the memory it had");
+        }
+        lock(&self.cursor).set_delay(delay_of(settings));
+    }
+
+    /// The pipeline feeds the replay no more: the window ends here.
+    pub(super) fn detach(&mut self) {
+        if self.until.is_none() {
+            let newest = self.store.newest_capture().map(|at| at.ticks);
+            self.until = Some((self.store.stats().newest, newest));
+        }
+    }
+
+    /// What a reader needs to find the window of `settings`; `None` while
+    /// no keyframe came since the replay began.
+    pub(super) fn view(&self, settings: ReplaySettings, frame: i64) -> Option<View> {
+        let (head, newest) = self.until.unwrap_or_else(|| {
+            let newest = self.store.newest_capture().map(|at| at.ticks);
+            (self.store.stats().newest, newest)
+        });
+        let newest = newest?;
+        let key = self
+            .store
+            .keyframe_at_or_before(Timestamp::from_nanos(newest), None)
+            .filter(|key| key.position >= self.from)?;
+        Some(View {
+            store: self.store.clone(),
+            cursor: Arc::clone(&self.cursor),
+            epoch: key.epoch,
+            floor: self.from,
+            head,
+            end: Some(newest.saturating_add(frame)),
+            length: nanos(settings.duration()),
+            tracks: Some(Arc::clone(&self.tracks)),
+        })
     }
 }
 
 /// One packet of a window, as a reader visits it.
 pub(super) struct Visited<'a> {
+    /// Its track in the replay's tracks.
+    pub track: TrackIndex,
     /// The record.
     pub packet: &'a StoredPacket,
     /// Its payload, when the reader asked for it.
@@ -248,12 +357,28 @@ pub(super) struct View {
     end: Option<i64>,
     /// The replay length in ns.
     length: i64,
+    /// The store's track of each track of the replay; the same when
+    /// `None`.
+    tracks: Option<Arc<[TrackIndex]>>,
 }
 
 impl View {
-    /// Bytes of memory the store's medium took so far.
-    pub(super) fn memory(&self) -> u64 {
-        self.store.stats().allocated
+    /// Bytes of memory the store's medium took so far for the replay: none
+    /// while a delay holds it on its own storage.
+    pub(super) fn memory(&self, max_bytes: u64) -> u64 {
+        let stats = self.store.stats();
+        if self.tracks.is_some() && stats.capacity != max_bytes {
+            return 0;
+        }
+        stats.allocated
+    }
+
+    /// The replay's track of the store's track `stored`, if it has it.
+    fn track_of(&self, stored: TrackIndex) -> Option<TrackIndex> {
+        match &self.tracks {
+            Some(tracks) => tracks.iter().position(|track| *track == stored),
+            None => Some(stored),
+        }
     }
 
     /// The keyframe the window starts at: the latest one at or before
@@ -314,7 +439,7 @@ impl View {
 
     /// One read of the window from `key`; `false` when `key` was let go
     /// before the cursor reached it.
-    fn read_from<T>(
+    fn read_from<T: Default>(
         &self,
         cursor: &mut Cursor,
         key: KeyframeEntry,
@@ -339,23 +464,33 @@ impl View {
             return Ok(false);
         }
         let mut buffer = Vec::new();
+        // After packets the store had to leave out, the video goes on at a
+        // keyframe.
+        let mut wait_for_key = false;
         while cursor.position() < self.head {
             let read = if payloads {
                 cursor.next(&mut buffer)?
             } else {
                 cursor.skip()?
             };
-            let Read::Packet(packet) = read else {
-                if read == Read::Pending {
-                    break;
+            let packet = match read {
+                Read::Packet(packet) => packet,
+                Read::Pending => break,
+                Read::Gap(gap) => {
+                    wait_for_key |= gap.position >= key.position;
+                    continue;
                 }
-                continue;
+                Read::Epoch(_) => continue,
             };
             if packet.position < self.floor || packet.epoch != self.epoch {
                 continue;
             }
-            let wanted = if packet.track == 0 {
-                packet.position >= key.position
+            let Some(track) = self.track_of(packet.track) else {
+                continue;
+            };
+            let wanted = if track == 0 {
+                wait_for_key &= !packet.is_keyframe;
+                packet.position >= key.position && !wait_for_key
             } else {
                 packet.pts.as_nanos().is_ok_and(|pts| pts >= key_dts)
             };
@@ -366,6 +501,7 @@ impl View {
             visit(
                 gathered,
                 Visited {
+                    track,
                     packet: &packet,
                     payload,
                 },
