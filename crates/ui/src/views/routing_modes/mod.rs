@@ -17,12 +17,16 @@
 //! saves a new choice on the background executor. A store that cannot
 //! keep it still switches, for this session, and says so.
 //!
+//! The mode shown is also the session's ([`SessionRoutingMode`], a GPUI
+//! global set as the switch moves, before the save): the mixer dock
+//! reads it to offer its Patchbay tab in Advanced mode only.
+//!
 //! [`PreferencesStore::audio_routing_mode`]: openrecord_application::ports::preferences::PreferencesStore::audio_routing_mode
 
 mod simple;
 mod simple_draw;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -58,6 +62,26 @@ pub(crate) fn mode_name(mode: AudioRoutingMode) -> &'static str {
     }
 }
 
+/// The routing mode of this session: the one the switch shows, set as it
+/// moves, whether or not the preferences could keep it. Views that follow
+/// the mode observe this global.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SessionRoutingMode(pub(crate) AudioRoutingMode);
+
+impl gpui::Global for SessionRoutingMode {}
+
+/// The routing mode of this session: the one last chosen on the switch,
+/// else the one the preferences keep, else Advanced. The store holds its
+/// preferences in memory, so reading does not touch the disk.
+pub(crate) fn routing_mode(cx: &gpui::App) -> AudioRoutingMode {
+    if let Some(session) = cx.try_global::<SessionRoutingMode>() {
+        return session.0;
+    }
+    cx.try_global::<UiServices>()
+        .and_then(|services| services.preferences.audio_routing_mode().ok().flatten())
+        .unwrap_or_default()
+}
+
 /// The routing, in the mode the user chose.
 pub struct RoutingModesView {
     preferences: Arc<dyn PreferencesStore>,
@@ -85,17 +109,12 @@ impl std::fmt::Debug for RoutingModesView {
 }
 
 impl RoutingModesView {
-    /// The routing in the mode the preferences of the [`UiServices`]
-    /// global keep, Advanced when none is kept or it cannot be read.
+    /// The routing in the session's mode ([`routing_mode`]): the one the
+    /// preferences of the [`UiServices`] global keep until the user
+    /// switches, Advanced when none is kept or it cannot be read.
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
         let preferences = Arc::clone(&cx.global::<UiServices>().preferences);
-        // The store holds its preferences in memory: reading does not
-        // touch the disk.
-        let mode = preferences
-            .audio_routing_mode()
-            .ok()
-            .flatten()
-            .unwrap_or_default();
+        let mode = routing_mode(cx);
         Self {
             preferences,
             mode,
@@ -138,6 +157,7 @@ impl RoutingModesView {
             return;
         }
         self.mode = mode;
+        cx.set_global(SessionRoutingMode(mode));
         self.reload(cx);
         self.save(mode, cx);
         cx.notify();

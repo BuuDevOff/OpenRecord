@@ -86,6 +86,6 @@ pub(super) fn render(
         panel
             .min_h(px(0.0))
             .overflow_hidden()
-            .child(dock::content(view))
+            .child(dock::content(view, cx))
     }
 }

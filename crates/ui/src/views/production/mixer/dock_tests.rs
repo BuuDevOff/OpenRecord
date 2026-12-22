@@ -11,10 +11,11 @@ use gpui::{
     Window,
 };
 use openrecord_application::in_memory::{
-    InMemoryAudioRoutingRepository, NoAudioMeters, UnavailablePresetCodec,
+    InMemoryAudioRoutingRepository, InMemoryPreferencesStore, NoAudioMeters, UnavailablePresetCodec,
 };
 use openrecord_application::ports::audio_engine::{MeterTarget, SourceKey, MAX_METER_CHANNELS};
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
+use openrecord_application::ports::preferences::{AudioRoutingMode, PreferencesStore};
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_domain::audio_routing::node_editor::geometry::point;
 use openrecord_domain::audio_routing::node_editor::{Camera, Size};
@@ -28,6 +29,8 @@ use super::patchbay::{PatchbayView, VIEWPORT_SAVE_DELAY};
 use crate::services::{AudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::ProductionView;
+use crate::views::routing_modes::tests::NoRoutingMode;
+use crate::views::RoutingModesView;
 
 /// One display frame at 60 Hz.
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -78,6 +81,11 @@ impl AudioMeterLevels for FakeLevels {
 
 /// Production over the default routing, or over none.
 fn open(with_routing: bool) -> Rig {
+    open_with(with_routing, Arc::new(InMemoryPreferencesStore::default()))
+}
+
+/// Production over the default routing, or over none, with `preferences`.
+fn open_with(with_routing: bool, preferences: Arc<dyn PreferencesStore>) -> Rig {
     let repository = Arc::new(InMemoryAudioRoutingRepository::with(AudioRoutingState {
         document: default_document(),
         presets: Vec::new(),
@@ -101,6 +109,7 @@ fn open(with_routing: bool) -> Rig {
     };
     let mut app = TestAppContext::single();
     app.set_global(UiServices {
+        preferences,
         audio,
         ..UiServices::in_memory()
     });
@@ -175,6 +184,24 @@ impl Rig {
         let view = Size::new(f32::from(bounds.size.width), f32::from(bounds.size.height));
         let s = Camera::new(viewport, view).to_screen(p);
         gpui::point(bounds.origin.x + px(s.x), bounds.origin.y + px(s.y))
+    }
+
+    /// The routing modes' switch, as the Audio page of Settings shows
+    /// it, in the same app.
+    fn modes(&mut self) -> Entity<RoutingModesView> {
+        self.cx
+            .update(|_, cx| gpui::AppContext::new(cx, RoutingModesView::new))
+    }
+
+    fn set_mode(&mut self, modes: &Entity<RoutingModesView>, mode: AudioRoutingMode) {
+        modes.update(&mut self.cx, |view, cx| view.set_mode(mode, cx));
+        self.cx.run_until_parked();
+        frames(&mut self.cx, 2);
+    }
+
+    fn patchbay_metering(&self) -> bool {
+        self.patchbay()
+            .is_some_and(|p| p.read_with(&self.cx, |v, _| v.is_metering()))
     }
 
     fn strips_metering(&self) -> bool {
@@ -317,4 +344,88 @@ fn the_mounted_patchbay_takes_the_pointer_the_keys_and_the_meters() {
     frames(&mut rig.cx, 1);
     assert!(!patchbay.read_with(&rig.cx, |v, _| v.has_gesture()));
     assert_eq!(routing.draft().editor.positions, draft.editor.positions);
+}
+
+#[test]
+fn in_simple_mode_the_dock_has_no_patchbay_tab() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    preferences
+        .save_audio_routing_mode(AudioRoutingMode::Simple)
+        .expect("kept");
+    let mut rig = open_with(true, preferences);
+    assert!(rig.cx.debug_bounds("mixer-tab-patchbay").is_none());
+    assert!(rig.cx.debug_bounds("mixer-tab-strips").is_none());
+    assert!(rig.cx.debug_bounds("mixer-fader-0").is_some());
+    // Asked for all the same, as a shortcut would: the strips stay.
+    let view = rig.view.clone();
+    view.update(&mut rig.cx, |view, cx| {
+        view.show_mixer_tab(MixerTab::Patchbay, cx);
+    });
+    frames(&mut rig.cx, 2);
+    assert_eq!(rig.tab(), MixerTab::Strips);
+    assert!(rig.patchbay().is_none());
+    assert!(rig.strips_metering());
+
+    // Advanced mode chosen on the Audio page: the tabs come back.
+    let modes = rig.modes();
+    rig.set_mode(&modes, AudioRoutingMode::Advanced);
+    rig.click("mixer-tab-patchbay");
+    assert_eq!(rig.tab(), MixerTab::Patchbay);
+    assert!(rig.patchbay_metering());
+}
+
+#[test]
+fn the_patchbay_gives_way_in_simple_mode_and_comes_back_as_it_was() {
+    let mut rig = open(true);
+    rig.click("mixer-tab-patchbay");
+    let patchbay = rig.patchbay().expect("the patchbay");
+    let over = rig.cx.debug_bounds("patchbay").expect("the graph").center();
+    rig.cx.simulate_event(ScrollEvent {
+        position: over,
+        delta: ScrollDelta::Pixels(gpui::point(px(-200.0), px(0.0))),
+        ..ScrollEvent::default()
+    });
+    frames(&mut rig.cx, 1);
+    let panned = patchbay.read_with(&rig.cx, |v, _| v.viewport());
+    let before = rig.routing.clone().expect("a routing").draft();
+
+    // Simple mode chosen on the Audio page while the patchbay shows.
+    let modes = rig.modes();
+    rig.set_mode(&modes, AudioRoutingMode::Simple);
+    assert_eq!(rig.tab(), MixerTab::Strips);
+    assert!(rig.cx.debug_bounds("mixer-tab-patchbay").is_none());
+    assert!(rig.cx.debug_bounds("patchbay").is_none());
+    assert!(rig.cx.debug_bounds("mixer-fader-0").is_some());
+    assert!(rig.strips_metering());
+    assert!(!rig.patchbay_metering());
+    // Its viewport was kept as it was hidden; nothing else changed.
+    let stored = rig.repository.stored().expect("stored").document;
+    assert_eq!(stored.editor.viewport, panned);
+    let mut after = rig.routing.clone().expect("a routing").draft();
+    after.editor.viewport = before.editor.viewport;
+    assert_eq!(after, before);
+
+    // Back to Advanced: the tab is offered again, the strips stay until
+    // it is chosen, and the same patchbay comes back where it was.
+    rig.set_mode(&modes, AudioRoutingMode::Advanced);
+    assert_eq!(rig.tab(), MixerTab::Strips);
+    assert!(rig.cx.debug_bounds("mixer-tab-patchbay").is_some());
+    rig.click("mixer-tab-patchbay");
+    let again = rig.patchbay().expect("the patchbay");
+    assert_eq!(again.entity_id(), patchbay.entity_id());
+    assert_eq!(again.read_with(&rig.cx, |v, _| v.viewport()), panned);
+    assert!(rig.patchbay_metering());
+    assert!(!rig.strips_metering());
+}
+
+#[test]
+fn the_dock_follows_a_mode_the_preferences_cannot_keep() {
+    let mut rig = open_with(true, Arc::new(NoRoutingMode::default()));
+    rig.click("mixer-tab-patchbay");
+    assert_eq!(rig.tab(), MixerTab::Patchbay);
+    let modes = rig.modes();
+    rig.set_mode(&modes, AudioRoutingMode::Simple);
+    assert!(modes.read_with(&rig.cx, |view, _| view.problem().is_some()));
+    assert_eq!(rig.tab(), MixerTab::Strips);
+    assert!(rig.cx.debug_bounds("mixer-tab-patchbay").is_none());
 }

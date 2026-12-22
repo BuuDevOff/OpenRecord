@@ -485,7 +485,7 @@ fn the_chosen_mode_is_kept_for_the_next_view() {
 
 /// Preferences that keep everything but the routing mode.
 #[derive(Default)]
-struct NoRoutingMode(InMemoryPreferencesStore);
+pub(crate) struct NoRoutingMode(InMemoryPreferencesStore);
 
 impl PreferencesStore for NoRoutingMode {
     fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError> {

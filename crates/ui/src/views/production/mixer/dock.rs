@@ -6,8 +6,17 @@
 //! The patchbay is made the first time its tab is chosen; hiding it keeps
 //! its viewport in the routing at once. The meters run for the one shown
 //! only ([`DockTabs::sync_metering`]).
+//!
+//! The patchbay follows the routing mode (TASK.md 6.1z, ADR-0153): it is
+//! offered in Advanced mode only. In Simple mode the dock has no tabs and
+//! shows the strips; a patchbay on show when the mode turns Simple gives
+//! way to the strips as its tab would, its viewport kept, and comes back
+//! as it was when the mode turns Advanced again and its tab is chosen.
+
+use std::cell::Cell;
 
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, Role, StyleRefinement};
+use openrecord_application::ports::preferences::AudioRoutingMode;
 
 use super::panel::MixerPanel;
 use super::patchbay::PatchbayView;
@@ -15,6 +24,7 @@ use crate::components::ghost_button;
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::views::production::ProductionView;
+use crate::views::routing_modes::{routing_mode, SessionRoutingMode};
 
 /// A tab of the mixer dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -31,6 +41,9 @@ pub(in crate::views::production) enum MixerTab {
 pub(in crate::views::production) struct DockTabs {
     tab: MixerTab,
     patchbay: Option<Entity<PatchbayView>>,
+    /// Whether Production follows the session's routing mode yet: it
+    /// starts to when the dock is first drawn.
+    following: Cell<bool>,
 }
 
 impl std::fmt::Debug for DockTabs {
@@ -38,6 +51,7 @@ impl std::fmt::Debug for DockTabs {
         f.debug_struct("DockTabs")
             .field("tab", &self.tab)
             .field("patchbay", &self.patchbay.is_some())
+            .field("following", &self.following.get())
             .finish()
     }
 }
@@ -58,9 +72,25 @@ impl DockTabs {
         cx.global::<UiServices>().audio.routing.is_some()
     }
 
+    /// Whether the patchbay is offered: the routing is edited in Advanced
+    /// mode.
+    pub(in crate::views::production) fn patchbay_offered(cx: &gpui::App) -> bool {
+        routing_mode(cx) == AudioRoutingMode::Advanced
+    }
+
+    /// Follow the session's routing mode from now on, once.
+    fn follow_mode(&self, cx: &mut Context<'_, ProductionView>) {
+        if self.following.replace(true) {
+            return;
+        }
+        cx.observe_global::<SessionRoutingMode>(ProductionView::follow_routing_mode)
+            .detach();
+    }
+
     /// Show `tab`. The patchbay is made the first time and reads the
     /// routing again each time it comes forward; the strips read it again
-    /// when they come back. Without a routing the strips stay.
+    /// when they come back. Without a routing, or in Simple mode, the
+    /// strips stay.
     pub(in crate::views::production) fn show(
         &mut self,
         tab: MixerTab,
@@ -72,6 +102,10 @@ impl DockTabs {
         }
         match tab {
             MixerTab::Patchbay => {
+                if !Self::patchbay_offered(cx) {
+                    return;
+                }
+                self.follow_mode(cx);
                 let audio = cx.global::<UiServices>().audio.clone();
                 let Some(routing) = audio.routing else {
                     return;
@@ -109,12 +143,17 @@ impl DockTabs {
     }
 }
 
-/// The dock's tabs, for its header.
+/// The dock's tabs, for its header: none in Simple mode, where the dock
+/// only has its strips.
 pub(super) fn tabs(
     view: &ProductionView,
     palette: &Palette,
     cx: &mut Context<'_, ProductionView>,
-) -> impl IntoElement {
+) -> AnyElement {
+    view.mixer_dock.follow_mode(cx);
+    if !DockTabs::patchbay_offered(cx) {
+        return div().into_any_element();
+    }
     let shown = view.mixer_dock.tab();
     let available = DockTabs::patchbay_available(cx);
     let tab = |id: &'static str, tab: MixerTab, label: &'static str, name: &'static str| {
@@ -150,13 +189,16 @@ pub(super) fn tabs(
             "Patchbay",
             "Routing patchbay",
         ))
+        .into_any_element()
 }
 
 /// What the open dock shows under its header: the strips, drawn from
 /// their cache unless they changed, or the patchbay.
-pub(super) fn content(view: &ProductionView) -> AnyElement {
+pub(super) fn content(view: &ProductionView, cx: &gpui::App) -> AnyElement {
     match (view.mixer_dock.tab(), view.mixer_dock.patchbay()) {
-        (MixerTab::Patchbay, Some(patchbay)) => div()
+        // The patchbay gives way in Simple mode as soon as the mode
+        // changes; the strips are drawn until then.
+        (MixerTab::Patchbay, Some(patchbay)) if DockTabs::patchbay_offered(cx) => div()
             .w_full()
             .flex_1()
             .min_h(px(0.0))
@@ -177,5 +219,15 @@ impl ProductionView {
         self.mixer_dock.show(tab, &strips, cx);
         self.sync_metering(cx);
         cx.notify();
+    }
+
+    /// The session's routing mode changed: in Simple mode a patchbay on
+    /// show gives way to the strips; in either the tabs are drawn again.
+    fn follow_routing_mode(&mut self, cx: &mut Context<'_, Self>) {
+        if self.mixer_dock.tab() == MixerTab::Patchbay && !DockTabs::patchbay_offered(cx) {
+            self.show_mixer_tab(MixerTab::Strips, cx);
+        } else {
+            cx.notify();
+        }
     }
 }
