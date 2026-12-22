@@ -1,6 +1,7 @@
 //! ISO BMFF (ISO/IEC 14496-12) box serialization helpers.
 
 use std::io::{self, Write};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Big-endian writers for the integer fields of a box body.
 pub(crate) trait Put {
@@ -113,6 +114,23 @@ pub(crate) fn write_fragment<'a>(
     Ok(())
 }
 
+/// Seconds from the MP4 epoch, 1904-01-01 UTC, to the Unix epoch.
+const MP4_EPOCH_TO_UNIX: u64 = 2_082_844_800;
+
+/// `time` as the creation and modification times of `mvhd`, `tkhd` and
+/// `mdhd` count it: whole seconds since 1904-01-01 UTC. 0, "unknown",
+/// when there is no time or it is before 1970.
+pub(crate) fn mp4_time(time: Option<SystemTime>) -> u64 {
+    time.and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_secs() + MP4_EPOCH_TO_UNIX)
+}
+
+/// [`mp4_time`] for the 32-bit field of a version 0 box: 0 ("unknown")
+/// from February 2040, which the field cannot hold.
+pub(crate) fn mp4_time_32(time: Option<SystemTime>) -> u32 {
+    u32::try_from(mp4_time(time)).unwrap_or(0)
+}
+
 /// The unity transformation matrix of `mvhd` and `tkhd`.
 pub(crate) fn put_unity_matrix(out: &mut Vec<u8>) {
     for value in [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000_u32] {
@@ -122,7 +140,24 @@ pub(crate) fn put_unity_matrix(out: &mut Vec<u8>) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+
+    #[test]
+    fn creation_times_count_seconds_from_1904() {
+        assert_eq!(mp4_time(None), 0);
+        assert_eq!(mp4_time(Some(UNIX_EPOCH)), 2_082_844_800);
+        // 2026-12-22 00:00:00 UTC.
+        let day = UNIX_EPOCH + Duration::from_hours(499_416);
+        assert_eq!(mp4_time(Some(day)), 3_880_742_400);
+        assert_eq!(mp4_time_32(Some(day)), 3_880_742_400);
+        assert_eq!(mp4_time(Some(UNIX_EPOCH - Duration::from_secs(1))), 0);
+        // 2040-02-06 06:28:16 UTC no longer fits 32 bits.
+        let late = UNIX_EPOCH + Duration::from_secs(u64::from(u32::MAX) + 1 - 2_082_844_800);
+        assert_eq!(mp4_time(Some(late)), 1 << 32);
+        assert_eq!(mp4_time_32(Some(late)), 0);
+    }
 
     #[test]
     fn boxes_carry_their_size_and_type() {

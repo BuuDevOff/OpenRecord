@@ -39,7 +39,7 @@
 //! [`Fmp4Writer`]: crate::Fmp4Writer
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use openrecord_application::ports::encoding::{AudioCodec, EncodedPacket, PacketFraming};
@@ -54,7 +54,7 @@ use crate::audio_entry::{
     pack_language, write_mp4a_entry, write_priming_edit, write_track_user_data,
 };
 use crate::boxes::{
-    put_mdat_header, put_unity_matrix, write_box, write_fragment, write_full_box, Put,
+    mp4_time_32, put_mdat_header, put_unity_matrix, write_box, write_fragment, write_full_box, Put,
 };
 use crate::fmp4::{write_edit_list, write_visual_entry, CodecTrack};
 
@@ -150,6 +150,9 @@ pub struct Fmp4MultitrackWriter<W: SyncWrite> {
     tracks: Vec<Track>,
     max_fragment_ticks: i64,
     finished: bool,
+    /// Creation and modification time of the movie and its tracks, in
+    /// seconds since 1904 (0: unknown).
+    created: u32,
     init_written: bool,
     /// Packets of other tracks received before the lead's first one.
     held: Vec<(TrackIndex, EncodedPacket)>,
@@ -290,6 +293,7 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
             tracks: built,
             max_fragment_ticks,
             finished: false,
+            created: 0,
             init_written: false,
             held: Vec::new(),
             runs: Vec::new(),
@@ -302,6 +306,15 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
             keyframe_aligned: true,
             dropped: 0,
         })
+    }
+
+    /// Stamp the movie and its tracks with `time`, when the recording
+    /// started; without it they say "unknown" (0). From February 2040 the
+    /// 32-bit fields cannot hold a time and say "unknown" too.
+    #[must_use]
+    pub fn with_creation_time(mut self, time: SystemTime) -> Self {
+        self.created = mp4_time_32(Some(time));
+        self
     }
 
     /// Packets dropped because they started before their track's media
@@ -404,11 +417,12 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
             }
         });
         let tracks = &self.tracks;
+        let created = self.created;
         let next_track_id = u32::try_from(tracks.len() + 1).unwrap_or(u32::MAX);
         write_box(&mut out, *b"moov", |out| {
             write_full_box(out, *b"mvhd", 0, 0, |out| {
-                out.put_u32(0); // creation_time
-                out.put_u32(0); // modification_time
+                out.put_u32(created); // creation_time
+                out.put_u32(created); // modification_time
                 out.put_u32(MOVIE_TIMESCALE);
                 out.put_u32(0); // duration: carried by the fragments
                 out.put_u32(0x0001_0000); // rate 1.0
@@ -422,9 +436,11 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
                 let id = u32::try_from(index + 1).unwrap_or(u32::MAX);
                 match &track.kind {
                     Kind::Video { config, codec } => {
-                        write_video_trak(out, id, config, codec, edits[index]);
+                        write_video_trak(out, id, config, codec, edits[index], created);
                     }
-                    Kind::Audio(audio) => write_audio_trak(out, id, audio, edits[index]),
+                    Kind::Audio(audio) => {
+                        write_audio_trak(out, id, audio, edits[index], created);
+                    }
                 }
             }
             write_box(out, *b"mvex", |out| {
@@ -788,12 +804,17 @@ impl<W: SyncWrite> ContainerWriter for Fmp4MultitrackWriter<W> {
 }
 
 /// The `ftyp` and `moov` an init segment for `tracks` starts with, each
-/// audio edit at the track's priming and no video edit. An AV1 track's
-/// sample entry takes the whole of its `codec_config`, sequence header
-/// included, as Matroska's `CodecPrivate` holds it: the remux of a
-/// Matroska recording describes its tracks with it.
-pub(crate) fn init_segment(tracks: Vec<TrackConfig>) -> Result<Vec<u8>, MuxError> {
+/// audio edit at the track's priming and no video edit, stamped with
+/// `created` (`None`: unknown). An AV1 track's sample entry takes the
+/// whole of its `codec_config`, sequence header included, as Matroska's
+/// `CodecPrivate` holds it: the remux of a Matroska recording describes
+/// its tracks with it.
+pub(crate) fn init_segment(
+    tracks: Vec<TrackConfig>,
+    created: Option<SystemTime>,
+) -> Result<Vec<u8>, MuxError> {
     let mut writer = Fmp4MultitrackWriter::new(Vec::new(), tracks, Duration::from_secs(1))?;
+    writer.created = mp4_time_32(created);
     for track in &mut writer.tracks {
         if let Kind::Video {
             config,
@@ -817,12 +838,13 @@ fn write_video_trak(
     track: &VideoTrackConfig,
     codec: &CodecTrack,
     edit: i32,
+    created: u32,
 ) {
     let entry = codec.sample_entry(track);
     write_box(out, *b"trak", |out| {
         write_full_box(out, *b"tkhd", 0, TKHD_ENABLED | TKHD_IN_MOVIE, |out| {
-            out.put_u32(0);
-            out.put_u32(0);
+            out.put_u32(created);
+            out.put_u32(created);
             out.put_u32(track_id);
             out.put_u32(0);
             out.put_u32(0); // duration
@@ -840,8 +862,8 @@ fn write_video_trak(
         }
         write_box(out, *b"mdia", |out| {
             write_full_box(out, *b"mdhd", 0, 0, |out| {
-                out.put_u32(0);
-                out.put_u32(0);
+                out.put_u32(created);
+                out.put_u32(created);
                 out.put_u32(track.timescale);
                 out.put_u32(0);
                 out.put_u16(0x55C4); // language "und"
@@ -871,14 +893,20 @@ fn write_video_trak(
 }
 
 /// An audio `trak` whose edit list starts presentation at media time
-/// `edit`.
-fn write_audio_trak(out: &mut Vec<u8>, track_id: u32, track: &AudioTrackConfig, edit: i32) {
+/// `edit`, made at `created` (seconds since 1904, 0: unknown).
+fn write_audio_trak(
+    out: &mut Vec<u8>,
+    track_id: u32,
+    track: &AudioTrackConfig,
+    edit: i32,
+    created: u32,
+) {
     let asc = track.codec_config.clone().unwrap_or_default();
     let flags = TKHD_IN_MOVIE | TKHD_IN_PREVIEW | if track.default { TKHD_ENABLED } else { 0 };
     write_box(out, *b"trak", |out| {
         write_full_box(out, *b"tkhd", 0, flags, |out| {
-            out.put_u32(0);
-            out.put_u32(0);
+            out.put_u32(created);
+            out.put_u32(created);
             out.put_u32(track_id);
             out.put_u32(0);
             out.put_u32(0); // duration
@@ -894,8 +922,8 @@ fn write_audio_trak(out: &mut Vec<u8>, track_id: u32, track: &AudioTrackConfig, 
         write_priming_edit(out, u32::try_from(edit).unwrap_or(0));
         write_box(out, *b"mdia", |out| {
             write_full_box(out, *b"mdhd", 0, 0, |out| {
-                out.put_u32(0);
-                out.put_u32(0);
+                out.put_u32(created);
+                out.put_u32(created);
                 out.put_u32(track.timescale);
                 out.put_u32(0);
                 out.put_u16(pack_language(track.language));

@@ -17,13 +17,15 @@
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
+use std::time::SystemTime;
 
 use crate::ebml::{
-    AUDIO, BIT_DEPTH, CHANNELS, CLUSTER, CODEC_DELAY, CODEC_ID, CODEC_PRIVATE, COLOUR, CUES,
-    DEFAULT_DURATION, DOC_TYPE, DURATION, EBML, FLAG_DEFAULT, INFO, LANGUAGE, MATRIX_COEFFICIENTS,
-    NAME, PIXEL_HEIGHT, PIXEL_WIDTH, PRIMARIES, RANGE, SAMPLING_FREQUENCY, SEEK_HEAD,
-    SEEK_PRE_ROLL, SEGMENT, SIMPLE_BLOCK, TIMESTAMP, TIMESTAMP_SCALE, TRACKS, TRACK_ENTRY,
-    TRACK_NUMBER, TRACK_TYPE, TRANSFER_CHARACTERISTICS, VIDEO,
+    time_of_date_utc, AUDIO, BIT_DEPTH, CHANNELS, CLUSTER, CODEC_DELAY, CODEC_ID, CODEC_PRIVATE,
+    COLOUR, CUES, DATE_UTC, DEFAULT_DURATION, DOC_TYPE, DURATION, EBML, FLAG_DEFAULT, INFO,
+    LANGUAGE, MATRIX_COEFFICIENTS, NAME, PIXEL_HEIGHT, PIXEL_WIDTH, PRIMARIES, RANGE,
+    SAMPLING_FREQUENCY, SEEK_HEAD, SEEK_PRE_ROLL, SEGMENT, SIMPLE_BLOCK, TIMESTAMP,
+    TIMESTAMP_SCALE, TRACKS, TRACK_ENTRY, TRACK_NUMBER, TRACK_TYPE, TRANSFER_CHARACTERISTICS,
+    VIDEO,
 };
 use crate::scan::ScanError;
 
@@ -45,6 +47,8 @@ pub struct MatroskaScan {
     pub timestamp_scale_ns: u64,
     /// `Duration` of the segment, in ticks, when the file has one.
     pub duration_ticks: Option<f64>,
+    /// `DateUTC` of the segment, when the file has one: when it was made.
+    pub created: Option<SystemTime>,
     /// The tracks, in file order.
     pub tracks: Vec<MatroskaTrack>,
     /// Every whole block, in file order.
@@ -674,6 +678,12 @@ fn level_1(scan: &mut MatroskaScan, id: u32, value: &[u8], base: usize) -> Resul
                 match id {
                     TIMESTAMP_SCALE => scan.timestamp_scale_ns = unsigned(value)?,
                     DURATION => scan.duration_ticks = Some(float(value)?),
+                    DATE_UTC => {
+                        let nanos: [u8; 8] = value
+                            .try_into()
+                            .map_err(|_| malformed("DateUTC not of 8 bytes"))?;
+                        scan.created = time_of_date_utc(i64::from_be_bytes(nanos));
+                    }
                     _ => {}
                 }
             }

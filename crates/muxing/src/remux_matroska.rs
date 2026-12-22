@@ -103,7 +103,7 @@ pub fn plan_matroska_remux<R: Read + Seek>(input: &mut R) -> Result<Defragmented
             "a codec classic MP4 does not hold",
         ));
     }
-    let init = init_segment(configs.clone())
+    let init = init_segment(configs.clone(), scan.created)
         .map_err(|_| DefragmentError::Unsupported("tracks the MP4 writers refuse"))?;
     let boxes = children(&init)?;
     let ftyp = find(&boxes, *b"ftyp")

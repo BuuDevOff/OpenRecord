@@ -37,7 +37,7 @@ mod sample_table;
 mod scan;
 mod stems;
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use openrecord_application::ports::muxing::{
     check_tracks, Container, ContainerWriter, MuxError, MuxSink, MuxingPort, TrackConfig,
@@ -87,10 +87,16 @@ pub use stems::FileStemExporter;
 /// [`MuxError::Unsupported`] and the matrix's reason, before a writer is
 /// made or a byte is written.
 ///
+/// A muxer made [`with_creation_time`](Muxer::with_creation_time) stamps
+/// every file it opens with that time: `mvhd`, `tkhd` and `mdhd` in the
+/// MP4 family, the segment's `DateUTC` in Matroska and WebM. Without it
+/// the MP4 family says "unknown" (0) and Matroska has no `DateUTC`.
+///
 /// [`SyncWrite::can_rewrite`]: openrecord_application::ports::muxing::SyncWrite::can_rewrite
 #[derive(Debug, Clone, Copy)]
 pub struct Muxer {
     max_fragment_duration: Duration,
+    creation_time: Option<SystemTime>,
 }
 
 impl Muxer {
@@ -108,6 +114,17 @@ impl Muxer {
     pub fn new(max_fragment_duration: Duration) -> Self {
         Self {
             max_fragment_duration,
+            creation_time: None,
+        }
+    }
+
+    /// The same muxer, stamping the files it opens with `time`: when the
+    /// recording started, which the caller reads from its clock.
+    #[must_use]
+    pub fn with_creation_time(self, time: SystemTime) -> Self {
+        Self {
+            creation_time: Some(time),
+            ..self
         }
     }
 }
@@ -146,36 +163,34 @@ impl MuxingPort for Muxer {
                 } else {
                     MatroskaFlavor::WebM
                 };
-                return Ok(Box::new(MatroskaWriter::new(
-                    sink,
-                    flavor,
-                    tracks,
-                    self.max_fragment_duration,
-                )?));
+                let writer = MatroskaWriter::new(sink, flavor, tracks, self.max_fragment_duration)?;
+                return Ok(match self.creation_time {
+                    Some(time) => Box::new(writer.with_creation_time(time)),
+                    None => Box::new(writer),
+                });
             }
         };
         if let Some(flavor) = classic {
-            return Ok(Box::new(ClassicMp4Writer::new(
-                sink,
-                flavor,
-                tracks,
-                self.max_fragment_duration,
-            )?));
+            let writer = ClassicMp4Writer::new(sink, flavor, tracks, self.max_fragment_duration)?;
+            return Ok(match self.creation_time {
+                Some(time) => Box::new(writer.with_creation_time(time)),
+                None => Box::new(writer),
+            });
         }
         // Exactly one video track keeps the single-track writer, whose
         // output is unchanged; anything else uses the multitrack one.
         if let [TrackConfig::Video(video)] = tracks.as_slice() {
-            return Ok(Box::new(Fmp4Writer::new(
-                sink,
-                video.clone(),
-                self.max_fragment_duration,
-            )?));
+            let writer = Fmp4Writer::new(sink, video.clone(), self.max_fragment_duration)?;
+            return Ok(match self.creation_time {
+                Some(time) => Box::new(writer.with_creation_time(time)),
+                None => Box::new(writer),
+            });
         }
-        Ok(Box::new(Fmp4MultitrackWriter::new(
-            sink,
-            tracks,
-            self.max_fragment_duration,
-        )?))
+        let writer = Fmp4MultitrackWriter::new(sink, tracks, self.max_fragment_duration)?;
+        Ok(match self.creation_time {
+            Some(time) => Box::new(writer.with_creation_time(time)),
+            None => Box::new(writer),
+        })
     }
 }
 
@@ -488,6 +503,100 @@ mod tests {
             Box::new(sink.clone()),
         );
         assert!(taken.is_ok(), "{taken:?}");
+    }
+
+    /// The creation time of every `mvhd`, `tkhd` and `mdhd` in `file`.
+    fn mp4_times(file: &[u8]) -> Vec<u64> {
+        let mut times = Vec::new();
+        for kind in [b"mvhd", b"tkhd", b"mdhd"] {
+            for (at, _) in file
+                .windows(4)
+                .enumerate()
+                .filter(|(_, bytes)| bytes == kind)
+            {
+                let body = &file[at + 4..];
+                times.push(if body[0] == 1 {
+                    u64::from_be_bytes(body[4..12].try_into().unwrap())
+                } else {
+                    u64::from(u32::from_be_bytes(body[4..8].try_into().unwrap()))
+                });
+            }
+        }
+        times
+    }
+
+    /// `file` remuxed to classic MP4.
+    fn remuxed(file: &[u8], matroska: bool) -> Vec<u8> {
+        let mut input = std::io::Cursor::new(file);
+        let plan = if matroska {
+            plan_matroska_remux(&mut input)
+        } else {
+            plan_defragment(&mut input)
+        }
+        .unwrap();
+        let mut output = Vec::new();
+        write_defragmented(&plan, &mut input, &mut output, &|| false).unwrap();
+        output
+    }
+
+    #[test]
+    fn a_creation_time_stamps_every_container_and_survives_a_remux() {
+        use std::time::UNIX_EPOCH;
+
+        // 2026-12-22 12:00:00 UTC; 3 880 785 600 s after 1904-01-01.
+        let time = UNIX_EPOCH + Duration::from_hours(499_428);
+        let aac = AudioTrackConfig {
+            channels: 1,
+            codec_config: Some(Bytes::from_static(&[0x11, 0x88])),
+            ..audio_of(AudioCodec::Aac)
+        };
+        for container in Container::ALL {
+            let mut layouts = vec![vec![TrackConfig::Video(video())]];
+            if container != Container::WebM {
+                layouts.push(vec![
+                    TrackConfig::Video(video()),
+                    TrackConfig::Audio(aac.clone()),
+                ]);
+            }
+            for tracks in layouts {
+                for stamp in [Some(time), None] {
+                    let case = format!("{container} with {} tracks, {stamp:?}", tracks.len());
+                    let muxer = match stamp {
+                        Some(time) => Muxer::default().with_creation_time(time),
+                        None => Muxer::default(),
+                    };
+                    let count = tracks.len();
+                    let sink = Rewritable::default();
+                    let mut writer = muxer
+                        .open(container, tracks.clone(), Box::new(sink.clone()))
+                        .unwrap();
+                    for index in 0..9 {
+                        writer
+                            .write_packet(0, &packet(index, index % 3 == 0))
+                            .unwrap();
+                    }
+                    writer.finish().unwrap();
+                    drop(writer);
+                    let file = sink.0.lock().unwrap().clone();
+                    let matroska = matches!(container, Container::Mkv | Container::WebM);
+                    if matroska {
+                        assert_eq!(scan_matroska(&file).unwrap().created, stamp, "{case}");
+                    } else {
+                        let seconds = if stamp.is_some() { 3_880_785_600 } else { 0 };
+                        assert_eq!(mp4_times(&file), vec![seconds; 1 + 2 * count], "{case}");
+                    }
+                    // A remux to classic MP4 keeps the time.
+                    if matches!(container, Container::FMp4 | Container::Mkv) {
+                        let seconds = if stamp.is_some() { 3_880_785_600 } else { 0 };
+                        assert_eq!(
+                            mp4_times(&remuxed(&file, matroska)),
+                            vec![seconds; 1 + 2 * count],
+                            "{case}, remuxed"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

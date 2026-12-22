@@ -17,7 +17,7 @@
 //! (ADR-0051).
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use openrecord_application::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
@@ -30,7 +30,7 @@ use openrecord_media_core::{ColorRange, Timestamp, NANOSECOND_TIME_BASE};
 use crate::av1;
 use crate::avc::{self, AvcConfig};
 use crate::boxes::{
-    put_mdat_header, put_unity_matrix, write_box, write_fragment, write_full_box, Put,
+    mp4_time_32, put_mdat_header, put_unity_matrix, write_box, write_fragment, write_full_box, Put,
 };
 use crate::hevc::{self, HevcConfig};
 
@@ -184,6 +184,9 @@ pub struct Fmp4Writer<W: SyncWrite> {
     origin: Option<i64>,
     last_dts: Option<i64>,
     codec: CodecTrack,
+    /// Creation and modification time of the movie and the track, in
+    /// seconds since 1904 (0: unknown).
+    created: u32,
     init_written: bool,
     pending: Vec<Sample>,
     /// The `moof` and `mdat` header of the fragment being written, and its
@@ -240,6 +243,7 @@ impl<W: SyncWrite> Fmp4Writer<W> {
             origin: None,
             last_dts: None,
             codec,
+            created: 0,
             init_written: false,
             pending: Vec::new(),
             head: Vec::new(),
@@ -250,6 +254,15 @@ impl<W: SyncWrite> Fmp4Writer<W> {
             track_end: 0,
             keyframe_aligned: true,
         })
+    }
+
+    /// Stamp the movie and its track with `time`, when the recording
+    /// started; without it they say "unknown" (0). From February 2040 the
+    /// 32-bit fields cannot hold a time and say "unknown" too.
+    #[must_use]
+    pub fn with_creation_time(mut self, time: SystemTime) -> Self {
+        self.created = mp4_time_32(Some(time));
+        self
     }
 
     /// What the written fragments hold. Samples are buffered until their
@@ -298,6 +311,7 @@ impl<W: SyncWrite> Fmp4Writer<W> {
             }
         });
         let track = &self.track;
+        let created = self.created;
         let entry = self.codec.sample_entry(track);
         let edit_media_time = if first_offset > 0 {
             Some(i32::try_from(first_offset).map_err(|_| {
@@ -308,8 +322,8 @@ impl<W: SyncWrite> Fmp4Writer<W> {
         };
         write_box(&mut out, *b"moov", |out| {
             write_full_box(out, *b"mvhd", 0, 0, |out| {
-                out.put_u32(0); // creation_time
-                out.put_u32(0); // modification_time
+                out.put_u32(created); // creation_time
+                out.put_u32(created); // modification_time
                 out.put_u32(1_000); // timescale
                 out.put_u32(0); // duration: carried by the fragments
                 out.put_u32(0x0001_0000); // rate 1.0
@@ -321,8 +335,8 @@ impl<W: SyncWrite> Fmp4Writer<W> {
             });
             write_box(out, *b"trak", |out| {
                 write_full_box(out, *b"tkhd", 0, 0x0000_0003, |out| {
-                    out.put_u32(0);
-                    out.put_u32(0);
+                    out.put_u32(created);
+                    out.put_u32(created);
                     out.put_u32(TRACK_ID);
                     out.put_u32(0);
                     out.put_u32(0); // duration
@@ -340,8 +354,8 @@ impl<W: SyncWrite> Fmp4Writer<W> {
                 }
                 write_box(out, *b"mdia", |out| {
                     write_full_box(out, *b"mdhd", 0, 0, |out| {
-                        out.put_u32(0);
-                        out.put_u32(0);
+                        out.put_u32(created);
+                        out.put_u32(created);
                         out.put_u32(track.timescale);
                         out.put_u32(0);
                         out.put_u16(0x55C4); // language "und"

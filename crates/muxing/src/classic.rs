@@ -39,7 +39,7 @@
 //! [`Fmp4MultitrackWriter`]: crate::Fmp4MultitrackWriter
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use openrecord_application::ports::encoding::{EncodedPacket, PacketFraming};
@@ -53,7 +53,7 @@ use tracing::warn;
 use crate::audio_entry::{
     pack_language, write_mp4a_entry, write_quicktime_mp4a_entry, write_track_user_data,
 };
-use crate::boxes::{put_unity_matrix, write_box, write_fragment, write_full_box, Put};
+use crate::boxes::{mp4_time, put_unity_matrix, write_box, write_fragment, write_full_box, Put};
 use crate::fmp4::{write_visual_entry_with, CodecTrack, ColourBox};
 use crate::fmp4_multitrack::{check_audio, check_video, write_dinf, MAX_TRACKS};
 use crate::sample_table::SampleTable;
@@ -170,6 +170,9 @@ pub struct ClassicMp4Writer<W: SyncWrite> {
     tracks: Vec<Track>,
     max_chunk_ticks: i64,
     finished: bool,
+    /// Creation and modification time of the movie and its tracks, in
+    /// seconds since 1904 (0: unknown).
+    created: u64,
     /// Packets of other tracks received before the video's first one.
     held: Vec<(TrackIndex, EncodedPacket)>,
     /// Where the `mdat` box starts in the file, once written.
@@ -292,6 +295,7 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
             tracks: built,
             max_chunk_ticks,
             finished: false,
+            created: 0,
             held: Vec::new(),
             mdat_at: None,
             runs: Vec::new(),
@@ -301,6 +305,14 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
             dropped: 0,
             committed: MuxSummary::default(),
         })
+    }
+
+    /// Stamp the movie and its tracks with `time`, when the recording
+    /// started; without it they say "unknown" (0).
+    #[must_use]
+    pub fn with_creation_time(mut self, time: SystemTime) -> Self {
+        self.created = mp4_time(Some(time));
+        self
     }
 
     /// Packets dropped because they started before their track's media
@@ -534,9 +546,9 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
         let mut out = Vec::with_capacity(4096 + 16 * usize::try_from(self.samples).unwrap_or(0));
         let next_track_id = u32::try_from(self.tracks.len() + 1).unwrap_or(u32::MAX);
         write_box(&mut out, *b"moov", |out| {
-            let long = u32::try_from(movie_duration).is_err();
+            let long = self.needs_long(movie_duration);
             write_full_box(out, *b"mvhd", u8::from(long), 0, |out| {
-                put_times(out, long, MOVIE_TIMESCALE, movie_duration);
+                put_times(out, long, self.created, MOVIE_TIMESCALE, movie_duration);
                 out.put_u32(0x0001_0000); // rate 1.0
                 out.put_u16(0x0100); // volume 1.0
                 out.extend_from_slice(&[0; 10]);
@@ -549,6 +561,12 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
             }
         });
         Ok(out)
+    }
+
+    /// Whether a header holding `duration` and the creation time needs
+    /// 64-bit fields (version 1).
+    fn needs_long(&self, duration: u64) -> bool {
+        u32::try_from(duration).is_err() || u32::try_from(self.created).is_err()
     }
 
     fn write_trak(&self, out: &mut Vec<u8>, index: usize, duration: u64, edits: &[(u64, i64)]) {
@@ -574,17 +592,18 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
             ),
         };
         write_box(out, *b"trak", |out| {
-            let long = u32::try_from(duration).is_err();
+            let long = self.needs_long(duration);
             write_full_box(out, *b"tkhd", u8::from(long), flags, |out| {
                 if long {
-                    out.put_u64(0);
-                    out.put_u64(0);
+                    out.put_u64(self.created);
+                    out.put_u64(self.created);
                     out.put_u32(id);
                     out.put_u32(0);
                     out.put_u64(duration);
                 } else {
-                    out.put_u32(0);
-                    out.put_u32(0);
+                    let created = u32::try_from(self.created).unwrap_or(0);
+                    out.put_u32(created);
+                    out.put_u32(created);
                     out.put_u32(id);
                     out.put_u32(0);
                     out.put_u32(u32::try_from(duration).unwrap_or(u32::MAX));
@@ -603,9 +622,9 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
             }
             write_box(out, *b"mdia", |out| {
                 let media = track.table.media_duration();
-                let long = u32::try_from(media).is_err();
+                let long = self.needs_long(media);
                 write_full_box(out, *b"mdhd", u8::from(long), 0, |out| {
-                    put_times(out, long, track.timescale, media);
+                    put_times(out, long, self.created, track.timescale, media);
                     out.put_u16(match &track.kind {
                         Kind::Video { .. } => pack_language(*b"und"),
                         Kind::Audio(audio) => pack_language(audio.language),
@@ -681,17 +700,18 @@ fn movie_edits(edits: Vec<(i64, i64)>, timescale: u32) -> Vec<(u64, i64)> {
     edits
 }
 
-/// Creation and modification times (0), `timescale` and `duration` of
-/// `mvhd` or `mdhd`, in 64 bits when `long` (version 1).
-fn put_times(out: &mut Vec<u8>, long: bool, timescale: u32, duration: u64) {
+/// Creation and modification times (`created`), `timescale` and
+/// `duration` of `mvhd` or `mdhd`, in 64 bits when `long` (version 1).
+fn put_times(out: &mut Vec<u8>, long: bool, created: u64, timescale: u32, duration: u64) {
     if long {
-        out.put_u64(0);
-        out.put_u64(0);
+        out.put_u64(created);
+        out.put_u64(created);
         out.put_u32(timescale);
         out.put_u64(duration);
     } else {
-        out.put_u32(0);
-        out.put_u32(0);
+        let created = u32::try_from(created).unwrap_or(0);
+        out.put_u32(created);
+        out.put_u32(created);
         out.put_u32(timescale);
         out.put_u32(u32::try_from(duration).unwrap_or(u32::MAX));
     }
@@ -1718,7 +1738,7 @@ mod tests {
         assert_eq!(elst[0], 0);
         assert_eq!(u32_at(elst, 12), u32::MAX, "-1: an empty edit");
         let mut times = Vec::new();
-        put_times(&mut times, true, 1_000, 1 << 33);
+        put_times(&mut times, true, 0, 1_000, 1 << 33);
         assert_eq!(times.len(), 28);
         assert_eq!(u64_at(&times, 20), 1 << 33);
     }

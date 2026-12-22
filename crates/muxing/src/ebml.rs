@@ -6,6 +6,8 @@
 //! bits are all ones means "unknown": such an element runs until an
 //! element that cannot be its child.
 
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 /// The EBML header and its children.
 pub(crate) const EBML: u32 = 0x1A45_DFA3;
 pub(crate) const EBML_VERSION: u32 = 0x4286;
@@ -27,6 +29,7 @@ pub(crate) const SEEK_POSITION: u32 = 0x53AC;
 pub(crate) const INFO: u32 = 0x1549_A966;
 pub(crate) const TIMESTAMP_SCALE: u32 = 0x2A_D7B1;
 pub(crate) const DURATION: u32 = 0x4489;
+pub(crate) const DATE_UTC: u32 = 0x4461;
 pub(crate) const MUXING_APP: u32 = 0x4D80;
 pub(crate) const WRITING_APP: u32 = 0x5741;
 
@@ -153,6 +156,34 @@ pub(crate) fn string(out: &mut Vec<u8>, id: u32, value: &str) {
     binary(out, id, value.as_bytes());
 }
 
+/// Seconds from the Unix epoch to Matroska's, 2001-01-01 UTC.
+const MATROSKA_EPOCH_SECONDS: u64 = 978_307_200;
+
+fn matroska_epoch() -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(MATROSKA_EPOCH_SECONDS)
+}
+
+/// `time` as a `DateUTC` element holds it: nanoseconds since 2001-01-01
+/// UTC, negative before; `None` beyond what 64 bits hold (292 years).
+pub(crate) fn date_utc(time: SystemTime) -> Option<i64> {
+    match time.duration_since(matroska_epoch()) {
+        Ok(after) => i64::try_from(after.as_nanos()).ok(),
+        Err(before) => i64::try_from(before.duration().as_nanos())
+            .ok()
+            .map(|nanos| -nanos),
+    }
+}
+
+/// The time a `DateUTC` element's `nanos` say.
+pub(crate) fn time_of_date_utc(nanos: i64) -> Option<SystemTime> {
+    let offset = Duration::from_nanos(nanos.unsigned_abs());
+    if nanos >= 0 {
+        matroska_epoch().checked_add(offset)
+    } else {
+        matroska_epoch().checked_sub(offset)
+    }
+}
+
 /// Append a `Void` element of exactly `total` bytes, header included
 /// (`total` >= 2).
 pub(crate) fn void(out: &mut Vec<u8>, total: usize) {
@@ -171,6 +202,19 @@ pub(crate) fn void(out: &mut Vec<u8>, total: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_count_nanoseconds_from_2001() {
+        let epoch = UNIX_EPOCH + Duration::from_hours(271_752);
+        assert_eq!(date_utc(epoch), Some(0));
+        assert_eq!(date_utc(UNIX_EPOCH), Some(-978_307_200_000_000_000));
+        // 2026-12-22 00:00:00.5 UTC.
+        let day = UNIX_EPOCH + Duration::from_millis(1_797_897_600_500);
+        let nanos = date_utc(day).unwrap();
+        assert_eq!(nanos, 819_590_400_500_000_000);
+        assert_eq!(time_of_date_utc(nanos), Some(day));
+        assert_eq!(time_of_date_utc(-978_307_200_000_000_000), Some(UNIX_EPOCH));
+    }
 
     #[test]
     fn ids_keep_their_length_marker() {

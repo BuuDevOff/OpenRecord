@@ -42,7 +42,7 @@
 //! refused with an error that names Matroska.
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use openrecord_application::ports::encoding::{
@@ -57,15 +57,16 @@ use tracing::warn;
 
 use crate::boxes::write_fragment;
 use crate::ebml::{
-    binary, float, master, put_id, put_size, size_field_8, string, uint, uint8, void, AUDIO,
-    BIT_DEPTH, CHANNELS, CLUSTER, CODEC_DELAY, CODEC_ID, CODEC_PRIVATE, COLOUR, CUES,
-    CUE_CLUSTER_POSITION, CUE_POINT, CUE_TIME, CUE_TRACK, CUE_TRACK_POSITIONS, DEFAULT_DURATION,
-    DOC_TYPE, DOC_TYPE_READ_VERSION, DOC_TYPE_VERSION, DURATION, EBML, EBML_MAX_ID_LENGTH,
-    EBML_MAX_SIZE_LENGTH, EBML_READ_VERSION, EBML_VERSION, FLAG_DEFAULT, FLAG_LACING, INFO,
-    LANGUAGE, MATRIX_COEFFICIENTS, MAX_SIZE, MUXING_APP, NAME, PIXEL_HEIGHT, PIXEL_WIDTH,
-    PRIMARIES, RANGE, SAMPLING_FREQUENCY, SEEK, SEEK_HEAD, SEEK_ID, SEEK_POSITION, SEEK_PRE_ROLL,
-    SEGMENT, SIMPLE_BLOCK, TIMESTAMP, TIMESTAMP_SCALE, TRACKS, TRACK_ENTRY, TRACK_NUMBER,
-    TRACK_TYPE, TRACK_UID, TRANSFER_CHARACTERISTICS, UNKNOWN_SIZE, VIDEO, WRITING_APP,
+    binary, date_utc, float, master, put_id, put_size, size_field_8, string, uint, uint8, void,
+    AUDIO, BIT_DEPTH, CHANNELS, CLUSTER, CODEC_DELAY, CODEC_ID, CODEC_PRIVATE, COLOUR, CUES,
+    CUE_CLUSTER_POSITION, CUE_POINT, CUE_TIME, CUE_TRACK, CUE_TRACK_POSITIONS, DATE_UTC,
+    DEFAULT_DURATION, DOC_TYPE, DOC_TYPE_READ_VERSION, DOC_TYPE_VERSION, DURATION, EBML,
+    EBML_MAX_ID_LENGTH, EBML_MAX_SIZE_LENGTH, EBML_READ_VERSION, EBML_VERSION, FLAG_DEFAULT,
+    FLAG_LACING, INFO, LANGUAGE, MATRIX_COEFFICIENTS, MAX_SIZE, MUXING_APP, NAME, PIXEL_HEIGHT,
+    PIXEL_WIDTH, PRIMARIES, RANGE, SAMPLING_FREQUENCY, SEEK, SEEK_HEAD, SEEK_ID, SEEK_POSITION,
+    SEEK_PRE_ROLL, SEGMENT, SIMPLE_BLOCK, TIMESTAMP, TIMESTAMP_SCALE, TRACKS, TRACK_ENTRY,
+    TRACK_NUMBER, TRACK_TYPE, TRACK_UID, TRANSFER_CHARACTERISTICS, UNKNOWN_SIZE, VIDEO,
+    WRITING_APP,
 };
 use crate::fmp4::CodecTrack;
 use crate::fmp4_multitrack::MAX_TRACKS;
@@ -176,6 +177,8 @@ pub struct MatroskaWriter<W: SyncWrite> {
     rewrite: bool,
     max_cluster_ms: i64,
     finished: bool,
+    /// The `DateUTC` of the `Info`: when the recording started.
+    created: Option<i64>,
     /// Packets of other tracks received before the first track's first
     /// one.
     held: Vec<(TrackIndex, EncodedPacket)>,
@@ -392,6 +395,7 @@ impl<W: SyncWrite> MatroskaWriter<W> {
             tracks: built,
             max_cluster_ms,
             finished: false,
+            created: None,
             held: Vec::new(),
             origin: None,
             layout: None,
@@ -405,6 +409,14 @@ impl<W: SyncWrite> MatroskaWriter<W> {
             dropped: 0,
             committed: Checkpoint::default(),
         })
+    }
+
+    /// Write `time`, when the recording started, as the segment's
+    /// `DateUTC`; without it the file has none.
+    #[must_use]
+    pub fn with_creation_time(mut self, time: SystemTime) -> Self {
+        self.created = date_utc(time);
+        self
     }
 
     /// Packets dropped because they started before the first picture, or
@@ -470,11 +482,15 @@ impl<W: SyncWrite> MatroskaWriter<W> {
         out.extend_from_slice(&UNKNOWN_SIZE);
         let data_start = start + out.len() as u64;
 
+        let created = self.created;
         let mut info = Vec::with_capacity(64);
         master(&mut info, INFO, |out| {
             uint(out, TIMESTAMP_SCALE, TIMESTAMP_SCALE_NS.unsigned_abs());
             string(out, MUXING_APP, APP);
             string(out, WRITING_APP, APP);
+            if let Some(nanos) = created {
+                binary(out, DATE_UTC, &nanos.to_be_bytes());
+            }
             void(out, DURATION_ROOM);
         });
         let tracks = self.tracks_element();
