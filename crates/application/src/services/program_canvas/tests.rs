@@ -555,6 +555,29 @@ fn the_first_frame_waits_for_a_source_still_opening() {
     assert_eq!(f.canvas.shown().waiting, 0);
 }
 
+/// An audio file is heard, never drawn: a scene with one starts at once
+/// and nothing is said to be missing from the picture.
+#[test]
+fn an_audio_file_neither_holds_the_first_frame_nor_is_said_not_drawn() {
+    let f = fixture();
+    for kind in [SourceKindTag::Color, SourceKindTag::AudioFile] {
+        f.scenes
+            .add_source(f.scene, kind.default_kind(), None)
+            .unwrap();
+    }
+    let mut opened = open(&f, FrameRate { num: 100, den: 1 }, 64);
+    opened.session.start().unwrap();
+    opened
+        .frames
+        .recv_timeout(Duration::from_secs(30))
+        .expect("a first frame");
+    let shown = f.canvas.shown();
+    opened.session.stop().unwrap();
+    // A canvas that waited for the file would say so once it gave up.
+    assert_eq!((shown.layers, shown.waiting), (1, 0), "{shown:?}");
+    assert!(shown.not_drawn.is_empty(), "{shown:?}");
+}
+
 /// The media clock, keeping every time it gave: the canvas reads it a few
 /// times in each round, so they tell when its rounds ran.
 #[derive(Debug)]

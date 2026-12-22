@@ -76,6 +76,7 @@ use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::SceneCollection;
+use openrecord_domain::source::SourceKind;
 use openrecord_media_core::{FrameRate, MediaClock, Timestamp, VideoFrame};
 use tracing::{info, warn};
 
@@ -838,6 +839,7 @@ impl Runner {
         let mut opening: Vec<SourceId> = not_sized
             .chain(unframed)
             .filter(|source| !not_drawn.iter().any(|entry| entry.source == *source))
+            .filter(|source| !heard_only(collection, *source))
             .collect();
         opening.sort_unstable();
         opening.dedup();
@@ -863,6 +865,14 @@ impl Runner {
             waiting,
         )
     }
+}
+
+/// Whether `source` is an audio file, heard and never drawn: the canvas
+/// waits for no picture of it, nor says that it is missing.
+fn heard_only(collection: &SceneCollection, source: SourceId) -> bool {
+    collection
+        .source(source)
+        .is_some_and(|found| matches!(found.kind, SourceKind::AudioFile(_)))
 }
 
 /// Time from `captured` to `now` on the media clock; `None` when either
