@@ -27,6 +27,11 @@
 //! canvas composes that studio canvas's Program instead of the active
 //! scene, a stinger played over its stinger transitions; see
 //! [`program`].
+//!
+//! Given a [`RenderMetrics`] ([`ProgramCanvas::with_render_metrics`]),
+//! the canvas records each frame's frame time, and, once per captured
+//! display or window frame, the time from its capture to the first
+//! composed frame delivered with it (ADR-0240).
 
 mod effects;
 mod program;
@@ -48,7 +53,7 @@ use async_trait::async_trait;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
-use openrecord_media_core::{FrameRate, MediaClock, VideoFrame};
+use openrecord_media_core::{FrameRate, MediaClock, Timestamp, VideoFrame};
 use tracing::{info, warn};
 
 use crate::errors::ApplicationError;
@@ -62,6 +67,7 @@ use crate::ports::compositor::{
     SceneFilterer,
 };
 use crate::ports::program::{ImageFolderReader, NotDrawn, StillImageLoader, VideoFileReader};
+use crate::ports::resources::{NoRenderMetrics, RenderMetrics};
 use crate::ports::text::TextRasterizer;
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
@@ -151,6 +157,8 @@ pub struct ProgramCanvas {
     reconnects: Option<Arc<SourceReconnects>>,
     /// The Program composed instead of the active scene.
     program: Option<FollowedProgram>,
+    /// Where frame times and capture-to-output latencies go (ADR-0240).
+    metrics: Arc<dyn RenderMetrics>,
     shown: Arc<Mutex<CanvasShown>>,
 }
 
@@ -187,6 +195,7 @@ impl ProgramCanvas {
             filterer: None,
             program: None,
             reconnects: None,
+            metrics: Arc::new(NoRenderMetrics),
             shown: Arc::default(),
         }
     }
@@ -238,6 +247,15 @@ impl ProgramCanvas {
     #[must_use]
     pub fn with_program(mut self, program: FollowedProgram) -> Self {
         self.program = Some(program);
+        self
+    }
+
+    /// The same canvas, recording into `metrics` the time each frame took
+    /// to lay out and compose, and the time from each captured frame's
+    /// capture to the first composed frame delivered with it (ADR-0240).
+    #[must_use]
+    pub fn with_render_metrics(mut self, metrics: Arc<dyn RenderMetrics>) -> Self {
+        self.metrics = metrics;
         self
     }
 
@@ -316,6 +334,7 @@ impl VideoCapturePort for ProgramCanvas {
             filterer: self.filterer.clone(),
             program: self.program.clone(),
             reconnects: self.reconnects.as_ref().map(|hub| Mutex::new(hub.cursor())),
+            metrics: Arc::clone(&self.metrics),
             composer,
             frames: frames_tx,
             source: source.id.clone(),
@@ -356,6 +375,7 @@ struct Runner {
     /// The Reconnect requests this canvas has seen.
     reconnects: Option<Mutex<ReconnectCursor>>,
     program: Option<FollowedProgram>,
+    metrics: Arc<dyn RenderMetrics>,
     composer: Box<dyn SceneComposer>,
     frames: Sender<CapturedVideoFrame>,
     source: CaptureSourceId,
@@ -448,6 +468,7 @@ impl Runner {
         let mut holding = Some(slot + FIRST_FRAME_WAIT);
         info!("the program canvas started");
         loop {
+            let began = Instant::now();
             inputs.poll();
             let pts = self.clock.now();
             let showing = match (&self.program, track.as_mut()) {
@@ -490,6 +511,7 @@ impl Runner {
                         Ok(()) => {
                             self.counts.delivered.fetch_add(1, Ordering::Relaxed);
                             dropped_since_last = 0;
+                            self.record_delivered(&mut inputs, began);
                         }
                         Err(TrySendError::Full(_)) => {
                             self.counts.dropped.fetch_add(1, Ordering::Relaxed);
@@ -520,6 +542,21 @@ impl Runner {
         }
         inputs.close_all();
         info!("the program canvas stopped");
+    }
+
+    /// Record a frame delivered: its frame time since `began`, and how
+    /// long ago each captured frame first in it was captured. A captured
+    /// frame not delivered yet (the queue was full, the compose failed)
+    /// counts at the next frame delivered, which shows it.
+    fn record_delivered(&self, inputs: &mut Inputs, began: Instant) {
+        self.metrics.frame_composed(began.elapsed());
+        let now = self.clock.now();
+        let metrics = &*self.metrics;
+        inputs.take_captured(|captured| {
+            if let Some(since) = since(captured, now) {
+                metrics.capture_composed(since);
+            }
+        });
     }
 
     /// `laid` with its layers' sources passed through their filters, or
@@ -680,6 +717,16 @@ impl Runner {
             waiting,
         )
     }
+}
+
+/// Time from `captured` to `now` on the media clock; `None` when either
+/// cannot be read in nanoseconds. A capture stamped after `now` (another
+/// clock's rounding) counts as no time at all.
+fn since(captured: Timestamp, now: Timestamp) -> Option<Duration> {
+    let captured = captured.as_nanos().ok()?;
+    let now = now.as_nanos().ok()?;
+    let nanos = now.saturating_sub(captured).max(0);
+    Some(Duration::from_nanos(nanos.unsigned_abs()))
 }
 
 /// The active scene as laid out for one frame.

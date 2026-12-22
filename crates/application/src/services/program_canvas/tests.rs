@@ -850,3 +850,123 @@ fn without_a_working_filterer_the_layers_keep_their_blend_modes_unfiltered() {
     }
     assert!(!chains.lock().unwrap().is_empty(), "the filterer was asked");
 }
+
+/// What the canvas recorded through its render metrics.
+#[derive(Default)]
+struct Timings {
+    frame_times: Mutex<Vec<Duration>>,
+    to_output: Mutex<Vec<Duration>>,
+}
+
+impl RenderMetrics for Timings {
+    fn frame_composed(&self, took: Duration) {
+        self.frame_times.lock().unwrap().push(took);
+    }
+
+    fn capture_composed(&self, since_capture: Duration) {
+        self.to_output.lock().unwrap().push(since_capture);
+    }
+
+    fn capture_presented(&self, _since_capture: Duration) {
+        unreachable!("the canvas presents nothing");
+    }
+}
+
+/// A display frame captured at `millis` on the media clock.
+fn display_frame(millis: i64) -> CapturedVideoFrame {
+    let pts = Timestamp::from_nanos(millis * 1_000_000);
+    CapturedVideoFrame {
+        frame: VideoFrame::Cpu {
+            format: PixelFormat::Bgra8,
+            width: 64,
+            height: 36,
+            stride: 64 * 4,
+            data: Arc::from(vec![0x40_u8; 64 * 36 * 4]),
+            color_space: ColorSpace::SRGB,
+            pts,
+        },
+        source: CaptureSourceId::new("display:one"),
+        capture_pts: pts,
+        dropped_since_last: 0,
+    }
+}
+
+#[test]
+fn each_captured_frame_counts_once_from_its_capture_to_the_output() {
+    let display = Arc::new(LateDisplay {
+        delay: None,
+        senders: Mutex::default(),
+    });
+    let f = display_fixture(LateDisplay {
+        delay: None,
+        senders: Mutex::default(),
+    });
+    let clock = Arc::new(openrecord_media_core::ManualMediaClock::new());
+    clock.set(Timestamp::from_nanos(40_000_000)).unwrap();
+    let timings = Arc::new(Timings::default());
+    let canvas = ProgramCanvas {
+        ports: CanvasPorts {
+            capture: Some(Arc::clone(&display) as _),
+            ..f.canvas.ports.clone()
+        },
+        clock: Arc::clone(&clock) as _,
+        ..ProgramCanvas::clone(&f.canvas)
+    }
+    .with_render_metrics(Arc::clone(&timings) as _);
+    let mut opened = block_on(canvas.open(
+        &canvas.descriptor(),
+        config(FrameRate { num: 100, den: 1 }, 256),
+    ))
+    .expect("it opens");
+    opened.session.start().unwrap();
+    wait_for("the display to open", || {
+        !display.senders.lock().unwrap().is_empty()
+    });
+    let sender = display.senders.lock().unwrap()[0].clone();
+
+    // Captured at 10 ms, composed at 40 ms; the frames after it show the
+    // same picture and add nothing.
+    sender.send(display_frame(10)).unwrap();
+    wait_for("the first capture to count", || {
+        !timings.to_output.lock().unwrap().is_empty()
+    });
+    for _ in 0..4 {
+        opened
+            .frames
+            .recv_timeout(Duration::from_secs(3))
+            .expect("a frame");
+    }
+    assert_eq!(
+        *timings.to_output.lock().unwrap(),
+        [Duration::from_millis(30)]
+    );
+
+    // The next one, captured at 25 ms, counts once too.
+    sender.send(display_frame(25)).unwrap();
+    wait_for("the second capture to count", || {
+        timings.to_output.lock().unwrap().len() == 2
+    });
+    for _ in 0..3 {
+        opened
+            .frames
+            .recv_timeout(Duration::from_secs(3))
+            .expect("a frame");
+    }
+    opened.session.stop().unwrap();
+    assert_eq!(
+        *timings.to_output.lock().unwrap(),
+        [Duration::from_millis(30), Duration::from_millis(15)]
+    );
+    // One frame time for each frame delivered, none for the first frame
+    // held for the display.
+    let delivered = opened.session.metrics().frames_delivered;
+    assert_eq!(timings.frame_times.lock().unwrap().len() as u64, delivered);
+    assert!(delivered >= 7, "{delivered} frames");
+}
+
+#[test]
+fn a_capture_stamped_after_the_canvas_clock_counts_as_no_time() {
+    let at = |millis: i64| Timestamp::from_nanos(millis * 1_000_000);
+    assert_eq!(since(at(10), at(40)), Some(Duration::from_millis(30)));
+    assert_eq!(since(at(41), at(40)), Some(Duration::ZERO));
+}

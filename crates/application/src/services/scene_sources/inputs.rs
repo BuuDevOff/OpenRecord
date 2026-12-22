@@ -111,6 +111,10 @@ struct Input {
     frame: Option<VideoFrame>,
     /// Whether every pixel of `frame` has the same colour.
     uniform: bool,
+    /// When `frame` was captured, while no one took it with
+    /// [`Inputs::take_captured`]: set for a display or window frame
+    /// just arrived, never for stills, slideshows or videos.
+    captured: Option<Timestamp>,
 }
 
 /// The inputs of the sources the preview shows.
@@ -270,6 +274,18 @@ impl Inputs {
         input.frame.as_ref().map(frame_size)
     }
 
+    /// Hand `each` the capture time of every display or window frame
+    /// that arrived since the previous call, and forget them: each
+    /// captured frame is handed once, however many times it is drawn.
+    /// Allocates nothing.
+    pub(crate) fn take_captured(&mut self, mut each: impl FnMut(Timestamp)) {
+        for input in self.entries.values_mut() {
+            if let Some(at) = input.captured.take() {
+                each(at);
+            }
+        }
+    }
+
     /// The frames to draw, and where each source's frame is among them.
     pub(crate) fn frames(&self) -> (Vec<VideoFrame>, HashMap<SourceId, FrameInfo>) {
         let mut frames = Vec::with_capacity(self.entries.len());
@@ -336,6 +352,7 @@ impl Input {
             state: State::Ready,
             frame: None,
             uniform: false,
+            captured: None,
         };
         input.state = match kind {
             SourceKind::Color { rgba, .. } => {
@@ -375,6 +392,9 @@ impl Input {
             },
             SourceKind::ChatWidget(_) => {
                 State::Problem("The chat widget is not drawn on the canvas yet.".into())
+            }
+            SourceKind::AlertWidget(_) => {
+                State::Problem("The alert widget is not drawn on the canvas yet.".into())
             }
             SourceKind::Slideshow(show) => {
                 // Each slideshow shuffles its own way, and again each
@@ -471,6 +491,7 @@ impl Input {
                 match live.frames.drain_to_latest() {
                     Some(captured) if is_cpu_rgba(&captured.frame) => {
                         self.frame = Some(captured.frame);
+                        self.captured = Some(captured.capture_pts);
                         true
                     }
                     Some(_) => {
@@ -491,6 +512,7 @@ impl Input {
     fn close(&mut self) {
         self.state = State::Ready;
         self.frame = None;
+        self.captured = None;
     }
 }
 
