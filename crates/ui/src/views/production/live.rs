@@ -25,19 +25,23 @@
 //! the interface speaks at each sample ([`locale::current`], ADR-0158),
 //! so a change of language shows within a sample.
 //!
+//! While live, a channel's switch, once saved, also stops that channel
+//! alone, or starts it again, in the running stream
+//! ([`GoLive::stop_destination`], [`GoLive::start_destination`],
+//! ADR-0234).
+//!
 //! Go Live first asks whether the stream fits the upload
 //! ([`GoLive::upload_check`], ADR-0179). When it does not, nothing starts:
 //! the control says how much the stream needs and how much it should use,
 //! and the next press goes live without asking again.
 //!
-//! [`GoLive::upload_check`]: openrecord_application::ports::live::GoLive::upload_check
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, SharedString};
 use openrecord_application::ports::live::upload::UploadWarning;
-use openrecord_application::ports::live::{LiveHealth, LiveStatus};
+use openrecord_application::ports::live::{GoLive, LiveHealth, LiveStatus};
 use openrecord_application::ports::streaming::DestinationStatus;
 use openrecord_domain::ids::DestinationId;
 
@@ -459,6 +463,17 @@ impl ProductionView {
         .detach();
     }
 
+    /// The Go Live port when a channel's switch should also stop or start
+    /// that channel in the running stream (ADR-0234): while live, with no
+    /// start or stop in flight. Status reads made before it are stale.
+    pub(super) fn on_air_switch(&mut self, cx: &Context<'_, Self>) -> Option<Arc<dyn GoLive>> {
+        if !self.live.retry_offered() {
+            return None;
+        }
+        self.live.touch();
+        Some(Arc::clone(&cx.global::<UiServices>().live))
+    }
+
     /// Show `statuses` in the summary and on the channels' rows, in the
     /// language of the interface. Returns whether anything shown changed.
     pub(super) fn show_destinations(&mut self, statuses: Vec<DestinationStatus>) -> bool {
@@ -479,6 +494,22 @@ impl ProductionView {
         let rows = self.channels.set_language(language);
         let record = self.record.set_language(language);
         summary || rows || record
+    }
+}
+
+/// Stop channel `id` alone in the running stream, or start it again when
+/// `on` (ADR-0234): the other channels, and a recording, go on untouched;
+/// a channel the stream was not started for joins at the next Go Live.
+/// Blocks while the channel drains or its key is read, so run it on the
+/// background executor. What it came to shows in the channel's status.
+pub(super) fn switch_alone(live: &dyn GoLive, id: DestinationId, on: bool) {
+    let result = if on {
+        live.start_destination(id)
+    } else {
+        live.stop_destination(id)
+    };
+    if let Err(error) = result {
+        tracing::info!(%error, destination = id.get(), on, "go live: a channel's switch");
     }
 }
 

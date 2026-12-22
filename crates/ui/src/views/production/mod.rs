@@ -594,15 +594,23 @@ impl ProductionView {
         };
         self.request_redraw(cx);
         let service = Arc::clone(&cx.global::<UiServices>().destination_service);
+        // While live, the channel also stops or starts alone once its
+        // switch is saved, before the switch takes another press
+        // (ADR-0234).
+        let on_air = self.on_air_switch(cx);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    match service.set_enabled(id, updated.enabled) {
+                    let saved = match service.set_enabled(id, updated.enabled) {
                         // Removed meanwhile: the reload below drops it.
                         Ok(()) | Err(DestinationError::NotFound(_)) => Ok(()),
                         Err(error) => Err(error.to_string()),
+                    };
+                    if let (Ok(()), Some(live)) = (&saved, on_air) {
+                        live::switch_alone(live.as_ref(), id, updated.enabled);
                     }
+                    saved
                 })
                 .await;
             this.update(cx, |view, cx| {

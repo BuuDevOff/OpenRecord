@@ -520,6 +520,8 @@ struct FakeLive {
     starts: AtomicUsize,
     stops: AtomicUsize,
     retried: Mutex<Vec<DestinationId>>,
+    /// Each channel stopped (`false`) or started (`true`) alone.
+    switched: Mutex<Vec<(DestinationId, bool)>>,
     stream: Arc<FakeStream>,
 }
 
@@ -534,8 +536,13 @@ impl FakeLive {
             starts: AtomicUsize::new(0),
             stops: AtomicUsize::new(0),
             retried: Mutex::new(Vec::new()),
+            switched: Mutex::new(Vec::new()),
             stream: Arc::new(FakeStream::default()),
         })
+    }
+
+    fn switched(&self) -> Vec<(DestinationId, bool)> {
+        self.switched.lock().expect("the switch lock").clone()
     }
 
     fn retried(&self) -> Vec<DestinationId> {
@@ -569,6 +576,24 @@ impl GoLive for FakeLive {
             .lock()
             .expect("the retry lock")
             .push(destination);
+        self.stream.set(destination, LinkStatus::Connecting, None);
+        Ok(())
+    }
+
+    fn stop_destination(&self, destination: DestinationId) -> Result<(), LiveError> {
+        self.switched
+            .lock()
+            .expect("the switch lock")
+            .push((destination, false));
+        self.stream.set(destination, LinkStatus::Stopped, None);
+        Ok(())
+    }
+
+    fn start_destination(&self, destination: DestinationId) -> Result<(), LiveError> {
+        self.switched
+            .lock()
+            .expect("the switch lock")
+            .push((destination, true));
         self.stream.set(destination, LinkStatus::Connecting, None);
         Ok(())
     }
@@ -926,6 +951,63 @@ fn a_retry_connects_only_the_failed_channel_and_stops_nothing() {
     assert_eq!(live.stops.load(Ordering::SeqCst), 0);
     assert_eq!(recorder.stops.load(Ordering::SeqCst), 0);
     assert_eq!(go_live_label(&view, &mut cx), "End Live");
+}
+
+#[test]
+fn a_channel_switched_while_live_stops_and_starts_alone() {
+    let live = FakeLive::with(LiveStatus::Live { destinations: 2 });
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let (Opened { mut cx, view }, ids) =
+        open_channels(&live, &recorder, &[true, true], (1440.0, 900.0));
+    let (kept, toggled) = (ids[0], ids[1]);
+    for id in &ids {
+        live.stream.set(*id, live_at(6_000), Some(30));
+    }
+    sample(&mut cx);
+    // The switch is saved, then the channel stops or starts; the next
+    // sample shows its status.
+    let flip = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| view.toggle_channel(toggled, cx));
+        cx.run_until_parked();
+        sample(cx);
+    };
+
+    flip(&mut cx);
+    assert_eq!(live.switched(), [(toggled, false)]);
+    assert_eq!(
+        row_detail(&view, &mut cx, 1),
+        "Stopped · Custom server · RTMP"
+    );
+    assert_eq!(row_detail(&view, &mut cx, 0), "Live 0:30 · 6.0 Mbps");
+    let enabled =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.channels.rows()[1].enabled);
+    assert!(!enabled(&mut cx), "the switch is saved off too");
+
+    flip(&mut cx);
+    assert_eq!(live.switched(), [(toggled, false), (toggled, true)]);
+    assert_eq!(
+        row_detail(&view, &mut cx, 1),
+        "Connecting · Custom server · RTMP"
+    );
+    assert!(enabled(&mut cx));
+    // Nothing else was asked of the stream or the other channel.
+    assert_eq!(live.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(live.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(live.retried(), []);
+    assert!(live.switched().iter().all(|(id, _)| *id != kept));
+    assert_eq!(go_live_label(&view, &mut cx), "End Live");
+}
+
+#[test]
+fn a_channel_switched_while_not_live_only_saves_the_switch() {
+    let live = FakeLive::ready();
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let (Opened { mut cx, view }, ids) = open_channels(&live, &recorder, &[true], (1440.0, 900.0));
+    view.update(&mut cx, |view, cx| view.toggle_channel(ids[0], cx));
+    cx.run_until_parked();
+    frames(&mut cx, 2);
+    assert_eq!(live.switched(), []);
+    assert!(!view.read_with(&cx, |view, _| view.channels.rows()[0].enabled));
 }
 
 #[test]
