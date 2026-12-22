@@ -100,3 +100,69 @@ pub(super) fn target_from(key: &str) -> Option<Target> {
         .find(|&candidate| arch_name(candidate) == arch)?;
     Some(Target { os, arch })
 }
+
+/// A capability as one string, for the host's own files: its name, or
+/// `storage:<quota_bytes>` for storage.
+pub(crate) fn capability_text(capability: Capability) -> String {
+    match capability {
+        Capability::Storage { quota_bytes } => format!("{STORAGE}:{quota_bytes}"),
+        other => capability_key(other).to_owned(),
+    }
+}
+
+/// The capability [`capability_text`] wrote.
+pub(crate) fn capability_from_text(text: &str) -> Option<Capability> {
+    if let Some(quota) = text.strip_prefix("storage:") {
+        // Digits only: no sign, no space, no leading zero but `0` itself.
+        if quota.is_empty()
+            || !quota.bytes().all(|byte| byte.is_ascii_digit())
+            || (quota.len() > 1 && quota.starts_with('0'))
+        {
+            return None;
+        }
+        return quota
+            .parse()
+            .ok()
+            .map(|quota_bytes| Capability::Storage { quota_bytes });
+    }
+    NAMED_CAPABILITIES
+        .into_iter()
+        .find(|&capability| capability_name(capability) == Some(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capabilities_round_trip_as_text() {
+        let every = NAMED_CAPABILITIES
+            .into_iter()
+            .chain([Capability::Storage { quota_bytes: 0 }])
+            .chain([Capability::Storage {
+                quota_bytes: 65_536,
+            }]);
+        for capability in every {
+            assert_eq!(
+                capability_from_text(&capability_text(capability)),
+                Some(capability)
+            );
+        }
+        assert_eq!(capability_text(Capability::Notify), "notify");
+        assert_eq!(
+            capability_text(Capability::Storage { quota_bytes: 10 }),
+            "storage:10"
+        );
+        for bad in [
+            "",
+            "storage",
+            "storage:",
+            "storage:-1",
+            "storage:01",
+            "storage: 1",
+            "Notify",
+        ] {
+            assert_eq!(capability_from_text(bad), None, "{bad}");
+        }
+    }
+}

@@ -197,6 +197,17 @@ pub struct PackageFile {
     pub sha256: [u8; 32],
 }
 
+impl PackageFile {
+    /// The entry listing `bytes` at `path`: their size and SHA-256.
+    pub fn of(path: &str, bytes: &[u8]) -> Result<Self, PathError> {
+        Ok(Self {
+            path: PackagePath::parse(path)?,
+            size: bytes.len() as u64,
+            sha256: crate::signature::sha256(bytes),
+        })
+    }
+}
+
 /// A manifest file read and checked by [`decode`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManifestFile {
@@ -688,7 +699,7 @@ fn package_file(value: Json, index: usize) -> Result<PackageFile, ManifestFileEr
 }
 
 /// 64 lower-case hexadecimal digits as 32 bytes.
-fn digest(text: &str) -> Option<[u8; 32]> {
+pub(crate) fn digest(text: &str) -> Option<[u8; 32]> {
     fn nibble(byte: u8) -> Option<u8> {
         match byte {
             b'0'..=b'9' => Some(byte - b'0'),
@@ -705,6 +716,67 @@ fn digest(text: &str) -> Option<[u8; 32]> {
         *slot = (nibble(pair[0])? << 4) | nibble(pair[1])?;
     }
     Some(out)
+}
+
+/// Write the manifest file of `manifest`, starting `entry`, with `files`:
+/// what a publisher's packaging tool does. `limits` is written only when
+/// it is not the default. The result reads back with [`decode`] when the
+/// manifest is valid and the entry paths are listed.
+#[must_use]
+pub fn encode(manifest: &PluginManifest, entry: &Entry, files: &[PackageFile]) -> Vec<u8> {
+    use serde_json::{json, Map, Value};
+
+    let capabilities: Vec<Value> = manifest
+        .capabilities
+        .iter()
+        .map(|&capability| match capability {
+            Capability::Storage { quota_bytes } => {
+                json!({ "storage": { "quota_bytes": quota_bytes } })
+            }
+            other => json!(wire::capability_key(other)),
+        })
+        .collect();
+    let entry: Map<String, Value> = match entry {
+        Entry::Any(path) => [(wire::ANY_TARGET.to_owned(), json!(path.as_str()))]
+            .into_iter()
+            .collect(),
+        Entry::PerTarget(paths) => paths
+            .iter()
+            .map(|(target, path)| (target.to_string(), json!(path.as_str())))
+            .collect(),
+    };
+    let files: Vec<Value> = files
+        .iter()
+        .map(|file| {
+            json!({
+                "path": file.path.as_str(),
+                "size": file.size,
+                "sha256": crate::signature::hex(&file.sha256),
+            })
+        })
+        .collect();
+    let mut out = json!({
+        "format": MANIFEST_FORMAT,
+        "version": MANIFEST_VERSION,
+        "id": manifest.id.as_str(),
+        "name": manifest.name,
+        "plugin_version": manifest.version.to_string(),
+        "publisher": manifest.publisher,
+        "license": manifest.license,
+        "kind": wire::kind_name(manifest.kind),
+        "host_api": manifest.host_api.min().to_string(),
+        "capabilities": capabilities,
+        "entry": entry,
+        "files": files,
+    });
+    if manifest.limits != PluginLimits::DEFAULT {
+        out["limits"] = json!({
+            "memory_bytes": manifest.limits.memory_bytes,
+            "call_budget_ms": manifest.limits.call_budget_ms,
+        });
+    }
+    // Strings, numbers, lists and objects only: serialising cannot fail.
+    serde_json::to_vec_pretty(&out).unwrap_or_default()
 }
 
 #[cfg(test)]

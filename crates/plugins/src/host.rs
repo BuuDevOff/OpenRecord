@@ -1,0 +1,693 @@
+//! The plugin host: installs, updates, rolls back, uninstalls and runs
+//! plugin packages (ADR-0064, ADR-0233), behind the application's
+//! [`PluginHostPort`].
+//!
+//! Everything lives in one data folder:
+//!
+//! ```text
+//! <data>/plugins.json                  the state (`state.rs`)
+//! <data>/plugins/<id>/<version>/       each installed version, as checked
+//! <data>/plugin-data/<id>/             a plugin's own data, its working folder
+//! <data>/plugin-staging/<n>/           packages reviewed and not installed yet
+//! <data>/plugin-registry/index.json    the last registry index accepted,
+//! <data>/plugin-registry/index.sig     and its signature
+//! ```
+//!
+//! - **Review** checks a package folder ([`crate::package::check`]) and
+//!   copies it into staging, hashing each file as it is copied. Nothing
+//!   is installed.
+//! - **Install** moves the staged copy to its version folder, then
+//!   switches `plugins.json` (a temporary file renamed over it). A new
+//!   plugin is installed disabled. An update keeps the version it
+//!   replaces as the one a rollback returns to, and removes the version
+//!   kept before it only once the switch is written: a failed update
+//!   leaves the active version as it was.
+//! - **Enable** hashes the installed files again against the manifest
+//!   and checks the signature against the trust store as it is now, then
+//!   starts the plugin under a [`Supervisor`]. A changed file refuses the
+//!   start: [`PluginHostError::Damaged`]. [`PackageHost::start_enabled`]
+//!   does the same for every enabled plugin when Open Record starts, and
+//!   disables those that fail.
+//! - **Rollback** switches back to the previous version, checked the same
+//!   way, and removes the newer one.
+//! - **Uninstall** stops the plugin, removes it from the state, then its
+//!   version folders; its data folder only when asked.
+//! - **Offline.** Installed plugins need no network, and installing from a
+//!   folder works without one. The registry actions
+//!   ([`PackageHost::refresh_registry`], [`PackageHost::fetch`]) fail with
+//!   [`RegistryError::Offline`] and change nothing. A refresh that is
+//!   accepted disables every installed plugin whose version the index
+//!   revoked, and says which.
+//!
+//! Nothing here acts on its own: each call follows a user action, except
+//! [`PackageHost::start_enabled`] at start, which only starts plugins the
+//! user enabled before. Errors carry no path and no plugin text; log
+//! lines name the plugin's identifier at most.
+
+mod state;
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use openrecord_application::ports::plugin_host::{
+    InstalledPlugin, PackageReview, PluginHostError, PluginHostPort, PluginStatus, StagedPackage,
+};
+use openrecord_domain::plugin::{Capability, PluginId, PluginManifest, PluginVersion};
+use thiserror::Error;
+
+use self::state::{Entry, Installed, State, STATE_FILE_NAME};
+use crate::compatibility::HOST_API_VERSION;
+use crate::manifest::{decode, Target, MANIFEST_FILE_NAME};
+use crate::package::{check, CheckedPackage, Checks};
+use crate::process::Launch;
+use crate::registry::{
+    RegistryError, RegistryIndex, RegistrySource, INDEX_FILE_NAME, INDEX_SIGNATURE_FILE_NAME,
+};
+use crate::supervisor::{CallHandler, Supervisor, SupervisorError};
+use crate::trust::TrustStore;
+
+/// What the host is set up with.
+#[derive(Debug, Clone)]
+pub struct HostConfig {
+    /// The data folder that holds everything the host writes.
+    pub data_dir: PathBuf,
+    /// The keys the user trusts (`plugin-trust.json`).
+    pub trust: TrustStore,
+    /// Developer mode (Settings > Advanced, off by default).
+    pub developer_mode: bool,
+    /// The host API this build provides.
+    pub host_api: PluginVersion,
+    /// This system, if a manifest can name it.
+    pub target: Option<Target>,
+    /// The time, in seconds since 1970 (UTC), for the registry index's
+    /// expiry.
+    pub clock: fn() -> u64,
+}
+
+impl HostConfig {
+    /// This build's host API and system and the system clock, developer
+    /// mode off.
+    #[must_use]
+    pub fn new(data_dir: PathBuf, trust: TrustStore) -> Self {
+        Self {
+            data_dir,
+            trust,
+            developer_mode: false,
+            host_api: HOST_API_VERSION,
+            target: Target::current(),
+            clock: unix_now,
+        }
+    }
+}
+
+/// Seconds since 1970 by the system clock; 0 if it is set before.
+#[must_use]
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// Why a package could not be fetched from the registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
+pub enum FetchError {
+    /// The registry refused or could not be reached. Nothing changed.
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
+    /// The package fetched was refused.
+    #[error(transparent)]
+    Package(#[from] PluginHostError),
+}
+
+/// A package reviewed and staged.
+#[derive(Debug)]
+struct Staged {
+    folder: PathBuf,
+    checked: CheckedPackage,
+}
+
+#[derive(Debug)]
+struct Inner {
+    state: State,
+    /// The last index accepted, expired or not: it still vouches for
+    /// what is installed, and its revocations still count.
+    index: Option<RegistryIndex>,
+    staged: HashMap<u64, Staged>,
+    next_staged: u64,
+    supervisors: HashMap<PluginId, Supervisor>,
+}
+
+/// Installs and runs plugin packages from a data folder.
+#[derive(Debug)]
+pub struct PackageHost {
+    config: HostConfig,
+    inner: Mutex<Inner>,
+}
+
+impl PackageHost {
+    /// Open the host on `config.data_dir`, creating its folders.
+    /// Packages left in staging by an earlier run are removed. The last
+    /// index accepted is read again if it still verifies: expired, it
+    /// vouches only for what is installed, so installed plugins keep
+    /// running offline. [`PluginHostError::Storage`] when the folders
+    /// cannot be made or the state cannot be read.
+    pub fn open(config: HostConfig) -> Result<Self, PluginHostError> {
+        let data = &config.data_dir;
+        let staging = data.join("plugin-staging");
+        let _ = fs::remove_dir_all(&staging);
+        for folder in [
+            "plugins",
+            "plugin-data",
+            "plugin-staging",
+            "plugin-registry",
+        ] {
+            fs::create_dir_all(data.join(folder)).map_err(|_| PluginHostError::Storage)?;
+        }
+        let state = State::load(&data.join(STATE_FILE_NAME)).ok_or(PluginHostError::Storage)?;
+        let cache = data.join("plugin-registry");
+        let index = match (
+            fs::read(cache.join(INDEX_FILE_NAME)),
+            fs::read(cache.join(INDEX_SIGNATURE_FILE_NAME)),
+        ) {
+            // Time 0: an expired index is kept for installed plugins.
+            (Ok(bytes), Ok(signature)) => {
+                RegistryIndex::verify(&bytes, &signature, &config.trust, 0, state.registry).ok()
+            }
+            _ => None,
+        };
+        Ok(Self {
+            config,
+            inner: Mutex::new(Inner {
+                state,
+                index,
+                staged: HashMap::new(),
+                next_staged: 1,
+                supervisors: HashMap::new(),
+            }),
+        })
+    }
+
+    /// Start every plugin the user enabled before, after checking its
+    /// files and signature again. Those that fail are disabled and
+    /// returned with the reason, for a notice. Plugins already running
+    /// are left alone.
+    pub fn start_enabled(&self) -> Vec<(PluginId, PluginHostError)> {
+        let mut inner = self.lock();
+        let enabled: Vec<Entry> = inner
+            .state
+            .plugins
+            .iter()
+            .filter(|entry| entry.enabled && !inner.supervisors.contains_key(&entry.id))
+            .cloned()
+            .collect();
+        let mut failed = Vec::new();
+        for entry in enabled {
+            match self.supervise(&inner, &entry) {
+                Ok(supervisor) => {
+                    inner.supervisors.insert(entry.id, supervisor);
+                }
+                Err(error) => {
+                    tracing::warn!(plugin = %entry.id, %error, "plugin not started");
+                    failed.push((entry.id, error));
+                }
+            }
+        }
+        if !failed.is_empty() {
+            let mut next = inner.state.clone();
+            for (id, _) in &failed {
+                if let Some(entry) = next.entry_mut(id) {
+                    entry.enabled = false;
+                }
+            }
+            if self.save(&next).is_ok() {
+                inner.state = next;
+            }
+        }
+        failed
+    }
+
+    /// Start, restart and serve every running plugin once, passing its
+    /// calls to `handler`. Call it often (every few tens of milliseconds)
+    /// from a background thread.
+    pub fn poll(&self, handler: &mut dyn CallHandler) {
+        let mut inner = self.lock();
+        for supervisor in inner.supervisors.values_mut() {
+            supervisor.poll(handler);
+        }
+    }
+
+    /// Fetch the registry's index from `source` and accept it if it
+    /// verifies, has not expired and is not older than the last one
+    /// accepted. Then every installed plugin whose active version it
+    /// revokes is stopped and disabled; their identifiers are returned
+    /// for a notice. On any error nothing changes.
+    pub fn refresh_registry(
+        &self,
+        source: &dyn RegistrySource,
+    ) -> Result<Vec<PluginId>, RegistryError> {
+        let (bytes, signature) = source.index()?;
+        let mut inner = self.lock();
+        let index = RegistryIndex::verify(
+            &bytes,
+            &signature,
+            &self.config.trust,
+            (self.config.clock)(),
+            inner.state.registry,
+        )?;
+        let cache = self.config.data_dir.join("plugin-registry");
+        write_atomic(&cache.join(INDEX_SIGNATURE_FILE_NAME), &signature)
+            .and_then(|()| write_atomic(&cache.join(INDEX_FILE_NAME), &bytes))
+            .map_err(|_| RegistryError::Storage)?;
+        let mut next = inner.state.clone();
+        next.registry = Some(index.accepted());
+        let mut revoked = Vec::new();
+        for entry in &mut next.plugins {
+            if index.is_revoked(&entry.id, entry.active.version) {
+                entry.enabled = false;
+                revoked.push(entry.id.clone());
+            }
+        }
+        self.save(&next).map_err(|_| RegistryError::Storage)?;
+        inner.state = next;
+        inner.index = Some(index);
+        for id in &revoked {
+            tracing::warn!(plugin = %id, "plugin disabled: the registry revoked its version");
+            if let Some(mut supervisor) = inner.supervisors.remove(id) {
+                let _ = supervisor.disable();
+            }
+        }
+        Ok(revoked)
+    }
+
+    /// Fetch version `version` of `id` from `source` and review it, as
+    /// [`PluginHostPort::review`] does a folder. The last index accepted
+    /// must not have expired and must list it, not revoked. Offline, or
+    /// on any refusal, nothing is staged.
+    pub fn fetch(
+        &self,
+        source: &dyn RegistrySource,
+        id: &PluginId,
+        version: PluginVersion,
+    ) -> Result<PackageReview, FetchError> {
+        let download = {
+            let mut inner = self.lock();
+            let index = inner.index.as_ref().ok_or(RegistryError::NoRegistry)?;
+            if index.expires() <= (self.config.clock)() {
+                return Err(RegistryError::Expired.into());
+            }
+            let listed = index.plugins().iter().any(|plugin| {
+                plugin.id == *id
+                    && !plugin.revoked
+                    && plugin
+                        .versions
+                        .iter()
+                        .any(|listed| listed.version == version && !listed.revoked)
+            });
+            if !listed {
+                return Err(RegistryError::NotListed.into());
+            }
+            let n = inner.next_staged;
+            inner.next_staged += 1;
+            self.config
+                .data_dir
+                .join("plugin-staging")
+                .join(format!("download-{n}"))
+        };
+        let fetched = source.package(id, version, &download);
+        let review = fetched
+            .map_err(FetchError::from)
+            .and_then(|()| self.review(&download).map_err(FetchError::from));
+        let _ = fs::remove_dir_all(&download);
+        let review = review?;
+        if review.manifest.id != *id || review.manifest.version != version {
+            self.lock().discard(review.staged);
+            return Err(PluginHostError::Invalid.into());
+        }
+        Ok(review)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        // A panic while the lock was held leaves the state as last saved.
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The checks of a package: for a new one (`installed` false) only
+    /// an index that has not expired vouches.
+    fn checks<'a>(&'a self, inner: &'a Inner, installed: bool) -> Checks<'a> {
+        let now = (self.config.clock)();
+        Checks {
+            trust: &self.config.trust,
+            index: inner
+                .index
+                .as_ref()
+                .filter(|index| installed || index.expires() > now),
+            developer_mode: self.config.developer_mode,
+            host_api: self.config.host_api,
+            target: self.config.target,
+        }
+    }
+
+    fn plugin_folder(&self, id: &PluginId) -> PathBuf {
+        self.config.data_dir.join("plugins").join(id.as_str())
+    }
+
+    fn version_folder(&self, id: &PluginId, installed: &Installed) -> PathBuf {
+        self.plugin_folder(id).join(&installed.folder)
+    }
+
+    fn data_folder(&self, id: &PluginId) -> PathBuf {
+        self.config.data_dir.join("plugin-data").join(id.as_str())
+    }
+
+    fn save(&self, state: &State) -> std::io::Result<()> {
+        state.save(&self.config.data_dir.join(STATE_FILE_NAME))
+    }
+
+    /// Check the installed version `installed` of `id` as a package.
+    fn check_installed(
+        &self,
+        inner: &Inner,
+        id: &PluginId,
+        installed: &Installed,
+    ) -> Result<CheckedPackage, PluginHostError> {
+        let checked = check(
+            &self.version_folder(id, installed),
+            &self.checks(inner, true),
+            None,
+        )
+        .map_err(|error| match error {
+            // A version folder that cannot be read was changed.
+            crate::package::PackageError::Unreadable => PluginHostError::Damaged,
+            other => other.host_error(),
+        })?;
+        let manifest = checked.file.manifest();
+        if manifest.id != *id || manifest.version != installed.version {
+            return Err(PluginHostError::Damaged);
+        }
+        Ok(checked)
+    }
+
+    /// A supervisor for `entry`'s active version, enabled, after its files
+    /// and signature were checked again.
+    fn supervise(&self, inner: &Inner, entry: &Entry) -> Result<Supervisor, PluginHostError> {
+        let checked = self.check_installed(inner, &entry.id, &entry.active)?;
+        let data = self.data_folder(&entry.id);
+        fs::create_dir_all(&data).map_err(|_| PluginHostError::Storage)?;
+        let mut program = self.version_folder(&entry.id, &entry.active);
+        program.extend(checked.entry.as_str().split('/'));
+        let launch = Launch {
+            program,
+            args: Vec::new(),
+            working_dir: data,
+        };
+        let mut supervisor = Supervisor::new(checked.file.into_manifest(), &entry.granted, launch)
+            .map_err(|error| match error {
+                SupervisorError::Incompatible(error) => error.host_error(),
+                SupervisorError::Gate(error) => error.host_error(),
+            })?;
+        // A new supervisor is installed, and may always be enabled.
+        let _ = supervisor.enable();
+        Ok(supervisor)
+    }
+
+    fn manifest_of(&self, id: &PluginId, installed: &Installed) -> Option<PluginManifest> {
+        let bytes = fs::read(self.version_folder(id, installed).join(MANIFEST_FILE_NAME)).ok()?;
+        let manifest = decode(&bytes).ok()?.into_manifest();
+        (manifest.id == *id && manifest.version == installed.version).then_some(manifest)
+    }
+
+    fn describe(&self, inner: &Inner, entry: &Entry) -> Option<InstalledPlugin> {
+        let manifest = self.manifest_of(&entry.id, &entry.active)?;
+        let status = match inner.supervisors.get(&entry.id) {
+            Some(supervisor) => supervisor.state().status(),
+            None if entry.enabled => PluginStatus::Starting,
+            None => PluginStatus::Disabled,
+        };
+        Some(InstalledPlugin {
+            manifest,
+            granted: entry.granted.clone(),
+            previous: entry.previous.as_ref().map(|previous| previous.version),
+            status,
+        })
+    }
+
+    /// A folder name for `version` under `id`'s folder that is free.
+    fn free_folder(&self, id: &PluginId, version: PluginVersion) -> String {
+        let base = version.to_string();
+        let root = self.plugin_folder(id);
+        let mut name = base.clone();
+        let mut n = 2_u32;
+        while root.join(&name).exists() {
+            name = format!("{base}~{n}");
+            n += 1;
+        }
+        name
+    }
+
+    /// Stop `id`'s running plugin, if any.
+    fn stop(inner: &mut Inner, id: &PluginId) {
+        if let Some(mut supervisor) = inner.supervisors.remove(id) {
+            // Only an installed supervisor refuses, and that has no process.
+            let _ = supervisor.disable();
+        }
+    }
+
+    /// Restart `entry` if it is enabled; on failure, disable it.
+    fn restart(&self, inner: &mut Inner, id: &PluginId) {
+        Self::stop(inner, id);
+        let Some(entry) = inner.state.entry(id).cloned() else {
+            return;
+        };
+        if !entry.enabled {
+            return;
+        }
+        match self.supervise(inner, &entry) {
+            Ok(supervisor) => {
+                inner.supervisors.insert(entry.id, supervisor);
+            }
+            Err(error) => {
+                tracing::warn!(plugin = %entry.id, %error, "plugin not restarted");
+                let mut next = inner.state.clone();
+                if let Some(entry) = next.entry_mut(id) {
+                    entry.enabled = false;
+                }
+                if self.save(&next).is_ok() {
+                    inner.state = next;
+                }
+            }
+        }
+    }
+}
+
+impl Inner {
+    fn discard(&mut self, staged: StagedPackage) {
+        if let Some(staged) = self.staged.remove(&staged.get()) {
+            let _ = fs::remove_dir_all(staged.folder);
+        }
+    }
+}
+
+impl PluginHostPort for PackageHost {
+    fn installed(&self) -> Result<Vec<InstalledPlugin>, PluginHostError> {
+        let inner = self.lock();
+        Ok(inner
+            .state
+            .plugins
+            .iter()
+            .filter_map(|entry| {
+                let described = self.describe(&inner, entry);
+                if described.is_none() {
+                    tracing::warn!(plugin = %entry.id, "installed plugin's manifest unreadable");
+                }
+                described
+            })
+            .collect())
+    }
+
+    fn review(&self, package: &Path) -> Result<PackageReview, PluginHostError> {
+        let mut inner = self.lock();
+        let n = inner.next_staged;
+        inner.next_staged += 1;
+        let folder = self
+            .config
+            .data_dir
+            .join("plugin-staging")
+            .join(n.to_string());
+        let checked = check(package, &self.checks(&inner, false), Some(&folder))
+            .map_err(crate::package::PackageError::host_error)?;
+        let review = PackageReview {
+            manifest: checked.file.manifest().clone(),
+            signature: checked.signature,
+            staged: StagedPackage::from_raw(n),
+        };
+        inner.staged.insert(n, Staged { folder, checked });
+        Ok(review)
+    }
+
+    fn install(
+        &self,
+        review: PackageReview,
+        granted: &[Capability],
+    ) -> Result<InstalledPlugin, PluginHostError> {
+        let mut inner = self.lock();
+        let key = review.staged.get();
+        let (staged_folder, manifest) = match inner.staged.get(&key) {
+            Some(staged) => (
+                staged.folder.clone(),
+                staged.checked.file.manifest().clone(),
+            ),
+            None => return Err(PluginHostError::Invalid),
+        };
+        if manifest != review.manifest {
+            inner.discard(review.staged);
+            return Err(PluginHostError::Invalid);
+        }
+        if !manifest.consent_covers(granted) {
+            // Kept staged: the user may still grant what it asks for.
+            return Err(PluginHostError::NotGranted);
+        }
+        let id = manifest.id.clone();
+        let folder_name = self.free_folder(&id, manifest.version);
+        let target = self.plugin_folder(&id).join(&folder_name);
+        let moved = fs::create_dir_all(self.plugin_folder(&id))
+            .and_then(|()| fs::rename(&staged_folder, &target));
+        if moved.is_err() {
+            inner.discard(review.staged);
+            return Err(PluginHostError::Storage);
+        }
+        inner.staged.remove(&key);
+        let installed = Installed {
+            version: manifest.version,
+            folder: folder_name,
+        };
+        let mut next = inner.state.clone();
+        let mut removed = Vec::new();
+        match next.entry_mut(&id) {
+            Some(entry) => {
+                let old = std::mem::replace(&mut entry.active, installed);
+                if old.version == entry.active.version {
+                    // The same version again: a repair, the rollback kept.
+                    removed.push(old);
+                } else if let Some(dropped) = entry.previous.replace(old) {
+                    removed.push(dropped);
+                }
+                entry.granted = granted.to_vec();
+            }
+            None => next.plugins.push(Entry {
+                id: id.clone(),
+                active: installed,
+                previous: None,
+                granted: granted.to_vec(),
+                enabled: false,
+            }),
+        }
+        if self.save(&next).is_err() {
+            let _ = fs::remove_dir_all(&target);
+            return Err(PluginHostError::Storage);
+        }
+        inner.state = next;
+        // Stopped before its folder goes: a running program's file cannot
+        // be removed on Windows.
+        Self::stop(&mut inner, &id);
+        for old in removed {
+            let _ = fs::remove_dir_all(self.version_folder(&id, &old));
+        }
+        self.restart(&mut inner, &id);
+        let entry = inner
+            .state
+            .entry(&id)
+            .cloned()
+            .ok_or(PluginHostError::Storage)?;
+        self.describe(&inner, &entry)
+            .ok_or(PluginHostError::Damaged)
+    }
+
+    fn set_enabled(&self, id: &PluginId, enabled: bool) -> Result<(), PluginHostError> {
+        let mut inner = self.lock();
+        let entry = inner
+            .state
+            .entry(id)
+            .cloned()
+            .ok_or(PluginHostError::NotInstalled)?;
+        Self::stop(&mut inner, id);
+        let supervisor = if enabled {
+            Some(self.supervise(&inner, &entry)?)
+        } else {
+            None
+        };
+        if entry.enabled != enabled {
+            let mut next = inner.state.clone();
+            if let Some(entry) = next.entry_mut(id) {
+                entry.enabled = enabled;
+            }
+            self.save(&next).map_err(|_| PluginHostError::Storage)?;
+            inner.state = next;
+        }
+        if let Some(supervisor) = supervisor {
+            inner.supervisors.insert(id.clone(), supervisor);
+        }
+        Ok(())
+    }
+
+    fn roll_back(&self, id: &PluginId) -> Result<InstalledPlugin, PluginHostError> {
+        let mut inner = self.lock();
+        let entry = inner
+            .state
+            .entry(id)
+            .cloned()
+            .ok_or(PluginHostError::NotInstalled)?;
+        let previous = entry
+            .previous
+            .clone()
+            .ok_or(PluginHostError::NotInstalled)?;
+        self.check_installed(&inner, id, &previous)?;
+        let mut next = inner.state.clone();
+        if let Some(entry) = next.entry_mut(id) {
+            entry.active = previous;
+            entry.previous = None;
+        }
+        self.save(&next).map_err(|_| PluginHostError::Storage)?;
+        inner.state = next;
+        Self::stop(&mut inner, id);
+        let _ = fs::remove_dir_all(self.version_folder(id, &entry.active));
+        self.restart(&mut inner, id);
+        let entry = inner
+            .state
+            .entry(id)
+            .cloned()
+            .ok_or(PluginHostError::Storage)?;
+        self.describe(&inner, &entry)
+            .ok_or(PluginHostError::Damaged)
+    }
+
+    fn uninstall(&self, id: &PluginId, delete_data: bool) -> Result<(), PluginHostError> {
+        let mut inner = self.lock();
+        if inner.state.entry(id).is_none() {
+            return Err(PluginHostError::NotInstalled);
+        }
+        Self::stop(&mut inner, id);
+        let mut next = inner.state.clone();
+        next.plugins.retain(|entry| entry.id != *id);
+        self.save(&next).map_err(|_| PluginHostError::Storage)?;
+        inner.state = next;
+        let _ = fs::remove_dir_all(self.plugin_folder(id));
+        if delete_data {
+            let _ = fs::remove_dir_all(self.data_folder(id));
+        }
+        Ok(())
+    }
+}
+
+/// Write `bytes` to `path` through a temporary file renamed over it.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temporary = path.with_extension("new");
+    fs::write(&temporary, bytes)?;
+    fs::rename(&temporary, path)
+}
+
+#[cfg(test)]
+mod tests;

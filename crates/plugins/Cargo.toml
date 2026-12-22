@@ -26,6 +26,10 @@ tracing.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# SHA-256 of package files and Ed25519 signatures of manifests and of the
+# registry index (ADR-0064, ADR-0233). Already a dependency of
+# `openrecord-updates` and of rustls; no new crate.
+ring = "0.17"
 
 [lints]
 workspace = true

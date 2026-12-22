@@ -25,6 +25,12 @@
 //! example plugin process (`src/bin/example_plugin.rs`) is what the tests
 //! start.
 //!
+//! Packages (ADR-0233): a [`package`] folder is checked against its
+//! [`signature`], the user's [`trust`] store and the [`registry`] index,
+//! and the [`host::PackageHost`] installs, updates, rolls back,
+//! uninstalls and starts plugins behind the application's plugin host
+//! port.
+//!
 //! See `TASK.md` section 12.
 
 #![forbid(unsafe_code)]
@@ -32,12 +38,19 @@
 
 pub mod compatibility;
 pub mod gate;
+pub mod host;
 pub mod lifecycle;
 pub mod manifest;
+pub mod package;
 pub mod process;
 pub mod protocol;
 pub mod quota;
+pub mod registry;
+#[cfg(test)]
+mod scratch;
+pub mod signature;
 pub mod supervisor;
+pub mod trust;
 
 /// Placeholder for the plugin host.
 #[derive(Debug, Default)]
