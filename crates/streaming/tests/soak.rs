@@ -84,9 +84,14 @@ const GOP: i64 = 15;
 /// queues of a few hundred packets are allowed between the stages.
 const MEMORY_SLACK: u64 = 32 * 1024 * 1024;
 
-/// Handles (or descriptors) the process may gain once warm: a thread or a
-/// socket that the system closes a little later than the test looks.
+/// Handles (or descriptors) the steady run may gain once warm: a thread
+/// or a socket that the system closes a little later than the test looks.
 const HANDLE_SLACK: u64 = 12;
+
+/// Handles the leak run may gain over all its cycles once warm: a handle
+/// lost per cycle shows within a few cycles, and the run waits for each
+/// server session to end before it reads.
+const CYCLE_HANDLE_SLACK: u64 = 4;
 
 const CANVAS: CanvasFormat = CanvasFormat {
     width: 1280,
@@ -510,14 +515,16 @@ fn check_bounded(what: &str, series: &[u64], warm: usize, slack: u64) -> Result<
     }
 }
 
-/// Check the readings that the system gave; print the ones it did not.
-fn check_readings(readings: &[Reading], warm: usize) {
+/// Check the readings that the system gave, memory within
+/// [`MEMORY_SLACK`] and handles within `handle_slack`; print the ones it
+/// did not give.
+fn check_readings(readings: &[Reading], warm: usize, handle_slack: u64) {
     let mut failures = Vec::new();
     let memory: Vec<u64> = readings.iter().filter_map(|r| r.memory).collect();
     let handles: Vec<u64> = readings.iter().filter_map(|r| r.handles).collect();
     for (what, series, slack) in [
         ("process memory (bytes)", memory, MEMORY_SLACK),
-        ("open handles", handles, HANDLE_SLACK),
+        ("open handles", handles, handle_slack),
     ] {
         if series.len() < readings.len() {
             println!(
@@ -723,6 +730,9 @@ fn the_bound_check_passes_a_flat_series_and_fails_a_leaking_one() {
     // A spike counts as much as a trend.
     let spike = [10, 10, 10, 10, 80, 10];
     assert!(check_bounded("spike", &spike, 2, 20).is_err());
+    // One handle lost per cycle over the CI leak run's 12 cycles.
+    let one_per_cycle: Vec<u64> = (0..12).map(|i| 180 + i).collect();
+    assert!(check_bounded("one per cycle", &one_per_cycle, 2, CYCLE_HANDLE_SLACK).is_err());
     // Too few readings to say anything is an error, not a pass.
     assert!(check_bounded("short", &[1, 2], 2, 10).is_err());
     assert!(check_bounded("none", &[], 0, 10).is_err());
@@ -755,7 +765,7 @@ fn steady_run(duration: Duration) {
     );
     // Five seconds to warm up: queues filled, threads started, the
     // allocator's pools made.
-    check_readings(&readings, 5);
+    check_readings(&readings, 5, HANDLE_SLACK);
 }
 
 #[test]
@@ -778,14 +788,17 @@ fn cycles(count: u64) {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let monitor = SystemResourceMonitor::new();
     let _ = monitor.sample();
-    // One service, one set of outputs and one server for every cycle, as
-    // the app keeps them while it runs.
-    let rig = Rig::new(1);
+    // One service and one set of outputs for every cycle, as the app keeps
+    // them while it runs. The server is new each cycle: a server keeps a
+    // few kilobytes of each session (handshake, commands), which would
+    // count as the app's.
+    let mut rig = Rig::new(1);
     let mut readings = Vec::new();
     for _ in 0..count {
         rig.start();
         rig.feed(20, |_| {});
         rig.stop_and_check();
+        rig.servers = vec![counting_server()];
         readings.push(read(&monitor));
     }
     println!(
@@ -793,7 +806,7 @@ fn cycles(count: u64) {
         readings.len()
     );
     // Two cycles to warm up.
-    check_readings(&readings, 2);
+    check_readings(&readings, 2, CYCLE_HANDLE_SLACK);
 }
 
 #[test]
