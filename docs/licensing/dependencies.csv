@@ -82,7 +82,7 @@ calloop-wayland-source,0.4.2,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 cast,0.3.0,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,criterion criterion-plot,no
 cbc,0.2.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
 cbindgen,0.28.0,MPL-2.0,build-native-host,-,-,-,-,build-native-host,build-native-host,gpui_platform_apple,yes
-cc,1.14.0,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform ring rustls rustls-platform-verifier ureq,yes
+cc,1.14.0,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform opus2 ring rustls rustls-platform-verifier ureq,yes
 cfg-if,1.0.5,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,crc32fast gpui gpui_platform image rav1e resvg ring rustls rustls-platform-verifier tracing-subscriber ureq zbus-secret-service-keyring-store,yes
 cfg_aliases,0.2.2,MIT,build,not-built,not-built,build,build,not-built,not-built,gpui_platform,yes
 chacha20,0.10.2,MIT OR Apache-2.0,dev,dev,dev,dev,dev,dev,dev,gpui,yes
@@ -93,6 +93,7 @@ cipher,0.5.2,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-s
 clap,4.6.7,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,criterion,no
 clap_builder,4.6.7,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,clap,no
 clap_lex,1.1.1,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,clap_builder,no
+cmake,0.1.58,MIT OR Apache-2.0,build,build,build,build,build,build,build,opus2,yes
 cmov,0.5.4,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
 codespan-reporting,0.13.1,Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
 color_quant,1.1.0,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image resvg,yes
@@ -160,7 +161,7 @@ fastrand,2.5.0,Apache-2.0 OR MIT,linked,dev,dev,linked,linked,build-native-host,
 fax,0.2.7,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
 fdeflate,0.3.7,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image resvg,yes
 filedescriptor,0.8.3,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
-find-msvc-tools,0.1.18,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform ring rustls rustls-platform-verifier ureq,yes
+find-msvc-tools,0.1.18,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform opus2 ring rustls rustls-platform-verifier ureq,yes
 fixedbitset,0.5.9,MIT OR Apache-2.0,dev,dev,dev,dev,dev,dev,dev,gpui,yes
 flate2,1.1.11,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image resvg,yes
 float-cmp,0.9.0,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform resvg,yes
@@ -271,6 +272,7 @@ lebe,0.5.3,BSD-3-Clause,linked,linked,linked,linked,linked,linked,linked,gpui gp
 libc,0.2.191,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,apple-native-keyring-store dirs fs4 gpui gpui_platform libc rav1e resvg ring rustls rustls-platform-verifier ureq zbus-secret-service-keyring-store,yes
 libloading,0.8.9,ISC,linked,-,-,linked,linked,-,-,gpui_platform,yes
 libm,0.2.16,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image rav1e rubato zbus-secret-service-keyring-store,yes
+libopus_sys,0.3.3,MIT,linked,linked,linked,linked,linked,linked,linked,opus2,yes
 linebender_resource_handle,0.1.1,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 link-section,0.19.4,Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
 linktime-proc-macro,0.2.3,Apache-2.0 OR MIT,proc-macro,-,-,-,-,proc-macro,proc-macro,gpui_platform,yes
@@ -350,6 +352,7 @@ oorandom,11.1.5,MIT,not-built,not-built,not-built,not-built,not-built,not-built,
 open,5.4.5,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 openssl-probe,0.2.2,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,rustls-platform-verifier ureq,yes
 option-ext,0.2.0,MPL-2.0,linked,linked,linked,linked,linked,linked,linked,dirs gpui_platform,yes
+opus2,0.4.0,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,linked,opus2,yes
 ordered-float,5.5.1,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
 ordered-stream,0.2.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
 page_size,0.6.0,MIT/Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,criterion,no
@@ -375,7 +378,7 @@ pin-project,1.2.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,li
 pin-project-internal,1.2.0,Apache-2.0 OR MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
 pin-project-lite,0.2.19,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,futures gpui gpui_platform tracing tracing-subscriber zbus-secret-service-keyring-store,yes
 piper,0.2.5,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
-pkg-config,0.3.34,MIT OR Apache-2.0,build,-,-,build,build,-,-,gpui_platform,yes
+pkg-config,0.3.34,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui_platform opus2,yes
 plotters,0.3.7,MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,criterion,no
 plotters-backend,0.3.7,MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,plotters plotters-svg,no
 plotters-svg,0.3.7,MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,plotters,no
@@ -469,7 +472,7 @@ serde_urlencoded,0.7.1,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,
 sha1_smol,1.0.1,BSD-3-Clause,linked,linked,linked,linked,linked,not-built,not-built,gpui gpui_platform zbus-secret-service-keyring-store,yes
 sha2,0.11.3,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
 sharded-slab,0.1.7,MIT,linked,linked,linked,linked,linked,linked,linked,tracing-subscriber,yes
-shlex,2.0.1,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform ring rustls rustls-platform-verifier ureq,yes
+shlex,2.0.1,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform opus2 ring rustls rustls-platform-verifier ureq,yes
 signal-hook-registry,1.4.9,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
 simd-adler32,0.3.10,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image resvg,yes
 simd_helpers,0.1.1,MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,rav1e,yes

@@ -4,11 +4,12 @@
 //! `openrecord_application::ports::encoding` with the Windows Media
 //! Foundation AAC-LC encoder ([`MfAacEncoder`], backend
 //! [`MF_AAC_BACKEND`]) and offers its decoder ([`MfAacDecoder`]) to check
-//! encoded streams, and with two portable encoders written in Rust: FLAC
+//! encoded streams, with Opus through libopus ([`opus::OpusEncoder`],
+//! ADR-0310), and with two portable encoders written in Rust: FLAC
 //! ([`flac::FlacEncoder`], 16 or 24 bits) and raw PCM
 //! ([`lpcm::PcmEncoder`], signed 16 or 24-bit or 32-bit float, little
-//! endian). Opus is deferred (ADR-0022). Off Windows,
-//! [`AudioCodecRegistry`] reports the FLAC and PCM backends only.
+//! endian). Off Windows, [`AudioCodecRegistry`] reports the Opus, FLAC
+//! and PCM backends only.
 //!
 //! The pieces that do not touch the operating system are portable and
 //! public: [`asc`] reads and writes `AudioSpecificConfig` records and
@@ -31,6 +32,7 @@ pub mod flac;
 pub mod lpcm;
 #[cfg(windows)]
 mod mf;
+pub mod opus;
 pub mod pcm;
 pub mod stems;
 
@@ -45,6 +47,7 @@ use openrecord_application::ports::encoding::{
 
 use crate::flac::{FlacDepth, FlacEncoder};
 use crate::lpcm::{PcmEncoder, PcmFormat};
+use crate::opus::{OpusEncoder, OPUS_BACKEND, OPUS_FRAME_SAMPLES};
 
 #[cfg(windows)]
 pub use mf::{MfAacDecoder, MfAacEncoder};
@@ -147,11 +150,11 @@ impl AudioCodecRegistry {
         None
     }
 
-    /// The FLAC and PCM backends, written in Rust and present on every
-    /// host: FLAC at 16 then 24 bits, then PCM as signed 16-bit, signed
-    /// 24-bit and 32-bit float.
+    /// The backends present on every host: Opus, then FLAC at 16 and 24
+    /// bits, then PCM as signed 16-bit, signed 24-bit and 32-bit float.
     #[must_use]
     pub fn software_descriptors() -> Vec<BackendDescriptor> {
+        let opus = software_descriptor(OPUS_BACKEND, "Opus (libopus)".into(), AudioCodec::Opus);
         let flac = FlacDepth::ALL.into_iter().map(|depth| {
             software_descriptor(
                 depth.backend_id(),
@@ -171,7 +174,7 @@ impl AudioCodecRegistry {
                 AudioCodec::Pcm,
             )
         });
-        flac.chain(pcm).collect()
+        std::iter::once(opus).chain(flac).chain(pcm).collect()
     }
 
     /// The backend that encodes `codec` (FLAC or PCM) in samples of
@@ -198,6 +201,19 @@ impl AudioCodecRegistry {
                     )
                 }),
             _ => None,
+        }
+    }
+
+    /// The backend that encodes a recorded track that is not AAC, and the
+    /// samples per channel of its packets: Opus (ADR-0310), whatever
+    /// `bits` says, in packets of [`OPUS_FRAME_SAMPLES`], and what
+    /// [`lossless_backend`](Self::lossless_backend) gives for FLAC and
+    /// PCM.
+    #[must_use]
+    pub fn track_backend(codec: AudioCodec, bits: u32) -> Option<(BackendId, u32)> {
+        match codec {
+            AudioCodec::Opus => Some((BackendId::new(OPUS_BACKEND), OPUS_FRAME_SAMPLES)),
+            _ => Self::lossless_backend(codec, bits),
         }
     }
 }
@@ -244,6 +260,9 @@ impl EncodingPort for AudioCodecRegistry {
         backend: &BackendId,
         config: AudioEncoderConfig,
     ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError> {
+        if backend.as_str() == OPUS_BACKEND {
+            return Ok(Box::new(OpusEncoder::open(config)?));
+        }
         if let Some(depth) = FlacDepth::from_backend_id(backend.as_str()) {
             return Ok(Box::new(FlacEncoder::open(config, depth)?));
         }
@@ -329,11 +348,12 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_opens_flac_and_pcm_everywhere() {
+    fn the_registry_opens_opus_flac_and_pcm_everywhere() {
         let registry = AudioCodecRegistry::new();
         let described = block_on(registry.describe_backends()).unwrap();
         let ids: Vec<&str> = described.iter().map(|d| d.id.as_str()).collect();
         let software = [
+            OPUS_BACKEND,
             flac::FLAC_S16_BACKEND,
             flac::FLAC_S24_BACKEND,
             lpcm::PCM_S16LE_BACKEND,
@@ -344,12 +364,13 @@ mod tests {
         for (id, codec) in [
             (flac::FLAC_S24_BACKEND, AudioCodec::Flac),
             (lpcm::PCM_F32LE_BACKEND, AudioCodec::Pcm),
+            (OPUS_BACKEND, AudioCodec::Opus),
         ] {
             let config = AudioEncoderConfig {
                 codec,
                 sample_rate: 48_000,
                 channels: 2,
-                bitrate_kbps: 0,
+                bitrate_kbps: 160,
             };
             let encoder = block_on(registry.open_audio_encoder(&BackendId::new(id), config));
             assert_eq!(encoder.unwrap().config().codec, codec);
@@ -423,6 +444,16 @@ mod tests {
             AudioCodecRegistry::lossless_backend(AudioCodec::Opus, 16),
             None
         );
+        // The backends of recorded tracks add Opus to them.
+        assert_eq!(
+            AudioCodecRegistry::track_backend(AudioCodec::Opus, 0),
+            Some((BackendId::new(OPUS_BACKEND), OPUS_FRAME_SAMPLES))
+        );
+        assert_eq!(
+            AudioCodecRegistry::track_backend(AudioCodec::Flac, 16),
+            AudioCodecRegistry::lossless_backend(AudioCodec::Flac, 16)
+        );
+        assert_eq!(AudioCodecRegistry::track_backend(AudioCodec::Aac, 0), None);
     }
 
     /// Poll a future that never waits (the registry's do not).

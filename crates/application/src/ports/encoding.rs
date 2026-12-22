@@ -361,6 +361,38 @@ pub struct EncodedPacket {
     pub is_keyframe: bool,
 }
 
+impl EncodedPacket {
+    /// The end mark of an audio stream (ADR-0310): the packet that
+    /// follows, whose decoding time is `last`, is the stream's last one,
+    /// and what it decodes past `end` is padding the encoder added.
+    ///
+    /// It carries no payload, and a decoding time one tick before the
+    /// packet it announces, so a stream with a mark keeps its times in
+    /// order. An encoder whose padding containers can leave out sends
+    /// one; muxers read it with [`audio_end_at`](Self::audio_end_at) and
+    /// never store it.
+    #[must_use]
+    pub fn audio_end(last: Timestamp, end: Timestamp) -> Self {
+        Self {
+            video_codec: None,
+            framing: PacketFraming::Raw,
+            data: Bytes::new(),
+            pts: end,
+            dts: Timestamp {
+                ticks: last.ticks - 1,
+                ..last
+            },
+            is_keyframe: true,
+        }
+    }
+
+    /// Where the audio ends, when this is an [end mark](Self::audio_end).
+    #[must_use]
+    pub fn audio_end_at(&self) -> Option<Timestamp> {
+        (self.video_codec.is_none() && self.data.is_empty()).then_some(self.pts)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------

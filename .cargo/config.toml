@@ -1,0 +1,7 @@
+# Build settings every checkout needs. Personal ones go in the
+# `config.toml` of your Cargo home.
+
+[env]
+# libopus is built by CMake, with the program's own C runtime (ADR-0310).
+CMAKE_TOOLCHAIN_FILE_x86_64-pc-windows-msvc = { value = "tools/cmake/msvc-runtime.cmake", relative = true }
+CMAKE_TOOLCHAIN_FILE_aarch64-pc-windows-msvc = { value = "tools/cmake/msvc-runtime.cmake", relative = true }

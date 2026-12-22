@@ -29,9 +29,9 @@ the project licence. Crate licences are in
 
 - **What the application produces today:** video in H.264 from the NVIDIA
   encoder when one is present, otherwise in AV1 from rav1e; audio in
-  AAC-LC from Windows, or in FLAC or PCM from Open Record's own code. It
-  records to files and streams to destinations. HEVC is implemented and
-  not selectable; Opus, VP8 and VP9 have no encoder.
+  AAC-LC from Windows, in Opus from libopus, or in FLAC or PCM from Open
+  Record's own code. It records to files and streams to destinations. HEVC
+  is implemented and not selectable; VP8 and VP9 have no encoder.
 - **H.264 and HEVC are covered by patent pools** (Via LA for AVC; Access
   Advance for HEVC, which also took over Via LA's HEVC programme). Their
   royalties attach to end products; Via LA's AVC terms also cover some
@@ -49,9 +49,11 @@ the project licence. Crate licences are in
   in every stream. Via LA's AAC programme charges for encoder products
   and nothing for content.
 - **FLAC and PCM** are written by Open Record's own encoder; the FLAC
-  project describes its format as unencumbered by patents. **Opus, VP8
-  and VP9** are names in the ports only; MP3 is absent. Lossy WebP images,
-  which are VP8 key frames, are decoded when a user adds a still image.
+  project describes its format as unencumbered by patents. **Opus** is
+  encoded by libopus, linked into the program (ADR-0310): BSD-3-Clause,
+  with royalty-free patent licences. **VP8 and VP9** are names in the
+  ports only; MP3 is absent. Lossy WebP images, which are VP8 key frames,
+  are decoded when a user adds a still image.
 - **Nothing is redistributed:** NVENC, AMF and Intel runtimes come with
   the drivers and Media Foundation with Windows (ADR-0062). Windows N
   editions lack Media Foundation until the user installs the Media
@@ -87,7 +89,7 @@ Three levels, from the code on 2026-12-22:
    `crates/nvenc`, and H.264 and HEVC through a hardware encoder of the
    system or Microsoft's own (`crates/encoding/src/media_foundation.rs`,
    ADR-0237): the application selects none of them.
-3. **Named only.** VP8, VP9 and Opus are in the ports' enums and accepted
+3. **Named only.** VP8 and VP9 are in the ports' enums and accepted
    by the muxers; Open Record has no encoder for them. MP3 appears
    nowhere.
 
@@ -106,7 +108,7 @@ these formats is produced.
 | AV1 | AOMedia Patent License 1.0 (royalty-free, with conditions); Sisvel AV1 pool for consumer products | shipped: rav1e | AOMedia licensors to each licensee directly; Sisvel's scope for software not stated |
 | VP8 / VP9 | Google's additional IP rights grant for its own WebM code; Sisvel VP9 pool for consumer products | VP8 key frames decoded for lossy WebP stills; no VP8 or VP9 video | not established for `image-webp` |
 | AAC | Via LA AAC programme: encoder and decoder products; no fees on content | shipped: Media Foundation, recordings and streams | Media Foundation is part of Windows; Microsoft's terms not read |
-| Opus | royalty-free licences from Xiph.Org, Broadcom and Microsoft/Skype, with conditions | name only | nothing ships |
+| Opus | royalty-free licences from Xiph.Org, Broadcom and Microsoft/Skype, with conditions | shipped: libopus, recordings | the licensors to each user directly, by the notices in its `COPYING` |
 | FLAC | the project describes the format as unencumbered by patents | shipped: Open Record's own encoder, Matroska recordings | not applicable |
 | PCM | none looked up | shipped: Matroska recordings, stem export | not applicable |
 | MP3 | Fraunhofer ended its MP3 licensing programme on 23 April 2017 | absent | not applicable |
@@ -233,7 +235,12 @@ these formats is produced.
   2012 has its own conditions. The page lists IPR disclosures from
   Qualcomm, Huawei, Orange and Ericsson and reports that external counsel
   advised Opus can be implemented without them. The `opusinfo` tool is
-  GPLv2. The owner allowed Opus as a dependency on 2026-12-22.
+  GPLv2 and is not used. The owner allowed Opus as a dependency on
+  2026-12-22: since ADR-0310 the program links libopus, built from the
+  sources in the `libopus_sys` crate. THIRD-PARTY-NOTICES.html, in every
+  package, reproduces its `COPYING`: the copyright notice, the conditions,
+  the disclaimer and the three patent licences it names (IETF IPR 1524,
+  1526 and 1914).
 - **FLAC** (xiph.org/flac): described as non-proprietary and
   "unencumbered by patents"; the format is RFC 9639 (December 2024). Open
   Record's encoder is its own code (ADR-0080, ADR-0226).

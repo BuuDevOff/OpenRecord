@@ -60,6 +60,7 @@ jobs:
           done
           sudo apt-get install -y --no-install-recommends \
             build-essential \
+            cmake \
             libfontconfig-dev \
             libwayland-dev \
             libx11-xcb-dev \

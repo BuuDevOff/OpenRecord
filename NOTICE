@@ -79,6 +79,14 @@ their copyrights are acknowledged:
   GPL-licensed Zed source is copied, translated or adapted into this
   repository, and the Zed editor is not a runtime dependency.
 
+- libopus — Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
+  Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark
+  Borgerding, Erik de Castro Lopo, Mozilla, Amazon, licensed under
+  BSD-3-Clause. Upstream: https://opus-codec.org . Linked into Open Record
+  through the crates `opus2` 0.4 (MIT OR Apache-2.0) and `libopus_sys` 0.3
+  (MIT), which carry its sources (ADR-0310). It encodes the tracks
+  recorded in Opus.
+
 - OBS Studio — Copyright (c) OBS Project contributors, licensed under
   GPL-2.0-or-later. See https://github.com/obsproject/obs-studio .
   OBS is referenced in documentation as a behavioral reference ONLY. No

@@ -223,8 +223,10 @@ Where Open Record is heading; these are aims, not features of today's build:
 - Rust through [rustup](https://rustup.rs). [`rust-toolchain.toml`](rust-toolchain.toml)
   pins Rust 1.100.1 (GPUI 0.3.0 needs it) with rustfmt and clippy; rustup
   installs it on the first `cargo` command.
+- [CMake](https://cmake.org) 3.16 or later on the `PATH`, which builds the
+  bundled Opus encoder.
 - Linux only, the system packages CI installs to build GPUI and run the
-  tests: `build-essential libfontconfig-dev libwayland-dev libx11-xcb-dev
+  tests: `build-essential cmake libfontconfig-dev libwayland-dev libx11-xcb-dev
   libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev
   pkg-config`. CI also installs `ffmpeg`, used by tests that decode the
   files Open Record writes.

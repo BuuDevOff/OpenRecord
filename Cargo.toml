@@ -88,6 +88,15 @@ rtrb = "0.4"
 # Adjustable-ratio sinc resampler for audio sources (ADR-0019). The FFT
 # resampler is not used, so the default `fft_resampler` feature is off.
 rubato = { version = "5.1", default-features = false }
+# Opus audio encoding (ADR-0310): safe bindings to libopus, whose C
+# sources come with the crate and are built with CMake (`bundled`), so no
+# system library is looked for, and linked statically. On Windows
+# `.cargo/config.toml` gives it the program's C runtime.
+opus2 = { version = "0.4", default-features = false, features = [
+    "backend-libopus",
+    "bundled",
+    "static",
+] }
 # Still-image decoding for image sources and the preview's frames handed to
 # GPUI (ADR-0028). Already in the build through GPUI; each crate lists the
 # formats it decodes.

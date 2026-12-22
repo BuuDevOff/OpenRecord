@@ -36,7 +36,11 @@ version.
 
 On Windows the MSVC toolchain (`x86_64-pc-windows-msvc`) is used, with
 the Visual Studio C++ build tools that rustup asks for (a few
-dependencies compile C code). The Windows APIs come from the `windows`
+dependencies compile C code). [CMake](https://cmake.org) 3.16 or later must
+be on the `PATH` on every system: it builds the bundled libopus
+([ADR-0310](../adr/0310-opus-encoder-and-opus-tracks.md)). The Visual Studio
+installer offers it with the C++ tools; on Linux it is the `cmake` package
+and on macOS `brew install cmake`. The Windows APIs come from the `windows`
 crate; no FFmpeg or CUDA installation is linked, and NVENC is loaded
 from the NVIDIA driver at run time. rav1e is built without its assembly
 (`asm` feature off in `crates/encoding/Cargo.toml`), so `nasm` is not

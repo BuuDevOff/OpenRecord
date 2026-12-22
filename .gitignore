@@ -17,7 +17,8 @@ Cargo.lock.bak
 *.userosscache
 *.sln.docstates
 .rustc_info.json
-.cargo/
+.cargo/*
+!.cargo/config.toml
 
 # AI assistants and coding agents (local-only configuration, caches, sessions)
 /.claude
