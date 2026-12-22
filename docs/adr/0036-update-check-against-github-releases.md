@@ -75,7 +75,10 @@ Constraints that shaped the choice:
   notice offers Update. The checksums are read first; the installer is
   streamed into `%TEMP%\OpenRecord-update\<name>.part` (at most 1 GiB)
   while its SHA-256 is computed, removed if it does not match, renamed
-  otherwise, and started with
+  otherwise. The installers and partial downloads of earlier updates are
+  removed first; an installer already there, kept when a recording held
+  the update back, is hashed again and used while it matches. It is
+  started with
   `/SILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1`. Open Record then
   quits. The installer closes what is left of it, installs, and, given
   `/RELAUNCH=1`, opens it again as the user who started the installer

@@ -60,7 +60,9 @@ impl DownloadingInstaller {
     }
 
     /// Download the installer of `package` and check it. Returns the
-    /// checked file; nothing is left behind when the check fails.
+    /// checked file; nothing is left behind when the check fails. Files of
+    /// earlier updates are removed, and an installer that was already
+    /// downloaded is used when it still matches.
     fn download_checked(&self, package: &UpdatePackage) -> Result<PathBuf, String> {
         let name = &package.installer.name;
         if !is_plain_file_name(name) {
@@ -85,8 +87,12 @@ impl DownloadingInstaller {
         // where it is.
         fs::create_dir_all(&self.folder)
             .map_err(|error| format!("cannot create the download folder: {error}"))?;
+        self.remove_others(name);
         let part = self.folder.join(format!("{name}.part"));
         let checked = self.folder.join(name);
+        if sha256_of_file(&checked).is_ok_and(|digest| digest == expected) {
+            return Ok(checked);
+        }
         let digest = self
             .download(&package.installer.url, &part)
             .inspect_err(|_| {
@@ -101,6 +107,21 @@ impl DownloadingInstaller {
         }
         fs::rename(&part, &checked).map_err(|error| format!("cannot keep {name}: {error}"))?;
         Ok(checked)
+    }
+
+    /// Remove the installers of other releases and what is left of
+    /// downloads that were cut short. A file that cannot be removed stays
+    /// until the next update.
+    fn remove_others(&self, name: &str) {
+        let Ok(entries) = fs::read_dir(&self.folder) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let file = entry.file_name();
+            if file != *name && file.to_str().is_some_and(is_release_file) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
     }
 
     /// Stream `url` into `path` and return its SHA-256.
@@ -146,6 +167,30 @@ impl UpdateInstaller for DownloadingInstaller {
             ApplicationError::Adapter(format!("cannot start the installer: {error}"))
         })
     }
+}
+
+/// The SHA-256 of a file.
+fn sha256_of_file(path: &Path) -> io::Result<[u8; 32]> {
+    let mut file = File::open(path)?;
+    let mut context = Context::new(&SHA256);
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        context.update(&buffer[..read]);
+    }
+    let mut digest = [0_u8; 32];
+    digest.copy_from_slice(context.finish().as_ref());
+    Ok(digest)
+}
+
+/// Whether `name` is an installer this adapter downloads, whole or in
+/// part.
+fn is_release_file(name: &str) -> bool {
+    name.starts_with("OpenRecord-")
+        && (name.ends_with("-setup.exe") || name.ends_with("-setup.exe.part"))
 }
 
 /// A name the release workflow gives its files: letters, digits, `.`, `-`
@@ -267,6 +312,67 @@ mod tests {
         assert_eq!(*f.started.lock().unwrap(), Vec::<PathBuf>::new());
         f.installer.launch(&checked).unwrap();
         assert_eq!(*f.started.lock().unwrap(), vec![f.folder.join(NAME)]);
+    }
+
+    #[test]
+    fn the_files_of_earlier_updates_are_removed_and_nothing_else() {
+        let setup = b"setup";
+        let sums = format!("{}  {NAME}\n", sha256_hex(setup));
+        let f = fixture(
+            "earlier",
+            vec![
+                Reply::ok("/SHA256SUMS.txt", sums.as_bytes()),
+                Reply::ok("/setup.exe", setup),
+            ],
+        );
+        fs::create_dir_all(&f.folder).unwrap();
+        for earlier in [
+            "OpenRecord-0.1.0-windows-x64-setup.exe",
+            "OpenRecord-0.1.5-windows-x64-setup.exe.part",
+            "someone-elses-file.txt",
+        ] {
+            fs::write(f.folder.join(earlier), b"earlier").unwrap();
+        }
+        f.installer
+            .prepare(&package(&f.server, "/setup.exe"))
+            .unwrap();
+        let mut left: Vec<String> = fs::read_dir(&f.folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, [NAME, "someone-elses-file.txt"]);
+    }
+
+    /// A recording that started during the download holds the installer
+    /// back: the next Update uses the file, once it is checked again.
+    #[test]
+    fn an_installer_kept_from_a_refused_update_is_used_only_while_it_matches() {
+        let setup = b"setup";
+        let sums = format!("{}  {NAME}\n", sha256_hex(setup));
+        let f = fixture(
+            "kept",
+            vec![
+                Reply::ok("/SHA256SUMS.txt", sums.as_bytes()),
+                Reply::ok("/setup.exe", setup),
+            ],
+        );
+        let package = package(&f.server, "/setup.exe");
+        let downloads = || {
+            f.server
+                .requests()
+                .iter()
+                .filter(|head| head.contains("/setup.exe"))
+                .count()
+        };
+        let first = f.installer.prepare(&package).unwrap();
+        assert_eq!(f.installer.prepare(&package).unwrap(), first);
+        assert_eq!(downloads(), 1, "the checked file is used again");
+
+        fs::write(&first.path, b"swapped").unwrap();
+        f.installer.prepare(&package).unwrap();
+        assert_eq!(downloads(), 2, "a file that changed is replaced");
+        assert_eq!(fs::read(&first.path).unwrap(), setup);
     }
 
     #[test]
