@@ -542,3 +542,32 @@ encoders), `openrecord-capture`, `openrecord-compositor`,
 audit") and `openrecord-ui`, the NVENC and live tests of
 `openrecord-tests`, the OS credential store, and anything on a real
 platform, device, disk or screen.
+
+## Closed in cross-section round 12 (list A of sections 7 to 9)
+
+Written after this audit, from the list A entries of
+`docs/progress/release-review.md` for sections 7, 8 and 9. The lists
+above are not rewritten; these entries say what changed.
+
+- **9.6** Settings page for the upload and the relay: Settings >
+  Destinations has an Upload and relay section over the `UploadService`
+  Go Live reads, handed to the views as `UiServices::upload` by the
+  composition root (`9cc36120`, `1c52ad0c`): the upload speed, and the
+  relay's URL, key, switch and removal, in English and French, found by
+  the Settings search. Tests: `views::settings::destinations::upload`
+  (`openrecord-ui`, headless) and `upload_tests` (`openrecord-desktop`,
+  one service for Settings and Go Live, kept in `upload.json`). Left:
+  a real relay (D); the section seen on screen.
+- **8.1f** split parts converted by the remux: the automatic remux now
+  converts the first file, then each part the recording created, in
+  order, as one job, and never a file whose name the recording found
+  taken (`ede11541`; ADR-0176 "Consequences"; desktop
+  `recording::auto_remux` tests). Left: the Mobile canvas and both
+  canvases (the canvas lane), NVENC split runs (D).
+- **7.5j** ffprobe checks of the program recorder's files: Matroska and
+  WebM recordings written on the program pipeline by the app's launcher
+  and stamped muxer are read by ffprobe and decoded by ffmpeg 9.1, every
+  picture counted, the creation time read (`8925600b`,
+  `recording::program_record_tests::ffprobe`). Classic MP4 and MOV were
+  checked the same way by `baf99422`. Left: NVENC files of each
+  container (D).
