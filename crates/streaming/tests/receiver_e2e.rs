@@ -8,6 +8,9 @@
 //!   real ingests use.
 //! - AV1 from rav1e over Enhanced RTMP: the only check of the enhanced
 //!   tags against a real demuxer.
+//! - H.264 with two silent AAC tracks to a Twitch destination: the second
+//!   track as Enhanced RTMP multitrack audio (ADR-0181), against FFmpeg's
+//!   FLV demuxer from 7.1 on (older ones are skipped).
 //!
 //! The ffmpeg tests need `ffmpeg` and `ffprobe`. They are mandatory when
 //! `OPENRECORD_REQUIRE_FFMPEG=1` (the Linux CI job), print a SKIPPED line
@@ -265,6 +268,25 @@ fn publish(
     packets: &[Timed],
     check: &mut dyn FnMut(),
 ) -> StreamReport {
+    publish_to(
+        PlatformId::custom(),
+        server_url,
+        key,
+        layout,
+        packets,
+        check,
+    )
+}
+
+/// [`publish`] to a destination of `platform`.
+fn publish_to(
+    platform: PlatformId,
+    server_url: String,
+    key: &str,
+    layout: StreamLayout,
+    packets: &[Timed],
+    check: &mut dyn FnMut(),
+) -> StreamReport {
     let service = StreamingService::new(
         Arc::new(RtmpTransport::new(config(TlsTrust::Platform))),
         StreamingConfig {
@@ -283,7 +305,7 @@ fn publish(
     let destination = DestinationId::from_raw(1);
     let target = PublishTarget {
         destination,
-        platform: PlatformId::custom(),
+        platform,
         protocol: Protocol::Rtmp,
         server_url,
         stream_key: Some(Secret::new(key)),
@@ -508,12 +530,28 @@ fn output(name: &str) -> PathBuf {
 /// Run ffmpeg as the receiver of `packets`, wait for it to write
 /// `file`, and return what ffprobe decodes in it.
 fn receive(file: &str, layout: StreamLayout, packets: &[Timed]) -> (StreamReport, ffmpeg::Probe) {
+    receive_from(PlatformId::custom(), file, layout, packets)
+}
+
+/// [`receive`] from a destination of `platform`, keeping every stream
+/// ffmpeg receives.
+fn receive_from(
+    platform: PlatformId,
+    file: &str,
+    layout: StreamLayout,
+    packets: &[Timed],
+) -> (StreamReport, ffmpeg::Probe) {
     let port = free_port();
     let key = random_key();
     let path = output(file);
-    let mut receiver =
-        ffmpeg::Receiver::listen(&format!("rtmp://127.0.0.1:{port}/live/{key}"), &path);
-    let report = publish(
+    let url = format!("rtmp://127.0.0.1:{port}/live/{key}");
+    let mut receiver = if platform == PlatformId::custom() {
+        ffmpeg::Receiver::listen(&url, &path)
+    } else {
+        ffmpeg::Receiver::listen_every_stream(&url, &path)
+    };
+    let report = publish_to(
+        platform,
         format!("rtmp://127.0.0.1:{port}/live"),
         &key,
         layout,
@@ -626,4 +664,105 @@ fn av1_published_to_ffmpeg_over_enhanced_rtmp_decodes_frame_for_frame() {
         "video only"
     );
     assert_duration(&probe.report, 1.0);
+}
+
+/// The second track of the multitrack test: silent AAC-LC at 44.1 kHz,
+/// told apart from the first (48 kHz) by its sample rate.
+const SECOND_SAMPLE_RATE: u32 = 44_100;
+
+/// AAC-LC, 44.1 kHz (index 4), mono: the record FFmpeg 9.1 wrote for
+/// the second track of its own two-track FLV file.
+const SECOND_AUDIO_SPECIFIC_CONFIG: [u8; 2] = [0x12, 0x08];
+
+/// [`h264_aac_packets`] with a second silent AAC track at 44.1 kHz, and
+/// its layout.
+fn two_track_stream() -> (StreamLayout, Vec<Timed>) {
+    let mut layout = h264_aac_layout();
+    layout.audio.push(AudioTrackInfo {
+        codec: AudioCodec::Aac,
+        sample_rate: SECOND_SAMPLE_RATE,
+        channels: aac::CHANNELS,
+        bitrate_kbps: 32,
+        decoder_config: Bytes::from_static(&SECOND_AUDIO_SPECIFIC_CONFIG),
+    });
+    let mut packets = h264_aac_packets();
+    let video_end_ticks = H264_FRAMES * SECOND_SAMPLE_RATE / 30;
+    for frame in 0..video_end_ticks.div_ceil(aac::SAMPLES_PER_FRAME) {
+        let ticks = frame * aac::SAMPLES_PER_FRAME;
+        let timestamp = Timestamp::new(i64::from(ticks), SECOND_SAMPLE_RATE);
+        packets.push(Timed {
+            at: at(ticks, SECOND_SAMPLE_RATE),
+            packet: StreamPacket::audio(
+                1,
+                EncodedPacket {
+                    video_codec: None,
+                    framing: PacketFraming::Raw,
+                    data: Bytes::from(aac::silent_frame()),
+                    pts: timestamp,
+                    dts: timestamp,
+                    is_keyframe: true,
+                },
+            ),
+        });
+    }
+    packets.sort_by_key(|timed| (timed.at, timed.packet.track != Track::Video));
+    (layout, packets)
+}
+
+#[test]
+fn two_aac_tracks_published_to_ffmpeg_as_multitrack_audio_decode_on_their_own() {
+    let test = "two_aac_tracks_published_to_ffmpeg_as_multitrack_audio_decode_on_their_own";
+    if !ffmpeg::available(test) {
+        return;
+    }
+    // FFmpeg's FLV demuxer reads Enhanced RTMP multitrack audio from 7.1
+    // on (ADR-0181); an older one keeps the first track alone.
+    match ffmpeg::version() {
+        Some(version) if version >= (7, 1) => {}
+        other => {
+            println!("SKIPPED {test}: ffmpeg {other:?} predates multitrack FLV (7.1)");
+            return;
+        }
+    }
+    let (layout, packets) = two_track_stream();
+    let first = u64::from(audio_frames());
+    let second = count(&packets, false) - first;
+    assert_eq!((first, second), (94, 87), "2 s of 1024-sample frames each");
+    let (report, probe) = receive_from(
+        PlatformId::new("twitch"),
+        "rtmp_e2e_multitrack_aac.mkv",
+        layout,
+        &packets,
+    );
+    let sent = report.destinations[0].counters;
+    assert_eq!(sent.video_frames_sent, u64::from(H264_FRAMES));
+    assert_eq!(sent.audio_packets_sent, first + second);
+
+    let video = ffmpeg::stream(&probe.report, "video");
+    assert_eq!(
+        ffmpeg::number(&video["nb_read_frames"]),
+        Some(f64::from(H264_FRAMES)),
+        "every picture decodes"
+    );
+    // One audio stream per track, each with its own sample rate and
+    // (but for the last, which may be cut) every frame of its track.
+    let audio = ffmpeg::streams(&probe.report, "audio");
+    assert_eq!(audio.len(), 2, "two audio streams in {}", probe.report);
+    for (rate, frames) in [(aac::SAMPLE_RATE, first), (SECOND_SAMPLE_RATE, second)] {
+        let track = audio
+            .iter()
+            .find(|stream| ffmpeg::number(&stream["sample_rate"]) == Some(f64::from(rate)))
+            .unwrap_or_else(|| panic!("no {rate} Hz stream in {}", probe.report));
+        assert_eq!(track["codec_name"], "aac");
+        assert_eq!(
+            ffmpeg::number(&track["channels"]),
+            Some(f64::from(aac::CHANNELS))
+        );
+        let decoded = ffmpeg::number(&track["nb_read_frames"]).expect("an audio frame count");
+        assert!(
+            decoded >= (frames - 1) as f64,
+            "{decoded} of {frames} frames of the {rate} Hz track decoded"
+        );
+    }
+    assert_duration(&probe.report, 2.0);
 }

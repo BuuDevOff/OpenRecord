@@ -86,14 +86,26 @@ pub struct Receiver {
 
 impl Receiver {
     /// Listen on `url` (`rtmp://127.0.0.1:<port>/<app>/<stream name>`)
-    /// and copy what arrives to `output`, which must not exist yet.
+    /// and copy what arrives to `output`, which must not exist yet:
+    /// ffmpeg's default choice, one video and one audio stream.
     pub fn listen(url: &str, output: &Path) -> Self {
+        Self::spawn(url, output, &[])
+    }
+
+    /// [`Self::listen`], copying every stream that arrives, each audio
+    /// track of a multitrack stream included (ADR-0181).
+    pub fn listen_every_stream(url: &str, output: &Path) -> Self {
+        Self::spawn(url, output, &["-map", "0"])
+    }
+
+    fn spawn(url: &str, output: &Path, output_options: &[&str]) -> Self {
         assert!(!output.exists(), "{} is left over", output.display());
         let mut child = Command::new("ffmpeg")
             .args(["-hide_banner", "-nostdin", "-y", "-loglevel", "warning"])
             // Input options: act as the server, and give up after 30 s
             // without a publisher (`timeout` is in seconds for RTMP).
             .args(["-listen", "1", "-timeout", "30", "-i", url])
+            .args(output_options)
             .args(["-c", "copy"])
             .arg(output)
             .stdin(Stdio::null())
@@ -194,14 +206,42 @@ pub fn probe(path: &Path) -> Probe {
     Probe { report, stderr }
 }
 
-/// The only stream of `codec_type` ("video" or "audio").
-pub fn stream<'a>(report: &'a serde_json::Value, codec_type: &str) -> &'a serde_json::Value {
-    let streams: Vec<&serde_json::Value> = report["streams"]
+/// The `(major, minor)` version `ffmpeg -version` prints on its first
+/// line ("ffmpeg version 7.1.1-..." or "ffmpeg version n7.1"), or `None`
+/// for a build without a release number.
+pub fn version() -> Option<(u32, u32)> {
+    let output = Command::new("ffmpeg")
+        .arg("-version")
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    parse_version(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_version(text: &str) -> Option<(u32, u32)> {
+    let word = text.lines().next()?.split_whitespace().nth(2)?;
+    let mut numbers = word
+        .trim_start_matches('n')
+        .split(|c: char| !c.is_ascii_digit())
+        .map(str::parse::<u32>);
+    let major = numbers.next()?.ok()?;
+    let minor = numbers.next().and_then(Result::ok).unwrap_or(0);
+    Some((major, minor))
+}
+
+/// Every stream of `codec_type` ("video" or "audio"), in file order.
+pub fn streams<'a>(report: &'a serde_json::Value, codec_type: &str) -> Vec<&'a serde_json::Value> {
+    report["streams"]
         .as_array()
         .expect("a streams array")
         .iter()
         .filter(|stream| stream["codec_type"] == codec_type)
-        .collect();
+        .collect()
+}
+
+/// The only stream of `codec_type` ("video" or "audio").
+pub fn stream<'a>(report: &'a serde_json::Value, codec_type: &str) -> &'a serde_json::Value {
+    let streams = streams(report, codec_type);
     assert_eq!(streams.len(), 1, "one {codec_type} stream in {report}");
     streams[0]
 }
@@ -237,6 +277,23 @@ mod tests {
     }
 
     #[test]
+    fn versions_are_read_from_the_first_line() {
+        let read = |line: &str| parse_version(&format!("{line}\nbuilt with gcc"));
+        assert_eq!(
+            read("ffmpeg version 9.1-full_build-www.gyan.dev Copyright"),
+            Some((9, 1))
+        );
+        assert_eq!(
+            read("ffmpeg version 6.1.1-3ubuntu5 Copyright"),
+            Some((6, 1))
+        );
+        assert_eq!(read("ffmpeg version n7.1 Copyright"), Some((7, 1)));
+        assert_eq!(read("ffmpeg version 8 Copyright"), Some((8, 0)));
+        assert_eq!(read("ffmpeg version N-118000-gabcdef Copyright"), None);
+        assert_eq!(parse_version(""), None);
+    }
+
+    #[test]
     fn streams_are_selected_by_type() {
         let report = serde_json::json!({"streams": [
             {"codec_type": "audio", "codec_name": "aac"},
@@ -244,5 +301,7 @@ mod tests {
         ]});
         assert_eq!(stream(&report, "video")["codec_name"], "h264");
         assert_eq!(stream(&report, "audio")["codec_name"], "aac");
+        assert_eq!(streams(&report, "audio").len(), 1);
+        assert_eq!(streams(&report, "data").len(), 0);
     }
 }
