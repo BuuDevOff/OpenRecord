@@ -34,7 +34,8 @@ use openrecord_application::ports::audio::{
 use openrecord_media_core::MediaClock;
 
 use crate::control::now_ns;
-use crate::files::reader::{RingEnds, Shared};
+use crate::files::follow::frame_at;
+use crate::files::reader::{Chunk, RingEnds, Shared};
 
 /// Packets per second of file audio: 10 ms packets.
 pub const PACKET_SECONDS_DIVISOR: u32 = 100;
@@ -92,6 +93,11 @@ pub struct Pacer {
     /// The epoch being played reached the end of a file that does not
     /// loop.
     finished: bool,
+    /// The chunk being played names its time.
+    timed: bool,
+    /// A chunk of a followed sound whose time has not come; its samples
+    /// are still in the ring.
+    waiting: Option<Chunk>,
     /// Frames of the next packet already in `buffer`.
     filled: usize,
     /// The next packet, interleaved.
@@ -147,6 +153,8 @@ impl Pacer {
             epoch: 0,
             chunk_left: 0,
             finished: false,
+            timed: false,
+            waiting: None,
             filled: 0,
             buffer: vec![0.0; packet_frames as usize * channels],
             ended: false,
@@ -173,6 +181,20 @@ impl Pacer {
         self.capture_time_ns(self.position + u64::from(self.packet_frames))
     }
 
+    /// The frame of the media clock the next packet starts at, which
+    /// chunks of a followed sound are placed on.
+    fn media_frame(&self) -> i64 {
+        let position = i64::try_from(self.position).unwrap_or(i64::MAX);
+        frame_at(self.start_ns, self.rate).saturating_add(position)
+    }
+
+    /// Whether a followed sound was read past the next packet: what is
+    /// not in the rings is silence, not late.
+    fn read_past(&self) -> bool {
+        let end = self.media_frame() + i64::from(self.packet_frames);
+        self.waiting.is_some() || self.shared.read_to.load(Ordering::Acquire) >= end
+    }
+
     /// Device position of the next packet.
     #[must_use]
     pub fn position(&self) -> u64 {
@@ -187,11 +209,16 @@ impl Pacer {
     }
 
     /// Move the timeline so the next packet is due at `now_ns`: what a
-    /// stream that fell far behind does instead of catching up.
+    /// stream that fell far behind does instead of catching up. What is
+    /// left of a followed sound's chunk is past.
     pub fn rebase(&mut self, now_ns: i64) {
         let behind = now_ns.saturating_sub(self.next_ready_ns());
         if behind > 0 {
             self.start_ns = self.start_ns.saturating_add(behind);
+            if self.timed {
+                self.discard(self.chunk_left);
+                self.chunk_left = 0;
+            }
         }
     }
 
@@ -224,6 +251,7 @@ impl Pacer {
         while self.filled < self.packet_frames as usize
             && (!self.finished || self.shared.looping.load(Ordering::Acquire))
             && !self.shared.failed.load(Ordering::Acquire)
+            && !self.read_past()
             && Instant::now() < deadline
         {
             if let Some(reader) = &self.reader {
@@ -232,6 +260,8 @@ impl Pacer {
             std::thread::sleep(Duration::from_micros(200));
             self.fill();
         }
+        // A chunk may have come between the last look and `read_past`.
+        self.fill();
     }
 
     /// Drop `frames` frames from the sample ring.
@@ -247,8 +277,8 @@ impl Pacer {
         let wanted = self.shared.epoch.load(Ordering::Acquire);
         if wanted > self.epoch {
             // A restart: what is left of the old epoch is dropped.
-            let left = self.chunk_left;
-            self.discard(left);
+            let waiting = self.waiting.take().map_or(0, |chunk| chunk.frames as usize);
+            self.discard(self.chunk_left + waiting);
             self.chunk_left = 0;
             self.epoch = wanted;
             self.finished = false;
@@ -256,7 +286,8 @@ impl Pacer {
         let frames = self.packet_frames as usize;
         while self.filled < frames {
             if self.chunk_left == 0 {
-                let Ok(chunk) = self.rings.chunks.pop() else {
+                let Some(chunk) = self.waiting.take().or_else(|| self.rings.chunks.pop().ok())
+                else {
                     break;
                 };
                 let chunk_frames = chunk.frames as usize;
@@ -276,6 +307,10 @@ impl Pacer {
                 // loop after its end was read, and goes on.
                 self.finished = false;
                 self.chunk_left = chunk_frames;
+                self.timed = chunk.at.is_some();
+                if chunk.at.is_some_and(|at| !self.place(chunk, at)) {
+                    break;
+                }
                 continue;
             }
             let take = self.chunk_left.min(frames - self.filled);
@@ -295,10 +330,36 @@ impl Pacer {
         }
     }
 
+    /// Bring the next packet to frame `at` of the media clock, where
+    /// `chunk`, just taken, starts: silence up to it, or the frames of it
+    /// already past dropped. `false` when it starts after the packet; it
+    /// then waits.
+    fn place(&mut self, chunk: Chunk, at: i64) -> bool {
+        let frames = self.packet_frames as usize;
+        let due = self.media_frame() + i64::try_from(self.filled).unwrap_or(0);
+        if let Ok(gap @ 1..) = usize::try_from(at - due) {
+            if gap >= frames - self.filled {
+                self.chunk_left = 0;
+                self.waiting = Some(chunk);
+                return false;
+            }
+            let silence = self.filled * self.channels..(self.filled + gap) * self.channels;
+            self.buffer[silence].fill(0.0);
+            self.filled += gap;
+        } else {
+            let late = usize::try_from(due - at)
+                .unwrap_or(usize::MAX)
+                .min(self.chunk_left);
+            self.discard(late);
+            self.chunk_left -= late;
+        }
+        true
+    }
+
     /// Hand the next packet to the sink: what was filled, then silence.
     fn emit(&mut self) {
         let frames = self.packet_frames as usize;
-        if self.filled < frames && !self.finished {
+        if self.filled < frames && !self.finished && !self.read_past() {
             self.counters
                 .underrun_frames
                 .fetch_add((frames - self.filled) as u64, Ordering::Relaxed);

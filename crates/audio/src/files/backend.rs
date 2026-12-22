@@ -2,6 +2,7 @@
 
 use std::fs::File;
 use std::io::BufReader;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
@@ -11,14 +12,18 @@ use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
     AudioEndpointId, AudioEndpointInfo, AudioFlow, AudioInputSink, AudioStreamHandle,
     EndpointDetails, EndpointSelector, EndpointState, PendingAudioRender, PendingAudioStream,
-    RenderFormat, ResolvedEndpoint, StreamFormat, StreamMode, StreamRequest,
+    RenderFormat, ResolvedEndpoint, SampleEncoding, StreamFormat, StreamMode, StreamRequest,
 };
-use openrecord_application::ports::audio_engine::SourceKey;
-use openrecord_application::ports::audio_engine::{is_audio_file_endpoint, AudioFileSource};
+use openrecord_application::ports::audio_engine::sounds::{DECODED_CHANNELS, DECODED_RATE};
+use openrecord_application::ports::audio_engine::{
+    followed_sound_endpoint, is_audio_file_endpoint, AudioFileDecoder, AudioFileSource,
+    FollowedSound, SourceKey,
+};
 use openrecord_application::ports::capture::{AudioCaptureSourceDescriptor, CaptureSourceId};
 use openrecord_media_core::MediaClock;
 
 use crate::control::now_ns;
+use crate::files::follow::Follower;
 use crate::files::reader::{Reader, RingEnds, Shared};
 use crate::files::stream::{
     packet_frames, run_paced, FileStreamHandle, ManualSlot, Pacer, Pacing, Running, StreamCounters,
@@ -44,11 +49,25 @@ struct OpenFile {
     shared: Weak<Shared>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Library {
     files: Vec<AudioFileSource>,
+    followed: Vec<FollowedSound>,
+    /// Reads what is not WAV.
+    decoder: Option<Arc<dyn AudioFileDecoder>>,
     open: Vec<OpenFile>,
     manual: Vec<Weak<Mutex<Option<Pacer>>>>,
+}
+
+impl std::fmt::Debug for Library {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Library")
+            .field("files", &self.files)
+            .field("followed", &self.followed)
+            .field("decoder", &self.decoder.is_some())
+            .field("open", &self.open)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]
@@ -115,6 +134,17 @@ impl AudioFileBackend {
         library.files = files;
     }
 
+    /// Read the files that are not WAV, and the followed sounds, through
+    /// `decoder`. Streams already open keep what they had.
+    pub fn set_decoder(&self, decoder: Arc<dyn AudioFileDecoder>) {
+        self.inner.library().decoder = Some(decoder);
+    }
+
+    /// The followed sounds that can be opened: exactly `sounds`.
+    pub fn set_followed(&self, sounds: Vec<FollowedSound>) {
+        self.inner.library().followed = sounds;
+    }
+
     /// Play the file of source `key` from its start again. Returns
     /// whether a stream of it was open.
     pub fn restart(&self, key: SourceKey) -> bool {
@@ -162,6 +192,15 @@ impl AudioFileBackend {
             .any(|open| open.key == key && open.shared.strong_count() > 0)
     }
 
+    fn followed(&self, id: &AudioEndpointId) -> Option<FollowedSound> {
+        self.inner
+            .library()
+            .followed
+            .iter()
+            .find(|sound| &followed_sound_endpoint(sound.key) == id)
+            .cloned()
+    }
+
     fn file(&self, id: &AudioEndpointId) -> Option<AudioFileSource> {
         self.inner
             .library()
@@ -187,6 +226,9 @@ impl AudioFileBackend {
         &self,
         id: &AudioEndpointId,
     ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+        if let Some(sound) = self.followed(id) {
+            return Ok(Box::new(self.follow(id, &sound)));
+        }
         let source = self.file(id).ok_or(AudioDeviceError::NotFound)?;
         let file = File::open(&source.path).map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => AudioDeviceError::NotFound,
@@ -196,8 +238,13 @@ impl AudioFileBackend {
             },
         })?;
         let mut file = BufReader::with_capacity(READ_BUFFER, file);
-        let wav = read_format(&mut file)
-            .map_err(|error| AudioDeviceError::UnsupportedFormat(error.to_string()))?;
+        let wav = match read_format(&mut file) {
+            Ok(wav) => wav,
+            Err(error) => {
+                drop(file);
+                return self.decode(id, &source, &error);
+            }
+        };
         let format = StreamFormat {
             sample_rate: wav.sample_rate,
             channels: wav.channels,
@@ -214,12 +261,77 @@ impl AudioFileBackend {
             endpoint: id.clone(),
             format,
             shared,
-            reader,
+            reader: Box::new(move |shared| reader.run(shared)),
             rings,
             inner: Arc::clone(&self.inner),
         }))
     }
+
+    /// Open `source`, which is not a WAV file read here for `error`,
+    /// through the decoder.
+    fn decode(
+        &self,
+        id: &AudioEndpointId,
+        source: &AudioFileSource,
+        error: &WavError,
+    ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+        let decoder = self.inner.library().decoder.clone();
+        let Some(decoder) = decoder else {
+            return Err(AudioDeviceError::UnsupportedFormat(error.to_string()));
+        };
+        let file = decoder
+            .open(Path::new(&source.path))
+            .map_err(AudioDeviceError::UnsupportedFormat)?;
+        let shared = Arc::new(Shared::default());
+        shared.looping.store(source.looping, Ordering::Release);
+        let (reader, rings) = Reader::decoded(file, DECODED_RATE);
+        Ok(Box::new(PendingFile {
+            key: source.key,
+            endpoint: id.clone(),
+            format: decoded_format(),
+            shared,
+            reader: Box::new(move |shared| reader.run(shared)),
+            rings,
+            inner: Arc::clone(&self.inner),
+        }))
+    }
+
+    /// The stream that follows `sound`. It opens whatever its files are:
+    /// one that cannot be heard is silence.
+    fn follow(&self, id: &AudioEndpointId, sound: &FollowedSound) -> PendingFile {
+        let decoder = self.inner.library().decoder.clone();
+        let (follower, rings) = Follower::new(
+            Arc::clone(&sound.timeline),
+            decoder,
+            Arc::clone(&self.inner.clock),
+        );
+        PendingFile {
+            key: sound.key,
+            endpoint: id.clone(),
+            format: decoded_format(),
+            shared: Arc::new(Shared::default()),
+            reader: Box::new(move |shared| follower.run(shared)),
+            rings,
+            inner: Arc::clone(&self.inner),
+        }
+    }
 }
+
+/// The format of every decoded stream.
+fn decoded_format() -> StreamFormat {
+    StreamFormat {
+        sample_rate: DECODED_RATE,
+        channels: DECODED_CHANNELS,
+        // Front left and front right.
+        channel_mask: 0b11,
+        encoding: SampleEncoding::Float32,
+        buffer_frames: packet_frames(DECODED_RATE),
+        device_period: Duration::from_secs(1) / PACKET_SECONDS_DIVISOR,
+    }
+}
+
+/// What the reader thread of a stream runs, until told to stop.
+type ReaderBody = Box<dyn FnOnce(&Shared) + Send>;
 
 /// A file stream opened but not started.
 struct PendingFile {
@@ -227,7 +339,7 @@ struct PendingFile {
     endpoint: AudioEndpointId,
     format: StreamFormat,
     shared: Arc<Shared>,
-    reader: Reader<BufReader<File>>,
+    reader: ReaderBody,
     rings: RingEnds,
     inner: Arc<Inner>,
 }
@@ -274,7 +386,7 @@ impl PendingAudioStream for PendingFile {
         } = *self;
         let reader_shared = Arc::clone(&shared);
         let reader = spawn("openrecord-audio-file-reader", move || {
-            reader.run(&reader_shared);
+            reader(&reader_shared);
         })?;
         let counters = Arc::new(StreamCounters::default());
         let mut pacer = Pacer::new(
@@ -332,7 +444,9 @@ impl AudioDeviceBackend for AudioFileBackend {
     fn resolve(&self, selector: &EndpointSelector) -> Result<ResolvedEndpoint, AudioDeviceError> {
         match selector {
             EndpointSelector::Device(device) if is_audio_file_endpoint(&device.id) => {
-                self.file(&device.id).ok_or(AudioDeviceError::NotFound)?;
+                if self.followed(&device.id).is_none() {
+                    self.file(&device.id).ok_or(AudioDeviceError::NotFound)?;
+                }
                 Ok(ResolvedEndpoint {
                     info: Self::file_info(&device.id),
                     matched_by_name: false,

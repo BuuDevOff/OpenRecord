@@ -15,12 +15,21 @@
 //!   resolves and opens file pseudo-endpoints and passes everything else
 //!   to the device backend. The engine wraps its backend in one.
 //!
+//! - [`follow`]: the reader thread of a followed sound, which plays the
+//!   file a video or playlist source shows in step with its picture
+//!   (ADR-0304).
+//!
+//! Files that are not WAV are read through the
+//! [`AudioFileDecoder`](openrecord_application::ports::audio_engine::AudioFileDecoder)
+//! the engine is given, when it has one (ADR-0304).
+//!
 //! A file loops or goes silent at its end, and starts over on
 //! [`AudioFileBackend::restart`] (a scene becoming active). Nothing
 //! here logs: a file's path is user data, and its endpoint carries only
 //! a hash of it.
 
 pub mod backend;
+pub mod follow;
 pub mod reader;
 pub mod stream;
 pub mod wav;

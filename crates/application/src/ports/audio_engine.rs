@@ -39,12 +39,16 @@ use crate::ports::capture::AudioFrameReceiver;
 pub mod files;
 pub mod monitor_output;
 pub mod node_kinds;
+pub mod sounds;
 
 pub use files::{
     audio_file_endpoint, is_audio_file_endpoint, AudioFileSource, AUDIO_FILE_ENDPOINT_PREFIX,
 };
 pub use monitor_output::{MonitorOutputHandle, MonitorOutputMetrics, MonitorOutputRequest};
 pub use node_kinds::RoutingCondition;
+pub use sounds::{
+    followed_sound_endpoint, AudioFileDecoder, DecodedAudio, FollowedSound, SoundCue, SoundTimeline,
+};
 
 /// Sample rate of every block the engine produces.
 pub const ENGINE_SAMPLE_RATE: u32 = 48_000;
@@ -1057,6 +1061,14 @@ pub trait AudioEnginePort: Send + Sync {
     /// default, for an engine that plays no file, ignores them.
     fn set_audio_files(&self, files: Vec<AudioFileSource>) {
         let _ = files;
+    }
+
+    /// The sounds behind the followed pseudo-endpoints of the plans to
+    /// come (ADR-0304): exactly these. Set them before applying a plan
+    /// that reads them. The default, for an engine that plays no file,
+    /// ignores them.
+    fn set_followed_sounds(&self, sounds: Vec<FollowedSound>) {
+        let _ = sounds;
     }
 
     /// Play the audio file of source `key` from its start again, as when

@@ -25,12 +25,14 @@ use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioEndpointInfo, AudioFlow, AudioPort, RealtimeClass,
     RealtimeThreads, StreamRequest,
 };
-use openrecord_application::ports::audio_engine::AudioFileSource;
 use openrecord_application::ports::audio_engine::RoutingCondition;
 use openrecord_application::ports::audio_engine::{
     AudioEngineError, AudioEngineMetrics, AudioEnginePort, AudioMeterSource, AudioTapStream,
     GraphPlan, MixPlan, MonitorOutputHandle, MonitorOutputRequest, NodeKey, SourceKey, TapConfig,
     TapId,
+};
+use openrecord_application::ports::audio_engine::{
+    AudioFileDecoder, AudioFileSource, FollowedSound,
 };
 use openrecord_application::ports::audio_meters::AudioMeterLevels;
 use openrecord_media_core::MediaClock;
@@ -363,6 +365,13 @@ impl AudioEngine {
         self.inner.core().edit_chain(key, edit)
     }
 
+    /// Read the audio files that are not WAV, and the sounds of the
+    /// scenes' videos, through `decoder` (ADR-0304). Without one, they
+    /// are silent. Set it before the first plan.
+    pub fn set_file_decoder(&self, decoder: Arc<dyn AudioFileDecoder>) {
+        self.inner.files.set_decoder(decoder);
+    }
+
     /// The latency of node `key`'s effect chain in samples at 48 kHz:
     /// the sum over its effects, bypassed or not.
     #[must_use]
@@ -586,6 +595,10 @@ impl AudioEnginePort for AudioEngine {
 
     fn set_audio_files(&self, files: Vec<AudioFileSource>) {
         self.inner.files.set_files(files);
+    }
+
+    fn set_followed_sounds(&self, sounds: Vec<FollowedSound>) {
+        self.inner.files.set_followed(sounds);
     }
 
     fn restart_audio_file(&self, key: SourceKey) -> bool {
