@@ -109,8 +109,9 @@ canvas at 30 fps would open a source twice, which a camera refuses.
 - The upload estimate and the stream health read the program's stream
   only.
 - A canvas beside the program takes engine taps of its own for its
-  sound, as a second program pipeline does: within the engine's 16
-  taps.
+  sound, as a second program pipeline does: at most 16 each. The app
+  asks the engine for that many for every canvas a set may hold, and one
+  for the monitor output, so no canvas is left without sound.
 - The program's display and window captures go through one port for
   the whole session, opened at the fastest enabled canvas's rate even
   while only the program runs.

@@ -46,6 +46,7 @@ use openrecord_application::services::program_output::ProgramAudio;
 use openrecord_application::services::recording_audio::{AudioRecordingPlan, RecordingAudio};
 use openrecord_audio::{AudioEngine, AudioEngineConfig};
 use openrecord_domain::audio_routing::{default_document, validate, ValidatedRouting};
+use openrecord_domain::canvas::MAX_CANVASES;
 use openrecord_media_core::MediaClock;
 use tracing::{info, warn};
 
@@ -206,8 +207,10 @@ pub struct AppAudio {
     /// Engine blocks a recording's gate may hold per track; `None` keeps
     /// the plan's default.
     hold_blocks: Option<usize>,
-    /// The taps the engine opens at most (`AudioEngineConfig::max_taps`):
-    /// a program's plan with a mix per destination stays within them.
+    /// The taps one program pipeline may take (the `max_taps` of
+    /// [`EngineParts::config`]): its plan with a mix per destination
+    /// stays within them. The engine opens them for every canvas
+    /// ([`engine_taps`]).
     max_taps: usize,
     /// The playback devices of the engine's backend, for the choice of
     /// the monitoring device (ADR-0254).
@@ -222,6 +225,13 @@ impl std::fmt::Debug for AppAudio {
     }
 }
 
+/// The taps the engine needs for `per_pipeline` on every canvas a set
+/// may run at once, each on a pipeline of its own (ADR-0276), and one
+/// for the monitor output. A closed tap costs an empty slot.
+fn engine_taps(per_pipeline: usize) -> usize {
+    per_pipeline * MAX_CANVASES + 1
+}
+
 /// The default routing, validated.
 fn default_routing() -> Option<ValidatedRouting> {
     validate(&default_document()).ok()
@@ -233,11 +243,12 @@ impl AppAudio {
     /// Returns at once; [`Self::recording_audio`] waits for the start.
     #[must_use]
     pub fn start(
-        parts: EngineParts,
+        mut parts: EngineParts,
         routing: Option<Arc<AudioRoutingService>>,
         encoders: AudioEncoders,
     ) -> Self {
         let max_taps = parts.config.max_taps;
+        parts.config.max_taps = engine_taps(max_taps);
         let playback = Arc::new(BackendPlaybackDevices::new(Arc::clone(&parts.devices)));
         let shared = Arc::new(Shared::new(Slot::Starting));
         let starter = {
@@ -374,7 +385,7 @@ impl AppAudio {
     /// rav1e, Record runs a pipeline of its own (ADR-0090), so the
     /// program encodes no recorded track it does not stream: they would
     /// cost an engine tap and an encoder each for nothing, and the engine
-    /// has room for 16 taps in all.
+    /// has room for 16 taps per pipeline.
     ///
     /// # Errors
     ///
@@ -408,7 +419,8 @@ impl AppAudio {
     /// The audio of a program pipeline that Record and Go Live share
     /// (ADR-0090): the recorded tracks, then the streamed mix when the
     /// routing streams one that is not recorded already. Each costs
-    /// an engine tap and an encoder, within the engine's 16 taps.
+    /// an engine tap and an encoder, within the 16 taps a pipeline
+    /// may take.
     ///
     /// # Errors
     ///
@@ -1153,6 +1165,40 @@ mod tests {
             "the custom mix, then the VOD track"
         );
         drop(program);
+        assert!(audio.stop());
+    }
+
+    #[test]
+    fn every_canvas_of_a_set_and_the_monitor_get_their_taps() {
+        use openrecord_application::ports::audio_engine::TapConfig;
+
+        // Six recorded tracks, the streaming mix and two more mixes:
+        // nine taps for each canvas's pipeline, all those one may take.
+        let config = AudioEngineConfig {
+            max_taps: 9,
+            ..AudioEngineConfig::default()
+        };
+        let document = routing_with_destination_mixes();
+        let master = document.master().unwrap().id;
+        let audio = audio_of(document, config);
+        let wait = Duration::from_secs(10);
+        let engine = audio.engine(wait).unwrap();
+        let mut open = Vec::new();
+        for canvas in 1..=MAX_CANVASES {
+            let shared = audio.shared_audio(wait).expect("the canvas's sound");
+            assert_eq!(shared.audio.plan.tracks.len(), 9);
+            for track in &shared.audio.plan.tracks {
+                let opened = engine.open_tap(track.tap, TapConfig::default());
+                match opened {
+                    Ok(tap) => open.push(tap),
+                    Err(error) => panic!("canvas {canvas} has no sound: {error}"),
+                }
+            }
+        }
+        // The monitor output's.
+        let monitor = engine.open_tap(TapId::Bus(master), TapConfig::default());
+        assert!(monitor.is_ok());
+        drop((open, monitor));
         assert!(audio.stop());
     }
 
