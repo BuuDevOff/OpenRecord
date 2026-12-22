@@ -151,7 +151,8 @@ pub struct Caps {
     pub lookahead: bool,
 }
 
-fn preset_number(preset: QualityPreset) -> u8 {
+/// The NVENC preset (P1 to P7) of `preset`.
+pub(crate) fn preset_number(preset: QualityPreset) -> u8 {
     match preset {
         QualityPreset::UltraFast => 1,
         QualityPreset::Fast => 3,

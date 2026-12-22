@@ -37,7 +37,7 @@ mod sys;
 pub mod timing;
 
 #[cfg(windows)]
-pub use backend::{descriptor, probe, CodecProbe, NvencBackend, PresetSummary, Probe};
+pub use backend::{controls, descriptor, probe, CodecProbe, NvencBackend, PresetSummary, Probe};
 #[cfg(windows)]
 pub use encoder::NvencEncoder;
 #[cfg(windows)]

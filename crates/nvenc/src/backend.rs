@@ -8,11 +8,13 @@ use openrecord_application::ports::encoding::{
     AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, BackendKind, EncoderError,
     EncodingPort, RateControlModeKind, VideoEncoder, VideoEncoderConfig,
 };
+use openrecord_application::services::encoder_settings::output::{EncoderControls, PRESETS};
+use openrecord_application::services::encoder_settings::EncoderLimits;
 use openrecord_application::ApplicationError;
 use openrecord_gpu::d3d11::{D3d11Device, NVIDIA_VENDOR_ID};
 use openrecord_media_core::PixelFormat;
 
-use crate::config::{Caps, Codec, Tuning};
+use crate::config::{preset_number, Caps, Codec, Tuning};
 use crate::encoder::{
     codec_fields, codec_guid, preset_guid, profile_guid, read_caps, tuning_value, NvencEncoder,
 };
@@ -198,6 +200,32 @@ pub fn descriptor(probe: &Probe) -> Option<BackendDescriptor> {
     })
 }
 
+/// What the Output page offers on NVENC (ADR-0245): the descriptor, the
+/// bounds every usable codec takes (the largest smallest size, bitrates
+/// that fit NVENC's `u32` bit/s, the peak of a variable bitrate held),
+/// the fewest B-frames of the usable codecs and each preset's P number.
+/// `None` when no codec is usable.
+#[must_use]
+pub fn controls(probe: &Probe) -> Option<EncoderControls> {
+    let descriptor = descriptor(probe)?;
+    let usable: Vec<&CodecProbe> = probe.codecs.iter().filter(|codec| codec.usable()).collect();
+    let fewest = |read: fn(&Caps) -> u32| usable.iter().map(|codec| read(&codec.caps)).min();
+    let largest = |read: fn(&Caps) -> u32| usable.iter().map(|codec| read(&codec.caps)).max();
+    Some(EncoderControls {
+        descriptor,
+        limits: EncoderLimits {
+            min_width: largest(|caps| caps.min_width).unwrap_or(1),
+            min_height: largest(|caps| caps.min_height).unwrap_or(1),
+            max_keyframe_interval: u32::MAX,
+            max_bitrate_kbps: u32::MAX / 1_000,
+            holds_peak_bitrate: true,
+        },
+        max_b_frames: u8::try_from(fewest(|caps| caps.max_b_frames).unwrap_or(0))
+            .unwrap_or(u8::MAX),
+        presets: PRESETS.map(|preset| (preset, format!("P{}", preset_number(preset)))),
+    })
+}
+
 /// The NVENC encoder backend on the pipeline's Direct3D 11 device.
 ///
 /// [`describe_backends`](EncodingPort::describe_backends) returns no
@@ -347,5 +375,109 @@ mod tests {
             ..probe
         };
         assert!(descriptor(&without_nv12).is_none());
+    }
+
+    fn probe_of(codecs: Vec<CodecProbe>) -> Probe {
+        Probe {
+            max_api_version: ApiVersion {
+                major: 13,
+                minor: 1,
+            },
+            adapter: "Test GPU".into(),
+            codecs,
+            av1_listed: false,
+        }
+    }
+
+    #[test]
+    fn the_controls_take_the_bounds_every_usable_codec_takes() {
+        let controls = controls(&probe_of(vec![
+            codec_probe(Codec::H264, 4),
+            codec_probe(Codec::Hevc, 3),
+        ]))
+        .unwrap();
+        assert_eq!(controls.b_frames(), 3);
+        assert_eq!(
+            (controls.limits.min_width, controls.limits.min_height),
+            (145, 49)
+        );
+        assert!(controls.limits.holds_peak_bitrate);
+        assert_eq!(controls.rate_controls().len(), 4);
+        let presets: Vec<&str> = PRESETS
+            .iter()
+            .map(|preset| controls.preset_parameters(*preset))
+            .collect();
+        assert_eq!(presets, vec!["P1", "P3", "P4", "P6", "P7"]);
+        // A codec without B-frames turns them off for the backend.
+        let controls = controls_of(vec![codec_probe(Codec::H264, 0)]);
+        assert_eq!(controls.b_frames(), 0);
+        assert!(super::controls(&probe_of(Vec::new())).is_none());
+    }
+
+    fn controls_of(codecs: Vec<CodecProbe>) -> EncoderControls {
+        controls(&probe_of(codecs)).unwrap()
+    }
+
+    /// Whatever the Output page's form passes on NVENC, NVENC's own
+    /// mapping and its check of the GPU's caps take.
+    #[test]
+    fn what_the_output_form_passes_nvenc_takes() {
+        use openrecord_application::ports::encoding::{
+            GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
+        };
+        use openrecord_application::services::encoder_settings::output::{
+            OutputForm, OutputVideoSettings,
+        };
+        use openrecord_media_core::{ColorSpace, FrameRate};
+
+        let probe = probe_of(vec![codec_probe(Codec::H264, 4)]);
+        let controls = controls(&probe).unwrap();
+        let caps = probe.codecs[0].caps;
+        let base = VideoEncoderConfig {
+            codec: VideoCodec::H264,
+            input_pixel_format: PixelFormat::Nv12,
+            width: 1920,
+            height: 1080,
+            frame_rate: FrameRate::FPS_60,
+            color_space: ColorSpace::BT709_SDR,
+            rate_control: RateControlMode::ConstantQuality { quality: 23 },
+            gop: GopConfig::streaming_default(60),
+            preset: QualityPreset::Balanced,
+            latency: LatencyMode::LowLatency,
+        };
+        let saved = OutputVideoSettings::stream_default(&controls);
+        let max_kbps = controls.max_bitrate_kbps().to_string();
+        let mut checked = 0;
+        for kind in controls.rate_controls() {
+            for preset in PRESETS {
+                for low_latency in [true, false] {
+                    for (bitrate, quality, seconds, b_frames) in
+                        [("1", "0", "1", "0"), (max_kbps.as_str(), "51", "60", "4")]
+                    {
+                        let typed = OutputForm {
+                            rate_control: kind,
+                            preset,
+                            low_latency,
+                            bitrate: bitrate.into(),
+                            peak: max_kbps.clone(),
+                            quality: quality.into(),
+                            keyframe_seconds: seconds.into(),
+                            b_frames: b_frames.into(),
+                        };
+                        let settings = typed
+                            .check(&controls, base.frame_rate, &saved)
+                            .unwrap_or_else(|problems| panic!("{typed:?}: {problems:?}"));
+                        let mapped = crate::config::settings(&settings.apply(&base))
+                            .unwrap_or_else(|error| panic!("{settings:?}: {error}"));
+                        crate::config::check_caps(&mapped, &caps)
+                            .unwrap_or_else(|error| panic!("{settings:?}: {error}"));
+                        assert_eq!(mapped.preset, preset_number(preset));
+                        assert_eq!(u32::from(mapped.b_frames), b_frames.parse::<u32>().unwrap());
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(checked, 4 * 5 * 2 * 2);
     }
 }
