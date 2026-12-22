@@ -3,7 +3,9 @@
 //!
 //! A command is judged here, on the caller's thread: the confirmation, the
 //! free space, the plan of the destinations (ADR-0282). It then reaches each
-//! destination's controller through its mailbox, which never waits.
+//! destination's controller through its mailbox, which never waits. Making
+//! storage waits for its disk, seconds for one that slept: the readouts and
+//! the stops do not wait with it, so the stream may end meanwhile.
 
 use std::sync::atomic::Ordering;
 
@@ -57,6 +59,21 @@ pub(super) struct Stream {
     pub(super) running: Option<Running>,
     /// The whole stream stops once the delayed lanes played out.
     pub(super) finishing: bool,
+}
+
+/// Storage a command needs before it is done.
+struct Need {
+    sizing: DelaySizing,
+    /// The audio tracks of a stream no delay runs in yet.
+    audio: Option<usize>,
+}
+
+/// What [`InstantDelay::make_storage`] made.
+enum Made {
+    /// The store moves to a medium for this delay.
+    Larger(StreamDelay),
+    /// The store woke, with a scheduler that has no lane yet.
+    Woken(Running),
 }
 
 /// What the stream's owner closes: see [`InstantDelay::played_out`].
@@ -137,12 +154,12 @@ impl InstantDelay {
         }
     }
 
-    /// Do `command` on the running `stream`: reach a delay on every
+    /// Do `command` on the running stream: reach a delay on every
     /// destination, or take the delay off, each destination's own delay
-    /// included.
+    /// included. The caller holds the commands' lock, which a start waits
+    /// for: a stream that still runs once the storage is made is the same.
     pub(super) fn change(
         &self,
-        stream: &mut Stream,
         command: DelayCommand,
         confirmed: bool,
     ) -> Result<(), DelayCommandError> {
@@ -159,6 +176,12 @@ impl InstantDelay {
                 StreamDelay::OFF
             }
         };
+        let mut phase = lock(&self.phase);
+        let Phase::Live(stream) = &mut *phase else {
+            // It ended just now: the next one starts with the delay.
+            drop(phase);
+            return self.set_target(target, confirmed);
+        };
         if stream.finishing {
             return refused(CHANGE_WHILE_FINISHING);
         }
@@ -168,8 +191,16 @@ impl InstantDelay {
         let saved = std::mem::replace(&mut settings.target, target);
         let resolved = plan::resolve(&settings, &plan, &lock(&self.streamed));
         let longest = plan::longest(&resolved);
-        if !longest.is_off() {
-            self.make_storage(stream, longest)?;
+        let need = self.storage_needed(stream, longest)?;
+        drop(phase);
+        let made = need.map(|need| self.make_storage(&need)).transpose()?;
+        let mut phase = lock(&self.phase);
+        let stream = match &mut *phase {
+            Phase::Live(stream) => Some(stream),
+            Phase::Idle | Phase::Starting(_) => None,
+        };
+        if stream.as_ref().is_some_and(|stream| stream.finishing) {
+            return refused(CHANGE_WHILE_FINISHING);
         }
         if !each && saved != target {
             self.preferences
@@ -179,6 +210,15 @@ impl InstantDelay {
                     warn!("the delay could not be saved");
                     DelayCommandError::Refused(NOT_SAVED.to_owned())
                 })?;
+        }
+        let Some(stream) = stream else {
+            // The next stream starts with the delay.
+            return Ok(());
+        };
+        match (made, &mut stream.running) {
+            (Some(Made::Larger(sized)), Some(running)) => running.sized = sized,
+            (Some(Made::Woken(running)), none) => *none = Some(running),
+            _ => {}
         }
         let choice = *lock(&self.lowering);
         for planned in &resolved.delays {
@@ -193,42 +233,50 @@ impl InstantDelay {
         Ok(())
     }
 
-    /// Have storage for `longest`: wake the store, or move it to a larger
-    /// medium when what runs holds less.
-    fn make_storage(
+    /// The storage `longest` needs that what runs does not have, `None`
+    /// when it has enough.
+    fn storage_needed(
         &self,
-        stream: &mut Stream,
+        stream: &Stream,
         longest: StreamDelay,
-    ) -> Result<(), DelayCommandError> {
-        let held = stream.running.as_ref().map(|running| running.sized);
-        if held.is_some_and(|held| longest <= held) {
-            return Ok(());
+    ) -> Result<Option<Need>, DelayCommandError> {
+        if longest.is_off() {
+            return Ok(None);
+        }
+        if let Some(running) = &stream.running {
+            if longest <= running.sized {
+                return Ok(None);
+            }
         }
         let Some(shape) = stream.shape else {
             return Err(DelayCommandError::Refused(SET_BEFORE_LIVE.to_owned()));
         };
-        let sizing = DelaySizing {
-            delay: longest,
-            ..shape.sizing
-        };
-        self.media
-            .storage
-            .check(&sizing)
-            .map_err(DelayCommandError::Refused)?;
-        if let Some(running) = &mut stream.running {
-            let before = lock(&self.media.sizing).replace(sizing);
-            if let Err(error) = self.hook.refit() {
-                *lock(&self.media.sizing) = before;
-                return Err(DelayCommandError::Refused(in_words(error)));
-            }
-            running.sized = longest;
-        } else {
-            let running = self
-                .run(sizing, Some(shape.audio), Vec::new())
-                .map_err(DelayCommandError::Refused)?;
-            stream.running = Some(running);
+        Ok(Some(Need {
+            sizing: DelaySizing {
+                delay: longest,
+                ..shape.sizing
+            },
+            audio: stream.running.is_none().then_some(shape.audio),
+        }))
+    }
+
+    /// Make what `need` says: wake the store, or have it move to a larger
+    /// medium. Waits for the disk; the phase is not held.
+    fn make_storage(&self, need: &Need) -> Result<Made, DelayCommandError> {
+        let refused = DelayCommandError::Refused;
+        self.media.storage.check(&need.sizing).map_err(refused)?;
+        if need.audio.is_some() {
+            return self
+                .run(need.sizing, need.audio, Vec::new())
+                .map(Made::Woken)
+                .map_err(refused);
         }
-        Ok(())
+        let before = lock(&self.media.sizing).replace(need.sizing);
+        if let Err(error) = self.hook.refit() {
+            *lock(&self.media.sizing) = before;
+            return Err(refused(in_words(error)));
+        }
+        Ok(Made::Larger(need.sizing.delay))
     }
 
     /// Have `destination` play `target`, going down by `choice`.

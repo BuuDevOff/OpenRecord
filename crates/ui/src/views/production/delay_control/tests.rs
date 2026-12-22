@@ -454,6 +454,32 @@ fn the_shortcuts_send_their_commands() {
     assert!(delay.sent().iter().all(|(_, confirmed)| !confirmed));
 }
 
+/// The delay may wait for a disk that slept: the window does not wait with
+/// it, and commands asked meanwhile go after it, each from the delay the
+/// one before leads to.
+#[test]
+fn commands_leave_the_window_s_thread_and_go_in_the_order_they_were_asked() {
+    let delay = FakeDelay::new(DelayReadout::OFF, false);
+    let Opened { mut cx, view } = open(Some(&delay), 1440.0);
+    let quick = control(&view, &mut cx);
+    cx.update(|window, cx| {
+        quick.update(cx, |control, cx| {
+            control.toggle_menu(window, cx);
+            control.choose(Entry::Preset(seconds(15)), window, cx);
+            assert!(!control.open, "the menu closes at once");
+            control.shortcut(DelayShortcut::Increase, window, cx);
+            control.shortcut(DelayShortcut::Increase, window, cx);
+        });
+        assert_eq!(delay.sent(), [], "sent on the window's thread");
+    });
+    frames(&mut cx, 2);
+    let sent: Vec<DelayCommand> = delay.sent().into_iter().map(|(sent, _)| sent).collect();
+    assert_eq!(
+        sent,
+        [15, 30, 45].map(|delay| DelayCommand::Target(seconds(delay)))
+    );
+}
+
 #[test]
 fn a_large_drop_asks_first_and_keep_sends_nothing() {
     use crate::views::production::actions::{DELAY_OFF, DELAY_RETURN};

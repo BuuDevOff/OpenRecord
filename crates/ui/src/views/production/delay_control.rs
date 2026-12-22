@@ -30,6 +30,9 @@
 //! user: the controller refuses it, and the menu opens on the question,
 //! Keep first.
 //!
+//! A command may wait for the disk the delay is kept on: commands go to the
+//! background executor, one after the other, and the window goes on.
+//!
 //! Return to live and Emergency protection name, in the menu and to
 //! screen readers, the keys their shortcuts are bound to now (ADR-0248),
 //! and so does each of the user's presets that has a shortcut of its own
@@ -42,6 +45,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -431,9 +435,22 @@ fn runs_delayed(output: OutputState) -> bool {
     )
 }
 
+/// A command on its way to the delay.
+#[derive(Debug, Clone, Copy)]
+struct Sent {
+    command: DelayCommand,
+    confirmed: bool,
+    /// Asked while the window is behind others.
+    background: bool,
+}
+
 /// The quick control: see the module documentation.
 pub(super) struct QuickDelay {
     service: Option<Arc<dyn InstantDelayControl>>,
+    /// The command the delay is doing.
+    doing: Option<Sent>,
+    /// The commands to send after it, in the order they were asked.
+    waiting: VecDeque<Sent>,
     readout: DelayReadout,
     /// What each destination of the running stream plays.
     destinations: Vec<DestinationDelayReadout>,
@@ -488,6 +505,8 @@ impl QuickDelay {
             destinations: service
                 .as_ref()
                 .map_or_else(Vec::new, |service| service.destinations()),
+            doing: None,
+            waiting: VecDeque::new(),
             names: Vec::new(),
             lowering: service
                 .as_ref()
@@ -641,11 +660,23 @@ impl QuickDelay {
         let Some(command) = self.shortcut_command(shortcut, cx) else {
             return;
         };
-        if self.answer(command, false, cx) && self.open {
-            self.open = false;
-            self.question = None;
-            self.pending_focus = None;
-            cx.notify();
+        self.ask(
+            Sent {
+                command,
+                confirmed: false,
+                background: true,
+            },
+            cx,
+        );
+    }
+
+    /// The delay in force once every command on its way is done.
+    fn heading(&self) -> StreamDelay {
+        let last = self.waiting.back().or(self.doing.as_ref());
+        match last.map(|sent| sent.command) {
+            Some(DelayCommand::Target(delay)) => delay,
+            Some(DelayCommand::ReturnToLive) => StreamDelay::OFF,
+            Some(DelayCommand::EmergencyProtection) | None => self.readout.target,
         }
     }
 
@@ -663,7 +694,7 @@ impl QuickDelay {
             .iter()
             .map(|preset| preset.delay)
             .collect();
-        let command = command_for(shortcut, self.readout.target, self.last, &presets);
+        let command = command_for(shortcut, self.heading(), self.last, &presets);
         if command.is_none() {
             self.notice = Some(text(Key::DelayQuickNoDelay, locale::language(cx)).to_owned());
             self.open_menu(cx);
@@ -671,7 +702,8 @@ impl QuickDelay {
         command
     }
 
-    /// Send `command`; a refusal opens the menu on what to do.
+    /// Send `command` and close the menu; a refusal opens it again on what
+    /// to do.
     fn send(
         &mut self,
         command: DelayCommand,
@@ -679,33 +711,72 @@ impl QuickDelay {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.answer(command, confirmed, cx) {
-            self.close_menu(window, cx);
-        }
+        self.close_menu(window, cx);
+        self.ask(
+            Sent {
+                command,
+                confirmed,
+                background: false,
+            },
+            cx,
+        );
     }
 
-    /// Send `command` and keep what the delay answered: whether it was
-    /// taken. A refusal opens the menu on what to do.
-    fn answer(
-        &mut self,
-        command: DelayCommand,
-        confirmed: bool,
-        cx: &mut Context<'_, Self>,
-    ) -> bool {
+    /// Send `sent` once the commands before it are done, on the background
+    /// executor: a longer delay may wait for its disk.
+    fn ask(&mut self, sent: Sent, cx: &mut Context<'_, Self>) {
         let Some(service) = self.service.clone() else {
-            return false;
+            return;
         };
+        self.waiting.push_back(sent);
+        if self.doing.is_some() {
+            return;
+        }
+        self.doing = self.waiting.pop_front();
+        cx.spawn(async move |this, cx| {
+            while let Ok(Some(sent)) = this.read_with(cx, |control, _| control.doing) {
+                let service = Arc::clone(&service);
+                let answer = cx
+                    .background_executor()
+                    .spawn(async move { service.command(sent.command, sent.confirmed) })
+                    .await;
+                let heard = this.update(cx, |control, cx| {
+                    control.doing = control.waiting.pop_front();
+                    control.answered(sent, answer, cx);
+                });
+                if heard.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Show what the delay answered to `sent`: one taken in the background
+    /// closes the menu without moving the focus, a refusal opens it on what
+    /// to do.
+    fn answered(
+        &mut self,
+        sent: Sent,
+        answer: Result<(), DelayCommandError>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let command = sent.command;
         let language = locale::language(cx);
-        let refusal = match service.command(command, confirmed) {
+        let refusal = match answer {
             Ok(()) => {
                 if let DelayCommand::Target(delay) = command {
                     self.remember(delay);
                 }
                 self.question = None;
                 self.notice = None;
+                if sent.background && self.open {
+                    self.open = false;
+                    self.pending_focus = None;
+                }
                 self.refresh(cx);
                 cx.notify();
-                return true;
+                return;
             }
             Err(error) => error,
         };
@@ -726,7 +797,6 @@ impl QuickDelay {
             }
         }
         self.open_menu(cx);
-        false
     }
 
     fn open_menu(&mut self, cx: &mut Context<'_, Self>) {

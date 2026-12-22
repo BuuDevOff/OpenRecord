@@ -394,6 +394,40 @@ fn a_raise_the_disk_cannot_hold_is_refused_in_words_and_the_delay_goes_on() {
     rig.assert_dormant();
 }
 
+/// A disk that slept keeps the command waiting, never the readouts the
+/// interface draws from, nor the end of the stream.
+#[test]
+fn the_readouts_and_the_end_of_the_stream_do_not_wait_for_the_storage_a_command_makes() {
+    let mut rig = rig();
+    delayed(&rig);
+    let delay = Arc::new(std::mem::replace(&mut rig.delay, self::rig().delay));
+    let read = Arc::clone(&delay);
+    let (tell, told) = std::sync::mpsc::channel();
+    *rig.storage.during_check.lock().unwrap() = Some(During(Box::new(move || {
+        let (tell_read, told_read) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let target = read.readout().target;
+            let channels = read.destinations().len();
+            read.end();
+            drop(read);
+            let _ = tell_read.send((target, channels));
+        });
+        let answered = told_read.recv_timeout(std::time::Duration::from_secs(60));
+        tell.send(answered).unwrap();
+    })));
+    // The stream is gone once the storage is there: the delay is the next
+    // one's.
+    assert_eq!(
+        delay.command(DelayCommand::Target(seconds(90)), false),
+        Ok(())
+    );
+    assert_eq!(told.recv().unwrap(), Ok((seconds(20), 1)));
+    assert_eq!(saved_target(&rig), seconds(90));
+    assert_eq!(delay.readout().state.output, OutputState::Armed);
+    rig.delay = Arc::try_unwrap(delay).expect("nobody else has it");
+    rig.assert_dormant();
+}
+
 #[test]
 fn a_change_while_the_stream_starts_is_refused_in_words() {
     let rig = rig();

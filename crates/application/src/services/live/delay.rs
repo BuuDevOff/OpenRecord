@@ -1069,9 +1069,12 @@ impl InstantDelayControl for InstantDelay {
     fn command(&self, command: DelayCommand, confirmed: bool) -> Result<(), DelayCommandError> {
         let refused = |words: &str| Err(DelayCommandError::Refused(words.to_owned()));
         let _changes = lock(&self.changes);
-        let mut phase = lock(&self.phase);
-        match (&mut *phase, command) {
-            (Phase::Live(stream), command) => self.change(stream, command, confirmed),
+        let phase = lock(&self.phase);
+        match (&*phase, command) {
+            (Phase::Live(_), command) => {
+                drop(phase);
+                self.change(command, confirmed)
+            }
             (_, DelayCommand::EmergencyProtection) => refused(EMERGENCY_UNAVAILABLE),
             // The delay it starts with asked again changes nothing.
             (Phase::Starting(saved), DelayCommand::Target(target))

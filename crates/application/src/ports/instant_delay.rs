@@ -4,8 +4,10 @@
 //! The UI polls a [`DelayReadout`] a few times a second and sends a
 //! [`DelayCommand`]. Behind the port, the Instant Delay controller
 //! (17.5) takes commands through its one-slot mailbox, where the latest
-//! target wins, so [`InstantDelayControl::command`] never blocks and the
-//! UI calls it on its own thread.
+//! target wins. Before that, a longer delay may need storage made on a disk
+//! that sleeps or answers slowly, so the UI calls
+//! [`InstantDelayControl::command`] off its own thread, one command after
+//! the other.
 //!
 //! The protection the readout reports is the controller's
 //! ([`ProtectionState`](openrecord_domain::stream::delay::state::ProtectionState)):
@@ -158,7 +160,8 @@ pub trait InstantDelayControl: Send + Sync {
     fn readout(&self) -> DelayReadout;
 
     /// Send `command`; `confirmed` when the user confirmed a large drop
-    /// in protection. Never blocks.
+    /// in protection. May wait for the disk the delay is kept on: call it
+    /// off the UI thread. The readouts do not wait with it.
     ///
     /// # Errors
     ///
