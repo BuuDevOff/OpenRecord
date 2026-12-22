@@ -290,6 +290,28 @@ fn nothing_downloads_or_starts_while_a_recording_runs() {
     assert_eq!(cx.opened_url(), None, "no page opened either");
 }
 
+/// The Updates page has its own Update button, which works after Hide.
+#[test]
+fn an_update_that_fails_after_hide_says_why() {
+    let feed = Feed::new(Answer::Releases(vec![release()]));
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let installer = Arc::new(Installer::default());
+    let mut services = services(&feed, &preferences, Some(installer));
+    services.recorder = Arc::new(Recording);
+    let (view, mut cx) = notice(services);
+    view.update(&mut cx, UpdateView::hide);
+    assert!(!drawn(&mut cx), "hidden");
+
+    view.update(&mut cx, UpdateView::update_now);
+    cx.run_until_parked();
+    assert_eq!(
+        state(&view, &cx).summary(crate::locale::Language::English),
+        "The update did not start: a recording is running. Stop it, then update.",
+        "the status line of the Updates page"
+    );
+    assert!(drawn(&mut cx), "the notice is back for the new attempt");
+}
+
 #[test]
 fn nothing_downloads_or_starts_while_a_stream_runs() {
     let feed = Feed::new(Answer::Releases(vec![release()]));

@@ -99,11 +99,14 @@ impl UpdateState {
             Self::Unchecked => text(Key::UpdateUnchecked, language).to_owned(),
             Self::Checking => text(Key::UpdateChecking, language).to_owned(),
             Self::UpToDate => text(Key::UpdateUpToDate, language).to_owned(),
-            Self::Available(update) | Self::InstallFailed { update, .. } => fill(
+            Self::Available(update) => fill(
                 Key::UpdateAvailable,
                 language,
                 &[("version", &update.version.to_string())],
             ),
+            Self::InstallFailed { reason, .. } => {
+                fill(Key::UpdateDidNotStart, language, &[("reason", reason)])
+            }
             Self::Installing(update) => fill(
                 Key::UpdateDownloading,
                 language,
@@ -153,8 +156,8 @@ impl Global for UpdateHandle {}
 /// The notice, and the state the Updates page shows.
 pub struct UpdateView {
     state: UpdateState,
-    /// Hidden by the user until Open Record starts again or the next
-    /// check.
+    /// Hidden by the user until Open Record starts again, the next check
+    /// or the next attempt to update.
     hidden: bool,
     /// The check or the download in flight.
     task: Option<Task<()>>,
@@ -261,6 +264,9 @@ impl UpdateView {
         let live = Arc::clone(&services.live);
         let language = locale::language(cx);
         self.state = UpdateState::Installing(update.clone());
+        // The Updates page offers Update after Hide too: the notice comes
+        // back to say how this attempt goes.
+        self.hidden = false;
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
