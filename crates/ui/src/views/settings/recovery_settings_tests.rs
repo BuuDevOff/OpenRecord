@@ -16,7 +16,9 @@ use openrecord_application::ports::startup_recovery::{
     StartupRecovery,
 };
 
-use super::recovery_settings::{can_scan, found_line, safety_facts, scan_line, ScanNow};
+use super::recovery_settings::{
+    can_scan, found_line, safety_facts, scan_line, RecoveryPage, ScanNow,
+};
 use super::{SettingsCategory, SettingsView};
 use crate::locale::{Language, LanguageChoice, Locale};
 use crate::services::UiServices;
@@ -308,6 +310,38 @@ fn a_look_is_no_longer_just_now_once_the_page_was_left() {
         view.recovery.leave();
         assert_eq!(view.recovery.scan, ScanNow::Running);
     });
+}
+
+#[test]
+fn a_look_that_ends_while_the_page_is_away_is_not_said_to_be_just_now() {
+    let port = Arc::new(FakeRecovery::default());
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (view, mut cx) = open(&port, &preferences, EN);
+    let scan = |view: &mut SettingsView, cx: &mut gpui::Context<'_, SettingsView>| {
+        view.scan_recordings(Arc::clone(&port) as Arc<dyn StartupRecovery>, cx);
+        view.select(SettingsCategory::General, cx);
+    };
+
+    // It ends while another page is shown.
+    view.update(&mut cx, scan);
+    frame(&mut cx);
+    assert_eq!(port.scans.load(Ordering::SeqCst), 1);
+    view.update(&mut cx, |view, cx| {
+        view.select(SettingsCategory::Recovery, cx);
+    });
+    frame(&mut cx);
+    let line = said(&view, &port, &mut cx);
+    assert!(line.starts_with("One recording needs attention"), "{line}");
+
+    // The next one, watched to its end, is just now again.
+    press(&view, &mut cx, "recovery-scan");
+    assert!(said(&view, &port, &mut cx).starts_with("Looked again just now."));
+
+    // One that was refused meanwhile still says why.
+    let mut page = RecoveryPage::default();
+    page.leave();
+    page.ended(Err(RecoveryActionError::Unavailable("No folder.".into())));
+    assert_eq!(page.scan, ScanNow::Refused("No folder.".into()));
 }
 
 #[test]

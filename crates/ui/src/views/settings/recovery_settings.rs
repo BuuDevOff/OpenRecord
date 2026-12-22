@@ -61,15 +61,30 @@ pub(super) struct RecoveryPage {
     pub(super) error: Option<String>,
     /// Where Scan now stands.
     pub(super) scan: ScanNow,
+    /// Whether the page was left and not drawn since.
+    away: bool,
 }
 
 impl RecoveryPage {
     /// The page is being left: a look that ended is no longer "just now"
     /// when the user comes back. One still running goes on.
     pub(super) fn leave(&mut self) {
+        self.away = true;
         if self.scan != ScanNow::Running {
             self.scan = ScanNow::Idle;
         }
+    }
+
+    /// The look Scan now started ended with `result`. When the page is
+    /// away, it says what was found once the user is back, but not that it
+    /// was just now; a refusal is said whenever that is.
+    pub(super) fn ended(&mut self, result: Result<(), RecoveryActionError>) {
+        self.scan = match result {
+            Ok(()) if self.away => ScanNow::Idle,
+            Ok(()) => ScanNow::Done,
+            Err(RecoveryActionError::Unavailable(reason)) => ScanNow::Refused(reason),
+            Err(error) => ScanNow::Refused(error.to_string()),
+        };
     }
 
     /// Why the switch could not be saved, in a sentence of `language`.
@@ -161,6 +176,7 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
+        self.recovery.away = false;
         let language = locale::language(cx);
         let category = SettingsCategory::Recovery;
         let Some(services) = cx.try_global::<UiServices>().cloned() else {
@@ -276,7 +292,11 @@ impl SettingsView {
 
     /// Look for unfinished recordings now, on the background executor,
     /// then say what was found and let the report read it.
-    fn scan_recordings(&mut self, port: Arc<dyn StartupRecovery>, cx: &mut Context<'_, Self>) {
+    pub(super) fn scan_recordings(
+        &mut self,
+        port: Arc<dyn StartupRecovery>,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.recovery.scan == ScanNow::Running {
             return;
         }
@@ -288,14 +308,10 @@ impl SettingsView {
                 .spawn(async move { port.scan() })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                view.recovery.scan = match result {
-                    Ok(()) => {
-                        crate::views::recovery::scanned_elsewhere(cx);
-                        ScanNow::Done
-                    }
-                    Err(RecoveryActionError::Unavailable(reason)) => ScanNow::Refused(reason),
-                    Err(error) => ScanNow::Refused(error.to_string()),
-                };
+                if result.is_ok() {
+                    crate::views::recovery::scanned_elsewhere(cx);
+                }
+                view.recovery.ended(result);
                 cx.notify();
             });
         })
