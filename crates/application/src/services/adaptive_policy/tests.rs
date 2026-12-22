@@ -182,6 +182,21 @@ impl Rig {
     }
 }
 
+#[test]
+fn the_encoder_load_is_the_outputs_own_or_the_encode_engine_the_app_keeps_busy() {
+    let resources = ResourceSnapshot {
+        video_encode_percent: Some(70.0),
+        ..ResourceSnapshot::default()
+    };
+    let mut outputs = OutputSnapshot::default();
+    let load = |outputs: &OutputSnapshot| {
+        LoadReading::from_samples(&resources, outputs, &[]).encoder_load_percent
+    };
+    assert_eq!(load(&outputs), Some(70.0));
+    outputs.encoder_load_percent = Some(20.0);
+    assert_eq!(load(&outputs), Some(20.0));
+}
+
 fn destination(dropped: u64, congested: bool) -> DestinationStatus {
     DestinationStatus {
         destination: DestinationId::from_raw(1),

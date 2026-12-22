@@ -8,7 +8,10 @@
 //!
 //! - an engine's load is the sum of every process's share of it;
 //! - the GPU's load is its busiest engine;
-//! - a process's load is its busiest engine.
+//! - a process's load is its busiest engine;
+//! - the video encoder's load is that of the busiest encoding engine this
+//!   process gave work to, by every process: what a hardware encoder has
+//!   left is what every program leaves it.
 //!
 //! An instance that appeared since the previous collection has no rate
 //! yet (PDH marks its value invalid), so its share of the interval is
@@ -199,6 +202,9 @@ impl Cursor<'_> {
 pub(crate) struct GpuBusy {
     pub system: Option<f32>,
     pub process: Option<f32>,
+    /// The video encode engine this process uses; `None` when it uses
+    /// none.
+    pub encode: Option<f32>,
 }
 
 /// How busy a process keeps the GPU's engines, in percent: the busiest
@@ -325,16 +331,21 @@ impl GpuAggregator {
     /// process. Both are `None` when no instance with a value was added.
     /// The system value is `None` when any instance had no value. The
     /// process value is `Some(0.0)` when instances exist but none is ours,
-    /// and `None` when one of ours had no value.
+    /// and `None` when one of ours had no value. The encode value needs an
+    /// encode engine this process keeps busy, and every value too.
     pub(crate) fn finish(&self) -> GpuBusy {
         if self.engines.is_empty() {
             return GpuBusy::default();
         }
         let mut system = 0.0_f64;
         let mut process = 0.0_f64;
+        let mut encode = None;
         for load in self.engines.values() {
             system = system.max(load.all);
             process = process.max(load.own);
+            if load.kind == Some(EngineType::VideoEncode) && load.own > 0.0 {
+                encode = Some(load.all.max(encode.unwrap_or(0.0)));
+            }
         }
         GpuBusy {
             system: if self.unmeasured {
@@ -347,6 +358,7 @@ impl GpuAggregator {
             } else {
                 clamp_percent(process)
             },
+            encode: encode.filter(|_| !self.unmeasured).and_then(clamp_percent),
         }
     }
 }
@@ -466,6 +478,38 @@ mod tests {
         let busy = aggregator.finish();
         assert!(close(busy.process, 35.0), "{busy:?}");
         assert!(close(busy.system, 35.0), "{busy:?}");
+    }
+
+    #[test]
+    fn the_encode_figure_is_the_load_of_the_encode_engine_we_use() {
+        let mut aggregator = GpuAggregator::new(42);
+        let encode = |pid: u32, eng: u32| {
+            wide(&format!(
+                "pid_{pid}_luid_0x0_0x1_phys_0_eng_{eng}_engtype_VideoEncode"
+            ))
+        };
+        // Another program encodes, we only draw and decode.
+        aggregator.add(&encode(7, 5), Some(60.0));
+        aggregator.add(&encode(42, 5), Some(0.0));
+        for (eng, kind) in [(0, "3D"), (4, "VideoDecode")] {
+            aggregator.add(
+                &wide(&format!(
+                    "pid_42_luid_0x0_0x1_phys_0_eng_{eng}_engtype_{kind}"
+                )),
+                Some(90.0),
+            );
+        }
+        assert_eq!(aggregator.finish().encode, None);
+        // We encode on a second engine: its load, by both programs, not
+        // the busier engine we give nothing to.
+        aggregator.add(&encode(42, 6), Some(20.0));
+        aggregator.add(&encode(7, 6), Some(15.0));
+        let busy = aggregator.finish();
+        assert!(close(busy.encode, 35.0), "{busy:?}");
+        assert!(close(busy.process, 90.0), "{busy:?}");
+        // A newcomer without a value may be on that engine too.
+        aggregator.add(&encode(9, 6), None);
+        assert_eq!(aggregator.finish().encode, None);
     }
 
     #[test]

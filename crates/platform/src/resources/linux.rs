@@ -133,6 +133,7 @@ impl Backend {
             process_gpu_percent: None,
             system_gpu_percent: None,
             process_gpu_memory_bytes: None,
+            video_encode_percent: None,
         }
     }
 }

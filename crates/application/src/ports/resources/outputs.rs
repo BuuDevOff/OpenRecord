@@ -38,7 +38,9 @@ pub struct OutputSnapshot {
     /// Load of the video encoder the outputs use since the previous
     /// sample, as a percentage (0 to 100): a hardware encoder's engine
     /// load. `None` when the adapter cannot read it. Never a GPU's
-    /// overall load passed off as the encoder's.
+    /// overall load passed off as the encoder's. Readers then take the
+    /// resource monitor's
+    /// [`video_encode_percent`](super::ResourceSnapshot::video_encode_percent).
     pub encoder_load_percent: Option<f32>,
     /// Frames the program pipeline lost since the outputs started;
     /// `None` while no output runs or when the pipeline does not count

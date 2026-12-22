@@ -115,7 +115,9 @@ impl LoadReading {
         Self {
             system_cpu_percent: resources.system_cpu_percent,
             system_gpu_percent: resources.system_gpu_percent,
-            encoder_load_percent: outputs.encoder_load_percent,
+            encoder_load_percent: outputs
+                .encoder_load_percent
+                .or(resources.video_encode_percent),
             frames_lost: outputs.dropped.map(|dropped| dropped.lost),
             stream_frames_dropped,
             stream_congested: streams.iter().any(|status| {

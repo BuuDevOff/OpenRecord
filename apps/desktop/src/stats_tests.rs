@@ -7,8 +7,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crossbeam_channel::Receiver;
-use openrecord_application::ports::resources::{MediaMeters, ResourceMonitor, ResourceSnapshot};
+use openrecord_application::ports::resources::{
+    FreeSpace, MediaMeters, ResourceMonitor, ResourceSnapshot,
+};
 use openrecord_application::ports::streaming::{DestinationStatus, LinkStatus, OutputCounters};
+use openrecord_application::ports::volume_space::SpaceLevel;
 use openrecord_application::services::program_output::{
     ProgramLauncher, ProgramPipeline, ProgramRate,
 };
@@ -149,6 +152,36 @@ fn a_sample_reads_what_the_destinations_dropped_and_no_running_pipeline() {
     assert_eq!(second.frame_time.count, 0);
     assert_eq!(second.encode.count, 0);
     assert_eq!(second.capture_to_preview.count, 0);
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 0);
+}
+
+/// A recorder whose watch read this much space.
+const SPACE: FreeSpace = FreeSpace {
+    available: 5,
+    total: 10,
+    level: SpaceLevel::Low,
+};
+
+struct WatchedSpace;
+
+impl OutputMeters for WatchedSpace {
+    fn sample(&self) -> OutputSnapshot {
+        OutputSnapshot {
+            free_space: Some(SPACE),
+            ..OutputSnapshot::default()
+        }
+    }
+}
+
+#[test]
+fn the_bars_meters_keep_the_free_space_and_count_no_frames_without_a_pipeline() {
+    let launcher = Arc::new(CountingLauncher::default());
+    let mut services = UiServices::in_memory();
+    services.output_meters = Arc::new(WatchedSpace);
+    with_media_meters(&mut services, &starting_audio(), &outputs(&launcher), None);
+    let read = services.output_meters.sample();
+    assert_eq!(read.free_space, Some(SPACE));
+    assert_eq!(read.dropped, None, "nothing runs");
     assert_eq!(launcher.launches.load(Ordering::SeqCst), 0);
 }
 
@@ -458,6 +491,16 @@ mod pipeline {
             std::thread::sleep(Duration::from_millis(20));
         };
         assert_eq!(metrics.snapshot().frames_encoded, 0, "not stopped yet");
+        // So does the transport bar, the frames so far and those lost.
+        let bar = ProgramMeters {
+            recorder: Arc::new(WatchedSpace),
+            pipelines: pipelines.clone(),
+        };
+        let counted = bar.sample();
+        let dropped = counted.dropped.expect("the pipeline counts its frames");
+        assert!(dropped.frames > 0, "{live} encoded, {dropped:?}");
+        assert!(dropped.lost < dropped.frames, "{dropped:?}");
+        assert_eq!(counted.free_space, Some(SPACE));
         let report = outputs.stop_recording().expect("the recording stops");
         let pipeline = report.pipeline.expect("the pipeline stopped with it");
         // Its report reached the figures once, through the hook.
@@ -468,6 +511,7 @@ mod pipeline {
             pipeline.encode.feed_to_packet.count()
         );
         assert!(figures.encode_latency.count >= live);
+        assert_eq!(bar.sample().dropped, None, "no pipeline runs");
         // Stopped, the panel reads the report alone: nothing counted twice.
         assert_eq!(reader.sample().encode.count, figures.encode_latency.count);
     }

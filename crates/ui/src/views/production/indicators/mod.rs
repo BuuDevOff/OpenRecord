@@ -287,6 +287,7 @@ static NOTHING: ResourceSnapshot = ResourceSnapshot {
     process_gpu_percent: None,
     system_gpu_percent: None,
     process_gpu_memory_bytes: None,
+    video_encode_percent: None,
 };
 
 static NO_OUTPUTS: OutputSnapshot = OutputSnapshot {
@@ -336,7 +337,11 @@ impl Indicators {
         };
         let vram = Indicator::new(Kind::Vram, "VRAM", vram_value, Level::Normal, vram_tip);
         let outputs = reading.outputs;
-        let encoder = rate(outputs.encoder_load_percent).map(|load| encoder(load, language));
+        // The outputs' own reading, else that of the encode engine the
+        // system says Open Record keeps busy, while an output runs.
+        let engine = resources.video_encode_percent.filter(|_| reading.running);
+        let encoder =
+            rate(outputs.encoder_load_percent.or(engine)).map(|load| encoder(load, language));
         let dropped = outputs
             .dropped
             .filter(|_| reading.running)

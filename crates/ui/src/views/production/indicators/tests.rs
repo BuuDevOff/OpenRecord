@@ -47,6 +47,7 @@ fn calm() -> ResourceSnapshot {
         process_gpu_percent: Some(8.0),
         system_gpu_percent: Some(21.0),
         process_gpu_memory_bytes: Some(512 * MIB),
+        video_encode_percent: None,
     }
 }
 
@@ -290,6 +291,37 @@ fn the_encoders_load_shows_only_while_a_port_gives_it() {
         encoder.tip,
         "Encoder: 91 % busy; frames may be lost. Lower the resolution, the frame rate or the \
          encoder preset."
+    );
+}
+
+#[test]
+fn the_encoders_load_is_the_systems_encode_engine_while_an_output_runs() {
+    let encoding = ResourceSnapshot {
+        video_encode_percent: Some(96.0),
+        ..calm()
+    };
+    let shown = read(&encoding, &OutputSnapshot::default(), true);
+    let encoder = shown.encoder.as_ref().expect("the engine is busy");
+    assert_eq!(encoder.value, "96 %");
+    assert_eq!(encoder.level, Level::VeryHigh);
+    // A stream without a recording: the bar has room for it.
+    let in_bar: Vec<Kind> = shown
+        .figures(false)
+        .iter()
+        .map(|figure| figure.kind)
+        .collect();
+    assert_eq!(in_bar, [Kind::Cpu, Kind::Encoder, Kind::Gpu, Kind::Memory]);
+    // An output's own reading comes first, and nothing shows while none
+    // runs.
+    let outputs = OutputSnapshot {
+        encoder_load_percent: Some(12.0),
+        ..OutputSnapshot::default()
+    };
+    let own = read(&encoding, &outputs, true).encoder.expect("given");
+    assert_eq!(own.value, "12 %");
+    assert_eq!(
+        read(&encoding, &OutputSnapshot::default(), false).encoder,
+        None
     );
 }
 
@@ -756,6 +788,7 @@ fn alarming() -> (ResourceSnapshot, OutputSnapshot) {
             process_gpu_percent: Some(100.0),
             system_gpu_percent: Some(100.0),
             process_gpu_memory_bytes: Some(1023 * MIB),
+            video_encode_percent: None,
         },
         OutputSnapshot {
             encoder_load_percent: Some(100.0),

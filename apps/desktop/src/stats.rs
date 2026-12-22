@@ -18,6 +18,10 @@
 //!   (ADR-0276). None of these reads waits for an engine or a pipeline
 //!   starting or stopping, and none starts anything.
 //!
+//! The transport bar's meters are completed here too (ADR-0162): the
+//! frames the running pipelines have lost so far join the free space the
+//! recorder's watch reads.
+//!
 //! Nothing here samples at launch: wiring only hands closures over.
 //! Process CPU, memory and GPU stay with the resource monitor (ADR-0015),
 //! which only the Performance panel samples while it is shown.
@@ -26,7 +30,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use openrecord_application::ports::audio_engine::AudioEnginePort;
-use openrecord_application::ports::resources::FrameDrops;
+use openrecord_application::ports::resources::{
+    DroppedFrames, FrameDrops, OutputMeters, OutputSnapshot,
+};
 use openrecord_application::ports::streaming::StreamStatusPort;
 use openrecord_application::services::encode_loop::LatencyHistogram;
 use openrecord_application::services::multi_canvas::CanvasOutputs;
@@ -50,8 +56,9 @@ pub fn media_metrics() -> &'static Arc<MediaMetrics> {
 /// audio engine of `audio`, the destinations of `services`' stream status,
 /// the pipeline of `outputs` and those of the canvases `beside` it, and
 /// hand the reports of the pipelines they stop to them; the previews draw
-/// less often while the pipeline of `outputs` loses frames. Call it once
-/// the stream status is the real one.
+/// less often while the pipeline of `outputs` loses frames. The transport bar's
+/// meters count the frames all of them lose. Call it once the stream
+/// status and the output meters are the real ones.
 pub fn with_media_meters(
     services: &mut UiServices,
     audio: &Arc<AppAudio>,
@@ -62,15 +69,37 @@ pub fn with_media_meters(
     feed_stopped_pipelines(outputs, beside.as_deref(), &metrics);
     // The same pipeline's lost frames slow the previews (ADR-0106).
     crate::preview::pressure::program_load().watch(outputs);
+    let pipelines = Pipelines {
+        program: Arc::clone(outputs),
+        beside,
+    };
     services.media_meters = Arc::new(meter_reader(
         metrics,
         audio,
         Arc::clone(&services.stream_status),
-        &Pipelines {
-            program: Arc::clone(outputs),
-            beside,
-        },
+        &pipelines,
     ));
+    services.output_meters = Arc::new(ProgramMeters {
+        recorder: Arc::clone(&services.output_meters),
+        pipelines,
+    });
+}
+
+/// The transport bar's meters (ADR-0162): what `recorder` reads, with the
+/// frames the running pipelines have lost so far.
+struct ProgramMeters {
+    recorder: Arc<dyn OutputMeters>,
+    pipelines: Pipelines,
+}
+
+impl OutputMeters for ProgramMeters {
+    fn sample(&self) -> OutputSnapshot {
+        let read = self.recorder.sample();
+        OutputSnapshot {
+            dropped: read.dropped.or_else(|| self.pipelines.dropped()),
+            ..read
+        }
+    }
 }
 
 /// Every pipeline the panel's figures cover.
@@ -103,6 +132,29 @@ impl Pipelines {
                 canvas: sum.canvas.saturating_add(more.canvas),
                 encoder: sum.encoder.saturating_add(more.encoder),
                 network: sum.network.saturating_add(more.network),
+            })
+    }
+
+    /// The frames the running pipelines have handled and lost so far;
+    /// `None` when none runs.
+    fn dropped(&self) -> Option<DroppedFrames> {
+        self.all()
+            .iter()
+            .filter_map(|outputs| outputs.pipeline_counters())
+            .map(|(capture, pacing)| {
+                // Inputs a busy encoder skipped are counted at the stop.
+                let lost = video_drops(&capture, &pacing, 0).total();
+                DroppedFrames {
+                    lost,
+                    frames: pacing
+                        .frames_presented
+                        .saturating_add(pacing.repeats)
+                        .saturating_add(lost),
+                }
+            })
+            .reduce(|sum, more| DroppedFrames {
+                lost: sum.lost.saturating_add(more.lost),
+                frames: sum.frames.saturating_add(more.frames),
             })
     }
 

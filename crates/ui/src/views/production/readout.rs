@@ -217,6 +217,7 @@ mod tests {
             process_gpu_percent: Some(8.0),
             system_gpu_percent: Some(21.0),
             process_gpu_memory_bytes: Some(512 * MIB),
+            video_encode_percent: None,
         }
     }
 

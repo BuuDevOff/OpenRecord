@@ -42,6 +42,12 @@ pub struct ResourceSnapshot {
     pub system_gpu_percent: Option<f32>,
     /// Dedicated video memory used by this process, in bytes.
     pub process_gpu_memory_bytes: Option<u64>,
+    /// Load, by every process, of the busiest video encode engine this
+    /// process gave work to since the previous sample, as a percentage (0
+    /// to 100). `None` while this process encodes nothing on one (a
+    /// software encoder uses none), and where the system does not tell
+    /// the engines apart.
+    pub video_encode_percent: Option<f32>,
 }
 
 /// Measures CPU, memory and GPU use.

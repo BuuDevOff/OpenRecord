@@ -190,6 +190,7 @@ impl Backend {
                 Target::Own => self.process_vram(now),
                 Target::Other(_) => self.other_process_vram(now),
             },
+            video_encode_percent: gpu.encode,
         }
     }
 
