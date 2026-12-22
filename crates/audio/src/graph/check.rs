@@ -12,10 +12,16 @@
 //! its bank. Render slices without further checks, so a graph that
 //! passed here cannot panic on the mixer thread; a graph that fails here
 //! is a compiler fault and never reaches the mixer.
+//!
+//! It also bounds the latency compensation: no line longer than
+//! [`MAX_DELAY_FRAMES`], and no more than [`MAX_LINE_SAMPLES`] samples of
+//! delay line in one graph, so a plan cannot make the engine allocate
+//! without limit.
 
 use std::ops::Range;
 
 use super::compiled::{ConnRt, NodeOp, NodeRt, RouteRt, MAX_CHANNELS};
+pub use super::compiled::{MAX_DELAY_FRAMES, MAX_LINE_SAMPLES};
 use crate::config::BLOCK_FRAMES;
 
 const B: usize = BLOCK_FRAMES;
@@ -56,6 +62,24 @@ pub fn check(layout: &Layout<'_>) -> Result<(), String> {
             .map_err(|fault| format!("{}: {fault}", node.key))?;
         end_of_previous = node.post as usize + usize::from(node.out_channels) * B;
     }
+    let line = |delay: u32, channels: u8| {
+        if delay == 0 {
+            0
+        } else {
+            (delay as usize + B) * usize::from(channels)
+        }
+    };
+    let samples: usize = layout
+        .connections
+        .iter()
+        .map(|c| line(c.delay, c.source_channels))
+        .chain(layout.nodes.iter().map(|n| line(n.delay, n.out_channels)))
+        .sum();
+    if samples > MAX_LINE_SAMPLES {
+        return Err(format!(
+            "{samples} samples of delay line, at most {MAX_LINE_SAMPLES} are allowed"
+        ));
+    }
     Ok(())
 }
 
@@ -91,12 +115,31 @@ fn check_node(layout: &Layout<'_>, node: &NodeRt, previous_end: usize) -> Result
     if node.pan.is_some() && node.out_channels != 2 {
         return Err("only a stereo signal is panned".into());
     }
+    if node.delay as usize > MAX_DELAY_FRAMES {
+        return Err("its output delay is longer than a delay line may be".into());
+    }
+    if let Some(key) = node.sidechain {
+        let channels = usize::from(key.channels);
+        if !(1..=MAX_CHANNELS).contains(&channels)
+            || key.source as usize + channels * B > node.pre as usize
+        {
+            return Err("its sidechain is not a signal before the node".into());
+        }
+    }
     match node.op {
         NodeOp::Input { .. } if node.in_channels != 2 || node.out_channels != 2 => {
             return Err("an input node is stereo".into());
         }
         NodeOp::Fader if node.in_channels != node.out_channels => {
             return Err("a fader keeps its layout".into());
+        }
+        NodeOp::Conditional { aux } => {
+            if node.in_channels != node.out_channels {
+                return Err("a conditional node keeps its layout".into());
+            }
+            if !slot(aux) {
+                return Err("its gate slot is outside the bank".into());
+            }
         }
         NodeOp::Balance { aux } => {
             if node.in_channels != 2 || node.out_channels != 2 {
@@ -136,6 +179,9 @@ fn check_connection(layout: &Layout<'_>, node: &NodeRt, connection: &ConnRt) -> 
     if connection.slot as usize >= layout.params {
         return Err("a connection's gain slot is outside the bank".into());
     }
+    if connection.delay as usize > MAX_DELAY_FRAMES {
+        return Err("a connection's delay is longer than a delay line may be".into());
+    }
     let routes = table(connection.routes, layout.routes.len())
         .ok_or("a connection's routes are outside the route table")?;
     if !routes_fit(
@@ -174,6 +220,8 @@ mod tests {
             meter: Some(0),
             connections: (0, 0),
             master: false,
+            delay: 0,
+            sidechain: None,
         }
     }
 
@@ -190,6 +238,8 @@ mod tests {
             meter: Some(1),
             connections: (0, 1),
             master: true,
+            delay: 0,
+            sidechain: None,
         }
     }
 
@@ -200,6 +250,7 @@ mod tests {
             slot: 3,
             routes: (0, 2),
             ghost: false,
+            delay: 0,
         }
     }
 
@@ -316,5 +367,71 @@ mod tests {
         node.post = u32::try_from(6 * B).unwrap();
         let error = run(&[input(), node], &[connection(post, 2)], &identity()).unwrap_err();
         assert_eq!(error, "bus-7: a channel of its map is outside its layouts");
+    }
+
+    #[test]
+    fn delays_past_a_line_or_past_the_graph_budget_fail() {
+        let post = u32::try_from(2 * B).unwrap();
+        let longest = u32::try_from(MAX_DELAY_FRAMES).unwrap();
+        let mut delayed = connection(post, 2);
+        delayed.delay = longest;
+        run(&[input(), bus()], &[delayed.clone()], &identity()).unwrap();
+        delayed.delay = longest + 1;
+        assert!(run(&[input(), bus()], &[delayed], &identity())
+            .unwrap_err()
+            .contains("delay is longer"));
+        let mut node = bus();
+        node.delay = longest + 1;
+        assert!(run(&[input(), node], &[connection(post, 2)], &identity())
+            .unwrap_err()
+            .contains("output delay is longer"));
+        // Every connection at the longest delay, on eight channels, is
+        // far past the budget of one graph.
+        let many: Vec<ConnRt> = (0..64)
+            .map(|_| ConnRt {
+                delay: longest,
+                source_channels: 8,
+                ..connection(0, 2)
+            })
+            .collect();
+        let error = check(&Layout {
+            nodes: &[],
+            connections: &many,
+            routes: &[],
+            arena_len: 0,
+            params: 4,
+            meters: 2,
+        })
+        .unwrap_err();
+        assert!(error.contains("samples of delay line"), "{error}");
+    }
+
+    #[test]
+    fn a_sidechain_after_its_node_and_a_gate_outside_the_bank_fail() {
+        use super::super::compiled::SidechainRt;
+        let post = u32::try_from(2 * B).unwrap();
+        let mut node = bus();
+        node.sidechain = Some(SidechainRt {
+            source: post,
+            channels: 2,
+        });
+        run(
+            &[input(), node.clone()],
+            &[connection(post, 2)],
+            &identity(),
+        )
+        .unwrap();
+        node.sidechain = Some(SidechainRt {
+            source: node.pre,
+            channels: 2,
+        });
+        assert!(run(&[input(), node], &[connection(post, 2)], &identity())
+            .unwrap_err()
+            .contains("sidechain"));
+        let mut node = bus();
+        node.op = NodeOp::Conditional { aux: 4 };
+        assert!(run(&[input(), node], &[connection(post, 2)], &identity())
+            .unwrap_err()
+            .contains("gate slot"));
     }
 }

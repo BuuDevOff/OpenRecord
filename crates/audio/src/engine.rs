@@ -26,6 +26,7 @@ use openrecord_application::ports::audio::{
     RealtimeThreads,
 };
 use openrecord_application::ports::audio_engine::AudioFileSource;
+use openrecord_application::ports::audio_engine::RoutingCondition;
 use openrecord_application::ports::audio_engine::{
     AudioEngineError, AudioEngineMetrics, AudioEnginePort, AudioMeterSource, AudioTapStream,
     GraphPlan, MixPlan, NodeKey, SourceKey, TapConfig, TapId,
@@ -366,6 +367,22 @@ impl AudioEngine {
         self.inner.core().chain_latency(key)
     }
 
+    /// The latency of what node `key` sends in the running graph, in
+    /// samples at 48 kHz, once the delays of latency compensation run
+    /// (ADR-0156, ADR-0200): the slowest path into it, its own chain's
+    /// latency, and the padding of an output lined up with the others.
+    #[must_use]
+    pub fn path_latency(&self, key: NodeKey) -> Option<usize> {
+        self.inner.core().compensation().latency(key)
+    }
+
+    /// The latency every track and destination mix that feeds no other
+    /// node leaves with, in samples at 48 kHz.
+    #[must_use]
+    pub fn output_latency(&self) -> usize {
+        self.inner.core().compensation().output_latency
+    }
+
     /// The live levels of every meter, with the engine's ballistics:
     /// falling peak, peak hold, RMS window and clip latch per channel
     /// (TASK.md 6.1q, 6.5). Lock-free; see
@@ -562,5 +579,9 @@ impl AudioEnginePort for AudioEngine {
 
     fn restart_audio_file(&self, key: SourceKey) -> bool {
         self.inner.files.restart(key)
+    }
+
+    fn set_condition(&self, condition: RoutingCondition, active: bool) {
+        self.inner.core().set_condition(condition, active);
     }
 }

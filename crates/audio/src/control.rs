@@ -11,6 +11,7 @@
 //! outcome fed back before the next input, so the state machine never
 //! sees two opens of the same source in flight.
 
+pub mod latency;
 pub mod state;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -25,8 +26,8 @@ use openrecord_application::ports::audio::{
 };
 use openrecord_application::ports::audio_engine::{
     AudioEngineError, AudioEngineMetrics, AudioTapStream, ChainPlan, GraphMetrics, GraphPlan,
-    MixPlan, NodeKey, NodePlan, SourceKey, SourceMetrics, SourcePlan, SourceStatus, TapConfig,
-    TapId, TapMetrics, ENGINE_SAMPLE_RATE,
+    MixPlan, NodeKey, NodePlan, RoutingCondition, SourceKey, SourceMetrics, SourcePlan,
+    SourceStatus, TapConfig, TapId, TapMetrics, ENGINE_SAMPLE_RATE,
 };
 use openrecord_media_core::MediaClock;
 use rtrb::{Consumer, Producer};
@@ -37,7 +38,7 @@ use crate::config::{
 };
 use crate::effects::chain::{ChainEdit, ChainSpec, EffectChain};
 use crate::effects::{Effect, ProcessSpec};
-use crate::graph::compile::{Compiled, GraphCompiler};
+use crate::graph::compile::{Compiled, Delays, GraphCompiler};
 use crate::graph::compiled::CompiledGraph;
 use crate::meters::MeterBank;
 use crate::metrics::{
@@ -106,6 +107,7 @@ pub struct ControlCore {
     mixer: Arc<MixerCounters>,
     compiler: GraphCompiler,
     graph: GraphPlan,
+    compensation: latency::Compensation,
     graph_counters: Arc<GraphCounters>,
     initial: Option<Box<CompiledGraph>>,
     preallocated: u64,
@@ -166,6 +168,7 @@ impl ControlCore {
             mixer: links.mixer,
             compiler: GraphCompiler::new(links.params, links.meters),
             graph: GraphPlan::default(),
+            compensation: latency::Compensation::default(),
             graph_counters: links.graph,
             initial: None,
             preallocated: 0,
@@ -178,7 +181,10 @@ impl ControlCore {
         // handed to the processor when it is built.
         let graph = GraphPlan::default_for(&[]);
         let order = graph.validate(&[]).expect("the default graph is valid");
-        if let Ok(Compiled::Graph(compiled)) = core.compiler.compile(&graph, &order, &|_| None, 0) {
+        let none = Delays::default();
+        if let Ok(Compiled::Graph(compiled)) =
+            core.compiler.compile(&graph, &order, &|_| None, 0, &none)
+        {
             core.initial = Some(compiled);
         }
         core.graph = graph;
@@ -195,18 +201,25 @@ impl ControlCore {
         self.preallocated = bytes;
     }
 
-    /// Compile `graph` and send it to the mixer (or only its gains).
+    /// Plan the latency compensation of `graph`, compile it and send it
+    /// to the mixer (or only its gains).
     fn install(&mut self, graph: GraphPlan, order: &[usize]) -> Result<(), AudioEngineError> {
+        let compensation = latency::compensate(&graph, &|key| {
+            self.chains.get(&key).map_or(0, |entry| entry.latency)
+        })?;
         let slots: BTreeMap<SourceKey, usize> =
             self.sources.iter().map(|(k, e)| (*k, e.slot)).collect();
         let applied = self
             .graph_counters
             .applied_generation
             .load(std::sync::atomic::Ordering::Acquire);
-        match self
-            .compiler
-            .compile(&graph, order, &|key| slots.get(&key).copied(), applied)?
-        {
+        match self.compiler.compile(
+            &graph,
+            order,
+            &|key| slots.get(&key).copied(),
+            applied,
+            &compensation.delays,
+        )? {
             Compiled::Parameters => {
                 debug!("audio graph: gains updated in place");
             }
@@ -244,7 +257,33 @@ impl ControlCore {
             }
         }
         self.graph = graph;
+        self.compensation = compensation;
         Ok(())
+    }
+
+    /// Compile the running graph again, so its delays follow the
+    /// latency of a chain that changed.
+    fn recompensate(&mut self) {
+        let graph = self.graph.clone();
+        let installed = graph
+            .validate(&[])
+            .and_then(|order| self.install(graph, &order));
+        if let Err(error) = installed {
+            warn!(%error, "latency compensation kept as it was");
+        }
+    }
+
+    /// The latency compensation of the running graph.
+    pub(crate) fn compensation(&self) -> &latency::Compensation {
+        &self.compensation
+    }
+
+    /// Tell the graph whether `condition` holds (ADR-0200).
+    pub(crate) fn set_condition(&mut self, condition: RoutingCondition, active: bool) {
+        if self.compiler.condition(condition) != active {
+            info!(%condition, active, "routing condition changed");
+        }
+        self.compiler.set_condition(condition, active);
     }
 
     /// Rebuild, for `graph`, every chain whose node's channel count
@@ -318,6 +357,7 @@ impl ControlCore {
         if self.shut_down {
             return Err(AudioEngineError::Stopped);
         }
+        let before = self.chain_latency(key).unwrap_or(0);
         let installed = if let Some(spec) = spec {
             let graph = self.graph.clone();
             self.install_chain(key, spec, &graph)
@@ -331,6 +371,9 @@ impl ControlCore {
             }
             Ok(0)
         };
+        if installed.as_ref().is_ok_and(|&latency| latency != before) {
+            self.recompensate();
+        }
         self.flush_commands();
         installed
     }

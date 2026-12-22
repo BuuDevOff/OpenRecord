@@ -7,6 +7,11 @@
 //! the gain applied is the makeup gain minus that attenuation. Threshold,
 //! ratio, knee and makeup are smoothed; attack and release are time
 //! constants and change at once.
+//!
+//! A sidechain key ([`Compressor::set_key`], ADR-0200) replaces what the
+//! detector reads: the peak of each frame of another signal, given for
+//! the next block. The gain is still applied to the compressor's own
+//! input, so a voice can duck music.
 
 use super::smooth::Smoothed;
 use super::{
@@ -110,6 +115,11 @@ pub struct Compressor {
     reduction: f64,
     sample_rate: f64,
     channels: usize,
+    /// Peak of each frame of the sidechain key for the next block,
+    /// sized by [`Effect::prepare`].
+    key: Vec<f32>,
+    /// Frames of `key` set for the next block; `None` without a key.
+    keyed: Option<usize>,
 }
 
 fn slope_of(ratio: f32) -> f64 {
@@ -135,7 +145,27 @@ impl Compressor {
             reduction: 0.0,
             sample_rate: 0.0,
             channels: 0,
+            key: Vec::new(),
+            keyed: None,
         }
+    }
+
+    /// Detect `peaks` (one per frame of the next block) instead of the
+    /// input, or the input again with `None`. Frames past the key, or
+    /// past the prepared block size, read the input. Real time: copies
+    /// into the buffer [`Effect::prepare`] sized, allocates nothing.
+    pub fn set_key(&mut self, peaks: Option<&[f32]>) {
+        self.keyed = peaks.map(|peaks| {
+            let frames = peaks.len().min(self.key.len());
+            self.key[..frames].copy_from_slice(&peaks[..frames]);
+            frames
+        });
+    }
+
+    /// Whether a sidechain key is set.
+    #[must_use]
+    pub fn is_keyed(&self) -> bool {
+        self.keyed.is_some()
     }
 
     /// The parameters.
@@ -190,6 +220,8 @@ impl Effect for Compressor {
     fn prepare(&mut self, spec: ProcessSpec) {
         self.sample_rate = f64::from(spec.sample_rate);
         self.channels = spec.channels;
+        self.key = vec![0.0; spec.max_frames];
+        self.keyed = None;
         for value in [
             &mut self.threshold,
             &mut self.slope,
@@ -222,7 +254,10 @@ impl Effect for Compressor {
             let knee = self.knee.next_value();
             let makeup = self.makeup.next_value();
 
-            let peak = block.frame_peak(n, channels);
+            let peak = match self.keyed {
+                Some(frames) if n < frames => f64::from(self.key[n]),
+                _ => block.frame_peak(n, channels),
+            };
             let level = if rms {
                 self.mean_square =
                     flush(self.rms * self.mean_square + (1.0 - self.rms) * peak * peak);

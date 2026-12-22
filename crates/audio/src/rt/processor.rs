@@ -382,9 +382,13 @@ impl Processor {
         }
     }
 
-    /// Install `graph`: start its new gains, publish it, retire the old
-    /// one and point the taps and chains at their nodes.
+    /// Install `graph`: take over the delay lines it keeps, start its new
+    /// gains, publish it, retire the old one and point the taps and
+    /// chains at their nodes.
     fn swap(&mut self, mut graph: Box<CompiledGraph>) {
+        if let Some(running) = self.graph.as_deref_mut() {
+            graph.adopt_lines(running);
+        }
         graph.start_fresh(&mut self.current);
         graph.link_inserts(&mut self.inserts);
         let published = &self.links.graph;

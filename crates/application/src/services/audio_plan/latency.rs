@@ -46,8 +46,9 @@
 //!   lines before a graph reaches the mixer; a plan that needs more is
 //!   refused with the connection named.
 //!
-//! The engine does not run these delays yet: the plan is what it will
-//! compile into delay lines on connections, as it compiles gains.
+//! The engine runs these delays (ADR-0200): it plans them before every
+//! graph it compiles and turns each into a delay line on its connection,
+//! and the padding of its outputs into a delay line on the output.
 
 use std::collections::HashMap;
 

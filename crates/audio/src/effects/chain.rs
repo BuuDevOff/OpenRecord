@@ -623,6 +623,21 @@ impl EffectChain {
         }
     }
 
+    /// Key the compressors of this chain, and of the chain it is fading
+    /// in over, with `peaks` (one per frame of the next block), or let
+    /// them detect their own input again with `None` (ADR-0200). Real
+    /// time: allocates nothing.
+    pub fn set_sidechain(&mut self, peaks: Option<&[f32]>) {
+        for slot in &mut self.slots {
+            if let ChainEffect::Compressor(compressor) = &mut slot.effect {
+                compressor.set_key(peaks);
+            }
+        }
+        if let Some(replaced) = self.replaced.as_mut() {
+            replaced.set_sidechain(peaks);
+        }
+    }
+
     /// Fade in over `replaced`, the chain this one replaces on its node,
     /// or over the dry signal when `None`. Real time: allocates nothing.
     ///

@@ -18,6 +18,19 @@
 //! so they keep their state (reverb tails, delay lines) across graph
 //! swaps; the graph only records which chain each node runs
 //! ([`CompiledGraph::link_inserts`]).
+//!
+//! Latency compensation (ADR-0156, ADR-0200) runs as delay lines: a
+//! connection with a delay reads its source through its own line, and an
+//! output padded to line up with the others delays its post-fader signal
+//! through the node's line. Lines are sized on the control thread; at a
+//! swap the new graph takes over, without copying, the lines of the
+//! connections and nodes it keeps with the same delay
+//! ([`CompiledGraph::adopt_lines`]), so a kept path plays on without a
+//! gap.
+//!
+//! A node keyed by a sidechain input hands that input's post-fader
+//! signal, as one peak per frame, to the compressors of its chain
+//! before the chain runs ([`EffectChain::set_sidechain`]).
 
 use openrecord_application::ports::audio_engine::{NodeKey, SourceKey, TapId};
 
@@ -86,7 +99,34 @@ pub enum NodeOp {
         /// Range of [`CompiledGraph::routes`].
         routes: (u32, u32),
     },
+    /// Applies the fader, then a gate ramped through slot `aux` (1 open,
+    /// 0 closed): a conditional routing node.
+    Conditional {
+        /// Parameter slot of the gate.
+        aux: u32,
+    },
 }
+
+/// The signal a sidechain input gives the node it keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SidechainRt {
+    /// Arena offset of the sidechain input's post-fader signal, before
+    /// the keyed node.
+    pub source: u32,
+    /// Channels of that signal.
+    pub channels: u8,
+}
+
+/// Longest delay line of one connection or one output, in samples: one
+/// second, the planner's limit (ADR-0156).
+pub const MAX_DELAY_FRAMES: usize = crate::config::SAMPLE_RATE as usize;
+
+/// Most samples of delay line one graph may hold, all channels counted
+/// (16 MiB of `f32`).
+pub const MAX_LINE_SAMPLES: usize = 1 << 22;
+
+/// Line index of a connection or node that adopts no line.
+pub const NO_LINE: u32 = u32::MAX;
 
 /// One node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +154,11 @@ pub struct NodeRt {
     pub connections: (u32, u32),
     /// Whether this is the Master bus.
     pub master: bool,
+    /// Samples the post-fader signal is delayed by, to line up with the
+    /// other outputs (0: none).
+    pub delay: u32,
+    /// The sidechain input keying the node's compressors, if any.
+    pub sidechain: Option<SidechainRt>,
 }
 
 /// One connection, stored with the node it feeds.
@@ -130,6 +175,94 @@ pub struct ConnRt {
     pub routes: (u32, u32),
     /// A removed connection ramping out: its target is 0.
     pub ghost: bool,
+    /// Samples the signal read is delayed by (0: none).
+    pub delay: u32,
+}
+
+/// A planar delay line of `channels` channels: each a ring of
+/// `delay + BLOCK_FRAMES` samples, so the oldest sample a block reads is
+/// never overwritten by that block.
+#[derive(Debug)]
+pub struct DelayLine {
+    data: Box<[f32]>,
+    channels: usize,
+    delay: usize,
+    size: usize,
+    pos: usize,
+}
+
+impl DelayLine {
+    /// A silent line of `delay` samples per channel. Control thread.
+    #[must_use]
+    pub fn new(channels: usize, delay: usize) -> Self {
+        let size = delay + B;
+        Self {
+            data: vec![0.0; channels * size].into_boxed_slice(),
+            channels,
+            delay,
+            size,
+            pos: 0,
+        }
+    }
+
+    /// Delay in samples.
+    #[must_use]
+    pub fn delay(&self) -> usize {
+        self.delay
+    }
+
+    /// Channels.
+    #[must_use]
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
+    /// Bytes of its ring.
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        std::mem::size_of_val(&*self.data)
+    }
+
+    /// Write block `input` of channel `c` and read that channel `delay`
+    /// samples late into `out`. Call it once per channel per block, then
+    /// [`advance`](Self::advance). Real time.
+    pub fn process_channel(&mut self, c: usize, input: &[f32; B], out: &mut [f32; B]) {
+        let ring = &mut self.data[c * self.size..(c + 1) * self.size];
+        copy_into_ring(ring, self.pos, input);
+        let start = (self.pos + self.size - self.delay) % self.size;
+        copy_from_ring(ring, start, out);
+    }
+
+    /// Move on by one block, once every channel went through.
+    pub fn advance(&mut self) {
+        self.pos = (self.pos + B) % self.size;
+    }
+}
+
+fn copy_into_ring(ring: &mut [f32], at: usize, input: &[f32]) {
+    let first = (ring.len() - at).min(input.len());
+    ring[at..at + first].copy_from_slice(&input[..first]);
+    ring[..input.len() - first].copy_from_slice(&input[first..]);
+}
+
+fn copy_from_ring(ring: &[f32], at: usize, out: &mut [f32]) {
+    let first = (ring.len() - at).min(out.len());
+    out[..first].copy_from_slice(&ring[at..at + first]);
+    let rest = out.len() - first;
+    out[first..].copy_from_slice(&ring[..rest]);
+}
+
+/// Which lines of the graph before a new graph the new one takes over:
+/// for each connection and each node, the index of the same one in the
+/// previous graph, or [`NO_LINE`].
+#[derive(Debug, Clone, Default)]
+pub struct Adoption {
+    /// Generation of the graph the lines come from.
+    pub from_generation: u64,
+    /// Per connection of the new graph.
+    pub connections: Vec<u32>,
+    /// Per node of the new graph.
+    pub nodes: Vec<u32>,
 }
 
 /// One coefficient of a channel matrix.
@@ -155,6 +288,11 @@ pub struct CompiledGraph {
     master: Option<usize>,
     /// Insert slot run by each node, or [`NO_INSERT`].
     inserts: Box<[u32]>,
+    /// The delay line of each connection with a delay.
+    connection_lines: Box<[Option<DelayLine>]>,
+    /// The delay line of each node whose output is padded.
+    node_lines: Box<[Option<DelayLine>]>,
+    adoption: Adoption,
 }
 
 const B: usize = BLOCK_FRAMES;
@@ -172,6 +310,153 @@ fn run_insert(inserts: &mut [Option<Insert>], link: u32, pre: &mut [f32], channe
     if let Some(Some(insert)) = inserts.get_mut(link as usize) {
         if let Some(mut block) = AudioBlockMut::new(pre, usize::from(channels)) {
             insert.chain.process(&mut block);
+        }
+    }
+}
+
+/// Peak of each frame of `signal` (`channels` planar channels) into
+/// `peaks`. Real time.
+fn frame_peaks(signal: &[f32], channels: usize, peaks: &mut [f32; B]) {
+    peaks.fill(0.0);
+    for channel in signal.as_chunks::<B>().0.iter().take(channels) {
+        for (peak, sample) in peaks.iter_mut().zip(channel) {
+            *peak = peak.max(sample.abs());
+        }
+    }
+}
+
+/// Delay every channel of `signal` through `line`, in place. Real time.
+fn delay_in_place(line: &mut DelayLine, signal: &mut [f32]) {
+    let mut out = [0.0_f32; B];
+    for (c, channel) in signal.as_chunks_mut::<B>().0.iter_mut().enumerate() {
+        if c >= line.channels() {
+            break;
+        }
+        line.process_channel(c, channel, &mut out);
+        channel.copy_from_slice(&out);
+    }
+    line.advance();
+}
+
+/// Exchange each line of `mine` with the line of `theirs` that `from`
+/// names, when both exist with the same delay and channels. Real time.
+fn exchange(mine: &mut [Option<DelayLine>], theirs: &mut [Option<DelayLine>], from: &[u32]) {
+    for (line, &from) in mine.iter_mut().zip(from) {
+        let (Some(new), Some(Some(old))) = (line.as_ref(), theirs.get(from as usize)) else {
+            continue;
+        };
+        if new.delay == old.delay && new.channels == old.channels {
+            std::mem::swap(line, &mut theirs[from as usize]);
+        }
+    }
+}
+
+/// Clear `pre`, then copy into it the output of the source an input
+/// node reads, if that source is in its slot. Real time.
+fn take_source(pre: &mut [f32], op: NodeOp, sources: &[Option<Box<SourceRuntime>>]) {
+    pre.fill(0.0);
+    let NodeOp::Input { slot, key } = op else {
+        return;
+    };
+    if let Some(Some(source)) = sources.get(slot) {
+        if source.key() == key {
+            for (out, channel) in pre.as_chunks_mut::<B>().0.iter_mut().zip(source.output()) {
+                out.copy_from_slice(&channel[..B]);
+            }
+        }
+    }
+}
+
+/// Hand the chain in insert slot `link`, if any, the peaks of its
+/// node's sidechain input (in `before`), or no key. Real time.
+fn key_insert(
+    inserts: &mut [Option<Insert>],
+    link: u32,
+    sidechain: Option<SidechainRt>,
+    before: &[f32],
+) {
+    let Some(Some(insert)) = inserts.get_mut(link as usize) else {
+        return;
+    };
+    match sidechain {
+        Some(key) => {
+            let start = key.source as usize;
+            let channels = usize::from(key.channels);
+            let mut peaks = [0.0_f32; B];
+            frame_peaks(&before[start..start + channels * B], channels, &mut peaks);
+            insert.chain.set_sidechain(Some(&peaks));
+        }
+        None => insert.chain.set_sidechain(None),
+    }
+}
+
+/// Mix `source` into `pre` through `routes` with a gain ramping from
+/// `g0` to `g1`, through `line` when the connection is delayed. Real
+/// time.
+fn mix_connection(
+    pre: &mut [f32],
+    source: &[f32],
+    routes: &[RouteRt],
+    line: Option<&mut DelayLine>,
+    g0: f32,
+    g1: f32,
+) {
+    #[allow(clippy::float_cmp)]
+    let silent = g0 == 0.0 && g1 == 0.0;
+    if let Some(line) = line {
+        // The line hears every block, silent or not, so a connection
+        // unmuted later plays what was sent then.
+        let mut delayed = [0.0_f32; B];
+        for (c, channel) in source.as_chunks::<B>().0.iter().enumerate() {
+            line.process_channel(c, channel, &mut delayed);
+            if silent {
+                continue;
+            }
+            for route in routes.iter().filter(|r| usize::from(r.input) == c) {
+                let output = usize::from(route.output) * B;
+                mix_ramp(
+                    &mut pre[output..output + B],
+                    &delayed,
+                    g0 * route.gain,
+                    g1 * route.gain,
+                );
+            }
+        }
+        line.advance();
+        return;
+    }
+    if silent {
+        return;
+    }
+    for route in routes {
+        let input = usize::from(route.input) * B;
+        let output = usize::from(route.output) * B;
+        mix_ramp(
+            &mut pre[output..output + B],
+            &source[input..input + B],
+            g0 * route.gain,
+            g1 * route.gain,
+        );
+    }
+}
+
+/// `post` = `pre` times the fader ramp `fader`, then the gate ramp
+/// `gate` (1 open, 0 closed). Real time.
+fn gate_ramp(post: &mut [f32], pre: &[f32], fader: (f32, f32), gate: (f32, f32)) {
+    let (a0, a1) = gate;
+    for (out, input) in post
+        .as_chunks_mut::<B>()
+        .0
+        .iter_mut()
+        .zip(pre.as_chunks::<B>().0)
+    {
+        scale_ramp(out, input, fader.0, fader.1);
+        // Open on both ends: the fader's signal as it is.
+        #[allow(clippy::float_cmp)]
+        if a0 != 1.0 || a1 != 1.0 {
+            for (n, sample) in out.iter_mut().enumerate() {
+                *sample *= ramp_at(a0, a1, n, B);
+            }
         }
     }
 }
@@ -212,6 +497,19 @@ impl CompiledGraph {
     ) -> Self {
         let master = nodes.iter().position(|n| n.master);
         let inserts = vec![NO_INSERT; nodes.len()].into_boxed_slice();
+        let connection_lines = connections
+            .iter()
+            .map(|c| {
+                (c.delay > 0)
+                    .then(|| DelayLine::new(usize::from(c.source_channels), c.delay as usize))
+            })
+            .collect();
+        let node_lines = nodes
+            .iter()
+            .map(|n| {
+                (n.delay > 0).then(|| DelayLine::new(usize::from(n.out_channels), n.delay as usize))
+            })
+            .collect();
         Self {
             generation,
             nodes: nodes.into_boxed_slice(),
@@ -221,7 +519,50 @@ impl CompiledGraph {
             arena: vec![0.0; arena_len].into_boxed_slice(),
             master,
             inserts,
+            connection_lines,
+            node_lines,
+            adoption: Adoption::default(),
         }
+    }
+
+    /// Say which lines this graph takes over from the graph of
+    /// generation `adoption.from_generation` when it replaces it.
+    #[must_use]
+    pub fn with_adoption(mut self, adoption: Adoption) -> Self {
+        self.adoption = adoption;
+        self
+    }
+
+    /// Take over the delay lines of `previous` named by this graph's
+    /// adoption, when `previous` is the graph it was built to follow and
+    /// a line has the same delay and channels: the two are exchanged, so
+    /// `previous` leaves with this graph's silent lines. Mixer thread, at
+    /// the swap; real time: no allocation, no copy.
+    pub fn adopt_lines(&mut self, previous: &mut CompiledGraph) {
+        if previous.generation != self.adoption.from_generation {
+            return;
+        }
+        exchange(
+            &mut self.connection_lines,
+            &mut previous.connection_lines,
+            &self.adoption.connections,
+        );
+        exchange(
+            &mut self.node_lines,
+            &mut previous.node_lines,
+            &self.adoption.nodes,
+        );
+    }
+
+    /// Samples of delay line of this graph, per channel, summed.
+    #[must_use]
+    pub fn delay_frames(&self) -> usize {
+        self.connection_lines
+            .iter()
+            .chain(self.node_lines.iter())
+            .flatten()
+            .map(DelayLine::delay)
+            .sum()
     }
 
     /// Point every node at the insert slot holding a chain for its key
@@ -280,6 +621,13 @@ impl CompiledGraph {
             + std::mem::size_of_val(&*self.fresh)
             + std::mem::size_of_val(&*self.arena)
             + std::mem::size_of_val(&*self.inserts)
+            + self
+                .connection_lines
+                .iter()
+                .chain(self.node_lines.iter())
+                .flatten()
+                .map(DelayLine::bytes)
+                .sum::<usize>()
     }
 
     /// Index of the node `key`. Linear; real-time safe.
@@ -346,26 +694,18 @@ impl CompiledGraph {
         meters: &MeterBank,
         inserts: &mut [Option<Insert>],
     ) {
-        for (node, &link) in self.nodes.iter().zip(self.inserts.iter()) {
+        let lines = self.node_lines.iter_mut();
+        for ((node, &link), node_line) in self.nodes.iter().zip(self.inserts.iter()).zip(lines) {
             let (before, rest) = self.arena.split_at_mut(node.pre as usize);
             let in_len = usize::from(node.in_channels) * B;
             let out_len = usize::from(node.out_channels) * B;
             let (pre, rest) = rest.split_at_mut(in_len);
             let post = &mut rest[..out_len];
 
-            pre.fill(0.0);
-            if let NodeOp::Input { slot, key } = node.op {
-                if let Some(Some(source)) = sources.get(slot) {
-                    if source.key() == key {
-                        for (out, channel) in
-                            pre.as_chunks_mut::<B>().0.iter_mut().zip(source.output())
-                        {
-                            out.copy_from_slice(&channel[..B]);
-                        }
-                    }
-                }
-            }
-            for connection in &self.connections[range(node.connections)] {
+            take_source(pre, node.op, sources);
+            let feeding = range(node.connections);
+            let feeding_lines = self.connection_lines[feeding.clone()].iter_mut();
+            for (connection, line) in self.connections[feeding].iter().zip(feeding_lines) {
                 let slot = connection.slot as usize;
                 let g0 = current.get(slot).copied().unwrap_or(0.0);
                 let g1 = if connection.ghost {
@@ -376,24 +716,13 @@ impl CompiledGraph {
                 if let Some(c) = current.get_mut(slot) {
                     *c = g1;
                 }
-                #[allow(clippy::float_cmp)]
-                if g0 == 0.0 && g1 == 0.0 {
-                    continue;
-                }
                 let start = connection.source as usize;
                 let source = &before[start..start + usize::from(connection.source_channels) * B];
-                for route in &self.routes[range(connection.routes)] {
-                    let input = usize::from(route.input) * B;
-                    let output = usize::from(route.output) * B;
-                    mix_ramp(
-                        &mut pre[output..output + B],
-                        &source[input..input + B],
-                        g0 * route.gain,
-                        g1 * route.gain,
-                    );
-                }
+                let routes = &self.routes[range(connection.routes)];
+                mix_connection(pre, source, routes, line.as_mut(), g0, g1);
             }
 
+            key_insert(inserts, link, node.sidechain, before);
             run_insert(inserts, link, pre, node.in_channels);
 
             let fader = node.fader as usize;
@@ -444,6 +773,17 @@ impl CompiledGraph {
                         );
                     }
                 }
+                NodeOp::Conditional { aux } => {
+                    let a0 = current.get(aux as usize).copied().unwrap_or(0.0);
+                    let a1 = params.get(aux);
+                    if let Some(c) = current.get_mut(aux as usize) {
+                        *c = a1;
+                    }
+                    gate_ramp(post, pre, (f0, f1), (a0, a1));
+                }
+            }
+            if let Some(line) = node_line {
+                delay_in_place(line, post);
             }
             if let Some(meter) = node.meter {
                 meters.write(meter as usize, post, usize::from(node.out_channels), B);

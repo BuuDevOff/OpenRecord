@@ -21,18 +21,30 @@
 //! Slots (parameter and meter) are reused only once the mixer runs a
 //! graph that no longer refers to them: a slot released by generation
 //! `g` becomes free when the applied generation reaches `g`.
+//!
+//! The latency compensation delays ([`Delays`], planned by the control
+//! thread from ADR-0156's planner) are part of a connection's identity:
+//! a connection whose delay changes is a new connection, which ramps in
+//! while the old one, with its own line, ramps out. A node's output
+//! padding is not: its fader is kept, and its line is new.
+//!
+//! A conditional node's gate is a parameter slot whose target follows
+//! the conditions the compiler is told ([`GraphCompiler::set_condition`]),
+//! so a condition that changes moves gains, not the graph.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use openrecord_application::ports::audio_engine::{
     AudioEngineError, ConnectionPlan, GraphPlan, MeterTarget, NodeKey, NodeKind, NodePlan,
-    SourceKey,
+    RoutingCondition, SourceKey,
 };
 use openrecord_domain::audio_routing::{BusKind, TapPoint};
 
 use super::check::Layout;
-use super::compiled::{CompiledGraph, ConnRt, NodeOp, NodeRt, RouteRt, NO_SOURCE};
+use super::compiled::{
+    Adoption, CompiledGraph, ConnRt, NodeOp, NodeRt, RouteRt, SidechainRt, NO_LINE, NO_SOURCE,
+};
 use super::convert::{default_routes, Route};
 use crate::config::BLOCK_FRAMES;
 use crate::meters::MeterBank;
@@ -83,6 +95,7 @@ enum OpKind {
     Fader,
     Balance,
     Map,
+    Conditional,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -108,6 +121,40 @@ struct ConnIdent {
     to_channels: u8,
     /// `(output, input, gain bits)`.
     routes: Vec<(u8, u8, u32)>,
+    /// Delay of its line, in samples.
+    delay: u32,
+}
+
+/// The latency compensation of a graph, in samples at 48 kHz.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Delays {
+    /// The delay of each connection, by its two nodes; absent is 0.
+    pub connections: HashMap<(NodeKey, NodeKey), usize>,
+    /// The padding of each output lined up with the others; absent is 0.
+    pub outputs: HashMap<NodeKey, usize>,
+}
+
+impl Delays {
+    fn connection(&self, from: NodeKey, to: NodeKey) -> u32 {
+        frames_u32(self.connections.get(&(from, to)).copied().unwrap_or(0))
+    }
+
+    fn output(&self, key: NodeKey) -> u32 {
+        frames_u32(self.outputs.get(&key).copied().unwrap_or(0))
+    }
+}
+
+fn frames_u32(frames: usize) -> u32 {
+    u32::try_from(frames).unwrap_or(u32::MAX)
+}
+
+/// The gate target of a conditional node while `conditions` hold.
+fn gate(conditions: [bool; 2], condition: RoutingCondition, pass_when: bool) -> f32 {
+    if conditions[condition.index()] == pass_when {
+        1.0
+    } else {
+        0.0
+    }
 }
 
 /// Nodes, connections and routes of a graph, as compared between two
@@ -138,6 +185,7 @@ fn op_of(op: NodeOp) -> OpKind {
         NodeOp::Fader => OpKind::Fader,
         NodeOp::Balance { .. } => OpKind::Balance,
         NodeOp::Map { .. } => OpKind::Map,
+        NodeOp::Conditional { .. } => OpKind::Conditional,
     }
 }
 
@@ -149,6 +197,15 @@ struct Previous {
     ghosts: HashMap<ConnIdent, u32>,
     meters: HashMap<(MeterTarget, u8), u32>,
     structure: Option<Structure>,
+    /// Index of each connection of the structure, ghosts included.
+    connection_index: HashMap<ConnIdent, u32>,
+    /// Index of each node of the structure with a padded output, by key,
+    /// padding and channels.
+    line_index: HashMap<(NodeKey, u32, u8), u32>,
+    /// Gate slot, condition and passing value of each conditional node.
+    conditionals: Vec<(u32, RoutingCondition, bool)>,
+    /// Generation of the graph built from the structure.
+    generation: u64,
 }
 
 /// The graph compiler of one engine.
@@ -161,6 +218,7 @@ pub struct GraphCompiler {
     generation: u64,
     previous: Previous,
     parameter_updates: u64,
+    conditions: [bool; 2],
 }
 
 fn channels(layout: openrecord_media_core::ChannelLayout) -> u8 {
@@ -172,6 +230,7 @@ fn op_kind(kind: &NodeKind) -> OpKind {
         NodeKind::Input => OpKind::Input,
         NodeKind::Balance(_) => OpKind::Balance,
         NodeKind::ChannelMap { .. } => OpKind::Map,
+        NodeKind::Conditional { .. } => OpKind::Conditional,
         _ => OpKind::Fader,
     }
 }
@@ -219,6 +278,13 @@ struct Build {
     fresh: Vec<(u32, f32)>,
     targets: Vec<(u32, f32)>,
     allocated: Vec<u32>,
+    connection_index: HashMap<ConnIdent, u32>,
+    line_index: HashMap<(NodeKey, u32, u8), u32>,
+    conditionals: Vec<(u32, RoutingCondition, bool)>,
+    /// For each connection and node of the new graph, the index of the
+    /// same one in the previous structure, or [`NO_LINE`].
+    adopt_connections: Vec<u32>,
+    adopt_nodes: Vec<u32>,
 }
 
 impl GraphCompiler {
@@ -233,7 +299,27 @@ impl GraphCompiler {
             generation: 0,
             previous: Previous::default(),
             parameter_updates: 0,
+            conditions: [false; 2],
         }
+    }
+
+    /// Record whether `condition` holds, and move the gate of every
+    /// conditional node of the last graph that follows it; the running
+    /// graph ramps there at its next block. Control thread.
+    pub fn set_condition(&mut self, condition: RoutingCondition, active: bool) {
+        self.conditions[condition.index()] = active;
+        for &(slot, follows, pass_when) in &self.previous.conditionals {
+            if follows == condition {
+                self.params
+                    .set(slot, gate(self.conditions, follows, pass_when));
+            }
+        }
+    }
+
+    /// Whether `condition` holds, as last set.
+    #[must_use]
+    pub fn condition(&self, condition: RoutingCondition) -> bool {
+        self.conditions[condition.index()]
     }
 
     /// Generation of the last graph built.
@@ -259,14 +345,16 @@ impl GraphCompiler {
     }
 
     /// Compile `plan`, whose nodes in `order` are topologically sorted
-    /// ([`GraphPlan::validate`]). `source_slot` gives the processor slot
-    /// of a source key. `applied` is the generation the mixer runs.
+    /// ([`GraphPlan::validate`]), with the latency compensation `delays`.
+    /// `source_slot` gives the processor slot of a source key. `applied`
+    /// is the generation the mixer runs.
     pub fn compile(
         &mut self,
         plan: &GraphPlan,
         order: &[usize],
         source_slot: &dyn Fn(SourceKey) -> Option<usize>,
         applied: u64,
+        delays: &Delays,
     ) -> Result<Compiled, AudioEngineError> {
         self.param_slots.reclaim(applied);
         self.meter_slots.reclaim(applied);
@@ -279,12 +367,17 @@ impl GraphCompiler {
             fresh: Vec::new(),
             targets: Vec::new(),
             allocated: Vec::new(),
+            connection_index: HashMap::new(),
+            line_index: HashMap::new(),
+            conditionals: Vec::new(),
+            adopt_connections: Vec::new(),
+            adopt_nodes: Vec::new(),
         };
         let order = self
             .order_with_ghosts(plan)
             .unwrap_or_else(|| order.to_vec());
         let checked = self
-            .build(plan, &order, source_slot, &mut build)
+            .build(plan, &order, source_slot, delays, &mut build)
             .and_then(|structure| self.check(&structure).map(|()| structure));
         match checked {
             Ok(structure) => Ok(self.commit(build, structure)),
@@ -327,7 +420,8 @@ impl GraphCompiler {
         let mut edges: BTreeSet<(usize, usize)> = BTreeSet::new();
         let plan_edges = plan.connections.iter().map(|c| (c.from, c.to));
         let ghost_edges = self.previous.connections.keys().map(|c| (c.from, c.to));
-        for (from, to) in plan_edges.chain(ghost_edges) {
+        let edges_out = plan_edges.chain(plan.sidechain_edges()).chain(ghost_edges);
+        for (from, to) in edges_out {
             if let (Some(&from), Some(&to)) = (index.get(&from), index.get(&to)) {
                 edges.insert((from, to));
             }
@@ -360,12 +454,17 @@ impl GraphCompiler {
         plan: &GraphPlan,
         order: &[usize],
         source_slot: &dyn Fn(SourceKey) -> Option<usize>,
+        delays: &Delays,
         build: &mut Build,
     ) -> Result<Structure, AudioEngineError> {
         let mut incoming: HashMap<NodeKey, Vec<&ConnectionPlan>> = HashMap::new();
         for connection in &plan.connections {
             incoming.entry(connection.to).or_default().push(connection);
         }
+        let keyed_by: HashMap<NodeKey, NodeKey> = plan
+            .sidechain_edges()
+            .map(|(sidechain, target)| (target, sidechain))
+            .collect();
         let mut position: HashMap<NodeKey, usize> = HashMap::with_capacity(order.len());
         let mut nodes: Vec<NodeRt> = Vec::with_capacity(order.len());
         let mut connections: Vec<ConnRt> = Vec::new();
@@ -387,12 +486,14 @@ impl GraphCompiler {
                 let fader = self.alloc(build)?;
                 build.fresh.push((fader, fader_target));
                 // A balance node's balance, or a stereo strip's pan.
-                let aux = if let NodeKind::Balance(balance) = node.kind {
-                    Some(balance)
-                } else if node.pannable() {
-                    Some(node.pan)
-                } else {
-                    None
+                let aux = match node.kind {
+                    NodeKind::Balance(balance) => Some(balance),
+                    NodeKind::Conditional {
+                        condition,
+                        pass_when,
+                    } => Some(gate(self.conditions, condition, pass_when)),
+                    _ if node.pannable() => Some(node.pan),
+                    _ => None,
                 };
                 let aux = match aux {
                     Some(value) => {
@@ -446,6 +547,17 @@ impl GraphCompiler {
                     build.targets.push((aux, *balance));
                     NodeOp::Balance { aux }
                 }
+                NodeKind::Conditional {
+                    condition,
+                    pass_when,
+                } => {
+                    let aux = slots.aux.unwrap_or(u32::MAX);
+                    build
+                        .targets
+                        .push((aux, gate(self.conditions, *condition, *pass_when)));
+                    build.conditionals.push((aux, *condition, *pass_when));
+                    NodeOp::Conditional { aux }
+                }
                 NodeKind::ChannelMap { routes: map, .. } => {
                     let start = u32::try_from(routes.len()).unwrap_or(u32::MAX);
                     routes.extend(map.iter().map(|r| RouteRt {
@@ -479,6 +591,7 @@ impl GraphCompiler {
                     from_channels,
                     to_channels: own.in_channels,
                     routes: routes_of(connection, from_channels, own.in_channels),
+                    delay: delays.connection(connection.from, node.key),
                 };
                 let gain = target(connection.gain, connection.muted);
                 let slot = if let Some(&slot) = self
@@ -494,6 +607,7 @@ impl GraphCompiler {
                     slot
                 };
                 build.targets.push((slot, gain));
+                self.record_connection(build, &ident, connections.len());
                 push_connection(&mut connections, &mut routes, &ident, source, slot, false);
                 build.connections.insert(ident, slot);
             }
@@ -524,11 +638,42 @@ impl GraphCompiler {
                 if from_channels != ident.from_channels {
                     continue;
                 }
+                self.record_connection(build, ident, connections.len());
                 push_connection(&mut connections, &mut routes, ident, source, slot, true);
                 build.ghosts.insert(ident.clone(), slot);
             }
             let last = connections.len();
 
+            let sidechain = match keyed_by.get(&node.key) {
+                Some(key) => {
+                    let from = position.get(key).map(|&i| &nodes[i]).ok_or_else(|| {
+                        AudioEngineError::InvalidPlan(format!(
+                            "sidechain input {key} is not rendered before {}",
+                            node.key
+                        ))
+                    })?;
+                    Some(SidechainRt {
+                        source: from.post,
+                        channels: from.out_channels,
+                    })
+                }
+                None => None,
+            };
+            let delay = delays.output(node.key);
+            let index = offset_u32(nodes.len())?;
+            if delay > 0 {
+                let line = (node.key, delay, own.out_channels);
+                build.adopt_nodes.push(
+                    self.previous
+                        .line_index
+                        .get(&line)
+                        .copied()
+                        .unwrap_or(NO_LINE),
+                );
+                build.line_index.insert(line, index);
+            } else {
+                build.adopt_nodes.push(NO_LINE);
+            }
             position.insert(node.key, nodes.len());
             nodes.push(NodeRt {
                 key: node.key,
@@ -542,9 +687,28 @@ impl GraphCompiler {
                 meter,
                 connections: (offset_u32(first)?, offset_u32(last)?),
                 master: node.kind == NodeKind::Bus(BusKind::Master),
+                delay,
+                sidechain,
             });
         }
         Ok((nodes, connections, routes))
+    }
+
+    /// Note that connection `ident` is at `index` of the new structure,
+    /// and which connection of the previous one hands it its line.
+    fn record_connection(&self, build: &mut Build, ident: &ConnIdent, index: usize) {
+        let index = u32::try_from(index).unwrap_or(NO_LINE);
+        let from = if ident.delay > 0 {
+            self.previous
+                .connection_index
+                .get(ident)
+                .copied()
+                .unwrap_or(NO_LINE)
+        } else {
+            NO_LINE
+        };
+        build.adopt_connections.push(from);
+        build.connection_index.insert(ident.clone(), index);
     }
 
     fn commit(&mut self, mut build: Build, (nodes, connections, routes): Structure) -> Compiled {
@@ -562,11 +726,16 @@ impl GraphCompiler {
                 .structure
                 .as_ref()
                 .is_some_and(|(n, c, r)| *n == nodes && *c == connections && *r == routes);
+        // The gates follow the conditions from this plan on.
+        self.previous.conditionals = std::mem::take(&mut build.conditionals);
         if unchanged {
             self.parameter_updates += 1;
             return Compiled::Parameters;
         }
         let fade = self.fade_graph(&build.nodes);
+        // The graph the new one follows at the mixer: the fade, or the
+        // running one.
+        let follows = self.generation;
         self.generation += 1;
         let generation = self.generation;
 
@@ -611,13 +780,22 @@ impl GraphCompiler {
             routes.clone(),
             std::mem::take(&mut build.fresh),
             arena_len(&nodes),
-        );
+        )
+        .with_adoption(Adoption {
+            from_generation: follows,
+            connections: build.adopt_connections,
+            nodes: build.adopt_nodes,
+        });
         self.previous = Previous {
             nodes: build.nodes,
             connections: build.connections,
             ghosts: build.ghosts,
             meters: build.meters,
             structure: Some((nodes, connections, routes)),
+            connection_index: build.connection_index,
+            line_index: build.line_index,
+            conditionals: std::mem::take(&mut self.previous.conditionals),
+            generation,
         };
         match fade {
             Some(fade) => Compiled::Faded {
@@ -689,15 +867,28 @@ impl GraphCompiler {
         if !any {
             return None;
         }
+        // The same layout as the running graph: every line carries over.
+        let adoption = Adoption {
+            from_generation: self.previous.generation,
+            connections: (0..faded.len())
+                .map(|i| u32::try_from(i).unwrap_or(NO_LINE))
+                .collect(),
+            nodes: (0..nodes.len())
+                .map(|i| u32::try_from(i).unwrap_or(NO_LINE))
+                .collect(),
+        };
         self.generation += 1;
-        Some(Box::new(CompiledGraph::new(
-            self.generation,
-            nodes.clone(),
-            faded,
-            routes.clone(),
-            Vec::new(),
-            arena_len(nodes),
-        )))
+        Some(Box::new(
+            CompiledGraph::new(
+                self.generation,
+                nodes.clone(),
+                faded,
+                routes.clone(),
+                Vec::new(),
+                arena_len(nodes),
+            )
+            .with_adoption(adoption),
+        ))
     }
 }
 
@@ -734,5 +925,6 @@ fn push_connection(
         slot,
         routes: (start, end),
         ghost,
+        delay: ident.delay,
     });
 }

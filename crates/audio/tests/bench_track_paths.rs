@@ -31,11 +31,12 @@
 //!   each node once every path into it is aligned, [`LatencyPlan::align`]
 //!   for the latency the recorded tracks share, and
 //!   [`monitor_path_latencies`] (ADR-0113) for the worst delay from a
-//!   sound to the Monitor bus (output buffer excluded). The engine does
-//!   not run the compensation delays yet, so these are planned figures;
+//!   sound to the Monitor bus (output buffer excluded). The engine runs
+//!   these delays as delay lines (ADR-0200);
 //! - where each click lands in its tap block against its true capture
-//!   time, in samples: the chain latency on its route, which is what the
-//!   engine adds today;
+//!   time, in samples: the compensated latency of its node, plus, on a
+//!   track, its padding to the recorded tracks' common latency (the
+//!   chain latency on the route alone is shown beside it);
 //! - its latency from capture to the tap, measured twice. With the
 //!   manual driver (the media clock stands still while a block renders)
 //!   it is the engine's scheduling alone. With the threaded engine on the
@@ -420,7 +421,7 @@ fn planned(tracks: u64, chain: HashMap<NodeKey, usize>) -> Planned {
 
 impl Planned {
     /// Chain latency on the clicks' route to `path`'s node: what the
-    /// engine adds today.
+    /// engine added before it ran the compensation delays.
     fn route(&self, tracks: u64, path: Path, id: u64) -> usize {
         route_frames(
             &graph(tracks),
@@ -434,6 +435,15 @@ impl Planned {
     /// Latency of `path`'s node once every path into it is aligned.
     fn compensated(&self, path: Path, id: u64) -> usize {
         self.plan.node(path.node(id)).unwrap().output
+    }
+
+    /// Where the engine puts the clicks on `path`: its node's
+    /// compensated latency, and a track's padding.
+    fn runs(&self, path: Path, id: u64) -> usize {
+        match path {
+            Path::Monitor => self.compensated(path, id),
+            _ => self.compensated(path, id) + self.padding(id),
+        }
     }
 
     /// Padding of track `id` to the recorded tracks' common latency.
@@ -1073,7 +1083,7 @@ fn latency_per_path_cpu_and_memory_per_track_count() {
 
     writeln!(
         out,
-        "\n### Planned latency (computed, not run by the engine yet)"
+        "\n### Latency compensation (planned, run by the engine as delay lines)"
     )
     .unwrap();
     planned_table(&mut out, &planned_rows);
@@ -1095,7 +1105,7 @@ fn latency_per_path_cpu_and_memory_per_track_count() {
 }
 
 /// The benchmark's own check, small enough for every test run: with six
-/// tracks, every click lands where the chains on its route put it, the
+/// tracks, every click lands where the compensated chains put it, the
 /// planners give the latencies the chains imply, and `run_block`
 /// allocates nothing.
 #[test]
@@ -1113,7 +1123,7 @@ fn every_path_lands_where_its_chains_put_it() {
     assert_eq!(master_frames, 240);
     assert_eq!(limited, 48);
     for (path, id, landed) in &run.landed {
-        let route = planned.route(tracks, *path, *id);
+        let route = planned.runs(*path, *id);
         assert!(landed.offsets.len() >= 25, "{path:?} {id}: {landed:?}");
         for offset in &landed.offsets {
             #[allow(clippy::cast_precision_loss)]
