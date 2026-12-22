@@ -29,10 +29,17 @@
 //! applies to both documents at once and clears the history, so an undo
 //! cannot bring back the mix of a destination that no longer exists.
 //!
+//! Views that show the routing watch its changes
+//! ([`AudioRoutingService::watch`], `changes.rs`) to follow edits made
+//! elsewhere, and take their gesture numbers from the service
+//! ([`AudioRoutingService::new_gesture`]) so that the gestures of two
+//! views never merge.
+//!
 //! Every method may write the disk: call the service from a background
-//! executor, never from the UI thread.
+//! executor, never from the UI thread; `watch`, `revision` and
+//! `new_gesture` are the exceptions.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use openrecord_domain::audio_routing::limits::{
     is_valid_gain, is_valid_name, MAX_EFFECT_CHAINS, MAX_PRESETS,
@@ -54,9 +61,12 @@ use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
 use crate::services::audio_plan::{audio_files, build_plan, destination_tap};
 
 mod audio_files;
+mod changes;
 mod effect_presets;
 mod monitoring;
 mod sync_offset;
+
+pub use changes::{Changed, RoutingWatch};
 
 /// Undo steps kept.
 pub const MAX_HISTORY: usize = 100;
@@ -73,6 +83,9 @@ pub struct EditGesture(pub u64);
 enum Gestured {
     Node(NodeRef),
     Connection(ConnectionId),
+    /// Whatever the edits of the gesture change
+    /// ([`AudioRoutingService::edit_with_gesture`]).
+    Edit,
 }
 
 /// What an edit led to.
@@ -178,6 +191,8 @@ pub struct AudioRoutingService {
     repository: Arc<dyn AudioRoutingRepository>,
     codec: Arc<dyn AudioPresetCodec>,
     inner: Mutex<Inner>,
+    /// The revision views watch, and the gesture numbers (`changes.rs`).
+    changes: Arc<changes::Changes>,
 }
 
 impl std::fmt::Debug for AudioRoutingService {
@@ -215,13 +230,16 @@ impl AudioRoutingService {
                 gesture: None,
                 engine: None,
             }),
+            changes: Arc::default(),
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, Inner> {
+    fn lock(&self) -> changes::Locked<'_> {
         // Every change is made on clones and committed at the end, so a
         // panic while the lock was held left the state consistent.
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+        let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        // A mutable borrow moves the revision on at unlock.
+        changes::Locked::new(guard, &self.changes)
     }
 
     /// Send the applied routing to `engine` and keep it updated from now
