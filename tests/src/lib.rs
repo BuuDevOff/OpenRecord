@@ -7,5 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bench;
 pub mod fmp4;
 pub mod mkv;
+pub mod quality;
