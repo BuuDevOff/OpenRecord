@@ -108,6 +108,7 @@ supersede an earlier one; we never edit history.
 | [0138](0138-track-layouts-in-recordings.md) | Track layouts in recordings | proposed |
 | [0140](0140-window-keys-across-restarts-and-the-pointer-in-duplication.md) | Window keys across restarts, and the pointer in duplication frames | proposed |
 | [0141](0141-stinger-transitions.md) | Stinger transitions | proposed |
+| [0146](0146-stream-timestamp-guard-and-live-health.md) | Guard the stream's timestamps and report the live stream's health | proposed |
 | [0156](0156-third-party-audio-plugins-out-of-process.md) | Third-party audio plugins out of process, and latency compensation | proposed |
 
 ## Writing a new ADR
