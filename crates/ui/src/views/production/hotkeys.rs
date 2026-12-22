@@ -10,8 +10,9 @@ use super::actions::{
     SWAP, TRANSITION,
 };
 use super::scenes::keys::{
-    shortcut_label, CANCEL_KEYS, DUPLICATE_KEYS, MENU_KEYS, MOVE_DOWN_KEYS, MOVE_UP_KEYS,
-    REDO_KEYS, REMOVE_KEYS, RENAME_KEYS, UNDO_KEYS,
+    shortcut_label, CANCEL_KEYS, DUPLICATE_KEYS, FIT_KEYS, LOCK_KEYS, MENU_KEYS, MOVE_DOWN_KEYS,
+    MOVE_UP_KEYS, REDO_KEYS, REMOVE_KEYS, RENAME_KEYS, RESET_TRANSFORM_KEYS, UNDO_KEYS,
+    VISIBILITY_KEYS,
 };
 
 /// A shortcut and what it does.
@@ -100,6 +101,13 @@ pub fn groups() -> [HotkeyGroup; 3] {
                     CANCEL_KEYS,
                     "Close the menu, the rename field or the removal question",
                 ),
+                bound(VISIBILITY_KEYS, "Show or hide the focused source"),
+                bound(LOCK_KEYS, "Lock or unlock the focused source"),
+                bound(FIT_KEYS, "Fit the focused source to the canvas"),
+                bound(
+                    RESET_TRANSFORM_KEYS,
+                    "Reset the focused source's position, size, rotation and crop",
+                ),
             ]
             .into_iter()
             .flatten()
@@ -170,6 +178,10 @@ mod tests {
             MOVE_UP_KEYS,
             MOVE_DOWN_KEYS,
             CANCEL_KEYS,
+            VISIBILITY_KEYS,
+            LOCK_KEYS,
+            FIT_KEYS,
+            RESET_TRANSFORM_KEYS,
         ];
         let keystrokes: Vec<&str> = tables
             .iter()

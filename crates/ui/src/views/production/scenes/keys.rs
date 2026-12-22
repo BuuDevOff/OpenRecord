@@ -24,6 +24,14 @@
 //! were not found in those pages. Group and ungroup have no shortcut:
 //! Cmd+G and Ctrl+G mean Find Next on macOS and GNOME.
 //! See the references of ADR-0026.
+//!
+//! An item's own shortcuts (ADR-0168) follow the editors streamers know:
+//! Shift+Ctrl+H shows or hides it, as in Figma; Ctrl+L locks or unlocks
+//! it; Ctrl+F fits it to the canvas and Ctrl+R resets its transform, as
+//! in OBS Studio's source menu (Cmd for Ctrl on macOS). Stretch and
+//! Center have none: OBS gives them Ctrl+S, which means Save, and
+//! Ctrl+D, which Microsoft lists as delete. These keys are recalled from
+//! those applications, not from their current documentation.
 
 use gpui::{actions, Action, App, KeyBinding};
 
@@ -48,6 +56,15 @@ actions!(
         MoveDown,
         /// Close the menu, the rename field or the removal question.
         Cancel,
+        /// Show or hide the focused item.
+        ToggleVisible,
+        /// Lock or unlock the focused item.
+        ToggleLocked,
+        /// Fit the focused item to the canvas.
+        FitToCanvas,
+        /// Put the focused item back at the origin, unscaled, unrotated
+        /// and uncropped.
+        ResetTransform,
     ]
 );
 
@@ -110,6 +127,34 @@ pub const MOVE_DOWN_KEYS: &[&str] = &["alt-down"];
 /// Close what is open.
 pub const CANCEL_KEYS: &[&str] = &["escape"];
 
+/// Show or hide an item (Figma's Shift+Cmd+H).
+#[cfg(target_os = "macos")]
+pub const VISIBILITY_KEYS: &[&str] = &["cmd-shift-h"];
+/// Show or hide an item (Figma's Shift+Ctrl+H).
+#[cfg(not(target_os = "macos"))]
+pub const VISIBILITY_KEYS: &[&str] = &["ctrl-shift-h"];
+
+/// Lock or unlock an item.
+#[cfg(target_os = "macos")]
+pub const LOCK_KEYS: &[&str] = &["cmd-l"];
+/// Lock or unlock an item.
+#[cfg(not(target_os = "macos"))]
+pub const LOCK_KEYS: &[&str] = &["ctrl-l"];
+
+/// Fit an item to the canvas (OBS Studio's "Fit to screen").
+#[cfg(target_os = "macos")]
+pub const FIT_KEYS: &[&str] = &["cmd-f"];
+/// Fit an item to the canvas (OBS Studio's "Fit to screen").
+#[cfg(not(target_os = "macos"))]
+pub const FIT_KEYS: &[&str] = &["ctrl-f"];
+
+/// Reset an item's transform (OBS Studio's "Reset Transform").
+#[cfg(target_os = "macos")]
+pub const RESET_TRANSFORM_KEYS: &[&str] = &["cmd-r"];
+/// Reset an item's transform (OBS Studio's "Reset Transform").
+#[cfg(not(target_os = "macos"))]
+pub const RESET_TRANSFORM_KEYS: &[&str] = &["ctrl-r"];
+
 /// Every binding of the rail.
 pub fn bindings() -> Vec<KeyBinding> {
     let mut bindings = Vec::new();
@@ -122,6 +167,20 @@ pub fn bindings() -> Vec<KeyBinding> {
     bind(&mut bindings, MOVE_UP_KEYS, &MoveUp, EDIT_PREDICATE);
     bind(&mut bindings, MOVE_DOWN_KEYS, &MoveDown, EDIT_PREDICATE);
     bind(&mut bindings, CANCEL_KEYS, &Cancel, KEY_CONTEXT);
+    bind(
+        &mut bindings,
+        VISIBILITY_KEYS,
+        &ToggleVisible,
+        EDIT_PREDICATE,
+    );
+    bind(&mut bindings, LOCK_KEYS, &ToggleLocked, EDIT_PREDICATE);
+    bind(&mut bindings, FIT_KEYS, &FitToCanvas, EDIT_PREDICATE);
+    bind(
+        &mut bindings,
+        RESET_TRANSFORM_KEYS,
+        &ResetTransform,
+        EDIT_PREDICATE,
+    );
     bindings
 }
 
@@ -246,6 +305,10 @@ mod tests {
             MOVE_UP_KEYS,
             MOVE_DOWN_KEYS,
             CANCEL_KEYS,
+            VISIBILITY_KEYS,
+            LOCK_KEYS,
+            FIT_KEYS,
+            RESET_TRANSFORM_KEYS,
         ]
         .iter()
         .map(|keys| keys.len())
@@ -280,6 +343,32 @@ mod tests {
             assert_eq!(label(DUPLICATE_KEYS).as_deref(), Some("Ctrl+U"));
         }
         assert_eq!(label(MENU_KEYS).as_deref(), Some("Shift+F10"));
+        if cfg!(target_os = "macos") {
+            assert_eq!(label(VISIBILITY_KEYS).as_deref(), Some("Cmd+Shift+H"));
+            assert_eq!(label(LOCK_KEYS).as_deref(), Some("Cmd+L"));
+            assert_eq!(label(FIT_KEYS).as_deref(), Some("Cmd+F"));
+            assert_eq!(label(RESET_TRANSFORM_KEYS).as_deref(), Some("Cmd+R"));
+        } else {
+            assert_eq!(label(VISIBILITY_KEYS).as_deref(), Some("Ctrl+Shift+H"));
+            assert_eq!(label(LOCK_KEYS).as_deref(), Some("Ctrl+L"));
+            assert_eq!(label(FIT_KEYS).as_deref(), Some("Ctrl+F"));
+            assert_eq!(label(RESET_TRANSFORM_KEYS).as_deref(), Some("Ctrl+R"));
+        }
+    }
+
+    #[test]
+    fn item_keys_do_not_take_the_production_tabs_keys() {
+        use crate::views::production::actions::SHORTCUTS;
+
+        for keys in [VISIBILITY_KEYS, LOCK_KEYS, FIT_KEYS, RESET_TRANSFORM_KEYS]
+            .iter()
+            .flat_map(|keys| keys.iter())
+        {
+            assert!(
+                SHORTCUTS.iter().all(|shortcut| shortcut.keys != *keys),
+                "{keys}"
+            );
+        }
     }
 
     #[test]

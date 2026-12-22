@@ -22,6 +22,7 @@ mod collections_tests;
 pub(super) mod demo;
 mod device_settings;
 mod files;
+mod item_keys;
 #[cfg(all(test, debug_assertions))]
 mod keyboard_tests;
 pub(super) mod keys;
@@ -1199,8 +1200,8 @@ impl Render for ScenesRail {
         let scenes = self.scenes_panel(&palette, window, cx);
         let sources = self.sources_panel(&palette, window, cx);
         let pointer_menu = self.pointer_menu(&palette, cx);
-        div()
-            .id("scenes-rail")
+        let rail = div().id("scenes-rail");
+        Self::with_item_shortcuts(rail, cx)
             // The workspace sizes the rail (ADR-0041); it fills that size.
             .size_full()
             .flex()

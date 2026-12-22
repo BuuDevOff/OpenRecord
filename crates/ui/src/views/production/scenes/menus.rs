@@ -239,12 +239,12 @@ pub(super) fn item_menu(
         ),
         entry(
             if found.visible { "Hide" } else { "Show" },
-            &[],
+            keys::VISIBILITY_KEYS,
             Command::SetVisible(item, !found.visible),
         ),
         entry(
             if found.locked { "Unlock" } else { "Lock" },
-            &[],
+            keys::LOCK_KEYS,
             Command::SetLocked(item, !found.locked),
         ),
     ]);
@@ -256,7 +256,7 @@ pub(super) fn item_menu(
         lines.extend([
             entry_unless(
                 "Fit to canvas",
-                &[],
+                keys::FIT_KEYS,
                 Command::Arrange(item, Arrangement::Fit),
                 locked(),
             ),
@@ -277,7 +277,7 @@ pub(super) fn item_menu(
         ),
         entry_unless(
             "Reset transform",
-            &[],
+            keys::RESET_TRANSFORM_KEYS,
             Command::Arrange(item, Arrangement::Reset),
             locked(),
         ),
@@ -809,6 +809,68 @@ mod tests {
         let main = snapshot.scene(scene).unwrap();
         let lines = item_menu(&snapshot, main, a, &[a], &displays);
         assert!(entries(&lines).contains(&("Center".to_owned(), false)));
+    }
+
+    /// The keys an entry lists, by label.
+    fn keys_of<'a>(lines: &'a [MenuLine], label: &str) -> &'a [&'static str] {
+        lines
+            .iter()
+            .find_map(|line| match line {
+                MenuLine::Entry(entry) if entry.label == label => Some(entry.keys),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("an entry {label}"))
+    }
+
+    #[test]
+    fn the_item_menu_offers_every_source_action_with_its_keys() {
+        let service = SceneService::in_memory();
+        let scene = service.add_scene(Some("Main")).unwrap();
+        let add = |name| {
+            service
+                .add_source(scene, SourceKindTag::Color.default_kind(), Some(name))
+                .unwrap()
+                .1
+        };
+        let (a, b) = (add("A"), add("B"));
+        let snapshot = service.snapshot();
+        let main = snapshot.scene(scene).unwrap();
+        let lines = item_menu(&snapshot, main, a, &[a], &CaptureLists::default());
+        let expected: [(&str, &[&str]); 9] = [
+            ("Rename", keys::RENAME_KEYS),
+            ("Duplicate", keys::DUPLICATE_KEYS),
+            ("Hide", keys::VISIBILITY_KEYS),
+            ("Lock", keys::LOCK_KEYS),
+            ("Fit to canvas", keys::FIT_KEYS),
+            ("Reset transform", keys::RESET_TRANSFORM_KEYS),
+            ("Move up", keys::MOVE_UP_KEYS),
+            ("Move down", keys::MOVE_DOWN_KEYS),
+            ("Remove…", keys::REMOVE_KEYS),
+        ];
+        for (label, keys) in expected {
+            assert_eq!(keys_of(&lines, label), keys, "{label}");
+        }
+        // Every entry but Duplicate on Windows, Stretch, Center and Group
+        // names a key.
+        for (label, keys) in [
+            ("Hide", keys::VISIBILITY_KEYS),
+            ("Lock", keys::LOCK_KEYS),
+            ("Fit to canvas", keys::FIT_KEYS),
+            ("Reset transform", keys::RESET_TRANSFORM_KEYS),
+        ] {
+            assert!(keys::label(keys).is_some(), "{label}");
+        }
+
+        // Hidden and locked, the same entries undo it, with the same keys.
+        service.set_item_visible(scene, b, false).unwrap();
+        service.set_item_locked(scene, b, true).unwrap();
+        let snapshot = service.snapshot();
+        let main = snapshot.scene(scene).unwrap();
+        let lines = item_menu(&snapshot, main, b, &[b], &CaptureLists::default());
+        assert_eq!(keys_of(&lines, "Show"), keys::VISIBILITY_KEYS);
+        assert_eq!(keys_of(&lines, "Unlock"), keys::LOCK_KEYS);
+        assert!(entries(&lines).contains(&("Fit to canvas".to_owned(), false)));
+        assert!(entries(&lines).contains(&("Reset transform".to_owned(), false)));
     }
 
     #[test]
