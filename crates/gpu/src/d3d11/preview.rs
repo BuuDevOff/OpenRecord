@@ -11,6 +11,11 @@
 //!   1 × 1 to [`MAX_PREVIEW_SIDE`] is accepted, odd or even. The canvas,
 //!   the BGRA target and the staging ring are reallocated only when the
 //!   size changes.
+//! - **Transitions.** [`submit_transition`](PreviewEngine::submit_transition)
+//!   draws two scenes into float canvases of their own and mixes them with
+//!   the compositor's transition pass (`mix.hlsl`, ADR-0079) into the
+//!   canvas the BGRA rows are made from (ADR-0195). The two canvases are
+//!   made on the first transition and kept with the other targets.
 //! - **Ring.** [`submit`](PreviewEngine::submit) queues a frame into the
 //!   next staging texture and returns a ticket; [`read`](PreviewEngine::read)
 //!   maps it. A caller that reads the previous frame while the GPU draws
@@ -38,7 +43,8 @@ use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
 
 use super::compose::{
     abandon, begin, check_formats, create_target, end, pixel_shader, rect, viewport, GpuPassTimes,
-    LayerDraw, LayerPipeline, Pass, PassTimers, Target, PS_TO_BGRA,
+    LayerDraw, LayerPipeline, MixConstants, Pass, PassTimers, PreparedLayer, Target, TransitionMix,
+    PS_MIX, PS_TO_BGRA,
 };
 use super::context::ContextGuard;
 use super::device::D3d11Device;
@@ -148,6 +154,9 @@ struct Targets {
     canvas: Target,
     /// The BGRA rows (an `R8G8B8A8_UINT` texture written blue first).
     rows: Target,
+    /// The outgoing and incoming scenes of a transition, mixed into
+    /// `canvas`; made on the first transition at this size.
+    transition: Option<[Target; 2]>,
     staging: Vec<Staging>,
     next: usize,
 }
@@ -157,6 +166,7 @@ struct Targets {
 pub struct PreviewEngine {
     pipeline: LayerPipeline,
     to_bgra: ID3D11PixelShader,
+    mix: ID3D11PixelShader,
     depth: usize,
     targets: Option<Targets>,
     sequence: u64,
@@ -207,10 +217,12 @@ impl PreviewEngine {
             ],
         )?;
         let to_bgra = pixel_shader(&device, PS_TO_BGRA)?;
+        let mix = pixel_shader(&device, PS_MIX)?;
         let pipeline = LayerPipeline::new(device)?;
         Ok(Self {
             pipeline,
             to_bgra,
+            mix,
             depth,
             targets: None,
             sequence: 0,
@@ -298,38 +310,117 @@ impl PreviewEngine {
         layers: &[LayerDraw<'_>],
     ) -> Result<PreviewTicket, GpuError> {
         self.pipeline.check_guard(guard)?;
-        if width == 0 || height == 0 || width > MAX_PREVIEW_SIDE || height > MAX_PREVIEW_SIDE {
-            return Err(GpuError::Invalid(format!(
-                "a {width}x{height} preview; sides must be 1 to {MAX_PREVIEW_SIDE}"
-            )));
-        }
+        check_size(width, height)?;
         let prepared = self.pipeline.prepare(layers, (width, height))?;
+        self.ensure_targets(width, height)?;
+        self.draw_frame(
+            guard,
+            Composite::Scene {
+                background,
+                layers: &prepared,
+            },
+        )
+    }
+
+    /// Draw `from` and `to`, each a background (R'G'B') and its layers
+    /// back to front, on a `width` × `height` preview, mix them with `mix`
+    /// as the compositor mixes a transition (ADR-0079), make the BGRA rows
+    /// of the result and queue their copy, as [`submit`](Self::submit)
+    /// does.
+    pub fn submit_transition(
+        &mut self,
+        guard: &ContextGuard<'_>,
+        (width, height): (u32, u32),
+        from: ([u8; 3], &[LayerDraw<'_>]),
+        to: ([u8; 3], &[LayerDraw<'_>]),
+        mix: TransitionMix,
+    ) -> Result<PreviewTicket, GpuError> {
+        self.pipeline.check_guard(guard)?;
+        check_size(width, height)?;
+        let outgoing = self.pipeline.prepare(from.1, (width, height))?;
+        let incoming = self.pipeline.prepare(to.1, (width, height))?;
         self.ensure_targets(width, height)?;
         let Some(targets) = self.targets.as_mut() else {
             unreachable!("sized above");
         };
+        if targets.transition.is_none() {
+            let device = &self.pipeline.device;
+            let float = || create_target(device, width, height, DXGI_FORMAT_R32G32B32A32_FLOAT);
+            targets.transition = Some([float()?, float()?]);
+        }
+        self.draw_frame(
+            guard,
+            Composite::Transition {
+                from: (from.0, &outgoing),
+                to: (to.0, &incoming),
+                mix: MixConstants::from(mix),
+            },
+        )
+    }
+
+    /// Draw `composite` into the canvas of the current targets, make its
+    /// BGRA rows and queue their copy into the next staging texture.
+    fn draw_frame(
+        &mut self,
+        guard: &ContextGuard<'_>,
+        composite: Composite<'_>,
+    ) -> Result<PreviewTicket, GpuError> {
+        let Some(targets) = self.targets.as_mut() else {
+            unreachable!("sized by the callers");
+        };
+        let (width, height) = (targets.width, targets.height);
         let slot = targets.next;
         let sequence = self.sequence + 1;
 
         let context = guard.context();
         let pipeline = &self.pipeline;
         let to_bgra = &self.to_bgra;
+        let mix_shader = &self.mix;
         let mut timers = self.timers.take();
         let mut open = None;
         let result = (|| {
             open = begin(&mut timers, guard, Pass::Composite)?;
-            pipeline.draw(
-                guard,
-                &targets.canvas.rtv,
-                (width, height),
-                background,
-                &prepared,
-            )?;
+            match composite {
+                Composite::Scene { background, layers } => pipeline.draw(
+                    guard,
+                    &targets.canvas.rtv,
+                    (width, height),
+                    background,
+                    layers,
+                )?,
+                Composite::Transition { from, to, mix } => {
+                    let Some([outgoing, incoming]) = &targets.transition else {
+                        unreachable!("made by submit_transition");
+                    };
+                    pipeline.draw(guard, &outgoing.rtv, (width, height), from.0, from.1)?;
+                    pipeline.draw(guard, &incoming.rtv, (width, height), to.0, to.1)?;
+                    pipeline.write_constants(guard, &mix)?;
+                    // SAFETY: neither scene canvas is bound as a target any
+                    // more (`draw` unbinds it); the canvas, the views and
+                    // the shader belong to the guard's device; the views
+                    // are unbound again before the canvas is read. The
+                    // guard gives this thread the context.
+                    unsafe {
+                        context.OMSetBlendState(None, None, u32::MAX);
+                        context.OMSetRenderTargets(Some(&[Some(targets.canvas.rtv.clone())]), None);
+                        context.RSSetViewports(Some(&[viewport(width, height)]));
+                        context.RSSetScissorRects(Some(&[rect(0, 0, width, height)]));
+                        context.PSSetShaderResources(
+                            0,
+                            Some(&[Some(outgoing.srv.clone()), Some(incoming.srv.clone())]),
+                        );
+                        context.PSSetShader(mix_shader, None);
+                        context.Draw(3, 0);
+                        context.OMSetRenderTargets(None, None);
+                        context.PSSetShaderResources(0, Some(&[None, None]));
+                    }
+                }
+            }
             end(&mut timers, guard, open.take())?;
             open = begin(&mut timers, guard, Pass::Convert)?;
-            // SAFETY: the canvas is no longer a render target (`draw`
-            // unbinds it); the BGRA target, the staging texture, the view
-            // and the shader belong to the guard's device; the staging
+            // SAFETY: the canvas is no longer a render target (`draw` and
+            // the mix unbind it); the BGRA target, the staging texture, the
+            // view and the shader belong to the guard's device; the staging
             // texture has the size and format of the BGRA target, as
             // CopyResource requires, and is not mapped (reads unmap before
             // returning). The guard gives this thread the context.
@@ -478,12 +569,39 @@ impl PreviewEngine {
             height,
             canvas,
             rows,
+            transition: None,
             staging,
             next: 0,
         });
         self.stats.allocations += 1;
         Ok(())
     }
+}
+
+/// What the composite pass of a frame draws into the canvas.
+#[derive(Clone, Copy)]
+enum Composite<'a> {
+    /// One scene: a background and its layers.
+    Scene {
+        background: [u8; 3],
+        layers: &'a [PreparedLayer],
+    },
+    /// Two scenes, each a background and its layers, mixed.
+    Transition {
+        from: ([u8; 3], &'a [PreparedLayer]),
+        to: ([u8; 3], &'a [PreparedLayer]),
+        mix: MixConstants,
+    },
+}
+
+/// [`GpuError::Invalid`] unless `width` × `height` is a preview size.
+fn check_size(width: u32, height: u32) -> Result<(), GpuError> {
+    if width == 0 || height == 0 || width > MAX_PREVIEW_SIDE || height > MAX_PREVIEW_SIDE {
+        return Err(GpuError::Invalid(format!(
+            "a {width}x{height} preview; sides must be 1 to {MAX_PREVIEW_SIDE}"
+        )));
+    }
+    Ok(())
 }
 
 /// A staging texture mapped for reading; unmapped on drop, under a fresh

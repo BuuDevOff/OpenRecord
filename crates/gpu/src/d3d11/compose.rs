@@ -102,7 +102,7 @@ const PS_LAYER: usize = 6;
 /// The preview's float canvas to BGRA rows (`to_bgra.hlsl`).
 pub(super) const PS_TO_BGRA: usize = 7;
 /// Two scene canvases mixed by a transition (`mix.hlsl`).
-const PS_MIX: usize = 8;
+pub(super) const PS_MIX: usize = 8;
 const SHADER_COUNT: usize = 9;
 
 const SHADERS: [ShaderSource; SHADER_COUNT] = [
@@ -320,7 +320,7 @@ pub enum TransitionMix {
 /// `cbuffer MixConstants` of mix.hlsl.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct MixConstants {
+pub(super) struct MixConstants {
     weight: f32,
     wipe: u32,
     axis: u32,
