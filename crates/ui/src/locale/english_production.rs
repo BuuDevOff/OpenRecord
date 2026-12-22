@@ -148,6 +148,28 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PlatformUnknown, "Unknown platform"),
     (Key::ChannelRetryName, "Retry {channel}"),
     (Key::ChannelSwitchName, "Go live on {channel}"),
+    // The notifications of a channel that dropped (ADR-0206).
+    (Key::NotifyDroppedOne, "A channel dropped: {reason}."),
+    (
+        Key::NotifyDroppedMany,
+        "{count} channels dropped: {reason}.",
+    ),
+    (
+        Key::NotifyDroppedBody,
+        "Open Record connects it again on its own.",
+    ),
+    (
+        Key::NotifyStoppedOne,
+        "A channel stopped streaming: {reason}.",
+    ),
+    (
+        Key::NotifyStoppedMany,
+        "{count} channels stopped streaming: {reason}.",
+    ),
+    (
+        Key::NotifyStoppedBody,
+        "Press Retry on the channel's row to connect it again.",
+    ),
     // Production: the Go Live and Record controls.
     (Key::GoLiveLabel, "Go Live"),
     (Key::GoLiveEnd, "End Live"),

@@ -606,6 +606,15 @@ keys! {
     GoLiveStarting = "production.go_live.starting",
     GoLiveStopping = "production.go_live.stopping",
     GoLiveUploadWarning = "production.go_live.upload_warning",
+    /// The notification of a channel that dropped and connects again
+    /// (ADR-0206): `{reason}` is a `StreamWhy*` clause.
+    NotifyDroppedOne = "notifications.stream.dropped_one",
+    NotifyDroppedMany = "notifications.stream.dropped_many",
+    NotifyDroppedBody = "notifications.stream.dropped_body",
+    /// The notification of a channel that gave up (ADR-0206).
+    NotifyStoppedOne = "notifications.stream.stopped_one",
+    NotifyStoppedMany = "notifications.stream.stopped_many",
+    NotifyStoppedBody = "notifications.stream.stopped_body",
     RecordLabel = "production.record.label",
     RecordStopLabel = "production.record.stop_label",
     RecordStopName = "production.record.stop_name",

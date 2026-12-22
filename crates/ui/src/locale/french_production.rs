@@ -154,6 +154,31 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PlatformUnknown, "Plateforme inconnue"),
     (Key::ChannelRetryName, "Réessayer {channel}"),
     (Key::ChannelSwitchName, "Diffuser sur {channel}"),
+    // The notifications of a channel that dropped (ADR-0206).
+    (
+        Key::NotifyDroppedOne,
+        "Une chaîne a décroché\u{a0}: {reason}.",
+    ),
+    (
+        Key::NotifyDroppedMany,
+        "{count} chaînes ont décroché\u{a0}: {reason}.",
+    ),
+    (
+        Key::NotifyDroppedBody,
+        "Open Record la reconnecte de lui-même.",
+    ),
+    (
+        Key::NotifyStoppedOne,
+        "Une chaîne a cessé de diffuser\u{a0}: {reason}.",
+    ),
+    (
+        Key::NotifyStoppedMany,
+        "{count} chaînes ont cessé de diffuser\u{a0}: {reason}.",
+    ),
+    (
+        Key::NotifyStoppedBody,
+        "Appuyez sur Réessayer sur la ligne de la chaîne pour la reconnecter.",
+    ),
     // Production: the Go Live and Record controls.
     (Key::GoLiveLabel, "Lancer le direct"),
     (Key::GoLiveEnd, "Arrêter le direct"),
