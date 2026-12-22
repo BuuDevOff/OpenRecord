@@ -9,8 +9,13 @@
 //! always did. Nothing on the recording's side therefore waits on the
 //! network: a stalled, congested or failed destination drops its own
 //! packets in its own lane, and the recording still gets every packet.
-//! The reverse is not true: a muxer that stalls (a slow disk) holds the
-//! fan-out, and the stream with it, as it held the encoder before.
+//! The reverse holds only for a while: a muxer that stalls (a slow disk)
+//! holds the fan-out, as it held the encoder before, but while a stream
+//! is attached it does so for at most the stall limit
+//! ([`RECORDING_STALL_LIMIT`], ADR-0246). Past it the recording is cut
+//! off with what it wrote, says so ([`RecordingEnd::Stalled`]), and the
+//! stream goes on. A recording alone keeps waiting: holding it back costs
+//! no other output.
 //!
 //! [`ProgramOutputs`] keeps at most one pipeline and attaches a recording
 //! and a stream to it, in either order. The first output starts the
@@ -41,7 +46,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use crossbeam_channel::{bounded, select, Receiver, RecvTimeoutError, Select, Sender};
+use crossbeam_channel::{bounded, Receiver, RecvTimeoutError, Select, Sender};
 use openrecord_domain::ids::{DestinationId, RecordingSessionId};
 use openrecord_domain::recording::{RecordingCommand, RecordingSession, RecordingState};
 use openrecord_media_core::{ColorSpace, FrameRate, MediaClock, Timestamp};
@@ -98,6 +103,10 @@ use crate::services::streaming::{
 
 /// Name of the fan-out thread.
 pub const FANOUT_THREAD: &str = "openrecord-fanout";
+
+/// How long the fan-out waits for room in a recording's queue while a
+/// stream is attached before it cuts the recording off (ADR-0246).
+pub const RECORDING_STALL_LIMIT: Duration = Duration::from_secs(3);
 
 /// Name of a recording's mux thread.
 pub const MUX_THREAD: &str = "openrecord-mux";
@@ -415,6 +424,9 @@ struct BranchCounters {
     audio_before_start: AtomicU64,
     /// The muxer went away before the branch was detached.
     lost_muxer: AtomicBool,
+    /// The muxer took no packet for the stall limit while a stream was
+    /// attached, and the fan-out cut the branch off (ADR-0246).
+    stalled: AtomicBool,
 }
 
 /// The recording side of the fan-out.
@@ -426,6 +438,9 @@ struct RecordBranch {
     /// Decode time of the first packet sent, subtracted from every packet.
     origin: Option<Timestamp>,
     counters: Arc<BranchCounters>,
+    /// How long a packet may wait for room in its queues while a stream
+    /// is attached.
+    stall_limit: Duration,
 }
 
 impl RecordBranch {
@@ -574,12 +589,88 @@ enum Source {
 }
 
 /// What to send to a recording's muxer, outside the branches' lock.
-type Delivery = (
-    Sender<EncodedPacket>,
-    Arc<BranchCounters>,
-    EncodedPacket,
-    bool,
-);
+struct Delivery {
+    sender: Sender<EncodedPacket>,
+    counters: Arc<BranchCounters>,
+    packet: EncodedPacket,
+    is_audio: bool,
+    /// How long to wait for room in the queue before cutting the
+    /// recording off: `Some` while a stream, whose destinations (delayed
+    /// ones included) would wait with it, is attached.
+    stall_limit: Option<Duration>,
+}
+
+impl RecordBranch {
+    /// A delivery of `packet` through `sender`.
+    fn delivery(
+        &self,
+        sender: Sender<EncodedPacket>,
+        packet: EncodedPacket,
+        is_audio: bool,
+        others_live: bool,
+    ) -> Delivery {
+        Delivery {
+            sender,
+            counters: Arc::clone(&self.counters),
+            packet,
+            is_audio,
+            stall_limit: others_live.then_some(self.stall_limit),
+        }
+    }
+}
+
+/// How a send to a recording's queue ended.
+enum Sent {
+    Taken,
+    /// The muxer went away.
+    Lost,
+    /// No room came within the stall limit.
+    Stalled,
+    Cancelled,
+}
+
+/// Send `delivery` to its queue, waiting for room up to its stall limit,
+/// or for as long as it takes without one.
+fn send_to_recording(delivery: Delivery, cancel: &CancellationToken) -> Sent {
+    let Delivery {
+        sender,
+        packet,
+        stall_limit,
+        ..
+    } = delivery;
+    let mut select = Select::new();
+    let send = select.send(&sender);
+    select.recv(cancel.receiver());
+    let operation = match stall_limit {
+        Some(limit) => match select.select_timeout(limit) {
+            Ok(operation) => operation,
+            Err(_) => return Sent::Stalled,
+        },
+        None => select.select(),
+    };
+    if operation.index() == send {
+        match operation.send(&sender, packet) {
+            Ok(()) => Sent::Taken,
+            Err(_) => Sent::Lost,
+        }
+    } else {
+        let _ = operation.recv(cancel.receiver());
+        Sent::Cancelled
+    }
+}
+
+/// Take the recording whose counters are `counters` off the fan-out,
+/// unless another recording replaced it.
+fn cut_recording(branches: &Mutex<Branches>, counters: &Arc<BranchCounters>) {
+    let mut branches = lock(branches);
+    if branches
+        .recording
+        .as_ref()
+        .is_some_and(|branch| Arc::ptr_eq(&branch.counters, counters))
+    {
+        branches.recording = None;
+    }
+}
 
 /// Offer every packet to the stream, then send it to the recording: the
 /// video from the encoder, and each audio track's packets (ADR-0075).
@@ -642,33 +733,30 @@ fn run_fanout(
             }
         };
         // Sent without the lock, so detaching never waits on the muxer.
-        let Some((sender, counters, packet, is_audio)) = delivery else {
+        let Some(delivery) = delivery else {
             continue;
         };
-        select! {
-            send(sender, packet) -> sent => {
-                if sent.is_ok() {
-                    if is_audio {
-                        counters.audio_sent.fetch_add(1, Ordering::Relaxed);
-                        report.audio_recorded += 1;
-                    } else {
-                        counters.sent.fetch_add(1, Ordering::Relaxed);
-                        report.recorded += 1;
-                    }
-                } else {
-                    counters.lost_muxer.store(true, Ordering::Release);
-                    warn!("the recording's muxer stopped; the other outputs go on");
-                    let mut branches = lock(branches);
-                    if branches
-                        .recording
-                        .as_ref()
-                        .is_some_and(|branch| Arc::ptr_eq(&branch.counters, &counters))
-                    {
-                        branches.recording = None;
-                    }
-                }
+        let (counters, is_audio) = (Arc::clone(&delivery.counters), delivery.is_audio);
+        match send_to_recording(delivery, cancel) {
+            Sent::Taken if is_audio => {
+                counters.audio_sent.fetch_add(1, Ordering::Relaxed);
+                report.audio_recorded += 1;
             }
-            recv(cancel.receiver()) -> _ => {
+            Sent::Taken => {
+                counters.sent.fetch_add(1, Ordering::Relaxed);
+                report.recorded += 1;
+            }
+            Sent::Lost => {
+                counters.lost_muxer.store(true, Ordering::Release);
+                warn!("the recording's muxer stopped; the other outputs go on");
+                cut_recording(branches, &counters);
+            }
+            Sent::Stalled => {
+                counters.stalled.store(true, Ordering::Release);
+                warn!("the recording's muxer stalled; cut off so the stream goes on");
+                cut_recording(branches, &counters);
+            }
+            Sent::Cancelled => {
                 report.cancelled = true;
                 break;
             }
@@ -712,14 +800,11 @@ fn fan_video(
             keyframe.store(true, Ordering::Release);
         }
     }
+    let others_live = branches.stream.is_some();
     branches.recording.as_mut().and_then(|branch| {
         branch.take(packet).map(|packet| {
-            (
-                branch.sender.clone(),
-                Arc::clone(&branch.counters),
-                packet,
-                false,
-            )
+            let sender = branch.sender.clone();
+            branch.delivery(sender, packet, false, others_live)
         })
     })
 }
@@ -752,11 +837,12 @@ fn fan_audio(
     if let Some(replay) = &branches.replay {
         replay.push(track + 1, packet);
     }
+    let others_live = branches.stream.is_some();
     branches.recording.as_ref().and_then(|branch| {
         let sender = branch.audio.get(track)?.as_ref()?.clone();
         branch
             .take_audio(packet)
-            .map(|packet| (sender, Arc::clone(&branch.counters), packet, true))
+            .map(|packet| branch.delivery(sender, packet, true, others_live))
     })
 }
 
@@ -1656,6 +1742,7 @@ impl AttachedRecording {
             .map_err(|_| RecordingError::Thread("mux thread panicked".into()))?;
         let healthy = matches!(mux.exit, MuxLoopExit::Finished(_))
             && !self.counters.lost_muxer.load(Ordering::Acquire)
+            && !self.counters.stalled.load(Ordering::Acquire)
             && pipeline.as_ref().is_none_or(PipelineReport::healthy);
         let now = self.clock.now();
         self.session.apply(RecordingCommand::Stop, now)?;
@@ -1716,6 +1803,8 @@ pub struct ProgramOutputs {
     /// The stream's health as last read, for reads made while a start
     /// or a stop holds the outputs.
     last_health: Mutex<Option<StreamHealth>>,
+    /// How long a recording's muxer may hold a stream back.
+    recording_stall: Duration,
 }
 
 impl fmt::Debug for ProgramOutputs {
@@ -1734,7 +1823,18 @@ impl ProgramOutputs {
             muxing,
             outputs: Mutex::new(Outputs::default()),
             last_health: Mutex::new(None),
+            recording_stall: RECORDING_STALL_LIMIT,
         }
+    }
+
+    /// These outputs with `limit` in place of [`RECORDING_STALL_LIMIT`]:
+    /// how long a recording's muxer that takes no packet may hold an
+    /// attached stream back before the recording is cut off. Applies to
+    /// recordings started afterwards.
+    #[must_use]
+    pub fn with_recording_stall(mut self, limit: Duration) -> Self {
+        self.recording_stall = limit;
+        self
     }
 
     /// What the pipeline captures, or why nothing can be.
@@ -2152,6 +2252,7 @@ impl ProgramOutputs {
             audio: audio_senders,
             origin: None,
             counters: Arc::clone(&counters),
+            stall_limit: self.recording_stall,
         };
         let capture_dropped_at_start = pipeline.capture_metrics().frames_dropped;
         if !pipeline.attach_recording(branch) {
@@ -2468,6 +2569,8 @@ mod replay_tests;
 mod shared_audio_tests;
 #[cfg(test)]
 mod split_tests;
+#[cfg(test)]
+mod stall_tests;
 #[cfg(test)]
 mod store_hook_tests;
 #[cfg(test)]

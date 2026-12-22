@@ -673,6 +673,7 @@ fn a_recording_joining_late_skips_to_the_next_keyframe_and_rebases() {
         audio: Vec::new(),
         origin: None,
         counters: Arc::default(),
+        stall_limit: RECORDING_STALL_LIMIT,
     };
     assert!(branch.take(&packet).is_none(), "not a keyframe");
     let key = EncodedPacket {
