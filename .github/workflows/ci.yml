@@ -97,6 +97,12 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo run -p xtask --locked -- check-architecture
 
+      # What a version, a tag and a changelog make the release workflow do
+      # (ADR-0035). No tool to install, and the same on every system.
+      - name: Release plan
+        if: runner.os == 'Linux'
+        run: python3 -m unittest discover -s tools/release
+
       - name: cargo test
         run: cargo test --workspace --no-fail-fast
         env:

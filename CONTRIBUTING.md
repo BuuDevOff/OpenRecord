@@ -148,7 +148,7 @@ macOS programs, packs them with the license files and checksums, and
 publishes `v<version>` with the changelog section as its notes. A `0.x`
 version is a pre-release. Do not call a release alpha, beta or stable
 before its gate in
-[`docs/progress/release-review.md`](docs/progress/release-review.md#release-gates-and-the-shortest-path-to-each)
+[`docs/progress/release-review.md`](docs/progress/release-review.md#release-gates)
 passes.
 
 **Which number to raise.** Versions follow
