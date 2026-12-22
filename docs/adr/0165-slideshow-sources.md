@@ -17,8 +17,9 @@
   `crates/application/src/services/program_canvas.rs`
   (`with_image_folders`), `crates/capture/src/image_folder.rs`
   (`ImageFolderLister`), `crates/ui/src/views/production/scenes/`
-  (`model.rs`, `source_settings.rs`); tests beside each, and
-  `crates/capture/tests/slideshow_folder.rs`.
+  (`model.rs`, `slideshow_settings.rs`, `source_settings.rs`); tests
+  beside each, `scenes/slideshow_settings_tests.rs` (GPUI's test
+  window) and `crates/capture/tests/slideshow_folder.rs`.
 - **Supersedes / superseded by:** none.
 
 ## Context
@@ -88,6 +89,13 @@ added to the build.
    "shuffle" }`. Version 4 files hold no slideshow, so the step from 4
    changes nothing; the version moves so that an older build reports a
    newer file instead of setting a slideshow aside as damaged.
+7. **The item's menu.** A slideshow's menu shows its image count or its
+   folder's name, "Choose images…" (several files, kept in the order the
+   dialog gives them) and "Choose folder…", then four entries that each
+   show the setting in use and move to the next: Duration (2 s, 3 s,
+   5 s, 10 s, 30 s, 1 min), Transition (Fade at 0.5 s, or Cut), At the
+   end (Loop or Stop) and Shuffle. Each is one undo step through the
+   scene service; a shorter duration shortens a longer fade to it.
 
 ## Consequences
 
