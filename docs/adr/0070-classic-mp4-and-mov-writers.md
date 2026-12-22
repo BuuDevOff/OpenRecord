@@ -288,10 +288,10 @@ table in this ADR and in `docs/formats.md`):
 | Codec | Encoder in Open Record | MP4 | fragmented MP4 | QuickTime (MOV) | Matroska (MKV) | WebM |
 | --- | --- | :---: | :---: | :---: | :---: | :---: |
 | AV1 | rav1e (software, every platform) | yes | yes | yes | yes | yes |
-| H.264 | NVENC (Windows, NVIDIA) | yes | yes | yes | yes | no (format) |
-| HEVC | NVENC (Windows, NVIDIA) | yes | yes | yes | yes | no (format) |
-| VP8 | none yet | not written | not written | not written | yes | yes |
-| VP9 | none yet | not written | not written | not written | yes | yes |
+| H.264 | NVENC (Windows, NVIDIA), Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
+| HEVC | NVENC (Windows, NVIDIA), Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
+| VP8 | Media Foundation (Windows) | not written | not written | not written | yes | yes |
+| VP9 | Media Foundation (Windows) | not written | not written | not written | yes | yes |
 | AAC | Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
 | Opus | libopus (software, every platform) | yes | yes | not written | yes | yes |
 | FLAC | Open Record (software, every platform) | not written | not written | not written | yes | no (format) |

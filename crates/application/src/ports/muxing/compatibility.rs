@@ -112,13 +112,16 @@ impl Codec {
     pub const fn encoded_by(self) -> Option<&'static str> {
         match self {
             Self::Video(VideoCodec::Av1) => Some("rav1e (software, every platform)"),
-            Self::Video(VideoCodec::H264 | VideoCodec::Hevc) => Some("NVENC (Windows, NVIDIA)"),
-            Self::Audio(AudioCodec::Aac) => Some("Media Foundation (Windows)"),
+            Self::Video(VideoCodec::H264 | VideoCodec::Hevc) => {
+                Some("NVENC (Windows, NVIDIA), Media Foundation (Windows)")
+            }
+            Self::Video(VideoCodec::Vp8 | VideoCodec::Vp9) | Self::Audio(AudioCodec::Aac) => {
+                Some("Media Foundation (Windows)")
+            }
             Self::Audio(AudioCodec::Flac | AudioCodec::Pcm) => {
                 Some("Open Record (software, every platform)")
             }
             Self::Audio(AudioCodec::Opus) => Some("libopus (software, every platform)"),
-            Self::Video(VideoCodec::Vp8 | VideoCodec::Vp9) => None,
         }
     }
 }
@@ -616,7 +619,7 @@ mod tests {
             .collect();
         assert_eq!(
             encoded,
-            ["AV1", "H.264", "HEVC", "AAC", "Opus", "FLAC", "PCM"]
+            ["AV1", "H.264", "HEVC", "VP8", "VP9", "AAC", "Opus", "FLAC", "PCM"]
         );
     }
 
