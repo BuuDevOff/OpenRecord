@@ -68,7 +68,7 @@
 //!   MP4 and its delete. The replay buffer follows its settings as they
 //!   change in Settings (ADR-0149).
 //! - Check the recordings folder for interrupted recordings at startup,
-//!   on a thread of its own, and wire the recovery report that repairs
+//!   on a thread of its own, unless that is turned off, and wire the recovery report that repairs
 //!   them to copies (ADR-0025). The file being recorded is never touched.
 //! - Wire the operating system's resource counters (ADR-0015), and the
 //!   capability probes the System section of Settings > Advanced reports
@@ -305,7 +305,12 @@ fn main() {
         Arc::clone(&services.preferences),
         recording::REPLAY_SETTINGS_POLL,
     );
-    services.recovery = recovery::start(recordings.current().as_deref(), outputs);
+    // Not at startup when Settings > Recovery turned that off (ADR-0249).
+    services.recovery = recovery::start(
+        recordings.current().as_deref(),
+        outputs,
+        services.preferences.as_ref(),
+    );
     services.recordings_folder = recordings as _;
     let (mut services, plugins) = plugins::at_launch(with_system_ports(services), run.mode());
     run.stop_at_exit("plugins", plugins);

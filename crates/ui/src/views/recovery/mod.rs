@@ -27,6 +27,8 @@
 mod model;
 mod report;
 #[cfg(test)]
+mod startup_tests;
+#[cfg(test)]
 pub(super) mod tests;
 
 use std::sync::Arc;
@@ -37,8 +39,9 @@ use gpui::{
     Window,
 };
 use openrecord_application::ports::startup_recovery::{
-    ConfirmedDismissal, ConfirmedRemoval, RecordingKey, StartupRecovery,
+    ConfirmedDismissal, ConfirmedRemoval, RecordingKey, RecoveryStatus, StartupRecovery,
 };
+use openrecord_application::services::startup_recovery::scans_at_start;
 
 use self::model::RecoveryUi;
 use crate::services::UiServices;
@@ -160,6 +163,11 @@ impl RecoveryView {
                 cx.stop_propagation();
             }
         });
+        // With the look at startup turned off (ADR-0249) no scan is coming:
+        // one the user asks for is told through `scanned_elsewhere`.
+        let scans = cx
+            .try_global::<UiServices>()
+            .is_none_or(|services| scans_at_start(services.preferences.as_ref()));
         let watch = port(cx).map(|recovery| {
             cx.spawn(async move |this, cx| loop {
                 let Ok(actions) = this.update(cx, |view, _| view.ui.actions) else {
@@ -170,7 +178,8 @@ impl RecoveryView {
                     .background_executor()
                     .spawn(async move { (read.status(), read.choices()) })
                     .await;
-                let settled = model::settled(&status);
+                let settled =
+                    model::settled(&status) || (!scans && status == RecoveryStatus::NotScanned);
                 let applied = this.update(cx, |view, cx| {
                     let offered = view.ui.set_choices(choices);
                     if view.ui.apply_refresh(actions, status) || offered {

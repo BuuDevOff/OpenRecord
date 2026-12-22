@@ -2,7 +2,9 @@
 //!
 //! - [`start`] builds the recovery report's use case over the recovery
 //!   adapter for the recordings folder and scans that folder on a thread
-//!   of its own, so the window never waits on the disk. The report in the
+//!   of its own, so the window never waits on the disk, unless Settings >
+//!   Recovery turned the look at startup off (ADR-0249): nothing is read
+//!   then until the user asks for a scan. The report in the
 //!   UI then drives repairs and removals through the same use case, and so
 //!   through the same adapter, which only removes an original after a
 //!   validation it made itself.
@@ -20,6 +22,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::{
     BeforePart, LaunchError, LaunchedRecording, RecordedFile, RecordingChoice, RecordingContainer,
     RecordingLauncher, SplitRequest,
@@ -29,7 +32,7 @@ use openrecord_application::ports::recovery::RecoveryPort;
 use openrecord_application::ports::startup_recovery::{
     ActiveOutputs, OutputsInProgress, StartupRecovery,
 };
-use openrecord_application::services::startup_recovery::StartupRecoveryService;
+use openrecord_application::services::startup_recovery::{scans_at_start, StartupRecoveryService};
 use openrecord_recovery::FileRecovery;
 use tracing::{info, warn};
 
@@ -39,17 +42,35 @@ const SCAN_THREAD: &str = "recovery-scan";
 /// The recovery report for the recordings in `folder` (`None` when no
 /// folder was chosen and the system names no Videos folder), leaving the
 /// files `outputs` lists alone, with its first scan started in the
-/// background.
-pub fn start(folder: Option<&Path>, outputs: Arc<OutputsInUse>) -> Arc<dyn StartupRecovery> {
-    let recovery = wire(
-        Arc::new(FileRecovery::default()),
-        folder.map(Path::to_path_buf),
-        outputs,
-    );
-    if scan_in_background(Arc::clone(&recovery)).is_none() {
+/// background when `preferences` ask for one at startup (ADR-0249).
+pub fn start(
+    folder: Option<&Path>,
+    outputs: Arc<OutputsInUse>,
+    preferences: &dyn PreferencesStore,
+) -> Arc<dyn StartupRecovery> {
+    let port = Arc::new(FileRecovery::default());
+    let folder = folder.map(Path::to_path_buf);
+    start_over(port, folder, outputs, preferences).0
+}
+
+/// [`start`] over `port`, with the thread of the first scan: `None` when
+/// the user turned it off, or it could not be started.
+fn start_over(
+    port: Arc<dyn RecoveryPort>,
+    folder: Option<PathBuf>,
+    outputs: Arc<OutputsInUse>,
+    preferences: &dyn PreferencesStore,
+) -> (Arc<dyn StartupRecovery>, Option<JoinHandle<()>>) {
+    let recovery = wire(port, folder, outputs);
+    if !scans_at_start(preferences) {
+        info!("the startup recovery scan is turned off");
+        return (recovery, None);
+    }
+    let scan = scan_in_background(Arc::clone(&recovery));
+    if scan.is_none() {
         warn!("the startup recovery scan could not start");
     }
-    recovery
+    (recovery, scan)
 }
 
 /// The recovery report's use case over `port`. Nothing is read yet.
@@ -286,6 +307,10 @@ impl LaunchedRecording for TrackedRun {
         stopped
     }
 }
+
+#[cfg(test)]
+#[path = "recovery_startup_tests.rs"]
+mod startup_tests;
 
 #[cfg(test)]
 mod tests {
