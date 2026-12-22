@@ -82,8 +82,8 @@ size and rate the watching application asked for (1920 x 1080, 1280 x
 4. **On Windows the camera has a canvas of its own.** `fed_camera` in the
    desktop app makes `ProgramCanvas`es over the scene service, the
    images and the media clock the program pipeline uses, so the camera
-   shows what Record records with NVENC: the active scene, composed by
-   the same layout code. Each canvas runs on a Direct3D 11 device of the
+   shows what Record records with NVENC once the active scene holds an
+   item: the active scene, composed by the same layout code. Each canvas runs on a Direct3D 11 device of the
    default adapter, with display and window captures on the same device;
    each composed NV12 frame is read back once (`read_texture`) and handed
    on as a CPU NV12 frame with the texture's row pitch. The writer copies
@@ -113,6 +113,11 @@ size and rate the watching application asked for (1920 x 1080, 1280 x
 - A running camera shows the program while an application watches it,
   whether or not Record or Go Live runs, and nothing is composed for it
   otherwise.
+- The camera always shows the active scene. Record does not always
+  record it: with no active scene, or an active scene with no item, and
+  on every machine without NVENC (rav1e), Record captures the primary
+  display instead. There the camera shows the scene (black when it is
+  empty) while the recording shows the display.
 - While Record or Go Live runs and an application watches the camera,
   the scene is composed twice and its display and window sources are
   captured twice (once on the NVIDIA device for the pipeline, once on
