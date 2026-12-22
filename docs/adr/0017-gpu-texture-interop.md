@@ -13,6 +13,8 @@
 - **Supersedes / superseded by:** supersedes the "zero-copy GPU frames
   later" deferral of ADR-0008; ADR-0008 stays accepted for everything
   else.
+- **Amended by:** ADR-0060 (the same device rules on Linux and macOS;
+  nothing decided here for Windows changes).
 
 ## Context
 

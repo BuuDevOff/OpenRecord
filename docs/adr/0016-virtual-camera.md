@@ -10,6 +10,8 @@
   [ADR-0002](0002-hexagonal-architecture.md). `TASK.md` has no item for
   the virtual camera yet.
 - **Supersedes / superseded by:** none
+- **Amended by:** ADR-0033 (what needs administrator rights, and the
+  installation steps of the owner's test plan).
 
 ## Context
 

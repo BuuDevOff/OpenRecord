@@ -5,6 +5,9 @@
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` sections 0, 2
 - **Supersedes / superseded by:** none
+- **Amended by:** ADR-0017 (the `GpuInterop` layer: it may depend on
+  `MediaCore` only, and the adapters, the composition root and the
+  integration tests may depend on it).
 
 ## Context
 

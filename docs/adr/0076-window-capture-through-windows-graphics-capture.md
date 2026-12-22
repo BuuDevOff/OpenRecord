@@ -12,6 +12,8 @@
   `crates/capture/src/windows/mod.rs` (ids, `describe_window`, open),
   `crates/application/src/services/program_preview/inputs.rs` (preview).
 - **Supersedes / superseded by:** none.
+- **Amended by:** ADR-0140 (the window key and its matching rule across
+  restarts).
 
 ## Context
 

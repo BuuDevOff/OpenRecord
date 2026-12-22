@@ -22,6 +22,8 @@
   `crates/compositor/tests/d3d11_preview_blend.rs`.
 - **Supersedes / superseded by:** none. Carries out the port proposal of
   ADR-0103.
+- **Amended by:** ADR-0144 (filter switches, undoable effect edits and
+  the source inspector).
 
 ## Context
 

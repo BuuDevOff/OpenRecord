@@ -7,6 +7,8 @@
   [ADR-0006](0006-capture-abstraction.md) on the clock of
   [ADR-0007](0007-media-clock-and-encode-loop.md).
 - **Supersedes / superseded by:** none
+- **Amended by:** ADR-0017 (supersedes the "zero-copy GPU frames later"
+  deferral; the rest of this ADR stands).
 
 ## Context
 
