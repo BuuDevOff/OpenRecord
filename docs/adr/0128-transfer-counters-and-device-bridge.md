@@ -56,7 +56,8 @@ except through CPU memory by hand.
   `D3d11Device`: one GPU copy per delivered frame on the zero-copy path,
   one readback per frame with its bytes and time on the readback path,
   which is the cost of the bounded CPU fallback. `WgcStats::transfers()`
-  reads it.
+  reads it. `DuplicationStats` (the DXGI Desktop Duplication fallback,
+  ADR-0077) does the same for its readbacks.
 - Nothing in the application layer changes. `VideoCaptureMetricsSnapshot`
   is built with struct literals in several crates, so a new field would
   break them; carrying transfers to `MediaMetrics` (ADR-0088) is a
@@ -83,7 +84,14 @@ moves BGRA8 or RGBA8 textures of `source` into textures of a pool of
   per frame, both counted. `mode()` says which, with the reason for a
   fallback.
 - One guard at a time: the source's guard is dropped before the
-  target's is taken, so the bridge never holds two contexts.
+  target's is taken, so the bridge never holds two contexts. Each side
+  flushes its copy before it releases the key.
+- The key wait runs under the waiting side's own guard, because the
+  keyed mutex orders that context's commands. This is an exception to
+  ADR-0017's rule against holding a guard across a wait on another
+  stage. It is bounded by the sync timeout, and within one bridge the
+  key is always free when asked for, since the same call released it
+  just before.
 - Every key wait is bounded (`DEFAULT_SYNC_TIMEOUT_MS` = 500,
   `with_sync_timeout`). `AcquireSync` reports `WAIT_TIMEOUT` and
   `WAIT_ABANDONED` as success codes, which the `windows` crate's wrapper
@@ -141,7 +149,11 @@ feature and buy cross-process sharing, which nothing here needs.
 - The bridge was tested on two WARP devices only
   (`crates/gpu/tests/d3d11_bridge.rs`): frames arrive intact, sizes and
   formats change, two threads keep their frames apart, an unreleased key
-  times out. Two hardware devices on one adapter, and two adapters
+  times out. Frames bridged from a capture device to a compositor on a
+  second device reach NV12 with two GPU copies on the first, one on the
+  second and no CPU transfer (`d3d11_zero_copy.rs`). The CPU copy
+  fallback makes a new staging texture and buffer per frame; it was only
+  run at 64×40 and its cost at real frame sizes is not measured. Two hardware devices on one adapter, and two adapters
   (where the bridge falls back to the CPU copy because the LUIDs
   differ), were not run here: GPU tests on this machine stay on WARP.
   A hybrid laptop is not verified.
