@@ -952,8 +952,8 @@ fn reads_slower_than_the_stream_fall_back_and_never_shorten_the_delay() {
 
 #[test]
 fn a_delay_the_memory_cap_cannot_hold_falls_back_and_memory_stays_capped() {
-    // 256 KiB of memory hold about 15 s of this stream: 5 s fit, 20 s do
-    // not.
+    // 256 KiB of memory hold about 15 s of this stream: the 10 s delay
+    // fits, 20 s do not.
     let cap = 256 * 1024;
     let mut rig = Rig::new(
         Medium::Memory(cap),
@@ -968,9 +968,18 @@ fn a_delay_the_memory_cap_cannot_hold_falls_back_and_memory_stays_capped() {
     let stats = rig.store.stats();
     assert!(stats.allocated <= cap && stats.capacity == cap, "{stats:?}");
     assert!(stats.short_bytes > 0, "{stats:?}");
-    // The delay is never built: the slate plays, nothing newer than 20 s
-    // leaves, and the 5 s delay is not fallen back to.
-    assert_ne!(rig.output(), OutputState::Delayed);
+    // The keyframe the raise held at was pushed out by the cap: the
+    // cursor was overrun, the delay is never built, the slate plays,
+    // nothing newer than 20 s leaves, and the 10 s delay is not fallen
+    // back to.
+    assert!(
+        rig.source_faults()
+            .iter()
+            .any(|fault| matches!(fault, SourceFault::Overrun(_))),
+        "{:?}",
+        rig.source_faults()
+    );
+    assert_eq!(rig.output(), OutputState::ProtectedFallback);
     assert!(rig
         .lane()
         .sent
