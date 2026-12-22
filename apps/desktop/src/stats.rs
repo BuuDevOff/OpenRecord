@@ -43,7 +43,8 @@ pub fn media_metrics() -> &'static Arc<MediaMetrics> {
 /// Hand the Stats panel the figures of [`media_metrics`], read with the
 /// audio engine of `audio`, the destinations of `services`' stream status
 /// and the pipeline of `outputs`, and hand `outputs`' stopped pipelines'
-/// reports to them. Call it once the stream status is the real one.
+/// reports to them; the previews draw less often while that pipeline
+/// loses frames. Call it once the stream status is the real one.
 pub fn with_media_meters(
     services: &mut UiServices,
     audio: &Arc<AppAudio>,
@@ -51,6 +52,8 @@ pub fn with_media_meters(
 ) {
     let metrics = Arc::clone(media_metrics());
     feed_stopped_pipelines(outputs, &metrics);
+    // The same pipeline's lost frames slow the previews (ADR-0106).
+    crate::preview::pressure::program_load().watch(outputs);
     services.media_meters = Arc::new(meter_reader(
         metrics,
         audio,

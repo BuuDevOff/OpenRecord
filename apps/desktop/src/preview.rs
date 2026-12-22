@@ -10,44 +10,49 @@
 //!
 //! Either way the renders are timed on the capture's clock and summarised
 //! in the debug log (`TimedPreviewRenderer`), and the preview draws less
-//! often while drawing it takes most of its frame interval
-//! (`ThrottledPreviewRenderer`). The throttle sits outside the timing, so
-//! the summary counts only frames actually drawn.
+//! often while drawing it takes most of its frame interval, or while the
+//! program pipeline loses frames ([`pressure`]; `ThrottledPreviewRenderer`).
+//! The throttle sits outside the timing, so the summary counts only frames
+//! actually drawn.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use openrecord_application::ports::program::PreviewRenderer;
 use openrecord_application::services::program_preview::PreviewConfig;
-use openrecord_compositor::{
-    PreviewPressureSignal, ThrottleConfig, ThrottledPreviewRenderer, TimedPreviewRenderer,
-};
+use openrecord_compositor::{ThrottleConfig, ThrottledPreviewRenderer, TimedPreviewRenderer};
 use openrecord_media_core::MediaClock;
 
-/// The renderer of the program preview, timed and throttled on `clock`.
+pub(crate) mod pressure;
+
+use pressure::{ProgramLoad, UnderLoad};
+
+/// The renderer of the program preview, timed and throttled on `clock`,
+/// under the load of the app's program ([`pressure::program_load`]).
 /// The preview runs at [`PreviewConfig::DEFAULT`]'s frame rate.
 pub(crate) fn renderer(clock: Arc<dyn MediaClock>) -> Arc<dyn PreviewRenderer> {
-    around(drawing(Arc::clone(&clock)), clock)
+    around(drawing(Arc::clone(&clock)), clock, pressure::program_load())
 }
 
-/// `drawing`, timed and throttled on `clock`.
+/// `drawing`, timed and throttled on `clock`, drawn less often while
+/// `load` is under pressure.
 fn around(
     drawing: Arc<dyn PreviewRenderer>,
     clock: Arc<dyn MediaClock>,
+    load: &Arc<ProgramLoad>,
 ) -> Arc<dyn PreviewRenderer> {
     let timed = Arc::new(TimedPreviewRenderer::new(drawing, Arc::clone(&clock)));
     let interval = PreviewConfig::DEFAULT
         .frame_rate
         .frame_duration()
         .unwrap_or(Duration::from_millis(33));
-    // Nothing sets the pressure yet: the throttle follows the preview's
-    // own render times.
-    Arc::new(ThrottledPreviewRenderer::new(
+    let throttled = Arc::new(ThrottledPreviewRenderer::new(
         timed,
         ThrottleConfig::for_interval(interval),
-        clock,
-        PreviewPressureSignal::new(),
-    ))
+        Arc::clone(&clock),
+        load.signal(),
+    ));
+    Arc::new(UnderLoad::new(throttled, Arc::clone(load), clock))
 }
 
 #[cfg(windows)]
@@ -117,7 +122,7 @@ mod tests {
         );
         #[cfg(not(windows))]
         let drawing = super::drawing(Arc::clone(&clock));
-        let drawn = around(drawing, clock)
+        let drawn = around(drawing, clock, &Arc::new(ProgramLoad::new()))
             .render(&scene, &sources, 5, 4)
             .unwrap();
         let expected = CpuPreviewRenderer::new()
