@@ -485,3 +485,72 @@ fn the_page_refuses_an_edit_while_live_and_says_why() {
     assert_eq!(routing.document().routes.streaming, Some(second));
     view.read_with(&cx, |view, _| assert_eq!(view.audio_edits.problem(), None));
 }
+
+/// A key pressed and released on the focused element of the window.
+fn press(cx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = gpui::Keystroke::parse(key).expect("a key name");
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+}
+
+/// Focus the page control named `kind` and `index`, then press `key`.
+fn press_on(
+    view: &Entity<SettingsView>,
+    cx: &mut VisualTestContext,
+    kind: &'static str,
+    index: u64,
+    key: &'static str,
+) {
+    let focus = view.update(cx, |view, cx| view.focus.get(kind, index, cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+    press(cx, key);
+}
+
+#[test]
+fn every_control_of_the_page_edits_the_routing_from_the_keyboard() {
+    let (view, mut cx, routing, _) = audio_page_with(LiveStatus::Ready { problem: None });
+    let document = routing.document();
+    let first = document.tracks[0].id;
+    let second = document.tracks[1].id;
+    let last = document.tracks[5].id;
+
+    // Right on the second track's bitrates: 160 to 192 kbit/s.
+    press_on(&view, &mut cx, "audio-bitrate", second.get(), "right");
+    assert_eq!(
+        routing.document().routes.recording[1].encoding.bitrate_kbps,
+        192
+    );
+
+    // Space on the first track's switch: it is no longer recorded, and
+    // the default track moves to the second.
+    press_on(&view, &mut cx, "audio-record", first.get(), "space");
+    let routes = routing.document().routes;
+    assert!(!routes.is_recorded(first));
+    assert_eq!(routes.default_playback, Some(second));
+
+    // Right on the stream mix: from Master to Track 1.
+    press_on(&view, &mut cx, "audio-stream-mix", 0, "right");
+    assert_eq!(
+        routing.document().routes.streaming,
+        Some(MixRef::Track(first))
+    );
+
+    // End on the default track: the last recorded track.
+    press_on(&view, &mut cx, "audio-default-track", 0, "end");
+    assert_eq!(routing.document().routes.default_playback, Some(last));
+
+    // Space on the first track's switch again: recorded once more, back
+    // in its place.
+    press_on(&view, &mut cx, "audio-record", first.get(), "space");
+    let routes = routing.document().routes;
+    assert_eq!(routes.recording[0].track, first);
+    assert_eq!(routes.recording.len(), 6);
+    view.read_with(&cx, |view, _| assert_eq!(view.audio_edits.problem(), None));
+}
