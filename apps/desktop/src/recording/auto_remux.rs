@@ -9,16 +9,23 @@
 //! for the recovery scanner and not remuxed. The policy is read at each
 //! stop, so a change in Settings applies to the next one. Logs never carry a
 //! path.
+//!
+//! At exit, [`RemuxJobs::cancel_on_exit`] cancels every remux still
+//! running and waits a bounded time for their threads: a cancelled remux
+//! removes what it began to write (the name it took and its `.partial`
+//! file, ADR-0122) before its thread ends, so the wait is what keeps the
+//! folder clean. No remux starts once the exit has begun.
 
 use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-use openrecord_application::cancellation::cancellation_pair;
+use openrecord_application::cancellation::{cancellation_pair, CancellationToken, Canceller};
 use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedFile, RecordingContainer, RecordingLauncher,
 };
-use openrecord_application::services::remux::{AutoRemux, RemuxService};
+use openrecord_application::ports::remux::RemuxError;
+use openrecord_application::services::remux::{AutoRemux, RemuxFailure, RemuxService};
 use tracing::{info, warn};
 
 /// Name of the thread of an automatic remux.
@@ -27,12 +34,105 @@ pub const REMUX_THREAD: &str = "openrecord-auto-remux";
 /// What decides, at each stop, whether the recording is remuxed.
 pub type RemuxPolicy = Arc<dyn Fn() -> AutoRemux + Send + Sync>;
 
+/// The automatic remuxes still running, shared by the launcher and the
+/// app's exit.
+#[derive(Debug, Default)]
+pub struct RemuxJobs {
+    state: Mutex<Jobs>,
+    ended: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct Jobs {
+    /// Set once the app exits: no remux starts after it.
+    closing: bool,
+    /// Identifier of the last job.
+    last: u64,
+    /// The remuxes running, each with its canceller until it is
+    /// cancelled.
+    running: Vec<(u64, Option<Canceller>)>,
+}
+
+impl RemuxJobs {
+    /// Register a remux about to start: its identifier and its token, or
+    /// `None` once the exit has begun.
+    fn begin(&self) -> Option<(u64, CancellationToken)> {
+        let mut jobs = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if jobs.closing {
+            return None;
+        }
+        jobs.last += 1;
+        let id = jobs.last;
+        let (canceller, cancel) = cancellation_pair();
+        jobs.running.push((id, Some(canceller)));
+        Some((id, cancel))
+    }
+
+    /// The remux `id` ended, whatever its outcome.
+    fn end(&self, id: u64) {
+        let mut jobs = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        jobs.running.retain(|(job, _)| *job != id);
+        drop(jobs);
+        self.ended.notify_all();
+    }
+
+    /// How many remuxes run now.
+    // Used once the composition root cancels them at exit.
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[must_use]
+    pub fn running(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .running
+            .len()
+    }
+
+    /// At exit: start no remux from now on, cancel every one running and
+    /// wait up to `wait` for their threads to remove what they began to
+    /// write. Returns whether every one ended in time; one that did not
+    /// may leave its files behind when the process ends.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn cancel_on_exit(&self, wait: Duration) -> bool {
+        let deadline = Instant::now() + wait;
+        let mut jobs = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        jobs.closing = true;
+        let cancelled = jobs.running.len();
+        // Each job stays listed until its thread ends.
+        for (_, canceller) in &mut jobs.running {
+            if let Some(canceller) = canceller.take() {
+                canceller.cancel();
+            }
+        }
+        while !jobs.running.is_empty() {
+            let now = Instant::now();
+            if now >= deadline {
+                warn!(
+                    left = jobs.running.len(),
+                    "a remux did not end in time at exit; its files may stay"
+                );
+                return false;
+            }
+            jobs = self
+                .ended
+                .wait_timeout(jobs, deadline - now)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        if cancelled > 0 {
+            info!(cancelled, "the automatic remux was cancelled at exit");
+        }
+        true
+    }
+}
+
 /// A launcher whose recordings are remuxed after a clean stop when the
 /// policy asks for it.
 pub struct AutoRemuxLauncher {
     inner: Arc<dyn RecordingLauncher>,
     service: Arc<RemuxService>,
     policy: RemuxPolicy,
+    jobs: Arc<RemuxJobs>,
     /// Tests: where the handle of each remux thread goes.
     #[cfg(test)]
     threads: Option<std::sync::mpsc::Sender<std::thread::JoinHandle<()>>>,
@@ -56,9 +156,18 @@ impl AutoRemuxLauncher {
             inner,
             service,
             policy,
+            jobs: Arc::new(RemuxJobs::default()),
             #[cfg(test)]
             threads: None,
         }
+    }
+
+    /// The remuxes it runs, for the app to cancel at exit.
+    // Used once the composition root cancels them at exit.
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[must_use]
+    pub fn jobs(&self) -> Arc<RemuxJobs> {
+        Arc::clone(&self.jobs)
     }
 
     /// Tests: send the handle of each remux thread to `threads`.
@@ -77,6 +186,7 @@ impl AutoRemuxLauncher {
             inner,
             service: Arc::clone(&self.service),
             policy: Arc::clone(&self.policy),
+            jobs: Arc::clone(&self.jobs),
             #[cfg(test)]
             threads: self.threads.clone(),
         })
@@ -108,6 +218,7 @@ struct Remuxed {
     inner: Box<dyn LaunchedRecording>,
     service: Arc<RemuxService>,
     policy: RemuxPolicy,
+    jobs: Arc<RemuxJobs>,
     #[cfg(test)]
     threads: Option<std::sync::mpsc::Sender<std::thread::JoinHandle<()>>>,
 }
@@ -142,6 +253,7 @@ impl LaunchedRecording for Remuxed {
             inner,
             service,
             policy,
+            jobs,
             #[cfg(test)]
             threads,
         } = *self;
@@ -154,17 +266,24 @@ impl LaunchedRecording for Remuxed {
             info!("the recording did not finish cleanly: it is not remuxed");
             return Ok(file);
         }
+        let Some((job, cancel)) = jobs.begin() else {
+            info!("the app is closing: the recording is not remuxed");
+            return Ok(file);
+        };
         let source = file.path.clone();
+        let running = Arc::clone(&jobs);
         let spawned = std::thread::Builder::new()
             .name(REMUX_THREAD.into())
             .spawn(move || {
-                // Nothing cancels it: the app waits for no remux at exit.
-                let (_canceller, cancel) = cancellation_pair();
                 match service.after_recording(policy, &source, &cancel) {
                     Ok(Some(remuxed)) => info!(bytes = remuxed.bytes, "recording remuxed"),
                     Ok(None) => {}
+                    Err(RemuxFailure::Remux(RemuxError::Cancelled)) => {
+                        info!("the remux was cancelled; nothing was left behind");
+                    }
                     Err(error) => warn!(%error, "the recording was not remuxed"),
                 }
+                running.end(job);
             });
         match spawned {
             #[cfg(test)]
@@ -175,7 +294,10 @@ impl LaunchedRecording for Remuxed {
             }
             #[cfg(not(test))]
             Ok(_) => {}
-            Err(error) => warn!(%error, "no thread to remux the recording"),
+            Err(error) => {
+                jobs.end(job);
+                warn!(%error, "no thread to remux the recording");
+            }
         }
         Ok(file)
     }
@@ -183,14 +305,14 @@ impl LaunchedRecording for Remuxed {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::fs;
     use std::path::PathBuf;
     use std::sync::mpsc;
-    use std::sync::Mutex;
     use std::thread::JoinHandle;
 
-    use openrecord_application::cancellation::CancellationToken;
     use openrecord_application::ports::muxing::Container;
-    use openrecord_application::ports::remux::{RemuxError, RemuxPlan, Remuxed as Done, Remuxer};
+    use openrecord_application::ports::remux::{RemuxPlan, Remuxed as Done, Remuxer};
     use openrecord_application::ports::volume_space::VolumeSpace;
     use openrecord_application::stand_ins::InMemoryVolumeSpace;
 
@@ -294,26 +416,137 @@ mod tests {
     }
 
     fn rig(complete: bool, policy: AutoRemux) -> Rig {
-        let inner = Arc::new(Launcher {
-            complete,
-            asked: Mutex::new(Vec::new()),
-        });
         let remuxer = Arc::new(Fake::default());
-        let space = Arc::new(InMemoryVolumeSpace::new(Ok(VolumeSpace {
-            available: 1 << 40,
-            total: 1 << 41,
-        })));
-        let service = Arc::new(RemuxService::new(Arc::clone(&remuxer) as _, space));
-        let (sender, threads) = mpsc::channel();
-        let launcher =
-            AutoRemuxLauncher::new(Arc::clone(&inner) as _, service, Arc::new(move || policy))
-                .with_threads(sender);
+        let (launcher, inner, threads) =
+            launcher_with(complete, policy, Arc::clone(&remuxer) as Arc<dyn Remuxer>);
         Rig {
             launcher,
             inner,
             remuxer,
             threads,
         }
+    }
+
+    fn launcher_with(
+        complete: bool,
+        policy: AutoRemux,
+        remuxer: Arc<dyn Remuxer>,
+    ) -> (
+        AutoRemuxLauncher,
+        Arc<Launcher>,
+        mpsc::Receiver<JoinHandle<()>>,
+    ) {
+        let inner = Arc::new(Launcher {
+            complete,
+            asked: Mutex::new(Vec::new()),
+        });
+        let space = Arc::new(InMemoryVolumeSpace::new(Ok(VolumeSpace {
+            available: 1 << 40,
+            total: 1 << 41,
+        })));
+        let service = Arc::new(RemuxService::new(remuxer, space));
+        let (sender, threads) = mpsc::channel();
+        let launcher =
+            AutoRemuxLauncher::new(Arc::clone(&inner) as _, service, Arc::new(move || policy))
+                .with_threads(sender);
+        (launcher, inner, threads)
+    }
+
+    /// A remuxer that takes its output's name and starts its `.partial`
+    /// file next to the recording, as the file remuxer does, then waits:
+    /// for the cancellation when `obeys`, for `release` otherwise. On the
+    /// cancellation it removes both, as the port asks.
+    struct Slow {
+        obeys: bool,
+        started: Mutex<mpsc::Sender<()>>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl Slow {
+        fn new(obeys: bool) -> (Arc<Self>, mpsc::Receiver<()>, mpsc::Sender<()>) {
+            let (started, on_start) = mpsc::channel();
+            let (release, released) = mpsc::channel();
+            let slow = Arc::new(Self {
+                obeys,
+                started: Mutex::new(started),
+                release: Mutex::new(released),
+            });
+            (slow, on_start, release)
+        }
+
+        fn names(source: &Path) -> (PathBuf, PathBuf) {
+            let output = source.with_extension("remuxed.mp4");
+            let partial = source.with_extension("remuxed.mp4.partial");
+            (output, partial)
+        }
+    }
+
+    impl Remuxer for Slow {
+        fn targets(&self) -> Vec<Container> {
+            vec![Container::Mp4]
+        }
+
+        fn plan(&self, source: &Path, target: Container) -> Result<RemuxPlan, RemuxError> {
+            Ok(RemuxPlan {
+                source: source.to_owned(),
+                target,
+                output_len: 1_000,
+                tracks: 1,
+                samples: 30,
+                duration: Duration::from_secs(1),
+            })
+        }
+
+        fn remux(&self, plan: &RemuxPlan, cancel: &CancellationToken) -> Result<Done, RemuxError> {
+            let (output, partial) = Self::names(&plan.source);
+            fs::write(&output, b"").unwrap();
+            fs::write(&partial, b"half").unwrap();
+            self.started.lock().unwrap().send(()).unwrap();
+            if self.obeys {
+                // Disconnected once cancelled; the bound keeps a broken
+                // test from hanging.
+                let _ = cancel.receiver().recv_timeout(Duration::from_secs(30));
+            } else {
+                let _ = self
+                    .release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(30));
+            }
+            if cancel.is_cancelled() {
+                fs::remove_file(&partial).unwrap();
+                fs::remove_file(&output).unwrap();
+                return Err(RemuxError::Cancelled);
+            }
+            fs::rename(&partial, &output).unwrap();
+            Ok(Done {
+                source: plan.source.clone(),
+                output,
+                bytes: 4,
+            })
+        }
+    }
+
+    /// An empty folder of its own under the temporary folder.
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "openrecord-auto-remux-{name}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn names(dir: &Path) -> BTreeSet<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn set(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
     }
 
     fn clip() -> PathBuf {
@@ -337,6 +570,7 @@ mod tests {
             *rig.remuxer.remuxed.lock().unwrap(),
             vec![(clip(), Container::Mp4)]
         );
+        assert_eq!(rig.launcher.jobs().running(), 0, "the job ended");
     }
 
     #[test]
@@ -365,5 +599,98 @@ mod tests {
             RecordingContainer::ALL.to_vec()
         );
         assert_eq!(rig.launcher.setup(), Ok("fake".into()));
+    }
+
+    #[test]
+    fn a_remux_running_at_exit_is_cancelled_and_leaves_only_the_recording() {
+        let dir = folder("exit");
+        let source = dir.join("clip.mp4");
+        fs::write(&source, b"recording").unwrap();
+        let (slow, started, _release) = Slow::new(true);
+        let (launcher, _, threads) = launcher_with(true, AutoRemux::To(Container::Mp4), slow);
+        let jobs = launcher.jobs();
+        let run = launcher
+            .launch_in(&source, RecordingContainer::FragmentedMp4)
+            .unwrap();
+        run.stop().unwrap();
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(jobs.running(), 1);
+        assert_eq!(
+            names(&dir),
+            set(&["clip.mp4", "clip.remuxed.mp4", "clip.remuxed.mp4.partial"]),
+            "the remux has begun to write"
+        );
+
+        assert!(jobs.cancel_on_exit(Duration::from_secs(10)));
+        assert_eq!(jobs.running(), 0);
+        assert_eq!(names(&dir), set(&["clip.mp4"]), "nothing is left behind");
+        assert_eq!(fs::read(&source).unwrap(), b"recording");
+        threads
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .join()
+            .unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_remux_left_alone_finishes_and_no_remux_starts_once_the_exit_began() {
+        let dir = folder("closing");
+        let source = dir.join("clip.mp4");
+        fs::write(&source, b"recording").unwrap();
+        let (slow, started, release) = Slow::new(false);
+        let (launcher, _, threads) = launcher_with(true, AutoRemux::To(Container::Mp4), slow);
+        let jobs = launcher.jobs();
+        launcher.launch(&source).unwrap().stop().unwrap();
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        release.send(()).unwrap();
+        threads
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(names(&dir), set(&["clip.mp4", "clip.remuxed.mp4"]));
+        assert_eq!(jobs.running(), 0);
+
+        // Nothing runs: the exit returns at once, and a recording stopped
+        // after it is kept as it is.
+        assert!(jobs.cancel_on_exit(Duration::ZERO));
+        fs::remove_file(dir.join("clip.remuxed.mp4")).unwrap();
+        let file = launcher.launch(&source).unwrap().stop().unwrap();
+        assert!(file.complete);
+        assert!(threads.try_recv().is_err(), "a remux started at exit");
+        assert!(started.try_recv().is_err());
+        assert_eq!(names(&dir), set(&["clip.mp4"]));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_remux_that_ignores_the_cancel_is_waited_for_no_longer_than_asked() {
+        let dir = folder("stubborn");
+        let source = dir.join("clip.mp4");
+        fs::write(&source, b"recording").unwrap();
+        let (slow, started, release) = Slow::new(false);
+        let (launcher, _, threads) = launcher_with(true, AutoRemux::To(Container::Mp4), slow);
+        let jobs = launcher.jobs();
+        launcher.launch(&source).unwrap().stop().unwrap();
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        let asked = Instant::now();
+        assert!(!jobs.cancel_on_exit(Duration::from_millis(100)));
+        let waited = asked.elapsed();
+        assert!(waited >= Duration::from_millis(100), "{waited:?}");
+        assert!(waited < Duration::from_secs(5), "{waited:?}");
+        assert_eq!(jobs.running(), 1, "still running");
+
+        // Once it looks at its token, it cleans up after itself.
+        release.send(()).unwrap();
+        threads
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(jobs.running(), 0);
+        assert_eq!(names(&dir), set(&["clip.mp4"]));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
