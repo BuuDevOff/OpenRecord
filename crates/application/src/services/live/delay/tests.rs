@@ -11,6 +11,7 @@ use openrecord_domain::stream::delay::state::{OutputState, ProtectionState};
 use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_media_core::ManualMediaClock;
 
+use super::plan::StreamedDestination;
 use super::pumps::PlannedLane;
 use super::{
     InstantDelay, SchedulerThreads, CHANGE_WHILE_DELAYED, CHECK_VIDEO_KBPS, EMERGENCY_UNAVAILABLE,
@@ -23,8 +24,9 @@ use crate::ports::instant_delay::{
 use crate::ports::packet_store::{
     DelaySizing, DelayStorage, MediumError, PacketMedium, PacketMediumSource,
 };
-use crate::ports::preferences::{DelayPreferences, PreferencesStore};
+use crate::ports::preferences::{DelayPlanPreferences, DelayPreferences, PreferencesStore};
 use crate::services::delay_multistream::test_support::FakeLane;
+use crate::services::delay_multistream::Exposure;
 use crate::services::packet_store::hook::fakes::{CountingMedia, CountingThreads};
 
 /// Storage in memory that counts checks and media, and refuses when told.
@@ -34,11 +36,25 @@ struct CountingStorage {
     checked: Mutex<Vec<DelaySizing>>,
     opened_for: Mutex<Vec<DelaySizing>>,
     refuse: Mutex<Option<String>>,
+    during_check: Mutex<Option<During>>,
+}
+
+/// What happens while the storage is checked.
+struct During(Box<dyn FnOnce() + Send>);
+
+impl std::fmt::Debug for During {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("During").finish_non_exhaustive()
+    }
 }
 
 impl DelayStorage for CountingStorage {
     fn check(&self, sizing: &DelaySizing) -> Result<(), String> {
         self.checked.lock().unwrap().push(*sizing);
+        let during = self.during_check.lock().unwrap().take();
+        if let Some(During(act)) = during {
+            act();
+        }
         self.refuse.lock().unwrap().clone().map_or(Ok(()), Err)
     }
 
@@ -325,4 +341,58 @@ fn a_stream_without_a_delay_refuses_one_in_words_until_it_ends() {
         .command(DelayCommand::Target(seconds(30)), false)
         .expect("set after the stream");
     rig.assert_dormant();
+}
+
+#[test]
+fn every_destination_of_a_start_goes_by_the_settings_read_when_it_began() {
+    let rig = rig();
+    let public = [StreamedDestination {
+        destination: openrecord_domain::ids::DestinationId::from_raw(1),
+        exposure: Exposure::Public,
+        relay: false,
+    }];
+    let minimum = |delay| DelayPlanPreferences {
+        minimum: delay,
+        ..DelayPlanPreferences::DEFAULT
+    };
+    rig.preferences
+        .save_delay_plan(&minimum(seconds(60)))
+        .unwrap();
+    assert_eq!(rig.delay.begin(), Ok(Some(seconds(60))));
+    // Saved in Settings while the stream starts: the next stream's.
+    rig.preferences
+        .save_delay_plan(&minimum(StreamDelay::OFF))
+        .unwrap();
+    let longest = |delay: &InstantDelay| super::plan::longest(&delay.resolve(&public).unwrap());
+    assert_eq!(longest(&rig.delay), seconds(60));
+    rig.delay.end();
+    assert_eq!(longest(&rig.delay), StreamDelay::OFF);
+}
+
+#[test]
+fn a_command_accepted_as_a_start_begins_is_in_what_the_start_reads() {
+    let mut rig = rig();
+    let delay = Arc::new(std::mem::replace(&mut rig.delay, self::rig().delay));
+    let begun = Arc::new(Mutex::new(None));
+    let (start, kept) = (Arc::clone(&delay), Arc::clone(&begun));
+    // The start begins on another thread while the command checks the
+    // storage. The wait only gives a start that does not wait for the
+    // command the time to read the old setting.
+    *rig.storage.during_check.lock().unwrap() = Some(During(Box::new(move || {
+        let (tell, told) = std::sync::mpsc::channel();
+        *kept.lock().unwrap() = Some(std::thread::spawn(move || {
+            let armed = start.begin();
+            let _ = tell.send(());
+            armed
+        }));
+        let _ = told.recv_timeout(std::time::Duration::from_millis(200));
+    })));
+    let set = delay.command(DelayCommand::Target(seconds(60)), false);
+    let thread = begun
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the storage was checked");
+    assert_eq!(set, Ok(()));
+    assert_eq!(thread.join().unwrap(), Ok(Some(seconds(60))));
 }

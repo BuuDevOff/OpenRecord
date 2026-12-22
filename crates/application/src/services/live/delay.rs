@@ -197,12 +197,28 @@ impl Drop for Delayed {
     }
 }
 
+/// The delay settings, read together.
+#[derive(Debug, Clone)]
+struct Saved {
+    settings: DelayPreferences,
+    plan: DelayPlanPreferences,
+}
+
+impl Saved {
+    /// The longest delay a stream could start with; `None` when none can
+    /// be delayed.
+    fn armed(&self) -> Option<StreamDelay> {
+        let longest = self.plan.longest(self.settings.target);
+        (!longest.is_off()).then_some(longest)
+    }
+}
+
 enum Phase {
     /// No stream.
     Idle,
-    /// A stream is starting with this delay, `None` for without one: the
-    /// start has read the setting, so a change would not reach it.
-    Starting(Option<StreamDelay>),
+    /// A stream is starting with these settings: the start has read them,
+    /// so a change would not reach it.
+    Starting(Saved),
     /// A stream runs without a delay.
     Undelayed,
     /// A stream runs delayed.
@@ -217,6 +233,10 @@ pub struct InstantDelay {
     clock: Arc<dyn MediaClock>,
     threads: Arc<dyn SchedulerThreads>,
     phase: Mutex<Phase>,
+    /// Held while a command is judged and saved, and while a start reads
+    /// the settings: a command accepted before a start is in what the
+    /// start reads. Taken before `phase`.
+    changes: Mutex<()>,
     /// The plan of the running stream, for the destinations' readouts.
     plan: Mutex<Option<ResolvedPlan>>,
 }
@@ -274,6 +294,7 @@ impl InstantDelay {
             clock,
             threads,
             phase: Mutex::new(Phase::Idle),
+            changes: Mutex::new(()),
             plan: Mutex::new(None),
         }
     }
@@ -310,6 +331,14 @@ impl InstantDelay {
             })
     }
 
+    /// Every delay setting saved now.
+    fn saved(&self) -> Result<Saved, String> {
+        Ok(Saved {
+            settings: self.settings()?,
+            plan: self.plan_settings()?,
+        })
+    }
+
     /// The longest delay the next stream could start with: the saved
     /// target, the longest delay saved for a destination or the
     /// Competitive Protection minimum; `None` when none can be delayed.
@@ -319,22 +348,25 @@ impl InstantDelay {
     /// Why the settings could not be read, in words: the stream must not
     /// start then, as it could start without the delay the user set.
     pub fn armed(&self) -> Result<Option<StreamDelay>, String> {
-        let longest = self.plan_settings()?.longest(self.settings()?.target);
-        Ok((!longest.is_off()).then_some(longest))
+        Ok(self.saved()?.armed())
     }
 
     /// What each of `destinations` plays in the stream starting now
-    /// ([`plan::resolve`]).
+    /// ([`plan::resolve`]), by the settings [`Self::begin`] read.
     ///
     /// # Errors
     ///
     /// Why the settings could not be read, in words.
     pub fn resolve(&self, destinations: &[StreamedDestination]) -> Result<ResolvedPlan, String> {
-        Ok(plan::resolve(
-            &self.settings()?,
-            &self.plan_settings()?,
-            destinations,
-        ))
+        let starting = match &*lock(&self.phase) {
+            Phase::Starting(saved) => Some(saved.clone()),
+            Phase::Idle | Phase::Undelayed | Phase::Delayed(_) => None,
+        };
+        let saved = match starting {
+            Some(saved) => saved,
+            None => self.saved()?,
+        };
+        Ok(plan::resolve(&saved.settings, &saved.plan, destinations))
     }
 
     /// Show `plan` as the running stream's in the destinations' readouts,
@@ -343,8 +375,9 @@ impl InstantDelay {
         *lock(&self.plan) = Some(plan);
     }
 
-    /// A stream is starting: the delay it starts with, read once for the
-    /// whole start. Until the stream ends ([`Self::end`], which the caller
+    /// A stream is starting: the longest delay it could start with, from
+    /// settings read once for the whole start ([`Self::resolve`] goes by
+    /// them too). Until the stream ends ([`Self::end`], which the caller
     /// calls too when the start fails), the quick control changes it no
     /// more.
     ///
@@ -352,9 +385,10 @@ impl InstantDelay {
     ///
     /// As [`Self::armed`].
     pub fn begin(&self) -> Result<Option<StreamDelay>, String> {
-        let mut phase = lock(&self.phase);
-        let armed = self.armed()?;
-        *phase = Phase::Starting(armed);
+        let _changes = lock(&self.changes);
+        let saved = self.saved()?;
+        let armed = saved.armed();
+        *lock(&self.phase) = Phase::Starting(saved);
         Ok(armed)
     }
 
@@ -393,11 +427,12 @@ impl InstantDelay {
         sizing: DelaySizing,
         lanes: Vec<PlannedLane<L>>,
     ) -> Result<(), String> {
-        // A stream that ended without `end` leaves nothing running. The
-        // phase is not held while the medium is made: the quick control
-        // reads it meanwhile.
-        self.end();
-        *lock(&self.phase) = Phase::Starting(Some(sizing.delay));
+        // A stream that ended without `end` leaves nothing running; a
+        // start stays one until the delay runs. The phase is not held
+        // while the medium is made: the quick control reads it meanwhile.
+        if matches!(&*lock(&self.phase), Phase::Delayed(_)) {
+            self.end();
+        }
         *lock(&self.media.sizing) = Some(sizing);
         let hold = self.hook.hold(Holder::Delay);
         *lock(&self.media.sizing) = None;
@@ -540,7 +575,7 @@ impl InstantDelayControl for InstantDelay {
         match &*lock(&self.phase) {
             Phase::Delayed(delayed) => *lock(&delayed.readout),
             Phase::Undelayed => DelayReadout::OFF,
-            Phase::Starting(armed) => armed_readout(*armed),
+            Phase::Starting(saved) => armed_readout(saved.armed()),
             Phase::Idle => armed_readout(self.armed().unwrap_or(None)),
         }
     }
@@ -588,18 +623,24 @@ impl InstantDelayControl for InstantDelay {
 
     fn command(&self, command: DelayCommand, confirmed: bool) -> Result<(), DelayCommandError> {
         let refused = |words: &str| Err(DelayCommandError::Refused(words.to_owned()));
+        let _changes = lock(&self.changes);
         let phase = lock(&self.phase);
+        let starting = match &*phase {
+            Phase::Starting(saved) => saved.armed(),
+            Phase::Idle | Phase::Undelayed | Phase::Delayed(_) => None,
+        };
         match (&*phase, command) {
             (_, DelayCommand::EmergencyProtection) => refused(EMERGENCY_UNAVAILABLE),
             // The delay in force asked again changes nothing.
             (Phase::Delayed(delayed), DelayCommand::Target(target)) if target == delayed.delay => {
                 Ok(())
             }
-            (Phase::Starting(Some(delay)), DelayCommand::Target(target)) if target == *delay => {
+            (Phase::Starting(_), DelayCommand::Target(target)) if Some(target) == starting => {
                 Ok(())
             }
-            (Phase::Delayed(_) | Phase::Starting(Some(_)), _) => refused(CHANGE_WHILE_DELAYED),
-            (Phase::Undelayed | Phase::Starting(None), DelayCommand::Target(target))
+            (Phase::Delayed(_), _) => refused(CHANGE_WHILE_DELAYED),
+            (Phase::Starting(_), _) if starting.is_some() => refused(CHANGE_WHILE_DELAYED),
+            (Phase::Undelayed | Phase::Starting(_), DelayCommand::Target(target))
                 if !target.is_off() =>
             {
                 refused(SET_BEFORE_LIVE)
