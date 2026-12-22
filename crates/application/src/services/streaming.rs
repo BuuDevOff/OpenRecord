@@ -66,6 +66,7 @@
 
 mod audio;
 mod control;
+mod cursor_lane;
 mod jitter;
 mod lane;
 mod queue;
@@ -88,6 +89,7 @@ use thiserror::Error;
 use tracing::{info, warn};
 
 pub use audio::{AudioSelection, SelectionProblem};
+pub use cursor_lane::CursorLane;
 pub use jitter::{FixedJitter, JitterSource, RandomJitter};
 pub use queue::CongestionPolicy;
 

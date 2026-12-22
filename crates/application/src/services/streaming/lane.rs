@@ -8,6 +8,7 @@
 //! it sends.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -72,6 +73,15 @@ pub(crate) struct Lane {
     queue: Mutex<PacketQueue>,
     ready: Condvar,
     link: Mutex<LinkInfo>,
+    /// Whether a cursor of the packet store feeds the lane instead of the
+    /// producers (TASK.md 17.4c, ADR-0231). Changed under the queue lock.
+    fed: AtomicBool,
+    /// Whether a producer's packet reached the queue. Set under the queue
+    /// lock.
+    taken: AtomicBool,
+    /// Whether the lane went live or was resynced since its feed last
+    /// looked, so the feed must seek a stored keyframe.
+    seek: AtomicBool,
 }
 
 impl fmt::Debug for Lane {
@@ -97,6 +107,9 @@ impl Lane {
                 reconnects: 0,
                 live_since: None,
             }),
+            fed: AtomicBool::new(false),
+            taken: AtomicBool::new(false),
+            seek: AtomicBool::new(false),
         }
     }
 
@@ -111,17 +124,68 @@ impl Lane {
         self.destination
     }
 
-    /// Offer a packet to the queue, renumbered for this lane's audio
-    /// tracks. Never waits on the worker.
+    /// Offer a producer's packet to the queue, renumbered for this lane's
+    /// audio tracks. Never waits on the worker. Ignored once a cursor
+    /// feeds the lane.
     pub(crate) fn push(&self, packet: StreamPacket) -> Pushed {
+        self.offer(packet, false)
+    }
+
+    /// Offer a packet of the lane's cursor feed ([`Self::hand_to_cursor`]);
+    /// ignored unless a cursor feeds the lane.
+    pub(crate) fn push_fed(&self, packet: StreamPacket) -> Pushed {
+        self.offer(packet, true)
+    }
+
+    fn offer(&self, packet: StreamPacket, fed: bool) -> Pushed {
         let Some(packet) = route(&self.audio_map, packet) else {
             return Pushed::Ignored;
         };
-        let outcome = lock(&self.queue).push(packet);
+        let outcome = {
+            let mut queue = lock(&self.queue);
+            if self.fed.load(Ordering::Relaxed) != fed {
+                return Pushed::Ignored;
+            }
+            if !fed {
+                self.taken.store(true, Ordering::Relaxed);
+            }
+            queue.push(packet)
+        };
         if outcome == Pushed::Queued {
             self.ready.notify_one();
         }
         outcome
+    }
+
+    /// Let a cursor feed the lane from now on: the producers' packets are
+    /// ignored and going live asks the feed for a seek
+    /// ([`Self::wants_seek`]) instead of asking the encoder for a
+    /// keyframe. Refused (`false`) once a producer's packet reached the
+    /// queue, whose decode times the feed's would have to follow, and when
+    /// a cursor already feeds the lane.
+    pub(crate) fn hand_to_cursor(&self) -> bool {
+        let _queue = lock(&self.queue);
+        if self.taken.load(Ordering::Relaxed) || self.fed.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.fed.store(true, Ordering::Relaxed);
+        true
+    }
+
+    /// Whether a cursor feeds the lane.
+    pub(crate) fn is_fed(&self) -> bool {
+        let _queue = lock(&self.queue);
+        self.fed.load(Ordering::Relaxed)
+    }
+
+    /// Ask the lane's feed to seek a stored keyframe.
+    pub(crate) fn ask_seek(&self) {
+        self.seek.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether a seek was asked since the last call. Reading clears it.
+    pub(crate) fn wants_seek(&self) -> bool {
+        self.seek.swap(false, Ordering::SeqCst)
     }
 
     /// The next packet, waiting at most `timeout`.

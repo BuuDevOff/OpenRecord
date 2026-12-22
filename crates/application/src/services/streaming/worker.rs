@@ -281,7 +281,13 @@ impl Run {
             self.worker.lane.update(|info| info.reconnects += 1);
         }
         self.ever_live = true;
-        self.worker.keyframe_wanted.store(true, Ordering::SeqCst);
+        if self.worker.lane.is_fed() {
+            // A cursor feeds the lane: it seeks a stored keyframe, the
+            // live encoder is not asked (TASK.md 17.4c).
+            self.worker.lane.ask_seek();
+        } else {
+            self.worker.keyframe_wanted.store(true, Ordering::SeqCst);
+        }
         self.set_live(0);
 
         let mut meter = Meter::new();
