@@ -1,43 +1,47 @@
-//! The replay buffer (TASK.md 8.3, ADR-0121): the last seconds of the
-//! program's encoded packets, kept in memory so that a save writes them to
-//! a file while every output goes on.
+//! The replay buffer (TASK.md 8.3 and 17.2d, ADR-0121): the last seconds
+//! of the program's encoded packets, kept in memory so that a save writes
+//! them to a file while every output goes on.
 //!
-//! It holds encoded packets only, never frames or textures. Each payload
-//! is copied once, when it is pushed, into memory of the buffer's own: a
-//! packet's `Bytes` may point into an encoder's output arena (4 MiB each
-//! for NVENC, ADR-0050), and holding it for the whole replay length would
-//! pin that arena, so a byte cap on the payloads alone would not bound
-//! the memory (ADR-0089 §4).
+//! It holds encoded packets only, never frames or textures, in a store of
+//! encoded packets ([`crate::services::packet_store`], ADR-0212) read
+//! through a cursor, the way Instant Delay reads it: there is no ring of
+//! the buffer's own. Each payload is copied once, when it is pushed, into
+//! the store's memory: a packet's `Bytes` may point into an encoder's
+//! output arena (4 MiB each for NVENC, ADR-0050), and holding it for the
+//! whole replay length would pin that arena (ADR-0089 §4).
 //!
-//! The packets are held in whole groups of pictures (GOPs), each from a
-//! video keyframe, so the buffer always starts on a keyframe. After every
-//! push, GOPs leave from the front:
+//! **The cap.** The store's medium is the memory cap: what the buffer
+//! holds never takes more, however long the replay. Each packet costs its
+//! payload plus [`PACKET_OVERHEAD`], the store's record header. The
+//! medium is a ring: its memory is taken as it is first written and kept
+//! for reuse, so a buffer that ran long enough to wrap holds the whole
+//! cap.
 //!
-//! 1. while the GOPs after the first still span the configured length, so
-//!    the buffer holds at least that length once it has seen it, and at
-//!    most one GOP more;
-//! 2. while the held bytes exceed the cap and more than one GOP is held;
-//! 3. when the newest GOP alone exceeds the cap, it is dropped too and the
-//!    buffer waits for the next keyframe (counted as an oversized GOP).
+//! **The window.** The replay's cursor plays at the replay length, so the
+//! store keeps that much content and the GOP before it. "The last N
+//! seconds" start at the latest keyframe at or before the end of the
+//! newest video frame minus N, so the buffer always starts on a keyframe
+//! and holds between N and N plus one GOP once it has seen N. When the
+//! cap cannot keep that keyframe, the window starts at the oldest keyframe
+//! still held: the cap gives the length up, never the keyframe. A GOP
+//! that alone does not fit the cap is let go with everything before it,
+//! and the buffer waits for the next keyframe (counted as oversized).
 //!
-//! The cap therefore holds after every push. What counts against it is
-//! every payload plus [`PACKET_OVERHEAD`] per packet.
+//! Audio belongs to the window when it plays at or after the window's
+//! keyframe, even when it reached the buffer a little before or after
+//! that keyframe; audio that plays before the first keyframe is left out.
 //!
-//! Audio packets go with the GOP whose keyframe presents at or before
-//! them, so an audio packet that reaches the fan-out a little after the
-//! next keyframe still lands in the GOP it plays in; one that presents
-//! before the oldest keyframe is dropped.
+//! A save reads the window out of the store without the buffer's lock,
+//! so pushes go on meanwhile, then writes it through the [`MuxingPort`]
+//! on the caller's thread or on a thread of its own ([`spawn_save`]). The
+//! saved file starts at zero on its first keyframe.
 //!
-//! A save takes a snapshot under a short lock (reference counts on the
-//! buffer's own copies), then writes it through the [`MuxingPort`] on the
-//! caller's thread or on a thread of its own ([`spawn_save`]): pushes go
-//! on meanwhile. The saved file starts at zero on its first keyframe.
-//!
-//! The buffer is meant to become a reader (a cursor) of the shared packet
-//! store of ADR-0089 (TASK.md 17.2d); until that store exists it keeps
-//! its own memory, with the same push and snapshot surface.
+//! Until the program pipeline feeds a store of its own (TASK.md 17.2c),
+//! the buffer writes the store it reads: [`ReplayBuffer::push`] is that
+//! store's only writer.
 
-use std::collections::VecDeque;
+mod session;
+
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -51,13 +55,16 @@ use crate::ports::encoding::EncodedPacket;
 use crate::ports::muxing::{
     Container, MuxError, MuxSink, MuxSummary, MuxingPort, TrackConfig, TrackIndex,
 };
+use crate::services::packet_store::{StoreError, StoredPacket, HEADER_LEN};
+
+use session::{Refused, Session, Visited};
 
 /// Name of a save's thread ([`spawn_save`]).
 pub const SAVE_THREAD: &str = "openrecord-replay-save";
 
 /// What each held packet costs against the cap besides its payload: the
-/// bookkeeping the buffer keeps for it.
-pub const PACKET_OVERHEAD: u64 = std::mem::size_of::<Held>() as u64;
+/// header of its record in the store.
+pub const PACKET_OVERHEAD: u64 = HEADER_LEN as u64;
 
 const MIB: u64 = 1024 * 1024;
 
@@ -145,6 +152,9 @@ pub enum ReplayError {
     /// The save's thread did not start.
     #[error("the replay's save did not start: {0}")]
     Thread(String),
+    /// The store could not be made or read.
+    #[error("the replay's packet store failed: {0}")]
+    Store(#[from] StoreError),
 }
 
 /// What the buffer holds and what it left out.
@@ -152,56 +162,49 @@ pub enum ReplayError {
 pub struct ReplayStatus {
     /// Whether it has tracks and takes packets.
     pub active: bool,
-    /// Bytes counted against the cap: payloads plus
+    /// Bytes of the window, counted against the cap: payloads plus
     /// [`PACKET_OVERHEAD`] per packet.
     pub bytes: u64,
-    /// Packets held, every track together.
+    /// Packets of the window, every track together.
     pub packets: usize,
-    /// GOPs held.
+    /// GOPs of the window.
     pub gops: usize,
-    /// Video time from the oldest keyframe to the end of the newest
+    /// Video time from the window's keyframe to the end of the newest
     /// frame.
     pub span: Duration,
     /// Video packets left out because no keyframe had started a GOP.
     pub skipped: u64,
-    /// GOPs dropped because one alone was larger than the cap.
+    /// GOPs let go because one alone was larger than the cap.
     pub oversized: u64,
     /// Times a video decode time going backwards (a new encoder session)
     /// emptied the buffer.
     pub resets: u64,
-    /// Audio packets left out: before the oldest keyframe, out of order,
+    /// Audio packets left out: before the first keyframe, out of order,
     /// of an unknown track or with a time that does not convert.
     pub audio_dropped: u64,
+    /// Bytes of memory the store took so far: at most the cap.
+    pub memory: u64,
 }
 
-/// One packet held, with its decode time in nanoseconds.
-#[derive(Debug)]
-struct Held {
-    track: TrackIndex,
-    at: i64,
-    packet: EncodedPacket,
-}
-
-/// A GOP: a video keyframe, the packets after it until the next one, and
-/// the audio that plays meanwhile.
-#[derive(Debug)]
-struct Gop {
-    key: Timestamp,
-    /// The keyframe's decode time in nanoseconds.
-    start: i64,
-    packets: Vec<Held>,
+/// The size of a window, gathered by reading its records' headers.
+#[derive(Debug, Default)]
+struct Measure {
     bytes: u64,
+    packets: usize,
+    gops: usize,
 }
 
+/// A window's packets: decoding time in ns, track and packet.
+type Gathered = Vec<(i64, TrackIndex, EncodedPacket)>;
+
+/// The writer's side of the buffer, under its lock.
 #[derive(Debug)]
-struct Ring {
+struct Feed {
     settings: ReplaySettings,
     tracks: Option<Vec<TrackConfig>>,
     /// One video frame in nanoseconds.
     frame: i64,
-    gops: VecDeque<Gop>,
-    bytes: u64,
-    packets: usize,
+    session: Option<Session>,
     last_video: Option<i64>,
     last_audio: Vec<Option<i64>>,
     skipped: u64,
@@ -210,38 +213,19 @@ struct Ring {
     audio_dropped: u64,
 }
 
-impl Ring {
+impl Feed {
     fn new(settings: ReplaySettings) -> Self {
         Self {
             settings,
             tracks: None,
             frame: 0,
-            gops: VecDeque::new(),
-            bytes: 0,
-            packets: 0,
+            session: None,
             last_video: None,
             last_audio: Vec::new(),
             skipped: 0,
             oversized: 0,
             resets: 0,
             audio_dropped: 0,
-        }
-    }
-
-    /// Let go of every packet.
-    fn drop_media(&mut self) {
-        self.gops = VecDeque::new();
-        self.bytes = 0;
-        self.packets = 0;
-    }
-
-    fn span(&self) -> Duration {
-        match (self.gops.front(), self.last_video) {
-            (Some(front), Some(last)) => {
-                let nanos = last.saturating_sub(front.start).saturating_add(self.frame);
-                Duration::from_nanos(u64::try_from(nanos).unwrap_or(0))
-            }
-            _ => Duration::ZERO,
         }
     }
 
@@ -255,128 +239,132 @@ impl Ring {
             self.push_audio(track, packet);
         } else {
             self.audio_dropped += 1;
-            return;
         }
-        self.evict();
     }
 
     fn push_video(&mut self, packet: &EncodedPacket) {
-        let Ok(at) = packet.dts.as_nanos() else {
+        let (Ok(at), Some(session), Some(tracks)) = (
+            packet.dts.as_nanos(),
+            self.session.as_mut(),
+            self.tracks.as_ref(),
+        ) else {
             self.skipped += 1;
             return;
         };
         if self.last_video.is_some_and(|last| at <= last) {
             // A new encoder session: its packets cannot follow the old
             // ones in one file.
-            self.drop_media();
+            session.restart(tracks, at, self.frame);
             self.last_audio.iter_mut().for_each(|last| *last = None);
             self.resets += 1;
         }
         self.last_video = Some(at);
-        if packet.is_keyframe {
-            self.gops.push_back(Gop {
-                key: packet.dts,
-                start: at,
-                packets: Vec::new(),
-                bytes: 0,
-            });
-        } else if self.gops.is_empty() {
+        if !packet.is_keyframe && !session.has_gop() {
             self.skipped += 1;
             return;
         }
-        let newest = self.gops.len() - 1;
-        self.hold(newest, 0, at, packet);
-    }
-
-    fn push_audio(&mut self, track: TrackIndex, packet: &EncodedPacket) {
-        let (Ok(presented), Ok(at)) = (packet.pts.as_nanos(), packet.dts.as_nanos()) else {
-            self.audio_dropped += 1;
-            return;
-        };
-        let last = &mut self.last_audio[track - 1];
-        if last.is_some_and(|last| at <= last) {
-            self.audio_dropped += 1;
-            return;
-        }
-        let Some(gop) = self.gops.iter().rposition(|gop| gop.start <= presented) else {
-            self.audio_dropped += 1;
-            return;
-        };
-        *last = Some(at);
-        self.hold(gop, track, at, packet);
-    }
-
-    /// Keep a copy of `packet` in GOP `gop`.
-    fn hold(&mut self, gop: usize, track: TrackIndex, at: i64, packet: &EncodedPacket) {
-        // Our own copy: the encoder's memory is never pinned.
-        let data = Bytes::copy_from_slice(&packet.data);
-        let cost = data.len() as u64 + PACKET_OVERHEAD;
-        let gop = &mut self.gops[gop];
-        gop.packets.push(Held {
-            track,
-            at,
-            packet: EncodedPacket {
-                video_codec: packet.video_codec,
-                framing: packet.framing,
-                data,
-                pts: packet.pts,
-                dts: packet.dts,
-                is_keyframe: packet.is_keyframe,
-            },
-        });
-        gop.bytes += cost;
-        self.bytes += cost;
-        self.packets += 1;
-    }
-
-    fn pop_front(&mut self) {
-        if let Some(gop) = self.gops.pop_front() {
-            self.bytes -= gop.bytes;
-            self.packets -= gop.packets.len();
-        }
-    }
-
-    fn evict(&mut self) {
-        let length = i64::try_from(self.settings.duration().as_nanos()).unwrap_or(i64::MAX);
-        if let Some(last) = self.last_video {
-            while self.gops.len() > 1
-                && last
-                    .saturating_sub(self.gops[1].start)
-                    .saturating_add(self.frame)
-                    >= length
-            {
-                self.pop_front();
-            }
-        }
-        let cap = self.settings.max_bytes;
-        while self.bytes > cap && self.gops.len() > 1 {
-            self.pop_front();
-        }
-        if self.bytes > cap {
-            // One GOP alone is larger than the cap: wait for the next
-            // keyframe rather than break the cap.
-            self.drop_media();
+        let capture = session.video_capture(at);
+        if let Err(Refused::Oversized) = session.append(0, packet, capture) {
             self.oversized += 1;
         }
     }
 
-    fn status(&self) -> ReplayStatus {
+    fn push_audio(&mut self, track: TrackIndex, packet: &EncodedPacket) {
+        let (Ok(presented), Ok(at), Some(session)) = (
+            packet.pts.as_nanos(),
+            packet.dts.as_nanos(),
+            self.session.as_mut(),
+        ) else {
+            self.audio_dropped += 1;
+            return;
+        };
+        let last = &mut self.last_audio[track - 1];
+        if last.is_some_and(|last| at <= last) || !session.takes_audio(presented) {
+            self.audio_dropped += 1;
+            return;
+        }
+        *last = Some(at);
+        let capture = session.audio_capture();
+        if let Err(Refused::Oversized) = session.append(track, packet, capture) {
+            self.oversized += 1;
+        }
+    }
+
+    /// Change the settings. A new cap moves the window into a store of
+    /// that size; a new length only moves the cursor.
+    fn set_settings(&mut self, settings: ReplaySettings) {
+        let old = std::mem::replace(&mut self.settings, settings);
+        let (Some(session), Some(tracks)) = (self.session.as_ref(), self.tracks.as_ref()) else {
+            return;
+        };
+        if settings.max_bytes() == old.max_bytes() {
+            session.set_length(settings);
+            return;
+        }
+        let view = session.view(settings, self.frame);
+        let Ok(mut moved) = Session::new(settings, tracks) else {
+            return;
+        };
+        moved.carry(session);
+        let read = view.read(
+            true,
+            |held: &mut Vec<(StoredPacket, Bytes)>, visited: Visited<'_>| {
+                if let Some(payload) = visited.payload {
+                    held.push((*visited.packet, payload));
+                }
+            },
+        );
+        let mut held = match read {
+            Ok(Some(window)) => window.gathered,
+            _ => Vec::new(),
+        };
+        // The keyframe first, then the audio stored just before it: the
+        // order of each track is kept.
+        if let Some(first) = held.iter().position(|(stored, _)| stored.track == 0) {
+            held[..=first].rotate_right(1);
+        }
+        for (stored, payload) in held {
+            let packet = stored.packet(payload);
+            let wanted = if stored.track == 0 {
+                packet.is_keyframe || moved.has_gop()
+            } else {
+                packet
+                    .pts
+                    .as_nanos()
+                    .is_ok_and(|presented| moved.takes_audio(presented))
+            };
+            if !wanted {
+                continue;
+            }
+            if let Err(Refused::Oversized) =
+                moved.append(stored.track, &packet, stored.capture.ticks)
+            {
+                self.oversized += 1;
+            }
+        }
+        self.session = Some(moved);
+    }
+
+    fn view(&self) -> Option<session::View> {
+        self.session
+            .as_ref()
+            .map(|session| session.view(self.settings, self.frame))
+    }
+
+    fn counters(&self) -> ReplayStatus {
         ReplayStatus {
             active: self.tracks.is_some(),
-            bytes: self.bytes,
-            packets: self.packets,
-            gops: self.gops.len(),
-            span: self.span(),
             skipped: self.skipped,
             oversized: self.oversized,
             resets: self.resets,
             audio_dropped: self.audio_dropped,
+            ..ReplayStatus::default()
         }
     }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    // Every critical section leaves a valid ring before anything that can
+    // Every critical section leaves valid state before anything that can
     // panic.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -385,7 +373,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// fan-out that pushes and whoever saves.
 #[derive(Debug)]
 pub struct ReplayBuffer {
-    ring: Mutex<Ring>,
+    feed: Mutex<Feed>,
 }
 
 impl Default for ReplayBuffer {
@@ -396,34 +384,37 @@ impl Default for ReplayBuffer {
 
 impl ReplayBuffer {
     /// An inactive buffer with `settings`: it takes packets once
-    /// [`ReplayBuffer::begin`] gave it its tracks.
+    /// [`ReplayBuffer::begin`] gave it its tracks. It takes no memory
+    /// until then.
     #[must_use]
     pub fn new(settings: ReplaySettings) -> Self {
         Self {
-            ring: Mutex::new(Ring::new(settings)),
+            feed: Mutex::new(Feed::new(settings)),
         }
     }
 
     /// The length and cap in force.
     pub fn settings(&self) -> ReplaySettings {
-        lock(&self.ring).settings
+        lock(&self.feed).settings
     }
 
     /// Change the length and the cap; what no longer fits leaves at once.
+    /// A new cap moves the window into a store of the new size, so pushes
+    /// wait for that copy.
     pub fn set_settings(&self, settings: ReplaySettings) {
-        let mut ring = lock(&self.ring);
-        ring.settings = settings;
-        ring.evict();
+        lock(&self.feed).set_settings(settings);
     }
 
     /// Start holding packets of `tracks`: the video at index 0, then the
-    /// audio tracks, as a save will write them. Whatever was held before
-    /// is let go, as it belongs to another encoder session.
+    /// audio tracks, as a save will write them, in a new store of the
+    /// cap's size. Whatever was held before is let go, as it belongs to
+    /// another encoder session.
     ///
     /// # Errors
     ///
     /// [`ReplayError::Tracks`] unless the first track is video and every
-    /// other is audio.
+    /// other is audio; [`ReplayError::Store`] when the store refuses
+    /// them (more than 256 tracks).
     pub fn begin(&self, tracks: Vec<TrackConfig>) -> Result<(), ReplayError> {
         let frame = match tracks.first() {
             Some(TrackConfig::Video(video)) => video.frame_rate.frame_duration(),
@@ -435,59 +426,94 @@ impl ReplayBuffer {
         {
             return Err(ReplayError::Tracks);
         }
-        let mut ring = lock(&self.ring);
-        ring.drop_media();
-        ring.frame = frame.map_or(0, |frame| i64::try_from(frame.as_nanos()).unwrap_or(0));
-        ring.last_video = None;
-        ring.last_audio = vec![None; tracks.len() - 1];
-        ring.tracks = Some(tracks);
+        let mut feed = lock(&self.feed);
+        // Let go of the old store before the new one takes memory.
+        feed.session = None;
+        let session = Session::new(feed.settings, &tracks)?;
+        feed.session = Some(session);
+        feed.frame = frame.map_or(0, |frame| i64::try_from(frame.as_nanos()).unwrap_or(0));
+        feed.last_video = None;
+        feed.last_audio = vec![None; tracks.len() - 1];
+        feed.tracks = Some(tracks);
         Ok(())
     }
 
-    /// Stop taking packets and let go of everything held.
+    /// Stop taking packets and let go of everything held, store included.
     pub fn end(&self) {
-        let mut ring = lock(&self.ring);
-        ring.drop_media();
-        ring.tracks = None;
-        ring.last_video = None;
-        ring.last_audio.clear();
+        let mut feed = lock(&self.feed);
+        feed.session = None;
+        feed.tracks = None;
+        feed.last_video = None;
+        feed.last_audio.clear();
     }
 
     /// Hold a copy of `packet` of track `track` (0 for the video), in
     /// decoding order per track. Ignored while inactive. Takes the lock
-    /// for one copy of the payload and the evictions it causes.
+    /// for one copy of the payload into the store.
     pub fn push(&self, track: TrackIndex, packet: &EncodedPacket) {
-        lock(&self.ring).push(track, packet);
+        lock(&self.feed).push(track, packet);
     }
 
-    /// What the buffer holds now.
+    /// What the buffer holds now: the window a save would write, measured
+    /// from its records' headers without the buffer's lock.
     pub fn status(&self) -> ReplayStatus {
-        lock(&self.ring).status()
+        let (status, view) = {
+            let feed = lock(&self.feed);
+            (feed.counters(), feed.view())
+        };
+        let Some(view) = view else {
+            return status;
+        };
+        let status = ReplayStatus {
+            memory: view.memory(),
+            ..status
+        };
+        let measured = view.read(false, |measure: &mut Measure, visited: Visited<'_>| {
+            let packet = visited.packet;
+            measure.bytes += PACKET_OVERHEAD + u64::from(packet.length);
+            measure.packets += 1;
+            if packet.track == 0 && packet.is_keyframe {
+                measure.gops += 1;
+            }
+        });
+        match measured {
+            Ok(Some(window)) => ReplayStatus {
+                bytes: window.gathered.bytes,
+                packets: window.gathered.packets,
+                gops: window.gathered.gops,
+                span: window.span,
+                ..status
+            },
+            _ => status,
+        }
     }
 
-    /// Everything held now, ready to write: from the oldest keyframe, in
-    /// decoding time order, with timestamps from zero. The lock is held
-    /// only to count references to the held packets.
+    /// Everything held now, ready to write: from the window's keyframe,
+    /// in decoding time order, with timestamps from zero. The window is
+    /// read out of the store without the buffer's lock.
     ///
     /// # Errors
     ///
-    /// [`ReplayError::Empty`] while nothing is held.
+    /// [`ReplayError::Empty`] while nothing is held;
+    /// [`ReplayError::Store`] when the window could not be read.
     pub fn snapshot(&self) -> Result<ReplayClip, ReplayError> {
-        let ring = lock(&self.ring);
-        let (Some(tracks), Some(front)) = (ring.tracks.as_ref(), ring.gops.front()) else {
-            return Err(ReplayError::Empty);
+        let (tracks, view) = {
+            let feed = lock(&self.feed);
+            match (feed.tracks.clone(), feed.view()) {
+                (Some(tracks), Some(view)) => (tracks, view),
+                _ => return Err(ReplayError::Empty),
+            }
         };
-        let origin = front.key;
-        let tracks = tracks.clone();
-        let duration = ring.span();
-        let mut held: Vec<(i64, TrackIndex, EncodedPacket)> = Vec::with_capacity(ring.packets);
-        held.extend(
-            ring.gops
-                .iter()
-                .flat_map(|gop| &gop.packets)
-                .map(|held| (held.at, held.track, held.packet.clone())),
-        );
-        drop(ring);
+        let window = view
+            .read(true, |held: &mut Gathered, visited: Visited<'_>| {
+                let stored = visited.packet;
+                if let (Some(payload), Ok(at)) = (visited.payload, stored.dts.as_nanos()) {
+                    held.push((at, stored.track, stored.packet(payload)));
+                }
+            })?
+            .ok_or(ReplayError::Empty)?;
+        let origin = window.key.dts;
+        let mut held = window.gathered;
         // Stable: each track keeps its own order.
         held.sort_by_key(|(at, _, _)| *at);
         let packets = held
@@ -497,7 +523,7 @@ impl ReplayBuffer {
         Ok(ReplayClip {
             tracks,
             packets,
-            duration,
+            duration: window.span,
         })
     }
 
@@ -506,7 +532,7 @@ impl ReplayBuffer {
     ///
     /// # Errors
     ///
-    /// [`ReplayError::Empty`], or why the muxer failed.
+    /// [`ReplayError::Empty`], or why the store or the muxer failed.
     pub fn save(
         &self,
         muxing: &dyn MuxingPort,
@@ -609,5 +635,7 @@ pub fn spawn_save(
         .spawn(move || clip.write(muxing.as_ref(), container, sink))
 }
 
+#[cfg(test)]
+mod store_tests;
 #[cfg(test)]
 mod tests;
