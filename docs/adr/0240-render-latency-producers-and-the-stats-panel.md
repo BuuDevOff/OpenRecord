@@ -99,6 +99,12 @@ counters. Three things were missing for `TASK.md` 13.1e.3:
   inputs' capture times with `Inputs::take_captured`, as the canvas
   does, and the stage can record `capture_presented` when it paints.
   Until then the row is a dash.
+- The encode latency, and the frames a busy encoder skipped, come from
+  the stop reports only: through a first stream or recording, those
+  rows stay a dash or zero until it stops. A pipeline that stops with a
+  stream alone hands its report to no one yet; `ProgramOutputs` needs a
+  hook for it, and a non-waiting read of the running pipeline's capture
+  and pacing counters for `MediaMeterReader::with_live_video`.
 - Nothing is fed until the desktop creates one `MediaMetrics`, hands it
   to the program canvas (`with_render_metrics`), feeds it the stop
   reports, and sets `UiServices::media_meters` to a `MediaMeterReader`
