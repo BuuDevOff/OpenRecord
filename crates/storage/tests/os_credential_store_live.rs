@@ -1,9 +1,10 @@
 //! Live tests of `OsCredentialStore` against this computer's real
 //! credential store (ADR-0014).
 //!
-//! They write to the user's credential store, so every test is ignored and
-//! CI never runs them. Run them by hand, on a logged-in desktop session,
-//! one at a time:
+//! They write to the user's credential store, so every test is ignored.
+//! The `credential-store` workflow runs them against Windows Credential
+//! Manager on a machine made for the run and thrown away after it. Run
+//! them by hand, on a logged-in desktop session, one at a time:
 //!
 //! ```text
 //! cargo test -p openrecord-storage --test os_credential_store_live -- --ignored --test-threads=1
