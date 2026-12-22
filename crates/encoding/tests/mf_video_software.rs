@@ -163,6 +163,69 @@ fn encode(
     packets
 }
 
+/// The parameter sets an `avcC` or `hvcC` record holds, in order.
+fn record_parameter_sets(codec: VideoCodec, record: &[u8]) -> Vec<Vec<u8>> {
+    let mut sets = Vec::new();
+    let take = |at: &mut usize, sets: &mut Vec<Vec<u8>>| {
+        let len = usize::from(u16::from_be_bytes([record[*at], record[*at + 1]]));
+        sets.push(record[*at + 2..*at + 2 + len].to_vec());
+        *at += 2 + len;
+    };
+    if codec == VideoCodec::Hevc {
+        let mut at = 23;
+        for _ in 0..record[22] {
+            let count = u16::from_be_bytes([record[at + 1], record[at + 2]]);
+            at += 3;
+            for _ in 0..count {
+                take(&mut at, &mut sets);
+            }
+        }
+    } else {
+        let mut at = 6;
+        for _ in 0..record[5] & 0x1F {
+            take(&mut at, &mut sets);
+        }
+        let pps = record[at];
+        at += 1;
+        for _ in 0..pps {
+            take(&mut at, &mut sets);
+        }
+    }
+    sets
+}
+
+/// The record the encoder gave before its first frame is the one the
+/// first keyframe carries in band, and is still the record at the end.
+fn assert_record_matches_first_keyframe(
+    codec: VideoCodec,
+    at_open: &[u8],
+    encoder: &dyn VideoEncoder,
+    first: &EncodedPacket,
+) {
+    assert_eq!(
+        encoder.codec_config().as_deref(),
+        Some(at_open),
+        "the record does not change"
+    );
+    let in_band: Vec<Vec<u8>> = split_annex_b(&first.data)
+        .expect("Annex B")
+        .into_iter()
+        .filter(|unit| match codec {
+            VideoCodec::Hevc => matches!(
+                hevc_nal_type(unit),
+                hevc_nal::VPS | hevc_nal::SPS | hevc_nal::PPS
+            ),
+            _ => matches!(h264_nal_type(unit), h264_nal::SPS | h264_nal::PPS),
+        })
+        .map(<[u8]>::to_vec)
+        .collect();
+    assert!(
+        !in_band.is_empty(),
+        "the first keyframe carries its parameter sets"
+    );
+    assert_eq!(record_parameter_sets(codec, at_open), in_band);
+}
+
 /// The frame index of a packet, from its presentation time.
 fn index_of(packet: &EncodedPacket) -> u32 {
     assert_eq!(packet.pts.time_base_hz, 90_000, "the frames' own time base");
@@ -255,6 +318,48 @@ fn picture_types(codec: VideoCodec, packets: &[EncodedPacket], name: &str) -> Ve
         .lines()
         .map(|line| line.trim().trim_end_matches(',').to_owned())
         .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// ffprobe's byte position of the packet of each decoded picture, in
+/// presentation order.
+fn frame_positions(codec: VideoCodec, packets: &[EncodedPacket], name: &str) -> Vec<usize> {
+    let dir = scratch(name);
+    let stream = dir.join("stream.bin");
+    let bytes: Vec<u8> = packets
+        .iter()
+        .flat_map(|packet| packet.data.iter().copied())
+        .collect();
+    std::fs::write(&stream, bytes).expect("write the stream");
+    let format = if codec == VideoCodec::Hevc {
+        "hevc"
+    } else {
+        "h264"
+    };
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-f",
+            format,
+            "-show_entries",
+            "frame=pkt_pos",
+        ])
+        .args(["-select_streams", "v:0", "-of", "csv=p=0"])
+        .arg(&stream)
+        .output()
+        .expect("ffprobe runs");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        output.status.success(),
+        "ffprobe failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| line.trim().trim_end_matches(','))
+        .filter(|line| !line.is_empty())
+        .map(|line| line.parse().expect("a byte position"))
         .collect()
 }
 
@@ -419,11 +524,17 @@ fn h264_at_a_constant_bitrate_decodes_back_to_its_frames() {
             },
         ))
         .expect("open the software H.264 encoder");
+        let record = encoder.codec_config().expect("an avcC record at open");
         // Rows padded past the width: the encoder packs them.
         let packets = encode(encoder.as_mut(), count, WIDTH + 64, &[]);
         assert_eq!(packets.len(), count as usize, "one packet per frame");
+        assert_record_matches_first_keyframe(
+            VideoCodec::H264,
+            &record,
+            encoder.as_ref(),
+            &packets[0],
+        );
 
-        let record = encoder.codec_config().expect("an avcC record");
         assert_eq!(record[0], 1, "configurationVersion");
         assert_eq!(record[1], 100, "High profile");
         assert_eq!(record[4] & 3, 3, "4-byte NAL unit lengths");
@@ -510,6 +621,82 @@ fn h264_b_frames_reorder_and_decode_in_presentation_order() {
     println!("H.264 B-frames: worst PSNR {worst:.2} dB");
 }
 
+/// The encode loop skips frames and captures jitter: with B-frames every
+/// packet still finds the frame it holds.
+#[test]
+fn h264_b_frames_keep_their_frames_through_skips_and_jitter() {
+    let test = "h264_b_frames_keep_their_frames_through_skips_and_jitter";
+    if software_present(test, VideoCodec::H264).is_none() || !tools_present(test) {
+        return;
+    }
+    let mut settings = config(
+        VideoCodec::H264,
+        RateControlMode::ConstantQuality { quality: 20 },
+    );
+    settings.latency = LatencyMode::HighQuality;
+    settings.gop.max_b_frames = 2;
+    let mut encoder = open(settings).expect("open with B-frames");
+    let fed: Vec<u32> = (0..60)
+        .filter(|index| ![10, 11, 25, 40, 41, 42].contains(index))
+        .collect();
+    // Up to 4 ms early or late, at 90 kHz.
+    let jitter = |index: u32| (i64::from(index % 5) - 2) * 180;
+    let mut packets = Vec::new();
+    for &index in &fed {
+        let at = frame(index, WIDTH).with_pts(Timestamp::new(
+            180_000 + i64::from(index) * 3_000 + jitter(index),
+            90_000,
+        ));
+        encoder.feed(&at).expect("feed a frame");
+        encoder.drain(&mut packets).expect("drain");
+    }
+    encoder.flush(&mut packets).expect("flush");
+    assert_eq!(packets.len(), fed.len());
+
+    let mut shown: Vec<i64> = packets.iter().map(|packet| packet.pts.ticks).collect();
+    shown.sort_unstable();
+    let expected: Vec<i64> = fed
+        .iter()
+        .map(|&index| 180_000 + i64::from(index) * 3_000 + jitter(index))
+        .collect();
+    assert_eq!(shown, expected, "every packet holds its own frame's time");
+    let mut previous = i64::MIN;
+    for packet in &packets {
+        assert!(packet.dts.ticks <= packet.pts.ticks, "decoded before shown");
+        assert!(packet.dts.ticks > previous, "decoding times increase");
+        previous = packet.dts.ticks;
+    }
+    let decoded = decode(VideoCodec::H264, &packets, "b-skips");
+    assert_eq!(decoded.len(), fed.len());
+    for (picture_out, &index) in decoded.iter().zip(&fed) {
+        let db = psnr(&picture(index, WIDTH), picture_out);
+        assert!(db >= 28.0, "frame {index}: {db:.2} dB");
+    }
+    // ffprobe lists the decoded pictures in presentation order with the
+    // byte position of the packet each came from: the packet there holds
+    // the time of the frame shown at that place.
+    let mut starts = Vec::with_capacity(packets.len());
+    let mut offset = 0;
+    for packet in &packets {
+        starts.push(offset);
+        offset += packet.data.len();
+    }
+    let positions = frame_positions(VideoCodec::H264, &packets, "b-skips-positions");
+    assert_eq!(positions.len(), fed.len());
+    for (shown_at, position) in positions.iter().enumerate() {
+        let packet = starts
+            .iter()
+            .position(|start| start == position)
+            .unwrap_or_else(|| {
+                panic!("picture {shown_at} from byte {position}, no packet starts there")
+            });
+        assert_eq!(
+            packets[packet].pts.ticks, expected[shown_at],
+            "picture {shown_at} comes from packet {packet}"
+        );
+    }
+}
+
 #[test]
 fn h264_keyframes_come_on_request_and_with_every_frame_at_interval_zero() {
     let test = "h264_keyframes_come_on_request_and_with_every_frame_at_interval_zero";
@@ -593,9 +780,10 @@ fn hevc_on_the_microsoft_software_encoder_decodes_back() {
         },
     ))
     .expect("open the software HEVC encoder");
+    let record = encoder.codec_config().expect("an hvcC record at open");
     let packets = encode(encoder.as_mut(), count, WIDTH, &[45]);
     assert_eq!(packets.len(), count as usize);
-    let record = encoder.codec_config().expect("an hvcC record");
+    assert_record_matches_first_keyframe(VideoCodec::Hevc, &record, encoder.as_ref(), &packets[0]);
     assert_eq!(record[0], 1, "configurationVersion");
     assert_eq!(record[1] & 0x1F, 1, "Main profile");
     for (position, packet) in packets.iter().enumerate() {

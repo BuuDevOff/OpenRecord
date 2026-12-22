@@ -137,7 +137,23 @@ impl MediaFoundationBackend {
                         "{backend}: the chosen encoder MFT is no longer listed"
                     ))
                 })?;
-            MfVideoEncoder::open(backend, item, config, runtime)
+            let mut encoder = MfVideoEncoder::open(backend, item, config.clone(), runtime)?;
+            if encoder.codec_config().is_none() {
+                // No sequence header at open: a throwaway session of the
+                // same MFT and config encodes one frame to give the record
+                // that consumers read before the first packet.
+                let probe_runtime = MfRuntime::acquire()
+                    .map_err(|e| backend_error(backend, "start Media Foundation", &e))?;
+                let again = list(config.codec)
+                    .map_err(|e| backend_error(backend, "list encoder MFTs", &e))?
+                    .into_iter()
+                    .find(|item| item.entry == chosen);
+                if let Some(again) = again {
+                    let probe = MfVideoEncoder::open(backend, again, config, probe_runtime)?;
+                    encoder.adopt_record(probe.probe_record()?);
+                }
+            }
+            Ok(encoder)
         })
     }
 }

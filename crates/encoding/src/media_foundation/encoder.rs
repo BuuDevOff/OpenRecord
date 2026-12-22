@@ -62,7 +62,7 @@ use windows::Win32::System::Variant::{VARIANT, VT_BOOL, VT_UI4, VT_UI8};
 use super::com::{apartment_error, backend_error, ensure_mta, MfRuntime};
 use super::enumerate::{subtype, Listed};
 use super::mapping::{plan, CodecProperty, CodecValue, EncodePlan};
-use super::timeline::Timeline;
+use super::timeline::{Timeline, HNS_PER_SECOND};
 
 /// How long `flush` waits for an asynchronous MFT to finish draining.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
@@ -293,8 +293,17 @@ impl MfVideoEncoder {
                 .SetInputType(0, &input, 0)
                 .map_err(error("set the NV12 input type"))?;
         }
-        let codec_config =
-            sequence_header(&transform).and_then(|header| record(config.codec, &header));
+        // Only the parameter sets of the header: an MFT may put other
+        // NAL units (SEI) there, which no configuration record holds.
+        let codec_config = sequence_header(&transform)
+            .and_then(|header| parameter_sets(config.codec, &header))
+            .and_then(|sets| record(config.codec, &sets));
+        if codec_config.is_none() {
+            tracing::debug!(
+                backend,
+                "no sequence header at open; the record comes from the first keyframe"
+            );
+        }
         // SAFETY: stream 0 exists once both types are set.
         let info =
             unsafe { transform.GetOutputStreamInfo(0) }.map_err(error("read the output stream"))?;
@@ -343,6 +352,37 @@ impl MfVideoEncoder {
     #[must_use]
     pub fn plan(&self) -> &EncodePlan {
         &self.plan
+    }
+
+    /// The `avcC` or `hvcC` record of this session's parameter sets,
+    /// learned from a mid-grey frame this (throwaway) session encodes. For
+    /// MFTs that set no `MF_MT_MPEG_SEQUENCE_HEADER` at open, such as the
+    /// HEVC Video Extensions encoder: a session opened with the same
+    /// config writes the same parameter sets.
+    pub fn probe_record(mut self) -> Result<Option<Bytes>, EncoderError> {
+        let (width, height) = (self.config.width, self.config.height);
+        let len = usize::try_from(u64::from(width) * u64::from(height) * 3 / 2).unwrap_or(0);
+        let grey = VideoFrame::Cpu {
+            format: PixelFormat::Nv12,
+            width,
+            height,
+            stride: width,
+            data: std::sync::Arc::from(vec![128_u8; len]),
+            color_space: self.config.color_space,
+            pts: openrecord_media_core::Timestamp::new(0, HNS_PER_SECOND),
+        };
+        self.feed(&grey)?;
+        let mut packets = Vec::with_capacity(1);
+        self.flush(&mut packets)?;
+        Ok(self.codec_config.take())
+    }
+
+    /// Take `record` as the session's configuration record, when it has
+    /// none of its own yet.
+    pub fn adopt_record(&mut self, record: Option<Bytes>) {
+        if self.codec_config.is_none() {
+            self.codec_config = record;
+        }
     }
 
     fn error(&self, context: &str, error: &windows::core::Error) -> EncoderError {
