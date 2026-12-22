@@ -7,13 +7,15 @@
   (per-application audio); ADR-0019 (WASAPI backend), ADR-0113 (buffer
   sizes are device periods), ADR-0137 (endpoint details and application
   sessions).
-- **Code:** `crates/audio-devices/src/period.rs`,
+- **Code:** `crates/application/src/ports/audio/stream_request.rs`,
+  `crates/audio-devices/src/period.rs`,
   `crates/audio-devices/src/app_audio.rs`,
   `crates/audio-devices/src/wasapi.rs`,
   `crates/audio-devices/src/wasapi/stream.rs`,
   `crates/audio-devices/src/wasapi/process_loopback.rs`,
   `crates/audio-devices/src/wasapi/os_build.rs`,
-  `crates/audio-devices/tests/wasapi_streams_live.rs`.
+  `crates/audio-devices/tests/wasapi_streams_live.rs`,
+  `crates/audio/src/files/backend.rs`.
 
 ## Context
 
@@ -88,7 +90,23 @@ loopback stream:
   same device thread, MMCSS promotion, real-time drain loop and stop.
   It is reported under the source id as its endpoint.
 
-### 3. The Windows build check
+### 3. Through the device port
+
+`AudioDeviceBackend` gains three methods with default bodies, so no
+existing backend or caller changes:
+
+- `open_stream(endpoint, mode, StreamRequest)`: the request carries the
+  period wanted. The default ignores it and opens the stream with
+  `open_loopback` or `open_capture`; the format says what the stream
+  got either way. WASAPI calls `open_with_period`.
+- `application_sources()` and `open_application(source)`: the default
+  says the backend captures no application. WASAPI answers with the
+  checked list and the process loopback.
+
+The audio file backend, which wraps the device backend in the engine,
+passes all three on (a file still opens in capture only).
+
+### 4. The Windows build check
 
 `app_audio::process_loopback_gate` calls `process_loopback_documented`:
 per-application audio is offered from build 20348, the first Microsoft
@@ -131,15 +149,14 @@ listed or any client activated, and refuse with
 
 ## Consequences
 
-- A chosen input buffer size can now reach the device, through
-  `open_with_period`. Nothing passes one yet: the engine opens every
+- A chosen input buffer size can now reach the device, through the
+  port's `open_stream`. Nothing passes one yet: the engine opens every
   stream with `open_loopback`/`open_capture` (no period), the source plan
   has no buffer field, and `AudioDeviceSettings::set_buffer_size` has no
-  implementation outside the UI's test double. Those are the next steps,
-  with an additive port method so the engine can ask any backend.
-- Per-application audio can be streamed on Windows, but nothing in the
-  app offers `application_sources` or opens one yet, and the engine's
-  source plan has no application selector.
+  implementation outside the UI's test double. Those are the next steps.
+- Per-application audio can be streamed on Windows through the port, but
+  nothing in the app offers `application_sources` or opens one yet, and
+  the engine's source plan has no application selector.
 - The low-latency initialisation drops `NOPERSIST`, so the volume and
   mute of such a capture session may persist like any application's.
 
@@ -160,6 +177,11 @@ clients are ignored and were not run. Not verified:
 
 ## Evidence
 
+- `crates/application/src/ports/audio/stream_request.rs`: the port's
+  defaults (a request opens the stream as before; no application).
+- `crates/audio/tests/audio_file_requests.rs`: the file backend passes
+  requests and application capture on, and never opens a file as a
+  loopback.
 - `crates/audio-devices/src/period.rs`: the planner (engine period asked
   for, closest period, another rate, no request, no `IAudioClient3`, an
   unusable range, loopback) and the fallback rule.
