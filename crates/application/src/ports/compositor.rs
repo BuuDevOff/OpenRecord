@@ -9,7 +9,8 @@
 //! They are plain values so the program preview use case can build them;
 //! the compositor adapter draws them. [`LayerFilter`]s, the source filters
 //! of a layer (ADR-0127), are given beside a scene, one chain per layer,
-//! since [`Layer`] is `Copy`.
+//! since [`Layer`] is `Copy`. [`PreviewTransitionRenderer`] draws a fade
+//! or a wipe between two scenes for the program preview (ADR-0195).
 
 use std::fmt;
 
@@ -296,4 +297,47 @@ pub trait StingerOverlay: Send + Sync {
         start: openrecord_media_core::Timestamp,
         now: openrecord_media_core::Timestamp,
     ) -> Result<StingerMoment, CompositorError>;
+}
+
+/// One preview frame of a fade or a wipe between two scenes (ADR-0079,
+/// ADR-0195). The layers of both scenes name the same sources.
+#[derive(Debug, Clone, Copy)]
+pub struct PreviewTransition<'a> {
+    /// The outgoing scene.
+    pub from: &'a Scene,
+    /// The incoming scene.
+    pub to: &'a Scene,
+    /// The transition, as the studio holds it.
+    pub transition: openrecord_domain::studio::Transition,
+    /// Media time of the transition's first frame.
+    pub start: openrecord_media_core::Timestamp,
+    /// Media time of this frame.
+    pub now: openrecord_media_core::Timestamp,
+    /// Width and height, in preview pixels, of the canvas as drawn from
+    /// the preview's top-left corner: the area a wipe crosses. The preview
+    /// may be larger when its aspect is not the canvas's.
+    pub canvas: (u32, u32),
+}
+
+/// Draws a fade or a wipe between two scenes into BGRA rows, for the
+/// program preview (ADR-0195). A port of its own, beside the frozen
+/// [`PreviewRenderer`](crate::ports::program::PreviewRenderer): the
+/// preview draws with it only while a transition mixes two scenes.
+pub trait PreviewTransitionRenderer: Send + Sync {
+    /// Draw `frame` onto a `width` × `height` canvas as the compositor
+    /// draws the transition: the two scenes mixed by the incoming one's
+    /// weight at each pixel, at the progress of `frame.now` from
+    /// `frame.start`. Returns opaque BGRA8 rows, `width * 4` bytes each.
+    ///
+    /// # Errors
+    ///
+    /// A source or a layer the renderer cannot draw, a transition that is
+    /// not a cut, a fade or a wipe, or a time base of zero.
+    fn render_transition(
+        &self,
+        frame: &PreviewTransition<'_>,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, CompositorError>;
 }
