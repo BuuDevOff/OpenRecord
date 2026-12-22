@@ -61,7 +61,10 @@ folder the user chose or the default, the ring file's estimate at the
 highest rate a stream takes (12 Mbit/s of video, four AAC tracks), and
 the free space against the disk-space levels of the preferences.
 Nothing is created; a refusal is a sentence for the screen, never a
-path. At Go Live the ring file is made for the stream's own rates
+path. Go Live checks again, at the stream's bitrate cap, before the
+pipeline starts or any destination connects, so a full disk refuses the
+start without a connection a platform would see drop. Right after the
+start the ring file is made for the stream's own rates
 (`FsDelayRing::activate`, which removes a crash's rings, checks the
 space again and preallocates the file); when it cannot be made the
 stream is stopped and Go Live fails with the sentence. When the stream
@@ -86,7 +89,8 @@ gaps, overruns, damaged records and store failures.
 
 **Fixed while live.** A change of the delay, Return to live, or a delay
 asked while a stream runs without one is refused in words; emergency
-protection is refused in words. The controller of ADR-0230 does those
+protection is refused in words. The delay in force asked again (the
+"last delay on" shortcut) changes nothing and is not refused. The controller of ADR-0230 does those
 once a `DelayLane` over a streaming lane exists.
 
 ## Consequences
@@ -104,6 +108,10 @@ once a `DelayLane` over a streaming lane exists.
   readout as degraded storage.
 - `command` saves the preferences and reads free space on the caller's
   thread, which for the quick control is the UI's.
+- The Save of the Settings page writes the target without the storage
+  check; the check comes at Go Live. The page says the saved delay
+  applies from the next Go Live and stays the same while the stream
+  runs.
 - Per-destination delays, Competitive Protection, the leak guard in
   front of the lanes, the slate, the stop choices of § 13 and the low
   free-space warning on screen are not wired.
@@ -138,8 +146,11 @@ once a `DelayLane` over a streaming lane exists.
 - `live/delay_tests.rs`: `LiveService` on the fake pipeline and
   transport with a manual clock: nothing reaches the destination for
   the first half second, then frames from a keyframe, never newer than
-  the delay; the store sleeps again at Stop; a storage refusal stops the
-  stream and says why; without a delay the stream is live at once.
+  the delay; the store sleeps again at Stop; too little space refuses Go
+  Live before any connection or pipeline; a ring file that cannot be
+  made after the start stops the stream and says why; a channel stopped
+  and started again while delayed restarts at a stored keyframe, never
+  newer than the delay; without a delay the stream is live at once.
 - `apps/desktop/src/instant_delay_tests.rs`: the composition starts no
   writer or scheduler thread, makes no file and no store, removes a
   crash's ring and keeps the user's file, and gives the views the
