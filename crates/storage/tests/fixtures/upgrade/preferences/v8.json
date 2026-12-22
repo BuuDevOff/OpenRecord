@@ -1,0 +1,25 @@
+{
+  "format": "openrecord.preferences",
+  "version": 8,
+  "check_for_updates": false,
+  "appearance": {
+    "theme": "light",
+    "window_opacity": 85,
+    "blur": 12,
+    "material": "acrylic",
+    "glow": 20,
+    "light": 50,
+    "opaque": false,
+    "opaque_canvases": false,
+    "pointer_sheen": true
+  },
+  "recordings_folder": "D:\\Recordings",
+  "file_name_template": "Take {counter}",
+  "virtual_camera": {
+    "name": "Open Record"
+  },
+  "disk_space": {
+    "warn_below_gib": 4,
+    "stop_below_gib": 1
+  }
+}

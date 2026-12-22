@@ -1,0 +1,20 @@
+{
+  "format": "openrecord.preferences",
+  "version": 6,
+  "check_for_updates": false,
+  "appearance": {
+    "theme": "light",
+    "window_opacity": 85,
+    "blur": 12,
+    "material": "acrylic",
+    "glow": 20,
+    "light": 50,
+    "opaque": false,
+    "opaque_canvases": false,
+    "pointer_sheen": true
+  },
+  "recordings_folder": "D:\\Recordings",
+  "virtual_camera": {
+    "name": "Open Record"
+  }
+}

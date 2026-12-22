@@ -1,0 +1,588 @@
+{
+  "format": "openrecord.audio-routing-preset",
+  "version": 2,
+  "preset": {
+    "id": 2,
+    "name": "Everything",
+    "document": {
+      "next_id": 23,
+      "inputs": [
+        {
+          "id": 7,
+          "name": "Desktop Audio",
+          "kind": {
+            "type": "default_loopback"
+          },
+          "strip": {
+            "gain": 1.0,
+            "muted": false,
+            "solo": false
+          }
+        },
+        {
+          "id": 11,
+          "name": "Unplugged headset",
+          "kind": {
+            "type": "capture",
+            "device": {
+              "endpoint_id": "{0.0.1.00000000}.{absent}",
+              "name_hint": "Headset Microphone",
+              "stable_id": null
+            }
+          },
+          "strip": {
+            "gain": 1.0,
+            "muted": false,
+            "solo": false
+          }
+        },
+        {
+          "id": 12,
+          "name": "Game",
+          "kind": {
+            "type": "application",
+            "executable": "game.exe"
+          },
+          "strip": {
+            "gain": 1.0,
+            "muted": false,
+            "solo": false
+          }
+        },
+        {
+          "id": 13,
+          "name": "Scene",
+          "kind": {
+            "type": "scene_source",
+            "source": 4
+          },
+          "strip": {
+            "gain": 1.0,
+            "muted": false,
+            "solo": false
+          }
+        },
+        {
+          "id": 14,
+          "name": "Music",
+          "kind": {
+            "type": "media_file",
+            "path": "C:/music/loop.flac"
+          },
+          "strip": {
+            "gain": 1.0,
+            "muted": false,
+            "solo": false
+          }
+        },
+        {
+          "id": 15,
+          "name": "Plugin",
+          "kind": {
+            "type": "plugin",
+            "plugin": "vendor.plugin",
+            "source": "out 1"
+          },
+          "strip": {
+            "gain": 1.0,
+            "muted": false,
+            "solo": false
+          }
+        }
+      ],
+      "tracks": [
+        {
+          "id": 1,
+          "name": "Track 1",
+          "color": "#4f8cff",
+          "layout": "stereo",
+          "language": "und",
+          "metadata": [],
+          "strip": {
+            "gain": 0.708,
+            "muted": true,
+            "solo": true
+          }
+        },
+        {
+          "id": 2,
+          "name": "Track 2",
+          "color": "#2bb673",
+          "layout": "stereo",
+          "language": "fra",
+          "metadata": [
+            [
+              "title",
+              "Voix \"FR\" é"
+            ]
+          ],
+          "strip": {
+            "gain": 1.0,
+            "muted": false,
+            "solo": false
+          }
+        },
+        {
+          "id": 3,
+          "name": "Track 3",
+          "color": "#f5a623",
+          "layout": "7.1",
+          "language": "und",
+          "metadata": [],
+          "strip": {
+            "gain": 1.0,
+            "muted": false,
+            "solo": false
+          }
+        },
+        {
+          "id": 4,
+          "name": "Track 4",
+          "color": "#e5484d",
+          "layout": "stereo",
+          "language": "und",
+          "metadata": [],
+          "strip": {
+            "gain": 1.0,
+            "muted": false,
+            "solo": false
+          }
+        },
+        {
+          "id": 5,
+          "name": "Track 5",
+          "color": "#9b6bff",
+          "layout": "stereo",
+          "language": "und",
+          "metadata": [],
+          "strip": {
+            "gain": 1.0,
+            "muted": false,
+            "solo": false
+          }
+        },
+        {
+          "id": 6,
+          "name": "Track 6",
+          "color": "#12b5cb",
+          "layout": "stereo",
+          "language": "und",
+          "metadata": [],
+          "strip": {
+            "gain": 1.0,
+            "muted": false,
+            "solo": false
+          }
+        }
+      ],
+      "buses": [
+        {
+          "id": 8,
+          "name": "Master",
+          "kind": "master",
+          "layout": "stereo",
+          "color": "#e6e8ee",
+          "strip": {
+            "gain": 1.0,
+            "muted": false,
+            "solo": false
+          }
+        },
+        {
+          "id": 16,
+          "name": "Monitor",
+          "kind": "monitor",
+          "layout": "stereo",
+          "color": "#e6e8ee",
+          "strip": {
+            "gain": 1.0,
+            "muted": false,
+            "solo": false
+          }
+        },
+        {
+          "id": 17,
+          "name": "Surround",
+          "kind": "submix",
+          "layout": "5.1",
+          "color": "#e6e8ee",
+          "strip": {
+            "gain": 1.0,
+            "muted": false,
+            "solo": false
+          }
+        }
+      ],
+      "processors": [
+        {
+          "id": 18,
+          "name": "Left only",
+          "layout": "stereo",
+          "kind": {
+            "type": "channel_map",
+            "output": "mono",
+            "routes": [
+              {
+                "from": 0,
+                "to": 0,
+                "gain": 0.8
+              }
+            ]
+          }
+        },
+        {
+          "id": 19,
+          "name": "Pan",
+          "layout": "stereo",
+          "kind": {
+            "type": "balance",
+            "balance": -0.25
+          }
+        }
+      ],
+      "connections": [
+        {
+          "id": 9,
+          "from": {
+            "input": 7
+          },
+          "to": {
+            "bus": 8
+          },
+          "gain": 1.0,
+          "muted": false,
+          "tap": "post_fader",
+          "map": null
+        },
+        {
+          "id": 10,
+          "from": {
+            "bus": 8
+          },
+          "to": {
+            "track": 1
+          },
+          "gain": 1.0,
+          "muted": false,
+          "tap": "post_fader",
+          "map": null
+        },
+        {
+          "id": 20,
+          "from": {
+            "input": 11
+          },
+          "to": {
+            "bus": 17
+          },
+          "gain": 0.5,
+          "muted": true,
+          "tap": "pre_fader",
+          "map": [
+            {
+              "from": 1,
+              "to": 2,
+              "gain": 0.25
+            }
+          ]
+        },
+        {
+          "id": 21,
+          "from": {
+            "bus": 8
+          },
+          "to": {
+            "bus": 16
+          },
+          "gain": 1.0,
+          "muted": false,
+          "tap": "post_fader",
+          "map": null
+        }
+      ],
+      "routes": {
+        "recording": [
+          {
+            "track": 1,
+            "codec": "aac_lc",
+            "bitrate_kbps": 192
+          },
+          {
+            "track": 2,
+            "codec": "aac_lc",
+            "bitrate_kbps": 160
+          },
+          {
+            "track": 3,
+            "codec": "aac_lc",
+            "bitrate_kbps": 160
+          },
+          {
+            "track": 4,
+            "codec": "aac_lc",
+            "bitrate_kbps": 160
+          },
+          {
+            "track": 5,
+            "codec": "aac_lc",
+            "bitrate_kbps": 160
+          },
+          {
+            "track": 6,
+            "codec": "aac_lc",
+            "bitrate_kbps": 160
+          }
+        ],
+        "default_playback": 1,
+        "streaming": {
+          "bus": 8
+        },
+        "vod": 2,
+        "monitoring": {
+          "bus": 16,
+          "device": {
+            "endpoint_id": "{0.0.0.00000000}.{phones}",
+            "name_hint": null,
+            "stable_id": "usb:1234"
+          }
+        },
+        "destination_mixes": []
+      },
+      "editor": {
+        "positions": [
+          {
+            "node": {
+              "input": 7
+            },
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "node": {
+              "bus": 8
+            },
+            "x": 320.0,
+            "y": 0.0
+          },
+          {
+            "node": {
+              "track": 1
+            },
+            "x": 640.0,
+            "y": 0.0
+          },
+          {
+            "node": {
+              "track": 2
+            },
+            "x": 640.0,
+            "y": 96.0
+          },
+          {
+            "node": {
+              "track": 3
+            },
+            "x": 640.0,
+            "y": 192.0
+          },
+          {
+            "node": {
+              "track": 4
+            },
+            "x": 640.0,
+            "y": 288.0
+          },
+          {
+            "node": {
+              "track": 5
+            },
+            "x": 640.0,
+            "y": 384.0
+          },
+          {
+            "node": {
+              "track": 6
+            },
+            "x": 640.0,
+            "y": 480.0
+          }
+        ],
+        "groups": [
+          {
+            "id": 22,
+            "name": "Voices",
+            "nodes": [
+              {
+                "input": 11
+              }
+            ],
+            "collapsed": true,
+            "color": "#12abff"
+          }
+        ],
+        "viewport": {
+          "x": -12.5,
+          "y": 40.0,
+          "zoom": 1.5
+        }
+      },
+      "effects": [
+        {
+          "node": {
+            "input": 11
+          },
+          "chain": [
+            {
+              "bypass": false,
+              "mix": 0.9,
+              "effect": {
+                "type": "gate",
+                "mode": {
+                  "expander": {
+                    "ratio": 2.5
+                  }
+                },
+                "threshold_db": -52.0,
+                "hysteresis_db": 4.0,
+                "range_db": 35.0,
+                "attack_ms": 0.5,
+                "hold_ms": 75.0,
+                "release_ms": 140.0
+              }
+            },
+            {
+              "bypass": true,
+              "mix": 0.65,
+              "effect": {
+                "type": "denoise",
+                "reduction_db": 14.5,
+                "sensitivity_db": 8.25
+              }
+            }
+          ]
+        },
+        {
+          "node": {
+            "bus": 8
+          },
+          "chain": [
+            {
+              "bypass": false,
+              "mix": 1.0,
+              "effect": {
+                "type": "eq",
+                "bands": [
+                  {
+                    "kind": "high_pass",
+                    "frequency_hz": 80.5,
+                    "q": 0.707,
+                    "gain_db": 0.0
+                  },
+                  {
+                    "kind": "low_shelf",
+                    "frequency_hz": 120.0,
+                    "q": 0.9,
+                    "gain_db": -3.25
+                  },
+                  null,
+                  {
+                    "kind": "peaking",
+                    "frequency_hz": 3150.0,
+                    "q": 1.4,
+                    "gain_db": 2.5
+                  },
+                  null,
+                  {
+                    "kind": "high_shelf",
+                    "frequency_hz": 9000.0,
+                    "q": 0.6,
+                    "gain_db": 4.0
+                  },
+                  {
+                    "kind": "low_pass",
+                    "frequency_hz": 18000.0,
+                    "q": 0.5,
+                    "gain_db": 0.0
+                  }
+                ]
+              }
+            },
+            {
+              "bypass": true,
+              "mix": 0.8,
+              "effect": {
+                "type": "compressor",
+                "detector": "rms",
+                "threshold_db": -21.5,
+                "ratio": 3.3,
+                "knee_db": 4.5,
+                "attack_ms": 7.25,
+                "release_ms": 180.0,
+                "makeup_db": 2.75
+              }
+            },
+            {
+              "bypass": false,
+              "mix": 1.0,
+              "effect": {
+                "type": "limiter",
+                "lookahead_ms": 3.5,
+                "ceiling_db": -0.3,
+                "release_ms": 60.0
+              }
+            }
+          ]
+        },
+        {
+          "node": {
+            "track": 2
+          },
+          "chain": [
+            {
+              "bypass": false,
+              "mix": 0.5,
+              "effect": {
+                "type": "delay",
+                "max_time_ms": 750.0,
+                "time_ms": 333.3,
+                "feedback": 0.45,
+                "mix": 0.2
+              }
+            },
+            {
+              "bypass": false,
+              "mix": 0.75,
+              "effect": {
+                "type": "reverb",
+                "room_size": 0.72,
+                "damping": 0.31,
+                "mix": 0.18
+              }
+            }
+          ]
+        },
+        {
+          "node": {
+            "processor": 19
+          },
+          "chain": [
+            {
+              "bypass": true,
+              "mix": 0.0,
+              "effect": {
+                "type": "gate",
+                "mode": "gate",
+                "threshold_db": -60.0,
+                "hysteresis_db": 2.0,
+                "range_db": 120.0,
+                "attack_ms": 2.0,
+                "hold_ms": 10.0,
+                "release_ms": 50.0
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

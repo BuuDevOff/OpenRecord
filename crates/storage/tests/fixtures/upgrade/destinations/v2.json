@@ -1,0 +1,39 @@
+{
+  "format": "openrecord.destinations",
+  "version": 2,
+  "profile": "3f9c0a7d12b4e8a1",
+  "destinations": [
+    {
+      "id": 1,
+      "platform": "twitch",
+      "channel": "nova_plays",
+      "protocol": "rtmps",
+      "ingest_url": null,
+      "enabled": true,
+      "stream": {
+        "audio_channels": 2,
+        "audio_kbps": 160,
+        "canvas": 2,
+        "codec": "h264",
+        "frame_rate": 30,
+        "video_kbps": 4500
+      }
+    },
+    {
+      "id": 5,
+      "platform": "custom",
+      "channel": "Local \"quoted\" é",
+      "protocol": "rtmp",
+      "ingest_url": "rtmp://127.0.0.1:1935/live",
+      "enabled": false,
+      "stream": {
+        "audio_channels": 2,
+        "audio_kbps": 128,
+        "canvas": 1,
+        "codec": "h264",
+        "frame_rate": 60,
+        "video_kbps": 2500
+      }
+    }
+  ]
+}

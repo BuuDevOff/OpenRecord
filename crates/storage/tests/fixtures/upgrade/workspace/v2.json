@@ -1,0 +1,36 @@
+{
+  "format": "openrecord.workspace",
+  "version": 2,
+  "layout": {
+    "left_rail": 240,
+    "right_rail": 310,
+    "mixer": 180,
+    "collapsed": {
+      "left_rail": false,
+      "right_rail": true,
+      "mixer": false
+    },
+    "mixer_dock": "right",
+    "preview_only": false
+  },
+  "saved": [
+    {
+      "name": "Streaming",
+      "layout": {
+        "left_rail": 240,
+        "right_rail": 310,
+        "mixer": 180,
+        "collapsed": {
+          "left_rail": false,
+          "right_rail": true,
+          "mixer": false
+        },
+        "mixer_dock": "bottom",
+        "preview_only": true
+      }
+    }
+  ],
+  "display": {
+    "motion": "reduced"
+  }
+}

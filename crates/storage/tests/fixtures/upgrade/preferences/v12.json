@@ -1,0 +1,60 @@
+{
+  "format": "openrecord.preferences",
+  "version": 12,
+  "check_for_updates": false,
+  "appearance": {
+    "theme": "light",
+    "window_opacity": 85,
+    "blur": 12,
+    "material": "acrylic",
+    "glow": 20,
+    "light": 50,
+    "opaque": false,
+    "opaque_canvases": false,
+    "pointer_sheen": true
+  },
+  "recordings_folder": "D:\\Recordings",
+  "file_name_template": "Take {counter}",
+  "virtual_camera": {
+    "name": "Open Record"
+  },
+  "disk_space": {
+    "warn_below_gib": 4,
+    "stop_below_gib": 1
+  },
+  "canvases": {
+    "next_id": 3,
+    "canvases": [
+      {
+        "id": 1,
+        "name": "PC",
+        "mode": "pc",
+        "width": 1920,
+        "height": 1080,
+        "frame_rate": {
+          "num": 60,
+          "den": 1
+        },
+        "color": {
+          "primaries": "bt709",
+          "transfer": "bt709",
+          "matrix": "bt709",
+          "range": "limited"
+        },
+        "enabled": true
+      }
+    ]
+  },
+  "audio_routing_mode": "simple",
+  "recording_container": "matroska",
+  "replay_buffer": {
+    "seconds": 15,
+    "max_mib": 64
+  },
+  "auto_remux": "classic_mp4",
+  "display": {
+    "ui_scale": 125,
+    "motion": "system",
+    "preview": "balanced"
+  }
+}
