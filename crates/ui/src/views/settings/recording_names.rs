@@ -5,7 +5,8 @@
 //! The pattern comes from the recordings folder port and is saved through
 //! it, on the background executor. It is checked as it is typed, so a
 //! start never fails on it. The pattern and the example are shown on the
-//! user's own screen; nothing here logs them.
+//! user's own screen; nothing here logs them. The section speaks the
+//! interface's language (ADR-0118).
 
 use std::sync::Arc;
 
@@ -21,6 +22,7 @@ use crate::components::{
     button, field, glass_panel, section_header, ButtonKind, FieldMessage, FieldState, TextInput,
     TextInputEvent,
 };
+use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
@@ -28,13 +30,6 @@ use crate::tokens::{px, radius, spacing};
 /// Room in the field: more than the longest valid pattern, so that an
 /// over-long paste is reported rather than cut to a pattern that passes.
 const FIELD_BYTES: usize = MAX_TEMPLATE_CHARS * 4 + 64;
-/// Under the field.
-pub(super) const HELP: &str = "Use {date}, {time}, {canvas}, {scene} and {counter}. A name \
-                               that is taken gets a number; no file is overwritten.";
-/// Before the first read.
-pub(super) const READING: &str = "Reading the file name pattern…";
-/// After a save.
-pub(super) const SAVED: &str = "Saved. The next recording is named with it.";
 /// What the example is named after: a fixed time, so it reads the same
 /// every time the page is shown.
 const EXAMPLE: NameFields<'static> = NameFields {
@@ -52,16 +47,52 @@ const EXAMPLE: NameFields<'static> = NameFields {
 #[derive(Debug)]
 struct PatternField {
     input: Entity<TextInput>,
+    /// The language its accessible name is in.
+    language: Language,
     _events: Subscription,
 }
 
-/// A line under the field.
+/// A line under the field: what happened, said in the language of the
+/// moment it is drawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum NamesNotice {
-    /// Something to know, said calmly.
-    Calm(&'static str),
-    /// Something failed.
-    Problem(String),
+    /// The pattern was saved.
+    Saved,
+    /// The pattern was not saved, for a reason the adapter wrote.
+    NotSaved(String),
+    /// Patterns cannot be saved in this build.
+    Unavailable,
+}
+
+impl NamesNotice {
+    /// What the line says in `language`.
+    pub(super) fn text(&self, language: Language) -> String {
+        match self {
+            Self::Saved => text(Key::NamesSaved, language).to_owned(),
+            Self::NotSaved(reason) => {
+                fill(Key::NamesNotSaved, language, &[("reason", reason.as_str())])
+            }
+            Self::Unavailable => text(Key::NamesUnavailable, language).to_owned(),
+        }
+    }
+
+    /// Whether something failed.
+    fn is_problem(&self) -> bool {
+        !matches!(self, Self::Saved)
+    }
+}
+
+/// The key of `error`'s sentence. In English it reads as the domain's
+/// own text.
+pub(super) fn template_error_key(error: TemplateError) -> Key {
+    match error {
+        TemplateError::Empty => Key::TemplateEmpty,
+        TemplateError::TooLong => Key::TemplateTooLong,
+        TemplateError::ForbiddenCharacter => Key::TemplateForbiddenCharacter,
+        TemplateError::ControlCharacter => Key::TemplateControlCharacter,
+        TemplateError::UnmatchedBrace => Key::TemplateUnmatchedBrace,
+        TemplateError::UnknownToken => Key::TemplateUnknownToken,
+    }
 }
 
 /// The section's state.
@@ -94,14 +125,22 @@ impl NamesSection {
         match result {
             Ok(saved) => {
                 self.saved = Some(saved.clone());
-                self.notice = Some(NamesNotice::Calm(SAVED));
+                self.notice = Some(NamesNotice::Saved);
                 Some(saved)
             }
             Err(error) => {
-                self.notice = Some(NamesNotice::Problem(save_problem(&error)));
+                self.notice = Some(save_problem(&error));
                 None
             }
         }
+    }
+}
+
+#[cfg(test)]
+impl NamesSection {
+    /// The pattern field, once made.
+    pub(super) fn input(&self) -> Option<&Entity<TextInput>> {
+        self.field.as_ref().map(|field| &field.input)
     }
 }
 
@@ -119,13 +158,11 @@ pub(super) fn edited(text: &str, saved: Option<&FileNameTemplate>) -> Option<Str
 }
 
 /// What the section says when a save failed.
-fn save_problem(error: &RecordingsFolderError) -> String {
+fn save_problem(error: &RecordingsFolderError) -> NamesNotice {
     match error {
-        RecordingsFolderError::NotSaved(reason) => {
-            format!("Could not save the pattern: {reason}.")
-        }
+        RecordingsFolderError::NotSaved(reason) => NamesNotice::NotSaved(reason.clone()),
         RecordingsFolderError::Problem(_) | RecordingsFolderError::Unavailable => {
-            "File name patterns cannot be saved in this build.".to_owned()
+            NamesNotice::Unavailable
         }
     }
 }
@@ -155,10 +192,11 @@ impl SettingsView {
 
     /// A new field holding `template`.
     fn make_pattern_input(&mut self, template: &FileNameTemplate, cx: &mut Context<'_, Self>) {
+        let language = locale::language(cx);
         let input = cx.new(|cx| {
             TextInput::plain(
                 FileNameTemplate::DEFAULT,
-                "File name pattern",
+                text(Key::NamesField, language),
                 FIELD_BYTES,
                 cx,
             )
@@ -183,6 +221,7 @@ impl SettingsView {
         );
         self.names.field = Some(PatternField {
             input,
+            language,
             _events: events,
         });
     }
@@ -250,15 +289,32 @@ impl SettingsView {
         if self.names.needs_read() {
             self.read_recording_names(cx);
         }
-        let panel = glass_panel(palette).child(section_header("File names", None, palette));
-        let Some(input) = self.names.field.as_ref().map(|field| field.input.clone()) else {
-            return panel.child(note(READING, palette));
+        let language = locale::language(cx);
+        let panel = glass_panel(palette).child(section_header(
+            text(Key::NamesSection, language),
+            None,
+            palette,
+        ));
+        let Some(field_state) = self.names.field.as_mut() else {
+            return panel.child(note(text(Key::NamesReading, language), palette));
         };
+        let input = field_state.input.clone();
+        if field_state.language != language {
+            // The language changed since the field was made: rename it.
+            field_state.language = language;
+            input.update(cx, |input, cx| {
+                input.set_labels(
+                    FileNameTemplate::DEFAULT,
+                    text(Key::NamesField, language),
+                    cx,
+                );
+            });
+        }
         let typed = input.read(cx).text().to_owned();
         let example = example(&typed);
         let message = match &example {
-            Ok(_) => FieldMessage::Help(HELP.into()),
-            Err(error) => FieldMessage::Error(error.to_string().into()),
+            Ok(_) => FieldMessage::Help(text(Key::NamesHelp, language).into()),
+            Err(error) => FieldMessage::Error(text(template_error_key(*error), language).into()),
         };
         let idle = !self.names.saving;
         let can_save = idle && example.is_ok() && self.edited_pattern(cx).is_some();
@@ -269,7 +325,13 @@ impl SettingsView {
                     .saved
                     .as_ref()
                     .is_some_and(FileNameTemplate::is_default));
-        let save = self.names_button("recording-names-save", "Save", can_save, palette, cx);
+        let save = self.names_button(
+            "recording-names-save",
+            text(Key::CommonSave, language),
+            can_save,
+            palette,
+            cx,
+        );
         let save = if can_save {
             save.on_click(cx.listener(|view, _, _, cx| view.save_recording_names(None, cx)))
         } else {
@@ -277,7 +339,7 @@ impl SettingsView {
         };
         let reset = self.names_button(
             "recording-names-default",
-            "Use default",
+            text(Key::CommonUseDefault, language),
             can_reset,
             palette,
             cx,
@@ -290,17 +352,24 @@ impl SettingsView {
             reset
         };
         let example_line: SharedString = match example {
-            Ok(name) => format!("For example: {name}").into(),
+            Ok(name) => fill(Key::NamesExample, language, &[("name", name.as_str())]).into(),
             Err(_) => "".into(),
         };
-        let notice = self.names.notice.clone().map(|notice| match notice {
-            NamesNotice::Calm(text) => note(text, palette).into_any_element(),
-            NamesNotice::Problem(text) => {
-                error_note("recording-names-problem", text, palette).into_any_element()
+        let notice = self.names.notice.as_ref().map(|notice| {
+            let said = notice.text(language);
+            if notice.is_problem() {
+                error_note("recording-names-problem", said, palette).into_any_element()
+            } else {
+                note(said, palette).into_any_element()
             }
         });
         panel
-            .child(field("File name pattern", input, message, palette))
+            .child(field(
+                text(Key::NamesField, language),
+                input,
+                message,
+                palette,
+            ))
             .child(note(example_line, palette))
             .child(
                 div()
@@ -382,7 +451,11 @@ mod tests {
         assert_eq!(section.finish_save(Ok(take.clone())), Some(take.clone()));
         assert!(!section.saving);
         assert_eq!(section.saved, Some(take.clone()));
-        assert_eq!(section.notice, Some(NamesNotice::Calm(SAVED)));
+        assert_eq!(section.notice, Some(NamesNotice::Saved));
+        assert_eq!(
+            NamesNotice::Saved.text(Language::English),
+            "Saved. The next recording is named with it."
+        );
 
         section.saving = true;
         let failed = section.finish_save(Err(RecordingsFolderError::NotSaved(
@@ -391,17 +464,13 @@ mod tests {
         assert_eq!(failed, None);
         assert_eq!(section.saved, Some(take));
         assert_eq!(
-            section.notice,
-            Some(NamesNotice::Problem(
-                "Could not save the pattern: the disk is full.".into()
-            ))
+            section.notice.as_ref().map(|n| n.text(Language::English)),
+            Some("Could not save the pattern: the disk is full.".into())
         );
         section.finish_save(Err(RecordingsFolderError::Unavailable));
         assert_eq!(
-            section.notice,
-            Some(NamesNotice::Problem(
-                "File name patterns cannot be saved in this build.".into()
-            ))
+            section.notice.as_ref().map(|n| n.text(Language::English)),
+            Some("File name patterns cannot be saved in this build.".into())
         );
     }
 
@@ -418,12 +487,55 @@ mod tests {
 
     #[test]
     fn the_section_says_true_short_sentences() {
-        for line in [HELP, READING, SAVED] {
-            assert!(line.starts_with(char::is_uppercase), "{line}");
-            assert!(line.ends_with('.') || line.ends_with('…'), "{line}");
+        for language in Language::ALL {
+            let help = text(Key::NamesHelp, language);
+            for line in [
+                help,
+                text(Key::NamesReading, language),
+                text(Key::NamesSaved, language),
+            ] {
+                assert!(line.starts_with(char::is_uppercase), "{line}");
+                assert!(line.ends_with('.') || line.ends_with('…'), "{line}");
+            }
+            for token in openrecord_domain::naming::Token::ALL {
+                assert!(help.contains(token.as_str()), "{}", token.as_str());
+            }
         }
-        for token in openrecord_domain::naming::Token::ALL {
-            assert!(HELP.contains(token.as_str()), "{}", token.as_str());
+    }
+
+    const ERRORS: [TemplateError; 6] = [
+        TemplateError::Empty,
+        TemplateError::TooLong,
+        TemplateError::ForbiddenCharacter,
+        TemplateError::ControlCharacter,
+        TemplateError::UnmatchedBrace,
+        TemplateError::UnknownToken,
+    ];
+
+    #[test]
+    fn a_pattern_error_reads_in_english_as_the_domain_says_it() {
+        for error in ERRORS {
+            let key = template_error_key(error);
+            assert_eq!(text(key, Language::English), error.to_string());
+            assert_ne!(text(key, Language::French), error.to_string(), "{error:?}");
         }
+    }
+
+    #[test]
+    fn the_section_speaks_french() {
+        let fr = Language::French;
+        assert_eq!(text(Key::NamesSection, fr), "Noms de fichiers");
+        assert_eq!(
+            text(template_error_key(TemplateError::Empty), fr),
+            "Saisissez un modèle de nom de fichier."
+        );
+        assert_eq!(
+            NamesNotice::NotSaved("disk error".into()).text(fr),
+            "Impossible d’enregistrer le modèle\u{a0}: disk error."
+        );
+        assert_eq!(
+            fill(Key::NamesExample, fr, &[("name", "Prise 001.mp4")]),
+            "Par exemple\u{a0}: Prise 001.mp4"
+        );
     }
 }

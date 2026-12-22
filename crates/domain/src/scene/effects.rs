@@ -9,7 +9,8 @@
 //!
 //! The parameters are plain values with the ranges the compositor accepts
 //! (`crates/compositor/src/filters`), checked by the collection like every
-//! other invariant, so a valid document never fails when it is drawn.
+//! other invariant, so the compositor never refuses the parameters of a
+//! valid document.
 
 use std::fmt;
 

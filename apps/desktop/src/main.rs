@@ -126,6 +126,7 @@ fn main() {
         Some(routing) => AudioServices {
             routing: Some(routing),
             meters: audio.meters(),
+            levels: audio.meter_levels(),
             unavailable: String::new(),
             preset_files: Arc::new(JsonEffectPresetFiles),
         },

@@ -1,92 +1,52 @@
-//! What a strip's meter shows: the level of each channel with its
-//! fall-back, the peak hold, and the clipping indicator (TASK.md 6.5,
-//! ADR-0074).
+//! What a strip's meter shows: the peak, peak hold and RMS of each
+//! channel and the clipping indicator (TASK.md 6.1q, 6.5, ADR-0074,
+//! ADR-0109).
 //!
-//! The engine's meter slots give, per read, the highest sample of each
-//! channel since the previous read and how many samples reached full
-//! scale. [`StripMeter`] turns that into what is drawn. It is advanced by
-//! the time of one meter tick, never by the wall clock, so a test drives
-//! it with GPUI's fake clock. Everything is fixed-size: advancing and
-//! reading allocate nothing.
+//! The engine runs the ballistics itself, on the mixer thread, in sample
+//! time ([`AudioMeterLevels`](openrecord_application::ports::audio_meters::AudioMeterLevels)):
+//! the peak falls back at 24 dB/s, the hold stays 1.5 s, the RMS covers
+//! 300 ms and the clip latch stays until a reader clears it. A
+//! [`StripMeter`] draws those levels as given and only quantises them to
+//! [`STEPS`], so that a change too small to see is no reason to draw
+//! again. Everything is fixed-size: advancing and reading allocate
+//! nothing.
 //!
-//! - The bar rises at once to a new peak and falls back at
-//!   [`FALL_DB_PER_SECOND`].
-//! - The hold mark stays at the highest peak for [`HOLD_SECONDS`], then
-//!   falls at the same rate, never under the bar.
-//! - The clipping indicator lights when a sample reached full scale and
-//!   stays lit until the user clears it.
-//! - A read with no new block is no news, not silence: the bar keeps
-//!   falling as it would.
+//! - A strip whose target the engine does not meter (no engine yet, or a
+//!   node it no longer renders) draws an empty meter, unlit.
+//! - A meter whose block count has not moved for [`STALE_TICKS`] ticks is
+//!   no longer rendered: its bars drop to the floor, the clip latch still
+//!   shows as the engine holds it.
+//! - Pressing the clipping indicator clears the latch in the engine and
+//!   puts it out at once ([`StripMeter::clear_clip`]); the next reading
+//!   shows the engine's latch again, lit if a block clipped since.
 
-use openrecord_application::ports::audio_engine::MeterReading;
+use openrecord_application::ports::audio_meters::MeterLevels;
 
 /// Lowest level drawn: the bottom of the meter.
 pub const METER_FLOOR_DB: f32 = -60.0;
-
-/// How fast the bar and an expired hold mark fall.
-pub const FALL_DB_PER_SECOND: f32 = 24.0;
-
-/// How long the hold mark stays at a peak.
-pub const HOLD_SECONDS: f32 = 1.5;
 
 /// Steps of the drawn height over the meter's range: a quarter decibel.
 pub const STEPS: u16 = 240;
 
 /// Channels a strip meter draws: two for stereo, one for mono. Wider
-/// layouts draw their first two.
+/// layouts draw their first two; a clip on any channel lights the
+/// indicator.
 pub const CHANNELS: usize = 2;
 
-/// One channel of a meter.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Channel {
-    /// The bar's level, in dBFS.
-    level: f32,
-    /// The hold mark's level, in dBFS.
-    hold: f32,
-    /// Seconds the hold mark stays where it is.
-    hold_left: f32,
-}
+/// Meter ticks with the same block count after which a meter is no
+/// longer rendered: half a second at 30 ticks a second, fifty blocks of
+/// 10 ms.
+pub const STALE_TICKS: u16 = 15;
 
-impl Default for Channel {
-    fn default() -> Self {
-        Self {
-            level: f32::NEG_INFINITY,
-            hold: f32::NEG_INFINITY,
-            hold_left: 0.0,
-        }
-    }
-}
-
-impl Channel {
-    fn advance(&mut self, peak: Option<f32>, seconds: f32) {
-        let fall = FALL_DB_PER_SECOND * seconds;
-        let fallen = self.level - fall;
-        self.level = match peak {
-            Some(peak) if peak > fallen => peak,
-            _ => fallen,
-        };
-        if self.level < METER_FLOOR_DB - 1.0 {
-            self.level = f32::NEG_INFINITY;
-        }
-        if self.level >= self.hold {
-            self.hold = self.level;
-            self.hold_left = HOLD_SECONDS;
-        } else if self.hold_left > 0.0 {
-            self.hold_left = (self.hold_left - seconds).max(0.0);
-        } else {
-            self.hold = (self.hold - fall).max(self.level);
-        }
-    }
-}
-
-/// What is drawn of a meter, quantised to [`STEPS`] so that a change too
-/// small to see is no reason to draw again.
+/// What is drawn of a meter, quantised to [`STEPS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MeterView {
     /// Channels drawn: 1 or 2; 0 before the first reading.
     pub channels: u8,
-    /// Height of each bar, in steps from the floor.
+    /// Height of each peak bar, in steps from the floor.
     pub level: [u16; CHANNELS],
+    /// Height of each RMS bar, in steps; never over the peak.
+    pub rms: [u16; CHANNELS],
     /// Height of each hold mark, in steps; 0 hides it.
     pub hold: [u16; CHANNELS],
     /// The clipping indicator is lit.
@@ -114,59 +74,56 @@ fn steps(db: f32) -> u16 {
 }
 
 /// The meter of one strip.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StripMeter {
-    channels: [Channel; CHANNELS],
-    /// Channels seen in the last reading, at most [`CHANNELS`].
-    count: u8,
-    clipped: bool,
+    view: MeterView,
+    /// The block count of the last reading, if there was one.
+    blocks: Option<u64>,
+    /// Ticks since the block count last moved.
+    still: u16,
 }
 
 impl StripMeter {
-    /// Advance by `seconds` with `reading`, this meter's reading of the
-    /// tick if the engine gave one.
-    pub fn advance(&mut self, reading: Option<&MeterReading>, seconds: f32) {
-        let fresh = reading.filter(|reading| reading.blocks > 0);
-        if let Some(reading) = fresh {
-            self.count = reading.channels.clamp(1, 2);
-            if reading.clipped_samples > 0 {
-                self.clipped = true;
+    /// Take `levels`, the engine's levels of this strip's target at this
+    /// tick, if it meters it.
+    pub fn advance(&mut self, levels: Option<&MeterLevels>) {
+        let Some(levels) = levels else {
+            *self = Self::default();
+            return;
+        };
+        if self.blocks == Some(levels.blocks) {
+            self.still = self.still.saturating_add(1);
+        } else {
+            self.still = 0;
+        }
+        self.blocks = Some(levels.blocks);
+        let channels = usize::from(levels.channels).min(CHANNELS);
+        let mut view = MeterView {
+            channels: u8::try_from(channels.max(1)).unwrap_or(1),
+            clipped: levels.clipped(),
+            ..MeterView::default()
+        };
+        if self.still < STALE_TICKS {
+            for channel in 0..channels {
+                let peak = steps(levels.peak_dbfs[channel]);
+                view.level[channel] = peak;
+                view.rms[channel] = steps(levels.rms_dbfs[channel]).min(peak);
+                view.hold[channel] = steps(levels.hold_dbfs[channel]).max(peak);
             }
         }
-        for (index, channel) in self.channels.iter_mut().enumerate() {
-            let peak = fresh
-                .filter(|reading| index < usize::from(reading.channels))
-                .and_then(|reading| reading.peak_dbfs.get(index).copied())
-                .filter(|peak| !peak.is_nan());
-            channel.advance(peak, seconds);
-        }
+        self.view = view;
     }
 
-    /// Put the clipping indicator out.
+    /// Put the clipping indicator out until the next reading; the caller
+    /// clears the engine's latch.
     pub fn clear_clip(&mut self) {
-        self.clipped = false;
-    }
-
-    /// Whether the clipping indicator is lit.
-    #[cfg(test)]
-    #[must_use]
-    pub fn clipped(&self) -> bool {
-        self.clipped
+        self.view.clipped = false;
     }
 
     /// What to draw.
     #[must_use]
     pub fn view(&self) -> MeterView {
-        let mut view = MeterView {
-            channels: self.count,
-            clipped: self.clipped,
-            ..MeterView::default()
-        };
-        for (index, channel) in self.channels.iter().enumerate() {
-            view.level[index] = steps(channel.level);
-            view.hold[index] = steps(channel.hold);
-        }
-        view
+        self.view
     }
 }
 
@@ -176,120 +133,131 @@ mod tests {
 
     use super::*;
 
-    /// One tick of the mixer's meter loop.
-    const TICK: f32 = 1.0 / 30.0;
-
-    fn reading(left: f32, right: f32, clipped: u64) -> MeterReading {
-        let mut peak = [f32::NEG_INFINITY; MAX_METER_CHANNELS];
-        peak[0] = left;
-        peak[1] = right;
-        MeterReading {
+    fn levels(peak: [f32; 2], hold: [f32; 2], rms: [f32; 2], clip_mask: u8) -> MeterLevels {
+        let mut out = MeterLevels {
             target: MeterTarget::Master,
             channels: 2,
-            peak_dbfs: peak,
-            rms_dbfs: peak,
-            clipped_samples: clipped,
-            blocks: 3,
-        }
+            peak_dbfs: [f32::NEG_INFINITY; MAX_METER_CHANNELS],
+            hold_dbfs: [f32::NEG_INFINITY; MAX_METER_CHANNELS],
+            rms_dbfs: [f32::NEG_INFINITY; MAX_METER_CHANNELS],
+            clip_mask,
+            blocks: 1,
+        };
+        out.peak_dbfs[..2].copy_from_slice(&peak);
+        out.hold_dbfs[..2].copy_from_slice(&hold);
+        out.rms_dbfs[..2].copy_from_slice(&rms);
+        out
     }
 
     #[test]
-    fn the_bar_rises_at_once_and_falls_back_at_its_rate() {
+    fn the_engine_s_peak_hold_and_rms_are_drawn_as_given() {
         let mut meter = StripMeter::default();
         assert_eq!(meter.view(), MeterView::default());
-        meter.advance(Some(&reading(-6.0, -30.0, 0)), TICK);
+        meter.advance(Some(&levels(
+            [-6.0, -30.0],
+            [-3.0, -30.0],
+            [-12.0, -40.0],
+            0,
+        )));
         let view = meter.view();
         assert_eq!(view.channels, 2);
         assert_eq!(view.level, [steps(-6.0), steps(-30.0)]);
         assert_eq!(view.level[0], 216);
-        // One second of silence: 24 dB down, the hold mark still up.
-        for _ in 0..30 {
-            meter.advance(
-                Some(&reading(f32::NEG_INFINITY, f32::NEG_INFINITY, 0)),
-                TICK,
-            );
-        }
-        let view = meter.view();
-        assert_eq!(view.level[0], steps(-30.0));
-        assert_eq!(view.level[1], steps(-54.0));
-        assert_eq!(view.hold[0], steps(-6.0));
+        assert_eq!(view.hold, [steps(-3.0), steps(-30.0)]);
+        assert_eq!(view.rms, [steps(-12.0), steps(-40.0)]);
         assert!(!view.clipped);
+        // A lower level shows at once: the strip runs no fall of its own.
+        let mut lower = levels([-50.0, -50.0], [-50.0, -50.0], [-55.0, -55.0], 0);
+        lower.blocks = 2;
+        meter.advance(Some(&lower));
+        assert_eq!(meter.view().level, [steps(-50.0), steps(-50.0)]);
+        assert_eq!(meter.view().hold, [steps(-50.0), steps(-50.0)]);
     }
 
     #[test]
-    fn the_hold_mark_stays_for_its_time_then_falls() {
+    fn the_rms_never_draws_over_the_peak_nor_the_hold_under_it() {
         let mut meter = StripMeter::default();
-        meter.advance(Some(&reading(-3.0, -3.0, 0)), TICK);
-        let quiet = reading(-40.0, -40.0, 0);
-        // 1.4 s later the mark is where the peak was.
-        for _ in 0..42 {
-            meter.advance(Some(&quiet), TICK);
-        }
-        assert_eq!(meter.view().hold[0], steps(-3.0));
-        // From 1.5 s it falls; it never goes under the bar.
-        for _ in 0..30 {
-            meter.advance(Some(&quiet), TICK);
-        }
+        meter.advance(Some(&levels(
+            [-20.0, -20.0],
+            [-30.0, -30.0],
+            [-10.0, -10.0],
+            0,
+        )));
         let view = meter.view();
-        assert!(view.hold[0] < steps(-3.0), "{view:?}");
-        assert!(view.hold[0] > view.level[0], "{view:?}");
-        for _ in 0..60 {
-            meter.advance(Some(&quiet), TICK);
-        }
-        let view = meter.view();
-        assert_eq!(view.hold[0], view.level[0]);
-        assert_eq!(view.level[0], steps(-40.0));
-        // A new, higher peak takes the mark at once.
-        meter.advance(Some(&reading(-1.0, -40.0, 0)), TICK);
-        assert_eq!(meter.view().hold[0], steps(-1.0));
+        assert_eq!(view.rms, view.level);
+        assert_eq!(view.hold, view.level);
     }
 
     #[test]
-    fn clipping_latches_until_cleared() {
+    fn the_indicator_follows_the_engine_s_latch_and_a_press_puts_it_out() {
         let mut meter = StripMeter::default();
-        meter.advance(Some(&reading(0.0, -6.0, 12)), TICK);
+        // A clip on a channel past the two drawn still lights it.
+        let mut wide = levels([-6.0, -6.0], [-6.0, -6.0], [-9.0, -9.0], 0b1_0000);
+        wide.channels = 6;
+        meter.advance(Some(&wide));
         assert!(meter.view().clipped);
-        for _ in 0..300 {
-            meter.advance(Some(&reading(-50.0, -50.0, 0)), TICK);
-        }
-        assert!(meter.clipped(), "the indicator stays lit");
+        assert_eq!(meter.view().channels, 2);
         meter.clear_clip();
         assert!(!meter.view().clipped);
-        // A reading with no new block reports nothing, clipping included.
-        let mut stale = reading(3.0, 3.0, 5);
-        stale.blocks = 0;
-        meter.advance(Some(&stale), TICK);
-        assert!(!meter.clipped());
+        // The engine cleared it too: it stays out.
+        wide.clip_mask = 0;
+        wide.blocks = 2;
+        meter.advance(Some(&wide));
+        assert!(!meter.view().clipped);
+        // A block clips again: it lights again.
+        wide.clip_mask = 0b1;
+        wide.blocks = 3;
+        meter.advance(Some(&wide));
+        assert!(meter.view().clipped);
     }
 
     #[test]
-    fn no_new_block_is_no_news_and_the_bar_keeps_falling() {
+    fn a_meter_whose_blocks_stop_drops_to_the_floor_and_keeps_its_latch() {
         let mut meter = StripMeter::default();
-        meter.advance(Some(&reading(-12.0, -12.0, 0)), TICK);
-        let mut stale = reading(-12.0, -12.0, 0);
-        stale.blocks = 0;
-        for _ in 0..30 {
-            meter.advance(Some(&stale), TICK);
+        let stuck = levels([-6.0, -6.0], [-6.0, -6.0], [-9.0, -9.0], 0b1);
+        for _ in 0..STALE_TICKS {
+            meter.advance(Some(&stuck));
         }
-        assert_eq!(meter.view().level[0], steps(-36.0));
-        // No reading at all: the same.
-        for _ in 0..30 {
-            meter.advance(None, TICK);
-        }
-        assert_eq!(meter.view().level[0], 0);
+        assert_eq!(meter.view().level, [steps(-6.0), steps(-6.0)]);
+        meter.advance(Some(&stuck));
+        let view = meter.view();
+        assert_eq!(view.level, [0, 0]);
+        assert_eq!(view.rms, [0, 0]);
+        assert_eq!(view.hold, [0, 0]);
+        assert!(view.clipped);
+        // Blocks moving again bring it back.
+        let mut moving = stuck;
+        moving.blocks = 2;
+        meter.advance(Some(&moving));
+        assert_eq!(meter.view().level, [steps(-6.0), steps(-6.0)]);
+    }
+
+    #[test]
+    fn a_target_the_engine_does_not_meter_draws_an_empty_meter() {
+        let mut meter = StripMeter::default();
+        meter.advance(Some(&levels([0.0, 0.0], [0.0, 0.0], [-3.0, -3.0], 0b11)));
+        assert!(meter.view().clipped);
+        meter.advance(None);
+        assert_eq!(meter.view(), MeterView::default());
     }
 
     #[test]
     fn a_mono_meter_draws_one_bar_and_full_scale_fills_it() {
         let mut meter = StripMeter::default();
-        let mut mono = reading(0.0, f32::NEG_INFINITY, 0);
+        let mut mono = levels(
+            [0.0, f32::NEG_INFINITY],
+            [0.0, f32::NEG_INFINITY],
+            [-3.0, f32::NEG_INFINITY],
+            0,
+        );
         mono.channels = 1;
-        meter.advance(Some(&mono), TICK);
+        meter.advance(Some(&mono));
         let view = meter.view();
         assert_eq!(view.channels, 1);
         assert_eq!(view.level, [STEPS, 0]);
         assert!((MeterView::fraction(view.level[0]) - 1.0).abs() < f32::EPSILON);
         assert_eq!(steps(f32::NAN), 0);
         assert_eq!(steps(12.0), STEPS);
+        assert_eq!(steps(f32::NEG_INFINITY), 0);
     }
 }

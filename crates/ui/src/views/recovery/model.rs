@@ -5,11 +5,16 @@
 //! or a removal is begun here first, so its row shows the step at once,
 //! and finished with the status read after it. A read made before or
 //! during a step never replaces the one read after it.
+//!
+//! Two questions can be asked at the foot of the report, one at a time:
+//! before an original is removed, and before a recording nothing can be
+//! recovered from is dismissed (ADR-0126). Keep is the first answer of
+//! both.
 
 use openrecord_application::ports::recovery::{plain_bytes, plain_duration, SessionStatus};
 use openrecord_application::ports::startup_recovery::{
-    ConfirmedRemoval, MissingEnd, RecordingKey, RecoveryActionError, RecoveryItem, RecoveryList,
-    RecoveryStatus, RecoveryStep, RepairedCopy,
+    ConfirmedDismissal, ConfirmedRemoval, MissingEnd, RecordingChoices, RecordingKey,
+    RecoveryActionError, RecoveryItem, RecoveryList, RecoveryStatus, RecoveryStep, RepairedCopy,
 };
 
 use crate::components::StatusTone;
@@ -30,6 +35,13 @@ pub(super) struct RecoveryUi {
     pub hidden: bool,
     /// The removal question shown, with what it says.
     pub confirming: Option<ConfirmedRemoval>,
+    /// The dismissal question shown, with the recording it names.
+    pub dismissing: Option<ConfirmedDismissal>,
+    /// What the listed recordings offer besides their status, read with
+    /// it.
+    pub choices: Vec<RecordingChoices>,
+    /// The repair in flight copies the confirmed part only.
+    pub confirmed_repair: Option<RecordingKey>,
     /// Bumped when a step begins and when it returns. A read remembers
     /// this count, so a read made before or during a step is dropped.
     pub actions: u64,
@@ -55,6 +67,10 @@ pub(super) enum RowAction {
     Remove,
     /// Keep a whole recording as it is: check it, then remove its journal.
     Keep,
+    /// Copy only the part the journal confirms as saved to disk.
+    RepairConfirmed,
+    /// Ask before dismissing a recording nothing can be recovered from.
+    Dismiss,
     /// A step of this row runs; the button says which and does nothing.
     Working(&'static str),
 }
@@ -73,10 +89,14 @@ pub(super) struct Row {
     /// A second button: keeping a whole recording as it is instead of
     /// copying it.
     pub alternative: Option<RowAction>,
+    /// A third button: copying only the part confirmed as saved to disk.
+    pub extra: Option<RowAction>,
     /// Whether the buttons can be used now: not while another step runs.
     pub enabled: bool,
-    /// The removal question, while it is asked.
+    /// The removal or dismissal question, while it is asked.
     pub question: Option<String>,
+    /// The question asked is the dismissal one.
+    pub dismissing: bool,
 }
 
 /// Whether `status` will not change without an action: the startup
@@ -95,6 +115,35 @@ impl RecoveryUi {
             Some(RecoveryStatus::Scanned(list)) => Some(list),
             _ => None,
         }
+    }
+
+    /// What `key` offers besides its status.
+    fn choices(&self, key: RecordingKey) -> Option<&RecordingChoices> {
+        self.choices.iter().find(|choices| choices.key == key)
+    }
+
+    /// Keep what the listed recordings offer, read with the status.
+    /// Returns whether it changed.
+    pub fn set_choices(&mut self, choices: Vec<RecordingChoices>) -> bool {
+        if self.choices == choices {
+            return false;
+        }
+        self.choices = choices;
+        true
+    }
+
+    /// The recording a question is asked about.
+    pub fn asked(&self) -> Option<RecordingKey> {
+        self.confirming
+            .as_ref()
+            .map(|asked| asked.key)
+            .or_else(|| self.dismissing.as_ref().map(|asked| asked.key))
+    }
+
+    /// Drop any question asked.
+    fn drop_questions(&mut self) {
+        self.confirming = None;
+        self.dismissing = None;
     }
 
     fn item(&self, key: RecordingKey) -> Option<&RecoveryItem> {
@@ -133,7 +182,7 @@ impl RecoveryUi {
             return false;
         }
         self.rescanning = true;
-        self.confirming = None;
+        self.drop_questions();
         self.refusal = None;
         self.actions += 1;
         true
@@ -163,9 +212,26 @@ impl RecoveryUi {
         }
         item.step = RecoveryStep::Repairing;
         self.pending = Some(key);
-        self.confirming = None;
+        self.confirmed_repair = None;
+        self.drop_questions();
         self.refusal = None;
         self.actions += 1;
+        true
+    }
+
+    /// Begin copying only the part of `key` its journal confirms as saved
+    /// to disk. Returns `false` when it offers no such part now.
+    pub fn begin_repair_confirmed(&mut self, key: RecordingKey) -> bool {
+        if self
+            .choices(key)
+            .is_none_or(|choices| choices.confirmed_part.is_none())
+        {
+            return false;
+        }
+        if !self.begin_repair(key) {
+            return false;
+        }
+        self.confirmed_repair = Some(key);
         true
     }
 
@@ -183,7 +249,7 @@ impl RecoveryUi {
         }
         item.step = RecoveryStep::Keeping;
         self.pending = Some(key);
-        self.confirming = None;
+        self.drop_questions();
         self.refusal = None;
         self.actions += 1;
         true
@@ -198,19 +264,70 @@ impl RecoveryUi {
         let Some(copy) = self.item(key).and_then(|item| checked_copy(&item.step)) else {
             return false;
         };
-        self.confirming = Some(ConfirmedRemoval {
+        let removal = ConfirmedRemoval {
             key,
             copy: copy.name.clone(),
             partial: copy.is_partial(),
-        });
+        };
+        self.drop_questions();
+        self.confirming = Some(removal);
         self.refusal = None;
         true
     }
 
-    /// Keep the original: the question goes away. Returns whether one was
-    /// asked.
+    /// Ask whether to dismiss `key`, a recording nothing can be recovered
+    /// from. Nothing is written until the answer. Returns `false` when it
+    /// cannot be dismissed now.
+    pub fn ask_dismissal(&mut self, key: RecordingKey) -> bool {
+        if self.busy() {
+            return false;
+        }
+        let Some(item) = self.item(key) else {
+            return false;
+        };
+        if !self.dismisses(item) {
+            return false;
+        }
+        let dismissal = ConfirmedDismissal {
+            key,
+            name: item.name.clone(),
+        };
+        self.drop_questions();
+        self.dismissing = Some(dismissal);
+        self.refusal = None;
+        true
+    }
+
+    /// The user confirmed the dismissal question shown: begin it.
+    pub fn confirm_dismissal(&mut self) -> Option<ConfirmedDismissal> {
+        if self.busy() {
+            return None;
+        }
+        let dismissal = self.dismissing.take()?;
+        let item = self.item_mut(dismissal.key)?;
+        if !dismissable_step(&item.step) {
+            return None;
+        }
+        item.step = RecoveryStep::Dismissing;
+        self.pending = Some(dismissal.key);
+        self.actions += 1;
+        Some(dismissal)
+    }
+
+    /// Whether `item` can be dismissed now.
+    fn dismisses(&self, item: &RecoveryItem) -> bool {
+        dismissable_step(&item.step)
+            && self
+                .choices(item.key)
+                .is_some_and(|choices| choices.dismiss)
+    }
+
+    /// Keep the original, or the recording listed: the question goes
+    /// away. Returns whether one was asked.
     pub fn keep(&mut self) -> bool {
-        self.confirming.take().is_some()
+        let asked = self.asked().is_some();
+        self.drop_questions();
+        asked
     }
 
     /// The user confirmed the question shown: begin the removal it names.
@@ -233,6 +350,7 @@ impl RecoveryUi {
     pub fn finish(&mut self, result: Result<(), RecoveryActionError>, status: RecoveryStatus) {
         self.actions += 1;
         self.pending = None;
+        self.confirmed_repair = None;
         self.rescanning = false;
         self.status = Some(status);
         self.refusal = result
@@ -244,7 +362,7 @@ impl RecoveryUi {
     pub fn toggle(&mut self) {
         self.open = !self.open;
         if !self.open {
-            self.confirming = None;
+            self.drop_questions();
         }
     }
 
@@ -252,7 +370,7 @@ impl RecoveryUi {
     pub fn hide(&mut self) {
         self.hidden = true;
         self.open = false;
-        self.confirming = None;
+        self.drop_questions();
     }
 
     /// Escape: drop the question, else close the report. Returns whether
@@ -289,14 +407,22 @@ impl RecoveryUi {
                     .recordings
                     .iter()
                     .any(|item| matches!(item.step, RecoveryStep::Removed { .. }));
+                let kept = list
+                    .recordings
+                    .iter()
+                    .any(|item| item.step == RecoveryStep::Kept);
                 let (tone, text) = match open {
                     0 if copied => (
                         StatusTone::Neutral,
                         "Recovery is done. The repaired copies are kept.".to_owned(),
                     ),
-                    0 => (
+                    0 if kept => (
                         StatusTone::Neutral,
                         "Recovery is done. The recordings are kept as they are.".to_owned(),
+                    ),
+                    0 => (
+                        StatusTone::Neutral,
+                        "Recovery is done. Dismissed recordings are no longer listed.".to_owned(),
                     ),
                     1 => (
                         StatusTone::Warning,
@@ -326,13 +452,29 @@ impl RecoveryUi {
         list.recordings
             .iter()
             .map(|item| {
-                let (tone, state, action) = describe(item);
-                let question = self
+                let choices = self.choices(item.key);
+                let offers = Offers {
+                    dismiss: choices.is_some_and(|choices| choices.dismiss),
+                    confirmed: self.confirmed_repair == Some(item.key),
+                };
+                let (tone, state, action) = describe(item, offers);
+                let removal = self
                     .confirming
                     .as_ref()
                     .filter(|asked| asked.key == item.key)
                     .and_then(|_| checked_copy(&item.step))
                     .map(|copy| question(&item.name, copy));
+                let dismissal = self
+                    .dismissing
+                    .as_ref()
+                    .filter(|asked| asked.key == item.key)
+                    .map(|_| dismissal_question(&item.name));
+                let dismissing = dismissal.is_some();
+                let question = removal.or(dismissal);
+                let confirmed_part =
+                    choices.is_some_and(|choices| choices.confirmed_part.is_some());
+                let extra = (item.repairable && open_to_choice(&item.step) && confirmed_part)
+                    .then_some(RowAction::RepairConfirmed);
                 Row {
                     key: item.key,
                     name: item.name.clone(),
@@ -345,8 +487,10 @@ impl RecoveryUi {
                     },
                     action,
                     alternative: keeps_as_is(item).then_some(RowAction::Keep),
+                    extra,
                     enabled,
                     question,
+                    dismissing,
                 }
             })
             .collect()
@@ -367,10 +511,31 @@ fn keeps_as_is(item: &RecoveryItem) -> bool {
     item.status == SessionStatus::Whole && open_to_choice(&item.step)
 }
 
+/// Whether a recording nothing can be recovered from can still be
+/// dismissed: nothing was done, or the last try failed.
+fn dismissable_step(step: &RecoveryStep) -> bool {
+    matches!(
+        step,
+        RecoveryStep::Found | RecoveryStep::DismissFailed { .. }
+    )
+}
+
 /// Whether nothing is left to do for a recording: its original was
-/// removed, or it was kept as it is.
+/// removed, it was kept as it is, or it was dismissed.
 fn settled_step(step: &RecoveryStep) -> bool {
-    matches!(step, RecoveryStep::Removed { .. } | RecoveryStep::Kept)
+    matches!(
+        step,
+        RecoveryStep::Removed { .. } | RecoveryStep::Kept | RecoveryStep::Dismissed
+    )
+}
+
+/// What a row offers besides what its status tells.
+#[derive(Debug, Clone, Copy)]
+struct Offers {
+    /// It can be dismissed.
+    dismiss: bool,
+    /// The repair in flight copies the confirmed part only.
+    confirmed: bool,
 }
 
 /// The checked copy of a recording whose original may be removed.
@@ -382,7 +547,7 @@ fn checked_copy(step: &RecoveryStep) -> Option<&RepairedCopy> {
 }
 
 /// How a row reads at a glance, where it stands, and what it offers.
-fn describe(item: &RecoveryItem) -> (StatusTone, String, Option<RowAction>) {
+fn describe(item: &RecoveryItem, offers: Offers) -> (StatusTone, String, Option<RowAction>) {
     match &item.step {
         RecoveryStep::Found => (
             if item.repairable {
@@ -391,8 +556,16 @@ fn describe(item: &RecoveryItem) -> (StatusTone, String, Option<RowAction>) {
                 StatusTone::Neutral
             },
             found(item.status),
-            item.repairable
-                .then_some(RowAction::Repair("Repair to a copy")),
+            if item.repairable {
+                Some(RowAction::Repair("Repair to a copy"))
+            } else {
+                offers.dismiss.then_some(RowAction::Dismiss)
+            },
+        ),
+        RecoveryStep::Repairing if offers.confirmed => (
+            StatusTone::Accent,
+            "Copying the part confirmed as saved to disk to a new file and checking it…".to_owned(),
+            Some(RowAction::Working("Repairing…")),
         ),
         RecoveryStep::Repairing => (
             StatusTone::Accent,
@@ -439,6 +612,21 @@ fn describe(item: &RecoveryItem) -> (StatusTone, String, Option<RowAction>) {
         RecoveryStep::Kept => (
             StatusTone::Neutral,
             "Kept as it is. It is a finished recording now.".to_owned(),
+            None,
+        ),
+        RecoveryStep::Dismissing => (
+            StatusTone::Accent,
+            "Noting that it is dismissed…".to_owned(),
+            Some(RowAction::Working("Dismissing…")),
+        ),
+        RecoveryStep::DismissFailed { reason } => (
+            StatusTone::Danger,
+            format!("Could not dismiss it: {reason}. It is still listed."),
+            Some(RowAction::Dismiss),
+        ),
+        RecoveryStep::Dismissed => (
+            StatusTone::Neutral,
+            "Dismissed. It stays on disk as it is and is no longer listed.".to_owned(),
             None,
         ),
     }
@@ -501,6 +689,14 @@ fn question(name: &str, copy: &RepairedCopy) -> String {
             missing_end(missing)
         ),
     }
+}
+
+/// The question asked before the recording `name` is dismissed.
+fn dismissal_question(name: &str) -> String {
+    format!(
+        "Dismiss \"{name}\"? Nothing can be recovered from it. Nothing is deleted: it stays on \
+         disk as it is, and it is not listed again unless it changes."
+    )
 }
 
 /// The end a copy lacks, such as "at least 0.3 s at the end (85 KB)".
@@ -980,6 +1176,184 @@ mod tests {
         assert_eq!(
             ui.notice().map(|notice| notice.text),
             Some("Recovery is done. The recordings are kept as they are.".into())
+        );
+    }
+
+    /// The empty recording can be dismissed; the interrupted one has a
+    /// shorter confirmed part when `confirmed` is set.
+    fn offered(ui: &mut RecoveryUi, confirmed: bool) {
+        use openrecord_application::ports::startup_recovery::ConfirmedPart;
+        assert!(ui.set_choices(vec![
+            RecordingChoices {
+                key: key(0),
+                dismiss: false,
+                confirmed_part: confirmed.then_some(ConfirmedPart {
+                    duration: Duration::from_secs(2),
+                    fragments: 1,
+                    unconfirmed_fragments: 1,
+                }),
+            },
+            RecordingChoices {
+                key: key(1),
+                dismiss: true,
+                confirmed_part: None,
+            },
+        ]));
+    }
+
+    const DISMISSAL: &str = "Dismiss \"empty.mp4\"? Nothing can be recovered from it. Nothing is \
+                             deleted: it stays on disk as it is, and it is not listed again \
+                             unless it changes.";
+
+    #[test]
+    fn an_unrecoverable_recording_is_dismissed_only_after_its_question() {
+        let mut ui = shown(scanned());
+        // Not offered until the port says it can be dismissed.
+        assert_eq!(row(&ui, 1).action, None);
+        assert!(!ui.ask_dismissal(key(1)));
+        offered(&mut ui, false);
+        assert!(!ui.set_choices(ui.choices.clone()), "the same choices");
+        let empty = row(&ui, 1);
+        assert_eq!(empty.action, Some(RowAction::Dismiss));
+        assert_eq!(empty.tone, StatusTone::Neutral);
+        assert_eq!((empty.alternative, empty.extra), (None, None));
+        // Never a recording something can be recovered from.
+        assert!(!ui.ask_dismissal(key(0)));
+        assert_eq!(
+            row(&ui, 0).action,
+            Some(RowAction::Repair("Repair to a copy"))
+        );
+
+        // Asked, then kept: nothing to confirm; Escape keeps too.
+        ui.toggle();
+        assert!(ui.ask_dismissal(key(1)));
+        let asked = row(&ui, 1);
+        assert_eq!(asked.question.as_deref(), Some(DISMISSAL));
+        assert!(asked.dismissing);
+        assert_eq!(ui.asked(), Some(key(1)));
+        assert!(ui.keep());
+        assert_eq!(ui.confirm_dismissal(), None);
+        assert!(ui.ask_dismissal(key(1)));
+        assert!(ui.escape());
+        assert_eq!(ui.dismissing, None);
+        assert!(ui.open);
+
+        // Confirmed: it runs once, shows at once and blocks other steps.
+        assert!(ui.ask_dismissal(key(1)));
+        let dismissal = ui.confirm_dismissal().unwrap();
+        assert_eq!(
+            dismissal,
+            ConfirmedDismissal {
+                key: key(1),
+                name: "empty.mp4".into(),
+            }
+        );
+        assert_eq!(ui.confirm_dismissal(), None);
+        let dismissing = row(&ui, 1);
+        assert_eq!(dismissing.action, Some(RowAction::Working("Dismissing…")));
+        assert_eq!(dismissing.question, None);
+        assert!(ui.busy());
+        assert!(!ui.begin_repair(key(0)));
+        ui.finish(Ok(()), with_step(&scanned(), 1, RecoveryStep::Dismissed));
+        let dismissed = row(&ui, 1);
+        assert_eq!(
+            dismissed.state,
+            "Dismissed. It stays on disk as it is and is no longer listed."
+        );
+        assert_eq!(dismissed.action, None);
+        assert_eq!(dismissed.details, Vec::<String>::new());
+        assert!(!ui.ask_dismissal(key(1)));
+        // The interrupted recording still needs attention.
+        assert_eq!(
+            ui.notice().map(|notice| notice.text),
+            Some("1 earlier recording needs attention.".into())
+        );
+    }
+
+    #[test]
+    fn a_failed_dismissal_says_why_and_can_be_asked_again() {
+        let failed = RecoveryStep::DismissFailed {
+            reason: "\"empty.mp4.ordismissed\" could not be read, written or removed (permission \
+                     denied)"
+                .into(),
+        };
+        let mut ui = shown(with_step(&scanned(), 1, failed));
+        offered(&mut ui, false);
+        let row = row(&ui, 1);
+        assert_eq!(row.tone, StatusTone::Danger);
+        assert!(row.state.starts_with("Could not dismiss it: "));
+        assert!(row.state.ends_with(". It is still listed."));
+        assert_eq!(row.action, Some(RowAction::Dismiss));
+        assert!(ui.ask_dismissal(key(1)));
+    }
+
+    #[test]
+    fn one_question_is_asked_at_a_time() {
+        let mut ui = shown(with_step(&scanned(), 0, RecoveryStep::Repaired(full())));
+        offered(&mut ui, false);
+        assert!(ui.ask_removal(key(0)));
+        assert!(ui.ask_dismissal(key(1)));
+        assert_eq!(ui.confirming, None);
+        assert_eq!(ui.confirm_removal(), None);
+        assert_eq!(row(&ui, 0).question, None);
+        assert!(ui.ask_removal(key(0)));
+        assert_eq!(ui.dismissing, None);
+        assert_eq!(ui.confirm_dismissal(), None);
+        assert!(!row(&ui, 0).dismissing);
+    }
+
+    #[test]
+    fn when_every_recording_left_is_dismissed_the_notice_says_so() {
+        let only = RecoveryStatus::Scanned(RecoveryList {
+            recordings: vec![RecoveryItem {
+                step: RecoveryStep::Dismissed,
+                ..item(
+                    0,
+                    "empty.mp4",
+                    SessionStatus::Unrecoverable(UnrecoverableReason::Empty),
+                )
+            }],
+            leftovers: 0,
+        });
+        assert_eq!(
+            shown(only).notice().map(|notice| notice.text),
+            Some("Recovery is done. Dismissed recordings are no longer listed.".into())
+        );
+    }
+
+    #[test]
+    fn the_confirmed_part_alone_is_offered_and_copied_when_it_is_shorter() {
+        let mut ui = shown(scanned());
+        assert_eq!(row(&ui, 0).extra, None);
+        assert!(!ui.begin_repair_confirmed(key(0)));
+        offered(&mut ui, true);
+        let cut = row(&ui, 0);
+        assert_eq!(cut.action, Some(RowAction::Repair("Repair to a copy")));
+        assert_eq!(cut.extra, Some(RowAction::RepairConfirmed));
+        assert!(!ui.begin_repair_confirmed(key(1)));
+        assert!(ui.begin_repair_confirmed(key(0)));
+        let repairing = row(&ui, 0);
+        assert_eq!(
+            repairing.state,
+            "Copying the part confirmed as saved to disk to a new file and checking it…"
+        );
+        assert_eq!(repairing.extra, None);
+        assert!(!ui.begin_repair_confirmed(key(0)));
+        ui.finish(
+            Ok(()),
+            with_step(&scanned(), 0, RecoveryStep::Repaired(partial())),
+        );
+        assert_eq!(ui.confirmed_repair, None);
+        let repaired = row(&ui, 0);
+        assert_eq!(repaired.action, Some(RowAction::Remove));
+        assert_eq!(repaired.extra, None);
+        // A repair of everything says so while it runs.
+        let mut ui = shown(scanned());
+        offered(&mut ui, true);
+        assert!(ui.begin_repair(key(0)));
+        assert_eq!(
+            row(&ui, 0).state,
+            "Copying the complete part to a new file and checking it…"
         );
     }
 }

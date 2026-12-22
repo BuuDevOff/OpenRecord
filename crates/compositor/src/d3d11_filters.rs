@@ -4,8 +4,9 @@
 //!
 //! Input and output are `"d3d11"` GPU frames of the device, BGRA8 or
 //! RGBA8 of straight alpha; a mask image may also be a CPU frame, which is
-//! uploaded. Outputs come from a small pool per pixel format; a frame
-//! returns its texture to the pool when its last clone drops.
+//! uploaded. Outputs come from a small pool per pixel format and size (a
+//! pool holds one size, so sources of several sizes each keep their own);
+//! a frame returns its texture to the pool when its last clone drops.
 
 use std::sync::Arc;
 
@@ -23,17 +24,25 @@ use crate::filters::{
     ImageMask, MaskChannel, MaskConstants,
 };
 
-/// Output textures kept per pixel format.
+/// Output textures kept per pixel format and size.
 const POOL_CAPACITY: usize = 2;
-/// Output textures of one format alive at once, in use or free.
-const POOL_MAX_TEXTURES: usize = 8;
+/// Pools kept, one per pixel format and size; the least recently used
+/// goes past this.
+const MAX_POOLS: usize = 16;
+/// Output textures of one format and size alive at once, in use or free.
+/// A scene holds one per filtered GPU layer (both scenes, in a
+/// transition) plus the one a chain is writing, so this bounds the
+/// filtered GPU layers of one frame whose sources share a format and size
+/// (ADR-0127).
+pub const MAX_FILTER_OUTPUTS: usize = 64;
 
 /// Color correction, chroma key and image mask on the Direct3D 11 device.
 #[derive(Debug)]
 pub struct D3d11SourceFilters {
     engine: SourceFilterEngine,
-    /// Output pools, created on first use: BGRA8 then RGBA8.
-    pools: [Option<TexturePool>; 2],
+    /// Output pools by pixel format and size, created on first use, the
+    /// most recently used last.
+    pools: Vec<(PixelFormat, (u32, u32), TexturePool)>,
     /// Where a CPU mask image is uploaded.
     mask_upload: UploadSlot,
 }
@@ -43,7 +52,7 @@ impl D3d11SourceFilters {
     pub fn new(device: Arc<D3d11Device>) -> Result<Self, CompositorError> {
         Ok(Self {
             engine: SourceFilterEngine::new(device).map_err(gpu_error)?,
-            pools: [None, None],
+            pools: Vec::new(),
             mask_upload: UploadSlot::new(),
         })
     }
@@ -162,16 +171,20 @@ impl D3d11SourceFilters {
         else {
             unreachable!("gpu_source accepts GPU frames only");
         };
-        let slot = match format {
-            PixelFormat::Bgra8 => 0,
-            PixelFormat::Rgba8 => 1,
-            other => {
-                return Err(CompositorError::Unsupported(format!(
-                    "filters take BGRA8 or RGBA8 frames, not {other:?}"
-                )))
-            }
-        };
-        if self.pools[slot].is_none() {
+        if !matches!(format, PixelFormat::Bgra8 | PixelFormat::Rgba8) {
+            return Err(CompositorError::Unsupported(format!(
+                "filters take BGRA8 or RGBA8 frames, not {format:?}"
+            )));
+        }
+        let key = (*format, (*width, *height));
+        if let Some(found) = self
+            .pools
+            .iter()
+            .position(|(f, size, _)| (*f, *size) == key)
+        {
+            let entry = self.pools.remove(found);
+            self.pools.push(entry);
+        } else {
             let config = TexturePoolConfig {
                 format: dxgi_format(*format).ok_or_else(|| {
                     CompositorError::Unsupported(format!("no texture format for {format:?}"))
@@ -179,13 +192,16 @@ impl D3d11SourceFilters {
                 bind_flags: filter_output_bind_flags(),
                 misc_flags: 0,
                 capacity: POOL_CAPACITY,
-                max_textures: POOL_MAX_TEXTURES,
+                max_textures: MAX_FILTER_OUTPUTS,
             };
-            self.pools[slot] =
-                Some(TexturePool::new(Arc::clone(&device), config).map_err(gpu_error)?);
+            let pool = TexturePool::new(Arc::clone(&device), config).map_err(gpu_error)?;
+            if self.pools.len() >= MAX_POOLS {
+                self.pools.remove(0);
+            }
+            self.pools.push((key.0, key.1, pool));
         }
-        let Some(pool) = &self.pools[slot] else {
-            unreachable!("created above");
+        let Some((_, _, pool)) = self.pools.last() else {
+            unreachable!("pushed above");
         };
         let output = pool.acquire(*width, *height).map_err(gpu_error)?;
         {

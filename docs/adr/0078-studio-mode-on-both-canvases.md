@@ -108,6 +108,45 @@ scene.
   for the Program in studio mode is the planned way to meet it, and
   needs its own decision.
 
+## Progress (2026-12-22)
+
+- **Program tracks.** `services::studio::ProgramTrack`, one per canvas
+  loop, reads the service once per frame (locking it only when the
+  lock-free revision moved) and returns a `ProgramFrame`: the Program
+  scene, or a transition from the former Program to the new one with the
+  presentation time of its first frame. It ends the transition on the
+  frame the compositor's `Transition::progress` reaches 1, with the same
+  exact integer test. A Program change during a transition ends that one
+  at once and starts the new one from the scene it was going to; several
+  changes between two frames draw the last. A track never names a
+  waiting Preview, so the outputs compose at most the outgoing and the
+  incoming Program.
+- **The compositor draws it.** `openrecord_compositor::Transition`
+  converts from the studio `Transition` with the same kind and duration;
+  a studio wipe goes left with a soft edge of 0.1 until the studio model
+  carries a direction and an edge. `tests/studio_program.rs` runs both
+  canvases in studio mode through the tracks and the CPU reference
+  compositor: the Program alone byte for byte while the Previews wait,
+  18 fade frames at 60 fps after a Transition, each below progress 1,
+  then the new Program alone.
+- **The Production tab.** A row above the preview stage holds the
+  Studio mode switch, the canvases a Transition acts on (both by
+  default), each canvas's Preview and Program, Swap and Transition. A
+  scene picked in the rail becomes the active scene, as before, and the
+  row follows it: the Preview of the chosen canvases in studio mode, on
+  air on them otherwise. After a Swap the new Preview becomes the active
+  scene. Shortcuts in the Production key context: Ctrl+Shift+S studio
+  mode, Ctrl+Shift+T Transition, Ctrl+Shift+X Swap, Ctrl+Shift+K the
+  canvases (Cmd on macOS). Headless tests drive them, and Tab and Enter,
+  over ports that count preview starts and stops, recordings and
+  streams: no studio command changes any count.
+- **Still open.** The Production tab owns its studio service until the
+  composition root shares one with the canvas loops; the canvas loops
+  and the program preview do not read the Program from it yet, so the
+  stage still draws the active scene (the Preview in studio mode) and
+  no Program beside it; studio state is not saved; a Preview edit still
+  reaches the Program when both show the same scene.
+
 ## Compliance and license notes
 
 None: no new dependency.

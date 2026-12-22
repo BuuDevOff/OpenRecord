@@ -1,0 +1,411 @@
+//! The string catalog (ADR-0118): one [`Key`] per user-facing string,
+//! each with a stable dotted identifier, and one table per language
+//! (`english.rs`, `french.rs`) mapping every key to its text.
+//!
+//! A table is built into an array indexed by key the first time it is
+//! read; a lookup after that is an index, and returns `&'static str`. A
+//! key a table lacks falls back to English, and to its identifier if
+//! English lacks it too; the tests below make sure neither happens.
+
+use std::sync::LazyLock;
+
+use super::{english, french, Language};
+
+/// Declares [`Key`], [`Key::ALL`] and [`Key::id`] from one list, so a key
+/// and its identifier cannot drift apart.
+macro_rules! keys {
+    ($($(#[$doc:meta])* $key:ident = $id:literal,)*) => {
+        /// A user-facing string of the catalog.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub(crate) enum Key {
+            $($(#[$doc])* $key,)*
+        }
+
+        impl Key {
+            /// Every key, in declaration order.
+            pub(crate) const ALL: &'static [Key] = &[$(Key::$key,)*];
+
+            /// The key's stable identifier: lower case, dotted by area.
+            /// It never changes once shipped, so a translation file can
+            /// name it; renaming the variant does not change it.
+            pub(crate) fn id(self) -> &'static str {
+                match self {
+                    $(Key::$key => $id,)*
+                }
+            }
+        }
+    };
+}
+
+keys! {
+    /// A button that saves what was typed.
+    CommonSave = "common.save",
+    /// A button that goes back to the default.
+    CommonUseDefault = "common.use_default",
+    /// The title of a page's list of what is true in this build.
+    PageInThisBuild = "settings.page.in_this_build",
+    /// The title of a page's list of what will come.
+    PageComingLater = "settings.page.coming_later",
+
+    /// The language section's header.
+    LanguageSection = "settings.language.section",
+    /// The language setting's title.
+    LanguageTitle = "settings.language.title",
+    /// The choice that follows the system.
+    LanguageSystem = "settings.language.system",
+    /// System follows the computer, in `{language}`.
+    LanguageFollowsSystem = "settings.language.follows_system",
+    /// The computer's language is not one the interface has.
+    LanguageSystemUnsupported = "settings.language.system_unsupported",
+    /// The computer's language could not be read.
+    LanguageSystemUnread = "settings.language.system_unread",
+    /// What is translated so far.
+    LanguageScope = "settings.language.scope",
+    /// The choice is kept in memory only.
+    LanguageMemory = "settings.language.memory",
+
+    /// The Recording page's title.
+    RecordingTitle = "settings.recording.title",
+    /// Under the title, when the choice is saved.
+    RecordingNoteSaved = "settings.recording.note_saved",
+    /// Under the title, when the choice is kept in memory.
+    RecordingNoteMemory = "settings.recording.note_memory",
+    /// A fact: what Record captures.
+    RecordingFactCapture = "settings.recording.fact_capture",
+    /// A fact: how recordings are named.
+    RecordingFactNames = "settings.recording.fact_names",
+    /// A fact: canvas and scene stay empty.
+    RecordingFactCanvas = "settings.recording.fact_canvas",
+    /// A fact: a missing folder stops the start.
+    RecordingFactUnreachable = "settings.recording.fact_unreachable",
+    /// What the page will hold.
+    RecordingLater = "settings.recording.later",
+
+    /// The folder section's header.
+    FolderSection = "settings.recording.folder.section",
+    /// The folder row's title.
+    FolderLabel = "settings.recording.folder.label",
+    /// While the folder is read.
+    FolderReading = "settings.recording.folder.reading",
+    /// When nothing names a folder.
+    FolderNone = "settings.recording.folder.none",
+    /// The folder dialog did not open.
+    FolderDialogFailed = "settings.recording.folder.dialog_failed",
+    /// The default folder is not made yet.
+    FolderDefaultNotMade = "settings.recording.folder.default_not_made",
+    /// The chosen folder is not there.
+    FolderChosenMissing = "settings.recording.folder.chosen_missing",
+    /// Choose…
+    FolderChoose = "settings.recording.folder.choose",
+    /// What Choose… does.
+    FolderChooseDescription = "settings.recording.folder.choose_description",
+    /// What Use default does.
+    FolderResetDescription = "settings.recording.folder.reset_description",
+    /// Open folder.
+    FolderOpen = "settings.recording.folder.open",
+    /// What Open folder does.
+    FolderOpenDescription = "settings.recording.folder.open_description",
+    /// The folder dialog's button.
+    FolderPrompt = "settings.recording.folder.prompt",
+    /// Named by the debug override.
+    FolderOriginOverride = "settings.recording.folder.origin_override",
+    /// Named by the user.
+    FolderOriginChosen = "settings.recording.folder.origin_chosen",
+    /// The default folder.
+    FolderOriginDefault = "settings.recording.folder.origin_default",
+    /// The system names no Videos folder.
+    FolderOriginNoVideos = "settings.recording.folder.origin_no_videos",
+    /// The setting could not be read.
+    FolderOriginUnreadable = "settings.recording.folder.origin_unreadable",
+    /// A folder was refused: `{problem}`.
+    FolderRefused = "settings.recording.folder.refused",
+    /// The default folder was not saved: `{reason}`.
+    FolderNotSavedDefault = "settings.recording.folder.not_saved_default",
+    /// The chosen folder was not saved: `{reason}`.
+    FolderNotSavedChosen = "settings.recording.folder.not_saved_chosen",
+    /// Choosing a folder is not in this build.
+    FolderUnavailable = "settings.recording.folder.unavailable",
+    /// `FolderProblem::NoFolder`.
+    FolderProblemNoFolder = "settings.recording.folder.problem.no_folder",
+    /// `FolderProblem::SettingUnreadable`.
+    FolderProblemSettingUnreadable = "settings.recording.folder.problem.setting_unreadable",
+    /// `FolderProblem::Unavailable`.
+    FolderProblemUnavailable = "settings.recording.folder.problem.unavailable",
+    /// `FolderProblem::NotAFolder`.
+    FolderProblemNotAFolder = "settings.recording.folder.problem.not_a_folder",
+    /// `FolderProblem::Denied`.
+    FolderProblemDenied = "settings.recording.folder.problem.denied",
+    /// `FolderProblem::ReadOnly`.
+    FolderProblemReadOnly = "settings.recording.folder.problem.read_only",
+    /// `FolderProblem::Full`.
+    FolderProblemFull = "settings.recording.folder.problem.full",
+    /// `FolderProblem::NotMade`.
+    FolderProblemNotMade = "settings.recording.folder.problem.not_made",
+    /// `FolderProblem::NotWritable`.
+    FolderProblemNotWritable = "settings.recording.folder.problem.not_writable",
+
+    /// The file names section's header.
+    NamesSection = "settings.recording.names.section",
+    /// The pattern field's label.
+    NamesField = "settings.recording.names.field",
+    /// Under the pattern field.
+    NamesHelp = "settings.recording.names.help",
+    /// While the pattern is read.
+    NamesReading = "settings.recording.names.reading",
+    /// After a save.
+    NamesSaved = "settings.recording.names.saved",
+    /// The example name: `{name}`.
+    NamesExample = "settings.recording.names.example",
+    /// The pattern was not saved: `{reason}`.
+    NamesNotSaved = "settings.recording.names.not_saved",
+    /// Patterns cannot be saved in this build.
+    NamesUnavailable = "settings.recording.names.unavailable",
+    /// `TemplateError::Empty`.
+    TemplateEmpty = "settings.recording.names.error.empty",
+    /// `TemplateError::TooLong`.
+    TemplateTooLong = "settings.recording.names.error.too_long",
+    /// `TemplateError::ForbiddenCharacter`.
+    TemplateForbiddenCharacter = "settings.recording.names.error.forbidden_character",
+    /// `TemplateError::ControlCharacter`.
+    TemplateControlCharacter = "settings.recording.names.error.control_character",
+    /// `TemplateError::UnmatchedBrace`.
+    TemplateUnmatchedBrace = "settings.recording.names.error.unmatched_brace",
+    /// `TemplateError::UnknownToken`.
+    TemplateUnknownToken = "settings.recording.names.error.unknown_token",
+
+    /// The disk space section's header.
+    SpaceSection = "settings.recording.space.section",
+    /// The warning field's label.
+    SpaceWarnLabel = "settings.recording.space.warn_label",
+    /// The stop field's label.
+    SpaceStopLabel = "settings.recording.space.stop_label",
+    /// Under the warning field.
+    SpaceWarnHelp = "settings.recording.space.warn_help",
+    /// Under the stop field.
+    SpaceStopHelp = "settings.recording.space.stop_help",
+    /// While the levels are read.
+    SpaceReading = "settings.recording.space.reading",
+    /// After a save.
+    SpaceSaved = "settings.recording.space.saved",
+    /// A field holds no whole number.
+    SpaceNotANumber = "settings.recording.space.not_a_number",
+    /// A stop level under 1 GB.
+    SpaceStopTooLow = "settings.recording.space.stop_too_low",
+    /// A warning level at or under the stop level.
+    SpaceWarnNotAbove = "settings.recording.space.warn_not_above",
+    /// A level above the largest.
+    SpaceTooHigh = "settings.recording.space.too_high",
+    /// A stop level that leaves no room for the warning.
+    SpaceStopTooHigh = "settings.recording.space.stop_too_high",
+    /// The button that restores both levels.
+    SpaceUseDefaults = "settings.recording.space.use_defaults",
+    /// The levels were not saved: `{reason}`.
+    SpaceNotSaved = "settings.recording.space.not_saved",
+}
+
+impl Key {
+    /// Position in [`Key::ALL`].
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// `table` as an array indexed by key; a key it lacks takes `fallback`'s
+/// text for that key.
+fn build(
+    table: &[(Key, &'static str)],
+    fallback: impl Fn(Key) -> &'static str,
+) -> Box<[&'static str]> {
+    let mut texts: Vec<Option<&'static str>> = vec![None; Key::ALL.len()];
+    for (key, text) in table {
+        texts[key.index()] = Some(text);
+    }
+    Key::ALL
+        .iter()
+        .map(|key| texts[key.index()].unwrap_or_else(|| fallback(*key)))
+        .collect()
+}
+
+static ENGLISH: LazyLock<Box<[&'static str]>> = LazyLock::new(|| build(english::TABLE, Key::id));
+
+static FRENCH: LazyLock<Box<[&'static str]>> =
+    LazyLock::new(|| build(french::TABLE, |key| ENGLISH[key.index()]));
+
+/// The text of `key` in `language`.
+pub(crate) fn text(key: Key, language: Language) -> &'static str {
+    let table = match language {
+        Language::English => &ENGLISH,
+        Language::French => &FRENCH,
+    };
+    table[key.index()]
+}
+
+/// The text of `key` in `language`, its `{name}` slots replaced by the
+/// values of `slots`. For sentences made on an event, never while
+/// drawing: it allocates.
+pub(crate) fn fill(key: Key, language: Language, slots: &[(&str, &str)]) -> String {
+    let mut out = text(key, language).to_owned();
+    for (name, value) in slots {
+        out = out.replace(&format!("{{{name}}}"), value);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    /// The table of `language`.
+    fn table(language: Language) -> &'static [(Key, &'static str)] {
+        match language {
+            Language::English => english::TABLE,
+            Language::French => french::TABLE,
+        }
+    }
+
+    /// The `{name}` slots of `text`, sorted: lower-case names only, so
+    /// `{{` and the like are not slots.
+    fn slots(text: &str) -> Vec<&str> {
+        let mut found = Vec::new();
+        let mut rest = text;
+        while let Some(open) = rest.find('{') {
+            rest = &rest[open + 1..];
+            let Some(close) = rest.find('}') else {
+                break;
+            };
+            let name = &rest[..close];
+            if !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+                found.push(name);
+            }
+        }
+        found.sort_unstable();
+        found
+    }
+
+    #[test]
+    fn every_key_is_in_every_language_once_and_nothing_else_is() {
+        for language in Language::ALL {
+            let mut seen = HashSet::new();
+            for (key, text) in table(language) {
+                assert!(seen.insert(*key), "{key:?} twice in {language:?}");
+                assert!(!text.trim().is_empty(), "{key:?} empty in {language:?}");
+                assert_eq!(text.trim(), *text, "{key:?} padded in {language:?}");
+            }
+            for key in Key::ALL {
+                assert!(seen.contains(key), "{key:?} missing in {language:?}");
+                assert_ne!(text(*key, language), key.id(), "{key:?} in {language:?}");
+            }
+            assert_eq!(seen.len(), Key::ALL.len(), "{language:?}");
+        }
+    }
+
+    #[test]
+    fn identifiers_are_stable_dotted_lower_case_and_unique() {
+        let mut ids = HashSet::new();
+        for key in Key::ALL {
+            let id = key.id();
+            assert!(ids.insert(id), "{id} twice");
+            assert!(id.contains('.'), "{id}");
+            for part in id.split('.') {
+                assert!(!part.is_empty(), "{id}");
+                assert!(
+                    part.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
+                    "{id}"
+                );
+            }
+        }
+        // A shipped identifier never changes.
+        assert_eq!(Key::CommonSave.id(), "common.save");
+        assert_eq!(Key::FolderChoose.id(), "settings.recording.folder.choose");
+    }
+
+    #[test]
+    fn translations_keep_the_slots_and_the_closing_punctuation() {
+        for key in Key::ALL {
+            let english = text(*key, Language::English);
+            let french = text(*key, Language::French);
+            assert_eq!(slots(english), slots(french), "{key:?}");
+            for end in ['.', '…', ':'] {
+                assert_eq!(
+                    english.ends_with(end),
+                    french.ends_with(end),
+                    "{key:?}: {english} / {french}"
+                );
+            }
+            // Sentence case: a capital first letter in both, or a slot.
+            for text in [english, french] {
+                assert!(
+                    text.starts_with(char::is_uppercase) || text.starts_with('{'),
+                    "{key:?}: {text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn french_text_is_translated_and_spaced_the_french_way() {
+        for key in Key::ALL {
+            let english = text(*key, Language::English);
+            let french = text(*key, Language::French);
+            assert_ne!(english, french, "{key:?} is not translated");
+            // A no-break space before the high punctuation, never a plain
+            // one, and typographic apostrophes. The forbidden characters
+            // of a file name are listed as themselves, not as punctuation.
+            if *key != Key::TemplateForbiddenCharacter {
+                for mark in [" :", " ;", " ?", " !"] {
+                    assert!(!french.contains(mark), "{key:?}: {french}");
+                }
+            }
+            assert!(!french.contains('\''), "{key:?}: {french}");
+        }
+    }
+
+    #[test]
+    fn a_lookup_reads_the_table_and_slots_are_filled() {
+        assert_eq!(text(Key::CommonSave, Language::English), "Save");
+        assert_eq!(text(Key::CommonSave, Language::French), "Enregistrer");
+        assert_eq!(
+            fill(
+                Key::NamesExample,
+                Language::French,
+                &[("name", "Prise 001.mp4")]
+            ),
+            "Par exemple\u{a0}: Prise 001.mp4"
+        );
+        // A slot with no value stays as it is; a value is not read again.
+        assert_eq!(
+            fill(Key::FolderRefused, Language::English, &[("other", "x")]),
+            "Could not use that folder. {problem}"
+        );
+        assert_eq!(
+            fill(
+                Key::FolderRefused,
+                Language::English,
+                &[("problem", "{problem}")]
+            ),
+            "Could not use that folder. {problem}"
+        );
+        assert_eq!(
+            slots("Close each brace, or write {{ or }}."),
+            Vec::<&str>::new()
+        );
+        assert_eq!(slots("{date} and {time} {Not}"), vec!["date", "time"]);
+    }
+
+    #[test]
+    fn a_missing_translation_falls_back_to_english_then_to_the_identifier() {
+        let french = build(&[(Key::CommonSave, "Enregistrer")], |key| {
+            text(key, Language::English)
+        });
+        assert_eq!(french[Key::CommonSave.index()], "Enregistrer");
+        assert_eq!(french[Key::FolderOpen.index()], "Open folder");
+        let english = build(&[], Key::id);
+        assert_eq!(
+            english[Key::FolderOpen.index()],
+            "settings.recording.folder.open"
+        );
+    }
+}

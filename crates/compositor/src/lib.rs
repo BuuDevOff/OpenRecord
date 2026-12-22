@@ -60,7 +60,7 @@ pub use cpu_scene::CpuSceneCompositor;
 #[cfg(windows)]
 pub use d3d11::{D3d11Compositor, DEFAULT_OUTPUT_TEXTURES, MAX_OUTPUT_TEXTURES};
 #[cfg(windows)]
-pub use d3d11_filters::D3d11SourceFilters;
+pub use d3d11_filters::{D3d11SourceFilters, MAX_FILTER_OUTPUTS};
 #[cfg(windows)]
 pub use d3d11_hdr::{p010_params, D3d11HdrConverter};
 #[cfg(windows)]

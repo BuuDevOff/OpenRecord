@@ -1,20 +1,22 @@
 //! The recovery report from the keyboard alone, in a headless window
-//! (ADR-0040): a fake port lists an interrupted recording, an empty one
-//! and a whole one, and counts what it is asked to do. Nothing touches
-//! the disk.
+//! (ADR-0040): a fake port lists an interrupted recording whose journal
+//! confirms only part of it, an empty one that can be dismissed and a
+//! whole one, and counts what it is asked to do. Nothing touches the
+//! disk.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui::{
-    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
-    Window,
+    px, size, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
+    VisualTestContext, Window,
 };
 use openrecord_application::ports::recovery::{SessionStatus, UnrecoverableReason};
 use openrecord_application::ports::startup_recovery::{
-    ConfirmedRemoval, RecordingKey, RecoveryActionError, RecoveryItem, RecoveryList,
-    RecoveryStatus, RecoveryStep, RepairedCopy, StartupRecovery,
+    ConfirmedDismissal, ConfirmedPart, ConfirmedRemoval, RecordingChoices, RecordingKey,
+    RecoveryActionError, RecoveryItem, RecoveryList, RecoveryStatus, RecoveryStep, RepairedCopy,
+    StartupRecovery,
 };
 
 use super::model::RowAction;
@@ -23,6 +25,7 @@ use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 
 const CUT: RecordingKey = RecordingKey { scan: 1, index: 0 };
+const EMPTY: RecordingKey = RecordingKey { scan: 1, index: 1 };
 
 /// A recovery port that answers from memory.
 struct FakeRecovery {
@@ -31,6 +34,8 @@ struct FakeRecovery {
     repairs: AtomicUsize,
     removals: AtomicUsize,
     keeps: AtomicUsize,
+    confirmed_repairs: AtomicUsize,
+    dismissals: AtomicUsize,
 }
 
 impl FakeRecovery {
@@ -60,6 +65,8 @@ impl FakeRecovery {
             repairs: AtomicUsize::new(0),
             removals: AtomicUsize::new(0),
             keeps: AtomicUsize::new(0),
+            confirmed_repairs: AtomicUsize::new(0),
+            dismissals: AtomicUsize::new(0),
         }
     }
 
@@ -113,6 +120,47 @@ impl StartupRecovery for FakeRecovery {
                 copy: removal.copy.clone(),
             },
         );
+        Ok(())
+    }
+
+    fn choices(&self) -> Vec<RecordingChoices> {
+        let choice = |index, dismiss, confirmed_part| RecordingChoices {
+            key: RecordingKey { scan: 1, index },
+            dismiss,
+            confirmed_part,
+        };
+        vec![
+            choice(
+                0,
+                false,
+                Some(ConfirmedPart {
+                    duration: Duration::from_secs(2),
+                    fragments: 1,
+                    unconfirmed_fragments: 1,
+                }),
+            ),
+            choice(1, true, None),
+            choice(2, false, None),
+        ]
+    }
+
+    fn repair_confirmed(&self, key: RecordingKey) -> Result<(), RecoveryActionError> {
+        self.confirmed_repairs.fetch_add(1, Ordering::SeqCst);
+        self.set_step(
+            key,
+            RecoveryStep::Repaired(RepairedCopy {
+                name: "cut.recovered.mp4".into(),
+                kept: Duration::from_secs(2),
+                missing: None,
+            }),
+        );
+        Ok(())
+    }
+
+    fn dismiss(&self, dismissal: &ConfirmedDismissal) -> Result<(), RecoveryActionError> {
+        assert_eq!(dismissal.name, "empty.mp4");
+        self.dismissals.fetch_add(1, Ordering::SeqCst);
+        self.set_step(dismissal.key, RecoveryStep::Dismissed);
         Ok(())
     }
 }
@@ -289,4 +337,111 @@ fn a_whole_recording_is_kept_as_it_is_from_the_keyboard() {
     assert_eq!(row.state, "Kept as it is. It is a finished recording now.");
     assert_eq!((row.action, row.alternative), (None, None));
     assert_eq!(row.details, Vec::<String>::new());
+}
+
+/// Whether the stop of `pick` is focused.
+fn on(rig: &mut Rig, pick: impl Fn(&RecoveryView) -> FocusHandle) -> bool {
+    let view = rig.view.clone();
+    let stop = view.read_with(&rig.cx, |view, _| pick(view));
+    rig.cx.update(|window, _| stop.is_focused(window))
+}
+
+#[test]
+fn an_unrecoverable_recording_is_dismissed_from_the_keyboard_after_its_question() {
+    let mut rig = open();
+    rig.view.update(&mut rig.cx, RecoveryView::toggle);
+    frame(&mut rig.cx);
+    let row = rig
+        .view
+        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(1));
+    assert_eq!(row.action, Some(RowAction::Dismiss));
+    // Tab reaches it from the interrupted recording's last button.
+    let extra = rig
+        .view
+        .read_with(&rig.cx, |view, _| view.stops.extras[0].clone());
+    rig.cx.update(|window, cx| window.focus(&extra, cx));
+    frame(&mut rig.cx);
+    press(&mut rig.cx, "tab");
+    assert!(on(&mut rig, |view| view.stops.rows[1].clone()));
+
+    // Enter asks; the focus lands on Keep listed, and Escape drops the
+    // question and gives the focus back to the row.
+    press(&mut rig.cx, "enter");
+    assert_eq!(focused(&mut rig), Some("keep"));
+    let asked = rig
+        .view
+        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(1));
+    assert!(asked.dismissing);
+    assert!(asked
+        .question
+        .as_deref()
+        .is_some_and(|question| question.contains("Nothing is deleted")));
+    press(&mut rig.cx, "escape");
+    assert!(on(&mut rig, |view| view.stops.rows[1].clone()));
+    assert_eq!(rig.view.read_with(&rig.cx, |view, _| view.ui.asked()), None);
+
+    // Keep listed from the keyboard dismisses nothing.
+    press(&mut rig.cx, "enter");
+    press(&mut rig.cx, "enter");
+    assert!(on(&mut rig, |view| view.stops.rows[1].clone()));
+    assert_eq!(rig.port.dismissals.load(Ordering::SeqCst), 0);
+
+    // Tab from Keep listed reaches Dismiss, which dismisses it.
+    press(&mut rig.cx, "enter");
+    press(&mut rig.cx, "tab");
+    assert_eq!(focused(&mut rig), Some("remove"));
+    press(&mut rig.cx, "enter");
+    assert_eq!(rig.port.dismissals.load(Ordering::SeqCst), 1);
+    let row = rig
+        .view
+        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(1));
+    assert_eq!(
+        row.state,
+        "Dismissed. It stays on disk as it is and is no longer listed."
+    );
+    assert_eq!(row.action, None);
+    let status = rig.port.status();
+    let RecoveryStatus::Scanned(list) = status else {
+        panic!("a list");
+    };
+    assert_eq!(
+        list.recordings[usize::try_from(EMPTY.index).expect("an index")].step,
+        RecoveryStep::Dismissed
+    );
+    assert_eq!(rig.port.removals.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn the_confirmed_part_alone_is_copied_from_the_keyboard() {
+    let mut rig = open();
+    rig.view.update(&mut rig.cx, RecoveryView::toggle);
+    frame(&mut rig.cx);
+    let row = rig
+        .view
+        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(0));
+    assert_eq!(row.action, Some(RowAction::Repair("Repair to a copy")));
+    assert_eq!(row.extra, Some(RowAction::RepairConfirmed));
+    // Tab goes from its Repair to Copy the confirmed part.
+    let repair = rig
+        .view
+        .read_with(&rig.cx, |view, _| view.stops.rows[0].clone());
+    rig.cx.update(|window, cx| window.focus(&repair, cx));
+    frame(&mut rig.cx);
+    press(&mut rig.cx, "tab");
+    assert!(on(&mut rig, |view| view.stops.extras[0].clone()));
+    press(&mut rig.cx, "enter");
+    assert_eq!(rig.port.confirmed_repairs.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.port.repairs.load(Ordering::SeqCst), 0);
+    let row = rig
+        .view
+        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(0));
+    assert_eq!(row.action, Some(RowAction::Remove));
+    assert_eq!(row.extra, None);
+    let RecoveryStatus::Scanned(list) = rig.port.status() else {
+        panic!("a list");
+    };
+    assert!(matches!(
+        list.recordings[usize::try_from(CUT.index).expect("an index")].step,
+        RecoveryStep::Repaired(_)
+    ));
 }

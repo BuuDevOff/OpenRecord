@@ -30,7 +30,7 @@ use openrecord_application::ports::streaming::DestinationStatus;
 use openrecord_domain::ids::DestinationId;
 
 use super::controls::{elapsed, GoLiveControl, LiveAction};
-use super::stream_status::{summary, LiveSummary};
+use super::stream_status::{summary, CongestionWatch, LiveSummary};
 use super::ProductionView;
 use crate::services::UiServices;
 
@@ -51,6 +51,8 @@ pub(super) struct LiveState {
     shown_off: GoLiveControl,
     /// The stream summed up from the last statuses, while it runs.
     summary: Option<LiveSummary>,
+    /// Which channels the reads of the statuses count as congested.
+    watch: CongestionWatch,
     /// The time on air, while the stream runs.
     on_air: Option<OnAir>,
 }
@@ -64,6 +66,7 @@ impl Default for LiveState {
             shown_on: GoLiveControl::from_status(None, None, 1),
             shown_off: GoLiveControl::from_status(None, None, 0),
             summary: None,
+            watch: CongestionWatch::default(),
             on_air: None,
         }
     }
@@ -163,7 +166,8 @@ impl LiveState {
 
     /// Sum up `statuses`. Returns whether the summary changed.
     pub fn apply_destinations(&mut self, statuses: &[DestinationStatus]) -> bool {
-        let fresh = summary(statuses);
+        let congested = self.watch.observe(statuses);
+        let fresh = summary(statuses, &congested);
         if fresh == self.summary {
             return false;
         }

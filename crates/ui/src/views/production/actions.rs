@@ -28,6 +28,15 @@ actions!(
         TogglePreviewOnly,
         /// Start recording, or stop the recording that runs.
         ToggleRecord,
+        /// Turn studio mode on or off (TASK.md 5.7a).
+        ToggleStudioMode,
+        /// Send the Preview to the Program on the chosen canvases.
+        StudioTransition,
+        /// Swap the Preview and the Program on the chosen canvases.
+        StudioSwap,
+        /// Choose the canvases the next Transition or Swap acts on: both,
+        /// PC, then Mobile.
+        StudioCanvas,
     ]
 );
 
@@ -77,6 +86,15 @@ pub const PREVIEW_ONLY: Shortcut = secondary_shift!("f", "F");
 /// Starts recording, or stops the recording that runs. R is free in the
 /// tab: C, P, M and F are taken above.
 pub const RECORD: Shortcut = secondary_shift!("r", "R");
+/// Turns studio mode on or off. S for studio.
+pub const STUDIO_MODE: Shortcut = secondary_shift!("s", "S");
+/// Sends the Preview to the Program. T for transition.
+pub const TRANSITION: Shortcut = secondary_shift!("t", "T");
+/// Swaps the Preview and the Program. X for exchange: S is studio mode.
+pub const SWAP: Shortcut = secondary_shift!("x", "X");
+/// Chooses the canvases the next Transition or Swap acts on. K for
+/// canvas: C is the chat.
+pub const CANVAS: Shortcut = secondary_shift!("k", "K");
 /// Closes the open drawer, and leaves preview only.
 pub const CLOSE: Shortcut = Shortcut {
     keys: "escape",
@@ -86,10 +104,21 @@ pub const CLOSE: Shortcut = Shortcut {
 
 /// Every shortcut of the tab, in the order of [`bindings`].
 #[cfg(test)]
-pub const SHORTCUTS: [Shortcut; 6] = [CHAT, PERFORMANCE, MIXER, CLOSE, PREVIEW_ONLY, RECORD];
+pub const SHORTCUTS: [Shortcut; 10] = [
+    CHAT,
+    PERFORMANCE,
+    MIXER,
+    CLOSE,
+    PREVIEW_ONLY,
+    RECORD,
+    STUDIO_MODE,
+    TRANSITION,
+    SWAP,
+    CANVAS,
+];
 
-/// The six bindings of the Production tab.
-pub fn bindings() -> [KeyBinding; 6] {
+/// The ten bindings of the Production tab.
+pub fn bindings() -> [KeyBinding; 10] {
     let context = Some(KEY_CONTEXT);
     [
         KeyBinding::new(CHAT.keys, ToggleChat, context),
@@ -98,6 +127,10 @@ pub fn bindings() -> [KeyBinding; 6] {
         KeyBinding::new(CLOSE.keys, CloseDrawer, context),
         KeyBinding::new(PREVIEW_ONLY.keys, TogglePreviewOnly, context),
         KeyBinding::new(RECORD.keys, ToggleRecord, context),
+        KeyBinding::new(STUDIO_MODE.keys, ToggleStudioMode, context),
+        KeyBinding::new(TRANSITION.keys, StudioTransition, context),
+        KeyBinding::new(SWAP.keys, StudioSwap, context),
+        KeyBinding::new(CANVAS.keys, StudioCanvas, context),
     ]
 }
 
@@ -196,5 +229,9 @@ mod tests {
         assert!(shortcut_label(MIXER.keys).ends_with("+Shift+M"));
         assert!(shortcut_label(PREVIEW_ONLY.keys).ends_with("+Shift+F"));
         assert!(RECORD.label.ends_with("+Shift+R"));
+        assert!(STUDIO_MODE.label.ends_with("+Shift+S"));
+        assert!(TRANSITION.label.ends_with("+Shift+T"));
+        assert!(SWAP.label.ends_with("+Shift+X"));
+        assert!(CANVAS.label.ends_with("+Shift+K"));
     }
 }

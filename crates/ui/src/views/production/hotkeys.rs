@@ -5,7 +5,10 @@
 //! on this system. Tests here and in `stage/keys.rs` hold every binding
 //! to a row.
 
-use super::actions::{Shortcut, CHAT, CLOSE, MIXER, PERFORMANCE, PREVIEW_ONLY, RECORD};
+use super::actions::{
+    Shortcut, CANVAS, CHAT, CLOSE, MIXER, PERFORMANCE, PREVIEW_ONLY, RECORD, STUDIO_MODE, SWAP,
+    TRANSITION,
+};
 use super::scenes::keys::{
     shortcut_label, CANCEL_KEYS, DUPLICATE_KEYS, MENU_KEYS, MOVE_DOWN_KEYS, MOVE_UP_KEYS,
     REDO_KEYS, REMOVE_KEYS, RENAME_KEYS, UNDO_KEYS,
@@ -65,6 +68,13 @@ pub fn groups() -> [HotkeyGroup; 3] {
                 written(CLOSE, "Close the open panel, or leave preview only"),
                 written(PREVIEW_ONLY, "Show the preview alone, or the whole tab"),
                 written(RECORD, "Start recording, or stop it"),
+                written(STUDIO_MODE, "Turn studio mode on or off"),
+                written(TRANSITION, "Send the Preview to the Program in studio mode"),
+                written(SWAP, "Swap the Preview and the Program in studio mode"),
+                written(
+                    CANVAS,
+                    "Choose the canvases a Transition acts on: both, PC or Mobile",
+                ),
             ],
         },
         HotkeyGroup {

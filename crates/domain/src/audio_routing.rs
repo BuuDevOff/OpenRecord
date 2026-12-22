@@ -76,7 +76,7 @@ pub use model::{
     TapPoint, Track, Viewport,
 };
 pub use openrecord_media_core::ChannelLayout;
-pub use outputs::{Output, OutputMix};
+pub use outputs::{separation_issues, Output, OutputMix};
 pub use preset::{AudioRoutingState, RoutingPreset};
 pub use routes::{
     AudioCodecChoice, CustomMixEntry, DestinationMix, MixRef, Monitoring, RecordingTrack, Routes,

@@ -88,11 +88,22 @@ Forces:
 - With the composition root unchanged, recordings stay fragmented MP4:
   the default choice is the same, and the names are the ones recordings
   always had.
+- The launcher refuses a name whose extension is not its container's
+  ("The name has another file type."), so `launch`, which means
+  fragmented MP4, never writes under another name either.
 - The program recorder (`apps/desktop/src/recording/program_record.rs`)
-  keeps the default `launch_in` until it is given its own: choosing MKV
-  or WebM while Record runs on the program's NVENC encoder is refused
-  with `ONLY_FRAGMENTED_MP4` rather than written into the wrong
-  container.
+  keeps the default `launch_in` until it is given its own. It wraps the
+  app's own launcher too (it hands rav1e recordings to it through
+  `launch`), so until then the app refuses MKV and WebM on both video
+  paths with `ONLY_FRAGMENTED_MP4`, rather than writing them into the
+  wrong container. Its own `launch_in` would hand rav1e recordings on
+  with `self.own.launch_in(path, container)`, and on the program path
+  check the codecs, create the file with `create_output_in(path,
+  session, container.container(), &mut created)` and start the
+  recording with `RecordingTarget { container: container.container(),
+  .. }`.
+- Nothing in the app calls `choose_recording_container` yet: the
+  composition root and the Recording page have no control for it.
 - WebM with sound is refused on this build: the only audio encoder of
   the app is AAC, which WebM does not take, and there is no Opus
   encoder yet. WebM records the picture alone with rav1e AV1; with NVENC

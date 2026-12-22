@@ -149,7 +149,8 @@ impl RecoveryView {
             ))
             .child(caption(
                 "A repair writes a new copy next to the recording and checks it. The original \
-                 stays until you remove it. A complete recording can also be kept as it is."
+                 stays until you remove it. A complete recording can also be kept as it is, and \
+                 one nothing can be recovered from can be dismissed: it stays on disk, unlisted."
                     .to_owned(),
                 palette.text_muted,
             ));
@@ -172,10 +173,11 @@ impl RecoveryView {
             .max_h(px(LIST_MAX_HEIGHT))
             .overflow_y_scroll()
             .children(rows.iter().enumerate().map(|(place, row)| {
-                let stops = (
+                let stops = [
                     self.stops.rows.get(place),
                     self.stops.alternatives.get(place),
-                );
+                    self.stops.extras.get(place),
+                ];
                 Self::row(row, stops, ring, cx)
             }));
         let panel = panel.child(list);
@@ -186,7 +188,7 @@ impl RecoveryView {
             .find_map(|row| row.question.as_ref().map(|question| (row, question)))
         {
             Some((row, question)) => panel.child(self.confirmation(
-                u64::from(row.key.index),
+                (u64::from(row.key.index), row.dismissing),
                 question,
                 row.enabled,
                 ring,
@@ -197,11 +199,11 @@ impl RecoveryView {
     }
 
     /// One recording: its name, where it stands, what the scan found and
-    /// its buttons, Tab stops on `stops`. It takes the selected fill while
-    /// its removal is asked.
+    /// its buttons, Tab stops on `stops` in their order. It takes the
+    /// selected fill while a question about it is asked.
     fn row(
         row: &Row,
-        stops: (Option<&FocusHandle>, Option<&FocusHandle>),
+        stops: [Option<&FocusHandle>; 3],
         ring: &Ring<'_>,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
@@ -245,12 +247,12 @@ impl RecoveryView {
             .child(div().pt(px(DOT_TOP)).child(status_dot(row.tone, palette)))
             .child(text)
             .children(
-                row.action
-                    .map(|action| Self::row_button(row, action, stops.0, ring, cx)),
-            )
-            .children(
-                row.alternative
-                    .map(|action| Self::row_button(row, action, stops.1, ring, cx)),
+                [row.action, row.alternative, row.extra]
+                    .into_iter()
+                    .zip(stops)
+                    .filter_map(|(action, stop)| {
+                        action.map(|action| Self::row_button(row, action, stop, ring, cx))
+                    }),
             );
         let item = div()
             .id(("recovery-row", id))
@@ -281,61 +283,68 @@ impl RecoveryView {
         let id = u64::from(row.key.index);
         let key = row.key;
         let disabled = !row.enabled;
-        let element = match action {
+        let (name, label, aria) = match action {
             RowAction::Repair(label) => {
-                let button = button(
-                    ("recovery-repair", id),
-                    label,
-                    ButtonKind::Secondary,
-                    disabled,
-                    palette,
-                )
-                .aria_label(format!("{label}: {}", row.name));
-                if disabled {
-                    button
-                } else {
-                    button.on_click(cx.listener(move |view, _, _, cx| view.repair(key, cx)))
-                }
+                ("recovery-repair", label, format!("{label}: {}", row.name))
             }
-            RowAction::Remove => {
-                let button = button(
-                    ("recovery-remove", id),
-                    "Remove the original…",
-                    ButtonKind::Secondary,
-                    disabled,
-                    palette,
-                )
-                .aria_label(format!("Remove the original {}", row.name));
-                if disabled {
-                    button
-                } else {
-                    button.on_click(
-                        cx.listener(move |view, _, window, cx| view.ask_removal(key, window, cx)),
-                    )
-                }
-            }
-            RowAction::Keep => {
-                let button = button(
-                    ("recovery-keep-as-is", id),
-                    "Keep as is",
-                    ButtonKind::Secondary,
-                    disabled,
-                    palette,
-                )
-                .aria_label(format!("Keep {} as it is", row.name));
-                if disabled {
-                    button
-                } else {
-                    button.on_click(cx.listener(move |view, _, _, cx| view.keep_as_is(key, cx)))
-                }
-            }
-            RowAction::Working(label) => button(
-                ("recovery-working", id),
-                label,
-                ButtonKind::Secondary,
-                true,
-                palette,
+            RowAction::Remove => (
+                "recovery-remove",
+                "Remove the original…",
+                format!("Remove the original {}", row.name),
             ),
+            RowAction::Keep => (
+                "recovery-keep-as-is",
+                "Keep as is",
+                format!("Keep {} as it is", row.name),
+            ),
+            RowAction::RepairConfirmed => (
+                "recovery-repair-confirmed",
+                "Copy the confirmed part",
+                format!(
+                    "Copy only the part of {} confirmed as saved to disk",
+                    row.name
+                ),
+            ),
+            RowAction::Dismiss => (
+                "recovery-dismiss",
+                "Dismiss…",
+                format!("Dismiss {}", row.name),
+            ),
+            RowAction::Working(label) => ("recovery-working", label, label.to_owned()),
+        };
+        let working = matches!(action, RowAction::Working(_));
+        let element = button(
+            (name, id),
+            label,
+            ButtonKind::Secondary,
+            disabled || working,
+            palette,
+        );
+        let element = if working {
+            element
+        } else {
+            element.aria_label(aria)
+        };
+        let element = if disabled {
+            element
+        } else {
+            match action {
+                RowAction::Repair(_) => {
+                    element.on_click(cx.listener(move |view, _, _, cx| view.repair(key, cx)))
+                }
+                RowAction::Remove => element.on_click(
+                    cx.listener(move |view, _, window, cx| view.ask_removal(key, window, cx)),
+                ),
+                RowAction::Keep => {
+                    element.on_click(cx.listener(move |view, _, _, cx| view.keep_as_is(key, cx)))
+                }
+                RowAction::RepairConfirmed => element
+                    .on_click(cx.listener(move |view, _, _, cx| view.repair_confirmed(key, cx))),
+                RowAction::Dismiss => element.on_click(
+                    cx.listener(move |view, _, window, cx| view.ask_dismissal(key, window, cx)),
+                ),
+                RowAction::Working(_) => element,
+            }
         };
         let element = match stop {
             Some(stop) => ring.on(element, stop, radius::MD),
@@ -344,12 +353,12 @@ impl RecoveryView {
         element.into_any_element()
     }
 
-    /// The question asked before an original is removed, at the foot of
-    /// the report on the selected fill of its row. Keep comes first;
-    /// Escape keeps too.
+    /// The question asked before an original is removed, or before a
+    /// recording is dismissed, at the foot of the report on the selected
+    /// fill of its row. Keep comes first; Escape keeps too.
     fn confirmation(
         &self,
-        id: u64,
+        (id, dismissing): (u64, bool),
         question: &str,
         enabled: bool,
         ring: &Ring<'_>,
@@ -360,7 +369,7 @@ impl RecoveryView {
             .on(
                 button(
                     ("recovery-keep", id),
-                    "Keep",
+                    if dismissing { "Keep listed" } else { "Keep" },
                     ButtonKind::Secondary,
                     false,
                     palette,
@@ -369,21 +378,38 @@ impl RecoveryView {
                 radius::MD,
             )
             .on_click(cx.listener(|view, _, window, cx| view.keep(window, cx)));
-        let remove = ring.on(
-            button(
-                ("recovery-confirm-remove", id),
-                "Remove original",
-                ButtonKind::Danger,
-                !enabled,
-                palette,
-            ),
-            &self.stops.remove,
-            radius::MD,
-        );
-        let remove = if enabled {
-            remove.on_click(cx.listener(|view, _, window, cx| view.confirm_removal(window, cx)))
+        let remove = if dismissing {
+            ring.on(
+                button(
+                    ("recovery-confirm-dismiss", id),
+                    "Dismiss",
+                    ButtonKind::Primary,
+                    !enabled,
+                    palette,
+                ),
+                &self.stops.remove,
+                radius::MD,
+            )
         } else {
-            remove
+            ring.on(
+                button(
+                    ("recovery-confirm-remove", id),
+                    "Remove original",
+                    ButtonKind::Danger,
+                    !enabled,
+                    palette,
+                ),
+                &self.stops.remove,
+                radius::MD,
+            )
+        };
+        let remove = match (enabled, dismissing) {
+            (false, _) => remove,
+            (true, true) => remove
+                .on_click(cx.listener(|view, _, window, cx| view.confirm_dismissal(window, cx))),
+            (true, false) => {
+                remove.on_click(cx.listener(|view, _, window, cx| view.confirm_removal(window, cx)))
+            }
         };
         div()
             .flex()

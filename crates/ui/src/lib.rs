@@ -19,6 +19,7 @@ mod assets;
 mod backdrop;
 mod components;
 mod exposure;
+mod locale;
 mod preview_quality;
 pub mod probe;
 mod services;

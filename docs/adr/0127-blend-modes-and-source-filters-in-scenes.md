@@ -50,8 +50,8 @@ are carried:
    chroma key (key colour, similarity, smoothness and spill 0..1) or an
    image mask (an image path checked like an image source's, alpha or
    luma channel, invert). The ranges are the compositor's, checked by the
-   collection with every other invariant, so a valid document never fails
-   when it is drawn. Only an item showing a source has a mode other than
+   collection with every other invariant, so the compositor never refuses
+   the parameters of a valid document. Only an item showing a source has a mode other than
    Normal or a filter; a group or a nested scene that has one is refused
    (`SceneError::InvalidEffect(NotASource)`). `set_item_blend` and
    `set_item_filters` return what they replace, for undo. Error messages
@@ -130,7 +130,13 @@ are carried:
   256×144, 1280×720 and 360×640 with CPU sources, GPU sources and GPU
   sources with a CPU mask, and in a fade between two filtered scenes
   (`d3d11_scene_filters`); the two previews agree within 1 per channel in
-  every mode (`d3d11_preview_blend`).
+  every mode (`d3d11_preview_blend`); a scene item's effects reach the
+  CPU compositor through `render_list_with_effects`, `BlendMode::from`
+  and `LayerFilter::from_scene` (`scene_effects_pipeline`).
+- How the program preview must join them: it skips render layers it
+  cannot draw (no frame yet, skewed, clipped), so the chain of a port
+  layer is the mapped effects of the render layer it was made from, pushed
+  in the same step as the layer, never the effects at the same index.
 - Not verified: hardware adapters (WARP only); the program preview
   service does not call `render_list_with_effects` or `compose_filtered`
   yet (its code belongs to another branch), so the app draws neither
@@ -138,7 +144,11 @@ are carried:
   service and no inspector to set them; mask images are not loaded from
   their path by any adapter yet.
 - A filtered copy costs one pass and one texture per filtered layer and
-  frame; the Direct3D 11 filters keep at most 8 output textures per
-  format, so more than 8 filtered GPU layers in one frame fail.
+  frame. The Direct3D 11 filters keep one output pool per pixel format and
+  size (at most 16 pools), each with at most 64 textures alive
+  (`MAX_FILTER_OUTPUTS`): a frame with more filtered GPU layers than that
+  on sources of one format and size fails with an exhausted pool. The
+  WARP test draws 24 such layers; the first pool, 8 textures per format
+  whatever the size, failed at the ninth.
 - Files written by this build are refused by builds that read only
   version 1.

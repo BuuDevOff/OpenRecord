@@ -1,0 +1,212 @@
+//! The English table of the catalog: the text every key has in English,
+//! the language the interface is written in. Plain sentence case, a full
+//! stop after a sentence, `…` after a word that opens a dialog or waits.
+
+use super::Key;
+
+/// Every key with its English text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    (Key::CommonSave, "Save"),
+    (Key::CommonUseDefault, "Use default"),
+    (Key::PageInThisBuild, "In this build"),
+    (Key::PageComingLater, "Coming later"),
+    // Settings > General > Language.
+    (Key::LanguageSection, "Language"),
+    (Key::LanguageTitle, "Interface language"),
+    (Key::LanguageSystem, "System"),
+    (
+        Key::LanguageFollowsSystem,
+        "System follows the display language of this computer: {language}.",
+    ),
+    (
+        Key::LanguageSystemUnsupported,
+        "The display language of this computer is not offered yet, so System uses English.",
+    ),
+    (
+        Key::LanguageSystemUnread,
+        "Open Record could not read the display language of this computer, so System uses \
+         English.",
+    ),
+    (
+        Key::LanguageScope,
+        "Translated so far: this section and the Recording page. Other pages are in English.",
+    ),
+    (
+        Key::LanguageMemory,
+        "Your choice resets when Open Record closes.",
+    ),
+    // Settings > Recording.
+    (Key::RecordingTitle, "Recording"),
+    (
+        Key::RecordingNoteSaved,
+        "Where recordings go. Your choice is saved.",
+    ),
+    (
+        Key::RecordingNoteMemory,
+        "Where recordings go. Your choice resets when Open Record closes.",
+    ),
+    (
+        Key::RecordingFactCapture,
+        "On Windows, Record captures the primary display; with NVENC, the active scene once \
+         it holds a source.",
+    ),
+    (
+        Key::RecordingFactNames,
+        "Recordings are MP4 files named by the pattern under File names, by default after \
+         the date and time they start.",
+    ),
+    (
+        Key::RecordingFactCanvas,
+        "File names do not take the canvas or the scene yet, so {canvas} and {scene} stay \
+         empty.",
+    ),
+    (
+        Key::RecordingFactUnreachable,
+        "If the chosen folder cannot be reached, recording does not start; nothing is \
+         written elsewhere.",
+    ),
+    (Key::RecordingLater, "Containers and splitting."),
+    (Key::FolderSection, "Folder"),
+    (Key::FolderLabel, "Recordings folder"),
+    (Key::FolderReading, "Reading the folder setting…"),
+    (Key::FolderNone, "No folder"),
+    (
+        Key::FolderDialogFailed,
+        "Could not choose a folder: the folder dialog did not open.",
+    ),
+    (
+        Key::FolderDefaultNotMade,
+        "This folder is made when you first record.",
+    ),
+    (
+        Key::FolderChosenMissing,
+        "This folder cannot be found. If it is on another drive, plug it in.",
+    ),
+    (Key::FolderChoose, "Choose…"),
+    (
+        Key::FolderChooseDescription,
+        "Choose the folder recordings go to.",
+    ),
+    (
+        Key::FolderResetDescription,
+        "Record into Open Record in your Videos folder again.",
+    ),
+    (Key::FolderOpen, "Open folder"),
+    (Key::FolderOpenDescription, "Open the recordings folder."),
+    (Key::FolderPrompt, "Choose"),
+    (
+        Key::FolderOriginOverride,
+        "Set for this session by OPENRECORD_RECORDINGS_DIR (debug build); your choice \
+         applies once it is unset.",
+    ),
+    (Key::FolderOriginChosen, "Chosen by you."),
+    (
+        Key::FolderOriginDefault,
+        "The default: Open Record in your Videos folder.",
+    ),
+    (
+        Key::FolderOriginNoVideos,
+        "This system names no Videos folder. Choose one.",
+    ),
+    (
+        Key::FolderOriginUnreadable,
+        "Choose a folder, or use the default, to save the setting again.",
+    ),
+    (Key::FolderRefused, "Could not use that folder. {problem}"),
+    (
+        Key::FolderNotSavedDefault,
+        "Could not save the default folder: {reason}.",
+    ),
+    (
+        Key::FolderNotSavedChosen,
+        "Could not save that folder: {reason}.",
+    ),
+    (
+        Key::FolderUnavailable,
+        "Choosing a recordings folder is not available in this build.",
+    ),
+    (Key::FolderProblemNoFolder, "There is no Videos folder."),
+    (
+        Key::FolderProblemSettingUnreadable,
+        "Cannot read the folder setting.",
+    ),
+    (
+        Key::FolderProblemUnavailable,
+        "The folder is not available.",
+    ),
+    (
+        Key::FolderProblemNotAFolder,
+        "A file has the folder's name.",
+    ),
+    (Key::FolderProblemDenied, "No permission for the folder."),
+    (Key::FolderProblemReadOnly, "The folder is read-only."),
+    (Key::FolderProblemFull, "The disk is full."),
+    (Key::FolderProblemNotMade, "The folder could not be made."),
+    (
+        Key::FolderProblemNotWritable,
+        "The folder cannot be written.",
+    ),
+    (Key::NamesSection, "File names"),
+    (Key::NamesField, "File name pattern"),
+    (
+        Key::NamesHelp,
+        "Use {date}, {time}, {canvas}, {scene} and {counter}. A name that is taken gets a \
+         number; no file is overwritten.",
+    ),
+    (Key::NamesReading, "Reading the file name pattern…"),
+    (
+        Key::NamesSaved,
+        "Saved. The next recording is named with it.",
+    ),
+    (Key::NamesExample, "For example: {name}"),
+    (Key::NamesNotSaved, "Could not save the pattern: {reason}."),
+    (
+        Key::NamesUnavailable,
+        "File name patterns cannot be saved in this build.",
+    ),
+    (Key::TemplateEmpty, "Enter a file name pattern."),
+    (Key::TemplateTooLong, "Use at most 100 characters."),
+    (
+        Key::TemplateForbiddenCharacter,
+        "Remove / \\ : * ? \" < > |.",
+    ),
+    (Key::TemplateControlCharacter, "Remove control characters."),
+    (
+        Key::TemplateUnmatchedBrace,
+        "Close each brace, or write {{ or }}.",
+    ),
+    (
+        Key::TemplateUnknownToken,
+        "Use only {date}, {time}, {canvas}, {scene} and {counter}.",
+    ),
+    (Key::SpaceSection, "Disk space"),
+    (Key::SpaceWarnLabel, "Say space is low under"),
+    (Key::SpaceStopLabel, "Stop under"),
+    (
+        Key::SpaceWarnHelp,
+        "Record says space is low under this much free space, in GB.",
+    ),
+    (
+        Key::SpaceStopHelp,
+        "Record stops, and does not start, under this much free space, in GB. It can stop \
+         sooner while it writes fast.",
+    ),
+    (Key::SpaceReading, "Reading the disk space levels…"),
+    (
+        Key::SpaceSaved,
+        "Saved. The next recording uses these levels.",
+    ),
+    (Key::SpaceNotANumber, "Type a whole number of GB."),
+    (Key::SpaceStopTooLow, "Stop at 1 GB or more."),
+    (
+        Key::SpaceWarnNotAbove,
+        "Warn above the stop level, so the warning comes first.",
+    ),
+    (Key::SpaceTooHigh, "Use 1024 GB or less."),
+    (
+        Key::SpaceStopTooHigh,
+        "Stop under 1024 GB, so the warning can come first.",
+    ),
+    (Key::SpaceUseDefaults, "Use defaults"),
+    (Key::SpaceNotSaved, "Could not save the levels: {reason}."),
+];

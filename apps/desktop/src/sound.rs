@@ -411,13 +411,6 @@ impl AppAudio {
     /// is none, the running engine's once it runs. A read never waits for
     /// the start.
     #[must_use]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the mixer's AudioServices takes these levels in a later change"
-        )
-    )]
     pub fn meter_levels(&self) -> Arc<dyn AudioMeterLevels> {
         Arc::new(EngineMeterLevels {
             shared: Arc::clone(&self.shared),

@@ -10,9 +10,13 @@
   `crates/audio/src/meters/levels.rs` (the ballistics and
   `MeterLevelsReader`), `crates/audio/src/meters.rs` (`MeterBank::write`),
   `crates/audio/src/engine.rs` (`AudioEngine::meter_levels`) and
-  `apps/desktop/src/sound.rs` (`AppAudio::meter_levels`). Tests in
-  `crates/audio/src/meters/levels.rs` and
-  `crates/audio/tests/meter_levels_solo.rs`. Builds on
+  `apps/desktop/src/sound.rs` (`AppAudio::meter_levels`), drawn by
+  `crates/ui/src/views/production/mixer/meter.rs` (`StripMeter`) through
+  `AudioServices::levels`. Tests in
+  `crates/audio/src/meters/levels.rs`,
+  `crates/audio/tests/meter_levels_solo.rs`,
+  `crates/ui/src/views/production/mixer/meter.rs` and
+  `crates/ui/src/views/production/mixer/tests.rs`. Builds on
   [ADR-0019](0019-real-time-audio-engine-and-threading.md) (the mixer
   thread and its real-time rules),
   [ADR-0021](0021-audio-routing-model-and-graph-engine.md) (meters per
@@ -74,16 +78,28 @@ changes a recorded track, the streaming mix or a destination mix.
 
 ## Consequences
 
-- The engine is the reference for meter timing. The strip meter in
-  `crates/ui` keeps its own ballistics with the same constants until it
-  reads `AudioMeterLevels`; then it should draw the engine's peak, hold
-  and clip as given and keep only its quantisation to steps.
+- The engine is the reference for meter timing. The mixer's
+  `AudioServices` carries `levels: Arc<dyn AudioMeterLevels>`
+  (`NoMeterLevels` without an engine; `AppAudio::meter_levels` in the
+  app), and each strip's `StripMeter` draws the engine's peak, hold, RMS
+  and clip as given, keeping only its quantisation to quarter-decibel
+  steps from -60 dBFS: the peak in a lighter shade behind the solid RMS,
+  the hold mark over both. The UI runs no ballistics of its own.
+- A strip whose target is not in the levels (no engine yet, a node the
+  engine stopped metering) draws an empty, unlit meter. A target whose
+  block count has not moved for 15 meter ticks (half a second) is no
+  longer rendered: its bars drop to the floor and its clip latch still
+  shows.
+- Pressing a strip's clipping indicator (pointer or keyboard) calls
+  `clear_clip` with the strip's target, on the UI thread (a few atomic
+  stores), and puts the indicator out at once; the next read shows the
+  engine's latch, lit again if a block clipped since.
 - Two channels of one reading may come from consecutive blocks (10 ms
   apart): the slot is not a snapshot. For a meter this is invisible.
 - A clear races a block that clips at the same time: the latch may light
   again at once, which is what the user should see.
-- `AppAudio::meter_levels` exists but the mixer's `AudioServices` does
-  not take it yet: the strips still show the UI's own ballistics.
+- `AudioServices::meters` (`AudioMeterSource`) stays for readers that
+  keep their own ballistics; the mixer no longer reads it.
 
 ## Evidence
 
@@ -102,4 +118,13 @@ changes a recorded track, the streaming mix or a destination mix.
   the streaming mix and a destination mix bit-identical tap frame by tap
   frame over 260 blocks while the Monitor bus hears only the soloed
   nodes.
-- Not verified: real devices, the strips on screen.
+- Headless UI (`mixer/meter.rs`, `mixer/tests.rs`, 1440 x 900 GPUI
+  test window, a fake `AudioMeterLevels`): peak, hold and RMS land in
+  the strip as given and stay put while the levels do (no fall in the
+  UI); a lower level shows at once; frozen block counts drop the bars
+  after 15 ticks; a click and Enter on the indicator each clear the
+  engine latch of exactly that strip's target; a folded mixer reads
+  nothing. `tests/tests/ui_mixer_meters.rs` checks that every render of
+  moving levels allocates the same.
+- Not verified: real devices, the strips on screen, the composition
+  root's wiring beyond compiling.

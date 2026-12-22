@@ -207,6 +207,8 @@ mod tests {
         let actions: Vec<&str> = production.hotkeys.iter().map(|row| row.action).collect();
         assert!(actions.contains(&"Show the preview alone, or the whole tab"));
         assert!(actions.contains(&"Start recording, or stop it"));
-        assert_eq!(actions.len(), 6);
+        assert!(actions.contains(&"Turn studio mode on or off"));
+        assert!(actions.contains(&"Send the Preview to the Program in studio mode"));
+        assert_eq!(actions.len(), 10);
     }
 }
