@@ -17,6 +17,7 @@
   `HotkeyPresses`), `crates/application/src/stand_ins/platform.rs`
   (`InMemoryGlobalHotkeys::hold_elsewhere`),
   `crates/application/src/ports/preferences.rs` (`BackgroundHotkeys`),
+  `crates/storage/src/preferences.rs` (format 21),
   `crates/platform/src/hotkeys.rs` and `hotkeys/win32.rs`
   (`SystemGlobalHotkeys`).
 - **Supersedes / superseded by:** none. Settles the two items ADR-0160
@@ -118,9 +119,9 @@ may be opened; a test never registers a real hotkey.
   system is an ignored test that was not run, and no real keyboard was
   used. The adapter takes effect only once the composition root installs
   it in `UiServices::global_hotkeys`.
-- The preferences file keeps the switches only once the storage adapter
-  writes `BackgroundHotkeys`; until then the switches last for the
-  session.
+- The preferences file keeps the switches (`background_hotkeys`, format
+  21 of `crates/storage/src/preferences.rs`); a version 20 file reads
+  with none switched on.
 - macOS and Linux register nothing (ADR-0065 leaves them for later); the
   switch there says global shortcuts are not available.
 - The page's new strings are English literals, as the rest of the

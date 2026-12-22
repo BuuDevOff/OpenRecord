@@ -62,7 +62,7 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
 | 3.3 notifications | 4 | no system notification adapter |
 | 3.3 shortcuts | 2 | a real keyboard (Shift with digits, AltGr) |
 | 3.3 shortcut hints after a change | 2 | a screen reader check |
-| 3.3 global shortcuts | 4 | the app installs no adapter; the switches are not kept in the preferences file |
+| 3.3 global shortcuts | 4 | the app installs no adapter |
 | 3.3 DPI scaling | 2 | real displays at 125 to 200 % |
 | 3.3 multi-monitor | 4 | projector windows have no caller; the display picker is being built this round |
 | 3.3 accessibility | 2 | a screen reader check |
@@ -428,14 +428,16 @@ and `production::indicators::tests` (present).
   keys another program holds, or that cannot work there, are said in
   words (ADR-0248, round 5). `openrecord_platform::SystemGlobalHotkeys`
   registers them with `RegisterHotKey` on a thread of its own, with no
-  window. Evidence: the tests of `production/hotkeys/background_tests.rs`
-  and `settings/hotkeys/editor_tests.rs` with the in-memory stand-in,
-  and the pure tests of `crates/platform/src/hotkeys.rs`. Left:
+  window, and the preferences file keeps the switches (format 21).
+  Evidence: the tests of `production/hotkeys/background_tests.rs` and
+  `settings/hotkeys/editor_tests.rs` with the in-memory stand-in, the
+  pure tests of `crates/platform/src/hotkeys.rs` and
+  `preferences::tests::a_version_20_file_reads_with_no_background_shortcut_and_keeps_them_once_on`.
+  Left:
   `apps/desktop/src/main.rs` installs no adapter
   (`services.global_hotkeys = Arc::new(openrecord_platform::SystemGlobalHotkeys::new());`
   in `with_system_ports`), so the app says global shortcuts are not
-  available; the storage adapter does not write `BackgroundHotkeys`, so
-  the switches last for the session; the live registration test is
+  available; the live registration test is
   ignored and was not run; macOS and Linux register nothing; the
   Instant Delay shortcuts have no switch.
 
