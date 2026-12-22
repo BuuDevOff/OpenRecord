@@ -12,7 +12,8 @@
 //! (ADR-0121) and the automatic remux (ADR-0122). So is the mode the
 //! audio routing is edited in, Simple or Advanced (ADR-0153), and the
 //! keyboard shortcuts the user changed on the Hotkeys page (ADR-0160),
-//! and the canvases and audio tracks recordings record (ADR-0191). The types are
+//! and the canvases and audio tracks recordings record (ADR-0191), and
+//! where the main window was (ADR-0206). The types are
 //! plain data, so that the storage adapter can validate and version them
 //! without knowing the UI's theme types.
 
@@ -346,6 +347,56 @@ impl DisplaySettings {
 impl Default for DisplaySettings {
     fn default() -> Self {
         Self::DEFAULT
+    }
+}
+
+/// The largest window side and the farthest window corner from the
+/// desktop's origin kept, in logical pixels, either way.
+pub const MAX_WINDOW_EXTENT: i32 = 32_768;
+/// The longest display identifier kept, in bytes.
+pub const MAX_DISPLAY_ID_LEN: usize = 64;
+
+/// Where the main window was, how big and whether it was maximized, kept
+/// across restarts (`TASK.md` 3.3, ADR-0206). The bounds are the window's
+/// restored bounds, in logical pixels in the desktop's coordinates, also
+/// while it is maximized; `display` names the display it was on by the
+/// identifier the system keeps for it across restarts, when it gave one.
+/// Whether the window fits a display of this start is decided when it
+/// opens, from the displays there are then.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WindowPlacement {
+    /// Left edge.
+    pub x: i32,
+    /// Top edge.
+    pub y: i32,
+    /// Width, at least 1.
+    pub width: i32,
+    /// Height, at least 1.
+    pub height: i32,
+    /// Whether the window was maximized.
+    pub maximized: bool,
+    /// The display it was on: 1 to [`MAX_DISPLAY_ID_LEN`] ASCII letters,
+    /// digits or `-`.
+    pub display: Option<String>,
+}
+
+impl WindowPlacement {
+    /// Whether the sides are 1 to [`MAX_WINDOW_EXTENT`], the corner within
+    /// [`MAX_WINDOW_EXTENT`] of the origin either way, and the display
+    /// identifier, if any, of the allowed characters and length.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        let extent = -MAX_WINDOW_EXTENT..=MAX_WINDOW_EXTENT;
+        let side = 1..=MAX_WINDOW_EXTENT;
+        extent.contains(&self.x)
+            && extent.contains(&self.y)
+            && side.contains(&self.width)
+            && side.contains(&self.height)
+            && self.display.as_deref().is_none_or(|id| {
+                !id.is_empty()
+                    && id.len() <= MAX_DISPLAY_ID_LEN
+                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
     }
 }
 
@@ -690,11 +741,153 @@ pub trait PreferencesStore: Send + Sync {
             "this preferences store does not keep shortcuts",
         ))
     }
+
+    /// Where the main window was when it last moved or changed size
+    /// (ADR-0206), or `None` when it never did. Never an invalid value: an
+    /// adapter refuses to store or return one. A store that does not keep
+    /// it reads as `None`.
+    fn window_placement(&self) -> Result<Option<WindowPlacement>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `placement`. Fails without changing anything when it is not
+    /// [valid](WindowPlacement::is_valid), or when the store does not
+    /// keep it.
+    fn save_window_placement(&self, placement: &WindowPlacement) -> Result<(), ApplicationError> {
+        let _ = placement;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep where the window was",
+        ))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_placement_is_kept_within_its_bounds() {
+        let good = WindowPlacement {
+            x: -1_920,
+            y: 0,
+            width: 1_440,
+            height: 900,
+            maximized: true,
+            display: Some("6f1c2a4e-0b7d-4c1e-9a52-3d8e7f6a1b20".to_owned()),
+        };
+        assert!(good.is_valid());
+        assert!(WindowPlacement {
+            display: None,
+            ..good.clone()
+        }
+        .is_valid());
+        let edge = WindowPlacement {
+            x: MAX_WINDOW_EXTENT,
+            y: -MAX_WINDOW_EXTENT,
+            width: MAX_WINDOW_EXTENT,
+            height: 1,
+            ..good.clone()
+        };
+        assert!(edge.is_valid());
+        for bad in [
+            WindowPlacement {
+                width: 0,
+                ..good.clone()
+            },
+            WindowPlacement {
+                height: -5,
+                ..good.clone()
+            },
+            WindowPlacement {
+                width: MAX_WINDOW_EXTENT + 1,
+                ..good.clone()
+            },
+            WindowPlacement {
+                x: MAX_WINDOW_EXTENT + 1,
+                ..good.clone()
+            },
+            WindowPlacement {
+                y: i32::MIN,
+                ..good.clone()
+            },
+            WindowPlacement {
+                display: Some(String::new()),
+                ..good.clone()
+            },
+            WindowPlacement {
+                display: Some("a".repeat(MAX_DISPLAY_ID_LEN + 1)),
+                ..good.clone()
+            },
+            WindowPlacement {
+                display: Some("C:\\Users".to_owned()),
+                ..good.clone()
+            },
+        ] {
+            assert!(!bad.is_valid(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_store_that_does_not_keep_the_window_placement_says_so() {
+        struct Bare;
+        impl PreferencesStore for Bare {
+            fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_appearance(&self, _: AppearancePreferences) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn checks_for_updates(&self) -> Result<bool, ApplicationError> {
+                Ok(true)
+            }
+            fn save_checks_for_updates(&self, _: bool) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn recordings_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_recordings_folder(&self, _: Option<&Path>) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn file_name_template(&self) -> Result<Option<FileNameTemplate>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_file_name_template(
+                &self,
+                _: Option<&FileNameTemplate>,
+            ) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn camera_name(&self) -> Result<Option<CameraName>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_camera_name(&self, _: &CameraName) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn disk_space_limits(&self) -> Result<Option<DiskSpaceLimits>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_disk_space_limits(
+                &self,
+                _: Option<DiskSpaceLimits>,
+            ) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+        }
+        assert_eq!(Bare.window_placement().unwrap(), None);
+        let placement = WindowPlacement {
+            x: 0,
+            y: 0,
+            width: 960,
+            height: 600,
+            maximized: false,
+            display: None,
+        };
+        assert!(matches!(
+            Bare.save_window_placement(&placement),
+            Err(ApplicationError::NotImplemented(_))
+        ));
+    }
 
     #[test]
     fn disk_space_limits_warn_before_they_stop_at_one_gib_at_least() {

@@ -30,7 +30,7 @@ use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
     is_valid_auto_remux, is_valid_recordings_folder, AppearancePreferences, AudioRoutingMode,
     DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides, PreferencesStore,
-    ReplayPreferences,
+    ReplayPreferences, WindowPlacement,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -218,9 +218,24 @@ pub struct InMemoryPreferencesStore {
     audio_routing_mode: Mutex<Option<AudioRoutingMode>>,
     display: Mutex<Option<DisplaySettings>>,
     hotkeys: Mutex<HotkeyOverrides>,
+    window: Mutex<Option<WindowPlacement>>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
+    fn window_placement(&self) -> Result<Option<WindowPlacement>, ApplicationError> {
+        Ok(self.window.lock().map_err(|_| poisoned())?.clone())
+    }
+
+    fn save_window_placement(&self, placement: &WindowPlacement) -> Result<(), ApplicationError> {
+        if !placement.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the window's place or size is out of bounds".into(),
+            ));
+        }
+        *self.window.lock().map_err(|_| poisoned())? = Some(placement.clone());
+        Ok(())
+    }
+
     fn hotkey_overrides(&self) -> Result<HotkeyOverrides, ApplicationError> {
         Ok(self.hotkeys.lock().map_err(|_| poisoned())?.clone())
     }
@@ -1196,6 +1211,34 @@ mod tests {
                 partial: false,
             }),
             refused
+        );
+    }
+
+    #[test]
+    fn the_preferences_keep_the_window_placement_and_refuse_one_out_of_bounds() {
+        use crate::ports::preferences::WindowPlacement;
+
+        let store = InMemoryPreferencesStore::default();
+        assert_eq!(store.window_placement().unwrap(), None);
+        let placement = WindowPlacement {
+            x: 2_560,
+            y: 40,
+            width: 1_280,
+            height: 800,
+            maximized: true,
+            display: Some("display-2".to_owned()),
+        };
+        store.save_window_placement(&placement).unwrap();
+        assert_eq!(store.window_placement().unwrap(), Some(placement.clone()));
+        let bad = WindowPlacement {
+            width: 0,
+            ..placement.clone()
+        };
+        assert!(store.save_window_placement(&bad).is_err());
+        assert_eq!(
+            store.window_placement().unwrap(),
+            Some(placement),
+            "unchanged"
         );
     }
 
