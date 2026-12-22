@@ -39,8 +39,8 @@ Each check runs its cases on a worker thread:
 - a **panic** fails the test with the check's name, the seed, the case
   number, the panic message and the input in hexadecimal (its first
   4096 bytes);
-- a check that does not finish within the time limit (300 s by default)
-  fails as a **hang**, with the input being parsed at that moment;
+- a case that does not return within the time limit (60 s by default)
+  fails as a **hang**, with its input;
 - where `alloc::bounded` wraps the parse, holding more than the cap fails
   the case as **unbounded allocation**.
 
@@ -57,17 +57,21 @@ does not show that no input can.
 | Matroska remux planner `plan_matroska_remux` | same | same | same |
 | Recovery journal reader `read_journal` | `openrecord-recovery`, `--test fuzz_recovery` | journals of real recordings, the version 1 and 2 fixtures | no panic or hang; at most 8 × input + 1 MiB; half the cases change one record's JSON and write its CRC-32 again |
 | Recovery scan, repair (both extents) and validation | same | fragmented MP4, multitrack MP4 and Matroska recordings with their journals | no panic or hang; at most 64 MiB; the scan leaves the folder unchanged |
+| Recovery dismissal markers | `openrecord-recovery`, `--lib fuzz` | markers this crate writes | no panic or hang; most cases write the CRC-32 again; what reads writes back the same |
 | Preferences, scene collection, imported scene file, audio routing, routing presets, effect presets, destinations, workspace, upload settings, OAuth providers file, settings archive | `openrecord-storage`, `--test fuzz_stored_files` | every format version in `crates/storage/tests/fixtures/upgrade`, files today's code writes | opened through the app's adapter: loads, set aside or refused; what loads is saved again; no panic or hang; at most 64 MiB |
 | RTMP chunk stream read as the connection reads it (pieces, Set Chunk Size, Abort) | `openrecord-streaming`, `--lib fuzz` | a server's answers to a connect, written with the crate's chunk and AMF0 writers | no panic or hang (the reader's own caps: 64 chunk streams, 1 MiB per message) |
 | RTMP server messages `message::parse`; AMF0 `Decoder` | same | the same messages; `_result`, `onStatus` | no panic or hang; 100 000 nested objects or arrays and lying array counts refused |
+| Server URLs `Endpoint::parse` | same | RTMP and RTMPS URLs with ports, IPv6, paths and queries | no panic or hang |
+| The platform APIs' own JSON reader (`provider_metadata/json.rs`) | same | replies shaped as YouTube and Twitch send them | no panic or hang; 100 000 nested arrays refused; every string the writer escapes reads back as itself |
 | H.264 and HEVC packet and record parsers (`nal`); AV1 packets and records (`av1`) | same | Annex B and length-prefixed access units, an `avcC`, AV1 temporal units and an `av1C` | no panic or hang; runs stay inside the input |
 | Plugin package manifest `manifest::decode` | `openrecord-plugins`, `--test fuzz_plugin_input` | the two manifests of ADR-0064 | no panic or hang; at most 16 × the manifest limit |
 | Plugin protocol frames, both directions (`read_frame`) | same | streams of every protocol 1 message | no panic or hang; at most 4 × the frame limit; a frame announcing 4 GiB refused from its header |
 | WAV header `read_format` and `decode` | `openrecord-audio`, `--test fuzz_wav` | every sample type, plain and extensible, with a skipped chunk | no panic or hang; at most 1 MiB |
+| AAC `AudioSpecificConfig` `asc::parse` | `openrecord-audio-codecs`, `--test fuzz_asc` | AAC-LC records, an explicit frequency, an escaped object type | no panic or hang |
 | Image file loader (PNG, JPEG, BMP, GIF, WebP) | `openrecord-capture`, `--test fuzz_image_files` | a small picture in each format | no panic or hang; at most the limit the loader gives the decoder (4 bytes × 100 million pixels + 1 MiB) + 16 MiB |
 | GitHub release list, `SHA256SUMS.txt` | `openrecord-updates`, `--lib fuzz_the` | answers shaped as GitHub and `sha256sum` write them | no panic or hang |
 | OAuth callback query, token endpoint answers | `openrecord-updates`, `--lib fuzz_callback` and `fuzz_token` | callbacks with escapes, an error, a doubled code; token answers of several platforms | no panic or hang |
-| OAuth loopback listener, real socket on `127.0.0.1` | `openrecord-updates`, `--lib fuzz_requests` | a browser's callback request | every request answered; no panic, no time-out |
+| OAuth loopback listener, real socket on `127.0.0.1` | `openrecord-updates`, `--lib fuzz_requests` | a browser's callback request | every request gets an `HTTP/1.1` answer; no panic, no time-out |
 | Virtual camera frame ring, both sides | `openrecord-virtual-camera`, `--test fuzz_frame_ring` | a ring after a request and two frames | header and slot header words set to bounding values; no panic or hang |
 | File name templates and rendered names, plugin identifiers and versions, `Version`, Instant Delay entries, language codes | `openrecord-domain`, `--test fuzz_text_parsers` | typical and edge values | no panic or hang; every rendered name has no character a file name cannot hold, no leading or trailing space or dot, at most 255 bytes |
 
@@ -79,7 +83,12 @@ does not show that no input can.
   asking for 2^32 - 1 samples made it allocate gigabytes (1.6 GB held by
   the case found). The planner now refuses a run of more samples than
   the file has bytes before reading any (`610fec53`, regression test
-  `a_track_run_of_more_samples_than_the_file_has_bytes_is_refused`).
+  `a_track_run_of_more_samples_than_the_file_has_bytes_is_refused`). The
+  same input was then given to the other readers of fragmented MP4: the
+  scanner holds at most 16 times the file and 1 MiB, and the recovery
+  scan, repair and validation at most 16 MiB
+  (`a_track_run_announcing_2_32_samples_is_bounded_in_every_reader`,
+  `a_track_run_announcing_2_32_samples_is_bounded_in_recovery`).
 - **Not changed, for a decision:** the image file loader lets the decoder
   allocate up to its limit of 4 bytes for each of 100 million pixels
   (ADR-0028). A damaged file can claim a large picture with almost no
@@ -98,7 +107,7 @@ three environment variables:
 |---|---|---|
 | `OPENRECORD_FUZZ_ITERATIONS` | per check, 150 to 20 000 | random cases of every check in the run |
 | `OPENRECORD_FUZZ_SEED` | a fixed seed | the run's seed, decimal or `0x` hexadecimal |
-| `OPENRECORD_FUZZ_TIMEOUT_SECS` | 300 | the time limit of one check |
+| `OPENRECORD_FUZZ_TIMEOUT_SECS` | 60 | the time limit of one case |
 
 Name a test target or filter, as the table says: the capture,
 compositor, GPU and desktop crates have tests that use a GPU and must not
@@ -125,7 +134,9 @@ made while this page was written, beyond the defaults: 30 000 cases per
 check of the media readers (which found the bug above), 3 000 recovery
 scans and 100 000 journals per check, 5 000 stored files per kind,
 300 000 RTMP and packet cases per check, 100 000 plugin and update
-cases per check, 1 500 loopback listener requests, 1 000 000 WAV files, 6 000 image files, 100 000 rings
+cases per check, 1 500 loopback listener requests, 1 000 000 WAV files
+and AAC records, 500 000 dismissal markers, 300 000 server URLs and
+platform replies, 6 000 image files, 100 000 rings
 and 500 000 text cases per check, with no failure.
 
 To keep a failure, copy the input the test printed into a test of the
@@ -137,6 +148,7 @@ fix the parser, and commit both together.
 
 - **SRT**: the workspace has no SRT packet parser; SRT is only a
   destination protocol name so far.
+- **FLV**: the workspace only writes FLV tag bodies; it reads none.
 - **RTMP handshake and the connection end to end**: the chunk reader,
   messages and AMF0 are checked in-process; the handshake bytes read by
   `link.rs` and a whole session against a hostile server over loopback
@@ -144,10 +156,23 @@ fix the parser, and commit both together.
 - **Chat providers**: the Twitch IRC and EventSub parsers
   (`crates/streaming/src/chat/`) were being written by another lane when
   these tests were; they have no randomized test here.
+- **Settings applied at the next start**: `apply_pending` with a damaged
+  pending file or archive; only the check made before an import is
+  scheduled (`check_import`) is covered.
+- **Image sequences and stingers**: `ImageSequenceLoader`, the stinger
+  folder and the compositor's stinger loader decode with the same
+  `image` crate as the image file loader, through their own code, which
+  these tests do not drive.
+- **Codec configuration records given to the muxer** (`avcC`, `hvcC`,
+  `av1C`): they come from this app's encoders, and only reach these tests
+  inside recordings the muxer wrote.
+- **The virtual camera's Linux path** (`v4l2_abi`, `loopback`, `worker`):
+  not driven; the tests run on Windows.
 - **Media Foundation readers**: video file sources and the AAC decoder go
   through Windows' own parsers, which these tests do not drive.
-- **Recovery dismissal markers and the packet store's records**: their
-  decoders are crate-internal and not reached by the tests above.
+- **The packet store's records** (`openrecord-application`): the crate
+  held other lanes' unfinished work while these tests were written, and
+  its records were left out.
 - **Coverage**: no coverage is measured; nothing says how much of each
   parser the random cases reach.
 
