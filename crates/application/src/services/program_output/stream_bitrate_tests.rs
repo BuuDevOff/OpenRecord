@@ -1,0 +1,284 @@
+//! The stream's bitrate lowered and raised while it runs (ADR-0220), over
+//! fake ports: a recording that shares the encoder is never lowered
+//! without leave, and one that joins a lowered stream starts at the
+//! configured bitrate.
+
+use std::sync::atomic::{AtomicBool, AtomicI64};
+use std::sync::Arc;
+use std::time::Duration;
+
+use openrecord_domain::ids::DestinationId;
+use openrecord_domain::platform::PlatformId;
+use openrecord_domain::stream::Protocol;
+
+use super::fakes::{fake_rate, streaming, wait_until, FakeLauncher, KeepingMuxing, LaneTransport};
+use super::*;
+use crate::ports::destinations::Secret;
+use crate::ports::encoding::VideoCodec;
+use crate::services::adaptive_policy::StreamRateControl;
+use crate::services::destinations::{PublishTarget, ResolvedTarget};
+use crate::services::streaming::StreamingService;
+
+const CONFIGURED: u32 = 4_500;
+
+fn target() -> ResolvedTarget {
+    let id = DestinationId::from_raw(1);
+    (
+        id,
+        Ok(PublishTarget {
+            destination: id,
+            platform: PlatformId::custom(),
+            protocol: Protocol::Rtmp,
+            server_url: "rtmp://127.0.0.1/live".into(),
+            stream_key: Some(Secret::new("test-key")),
+            srt_passphrase: None,
+        }),
+    )
+}
+
+struct Rig {
+    launcher: Arc<FakeLauncher>,
+    muxing: Arc<KeepingMuxing>,
+    outputs: ProgramOutputs,
+    service: StreamingService,
+}
+
+impl Rig {
+    fn over(launcher: FakeLauncher) -> Self {
+        let launcher = Arc::new(launcher);
+        let muxing = Arc::new(KeepingMuxing::default());
+        let outputs = ProgramOutputs::new(
+            Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
+            Arc::clone(&muxing) as Arc<dyn MuxingPort>,
+        );
+        Self {
+            launcher,
+            muxing,
+            outputs,
+            service: streaming(Arc::new(LaneTransport::default())),
+        }
+    }
+
+    fn new() -> Self {
+        Self::over(FakeLauncher::new(VideoCodec::H264))
+    }
+
+    fn record(&self) -> Result<RecordingClock, OutputError> {
+        self.outputs.start_recording(RecordingTarget {
+            container: Container::FMp4,
+            sync_policy: SyncPolicy::Never,
+            output: RecordingOutput {
+                sink: Box::new(Vec::<u8>::new()),
+                journal: None,
+            },
+        })
+    }
+
+    fn go_live(&self) {
+        self.outputs
+            .start_stream(Some(CONFIGURED), |layout| {
+                self.service.start(vec![target()], layout)
+            })
+            .expect("the stream starts");
+    }
+
+    /// Run `action` while frames are fed one at a time, as a capture
+    /// delivers them, so that a rate switch it waits for meets a frame.
+    fn while_feeding<T>(&self, action: impl FnOnce() -> T) -> T {
+        let done = AtomicBool::new(false);
+        let fed = AtomicI64::new(0);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    if self.launcher.capture.feed(1) == 1 {
+                        fed.fetch_add(1, Ordering::SeqCst);
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+            let result = action();
+            done.store(true, Ordering::SeqCst);
+            result
+        })
+    }
+
+    fn modes(&self) -> Vec<RateControlMode> {
+        self.launcher
+            .encoding
+            .switched()
+            .into_iter()
+            .map(|switched| switched.mode)
+            .collect()
+    }
+}
+
+fn cbr(kbps: u32) -> RateControlMode {
+    fake_rate(ProgramRate::Stream {
+        max_kbps: Some(kbps),
+    })
+}
+
+#[test]
+fn a_stream_alone_is_lowered_within_its_bitrate_and_raised_back() {
+    let rig = Rig::new();
+    assert_eq!(rig.outputs.stream_bitrate(), None);
+    assert_eq!(
+        rig.outputs.set_stream_percent(70, false),
+        Err(StreamBitrateError::NotStreaming)
+    );
+    rig.go_live();
+    assert_eq!(
+        rig.outputs.stream_bitrate(),
+        Some(StreamBitrate {
+            configured_kbps: CONFIGURED,
+            current_kbps: CONFIGURED,
+        })
+    );
+    let lowered = rig
+        .while_feeding(|| rig.outputs.set_stream_percent(70, false))
+        .expect("the stream is lowered");
+    assert_eq!(lowered.current_kbps, 3_150);
+    assert_eq!(rig.modes(), [cbr(3_150)]);
+    assert_eq!(rig.outputs.stream_bitrate(), Some(lowered));
+
+    // Asking for more than the configured bitrate gives the configured
+    // one, never more.
+    let raised = rig
+        .while_feeding(|| rig.outputs.set_stream_percent(u8::MAX, false))
+        .expect("the stream is raised");
+    assert_eq!(raised.current_kbps, CONFIGURED);
+    assert_eq!(rig.modes(), [cbr(3_150), cbr(CONFIGURED)]);
+    // The same share again switches nothing.
+    assert_eq!(rig.outputs.set_stream_percent(100, false), Ok(raised));
+    assert_eq!(rig.modes().len(), 2);
+    rig.outputs.stop_stream().expect("the stream stops");
+}
+
+#[test]
+fn without_leave_a_stream_shared_with_a_recording_is_never_lowered() {
+    let rig = Rig::new();
+    rig.record().expect("the recording starts");
+    rig.while_feeding(|| rig.go_live());
+    let joined = rig.modes();
+    assert_eq!(joined, [cbr(CONFIGURED)], "the stream's own switch");
+    for percent in [99, 85, 50, 25, 1, 0] {
+        assert_eq!(
+            rig.outputs.set_stream_percent(percent, false),
+            Err(StreamBitrateError::RecordingShares)
+        );
+        assert_eq!(
+            StreamRateControl::set_stream_percent(&rig.outputs, percent, false),
+            Err(StreamBitrateError::RecordingShares.to_string())
+        );
+    }
+    rig.launcher.capture.feed(10);
+    assert_eq!(rig.modes(), joined, "the encoder was never switched");
+    assert_eq!(
+        rig.outputs
+            .stream_bitrate()
+            .map(|bitrate| bitrate.current_kbps),
+        Some(CONFIGURED)
+    );
+    rig.outputs.stop_stream().expect("the stream stops");
+    rig.outputs.stop_recording().expect("the recording stops");
+}
+
+#[test]
+fn a_recording_that_joins_a_lowered_stream_starts_at_the_configured_bitrate() {
+    let rig = Rig::new();
+    rig.go_live();
+    rig.while_feeding(|| rig.outputs.set_stream_percent(55, false))
+        .expect("the stream is lowered");
+    assert_eq!(rig.modes(), [cbr(2_475)]);
+
+    rig.while_feeding(|| rig.record())
+        .expect("the recording starts");
+    // The start waited for the encoder to switch back before the
+    // recording was attached: the switch is there as soon as it returns.
+    let switched = rig.modes();
+    assert_eq!(switched, [cbr(2_475), cbr(CONFIGURED)]);
+    assert_eq!(
+        rig.outputs
+            .stream_bitrate()
+            .map(|bitrate| bitrate.current_kbps),
+        Some(CONFIGURED)
+    );
+    rig.launcher.capture.feed(40);
+    wait_until("recorded packets", || rig.muxing.len(0) > 0);
+    assert_eq!(rig.modes(), switched, "no switch while it records");
+    rig.outputs.stop_recording().expect("the recording stops");
+    rig.outputs.stop_stream().expect("the stream stops");
+}
+
+#[test]
+fn with_leave_the_recording_follows_the_lowered_stream() {
+    let rig = Rig::new();
+    rig.go_live();
+    rig.while_feeding(|| rig.outputs.set_stream_percent(85, true))
+        .expect("the stream is lowered");
+    rig.while_feeding(|| rig.record())
+        .expect("the recording starts");
+    assert_eq!(
+        rig.modes(),
+        [cbr(3_825)],
+        "no switch back: the user allowed it"
+    );
+    let lowered = rig
+        .while_feeding(|| rig.outputs.set_stream_percent(70, true))
+        .expect("lowered with the recording");
+    assert_eq!(lowered.current_kbps, 3_150);
+    rig.outputs.stop_recording().expect("the recording stops");
+    rig.outputs.stop_stream().expect("the stream stops");
+}
+
+#[test]
+fn a_new_stream_starts_at_its_configured_bitrate() {
+    let rig = Rig::new();
+    rig.go_live();
+    rig.while_feeding(|| rig.outputs.set_stream_percent(50, false))
+        .expect("the stream is lowered");
+    rig.outputs.stop_stream().expect("the stream stops");
+    assert_eq!(rig.outputs.stream_bitrate(), None);
+    rig.go_live();
+    assert_eq!(
+        rig.outputs.stream_bitrate(),
+        Some(StreamBitrate {
+            configured_kbps: CONFIGURED,
+            current_kbps: CONFIGURED,
+        })
+    );
+    rig.outputs.stop_stream().expect("the stream stops");
+}
+
+#[test]
+fn an_encoder_that_cannot_switch_keeps_its_bitrate() {
+    let mut launcher = FakeLauncher::new(VideoCodec::H264);
+    launcher.switches = false;
+    let rig = Rig::over(launcher);
+    rig.go_live();
+    assert_eq!(
+        rig.outputs.set_stream_percent(70, false),
+        Err(StreamBitrateError::CannotSwitch)
+    );
+    assert_eq!(rig.modes(), Vec::<RateControlMode>::new());
+    rig.outputs.stop_stream().expect("the stream stops");
+
+    let rig = Rig::new();
+    rig.launcher
+        .encoding
+        .refuse_switch
+        .store(true, Ordering::SeqCst);
+    rig.go_live();
+    let refused = rig.while_feeding(|| rig.outputs.set_stream_percent(70, false));
+    assert!(
+        matches!(refused, Err(StreamBitrateError::Switch(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        rig.outputs
+            .stream_bitrate()
+            .map(|bitrate| bitrate.current_kbps),
+        Some(CONFIGURED)
+    );
+    rig.outputs.stop_stream().expect("the stream stops");
+}

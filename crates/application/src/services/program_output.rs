@@ -1637,6 +1637,9 @@ struct Outputs {
     /// along a recording or a stream and never starts or keeps a
     /// pipeline on its own.
     replay: Option<Arc<ReplayBuffer>>,
+    /// Set while the stream is sent below its configured bitrate
+    /// (ADR-0220).
+    lowered: Option<LoweredStream>,
 }
 
 /// One program pipeline shared by a recording and a stream; see the
@@ -1878,6 +1881,7 @@ impl ProgramOutputs {
             return None;
         }
         outputs.rate = None;
+        outputs.lowered = None;
         outputs.pipeline.take().map(ProgramPipeline::stop)
     }
 
@@ -1955,6 +1959,7 @@ impl ProgramOutputs {
         if outputs.recording.is_some() {
             return Err(OutputError::AlreadyRecording);
         }
+        self.restore_before_recording(&mut outputs)?;
         let attached = self.attach_recording(&mut outputs, target, split, tracks);
         if attached.is_err() {
             if let Some(report) = Self::stop_idle_pipeline(&mut outputs) {
@@ -2319,6 +2324,7 @@ impl ProgramOutputs {
         let mut outputs = lock(&self.outputs);
         let session = outputs.stream.take().ok_or(OutputError::NotStreaming)?;
         let watch = outputs.stream_watch.take();
+        outputs.lowered = None;
         let lost = outputs
             .pipeline
             .as_ref()
@@ -2358,6 +2364,10 @@ mod stream_branch;
 pub use stream_branch::StreamHealth;
 use stream_branch::{StreamBranch, StreamWatch};
 
+mod stream_bitrate;
+use stream_bitrate::LoweredStream;
+pub use stream_bitrate::{StreamBitrate, StreamBitrateError};
+
 #[cfg(test)]
 mod chosen_tracks_tests;
 #[cfg(test)]
@@ -2374,6 +2384,8 @@ mod replay_tests;
 mod shared_audio_tests;
 #[cfg(test)]
 mod split_tests;
+#[cfg(test)]
+mod stream_bitrate_tests;
 #[cfg(test)]
 mod stream_timestamps_tests;
 #[cfg(test)]
