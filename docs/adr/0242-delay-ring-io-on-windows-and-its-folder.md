@@ -92,7 +92,10 @@ the per-user cache), with the free space on its volume, read on the
 nearest folder that exists while the folder is not made yet. A folder
 the user picks is checked (made, a file written and deleted) before it
 is saved; choosing the default keeps no path. A running delay keeps its
-file; the next activation uses the new folder.
+file; the next activation uses the new folder. The Instant Delay page of
+Settings has a section for it (`UiServices::delay_folder`): the path,
+where it comes from, the free space on its drive in whole gigabytes,
+Choose folder and Use default, in English and French.
 
 At start-up, before any delay starts, the composition root calls
 `FsDelayRing::clear_stale_at_start(&ring_folders(chosen))`: the chosen
@@ -128,13 +131,18 @@ Preferences: a version 18 file reads without a folder and keeps the
 rest, the folder round-trips, a relative one is refused or makes the
 file corrupt; the upgrade test reads every version. Application: the
 service's default, choice, refused folder, default chosen by hand, free
-space read above a folder not made yet, and no cache folder.
+space read above a folder not made yet, and no cache folder. UI: the
+section's state (one call at a time, which buttons can be pressed, a
+refused folder said while the shown one stays), its sentences in English
+and French, and the page reading the port once and going back to the
+default in GPUI's test window.
 
 Not verified: the real `RingFile` and packet store under the benchmark
 (the harness repeats their I/O); frame times of the app or a game; an
 idle machine (other builds shared it); overlapped I/O; a low priority on
 a cached handle or without competition; a volume that actually refuses
-unbuffered writes (simulated through the probe); the Settings row and
-the composition root's wiring; a folder changed while a ring is live
+unbuffered writes (simulated through the probe); the section on a real
+screen and through the real folder dialog; the composition root's
+wiring; a folder changed while a ring is live
 followed by a crash (the old folder is then not swept unless it is the
 default).
