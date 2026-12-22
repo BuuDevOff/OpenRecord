@@ -453,7 +453,11 @@ fn rig_with(program: TestProgram, muxing: Arc<dyn MuxingPort>) -> Rig {
 /// readers of the tests crate; checks the file's own type too.
 fn frames_read_back(data: &[u8], container: RecordingContainer) -> u64 {
     match container {
-        RecordingContainer::FragmentedMp4 => {
+        // Classic MP4 and MOV are fragmented until the finish of the
+        // composition root (ADR-0264), which these launchers do not run.
+        RecordingContainer::FragmentedMp4
+        | RecordingContainer::ClassicMp4
+        | RecordingContainer::Mov => {
             let movie = fmp4::read(data).expect("a readable fragmented MP4");
             assert_eq!(movie.tracks.len(), 1, "the picture only");
             assert_eq!(&movie.tracks[0].handler, b"vide");
@@ -584,7 +588,7 @@ fn each_recording_container_is_written_on_the_program_and_reads_back() {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let rig = rig(TestProgram::new(&clock));
     for container in RecordingContainer::ALL {
-        let scratch = Scratch::new(&format!("container-{}", container.extension()));
+        let scratch = Scratch::new(&format!("container-{container:?}"));
         let path = scratch.0.join(format!("clip.{}", container.extension()));
         let run = rig
             .recorder
@@ -603,12 +607,15 @@ fn each_recording_container_is_written_on_the_program_and_reads_back() {
         let journal = read_journal(&std::fs::read(journal_path_for(&path)).unwrap()).unwrap();
         assert_eq!(
             journal.header.container,
-            journal_container(container.container())
+            journal_container(container.journaled())
         );
         assert!(journal.finalized.expect("a final record").durable);
         println!("{container}: {} frames, {} bytes", file.frames, file.bytes);
     }
-    assert_eq!(rig.program.launches.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        rig.program.launches.load(Ordering::SeqCst),
+        RecordingContainer::ALL.len()
+    );
     assert!(rig.own.asked.lock().unwrap().is_empty());
 }
 

@@ -1228,7 +1228,11 @@ fn recorder_in(
 /// with the readers of the tests crate; also checks the file's own type.
 fn frames_read_back(data: &[u8], container: RecordingContainer) -> u64 {
     match container {
-        RecordingContainer::FragmentedMp4 => {
+        // Classic MP4 and MOV are fragmented until the finish of the
+        // composition root (ADR-0264), which these launchers do not run.
+        RecordingContainer::FragmentedMp4
+        | RecordingContainer::ClassicMp4
+        | RecordingContainer::Mov => {
             let movie = fmp4::read(data).expect("a readable fragmented MP4");
             println!("{}", fmp4::describe(&movie));
             assert_eq!(movie.tracks.len(), 1, "the picture only");
@@ -1261,7 +1265,7 @@ fn frames_read_back(data: &[u8], container: RecordingContainer) -> u64 {
 #[test]
 fn each_recording_container_records_the_picture_and_reads_back() {
     for container in RecordingContainer::ALL {
-        let scratch = Scratch::new(&format!("container-{}", container.extension()));
+        let scratch = Scratch::new(&format!("container-{container:?}"));
         let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
         let recorder = recorder_in(
             AvLauncher::new(PatternVideo, None, clock),
@@ -1283,7 +1287,7 @@ fn each_recording_container_records_the_picture_and_reads_back() {
         let journal = read_journal(&std::fs::read(journal_path_for(&file.path)).unwrap()).unwrap();
         assert_eq!(
             journal.header.container,
-            journal_container(container.container())
+            journal_container(container.journaled())
         );
         let finalized = journal.finalized.expect("a final journal record");
         assert!(finalized.durable);

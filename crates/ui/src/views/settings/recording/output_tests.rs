@@ -426,6 +426,8 @@ fn every_output_choice_is_made_and_saved_from_the_keyboard() {
     let format = control(&view, &cx, CONTAINER_FOCUS);
     tab_to(&mut cx, &format, "the recording format");
     for (key, wanted) in [
+        ("right", RecordingContainer::ClassicMp4),
+        ("right", RecordingContainer::Mov),
         ("right", RecordingContainer::Matroska),
         ("right", RecordingContainer::WebM),
         ("home", RecordingContainer::FragmentedMp4),

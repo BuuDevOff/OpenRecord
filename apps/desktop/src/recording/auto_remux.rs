@@ -14,6 +14,9 @@
 //! split; only its first file is remuxed, since the later parts' names
 //! are not known here.
 //!
+//! A recording chosen as classic MP4 or MOV is classic once stopped
+//! (ADR-0264) and is not remuxed.
+//!
 //! At exit, [`RemuxJobs::cancel_on_exit`] cancels every remux still
 //! running and waits a bounded time for their threads: a cancelled remux
 //! removes what it began to write (the name it took and its `.partial`
@@ -183,9 +186,16 @@ impl AutoRemuxLauncher {
         self
     }
 
-    fn wrap(&self, inner: Box<dyn LaunchedRecording>) -> Box<dyn LaunchedRecording> {
+    /// `inner`, remuxed after its stop unless it is `finished` in place
+    /// as classic MP4 or MOV.
+    fn wrap(
+        &self,
+        inner: Box<dyn LaunchedRecording>,
+        finished: bool,
+    ) -> Box<dyn LaunchedRecording> {
         Box::new(Remuxed {
             inner,
+            finished,
             service: Arc::clone(&self.service),
             policy: Arc::clone(&self.policy),
             jobs: Arc::clone(&self.jobs),
@@ -201,7 +211,7 @@ impl RecordingLauncher for AutoRemuxLauncher {
     }
 
     fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        self.inner.launch(path).map(|run| self.wrap(run))
+        self.inner.launch(path).map(|run| self.wrap(run, false))
     }
 
     fn launch_in(
@@ -211,7 +221,7 @@ impl RecordingLauncher for AutoRemuxLauncher {
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
         self.inner
             .launch_in(path, container)
-            .map(|run| self.wrap(run))
+            .map(|run| self.wrap(run, container.finished_as().is_some()))
     }
 
     fn splits(&self) -> bool {
@@ -226,7 +236,7 @@ impl RecordingLauncher for AutoRemuxLauncher {
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
         self.inner
             .launch_split(path, container, split)
-            .map(|run| self.wrap(run))
+            .map(|run| self.wrap(run, container.finished_as().is_some()))
     }
 
     fn launch_selected(
@@ -238,13 +248,15 @@ impl RecordingLauncher for AutoRemuxLauncher {
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
         self.inner
             .launch_selected(path, container, split, choice)
-            .map(|run| self.wrap(run))
+            .map(|run| self.wrap(run, container.finished_as().is_some()))
     }
 }
 
 /// A recording remuxed after its stop when the policy says so.
 struct Remuxed {
     inner: Box<dyn LaunchedRecording>,
+    /// Finished in place as classic MP4 or MOV at its stop.
+    finished: bool,
     service: Arc<RemuxService>,
     policy: RemuxPolicy,
     jobs: Arc<RemuxJobs>,
@@ -280,6 +292,7 @@ impl LaunchedRecording for Remuxed {
     fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
         let Self {
             inner,
+            finished,
             service,
             policy,
             jobs,
@@ -289,6 +302,10 @@ impl LaunchedRecording for Remuxed {
         let file = inner.stop()?;
         let policy = policy();
         if policy == AutoRemux::Off {
+            return Ok(file);
+        }
+        if finished {
+            info!("the recording is classic MP4 or MOV already: it is not remuxed");
             return Ok(file);
         }
         if !file.complete {

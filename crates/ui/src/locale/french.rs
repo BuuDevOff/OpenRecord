@@ -309,8 +309,9 @@ const TABLE: &[(Key, &str)] = &[
     (Key::OutputContainerLabel, "Format d’enregistrement"),
     (
         Key::OutputContainerHelp,
-        "Le prochain enregistrement est écrit dans ce format. MP4, MKV et WebM gardent \
-         tous ce qui était écrit avant un plantage.",
+        "Le prochain enregistrement est écrit dans ce format. Chaque format garde ce qui \
+         était écrit avant un plantage\u{a0}; MP4 classique et MOV sont finalisés à \
+         l’arrêt de l’enregistrement.",
     ),
     (
         Key::OutputWebmHelp,

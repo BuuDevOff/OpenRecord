@@ -301,6 +301,12 @@ impl ReplaySaver {
         {
             warn!("the replay was finished in the room of its emergency reserve");
         }
+        // A replay saved as classic MP4 or MOV is written as fragmented MP4
+        // and finished in place (ADR-0264); a finish that fails leaves it
+        // fragmented, which players read too.
+        if let Some(flavor) = super::finish::flavor(container) {
+            super::finish::finish(&path, flavor);
+        }
         let bytes = fs::metadata(&path).map_or(summary.bytes_written, |meta| meta.len());
         info!(
             container = container.short_name(),

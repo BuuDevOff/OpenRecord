@@ -1118,8 +1118,10 @@ struct StoredReplay {
 }
 
 /// The names the recording containers are stored as (ADR-0123).
-const RECORDING_CONTAINERS: [(RecordingContainer, &str); 3] = [
+const RECORDING_CONTAINERS: [(RecordingContainer, &str); 5] = [
     (RecordingContainer::FragmentedMp4, "fragmented_mp4"),
+    (RecordingContainer::ClassicMp4, "classic_mp4"),
+    (RecordingContainer::Mov, "mov"),
     (RecordingContainer::Matroska, "matroska"),
     (RecordingContainer::WebM, "webm"),
 ];
@@ -2724,7 +2726,7 @@ mod tests {
     fn output_choices_that_are_not_valid_make_the_file_corrupt() {
         let cases = [
             r#""recording_container":"mp4""#,
-            r#""recording_container":"mov""#,
+            r#""recording_container":"quicktime""#,
             r#""recording_container":"Matroska""#,
             r#""recording_container":3"#,
             r#""replay_buffer":{"seconds":0,"max_mib":64}"#,

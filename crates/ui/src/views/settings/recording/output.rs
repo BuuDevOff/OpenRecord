@@ -491,7 +491,7 @@ impl SettingsView {
     ) -> Div {
         let labels: Vec<SharedString> = RecordingContainer::ALL
             .iter()
-            .map(|container| SharedString::new_static(container.short_name()))
+            .map(|container| SharedString::new_static(container.choice_name()))
             .collect();
         let selected = RecordingContainer::ALL
             .iter()

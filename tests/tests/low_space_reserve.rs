@@ -336,11 +336,7 @@ impl RecordingLauncher for MuxLauncher {
         path: &Path,
         container: RecordingContainer,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        let container = match container {
-            RecordingContainer::FragmentedMp4 => Container::FMp4,
-            RecordingContainer::Matroska => Container::Mkv,
-            RecordingContainer::WebM => Container::WebM,
-        };
+        let container = container.container();
         let failed = |error: io::Error| LaunchError::Failed(error.to_string());
         let file = create_recording_file(path).map_err(failed)?;
         // As `create_journal_file` makes it, on a volume that fills up.

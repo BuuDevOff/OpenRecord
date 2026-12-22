@@ -354,7 +354,7 @@ pub fn recorded_file(
 /// failure has. The full reason, with what to use instead, is logged.
 #[must_use]
 pub fn container_refusal(refused: &Incompatibility) -> String {
-    let container = RecordingContainer::try_from(refused.container)
+    let container = RecordingContainer::ending_in(refused.container)
         .map_or(refused.container.name(), RecordingContainer::short_name);
     let what = match refused.codec {
         Codec::Video(_) => "video",
@@ -848,9 +848,9 @@ mod tests {
                 refusals += 1;
             }
         }
-        // fMP4: VP8, VP9, Opus, FLAC, PCM; MKV: none; WebM: H.264, HEVC,
-        // AAC, FLAC, PCM.
-        assert_eq!(refusals, 10);
+        // fMP4, classic MP4 and MOV: VP8, VP9, Opus, FLAC, PCM; MKV:
+        // none; WebM: H.264, HEVC, AAC, FLAC, PCM.
+        assert_eq!(refusals, 20);
         let refused = RecordingContainer::WebM
             .check(VideoCodec::Av1, &[AudioCodec::Aac])
             .unwrap_err();

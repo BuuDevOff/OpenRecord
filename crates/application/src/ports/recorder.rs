@@ -249,9 +249,10 @@ pub trait RecordingLauncher: Send + Sync {
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
         match container {
             RecordingContainer::FragmentedMp4 => self.launch(path),
-            RecordingContainer::Matroska | RecordingContainer::WebM => {
-                Err(LaunchError::Failed(ONLY_FRAGMENTED_MP4.to_owned()))
-            }
+            RecordingContainer::ClassicMp4
+            | RecordingContainer::Mov
+            | RecordingContainer::Matroska
+            | RecordingContainer::WebM => Err(LaunchError::Failed(ONLY_FRAGMENTED_MP4.to_owned())),
         }
     }
 

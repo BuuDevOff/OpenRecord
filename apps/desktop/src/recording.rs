@@ -38,6 +38,7 @@
 
 mod auto_remux;
 mod conditions;
+mod finish;
 #[cfg(windows)]
 mod launch;
 #[cfg(all(test, windows))]
@@ -618,6 +619,9 @@ fn auto_remux_with(
             AutoRemux::Off
         }
     };
+    // Classic MP4 and MOV recordings are finished in place at their stop
+    // (ADR-0264), before the automatic remux looks at them.
+    let inner = Arc::new(finish::FinishingLauncher::new(inner));
     let launcher = auto_remux::AutoRemuxLauncher::new(inner, Arc::new(service), Arc::new(policy));
     let jobs = launcher.jobs();
     (Arc::new(launcher), jobs)

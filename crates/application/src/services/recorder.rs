@@ -1156,6 +1156,8 @@ mod tests {
     fn the_folders_container_names_the_extension_and_is_asked_of_the_launcher() {
         let names = [
             "Open Record 2026-03-07 09-05-01.mp4",
+            "Open Record 2026-03-07 09-05-01.mp4",
+            "Open Record 2026-03-07 09-05-01.mov",
             "Open Record 2026-03-07 09-05-01.mkv",
             "Open Record 2026-03-07 09-05-01.webm",
         ];
@@ -1164,7 +1166,7 @@ mod tests {
             // The name of the same second in another container is free.
             inner.taken.insert(named(&format!(
                 "Open Record 2026-03-07 09-05-01.{}",
-                if container == RecordingContainer::FragmentedMp4 {
+                if container.extension() == "mp4" {
                     "mkv"
                 } else {
                     "mp4"

@@ -304,7 +304,7 @@ impl<V: VideoSide> AvLauncher<V> {
         }
         parts.plan.container = container.container();
         let mut created = Created::default();
-        let output = create_output_in(path, session, container.container(), &mut created)
+        let output = create_output_in(path, session, container.journaled(), &mut created)
             .map_err(Attempt::Launch)?;
         #[cfg(test)]
         let output = match &self.volume {
@@ -354,7 +354,7 @@ impl<V: VideoSide> AvLauncher<V> {
         split: &SplitRequest,
     ) -> SplitPlan {
         let valve = self.valve.clone();
-        let parts_in = container.container();
+        let parts_in = container.journaled();
         let parts = PartFiles::new(path, move |part: &Path| {
             let output = create_part(part, session, parts_in)?;
             Ok(match &valve {

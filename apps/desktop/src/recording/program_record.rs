@@ -349,7 +349,7 @@ impl ProgramRecorder {
         let mut created = Created::default();
         let output = match container {
             RecordingContainer::FragmentedMp4 => create_output(path, session, &mut created)?,
-            other => create_output_in(path, session, other.container(), &mut created)?,
+            other => create_output_in(path, session, other.journaled(), &mut created)?,
         };
         #[cfg(test)]
         let output = match &self.volume {
@@ -370,7 +370,7 @@ impl ProgramRecorder {
                  limits,
                  before_part,
              }| {
-                let parts_in = container.container();
+                let parts_in = container.journaled();
                 let valve = self.valve.clone();
                 #[cfg(test)]
                 let volume = self.volume.clone();

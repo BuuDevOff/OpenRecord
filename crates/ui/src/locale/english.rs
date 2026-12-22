@@ -258,8 +258,8 @@ const TABLE: &[(Key, &str)] = &[
     (Key::OutputContainerLabel, "Recording format"),
     (
         Key::OutputContainerHelp,
-        "The next recording is written in this format. MP4, MKV and WebM all keep what \
-         was written before a crash.",
+        "The next recording is written in this format. Every format keeps what was \
+         written before a crash; Classic MP4 and MOV are finished when the recording stops.",
     ),
     (
         Key::OutputWebmHelp,

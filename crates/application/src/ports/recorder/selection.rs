@@ -217,8 +217,8 @@ impl std::error::Error for SelectionProblem {}
 
 /// The short name of the refusing container.
 fn short_name(refused: &Incompatibility) -> &'static str {
-    RecordingContainer::try_from(refused.container)
-        .map_or_else(|_| refused.container.name(), RecordingContainer::short_name)
+    RecordingContainer::ending_in(refused.container)
+        .map_or_else(|| refused.container.name(), RecordingContainer::short_name)
 }
 
 /// The canvases of `set` that `choice` records, in file order: for each
