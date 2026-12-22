@@ -20,6 +20,7 @@ use super::model::{self, can_group, group_to_ungroup, item_step, nest_choices};
 use super::slideshow_settings::SlideshowEdit;
 use super::source_settings::{settings_lines, CaptureLists, TextEdit};
 use super::video_file_settings::VideoFileEdit;
+use super::widget_settings::{AlertWidgetEdit, ChatWidgetEdit};
 use super::{Pane, ScenesRail};
 use crate::components::{
     menu_caption, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook,
@@ -29,6 +30,10 @@ use crate::tokens::px;
 
 /// Room kept between a menu and the window's edges.
 const WINDOW_MARGIN: f32 = 8.0;
+
+/// Tallest a menu is drawn: it fits the smallest window (600 px) with its
+/// margins, and scrolls past that, as a widget's settings can.
+const MAX_MENU_HEIGHT: f32 = 560.0;
 /// Gap between a menu and the row or button it opens from.
 const OFFSET: f32 = 4.0;
 
@@ -116,6 +121,10 @@ pub(super) enum Command {
     ChooseVideoFile(SourceId),
     /// Change a setting of a video file source (ADR-0193).
     VideoFile(SourceId, VideoFileEdit),
+    /// Change a setting of a chat widget source (ADR-0232).
+    ChatWidget(SourceId, ChatWidgetEdit),
+    /// Change a setting of an alert widget source (ADR-0239).
+    AlertWidget(SourceId, AlertWidgetEdit),
     Arrange(SceneItemId, Arrangement),
     /// Open the collection listed at `usize`.
     SwitchCollection(usize),
@@ -616,6 +625,8 @@ impl ScenesRail {
         };
         let lines = self.menu_lines(kind);
         let mut panel = menu_panel("scene-rail-menu", label, palette)
+            .max_h(px(MAX_MENU_HEIGHT))
+            .overflow_y_scroll()
             .track_focus(&self.focus.menu)
             .key_context(keys::MENU_CONTEXT)
             .on_key_down(cx.listener(Self::on_menu_key))

@@ -29,7 +29,6 @@ use super::menus::{
     entry, entry_unless, first_available, hinted, Arrangement, Command, MenuKind, MenuLine,
 };
 use super::{Pane, ScenesRail};
-use crate::locale::{current, text, Key};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
 use crate::views::production::arrange;
@@ -214,13 +213,12 @@ pub(super) fn settings_lines(
         SourceKind::VideoFile(video) => {
             lines.extend(super::video_file_settings::video_file_lines(id, video));
         }
-        SourceKind::ChatWidget(_) => {
-            lines.push(MenuLine::Caption(
-                text(Key::ChatWidgetSettingsSaved, current()).to_owned(),
-            ));
+        SourceKind::ChatWidget(widget) => {
+            lines.extend(super::widget_settings::chat_widget_lines(id, widget));
         }
-        // Its editor comes with its strings in the catalog (ADR-0239).
-        SourceKind::AlertWidget(_) => {}
+        SourceKind::AlertWidget(widget) => {
+            lines.extend(super::widget_settings::alert_widget_lines(id, widget));
+        }
         SourceKind::VideoDevice { device, mode } => {
             lines.extend(device_lines(
                 id,
