@@ -4,9 +4,11 @@
 //!   repository with the GitHub REST API.
 //! - [`DownloadingInstaller`] downloads a release's installer, checks its
 //!   SHA-256 against the release's `SHA256SUMS.txt` and starts it.
+//! - [`oauth`] holds the platform sign-in's adapters (ADR-0189), here
+//!   because this crate already has the HTTPS client and *ring*.
 //!
 //! Requests send nothing that identifies the user: no token, no cookie,
-//! no version, a fixed user agent. Both adapters block on the network;
+//! no version, a fixed user agent. The adapters block on the network;
 //! the application calls them from a background executor.
 
 #![forbid(unsafe_code)]
@@ -15,6 +17,7 @@ mod checksums;
 mod github;
 mod http;
 mod installer;
+pub mod oauth;
 #[cfg(test)]
 mod test_server;
 
