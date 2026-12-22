@@ -563,6 +563,24 @@ pub(super) fn name(
 }
 
 impl MenuView {
+    /// What `entry` says in `language`, its shortcut, and for a colour
+    /// whether it is the one in use.
+    fn entry_look(
+        &self,
+        entry: Entry,
+        language: Language,
+    ) -> (&'static str, Option<&'static str>, Option<bool>) {
+        match entry {
+            Entry::Rename => (text(Key::LabelRename, language), Some("F2"), None),
+            Entry::Color(n) => (
+                text(SWATCHES[n].0, language),
+                None,
+                Some(self.current == Some(SWATCHES[n].1)),
+            ),
+            Entry::NoColor => (text(NO_COLOR, language), None, Some(self.current.is_none())),
+        }
+    }
+
     /// The menu, floating above the name over what is above the mixer.
     fn render(
         self,
@@ -607,15 +625,7 @@ impl MenuView {
             },
         ));
         for (number, entry) in entries(node).into_iter().enumerate() {
-            let (label, shortcut, current) = match entry {
-                Entry::Rename => (said(Key::LabelRename), Some("F2"), None),
-                Entry::Color(n) => (
-                    said(SWATCHES[n].0),
-                    None,
-                    Some(self.current == Some(SWATCHES[n].1)),
-                ),
-                Entry::NoColor => (said(NO_COLOR), None, Some(self.current.is_none())),
-            };
+            let (label, shortcut, current) = self.entry_look(entry, language);
             if number == 1 {
                 panel = panel
                     .child(menu_separator(palette))
