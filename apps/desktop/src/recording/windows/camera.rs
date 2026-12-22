@@ -31,13 +31,14 @@ use super::SceneSource;
 use crate::recording::plan::{CAPTURE_UNSUPPORTED, NO_CANVAS};
 
 /// `camera` fed with the active scene of `scene`, composed for it on the
-/// default adapter and stamped on `clock`.
+/// default adapter and stamped on `clock`. It is the camera port the UI
+/// drives; [`FedVirtualCamera::feed`] tells what its feed does.
 #[must_use]
 pub fn fed_camera(
     camera: Arc<dyn VirtualCameraPort>,
     scene: SceneSource,
     clock: Arc<dyn MediaClock>,
-) -> Arc<dyn VirtualCameraPort> {
+) -> Arc<FedVirtualCamera> {
     Arc::new(FedVirtualCamera::new(
         camera,
         camera_canvas(AdapterPreference::Default, scene, clock),
@@ -273,8 +274,10 @@ mod tests {
         assert_eq!(fed.status(), VirtualCameraStatus::Running);
         assert_eq!(fed.feed_format(), None);
         std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(fed.feed().status(), FeedStatus::Idle);
         fed.stop().unwrap();
         assert_eq!(fed.status(), VirtualCameraStatus::Ready);
+        assert_eq!(fed.feed().status(), FeedStatus::Stopped);
         assert!(camera.frames.lock().unwrap().is_empty());
     }
 
