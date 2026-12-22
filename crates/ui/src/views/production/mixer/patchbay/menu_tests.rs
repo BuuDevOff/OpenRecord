@@ -6,9 +6,11 @@
 use gpui::{px, Modifiers, MouseButton, MouseUpEvent, Pixels};
 use openrecord_domain::audio_routing::defaults::TRACK_COLORS;
 use openrecord_domain::audio_routing::node_editor::geometry::point;
-use openrecord_domain::audio_routing::node_editor::{snap_point, Item, Scene, Selection};
+use openrecord_domain::audio_routing::node_editor::{
+    snap_point, Item, Scene, Selection, GROUP_COLOR,
+};
 use openrecord_domain::audio_routing::{
-    BusId, ChannelLayout, NodeRef, Point, ProcessorKind, RoutingCommand,
+    BusId, ChannelLayout, GroupId, NodeRef, Point, ProcessorKind, Rgb, RoutingCommand,
 };
 
 use super::menu::{entry_at, highlight_step, lines, Keys, Line, MenuTarget};
@@ -123,8 +125,13 @@ fn the_node_menu_mutes_recolours_renames_groups_and_removes() {
     assert!(!rig.routing.draft().bus(bus).unwrap().strip.muted);
 
     // Recolour: kept in the routing document, and shown as current.
+    let first = rig.routing.draft().bus(bus).unwrap().color;
     right_click_on(&mut rig, at);
     choose(&mut rig, "Red");
+    assert_eq!(rig.routing.draft().bus(bus).unwrap().color, TRACK_COLORS[3]);
+    rig.key("ctrl-z");
+    assert_eq!(rig.routing.draft().bus(bus).unwrap().color, first);
+    rig.key("ctrl-y");
     assert_eq!(rig.routing.draft().bus(bus).unwrap().color, TRACK_COLORS[3]);
     right_click_on(&mut rig, at);
     assert!(entries(&rig).contains(&("Red".to_owned(), Some("Current".to_owned()), true)));
@@ -137,6 +144,10 @@ fn the_node_menu_mutes_recolours_renames_groups_and_removes() {
     rig.type_text("Effects");
     rig.key("enter");
     assert_eq!(rig.routing.draft().bus(bus).unwrap().name, "Effects");
+    rig.key("ctrl-z");
+    assert_eq!(rig.routing.draft().bus(bus).unwrap().name, "Aux");
+    rig.key("ctrl-y");
+    assert_eq!(rig.routing.draft().bus(bus).unwrap().name, "Effects");
 
     // Group: the selection in a new group.
     right_click_on(&mut rig, at);
@@ -144,6 +155,10 @@ fn the_node_menu_mutes_recolours_renames_groups_and_removes() {
     let groups = rig.routing.draft().editor.groups;
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].nodes, vec![node]);
+    rig.key("ctrl-z");
+    assert_eq!(rig.routing.draft().editor.groups.len(), 0);
+    rig.key("ctrl-y");
+    assert_eq!(rig.routing.draft().editor.groups.len(), 1);
 
     // The colour and the name come back after a restart.
     let repository = rig.repository.clone();
@@ -313,6 +328,10 @@ fn the_background_menu_adds_pastes_and_fits() {
         .find(|n| !known.contains(n))
         .expect("a new node");
     assert_eq!(rig.position(added), Some(snap_point(canvas)));
+    rig.key("ctrl-z");
+    assert_eq!(rig.routing.draft().nodes().count(), before);
+    rig.key("ctrl-y");
+    assert_eq!(rig.routing.draft().nodes().count(), before + 1);
 
     // Paste is offered once something was copied.
     let aux = NodeRef::Bus(aux(&rig));
@@ -322,6 +341,8 @@ fn the_background_menu_adds_pastes_and_fits() {
     right_click(&mut rig, empty);
     choose(&mut rig, "Paste");
     assert_eq!(rig.routing.draft().nodes().count(), before + 2);
+    rig.key("ctrl-z");
+    assert_eq!(rig.routing.draft().nodes().count(), before + 1);
 
     // Fit to view brings the graph back after a pan.
     for _ in 0..12 {
@@ -425,4 +446,96 @@ fn the_menu_closes_when_its_node_goes() {
     frames(&mut rig.cx, 2);
     assert_eq!(target(&rig), None);
     assert!(patchbay_focused(&mut rig));
+}
+
+/// The draft's groups: id, name, collapsed, colour.
+fn groups(rig: &Rig) -> Vec<(GroupId, String, bool, Rgb)> {
+    rig.routing
+        .draft()
+        .editor
+        .groups
+        .iter()
+        .map(|g| (g.id, g.name.clone(), g.collapsed, g.color))
+        .collect()
+}
+
+#[gpui::test]
+fn the_group_menu_collapses_recolours_renames_and_ungroups() {
+    let mut rig = open(document());
+    let bus = NodeRef::Bus(aux(&rig));
+    let at = centre_of(&rig, bus);
+    right_click_on(&mut rig, at);
+    choose(&mut rig, "Group");
+    let (group, name, _, color) = groups(&rig)[0].clone();
+    assert_eq!((name.as_str(), color), ("Group", GROUP_COLOR));
+    let header = rig
+        .view
+        .read_with(&rig.cx, |v, _| v.scene().frames()[0].header().center());
+
+    // On the frame's title band: the group's menu, its members selected.
+    right_click_on(&mut rig, header);
+    assert_eq!(target(&rig), Some(MenuTarget::Group(group)));
+    assert!(rig
+        .view
+        .read_with(&rig.cx, |v, _| v.selection().has_item(Item::Node(bus))));
+    let shown: Vec<String> = entries(&rig).into_iter().map(|e| e.0).collect();
+    assert_eq!(shown[..3], ["Rename…", "Collapse", "Ungroup"]);
+
+    // Collapse, one undo step.
+    choose(&mut rig, "Collapse");
+    assert!(groups(&rig)[0].2);
+    rig.key("ctrl-z");
+    assert!(!groups(&rig)[0].2);
+    rig.key("ctrl-y");
+    assert!(groups(&rig)[0].2);
+    // On the collapsed box: Expand.
+    let boxed = rig
+        .view
+        .read_with(&rig.cx, |v, _| {
+            v.scene().node(Item::Group(group)).map(|n| n.rect.center())
+        })
+        .expect("the group's box");
+    right_click_on(&mut rig, boxed);
+    assert_eq!(target(&rig), Some(MenuTarget::Group(group)));
+    choose(&mut rig, "Expand");
+    assert!(!groups(&rig)[0].2);
+
+    // Recolour, kept in the routing document.
+    right_click_on(&mut rig, header);
+    choose(&mut rig, "Green");
+    assert_eq!(groups(&rig)[0].3, TRACK_COLORS[1]);
+    rig.key("ctrl-z");
+    assert_eq!(groups(&rig)[0].3, GROUP_COLOR);
+    rig.key("ctrl-y");
+
+    // Rename.
+    right_click_on(&mut rig, header);
+    choose(&mut rig, "Rename…");
+    assert!(rig.prompt_open());
+    rig.type_text("Returns");
+    rig.key("enter");
+    assert_eq!(groups(&rig)[0].1, "Returns");
+    rig.key("ctrl-z");
+    assert_eq!(groups(&rig)[0].1, "Group");
+    rig.key("ctrl-y");
+
+    // Ungroup; the member stays.
+    right_click_on(&mut rig, header);
+    choose(&mut rig, "Ungroup");
+    assert_eq!(groups(&rig), Vec::new());
+    assert!(rig.routing.draft().contains(bus));
+    rig.key("ctrl-z");
+    assert_eq!(
+        groups(&rig),
+        vec![(group, "Returns".to_owned(), false, TRACK_COLORS[1])]
+    );
+
+    // Colour and name come back after a restart.
+    let repository = rig.repository.clone();
+    drop(rig);
+    let rig = reopen(repository);
+    assert_eq!(
+        groups(&rig),
+        vec![(group, "Returns".to_owned(), false, TRACK_COLORS[1])]
+    );
 }
