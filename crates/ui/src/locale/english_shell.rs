@@ -1,8 +1,8 @@
 //! The English table of the window's frame and the smaller views around
 //! it: the title bar, the Marketplace tab, the System section of
 //! Settings > Advanced, the Appearance page, the Canvases and tracks
-//! section of Settings > Recording, the shared menu and the text field
-//! (ADR-0207).
+//! section of Settings > Recording, the Devices panel of Settings >
+//! Audio, the shared menu and the text field (ADR-0207).
 
 use super::Key;
 
@@ -17,6 +17,10 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::SystemWarpAvailable,
     Key::SystemWarpUnavailable,
     Key::SystemWarpUnknown,
+    Key::AudioDevicesInputNotOpen,
+    Key::AudioDevicesFeedbackLoopback,
+    Key::AudioDevicesFeedbackSameDevice,
+    Key::AudioDevicesAnotherInput,
 ];
 
 /// The keys of the frame with their English text.
@@ -245,4 +249,39 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::TextInputHide, "Hide"),
     (Key::TextInputShowNamed, "Show {name}"),
     (Key::TextInputHideNamed, "Hide {name}"),
+    // Settings > Audio: the Devices panel.
+    (Key::AudioDevicesTitle, "Devices"),
+    (Key::AudioDevicesCaption, "Each input's device, the buffer it takes and how long its sound takes to reach the monitor."),
+    (Key::AudioDevicesReading, "Reading the audio devices…"),
+    (Key::AudioDevicesRefusedTitle, "Kept off the monitor"),
+    (Key::AudioDevicesStateOpening, "Opening"),
+    (Key::AudioDevicesStatePresent, "Connected"),
+    (Key::AudioDevicesStateReconnecting, "Reconnecting"),
+    (Key::AudioDevicesStateGone, "Disconnected"),
+    (Key::AudioDevicesMeansOpening, "The device is being opened."),
+    (Key::AudioDevicesMeansPresent, "The device is there and its sound comes in."),
+    (Key::AudioDevicesMeansReconnecting, "The device is still there but its sound stopped; it is being opened again."),
+    (Key::AudioDevicesMeansGone, "The device is unplugged, disabled or removed; it is used again as soon as it comes back."),
+    (Key::AudioDevicesInputState, "{name}: {state}"),
+    (Key::AudioDevicesBufferDefault, "Buffer: {size}, the device's default."),
+    (Key::AudioDevicesBuffer, "Buffer: {size}."),
+    (Key::AudioDevicesBufferRefused, "No buffer size can be chosen: {reason}."),
+    (Key::AudioDevicesNotMonitored, "Not monitored."),
+    (Key::AudioDevicesInputNotOpen, "not open yet"),
+    (Key::AudioDevicesProcessingWithEffects, "{processing} with {effects} of effects"),
+    (Key::AudioDevicesLatency, "{total} to the monitor: input {input}, processing {processing}, output {output}."),
+    (Key::AudioDevicesLatencyAtLeast, "At least {total} to the monitor: input {input}, processing {processing}; the monitor device does not report its buffer."),
+    (Key::AudioDevicesInputLate, "Its buffer is longer than the audio engine's latency, so it is heard as silence."),
+    (Key::AudioDevicesFeedbackLoopback, "it records the device the monitor plays on, so the monitor would hear itself again and again"),
+    (Key::AudioDevicesFeedbackSameDevice, "its microphone is on the device the monitor plays on, so the sound would feed back"),
+    (Key::AudioDevicesAnotherInput, "another input"),
+    (Key::AudioDevicesKeptOff, "{name} is not monitored: {reason}."),
+    (Key::AudioDevicesSharesOne, "{names} shares a mix with it, so the monitor does not hear it through that mix either."),
+    (Key::AudioDevicesSharesMany, "{names} share a mix with it, so the monitor does not hear them through that mix either."),
+    (Key::AudioDevicesMonitorOff, "Nothing is monitored: no Monitor bus plays on a device."),
+    (Key::AudioDevicesMonitorBuffer, "The monitor plays with a buffer of {size}."),
+    (Key::AudioDevicesMonitorNoBuffer, "The monitor device does not report its buffer size."),
+    (Key::AudioDevicesMonitorUnusable, "The monitor device cannot be used: {reason}."),
+    (Key::AudioDevicesReadFailed, "The audio devices cannot be read: {error}."),
+    (Key::AudioDevicesBufferNotChanged, "The buffer size was not changed: {error}."),
 ];

@@ -212,10 +212,6 @@ const NOT_COVERED: &[(&str, &str)] = &[
     ("views/projector.rs", "still English"),
     ("views/projector/windows.rs", "still English"),
     (
-        "views/settings/audio_devices.rs",
-        "still English: a Settings page or its parts",
-    ),
-    (
         "views/settings/backup.rs",
         "still English: a Settings page or its parts",
     ),
@@ -290,6 +286,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "components/text_input/buffer.rs",
         "Display",
         "a type's name in its Debug output, never shown",
+    ),
+    (
+        "views/settings/audio_devices.rs",
+        "{:.1} ms",
+        "a duration in milliseconds: a number and the unit's symbol",
     ),
     (
         "exposure.rs",

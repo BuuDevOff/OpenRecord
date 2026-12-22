@@ -25,6 +25,8 @@ use crate::services::{AudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
 
 const LATENCY: Duration = Duration::from_millis(30);
+/// The language most tests read the panel in.
+const EN: Language = Language::English;
 const MIC: SourceKey = SourceKey(1);
 const DESKTOP: SourceKey = SourceKey(2);
 const HEADSET: SourceKey = SourceKey(3);
@@ -122,7 +124,7 @@ fn report() -> AudioDeviceReport {
 fn an_input_says_its_state_its_buffer_and_its_path_to_the_monitor() {
     let report = report();
     assert_eq!(
-        input_lines(&report.inputs[0]),
+        input_lines(&report.inputs[0], EN),
         [
             "The device is there and its sound comes in.",
             "Buffer: 480 (10.0 ms), the device's default.",
@@ -130,19 +132,19 @@ fn an_input_says_its_state_its_buffer_and_its_path_to_the_monitor() {
         ]
     );
     assert_eq!(
-        input_lines(&report.inputs[1])[1..],
+        input_lines(&report.inputs[1], EN)[1..],
         [
             "No buffer size can be chosen: this device does not report the buffer sizes it \
              accepts; its default is used.",
             "Not monitored.",
         ]
     );
-    assert_eq!(state_words(report.inputs[2].state).0, "Disconnected");
+    assert_eq!(state_words(report.inputs[2].state, EN).0, "Disconnected");
     assert_eq!(
-        state_words(InputDeviceState::Reconnecting).0,
+        state_words(InputDeviceState::Reconnecting, EN).0,
         "Reconnecting"
     );
-    assert_eq!(state_words(InputDeviceState::Opening).0, "Opening");
+    assert_eq!(state_words(InputDeviceState::Opening, EN).0, "Opening");
 }
 
 #[test]
@@ -155,7 +157,7 @@ fn a_path_without_an_output_buffer_or_with_a_late_input_says_so() {
         ..mic_latency()
     };
     assert_eq!(
-        latency_words(Some(&unknown)),
+        latency_words(Some(&unknown), EN),
         "At least 45.0 ms to the monitor: input not open yet, processing 45.0 ms with 5.0 ms \
          of effects; the monitor device does not report its buffer."
     );
@@ -166,7 +168,7 @@ fn a_path_without_an_output_buffer_or_with_a_late_input_says_so() {
         ..mic_latency()
     };
     assert_eq!(
-        latency_words(Some(&late)),
+        latency_words(Some(&late), EN),
         "70.0 ms to the monitor: input 50.0 ms, processing 10.0 ms, output 10.0 ms. Its buffer \
          is longer than the audio engine's latency, so it is heard as silence."
     );
@@ -175,7 +177,7 @@ fn a_path_without_an_output_buffer_or_with_a_late_input_says_so() {
 #[test]
 fn the_feedback_guard_s_refusals_are_said_in_words() {
     assert_eq!(
-        refusal_lines(&report()),
+        refusal_lines(&report(), EN),
         [
             "Desktop Audio is not monitored: it records the device the monitor plays on, so the \
              monitor would hear itself again and again.",
@@ -189,7 +191,7 @@ fn the_feedback_guard_s_refusals_are_said_in_words() {
         refused[1].also_silenced = vec![MIC, SourceKey(42)];
     }
     assert_eq!(
-        refusal_lines(&two)[2],
+        refusal_lines(&two, EN)[2],
         "Mic, another input share a mix with it, so the monitor does not hear them through that \
          mix either."
     );
@@ -197,30 +199,34 @@ fn the_feedback_guard_s_refusals_are_said_in_words() {
         monitor: MonitorReport::Off,
         ..report()
     };
-    assert_eq!(refusal_lines(&off), Vec::<String>::new());
+    assert_eq!(refusal_lines(&off, EN), Vec::<String>::new());
 }
 
 #[test]
 fn the_monitor_says_its_buffer_or_why_it_cannot_play() {
     assert_eq!(
-        monitor_words(&report().monitor),
+        monitor_words(&report().monitor, EN),
         "The monitor plays with a buffer of 480 (10.0 ms)."
     );
     assert_eq!(
-        monitor_words(&MonitorReport::Off),
+        monitor_words(&MonitorReport::Off, EN),
         "Nothing is monitored: no Monitor bus plays on a device."
     );
     assert_eq!(
-        monitor_words(&MonitorReport::On {
-            output: None,
-            refused: Vec::new()
-        }),
+        monitor_words(
+            &MonitorReport::On {
+                output: None,
+                refused: Vec::new()
+            },
+            EN
+        ),
         "The monitor device does not report its buffer size."
     );
     assert_eq!(
-        monitor_words(&MonitorReport::Unusable(MonitorError::Device(
-            AudioDeviceError::NotFound
-        ))),
+        monitor_words(
+            &MonitorReport::Unusable(MonitorError::Device(AudioDeviceError::NotFound)),
+            EN
+        ),
         "The monitor device cannot be used: audio endpoint not found."
     );
 }
@@ -415,7 +421,7 @@ fn a_refused_buffer_size_is_said_and_the_size_stays() {
     assert_eq!(current_frames(&view, &cx, MIC), 480);
     view.read_with(&cx, |view, _| {
         assert_eq!(
-            view.audio_devices.problem(),
+            view.audio_devices.problem().as_deref(),
             Some(
                 "The buffer size was not changed: 96 frames is shorter than this device allows \
                  (192 frames at least)."
@@ -473,7 +479,7 @@ fn without_devices_the_panel_says_why() {
     let (view, cx) = audio_page(Arc::new(NoAudioDeviceSettings));
     view.read_with(&cx, |view, _| {
         assert_eq!(
-            view.audio_devices.unavailable(),
+            view.audio_devices.unavailable().as_deref(),
             Some(
                 "The audio devices cannot be read: audio devices are not supported: this build \
                  reads no audio devices."
@@ -516,4 +522,31 @@ fn the_poll_stops_when_the_settings_tab_is_hidden_and_starts_when_drawn_again() 
     cx.executor().advance_clock(DEVICE_POLL);
     cx.run_until_parked();
     assert_eq!(devices.state().reads, reads + 2);
+}
+
+#[test]
+fn the_panel_is_said_in_french() {
+    let fr = Language::French;
+    let report = report();
+    assert_eq!(
+        input_lines(&report.inputs[0], fr),
+        [
+            "Le périphérique est là et son son arrive.",
+            "Tampon\u{a0}: 480 (10,0 ms), la valeur par défaut du périphérique.",
+            "50,0 ms jusqu’au retour\u{a0}: entrée 10,0 ms, traitement 30,0 ms, sortie 10,0 ms.",
+        ]
+    );
+    assert_eq!(state_words(InputDeviceState::Gone, fr).0, "Déconnecté");
+    assert_eq!(
+        refusal_lines(&report, fr)[2],
+        "Mic partage un mixage avec elle, le retour ne l’entend donc pas non plus par ce mixage."
+    );
+    assert_eq!(
+        monitor_words(&MonitorReport::Off, fr),
+        "Rien n’est dans le retour\u{a0}: aucun bus de retour ne joue sur un périphérique."
+    );
+    assert_eq!(
+        read_failed("no device", fr),
+        "Les périphériques audio ne peuvent pas être lus\u{a0}: no device."
+    );
 }

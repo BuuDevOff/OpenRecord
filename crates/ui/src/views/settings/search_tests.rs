@@ -245,7 +245,7 @@ fn the_mark_goes_when_another_page_is_shown() {
 }
 
 #[test]
-fn a_french_query_finds_an_english_only_setting() {
+fn a_french_query_finds_a_setting_by_its_french_name() {
     let (view, mut cx) = open();
     cx.update(|_, cx| locale::choose(LanguageChoice::Fixed(Language::French), cx));
     frame(&mut cx);

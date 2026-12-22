@@ -482,21 +482,30 @@ and `production::indicators::tests` (present).
   and report, the resource indicators, the library, the mixer and
   patchbay, most of the scenes rail, and in round 5 the title bar
   (window buttons and badges), the Marketplace tab, the System section
-  of Settings > Advanced, and the Appearance page with the preview
-  quality names and the display settings' errors. Evidence:
+  of Settings > Advanced, the Appearance page with the preview quality
+  names and the display settings' errors, the Canvases and tracks
+  section of Settings > Recording, the Devices panel of Settings >
+  Audio, the shared menu's disabled entries and the text field's Show
+  and Hide button. Settings search now names every section by a
+  catalog key. Evidence:
   `title_bar::tests::the_window_buttons_are_named_in_the_language_of_the_interface`,
   `marketplace::tests::the_categories_are_named_in_the_language_of_the_interface`,
   `settings::system_report::tests::the_report_is_said_in_french`,
   `settings::appearance::tests::the_page_names_its_controls_in_the_language_of_the_interface`,
-  `shell::display_settings::tests::a_store_that_keeps_no_display_settings_is_reported_on_save`. Still
-  English (the list in `NOT_COVERED`): parts of Production (actions,
-  transport bar, studio, stage, workspace menu, drawers, readout,
-  inspector, effect editors, display picker, source settings and tree),
-  the Destinations, Hotkeys, backup and audio devices parts of
-  Settings, the shell (its tab names), the projector, the
-  notification centre, the shared menu and text field. The operating
-  system's name in the System section comes from the application
-  crate's `Display` and stays English. Evidence of the check itself:
+  `shell::display_settings::tests::a_store_that_keeps_no_display_settings_is_reported_on_save`,
+  `settings::recording::selection_tests::the_section_names_its_controls_in_the_language_of_the_interface`,
+  `settings::audio_devices::tests::the_panel_is_said_in_french`,
+  `components::menu::tests::a_disabled_entry_says_why_in_the_language_of_the_interface`,
+  `components::text_input::tests::the_reveal_button_is_named_in_the_language_of_the_interface`.
+  Still English (the list in `NOT_COVERED`): parts of Production
+  (actions, transport bar, studio, stage, workspace menu, drawers,
+  readout, inspector, effect editors, display picker, source settings
+  and tree), the Destinations, Hotkeys and backup parts of Settings,
+  the shell (its tab names), the projector and the notification centre.
+  Causes that ports give in their own `Display` (the operating system's
+  name, a device or buffer error, a canvas or track problem) stay
+  English inside the translated sentences. Evidence of the check
+  itself:
   `locale::coverage_tests::no_visible_string_of_a_covered_view_bypasses_the_catalog`
   (re-run).
 - **3.5 language choice not saved.** The choice in Settings > General

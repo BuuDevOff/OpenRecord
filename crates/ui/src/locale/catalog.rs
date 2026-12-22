@@ -1914,6 +1914,76 @@ keys! {
     TextInputShowNamed = "common.text_input.show_named",
     /// The Hide button's name: hide the field `{name}`.
     TextInputHideNamed = "common.text_input.hide_named",
+
+    // Settings > Audio: the Devices panel (TASK.md 6.10b, ADR-0113).
+    /// The Devices panel's title.
+    AudioDevicesTitle = "settings.audio.devices.title",
+    /// Under the title.
+    AudioDevicesCaption = "settings.audio.devices.caption",
+    /// While the first report is read.
+    AudioDevicesReading = "settings.audio.devices.reading",
+    /// Above the refusals of the feedback guard.
+    AudioDevicesRefusedTitle = "settings.audio.devices.refused_title",
+    /// An input whose device is being opened.
+    AudioDevicesStateOpening = "settings.audio.devices.state.opening",
+    /// An input whose device is there.
+    AudioDevicesStatePresent = "settings.audio.devices.state.present",
+    /// An input whose device is opened again.
+    AudioDevicesStateReconnecting = "settings.audio.devices.state.reconnecting",
+    /// An input whose device is gone.
+    AudioDevicesStateGone = "settings.audio.devices.state.gone",
+    /// What Opening means.
+    AudioDevicesMeansOpening = "settings.audio.devices.means.opening",
+    /// What Connected means.
+    AudioDevicesMeansPresent = "settings.audio.devices.means.present",
+    /// What Reconnecting means.
+    AudioDevicesMeansReconnecting = "settings.audio.devices.means.reconnecting",
+    /// What Disconnected means.
+    AudioDevicesMeansGone = "settings.audio.devices.means.gone",
+    /// An input's `{name}` and its `{state}`.
+    AudioDevicesInputState = "settings.audio.devices.input_state",
+    /// The buffer in use, `{size}`, the device's default.
+    AudioDevicesBufferDefault = "settings.audio.devices.buffer_default",
+    /// The buffer in use, `{size}`.
+    AudioDevicesBuffer = "settings.audio.devices.buffer",
+    /// No buffer size can be chosen, for the port's `{reason}`.
+    AudioDevicesBufferRefused = "settings.audio.devices.buffer_refused",
+    /// An input the monitor does not play.
+    AudioDevicesNotMonitored = "settings.audio.devices.not_monitored",
+    /// An input's part of the latency, not known yet.
+    AudioDevicesInputNotOpen = "settings.audio.devices.input_not_open",
+    /// The `{processing}` time, of which `{effects}` for effects.
+    AudioDevicesProcessingWithEffects = "settings.audio.devices.processing_with_effects",
+    /// The `{total}` time to the monitor and its `{input}`, `{processing}` and `{output}` parts.
+    AudioDevicesLatency = "settings.audio.devices.latency",
+    /// At least `{total}` to the monitor, without the output's part.
+    AudioDevicesLatencyAtLeast = "settings.audio.devices.latency_at_least",
+    /// An input whose buffer is longer than the engine's latency.
+    AudioDevicesInputLate = "settings.audio.devices.input_late",
+    /// Why a loopback of the monitor's device is kept off the monitor.
+    AudioDevicesFeedbackLoopback = "settings.audio.devices.feedback_loopback",
+    /// Why a microphone on the monitor's device is kept off the monitor.
+    AudioDevicesFeedbackSameDevice = "settings.audio.devices.feedback_same_device",
+    /// A source that is not one of the report's inputs.
+    AudioDevicesAnotherInput = "settings.audio.devices.another_input",
+    /// `{name}` is kept off the monitor, for `{reason}`.
+    AudioDevicesKeptOff = "settings.audio.devices.kept_off",
+    /// One other source, `{names}`, silenced with the mix it shares.
+    AudioDevicesSharesOne = "settings.audio.devices.shares_one",
+    /// Other sources, `{names}`, silenced with the mix they share.
+    AudioDevicesSharesMany = "settings.audio.devices.shares_many",
+    /// No Monitor bus plays.
+    AudioDevicesMonitorOff = "settings.audio.devices.monitor_off",
+    /// The monitor's buffer of `{size}`.
+    AudioDevicesMonitorBuffer = "settings.audio.devices.monitor_buffer",
+    /// The monitor's device reports no buffer size.
+    AudioDevicesMonitorNoBuffer = "settings.audio.devices.monitor_no_buffer",
+    /// The monitor's device cannot be used, for the port's `{reason}`.
+    AudioDevicesMonitorUnusable = "settings.audio.devices.monitor_unusable",
+    /// The report could not be read: `{error}`.
+    AudioDevicesReadFailed = "settings.audio.devices.read_failed",
+    /// A buffer size that was not set: `{error}`.
+    AudioDevicesBufferNotChanged = "settings.audio.devices.buffer_not_changed",
     /// The Output page's video encoder section title (ADR-0245).
     OutputEncoderSection = "settings.output.encoder.section",
     /// Said when the build does not say which encoder records.

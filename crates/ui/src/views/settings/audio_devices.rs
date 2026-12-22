@@ -14,8 +14,9 @@
 //! ([`DeviceSection::stop`]), and the page is drawn again only when the
 //! report changed.
 //!
-//! The words are English until this panel moves onto the catalog
-//! (ADR-0118).
+//! The words come from the catalog (ADR-0118, ADR-0207): the panel keeps
+//! the report and the causes the ports gave, and says them in the
+//! language it is drawn in.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -34,6 +35,7 @@ use openrecord_application::services::audio_plan::monitoring::{
 use super::page::{error_note, note};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{glass_panel, section_header, segmented, OnChange};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, line_height, px, spacing};
@@ -42,19 +44,13 @@ use crate::tokens::{font_size, line_height, px, spacing};
 pub(super) const DEVICE_POLL: Duration = Duration::from_secs(1);
 
 /// The panel's title, which Settings search finds.
-pub(super) const TITLE: &str = "Devices";
-/// Under the title.
-const CAPTION: &str =
-    "Each input's device, the buffer it takes and how long its sound takes to reach the monitor.";
-/// While the first report is read.
-const READING: &str = "Reading the audio devices…";
-/// Above the refusals of the feedback guard.
-const REFUSED_TITLE: &str = "Kept off the monitor";
+pub(super) const TITLE: Key = Key::AudioDevicesTitle;
 
 /// What the Devices panel holds between frames.
 #[derive(Debug, Default)]
 pub(super) struct DeviceSection {
-    /// The last report, or why there is none; `None` until first read.
+    /// The last report, or the port's cause when there is none; `None`
+    /// until first read.
     report: Option<Result<AudioDeviceReport, String>>,
     /// A read runs, or is due: the poll is alive.
     polling: bool,
@@ -63,7 +59,7 @@ pub(super) struct DeviceSection {
     generation: u64,
     /// A buffer size is being set.
     saving: bool,
-    /// Why the last buffer size was not set.
+    /// The port's cause when the last buffer size was not set.
     problem: Option<String>,
 }
 
@@ -87,135 +83,170 @@ impl DeviceSection {
         self.report.as_ref().and_then(|report| report.as_ref().ok())
     }
 
-    /// Why there is no report.
+    /// Why there is no report, in English.
     #[cfg(test)]
-    pub(super) fn unavailable(&self) -> Option<&str> {
+    pub(super) fn unavailable(&self) -> Option<String> {
         self.report
             .as_ref()
             .and_then(|report| report.as_ref().err())
-            .map(String::as_str)
+            .map(|cause| read_failed(cause, Language::English))
     }
 
-    /// Why the last buffer size was not set.
+    /// Why the last buffer size was not set, in English.
     #[cfg(test)]
-    pub(super) fn problem(&self) -> Option<&str> {
-        self.problem.as_deref()
+    pub(super) fn problem(&self) -> Option<String> {
+        self.problem
+            .as_deref()
+            .map(|cause| not_changed(cause, Language::English))
     }
 }
 
-/// The state of an input in a word, and what it means.
-pub(super) fn state_words(state: InputDeviceState) -> (&'static str, &'static str) {
-    match state {
-        InputDeviceState::Opening => ("Opening", "The device is being opened."),
-        InputDeviceState::Present => ("Connected", "The device is there and its sound comes in."),
+/// The state of an input in a word, and what it means, in `language`.
+pub(super) fn state_words(
+    state: InputDeviceState,
+    language: Language,
+) -> (&'static str, &'static str) {
+    let (word, meaning) = match state {
+        InputDeviceState::Opening => (Key::AudioDevicesStateOpening, Key::AudioDevicesMeansOpening),
+        InputDeviceState::Present => (Key::AudioDevicesStatePresent, Key::AudioDevicesMeansPresent),
         InputDeviceState::Reconnecting => (
-            "Reconnecting",
-            "The device is still there but its sound stopped; it is being opened again.",
+            Key::AudioDevicesStateReconnecting,
+            Key::AudioDevicesMeansReconnecting,
         ),
-        InputDeviceState::Gone => (
-            "Disconnected",
-            "The device is unplugged, disabled or removed; it is used again as soon as it comes back.",
-        ),
-    }
+        InputDeviceState::Gone => (Key::AudioDevicesStateGone, Key::AudioDevicesMeansGone),
+    };
+    (text(word, language), text(meaning, language))
 }
 
-/// A duration in milliseconds, to a tenth.
-pub(super) fn millis(duration: Duration) -> String {
-    format!("{:.1} ms", duration.as_secs_f64() * 1_000.0)
+/// A duration in milliseconds, to a tenth, with the decimal mark of
+/// `language`.
+pub(super) fn millis(duration: Duration, language: Language) -> String {
+    let said = format!("{:.1} ms", duration.as_secs_f64() * 1_000.0);
+    match language {
+        Language::English => said,
+        Language::French => said.replace('.', ","),
+    }
 }
 
 /// A buffer size as an option of the choice: its frames and how long
 /// they last.
-pub(super) fn buffer_label(size: BufferSize) -> String {
-    format!("{} ({})", size.frames, millis(size.duration()))
+pub(super) fn buffer_label(size: BufferSize, language: Language) -> String {
+    format!("{} ({})", size.frames, millis(size.duration(), language))
 }
 
 /// The line about an input's buffer: the size in use, or why none can
 /// be chosen.
-pub(super) fn buffer_words(choice: &BufferChoice) -> String {
+pub(super) fn buffer_words(choice: &BufferChoice, language: Language) -> String {
     match choice {
         BufferChoice::Offered {
             current, default, ..
         } => {
-            let label = buffer_label(*current);
-            if Some(*current) == *default {
-                format!("Buffer: {label}, the device's default.")
+            let label = buffer_label(*current, language);
+            let key = if Some(*current) == *default {
+                Key::AudioDevicesBufferDefault
             } else {
-                format!("Buffer: {label}.")
-            }
+                Key::AudioDevicesBuffer
+            };
+            fill(key, language, &[("size", &label)])
         }
-        BufferChoice::Refused(reason) => format!("No buffer size can be chosen: {reason}."),
+        BufferChoice::Refused(reason) => fill(
+            Key::AudioDevicesBufferRefused,
+            language,
+            &[("reason", &reason.to_string())],
+        ),
     }
 }
 
 /// The line about an input's path to the monitor.
-pub(super) fn latency_words(latency: Option<&PathLatency>) -> String {
+pub(super) fn latency_words(latency: Option<&PathLatency>, language: Language) -> String {
     let Some(latency) = latency else {
-        return "Not monitored.".to_owned();
+        return text(Key::AudioDevicesNotMonitored, language).to_owned();
     };
-    let input = latency
-        .input
-        .map_or_else(|| "not open yet".to_owned(), millis);
+    let ms = |duration| millis(duration, language);
+    let input = latency.input.map_or_else(
+        || text(Key::AudioDevicesInputNotOpen, language).to_owned(),
+        ms,
+    );
     let processing = if latency.effects.is_zero() {
-        millis(latency.processing)
+        ms(latency.processing)
     } else {
-        format!(
-            "{} with {} of effects",
-            millis(latency.processing),
-            millis(latency.effects)
+        fill(
+            Key::AudioDevicesProcessingWithEffects,
+            language,
+            &[
+                ("processing", &ms(latency.processing)),
+                ("effects", &ms(latency.effects)),
+            ],
         )
     };
     let mut words = match (latency.total(), latency.output) {
-        (Some(total), Some(output)) => format!(
-            "{} to the monitor: input {input}, processing {processing}, output {}.",
-            millis(total),
-            millis(output)
+        (Some(total), Some(output)) => fill(
+            Key::AudioDevicesLatency,
+            language,
+            &[
+                ("total", &ms(total)),
+                ("input", &input),
+                ("processing", &processing),
+                ("output", &ms(output)),
+            ],
         ),
-        _ => format!(
-            "At least {} to the monitor: input {input}, processing {processing}; the monitor device does not report its buffer.",
-            millis(latency.input.unwrap_or_default() + latency.processing)
+        _ => fill(
+            Key::AudioDevicesLatencyAtLeast,
+            language,
+            &[
+                (
+                    "total",
+                    &ms(latency.input.unwrap_or_default() + latency.processing),
+                ),
+                ("input", &input),
+                ("processing", &processing),
+            ],
         ),
     };
     if latency.input_late {
-        words.push_str(
-            " Its buffer is longer than the audio engine's latency, so it is heard as silence.",
-        );
+        words.push(' ');
+        words.push_str(text(Key::AudioDevicesInputLate, language));
     }
     words
 }
 
 /// Why a source is kept off the monitor, in words.
-pub(super) fn feedback_words(reason: FeedbackReason) -> &'static str {
-    match reason {
-        FeedbackReason::LoopbackOfMonitorOutput => {
-            "it records the device the monitor plays on, so the monitor would hear itself again and again"
-        }
-        FeedbackReason::SamePhysicalDevice => {
-            "its microphone is on the device the monitor plays on, so the sound would feed back"
-        }
-    }
+pub(super) fn feedback_words(reason: FeedbackReason, language: Language) -> &'static str {
+    let key = match reason {
+        FeedbackReason::LoopbackOfMonitorOutput => Key::AudioDevicesFeedbackLoopback,
+        FeedbackReason::SamePhysicalDevice => Key::AudioDevicesFeedbackSameDevice,
+    };
+    text(key, language)
 }
 
 /// The name of `source` in `report`, or a stand-in when it is not one of
 /// its inputs.
-fn source_name(report: &AudioDeviceReport, source: SourceKey) -> String {
-    report
-        .label(source)
-        .map_or_else(|| "another input".to_owned(), str::to_owned)
+fn source_name(report: &AudioDeviceReport, source: SourceKey, language: Language) -> String {
+    report.label(source).map_or_else(
+        || text(Key::AudioDevicesAnotherInput, language).to_owned(),
+        str::to_owned,
+    )
 }
 
 /// The sentences of one muted feed: one per source that caused it, then
 /// the other sources it carried, which the monitor no longer hears
 /// through it.
-pub(super) fn refusal_words(report: &AudioDeviceReport, feed: &MutedMonitorFeed) -> Vec<String> {
+pub(super) fn refusal_words(
+    report: &AudioDeviceReport,
+    feed: &MutedMonitorFeed,
+    language: Language,
+) -> Vec<String> {
     let mut lines: Vec<String> = feed
         .causes
         .iter()
         .map(|risk| {
-            format!(
-                "{} is not monitored: {}.",
-                risk.label,
-                feedback_words(risk.reason)
+            fill(
+                Key::AudioDevicesKeptOff,
+                language,
+                &[
+                    ("name", &risk.label),
+                    ("reason", feedback_words(risk.reason, language)),
+                ],
             )
         })
         .collect();
@@ -223,62 +254,79 @@ pub(super) fn refusal_words(report: &AudioDeviceReport, feed: &MutedMonitorFeed)
         let names: Vec<String> = feed
             .also_silenced
             .iter()
-            .map(|source| source_name(report, *source))
+            .map(|source| source_name(report, *source, language))
             .collect();
-        let verb = if names.len() == 1 { "shares" } else { "share" };
-        lines.push(format!(
-            "{} {verb} a mix with it, so the monitor does not hear {} through that mix either.",
-            names.join(", "),
-            if names.len() == 1 { "it" } else { "them" },
-        ));
+        let key = if names.len() == 1 {
+            Key::AudioDevicesSharesOne
+        } else {
+            Key::AudioDevicesSharesMany
+        };
+        lines.push(fill(key, language, &[("names", &names.join(", "))]));
     }
     lines
 }
 
 /// The line about the monitor's own device.
-pub(super) fn monitor_words(monitor: &MonitorReport) -> String {
+pub(super) fn monitor_words(monitor: &MonitorReport, language: Language) -> String {
     match monitor {
-        MonitorReport::Off => "Nothing is monitored: no Monitor bus plays on a device.".to_owned(),
+        MonitorReport::Off => text(Key::AudioDevicesMonitorOff, language).to_owned(),
         MonitorReport::On {
             output: Some(size), ..
-        } => format!(
-            "The monitor plays with a buffer of {}.",
-            buffer_label(*size)
+        } => fill(
+            Key::AudioDevicesMonitorBuffer,
+            language,
+            &[("size", &buffer_label(*size, language))],
         ),
         MonitorReport::On { output: None, .. } => {
-            "The monitor device does not report its buffer size.".to_owned()
+            text(Key::AudioDevicesMonitorNoBuffer, language).to_owned()
         }
-        MonitorReport::Unusable(reason) => format!("The monitor device cannot be used: {reason}."),
+        MonitorReport::Unusable(reason) => fill(
+            Key::AudioDevicesMonitorUnusable,
+            language,
+            &[("reason", &reason.to_string())],
+        ),
     }
 }
 
 /// The lines under an input's name: its state, its buffer and its path
 /// to the monitor.
-pub(super) fn input_lines(input: &InputDevice) -> Vec<String> {
-    let (_, meaning) = state_words(input.state);
+pub(super) fn input_lines(input: &InputDevice, language: Language) -> Vec<String> {
+    let (_, meaning) = state_words(input.state, language);
     vec![
         meaning.to_owned(),
-        buffer_words(&input.buffer),
-        latency_words(input.monitor_latency.as_ref()),
+        buffer_words(&input.buffer, language),
+        latency_words(input.monitor_latency.as_ref(), language),
     ]
 }
 
 /// Every refusal of `report`, in words.
-pub(super) fn refusal_lines(report: &AudioDeviceReport) -> Vec<String> {
+pub(super) fn refusal_lines(report: &AudioDeviceReport, language: Language) -> Vec<String> {
     match &report.monitor {
         MonitorReport::On { refused, .. } => refused
             .iter()
-            .flat_map(|feed| refusal_words(report, feed))
+            .flat_map(|feed| refusal_words(report, feed, language))
             .collect(),
         MonitorReport::Off | MonitorReport::Unusable(_) => Vec::new(),
     }
 }
 
-/// The report of `devices`, or why there is none, in words.
+/// The report of `devices`, or the port's cause when there is none.
 fn read_report(devices: &dyn AudioDeviceSettings) -> Result<AudioDeviceReport, String> {
-    devices
-        .report()
-        .map_err(|error| format!("The audio devices cannot be read: {error}."))
+    devices.report().map_err(|error| error.to_string())
+}
+
+/// Why the report could not be read, from the port's `cause`.
+fn read_failed(cause: &str, language: Language) -> String {
+    fill(Key::AudioDevicesReadFailed, language, &[("error", cause)])
+}
+
+/// Why a buffer size was not set, from the port's `cause`.
+fn not_changed(cause: &str, language: Language) -> String {
+    fill(
+        Key::AudioDevicesBufferNotChanged,
+        language,
+        &[("error", cause)],
+    )
 }
 
 impl SettingsView {
@@ -365,9 +413,7 @@ impl SettingsView {
                 .await;
             this.update(cx, |view, cx| {
                 view.audio_devices.saving = false;
-                view.audio_devices.problem = result
-                    .err()
-                    .map(|error| format!("The buffer size was not changed: {error}."));
+                view.audio_devices.problem = result.err().map(|error| error.to_string());
                 view.audio_devices.report = Some(report);
                 cx.notify();
             })
@@ -379,32 +425,37 @@ impl SettingsView {
     /// The Devices panel.
     pub(super) fn devices_panel(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         self.poll_audio_devices(cx);
+        let language = locale::language(cx);
         let mut panel = glass_panel(palette)
-            .child(section_header(TITLE, None, palette))
-            .child(note(CAPTION, palette));
+            .child(section_header(text(TITLE, language), None, palette))
+            .child(note(text(Key::AudioDevicesCaption, language), palette));
         let report = match &self.audio_devices.report {
-            None => return panel.child(note(READING, palette)),
-            Some(Err(reason)) => return panel.child(note(reason.clone(), palette)),
+            None => return panel.child(note(text(Key::AudioDevicesReading, language), palette)),
+            Some(Err(cause)) => return panel.child(note(read_failed(cause, language), palette)),
             Some(Ok(report)) => report.clone(),
         };
-        panel = panel.child(note(monitor_words(&report.monitor), palette));
+        panel = panel.child(note(monitor_words(&report.monitor, language), palette));
         for input in &report.inputs {
             panel = panel.child(self.input_row(input, palette, cx));
         }
-        let refusals = refusal_lines(&report);
+        let refusals = refusal_lines(&report, language);
         if !refusals.is_empty() {
             panel = panel.child(
                 div()
                     .pt(px(spacing::S))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(REFUSED_TITLE),
+                    .child(text(Key::AudioDevicesRefusedTitle, language)),
             );
             for line in refusals {
                 panel = panel.child(div().child(line));
             }
         }
-        if let Some(problem) = &self.audio_devices.problem {
-            panel = panel.child(error_note("audio-devices-error", problem.clone(), palette));
+        if let Some(cause) = &self.audio_devices.problem {
+            panel = panel.child(error_note(
+                "audio-devices-error",
+                not_changed(cause, language),
+                palette,
+            ));
         }
         panel
     }
@@ -417,14 +468,19 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
-        let (state, _) = state_words(input.state);
+        let language = locale::language(cx);
+        let (state, _) = state_words(input.state, language);
         let mut label = div().flex().flex_col().flex_1().min_w(px(180.0)).child(
             div()
                 .font_weight(FontWeight::MEDIUM)
                 .line_height(px(line_height::BODY))
-                .child(format!("{}: {state}", input.label)),
+                .child(fill(
+                    Key::AudioDevicesInputState,
+                    language,
+                    &[("name", &input.label), ("state", state)],
+                )),
         );
-        for line in input_lines(input) {
+        for line in input_lines(input, language) {
             label = label.child(
                 div()
                     .text_size(px(font_size::CAPTION))
@@ -460,9 +516,10 @@ impl SettingsView {
         if sizes.len() < 2 {
             return None;
         }
+        let language = locale::language(cx);
         let labels: Vec<SharedString> = sizes
             .iter()
-            .map(|size| SharedString::from(buffer_label(*size)))
+            .map(|size| SharedString::from(buffer_label(*size, language)))
             .collect();
         let frames: Vec<u32> = sizes.iter().map(|size| size.frames).collect();
         let source = input.source;

@@ -1,10 +1,12 @@
 //! The French table of the window's frame and the smaller views around
 //! it: the title bar, the Marketplace tab, the System section of
 //! Settings > Advanced, the Appearance page, the Canvases and tracks
-//! section of Settings > Recording, the shared menu and the text field
-//! (ADR-0207). The window buttons are named as Windows names them in
-//! French; the names of Windows interfaces (Desktop Duplication) and of
-//! the Mica material are kept as Microsoft writes them.
+//! section of Settings > Recording, the Devices panel of Settings >
+//! Audio, the shared menu and the text field (ADR-0207). The window
+//! buttons are named as Windows names them in French; the names of
+//! Windows interfaces (Desktop Duplication) and of the Mica material are
+//! kept as Microsoft writes them. The monitor is the "retour", as on the
+//! mixer.
 
 use super::Key;
 
@@ -260,4 +262,39 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::TextInputHide, "Masquer"),
     (Key::TextInputShowNamed, "Afficher {name}"),
     (Key::TextInputHideNamed, "Masquer {name}"),
+    // Paramètres > Audio : le panneau Périphériques.
+    (Key::AudioDevicesTitle, "Périphériques"),
+    (Key::AudioDevicesCaption, "Le périphérique de chaque entrée, le tampon qu’il prend et le temps que met son son pour atteindre le retour."),
+    (Key::AudioDevicesReading, "Lecture des périphériques audio…"),
+    (Key::AudioDevicesRefusedTitle, "Tenu hors du retour"),
+    (Key::AudioDevicesStateOpening, "Ouverture"),
+    (Key::AudioDevicesStatePresent, "Connecté"),
+    (Key::AudioDevicesStateReconnecting, "Reconnexion"),
+    (Key::AudioDevicesStateGone, "Déconnecté"),
+    (Key::AudioDevicesMeansOpening, "Le périphérique est en cours d’ouverture."),
+    (Key::AudioDevicesMeansPresent, "Le périphérique est là et son son arrive."),
+    (Key::AudioDevicesMeansReconnecting, "Le périphérique est toujours là mais son son s’est arrêté\u{a0}; il est rouvert."),
+    (Key::AudioDevicesMeansGone, "Le périphérique est débranché, désactivé ou retiré\u{a0}; il est utilisé de nouveau dès son retour."),
+    (Key::AudioDevicesInputState, "{name}\u{a0}: {state}"),
+    (Key::AudioDevicesBufferDefault, "Tampon\u{a0}: {size}, la valeur par défaut du périphérique."),
+    (Key::AudioDevicesBuffer, "Tampon\u{a0}: {size}."),
+    (Key::AudioDevicesBufferRefused, "Aucune taille de tampon ne peut être choisie\u{a0}: {reason}."),
+    (Key::AudioDevicesNotMonitored, "Pas dans le retour."),
+    (Key::AudioDevicesInputNotOpen, "pas encore ouverte"),
+    (Key::AudioDevicesProcessingWithEffects, "{processing} dont {effects} d’effets"),
+    (Key::AudioDevicesLatency, "{total} jusqu’au retour\u{a0}: entrée {input}, traitement {processing}, sortie {output}."),
+    (Key::AudioDevicesLatencyAtLeast, "Au moins {total} jusqu’au retour\u{a0}: entrée {input}, traitement {processing}\u{a0}; le périphérique du retour ne donne pas son tampon."),
+    (Key::AudioDevicesInputLate, "Son tampon est plus long que la latence du moteur audio, elle est donc entendue comme du silence."),
+    (Key::AudioDevicesFeedbackLoopback, "elle enregistre le périphérique où joue le retour, qui s’entendrait donc lui-même sans fin"),
+    (Key::AudioDevicesFeedbackSameDevice, "son micro est sur le périphérique où joue le retour, il y aurait donc un larsen"),
+    (Key::AudioDevicesAnotherInput, "une autre entrée"),
+    (Key::AudioDevicesKeptOff, "{name} n’est pas dans le retour\u{a0}: {reason}."),
+    (Key::AudioDevicesSharesOne, "{names} partage un mixage avec elle, le retour ne l’entend donc pas non plus par ce mixage."),
+    (Key::AudioDevicesSharesMany, "{names} partagent un mixage avec elle, le retour ne les entend donc pas non plus par ce mixage."),
+    (Key::AudioDevicesMonitorOff, "Rien n’est dans le retour\u{a0}: aucun bus de retour ne joue sur un périphérique."),
+    (Key::AudioDevicesMonitorBuffer, "Le retour joue avec un tampon de {size}."),
+    (Key::AudioDevicesMonitorNoBuffer, "Le périphérique du retour ne donne pas la taille de son tampon."),
+    (Key::AudioDevicesMonitorUnusable, "Le périphérique du retour ne peut pas être utilisé\u{a0}: {reason}."),
+    (Key::AudioDevicesReadFailed, "Les périphériques audio ne peuvent pas être lus\u{a0}: {error}."),
+    (Key::AudioDevicesBufferNotChanged, "La taille du tampon n’a pas été changée\u{a0}: {error}."),
 ];

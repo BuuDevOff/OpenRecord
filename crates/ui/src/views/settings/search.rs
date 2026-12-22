@@ -4,13 +4,13 @@
 //! Each entry is found by the text the page draws for it, in the
 //! language of the interface, by the words of its page and section, and
 //! by keywords from the catalog (`settings.search.words.*`), which also
-//! let a French query find an English-only label. Matching ignores case
+//! find a setting by words its label does not hold. Matching ignores case
 //! and the accents of Latin letters, so "opacite" finds "Opacité". A
 //! query of several words finds the entries that have every one of them,
 //! each as the start of a word ("win op" finds "Window opacity").
 //!
-//! The index names a section or a setting by the same catalog key or
-//! constant its page draws, so a renamed label is renamed here too; a
+//! The index names a section or a setting by the same catalog key its
+//! page draws, so a renamed label is renamed here too; a
 //! headless test (`search_tests.rs`) opens every entry and checks that
 //! its page marked it.
 
@@ -24,17 +24,14 @@ use crate::locale::{text, Key, Language};
 /// Most results listed at once.
 pub(super) const MOST_RESULTS: usize = 12;
 
-/// Text of the index: a page's name, a catalog key, or the English text
-/// of a page that is not on the catalog yet, drawn the same in every
-/// language.
+/// Text of the index: a page's name or a catalog key, said in the
+/// language of the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Text {
     /// The name of a page.
     Page(SettingsCategory),
     /// A catalog key.
     Key(Key),
-    /// Text a page draws in English whatever the language.
-    Plain(&'static str),
 }
 
 impl Text {
@@ -43,7 +40,6 @@ impl Text {
         match self {
             Self::Page(category) => category.label_in(language),
             Self::Key(key) => text(key, language),
-            Self::Plain(plain) => plain,
         }
     }
 }
@@ -274,7 +270,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     section(C::Audio, Text::Key(Key::AudioRoutingTitle), None),
     section(
         C::Audio,
-        Text::Plain(super::audio_devices::TITLE),
+        Text::Key(super::audio_devices::TITLE),
         Some(Key::SearchWordsDevices),
     ),
     // Virtual camera.
@@ -463,7 +459,7 @@ mod tests {
     }
 
     #[test]
-    fn a_french_query_finds_english_only_settings_by_their_keywords() {
+    fn a_french_query_finds_the_appearance_settings_by_their_keywords() {
         for (query, label) in [
             ("opacite", SLIDERS[0].title),
             ("opacité", SLIDERS[0].title),
