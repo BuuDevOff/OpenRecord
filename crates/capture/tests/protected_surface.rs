@@ -20,12 +20,14 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
-use openrecord_application::ports::capture::{CaptureEvent, VideoCaptureConfig, VideoCapturePort};
+use openrecord_application::ports::capture::{
+    CaptureError, CaptureEvent, VideoCaptureConfig, VideoCapturePort,
+};
 use openrecord_capture::windows::WindowsCapturePort;
 use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device, PooledTexture};
 use openrecord_media_core::{SystemMediaClock, VideoFrame};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{
@@ -34,9 +36,6 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::StationsAndDesktops::{
-    GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS,
-};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostMessageW, PostQuitMessage,
     RegisterClassW, ShowWindow, TranslateMessage, MSG, SW_SHOWNOACTIVATE, WM_CLOSE, WM_DESTROY,
@@ -136,24 +135,11 @@ impl Drop for TestWindow {
     }
 }
 
-/// Whether this process's window station shows windows: a service's, as on
-/// the CI runner, does not (`WSF_VISIBLE`), and Windows captures none there.
-fn station_shows_windows() -> bool {
-    let mut flags = USEROBJECTFLAGS::default();
-    // SAFETY: the station's handle belongs to the process and is not
-    // closed; `flags` is the structure `UOI_FLAGS` writes, with its size.
-    unsafe {
-        let station = GetProcessWindowStation().expect("a window station");
-        GetUserObjectInformationW(
-            HANDLE(station.0),
-            UOI_FLAGS,
-            Some((&raw mut flags).cast()),
-            u32::try_from(std::mem::size_of::<USEROBJECTFLAGS>()).unwrap(),
-            None,
-        )
-        .expect("the window station's flags");
-    }
-    flags.dwFlags & 1 != 0
+/// Whether `error` is the refusal of the CI runner, whose Windows captures
+/// no window: `CreateForWindow` answers `E_INVALIDARG` for one that is open
+/// and shown. Anywhere else that answer is a failure.
+fn ci_captures_no_window(error: &CaptureError) -> bool {
+    std::env::var_os("CI").is_some() && error.to_string().contains("0x80070057")
 }
 
 /// The picture of a window: a swap chain on `device`.
@@ -235,7 +221,7 @@ fn captured(
     let port = WindowsCapturePort::with_gpu(Arc::new(SystemMediaClock::new()), Arc::clone(&device));
     let mut opened = match block_on(port.open(&source, VideoCaptureConfig::default())) {
         Ok(opened) => opened,
-        Err(error) if !station_shows_windows() => {
+        Err(error) if ci_captures_no_window(&error) => {
             // Past the test harness, which keeps the output of a test that
             // passes: a run that captured nothing must show in its log.
             let _ = writeln!(

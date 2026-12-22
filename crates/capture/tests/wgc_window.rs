@@ -4,13 +4,13 @@
 //! one colour, never an Open Record window. The listing tests place it off
 //! the desktop, and so does the resize test, which reads the frames' sizes
 //! and not their pixels, on the WARP software device. On a window station
-//! that shows no window, a service's, Windows may refuse to capture one:
-//! the resize test then says so and captures nothing. The colour test
-//! places it on the primary display behind every other window: GDI does
-//! not paint the parts of a window outside the desktop, so an off-desktop
-//! window is captured black. The tests that show nothing run by default;
-//! the colour test needs an interactive desktop session, so it is ignored.
-//! Run it with:
+//! that shows no window, a service's, and on the CI runner, Windows refuses
+//! to capture one: the resize test then says so and captures nothing. The
+//! colour test places it on the primary display behind every other window:
+//! GDI does not paint the parts of a window outside the desktop, so an
+//! off-desktop window is captured black. The tests that show nothing run by
+//! default; the colour test needs an interactive desktop session, so it is
+//! ignored. Run it with:
 //!
 //! ```text
 //! cargo test -p openrecord-capture --test wgc_window -- --ignored --nocapture
@@ -246,6 +246,14 @@ fn station_shows_windows() -> bool {
     flags.dwFlags & STATION_VISIBLE != 0
 }
 
+/// Whether `error` is the refusal of the CI runner, whose Windows captures
+/// no window: `CreateForWindow` answers `E_INVALIDARG` for one that is open
+/// and shown, on a station that shows windows. Anywhere else that answer is
+/// a failure.
+fn ci_captures_no_window(error: &CaptureError) -> bool {
+    std::env::var_os("CI").is_some() && error.to_string().contains("0x80070057")
+}
+
 /// What decides whether Windows captures `window`, for a message.
 fn seen(window: &TestWindow) -> String {
     let mut session = 0;
@@ -405,7 +413,7 @@ fn a_window_resized_while_captured_goes_on_at_its_new_size_until_it_closes() {
     let port = WindowsCapturePort::with_gpu(Arc::new(SystemMediaClock::new()), device);
     let mut opened = match block_on(port.open(&descriptor, VideoCaptureConfig::default())) {
         Ok(opened) => opened,
-        Err(error) if !station_shows_windows() => {
+        Err(error) if !station_shows_windows() || ci_captures_no_window(&error) => {
             // Past the test harness, which keeps the output of a test that
             // passes: a run that captured nothing must show in its log.
             let _ = writeln!(
