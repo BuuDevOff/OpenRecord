@@ -353,6 +353,10 @@ pub enum OAuthError {
     /// The stored sign-in is no longer valid: the user signs in again.
     #[error("the sign-in has expired or was revoked; sign in again")]
     RelinkRequired,
+    /// The platform gave no refresh token: the sign-in is held, and lasts
+    /// until it expires.
+    #[error("the platform gave no way to renew this sign-in; it lasts until it expires")]
+    NotRenewable,
     /// The secure credential store failed.
     #[error("secure credential storage failed")]
     Storage,

@@ -340,6 +340,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The platform still accepts this sign-in.",
     ),
     (
+        Key::AccountsNotRenewable,
+        "The platform gave no way to renew this sign-in: the account stays connected until it expires or Open Record closes.",
+    ),
+    (
         Key::AccountsRelink,
         "The sign-in expired or was revoked: connect again.",
     ),

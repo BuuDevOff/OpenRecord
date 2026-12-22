@@ -375,6 +375,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "La plateforme accepte toujours cette connexion.",
     ),
     (
+        Key::AccountsNotRenewable,
+        "La plateforme n’a donné aucun moyen de renouveler cette connexion\u{a0}: le compte reste connecté jusqu’à son expiration ou la fermeture d’Open Record.",
+    ),
+    (
         Key::AccountsRelink,
         "La connexion a expiré ou a été révoquée\u{a0}: connectez-vous à nouveau.",
     ),

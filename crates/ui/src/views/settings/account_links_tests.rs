@@ -36,6 +36,7 @@ const DESTINATION: u64 = 3;
 struct Platform {
     calls: AtomicUsize,
     refuse_refresh: Mutex<bool>,
+    no_refresh_token: Mutex<bool>,
 }
 
 impl OAuthTransport for Platform {
@@ -49,7 +50,8 @@ impl OAuthTransport for Platform {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(TokenGrant {
             access_token: Secret::new("sample-access"),
-            refresh_token: Some(Secret::new("sample-refresh")),
+            refresh_token: (!*self.no_refresh_token.lock().unwrap())
+                .then(|| Secret::new("sample-refresh")),
             expires_in: Some(Duration::from_secs(3600)),
             scope: Some("stream:read".into()),
         })
@@ -356,6 +358,17 @@ fn a_refused_refresh_asks_to_connect_again() {
     tab_to(&mut rig, REFRESH_FOCUS);
     press(&mut rig.cx, "enter");
     assert_eq!(link(&rig), (Some(false), None, Some(Outcome::Relink)));
+}
+
+#[gpui::test]
+fn refreshing_a_sign_in_nothing_can_renew_keeps_it_connected() {
+    let mut rig = open(&["twitch"]);
+    *rig.platform.no_refresh_token.lock().unwrap() = true;
+    tab_to(&mut rig, CONNECT_FOCUS);
+    press(&mut rig.cx, "enter");
+    tab_to(&mut rig, REFRESH_FOCUS);
+    press(&mut rig.cx, "enter");
+    assert_eq!(link(&rig), (Some(true), None, Some(Outcome::NotRenewable)));
 }
 
 #[gpui::test]

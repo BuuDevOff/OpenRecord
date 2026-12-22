@@ -586,6 +586,55 @@ fn without_a_refresh_token_the_link_lasts_as_long_as_the_access_token() {
 }
 
 #[test]
+fn asking_for_a_refresh_keeps_a_sign_in_nothing_can_renew() {
+    let rig = rig();
+    link(&rig, Some(600), None);
+    assert_eq!(
+        rig.service.refresh(destination(), &provider()),
+        Err(OAuthError::NotRenewable)
+    );
+    assert_eq!(rig.service.is_linked(destination()), Ok(true));
+    assert_eq!(
+        rig.service
+            .access_token(destination(), &provider())
+            .unwrap()
+            .expose(),
+        ACCESS
+    );
+    // Once it has expired, only a new sign-in helps.
+    rig.clock.advance(Duration::from_secs(600));
+    assert_eq!(
+        rig.service.refresh(destination(), &provider()),
+        Err(OAuthError::RelinkRequired)
+    );
+    assert_eq!(rig.service.is_linked(destination()), Ok(false));
+    assert_eq!(rig.transport.refresh_calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_refresh_the_network_fails_keeps_the_token_in_use() {
+    let rig = rig();
+    link(&rig, Some(3600), Some(REFRESH));
+    rig.transport
+        .refreshes
+        .lock()
+        .unwrap()
+        .push_back(Err(OAuthError::Network));
+    assert_eq!(
+        rig.service.refresh(destination(), &provider()),
+        Err(OAuthError::Network)
+    );
+    assert_eq!(
+        rig.service
+            .access_token(destination(), &provider())
+            .unwrap()
+            .expose(),
+        ACCESS
+    );
+    assert_eq!(rig.transport.refresh_calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn a_forgotten_access_token_is_refreshed_on_next_use() {
     let rig = rig();
     link(&rig, None, Some(REFRESH));

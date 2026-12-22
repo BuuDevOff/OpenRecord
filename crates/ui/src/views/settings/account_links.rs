@@ -66,6 +66,9 @@ pub(super) enum Busy {
 pub(super) enum Outcome {
     /// The platform still honours the sign-in.
     Refreshed,
+    /// The platform gave nothing to renew the sign-in with: it stays
+    /// connected until it expires.
+    NotRenewable,
     /// The platform no longer does: connect again.
     Relink,
     /// The platform revoked the access.
@@ -159,6 +162,7 @@ pub(super) fn outcome_text(outcome: &Outcome, platform: &str, language: Language
     let error = |key, error: &OAuthError| fill(key, language, &[("error", &error.to_string())]);
     match outcome {
         Outcome::Refreshed => text(Key::AccountsRefreshed, language).to_owned(),
+        Outcome::NotRenewable => text(Key::AccountsNotRenewable, language).to_owned(),
         Outcome::Relink => text(Key::AccountsRelink, language).to_owned(),
         Outcome::Revoked => text(Key::AccountsRevoked, language).to_owned(),
         Outcome::ForgottenHere => fill(
@@ -370,6 +374,9 @@ impl SettingsView {
                     }
                     (Busy::Refreshing, Err(OAuthError::RelinkRequired | OAuthError::NotLinked)) => {
                         (Outcome::Relink, false)
+                    }
+                    (Busy::Refreshing, Err(OAuthError::NotRenewable)) => {
+                        (Outcome::NotRenewable, true)
                     }
                     (Busy::Refreshing, Err(error)) => (Outcome::RefreshFailed(error), true),
                     (_, Err(error)) => (Outcome::DisconnectFailed(error), true),

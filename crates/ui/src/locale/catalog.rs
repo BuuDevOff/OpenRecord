@@ -549,6 +549,8 @@ keys! {
     AccountsDisconnectName = "settings.accounts.disconnect_name",
     /// A refresh the platform answered.
     AccountsRefreshed = "settings.accounts.refreshed",
+    /// A sign-in that nothing renews: connected until it expires.
+    AccountsNotRenewable = "settings.accounts.not_renewable",
     /// A sign-in the platform no longer accepts.
     AccountsRelink = "settings.accounts.relink",
     /// A disconnect the platform confirmed.

@@ -107,11 +107,12 @@ impl AccountLinks {
 
     /// Get a fresh access token for `destination` with its stored
     /// refresh token, which shows the platform still honours the link.
-    /// [`OAuthError::RelinkRequired`] when it no longer does.
+    /// [`OAuthError::RelinkRequired`] when it no longer does;
+    /// [`OAuthError::NotRenewable`] when the platform gave no refresh
+    /// token, and the account stays linked.
     pub fn refresh(&self, destination: &Destination) -> Result<(), OAuthError> {
         let provider = self.provider(&destination.platform)?;
-        self.oauth.forget_access_token(destination.id);
-        self.oauth.access_token(destination.id, provider).map(drop)
+        self.oauth.refresh(destination.id, provider)
     }
 
     fn provider(&self, platform: &PlatformId) -> Result<&OAuthProviderConfig, OAuthError> {

@@ -246,19 +246,73 @@ impl OAuthService {
         }
         let Some(refresh_token) = self.load(destination)? else {
             // No refresh token: the cached token serves until it expires.
-            return match access.get(&destination) {
-                Some(cached) if cached.expires_at.is_none_or(|at| now < at) => {
-                    Ok(cached.token.clone())
-                }
-                Some(_) => {
-                    access.remove(&destination);
-                    Err(OAuthError::RelinkRequired)
-                }
-                None => Err(OAuthError::NotLinked),
-            };
+            return Self::held(&mut access, destination, now);
         };
+        match self.renew(&mut access, destination, provider, &refresh_token) {
+            Err(error) if error != OAuthError::RelinkRequired => {
+                // The refresh is early: a token that has not expired yet
+                // still serves, and the next call tries again.
+                match access.get(&destination) {
+                    Some(cached) if cached.expires_at.is_some_and(|at| now < at) => {
+                        Ok(cached.token.clone())
+                    }
+                    _ => Err(error),
+                }
+            }
+            renewed => renewed,
+        }
+    }
+
+    /// Ask the platform for a fresh access token for `destination` now,
+    /// however long the cached one still serves. The cached token is
+    /// dropped only when the platform refuses the refresh token
+    /// ([`OAuthError::RelinkRequired`]). Without a refresh token nothing
+    /// is asked: [`OAuthError::NotRenewable`] while the cached token
+    /// serves.
+    pub fn refresh(
+        &self,
+        destination: DestinationId,
+        provider: &OAuthProviderConfig,
+    ) -> Result<(), OAuthError> {
+        let mut access = self.lock();
+        match self.load(destination)? {
+            Some(refresh_token) => self
+                .renew(&mut access, destination, provider, &refresh_token)
+                .map(drop),
+            None => Self::held(&mut access, destination, self.clock.now())
+                .and(Err(OAuthError::NotRenewable)),
+        }
+    }
+
+    /// The cached token of `destination`, which has no refresh token,
+    /// while it has not expired.
+    fn held(
+        access: &mut HashMap<DestinationId, CachedAccess>,
+        destination: DestinationId,
+        now: Instant,
+    ) -> Result<Secret, OAuthError> {
+        match access.get(&destination) {
+            Some(cached) if cached.expires_at.is_none_or(|at| now < at) => Ok(cached.token.clone()),
+            Some(_) => {
+                access.remove(&destination);
+                Err(OAuthError::RelinkRequired)
+            }
+            None => Err(OAuthError::NotLinked),
+        }
+    }
+
+    /// Exchange `refresh_token` for a fresh access token, cached in
+    /// `access`. One the platform refuses as `invalid_grant` is forgotten
+    /// with the cached token; any other failure keeps both.
+    fn renew(
+        &self,
+        access: &mut HashMap<DestinationId, CachedAccess>,
+        destination: DestinationId,
+        provider: &OAuthProviderConfig,
+        refresh_token: &Secret,
+    ) -> Result<Secret, OAuthError> {
         provider.validate()?;
-        match self.transport.refresh(provider, &refresh_token) {
+        match self.transport.refresh(provider, refresh_token) {
             Ok(grant) => {
                 let cached = self.cache(&grant);
                 let token = cached.token.clone();
@@ -282,14 +336,7 @@ impl OAuthService {
             }
             Err(error) => {
                 tracing::warn!(destination = destination.get(), %error, "token refresh failed");
-                // The refresh is early: a token that has not expired yet
-                // still serves, and the next call tries again.
-                match access.get(&destination) {
-                    Some(cached) if cached.expires_at.is_some_and(|at| now < at) => {
-                        Ok(cached.token.clone())
-                    }
-                    _ => Err(error),
-                }
+                Err(error)
             }
         }
     }
