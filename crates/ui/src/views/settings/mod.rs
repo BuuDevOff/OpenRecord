@@ -22,6 +22,8 @@ mod destinations;
 mod hotkeys;
 mod info_pages;
 mod language;
+#[cfg(test)]
+mod language_tests;
 mod page;
 mod rail;
 mod recording;

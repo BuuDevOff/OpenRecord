@@ -7,6 +7,11 @@
 //! Every port call and every look at the disk runs on the background
 //! executor, and the system folder dialog picks the folder. The page shows
 //! the path, on the user's own screen; nothing here logs it.
+//!
+//! The whole page, with its File names and Disk space sections, speaks
+//! the interface's language (ADR-0118): its strings come from the
+//! catalog, and what happened is kept rather than a sentence, so a change
+//! of language shows at the next frame.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,37 +21,28 @@ use gpui::{
     SharedString, Stateful,
 };
 use openrecord_application::ports::recordings_folder::{
-    FolderSource, RecordingsFolderError, RecordingsFolderSettings, RecordingsFolderState,
+    FolderProblem, FolderSource, RecordingsFolderError, RecordingsFolderSettings,
+    RecordingsFolderState,
 };
 
 use super::appearance::preferences_persistence;
 use super::page::{column, error_note, fact_list, note, page_header};
-use super::{SettingsCategory, SettingsView};
+use super::SettingsView;
 use crate::components::{button, glass_panel, section_header, ButtonKind};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::services::{Persistence, UiServices};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
 /// What the page says about the recordings in this build. Keep it true.
-const IN_THIS_BUILD: [&str; 4] = [
-    "Record captures the primary display, video only, on Windows.",
-    "Recordings are MP4 files named by the pattern under File names, by default after the date and time they start.",
-    "Record captures no canvas or scene yet, so {canvas} and {scene} stay empty.",
-    "If the chosen folder cannot be reached, recording does not start; nothing is written elsewhere.",
+const IN_THIS_BUILD: [Key; 4] = [
+    Key::RecordingFactCapture,
+    Key::RecordingFactNames,
+    Key::RecordingFactCanvas,
+    Key::RecordingFactUnreachable,
 ];
 /// What the page will hold.
-const LATER: [&str; 1] = ["Containers and splitting."];
-
-/// What the folder row says while the folder is read.
-const READING: &str = "Reading the folder setting…";
-/// What the folder row says when nothing names a folder.
-const NO_FOLDER: &str = "No folder";
-/// When the folder dialog could not be shown.
-const DIALOG_FAILED: &str = "Could not choose a folder: the folder dialog did not open.";
-/// When the default folder is opened before anything was recorded.
-const DEFAULT_NOT_MADE: &str = "This folder is made when you first record.";
-/// When a chosen folder is not there.
-const CHOSEN_MISSING: &str = "This folder cannot be found. If it is on another drive, plug it in.";
+const LATER: [Key; 1] = [Key::RecordingLater];
 
 /// A button of the page: what it does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,20 +58,22 @@ pub(super) enum FolderAction {
 impl FolderAction {
     const ALL: [Self; 3] = [Self::Choose, Self::Reset, Self::Open];
 
-    fn label(self) -> &'static str {
-        match self {
-            Self::Choose => "Choose…",
-            Self::Reset => "Use default",
-            Self::Open => "Open folder",
-        }
+    fn label(self, language: Language) -> &'static str {
+        let key = match self {
+            Self::Choose => Key::FolderChoose,
+            Self::Reset => Key::CommonUseDefault,
+            Self::Open => Key::FolderOpen,
+        };
+        text(key, language)
     }
 
-    fn description(self) -> &'static str {
-        match self {
-            Self::Choose => "Choose the folder recordings go to.",
-            Self::Reset => "Record into Open Record in your Videos folder again.",
-            Self::Open => "Open the recordings folder.",
-        }
+    fn description(self, language: Language) -> &'static str {
+        let key = match self {
+            Self::Choose => Key::FolderChooseDescription,
+            Self::Reset => Key::FolderResetDescription,
+            Self::Open => Key::FolderOpenDescription,
+        };
+        text(key, language)
     }
 
     fn index(self) -> u64 {
@@ -95,13 +93,28 @@ impl FolderAction {
     }
 }
 
-/// A line under the folder.
+/// A line under the folder. It keeps what happened rather than a
+/// sentence, so it is said in the language of the moment it is drawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FolderMessage {
-    /// Something failed: announced, in the error colour.
-    Problem(String),
+    /// The folder dialog could not be shown. Its error is not repeated:
+    /// it may hold a path, and says nothing the user can act on.
+    DialogFailed,
+    /// An action failed: announced, in the error colour.
+    Failed(FolderAction, RecordingsFolderError),
     /// Something to know, said calmly.
-    Note(&'static str),
+    Note(Key),
+}
+
+impl FolderMessage {
+    /// What the line says in `language`.
+    fn text(&self, language: Language) -> String {
+        match self {
+            Self::DialogFailed => text(Key::FolderDialogFailed, language).to_owned(),
+            Self::Failed(action, error) => problem_text(*action, error, language),
+            Self::Note(key) => text(*key, language).to_owned(),
+        }
+    }
 }
 
 /// The page's state.
@@ -109,7 +122,7 @@ pub(super) enum FolderMessage {
 pub(super) struct RecordingPage {
     /// The folder as last read, or why it could not be read; `None` until
     /// the first answer.
-    state: Option<Result<RecordingsFolderState, String>>,
+    state: Option<Result<RecordingsFolderState, RecordingsFolderError>>,
     /// The action in flight.
     busy: Option<FolderAction>,
     /// The line under the folder.
@@ -145,7 +158,7 @@ impl RecordingPage {
             return false;
         }
         self.reading = false;
-        let state = Some(result.map_err(|error| error.to_string()));
+        let state = Some(result);
         if self.state == state {
             return false;
         }
@@ -170,11 +183,10 @@ impl RecordingPage {
         self.busy = None;
     }
 
-    /// The folder dialog could not be shown. Its error is not repeated: it
-    /// may hold a path, and says nothing the user can act on.
+    /// The folder dialog could not be shown.
     fn dialog_failed(&mut self) {
         self.busy = None;
-        self.message = Some(FolderMessage::Problem(DIALOG_FAILED.to_owned()));
+        self.message = Some(FolderMessage::DialogFailed);
     }
 
     /// Choose or Use default returned `result`.
@@ -190,7 +202,7 @@ impl RecordingPage {
                 self.message = None;
             }
             Err(error) => {
-                self.message = Some(FolderMessage::Problem(problem_text(action, &error)));
+                self.message = Some(FolderMessage::Failed(action, error));
             }
         }
     }
@@ -200,8 +212,8 @@ impl RecordingPage {
     fn finish_open(&mut self, found: bool, source: FolderSource) {
         self.busy = None;
         let missing = match source {
-            FolderSource::Default => DEFAULT_NOT_MADE,
-            FolderSource::Chosen | FolderSource::Override => CHOSEN_MISSING,
+            FolderSource::Default => Key::FolderDefaultNotMade,
+            FolderSource::Chosen | FolderSource::Override => Key::FolderChosenMissing,
         };
         self.message = (!found).then_some(FolderMessage::Note(missing));
     }
@@ -215,20 +227,48 @@ impl RecordingPage {
     }
 }
 
-/// What the page says when `action` failed with `error`.
-fn problem_text(action: FolderAction, error: &RecordingsFolderError) -> String {
+/// The key of `problem`'s sentence. In English it reads as the port's
+/// own text.
+fn problem_key(problem: FolderProblem) -> Key {
+    match problem {
+        FolderProblem::NoFolder => Key::FolderProblemNoFolder,
+        FolderProblem::SettingUnreadable => Key::FolderProblemSettingUnreadable,
+        FolderProblem::Unavailable => Key::FolderProblemUnavailable,
+        FolderProblem::NotAFolder => Key::FolderProblemNotAFolder,
+        FolderProblem::Denied => Key::FolderProblemDenied,
+        FolderProblem::ReadOnly => Key::FolderProblemReadOnly,
+        FolderProblem::Full => Key::FolderProblemFull,
+        FolderProblem::NotMade => Key::FolderProblemNotMade,
+        FolderProblem::NotWritable => Key::FolderProblemNotWritable,
+    }
+}
+
+/// `error` in one sentence of `language`. A reason the adapter wrote
+/// itself (`NotSaved`) is shown as it came, in English.
+fn error_text(error: &RecordingsFolderError, language: Language) -> String {
     match error {
-        RecordingsFolderError::Problem(problem) => {
-            format!("Could not use that folder. {problem}")
-        }
+        RecordingsFolderError::Problem(problem) => text(problem_key(*problem), language).to_owned(),
+        RecordingsFolderError::NotSaved(reason) => reason.clone(),
+        RecordingsFolderError::Unavailable => text(Key::FolderUnavailable, language).to_owned(),
+    }
+}
+
+/// What the page says when `action` failed with `error`.
+fn problem_text(action: FolderAction, error: &RecordingsFolderError, language: Language) -> String {
+    match error {
+        RecordingsFolderError::Problem(problem) => fill(
+            Key::FolderRefused,
+            language,
+            &[("problem", text(problem_key(*problem), language))],
+        ),
         RecordingsFolderError::NotSaved(reason) => {
-            let what = match action {
-                FolderAction::Reset => "the default folder",
-                FolderAction::Choose | FolderAction::Open => "that folder",
+            let key = match action {
+                FolderAction::Reset => Key::FolderNotSavedDefault,
+                FolderAction::Choose | FolderAction::Open => Key::FolderNotSavedChosen,
             };
-            format!("Could not save {what}: {reason}.")
+            fill(key, language, &[("reason", reason.as_str())])
         }
-        RecordingsFolderError::Unavailable => error.to_string(),
+        RecordingsFolderError::Unavailable => error_text(error, language),
     }
 }
 
@@ -245,29 +285,30 @@ pub(super) struct FolderView {
 
 impl FolderView {
     /// The section for `state` (`None` until the first read) while `busy`
-    /// is in flight.
+    /// is in flight, in `language`.
     pub fn new(
-        state: Option<&Result<RecordingsFolderState, String>>,
+        state: Option<&Result<RecordingsFolderState, RecordingsFolderError>>,
         busy: Option<FolderAction>,
+        language: Language,
     ) -> Self {
         let idle = busy.is_none();
         match state {
             None => Self {
-                path: READING.into(),
+                path: text(Key::FolderReading, language).into(),
                 origin: "",
                 enabled: [false; 3],
             },
-            Some(Err(reason)) => Self {
-                path: reason.clone().into(),
-                origin: "Choose a folder, or use the default, to save the setting again.",
+            Some(Err(error)) => Self {
+                path: error_text(error, language).into(),
+                origin: text(Key::FolderOriginUnreadable, language),
                 enabled: [idle, idle, false],
             },
             Some(Ok(state)) => Self {
                 path: state.folder.as_ref().map_or_else(
-                    || NO_FOLDER.into(),
+                    || text(Key::FolderNone, language).into(),
                     |folder| folder.display().to_string().into(),
                 ),
-                origin: origin(state),
+                origin: origin(state, language),
                 enabled: [
                     idle,
                     idle && state.chosen.is_some(),
@@ -286,25 +327,24 @@ impl FolderView {
     }
 }
 
-/// Which rule named the folder of `state`, in one sentence.
-fn origin(state: &RecordingsFolderState) -> &'static str {
-    match (state.source, state.folder.is_some()) {
-        (FolderSource::Override, _) => {
-            "Set for this session by OPENRECORD_RECORDINGS_DIR (debug build); your choice \
-             applies once it is unset."
-        }
-        (FolderSource::Chosen, _) => "Chosen by you.",
-        (FolderSource::Default, true) => "The default: Open Record in your Videos folder.",
-        (FolderSource::Default, false) => "This system names no Videos folder. Choose one.",
-    }
+/// Which rule named the folder of `state`, in one sentence of `language`.
+fn origin(state: &RecordingsFolderState, language: Language) -> &'static str {
+    let key = match (state.source, state.folder.is_some()) {
+        (FolderSource::Override, _) => Key::FolderOriginOverride,
+        (FolderSource::Chosen, _) => Key::FolderOriginChosen,
+        (FolderSource::Default, true) => Key::FolderOriginDefault,
+        (FolderSource::Default, false) => Key::FolderOriginNoVideos,
+    };
+    text(key, language)
 }
 
 /// What happens to a choice, said under the page title.
-pub(super) fn saving_note(persistence: Persistence) -> &'static str {
-    match persistence {
-        Persistence::Saved => "Where recordings go. Your choice is saved.",
-        Persistence::Memory => "Where recordings go. Your choice resets when Open Record closes.",
-    }
+pub(super) fn saving_note(persistence: Persistence, language: Language) -> &'static str {
+    let key = match persistence {
+        Persistence::Saved => Key::RecordingNoteSaved,
+        Persistence::Memory => Key::RecordingNoteMemory,
+    };
+    text(key, language)
 }
 
 impl SettingsView {
@@ -317,37 +357,58 @@ impl SettingsView {
         if self.recording.needs_read() {
             self.read_recording_folder(cx);
         }
-        let category = SettingsCategory::Recording;
+        let language = locale::language(cx);
         column()
             .child(page_header(
-                category.label(),
-                saving_note(preferences_persistence(cx)),
+                text(Key::RecordingTitle, language),
+                saving_note(preferences_persistence(cx), language),
                 palette,
             ))
             .child(self.folder_section(palette, cx))
             .child(self.names_section(palette, cx))
             .child(self.space_section(palette, cx))
-            .child(fact_list("In this build", &IN_THIS_BUILD, palette))
-            .child(fact_list("Coming later", &LATER, palette))
+            .child(fact_list(
+                text(Key::PageInThisBuild, language),
+                &IN_THIS_BUILD.map(|key| text(key, language)),
+                palette,
+            ))
+            .child(fact_list(
+                text(Key::PageComingLater, language),
+                &LATER.map(|key| text(key, language)),
+                palette,
+            ))
             .into_any_element()
     }
 
     /// The folder, the rule that named it, the buttons and the message.
     fn folder_section(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
-        let view = FolderView::new(self.recording.state.as_ref(), self.recording.busy);
+        let language = locale::language(cx);
+        let view = FolderView::new(self.recording.state.as_ref(), self.recording.busy, language);
         let mut buttons = div().flex().flex_wrap().gap(px(spacing::S));
         for action in FolderAction::ALL {
-            buttons =
-                buttons.child(self.folder_button(action, view.is_enabled(action), palette, cx));
+            buttons = buttons.child(self.folder_button(
+                action,
+                view.is_enabled(action),
+                language,
+                palette,
+                cx,
+            ));
         }
-        let message = self.recording.message.clone().map(|message| match message {
-            FolderMessage::Problem(text) => {
-                error_note("recording-folder-problem", text, palette).into_any_element()
+        let message = self.recording.message.as_ref().map(|message| {
+            let said = message.text(language);
+            match message {
+                FolderMessage::Note(_) => note(said, palette).into_any_element(),
+                FolderMessage::DialogFailed | FolderMessage::Failed(..) => {
+                    error_note("recording-folder-problem", said, palette).into_any_element()
+                }
             }
-            FolderMessage::Note(text) => note(text, palette).into_any_element(),
         });
         glass_panel(palette)
-            .child(section_header("Folder", None, palette))
+            .child(section_header(
+                text(Key::FolderSection, language),
+                None,
+                palette,
+            ))
             .child(
                 div()
                     .flex()
@@ -356,7 +417,7 @@ impl SettingsView {
                     .child(
                         div()
                             .font_weight(FontWeight::MEDIUM)
-                            .child("Recordings folder"),
+                            .child(text(Key::FolderLabel, language)),
                     )
                     .child(
                         div()
@@ -375,6 +436,7 @@ impl SettingsView {
         &mut self,
         action: FolderAction,
         enabled: bool,
+        language: Language,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
@@ -383,10 +445,11 @@ impl SettingsView {
         } else {
             ButtonKind::Secondary
         };
-        let element = button(action.id(), action.label(), kind, !enabled, palette)
+        let label = action.label(language);
+        let element = button(action.id(), label, kind, !enabled, palette)
             .role(Role::Button)
-            .aria_label(action.label())
-            .aria_description(action.description());
+            .aria_label(label)
+            .aria_description(action.description(language));
         if !enabled {
             return element;
         }
@@ -433,7 +496,7 @@ impl SettingsView {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose".into()),
+            prompt: Some(text(Key::FolderPrompt, locale::language(cx)).into()),
         });
         cx.spawn(async move |this, cx| {
             let folder = match picked.await {
@@ -543,9 +606,10 @@ fn path_box(path: SharedString, palette: &Palette) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use openrecord_application::ports::recordings_folder::FolderProblem;
-
     use super::*;
+
+    const EN: Language = Language::English;
+    const FR: Language = Language::French;
 
     fn state(
         source: FolderSource,
@@ -573,15 +637,15 @@ mod tests {
 
     #[test]
     fn nothing_can_be_pressed_before_the_folder_is_read() {
-        let view = FolderView::new(None, None);
-        assert_eq!(view.path, READING);
+        let view = FolderView::new(None, None, EN);
+        assert_eq!(view.path, "Reading the folder setting…");
         assert_eq!(view.enabled, [false; 3]);
     }
 
     #[test]
     fn the_default_folder_can_be_changed_and_opened_but_not_reset() {
         let read = Ok(default_state());
-        let view = FolderView::new(Some(&read), None);
+        let view = FolderView::new(Some(&read), None, EN);
         assert_eq!(
             view.path,
             PathBuf::from("Videos/Open Record").display().to_string()
@@ -595,11 +659,11 @@ mod tests {
     #[test]
     fn a_chosen_folder_can_be_reset() {
         let read = Ok(chosen_state());
-        let view = FolderView::new(Some(&read), None);
+        let view = FolderView::new(Some(&read), None, EN);
         assert_eq!(view.origin, "Chosen by you.");
         assert_eq!(view.enabled, [true; 3]);
         // Nothing can be pressed while an action runs.
-        let busy = FolderView::new(Some(&read), Some(FolderAction::Open));
+        let busy = FolderView::new(Some(&read), Some(FolderAction::Open), EN);
         assert_eq!(busy.enabled, [false; 3]);
     }
 
@@ -610,18 +674,18 @@ mod tests {
             Some("C:/Temp/scratch"),
             Some("D:/Recordings"),
         ));
-        let view = FolderView::new(Some(&read), None);
+        let view = FolderView::new(Some(&read), None, EN);
         assert!(view.origin.contains("OPENRECORD_RECORDINGS_DIR"));
         assert_eq!(view.enabled, [true; 3]);
         let without_choice = Ok(state(FolderSource::Override, Some("C:/Temp/scratch"), None));
-        assert!(!FolderView::new(Some(&without_choice), None).is_enabled(FolderAction::Reset));
+        assert!(!FolderView::new(Some(&without_choice), None, EN).is_enabled(FolderAction::Reset));
     }
 
     #[test]
     fn no_folder_at_all_asks_for_one() {
         let read = Ok(state(FolderSource::Default, None, None));
-        let view = FolderView::new(Some(&read), None);
-        assert_eq!(view.path, NO_FOLDER);
+        let view = FolderView::new(Some(&read), None, EN);
+        assert_eq!(view.path, "No folder");
         assert!(view.origin.contains("Choose one"));
         assert!(view.is_enabled(FolderAction::Choose));
         assert!(!view.is_enabled(FolderAction::Open));
@@ -629,8 +693,10 @@ mod tests {
 
     #[test]
     fn an_unreadable_setting_says_so_and_can_be_saved_again() {
-        let read = Err(FolderProblem::SettingUnreadable.to_string());
-        let view = FolderView::new(Some(&read), None);
+        let read = Err(RecordingsFolderError::Problem(
+            FolderProblem::SettingUnreadable,
+        ));
+        let view = FolderView::new(Some(&read), None, EN);
         assert_eq!(view.path, "Cannot read the folder setting.");
         assert_eq!(view.enabled, [true, true, false]);
     }
@@ -647,10 +713,8 @@ mod tests {
             Err(RecordingsFolderError::Problem(FolderProblem::ReadOnly)),
         );
         assert_eq!(
-            page.message,
-            Some(FolderMessage::Problem(
-                "Could not use that folder. The folder is read-only.".into()
-            ))
+            page.message.as_ref().map(|message| message.text(EN)),
+            Some("Could not use that folder. The folder is read-only.".into())
         );
         assert_eq!(page.state, Some(Ok(default_state())));
         // A successful choice replaces the folder and clears the message.
@@ -665,17 +729,19 @@ mod tests {
     fn a_save_that_fails_says_what_was_not_saved() {
         let error = RecordingsFolderError::NotSaved("the disk is full".into());
         assert_eq!(
-            problem_text(FolderAction::Reset, &error),
+            problem_text(FolderAction::Reset, &error, EN),
             "Could not save the default folder: the disk is full."
         );
         assert_eq!(
-            problem_text(FolderAction::Choose, &error),
+            problem_text(FolderAction::Choose, &error, EN),
             "Could not save that folder: the disk is full."
         );
-        assert!(
-            problem_text(FolderAction::Choose, &RecordingsFolderError::Unavailable)
-                .ends_with("not available in this build.")
-        );
+        assert!(problem_text(
+            FolderAction::Choose,
+            &RecordingsFolderError::Unavailable,
+            EN
+        )
+        .ends_with("not available in this build."));
     }
 
     #[test]
@@ -699,9 +765,10 @@ mod tests {
         page.begin(FolderAction::Choose);
         page.dialog_failed();
         assert_eq!(page.busy, None);
+        assert_eq!(page.message, Some(FolderMessage::DialogFailed));
         assert_eq!(
-            page.message,
-            Some(FolderMessage::Problem(DIALOG_FAILED.into()))
+            FolderMessage::DialogFailed.text(EN),
+            "Could not choose a folder: the folder dialog did not open."
         );
     }
 
@@ -714,10 +781,16 @@ mod tests {
         assert_eq!(folder, PathBuf::from("Videos/Open Record"));
         page.begin(FolderAction::Open);
         page.finish_open(false, source);
-        assert_eq!(page.message, Some(FolderMessage::Note(DEFAULT_NOT_MADE)));
+        assert_eq!(
+            page.message,
+            Some(FolderMessage::Note(Key::FolderDefaultNotMade))
+        );
         page.begin(FolderAction::Open);
         page.finish_open(false, FolderSource::Chosen);
-        assert_eq!(page.message, Some(FolderMessage::Note(CHOSEN_MISSING)));
+        assert_eq!(
+            page.message,
+            Some(FolderMessage::Note(Key::FolderChosenMissing))
+        );
         page.begin(FolderAction::Open);
         page.finish_open(true, FolderSource::Chosen);
         assert_eq!(page.message, None);
@@ -725,19 +798,102 @@ mod tests {
 
     #[test]
     fn the_page_says_true_short_sentences() {
-        for line in IN_THIS_BUILD.iter().chain(&LATER).chain(&[
-            DEFAULT_NOT_MADE,
-            CHOSEN_MISSING,
-            DIALOG_FAILED,
-            saving_note(Persistence::Saved),
-            saving_note(Persistence::Memory),
-        ]) {
-            assert!(line.ends_with('.'), "{line}");
-            assert!(line.starts_with(char::is_uppercase), "{line}");
+        for language in Language::ALL {
+            let lines = IN_THIS_BUILD
+                .iter()
+                .chain(&LATER)
+                .chain(&[
+                    Key::FolderDefaultNotMade,
+                    Key::FolderChosenMissing,
+                    Key::FolderDialogFailed,
+                ])
+                .map(|key| text(*key, language))
+                .chain([
+                    saving_note(Persistence::Saved, language),
+                    saving_note(Persistence::Memory, language),
+                ]);
+            for line in lines {
+                assert!(line.ends_with('.'), "{line}");
+                assert!(line.starts_with(char::is_uppercase), "{line}");
+            }
+            for action in FolderAction::ALL {
+                assert!(action.description(language).ends_with('.'));
+            }
         }
-        for action in FolderAction::ALL {
-            assert!(action.description().ends_with('.'));
+        assert!(saving_note(Persistence::Memory, EN).contains("resets"));
+    }
+
+    #[test]
+    fn a_folder_problem_reads_in_english_as_the_port_says_it() {
+        for problem in [
+            FolderProblem::NoFolder,
+            FolderProblem::SettingUnreadable,
+            FolderProblem::Unavailable,
+            FolderProblem::NotAFolder,
+            FolderProblem::Denied,
+            FolderProblem::ReadOnly,
+            FolderProblem::Full,
+            FolderProblem::NotMade,
+            FolderProblem::NotWritable,
+        ] {
+            let error = RecordingsFolderError::Problem(problem);
+            assert_eq!(error_text(&error, EN), problem.to_string());
+            assert_ne!(error_text(&error, FR), problem.to_string(), "{problem:?}");
         }
-        assert!(saving_note(Persistence::Memory).contains("resets"));
+        let unavailable = RecordingsFolderError::Unavailable;
+        assert_eq!(error_text(&unavailable, EN), unavailable.to_string());
+    }
+
+    #[test]
+    fn the_page_speaks_french() {
+        assert_eq!(
+            FolderView::new(None, None, FR).path,
+            "Lecture du réglage du dossier…"
+        );
+        let none = Ok(state(FolderSource::Default, None, None));
+        let view = FolderView::new(Some(&none), None, FR);
+        assert_eq!(view.path, "Aucun dossier");
+        assert_eq!(
+            view.origin,
+            "Ce système n’indique aucun dossier Vidéos. Choisissez-en un."
+        );
+        let chosen = Ok(chosen_state());
+        assert_eq!(
+            FolderView::new(Some(&chosen), None, FR).origin,
+            "Choisi par vous."
+        );
+        assert_eq!(FolderAction::Choose.label(FR), "Choisir…");
+        assert_eq!(FolderAction::Reset.label(FR), "Par défaut");
+        assert_eq!(FolderAction::Open.label(FR), "Ouvrir le dossier");
+        assert_eq!(
+            problem_text(
+                FolderAction::Choose,
+                &RecordingsFolderError::Problem(FolderProblem::Full),
+                FR
+            ),
+            "Impossible d’utiliser ce dossier. Le disque est plein."
+        );
+        assert_eq!(
+            problem_text(
+                FolderAction::Reset,
+                &RecordingsFolderError::NotSaved("disk error".into()),
+                FR
+            ),
+            "Impossible d’enregistrer le dossier par défaut\u{a0}: disk error."
+        );
+        // The same message reads in the language of the moment.
+        let message = FolderMessage::Note(Key::FolderDefaultNotMade);
+        assert_eq!(
+            message.text(EN),
+            "This folder is made when you first record."
+        );
+        assert_eq!(
+            message.text(FR),
+            "Ce dossier sera créé à votre premier enregistrement."
+        );
+        assert_eq!(
+            saving_note(Persistence::Saved, FR),
+            "Où vont les enregistrements. Votre choix est conservé."
+        );
     }
 }

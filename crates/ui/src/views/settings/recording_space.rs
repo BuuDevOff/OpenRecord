@@ -5,7 +5,8 @@
 //! The levels come from the preferences port and are saved through it,
 //! on the background executor. They are checked as they are typed. The
 //! next recording uses them; the running one keeps the levels it
-//! started with.
+//! started with. The section speaks the interface's language
+//! (ADR-0118).
 
 use std::sync::Arc;
 
@@ -18,6 +19,7 @@ use crate::components::{
     button, field, glass_panel, section_header, ButtonKind, FieldMessage, FieldState, TextInput,
     TextInputEvent,
 };
+use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
@@ -26,24 +28,23 @@ use crate::tokens::{px, radius, spacing};
 /// reported rather than cut to a number that passes.
 const FIELD_BYTES: usize = 16;
 /// Under the warning field.
-pub(super) const WARN_HELP: &str = "Record says space is low under this much free space, in GB.";
+pub(super) const WARN_HELP: Key = Key::SpaceWarnHelp;
 /// Under the stop field.
-pub(super) const STOP_HELP: &str = "Record stops, and does not start, under this much free \
-                                    space, in GB. It can stop sooner while it writes fast.";
+pub(super) const STOP_HELP: Key = Key::SpaceStopHelp;
 /// Before the first read.
-pub(super) const READING: &str = "Reading the disk space levels…";
+pub(super) const READING: Key = Key::SpaceReading;
 /// After a save.
-pub(super) const SAVED: &str = "Saved. The next recording uses these levels.";
+pub(super) const SAVED: Key = Key::SpaceSaved;
 /// A field that holds no whole number.
-pub(super) const NOT_A_NUMBER: &str = "Type a whole number of GB.";
+pub(super) const NOT_A_NUMBER: Key = Key::SpaceNotANumber;
 /// A stop level under 1 GB.
-pub(super) const STOP_TOO_LOW: &str = "Stop at 1 GB or more.";
+pub(super) const STOP_TOO_LOW: Key = Key::SpaceStopTooLow;
 /// A warning level at or under the stop level.
-pub(super) const WARN_NOT_ABOVE: &str = "Warn above the stop level, so the warning comes first.";
+pub(super) const WARN_NOT_ABOVE: Key = Key::SpaceWarnNotAbove;
 /// A level above the largest.
-pub(super) const TOO_HIGH: &str = "Use 1024 GB or less.";
+pub(super) const TOO_HIGH: Key = Key::SpaceTooHigh;
 /// A stop level that leaves no room for the warning above it.
-pub(super) const STOP_TOO_HIGH: &str = "Stop under 1024 GB, so the warning can come first.";
+pub(super) const STOP_TOO_HIGH: Key = Key::SpaceStopTooHigh;
 
 /// Which field a problem is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +59,7 @@ pub(super) enum Level {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct LevelProblem {
     pub(super) level: Level,
-    pub(super) message: &'static str,
+    pub(super) message: Key,
 }
 
 /// The levels typed as `warn` and `stop`, or the first problem found.
@@ -114,16 +115,31 @@ pub(super) fn parse_levels(warn: &str, stop: &str) -> Result<DiskSpaceLimits, Le
 struct LevelFields {
     warn: Entity<TextInput>,
     stop: Entity<TextInput>,
+    /// The language their accessible names are in.
+    language: Language,
     _events: [Subscription; 2],
 }
 
-/// A line under the fields.
+/// A line under the fields: what happened, said in the language of the
+/// moment it is drawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SpaceNotice {
-    /// Something to know, said calmly.
-    Calm(&'static str),
-    /// Something failed.
-    Problem(String),
+    /// The levels were saved.
+    Saved,
+    /// The levels were not saved, for a reason the port gave.
+    NotSaved(String),
+}
+
+impl SpaceNotice {
+    /// What the line says in `language`.
+    pub(super) fn text(&self, language: Language) -> String {
+        match self {
+            Self::Saved => text(SAVED, language).to_owned(),
+            Self::NotSaved(reason) => {
+                fill(Key::SpaceNotSaved, language, &[("reason", reason.as_str())])
+            }
+        }
+    }
 }
 
 /// The section's state.
@@ -158,16 +174,24 @@ impl SpaceSection {
         match result {
             Ok(()) => {
                 self.saved = Some(limits);
-                self.notice = Some(SpaceNotice::Calm(SAVED));
+                self.notice = Some(SpaceNotice::Saved);
                 Some(limits)
             }
             Err(reason) => {
-                self.notice = Some(SpaceNotice::Problem(format!(
-                    "Could not save the levels: {reason}."
-                )));
+                self.notice = Some(SpaceNotice::NotSaved(reason));
                 None
             }
         }
+    }
+}
+
+#[cfg(test)]
+impl SpaceSection {
+    /// The warning field and the stop field, once made.
+    pub(super) fn inputs(&self) -> Option<[&Entity<TextInput>; 2]> {
+        self.fields
+            .as_ref()
+            .map(|fields| [&fields.warn, &fields.stop])
     }
 }
 
@@ -200,11 +224,15 @@ impl SettingsView {
 
     /// New fields holding `limits`.
     fn make_level_fields(&mut self, limits: DiskSpaceLimits, cx: &mut Context<'_, Self>) {
-        let make = |text: u16, label: &'static str, cx: &mut Context<'_, Self>| {
-            cx.new(|cx| TextInput::plain("", label, FIELD_BYTES, cx).with_text(&text.to_string()))
+        let language = locale::language(cx);
+        let make = |gib: u16, label: Key, cx: &mut Context<'_, Self>| {
+            cx.new(|cx| {
+                TextInput::plain("", text(label, language), FIELD_BYTES, cx)
+                    .with_text(&gib.to_string())
+            })
         };
-        let warn = make(limits.warn_below_gib, "Say space is low under", cx);
-        let stop = make(limits.stop_below_gib, "Stop under", cx);
+        let warn = make(limits.warn_below_gib, Key::SpaceWarnLabel, cx);
+        let stop = make(limits.stop_below_gib, Key::SpaceStopLabel, cx);
         let subscribe = |input: &Entity<TextInput>, cx: &mut Context<'_, Self>| {
             cx.subscribe(input, |view, _, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Submitted => view.save_space_levels(None, cx),
@@ -220,6 +248,7 @@ impl SettingsView {
         self.space.fields = Some(LevelFields {
             warn,
             stop,
+            language,
             _events: events,
         });
     }
@@ -311,27 +340,48 @@ impl SettingsView {
         if self.space.needs_read() {
             self.read_space_levels(cx);
         }
-        let panel = glass_panel(palette).child(section_header("Disk space", None, palette));
-        let Some((warn_input, stop_input)) = self
-            .space
-            .fields
-            .as_ref()
-            .map(|fields| (fields.warn.clone(), fields.stop.clone()))
-        else {
-            return panel.child(note(READING, palette));
+        let language = locale::language(cx);
+        let panel = glass_panel(palette).child(section_header(
+            text(Key::SpaceSection, language),
+            None,
+            palette,
+        ));
+        let Some(fields) = self.space.fields.as_mut() else {
+            return panel.child(note(text(READING, language), palette));
         };
+        let (warn_input, stop_input) = (fields.warn.clone(), fields.stop.clone());
+        if fields.language != language {
+            // The language changed since the fields were made: rename them.
+            fields.language = language;
+            for (input, label) in [
+                (&warn_input, Key::SpaceWarnLabel),
+                (&stop_input, Key::SpaceStopLabel),
+            ] {
+                input.update(cx, |input, cx| {
+                    input.set_labels("", text(label, language), cx);
+                });
+            }
+        }
         let (warn, stop) = self.typed_levels(cx).unwrap_or_default();
         let parsed = parse_levels(&warn, &stop);
-        let message = |level, help: &'static str| match parsed {
-            Err(problem) if problem.level == level => FieldMessage::Error(problem.message.into()),
-            _ => FieldMessage::Help(help.into()),
+        let message = |level, help: Key| match parsed {
+            Err(problem) if problem.level == level => {
+                FieldMessage::Error(text(problem.message, language).into())
+            }
+            _ => FieldMessage::Help(text(help, language).into()),
         };
         let idle = !self.space.saving;
         let can_save = idle && parsed.is_ok_and(|limits| Some(limits) != self.space.saved);
         let can_reset = idle
             && !(parsed == Ok(DiskSpaceLimits::DEFAULT)
                 && self.space.saved == Some(DiskSpaceLimits::DEFAULT));
-        let save = self.space_button("recording-space-save", "Save", can_save, palette, cx);
+        let save = self.space_button(
+            "recording-space-save",
+            text(Key::CommonSave, language),
+            can_save,
+            palette,
+            cx,
+        );
         let save = if can_save {
             save.on_click(cx.listener(|view, _, _, cx| view.save_space_levels(None, cx)))
         } else {
@@ -339,7 +389,7 @@ impl SettingsView {
         };
         let reset = self.space_button(
             "recording-space-default",
-            "Use defaults",
+            text(Key::SpaceUseDefaults, language),
             can_reset,
             palette,
             cx,
@@ -351,21 +401,24 @@ impl SettingsView {
         } else {
             reset
         };
-        let notice = self.space.notice.clone().map(|notice| match notice {
-            SpaceNotice::Calm(text) => note(text, palette).into_any_element(),
-            SpaceNotice::Problem(text) => {
-                error_note("recording-space-problem", text, palette).into_any_element()
+        let notice = self.space.notice.as_ref().map(|notice| {
+            let said = notice.text(language);
+            match notice {
+                SpaceNotice::Saved => note(said, palette).into_any_element(),
+                SpaceNotice::NotSaved(_) => {
+                    error_note("recording-space-problem", said, palette).into_any_element()
+                }
             }
         });
         panel
             .child(field(
-                "Say space is low under",
+                text(Key::SpaceWarnLabel, language),
                 warn_input,
                 message(Level::Warn, WARN_HELP),
                 palette,
             ))
             .child(field(
-                "Stop under",
+                text(Key::SpaceStopLabel, language),
                 stop_input,
                 message(Level::Stop, STOP_HELP),
                 palette,
@@ -409,7 +462,7 @@ fn preferences(cx: &App) -> Option<Arc<dyn PreferencesStore>> {
 mod tests {
     use super::*;
 
-    fn problem(level: Level, message: &'static str) -> Result<DiskSpaceLimits, LevelProblem> {
+    fn problem(level: Level, message: Key) -> Result<DiskSpaceLimits, LevelProblem> {
         Err(LevelProblem { level, message })
     }
 
@@ -468,17 +521,19 @@ mod tests {
         assert_eq!(section.finish_save(limits, Ok(())), Some(limits));
         assert!(!section.saving);
         assert_eq!(section.saved, Some(limits));
-        assert_eq!(section.notice, Some(SpaceNotice::Calm(SAVED)));
+        assert_eq!(section.notice, Some(SpaceNotice::Saved));
 
         section.saving = true;
         let failed = section.finish_save(DiskSpaceLimits::DEFAULT, Err("the disk is full".into()));
         assert_eq!(failed, None);
         assert_eq!(section.saved, Some(limits));
         assert_eq!(
-            section.notice,
-            Some(SpaceNotice::Problem(
-                "Could not save the levels: the disk is full.".into()
-            ))
+            section.notice.as_ref().map(|n| n.text(Language::English)),
+            Some("Could not save the levels: the disk is full.".into())
+        );
+        assert_eq!(
+            section.notice.as_ref().map(|n| n.text(Language::French)),
+            Some("Impossible d’enregistrer les seuils\u{a0}: the disk is full.".into())
         );
     }
 
@@ -495,19 +550,31 @@ mod tests {
 
     #[test]
     fn the_section_says_true_short_sentences() {
-        for line in [
-            WARN_HELP,
-            STOP_HELP,
-            READING,
-            SAVED,
-            NOT_A_NUMBER,
-            STOP_TOO_LOW,
-            WARN_NOT_ABOVE,
-            TOO_HIGH,
-            STOP_TOO_HIGH,
-        ] {
-            assert!(line.starts_with(char::is_uppercase), "{line}");
-            assert!(line.ends_with('.') || line.ends_with('…'), "{line}");
+        for language in Language::ALL {
+            for key in [
+                WARN_HELP,
+                STOP_HELP,
+                READING,
+                SAVED,
+                NOT_A_NUMBER,
+                STOP_TOO_LOW,
+                WARN_NOT_ABOVE,
+                TOO_HIGH,
+                STOP_TOO_HIGH,
+            ] {
+                let line = text(key, language);
+                assert!(line.starts_with(char::is_uppercase), "{line}");
+                assert!(line.ends_with('.') || line.ends_with('…'), "{line}");
+            }
         }
+        // English keeps the words of the section as it was written.
+        assert_eq!(
+            text(NOT_A_NUMBER, Language::English),
+            "Type a whole number of GB."
+        );
+        assert_eq!(
+            text(NOT_A_NUMBER, Language::French),
+            "Saisissez un nombre entier de Go."
+        );
     }
 }
