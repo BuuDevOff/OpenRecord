@@ -20,6 +20,7 @@ use crate::backdrop;
 use crate::components::{motion, tab_bar, OnChange};
 use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::native::notifications::{centre_button, on_shortcut, Notifications};
+use crate::native::second_start;
 use crate::services::UiServices;
 use crate::theme::{Appearance, Contrast, ThemeSettings, Transparency};
 use crate::tokens::{font_size, px, radius, spacing};
@@ -226,6 +227,8 @@ impl Shell {
         // What code off the UI thread posts, and the channels that drop,
         // as the composition root wired them (ADR-0206).
         let notifications = cx.new(Notifications::from_services);
+        // Another start of Open Record brings this window forward (ADR-0314).
+        second_start::watch(window, cx);
         // The adaptive policy's preview cap and steps (ADR-0266).
         crate::adaptive::follow(cx);
         // Background events are told to the system too while the window
@@ -483,6 +486,8 @@ mod keyboard_tests;
 pub(crate) mod placement;
 #[cfg(test)]
 mod placement_tests;
+#[cfg(test)]
+mod second_start_tests;
 #[cfg(test)]
 mod ui_scale_tests;
 

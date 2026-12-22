@@ -488,6 +488,15 @@ impl Notifications {
         &self.centre
     }
 
+    /// The titles of the notifications kept.
+    #[cfg(test)]
+    pub(crate) fn titles(&self) -> Vec<String> {
+        self.centre
+            .all()
+            .map(|posted| posted.notification.title.to_string())
+            .collect()
+    }
+
     /// Whether the centre's panel is open.
     #[cfg(test)]
     pub(crate) fn is_open(&self) -> bool {

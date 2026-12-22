@@ -71,6 +71,12 @@ pub fn crash_logs_first() -> FirstSteps {
 }
 
 impl FirstSteps {
+    /// The per-user config directory, when there is one.
+    #[must_use]
+    pub fn config_dir(&self) -> Option<&Path> {
+        self.config_dir.as_deref()
+    }
+
     /// [`Run::begin`] in the config directory, with this process's
     /// arguments.
     pub fn begin_run(&self) -> Run {
@@ -165,6 +171,7 @@ impl Run {
             crash_logs: self.crash_logs,
             consent,
             consent_store: Arc::clone(&self.consent),
+            second_starts: None,
         }
     }
 

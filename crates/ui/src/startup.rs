@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use openrecord_application::ports::second_start::SecondStarts;
 use openrecord_application::ports::telemetry_consent::{
     InMemoryTelemetryConsent, TelemetryConsent, TelemetryConsentStore,
 };
@@ -22,6 +23,9 @@ pub struct StartupServices {
     pub consent: TelemetryConsent,
     /// Where the consent is kept; the Privacy page saves a change there.
     pub consent_store: Arc<dyn TelemetryConsentStore>,
+    /// The starts of Open Record that come while this one runs, which the
+    /// window answers by coming forward (ADR-0314). `None`: none is heard.
+    pub second_starts: Option<Arc<SecondStarts>>,
 }
 
 impl StartupServices {
@@ -34,6 +38,7 @@ impl StartupServices {
             crash_logs: false,
             consent: TelemetryConsent::Off,
             consent_store: Arc::new(InMemoryTelemetryConsent::default()),
+            second_starts: None,
         }
     }
 }

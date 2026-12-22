@@ -30,6 +30,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SafeModeLeaveAgain,
         "Pour quitter le mode sans échec, fermez Open Record et relancez-le.",
     ),
+    (Key::SafeModeAlreadyOpen, "Open Record est déjà ouvert"),
+    (
+        Key::SafeModeAlreadyOpenBody,
+        "Pour le démarrer en mode sans échec, fermez-le d’abord, puis relancez-le avec \
+         --safe-mode.",
+    ),
     (
         Key::PrivacyCrashLogs,
         "Quand Open Record plante, il écrit un journal de plantage dans le dossier \

@@ -44,6 +44,7 @@ pub mod remux;
 pub mod resources;
 pub mod scenes;
 pub mod screenshot;
+pub mod second_start;
 pub mod settings_archive;
 pub mod source_status;
 pub mod start_history;

@@ -33,7 +33,8 @@
 //! bin (`recycle_bin/win32.rs` with its `volume.rs` and `sink.rs`), of
 //! the toasts' app id (`toast/win32.rs`), of the global hotkeys
 //! (`hotkeys/win32.rs`), of the keep-awake power request
-//! (`keep_awake/win32.rs`) and of the plugin launcher
+//! (`keep_awake/win32.rs`), of the instance guard
+//! (`single_instance/win32.rs`) and of the plugin launcher
 //! (`plugin_launcher/win32.rs`) allow it, with
 //! `clippy::undocumented_unsafe_blocks` enabled (ADR-0015, ADR-0027,
 //! ADR-0032, ADR-0034, ADR-0065, ADR-0118, ADR-0157, ADR-0161, ADR-0167,
@@ -57,6 +58,7 @@ pub mod permissions;
 pub mod plugin_launcher;
 pub mod recycle_bin;
 pub mod resources;
+pub mod single_instance;
 pub mod toast;
 
 pub use backdrop::SystemWindowBackdrop;

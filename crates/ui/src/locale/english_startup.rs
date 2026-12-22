@@ -28,6 +28,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SafeModeLeaveAgain,
         "To leave safe mode, close Open Record and start it again.",
     ),
+    (Key::SafeModeAlreadyOpen, "Open Record is already open"),
+    (
+        Key::SafeModeAlreadyOpenBody,
+        "To start it in safe mode, close it first, then start it again with --safe-mode.",
+    ),
     (
         Key::PrivacyCrashLogs,
         "When Open Record crashes, it writes a crash log in the crash-logs folder of your \

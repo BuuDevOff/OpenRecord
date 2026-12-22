@@ -33,7 +33,8 @@ one after another without a budget, and showed no consent.
 2. After the elevated virtual camera step has had its chance to exit,
    and after logging starts, `Run::begin` reads `start-history.txt` and
    the `--safe-mode` argument, decides the mode and counts this start.
-   The elevated step is never counted as a start.
+   The elevated step is never counted as a start, nor is one that finds
+   Open Record running and hands over to it (ADR-0314).
 3. A safe start opens:
    - no saved scene collection, so none of its sources: the scenes are an
      empty collection in memory; importing and exporting a scene file the

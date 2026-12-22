@@ -67,6 +67,11 @@ the recovery report can repair it") and lists repaired copies
   Record and start it again. You can also ask for safe mode by starting
   Open Record with `--safe-mode`; then start it again without that
   argument to leave.
+- **Starting it twice.** On Windows, Open Record runs once per user:
+  starting it again brings its window forward. If that window does not
+  answer for 5 seconds, a new one opens. While Open Record is closing,
+  for example to finish a recording, the new start waits for it. To
+  start in safe mode, close Open Record first.
 
 Not checked for this guide: a real power cut, and safe mode opened in the
 window.

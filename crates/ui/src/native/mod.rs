@@ -8,6 +8,7 @@ pub(crate) mod clipboard;
 pub(crate) mod file_dialog;
 pub(crate) mod notifications;
 pub(crate) mod plugin_watch;
+pub(crate) mod second_start;
 pub(crate) mod stream_watch;
 pub(crate) mod system_notices;
 

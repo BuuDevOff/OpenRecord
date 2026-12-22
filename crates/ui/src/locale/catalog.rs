@@ -1348,6 +1348,10 @@ keys! {
     SafeModeLeaveAsked = "shell.safe_mode.leave_asked",
     /// How to leave it after starts that did not finish.
     SafeModeLeaveAgain = "shell.safe_mode.leave_again",
+    /// A start with `--safe-mode` found Open Record running already.
+    SafeModeAlreadyOpen = "shell.safe_mode.already_open",
+    /// How to start in safe mode then.
+    SafeModeAlreadyOpenBody = "shell.safe_mode.already_open_body",
     // Settings > Advanced.
     AdvancedFolderWindows = "settings.advanced.folder_windows",
     AdvancedFolderMacos = "settings.advanced.folder_macos",

@@ -95,6 +95,9 @@
 //! - Open the plugin host and hand the Plugins page of Settings its
 //!   catalog; start the plugins the user turned on before, never in safe
 //!   mode, and stop them at exit (ADR-0256, [`plugins`]).
+//! - Let one Open Record run per user: a second start brings the window
+//!   of the first forward and ends before any setting is read (ADR-0314,
+//!   [`one_instance`]).
 //! - Install the crash log hook before anything else, decide whether this
 //!   start is a safe one, which opens no saved scene, layout, audio
 //!   routing or plugin, and end the run in four phases within one budget
@@ -117,6 +120,7 @@ mod instant_delay;
 mod lifecycle;
 mod media;
 mod notices;
+mod one_instance;
 mod opus_outputs;
 mod plugin_pictures;
 mod plugins;
@@ -210,7 +214,12 @@ fn main() {
         std::process::exit(code);
     }
     start_process();
-    let run = first.begin_run();
+    // One Open Record per user: a second start brings the window of the
+    // first forward and ends here, before any setting is read or this
+    // start is counted (ADR-0314).
+    let Some((run, alone)) = one_instance::begin(&first) else {
+        return;
+    };
     // Adapters replace the remaining in-memory services as they are wired.
     let (services, persistent) = with_persistent_destinations(UiServices::in_memory());
     let (services, routing) = with_saved_routing(services, run.mode(), persistent);
@@ -346,7 +355,9 @@ fn main() {
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
     services.startup = run.window_opens();
+    alone.hand_to(&mut services);
     openrecord_ui::run(services);
+    alone.window_closed();
     // The adaptive policy's thread first, then the followers, in order.
     end_adaptive(&run, adaptive);
     drop((replay_settings, conditions));

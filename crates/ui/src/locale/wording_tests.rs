@@ -98,6 +98,10 @@ const CATALOG_ALLOWED: &[(&str, &str)] = &[
         "shell.safe_mode.leave_again",
         "the French name of safe mode, as Windows names it, not a failure",
     ),
+    (
+        "shell.safe_mode.already_open_body",
+        "the French name of safe mode, as Windows names it, not a failure",
+    ),
 ];
 
 /// Literals of `crates/ui/src` that name a failure without its cause:
