@@ -425,6 +425,13 @@ From the same entry.
   text sources. It was already in `Cargo.lock` through GPUI, so no
   package was added, but the rule asks for approval. Approve it, or ask
   for text to be drawn another way.
+- New dependency, not approved: `ring` 0.17 (its own licence terms:
+  ISC-style and Apache-2.0, checked by cargo-deny) became a direct
+  dependency of `openrecord-plugins` in `ec53054b`, for the SHA-256 hashes
+  and signatures of plugin packages (ADR-0233). It was already in
+  `Cargo.lock` through the TLS stack, so no package was added, but the
+  rule asks for approval. Approve it, or ask for hashing and signatures
+  done another way (signatures would then wait).
 - Choices to confirm, rounds 3 and 4:
   - Panels thicken past the 80 % floor (up to 87 %) when the window tint
     is thin, and faint captions turn toward the muted colour (11.3b);
