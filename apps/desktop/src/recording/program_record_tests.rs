@@ -9,6 +9,7 @@
 //!   refused by name before any file or pipeline opens.
 //! - A recording whose pipeline ends under it stops on its own and says
 //!   why (TASK.md 7.7).
+//! - The replay buffer rides on the program and is saved (TASK.md 8.3).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -33,10 +34,12 @@ use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, Recorder, RecorderStatus, RecordingContainer, RecordingLauncher,
 };
 use openrecord_application::ports::streaming::NalFraming;
+use openrecord_application::ports::volume_space::VolumeSpace;
 use openrecord_application::services::program_output::{
     ProgramLauncher, ProgramOutputs, ProgramPipeline, ProgramPlan, ProgramRate, RecordingEnd,
 };
 use openrecord_application::services::recorder::RecorderService;
+use openrecord_application::stand_ins::InMemoryVolumeSpace;
 use openrecord_application::ApplicationError;
 use openrecord_compositor::CpuConverter;
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
@@ -51,6 +54,7 @@ use openrecord_tests::{fmp4, mkv};
 use super::folder_service;
 use super::plan::WRONG_EXTENSION;
 use super::program_record::{ProgramRecorder, ProgramSide};
+use super::replay::{replay_buffer, ReplaySaver};
 use crate::sound::NoSound;
 
 const SIZE: (u32, u32) = (160, 90);
@@ -444,6 +448,27 @@ fn frames_read_back(data: &[u8], container: RecordingContainer) -> u64 {
     }
 }
 
+/// The recordings folder of the replay test, in Matroska.
+struct Folder(PathBuf);
+impl openrecord_application::ports::recorder::RecordingFolder for Folder {
+    fn directory(&self) -> Result<PathBuf, String> {
+        Ok(self.0.clone())
+    }
+    fn local_time(&self) -> openrecord_application::ports::recorder::LocalTime {
+        openrecord_application::ports::recorder::LocalTime {
+            year: 2026,
+            month: 12,
+            day: 22,
+            hour: 9,
+            minute: 0,
+            second: 0,
+        }
+    }
+    fn recording_container(&self) -> RecordingContainer {
+        RecordingContainer::Matroska
+    }
+}
+
 /// Wait up to `limit` for `done`.
 fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + limit;
@@ -592,4 +617,47 @@ fn a_recording_whose_program_ends_stops_on_its_own_and_says_why() {
     assert_eq!(last.path, path);
     assert!(path.is_file(), "the file was kept");
     assert!(!rig.outputs.is_recording());
+}
+
+#[test]
+fn the_replay_rides_on_a_recording_and_is_saved_after_it() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let rig = rig(TestProgram::new(&clock));
+    rig.outputs.set_replay(Some(replay_buffer()));
+    let scratch = Scratch::new("replay");
+    let run = rig
+        .recorder
+        .launch_in(&scratch.0.join("clip.mkv"), RecordingContainer::Matroska)
+        .expect("the recording starts");
+    std::thread::sleep(Duration::from_millis(1_500));
+    let file = run.stop().expect("the recording stops");
+    assert!(file.complete);
+
+    let saver = ReplaySaver::new(
+        Arc::clone(&rig.outputs),
+        Arc::new(Folder(scratch.0.clone())),
+        Arc::new(InMemoryVolumeSpace::new(Ok(VolumeSpace {
+            available: 1 << 40,
+            total: 1 << 41,
+        }))),
+        Arc::new(Muxer::default()),
+    );
+    // The buffer keeps what it holds once the outputs stopped.
+    let written = saver.save().expect("the replay is saved");
+    assert_eq!(
+        written.path.file_name().unwrap(),
+        "Replay 2026-12-22 09-00-00.mkv"
+    );
+    let data = std::fs::read(&written.path).unwrap();
+    assert_eq!(written.bytes, data.len() as u64);
+    let frames = frames_read_back(&data, RecordingContainer::Matroska);
+    assert!(
+        frames > 0 && frames <= file.frames,
+        "{frames} of {}",
+        file.frames
+    );
+    println!(
+        "replay: {frames} frames of {}, {} bytes, {:?}",
+        file.frames, written.bytes, written.duration
+    );
 }

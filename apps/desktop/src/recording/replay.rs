@@ -1,0 +1,828 @@
+//! The replay buffer in the app (TASK.md 8.3, ADR-0121): the program
+//! pipeline feeds it while a recording or a stream runs, and a save
+//! writes what it holds to a new file in the recordings folder while
+//! every output goes on.
+//!
+//! [`ReplaySaver::save`], in order:
+//!
+//! 1. takes a snapshot of the buffer: nothing is saved while it holds
+//!    nothing;
+//! 2. checks that the container chosen for recordings (ADR-0123) takes
+//!    the replay's codecs, and refuses by name when it does not;
+//! 3. asks the recordings folder where files go and reads its free space,
+//!    refusing when the clip would leave less than the headroom (by
+//!    default the critical level of ADR-0063, so a save never brings a
+//!    running recording to its low-space stop);
+//! 4. writes `Replay <date> <time>` there, never replacing a file, and
+//!    removes what it wrote when the muxer fails.
+//!
+//! Blocking: call it from a background executor. Logs never carry the
+//! folder or the file name.
+
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use openrecord_application::ports::muxing::{Codec, MuxingPort, TrackConfig};
+use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::ports::recorder::{LocalTime, RecordingContainer, RecordingFolder};
+use openrecord_application::ports::volume_space::{
+    SpaceThresholds, VolumeSpaceError, VolumeSpaceProbe,
+};
+use openrecord_application::services::program_output::ProgramOutputs;
+use openrecord_application::services::replay_buffer::{
+    ReplayBuffer, ReplayError, ReplaySettings, PACKET_OVERHEAD,
+};
+use tracing::{info, warn};
+
+/// Names tried per save: the stem, then `-2` up to this.
+const MAX_NAMES: u32 = 99;
+
+/// A saved replay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedReplay {
+    /// The file. For the user's screen, never for the logs.
+    pub path: PathBuf,
+    /// Length of the file in bytes.
+    pub bytes: u64,
+    /// Video time it holds.
+    pub duration: Duration,
+}
+
+/// Why no replay was saved. Each sentence is for the user's screen and
+/// holds no path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplaySaveError {
+    /// No replay buffer is attached to the program.
+    Off,
+    /// The buffer holds nothing yet: no recording or stream has run since
+    /// it started, or no keyframe came yet.
+    Empty,
+    /// The container chosen for recordings does not take a codec of the
+    /// replay, such as `WebM cannot hold H.264 video.`
+    Container(String),
+    /// The recordings folder cannot take files; the reason is the
+    /// folder's own sentence.
+    Folder(String),
+    /// Free space could not be read.
+    Space(VolumeSpaceError),
+    /// The clip and the headroom do not fit.
+    NotEnoughSpace {
+        /// Bytes free on the volume.
+        available: u64,
+        /// Bytes the clip and the headroom need together.
+        needed: u64,
+    },
+    /// Every name for this second is taken.
+    Names,
+    /// The file could not be created or written.
+    Write,
+}
+
+impl std::fmt::Display for ReplaySaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Off => f.write_str("The replay buffer is off."),
+            Self::Empty => {
+                f.write_str("The replay buffer holds nothing yet: record or go live first.")
+            }
+            Self::Container(sentence) | Self::Folder(sentence) => f.write_str(sentence),
+            Self::Space(error) => write!(f, "{error}"),
+            Self::NotEnoughSpace { .. } => {
+                f.write_str("There is not enough free disk space for the replay.")
+            }
+            Self::Names => f.write_str("Too many replays have the same name."),
+            Self::Write => f.write_str("The replay could not be written."),
+        }
+    }
+}
+
+impl std::error::Error for ReplaySaveError {}
+
+/// A replay buffer with the defaults of ADR-0121 (15 s in at most
+/// 64 MiB), for the program to feed until the saved settings are read.
+#[must_use]
+pub fn replay_buffer() -> Arc<ReplayBuffer> {
+    Arc::new(ReplayBuffer::new(ReplaySettings::default()))
+}
+
+/// The replay settings `preferences` keep, or the defaults when none are
+/// kept, they are out of bounds or they cannot be read.
+#[must_use]
+pub fn replay_settings(preferences: &dyn PreferencesStore) -> ReplaySettings {
+    match preferences.replay_preferences() {
+        Ok(Some(kept)) => kept.settings().unwrap_or_else(|| {
+            warn!("the saved replay settings are out of bounds; using the defaults");
+            ReplaySettings::default()
+        }),
+        Ok(None) => ReplaySettings::default(),
+        Err(error) => {
+            warn!(%error, "the replay settings could not be read; using the defaults");
+            ReplaySettings::default()
+        }
+    }
+}
+
+/// Saves what the program's replay buffer holds.
+pub struct ReplaySaver {
+    outputs: Arc<ProgramOutputs>,
+    folder: Arc<dyn RecordingFolder>,
+    space: Arc<dyn VolumeSpaceProbe>,
+    muxing: Arc<dyn MuxingPort>,
+    headroom: u64,
+}
+
+impl std::fmt::Debug for ReplaySaver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReplaySaver")
+            .field("headroom", &self.headroom)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ReplaySaver {
+    /// Save the replay of `outputs` into `folder`'s directory, written
+    /// by `muxing` once `space` says it fits with the default headroom
+    /// ([`SpaceThresholds::DEFAULT`]'s critical floor).
+    #[must_use]
+    pub fn new(
+        outputs: Arc<ProgramOutputs>,
+        folder: Arc<dyn RecordingFolder>,
+        space: Arc<dyn VolumeSpaceProbe>,
+        muxing: Arc<dyn MuxingPort>,
+    ) -> Self {
+        Self {
+            outputs,
+            folder,
+            space,
+            muxing,
+            headroom: SpaceThresholds::DEFAULT.critical_floor,
+        }
+    }
+
+    /// Give the program's replay buffer the settings `preferences` keep
+    /// (see [`replay_settings`]). The buffer keeps what it holds within
+    /// them; call it again after the settings change.
+    pub fn apply_settings(&self, preferences: &dyn PreferencesStore) {
+        if let Some(replay) = self.outputs.replay() {
+            let settings = replay_settings(preferences);
+            replay.set_settings(settings);
+            info!(
+                seconds = settings.seconds(),
+                max_bytes = settings.max_bytes(),
+                "replay buffer settings"
+            );
+        }
+    }
+
+    /// Keep at least `bytes` free after a save, rather than the default.
+    #[must_use]
+    pub fn with_headroom(mut self, bytes: u64) -> Self {
+        self.headroom = bytes;
+        self
+    }
+
+    /// Save what the replay buffer holds now. See the module
+    /// documentation for the order of the checks.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was saved; nothing is left on disk then.
+    pub fn save(&self) -> Result<SavedReplay, ReplaySaveError> {
+        let replay = self.outputs.replay().ok_or(ReplaySaveError::Off)?;
+        let clip = replay.snapshot().map_err(|error| match error {
+            ReplayError::Empty => ReplaySaveError::Empty,
+            other => {
+                warn!(error = %other, "the replay could not be taken");
+                ReplaySaveError::Write
+            }
+        })?;
+        let container = self.folder.recording_container();
+        check_container(container, clip.tracks())?;
+        let directory = self.folder.directory().map_err(ReplaySaveError::Folder)?;
+        let estimate = clip
+            .packets()
+            .iter()
+            .map(|(_, packet)| packet.data.len() as u64 + PACKET_OVERHEAD)
+            .sum::<u64>();
+        let available = self
+            .space
+            .space(&directory)
+            .map_err(ReplaySaveError::Space)?
+            .available;
+        let needed = estimate.saturating_add(self.headroom);
+        if available < needed {
+            warn!(available, needed, "replay refused: not enough free space");
+            return Err(ReplaySaveError::NotEnoughSpace { available, needed });
+        }
+        let stem = replay_stem(self.folder.local_time());
+        let (path, file) = create_new(&directory, &stem, container.extension())?;
+        let synced = file.try_clone();
+        let written = clip.write(self.muxing.as_ref(), container.container(), Box::new(file));
+        let summary = match (written, synced) {
+            (Ok(summary), Ok(synced)) if synced.sync_all().is_ok() => summary,
+            (written, _) => {
+                if let Err(error) = written {
+                    warn!(%error, "the replay could not be written");
+                } else {
+                    warn!("the replay could not be synced");
+                }
+                remove(&path);
+                return Err(ReplaySaveError::Write);
+            }
+        };
+        let bytes = fs::metadata(&path).map_or(summary.bytes_written, |meta| meta.len());
+        info!(
+            container = container.short_name(),
+            bytes,
+            duration_ms = clip.duration().as_millis(),
+            packets = clip.packets().len(),
+            "replay saved"
+        );
+        Ok(SavedReplay {
+            path,
+            bytes,
+            duration: clip.duration(),
+        })
+    }
+}
+
+/// Refuse a container that does not take the replay's codecs, by name.
+fn check_container(
+    container: RecordingContainer,
+    tracks: &[TrackConfig],
+) -> Result<(), ReplaySaveError> {
+    let mut video = None;
+    let mut audio = Vec::new();
+    for track in tracks {
+        match track {
+            TrackConfig::Video(track) => video = Some(track.codec),
+            TrackConfig::Audio(track) => audio.push(track.codec),
+        }
+    }
+    let Some(video) = video else {
+        warn!("the replay has no video track");
+        return Err(ReplaySaveError::Write);
+    };
+    container.check(video, &audio).map_err(|refused| {
+        warn!(%refused, "the recording container does not take the replay's codecs");
+        let what = match refused.codec {
+            Codec::Video(_) => "video",
+            Codec::Audio(_) => "sound",
+        };
+        ReplaySaveError::Container(format!(
+            "{} cannot hold {} {what}.",
+            container.short_name(),
+            refused.codec
+        ))
+    })
+}
+
+/// `Replay 2026-12-22 14-03-05`: sorts by time, and holds no character a
+/// file system refuses.
+#[must_use]
+pub fn replay_stem(time: LocalTime) -> String {
+    format!(
+        "Replay {:04}-{:02}-{:02} {:02}-{:02}-{:02}",
+        time.year, time.month, time.day, time.hour, time.minute, time.second
+    )
+}
+
+/// A new file `stem.extension` in `directory`, or `stem-2` up to
+/// `stem-99`: an existing file is never opened.
+fn create_new(
+    directory: &Path,
+    stem: &str,
+    extension: &str,
+) -> Result<(PathBuf, File), ReplaySaveError> {
+    for attempt in 1..=MAX_NAMES {
+        let name = if attempt == 1 {
+            format!("{stem}.{extension}")
+        } else {
+            format!("{stem}-{attempt}.{extension}")
+        };
+        let path = directory.join(name);
+        match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                warn!(kind = ?error.kind(), "the replay file could not be created");
+                return Err(ReplaySaveError::Write);
+            }
+        }
+    }
+    Err(ReplaySaveError::Names)
+}
+
+/// Remove a replay that was not written whole.
+fn remove(path: &Path) {
+    if let Err(error) = fs::remove_file(path) {
+        warn!(kind = ?error.kind(), "a replay that was not written could not be removed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+    use std::sync::Mutex;
+
+    use openrecord_application::ports::encoding::{
+        AudioCodec, EncodedPacket, PacketFraming, VideoCodec,
+    };
+    use openrecord_application::ports::muxing::{
+        AudioTrackConfig, Checkpoint, Container, ContainerWriter, MuxError, MuxSink, MuxSummary,
+        TrackIndex, VideoTrackConfig,
+    };
+    use openrecord_application::ports::volume_space::VolumeSpace;
+    use openrecord_application::services::program_output::{
+        ProgramLauncher, ProgramPipeline, ProgramRate,
+    };
+    use openrecord_application::stand_ins::InMemoryVolumeSpace;
+    use openrecord_media_core::{ColorSpace, FrameRate, Timestamp};
+
+    use super::*;
+
+    const TIME: LocalTime = LocalTime {
+        year: 2026,
+        month: 12,
+        day: 22,
+        hour: 14,
+        minute: 3,
+        second: 5,
+    };
+
+    /// Free space well above the default headroom (1 GiB).
+    const PLENTY: u64 = 1 << 40;
+
+    /// A folder under the system's temporary directory, removed on drop.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("openrecord-replay-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn files(&self) -> Vec<String> {
+            let mut names: Vec<_> = fs::read_dir(&self.0)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The recordings folder of these tests, in `container`.
+    struct Folder {
+        dir: Result<PathBuf, String>,
+        container: RecordingContainer,
+    }
+
+    impl RecordingFolder for Folder {
+        fn directory(&self) -> Result<PathBuf, String> {
+            self.dir.clone()
+        }
+
+        fn local_time(&self) -> LocalTime {
+            TIME
+        }
+
+        fn recording_container(&self) -> RecordingContainer {
+            self.container
+        }
+    }
+
+    fn folder(dir: &Path, container: RecordingContainer) -> Arc<Folder> {
+        Arc::new(Folder {
+            dir: Ok(dir.to_owned()),
+            container,
+        })
+    }
+
+    fn space(available: u64) -> Arc<InMemoryVolumeSpace> {
+        Arc::new(InMemoryVolumeSpace::new(Ok(VolumeSpace {
+            available,
+            total: available.saturating_mul(2),
+        })))
+    }
+
+    /// A muxer that writes one line per packet, `<container> <track>
+    /// <dts>`, and fails at packet `fail_at`.
+    #[derive(Debug, Default)]
+    struct LineMuxer {
+        fail_at: Option<usize>,
+        opened: Mutex<Vec<Container>>,
+    }
+
+    struct LineWriter {
+        sink: Option<MuxSink>,
+        container: Container,
+        written: usize,
+        bytes: u64,
+        fail_at: Option<usize>,
+    }
+
+    impl std::fmt::Debug for LineWriter {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("LineWriter")
+                .field("written", &self.written)
+                .finish_non_exhaustive()
+        }
+    }
+
+    impl ContainerWriter for LineWriter {
+        fn write_packet(
+            &mut self,
+            track: TrackIndex,
+            packet: &EncodedPacket,
+        ) -> Result<(), MuxError> {
+            if self.fail_at == Some(self.written) {
+                return Err(MuxError::Io(io::Error::new(
+                    io::ErrorKind::StorageFull,
+                    "no space left on the device",
+                )));
+            }
+            let line = format!("{} {track} {}\n", self.container.name(), packet.dts.ticks);
+            let sink = self.sink.as_mut().expect("open");
+            sink.write_all(line.as_bytes()).map_err(MuxError::Io)?;
+            self.written += 1;
+            self.bytes += line.len() as u64;
+            Ok(())
+        }
+
+        fn finish(&mut self) -> Result<MuxSummary, MuxError> {
+            self.sink.take();
+            Ok(MuxSummary {
+                bytes_written: self.bytes,
+                samples: self.written as u64,
+                ..MuxSummary::default()
+            })
+        }
+
+        fn checkpoint(&self) -> Checkpoint {
+            Checkpoint::default()
+        }
+
+        fn sync(&mut self) -> Result<(), MuxError> {
+            Ok(())
+        }
+    }
+
+    impl MuxingPort for LineMuxer {
+        fn supported_containers(&self) -> Vec<Container> {
+            vec![Container::FMp4, Container::Mkv, Container::WebM]
+        }
+
+        fn open(
+            &self,
+            container: Container,
+            _tracks: Vec<TrackConfig>,
+            sink: MuxSink,
+        ) -> Result<Box<dyn ContainerWriter>, MuxError> {
+            self.opened.lock().unwrap().push(container);
+            Ok(Box::new(LineWriter {
+                sink: Some(sink),
+                container,
+                written: 0,
+                bytes: 0,
+                fail_at: self.fail_at,
+            }))
+        }
+    }
+
+    fn tracks(video: VideoCodec) -> Vec<TrackConfig> {
+        vec![
+            TrackConfig::Video(VideoTrackConfig {
+                codec: video,
+                width: 160,
+                height: 90,
+                frame_rate: FrameRate::FPS_30,
+                timescale: 90_000,
+                codec_config: None,
+                color_space: ColorSpace::BT709_SDR,
+            }),
+            TrackConfig::Audio(AudioTrackConfig {
+                codec: AudioCodec::Aac,
+                sample_rate: 48_000,
+                channels: 2,
+                timescale: 48_000,
+                codec_config: None,
+                priming_samples: 0,
+                frame_samples: 1_024,
+                name: "Track 1".into(),
+                language: *b"und",
+                default: true,
+                avg_bitrate: 160_000,
+                max_bitrate: 160_000,
+            }),
+        ]
+    }
+
+    fn packet(video: Option<VideoCodec>, at: Timestamp, key: bool) -> EncodedPacket {
+        EncodedPacket {
+            video_codec: video,
+            framing: PacketFraming::Raw,
+            data: vec![0x5a; 100].into(),
+            pts: at,
+            dts: at,
+            is_keyframe: key,
+        }
+    }
+
+    /// Two seconds of 30 fps video with a keyframe each second, and an
+    /// audio packet every 1024 samples at 48 kHz.
+    fn filled(video: VideoCodec) -> Arc<ReplayBuffer> {
+        let replay = replay_buffer();
+        replay.begin(tracks(video)).unwrap();
+        let mut audio = 0_i64;
+        for frame in 0..60_i64 {
+            let at = Timestamp::new(frame * 3_000, 90_000);
+            replay.push(0, &packet(Some(video), at, frame % 30 == 0));
+            // Audio up to this frame's time.
+            while audio * 1_024 * 90_000 <= frame * 3_000 * 48_000 {
+                let at = Timestamp::new(audio * 1_024, 48_000);
+                replay.push(1, &packet(None, at, true));
+                audio += 1;
+            }
+        }
+        replay
+    }
+
+    /// A program that never starts: the replay only rides on one.
+    struct NoProgram;
+
+    impl ProgramLauncher for NoProgram {
+        fn setup(&self) -> Result<String, String> {
+            Err("none".into())
+        }
+
+        fn launch(&self, _rate: ProgramRate) -> Result<ProgramPipeline, String> {
+            Err("none".into())
+        }
+    }
+
+    fn outputs_with(replay: Option<Arc<ReplayBuffer>>) -> Arc<ProgramOutputs> {
+        let outputs = Arc::new(ProgramOutputs::new(
+            Arc::new(NoProgram),
+            Arc::new(LineMuxer::default()),
+        ));
+        outputs.set_replay(replay);
+        outputs
+    }
+
+    fn saver(
+        outputs: Arc<ProgramOutputs>,
+        folder: Arc<Folder>,
+        space: Arc<InMemoryVolumeSpace>,
+        muxer: Arc<LineMuxer>,
+    ) -> ReplaySaver {
+        ReplaySaver::new(outputs, folder, space, muxer)
+    }
+
+    #[test]
+    fn the_program_holds_a_replay_buffer_with_the_default_settings() {
+        let replay = replay_buffer();
+        assert_eq!(replay.settings(), ReplaySettings::default());
+        assert_eq!(replay.settings().seconds(), 15);
+        assert_eq!(replay.settings().max_bytes(), 64 * 1024 * 1024);
+    }
+
+    #[test]
+    fn the_saved_replay_settings_reach_the_buffer() {
+        use openrecord_application::in_memory::InMemoryPreferencesStore;
+        use openrecord_application::ports::preferences::ReplayPreferences;
+        let preferences = InMemoryPreferencesStore::default();
+        assert_eq!(replay_settings(&preferences), ReplaySettings::default());
+        preferences
+            .save_replay_preferences(Some(ReplayPreferences {
+                seconds: 30,
+                max_mib: 128,
+            }))
+            .unwrap();
+        let replay = replay_buffer();
+        let saver = ReplaySaver::new(
+            outputs_with(Some(Arc::clone(&replay))),
+            folder(Path::new("unused"), RecordingContainer::FragmentedMp4),
+            space(PLENTY),
+            Arc::new(LineMuxer::default()),
+        );
+        saver.apply_settings(&preferences);
+        assert_eq!(replay.settings().seconds(), 30);
+        assert_eq!(replay.settings().max_bytes(), 128 * 1024 * 1024);
+        // Without a buffer there is nothing to set.
+        saver_without_buffer().apply_settings(&preferences);
+    }
+
+    fn saver_without_buffer() -> ReplaySaver {
+        ReplaySaver::new(
+            outputs_with(None),
+            folder(Path::new("unused"), RecordingContainer::FragmentedMp4),
+            space(PLENTY),
+            Arc::new(LineMuxer::default()),
+        )
+    }
+
+    #[test]
+    fn a_save_writes_the_held_clip_in_the_recording_container() {
+        // WebM takes no AAC: see the refusal below.
+        for container in [
+            RecordingContainer::FragmentedMp4,
+            RecordingContainer::Matroska,
+        ] {
+            let scratch = Scratch::new(container.extension());
+            let muxer = Arc::new(LineMuxer::default());
+            let saver = saver(
+                outputs_with(Some(filled(VideoCodec::Av1))),
+                folder(&scratch.0, container),
+                space(PLENTY),
+                Arc::clone(&muxer),
+            );
+            let written = saver.save().expect("the replay is saved");
+            let name = format!("Replay 2026-12-22 14-03-05.{}", container.extension());
+            assert_eq!(written.path, scratch.0.join(&name));
+            assert_eq!(scratch.files(), vec![name]);
+            assert_eq!(*muxer.opened.lock().unwrap(), vec![container.container()]);
+            let text = fs::read_to_string(&written.path).unwrap();
+            assert_eq!(written.bytes, text.len() as u64);
+            // Both GOPs: the buffer holds the length (15 s) and more.
+            let video: Vec<_> = text
+                .lines()
+                .filter(|line| line.rsplit(' ').nth(1) == Some("0"))
+                .collect();
+            assert_eq!(video.len(), 60, "{text}");
+            assert!(text.lines().all(|line| line.starts_with(container.name())));
+            assert!(text
+                .lines()
+                .any(|line| line.rsplit(' ').nth(1) == Some("1")));
+            assert_eq!(written.duration, Duration::from_secs(2));
+        }
+    }
+
+    #[test]
+    fn a_second_save_in_the_same_second_takes_the_next_name() {
+        let scratch = Scratch::new("names");
+        let saver = saver(
+            outputs_with(Some(filled(VideoCodec::Av1))),
+            folder(&scratch.0, RecordingContainer::FragmentedMp4),
+            space(PLENTY),
+            Arc::new(LineMuxer::default()),
+        );
+        saver.save().unwrap();
+        let second = saver.save().unwrap();
+        assert_eq!(
+            second.path,
+            scratch.0.join("Replay 2026-12-22 14-03-05-2.mp4")
+        );
+        assert_eq!(scratch.files().len(), 2);
+    }
+
+    #[test]
+    fn a_save_the_muxer_fails_leaves_no_file() {
+        let scratch = Scratch::new("fails");
+        let saver = saver(
+            outputs_with(Some(filled(VideoCodec::Av1))),
+            folder(&scratch.0, RecordingContainer::FragmentedMp4),
+            space(PLENTY),
+            Arc::new(LineMuxer {
+                fail_at: Some(10),
+                ..LineMuxer::default()
+            }),
+        );
+        assert_eq!(saver.save(), Err(ReplaySaveError::Write));
+        assert_eq!(scratch.files(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn nothing_is_written_without_a_buffer_or_while_it_is_empty() {
+        let scratch = Scratch::new("empty");
+        let off = saver(
+            outputs_with(None),
+            folder(&scratch.0, RecordingContainer::FragmentedMp4),
+            space(PLENTY),
+            Arc::new(LineMuxer::default()),
+        );
+        assert_eq!(off.save(), Err(ReplaySaveError::Off));
+        let empty = saver(
+            outputs_with(Some(replay_buffer())),
+            folder(&scratch.0, RecordingContainer::FragmentedMp4),
+            space(PLENTY),
+            Arc::new(LineMuxer::default()),
+        );
+        assert_eq!(empty.save(), Err(ReplaySaveError::Empty));
+        assert_eq!(scratch.files(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_container_that_does_not_take_the_codecs_is_refused_by_name() {
+        let scratch = Scratch::new("webm");
+        let muxer = Arc::new(LineMuxer::default());
+        let saver = saver(
+            outputs_with(Some(filled(VideoCodec::H264))),
+            folder(&scratch.0, RecordingContainer::WebM),
+            space(PLENTY),
+            Arc::clone(&muxer),
+        );
+        assert_eq!(
+            saver.save(),
+            Err(ReplaySaveError::Container(
+                "WebM cannot hold H.264 video.".into()
+            ))
+        );
+        let saver = ReplaySaver::new(
+            outputs_with(Some(filled(VideoCodec::Av1))),
+            folder(&scratch.0, RecordingContainer::WebM),
+            space(PLENTY),
+            Arc::clone(&muxer) as _,
+        );
+        assert_eq!(
+            saver.save(),
+            Err(ReplaySaveError::Container(
+                "WebM cannot hold AAC sound.".into()
+            ))
+        );
+        assert_eq!(scratch.files(), Vec::<String>::new());
+        assert!(muxer.opened.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_save_that_would_leave_less_than_the_headroom_is_refused() {
+        let scratch = Scratch::new("space");
+        let probe = space(1024);
+        let saver = saver(
+            outputs_with(Some(filled(VideoCodec::Av1))),
+            folder(&scratch.0, RecordingContainer::FragmentedMp4),
+            Arc::clone(&probe),
+            Arc::new(LineMuxer::default()),
+        )
+        .with_headroom(512);
+        assert!(matches!(
+            saver.save(),
+            Err(ReplaySaveError::NotEnoughSpace { available: 1024, needed }) if needed > 1024
+        ));
+        assert_eq!(probe.asked(), vec![scratch.0.clone()]);
+        assert_eq!(scratch.files(), Vec::<String>::new());
+        probe.set(Err(VolumeSpaceError::Unreadable));
+        assert_eq!(
+            saver.save(),
+            Err(ReplaySaveError::Space(VolumeSpaceError::Unreadable))
+        );
+        assert_eq!(scratch.files(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_folder_that_cannot_take_files_says_why() {
+        let saver = saver(
+            outputs_with(Some(filled(VideoCodec::Av1))),
+            Arc::new(Folder {
+                dir: Err("The folder is gone.".into()),
+                container: RecordingContainer::FragmentedMp4,
+            }),
+            space(PLENTY),
+            Arc::new(LineMuxer::default()),
+        );
+        assert_eq!(
+            saver.save(),
+            Err(ReplaySaveError::Folder("The folder is gone.".into()))
+        );
+    }
+
+    #[test]
+    fn every_sentence_names_no_path() {
+        for error in [
+            ReplaySaveError::Off,
+            ReplaySaveError::Empty,
+            ReplaySaveError::Names,
+            ReplaySaveError::Write,
+            ReplaySaveError::Space(VolumeSpaceError::Unavailable),
+            ReplaySaveError::NotEnoughSpace {
+                available: 1,
+                needed: 2,
+            },
+        ] {
+            let sentence = error.to_string();
+            assert!(sentence.ends_with('.'), "{sentence}");
+            assert!(
+                !sentence.contains('\\') && !sentence.contains('/'),
+                "{sentence}"
+            );
+        }
+        assert_eq!(replay_stem(TIME), "Replay 2026-12-22 14-03-05");
+    }
+}

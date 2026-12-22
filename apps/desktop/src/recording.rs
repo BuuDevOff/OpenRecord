@@ -14,6 +14,10 @@
 //! - Elsewhere it reports that recording and streaming are not available
 //!   on this system yet.
 //!
+//! The program feeds a replay buffer (ADR-0121) while a recording or a
+//! stream runs; [`Program::replay_saver`] gives it the saved settings and
+//! saves what it holds into the recordings folder.
+//!
 //! [`recordings_folder`] builds the one recordings folder the recorder,
 //! the Recording page of Settings and the startup recovery scanner share
 //! (the rule is the application's `RecordingsFolderService`). Nothing here
@@ -31,6 +35,9 @@ mod program_live;
 mod program_record;
 #[cfg(all(test, windows))]
 mod program_record_tests;
+// The save is reached once the composition root hands the saver to the UI.
+#[cfg_attr(not(test), allow(dead_code))]
+mod replay;
 #[cfg(all(test, windows))]
 mod sound_tests;
 #[cfg(windows)]
@@ -59,6 +66,7 @@ use openrecord_application::services::recordings_folder::RecordingsFolderService
 use openrecord_media_core::MediaClock;
 use openrecord_muxing::Muxer;
 use openrecord_storage::{FsEmergencyReserve, FsFolderCheck, FsVolumeSpace};
+use replay::ReplaySaver;
 
 /// How often a stop at exit asks again while a start or stop is in flight.
 const BUSY_RETRY: Duration = Duration::from_millis(50);
@@ -176,7 +184,7 @@ pub fn watch_space(
 }
 
 /// What Go Live streams from: the program pipeline's capture and encoder,
-/// and the outputs on it.
+/// and the outputs on it, which feed a replay buffer.
 pub struct Program {
     /// The shared capture and encoder, and the outputs on it.
     pub outputs: Arc<ProgramOutputs>,
@@ -200,12 +208,45 @@ pub fn program(
         windows::WindowsProgram::new(windows::EncoderChoice::Auto, Some(sound), clock)
             .with_scene(windows::SceneSource { scenes, images }),
     );
-    Program {
-        outputs: Arc::new(ProgramOutputs::new(
-            Arc::clone(&windows) as _,
+    let outputs = Arc::new(ProgramOutputs::new(
+        Arc::clone(&windows) as _,
+        Arc::new(Muxer::default()),
+    ));
+    outputs.set_replay(Some(replay::replay_buffer()));
+    Program { outputs, windows }
+}
+
+impl Program {
+    /// Save the replay of this program into `folder`, in the container
+    /// chosen for recordings, leaving free the critical level of the disk
+    /// space settings in `preferences` (ADR-0084). The replay buffer takes
+    /// the replay settings kept there now; [`ReplaySaver::apply_settings`]
+    /// applies them again after they change. [`ReplaySaver::save`]
+    /// blocks: the UI runs it on its background executor.
+    // Used once the composition root hands it to the UI.
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[must_use]
+    pub fn replay_saver(
+        &self,
+        folder: Arc<dyn RecordingFolder>,
+        preferences: &dyn PreferencesStore,
+    ) -> ReplaySaver {
+        let limits = match preferences.disk_space_limits() {
+            Ok(limits) => limits.unwrap_or_default(),
+            Err(error) => {
+                tracing::warn!(%error, "the disk space levels could not be read; using the defaults");
+                DiskSpaceLimits::DEFAULT
+            }
+        };
+        let saver = ReplaySaver::new(
+            Arc::clone(&self.outputs),
+            folder,
+            Arc::new(FsVolumeSpace),
             Arc::new(Muxer::default()),
-        )),
-        windows,
+        )
+        .with_headroom(limits.thresholds().critical_floor);
+        saver.apply_settings(preferences);
+        saver
     }
 }
 
@@ -229,12 +270,12 @@ pub fn program(
     _scenes: Arc<openrecord_application::services::scene::SceneService>,
     _images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
 ) -> Program {
-    Program {
-        outputs: Arc::new(ProgramOutputs::new(
-            Arc::new(Unavailable),
-            Arc::new(Muxer::default()),
-        )),
-    }
+    let outputs = Arc::new(ProgramOutputs::new(
+        Arc::new(Unavailable),
+        Arc::new(Muxer::default()),
+    ));
+    outputs.set_replay(Some(replay::replay_buffer()));
+    Program { outputs }
 }
 
 /// Why nothing is recorded on this system.
@@ -578,5 +619,48 @@ mod tests {
             launcher.launch(std::path::Path::new("clip.mp4")),
             Err(LaunchError::Failed(reason)) if reason == NOT_ON_THIS_SYSTEM
         ));
+    }
+
+    /// The program of this system, built without probing anything.
+    fn test_program() -> Program {
+        use crate::sound::{AppAudio, AudioEncoders, NoSound};
+        let clock: Arc<dyn MediaClock> = Arc::new(openrecord_media_core::SystemMediaClock::new());
+        let sound = Arc::new(AppAudio::unavailable(
+            NoSound::NoDevices,
+            AudioEncoders::platform(),
+        ));
+        program(
+            clock,
+            sound,
+            Arc::new(openrecord_application::services::scene::SceneService::in_memory()),
+            Arc::new(openrecord_capture::ImageFileLoader::new()),
+        )
+    }
+
+    #[test]
+    fn the_program_feeds_a_replay_buffer_with_the_saved_settings() {
+        use openrecord_application::ports::preferences::ReplayPreferences;
+        use replay::ReplaySaveError;
+        let program = test_program();
+        let replay = program.outputs.replay().expect("a replay buffer");
+        assert_eq!(
+            replay.settings(),
+            openrecord_application::services::replay_buffer::ReplaySettings::default()
+        );
+        let preferences = preferences();
+        preferences
+            .save_replay_preferences(Some(ReplayPreferences {
+                seconds: 60,
+                max_mib: 256,
+            }))
+            .unwrap();
+        let scratch = Scratch::new("replay-saver");
+        let folder = folder_service(preferences.clone(), Some(scratch.0.clone()), None);
+        let saver = program.replay_saver(folder, preferences.as_ref());
+        assert_eq!(replay.settings().seconds(), 60);
+        assert_eq!(replay.settings().max_bytes(), 256 * 1024 * 1024);
+        // Nothing ran on the program yet: nothing to save, nothing made.
+        assert_eq!(saver.save(), Err(ReplaySaveError::Empty));
+        assert!(!scratch.0.exists());
     }
 }
