@@ -1,7 +1,7 @@
 //! Settings > Audio over a manually stepped engine and the fake device
 //! backend: nothing real is opened.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crossbeam_channel::Sender;
@@ -12,7 +12,9 @@ use openrecord_application::ports::audio::{
     PendingAudioStream, PhysicalDeviceId,
 };
 use openrecord_application::ports::audio_device_settings::buffer_sizes::InMemoryBufferSizes;
-use openrecord_application::ports::audio_device_settings::{BufferChoice, InputDeviceState};
+use openrecord_application::ports::audio_device_settings::{
+    BufferChoice, InputDeviceState, SharedBuffer,
+};
 use openrecord_application::ports::audio_routing::AudioPresetCodec;
 use openrecord_domain::audio_routing::{
     default_document, AudioRoutingState, InputId, InputKind, MonitorMode, RoutingPreset,
@@ -41,6 +43,9 @@ impl AudioPresetCodec for NoCodec {
 struct Counting {
     inner: FakeDeviceBackend,
     reads: AtomicUsize,
+    /// A device open at a short period opens a second stream that asks
+    /// for another one at its default, as WASAPI does (ADR-0201).
+    keeps_one_period: AtomicBool,
 }
 
 impl Counting {
@@ -79,6 +84,20 @@ impl AudioDeviceBackend for Counting {
         mode: StreamMode,
         request: StreamRequest,
     ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+        let default = Duration::from_millis(10);
+        let kept = self.inner.running_streams().iter().any(|stream| {
+            let period = stream.format().device_period;
+            stream.endpoint() == endpoint
+                && period != default
+                && request
+                    .period
+                    .is_some_and(|asked| asked.duration() != period)
+        });
+        let request = if kept && self.keeps_one_period.load(Ordering::SeqCst) {
+            StreamRequest::DEFAULT
+        } else {
+            request
+        };
         self.inner.open_stream(endpoint, mode, request)
     }
 
@@ -148,6 +167,7 @@ fn devices() -> Arc<Counting> {
     Arc::new(Counting {
         inner: backend,
         reads: AtomicUsize::new(0),
+        keeps_one_period: AtomicBool::new(false),
     })
 }
 
@@ -332,6 +352,62 @@ fn a_chosen_size_reopens_the_input_is_kept_and_opens_it_at_the_next_start() {
     let second = run(&backend, &routing, store);
     assert_eq!(mic_periods(&backend), [Duration::from_millis(3)]);
     second.engine.shutdown();
+}
+
+#[test]
+fn two_inputs_of_one_device_at_two_sizes_both_run_and_the_second_says_at_which() {
+    let backend = devices();
+    backend.keeps_one_period.store(true, Ordering::SeqCst);
+    let mut document = default_document();
+    for name in ["Mic", "Mic again"] {
+        document
+            .add_input_command(name, InputKind::DefaultCapture)
+            .apply(&mut document)
+            .unwrap();
+    }
+    let first = SourceKey(document.inputs[1].id.get());
+    let second = SourceKey(document.inputs[2].id.get());
+    let routing = Arc::new(
+        AudioRoutingService::open(
+            Arc::new(InMemoryAudioRoutingRepository::with(AudioRoutingState {
+                document,
+                presets: Vec::new(),
+                effect_presets: Vec::new(),
+            })),
+            Arc::new(NoCodec),
+        )
+        .unwrap(),
+    );
+    let run = run(&backend, &routing, Arc::new(InMemoryBufferSizes::default()));
+    run.settings.set_buffer_size(first, Some(144)).unwrap();
+    let report = run.settings.report().unwrap();
+    assert_eq!(input(&report, first).shared, None, "it runs as chosen");
+    assert_eq!(input(&report, second).shared, None, "nothing was chosen");
+
+    run.settings.set_buffer_size(second, Some(240)).unwrap();
+    let report = run.settings.report().unwrap();
+    // Neither lost the device to the other.
+    let open = backend.inner.running_streams();
+    assert_eq!(
+        open.iter()
+            .filter(|s| s.endpoint().as_str() == "mic")
+            .count(),
+        2
+    );
+    assert_eq!(input(&report, first).shared, None);
+    assert_eq!(
+        input(&report, second).shared,
+        Some(SharedBuffer {
+            runs_at: frames(480),
+            other: frames(144),
+        })
+    );
+
+    // The same size for both is one period: nothing to say.
+    run.settings.set_buffer_size(second, Some(144)).unwrap();
+    let report = run.settings.report().unwrap();
+    assert_eq!(input(&report, second).shared, None);
+    run.engine.shutdown();
 }
 
 #[test]

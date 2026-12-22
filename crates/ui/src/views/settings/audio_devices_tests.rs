@@ -11,7 +11,7 @@ use openrecord_application::ports::audio::{
     AudioDeviceError, AudioEndpointId, BufferSizeError, BufferSizeRange,
 };
 use openrecord_application::ports::audio_device_settings::{
-    buffer_choice, BufferChangeError, NoAudioDeviceSettings,
+    buffer_choice, BufferChangeError, NoAudioDeviceSettings, SharedBuffer,
 };
 use openrecord_application::ports::audio_engine::NodeKey;
 use openrecord_application::services::audio_plan::monitoring::{
@@ -78,6 +78,7 @@ fn report() -> AudioDeviceReport {
                 label: "Mic".into(),
                 state: InputDeviceState::Present,
                 buffer: buffer_choice(Some(&mic_range()), BufferRole::Input, None, LATENCY),
+                shared: None,
                 monitor_latency: Some(mic_latency()),
             },
             InputDevice {
@@ -85,6 +86,7 @@ fn report() -> AudioDeviceReport {
                 label: "Desktop Audio".into(),
                 state: InputDeviceState::Present,
                 buffer: buffer_choice(None, BufferRole::Input, None, LATENCY),
+                shared: None,
                 monitor_latency: None,
             },
             InputDevice {
@@ -92,6 +94,7 @@ fn report() -> AudioDeviceReport {
                 label: "Headset".into(),
                 state: InputDeviceState::Gone,
                 buffer: buffer_choice(None, BufferRole::Input, None, LATENCY),
+                shared: None,
                 monitor_latency: None,
             },
         ],
@@ -118,6 +121,29 @@ fn report() -> AudioDeviceReport {
             ],
         },
     }
+}
+
+#[test]
+fn an_input_whose_device_another_input_has_at_another_size_says_both() {
+    let mut mic = report().inputs.remove(0);
+    let size = |frames| BufferSize {
+        frames,
+        sample_rate: 48_000,
+    };
+    mic.shared = Some(SharedBuffer {
+        runs_at: size(480),
+        other: size(144),
+    });
+    assert_eq!(
+        input_lines(&mic, EN)[2],
+        "It runs at 480 (10.0 ms): another input of Open Record already has this device open \
+         at 144 (3.0 ms)."
+    );
+    assert_eq!(
+        input_lines(&mic, Language::French)[2],
+        "Il fonctionne à 480 (10,0 ms)\u{a0}: une autre entrée d’Open Record a déjà ouvert ce \
+         périphérique à 144 (3,0 ms)."
+    );
 }
 
 #[test]

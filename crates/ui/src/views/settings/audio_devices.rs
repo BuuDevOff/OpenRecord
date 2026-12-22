@@ -300,11 +300,20 @@ pub(super) fn monitor_words(monitor: &MonitorReport, language: Language) -> Stri
 /// to the monitor.
 pub(super) fn input_lines(input: &InputDevice, language: Language) -> Vec<String> {
     let (_, meaning) = state_words(input.state, language);
-    vec![
-        meaning.to_owned(),
-        buffer_words(&input.buffer, language),
-        latency_words(input.monitor_latency.as_ref(), language),
-    ]
+    let shared = input.shared.map(|shared| {
+        let runs_at = buffer_label(shared.runs_at, language);
+        let other = buffer_label(shared.other, language);
+        fill(
+            Key::AudioDevicesBufferShared,
+            language,
+            &[("size", &runs_at), ("other", &other)],
+        )
+    });
+    [meaning.to_owned(), buffer_words(&input.buffer, language)]
+        .into_iter()
+        .chain(shared)
+        .chain([latency_words(input.monitor_latency.as_ref(), language)])
+        .collect()
 }
 
 /// Every refusal of `report`, in words.

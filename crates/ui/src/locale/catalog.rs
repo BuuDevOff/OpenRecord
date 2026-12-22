@@ -2640,6 +2640,9 @@ keys! {
     AudioDevicesBufferDefault = "settings.audio.devices.buffer_default",
     /// The buffer in use, `{size}`.
     AudioDevicesBuffer = "settings.audio.devices.buffer",
+    /// The buffer runs at `{size}` instead: another input has the device
+    /// open at `{other}`.
+    AudioDevicesBufferShared = "settings.audio.devices.buffer_shared",
     /// No buffer size can be chosen, for the port's `{reason}`.
     AudioDevicesBufferRefused = "settings.audio.devices.buffer_refused",
     /// An input the monitor does not play.

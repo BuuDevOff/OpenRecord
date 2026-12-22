@@ -178,6 +178,17 @@ pub fn buffer_choice(
     }
 }
 
+/// A device open for two inputs at two buffer sizes: it keeps one short
+/// period at a time, so the second input runs at another size than the
+/// one chosen for it (ADR-0296).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SharedBuffer {
+    /// The size the input's stream was given.
+    pub runs_at: BufferSize,
+    /// The size the other input has the device open at.
+    pub other: BufferSize,
+}
+
 /// One input of the routing as Settings > Audio shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputDevice {
@@ -189,6 +200,9 @@ pub struct InputDevice {
     pub state: InputDeviceState,
     /// The buffer sizes its device may be given.
     pub buffer: BufferChoice,
+    /// The size its stream runs at instead, when another input has the
+    /// same device open at another one (ADR-0296).
+    pub shared: Option<SharedBuffer>,
     /// The latency of its path to the monitor, from the latency planner;
     /// `None` when it does not reach the Monitor bus.
     pub monitor_latency: Option<PathLatency>,

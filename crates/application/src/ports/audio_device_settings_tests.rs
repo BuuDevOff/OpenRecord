@@ -166,6 +166,7 @@ fn a_report_names_its_inputs() {
             label: "Mic".into(),
             state: InputDeviceState::Present,
             buffer: BufferChoice::Refused(BufferSizeError::RangeUnknown),
+            shared: None,
             monitor_latency: None,
         }],
         monitor: MonitorReport::Off,

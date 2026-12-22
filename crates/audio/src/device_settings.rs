@@ -50,6 +50,8 @@ use tracing::{info, warn};
 
 use crate::engine::AudioEngine;
 
+mod shared;
+
 #[derive(Default)]
 struct State {
     /// The running engine, once [`EngineDeviceSettings::attach`] saw it.
@@ -229,6 +231,12 @@ impl AudioDeviceSettings for EngineDeviceSettings {
                         BufferRole::Input,
                         chosen.get(&source.key).map(|size| size.frames),
                         metrics.latency,
+                    ),
+                    shared: shared::shared_buffer(
+                        source,
+                        chosen.get(&source.key).copied(),
+                        &plan.sources,
+                        &metrics,
                     ),
                     monitor_latency: latencies.iter().find(|l| l.source == source.key).copied(),
                 }

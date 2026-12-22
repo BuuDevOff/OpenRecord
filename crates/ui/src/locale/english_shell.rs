@@ -267,6 +267,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioDevicesInputState, "{name}: {state}"),
     (Key::AudioDevicesBufferDefault, "Buffer: {size}, the device's default."),
     (Key::AudioDevicesBuffer, "Buffer: {size}."),
+    (Key::AudioDevicesBufferShared, "It runs at {size}: another input of Open Record already has this device open at {other}."),
     (Key::AudioDevicesBufferRefused, "No buffer size can be chosen: {reason}."),
     (Key::AudioDevicesNotMonitored, "Not monitored."),
     (Key::AudioDevicesInputNotOpen, "not open yet"),

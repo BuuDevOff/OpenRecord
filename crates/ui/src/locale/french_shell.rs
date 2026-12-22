@@ -283,6 +283,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioDevicesInputState, "{name}\u{a0}: {state}"),
     (Key::AudioDevicesBufferDefault, "Tampon\u{a0}: {size}, la valeur par défaut du périphérique."),
     (Key::AudioDevicesBuffer, "Tampon\u{a0}: {size}."),
+    (Key::AudioDevicesBufferShared, "Il fonctionne à {size}\u{a0}: une autre entrée d’Open Record a déjà ouvert ce périphérique à {other}."),
     (Key::AudioDevicesBufferRefused, "Aucune taille de tampon ne peut être choisie\u{a0}: {reason}."),
     (Key::AudioDevicesNotMonitored, "Pas dans le retour."),
     (Key::AudioDevicesInputNotOpen, "pas encore ouverte"),
