@@ -6,10 +6,16 @@
 //! for the [`Recorder`](crate::ports::recorder::Recorder). Behind it,
 //! [`crate::services::live::LiveService`] resolves the enabled
 //! destinations, starts or joins the program pipeline and fans its
-//! packets out to every destination.
+//! packets out to every destination, or to the user's relay
+//! ([`upload`], ADR-0179). Before a start, the UI can ask whether the
+//! stream fits the upload ([`GoLive::upload_check`]).
+
+pub mod upload;
 
 use openrecord_domain::ids::DestinationId;
 use thiserror::Error;
+
+use self::upload::UploadCheck;
 
 /// What the Go Live control can show.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,5 +127,17 @@ pub trait GoLive: Send + Sync {
     /// [`Self::status`].
     fn health(&self) -> Option<LiveHealth> {
         None
+    }
+
+    /// Whether the stream a start would send now fits the upload, so the
+    /// UI can warn before going live (ADR-0179). It may measure the
+    /// upload and reads the stored settings, so it blocks: callers on a UI
+    /// thread run it on a background executor. It never starts anything.
+    /// [`UploadCheck::Unknown`] when the implementation cannot tell.
+    fn upload_check(&self) -> UploadCheck {
+        UploadCheck::Unknown {
+            need: None,
+            capacity: None,
+        }
     }
 }
