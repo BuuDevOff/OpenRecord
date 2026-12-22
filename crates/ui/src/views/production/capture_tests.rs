@@ -10,6 +10,7 @@ use gpui::{Modifiers, VisualTestContext};
 use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::services::screenshot::ScreenshotError;
 
+use super::capture::NOTE_FOR;
 use super::controls::{
     OutputControls, IDLE_OUTPUTS, IDLE_STATUS, REPLAY_UNWIRED, SAVED_MISSING, SCREENSHOT_UNWIRED,
 };
@@ -194,4 +195,27 @@ fn record_takes_the_status_line_back_from_a_save() {
     click(&mut cx, "record");
     assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
     assert_eq!(controls(&view, &mut cx).note, None);
+}
+
+#[test]
+fn a_saves_note_gives_the_line_back_after_a_while() {
+    let replay = FakeReplay::answering(Ok(file("Replay.mkv")));
+    let media = MediaServices {
+        replay: Some(Arc::clone(&replay) as _),
+        ..MediaServices::none()
+    };
+    let Opened { mut cx, view } = open(media, None);
+    click(&mut cx, "replay");
+    assert!(controls(&view, &mut cx).note.is_some());
+    assert!(cx.debug_bounds("show-saved").is_some());
+    // Just before the note's time is up it is still there.
+    cx.executor()
+        .advance_clock(NOTE_FOR.saturating_sub(std::time::Duration::from_millis(100)));
+    frames(&mut cx, 1);
+    assert!(controls(&view, &mut cx).note.is_some());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    frames(&mut cx, 2);
+    assert_eq!(controls(&view, &mut cx).note, None);
+    assert!(cx.debug_bounds("show-saved").is_none());
 }

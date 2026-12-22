@@ -6,16 +6,22 @@
 //! Each control works only when its service is in
 //! [`crate::media::MediaServices`]; without one it stays disabled and
 //! says why, as before. One save of each kind runs at a time; the control
-//! is disabled meanwhile. What a save said stays on the status line until
-//! the next save, Record or Go Live. Nothing here logs a path.
+//! is disabled meanwhile. What a save said stays on the status line for
+//! [`NOTE_FOR`], or until the next save, Record or Go Live, so that the
+//! recorder's and the stream's own sentences (a low disk, a stop on its
+//! own) come back. Nothing here logs a path.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gpui::{Context, SharedString};
 
 use super::controls::{Capture, OutputControls, RecordFollowUp, SAVED_MISSING};
 use super::ProductionView;
 use crate::services::UiServices;
+
+/// How long the status line keeps what a save said.
+pub(super) const NOTE_FOR: Duration = Duration::from_secs(10);
 
 /// Replay and Screenshot as the view knows them.
 #[derive(Debug, Default)]
@@ -28,6 +34,9 @@ pub(super) struct CaptureState {
     note: Option<SharedString>,
     /// "Show in folder" for the file the last save wrote.
     follow_up: Option<RecordFollowUp>,
+    /// Counts the notes, so that an expiry meant for an older one leaves
+    /// a newer one alone.
+    notes: u64,
 }
 
 impl CaptureState {
@@ -49,9 +58,10 @@ impl CaptureState {
     }
 
     /// The save of `capture` wrote `result`'s file, or failed for its
-    /// reason.
-    pub(super) fn finish(&mut self, capture: Capture, result: Result<PathBuf, String>) {
+    /// reason. Returns the note's number, for [`Self::expire`].
+    pub(super) fn finish(&mut self, capture: Capture, result: Result<PathBuf, String>) -> u64 {
         *self.pending_mut(capture) = false;
+        self.notes += 1;
         match result {
             Ok(path) => {
                 self.note = Some(capture.saved(&path).into());
@@ -62,17 +72,25 @@ impl CaptureState {
                 self.follow_up = None;
             }
         }
+        self.notes
     }
 
-    /// "Show in folder" did not find `path`. Returns whether what is shown
-    /// changed.
-    pub(super) fn missing(&mut self, path: &Path) -> bool {
+    /// Drop the note numbered `note` if it is still the one shown.
+    /// Returns whether something was dropped.
+    pub(super) fn expire(&mut self, note: u64) -> bool {
+        note == self.notes && self.clear()
+    }
+
+    /// "Show in folder" did not find `path`. Returns the new note's
+    /// number, or `None` when what is shown did not change.
+    pub(super) fn missing(&mut self, path: &Path) -> Option<u64> {
         if !matches!(&self.follow_up, Some(RecordFollowUp::ShowSaved(saved)) if saved == path) {
-            return false;
+            return None;
         }
         self.follow_up = None;
         self.note = Some(SAVED_MISSING.into());
-        true
+        self.notes += 1;
+        Some(self.notes)
     }
 
     /// Drop what the last save said: a Record or Go Live press takes the
@@ -140,8 +158,24 @@ impl ProductionView {
         cx.spawn(async move |this, cx| {
             let result = cx.background_executor().spawn(async move { save() }).await;
             this.update(cx, |view, cx| {
-                view.capture.finish(capture, result);
+                let note = view.capture.finish(capture, result);
                 view.request_redraw(cx);
+                Self::expire_note(note, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Drop the note numbered `note` after [`NOTE_FOR`], unless a newer
+    /// one replaced it meanwhile.
+    fn expire_note(note: u64, cx: &mut Context<'_, Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTE_FOR).await;
+            this.update(cx, |view, cx| {
+                if view.capture.expire(note) {
+                    view.request_redraw(cx);
+                }
             })
             .ok();
         })
@@ -161,8 +195,9 @@ impl ProductionView {
                 if exists {
                     let opener = cx.global::<UiServices>().media.opener.clone();
                     opener.show_file(&path, cx);
-                } else if view.capture.missing(&path) {
+                } else if let Some(note) = view.capture.missing(&path) {
                     view.request_redraw(cx);
+                    Self::expire_note(note, cx);
                 }
             })
             .ok();
@@ -229,6 +264,20 @@ mod tests {
     }
 
     #[test]
+    fn an_expiry_drops_only_the_note_it_was_meant_for() {
+        let mut state = CaptureState::default();
+        state.begin(Capture::Replay);
+        let first = state.finish(Capture::Replay, Ok(clip("One.mkv")));
+        state.begin(Capture::Replay);
+        let second = state.finish(Capture::Replay, Ok(clip("Two.mkv")));
+        assert!(!state.expire(first), "a newer note stays");
+        assert!(state.follow_up().is_some());
+        assert!(state.expire(second));
+        assert_eq!(state.follow_up(), None);
+        assert_eq!(state.controls([true, false]).note, None);
+    }
+
+    #[test]
     fn a_failed_save_says_why_without_a_follow_up() {
         let mut state = CaptureState::default();
         state.begin(Capture::Replay);
@@ -250,8 +299,8 @@ mod tests {
         let path = clip("Replay.mkv");
         state.begin(Capture::Replay);
         state.finish(Capture::Replay, Ok(path.clone()));
-        assert!(!state.missing(&clip("Other.mkv")));
-        assert!(state.missing(&path));
+        assert_eq!(state.missing(&clip("Other.mkv")), None);
+        assert!(state.missing(&path).is_some());
         let controls = state.controls([true, false]);
         assert_eq!(controls.note.as_deref(), Some(SAVED_MISSING));
         assert_eq!(controls.follow_up, None);
