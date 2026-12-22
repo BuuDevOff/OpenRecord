@@ -24,6 +24,7 @@ use openrecord_media_core::MediaClock;
 pub mod app_audio;
 pub mod details;
 pub mod format;
+pub mod period;
 pub mod unsupported;
 #[cfg(windows)]
 pub mod wasapi;
