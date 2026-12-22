@@ -352,7 +352,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MediaNoAudio, "Aucun fichier audio choisi."),
     (
         Key::MediaAudioHeard,
-        "S’entend dans la table de mixage tant que sa scène est affichée. Fichiers WAV.",
+        "S’entend dans la table de mixage tant que sa scène est affichée. Fichiers WAV, MP3, AAC et FLAC.",
     ),
     (Key::MediaChooseAudio, "Choisir un fichier audio…"),
 ];

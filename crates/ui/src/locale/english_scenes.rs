@@ -285,7 +285,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MediaNoAudio, "No audio file chosen."),
     (
         Key::MediaAudioHeard,
-        "Heard through the mixer while its scene is shown. WAV files.",
+        "Heard through the mixer while its scene is shown. WAV, MP3, AAC and FLAC files.",
     ),
     (Key::MediaChooseAudio, "Choose audio file…"),
 ];
