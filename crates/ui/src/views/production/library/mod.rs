@@ -3,12 +3,15 @@
 //! name, when it was written, how long it lasts, its size and its
 //! container, and what can be done with it: Show in folder, Convert to
 //! MP4 for a finished fragmented MP4 (a copy next to it; the recording
-//! stays), and Delete after a question that names the file.
+//! stays), Export stems for a finished recording with sound (each audio
+//! track to a WAV file named after it, in a folder next to the recording,
+//! with its progress and a Cancel; ADR-0204), and Delete after a question
+//! that names the file.
 //!
 //! Above the list, Refresh reads the folder again and Open folder opens
 //! it in the system's file manager. The list is read when the dock opens
-//! and after each conversion or deletion; the files being recorded are
-//! listed without being read, and cannot be deleted.
+//! and after each conversion, export or deletion; the files being
+//! recorded are listed without being read, and cannot be deleted.
 //!
 //! Every action works only with its port in
 //! [`crate::media::MediaServices`]: without one the button is drawn
@@ -24,8 +27,9 @@ mod model;
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use gpui::{
     div, prelude::*, App, Context, Div, ElementId, FocusHandle, FontWeight, Role, SharedString,
@@ -38,8 +42,8 @@ use openrecord_application::ports::remux::RemuxError;
 use openrecord_application::services::remux::RemuxFailure;
 
 use self::model::{
-    name_of, Abilities, Allowed, LibraryModel, ReadAnswer, Row, CONVERT_HINT, DELETE_LABEL,
-    KEEP_LABEL,
+    name_of, stems_message, Abilities, Allowed, LibraryModel, ReadAnswer, Row, CONVERT_HINT,
+    DELETE_LABEL, KEEP_LABEL, STEMS_HINT,
 };
 use super::actions::CloseDrawer;
 use crate::components::{focus_ring, ghost_button, tooltip};
@@ -51,6 +55,7 @@ use crate::tokens::{font_size, line_height, px, radius, spacing};
 struct RowStops {
     show: FocusHandle,
     convert: FocusHandle,
+    stems: FocusHandle,
     delete: FocusHandle,
 }
 
@@ -60,10 +65,14 @@ impl RowStops {
         Self {
             show: stop(),
             convert: stop(),
+            stems: stop(),
             delete: stop(),
         }
     }
 }
+
+/// How often the progress of a stem export is read.
+const PROGRESS_POLL: Duration = Duration::from_millis(100);
 
 /// The Tab stops of the library.
 struct Stops {
@@ -93,8 +102,11 @@ impl Stops {
 pub struct LibraryView {
     model: LibraryModel,
     stops: Stops,
-    /// Stops the conversion that runs.
+    /// Stops the conversion or stem export that runs.
     canceller: Option<Canceller>,
+    /// Where the stem export that runs puts its percent, read every
+    /// [`PROGRESS_POLL`] while it runs.
+    stem_percent: Option<Arc<AtomicU8>>,
     /// Where the focus goes once the next frame has drawn it: the
     /// question's Keep is not drawn before it is asked.
     focus_next: Option<FocusHandle>,
@@ -116,6 +128,7 @@ impl LibraryView {
             model: LibraryModel::default(),
             stops: Stops::new(cx),
             canceller: None,
+            stem_percent: None,
             focus_next: None,
         }
     }
@@ -137,6 +150,7 @@ impl LibraryView {
         let outputs = services.media.in_progress.clone();
         let remux = services.media.remux.clone();
         let delete = services.media.files.is_some();
+        let stems = services.media.stems.is_some();
         let read = self.model.begin_read();
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -170,7 +184,11 @@ impl LibraryView {
                 })
                 .await;
             this.update(cx, |view, cx| {
-                let abilities = Abilities { convert, delete };
+                let abilities = Abilities {
+                    convert,
+                    delete,
+                    stems,
+                };
                 if view
                     .model
                     .apply_read(read, answer, abilities, SystemTime::now())
@@ -244,8 +262,72 @@ impl LibraryView {
         .detach();
     }
 
-    /// Stop the conversion that runs.
-    fn cancel_convert(&mut self, cx: &mut Context<'_, Self>) {
+    /// Export each audio track of `path` to a WAV file, in a new folder
+    /// next to it. The export puts its progress in an atomic; a task of
+    /// the view reads it every [`PROGRESS_POLL`] and redraws when the
+    /// percent changed, until the export ends.
+    fn export_stems(&mut self, path: PathBuf, cx: &mut Context<'_, Self>) {
+        let Some(stems) = cx.global::<UiServices>().media.stems.clone() else {
+            return;
+        };
+        if !self.model.begin_stems(&path) {
+            return;
+        }
+        let (canceller, token) = cancellation_pair();
+        self.canceller = Some(canceller);
+        let percent = Arc::new(AtomicU8::new(0));
+        self.watch_stems(Arc::clone(&percent), cx);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let message = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = stems.export(
+                        &path,
+                        &mut |step| percent.store(step.percent(), Ordering::Relaxed),
+                        &token,
+                    );
+                    stems_message(&path, &result)
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.canceller = None;
+                view.stem_percent = None;
+                view.model.finish(message);
+                view.reload(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Read `percent` every [`PROGRESS_POLL`] into the model, redrawing
+    /// when it changed, for as long as it is the export that runs.
+    fn watch_stems(&mut self, percent: Arc<AtomicU8>, cx: &mut Context<'_, Self>) {
+        self.stem_percent = Some(Arc::clone(&percent));
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(PROGRESS_POLL).await;
+            let running = this
+                .update(cx, |view, cx| {
+                    let ours = view
+                        .stem_percent
+                        .as_ref()
+                        .is_some_and(|shared| Arc::ptr_eq(shared, &percent));
+                    if ours && view.model.stem_progress(percent.load(Ordering::Relaxed)) {
+                        cx.notify();
+                    }
+                    ours
+                })
+                .unwrap_or(false);
+            if !running {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// Stop the conversion or stem export that runs.
+    fn cancel_step(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(canceller) = self.canceller.take() {
             canceller.cancel();
             cx.notify();
@@ -462,6 +544,13 @@ impl LibraryView {
         let convert = row
             .convertible
             .then(|| self.convert_button(index, row, palette, window, cx));
+        let stems = row
+            .exportable
+            .then(|| self.stems_button(index, row, palette, window, cx));
+        let progress = self
+            .model
+            .is_exporting_stems(&row.path)
+            .then(|| self.stems_progress(index, palette));
         let path = row.path.clone();
         let delete = Self::action(
             Action {
@@ -522,8 +611,10 @@ impl LibraryView {
                     .gap(px(spacing::XS))
                     .child(show)
                     .children(convert)
+                    .children(stems)
                     .child(delete),
             )
+            .children(progress)
             .children(question)
     }
 
@@ -547,7 +638,7 @@ impl LibraryView {
             .role(Role::Button)
             .aria_label("Cancel the conversion")
             .child("Cancel")
-            .on_click(cx.listener(|view, _, _, cx| view.cancel_convert(cx)))
+            .on_click(cx.listener(|view, _, _, cx| view.cancel_step(cx)))
             .debug_selector(|| format!("library-cancel-{index}"));
             return reachable(element, &stops.convert, palette, window);
         }
@@ -568,6 +659,66 @@ impl LibraryView {
             move |view, _, cx| view.convert(path.clone(), cx),
         )
         .debug_selector(|| format!("library-convert-{index}"))
+    }
+
+    /// How far the stem export of row `index` is.
+    fn stems_progress(&self, index: usize, palette: &Palette) -> Stateful<Div> {
+        let text: SharedString =
+            format!("Exporting stems… {} %", self.model.progress.unwrap_or(0)).into();
+        div()
+            .id(ElementId::NamedInteger(
+                "library-stems-progress".into(),
+                index as u64,
+            ))
+            .role(Role::Status)
+            .aria_label(text.clone())
+            .text_size(px(font_size::CAPTION))
+            .text_color(palette.text_muted)
+            .child(text)
+            .debug_selector(move || format!("library-stems-progress-{index}"))
+    }
+
+    /// Export stems, or Cancel while `row`'s stems are being exported.
+    fn stems_button(
+        &self,
+        index: usize,
+        row: &Row,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let stops = &self.stops.rows[index];
+        if self.model.is_exporting_stems(&row.path) {
+            let element = ghost_button(
+                ElementId::NamedInteger("library-stems-cancel".into(), index as u64),
+                false,
+                false,
+                palette,
+            )
+            .role(Role::Button)
+            .aria_label("Cancel the stem export")
+            .child("Cancel")
+            .on_click(cx.listener(|view, _, _, cx| view.cancel_step(cx)))
+            .debug_selector(|| format!("library-stems-cancel-{index}"));
+            return reachable(element, &stops.stems, palette, window);
+        }
+        let path = row.path.clone();
+        Self::action(
+            Action {
+                id: ElementId::NamedInteger("library-stems".into(), index as u64),
+                label: "Export stems",
+                name: None,
+                allowed: self.model.stems(),
+                focus: &stops.stems,
+                tip: ElementId::NamedInteger("library-stems-tip".into(), index as u64),
+                description: Some(STEMS_HINT),
+            },
+            palette,
+            window,
+            cx,
+            move |view, _, cx| view.export_stems(path.clone(), cx),
+        )
+        .debug_selector(|| format!("library-stems-{index}"))
     }
 
     /// The question about deleting `row`'s file: it names the file and

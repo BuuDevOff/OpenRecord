@@ -1,12 +1,14 @@
 //! The outputs saved beside a recording (`TASK.md` 8.7): the replay save,
-//! the screenshot, the recordings library with its remux, and the file
-//! actions the library offers (ADR-0121, ADR-0122).
+//! the screenshot, the recordings library with its remux and its stem
+//! export (ADR-0204), and the file actions the library offers (ADR-0121,
+//! ADR-0122).
 //!
 //! The views reach them through `UiServices::media`. Each one is
 //! optional: without it the Production tab keeps its control disabled and
 //! says why. The composition root hands over the
 //! application services ([`ScreenshotService`],
-//! [`RecordingLibraryService`], [`RemuxService`]), which implement the
+//! [`RecordingLibraryService`], [`RemuxService`], [`StemExportService`]),
+//! which implement the
 //! traits here, or adapters of its own. Every call but the folder opener's
 //! blocks on the disk, so the views make them on the background executor.
 //! Paths reach the screen, never the logs.
@@ -17,11 +19,13 @@ use std::sync::Arc;
 use gpui::App;
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::remux::stems::{StemProgress, StemsExported};
 use openrecord_application::ports::remux::Remuxed;
 use openrecord_application::ports::startup_recovery::ActiveOutputs;
 use openrecord_application::services::recording_library::{
     Library, LibraryError, RecordingLibraryService,
 };
+use openrecord_application::services::remux::stems::{StemExportService, StemFailure};
 use openrecord_application::services::remux::{RemuxFailure, RemuxService};
 use openrecord_application::services::screenshot::{
     Screenshot, ScreenshotError, ScreenshotService,
@@ -109,6 +113,36 @@ impl RecordingRemuxer for RemuxService {
     }
 }
 
+/// Writes each audio track of a finished recording to a WAV file of its
+/// own (ADR-0204).
+pub trait RecordingStemExporter: Send + Sync {
+    /// Export the audio tracks of `source` into a new folder next to it,
+    /// after a free space check, calling `progress` as the files are
+    /// written; the recording is only read. Blocks until written or
+    /// cancelled.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was written.
+    fn export(
+        &self,
+        source: &Path,
+        progress: &mut dyn FnMut(StemProgress),
+        cancel: &CancellationToken,
+    ) -> Result<StemsExported, StemFailure>;
+}
+
+impl RecordingStemExporter for StemExportService {
+    fn export(
+        &self,
+        source: &Path,
+        progress: &mut dyn FnMut(StemProgress),
+        cancel: &CancellationToken,
+    ) -> Result<StemsExported, StemFailure> {
+        StemExportService::export(self, source, progress, cancel)
+    }
+}
+
 /// Removes a recording the user chose to delete, after the library asked.
 pub trait RecordingFiles: Send + Sync {
     /// Remove the recording at `path` and what only it uses (its recovery
@@ -162,6 +196,8 @@ pub struct MediaServices {
     pub in_progress: Option<Arc<dyn ActiveOutputs>>,
     /// The library's Convert to MP4.
     pub remux: Option<Arc<dyn RecordingRemuxer>>,
+    /// The library's Export stems.
+    pub stems: Option<Arc<dyn RecordingStemExporter>>,
     /// The library's Delete.
     pub files: Option<Arc<dyn RecordingFiles>>,
     /// The library's Open folder and Show in folder.
@@ -178,6 +214,7 @@ impl MediaServices {
             library: None,
             in_progress: None,
             remux: None,
+            stems: None,
             files: None,
             opener: Arc::new(SystemFolderOpener),
         }
@@ -198,6 +235,7 @@ impl std::fmt::Debug for MediaServices {
             .field("library", &self.library.is_some())
             .field("in_progress", &self.in_progress.is_some())
             .field("remux", &self.remux.is_some())
+            .field("stems", &self.stems.is_some())
             .field("files", &self.files.is_some())
             .finish_non_exhaustive()
     }
@@ -214,6 +252,7 @@ mod tests {
         assert!(media.screenshot.is_none());
         assert!(media.library.is_none());
         assert!(media.remux.is_none());
+        assert!(media.stems.is_none());
         assert!(media.files.is_none());
         let debug = format!("{media:?}");
         assert!(debug.contains("replay: false"), "{debug}");

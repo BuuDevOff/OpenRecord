@@ -20,18 +20,22 @@ use openrecord_application::ports::recorder::{
 use openrecord_application::ports::recordings_folder::{
     FolderSource, RecordingsFolderError, RecordingsFolderSettings, RecordingsFolderState,
 };
+use openrecord_application::ports::remux::stems::{
+    StemError, StemProgress, StemRefusal, StemsExported,
+};
 use openrecord_application::ports::remux::{RemuxError, Remuxed};
 use openrecord_application::services::recording_library::{
     Library, LibraryEntry, LibraryError, LibraryState,
 };
+use openrecord_application::services::remux::stems::StemFailure;
 use openrecord_application::services::remux::RemuxFailure;
 use openrecord_application::services::screenshot::{Screenshot, ScreenshotError};
 use openrecord_domain::naming::FileNameTemplate;
 
 use super::ProductionView;
 use crate::media::{
-    FolderOpener, MediaServices, RecordingFiles, RecordingLister, RecordingRemuxer, ReplaySaver,
-    ScreenshotTaker,
+    FolderOpener, MediaServices, RecordingFiles, RecordingLister, RecordingRemuxer,
+    RecordingStemExporter, ReplaySaver, ScreenshotTaker,
 };
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
@@ -224,6 +228,61 @@ impl RecordingRemuxer for FakeRemux {
             source: source.to_path_buf(),
             output,
             bytes: 1_000,
+        })
+    }
+}
+
+/// A stem exporter that writes nothing: two stems and a FLAC track
+/// skipped, with its progress at half way then done.
+#[derive(Default)]
+pub struct FakeStems {
+    pub calls: Mutex<Vec<PathBuf>>,
+    pub steps: Mutex<Vec<u8>>,
+}
+
+impl FakeStems {
+    pub fn calls(&self) -> Vec<PathBuf> {
+        self.calls.lock().expect("the calls").clone()
+    }
+}
+
+impl RecordingStemExporter for FakeStems {
+    fn export(
+        &self,
+        source: &Path,
+        progress: &mut dyn FnMut(StemProgress),
+        cancel: &CancellationToken,
+    ) -> Result<StemsExported, StemFailure> {
+        self.calls
+            .lock()
+            .expect("the calls")
+            .push(source.to_path_buf());
+        if cancel.is_cancelled() {
+            return Err(StemFailure::Stems(StemError::Cancelled));
+        }
+        for written in [50, 100] {
+            let step = StemProgress {
+                file: 1,
+                files: 2,
+                written,
+                total: 100,
+            };
+            self.steps.lock().expect("the steps").push(step.percent());
+            progress(step);
+        }
+        let stem = source.file_stem().unwrap_or_default().to_string_lossy();
+        let folder = source.with_file_name(format!("{stem} stems"));
+        Ok(StemsExported {
+            source: source.to_path_buf(),
+            files: vec![folder.join("Mic.wav"), folder.join("Game.wav")],
+            folder,
+            bytes: 100,
+            skipped: vec![(
+                "Old".to_owned(),
+                StemRefusal::NoDecoder {
+                    codec: "FLAC".into(),
+                },
+            )],
         })
     }
 }

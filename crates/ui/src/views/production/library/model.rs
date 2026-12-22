@@ -1,13 +1,16 @@
 //! What the recordings library shows and allows, worked out from what the
 //! ports answered. Pure, so every case is unit-tested.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use gpui::SharedString;
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recovery::{display_name, plain_bytes, plain_duration};
+use openrecord_application::ports::remux::stems::{StemError, StemsExported};
 use openrecord_application::services::recording_library::{Library, LibraryEntry, LibraryState};
+use openrecord_application::services::remux::stems::StemFailure;
 
 /// Why the list is empty while the library has no lister.
 pub const UNAVAILABLE: &str = "The recordings library is not available in this build.";
@@ -25,11 +28,16 @@ pub const CONVERT_UNAVAILABLE: &str = "Converting recordings is not available in
 pub const DELETE_UNAVAILABLE: &str = "Deleting recordings is not available in this build.";
 /// Why Delete is disabled on the file being recorded.
 pub const DELETE_RECORDING: &str = "This file is being recorded.";
-/// Why a row's Convert or Delete waits for another step.
-pub const BUSY: &str = "Another file is being converted or deleted.";
+/// Why Export stems is disabled without an exporter.
+pub const STEMS_UNAVAILABLE: &str = "Exporting stems is not available in this build.";
+/// Why a row's Convert, Export stems or Delete waits for another step.
+pub const BUSY: &str = "Another file is being converted, exported or deleted.";
 /// What Convert to MP4 does.
 pub const CONVERT_HINT: &str =
     "Copies the recording into a classic MP4 next to it; the recording stays.";
+/// What Export stems does.
+pub const STEMS_HINT: &str = "Writes each audio track to a WAV file named after the track, in a \
+                              folder next to the recording; the recording stays.";
 /// The question's answer that removes the file.
 pub const DELETE_LABEL: &str = "Delete";
 /// The question's answer that keeps it.
@@ -62,6 +70,9 @@ pub struct Row {
     pub state: Option<&'static str>,
     /// Whether Convert to MP4 is offered: a finished fragmented MP4.
     pub convertible: bool,
+    /// Whether Export stems is offered: a finished MP4, QuickTime or
+    /// Matroska file with an audio track.
+    pub exportable: bool,
     /// Whether it is being recorded.
     pub recording: bool,
 }
@@ -71,6 +82,8 @@ pub struct Row {
 pub enum Busy {
     /// Converting this recording.
     Converting(PathBuf),
+    /// Exporting the audio tracks of this recording.
+    ExportingStems(PathBuf),
     /// Deleting this file.
     Deleting(PathBuf),
 }
@@ -101,6 +114,8 @@ pub struct Abilities {
     pub convert: bool,
     /// A way to delete files.
     pub delete: bool,
+    /// A stem exporter.
+    pub stems: bool,
 }
 
 /// The library's state.
@@ -120,6 +135,8 @@ pub struct LibraryModel {
     pub question: Option<PathBuf>,
     /// What the last step said.
     pub message: Option<SharedString>,
+    /// How far the stem export that runs is, in whole percent.
+    pub progress: Option<u8>,
     /// Counts the reads, so an answer to an older one is dropped.
     reads: u64,
 }
@@ -134,6 +151,7 @@ impl Default for LibraryModel {
             busy: None,
             question: None,
             message: None,
+            progress: None,
             reads: 0,
         }
     }
@@ -299,9 +317,54 @@ impl LibraryModel {
         true
     }
 
-    /// The conversion or deletion ended; `message` says how.
+    /// Whether Export stems can be pressed on a row that offers it
+    /// ([`Row::exportable`]).
+    pub fn stems(&self) -> Allowed {
+        if !self.abilities.stems {
+            Allowed::No(STEMS_UNAVAILABLE)
+        } else if self.busy.is_some() {
+            Allowed::No(BUSY)
+        } else {
+            Allowed::Yes
+        }
+    }
+
+    /// Begin exporting the stems of `path`. Returns `false` when Export
+    /// stems cannot be pressed on it.
+    pub fn begin_stems(&mut self, path: &Path) -> bool {
+        let Some(row) = self.row(path) else {
+            return false;
+        };
+        if !row.exportable || self.stems() != Allowed::Yes {
+            return false;
+        }
+        self.busy = Some(Busy::ExportingStems(path.to_path_buf()));
+        self.progress = Some(0);
+        self.message = None;
+        true
+    }
+
+    /// The stem export that runs is at `percent`. Returns whether that
+    /// changes what is shown.
+    pub fn stem_progress(&mut self, percent: u8) -> bool {
+        if !matches!(self.busy, Some(Busy::ExportingStems(_))) {
+            return false;
+        }
+        let percent = Some(percent.min(100));
+        let changed = self.progress != percent;
+        self.progress = percent;
+        changed
+    }
+
+    /// Whether the stems of `path` are being exported.
+    pub fn is_exporting_stems(&self, path: &Path) -> bool {
+        matches!(&self.busy, Some(Busy::ExportingStems(busy)) if busy == path)
+    }
+
+    /// The conversion, export or deletion ended; `message` says how.
     pub fn finish(&mut self, message: String) {
         self.busy = None;
+        self.progress = None;
         self.message = Some(message.into());
     }
 
@@ -332,6 +395,12 @@ pub fn row(entry: &LibraryEntry, now: SystemTime) -> Row {
         state: state_label(entry.state),
         convertible: entry.container == Some(Container::FMp4)
             && entry.state == LibraryState::Complete,
+        exportable: entry.state == LibraryState::Complete
+            && entry.audio_tracks > 0
+            && matches!(
+                entry.container,
+                Some(Container::FMp4 | Container::Mp4 | Container::Mov | Container::Mkv)
+            ),
         recording: entry.state == LibraryState::Recording,
     }
 }
@@ -407,6 +476,30 @@ pub fn name_of(path: &Path) -> String {
     display_name(path)
 }
 
+/// What the library says when the stem export of `source` ended with
+/// `result`: the files and their folder, each track left out and why, or
+/// why nothing was written.
+pub fn stems_message(source: &Path, result: &Result<StemsExported, StemFailure>) -> String {
+    match result {
+        Ok(done) => {
+            let count = done.files.len();
+            let files = if count == 1 { "stem" } else { "stems" };
+            let mut message = format!("Exported {count} {files} to {}.", name_of(&done.folder));
+            for (track, reason) in &done.skipped {
+                let _ = write!(message, " Skipped {track}: {reason}");
+            }
+            message
+        }
+        Err(StemFailure::Stems(StemError::Cancelled)) => {
+            "The export was cancelled; nothing was left behind.".to_owned()
+        }
+        Err(failure) => format!(
+            "Could not export the stems of {}: {failure}",
+            name_of(source)
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -449,6 +542,7 @@ mod tests {
     const ALL: Abilities = Abilities {
         convert: true,
         delete: true,
+        stems: true,
     };
 
     #[test]
@@ -617,5 +711,111 @@ mod tests {
         );
         model.unavailable();
         assert_eq!(model.placeholder().as_deref(), Some(UNAVAILABLE));
+    }
+
+    #[test]
+    fn finished_recordings_with_sound_offer_their_stems() {
+        for (state, container, audio, offered) in [
+            (LibraryState::Complete, Container::FMp4, 1, true),
+            (LibraryState::Complete, Container::Mp4, 6, true),
+            (LibraryState::Complete, Container::Mov, 2, true),
+            (LibraryState::Complete, Container::Mkv, 3, true),
+            (LibraryState::Complete, Container::WebM, 1, false),
+            (LibraryState::Complete, Container::Mkv, 0, false),
+            (LibraryState::Interrupted, Container::Mkv, 2, false),
+            (LibraryState::Recording, Container::FMp4, 2, false),
+        ] {
+            let mut recording = entry("Clip", state, container);
+            recording.audio_tracks = audio;
+            assert_eq!(
+                row(&recording, now()).exportable,
+                offered,
+                "{state:?} {container:?} {audio}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stem_export_runs_alone_and_reports_its_progress() {
+        let mut model = LibraryModel::default();
+        read(
+            &mut model,
+            vec![entry("Clip.mkv", LibraryState::Complete, Container::Mkv)],
+            Abilities {
+                stems: false,
+                ..ALL
+            },
+        );
+        let path = model.rows[0].path.clone();
+        assert_eq!(model.stems(), Allowed::No(STEMS_UNAVAILABLE));
+        assert!(!model.begin_stems(&path));
+
+        model.abilities = ALL;
+        assert!(model.begin_stems(&path));
+        assert!(model.is_exporting_stems(&path));
+        assert_eq!(model.progress, Some(0));
+        let row = model.rows[0].clone();
+        assert_eq!(model.stems(), Allowed::No(BUSY));
+        assert_eq!(model.convert(), Allowed::No(BUSY));
+        assert_eq!(
+            model.delete(&row),
+            Allowed::No(BUSY),
+            "never under an export"
+        );
+        assert!(model.stem_progress(42));
+        assert!(!model.stem_progress(42), "the same figure draws nothing");
+        assert_eq!(model.progress, Some(42));
+        model.finish("Exported 2 stems to Clip stems.".to_owned());
+        assert_eq!((model.busy.clone(), model.progress), (None, None));
+        assert!(!model.stem_progress(50), "no export runs");
+    }
+
+    #[test]
+    fn the_stem_message_names_the_folder_and_every_track_left_out() {
+        use openrecord_application::ports::remux::stems::StemRefusal;
+
+        let source = Path::new("Videos").join("Show.mkv");
+        let folder = Path::new("Videos").join("Show stems");
+        let done = StemsExported {
+            source: source.clone(),
+            folder: folder.clone(),
+            files: vec![folder.join("Mic.wav"), folder.join("Game.wav")],
+            bytes: 10,
+            skipped: vec![(
+                "Old".to_owned(),
+                StemRefusal::NoDecoder {
+                    codec: "FLAC".into(),
+                },
+            )],
+        };
+        assert_eq!(
+            stems_message(&source, &Ok(done.clone())),
+            "Exported 2 stems to Show stems. Skipped Old: Open Record cannot decode FLAC tracks yet."
+        );
+        let one = StemsExported {
+            files: vec![folder.join("Mic.wav")],
+            skipped: Vec::new(),
+            ..done
+        };
+        assert_eq!(
+            stems_message(&source, &Ok(one)),
+            "Exported 1 stem to Show stems."
+        );
+        assert_eq!(
+            stems_message(&source, &Err(StemFailure::Stems(StemError::Cancelled))),
+            "The export was cancelled; nothing was left behind."
+        );
+        let full = stems_message(
+            &source,
+            &Err(StemFailure::NotEnoughSpace {
+                available: 1,
+                needed: 2,
+            }),
+        );
+        assert_eq!(
+            full,
+            "Could not export the stems of Show.mkv: There is not enough free disk space to export the stems."
+        );
+        assert!(!full.contains("Videos"));
     }
 }

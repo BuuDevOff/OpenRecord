@@ -11,13 +11,15 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::services::recording_library::LibraryState;
 
-use super::model::{Allowed, Listing, CONVERT_UNAVAILABLE, DELETE_UNAVAILABLE, UNAVAILABLE};
+use super::model::{
+    Allowed, Listing, CONVERT_UNAVAILABLE, DELETE_UNAVAILABLE, STEMS_UNAVAILABLE, UNAVAILABLE,
+};
 use super::LibraryView;
 use crate::media::MediaServices;
 use crate::views::production::actions::LIBRARY;
 use crate::views::production::media_fakes::{
     entry, file, folder, frames, open, press, FakeFiles, FakeLister, FakeOpener, FakeRecorder,
-    FakeRemux, Opened,
+    FakeRemux, FakeStems, Opened,
 };
 use crate::views::production::surfaces::Drawer;
 use crate::views::production::ProductionView;
@@ -34,6 +36,7 @@ struct Ports {
     lister: Arc<FakeLister>,
     opener: Arc<FakeOpener>,
     remux: Arc<FakeRemux>,
+    stems: Arc<FakeStems>,
     files: Arc<FakeFiles>,
 }
 
@@ -41,10 +44,12 @@ struct Ports {
 fn all(lister: Arc<FakeLister>) -> (MediaServices, Ports) {
     let opener = Arc::new(FakeOpener::default());
     let remux = Arc::new(FakeRemux::default());
+    let stems = Arc::new(FakeStems::default());
     let files = FakeFiles::over(&lister);
     let media = MediaServices {
         library: Some(Arc::clone(&lister) as _),
         remux: Some(Arc::clone(&remux) as _),
+        stems: Some(Arc::clone(&stems) as _),
         files: Some(Arc::clone(&files) as _),
         opener: Arc::clone(&opener) as _,
         ..MediaServices::none()
@@ -55,6 +60,7 @@ fn all(lister: Arc<FakeLister>) -> (MediaServices, Ports) {
             lister,
             opener,
             remux,
+            stems,
             files,
         },
     )
@@ -223,14 +229,20 @@ fn convert_and_delete_without_their_ports_are_disabled_and_say_why() {
     let Opened { mut cx, view } = open(media, None);
     open_library(&view, &mut cx);
     let library = library(&view, &mut cx);
-    let (convert, delete) = library.read_with(&cx, |library, _| {
+    let (convert, stems, delete) = library.read_with(&cx, |library, _| {
         let row = &library.model.rows[0];
-        (library.model.convert(), library.model.delete(row))
+        (
+            library.model.convert(),
+            library.model.stems(),
+            library.model.delete(row),
+        )
     });
     assert_eq!(convert, Allowed::No(CONVERT_UNAVAILABLE));
+    assert_eq!(stems, Allowed::No(STEMS_UNAVAILABLE));
     assert_eq!(delete, Allowed::No(DELETE_UNAVAILABLE));
     // Drawn, and a press does nothing.
     click(&mut cx, "library-convert-0");
+    click(&mut cx, "library-stems-0");
     click(&mut cx, "library-delete-0");
     assert!(cx.debug_bounds("library-keep").is_none(), "no question");
     assert_eq!(message(&library, &mut cx), None);
@@ -324,12 +336,14 @@ fn tab_walks_every_control_of_the_library_in_order() {
     open_library(&view, &mut cx);
     let library = library(&view, &mut cx);
     focus(&library, &mut cx, |library| &library.stops.refresh);
-    let order: [fn(&LibraryView) -> &gpui::FocusHandle; 6] = [
+    let order: [fn(&LibraryView) -> &gpui::FocusHandle; 8] = [
         |library| &library.stops.open_folder,
         |library| &library.stops.rows[0].show,
         |library| &library.stops.rows[0].convert,
+        |library| &library.stops.rows[0].stems,
         |library| &library.stops.rows[0].delete,
         |library| &library.stops.rows[1].show,
+        |library| &library.stops.rows[1].stems,
         |library| &library.stops.rows[1].delete,
     ];
     for (step, pick) in order.into_iter().enumerate() {
@@ -362,7 +376,7 @@ fn cancel_stops_the_conversion_and_says_so() {
     library.update(&mut cx, |library, cx| {
         library.convert(file("Clip.mp4"), cx);
         assert!(library.model.is_converting(&file("Clip.mp4")));
-        library.cancel_convert(cx);
+        library.cancel_step(cx);
     });
     frames(&mut cx, 2);
     assert_eq!(ports.remux.calls().len(), 1);
@@ -387,4 +401,113 @@ fn cancel_is_offered_while_a_conversion_runs() {
     frames(&mut cx, 2);
     assert!(cx.debug_bounds("library-cancel-0").is_some());
     assert!(cx.debug_bounds("library-convert-0").is_none());
+}
+
+#[test]
+fn export_stems_writes_through_the_port_and_reads_the_folder_again() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    // Offered on both finished recordings with sound.
+    assert!(cx.debug_bounds("library-stems-0").is_some());
+    assert!(cx.debug_bounds("library-stems-1").is_some());
+    click(&mut cx, "library-stems-1");
+    assert_eq!(ports.stems.calls(), vec![file("Older.mkv")]);
+    assert_eq!(*ports.stems.steps.lock().unwrap(), [50, 100]);
+    let library = library(&view, &mut cx);
+    assert_eq!(
+        message(&library, &mut cx).as_deref(),
+        Some(
+            "Exported 2 stems to Older stems. Skipped Old: Open Record cannot decode FLAC \
+             tracks yet."
+        )
+    );
+    assert_eq!(ports.lister.lists().len(), 2, "read again after the export");
+    library.read_with(&cx, |library, _| {
+        assert!(library.model.busy.is_none());
+        assert_eq!(library.model.progress, None);
+        assert!(library.stem_percent.is_none());
+    });
+}
+
+#[test]
+fn a_recording_without_sound_offers_no_stems() {
+    let mut silent = entry("Silent.mp4", LibraryState::Complete, Container::FMp4);
+    silent.audio_tracks = 0;
+    let (media, _ports) = all(FakeLister::with(vec![silent]));
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    assert!(cx.debug_bounds("library-row-0").is_some());
+    assert!(cx.debug_bounds("library-stems-0").is_none());
+}
+
+#[test]
+fn cancel_stops_the_stem_export_and_says_so() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    let library = library(&view, &mut cx);
+    library.update(&mut cx, |library, cx| {
+        library.export_stems(file("Clip.mp4"), cx);
+        assert!(library.model.is_exporting_stems(&file("Clip.mp4")));
+        library.cancel_step(cx);
+    });
+    frames(&mut cx, 2);
+    assert_eq!(ports.stems.calls(), vec![file("Clip.mp4")]);
+    assert_eq!(
+        message(&library, &mut cx).as_deref(),
+        Some("The export was cancelled; nothing was left behind.")
+    );
+    assert!(library.read_with(&cx, |library, _| library.model.busy.is_none()));
+}
+
+#[test]
+fn the_progress_and_cancel_show_while_stems_are_exported() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    let (media, _ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    let library = library(&view, &mut cx);
+    // Marked as exporting without an export behind it, with the
+    // progress the export would write.
+    let percent = Arc::new(AtomicU8::new(0));
+    library.update(&mut cx, |library, cx| {
+        assert!(library.model.begin_stems(&file("Clip.mp4")));
+        library.watch_stems(Arc::clone(&percent), cx);
+        cx.notify();
+    });
+    frames(&mut cx, 2);
+    assert!(cx.debug_bounds("library-stems-cancel-0").is_some());
+    assert!(cx.debug_bounds("library-stems-0").is_none());
+    assert!(cx.debug_bounds("library-stems-progress-0").is_some());
+    // Nothing else starts meanwhile.
+    assert!(library.read_with(&cx, |library, _| {
+        library.model.convert() != Allowed::Yes && library.model.stems() != Allowed::Yes
+    }));
+
+    percent.store(42, Ordering::Relaxed);
+    cx.executor().advance_clock(super::PROGRESS_POLL);
+    frames(&mut cx, 2);
+    assert_eq!(
+        library.read_with(&cx, |library, _| library.model.progress),
+        Some(42),
+        "read on the next poll"
+    );
+    // Once the export ends, the polling stops with it.
+    library.update(&mut cx, |library, cx| {
+        library.stem_percent = None;
+        library
+            .model
+            .finish("Exported 1 stem to Clip stems.".to_owned());
+        cx.notify();
+    });
+    percent.store(80, Ordering::Relaxed);
+    cx.executor().advance_clock(super::PROGRESS_POLL);
+    frames(&mut cx, 2);
+    assert_eq!(
+        library.read_with(&cx, |library, _| library.model.progress),
+        None
+    );
+    assert!(cx.debug_bounds("library-stems-progress-0").is_none());
 }
