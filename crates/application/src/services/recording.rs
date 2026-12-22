@@ -8,7 +8,6 @@
 //! the recorded duration.
 
 use std::sync::Arc;
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, Receiver};
@@ -258,9 +257,9 @@ pub struct Recording {
     clock: Arc<dyn MediaClock>,
     capture: Box<dyn VideoCaptureSession>,
     events: Receiver<CaptureEvent>,
-    canvas: JoinHandle<CanvasLoopReport>,
-    encode: JoinHandle<EncodeLoopReport>,
-    mux: ended::MuxThread,
+    canvas: ended::StageThread<CanvasLoopReport>,
+    encode: ended::StageThread<EncodeLoopReport>,
+    mux: ended::StageThread<MuxLoopReport>,
     audio: Option<AudioRuntime>,
     /// The spans the recording was paused for.
     pause: Arc<PauseTimeline>,
@@ -565,9 +564,9 @@ impl Recording {
             clock,
             capture,
             events,
-            canvas,
-            encode,
-            mux: ended::MuxThread::new(mux),
+            canvas: ended::StageThread::new(canvas),
+            encode: ended::StageThread::new(encode),
+            mux: ended::StageThread::new(mux),
             audio: audio_runtime,
             pause,
             canceller,

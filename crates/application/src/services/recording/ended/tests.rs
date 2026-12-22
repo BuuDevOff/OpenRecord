@@ -161,6 +161,18 @@ fn start(capture: &ManualCapture, encoding: &FakeEncoding, muxing: &dyn MuxingPo
     .expect("the recording starts")
 }
 
+/// The first answer of [`Recording::ended`] that is not `None`, polled
+/// until there is one.
+fn first_end(recording: &Recording) -> RecordingEnd {
+    let first = Mutex::new(None);
+    wait_until("the recording to end on its own", || {
+        let end = recording.ended();
+        *first.lock().unwrap() = end;
+        end.is_some()
+    });
+    first.into_inner().unwrap().expect("it ended")
+}
+
 #[test]
 fn a_recording_whose_disk_fills_up_says_its_file_could_not_be_written() {
     let capture = ManualCapture::default();
@@ -179,9 +191,8 @@ fn a_recording_whose_disk_fills_up_says_its_file_could_not_be_written() {
     // Past its room the muxer fails; the encoder and the canvas follow,
     // and the capture may close before every frame is taken.
     let _ = capture.feed(20);
-    wait_until("the recording to end on its own", || {
-        recording.ended().is_some()
-    });
+    // The first answer is the one the recorder acts on.
+    assert_eq!(first_end(&recording), RecordingEnd::Write);
     assert_eq!(recording.ended(), Some(RecordingEnd::Write));
     assert_eq!(
         RecordingEnd::Write.sentence(),
@@ -210,11 +221,8 @@ fn a_recording_whose_encoder_fails_says_its_pipeline_ended() {
     };
     let recording = start(&capture, &encoding, &muxing);
     let _ = capture.feed(20);
-    wait_until("the recording to end on its own", || {
-        recording.ended().is_some()
-    });
     // However far the drain has gone, the file was never refused.
-    assert_eq!(recording.ended(), Some(RecordingEnd::Pipeline));
+    assert_eq!(first_end(&recording), RecordingEnd::Pipeline);
     wait_until("the muxer to finish the file", || {
         recording.mux.is_finished()
     });
