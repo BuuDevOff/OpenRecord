@@ -1,11 +1,17 @@
-//! On/off switch: a sunken track with a 3:1 outline and a pearl knob that
-//! catches a specular highlight. When on, the track fills with lit violet
-//! glass and a subtle glow; the knob snaps across on a spring, or at once
-//! with reduced motion.
+//! On/off switch: a sunken track with a 3:1 outline and a flat knob, slate
+//! (Light) or pale grey (Dark), at its left end. When on, the track fills
+//! with lit violet glass and a subtle glow, the knob turns pearl and
+//! catches a specular highlight, and it snaps to the right end on a
+//! spring, or at once with reduced motion.
+//!
+//! The violet fill alone can fall under 3:1 against the panel (near 1:1
+//! on Dark Glass over a white backdrop), so the lit track keeps an
+//! outline in `lit_edge`, 3:1 against every panel: the state shows by the
+//! knob's end of an outlined track, whatever the fill (WCAG 2.2, 1.4.11).
 
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, AnimationExt, BoxShadow, Div, ElementId,
-    SpringAnimation, Stateful,
+    Hsla, SpringAnimation, Stateful,
 };
 
 use super::panel::{halo, lift, specular};
@@ -30,6 +36,17 @@ const GAP: f32 = 2.0;
 /// border, `at` of the way from off (0) to on (1).
 fn knob_left(at: f32) -> f32 {
     GAP + at.clamp(0.0, 1.0) * (WIDTH - 2.0 * (1.0 + GAP) - KNOB)
+}
+
+/// The outline of the track at rest and under the pointer: the control
+/// outline when off, the lit outline when on; both keep 3:1 against the
+/// panel (`tokens/contrast.rs`).
+fn outline(on: bool, palette: &Palette) -> (Hsla, Hsla) {
+    if on {
+        (palette.lit_edge, palette.text)
+    } else {
+        (palette.control_border, palette.text_muted)
+    }
 }
 
 /// A switch. The caller attaches `.on_click(...)` to flip it.
@@ -64,28 +81,27 @@ pub fn toggle(id: impl Into<ElementId>, on: bool, palette: &Palette) -> Stateful
         .rounded_full()
         .cursor_pointer()
         .border_1();
+    let (edge, hover) = outline(on, palette);
     if on {
-        // Under the pointer the edge lights up; a brighter glow would need
+        // Under the pointer the edge brightens; a brighter glow would need
         // a second shadow list on every render.
-        let lit = shared.accent_hover;
         track
             .bg(linear_gradient(
                 90.0,
                 linear_color_stop(shared.accent_bottom, 0.0),
                 linear_color_stop(shared.accent_top, 1.0),
             ))
-            .border_color(shared.accent_edge)
+            .border_color(edge)
             .shadow(vec![
                 BoxShadow::new(px(0.0), px(1.0), shared.accent_rim).inset(),
                 halo(&shared, glow::REST),
             ])
-            .hover(move |style| style.border_color(lit))
+            .hover(move |style| style.border_color(hover))
             .child(knob)
     } else {
-        let hover = palette.text_muted;
         track
             .bg(palette.well)
-            .border_color(palette.control_border)
+            .border_color(edge)
             .shadow(vec![BoxShadow::new(px(0.0), px(1.0), palette.well_shade)
                 .blur_radius(px(2.0))
                 .inset()])
@@ -100,6 +116,35 @@ mod tests {
 
     use super::super::headless::{self, bounds, press};
     use super::*;
+
+    #[test]
+    fn a_lit_track_keeps_an_outline_that_shows_on_any_panel() {
+        // The lit track is told from the panel by its outline, never by
+        // its violet fill alone: the outline is the lit edge, and the
+        // edge and the off track's outline are both held to 3:1 on every
+        // panel by `tokens::contrast`. The knob's end tells on from off.
+        for theme in crate::theme::ThemeKind::ALL {
+            for opacity in [0, 70, 100] {
+                let palette = crate::theme::ThemeSettings {
+                    theme,
+                    window_opacity: crate::theme::Percent::new(opacity),
+                    ..crate::theme::ThemeSettings::default()
+                }
+                .palette();
+                let (on, on_hover) = outline(true, &palette);
+                assert_eq!(on, palette.lit_edge);
+                assert_ne!(on, palette.shared.accent_edge, "not the faint violet rim");
+                assert_eq!(on_hover, palette.text);
+                let (off, off_hover) = outline(false, &palette);
+                assert_eq!(off, palette.control_border);
+                assert_eq!(off_hover, palette.text_muted);
+            }
+        }
+        assert!(
+            knob_left(1.0) - knob_left(0.0) >= KNOB,
+            "the knob crosses its width"
+        );
+    }
 
     #[test]
     fn the_knob_ends_three_pixels_inside_the_track() {
