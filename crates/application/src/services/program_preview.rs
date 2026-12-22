@@ -19,7 +19,8 @@
 //! given a region capture port, it captures only the region of a display
 //! source that has one (ADR-0196); given the Reconnect requests
 //! (ADR-0197), it closes and opens again, within a frame interval, each
-//! source asked for that it shows.
+//! source asked for that it shows; given the video device feeds, it shows
+//! cameras and capture cards through their shared sessions (ADR-0271).
 
 mod effects;
 mod masks;
@@ -65,6 +66,7 @@ use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::{frame_interval, reasons};
 use crate::services::source_status::SourceReconnects;
 use crate::services::studio::{ProgramTrack, StudioService};
+use crate::services::video_devices::VideoDeviceFeeds;
 
 /// How the preview draws.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -148,6 +150,8 @@ struct Inner {
     /// Captures the region of a display source (ADR-0196); without it
     /// such a source is not drawn.
     regions: Option<Arc<dyn RegionCapturePort>>,
+    /// Sessions of cameras and capture cards.
+    devices: Option<Arc<VideoDeviceFeeds>>,
     /// Reconnect asked from the views (ADR-0197); without it a lost
     /// source stays lost until the scene stops and starts showing it.
     reconnects: Option<Arc<SourceReconnects>>,
@@ -191,6 +195,7 @@ impl ProgramPreviewService {
                 folders: None,
                 videos: None,
                 regions: None,
+                devices: None,
                 reconnects: None,
                 program: None,
                 timings: PreviewTimings::default(),
@@ -279,6 +284,15 @@ impl ProgramPreviewService {
     #[must_use]
     pub fn with_region_capture(mut self, regions: Arc<dyn RegionCapturePort>) -> Self {
         self.inner_mut().regions = Some(regions);
+        self
+    }
+
+    /// The same preview, showing cameras and capture cards through the
+    /// sessions of `devices`, shared with the other views (ADR-0271). A
+    /// running preview is stopped first.
+    #[must_use]
+    pub fn with_video_devices(mut self, devices: Arc<VideoDeviceFeeds>) -> Self {
+        self.inner_mut().devices = Some(devices);
         self
     }
 
@@ -482,7 +496,8 @@ impl Inner {
         .with_text(self.text.clone())
         .with_folders(self.folders.clone())
         .with_video_files(self.videos.clone())
-        .with_regions(self.regions.clone());
+        .with_regions(self.regions.clone())
+        .with_video_devices(self.devices.clone());
         let interval = frame_interval(self.config.frame_rate);
         // Requests made while the preview was stopped are not looked at:
         // its inputs open afresh when it starts.

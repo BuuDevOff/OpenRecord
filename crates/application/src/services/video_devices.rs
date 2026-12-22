@@ -15,12 +15,19 @@
 //!   format negotiated (ADR-0164).
 //! - [`VideoDeviceWatch`] polls the device list and [`follow_poll`] drives
 //!   a link from each poll (ADR-0164).
+//! - [`VideoDeviceFeeds`] runs the capture session of each device a scene
+//!   shows, shared by every subscriber, and follows it through unplug and
+//!   replug (ADR-0271).
 
+#[cfg(test)]
+pub(crate) mod fakes;
+mod feeds;
 mod link;
 mod negotiation;
 mod picker;
 mod watch;
 
+pub use feeds::{DeviceFeed, DeviceProblem, VideoDeviceFeeds};
 pub use link::{LinkAction, LinkProblem, LinkState, VideoDeviceLink};
 pub use negotiation::{
     negotiate_mode, FormatRequest, ModeRequest, NegotiatedMode, NegotiationError,

@@ -6,7 +6,9 @@
 //! the active scene the preview drew is open, one it laid out without a
 //! picture is waiting, and one it says it does not draw is lost when it is
 //! a display or window capture with a target (Reconnect opens it again)
-//! and not drawn otherwise. An open window source asks the
+//! and not drawn otherwise. A camera or capture card with a device waits
+//! for its device while it is unplugged, and is lost for the other
+//! problems of its session (ADR-0271). An open window source asks the
 //! [`ContentProtectionProbe`] whether the system draws it black or leaves
 //! it out of capture. While the preview is stopped nothing is known, so no
 //! source has a status: an old "lost" is never shown.
@@ -31,7 +33,7 @@ use crate::ports::source_status::{
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::Inputs;
 use crate::services::scene_sources::layers::Skipped;
-use crate::services::video_devices::{LinkProblem, LinkState};
+use crate::services::video_devices::{DeviceProblem, LinkProblem, LinkState};
 
 /// Canvas the active scene is laid out on to find its sources. Only which
 /// sources are drawn matters, not where.
@@ -259,6 +261,20 @@ fn not_drawn_status(kind: &SourceKind, reason: &str, pictured: bool) -> SourceSt
     if reason == Skipped::NoFrame.reason() {
         return SourceStatus::Waiting;
     }
+    if let SourceKind::VideoDevice {
+        device: Some(_), ..
+    } = kind
+    {
+        return match DeviceProblem::of_reason(reason) {
+            Some(DeviceProblem::NotConnected) => SourceStatus::AwaitingDevice,
+            Some(_) => SourceStatus::Lost {
+                reason: reason.to_owned(),
+            },
+            None => SourceStatus::NotDrawn {
+                reason: reason.to_owned(),
+            },
+        };
+    }
     let capture_with_target = matches!(
         kind,
         SourceKind::Display {
@@ -293,16 +309,11 @@ pub fn video_device_status(state: &LinkState, pictured: bool) -> SourceStatus {
         LinkState::Lost { .. } => SourceStatus::AwaitingDevice,
         LinkState::Stopped { problem, .. } => SourceStatus::Lost {
             reason: match problem {
-                LinkProblem::AccessDenied => {
-                    "Camera access is turned off in the system's privacy settings."
-                }
-                LinkProblem::TooManyFailures { .. } => {
-                    "The device could not be opened after several tries."
-                }
-                LinkProblem::NoCompatibleMode(_) => {
-                    "The device offers no format the source can use."
-                }
+                LinkProblem::AccessDenied => DeviceProblem::AccessDenied,
+                LinkProblem::TooManyFailures { .. } => DeviceProblem::TooManyFailures,
+                LinkProblem::NoCompatibleMode(_) => DeviceProblem::NoCompatibleMode,
             }
+            .reason()
             .to_owned(),
         },
     }

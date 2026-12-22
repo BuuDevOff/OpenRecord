@@ -541,3 +541,46 @@ fn statuses_never_carry_a_label_or_a_key() {
     assert!(!shown.contains("Secret"), "{shown}");
     assert!(!shown.contains("secret-key"), "{shown}");
 }
+
+#[test]
+fn a_camera_waits_for_its_device_and_is_lost_for_its_other_problems() {
+    let f = Fixture::new();
+    let camera = |key: &str| SourceKind::VideoDevice {
+        device: Some(target(key)),
+        mode: None,
+    };
+    let (unplugged, _) = f.add(camera("cam:1"));
+    let (busy, _) = f.add(camera("cam:2"));
+    let (refused, _) = f.add(camera("cam:3"));
+    let (unchosen, _) = f.add(SourceKind::VideoDevice {
+        device: None,
+        mode: None,
+    });
+    f.preview.running(vec![
+        not_drawn(unplugged, DeviceProblem::NotConnected.reason()),
+        not_drawn(busy, DeviceProblem::Busy.reason()),
+        not_drawn(refused, DeviceProblem::AccessDenied.reason()),
+        not_drawn(unchosen, "Choose a camera or capture card."),
+    ]);
+    let statuses = f.reader().statuses();
+    assert_eq!(statuses[&unplugged], SourceStatus::AwaitingDevice);
+    assert_eq!(
+        statuses[&busy],
+        SourceStatus::Lost {
+            reason: "Another application is using the camera or capture card.".into()
+        }
+    );
+    assert!(statuses[&busy].can_reconnect());
+    assert_eq!(
+        statuses[&refused],
+        SourceStatus::Lost {
+            reason: DeviceProblem::AccessDenied.reason().into()
+        }
+    );
+    assert_eq!(
+        statuses[&unchosen],
+        SourceStatus::NotDrawn {
+            reason: "Choose a camera or capture card.".into()
+        }
+    );
+}

@@ -1,0 +1,573 @@
+//! Capture sessions of cameras and capture cards, shared by everything
+//! that draws a scene (ADR-0271).
+//!
+//! The preview, the studio's Program view, the recorded program and the
+//! virtual camera each keep their own scene inputs, but a camera is one
+//! device: Windows may refuse to open it twice. So the inputs subscribe
+//! to [`VideoDeviceFeeds`], which runs one session per device and mode
+//! asked for, on a thread of its own, and hands every subscriber the
+//! latest frame. The session ends when its last subscriber goes; a new
+//! session on the same device waits for the old one to let it go.
+//!
+//! A session follows its device with a [`VideoDeviceLink`] fed by a
+//! [`VideoDeviceWatch`] (ADR-0108, ADR-0164): it negotiates the mode from
+//! the source's choice, opens the device through the
+//! [`VideoDeviceCapture`] port, and when the device is unplugged it waits
+//! for the same device to come back and opens it again. A device held by
+//! another application, refused by the privacy settings or without a
+//! usable mode is said in words ([`DeviceProblem`]).
+//!
+//! Nothing runs before a subscription: building the feeds opens no
+//! device and starts no thread.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
+
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
+use openrecord_media_core::VideoFrame;
+use tracing::{debug, warn};
+
+use crate::ports::video_devices::capture::{VideoDeviceCapture, VideoDeviceStream};
+use crate::ports::video_devices::{
+    VideoDeviceCatalog, VideoDeviceError, VideoDeviceEvent, VideoDeviceId,
+};
+
+use super::link::{LinkAction, LinkProblem, LinkState, VideoDeviceLink};
+use super::picker::{request_for, ModeChoice};
+use super::watch::{follow_poll, DevicePoll, VideoDeviceWatch};
+
+/// How often a session without a running stream lists the devices.
+const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How long a new session waits for the previous session of the same
+/// device and mode to let the device go.
+const PREVIOUS_SESSION_WAIT: Duration = Duration::from_secs(3);
+
+/// Pause after a read that brought no frame, so a stream that never
+/// blocks cannot spin.
+const EMPTY_READ_PAUSE: Duration = Duration::from_millis(5);
+
+/// Failed attempts to read the modes of a device not followed yet before
+/// the session waits for the device to be plugged in again or for a
+/// Reconnect.
+const MAX_FIRST_TRIES: u32 = 5;
+
+/// Why a camera or capture card source shows no frame, in words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeviceProblem {
+    /// The device is not connected; the session waits for it.
+    NotConnected,
+    /// Another application holds the device.
+    Busy,
+    /// The system's privacy settings refuse camera access.
+    AccessDenied,
+    /// The device offers no mode in a format Open Record reads.
+    NoCompatibleMode,
+    /// Opening failed several times in a row.
+    TooManyFailures,
+    /// The device's stream stopped; the session opens it again.
+    Stopped,
+    /// The devices could not be listed or the device not opened.
+    Failed,
+}
+
+impl DeviceProblem {
+    /// Every problem, for the status of a source.
+    pub const ALL: [Self; 7] = [
+        Self::NotConnected,
+        Self::Busy,
+        Self::AccessDenied,
+        Self::NoCompatibleMode,
+        Self::TooManyFailures,
+        Self::Stopped,
+        Self::Failed,
+    ];
+
+    /// The sentence shown for the problem.
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::NotConnected => "The camera or capture card is not connected.",
+            Self::Busy => "Another application is using the camera or capture card.",
+            Self::AccessDenied => "Camera access is turned off in the system's privacy settings.",
+            Self::NoCompatibleMode => "The device offers no format the source can use.",
+            Self::TooManyFailures => "The device could not be opened after several tries.",
+            Self::Stopped => "The camera or capture card stopped; it is being opened again.",
+            Self::Failed => "The camera or capture card could not be opened.",
+        }
+    }
+
+    /// The problem whose sentence is `reason`, if any.
+    #[must_use]
+    pub fn of_reason(reason: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|problem| problem.reason() == reason)
+    }
+
+    /// The problem a backend error means.
+    fn of_error(error: &VideoDeviceError) -> Self {
+        match error {
+            VideoDeviceError::NotFound => Self::NotConnected,
+            VideoDeviceError::Busy => Self::Busy,
+            VideoDeviceError::AccessDenied => Self::AccessDenied,
+            VideoDeviceError::Unsupported | VideoDeviceError::Backend { .. } => Self::Failed,
+        }
+    }
+}
+
+/// The device and mode a session runs.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct FeedKey {
+    device: VideoDeviceId,
+    choice: Option<ModeChoice>,
+}
+
+/// What a session last published.
+#[derive(Debug, Default)]
+struct Published {
+    /// Grows with every change.
+    sequence: u64,
+    frame: Option<VideoFrame>,
+    problem: Option<DeviceProblem>,
+}
+
+/// One running session, kept alive by its subscribers.
+#[derive(Debug)]
+struct Session {
+    published: Arc<Mutex<Published>>,
+    /// Set by a new subscriber: a session that stopped trying tries again.
+    retry: Arc<AtomicBool>,
+    /// Dropped with the last subscriber, which stops the thread.
+    _stop: Sender<()>,
+}
+
+/// A session in the table, and how to know its thread ended.
+struct Entry {
+    session: Weak<Session>,
+    /// Disconnected once the session's thread ended.
+    finished: Receiver<()>,
+}
+
+/// The capture sessions of video devices. See the module documentation.
+pub struct VideoDeviceFeeds {
+    catalog: Arc<dyn VideoDeviceCatalog>,
+    capture: Arc<dyn VideoDeviceCapture>,
+    poll_interval: Duration,
+    sessions: Mutex<HashMap<FeedKey, Entry>>,
+}
+
+impl std::fmt::Debug for VideoDeviceFeeds {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VideoDeviceFeeds")
+            .field("catalog", &self.catalog.backend_id())
+            .field("capture", &self.capture.backend_id())
+            .field("open_sessions", &self.open_sessions())
+            .finish_non_exhaustive()
+    }
+}
+
+impl VideoDeviceFeeds {
+    /// Feeds listing devices through `catalog` and opening them through
+    /// `capture`. Nothing is opened until a subscription.
+    #[must_use]
+    pub fn new(catalog: Arc<dyn VideoDeviceCatalog>, capture: Arc<dyn VideoDeviceCapture>) -> Self {
+        Self {
+            catalog,
+            capture,
+            poll_interval: DEFAULT_POLL_INTERVAL,
+            sessions: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The same feeds, listing the devices every `interval` while a
+    /// session has no stream (at least a millisecond).
+    #[must_use]
+    pub fn with_poll_interval(mut self, interval: Duration) -> Self {
+        self.poll_interval = interval.max(Duration::from_millis(1));
+        self
+    }
+
+    /// The backend that opens the devices.
+    #[must_use]
+    pub fn capture_backend(&self) -> &'static str {
+        self.capture.backend_id()
+    }
+
+    /// How many sessions have subscribers now.
+    #[must_use]
+    pub fn open_sessions(&self) -> usize {
+        self.table()
+            .values()
+            .filter(|entry| entry.session.strong_count() > 0)
+            .count()
+    }
+
+    fn table(&self) -> MutexGuard<'_, HashMap<FeedKey, Entry>> {
+        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Follow `device` in the mode `choice` asks for (Automatic when
+    /// `None`): the session already running for them, or a new one.
+    /// Dropping the returned feed unsubscribes.
+    #[must_use]
+    pub fn subscribe(&self, device: VideoDeviceId, choice: Option<ModeChoice>) -> DeviceFeed {
+        let key = FeedKey { device, choice };
+        let mut table = self.table();
+        table.retain(|_, entry| {
+            entry.session.strong_count() > 0
+                || matches!(entry.finished.try_recv(), Err(TryRecvError::Empty))
+        });
+        if let Some(session) = table.get(&key).and_then(|entry| entry.session.upgrade()) {
+            session.retry.store(true, Ordering::Release);
+            return DeviceFeed::new(session);
+        }
+        let previous = table.remove(&key).map(|entry| entry.finished);
+        let (stop_tx, stop) = crossbeam_channel::bounded(0);
+        let (finished_tx, finished) = crossbeam_channel::bounded(0);
+        let session = Arc::new(Session {
+            published: Arc::new(Mutex::new(Published::default())),
+            retry: Arc::new(AtomicBool::new(false)),
+            _stop: stop_tx,
+        });
+        let runner = Runner {
+            catalog: Arc::clone(&self.catalog),
+            capture: Arc::clone(&self.capture),
+            device: key.device.clone(),
+            link: VideoDeviceLink::new(request_for(key.choice)),
+            watch: VideoDeviceWatch::new(),
+            stream: None,
+            last_error: None,
+            first_failures: 0,
+            pictured: false,
+            poll_interval: self.poll_interval,
+            published: Arc::clone(&session.published),
+            retry: Arc::clone(&session.retry),
+            stop,
+            _finished: finished_tx,
+        };
+        let spawned = std::thread::Builder::new()
+            .name("openrecord-video-device".to_owned())
+            .spawn(move || runner.run(previous));
+        if let Err(error) = spawned {
+            warn!(%error, "could not start a video device session thread");
+            lock(&session.published).problem = Some(DeviceProblem::Failed);
+        }
+        table.insert(
+            key,
+            Entry {
+                session: Arc::downgrade(&session),
+                finished,
+            },
+        );
+        DeviceFeed::new(session)
+    }
+}
+
+/// One subscriber's view of a session: the latest frame, or why there is
+/// none.
+#[derive(Debug)]
+pub struct DeviceFeed {
+    session: Arc<Session>,
+    /// The publication last taken.
+    seen: u64,
+    frame: Option<VideoFrame>,
+    problem: Option<DeviceProblem>,
+}
+
+impl DeviceFeed {
+    fn new(session: Arc<Session>) -> Self {
+        let mut feed = Self {
+            session,
+            seen: 0,
+            frame: None,
+            problem: None,
+        };
+        feed.poll();
+        feed
+    }
+
+    /// Take what the session published since the last call; `true` when
+    /// the frame or the problem changed.
+    pub fn poll(&mut self) -> bool {
+        let published = lock(&self.session.published);
+        if published.sequence == self.seen {
+            return false;
+        }
+        self.seen = published.sequence;
+        self.frame.clone_from(&published.frame);
+        self.problem = published.problem;
+        true
+    }
+
+    /// The latest frame, if the device delivers.
+    #[must_use]
+    pub fn frame(&self) -> Option<&VideoFrame> {
+        self.frame.as_ref()
+    }
+
+    /// Why there is no frame, once the session knows.
+    #[must_use]
+    pub fn problem(&self) -> Option<DeviceProblem> {
+        self.problem
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The thread of one session.
+struct Runner {
+    catalog: Arc<dyn VideoDeviceCatalog>,
+    capture: Arc<dyn VideoDeviceCapture>,
+    device: VideoDeviceId,
+    link: VideoDeviceLink,
+    watch: VideoDeviceWatch,
+    stream: Option<Box<dyn VideoDeviceStream>>,
+    /// The last error of the backend, to say why the device is lost.
+    last_error: Option<VideoDeviceError>,
+    /// Failed tries to start following the device, before the link has
+    /// it.
+    first_failures: u32,
+    /// Whether the running stream delivered a frame.
+    pictured: bool,
+    poll_interval: Duration,
+    published: Arc<Mutex<Published>>,
+    retry: Arc<AtomicBool>,
+    stop: Receiver<()>,
+    /// Dropped as the thread ends: the next session may open the device.
+    _finished: Sender<()>,
+}
+
+impl Runner {
+    fn run(mut self, previous: Option<Receiver<()>>) {
+        if let Some(previous) = previous {
+            // Disconnected as soon as the previous thread let go.
+            let _ = previous.recv_timeout(PREVIOUS_SESSION_WAIT);
+        }
+        let mut due = true;
+        loop {
+            if self.stopped() {
+                break;
+            }
+            if self.retry.swap(false, Ordering::AcqRel) {
+                self.retry_link();
+            }
+            if self.stream.is_some() {
+                self.read();
+                continue;
+            }
+            if !due && self.sleep() {
+                break;
+            }
+            due = false;
+            self.poll();
+        }
+        // Closes the device before the next session may open it.
+        self.stream = None;
+        debug!("a video device session ended");
+    }
+
+    /// Whether the last subscriber went.
+    fn stopped(&self) -> bool {
+        matches!(self.stop.try_recv(), Err(TryRecvError::Disconnected))
+    }
+
+    /// Wait for the next poll; `true` when told to stop meanwhile.
+    fn sleep(&self) -> bool {
+        self.wait(self.poll_interval)
+    }
+
+    fn wait(&self, time: Duration) -> bool {
+        matches!(
+            self.stop.recv_timeout(time),
+            Err(RecvTimeoutError::Disconnected)
+        )
+    }
+
+    /// Read one frame of the running stream.
+    fn read(&mut self) {
+        let Some(stream) = self.stream.as_mut() else {
+            return;
+        };
+        match stream.next_frame() {
+            Ok(Some(frame)) => {
+                if !self.pictured {
+                    self.pictured = true;
+                    self.link.on_session_stable();
+                }
+                self.publish(Some(frame), None);
+            }
+            Ok(None) => {
+                let _ = self.wait(EMPTY_READ_PAUSE);
+            }
+            Err(error) => {
+                warn!(%error, "a video device stream ended");
+                self.stream = None;
+                self.pictured = false;
+                // A session lost before its first frame counts as a
+                // failed open; an unplug shows in the next poll's list.
+                let action = self.link.on_session_lost();
+                self.last_error = Some(error);
+                self.act(action);
+                self.publish_state();
+            }
+        }
+    }
+
+    /// List the devices and follow the change.
+    fn poll(&mut self) {
+        let poll = match self.watch.poll(self.catalog.as_ref()) {
+            Ok(poll) => poll,
+            Err(error) => {
+                warn!(%error, "listing video devices failed");
+                self.publish(None, Some(DeviceProblem::of_error(&error)));
+                return;
+            }
+        };
+        if matches!(self.link.state(), LinkState::Idle) {
+            self.start(&poll);
+        } else {
+            for action in follow_poll(&mut self.link, &poll, self.catalog.as_ref()) {
+                self.act(action);
+            }
+        }
+        self.publish_state();
+    }
+
+    /// Start following the device, once it is listed.
+    fn start(&mut self, poll: &DevicePoll) {
+        let Some(device) = poll.devices.iter().find(|d| d.id == self.device) else {
+            self.last_error = Some(VideoDeviceError::NotFound);
+            return;
+        };
+        let plugged = poll
+            .events
+            .contains(&VideoDeviceEvent::Added(self.device.clone()));
+        if plugged {
+            self.first_failures = 0;
+        }
+        if self.first_failures >= MAX_FIRST_TRIES {
+            return;
+        }
+        let modes = match self.catalog.modes(&self.device) {
+            Ok(modes) => modes,
+            Err(error) => {
+                warn!(%error, "reading a video device's modes failed");
+                self.first_failures = if error == VideoDeviceError::AccessDenied {
+                    MAX_FIRST_TRIES
+                } else {
+                    self.first_failures + 1
+                };
+                self.last_error = Some(error);
+                return;
+            }
+        };
+        match self.link.select(device.clone(), &modes) {
+            Ok(action) => self.act(action),
+            Err(error) => {
+                debug!(%error, "no mode of the video device fits");
+                self.first_failures = MAX_FIRST_TRIES;
+                self.last_error = None;
+            }
+        }
+    }
+
+    /// Try again after the link stopped, as Reconnect asks.
+    fn retry_link(&mut self) {
+        if matches!(self.link.state(), LinkState::Idle) {
+            self.first_failures = 0;
+            return;
+        }
+        let mut action = self.link.retry();
+        if let LinkAction::ReadModes(id) = &action {
+            let id = id.clone();
+            action = match self.catalog.modes(&id) {
+                Ok(modes) => self.link.on_modes(&id, &modes),
+                Err(error) => self.link.on_modes_failed(&id, &error),
+            };
+        }
+        self.act(action);
+        self.publish_state();
+    }
+
+    /// Carry out what the link asks.
+    fn act(&mut self, action: LinkAction) {
+        match action {
+            LinkAction::Nothing | LinkAction::ReadModes(_) => {}
+            LinkAction::Close => {
+                self.stream = None;
+                self.pictured = false;
+            }
+            LinkAction::Open { id, mode, .. } => {
+                self.stream = None;
+                self.pictured = false;
+                match self.capture.open(&id, mode) {
+                    Ok(stream) => {
+                        self.stream = Some(stream);
+                        self.last_error = None;
+                        self.link.on_opened();
+                    }
+                    Err(error) => {
+                        warn!(%error, "opening a video device failed");
+                        self.link.on_open_failed(&error);
+                        self.last_error = Some(error);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Publish what the link's state means, keeping the frame while the
+    /// stream runs.
+    fn publish_state(&mut self) {
+        let problem = self.problem();
+        if problem.is_some() || !self.pictured {
+            self.publish(None, problem);
+        }
+    }
+
+    /// Why there is no frame now, if there is a reason.
+    fn problem(&self) -> Option<DeviceProblem> {
+        let error = self.last_error.as_ref().map(DeviceProblem::of_error);
+        match self.link.state() {
+            LinkState::Idle => match error {
+                None if self.first_failures >= MAX_FIRST_TRIES => {
+                    Some(DeviceProblem::NoCompatibleMode)
+                }
+                error => error,
+            },
+            LinkState::Opening { .. } | LinkState::Active { .. } => None,
+            LinkState::Lost { .. } => Some(match error {
+                Some(DeviceProblem::Busy) => DeviceProblem::Busy,
+                Some(DeviceProblem::NotConnected) => DeviceProblem::NotConnected,
+                _ => DeviceProblem::Stopped,
+            }),
+            LinkState::Stopped { problem, .. } => Some(match problem {
+                LinkProblem::AccessDenied => DeviceProblem::AccessDenied,
+                LinkProblem::NoCompatibleMode(_) => DeviceProblem::NoCompatibleMode,
+                LinkProblem::TooManyFailures { .. } if error == Some(DeviceProblem::Busy) => {
+                    DeviceProblem::Busy
+                }
+                LinkProblem::TooManyFailures { .. } => DeviceProblem::TooManyFailures,
+            }),
+        }
+    }
+
+    fn publish(&self, frame: Option<VideoFrame>, problem: Option<DeviceProblem>) {
+        let mut published = lock(&self.published);
+        if frame.is_none() && published.frame.is_none() && published.problem == problem {
+            return;
+        }
+        published.sequence += 1;
+        published.frame = frame;
+        published.problem = problem;
+    }
+}
+
+#[cfg(test)]
+#[path = "feeds_tests.rs"]
+mod tests;

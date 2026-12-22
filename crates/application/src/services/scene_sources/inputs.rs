@@ -18,8 +18,11 @@
 //! the display the user left out. A slideshow
 //! shows its images in turn, timed by the inputs' clock (ADR-0165), and
 //! a video file plays the picture of the clock's time, read through the
-//! video file reader when the inputs were given one (ADR-0193). The
-//! other kinds are reported as not drawn.
+//! video file reader when the inputs were given one (ADR-0193). A camera
+//! or capture card shows the latest frame of its shared session, opened
+//! by the video device feeds when the inputs were given them, and says
+//! in words why it has none (ADR-0271). The other kinds are reported as
+//! not drawn.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -35,6 +38,7 @@ use openrecord_media_core::{
 };
 use tracing::warn;
 
+use self::device::{DeviceInput, CHOOSE_DEVICE, NO_DEVICES};
 use self::slideshow::Player;
 use self::video_file::{Resume, VideoPlayer};
 
@@ -47,6 +51,7 @@ use crate::ports::capture::{
 };
 use crate::ports::program::{ImageFolderReader, StillImageLoader, VideoFileReader};
 use crate::ports::text::{TextLayout, TextRasterizer};
+use crate::services::video_devices::VideoDeviceFeeds;
 use crate::services::window_keys;
 
 /// Side of the uniform frame a colour source is drawn from.
@@ -108,6 +113,8 @@ enum State {
     Slideshow(Box<Player>),
     /// A video file playing.
     Video(Box<VideoPlayer>),
+    /// A camera or capture card, through its shared session.
+    Device(Box<DeviceInput>),
     /// Not drawn, and why.
     Problem(String),
 }
@@ -141,6 +148,9 @@ pub(crate) struct Inputs {
     /// Captures part of a display; without it a display source with a
     /// region is reported as not drawn.
     regions: Option<Arc<dyn RegionCapturePort>>,
+    /// Opens cameras and capture cards; without them they are reported
+    /// as not drawn.
+    devices: Option<Arc<VideoDeviceFeeds>>,
     /// Where each video that does not restart goes on from when its
     /// scene is shown again.
     resume: HashMap<SourceId, Resume>,
@@ -159,6 +169,7 @@ impl Inputs {
             folders: None,
             videos: None,
             regions: None,
+            devices: None,
             resume: HashMap::new(),
             clock: Arc::new(SystemMediaClock::new()),
             entries: HashMap::new(),
@@ -187,6 +198,14 @@ impl Inputs {
     #[must_use]
     pub(crate) fn with_regions(mut self, regions: Option<Arc<dyn RegionCapturePort>>) -> Self {
         self.regions = regions;
+        self
+    }
+
+    /// The same inputs, showing cameras and capture cards through the
+    /// sessions of `devices` (ADR-0271).
+    #[must_use]
+    pub(crate) fn with_video_devices(mut self, devices: Option<Arc<VideoDeviceFeeds>>) -> Self {
+        self.devices = devices;
         self
     }
 
@@ -277,6 +296,7 @@ impl Inputs {
                 folders: self.folders.as_ref(),
                 videos: self.videos.as_ref(),
                 regions: self.regions.as_ref(),
+                devices: self.devices.as_deref(),
                 resume: self.resume.get(id),
                 now: self.clock.now(),
             };
@@ -339,6 +359,7 @@ impl Inputs {
                 State::Problem(reason) => Some((*id, reason.as_str())),
                 State::Slideshow(player) => player.problem().map(|reason| (*id, reason)),
                 State::Video(player) => player.problem().map(|reason| (*id, reason)),
+                State::Device(device) => device.problem().map(|reason| (*id, reason)),
                 _ => None,
             })
     }
@@ -367,6 +388,7 @@ struct Opening<'a> {
     folders: Option<&'a Arc<dyn ImageFolderReader>>,
     videos: Option<&'a Arc<dyn VideoFileReader>>,
     regions: Option<&'a Arc<dyn RegionCapturePort>>,
+    devices: Option<&'a VideoDeviceFeeds>,
     /// Where a video that does not restart goes on from.
     resume: Option<&'a Resume>,
     /// The clock's time: a slideshow or a video starts here.
@@ -417,9 +439,14 @@ impl Input {
                 target: Some(target),
                 cursor,
             } => open_capture(ports, &WINDOW, target, *cursor, None),
-            SourceKind::VideoDevice { .. } => {
-                State::Problem("Video devices are not available yet.".into())
-            }
+            SourceKind::VideoDevice { device: None, .. } => State::Problem(CHOOSE_DEVICE.into()),
+            SourceKind::VideoDevice {
+                device: Some(target),
+                mode,
+            } => match opening.devices {
+                Some(devices) => State::Device(Box::new(DeviceInput::open(devices, target, *mode))),
+                None => State::Problem(NO_DEVICES.into()),
+            },
             SourceKind::Text { .. } => match (opening.text, TextLayout::of(kind)) {
                 (Some(text), Some(layout)) => {
                     let text = Arc::clone(text);
@@ -491,6 +518,14 @@ impl Input {
                 let changed = player.poll(now);
                 if changed {
                     self.frame = player.frame().cloned();
+                }
+                changed
+            }
+            State::Device(device) => {
+                let changed = device.poll();
+                if changed {
+                    // Only pictures the compositor takes are drawn.
+                    self.frame = device.frame().filter(|frame| is_cpu_rgba(frame)).cloned();
                 }
                 changed
             }
@@ -747,12 +782,16 @@ fn frame_size(frame: &VideoFrame) -> Size {
     Size::new(width, height)
 }
 
+mod device;
 mod slideshow;
 mod video_file;
 
 #[cfg(test)]
 #[path = "inputs/consent_tests.rs"]
 mod consent_tests;
+#[cfg(test)]
+#[path = "inputs/device_tests.rs"]
+mod device_tests;
 #[cfg(test)]
 #[path = "inputs/region_tests.rs"]
 mod region_tests;

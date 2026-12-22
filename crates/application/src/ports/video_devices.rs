@@ -14,12 +14,15 @@
 //!
 //! Choosing a mode for a request, and following a device that is unplugged
 //! and plugged back, are pure logic in
-//! [`crate::services::video_devices`].
+//! [`crate::services::video_devices`]. Capturing a device's frames is the
+//! [`capture`] port (ADR-0271).
 
 use std::fmt;
 
 use openrecord_media_core::FrameRate;
 use thiserror::Error;
+
+pub mod capture;
 
 /// Stable, backend-specific identifier of a video device.
 ///
