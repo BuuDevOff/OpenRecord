@@ -2445,6 +2445,8 @@ keys! {
     AdaptiveSwitch = "settings.advanced.adaptive.switch",
     /// What the policy does, under the switch.
     AdaptiveSwitchHelp = "settings.advanced.adaptive.switch_help",
+    /// The same where the stream's bitrate cannot change while it runs.
+    AdaptiveSwitchHelpPreview = "settings.advanced.adaptive.switch_help_preview",
     /// The leave to lower a recording that shares the stream's encoder.
     AdaptiveRecording = "settings.advanced.adaptive.recording",
     /// What that leave means.

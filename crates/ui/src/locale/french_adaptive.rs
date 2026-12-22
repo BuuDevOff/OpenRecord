@@ -15,6 +15,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          taille de l’aperçu, puis le débit du direct, un palier à la fois, et vous prévient \
          à chaque palier. Il les remonte quand la charge baisse.",
     ),
+    (
+        Key::AdaptiveSwitchHelpPreview,
+        "Désactivé par défaut. Tant que l’ordinateur reste chargé, Open Record réduit la \
+         taille de l’aperçu, un palier à la fois, et vous prévient à chaque palier. Il la \
+         remonte quand la charge baisse. L’encodeur logiciel de cet ordinateur ne peut pas \
+         changer le débit du direct en cours de route.",
+    ),
     (Key::AdaptiveRecording, "Peut réduire l’enregistrement"),
     (
         Key::AdaptiveRecordingHelp,

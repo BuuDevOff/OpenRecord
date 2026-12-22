@@ -9,7 +9,9 @@
 //! force may wait for the encoder to switch its rate. A change that was
 //! not saved still applies until Open Record closes, and the section says
 //! why it was not saved. Without a policy in the services the section
-//! says it is not available.
+//! says it is not available. Where the encoder cannot change its bitrate
+//! while it runs, the policy only lowers the preview: the section says
+//! so and leaves the two settings of the bitrate out (ADR-0292).
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -19,7 +21,7 @@ use openrecord_application::ports::preferences::AdaptivePolicyPreferences;
 use openrecord_application::services::adaptive_policy::AdaptiveService;
 
 use super::page::error_note;
-use super::SettingsView;
+use super::{program_facts, SettingsView};
 use crate::components::{glass_panel, section_header, segmented, toggle, OnChange, SWITCH_RADIUS};
 use crate::locale::{self, fill, text, Key};
 use crate::services::UiServices;
@@ -74,12 +76,17 @@ impl SettingsView {
             .adaptive
             .pending
             .unwrap_or_else(|| service.preferences());
+        let stream_fixed = program_facts::stream_bitrate_fixed(program_facts::current(cx));
         let on = self.adaptive_switch(
             &service,
             &Switch {
                 id: "adaptive-switch",
                 title: Key::AdaptiveSwitch,
-                help: Key::AdaptiveSwitchHelp,
+                help: if stream_fixed {
+                    Key::AdaptiveSwitchHelpPreview
+                } else {
+                    Key::AdaptiveSwitchHelp
+                },
                 on: now.enabled,
                 next: AdaptivePolicyPreferences {
                     enabled: !now.enabled,
@@ -89,23 +96,26 @@ impl SettingsView {
             palette,
             cx,
         );
-        let recording = self.adaptive_switch(
-            &service,
-            &Switch {
-                id: "adaptive-recording",
-                title: Key::AdaptiveRecording,
-                help: Key::AdaptiveRecordingHelp,
-                on: now.may_lower_recording,
-                next: AdaptivePolicyPreferences {
-                    may_lower_recording: !now.may_lower_recording,
-                    ..now
+        let mut panel = panel.child(on);
+        if !stream_fixed {
+            let recording = self.adaptive_switch(
+                &service,
+                &Switch {
+                    id: "adaptive-recording",
+                    title: Key::AdaptiveRecording,
+                    help: Key::AdaptiveRecordingHelp,
+                    on: now.may_lower_recording,
+                    next: AdaptivePolicyPreferences {
+                        may_lower_recording: !now.may_lower_recording,
+                        ..now
+                    },
                 },
-            },
-            palette,
-            cx,
-        );
-        let floor = self.adaptive_floor(&service, now, palette, cx);
-        let mut panel = panel.child(on).child(recording).child(floor);
+                palette,
+                cx,
+            );
+            let floor = self.adaptive_floor(&service, now, palette, cx);
+            panel = panel.child(recording).child(floor);
+        }
         if let Some(reason) = &self.adaptive.error {
             panel = panel.child(error_note(
                 "adaptive-error",

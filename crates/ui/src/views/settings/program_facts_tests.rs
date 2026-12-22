@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
-use gpui::{px, size, TestAppContext, VisualTestContext, WeakEntity, Window};
+use gpui::{px, size, Entity, TestAppContext, VisualTestContext, WeakEntity, Window};
 use openrecord_application::ports::recorder::RecordingSelection;
 use openrecord_application::services::encoder_settings::output::OutputEncoder;
 use openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource;
 
 use super::*;
+use crate::adaptive::tests::{service, FakeOutputs};
 use crate::locale::{text, Language};
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::settings::{SettingsCategory, SettingsView};
@@ -40,6 +41,15 @@ fn page(
     facts: ProgramFacts,
     services: UiServices,
 ) -> VisualTestContext {
+    shown(category, facts, services).1
+}
+
+/// [`page`], with its view.
+fn shown(
+    category: SettingsCategory,
+    facts: ProgramFacts,
+    services: UiServices,
+) -> (Entity<SettingsView>, VisualTestContext) {
     let mut app = TestAppContext::single();
     app.set_global(UiServices {
         output_encoder: Arc::new(Says(facts)),
@@ -53,13 +63,14 @@ fn page(
         view.select(category, cx);
         view
     });
+    let view = window.root(&mut app).expect("the root is the view");
     let mut cx = VisualTestContext::from_window(window.into(), &app);
     // What a frame asks for is read, then drawn by the next.
     for _ in 0..2 {
         cx.run_until_parked();
         cx.update(Window::simulate_next_frame);
     }
-    cx
+    (view, cx)
 }
 
 #[test]
@@ -100,6 +111,29 @@ fn the_replay_says_when_a_recording_does_not_fill_it() {
         );
     }
     assert_eq!(replay_source(None), None);
+}
+
+#[test]
+fn the_adaptive_section_offers_no_bitrate_the_encoder_cannot_change() {
+    for whole in [false, true] {
+        let services = UiServices::in_memory();
+        let outputs = Arc::new(FakeOutputs::default());
+        let policy = service(Arc::clone(&services.preferences), &outputs);
+        let (view, cx) = shown(
+            SettingsCategory::Advanced,
+            path(whole),
+            UiServices {
+                adaptive: Some(policy),
+                ..services
+            },
+        );
+        let offered = |id| view.read_with(&cx, |view, _| view.focus.existing(id, 0).is_some());
+        assert!(offered("adaptive-switch"), "the preview still adapts");
+        for id in ["adaptive-recording", "adaptive-floor"] {
+            assert_eq!(offered(id), whole, "{id}");
+        }
+    }
+    assert!(!stream_bitrate_fixed(None));
 }
 
 #[test]

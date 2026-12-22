@@ -15,6 +15,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          size, then the stream's bitrate, one step at a time, and tells you each step. It \
          raises them again once the load eases.",
     ),
+    (
+        Key::AdaptiveSwitchHelpPreview,
+        "Off by default. While the computer stays loaded, Open Record lowers the preview's \
+         size, one step at a time, and tells you each step. It raises it again once the \
+         load eases. The software encoder of this computer cannot change the stream's \
+         bitrate while it runs.",
+    ),
     (Key::AdaptiveRecording, "May lower the recording"),
     (
         Key::AdaptiveRecordingHelp,

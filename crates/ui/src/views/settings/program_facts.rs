@@ -55,6 +55,13 @@ pub(super) fn replay_source(facts: Option<ProgramFacts>) -> Option<Key> {
         .then_some(Key::ReplayStreamOnly)
 }
 
+/// Whether the stream's bitrate stays as it started, for the Adaptive
+/// resources section: Record shares the encoder exactly where its rate
+/// switches while it runs (ADR-0090).
+pub(super) fn stream_bitrate_fixed(facts: Option<ProgramFacts>) -> bool {
+    facts.is_some_and(|facts| !facts.shares_encoder)
+}
+
 /// Whether Record and Go Live share an encoder, for the Output page;
 /// nothing is said while it is not known.
 pub(super) fn encoder_shared(facts: Option<ProgramFacts>) -> Option<Key> {
