@@ -158,7 +158,8 @@ print their own figures, not the harness's JSON.
 |-----|---------|
 | Preview on the Direct3D 11 renderer | `OPENRECORD_PREVIEW_RENDERERS=gpu cargo test --release -p openrecord-tests --test preview_live -- --ignored --nocapture --test-threads=1` |
 | 1080p60 screen recording, NVENC H.264 | `OPENRECORD_BENCH_RUNS=3 OPENRECORD_BENCH_SECONDS=60 cargo test --release -p openrecord-tests --test gpu_recording_live gpu_nvenc_h264_1080p60 -- --ignored --nocapture --test-threads=1` |
-| Full-motion source, NVENC, 1440p60 and 2160p60 | `OPENRECORD_BENCH_SIZE=2560x1440` (then `3840x2160`) `cargo test --release -p openrecord-tests --test gpu_recording_live gpu_nvenc_h264_motion -- --ignored --nocapture --test-threads=1` |
+| Full-motion source, NVENC H.264, 1440p60 | `OPENRECORD_BENCH_SIZE=2560x1440 cargo test --release -p openrecord-tests --test gpu_recording_live gpu_nvenc_h264_motion -- --ignored --nocapture --test-threads=1` |
+| Full-motion source, NVENC H.264, 2160p60 | `OPENRECORD_BENCH_SIZE=3840x2160 cargo test --release -p openrecord-tests --test gpu_recording_live gpu_nvenc_h264_motion -- --ignored --nocapture --test-threads=1` |
 | NVENC encode hot path | `cargo test --release -p openrecord-tests --test encode_hot_path_bench -- --ignored --nocapture --test-threads=1` |
 
 ### Results, 2026-12-22 (busy machine)

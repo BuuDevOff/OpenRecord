@@ -102,7 +102,7 @@ struct OwnerRun {
     command: &'static str,
 }
 
-const OWNER_RUNS: [OwnerRun; 4] = [
+const OWNER_RUNS: [OwnerRun; 5] = [
     OwnerRun {
         name: "preview-d3d11",
         what: "The program preview on the Direct3D 11 renderer, synthetic and live display, \
@@ -119,11 +119,18 @@ const OWNER_RUNS: [OwnerRun; 4] = [
                   --ignored --nocapture --test-threads=1",
     },
     OwnerRun {
-        name: "record-nvenc-motion-1440p60-2160p60",
-        what: "Full-motion synthetic source through NVENC at 1440p60 and 2160p60.",
-        command: "OPENRECORD_BENCH_SIZE=2560x1440 (then 3840x2160) cargo test --release -p \
-                  openrecord-tests --test gpu_recording_live gpu_nvenc_h264_motion -- \
-                  --ignored --nocapture --test-threads=1",
+        name: "record-nvenc-motion-1440p60",
+        what: "Full-motion synthetic source through NVENC H.264 at 1440p60.",
+        command: "OPENRECORD_BENCH_SIZE=2560x1440 cargo test --release -p openrecord-tests \
+                  --test gpu_recording_live gpu_nvenc_h264_motion -- --ignored --nocapture \
+                  --test-threads=1",
+    },
+    OwnerRun {
+        name: "record-nvenc-motion-2160p60",
+        what: "Full-motion synthetic source through NVENC H.264 at 2160p60.",
+        command: "OPENRECORD_BENCH_SIZE=3840x2160 cargo test --release -p openrecord-tests \
+                  --test gpu_recording_live gpu_nvenc_h264_motion -- --ignored --nocapture \
+                  --test-threads=1",
     },
     OwnerRun {
         name: "encode-hot-path",
