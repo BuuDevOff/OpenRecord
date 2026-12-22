@@ -97,6 +97,9 @@ pub(super) enum Command {
     /// Automatic for `None` (ADR-0164).
     VideoMode(SourceId, Option<VideoModeChoice>),
     SetCursor(SourceId, bool),
+    /// Open the display picker of a display source: its display in the
+    /// arrangement and the area it keeps (ADR-0196).
+    ChooseArea(SourceId),
     ChooseImage(SourceId),
     SetColor(SourceId, u32),
     /// Change a setting of a text source (ADR-0139).

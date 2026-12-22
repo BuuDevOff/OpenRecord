@@ -21,7 +21,7 @@ use openrecord_domain::scene::{
     Affine2, BoundsFit, ItemContent, SceneCollection, SceneItem, Transform,
 };
 use openrecord_domain::source::{
-    CaptureTarget, SourceKind, TextAlign, TextOutline, DEFAULT_COLOR_RGBA,
+    CaptureTarget, SourceKind, SourceRegion, TextAlign, TextOutline, DEFAULT_COLOR_RGBA,
 };
 
 use super::device_settings::{device_lines, DeviceModes};
@@ -173,6 +173,9 @@ pub(super) fn settings_lines(
                 _ => (TargetKind::Window, &lists.windows),
             };
             lines.extend(target_lines(id, target.as_ref(), list, kind.captions()));
+            if kind == TargetKind::Display {
+                lines.extend(area_lines(id, source.region));
+            }
             let label = if *cursor {
                 "Hide cursor"
             } else {
@@ -221,6 +224,24 @@ pub(super) fn settings_lines(
     }
     lines.push(MenuLine::Separator);
     lines
+}
+
+/// The area a display source keeps, and the entry opening its picker
+/// (ADR-0196).
+fn area_lines(source: SourceId, region: Option<SourceRegion>) -> Vec<MenuLine> {
+    let area = region.map_or_else(
+        || "Area: whole display".to_owned(),
+        |region| {
+            format!(
+                "Area: {} × {} at {}, {}",
+                region.width, region.height, region.x, region.y
+            )
+        },
+    );
+    vec![
+        MenuLine::Caption(area),
+        entry("Display and area…", &[], Command::ChooseArea(source)),
+    ]
 }
 
 /// The settings of a text source in a few lines, so that its menu stays
@@ -545,10 +566,20 @@ impl ScenesRail {
             | SourceKind::Window {
                 target: Some(now), ..
             } if now.key == chosen.key => return,
-            SourceKind::Display { cursor, .. } => SourceKind::Display {
-                target: Some(chosen),
-                cursor,
-            },
+            SourceKind::Display { cursor, .. } => {
+                // An area belongs to the display it was drawn on: another
+                // display is kept whole, in the same undo step (ADR-0196).
+                let kind = SourceKind::Display {
+                    target: Some(chosen),
+                    cursor,
+                };
+                self.pane = Pane::Sources;
+                let result = self
+                    .service()
+                    .set_source_kind_and_region(source, kind, None);
+                self.apply(result, cx);
+                return;
+            }
             SourceKind::Window { cursor, .. } => SourceKind::Window {
                 target: Some(chosen),
                 cursor,
@@ -792,6 +823,8 @@ mod tests {
                 "# Display",
                 "Display 1",
                 "Display 2 [In use]",
+                "(Area: whole display)",
+                "Display and area…",
                 "Hide cursor",
                 "---"
             ]

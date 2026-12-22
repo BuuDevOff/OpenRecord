@@ -21,6 +21,7 @@ mod collections_tests;
 #[cfg(debug_assertions)]
 pub(super) mod demo;
 mod device_settings;
+mod display_picker;
 mod files;
 mod item_keys;
 #[cfg(all(test, debug_assertions))]
@@ -56,6 +57,7 @@ use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::{Scene, SceneCollection, SceneError};
 use openrecord_domain::source::SourceKindTag;
 
+use self::display_picker::DisplayPicker;
 pub use self::item_keys::ItemShortcut;
 use self::keys::{
     Cancel, Duplicate, MoveDown, MoveUp, OpenMenu as OpenMenuAction, Redo, Remove,
@@ -182,6 +184,8 @@ pub struct ScenesRail {
     devices_task: Option<Task<()>>,
     /// The reading of the chosen device's modes in flight.
     modes_task: Option<Task<()>>,
+    /// The open display picker of a display source (ADR-0196).
+    picker: Option<(Entity<DisplayPicker>, Subscription)>,
     /// The last refused edit or failed file operation.
     notice: Option<(Pane, SharedString)>,
     focus: RailFocus,
@@ -258,6 +262,7 @@ impl ScenesRail {
             windows_task: None,
             devices_task: None,
             modes_task: None,
+            picker: None,
             notice: None,
             focus: RailFocus::new(cx),
             pending_focus: None,
@@ -1050,6 +1055,7 @@ impl ScenesRail {
             Command::ChooseTarget(source, index) => self.choose_target(source, index, cx),
             Command::VideoMode(source, mode) => self.set_video_mode(source, mode, cx),
             Command::SetCursor(source, cursor) => self.set_cursor(source, cursor, cx),
+            Command::ChooseArea(source) => self.open_picker(source, cx),
             Command::ChooseImage(source) => self.choose_image(source, cx),
             Command::SetColor(source, rgba) => self.set_color(source, rgba, cx),
             Command::Text(source, edit) => self.edit_text(source, edit, cx),
@@ -1182,6 +1188,8 @@ impl ScenesRail {
     fn on_cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<'_, Self>) {
         if self.menu.is_some() {
             self.close_menu(true, cx);
+        } else if self.picker.is_some() {
+            self.close_picker(cx);
         } else if self.rename.is_some() {
             self.cancel_rename(cx);
         } else if self.removal.is_some() {
@@ -1212,10 +1220,12 @@ impl Render for ScenesRail {
         let scenes = self.scenes_panel(&palette, window, cx);
         let sources = self.sources_panel(&palette, window, cx);
         let pointer_menu = self.pointer_menu(&palette, cx);
+        let picker = self.picker_overlay();
         let rail = div().id("scenes-rail");
         Self::with_item_shortcuts(rail, cx)
             // The workspace sizes the rail (ADR-0041); it fills that size.
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(spacing::M))
@@ -1246,5 +1256,6 @@ impl Render for ScenesRail {
             .child(scenes)
             .child(sources)
             .children(pointer_menu)
+            .children(picker)
     }
 }

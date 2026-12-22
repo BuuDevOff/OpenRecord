@@ -20,6 +20,7 @@ use openrecord_application::ports::audio_device_settings::{
 use openrecord_application::ports::audio_engine::AudioMeterSource;
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, NoMeterLevels};
 use openrecord_application::ports::audio_routing::EffectPresetFiles;
+use openrecord_application::ports::capture::{DisplayPictures, NoDisplayPictures};
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
 use openrecord_application::ports::live::GoLive;
@@ -339,6 +340,10 @@ pub struct UiServices {
     pub studio: StudioServices,
     /// What capture sources can point at, for the source menu.
     pub capture_targets: Arc<dyn CaptureTargets>,
+    /// Where the displays sit and a still picture of each, for a display
+    /// source's picker (ADR-0196). Its calls block, so the picker makes
+    /// them on the background executor.
+    pub display_pictures: Arc<dyn DisplayPictures>,
     /// The cameras and capture cards a video device source can use, and
     /// their modes (ADR-0164). Its calls block, so the source menu makes
     /// them on the background executor.
@@ -439,6 +444,9 @@ impl UiServices {
             preview: Arc::clone(&preview) as Arc<dyn ProgramPreview>,
             studio: StudioServices::none(),
             capture_targets: preview,
+            display_pictures: Arc::new(NoDisplayPictures::new(
+                "The displays cannot be pictured in this build.",
+            )),
             video_devices: Arc::new(NoVideoDevices),
             recorder: Arc::new(UnavailableRecorder::new(
                 "Recording is not available in this build.",
