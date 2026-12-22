@@ -38,6 +38,8 @@
 //! Audio tracks the stream does not carry are not stored.
 
 #[cfg(test)]
+pub(crate) mod fakes;
+#[cfg(test)]
 mod tests;
 
 use std::fmt;
@@ -380,6 +382,8 @@ pub struct StoreTap {
     hook: Arc<StoreHook>,
     tracks: Vec<TrackConfig>,
     session: u64,
+    /// An epoch began and no video packet said so yet.
+    keyframe: bool,
 }
 
 impl StoreTap {
@@ -391,43 +395,42 @@ impl StoreTap {
             hook,
             tracks,
             session: 0,
+            keyframe: false,
         }
     }
 
-    /// Store video `packet` while the store is awake. `true` when the
-    /// store just woke for this pipeline: the encoder should make a
+    /// Store video `packet` while the store is awake. `true` once after
+    /// the store woke for this pipeline: the encoder should make a
     /// keyframe.
     pub fn offer_video(&mut self, packet: &EncodedPacket) -> bool {
-        let Some((session, began)) = self.sync() else {
+        let Some(session) = self.sync() else {
             return false;
         };
         self.hook.offer(session, 0, packet, true);
-        began
+        std::mem::take(&mut self.keyframe)
     }
 
     /// Store audio `packet` of the stream's audio track `index` while the
-    /// store is awake. `true` as for [`Self::offer_video`].
-    pub fn offer_audio(&mut self, index: u8, packet: &EncodedPacket) -> bool {
-        let Some((session, began)) = self.sync() else {
-            return false;
-        };
-        self.hook
-            .offer(session, usize::from(index) + 1, packet, false);
-        began
+    /// store is awake.
+    pub fn offer_audio(&mut self, index: u8, packet: &EncodedPacket) {
+        if let Some(session) = self.sync() {
+            self.hook
+                .offer(session, usize::from(index) + 1, packet, false);
+        }
     }
 
-    /// The activation in force, and whether this tap began its epoch
-    /// now; `None` while dormant.
-    fn sync(&mut self) -> Option<(u64, bool)> {
+    /// The activation in force, beginning this pipeline's epoch in it
+    /// first if it is new; `None` while dormant.
+    fn sync(&mut self) -> Option<u64> {
         let session = self.hook.session();
         if session == 0 {
             return None;
         }
-        let began = session != self.session;
-        if began {
+        if session != self.session {
             self.hook.begin_epoch(session, self.tracks.clone());
             self.session = session;
+            self.keyframe = true;
         }
-        Some((session, began))
+        Some(session)
     }
 }

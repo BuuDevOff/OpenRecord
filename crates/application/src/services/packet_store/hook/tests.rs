@@ -3,94 +3,11 @@
 //! the last hold to go ends the writer and gives the medium back; a
 //! failed wake leaves nothing behind.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::Instant;
 
+use super::fakes::{CountingMedia, CountingThreads};
 use super::*;
 use crate::services::packet_store::tests::{audio_track, frame, video_track};
-
-/// Media in memory that count how many were made, how many are alive and
-/// the bytes they took.
-#[derive(Debug, Default)]
-struct CountingMedia {
-    opened: AtomicUsize,
-    alive: Arc<AtomicUsize>,
-    fail: AtomicBool,
-}
-
-#[derive(Debug)]
-struct Counted {
-    inner: MemoryMedium,
-    alive: Arc<AtomicUsize>,
-}
-
-impl PacketMedium for Counted {
-    fn capacity(&self) -> u64 {
-        self.inner.capacity()
-    }
-    fn allocated(&self) -> u64 {
-        self.inner.allocated()
-    }
-    fn write_at(&self, position: u64, bytes: &[u8]) -> Result<(), MediumError> {
-        self.inner.write_at(position, bytes)
-    }
-    fn read_at(&self, position: u64, out: &mut [u8]) -> Result<(), MediumError> {
-        self.inner.read_at(position, out)
-    }
-}
-
-impl Drop for Counted {
-    fn drop(&mut self) {
-        self.alive.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-impl PacketMediumSource for CountingMedia {
-    fn open(&self) -> Result<Box<dyn PacketMedium>, MediumError> {
-        if self.fail.load(Ordering::SeqCst) {
-            return Err(MediumError::Failed("no room".into()));
-        }
-        self.opened.fetch_add(1, Ordering::SeqCst);
-        self.alive.fetch_add(1, Ordering::SeqCst);
-        Ok(Box::new(Counted {
-            inner: MemoryMedium::new(4 * 1024 * 1024),
-            alive: Arc::clone(&self.alive),
-        }))
-    }
-}
-
-/// Threads that count how many started and how many still run.
-#[derive(Debug, Default)]
-struct CountingThreads {
-    started: AtomicUsize,
-    running: Arc<AtomicUsize>,
-    refuse: AtomicBool,
-}
-
-struct Running(Arc<AtomicUsize>);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-impl WriterThreads for CountingThreads {
-    fn spawn(&self, work: Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>> {
-        if self.refuse.load(Ordering::SeqCst) {
-            return Err(io::Error::other("no thread"));
-        }
-        self.started.fetch_add(1, Ordering::SeqCst);
-        self.running.fetch_add(1, Ordering::SeqCst);
-        let running = Running(Arc::clone(&self.running));
-        std::thread::Builder::new()
-            .name(WRITER_THREAD.into())
-            .spawn(move || {
-                let _running = running;
-                work();
-            })
-    }
-}
 
 struct Fixture {
     media: Arc<CountingMedia>,
@@ -116,8 +33,8 @@ fn fixture() -> Fixture {
 impl Fixture {
     /// Nothing made, nothing running, nothing held.
     fn assert_dormant(&self) {
-        assert_eq!(self.media.alive.load(Ordering::SeqCst), 0, "no medium");
-        assert_eq!(self.threads.running.load(Ordering::SeqCst), 0, "no thread");
+        assert_eq!(self.media.alive(), 0, "no medium");
+        assert_eq!(self.threads.running(), 0, "no thread");
         assert!(lock(&self.hook.feed).is_none(), "no hand-off pool");
         assert_eq!(self.hook.session(), 0);
         assert!(self.hook.store().is_none());
@@ -160,10 +77,10 @@ fn a_dormant_hook_makes_nothing_however_many_packets_pass() {
     let mut tap = tap(&fixture.hook);
     for index in 0..300 {
         assert!(!tap.offer_video(&frame(index, 4_000)));
-        assert!(!tap.offer_audio(0, &audio(index)));
+        tap.offer_audio(0, &audio(index));
     }
-    assert_eq!(fixture.media.opened.load(Ordering::SeqCst), 0);
-    assert_eq!(fixture.threads.started.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.media.opened(), 0);
+    assert_eq!(fixture.threads.started(), 0);
     fixture.assert_dormant();
     assert_eq!(fixture.hook.status(), HookStatus::default());
 }
@@ -173,15 +90,17 @@ fn a_hold_wakes_one_store_and_its_release_ends_everything() {
     let fixture = fixture();
     let mut tap = tap(&fixture.hook);
     let hold = fixture.hook.hold(Holder::Delay).expect("the store wakes");
-    assert_eq!(fixture.media.opened.load(Ordering::SeqCst), 1);
-    assert_eq!(fixture.threads.started.load(Ordering::SeqCst), 1);
-    assert_eq!(fixture.threads.running.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.media.opened(), 1);
+    assert_eq!(fixture.threads.started(), 1);
+    assert_eq!(fixture.threads.running(), 1);
 
+    // Audio first: the epoch begins there, the keyframe is asked at the
+    // next video packet.
+    tap.offer_audio(0, &audio(0));
     assert!(
         tap.offer_video(&frame(0, 4_000)),
         "asks for a keyframe once"
     );
-    assert!(!tap.offer_audio(0, &audio(0)));
     for index in 1..60 {
         assert!(!tap.offer_video(&frame(index, 4_000)));
     }
@@ -198,11 +117,11 @@ fn a_hold_wakes_one_store_and_its_release_ends_everything() {
     drop(store);
 
     drop(hold);
-    assert_eq!(fixture.threads.running.load(Ordering::SeqCst), 0, "joined");
+    assert_eq!(fixture.threads.running(), 0, "joined");
     fixture.assert_dormant();
     // A tap that saw the old session stores nothing more.
     assert!(!tap.offer_video(&frame(60, 4_000)));
-    assert_eq!(fixture.media.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.media.opened(), 1);
 }
 
 #[test]
@@ -211,15 +130,15 @@ fn both_holders_share_one_store_until_the_last_lets_go() {
     let delay = fixture.hook.hold(Holder::Delay).expect("wakes");
     let replay = fixture.hook.hold(Holder::Replay).expect("joins");
     let second = fixture.hook.hold(Holder::Delay).expect("joins");
-    assert_eq!(fixture.media.opened.load(Ordering::SeqCst), 1);
-    assert_eq!(fixture.threads.started.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.media.opened(), 1);
+    assert_eq!(fixture.threads.started(), 1);
     let status = fixture.hook.status();
     assert_eq!((status.delay_holds, status.replay_holds), (2, 1));
 
     drop(delay);
     drop(second);
     assert!(fixture.hook.status().active, "the replay still holds");
-    assert_eq!(fixture.threads.running.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.threads.running(), 1);
     assert_eq!(replay.holder(), Holder::Replay);
     drop(replay);
     fixture.assert_dormant();
@@ -244,8 +163,8 @@ fn each_wake_is_a_new_session_with_a_new_epoch_and_keyframe() {
         drop(hold);
         fixture.assert_dormant();
     }
-    assert_eq!(fixture.media.opened.load(Ordering::SeqCst), 5);
-    assert_eq!(fixture.threads.started.load(Ordering::SeqCst), 5);
+    assert_eq!(fixture.media.opened(), 5);
+    assert_eq!(fixture.threads.started(), 5);
     assert_eq!(fixture.hook.status().activations, 5);
 }
 
@@ -259,13 +178,9 @@ fn a_cursor_left_open_keeps_its_medium_until_it_goes() {
         .open_cursor(openrecord_domain::stream::delay::StreamDelay::OFF)
         .expect("a cursor");
     drop(hold);
-    assert_eq!(fixture.threads.running.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.threads.running(), 0);
     assert!(fixture.hook.store().is_none(), "the hook let go");
-    assert_eq!(
-        fixture.media.alive.load(Ordering::SeqCst),
-        1,
-        "the cursor's"
-    );
+    assert_eq!(fixture.media.alive(), 1, "the cursor's");
     drop(cursor);
     fixture.assert_dormant();
 }
@@ -286,7 +201,7 @@ fn a_failed_wake_leaves_nothing_behind() {
         fixture.hook.hold(Holder::Replay),
         Err(HookError::Thread(_))
     ));
-    assert_eq!(fixture.media.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.media.opened(), 1);
     fixture.assert_dormant();
     let status = fixture.hook.status();
     assert_eq!((status.delay_holds, status.replay_holds), (0, 0));

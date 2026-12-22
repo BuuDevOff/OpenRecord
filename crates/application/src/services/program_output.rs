@@ -82,6 +82,7 @@ use crate::services::mux_loop::timestamp_guard::{
 use crate::services::mux_loop::{
     spawn_guarded_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
 };
+use crate::services::packet_store::hook::{StoreHook, StoreTap};
 use crate::services::pause::{PauseError, PauseTimeline, PausedSession, PausedSpan};
 use crate::services::recording::{
     spawn_split_mux_loop, KeyframeSignal, NextRecordingFile, RecordingError, RecordingOutput,
@@ -490,6 +491,10 @@ struct Branches {
     /// The replay buffer (TASK.md 8.3, ADR-0121): fed the video and the
     /// recorded audio tracks while it is attached, nothing otherwise.
     replay: Option<Arc<ReplayBuffer>>,
+    /// The packet store's hook (TASK.md 17.2c): it stores the video and
+    /// the stream's audio tracks while an Instant Delay or the replay
+    /// buffer holds the store, and costs one check per packet otherwise.
+    store: Option<StoreTap>,
     /// The fan-out ended: nothing can join any more.
     closed: bool,
 }
@@ -674,6 +679,7 @@ fn run_fanout(
     branches.recording = None;
     branches.end_stream();
     branches.replay = None;
+    branches.store = None;
     branches.closed = true;
     report
 }
@@ -699,6 +705,12 @@ fn fan_video(
     if let Some(replay) = &branches.replay {
         // A copy of the payload under the buffer's short lock.
         replay.push(0, packet);
+    }
+    if let Some(store) = &mut branches.store {
+        // Never waits: a full hand-off drops the packet as a gap.
+        if store.offer_video(packet) {
+            keyframe.store(true, Ordering::Release);
+        }
     }
     branches.recording.as_mut().and_then(|branch| {
         branch.take(packet).map(|packet| {
@@ -729,6 +741,9 @@ fn fan_audio(
             if stream.offer_audio(index, packet) {
                 report.audio_streamed += 1;
             }
+        }
+        if let Some(store) = &mut branches.store {
+            store.offer_audio(index, packet);
         }
     }
     if track >= routes.recorded {
@@ -1156,6 +1171,51 @@ impl ProgramPipeline {
     /// Stop feeding the replay buffer; it keeps what it holds.
     pub fn detach_replay(&self) {
         lock(&self.branches).replay = None;
+    }
+
+    /// The tracks the packet store keeps of this pipeline: the video,
+    /// then the stream's audio tracks in the stream's order, as a lane
+    /// fed by a cursor maps them (TASK.md 17.2c, 17.4c).
+    #[must_use]
+    pub fn store_tracks(&self) -> Vec<TrackConfig> {
+        std::iter::once(TrackConfig::Video(self.video.track()))
+            .chain(self.sound.stream.iter().map(|info| {
+                let bitrate = info.bitrate_kbps.saturating_mul(1000);
+                TrackConfig::Audio(AudioTrackConfig {
+                    codec: info.codec,
+                    sample_rate: info.sample_rate,
+                    channels: info.channels,
+                    timescale: info.sample_rate,
+                    codec_config: Some(info.decoder_config.clone()),
+                    priming_samples: 0,
+                    // A streamed track is AAC (ADR-0136).
+                    frame_samples: 1024,
+                    name: String::new(),
+                    language: *b"und",
+                    default: false,
+                    avg_bitrate: bitrate,
+                    max_bitrate: bitrate,
+                })
+            }))
+            .collect()
+    }
+
+    /// Store every later packet through `hook` while something holds the
+    /// store (TASK.md 17.2c). `false` when the fan-out has ended. Costs
+    /// the fan-out one atomic load per packet while the store sleeps.
+    pub fn attach_store(&self, hook: &Arc<StoreHook>) -> bool {
+        let tracks = self.store_tracks();
+        let mut branches = lock(&self.branches);
+        if branches.closed {
+            return false;
+        }
+        branches.store = Some(StoreTap::new(Arc::clone(hook), tracks));
+        true
+    }
+
+    /// Stop storing this pipeline's packets.
+    pub fn detach_store(&self) {
+        lock(&self.branches).store = None;
     }
 
     /// Attach a recording branch; it starts at the next keyframe, which
@@ -1637,6 +1697,9 @@ struct Outputs {
     /// along a recording or a stream and never starts or keeps a
     /// pipeline on its own.
     replay: Option<Arc<ReplayBuffer>>,
+    /// The packet store's hook, tapped by every pipeline while it is set;
+    /// like the replay, it never starts or keeps a pipeline.
+    store: Option<Arc<StoreHook>>,
     /// Set while the stream is sent below its configured bitrate
     /// (ADR-0220).
     lowered: Option<LoweredStream>,
@@ -1821,6 +1884,22 @@ impl ProgramOutputs {
         lock(&self.outputs).replay.clone()
     }
 
+    /// Tap the running pipeline and every later one into `hook`, or with
+    /// `None` stop tapping (TASK.md 17.2c). The hook stores nothing until
+    /// an Instant Delay or the replay buffer holds it.
+    pub fn set_store_hook(&self, hook: Option<Arc<StoreHook>>) {
+        let mut outputs = lock(&self.outputs);
+        if let Some(pipeline) = &outputs.pipeline {
+            match &hook {
+                Some(hook) => {
+                    pipeline.attach_store(hook);
+                }
+                None => pipeline.detach_store(),
+            }
+        }
+        outputs.store = hook;
+    }
+
     /// Save what the replay buffer holds into `sink` as `container`, on a
     /// thread of its own through this service's muxer: the recording, the
     /// stream and the buffer go on meanwhile. Join the handle for the
@@ -1869,6 +1948,9 @@ impl ProgramOutputs {
             outputs.rate = Some((rate, pipeline.video().bitrate_kbps));
             if let Some(replay) = &outputs.replay {
                 pipeline.attach_replay(replay);
+            }
+            if let Some(hook) = &outputs.store {
+                pipeline.attach_store(hook);
             }
             outputs.pipeline = Some(pipeline);
         }
@@ -2386,6 +2468,8 @@ mod replay_tests;
 mod shared_audio_tests;
 #[cfg(test)]
 mod split_tests;
+#[cfg(test)]
+mod store_hook_tests;
 #[cfg(test)]
 mod stream_bitrate_tests;
 #[cfg(test)]
