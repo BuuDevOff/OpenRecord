@@ -2,7 +2,8 @@
 //!
 //! Endpoints, defaults and formats are set by the test, which also plays
 //! the device thread: [`FakeStream::push`] hands a packet to the sink the
-//! engine attached. Device events are delivered to subscribers exactly
+//! engine attached, and [`FakeRender::pull`] asks a render stream's
+//! source for the frames a playback device would play (ADR-0199). Device events are delivered to subscribers exactly
 //! like a platform backend would, so the engine's hotplug handling runs
 //! unchanged.
 
@@ -13,9 +14,11 @@ use std::time::Duration;
 use crossbeam_channel::{Sender, TrySendError};
 use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
-    AudioEndpointId, AudioEndpointInfo, AudioFlow, AudioInputSink, AudioStreamHandle,
-    AudioStreamMetrics, DeviceFormat, DeviceRole, EndpointDetails, EndpointState, InputPacket,
-    PendingAudioStream, SampleEncoding, StreamEnd, StreamFormat, StreamMode,
+    AudioEndpointId, AudioEndpointInfo, AudioFlow, AudioInputSink, AudioOutputSource,
+    AudioRenderHandle, AudioRenderMetrics, AudioStreamHandle, AudioStreamMetrics, DeviceFormat,
+    DeviceRole, EndpointDetails, EndpointState, InputPacket, PendingAudioRender,
+    PendingAudioStream, RenderBuffer, RenderFormat, SampleEncoding, StreamEnd, StreamFormat,
+    StreamMode,
 };
 
 /// The default shared-mode format of fake endpoints: 48 kHz stereo float.
@@ -43,6 +46,7 @@ struct State {
     endpoints: Vec<Endpoint>,
     subscribers: Vec<(Sender<AudioDeviceEvent>, Arc<AtomicBool>)>,
     streams: Vec<FakeStream>,
+    renders: Vec<FakeRender>,
     fail_opens: u32,
 }
 
@@ -111,6 +115,11 @@ impl FakeDeviceBackend {
                 stream.end(StreamEnd::DeviceLost);
             }
         }
+        for render in &state.renders {
+            if render.endpoint().as_str() == id {
+                render.end(StreamEnd::DeviceLost);
+            }
+        }
         Self::emit_locked(&state, &AudioDeviceEvent::Removed(AudioEndpointId::new(id)));
     }
 
@@ -165,6 +174,11 @@ impl FakeDeviceBackend {
                 stream.end(StreamEnd::DeviceLost);
             }
         }
+        for render in &state.renders {
+            if render.endpoint().as_str() == id {
+                render.end(StreamEnd::DeviceLost);
+            }
+        }
         Self::emit_locked(
             &state,
             &AudioDeviceEvent::FormatChanged(AudioEndpointId::new(id)),
@@ -202,6 +216,23 @@ impl FakeDeviceBackend {
             .streams
             .iter()
             .filter(|s| s.is_running())
+            .cloned()
+            .collect()
+    }
+
+    /// Every render stream started so far, oldest first.
+    #[must_use]
+    pub fn renders(&self) -> Vec<FakeRender> {
+        self.lock().renders.clone()
+    }
+
+    /// Render streams started and not stopped.
+    #[must_use]
+    pub fn running_renders(&self) -> Vec<FakeRender> {
+        self.lock()
+            .renders
+            .iter()
+            .filter(|r| r.is_running())
             .cloned()
             .collect()
     }
@@ -266,6 +297,53 @@ impl AudioDeviceBackend for FakeDeviceBackend {
         capture: &AudioEndpointId,
     ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
         self.open(capture, StreamMode::Capture)
+    }
+
+    /// A render stream in exactly `format`, as a platform that converts
+    /// to the device's mix format would give; the endpoint's own format
+    /// gives the buffer and the period.
+    fn open_render(
+        &self,
+        render: &AudioEndpointId,
+        format: RenderFormat,
+    ) -> Result<Box<dyn PendingAudioRender>, AudioDeviceError> {
+        let mut state = self.lock();
+        let endpoint = state
+            .endpoints
+            .iter()
+            .find(|e| &e.info.id == render)
+            .ok_or(AudioDeviceError::NotFound)?;
+        if endpoint.info.flow != AudioFlow::Render {
+            return Err(AudioDeviceError::WrongFlow {
+                expected: AudioFlow::Render,
+                actual: endpoint.info.flow,
+            });
+        }
+        if format.sample_rate == 0 || format.channels == 0 {
+            return Err(AudioDeviceError::UnsupportedFormat(
+                "no rate or no channel".into(),
+            ));
+        }
+        let format = StreamFormat {
+            sample_rate: format.sample_rate,
+            channels: format.channels,
+            channel_mask: format.channel_mask,
+            encoding: SampleEncoding::Float32,
+            buffer_frames: endpoint.format.buffer_frames,
+            device_period: endpoint.format.device_period,
+        };
+        if state.fail_opens > 0 {
+            state.fail_opens -= 1;
+            return Err(AudioDeviceError::Backend {
+                backend: "fake",
+                message: "open failure requested by the test".into(),
+            });
+        }
+        Ok(Box::new(FakePendingRender {
+            backend: self.clone(),
+            endpoint: render.clone(),
+            format,
+        }))
     }
 
     fn subscribe(
@@ -463,5 +541,203 @@ impl AudioStreamHandle for FakeHandle {
             }
         }
         sink.take()
+    }
+}
+
+#[derive(Debug)]
+struct FakePendingRender {
+    backend: FakeDeviceBackend,
+    endpoint: AudioEndpointId,
+    format: StreamFormat,
+}
+
+impl PendingAudioRender for FakePendingRender {
+    fn format(&self) -> &StreamFormat {
+        &self.format
+    }
+
+    fn start(
+        self: Box<Self>,
+        source: Box<dyn AudioOutputSource>,
+    ) -> Result<Box<dyn AudioRenderHandle>, AudioDeviceError> {
+        let shared = Arc::new(RenderShared {
+            endpoint: self.endpoint.clone(),
+            format: self.format,
+            source: Mutex::new(Some(source)),
+            ended: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            requests: AtomicU64::new(0),
+            frames: AtomicU64::new(0),
+            underruns: AtomicU64::new(0),
+            underrun_frames: AtomicU64::new(0),
+        });
+        // As for capture streams: the first lock may allocate, so it is
+        // taken here and not in `pull_into`.
+        drop(shared.source.lock().unwrap_or_else(PoisonError::into_inner));
+        let render = FakeRender { shared };
+        self.backend.lock().renders.push(render.clone());
+        Ok(Box::new(FakeRenderHandle { render }))
+    }
+}
+
+#[derive(Debug)]
+struct RenderShared {
+    endpoint: AudioEndpointId,
+    format: StreamFormat,
+    source: Mutex<Option<Box<dyn AudioOutputSource>>>,
+    ended: AtomicBool,
+    stopped: AtomicBool,
+    requests: AtomicU64,
+    frames: AtomicU64,
+    underruns: AtomicU64,
+    underrun_frames: AtomicU64,
+}
+
+/// The test's side of a started render stream: it plays the device
+/// thread, asking the source for frames as a playback device would.
+#[derive(Debug, Clone)]
+pub struct FakeRender {
+    shared: Arc<RenderShared>,
+}
+
+impl FakeRender {
+    /// The endpoint played on.
+    #[must_use]
+    pub fn endpoint(&self) -> &AudioEndpointId {
+        &self.shared.endpoint
+    }
+
+    /// The stream format.
+    #[must_use]
+    pub fn format(&self) -> StreamFormat {
+        self.shared.format
+    }
+
+    /// Whether the stream was started and neither ended nor stopped.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        !self.shared.ended.load(Ordering::Acquire) && !self.shared.stopped.load(Ordering::Acquire)
+    }
+
+    /// Whether the engine stopped the stream.
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.shared.stopped.load(Ordering::Acquire)
+    }
+
+    /// The device asks for `frames` frames: what it would play,
+    /// interleaved, silence included. Empty once the stream ended.
+    #[must_use]
+    pub fn pull(&self, frames: u32) -> Vec<f32> {
+        let channels = usize::from(self.shared.format.channels);
+        let mut out = vec![0.0; frames as usize * channels];
+        if self.pull_into(&mut out) == 0 && !self.is_running() {
+            out.clear();
+        }
+        out
+    }
+
+    /// [`pull`](Self::pull) into `out`, whose length gives the frames
+    /// asked for. Returns the frames the source filled; the rest of
+    /// `out` is silence and counted as an underrun. Does nothing once
+    /// the stream ended. Does not allocate.
+    pub fn pull_into(&self, out: &mut [f32]) -> u32 {
+        if !self.is_running() {
+            return 0;
+        }
+        let channels = self.shared.format.channels;
+        let frames = u32::try_from(out.len() / usize::from(channels.max(1))).unwrap_or(u32::MAX);
+        out.fill(0.0);
+        let mut source = self
+            .shared
+            .source
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(source) = source.as_mut() else {
+            return 0;
+        };
+        let position = self.shared.frames.load(Ordering::Relaxed);
+        let filled = source
+            .on_render(RenderBuffer {
+                samples: out,
+                channels,
+                frames,
+                device_position: position,
+            })
+            .min(frames);
+        let shared = &self.shared;
+        shared.requests.fetch_add(1, Ordering::Relaxed);
+        shared
+            .frames
+            .fetch_add(u64::from(frames), Ordering::Relaxed);
+        if filled < frames {
+            shared.underruns.fetch_add(1, Ordering::Relaxed);
+            shared
+                .underrun_frames
+                .fetch_add(u64::from(frames - filled), Ordering::Relaxed);
+        }
+        filled
+    }
+
+    /// End the stream on its own, as a lost device would.
+    pub fn end(&self, end: StreamEnd) {
+        if self.shared.ended.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let mut source = self
+            .shared
+            .source
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(source) = source.as_mut() {
+            source.on_stream_end(end);
+        }
+    }
+
+    fn metrics(&self) -> AudioRenderMetrics {
+        let read = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        AudioRenderMetrics {
+            requests: read(&self.shared.requests),
+            frames: read(&self.shared.frames),
+            underruns: read(&self.shared.underruns),
+            underrun_frames: read(&self.shared.underrun_frames),
+            wait_timeouts: 0,
+            realtime: false,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct FakeRenderHandle {
+    render: FakeRender,
+}
+
+impl AudioRenderHandle for FakeRenderHandle {
+    fn endpoint(&self) -> &AudioEndpointId {
+        &self.render.shared.endpoint
+    }
+
+    fn format(&self) -> &StreamFormat {
+        &self.render.shared.format
+    }
+
+    fn metrics(&self) -> AudioRenderMetrics {
+        self.render.metrics()
+    }
+
+    fn has_ended(&self) -> bool {
+        self.render.shared.ended.load(Ordering::Acquire)
+    }
+
+    fn stop(self: Box<Self>) -> Option<Box<dyn AudioOutputSource>> {
+        let shared = &self.render.shared;
+        shared.stopped.store(true, Ordering::Release);
+        let mut source = shared.source.lock().unwrap_or_else(PoisonError::into_inner);
+        if !shared.ended.swap(true, Ordering::AcqRel) {
+            if let Some(source) = source.as_mut() {
+                source.on_stream_end(StreamEnd::Stopped);
+            }
+        }
+        source.take()
     }
 }

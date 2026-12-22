@@ -10,8 +10,8 @@ use crossbeam_channel::Sender;
 use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
     AudioEndpointId, AudioEndpointInfo, AudioFlow, AudioInputSink, AudioStreamHandle,
-    EndpointDetails, EndpointSelector, EndpointState, PendingAudioStream, ResolvedEndpoint,
-    StreamFormat,
+    EndpointDetails, EndpointSelector, EndpointState, PendingAudioRender, PendingAudioStream,
+    RenderFormat, ResolvedEndpoint, StreamFormat,
 };
 use openrecord_application::ports::audio_engine::SourceKey;
 use openrecord_application::ports::audio_engine::{is_audio_file_endpoint, AudioFileSource};
@@ -362,6 +362,20 @@ impl AudioDeviceBackend for AudioFileBackend {
             return self.open_file(capture);
         }
         self.devices.open_capture(capture)
+    }
+
+    fn open_render(
+        &self,
+        render: &AudioEndpointId,
+        format: RenderFormat,
+    ) -> Result<Box<dyn PendingAudioRender>, AudioDeviceError> {
+        if is_audio_file_endpoint(render) {
+            return Err(AudioDeviceError::WrongFlow {
+                expected: AudioFlow::Render,
+                actual: AudioFlow::Capture,
+            });
+        }
+        self.devices.open_render(render, format)
     }
 
     fn subscribe(

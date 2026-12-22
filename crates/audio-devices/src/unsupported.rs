@@ -51,7 +51,7 @@ impl AudioDeviceBackend for UnsupportedBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openrecord_application::ports::audio::{AudioFlow, EndpointSelector};
+    use openrecord_application::ports::audio::{AudioFlow, EndpointSelector, RenderFormat};
 
     #[test]
     fn lists_nothing_and_opens_nothing() {
@@ -63,6 +63,10 @@ mod tests {
         );
         assert!(backend.open_loopback(&AudioEndpointId::new("x")).is_err());
         assert!(backend.open_capture(&AudioEndpointId::new("x")).is_err());
+        assert!(matches!(
+            backend.open_render(&AudioEndpointId::new("x"), RenderFormat::new(48_000, 2)),
+            Err(AudioDeviceError::Unsupported(_))
+        ));
         assert!(backend.subscribe(crossbeam_channel::bounded(1).0).is_err());
     }
 }

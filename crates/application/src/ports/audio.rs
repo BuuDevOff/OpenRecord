@@ -24,6 +24,9 @@
 //!
 //! Device notifications (default device changes, hotplug, format
 //! changes) arrive through [`AudioDeviceBackend::subscribe`].
+//!
+//! Playback goes the other way through [`AudioDeviceBackend::open_render`]
+//! and the [`render`] module (ADR-0199).
 
 use std::fmt;
 use std::time::Duration;
@@ -35,9 +38,14 @@ use thiserror::Error;
 use crate::errors::ApplicationError;
 
 pub mod endpoint_details;
+pub mod render;
 
 pub use endpoint_details::{
     BufferSize, BufferSizeError, BufferSizeRange, EndpointDetails, PhysicalDeviceId,
+};
+pub use render::{
+    AudioOutputSource, AudioRenderHandle, AudioRenderMetrics, PendingAudioRender, RenderBuffer,
+    RenderFormat,
 };
 
 /// Audio engine adapter port, kept from the first scaffold.
@@ -556,6 +564,25 @@ pub trait AudioDeviceBackend: Send + Sync + fmt::Debug {
         &self,
         capture: &AudioEndpointId,
     ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError>;
+
+    /// Negotiate a shared-mode playback stream on the render endpoint
+    /// `render` that takes `format` (ADR-0199). Fails with
+    /// [`AudioDeviceError::WrongFlow`] before touching the device if
+    /// `render` is a capture endpoint, and with
+    /// [`AudioDeviceError::UnsupportedFormat`] when the platform cannot
+    /// convert `format` to the device's. The default, for backends that
+    /// play nothing, fails with [`AudioDeviceError::Unsupported`].
+    fn open_render(
+        &self,
+        render: &AudioEndpointId,
+        format: RenderFormat,
+    ) -> Result<Box<dyn PendingAudioRender>, AudioDeviceError> {
+        let _ = (render, format);
+        Err(AudioDeviceError::Unsupported(format!(
+            "the {} audio backend plays nothing",
+            self.backend_id()
+        )))
+    }
 
     /// Register for device events. Callbacks never block: when `events`
     /// is full an event is dropped and
