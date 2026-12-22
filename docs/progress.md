@@ -45,6 +45,413 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-22 — Round 2 of the workflows: capture and GPU, media output, audio; main gets everything
+
+On 2026-12-22 `main` received the scene program branch and rounds 1
+and 2 of the workflows (merge `5309035`). The full gate on `5309035`
+gave 3547 tests passed, 0 failed, 53 ignored; fmt, the architecture
+check and cargo-deny were clean; clippy failed on one `similar_names`
+lint in `crates/ui/src/views/production/studio_tests.rs`, fixed in
+`0e81d6b`. Five round 2 commits landed after that merge and were not in
+the gated tree: `daf2670`, `4f0ba89`, `1ffee90`, `7647baf`, `4b4cdcb`.
+
+Round 2 had 18 code agents (3 areas x 6 lanes) on `v1/waves`. Every
+figure below is as reported by the lane and was not re-run for this
+entry. No lane opened an app window. Two capture lanes (transfer
+counters, scene effects) ran existing compositor and gpu tests that
+open the default hardware adapter for a few seconds (no NVENC), against
+the WARP-only rule; round 3 agents run named test targets only. Several
+lanes ran clippy with `--no-deps`, or ran the UI tests on a copy of HEAD
+plus their own files, because other lanes' unfinished work did not
+build. No `TASK.md` box is ticked here. Some gaps listed below were
+taken up in round 3 after the lanes reported; this entry keeps to what
+round 2 did.
+
+#### Capture and GPU pipeline
+
+- **Section 5, canvas modes and shared captures.** The domain has
+  aspect presets (16:9, 9:16, 1:1, 4:5, and Ultrawide as 64:27 and
+  43:18), size, rate and colour limits, and a `CanvasSet` of one to four
+  canvases with PC only, Mobile only, Dual and Custom setups (Dual by
+  default: PC 1920x1080 and Mobile 1080x1920, both at 60 fps). The
+  application's `plan()` runs only canvases with an output or a shown
+  preview, shares one encoder per canvas and profile, and refuses an
+  output sent to a disabled or unknown canvas; `SharedCaptures` keeps
+  one capture per key at the rate of the fastest canvas reading it.
+  Nothing in the app uses this yet. Commits `90e5a2a`, `0d54fb0`,
+  `d2dee45` (ADR-0130, proposed). Tests: domain `canvas` 26 (25 new);
+  application `multi_canvas` 15; clippy clean on these files (the
+  whole-crate runs failed in other lanes' files).
+  - Not verified: the canvas set in the preferences or a settings page,
+    one canvas thread per running canvas, the program preview on
+    `SharedCaptures`, a real capture port, the cost on hardware.
+    Lowering a shared capture's rate opens the new session before
+    closing the old one, so a camera that cannot be opened twice keeps
+    its old rate.
+  - Owner: ADR-0130's defaults (the Dual set at 60 fps, at most 4
+    canvases, a 128 px minimum side, the Ultrawide ratios, 32:9 as a
+    custom size).
+- **4.9 and protected content, live pacing counters and capture
+  consent.** The pacer and its counts existed already (ADR-0012,
+  ADR-0050, ADR-0088). New: a `PacingMeter` publishes the canvas
+  pacer's counts while it runs, ending equal to the stop report, and the
+  program pipeline offers `pacing_metrics()` and `frames_lost_so_far()`.
+  `open_with_consent` opens a capture only as the system allows: a
+  refused permission opens nothing, and a refusal at open is never
+  retried or sent to another backend; `Recording::start` and
+  `ProgramPipeline` open through it. A policy test fails on any name
+  used to get around capture protection or permissions (for example
+  `SetWindowDisplayAffinity`, `WriteProcessMemory`, `kmsgrab`). Commits
+  `9236d2f`, `fafb97f`, `f45c59b`, `f57a5fc`, `e60eba9` (ADR-0132,
+  proposed). Tests: application lib 763 (pacing over 48 seeded irregular
+  runs, consent 8); capture `protected_content_policy` 2 (a probe file
+  made it fail, then was removed); clippy clean on these files.
+  - Not verified: a real protected window, DRM video or permission
+    prompt (platform documentation and fake ports only); nothing reads
+    the live counts yet (UI, `MediaMetrics`, `PressureGauge`); the
+    program preview does not open through `open_with_consent`; macOS
+    and Linux have no capture backend yet.
+  - Owner: whether this is enough for the protected-content item; a
+    manual capture of a protected window and a DRM video.
+- **5.1, several scene collections.** Renaming a collection is one
+  undoable edit. A new `SceneCollectionLibrary` port and the
+  `SceneCollections` service open, switch, create, duplicate, add,
+  rename and delete collections; a switch reads the other collection
+  first, so a corrupt, newer or missing file changes nothing. The
+  storage adapter `JsonSceneLibrary` keeps one file per collection with
+  atomic writes and checked keys, never writes an unreadable file,
+  renames a deleted one aside, and `adopt()` copies the old
+  `scenes.json` in. Nothing in the app uses it: no menu, and the desktop
+  still opens `scenes.json`. Commits `3680d0f`, `628ce37`, `041f70d`,
+  `301da10`, `1c2f6be`, `8a8d31a` (ADR-0129, proposed). Tests:
+  application `scene` 74; storage `scenes` 50 (7 new); domain `scene`
+  68; clippy clean.
+  - Not verified: an action prepared before a switch (a drag, an open
+    menu) can hit an item with the same number in the new collection;
+    Linux and macOS; two processes on one library folder.
+  - Owner: ADR-0129 brings collection switching back into V1 against
+    ADR-0026.
+- **4.6b, transfer counters and a device bridge (Windows).** Every
+  Direct3D 11 device counts its copies, uploads and readbacks (count,
+  bytes, time); WGC and Desktop Duplication sessions count their own, so
+  the CPU fallback's cost is measured. `DeviceBridge` moves BGRA or
+  RGBA textures from one device to another through a shared texture
+  under a keyed mutex (one GPU copy on each side) or, otherwise, one
+  counted readback and upload, with every wait bounded. Nothing in the
+  app creates a bridge or shows the counts. Commits `ce12d23`,
+  `290fd33`, `027d2d4`, `0d1f3fa`, `88b7575`, `6cc58d7`, `39c0b3f`,
+  `05d9aa8`, `2dd6c68` (ADR-0128, proposed). Tests on WARP: gpu lib 30;
+  `d3d11_transfers` 7; `d3d11_bridge` 6 (ten frames cost ten GPU copies
+  per device and no CPU transfer); capture lib 65 (24 frames, 24 GPU
+  copies, no readback); compositor `d3d11_zero_copy` 4; clippy clean.
+  - Not verified: the bridge on hardware devices or across two
+    adapters; the CPU fallback at real frame sizes (64x40 only); a live
+    capture.
+  - Owner: `d3d11_bridge` on the RTX 3090 Ti; a bridge between the AMD
+    iGPU and the NVIDIA GPU, expected to fall back to the CPU copy; the
+    counts read during `wgc_gpu_live` at 3440x1440.
+- **5.7a and 5.7c, studio mode.** A `ProgramTrack` per canvas reads the
+  studio service once a frame and gives no scene, the Program or a
+  transition, ending it on the frame the compositor's progress reaches
+  1. Studio transitions map onto the compositor's (a wipe goes left with
+  a 0.1 soft edge). The Production tab has a studio row above the
+  stage: the switch, a canvas choice (Both, PC, Mobile), a Preview and
+  Program line per canvas, Swap and Transition, with Ctrl+Shift+S, T, X
+  and K (Cmd on macOS). The canvas loops and the program preview do not
+  read the tracks yet, so the stage, recordings and streams still draw
+  the active scene, which in studio mode is the Preview. Commits
+  `9437014`, `9be6937`, `80f24a7`, `a5d5bcb` (ADR-0078 amended). Tests:
+  application `studio` 26 (10 new); compositor `studio_program` 1 (both
+  canvases on the CPU reference: outputs equal the Program while the
+  Previews wait, then 18 fade frames); `transition` 9; ui `studio` 3
+  (every command by shortcut and by Tab, with ports that count calls:
+  no preview, recording or stream call added); ui `views::` 549 passed,
+  5 failed in other lanes' unfinished work.
+  - Not verified: the Direct3D 11 path; the macOS keys; on screen; no
+    extra capture or encoder in the running pipeline (shown for the
+    tracks and the UI's ports only).
+  - Owner: the default shortcuts and wipe. 5.7a needs one shared
+    `StudioService` in `main.rs`, the tracks in the canvas loops and a
+    Program view beside the Preview (reserved files).
+- **4.7, blend modes and filters in scenes.** Scene items carry a blend
+  mode and up to 16 filters, checked against the compositor's ranges
+  and refused on groups and nested scenes. The scenes file moves to
+  format 2 (format 1 is migrated and kept as `scenes.json.v1` at the
+  first save; format 3 is refused as newer). The compositor port gains
+  the four blend modes and a `LayerFilter`; both compositors filter each
+  layer before drawing (`compose_filtered`, `filter_scene`), and the CPU
+  preview now mixes layers in their mode as the Direct3D 11 preview
+  did. A fix in the round keeps one filter output pool per format and
+  size (one pool per format refused the ninth filtered layer). The
+  program preview and the pipeline do not call any of it yet, so the
+  app draws no blend mode or filter from a scene. Commits `9ece05b`,
+  `8bdad84`, `2d4e7d2`, `e617bb4`, `44f3b8b`, `8b1a202`, `e3565a8`,
+  `222bd3d`, `2e34b41` (ADR-0127, proposed). Tests: domain `scene` 68;
+  storage `scenes` 50; compositor lib 124; on WARP `d3d11_scene_filters`
+  4 (exact against the CPU at three sizes, 24 filtered layers a frame)
+  and `d3d11_preview_blend` 1 (within 1); `scene_effects_pipeline` 1;
+  clippy clean on these files.
+  - Not verified: hardware adapters (one accidental run of
+    `d3d11_preview_parity` drew on the NVIDIA GPU); filters in either
+    preview (the frozen `PreviewRenderer` takes a scene only); a mask
+    image loaded from its path; undo through the scene service, as the
+    lane reported; Linux and macOS. Past white the CPU preview clamps
+    after each layer and the GPU once at the end.
+  - Owner: ADR-0127; `d3d11_scene_filters`, `d3d11_preview_blend` and
+    `d3d11_blend` on the RTX 3090 Ti.
+
+#### Encoding and media output
+
+- **8.3, the replay buffer.** `ReplayBuffer` holds encoded packets only,
+  each payload copied once on arrival, in whole GOPs that start on a
+  keyframe: 1 to 1200 s (15 by default) under a cap of 1 MiB to 4 GiB
+  (64 MiB by default) that holds after every packet. Audio goes with its
+  GOP, and a save writes through the muxing port while packets keep
+  coming. The program pipeline feeds a buffer while one is attached
+  (`set_replay`, `save_replay`). Nothing in the app attaches one.
+  Commits `03ae53c`, `853b36e`, `beabd07`, `c8a606d`, `d39db0a`
+  (ADR-0121, proposed). Tests: application lib 772 (13 buffer and 4
+  pipeline tests); muxing `replay_buffer` 3 (fragmented MP4 and Matroska
+  read back, ffprobe counts every packet); clippy clean on these files.
+  - Not verified: the committed `program_output.rs` built on its own
+    (tests ran beside other lanes' edits); H.264, HEVC, real AAC
+    priming, real encoders, B-frames; the idle cost; a stream-only
+    session gets a video-only replay.
+  - Owner: ADR-0121's three questions (the stream's audio or the
+    recorded tracks, a replay that keeps the pipeline running on its
+    own, a fixed 64 MiB cap or one that follows the bitrate); a real
+    NVENC session feeding the buffer.
+- **7.6 and 6.1m, encoder profiles and shared packets.**
+  `plan_encoders` groups outputs by `VideoProfile`; `VideoEncodeHub`
+  opens one encoder per running profile; `PacketFanOut` gives each
+  output a bounded queue of its own, where a lossy output drops at its
+  own queue and resumes at the next keyframe without asking for one,
+  and a recording gets every packet. The program pipeline's mux loop now
+  runs the timestamp guard and reports its counts live and at the stop.
+  A recording that joins a stream of the same track opens no second
+  audio encoder (6.1m). The app does not use the hub yet. Commits
+  `7534589`, `4ae82e5`, `7e9674a`, `d1cfcde`, `63967b1` (ADR-0124,
+  proposed). Tests: application `program_output encoder_profiles
+  audio_encode_hub` 43 in each of 3 runs (a slow lossy output of 100
+  packets keeps 2, drops 10 and skips 88); `timestamps_tests` 2;
+  `shared_audio_tests` 1; clippy (`--no-deps`) clean.
+  - Not verified: a real encoder, two encoders fed from one canvas, no
+    allocation once warm (intended, not measured); the counts in the
+    app's recording report or the UI; the split recording path.
+  - Owner: nothing now; wiring the hub will need a run on the NVIDIA
+    machine.
+- **7.5j, the recording container.** `RecordingContainer` (fragmented
+  MP4, Matroska, WebM) is chosen in `RecordingsFolderService` and
+  checked against the codec matrix before a start; classic MP4 and MOV
+  are refused with the reason. The desktop launcher writes the chosen
+  container and refuses a codec it cannot hold by name ("WebM cannot
+  hold AAC sound."). The app still records fragmented MP4: the program
+  recorder has no `launch_in` and nothing calls the choice. Commits
+  `35d62ec`, `cb5bc7d`, `37e1a8e`, `fa9e54a` (ADR-0123, proposed).
+  Tests: application `recorder recordings_folder container` 69; desktop
+  `recording:: recovery::` 40, 3 ignored (rav1e AV1 in fMP4, MKV and
+  WebM read back; MKV with 6 AAC tracks); clippy clean on these files.
+  - Not verified: ffprobe or a player on these files; NVENC into MKV;
+    recovery of a launcher-written MKV or WebM; Linux (the tests build
+    on Windows only); WebM with sound (no Opus encoder). The choice is
+    in memory only.
+  - Owner: the `launch_in` lines for `program_record.rs` and the choice
+    in the composition root (reserved); two `PreferencesStore` methods
+    (frozen port) to keep it.
+- **Section 9 and 9.2b, isolation, congestion and RTMPS reconnect.**
+  Backoff, isolation and the early-drop budget (`93e02bc`, `52e1642`)
+  were already in place. New: `rtmps_reconnect` reconnects over RTMPS
+  with the certificate verified again, and through a relay sends the
+  reconnection to a server signed by another authority, which fails at
+  once with `Certificate`; a healthy RTMP destination keeps every frame
+  in both. The Channels panel shows a congested channel ("Congested ·
+  1.2 Mbps · 34 dropped", amber dot) and what a live channel dropped;
+  descriptions give the share and why a channel reconnects; the Go Live
+  summary turns amber. Commits `d30adc9`, `1629854`; no ADR. Tests:
+  `rtmps_reconnect` 2 (6 runs); ui lib 617 on a copy of HEAD plus the
+  lane's files (6 new tests); clippy clean on that copy.
+  - Not verified: on screen; real networks and platforms; TLS session
+    resumption. SRT and WHIP stay deferred, so 9.2 stays open.
+  - Owner: optional look at the Channels panel at the narrowest rail
+    with one destination throttled.
+- **8.6g, Dismiss and the confirmed part.** Dismissing an unrecoverable
+  recording writes `<recording>.ordismissed`, a versioned marker with a
+  CRC-32 that records the recording's name, length and time and the
+  journal's length and CRC-32; the recording is listed again if either
+  changes or the marker is damaged or newer. `repair_confirmed` copies
+  the confirmed part only, counted as partial. The recovery report
+  offers "Dismiss…" (it asks first, with "Keep listed" focused) and
+  "Copy the confirmed part". Commits `343f48a`, `e3db4f7`, `2b5dfc2`
+  (ADR-0126, proposed). Tests: recovery lib 104; `dismiss` 9 on real
+  files; application lib 775; ui `views::recovery` 24 (7 new); clippy
+  clean on these files.
+  - Not verified: the app; Dismiss on a file that cannot be opened or a
+    journal over 64 MiB (it fails); nothing in the app lists a dismissed
+    recording again, the marker must be deleted by hand.
+  - Owner: ADR-0126, the on-disk format ADR-0031 asked to approve; a
+    look at the buttons in the app.
+- **Section 8, screenshot, library and remux.** `ScreenshotService`
+  saves the program preview's latest frame as a PNG (in-house encoder,
+  stored blocks) after a free-space check, never replacing a file.
+  `RecordingLibraryService` lists a folder through the read-only
+  recovery scanner. `RemuxService` and `FileRemuxer` turn a finished
+  fragmented MP4 into a classic MP4 with its `moov` first, after a
+  free-space check and through a `.partial` file; `AutoRemux` is off by
+  default. Nothing in the app used them when the lane reported (the
+  Screenshot button is still off). Commits `16df149`, `c8336a3`,
+  `9829a6b`, `af38927`, `e236220`, `6c29883`, `4af37b8` (ADR-0122,
+  proposed). Tests: application lib 776; storage lib 181 (PNGs read by
+  the `image` crate and ffprobe); muxing lib 111 (12 remux tests,
+  ffprobe counts equal); recovery `library` 3; clippy clean on these
+  files.
+  - Not verified: real recordings; a remuxed file decoded or played;
+    files over 4 GiB; the preview's alpha (a PNG could come out
+    translucent); a 1080p PNG is about 6.2 MB; no `library.json` index.
+  - Owner: wiring in `main.rs` and `recording.rs` and a preferences
+    field for `AutoRemux`, then a real screenshot and remux on screen.
+
+#### Professional audio engine
+
+- **6.10b and 6.2c, WASAPI endpoint details and application sessions.**
+  `WasapiBackend` answers `endpoint_details`: the physical device from
+  the container id and, for active endpoints, the shared-mode period
+  range, without initialising a client. `applications()` lists the
+  audio sessions by process (system sounds, process 0, expired sessions
+  and Open Record left out; only the file name kept). An application
+  source id follows its program when the process id is reused; the
+  process loopback parameters are built and checked byte for byte, and
+  nothing is activated. Nothing in the app calls this yet. Commits
+  `2ce5c70`, `778baae`, `d3c142b`, `64217d8`, `07b9180` (ADR-0137,
+  proposed). Tests: audio-devices lib 25; `wasapi_enumerate` 3;
+  `wasapi_details_live` 2 ignored, not run; clippy clean.
+  - Not verified: any of the Windows calls on a real device; buffer
+    sizes are reported, not applied; onboard endpoints may share one
+    container id; whether reading the range lights the microphone
+    indicator; process loopback; a Windows version check; PipeWire,
+    PulseAudio and CoreAudio.
+  - Owner: `cargo test -p openrecord-audio-devices --test
+    wasapi_details_live -- --ignored` on real endpoints; hotplug.
+- **6.5 and 6.1q, the engine's meters in the strips.** The mixer strips
+  draw the engine's `AudioMeterLevels` as given (the peak at 45 %
+  opacity, a solid RMS and the hold mark; a clip on any channel); the
+  UI's own fall and hold are gone. A target whose block count stays
+  still for 15 ticks (0.5 s) drops to the floor and keeps its clip
+  latch; a press clears the engine's latch. `main.rs` passes
+  `audio.meter_levels()`. Commits `789b548`, `7a21488` (ADR-0109
+  amended). Tests at `a5d5bcb` in a clean worktree: ui 636; desktop 47,
+  3 ignored; `ui_mixer_meters` (772 allocations on every render over
+  120 ticks); clippy clean but for the `studio_tests.rs` lint later
+  fixed in `0e81d6b`.
+  - Not verified: on screen; a running engine through the strips; real
+    devices.
+  - Owner: the meter look and the stale rule. Per-strip monitoring keeps
+    6.5 open; whether 6.1q closes is the lead's call.
+- **6.1y, the node editor model and a patchbay.** A model in the domain
+  with no toolkit types (camera, Bézier links, hit-testing and culling,
+  selection, snapping, alignment, a layout that always gives the same
+  result, edits as routing commands with undo, clipboard, a creation
+  menu of 14 templates, minimap, link activity) and a first patchbay
+  canvas over it: pan, zoom, snapped drags, links drawn or refused with
+  the reason, keys, minimap, and no repaint while idle. Positions and
+  groups persist in the routing document's `EditorLayout`. The patchbay
+  is not mounted in the app. Commits `94abbdf`, `f901bef`, `8b31064`,
+  `8c7d9ac`, `e1ee7a9` (ADR-0135, proposed). Tests: domain
+  `node_editor` 42; ui `patchbay` 11 (headless 1200x800); clippy clean
+  when committed.
+  - Not verified: on screen; activity from live meters; the view's pan
+    and zoom saved, as the lane reported; no controls yet for link gain,
+    tap, alignment, groups, the creation menu or colours; no spatial
+    index.
+  - Owner: where the patchbay goes; the rest of the specification's
+    section 6.
+- **6.1g, 6.1i and 6.1j, separate output mixes.** `Routes::outputs()`
+  names the mix each output reads; `separation_issues()` reports a
+  Monitor bus feeding a recorded, streamed, VOD or destination mix,
+  apart from `validate`, so such a saved routing still loads (`8bf60b7`
+  corrects `95d63e3`). `output_taps()` shares one tap per mix;
+  `add_stream_outputs` plans the stream's tracks and each destination's
+  own mix; `StreamingService::start_routed` lets each destination
+  publish its own tracks. `output_mixes` shows each of 12 taps
+  bit-identical to the plan cut down to what it hears, and Aux or
+  Monitor changes reaching only what they feed. Go Live still sends
+  every destination the same single track. Commits `95d63e3`,
+  `bcee9f9`, `4b4514e`, `69cbb38`, `5e6e10c`, `8bf60b7`, `234c891`,
+  `daf2670` (ADR-0136, proposed). Tests: domain all passed; storage
+  `audio_routing` 28; application 775; audio `output_mixes` 3; clippy
+  clean on these files.
+  - Not verified: the program pipeline and Go Live do not encode or send
+    the per-destination tracks; the routing editor does not refuse the
+    issue; nothing plays the Monitor bus; VOD reaches no platform (RTMP
+    carries one audio track); a plan past 16 taps fails to open; real
+    devices.
+  - Owner: whether the editor refuses a Monitor bus feeding an output;
+    who wires `ProgramAudio`, the fan-out and Go Live.
+- **6.1a, the routing matrix.** Settings > Audio has a Routing matrix
+  panel: sources as rows, tracks as columns; a lit crosspoint is a
+  direct connection with its gain shown, dimmed when muted, and a ring
+  marks a path through a bus. A click or Space connects; +, - and 0 step
+  the gain by 1 dB, a held key being one undo step through the new
+  `set_connection_gain`; Ctrl+Z and Ctrl+Y; the grid scrolls with fixed
+  headers; Grid and GridCell roles. Commits `aaba30b`, `a6911cc`,
+  `4f0ba89`; no ADR. Tests: application `audio_routing` 21; ui
+  `routing_matrix` 17 (a 32x16 matrix builds at most 11x16
+  crosspoints); ui lib 716 on a copy of HEAD plus the lane's files;
+  clippy clean on these files.
+  - Not verified: on screen; real wheel deltas; a screen reader; the
+    matrix does not follow edits made elsewhere while it is open;
+    English only.
+  - Owner: a look at 100 and 150 % with many sources and tracks.
+- **6.1f and 6.1k, track layouts and several tracks per file.**
+  `AudioRecordingPlan::validate` refuses an AAC track the encoder cannot
+  take (7.1, an odd channel count, a bitrate that does not suit) by name
+  before anything opens. The routing service has `recording_issues()`
+  and `set_track_layout` (one undo step); a recording keeps the layouts
+  it started with. Found and fixed in the round: the desktop now checks
+  only the tracks each caller keeps, so a 7.1 recorded track does not
+  take Go Live's sound (`1ffee90`). Files: AV1 with mono, stereo and 5.1
+  AAC in fMP4, MP4, MOV and MKV, MKV with FLAC, PCM and Opus as well,
+  WebM with two synthetic Opus tracks, each read by ffprobe and decoded
+  by ffmpeg; a recording through the real engine into MKV keeps 2, 1
+  and 6 channels. Commits `82916bf`, `1ef0a12`, `d929055`, `79112e5`,
+  `1ffee90`, `7647baf`, `4b4cdcb` (ADR-0138, proposed). Tests:
+  application 824; muxing `multitrack_layouts` 3;
+  `multitrack_layouts_recording` 2; `av_multitrack_pipeline` 4, 1
+  ignored; desktop `sound` 18; clippy clean on these files.
+  - Not verified: the Linux and macOS paths; the program pipeline's
+    refusal (read from the code); a real Record or Go Live with 7.1;
+    WebM content; MP4 and MOV at the writer only; players other than
+    ffmpeg. A track switched to a wider layout while recording takes
+    only its first channels.
+  - Owner: whether 6.1k can be ticked with these limits; a layout
+    conversion in the tap (real-time mixer). 6.1f still needs a layout
+    picker and the issue shown beside the track.
+
+#### Not done in this round
+
+- No box is ticked. The lanes report these can be: 5.7c, 6.1m, the
+  section 9 isolation item, 8.6g, 6.1g and 6.1a. The 4.9 lane leaves
+  its two items (pacing, protected content) to the lead, and 6.1k and
+  6.1q are the lead's call too.
+- Nothing was looked at on screen or run on the hardware it needs:
+  protected windows and DRM video, the bridge on real GPUs, WASAPI
+  endpoints and sessions, the replay buffer with real encoders, parity
+  on the RTX 3090 Ti.
+- Wiring left to reserved files when the lanes reported: the canvas set
+  in the pipeline and program preview; `open_with_consent` and the
+  scene effects in the program preview; one shared `StudioService` and
+  a Program view; `set_replay` in `recording.rs`; `launch_in` in
+  `program_record.rs`; screenshot, library, remux and the collection
+  library in `main.rs`; the per-destination tracks in `ProgramAudio`,
+  the fan-out and Go Live; the encode hub in `program_output.rs`.
+- Proposed `TASK.md` sub-items left to the lead: 4.6b.3 (counters and
+  bridge), 5.1b (collection switching), 8.3a and 8.3b (replay buffer
+  and its wiring), 8.7a to 8.7c (screenshot, library and remux; their
+  wiring; the replay save), and two under 7.6 (profiles and hub;
+  timestamp report).
+- Fourteen proposed ADRs wait for the owner: 0121 to 0124, 0126 to
+  0130, 0132 and 0135 to 0138; ADR-0078 and ADR-0109 were amended.
+  Reserved numbers 0125, 0131, 0133 and 0134 were not used.
+
 ### 2026-12-22 — Round 1 of the four workflows: design system, media output, capture and GPU, audio
 
 24 code agents (4 areas x 6 lanes) worked on branch `v1/waves`; the
