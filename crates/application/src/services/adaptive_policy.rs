@@ -28,7 +28,7 @@ use std::sync::Arc;
 use tracing::{info, warn};
 
 use crate::ports::preferences::AdaptivePolicyPreferences;
-use crate::ports::resources::{OutputSnapshot, ResourceSnapshot};
+use crate::ports::resources::{OutputMeters, OutputSnapshot, ResourceMonitor, ResourceSnapshot};
 use crate::ports::streaming::{DestinationStatus, LinkStatus};
 
 /// How finely the preview is drawn under the policy, finest first. The
@@ -325,6 +325,9 @@ pub struct AdaptivePolicy {
     stream_dropped: Option<u64>,
     loaded_run: u32,
     eased_run: u32,
+    /// Set when the running stream refused to be lowered: it is not asked
+    /// again until a new stream starts.
+    stream_held: bool,
 }
 
 impl AdaptivePolicy {
@@ -342,6 +345,7 @@ impl AdaptivePolicy {
             stream_dropped: None,
             loaded_run: 0,
             eased_run: 0,
+            stream_held: false,
         }
     }
 
@@ -397,13 +401,16 @@ impl AdaptivePolicy {
     pub fn observe(&mut self, reading: &LoadReading, now: OutputsNow) -> Vec<AdaptiveChange> {
         let pressure = self.pressure(reading);
         let mut changes = Vec::new();
-        if !now.streaming && self.stream_percent < 100 {
-            // The stream ended: the next one starts at its full bitrate.
-            info!(
-                from_percent = self.stream_percent,
-                "adaptive policy: the stream ended, its share is forgotten"
-            );
-            self.stream_percent = 100;
+        if !now.streaming {
+            if self.stream_percent < 100 {
+                // The stream ended: the next one starts at its full bitrate.
+                info!(
+                    from_percent = self.stream_percent,
+                    "adaptive policy: the stream ended, its share is forgotten"
+                );
+                self.stream_percent = 100;
+            }
+            self.stream_held = false;
         }
         if !self.preferences.enabled {
             self.restore_all(StepReason::PolicyChanged, now, &mut changes);
@@ -439,12 +446,20 @@ impl AdaptivePolicy {
     }
 
     /// Take back `change`, which could not be applied: the policy holds
-    /// what was in force before it.
+    /// what was in force before it. A stream that refused to be lowered is
+    /// not asked again until a new stream starts.
     pub fn undo(&mut self, change: &AdaptiveChange) {
         match *change {
             AdaptiveChange::Preview { from, .. } => self.preview = from,
-            AdaptiveChange::StreamBitrate { from_percent, .. } => {
+            AdaptiveChange::StreamBitrate {
+                from_percent,
+                to_percent,
+                ..
+            } => {
                 self.stream_percent = from_percent;
+                if to_percent < from_percent {
+                    self.stream_held = true;
+                }
             }
         }
     }
@@ -494,7 +509,9 @@ impl AdaptivePolicy {
     }
 
     fn may_lower_stream(&self, now: OutputsNow) -> bool {
-        now.streaming && (!now.recording || self.preferences.may_lower_recording)
+        now.streaming
+            && !self.stream_held
+            && (!now.recording || self.preferences.may_lower_recording)
     }
 
     fn step_down(&mut self, now: OutputsNow, changes: &mut Vec<AdaptiveChange>) {
@@ -674,7 +691,35 @@ impl AdaptiveRunner {
             "adaptive policy: preferences changed"
         );
         let changes = self.policy.set_preferences(preferences, now);
-        self.apply(changes)
+        let applied = self.apply(changes);
+        let percent = self.policy.stream_percent;
+        if now.streaming && percent < 100 {
+            // The stream stays lowered: tell it the leave in force, which a
+            // recording that joins later is held to. Nothing changes, so
+            // nothing is announced.
+            let allowed = self.policy.preferences.may_lower_recording;
+            if let Err(reason) = self.stream.set_stream_percent(percent, allowed) {
+                warn!(%reason, "adaptive policy: the stream did not take the new leave");
+            }
+        }
+        applied
+    }
+
+    /// Take one reading of `monitor`, `meters` and the stream
+    /// destinations' `streams` (empty while no stream runs), and apply
+    /// what the policy decides, as [`Self::observe`]. `monitor` must be
+    /// the policy's own: its percentages cover the time since its
+    /// previous sample, so sharing it with another sampler halves both
+    /// readings' spans.
+    pub fn sample(
+        &mut self,
+        monitor: &dyn ResourceMonitor,
+        meters: &dyn OutputMeters,
+        streams: &[DestinationStatus],
+        now: OutputsNow,
+    ) -> Vec<AdaptiveChange> {
+        let reading = LoadReading::from_samples(&monitor.sample(), &meters.sample(), streams);
+        self.observe(&reading, now)
     }
 
     fn apply(&mut self, changes: Vec<AdaptiveChange>) -> Vec<AdaptiveChange> {

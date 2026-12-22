@@ -68,6 +68,8 @@ struct FakeControls {
     recording_percent: Mutex<Vec<u8>>,
     refuse_stream: Mutex<bool>,
     announced: Mutex<Vec<AdaptiveChange>>,
+    /// The leave given with each stream share.
+    leaves: Mutex<Vec<bool>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -108,6 +110,7 @@ impl StreamRateControl for FakeControls {
             return Err("A recording shares the stream's encoder.".into());
         }
         lock(&self.stream).push(percent);
+        lock(&self.leaves).push(recording_allowed);
         if recording {
             lock(&self.recording_percent).push(percent);
         }
@@ -165,9 +168,8 @@ impl Rig {
 
     /// One reading of the fakes, as the desktop's sampler takes it.
     fn tick(&mut self, now: OutputsNow) -> Vec<AdaptiveChange> {
-        let reading =
-            LoadReading::from_samples(&self.monitor.sample(), &self.meters.sample(), &self.streams);
-        self.runner.observe(&reading, now)
+        self.runner
+            .sample(&self.monitor, &self.meters, &self.streams, now)
     }
 
     fn ticks(&mut self, count: u32, now: OutputsNow) -> Vec<AdaptiveChange> {
@@ -339,6 +341,26 @@ fn with_permission_the_stream_and_the_recording_it_shares_go_down_together() {
 }
 
 #[test]
+fn a_leave_taken_back_while_no_recording_runs_reaches_the_lowered_stream() {
+    let mut rig = Rig::new(AdaptivePolicyPreferences {
+        may_lower_recording: true,
+        ..ON
+    });
+    let streaming = OutputsNow {
+        previewing: false,
+        ..ALL
+    };
+    rig.monitor.set_cpu(99.0);
+    rig.ticks(3, streaming);
+    assert_eq!(*lock(&rig.controls.leaves), [true]);
+    let changes = rig.runner.set_preferences(ON, streaming);
+    assert_eq!(changes, Vec::<AdaptiveChange>::new(), "nothing to announce");
+    // The same share again, with the leave now in force.
+    assert_eq!(rig.controls.streams(), [85, 85]);
+    assert_eq!(*lock(&rig.controls.leaves), [true, false]);
+}
+
+#[test]
 fn when_the_load_falls_it_steps_back_up_the_last_step_first() {
     let mut rig = Rig::new(ON);
     rig.monitor.set_cpu(96.0);
@@ -492,7 +514,7 @@ fn a_higher_floor_raises_the_stream_to_it() {
 }
 
 #[test]
-fn a_step_the_encoder_refuses_is_taken_back_and_not_announced() {
+fn a_step_the_encoder_refuses_is_taken_back_and_not_asked_again_on_that_stream() {
     let mut rig = Rig::new(ON);
     let streaming = OutputsNow {
         previewing: false,
@@ -503,7 +525,12 @@ fn a_step_the_encoder_refuses_is_taken_back_and_not_announced() {
     assert_eq!(rig.ticks(3, streaming), Vec::<AdaptiveChange>::new());
     assert_eq!(rig.level(), (PreviewLevel::Full, 100));
     assert_eq!(rig.controls.announced(), Vec::<AdaptiveChange>::new());
+    // The encoder would take it now, but the stream is not asked again.
     *lock(&rig.controls.refuse_stream) = false;
+    assert_eq!(rig.ticks(30, streaming), Vec::<AdaptiveChange>::new());
+    assert_eq!(rig.controls.streams(), Vec::<u8>::new());
+    // A new stream is asked again.
+    rig.tick(OutputsNow::default());
     rig.ticks(3, streaming);
     assert_eq!(rig.level(), (PreviewLevel::Full, 85));
 }
