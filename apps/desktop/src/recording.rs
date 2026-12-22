@@ -76,6 +76,7 @@ use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
 use openrecord_application::ports::resources::OutputMeters;
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
 use openrecord_application::services::disk_space_monitor::{DiskSpaceMonitor, DiskSpaceSettings};
+use openrecord_application::services::program_canvas::FollowedProgram;
 use openrecord_application::services::program_output::ProgramOutputs;
 #[cfg(not(windows))]
 use openrecord_application::services::program_output::{
@@ -245,8 +246,10 @@ pub struct Program {
 /// The program of this system: with NVENC, the active scene of `scenes`
 /// composed on the GPU (ADR-0061 section 14) at the first enabled canvas
 /// of Settings > Video, kept in `preferences` and read at each start
-/// (ADR-0130); otherwise the primary display. Nothing is probed until the
-/// first status, start or stop.
+/// (ADR-0130); otherwise the primary display. With `followed`, the
+/// scene composed is that studio canvas's Program, its stinger played
+/// over its stinger transitions (ADR-0141), instead of the active scene.
+/// Nothing is probed until the first status, start or stop.
 #[must_use]
 pub fn program_on_canvases(
     clock: Arc<dyn MediaClock>,
@@ -254,8 +257,9 @@ pub fn program_on_canvases(
     scenes: Arc<openrecord_application::services::scene::SceneService>,
     images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     preferences: Arc<dyn PreferencesStore>,
+    followed: Option<FollowedProgram>,
 ) -> Program {
-    build_program(clock, sound, scenes, images, Some(preferences))
+    build_program(clock, sound, scenes, images, Some(preferences), followed)
 }
 
 /// [`program_on_canvases`] at the video path's own canvas, for tests.
@@ -267,10 +271,11 @@ pub fn program(
     scenes: Arc<openrecord_application::services::scene::SceneService>,
     images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
 ) -> Program {
-    build_program(clock, sound, scenes, images, None)
+    build_program(clock, sound, scenes, images, None, None)
 }
 
-/// The program, at the canvases `canvases` keep when there are some.
+/// The program, at the canvases `canvases` keep when there are some,
+/// composing the Program `followed` when there is one.
 #[cfg(windows)]
 fn build_program(
     clock: Arc<dyn MediaClock>,
@@ -278,12 +283,16 @@ fn build_program(
     scenes: Arc<openrecord_application::services::scene::SceneService>,
     images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     canvases: Option<Arc<dyn PreferencesStore>>,
+    followed: Option<FollowedProgram>,
 ) -> Program {
     let mut program =
         windows::WindowsProgram::new(windows::EncoderChoice::Auto, Some(sound), clock)
             .with_scene(windows::SceneSource { scenes, images });
     if let Some(canvases) = canvases {
         program = program.with_canvases(canvases);
+    }
+    if let Some(followed) = followed {
+        program = program.with_program(followed);
     }
     let windows = Arc::new(program);
     let outputs = Arc::new(ProgramOutputs::new(
@@ -592,6 +601,7 @@ fn build_program(
     _scenes: Arc<openrecord_application::services::scene::SceneService>,
     _images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     _canvases: Option<Arc<dyn PreferencesStore>>,
+    _followed: Option<FollowedProgram>,
 ) -> Program {
     let outputs = Arc::new(ProgramOutputs::new(
         Arc::new(Unavailable),
@@ -1365,23 +1375,33 @@ mod tests {
     }
 
     #[test]
-    fn the_program_keeps_the_preferences_its_canvases_are_read_from() {
+    fn the_program_keeps_the_preferences_and_the_studio_it_composes_from() {
         use crate::sound::{AppAudio, AudioEncoders, NoSound};
+        use openrecord_application::services::scene::SceneService;
+        use openrecord_application::services::studio::StudioService;
+        use openrecord_domain::studio::StudioCanvas;
+
         let preferences: Arc<dyn PreferencesStore> = preferences();
+        let scenes = Arc::new(SceneService::in_memory());
+        let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
         let program = program_on_canvases(
             Arc::new(openrecord_media_core::SystemMediaClock::new()),
             Arc::new(AppAudio::unavailable(
                 NoSound::NoDevices,
                 AudioEncoders::platform(),
             )),
-            Arc::new(openrecord_application::services::scene::SceneService::in_memory()),
+            scenes,
             Arc::new(openrecord_capture::ImageFileLoader::new()),
             Arc::clone(&preferences),
+            Some(FollowedProgram::new(Arc::clone(&studio), StudioCanvas::Pc)),
         );
-        // Read at each start: the program holds them, on Windows.
+        // Read at each start: the program holds them, and the studio
+        // whose Program it composes, on Windows.
         let held = if cfg!(windows) { 2 } else { 1 };
         assert_eq!(Arc::strong_count(&preferences), held);
+        assert_eq!(Arc::strong_count(&studio), held);
         drop(program);
         assert_eq!(Arc::strong_count(&preferences), 1);
+        assert_eq!(Arc::strong_count(&studio), 1);
     }
 }

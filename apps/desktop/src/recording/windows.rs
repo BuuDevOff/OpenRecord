@@ -496,8 +496,6 @@ impl WindowsProgram {
     /// studio mode puts on air is what Record and Go Live get. The scene is
     /// composed once that Program holds an item, as the active scene is
     /// without it.
-    // Used once the composition root shares the studio with the program.
-    #[cfg_attr(not(test), allow(dead_code))]
     #[must_use]
     pub fn with_program(mut self, program: FollowedProgram) -> Self {
         self.program = Some(program);

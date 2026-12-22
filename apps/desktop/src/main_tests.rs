@@ -572,6 +572,50 @@ fn the_program_view_draws_the_program_of_the_shared_studio() {
     program.stop();
 }
 
+/// Record and Go Live compose the Program of the studio the studio row
+/// drives (TASK.md 5.7b): out of studio mode each scene picked goes on
+/// air; in studio mode a pick goes to the Preview and the Program moves
+/// on Transition only. Without a shared studio there is nothing to follow.
+#[test]
+fn the_program_follows_the_studio_the_studio_row_drives() {
+    use openrecord_domain::studio::CanvasTarget;
+
+    assert!(followed_program(&UiServices::in_memory()).is_none());
+    let scenes = Arc::new(SceneService::in_memory());
+    let first = scenes.add_scene(Some("First")).unwrap();
+    let second = scenes.add_scene(Some("Second")).unwrap();
+    scenes.set_active(first).unwrap();
+    let mut services = UiServices::in_memory();
+    services.scenes.service = Arc::clone(&scenes);
+    let services = with_studio(
+        services,
+        PreviewPorts {
+            capture: None,
+            capture_unavailable: "No capture in this test.".to_owned(),
+            images: Arc::new(ImageFileLoader::new()),
+            renderer: Arc::new(openrecord_compositor::CpuPreviewRenderer::new()),
+        },
+        Arc::new(SystemMediaClock::new()),
+    );
+    let studio = Arc::clone(services.studio.service.as_ref().unwrap());
+    let followed = followed_program(&services).expect("the program follows the studio");
+    assert_eq!(followed.canvas(), StudioCanvas::Pc);
+    assert_eq!(followed.scene(), Some(first));
+
+    // What the studio row does when a scene is picked in Production.
+    studio.pick_scene(CanvasTarget::Both, second).unwrap();
+    assert_eq!(followed.scene(), Some(second), "on air out of studio mode");
+    studio.enter();
+    studio.pick_scene(CanvasTarget::Both, first).unwrap();
+    assert_eq!(
+        followed.scene(),
+        Some(second),
+        "a Preview pick stays off air"
+    );
+    studio.transition(CanvasTarget::Both).unwrap();
+    assert_eq!(followed.scene(), Some(first), "sent on air");
+}
+
 #[test]
 fn the_upload_settings_are_kept_beside_the_saved_destinations() {
     let scratch = Scratch::new("upload-settings");

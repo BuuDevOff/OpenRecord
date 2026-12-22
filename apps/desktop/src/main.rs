@@ -22,7 +22,8 @@
 //! - Share one studio over the scene service with the studio row, whose
 //!   Program view draws the PC canvas's Program through the preview's
 //!   captures, a stinger read from its folder played over its Program
-//!   changes (ADR-0194).
+//!   changes (ADR-0194). Record and Go Live compose that Program with
+//!   NVENC (TASK.md 5.7b).
 //! - Draw the active scene for the preview stage, with display capture on
 //!   Windows (Windows.Graphics.Capture, or DXGI Desktop Duplication where
 //!   the system lacks it, ADR-0140), still images, text drawn with the
@@ -107,6 +108,7 @@ use openrecord_application::services::capabilities::CapabilityService;
 use openrecord_application::services::destination_audio_sync::RoutingAwareDestinations;
 use openrecord_application::services::live::relay::UploadService;
 use openrecord_application::services::live::LiveService;
+use openrecord_application::services::program_canvas::FollowedProgram;
 use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::program_preview::{
     PreviewConfig, PreviewPorts, ProgramPreviewService,
@@ -216,6 +218,7 @@ fn main() {
         Arc::clone(&images),
         // The canvases of Settings > Video (ADR-0130), read at each start.
         Arc::clone(&services.preferences),
+        followed_program(&services),
     );
     // One valve between the recordings' writes and the space watch: a
     // write that finds the volume full gets the emergency reserve back
@@ -298,6 +301,26 @@ struct RecordControl {
     /// The free space of its space watch, `None` when the watch could not
     /// start.
     meters: Option<Arc<dyn OutputMeters>>,
+}
+
+/// The PC canvas's Program of the studio the studio row drives, for
+/// Record and Go Live to compose instead of the active scene (TASK.md
+/// 5.7b), with the PC stinger the studio's stingers read; `None` without
+/// a shared studio. Outside studio mode the row puts each scene picked
+/// on air, so the program follows the scene shown in Production.
+fn followed_program(services: &UiServices) -> Option<FollowedProgram> {
+    let studio = services.studio.shared(&services.scenes.service)?;
+    let followed = FollowedProgram::new(Arc::clone(studio), StudioCanvas::Pc);
+    if let Some(stingers) = &services.studio.stingers {
+        let canvas = followed.clone();
+        // Called under the stingers' lock: it only hands the stinger over.
+        stingers.connect(Arc::new(move |on, stinger| {
+            if on == canvas.canvas() {
+                canvas.set_stinger(stinger);
+            }
+        }));
+    }
+    Some(followed)
 }
 
 /// The Record control (ADR-0027) over `launcher`, writing into
