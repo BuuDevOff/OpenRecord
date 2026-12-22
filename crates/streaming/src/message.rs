@@ -374,6 +374,9 @@ fn parse_command(payload: &[u8]) -> Result<Command, MalformedMessage> {
 }
 
 #[cfg(test)]
+mod fuzz_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
