@@ -1,0 +1,159 @@
+//! The program canvas the app records and streams draws the sources the
+//! preview draws: a text source with the system fonts (ADR-0139) and a
+//! slideshow of a folder (ADR-0165). Composed on the CPU reference at a
+//! small size, with no capture, GPU or encoder.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use futures::executor::block_on;
+use openrecord_application::ports::capture::{VideoCaptureConfig, VideoCapturePort};
+use openrecord_application::ports::compositor::{CanvasFormat, SceneComposer};
+use openrecord_application::services::program_canvas::{
+    CanvasConfig, CanvasPorts, CanvasShown, ProgramCanvas,
+};
+use openrecord_application::services::scene::SceneService;
+use openrecord_capture::ImageFileLoader;
+use openrecord_compositor::CpuSceneCompositor;
+use openrecord_domain::source::{Slides, Slideshow, SourceKind, SourceKindTag};
+use openrecord_media_core::{ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock};
+
+use super::scene_canvas;
+
+const CANVAS: CanvasFormat = CanvasFormat {
+    width: 320,
+    height: 180,
+    pixel_format: PixelFormat::I420,
+    color_space: ColorSpace::BT709_SDR,
+};
+
+/// A folder under the system's temporary directory, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A 4 × 4 24-bit BMP of one colour.
+fn bmp(blue: u8, green: u8, red: u8) -> Vec<u8> {
+    let (width, height) = (4_u32, 4_u32);
+    let pixels = width * height * 3;
+    let mut data = Vec::new();
+    data.extend_from_slice(b"BM");
+    data.extend_from_slice(&(54 + pixels).to_le_bytes());
+    data.extend_from_slice(&[0; 4]);
+    data.extend_from_slice(&54_u32.to_le_bytes());
+    data.extend_from_slice(&40_u32.to_le_bytes());
+    data.extend_from_slice(&width.to_le_bytes());
+    data.extend_from_slice(&height.to_le_bytes());
+    data.extend_from_slice(&1_u16.to_le_bytes());
+    data.extend_from_slice(&24_u16.to_le_bytes());
+    data.extend_from_slice(&[0; 4]);
+    data.extend_from_slice(&pixels.to_le_bytes());
+    data.extend_from_slice(&[0; 16]);
+    for _ in 0..width * height {
+        data.extend_from_slice(&[blue, green, red]);
+    }
+    data
+}
+
+/// An active scene holding a text source and a slideshow of `folder`.
+fn scenes_with_text_and_slideshow(folder: &std::path::Path) -> Arc<SceneService> {
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("Canvas test")).unwrap();
+    scenes.set_active(scene).unwrap();
+    scenes
+        .add_source(scene, SourceKindTag::Text.default_kind(), None)
+        .unwrap();
+    let slideshow = Slideshow {
+        slides: Slides::Folder(folder.to_string_lossy().into_owned()),
+        ..Slideshow::default()
+    };
+    scenes
+        .add_source(scene, SourceKind::Slideshow(slideshow), None)
+        .unwrap();
+    scenes
+}
+
+fn ports() -> CanvasPorts {
+    CanvasPorts {
+        capture: None,
+        capture_unavailable: "No capture in this test.".into(),
+        images: Arc::new(ImageFileLoader::new()),
+        composer: Arc::new(|format| {
+            CpuSceneCompositor::new(format)
+                .map(|composer| Box::new(composer) as Box<dyn SceneComposer>)
+                .map_err(|error| error.to_string())
+        }),
+    }
+}
+
+const CONFIG: CanvasConfig = CanvasConfig {
+    canvas: CANVAS,
+    background: [0, 0, 0],
+};
+
+/// What `canvas` shows once its first frame is sent: the sources still
+/// opening are said not drawn from then on.
+fn shown_after_first_frame(canvas: &ProgramCanvas) -> CanvasShown {
+    let config = VideoCaptureConfig {
+        frame_rate: FrameRate::FPS_30,
+        frame_queue_capacity: 64,
+        ..VideoCaptureConfig::default()
+    };
+    let mut opened = block_on(canvas.open(&canvas.descriptor(), config)).expect("it opens");
+    opened.session.start().unwrap();
+    let first = opened
+        .frames
+        .recv_timeout(Duration::from_secs(10))
+        .expect("a first frame");
+    assert_eq!(first.frame.size(), (CANVAS.width, CANVAS.height));
+    // The text is rasterized and the slide decoded on the canvas thread:
+    // wait until both are drawn, or the frames say why not.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut shown = canvas.shown();
+    while shown.layers < 2 && Instant::now() < deadline {
+        let _ = opened.frames.recv_timeout(Duration::from_millis(100));
+        shown = canvas.shown();
+    }
+    opened.session.stop().unwrap();
+    shown
+}
+
+#[test]
+fn the_program_canvas_draws_text_and_a_slideshow_folder() {
+    let scratch = Scratch(
+        std::env::temp_dir().join(format!("openrecord-scene-canvas-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&scratch.0);
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    std::fs::write(scratch.0.join("slide 1.bmp"), bmp(255, 0, 0)).unwrap();
+    std::fs::write(scratch.0.join("slide 2.bmp"), bmp(0, 255, 0)).unwrap();
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+
+    let canvas = scene_canvas(
+        scenes_with_text_and_slideshow(&scratch.0),
+        ports(),
+        CONFIG,
+        Arc::clone(&clock),
+    );
+    let shown = shown_after_first_frame(&canvas);
+    assert_eq!(shown.not_drawn, Vec::new(), "every source is drawn");
+    assert_eq!(shown.layers, 2, "{shown:?}");
+
+    // The bare canvas, without the system fonts or the folder lister,
+    // says both are not drawn: what the app's canvas adds is what draws
+    // them.
+    let bare = ProgramCanvas::new(
+        scenes_with_text_and_slideshow(&scratch.0),
+        ports(),
+        CONFIG,
+        clock,
+    );
+    let shown = shown_after_first_frame(&bare);
+    assert_eq!(shown.layers, 0, "{shown:?}");
+    assert_eq!(shown.not_drawn.len(), 2, "{shown:?}");
+}

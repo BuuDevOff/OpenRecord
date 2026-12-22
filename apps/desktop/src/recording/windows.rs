@@ -30,7 +30,8 @@ use openrecord_application::services::program_output::{
 use openrecord_application::services::recording::RecordingError;
 use openrecord_application::services::scene::SceneService;
 use openrecord_capture::windows::WindowsCapturePort;
-use openrecord_compositor::{CpuConverter, D3d11Compositor};
+use openrecord_capture::ImageFolderLister;
+use openrecord_compositor::{CpuConverter, D3d11Compositor, SystemFontText};
 use openrecord_encoding::Rav1eBackend;
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
 use openrecord_media_core::{FrameStorage, MediaClock};
@@ -41,6 +42,8 @@ use tracing::{info, warn};
 // root feeds the camera with `camera::fed_camera`.
 #[cfg_attr(not(test), allow(dead_code))]
 pub mod camera;
+#[cfg(test)]
+mod scene_canvas_tests;
 
 use super::launch::{VideoParts, VideoSide, AUDIO_WAIT};
 use super::plan::{
@@ -239,7 +242,7 @@ fn assemble_scene(
 ) -> (Assembly, Arc<ProgramCanvas>) {
     let canvas_format = prepared.path.canvas();
     let composer_device = Arc::clone(device);
-    let canvas = Arc::new(ProgramCanvas::new(
+    let canvas = Arc::new(scene_canvas(
         Arc::clone(&scene.scenes),
         CanvasPorts {
             capture: Some(Arc::new(WindowsCapturePort::with_gpu(
@@ -273,6 +276,20 @@ fn assemble_scene(
         source: canvas.descriptor(),
     };
     (assembly, canvas)
+}
+
+/// The program canvas composing the active scene of `scenes` with
+/// `ports`, as the preview draws it: text sources with the system fonts
+/// (ADR-0139) and slideshow folders listed from the disk (ADR-0165).
+fn scene_canvas(
+    scenes: Arc<SceneService>,
+    ports: CanvasPorts,
+    config: CanvasConfig,
+    clock: Arc<dyn MediaClock>,
+) -> ProgramCanvas {
+    ProgramCanvas::new(scenes, ports, config, clock)
+        .with_text(Arc::new(SystemFontText::new()))
+        .with_image_folders(Arc::new(ImageFolderLister::new()))
 }
 
 /// The Windows [`ProgramLauncher`] Go Live streams from: the primary
