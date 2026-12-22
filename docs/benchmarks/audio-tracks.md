@@ -224,10 +224,10 @@ What this shows:
 
 ## Encoding overhead and memory per track
 
-The software encoders that exist: 16-bit PCM, 16-bit FLAC and the Media
-Foundation AAC-LC encoder (a software transform) at 160 kbit/s.
-**There is no Opus encoder in the tree** (ADR-0022 defers it), so Opus
-is not measured.
+The software encoders that existed when this ran: 16-bit PCM, 16-bit
+FLAC and the Media Foundation AAC-LC encoder (a software transform) at
+160 kbit/s. **The Opus encoder came later** (ADR-0310) and is not
+measured here.
 
 One thread per track, as a recording runs them. Each thread opens its
 encoder, feeds it 100 warm-up blocks, then, once every thread is ready,
@@ -301,7 +301,7 @@ and packets keep their capture timestamps (ADR-0020).
 
 - Real devices (no microphone or speaker stream was opened), the mixer
   thread in MMCSS "Pro Audio", and an idle machine.
-- Opus: no encoder exists in the tree. Hardware encoders. Linux and
+- Opus, whose encoder came after these runs. Hardware encoders. Linux and
   macOS (the process figures read "n/a" there).
 - The compensation delays running in the engine: the planned columns are
   computed by the planner from the engine's chain latencies.
