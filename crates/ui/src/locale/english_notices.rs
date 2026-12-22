@@ -6,6 +6,18 @@ use super::Key;
 
 /// The keys of system notifications with their English text.
 pub(super) const TABLE: &[(Key, &str)] = &[
+    // The notification centre (ADR-0206).
+    (Key::NoticeCentre, "Notifications"),
+    (Key::NoticeCentreOneNew, "Notifications, 1 new"),
+    (Key::NoticeCentreManyNew, "Notifications, {count} new"),
+    (Key::NoticeCentreOpens, "Opens the notifications of background events. {keys}."),
+    (Key::NoticeHide, "Hide"),
+    (Key::NoticeDismiss, "Dismiss"),
+    (Key::NoticeCopyDetails, "Copy details"),
+    (Key::NoticeCopied, "Copied"),
+    (Key::NoticeClearAll, "Clear all"),
+    (Key::NoticeCentreClose, "Close notifications"),
+    (Key::NoticeCentreEmpty, "Nothing new. What happens in the background shows here."),
     // What the system shows. Fixed text: no file, folder, channel or
     // window is named, as it can show on the lock screen.
     (Key::SystemNoticeReplaySaved, "Replay saved"),

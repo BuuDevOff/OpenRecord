@@ -29,10 +29,6 @@ const NOT_COVERED: &[(&str, &str)] = &[
         "the headless test harness's messages, never drawn",
     ),
     (
-        "native/notifications.rs",
-        "still English: the notification centre",
-    ),
-    (
         "probe.rs",
         "a render probe's labels and its panic text, never drawn",
     ),
@@ -291,11 +287,6 @@ const STILL_ENGLISH: &[(&str, &str, &str)] = &[
     ),
     ("views/settings/hotkeys", "Hotkeys", "Raccourcis"),
     ("views/settings/backup.rs", "settings backup", "sauvegarde"),
-    (
-        "native/notifications.rs",
-        "notification centre",
-        "centre de notifications",
-    ),
     ("views/projector", "projector windows", "projection"),
     (
         "views/production/scenes/",
@@ -356,6 +347,21 @@ fn the_general_page_names_what_is_still_in_english() {
 /// Literals that look like words but are not shown as text, with the
 /// file they are in and the reason.
 const ALLOWED: &[(&str, &str, &str)] = &[
+    (
+        "native/notifications.rs",
+        "Cmd+Shift+N",
+        "a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "native/notifications.rs",
+        "Ctrl+Shift+N",
+        "a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "native/notifications.rs",
+        "background event told outside",
+        "a log line, never shown",
+    ),
     (
         "components/text_input.rs",
         "secrets are not loaded back",

@@ -2594,6 +2594,30 @@ keys! {
     /// Words the Settings search finds the section by.
     SearchWordsUpload = "settings.search.words.upload",
 
+    // The notification centre (ADR-0206).
+    /// The title of the notification centre, and what its button is called.
+    NoticeCentre = "window.notifications.title",
+    /// What the button is called with one notification not seen yet.
+    NoticeCentreOneNew = "window.notifications.one_new",
+    /// What the button is called with `{count}` not seen yet.
+    NoticeCentreManyNew = "window.notifications.many_new",
+    /// What the button does, and its shortcut `{keys}`.
+    NoticeCentreOpens = "window.notifications.opens",
+    /// The button that hides a toast.
+    NoticeHide = "window.notifications.hide",
+    /// The button that removes a notification.
+    NoticeDismiss = "window.notifications.dismiss",
+    /// The button that copies the details of a failure.
+    NoticeCopyDetails = "window.notifications.copy_details",
+    /// The same button once they are copied.
+    NoticeCopied = "window.notifications.copied",
+    /// The button that removes every notification.
+    NoticeClearAll = "window.notifications.clear_all",
+    /// The button that closes the centre.
+    NoticeCentreClose = "window.notifications.close",
+    /// The centre with nothing in it.
+    NoticeCentreEmpty = "window.notifications.empty",
+
     // The window's tabs and the appearance's save.
     /// The Production tab.
     ShellTabProduction = "window.tab.production",

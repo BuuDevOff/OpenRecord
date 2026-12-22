@@ -69,7 +69,7 @@ const TABLE: &[(Key, &str)] = &[
     (
         Key::LanguageScope,
         "Still in English: the Destinations and Hotkeys pages, the settings backup, the \
-         notification centre, the projector windows and, in Production, the scenes and \
+         projector windows and, in Production, the scenes and \
          sources, the source inspector, studio mode, the channels, the workspace menu, \
          the mixer's effects, some controls, and the reasons and errors Open Record passes \
          on. The rest is translated.",

@@ -4,6 +4,18 @@ use super::Key;
 
 /// The keys of system notifications with their French text.
 pub(super) const TABLE: &[(Key, &str)] = &[
+    // The notification centre (ADR-0206).
+    (Key::NoticeCentre, "Notifications"),
+    (Key::NoticeCentreOneNew, "Notifications, 1 nouvelle"),
+    (Key::NoticeCentreManyNew, "Notifications, {count} nouvelles"),
+    (Key::NoticeCentreOpens, "Ouvre les notifications des événements en arrière-plan. {keys}."),
+    (Key::NoticeHide, "Masquer"),
+    (Key::NoticeDismiss, "Retirer"),
+    (Key::NoticeCopyDetails, "Copier les détails"),
+    (Key::NoticeCopied, "Copié"),
+    (Key::NoticeClearAll, "Tout retirer"),
+    (Key::NoticeCentreClose, "Fermer les notifications"),
+    (Key::NoticeCentreEmpty, "Rien de nouveau. Ce qui se passe en arrière-plan s’affiche ici."),
     (Key::SystemNoticeReplaySaved, "Replay enregistré"),
     (
         Key::SystemNoticeReplaySavedBody,
@@ -68,4 +80,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
 
 /// The keys spelled as in English.
 #[cfg(test)]
-pub(super) const SAME_AS_ENGLISH: &[Key] = &[Key::GeneralNotifications];
+pub(super) const SAME_AS_ENGLISH: &[Key] = &[
+    Key::NoticeCentre,
+    Key::GeneralNotifications];

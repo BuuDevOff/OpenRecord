@@ -93,7 +93,7 @@ const TABLE: &[(Key, &str)] = &[
     (
         Key::LanguageScope,
         "Encore en anglais\u{a0}: les pages Destinations et Raccourcis, la sauvegarde \
-         des paramètres, le centre de notifications, les fenêtres de projection et, \
+         des paramètres, les fenêtres de projection et, \
          dans Production, les scènes et les sources, l’inspecteur de source, le mode \
          studio, les chaînes, le menu de l’espace de travail, les effets de la table de \
          mixage, quelques commandes, ainsi que les motifs et les erreurs qu’Open Record \

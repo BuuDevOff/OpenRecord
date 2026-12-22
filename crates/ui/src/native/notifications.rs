@@ -34,7 +34,7 @@ use openrecord_application::ports::streaming::StreamStatusPort;
 use super::clipboard::copy_text;
 use super::system_notices::{BackgroundEvent, Outside, Told};
 use crate::components::{button, focus_ring, glass_panel, icon, icon_button, ButtonKind, IconName};
-use crate::locale;
+use crate::locale::{self, fill, text, Key};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px, radius, spacing};
@@ -678,13 +678,23 @@ pub(crate) fn centre_button(
 ) -> impl IntoElement {
     let state = notifications.read(cx);
     let unseen = state.centre.unseen();
+    let language = locale::language(cx);
     let label: SharedString = match unseen {
-        0 => "Notifications".into(),
-        1 => "Notifications, 1 new".into(),
-        n => format!("Notifications, {n} new").into(),
+        0 => text(Key::NoticeCentre, language).into(),
+        1 => text(Key::NoticeCentreOneNew, language).into(),
+        n => fill(
+            Key::NoticeCentreManyNew,
+            language,
+            &[("count", &n.to_string())],
+        )
+        .into(),
     };
-    let description: SharedString =
-        format!("Opens the notifications of background events. {SHORTCUT_LABEL}.").into();
+    let description: SharedString = fill(
+        Key::NoticeCentreOpens,
+        language,
+        &[("keys", SHORTCUT_LABEL)],
+    )
+    .into();
     let entity = notifications.clone();
     div()
         .relative()
@@ -803,7 +813,12 @@ fn card(
         NotificationTone::Warning => palette.shared.meter_warn,
         NotificationTone::Failure => palette.error_text,
     };
-    let close_label: SharedString = if toast { "Hide" } else { "Dismiss" }.into();
+    let language = locale::language(cx);
+    let close_label = if toast {
+        Key::NoticeHide
+    } else {
+        Key::NoticeDismiss
+    };
     let close = reachable(
         icon_button(
             (if toast { "toast-close" } else { "note-dismiss" }, id),
@@ -811,7 +826,7 @@ fn card(
             false,
             palette,
         )
-        .aria_label(close_label)
+        .aria_label(text(close_label, language))
         .debug_selector(move || if toast { "toast-close" } else { "note-dismiss" }.to_owned()),
         &stops.close,
         palette,
@@ -826,14 +841,14 @@ fn card(
     }));
     let copy = posted.notification.details.as_ref().map(|_| {
         let label = if posted.copied {
-            "Copied"
+            Key::NoticeCopied
         } else {
-            "Copy details"
+            Key::NoticeCopyDetails
         };
         reachable(
             button(
                 (if toast { "toast-copy" } else { "note-copy" }, id),
-                label,
+                text(label, language),
                 ButtonKind::Quiet,
                 false,
                 palette,
@@ -896,11 +911,13 @@ impl Notifications {
             cards.push(card.into_any_element());
         }
         let empty = cards.is_empty();
+        let language = locale::language(cx);
+        let title = text(Key::NoticeCentre, language);
         glass_panel(palette)
             .id("notification-centre")
             .debug_selector(|| "notification-centre".to_owned())
             .role(Role::Dialog)
-            .aria_label("Notifications")
+            .aria_label(title)
             .occlude()
             // Escape anywhere in the panel closes it.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -920,7 +937,7 @@ impl Notifications {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_size(px(font_size::TITLE)).child("Notifications"))
+                    .child(div().text_size(px(font_size::TITLE)).child(title))
                     .child(
                         div()
                             .flex()
@@ -930,7 +947,7 @@ impl Notifications {
                                     reachable(
                                         button(
                                             "notifications-clear",
-                                            "Clear all",
+                                            text(Key::NoticeClearAll, language),
                                             ButtonKind::Quiet,
                                             false,
                                             palette,
@@ -952,7 +969,7 @@ impl Notifications {
                                         false,
                                         palette,
                                     )
-                                    .aria_label("Close notifications")
+                                    .aria_label(text(Key::NoticeCentreClose, language))
                                     .debug_selector(|| "notifications-close".to_owned()),
                                     &self.close_stop,
                                     palette,
@@ -968,7 +985,7 @@ impl Notifications {
                 this.child(
                     div()
                         .text_color(palette.text_muted)
-                        .child("Nothing new. What happens in the background shows here."),
+                        .child(text(Key::NoticeCentreEmpty, language)),
                 )
             })
             .children(cards)
