@@ -201,6 +201,7 @@ supersede an earlier one; we never edit history.
 | [0263](0263-saved-encoder-settings-reach-record-and-go-live.md) | Saved encoder settings reach Record and Go Live | proposed |
 | [0264](0264-classic-mp4-and-mov-recordings-finished-in-place.md) | Classic MP4 and MOV recordings, finished in place | proposed |
 | [0265](0265-crash-logs-safe-mode-and-graceful-exit-in-the-app.md) | Crash logs, safe mode and the graceful exit in the app | proposed |
+| [0266](0266-adaptive-policy-and-idle-release-in-the-app.md) | The adaptive resource policy and idle release in the app | proposed |
 | [0267](0267-stats-panel-fed-in-the-app.md) | The Stats panel fed by the app's own producers | proposed |
 | [0269](0269-plugin-processes-in-a-job-object.md) | Plugin processes in a job object, with their limits and only their pipes | proposed |
 | [0271](0271-camera-and-capture-card-capture-sessions.md) | Camera and capture card capture sessions, shared by every view | proposed |
