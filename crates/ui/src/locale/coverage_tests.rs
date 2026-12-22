@@ -1,66 +1,372 @@
-//! The views moved onto the catalog say nothing that bypasses it
-//! (ADR-0118, ADR-0158): a check over the text of their sources.
+//! The views say nothing that bypasses the catalog (ADR-0118, ADR-0158,
+//! ADR-0207): a check over the text of their sources.
 //!
-//! Every string literal of a covered file, outside its tests and its
-//! comments, is read. A literal that looks like words a person reads (a
-//! capital letter first, or a space between letters) fails the test,
-//! unless the allowlist below names it with the reason it is not
-//! user-facing. Identifiers such as `settings-rail` or `{}` patterns
-//! pass. A covered folder is walked, so a file added to it later is
-//! checked too.
+//! Every `.rs` file of `crates/ui/src` is read, outside the catalog's own
+//! folder, the test files and the files [`NOT_COVERED`] names: a file
+//! added later is covered from its first line. Every string literal of a
+//! covered file, outside its tests and its comments, is read. A literal
+//! that looks like words a person reads (a capital letter first, or a
+//! space between letters) fails the test, unless the allowlist below
+//! names it with the reason it is not user-facing. Identifiers such as
+//! `settings-rail` or `{}` patterns pass.
 
 use std::path::{Path, PathBuf};
 
-/// Folders and files of `crates/ui/src` whose views are on the catalog.
-/// A folder covers every `.rs` file under it.
-const COVERED: &[&str] = &[
-    "views/production/live.rs",
-    "views/production/stream_health.rs",
-    "views/production/stream_status.rs",
-    "views/settings/accounts.rs",
-    "views/settings/audio_settings.rs",
-    "views/settings/category.rs",
-    "views/settings/info_pages.rs",
-    "views/settings/language.rs",
-    "views/settings/page.rs",
-    "views/settings/rail.rs",
-    "views/settings/search.rs",
-    "views/settings/search_bar.rs",
-    "views/settings/service_notice.rs",
-    "views/settings/recording.rs",
-    "views/settings/recording",
-    "views/settings/recording_names.rs",
-    "views/settings/recording_space.rs",
-    "views/settings/status_pages.rs",
-    "views/settings/updates.rs",
-    "views/settings/video.rs",
-    "views/settings/video",
-    "views/settings/virtual_camera.rs",
-    "views/update.rs",
-    "views/routing_matrix",
-    "views/routing_modes",
-    "views/production/mixer/dock.rs",
-    "views/production/mixer/draw.rs",
-    "views/production/mixer/fader.rs",
-    "views/production/mixer/label.rs",
-    "views/production/mixer/meter.rs",
-    "views/production/mixer/mod.rs",
-    "views/production/mixer/monitor.rs",
-    "views/production/mixer/pan.rs",
-    "views/production/mixer/panel.rs",
-    "views/production/mixer/routes.rs",
-    "views/production/mixer/rows.rs",
-    "views/production/mixer/rows",
-    "views/production/mixer/trim.rs",
-    "views/production/mixer/patchbay",
-];
+/// The folder of the catalog itself, whose tables are the text.
+const CATALOG: &str = "locale/";
 
-/// Files under a covered folder that are not covered, with the reason.
-const NOT_COVERED: &[(&str, &str)] = &[];
+/// Files of `crates/ui/src` not covered yet, with the reason: the views
+/// still in English, and the files whose text is never drawn. A file
+/// listed here must still hold text that looks like words, so a file
+/// moved onto the catalog leaves the list, and the list only shrinks.
+const NOT_COVERED: &[(&str, &str)] = &[
+    (
+        "app.rs",
+        "still English: the window title and a startup notice",
+    ),
+    (
+        "components/headless.rs",
+        "the headless test harness's messages, never drawn",
+    ),
+    ("components/menu.rs", "still English: a shared control"),
+    (
+        "components/text_input.rs",
+        "still English: a shared control",
+    ),
+    (
+        "components/text_input/buffer.rs",
+        "still English: a shared control",
+    ),
+    ("exposure.rs", "still English"),
+    (
+        "native/notifications.rs",
+        "still English: the notification centre",
+    ),
+    ("preview_quality.rs", "still English"),
+    (
+        "probe.rs",
+        "a render probe's labels and its panic text, never drawn",
+    ),
+    (
+        "services.rs",
+        "still English: the reasons a service is not in this build",
+    ),
+    ("theme.rs", "still English: the theme and backdrop names"),
+    (
+        "tokens/contrast.rs",
+        "the contrast audit's report, read in tests, never drawn",
+    ),
+    (
+        "views/a11y_audit.rs",
+        "the accessibility audit's role names and findings, read in tests, never drawn",
+    ),
+    ("views/marketplace.rs", "still English"),
+    (
+        "views/production/actions.rs",
+        "still English: a part of Production",
+    ),
+    (
+        "views/production/camera_setup.rs",
+        "still English: a part of Production",
+    ),
+    (
+        "views/production/capture.rs",
+        "still English: a part of Production",
+    ),
+    (
+        "views/production/channels.rs",
+        "still English: a part of Production",
+    ),
+    (
+        "views/production/controls.rs",
+        "still English: a part of Production",
+    ),
+    (
+        "views/production/demo.rs",
+        "sample names of the demo layout, kept as written",
+    ),
+    (
+        "views/production/drawers.rs",
+        "still English: a part of Production",
+    ),
+    (
+        "views/production/hotkeys.rs",
+        "still English: a part of Production",
+    ),
+    (
+        "views/production/hotkeys/custom.rs",
+        "still English: a part of Production",
+    ),
+    (
+        "views/production/inspector/draw.rs",
+        "still English: the source inspector",
+    ),
+    (
+        "views/production/inspector/mod.rs",
+        "still English: the source inspector",
+    ),
+    (
+        "views/production/inspector/model.rs",
+        "the chroma swatch names, drawn by inspector/draw.rs, still English",
+    ),
+    (
+        "views/production/inspector/status.rs",
+        "still English: the source inspector",
+    ),
+    (
+        "views/production/media_fakes.rs",
+        "test doubles of the media ports, never drawn",
+    ),
+    (
+        "views/production/mixer/draw_effects.rs",
+        "still English: the mixer's effect editors (audio lane)",
+    ),
+    (
+        "views/production/mixer/editor.rs",
+        "still English: the mixer's effect editors (audio lane)",
+    ),
+    (
+        "views/production/mixer/effects.rs",
+        "still English: the mixer's effect editors (audio lane)",
+    ),
+    (
+        "views/production/mixer/preset_files.rs",
+        "still English: the mixer's preset files (audio lane)",
+    ),
+    (
+        "views/production/mod.rs",
+        "still English: a part of Production",
+    ),
+    (
+        "views/production/readout.rs",
+        "still English: a part of Production",
+    ),
+    (
+        "views/production/scenes/demo.rs",
+        "sample names of the demo scenes, kept as written",
+    ),
+    (
+        "views/production/scenes/display_picker/draw.rs",
+        "still English: the scenes rail and the source settings",
+    ),
+    (
+        "views/production/scenes/display_picker/mod.rs",
+        "still English: the scenes rail and the source settings",
+    ),
+    (
+        "views/production/scenes/display_picker/model.rs",
+        "still English: the scenes rail and the source settings",
+    ),
+    (
+        "views/production/scenes/keys.rs",
+        "still English: the scenes rail and the source settings",
+    ),
+    (
+        "views/production/scenes/menus.rs",
+        "still English: the scenes rail and the source settings",
+    ),
+    (
+        "views/production/scenes/mod.rs",
+        "still English: the scenes rail and the source settings",
+    ),
+    (
+        "views/production/scenes/scene_list.rs",
+        "still English: the scenes rail and the source settings",
+    ),
+    (
+        "views/production/scenes/source_settings.rs",
+        "still English: the scenes rail and the source settings",
+    ),
+    (
+        "views/production/scenes/source_status.rs",
+        "still English: the scenes rail and the source settings",
+    ),
+    (
+        "views/production/scenes/source_tree.rs",
+        "still English: the scenes rail and the source settings",
+    ),
+    (
+        "views/production/scenes/video_file_settings.rs",
+        "still English: the scenes rail and the source settings",
+    ),
+    (
+        "views/production/stage/mod.rs",
+        "still English: a part of Production",
+    ),
+    (
+        "views/production/studio.rs",
+        "still English: a part of Production",
+    ),
+    (
+        "views/production/studio/program_view.rs",
+        "still English: a part of Production",
+    ),
+    (
+        "views/production/transport.rs",
+        "still English: a part of Production",
+    ),
+    (
+        "views/production/workspace/buttons.rs",
+        "still English: the workspace menu and its states",
+    ),
+    (
+        "views/production/workspace/menu.rs",
+        "still English: the workspace menu and its states",
+    ),
+    (
+        "views/production/workspace/mod.rs",
+        "still English: the workspace menu and its states",
+    ),
+    (
+        "views/production/workspace/state.rs",
+        "still English: the workspace menu and its states",
+    ),
+    ("views/projector.rs", "still English"),
+    ("views/projector/windows.rs", "still English"),
+    (
+        "views/settings/appearance.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/audio_devices.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/backup.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/debug_start.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/destinations/catalog.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/destinations/demo.rs",
+        "sample names of the demo destinations, kept as written",
+    ),
+    (
+        "views/settings/destinations/form.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/destinations/form_view.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/destinations/list.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/destinations/mod.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/destinations/picker.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/destinations/stream_metadata.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/destinations/stream_profile.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/destinations/tests_background.rs",
+        "test doubles of the destinations, never drawn",
+    ),
+    (
+        "views/settings/hotkeys.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/hotkeys/editor.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/recording_selection.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/system_report.rs",
+        "still English: a Settings page or its parts",
+    ),
+    (
+        "views/settings/test_catalog.rs",
+        "a test catalog of destinations, never drawn",
+    ),
+    ("views/shell.rs", "still English"),
+    ("views/shell/display_settings.rs", "still English"),
+    ("views/title_bar.rs", "still English"),
+];
 
 /// Literals that look like words but are not shown as text, with the
 /// file they are in and the reason.
 const ALLOWED: &[(&str, &str, &str)] = &[
+    (
+        "views/production/indicators/mod.rs",
+        "CPU",
+        "an acronym French writes the same, the caption of a busy engine",
+    ),
+    (
+        "views/production/indicators/mod.rs",
+        "GPU",
+        "an acronym French writes the same, the caption of a busy engine",
+    ),
+    (
+        "views/production/indicators/mod.rs",
+        "VRAM",
+        "an acronym French writes the same, the caption of a memory reading",
+    ),
+    (
+        "views/production/indicators/mod.rs",
+        "RAM",
+        "an acronym French writes the same, the caption of a memory reading",
+    ),
+    (
+        "views/production/library/model.rs",
+        "MP4",
+        "a format name, the same in every language",
+    ),
+    (
+        "views/production/library/model.rs",
+        "Matroska",
+        "a format name, the same in every language",
+    ),
+    (
+        "views/production/scenes/slideshow_settings.rs",
+        "2 s",
+        "a duration in unit symbols, written the same in English and French",
+    ),
+    (
+        "views/production/scenes/slideshow_settings.rs",
+        "3 s",
+        "a duration in unit symbols, written the same in English and French",
+    ),
+    (
+        "views/production/scenes/slideshow_settings.rs",
+        "5 s",
+        "a duration in unit symbols, written the same in English and French",
+    ),
+    (
+        "views/production/scenes/slideshow_settings.rs",
+        "10 s",
+        "a duration in unit symbols, written the same in English and French",
+    ),
+    (
+        "views/production/scenes/slideshow_settings.rs",
+        "30 s",
+        "a duration in unit symbols, written the same in English and French",
+    ),
+    (
+        "views/production/scenes/slideshow_settings.rs",
+        "1 min",
+        "a duration in unit symbols, written the same in English and French",
+    ),
     (
         "views/production/live.rs",
         "go live: the start or stop did not complete",
@@ -516,20 +822,12 @@ pub(super) fn looks_like_words(text: &str) -> bool {
     bare.chars().any(char::is_alphabetic) && bare.chars().any(char::is_whitespace)
 }
 
-/// The `.rs` files of `crates/ui/src/<covered>`, sorted, as paths
-/// relative to `crates/ui/src` with forward slashes.
-fn covered_files() -> Vec<String> {
+/// Every `.rs` file of `crates/ui/src`, sorted, as paths relative to
+/// `crates/ui/src` with forward slashes.
+fn source_files() -> Vec<String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
-    for covered in COVERED {
-        let path = root.join(covered);
-        assert!(path.exists(), "{covered} is listed but not there");
-        if path.is_dir() {
-            walk(&path, &mut files);
-        } else {
-            files.push(path);
-        }
-    }
+    walk(&root, &mut files);
     let mut names: Vec<String> = files
         .iter()
         .map(|path| {
@@ -538,12 +836,27 @@ fn covered_files() -> Vec<String> {
                 .to_string_lossy()
                 .replace('\\', "/")
         })
-        .filter(|name| !name.ends_with("_tests.rs") && !name.ends_with("/tests.rs"))
-        .filter(|name| NOT_COVERED.iter().all(|(file, _)| file != name))
         .collect();
     names.sort();
-    names.dedup();
     names
+}
+
+/// Whether the file `name` of `crates/ui/src` is checked: anything but
+/// the catalog, a test file, or a file [`NOT_COVERED`] names.
+fn is_covered(name: &str) -> bool {
+    !name.starts_with(CATALOG)
+        && !name.ends_with("_tests.rs")
+        && !name.ends_with("/tests.rs")
+        && name != "tests.rs"
+        && NOT_COVERED.iter().all(|(file, _)| *file != name)
+}
+
+/// The covered `.rs` files of `crates/ui/src`, sorted.
+fn covered_files() -> Vec<String> {
+    source_files()
+        .into_iter()
+        .filter(|name| is_covered(name))
+        .collect()
 }
 
 /// Every `.rs` file under `dir`.
@@ -591,8 +904,21 @@ fn no_visible_string_of_a_covered_view_bypasses_the_catalog() {
     for ((file, text, _), used) in ALLOWED.iter().zip(used) {
         assert!(used, "{file}: {text:?} is allowed but no longer there");
     }
+}
+
+#[test]
+fn every_file_left_out_still_holds_text_and_says_why() {
+    let files = source_files();
     for (file, reason) in NOT_COVERED {
-        assert!(!reason.is_empty(), "{file}");
+        assert!(!reason.is_empty(), "{file}: say why it is left out");
+        assert!(
+            files.iter().any(|name| name == file),
+            "{file} is left out but not there"
+        );
+        assert!(
+            !wordy(file).is_empty(),
+            "{file} holds no text any more: remove it from NOT_COVERED"
+        );
     }
 }
 
@@ -663,9 +989,23 @@ fn the_scan_finds_a_planted_string_and_skips_what_is_not_text() {
 }
 
 #[test]
-fn every_covered_file_is_read() {
+fn every_file_is_covered_by_default() {
     let files = covered_files();
-    assert!(files.contains(&"views/settings/accounts.rs".to_owned()));
-    assert!(files.contains(&"views/settings/recording/output.rs".to_owned()));
+    for covered in [
+        "views/settings/accounts.rs",
+        "views/settings/recording/output.rs",
+        "views/recovery/model.rs",
+        "views/production/library/model.rs",
+        "views/production/indicators/mod.rs",
+        "views/production/scenes/collections.rs",
+    ] {
+        assert!(files.contains(&covered.to_owned()), "{covered}");
+    }
     assert!(!files.iter().any(|file| file.ends_with("_tests.rs")));
+    assert!(!files.iter().any(|file| file.starts_with(CATALOG)));
+    assert!(
+        is_covered("views/a_view_added_later.rs"),
+        "a new file is covered without being listed"
+    );
+    assert!(!is_covered("views/settings/backup.rs"));
 }
