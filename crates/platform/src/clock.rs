@@ -1,7 +1,10 @@
-//! The date and time recordings are named after (ADR-0027).
+//! The date and time recordings are named after (ADR-0027), and the
+//! time zone chat timestamps are drawn in (ADR-0255).
 //!
-//! On Windows, [`local_time`] is the system's local time (`GetLocalTime`).
-//! Elsewhere no time zone is read yet, so it is UTC; recording is not
+//! On Windows, [`local_time`] is the system's local time (`GetLocalTime`)
+//! and [`utc_offset_minutes`] the system time zone's offset at a given
+//! instant (`SystemTimeToTzSpecificLocalTime`). Elsewhere no time zone is
+//! read yet: the time is UTC and the offset unknown; recording is not
 //! available on those systems so far, and this path has not been run.
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -25,6 +28,23 @@ pub fn local_time() -> LocalTime {
     #[cfg(not(windows))]
     {
         utc_time(SystemTime::now())
+    }
+}
+
+/// Minutes east of UTC of the system time zone at `unix_millis`
+/// milliseconds after the Unix epoch, daylight saving time included;
+/// `None` when the time zone is not known (outside Windows, or an instant
+/// Windows cannot convert).
+#[must_use]
+pub fn utc_offset_minutes(unix_millis: i64) -> Option<i32> {
+    #[cfg(windows)]
+    {
+        win32::utc_offset_minutes(unix_millis)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = unix_millis;
+        None
     }
 }
 
@@ -124,5 +144,32 @@ mod tests {
             now.hour < 24 && now.minute < 60 && now.second < 60,
             "{now:?}"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_offset_is_a_real_time_zone_and_matches_the_local_time() {
+        let before = SystemTime::now();
+        let local = local_time();
+        let millis = before.duration_since(UNIX_EPOCH).map_or(0, |since| {
+            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+        });
+        let offset = utc_offset_minutes(millis).expect("Windows knows its time zone");
+        // Real offsets run from UTC-12:00 to UTC+14:00.
+        assert!((-12 * 60..=14 * 60).contains(&offset), "{offset}");
+        // UTC moved by the offset is the wall clock read just after, to
+        // the minute (a minute may turn between the two reads).
+        let shifted = utc_time(
+            before + Duration::from_secs(u64::try_from(offset.rem_euclid(24 * 60)).unwrap() * 60),
+        );
+        let minutes = |t: &LocalTime| i32::from(t.hour) * 60 + i32::from(t.minute);
+        let gap = (minutes(&local) - minutes(&shifted)).rem_euclid(24 * 60);
+        assert!(gap <= 1, "local {local:?}, shifted {shifted:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_instant_windows_cannot_convert_has_no_offset() {
+        assert_eq!(utc_offset_minutes(i64::MIN), None);
     }
 }

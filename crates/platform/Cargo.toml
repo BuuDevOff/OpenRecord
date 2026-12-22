@@ -26,7 +26,8 @@ tracing.workspace = true
 # the bin's settings, read before a delete so none is for good (ADR-0241).
 # WinRT toasts, their XML and the process's app user model id for system
 # notifications (ADR-0247). Global hotkeys registered for a thread's
-# message queue (ADR-0248).
+# message queue (ADR-0248). The system time zone's offset at an instant,
+# for chat timestamps (ADR-0255).
 windows = { version = "0.101", features = [
     "Data_Xml_Dom",
     "UI_Notifications",
@@ -45,6 +46,7 @@ windows = { version = "0.101", features = [
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_UI_Accessibility",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
