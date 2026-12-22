@@ -649,6 +649,40 @@ fn codec_name(codec: AudioCodec) -> &'static str {
     }
 }
 
+/// The payloads of the boxes of type `kind` directly in `boxes`.
+fn boxes(mut boxes: &[u8], kind: [u8; 4]) -> Vec<&[u8]> {
+    let mut found = Vec::new();
+    while !boxes.is_empty() {
+        let size = u32::from_be_bytes(boxes[..4].try_into().unwrap());
+        // 1: the size follows the type, in 64 bits.
+        let (header, size) = match size {
+            1 => {
+                let large = u64::from_be_bytes(boxes[8..16].try_into().unwrap());
+                (16, usize::try_from(large).unwrap())
+            }
+            size => (8, usize::try_from(size).unwrap()),
+        };
+        if boxes[4..8] == kind {
+            found.push(&boxes[header..size]);
+        }
+        boxes = &boxes[size..];
+    }
+    found
+}
+
+/// The user data `name` (`moov`/`trak`/`udta`/`name`) of every track of an
+/// MP4 or QuickTime file, in file order.
+fn user_data_names(file: &[u8]) -> Vec<Option<String>> {
+    boxes(boxes(file, *b"moov")[0], *b"trak")
+        .into_iter()
+        .map(|trak| {
+            let udta = *boxes(trak, *b"udta").first()?;
+            let name = *boxes(udta, *b"name").first()?;
+            Some(String::from_utf8(name.to_vec()).expect("UTF-8 name"))
+        })
+        .collect()
+}
+
 /// ffprobe and ffmpeg read `audio` back from `path`, in order after the
 /// video.
 fn check_file(label: &str, container: Container, path: &Path, audio: &[Audio]) {
@@ -656,6 +690,11 @@ fn check_file(label: &str, container: Container, path: &Path, audio: &[Audio]) {
     assert_eq!(streams.len(), 1 + audio.len(), "{label}: {streams:?}");
     assert_eq!(streams[0]["codec_name"], "av1", "{label}");
     let matroska = matches!(container, Container::Mkv | Container::WebM);
+    let names = if matroska {
+        Vec::new()
+    } else {
+        user_data_names(&std::fs::read(path).unwrap())
+    };
     for (index, (stream, expected)) in streams[1..].iter().zip(audio).enumerate() {
         let track = &expected.track;
         let layout = stream["channel_layout"].as_str().unwrap_or("");
@@ -683,7 +722,8 @@ fn check_file(label: &str, container: Container, path: &Path, audio: &[Audio]) {
         // Matroska names a track with its Name element (ffmpeg's title);
         // MP4 and QuickTime with the handler name and again with the
         // track's user data `name`, as FFmpeg writes a stream's title, so
-        // an editor that reads either finds it.
+        // an editor that reads either finds it. The user data is read from
+        // the file itself: ffprobe 8.0 does not show it.
         if matroska {
             assert_eq!(stream["tags"]["title"], track.name.as_str(), "{label}");
         } else {
@@ -692,7 +732,12 @@ fn check_file(label: &str, container: Container, path: &Path, audio: &[Audio]) {
                 track.name.as_str(),
                 "{label}"
             );
-            assert_eq!(stream["tags"]["name"], track.name.as_str(), "{label}");
+            assert_eq!(names[1 + index].as_deref(), Some(&*track.name), "{label}");
+            let shown = &stream["tags"]["name"];
+            assert!(
+                shown.is_null() || shown == track.name.as_str(),
+                "{label}: {stream}"
+            );
         }
         let language = std::str::from_utf8(&track.language).unwrap();
         if language != "und" {
