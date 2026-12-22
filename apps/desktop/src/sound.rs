@@ -65,6 +65,8 @@ use openrecord_media_core::{ChannelLayout, MediaClock};
 use openrecord_ui::UiServices;
 use tracing::{info, warn};
 
+use crate::opus_outputs::OpusOutputs;
+
 /// Why a recording has no sound. Each sentence is shown on the status
 /// line while the recording runs, in place of the file name, so it stays
 /// within the line's 58 characters.
@@ -218,6 +220,8 @@ pub struct AppAudio {
     starter: Mutex<Option<JoinHandle<()>>>,
     routing: Option<Arc<AudioRoutingService>>,
     encoders: AudioEncoders,
+    /// The destinations streamed in Opus (ADR-0312); none by default.
+    opus: Option<OpusOutputs>,
     hub: Arc<AudioEncodeHub>,
     /// Engine blocks a recording's gate may hold per track; `None` keeps
     /// the plan's default.
@@ -369,6 +373,7 @@ impl AppAudio {
             routing,
             hub: Arc::new(AudioEncodeHub::new(Arc::clone(&encoders.port))),
             encoders,
+            opus: None,
             hold_blocks: None,
             max_taps,
             playback,
@@ -387,6 +392,7 @@ impl AppAudio {
             routing: None,
             hub: Arc::new(AudioEncodeHub::new(Arc::clone(&encoders.port))),
             encoders,
+            opus: None,
             hold_blocks: None,
             max_taps: AudioEngineConfig::default().max_taps,
             playback: Arc::new(NoPlaybackDevices),
@@ -406,6 +412,7 @@ impl AppAudio {
             routing: None,
             hub: Arc::new(AudioEncodeHub::new(Arc::clone(&encoders.port))),
             encoders,
+            opus: None,
             hold_blocks: None,
             max_taps: AudioEngineConfig::default().max_taps,
             playback: Arc::new(NoPlaybackDevices),
@@ -436,6 +443,13 @@ impl AppAudio {
         services.playback_devices = self.playback_devices();
         services.audio_devices = self.device_settings();
         services.audio_inputs = Arc::clone(&self.inputs);
+    }
+
+    /// Stream the destinations of `opus` in Opus (ADR-0312).
+    #[must_use]
+    pub fn with_opus(mut self, opus: OpusOutputs) -> Self {
+        self.opus = Some(opus);
+        self
     }
 
     /// Let a recording's gate hold up to `blocks` engine blocks per track
@@ -606,8 +620,12 @@ impl AppAudio {
             // encoded once, while the plan fits the engine's taps; past
             // them every destination streams the streaming mix.
             let mut with_mixes = plan.clone();
-            let routed = add_stream_outputs(&mut with_mixes, &routing);
+            let mut routed = add_stream_outputs(&mut with_mixes, &routing);
             if with_mixes.tracks.len() <= self.max_taps {
+                if let Some(opus) = &self.opus {
+                    let port = self.encoders.port.as_ref();
+                    opus.add(&mut with_mixes, &mut routed, port, self.max_taps);
+                }
                 plan = with_mixes;
                 (routed.streaming, Some(routed))
             } else {
@@ -858,6 +876,9 @@ fn start_engine(
 #[cfg(test)]
 #[path = "sound_monitor_tests.rs"]
 mod monitor_tests;
+#[cfg(test)]
+#[path = "sound_opus_tests.rs"]
+mod opus_tests;
 
 #[cfg(test)]
 #[path = "sound_devices_tests.rs"]

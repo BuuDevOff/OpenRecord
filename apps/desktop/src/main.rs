@@ -117,6 +117,7 @@ mod instant_delay;
 mod lifecycle;
 mod media;
 mod notices;
+mod opus_outputs;
 mod plugin_pictures;
 mod plugins;
 mod preview;
@@ -187,7 +188,7 @@ use openrecord_storage::{
     JsonUploadSettingsStore, OsCredentialStore, AUDIO_ROUTING_FILE, REMOVED_DESTINATIONS_FILE,
     UPLOAD_SETTINGS_FILE,
 };
-use openrecord_streaming::{RtmpConfig, RtmpTransport};
+use openrecord_streaming::StreamTransports;
 use openrecord_ui::{
     AudioServices, BackgroundEvent, NotificationInbox, Persistence, ScenePersistence,
     SceneServices, UiServices, UpdateServices,
@@ -226,7 +227,10 @@ fn main() {
     // blocks and the captured frames share one timeline (ADR-0007,
     // ADR-0022).
     let media_clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
-    let audio = Arc::new(start_audio(&media_clock, routing.clone()));
+    let audio = start_audio(&media_clock, routing.clone());
+    // WHIP destinations stream their mix in Opus (ADR-0312).
+    let destinations = Arc::clone(&services.destination_service);
+    let audio = Arc::new(audio.with_opus(opus_outputs::OpusOutputs::new(destinations)));
     // The mixer edits the routing the engine runs and shows its meters
     // (ADR-0074).
     services.audio = match routing {
@@ -522,9 +526,18 @@ fn routing_conditions(
     watch
 }
 
+/// A streaming service over every protocol a destination may use: RTMP
+/// and RTMPS (ADR-0023), SRT and WHIP (ADR-0312). Opens nothing.
+fn stream_service() -> StreamingService {
+    StreamingService::new(
+        Arc::new(StreamTransports::default()),
+        StreamingConfig::default(),
+    )
+}
+
 /// The Go Live control (ADR-0072) over the outputs of `program`: the enabled
-/// destinations of the destination service of `services`, over RTMP and
-/// RTMPS (ADR-0023). Its status per destination goes to `services` for
+/// destinations of the destination service of `services`, over
+/// [`stream_service`]. Its status per destination goes to `services` for
 /// the Channels panel and the transport bar. Before a start the upload is
 /// checked, and it streams to the relay when one is on (ADR-0179), as
 /// [`upload_service`] keeps them. Settings > Output sets the encoder
@@ -542,17 +555,11 @@ fn go_live(
     // Instant Delay on the capture's clock, dormant until a stream
     // starts with a delay set (ADR-0258).
     let delay = instant_delay::compose(services, &outputs, Arc::clone(clock), clips);
-    let rtmp = || {
-        StreamingService::new(
-            Arc::new(RtmpTransport::new(RtmpConfig::default())),
-            StreamingConfig::default(),
-        )
-    };
-    let streaming = Arc::new(rtmp());
+    let streaming = Arc::new(stream_service());
     // Each destination whose profile takes another canvas streams from
     // that canvas's pipeline, each canvas's statuses read together
     // (ADR-0276).
-    let on_canvases = recording::canvases::canvas_live(canvases, &streaming, rtmp);
+    let on_canvases = recording::canvases::canvas_live(canvases, &streaming, stream_service);
     services.stream_status = Arc::clone(&on_canvases.status);
     // The Stats panel's media figures, over these destinations, `audio`'s
     // engine, the program pipeline and those of the canvases beside it
@@ -828,7 +835,7 @@ fn init_tracing() {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("info,openrecord=debug"));
     tracing_subscriber::fmt()
-        .with_env_filter(filter)
+        .with_env_filter(without_stream_secrets(filter))
         // Under every line of every crate: keys, tokens, URL paths, the
         // user's folder and name are taken out.
         .with_writer(openrecord_telemetry::RedactedLog::new(
@@ -836,6 +843,16 @@ fn init_tracing() {
             openrecord_telemetry::Redactor::from_environment(),
         ))
         .init();
+}
+
+/// `filter` without what the SRT and WebRTC crates say (ADR-0312): the
+/// first prints handshakes, with their stream ID, and the others the
+/// addresses of both ends. The streaming adapters log what matters.
+fn without_stream_secrets(filter: EnvFilter) -> EnvFilter {
+    ["srt_protocol=off", "str0m=off", "is=off", "dimpl=off"]
+        .iter()
+        .filter_map(|directive| directive.parse().ok())
+        .fold(filter, EnvFilter::add_directive)
 }
 
 /// Replace the in-memory destination and credential ports of `services`
@@ -1373,6 +1390,9 @@ fn noting_removed_destinations(services: UiServices) -> UiServices {
 #[cfg(test)]
 #[path = "main_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "transports_tests.rs"]
+mod transports_tests;
 #[cfg(test)]
 #[path = "upload_tests.rs"]
 mod upload_tests;
