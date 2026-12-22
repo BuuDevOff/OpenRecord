@@ -90,6 +90,9 @@ and GPU, media output, audio; main gets everything".
 
 ## Round 2 of the workflows: hardware
 
+From the same entry ("Round 2 of the workflows: capture and GPU, media
+output, audio; main gets everything").
+
 - [ ] On the RTX 3090 Ti, run `d3d11_scene_filters`,
   `d3d11_preview_blend` and `d3d11_blend` (in `openrecord-compositor`):
   each passes against the CPU reference.
@@ -105,9 +108,11 @@ and GPU, media output, audio; main gets everything".
   or leaves the window out. Later, on macOS and Linux, the Screen
   Recording prompt and the ScreenCast portal picker appear.
 - [ ] Run `cargo test -p openrecord-audio-devices --test
-  wasapi_details_live -- --ignored` on real endpoints: the buffer ranges
-  look right, a USB headset's speakers and microphone share a container
-  id, and reading the range does not turn on the microphone indicator.
+  wasapi_details_live -- --ignored` on real endpoints (it starts no
+  stream). Note the buffer ranges reported, whether a USB headset's
+  speakers and microphone share a container id while onboard endpoints
+  share the computer's, and whether reading the range turns on the
+  microphone indicator.
 - [ ] Applications that play sound are listed by program with real
   sessions (`applications()`), once something in the app calls it.
 - [ ] The replay buffer fed by a real NVENC session, once the app
@@ -130,7 +135,7 @@ and GPU, media output, audio; main gets everything".
   (ADR-0060 to ADR-0065) to the one-encoder design (ADR-0090).
 - Branch protection on `main` (`TASK.md` 1.7b), the final licence
   (1.5a), and the licensing decisions of 2.4c.
-- ADR acceptance, round 2: 14 more ADRs are Proposed.
+- ADR acceptance, round 2: round 2 proposed 14 ADRs.
   - ADR-0121 Replay buffer of encoded packets, with three questions: the
     stream's audio or the recorded tracks, a replay that keeps the
     pipeline running on its own, a fixed 64 MiB cap or one that follows

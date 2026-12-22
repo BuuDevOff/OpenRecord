@@ -152,9 +152,9 @@ round 2 did.
     counts read during `wgc_gpu_live` at 3440x1440.
 - **5.7a and 5.7c, studio mode.** A `ProgramTrack` per canvas reads the
   studio service once a frame and gives no scene, the Program or a
-  transition, ending it on the frame the compositor's progress reaches
-  1. Studio transitions map onto the compositor's (a wipe goes left with
-  a 0.1 soft edge). The Production tab has a studio row above the
+  transition, ending it on the frame where the compositor's progress
+  reaches one; a studio wipe goes left with a 0.1 soft edge. The
+  Production tab has a studio row above the
   stage: the switch, a canvas choice (Both, PC, Mobile), a Preview and
   Program line per canvas, Swap and Transition, with Ctrl+Shift+S, T, X
   and K (Cmd on macOS). The canvas loops and the program preview do not
@@ -347,12 +347,10 @@ round 2 did.
   - Owner: the meter look and the stale rule. Per-strip monitoring keeps
     6.5 open; whether 6.1q closes is the lead's call.
 - **6.1y, the node editor model and a patchbay.** A model in the domain
-  with no toolkit types (camera, Bézier links, hit-testing and culling,
-  selection, snapping, alignment, a layout that always gives the same
-  result, edits as routing commands with undo, clipboard, a creation
-  menu of 14 templates, minimap, link activity) and a first patchbay
-  canvas over it: pan, zoom, snapped drags, links drawn or refused with
-  the reason, keys, minimap, and no repaint while idle. Positions and
+  with no toolkit types (camera, Bézier links, culling, selection,
+  snapping, layout, edits as routing commands with undo, clipboard, a
+  creation menu, minimap) and a first patchbay canvas over it: pan,
+  zoom, snapped drags, links drawn or refused, no repaint while idle. Positions and
   groups persist in the routing document's `EditorLayout`. The patchbay
   is not mounted in the app. Commits `94abbdf`, `f901bef`, `8b31064`,
   `8c7d9ac`, `e1ee7a9` (ADR-0135, proposed). Tests: domain
@@ -436,13 +434,9 @@ round 2 did.
   protected windows and DRM video, the bridge on real GPUs, WASAPI
   endpoints and sessions, the replay buffer with real encoders, parity
   on the RTX 3090 Ti.
-- Wiring left to reserved files when the lanes reported: the canvas set
-  in the pipeline and program preview; `open_with_consent` and the
-  scene effects in the program preview; one shared `StudioService` and
-  a Program view; `set_replay` in `recording.rs`; `launch_in` in
-  `program_record.rs`; screenshot, library, remux and the collection
-  library in `main.rs`; the per-destination tracks in `ProgramAudio`,
-  the fan-out and Go Live; the encode hub in `program_output.rs`.
+- Wiring left to reserved files (`main.rs`, `recording.rs`,
+  `program_record.rs`, `program_preview`, `program_output.rs`,
+  `sound.rs`) for every lane whose bullet says the app does not use it.
 - Proposed `TASK.md` sub-items left to the lead: 4.6b.3 (counters and
   bridge), 5.1b (collection switching), 8.3a and 8.3b (replay buffer
   and its wiring), 8.7a to 8.7c (screenshot, library and remux; their
