@@ -60,6 +60,9 @@ mod scene_canvas_tests;
 mod scene_inputs_tests;
 #[cfg(test)]
 mod scene_shape_tests;
+mod studio_canvas;
+#[cfg(test)]
+mod studio_canvas_tests;
 
 use super::launch::{VideoParts, VideoSide, AUDIO_WAIT};
 use super::plan::{
@@ -626,12 +629,18 @@ impl WindowsProgram {
         self
     }
 
+    /// The Program composed when the program starts now: that of the
+    /// studio canvas the canvas composed has the mode of (ADR-0273).
+    fn followed(&self) -> Option<FollowedProgram> {
+        studio_canvas::followed_on(self.program.as_ref(), self.canvases.as_deref())
+    }
+
     /// The scene to compose when the program starts now: with NVENC, and
-    /// an active scene that holds an item.
+    /// an active scene, or the Program followed, that holds an item.
     fn scene_in_use(&self, prepared: &Prepared) -> Option<&SceneSource> {
         prepared.device.as_ref()?;
         let scene = self.scene.as_ref()?;
-        let active = match &self.program {
+        let active = match self.followed() {
             Some(program) => program.scene()?,
             None => scene.scenes.active()?,
         };
@@ -695,6 +704,7 @@ impl WindowsProgram {
         rate: ProgramRate,
         audio: Option<ProgramAudio>,
     ) -> Result<ProgramPipeline, String> {
+        let followed = self.followed();
         let in_use = self.scene_in_use(prepared);
         *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = None;
         let (parts, shape) = match (&prepared.device, in_use) {
@@ -705,7 +715,7 @@ impl WindowsProgram {
                     prepared.display,
                     &self.clock,
                     scene,
-                    self.program.as_ref(),
+                    followed.as_ref(),
                     shape,
                 );
                 *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = Some(canvas);
