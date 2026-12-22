@@ -1,21 +1,25 @@
 //! Open Record — telemetry primitives.
 //!
 //! Structured tracing with [`tracing`]; bounded, lock-free metrics of the
-//! media pipeline ([`metrics`], [`media`]); opt-in crash reporting
-//! (Sentry, off by default) to be wired in later. All telemetry is
-//! opt-in; redaction of credentials, tokens and personal identifiers is
-//! enforced before any event is emitted, and metrics hold numbers only.
+//! media pipeline ([`metrics`], [`media`]); crash logs written by a panic
+//! hook into a bounded folder, redacted of secrets, paths and personal
+//! values ([`crash_log`], [`redact`]). Nothing here sends anything: Open
+//! Record has no telemetry endpoint (ADR-0219). Metrics hold numbers only.
 //!
 //! See `TASK.md` section 13.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod crash_log;
 pub mod media;
 pub mod metrics;
+pub mod redact;
 
+pub use crash_log::{install_panic_hook, CrashLogFolder, CrashReport};
 pub use media::{MediaMetrics, MediaMetricsSnapshot};
 pub use metrics::{Counter, Histogram, LatencySummary, RollingRate, TotalDelta};
+pub use redact::Redactor;
 
 /// Placeholder marker for the telemetry module.
 #[derive(Debug, Default)]
