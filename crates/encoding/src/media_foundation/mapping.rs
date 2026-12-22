@@ -71,6 +71,8 @@ pub const RATE_QUALITY: u32 = 3;
 pub const H264_PROFILE_HIGH: u32 = 100;
 /// `eAVEncH265VProfile_Main_420_8`.
 pub const HEVC_PROFILE_MAIN: u32 = 1;
+/// `eAVEncVP9VProfile_420_8`.
+pub const VP9_PROFILE_0: u32 = 1;
 
 /// What a session asks of the MFT: its `ICodecAPI` settings, in the order
 /// they are set, and the media type fields that depend on the config.
@@ -82,8 +84,9 @@ pub struct EncodePlan {
     /// encoder requires: the target, or for the quality modes a nominal
     /// 0.1 bit per pixel that the rate control does not follow.
     pub average_bitrate: u32,
-    /// `MF_MT_MPEG2_PROFILE` of the output type.
-    pub profile: u32,
+    /// `MF_MT_MPEG2_PROFILE` of the output type; `None` for VP8, which
+    /// has no profile there.
+    pub profile: Option<u32>,
     /// B-frames asked of the MFT, which delay the decoding times.
     pub b_frames: u32,
     /// Whether `CODECAPI_AVLowLatencyMode` is on.
@@ -240,10 +243,10 @@ pub fn plan(config: &VideoEncoderConfig) -> EncodePlan {
         settings,
         average_bitrate,
         profile: match config.codec {
-            VideoCodec::Hevc => HEVC_PROFILE_MAIN,
-            VideoCodec::H264 | VideoCodec::Av1 | VideoCodec::Vp8 | VideoCodec::Vp9 => {
-                H264_PROFILE_HIGH
-            }
+            VideoCodec::Hevc => Some(HEVC_PROFILE_MAIN),
+            VideoCodec::Vp9 => Some(VP9_PROFILE_0),
+            VideoCodec::H264 => Some(H264_PROFILE_HIGH),
+            VideoCodec::Av1 | VideoCodec::Vp8 => None,
         },
         b_frames,
         low_latency,
@@ -309,7 +312,7 @@ mod tests {
             value(&plan, CodecProperty::GopSize),
             Some(CodecValue::U32(120))
         );
-        assert_eq!(plan.profile, H264_PROFILE_HIGH);
+        assert_eq!(plan.profile, Some(H264_PROFILE_HIGH));
         assert!(plan.low_latency);
         assert_eq!(value(&plan, CodecProperty::BPictureCount), None);
     }
@@ -408,8 +411,13 @@ mod tests {
         assert_eq!(gop_size(60), 60);
         let mut hevc = config(CBR, LatencyMode::LowLatency, 0);
         hevc.codec = VideoCodec::Hevc;
+        let mut vpx = hevc.clone();
+        vpx.codec = VideoCodec::Vp9;
+        assert_eq!(super::plan(&vpx).profile, Some(VP9_PROFILE_0));
+        vpx.codec = VideoCodec::Vp8;
+        assert_eq!(super::plan(&vpx).profile, None);
         let plan = plan(&hevc);
-        assert_eq!(plan.profile, HEVC_PROFILE_MAIN);
+        assert_eq!(plan.profile, Some(HEVC_PROFILE_MAIN));
         let speed = plan
             .settings
             .iter()

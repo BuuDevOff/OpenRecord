@@ -10,10 +10,10 @@ use windows::core::{GUID, PWSTR};
 use windows::Win32::Media::MediaFoundation::{
     IMFActivate, MFMediaType_Video, MFTEnumEx, MFT_ENUM_HARDWARE_VENDOR_ID_Attribute,
     MFT_FRIENDLY_NAME_Attribute, MFT_TRANSFORM_CLSID_Attribute, MFVideoFormat_H264,
-    MFVideoFormat_HEVC, MFVideoFormat_NV12, MF_TRANSFORM_FLAGS_Attribute,
-    MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE,
-    MFT_ENUM_FLAG_LOCALMFT, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
-    MFT_REGISTER_TYPE_INFO,
+    MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoFormat_VP80, MFVideoFormat_VP90,
+    MF_TRANSFORM_FLAGS_Attribute, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_ASYNCMFT,
+    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_LOCALMFT, MFT_ENUM_FLAG_SORTANDFILTER,
+    MFT_ENUM_FLAG_SYNCMFT, MFT_REGISTER_TYPE_INFO,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 
@@ -42,7 +42,9 @@ pub fn subtype(codec: VideoCodec) -> Option<GUID> {
     match codec {
         VideoCodec::H264 => Some(MFVideoFormat_H264),
         VideoCodec::Hevc => Some(MFVideoFormat_HEVC),
-        VideoCodec::Av1 | VideoCodec::Vp8 | VideoCodec::Vp9 => None,
+        VideoCodec::Vp8 => Some(MFVideoFormat_VP80),
+        VideoCodec::Vp9 => Some(MFVideoFormat_VP90),
+        VideoCodec::Av1 => None,
     }
 }
 

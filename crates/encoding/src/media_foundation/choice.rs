@@ -27,6 +27,11 @@ pub const MS_HEVC_ENCODER_CLSID: u128 = 0xf2f8_4074_8bca_40bd_9159_e880_f673_dd3
 /// attribute (activated through the package), so it is known by name.
 pub const MS_HEVC_EXTENSION_ENCODER_NAME: &str = "HEVCVideoExtensionEncoder";
 
+/// The friendly name of the software VP8 and VP9 encoder of Microsoft's
+/// VP9 Video Extensions, a Store package Windows 10 and 11 carry: one MFT
+/// for both codecs, listed with no CLSID attribute like the HEVC one.
+pub const MS_VPX_EXTENSION_ENCODER_NAME: &str = "VP9VideoExtensionEncoder";
+
 /// PCI vendor identifier of NVIDIA.
 pub const VENDOR_NVIDIA: u16 = 0x10DE;
 /// PCI vendor identifiers of AMD (ATI and AMD).
@@ -55,7 +60,8 @@ pub struct MftEntry {
 
 impl MftEntry {
     /// Whether this is one of Microsoft's software encoders this backend
-    /// opens: the H.264 one for H.264, the HEVC one for HEVC.
+    /// opens: the H.264 one for H.264, the HEVC one for HEVC, the VP9
+    /// Video Extensions' for VP8 and VP9.
     #[must_use]
     pub fn is_microsoft_software(&self) -> bool {
         !self.hardware
@@ -65,7 +71,10 @@ impl MftEntry {
                     self.clsid == MS_HEVC_ENCODER_CLSID
                         || (self.clsid == 0 && self.name == MS_HEVC_EXTENSION_ENCODER_NAME)
                 }
-                VideoCodec::Av1 | VideoCodec::Vp8 | VideoCodec::Vp9 => false,
+                VideoCodec::Vp8 | VideoCodec::Vp9 => {
+                    self.clsid == 0 && self.name == MS_VPX_EXTENSION_ENCODER_NAME
+                }
+                VideoCodec::Av1 => false,
             }
     }
 }
@@ -133,16 +142,22 @@ pub fn preferred_choice(
 }
 
 /// The codecs this backend encodes through Media Foundation.
-pub const MF_CODECS: [VideoCodec; 2] = [VideoCodec::H264, VideoCodec::Hevc];
+pub const MF_CODECS: [VideoCodec; 4] = [
+    VideoCodec::H264,
+    VideoCodec::Hevc,
+    VideoCodec::Vp8,
+    VideoCodec::Vp9,
+];
 
-/// Largest picture of the descriptors: 4096 x 2304, the largest size of
-/// H.264 level 5.1 at 16:9 that the Microsoft H.264 encoder page lists.
-/// Hardware MFTs are not activated to ask, so they get the same bound;
-/// a larger size an MFT takes is refused here, a smaller one it refuses
-/// fails at open.
+/// Largest side of the descriptors' pictures: that of 4096 x 2304, the
+/// largest size of H.264 level 5.1 at 16:9 that the Microsoft H.264
+/// encoder page lists, either way up for the Mobile canvases. Hardware
+/// MFTs are not activated to ask, so they get the same bound; a larger
+/// size an MFT takes is refused here, a smaller one it refuses fails at
+/// open.
 pub const MAX_WIDTH: u32 = 4096;
 /// See [`MAX_WIDTH`].
-pub const MAX_HEIGHT: u32 = 2304;
+pub const MAX_HEIGHT: u32 = 4096;
 
 /// Bounds beyond the descriptors: pictures from 16 x 16 (one macroblock),
 /// keyframe intervals that fit `CODECAPI_AVEncMPVGOPSize` (a 32-bit
@@ -190,7 +205,7 @@ fn descriptor(
 }
 
 /// The descriptor of the hardware backend for `entries`, or `None` when
-/// no hardware MFT encodes H.264 or HEVC. B-frames are not offered:
+/// no hardware MFT encodes one of [`MF_CODECS`]. B-frames are not offered:
 /// `CODECAPI_AVEncMPVDefaultBPictureCount` is optional for hardware MFTs
 /// and they are not activated to ask.
 #[must_use]
@@ -320,6 +335,13 @@ mod tests {
         let mut extension = entry(VideoCodec::Hevc, 0, false, None);
         extension.name = MS_HEVC_EXTENSION_ENCODER_NAME.to_owned();
         assert!(extension.is_microsoft_software());
+        for codec in [VideoCodec::Vp8, VideoCodec::Vp9] {
+            let mut vpx = entry(codec, 0, false, None);
+            assert!(!vpx.is_microsoft_software(), "another unnamed encoder");
+            vpx.name = MS_VPX_EXTENSION_ENCODER_NAME.to_owned();
+            assert!(vpx.is_microsoft_software());
+            assert!(software_choice(&[vpx], codec).is_some());
+        }
         extension.clsid = 7;
         assert!(
             !extension.is_microsoft_software(),

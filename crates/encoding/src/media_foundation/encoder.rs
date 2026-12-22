@@ -1,5 +1,5 @@
-//! One Media Foundation H.264 or HEVC encoder session (Windows,
-//! ADR-0062 sections 5 to 7, ADR-0237).
+//! One Media Foundation encoder session (Windows, ADR-0062 sections 5 to
+//! 7, ADR-0237, ADR-0324).
 //!
 //! - Input: CPU NV12 frames, copied into a tightly packed buffer (stride
 //!   equal to the width) per frame.
@@ -10,15 +10,20 @@
 //!   `MFSampleExtension_CleanPoint`, timestamps from [`Timeline`]. The
 //!   `avcC` or `hvcC` record comes from the output type's
 //!   `MF_MT_MPEG_SEQUENCE_HEADER`, or from the first keyframe's parameter
-//!   sets when the MFT sets none.
+//!   sets when the MFT sets none. VP8 and VP9 packets are the codec's
+//!   own frames and need no record.
+//! - An H.264 bitrate is changed on the running MFT; any other change of
+//!   rate opens a second session, whose first picture is a
+//!   keyframe, and drains the first (see [`VideoEncoder::switch_rate`]).
 //! - Synchronous MFTs (the Microsoft software encoders) follow the basic
 //!   processing model: input until `MF_E_NOTACCEPTING`, output until
 //!   `MF_E_TRANSFORM_NEED_MORE_INPUT`. Asynchronous MFTs (every hardware
 //!   one) are unlocked with `MF_TRANSFORM_ASYNC_UNLOCK` and driven by
 //!   their `METransformNeedInput` and `METransformHaveOutput` events, read
 //!   without waiting; `feed` waits at most two frame durations for an
-//!   input credit, then returns `EncoderBusy`. That path is not run by
-//!   any test here (the tests open the software MFT only).
+//!   input credit, then returns `EncoderBusy`. The tests run that path
+//!   on an asynchronous MFT of their own over Microsoft's software
+//!   encoder (`asynchronous_tests`), never on a hardware one.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -28,9 +33,10 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use openrecord_application::ports::encoding::{
-    BackendId, EncodedPacket, EncoderError, PacketFraming, VideoCodec, VideoEncoder,
-    VideoEncoderConfig,
+    BackendDescriptor, BackendId, EncodedPacket, EncoderError, PacketFraming, RateControlMode,
+    RateControlModeKind, VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
+use openrecord_application::services::encoder_settings::check_video_settings;
 use openrecord_media_core::bitstream::{
     avc_decoder_configuration, h264_nal, h264_nal_type, hevc_decoder_configuration, hevc_nal,
     hevc_nal_type, split_annex_b,
@@ -43,22 +49,23 @@ use windows::Win32::Media::MediaFoundation::{
     CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonQuality,
     CODECAPI_AVEncCommonQualityVsSpeed, CODECAPI_AVEncCommonRateControlMode,
     CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoEncodeQP,
-    CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFMediaEventGenerator,
-    IMFMediaType, IMFSample, IMFShutdown, IMFTransform, MEError, METransformDrainComplete,
-    METransformHaveOutput, METransformNeedInput, MFCreateMediaType, MFCreateMemoryBuffer,
-    MFCreateSample, MFMediaType_Video, MFSampleExtension_CleanPoint, MFVideoFormat_NV12,
-    MFVideoInterlace_Progressive, MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
-    MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_MESSAGE_NOTIFY_END_STREAMING,
-    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
-    MF_EVENT_FLAG_NO_WAIT, MF_E_NOTACCEPTING, MF_E_NO_EVENTS_AVAILABLE,
-    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_AVG_BITRATE,
-    MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
-    MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_PIXEL_ASPECT_RATIO,
-    MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
+    CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate,
+    IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFShutdown, IMFTransform, MEError,
+    METransformDrainComplete, METransformHaveOutput, METransformNeedInput, MFCreateMediaType,
+    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFSampleExtension_CleanPoint,
+    MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFT_MESSAGE_COMMAND_DRAIN,
+    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
+    MFT_MESSAGE_NOTIFY_END_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER,
+    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MF_EVENT_FLAG_NO_WAIT, MF_E_NOTACCEPTING,
+    MF_E_NO_EVENTS_AVAILABLE, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
+    MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+    MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_MPEG_SEQUENCE_HEADER,
+    MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VARIANT, VT_BOOL, VT_UI4, VT_UI8};
 
+use super::choice::limits;
 use super::com::{apartment_error, backend_error, ensure_mta, MfRuntime};
 use super::enumerate::{subtype, Listed};
 use super::mapping::{plan, CodecProperty, CodecValue, EncodePlan};
@@ -66,6 +73,8 @@ use super::timeline::{Timeline, HNS_PER_SECOND};
 
 /// How long `flush` waits for an asynchronous MFT to finish draining.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a throwaway session may stay busy before it takes a frame.
+const GREY_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// The `ICodecAPI` GUID of `property`.
 fn property_guid(property: CodecProperty) -> GUID {
@@ -150,9 +159,27 @@ fn video_type(subtype: &GUID, config: &VideoEncoderConfig) -> windows::core::Res
     }
 }
 
+/// Whether containers keep a configuration record of `codec`'s stream.
+pub const fn has_record(codec: VideoCodec) -> bool {
+    matches!(codec, VideoCodec::H264 | VideoCodec::Hevc)
+}
+
+/// How this backend's packets of `codec` are laid out.
+const fn framing(codec: VideoCodec) -> PacketFraming {
+    if has_record(codec) {
+        PacketFraming::AnnexB
+    } else {
+        PacketFraming::Raw
+    }
+}
+
 /// The access unit's parameter sets (SPS and PPS, and the VPS for HEVC)
-/// behind start codes, or `None` when it has none.
+/// behind start codes, or `None` when it has none, as every VP8 and VP9
+/// frame.
 fn parameter_sets(codec: VideoCodec, access_unit: &[u8]) -> Option<Vec<u8>> {
+    if !has_record(codec) {
+        return None;
+    }
     let mut out = Vec::new();
     for unit in split_annex_b(access_unit).ok()? {
         let wanted = match codec {
@@ -196,6 +223,26 @@ struct AsyncEvents {
     drained: bool,
 }
 
+/// Opens another session of the MFT a session runs on.
+pub type Reopen = Box<dyn Fn(VideoEncoderConfig) -> Result<MfVideoEncoder, EncoderError> + Send>;
+
+/// What a session needs to change its rate while it runs.
+pub struct RateSwitch {
+    /// The backend the new rate is checked against.
+    pub descriptor: BackendDescriptor,
+    /// Opens the session that takes over when the running MFT cannot
+    /// change to the new rate.
+    pub reopen: Reopen,
+}
+
+impl std::fmt::Debug for RateSwitch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RateSwitch")
+            .field("backend", &self.descriptor.id)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A Media Foundation encoder session behind the encoder port.
 pub struct MfVideoEncoder {
     backend: &'static str,
@@ -203,7 +250,10 @@ pub struct MfVideoEncoder {
     codec_api: ICodecAPI,
     /// The events of an asynchronous MFT.
     events: Option<AsyncEvents>,
-    activate: windows::Win32::Media::MediaFoundation::IMFActivate,
+    /// What created the MFT, shut down with it.
+    activate: Option<IMFActivate>,
+    /// Set by the backend; without it the rate stays.
+    switch: Option<RateSwitch>,
     config: VideoEncoderConfig,
     plan: EncodePlan,
     timeline: Timeline,
@@ -245,21 +295,36 @@ impl MfVideoEncoder {
         config: VideoEncoderConfig,
         runtime: MfRuntime,
     ) -> Result<Self, EncoderError> {
+        let Listed { entry, activate } = listed;
+        // SAFETY: creates the MFT the activation object describes.
+        let transform: IMFTransform = unsafe { activate.ActivateObject() }
+            .map_err(|e| backend_error(backend, "activate the encoder MFT", &e))?;
+        let mut encoder =
+            Self::open_transform(backend, transform, entry.asynchronous, config, runtime)?;
+        encoder.activate = Some(activate);
+        Ok(encoder)
+    }
+
+    /// Open a session on `transform`, an encoder MFT created in the MTA,
+    /// driven by its events when `asynchronous`.
+    pub fn open_transform(
+        backend: &'static str,
+        transform: IMFTransform,
+        asynchronous: bool,
+        config: VideoEncoderConfig,
+        runtime: MfRuntime,
+    ) -> Result<Self, EncoderError> {
         let error = |context: &'static str| {
             move |e: windows::core::Error| backend_error(backend, context, &e)
         };
         let output_subtype = subtype(config.codec).ok_or_else(|| {
             EncoderError::UnsupportedConfig(format!(
-                "{backend} encodes H.264 and HEVC, not {:?}",
+                "{backend} encodes H.264, HEVC, VP8 and VP9, not {:?}",
                 config.codec
             ))
         })?;
         let plan = plan(&config);
-        let Listed { entry, activate } = listed;
-        // SAFETY: creates the MFT the activation object describes.
-        let transform: IMFTransform =
-            unsafe { activate.ActivateObject() }.map_err(error("activate the encoder MFT"))?;
-        let events = if entry.asynchronous {
+        let events = if asynchronous {
             Some(AsyncEvents {
                 generator: unlock(&transform).map_err(error("unlock the asynchronous MFT"))?,
                 credits: 0,
@@ -281,7 +346,11 @@ impl MfVideoEncoder {
         unsafe {
             output
                 .SetUINT32(&MF_MT_AVG_BITRATE, plan.average_bitrate)
-                .and_then(|()| output.SetUINT32(&MF_MT_MPEG2_PROFILE, plan.profile))
+                .and_then(|()| {
+                    plan.profile.map_or(Ok(()), |profile| {
+                        output.SetUINT32(&MF_MT_MPEG2_PROFILE, profile)
+                    })
+                })
                 .map_err(error("describe the output"))?;
             input
                 .SetUINT32(&MF_MT_DEFAULT_STRIDE, config.width)
@@ -298,7 +367,7 @@ impl MfVideoEncoder {
         let codec_config = sequence_header(&transform)
             .and_then(|header| parameter_sets(config.codec, &header))
             .and_then(|sets| record(config.codec, &sets));
-        if codec_config.is_none() {
+        if codec_config.is_none() && has_record(config.codec) {
             tracing::debug!(
                 backend,
                 "no sequence header at open; the record comes from the first keyframe"
@@ -320,8 +389,7 @@ impl MfVideoEncoder {
         tracing::debug!(
             backend,
             codec = ?config.codec,
-            hardware = entry.hardware,
-            asynchronous = entry.asynchronous,
+            asynchronous,
             "Media Foundation encoder opened"
         );
         Ok(Self {
@@ -329,7 +397,8 @@ impl MfVideoEncoder {
             transform,
             codec_api,
             events,
-            activate,
+            activate: None,
+            switch: None,
             timeline: Timeline::new(config.frame_rate, plan.b_frames),
             config,
             plan,
@@ -360,21 +429,37 @@ impl MfVideoEncoder {
     /// HEVC Video Extensions encoder: a session opened with the same
     /// config writes the same parameter sets.
     pub fn probe_record(mut self) -> Result<Option<Bytes>, EncoderError> {
+        self.feed_grey(0..1)?;
+        self.flush(&mut Vec::with_capacity(1))?;
+        Ok(self.codec_config.take())
+    }
+
+    /// Feed the mid-grey frames of places `range`, giving a busy encoder
+    /// each one again for a while: a hardware one may take a moment to ask
+    /// for its first frame.
+    pub fn feed_grey(&mut self, range: std::ops::Range<u32>) -> Result<(), EncoderError> {
         let (width, height) = (self.config.width, self.config.height);
         let len = usize::try_from(u64::from(width) * u64::from(height) * 3 / 2).unwrap_or(0);
-        let grey = VideoFrame::Cpu {
-            format: PixelFormat::Nv12,
-            width,
-            height,
-            stride: width,
-            data: std::sync::Arc::from(vec![128_u8; len]),
-            color_space: self.config.color_space,
-            pts: openrecord_media_core::Timestamp::new(0, HNS_PER_SECOND),
-        };
-        self.feed(&grey)?;
-        let mut packets = Vec::with_capacity(1);
-        self.flush(&mut packets)?;
-        Ok(self.codec_config.take())
+        let data: std::sync::Arc<[u8]> = std::sync::Arc::from(vec![128_u8; len]);
+        for index in range {
+            let time = i64::from(index) * self.timeline.frame_hns();
+            let grey = VideoFrame::Cpu {
+                format: PixelFormat::Nv12,
+                width,
+                height,
+                stride: width,
+                data: std::sync::Arc::clone(&data),
+                color_space: self.config.color_space,
+                pts: openrecord_media_core::Timestamp::new(time, HNS_PER_SECOND),
+            };
+            let deadline = Instant::now() + GREY_TIMEOUT;
+            while let Err(error) = self.feed(&grey) {
+                if !matches!(error, EncoderError::EncoderBusy) || Instant::now() >= deadline {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Take `record` as the session's configuration record, when it has
@@ -383,6 +468,11 @@ impl MfVideoEncoder {
         if self.codec_config.is_none() {
             self.codec_config = record;
         }
+    }
+
+    /// Let the session change its rate while it runs.
+    pub fn set_rate_switch(&mut self, switch: RateSwitch) {
+        self.switch = Some(switch);
     }
 
     fn error(&self, context: &str, error: &windows::core::Error) -> EncoderError {
@@ -561,7 +651,7 @@ impl MfVideoEncoder {
         }
         self.pending.push(EncodedPacket {
             video_codec: Some(self.config.codec),
-            framing: PacketFraming::AnnexB,
+            framing: framing(self.config.codec),
             data: Bytes::from(data),
             pts,
             dts,
@@ -592,6 +682,102 @@ impl MfVideoEncoder {
         }
     }
 
+    /// End the MFT's stream and read what it still holds into
+    /// [`Self::pending`].
+    fn finish(&mut self) -> Result<(), EncoderError> {
+        // SAFETY: notifications without parameters.
+        unsafe {
+            self.transform
+                .ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0)
+                .and_then(|()| self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0))
+        }
+        .map_err(|e| self.error("drain the encoder", &e))?;
+        if self.events.is_some() {
+            let deadline = Instant::now() + DRAIN_TIMEOUT;
+            loop {
+                self.collect()?;
+                if self.events.as_ref().is_some_and(|events| events.drained) {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    return Err(EncoderError::BackendError {
+                        backend: BackendId::new(self.backend),
+                        message: format!(
+                            "the encoder MFT did not finish draining in {} s",
+                            DRAIN_TIMEOUT.as_secs()
+                        ),
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        } else {
+            self.collect()?;
+        }
+        self.flushed = true;
+        Ok(())
+    }
+
+    /// Give the running MFT the bitrates of `plan`, a plan of the same
+    /// rate-control kind: whether it took them all.
+    fn retarget(&self, plan: &EncodePlan) -> bool {
+        plan.settings
+            .iter()
+            .filter(|setting| {
+                matches!(
+                    setting.property,
+                    CodecProperty::MeanBitRate
+                        | CodecProperty::MaxBitRate
+                        | CodecProperty::BufferSize
+                )
+            })
+            .all(|setting| {
+                let guid = property_guid(setting.property);
+                let value = variant(setting.value);
+                // SAFETY: a property GUID constant and a well-formed
+                // variant.
+                unsafe { self.codec_api.SetValue(&raw const guid, &raw const value) }.is_ok()
+            })
+    }
+
+    /// Change to `mode` on the running MFT, or on a session `switch`
+    /// opens that takes this one's place.
+    fn switch_with(
+        &mut self,
+        switch: &RateSwitch,
+        mode: RateControlMode,
+        keyframe: bool,
+    ) -> Result<(), EncoderError> {
+        let mut wanted = self.config.clone();
+        wanted.rate_control = mode;
+        check_video_settings(&switch.descriptor, &limits(), &wanted)?;
+        let kind = mode.kind();
+        if kind == self.config.rate_control.kind()
+            && matches!(kind, RateControlModeKind::Cbr | RateControlModeKind::Vbr)
+            && follows_new_bitrates(wanted.codec)
+        {
+            let plan = plan(&wanted);
+            if self.retarget(&plan) {
+                self.plan = plan;
+                self.config = wanted;
+                self.keyframe_requested |= keyframe;
+                return Ok(());
+            }
+            // Back to the rate it had, in case it took part of the plan.
+            self.retarget(&self.plan);
+        }
+        let mut next = (switch.reopen)(wanted)?;
+        if next.codec_config != self.codec_config {
+            return Err(EncoderError::UnsupportedConfig(
+                "this rate writes other parameter sets than the running stream's".into(),
+            ));
+        }
+        self.finish()?;
+        next.pending = std::mem::take(&mut self.pending);
+        *self = next;
+        tracing::info!(?kind, "a second encoder session took over at the new rate");
+        Ok(())
+    }
+
     fn force_keyframe(&mut self) -> Result<(), EncoderError> {
         let value = variant(CodecValue::U32(1));
         // SAFETY: a property GUID constant and a well-formed `VT_UI4`.
@@ -601,6 +787,14 @@ impl MfVideoEncoder {
         }
         .map_err(|e| self.error("force a keyframe", &e))
     }
+}
+
+/// Whether a running encoder MFT of `codec` follows a bitrate set while it
+/// encodes. Microsoft documents it for H.264 encoders; its HEVC encoder
+/// takes the value and keeps the old rate, and none answers
+/// `ICodecAPI::IsModifiable` (`E_NOTIMPL`).
+const fn follows_new_bitrates(codec: VideoCodec) -> bool {
+    matches!(codec, VideoCodec::H264)
 }
 
 /// Unlock an asynchronous MFT and return its event generator.
@@ -846,35 +1040,7 @@ impl VideoEncoder for MfVideoEncoder {
     fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
         self.join()?;
         if !self.flushed {
-            // SAFETY: notifications without parameters.
-            unsafe {
-                self.transform
-                    .ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0)
-                    .and_then(|()| self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0))
-            }
-            .map_err(|e| self.error("drain the encoder", &e))?;
-            if self.events.is_some() {
-                let deadline = Instant::now() + DRAIN_TIMEOUT;
-                loop {
-                    self.collect()?;
-                    if self.events.as_ref().is_some_and(|events| events.drained) {
-                        break;
-                    }
-                    if Instant::now() >= deadline {
-                        return Err(EncoderError::BackendError {
-                            backend: BackendId::new(self.backend),
-                            message: format!(
-                                "the encoder MFT did not finish draining in {} s",
-                                DRAIN_TIMEOUT.as_secs()
-                            ),
-                        });
-                    }
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-            } else {
-                self.collect()?;
-            }
-            self.flushed = true;
+            self.finish()?;
         }
         out.append(&mut self.pending);
         Ok(())
@@ -882,6 +1048,29 @@ impl VideoEncoder for MfVideoEncoder {
 
     fn request_keyframe(&mut self) {
         self.keyframe_requested = true;
+    }
+
+    /// H.264 bitrates change on the running MFT. Another codec's, or
+    /// another kind of rate control, cannot: a second session
+    /// of the same MFT takes over, its first picture a keyframe whatever
+    /// `keyframe` says, once it wrote the parameter sets containers
+    /// already hold; the first session's last packets come out before its
+    /// own.
+    fn switch_rate(&mut self, mode: RateControlMode, keyframe: bool) -> Result<(), EncoderError> {
+        if self.flushed {
+            return Err(EncoderError::UnsupportedConfig(
+                "the encoder was flushed; open a new one".into(),
+            ));
+        }
+        self.join()?;
+        let Some(switch) = self.switch.take() else {
+            return Err(EncoderError::UnsupportedConfig(
+                "this encoder session cannot change its rate while it runs".into(),
+            ));
+        };
+        let switched = self.switch_with(&switch, mode, keyframe);
+        self.switch = Some(switch);
+        switched
     }
 
     fn config(&self) -> &VideoEncoderConfig {
@@ -912,7 +1101,9 @@ impl Drop for MfVideoEncoder {
             if let Ok(shutdown) = self.transform.cast::<IMFShutdown>() {
                 let _ = shutdown.Shutdown();
             }
-            let _ = self.activate.ShutdownObject();
+            if let Some(activate) = &self.activate {
+                let _ = activate.ShutdownObject();
+            }
         }
     }
 }

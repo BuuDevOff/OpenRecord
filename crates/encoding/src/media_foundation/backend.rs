@@ -4,7 +4,7 @@
 use async_trait::async_trait;
 use openrecord_application::ports::encoding::{
     AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, EncoderError, EncodingPort,
-    VideoCodec, VideoEncoder, VideoEncoderConfig,
+    RateControlMode, VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_application::services::encoder_settings::check_video_settings;
 use openrecord_application::ApplicationError;
@@ -14,7 +14,7 @@ use super::choice::{
     software_descriptor, MftEntry, MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID,
 };
 use super::com::{backend_error, in_mta, MfRuntime};
-use super::encoder::MfVideoEncoder;
+use super::encoder::{has_record, MfVideoEncoder, RateSwitch};
 use super::enumerate::{entries, list};
 
 /// Whether the Microsoft software encoders take B-frames: the H.264 one
@@ -27,8 +27,7 @@ const SOFTWARE_B_FRAMES: bool = true;
 /// adapter's vendor (else the first by merit), [`MF_SOFTWARE_BACKEND_ID`]
 /// runs Microsoft's software encoders. [`describe_backends`] lists the
 /// hardware backend first, so a caller that takes the first match uses a
-/// hardware MFT when one is registered and the software H.264 encoder
-/// otherwise.
+/// hardware MFT when one is registered and the software one otherwise.
 ///
 /// [`describe_backends`]: EncodingPort::describe_backends
 #[derive(Debug, Clone, Copy, Default)]
@@ -54,7 +53,7 @@ impl MediaFoundationBackend {
         }
     }
 
-    /// Every H.264 and HEVC encoder MFT the system registers, read from
+    /// Every H.264, HEVC, VP8 and VP9 encoder MFT the system registers, read from
     /// the activation objects: no MFT is activated.
     ///
     /// # Errors
@@ -93,6 +92,43 @@ impl MediaFoundationBackend {
             .collect()
     }
 
+    /// Whether `backend` encodes `config` here and can switch to `then`
+    /// while it runs: a session is opened, must turn [`TRIAL_FRAMES`] grey
+    /// pictures into packets that start with a keyframe, and as many again
+    /// after the switch. A hardware MFT is listed whether or not its GPU
+    /// takes the config, so the app asks before it records with one.
+    ///
+    /// # Errors
+    ///
+    /// Why the session did not open, encode or switch.
+    pub fn trial(
+        &self,
+        backend: &BackendId,
+        config: VideoEncoderConfig,
+        then: RateControlMode,
+    ) -> Result<(), EncoderError> {
+        let id = own_id(backend)?;
+        in_mta(|| {
+            let mut encoder = self.open(id, config)?;
+            let mut packets = Vec::new();
+            encoder.feed_grey(0..TRIAL_FRAMES)?;
+            encoder.switch_rate(then, true)?;
+            encoder.feed_grey(TRIAL_FRAMES..2 * TRIAL_FRAMES)?;
+            encoder.flush(&mut packets)?;
+            if packets.first().is_some_and(|packet| packet.is_keyframe)
+                && packets.len() > TRIAL_FRAMES as usize
+            {
+                return Ok(());
+            }
+            Err(EncoderError::InitializationFailed(format!(
+                "{id}: {} grey frames gave {} packets, a keyframe first: {}",
+                2 * TRIAL_FRAMES,
+                packets.len(),
+                packets.first().is_some_and(|packet| packet.is_keyframe)
+            )))
+        })
+    }
+
     fn open(
         self,
         backend: &'static str,
@@ -100,62 +136,97 @@ impl MediaFoundationBackend {
     ) -> Result<MfVideoEncoder, EncoderError> {
         let preferred_vendor = self.preferred_vendor;
         in_mta(move || {
-            let runtime = MfRuntime::acquire()
+            let _runtime = MfRuntime::acquire()
                 .map_err(|e| backend_error(backend, "start Media Foundation", &e))?;
             let listed =
                 list(config.codec).map_err(|e| backend_error(backend, "list encoder MFTs", &e))?;
-            let found: Vec<MftEntry> = listed.iter().map(|item| item.entry.clone()).collect();
+            let found: Vec<MftEntry> = listed.into_iter().map(|item| item.entry).collect();
+            let missing = || {
+                EncoderError::UnsupportedConfig(format!(
+                    "{backend}: no encoder MFT for {:?} on this system",
+                    config.codec
+                ))
+            };
             let descriptor = if backend == MF_HARDWARE_BACKEND_ID {
                 hardware_descriptor(&found, preferred_vendor)
             } else {
                 software_descriptor(&found, SOFTWARE_B_FRAMES)
             }
-            .ok_or_else(|| {
-                EncoderError::UnsupportedConfig(format!(
-                    "{backend}: no encoder MFT for {:?} on this system",
-                    config.codec
-                ))
-            })?;
+            .ok_or_else(missing)?;
             check_video_settings(&descriptor, &limits(), &config)?;
+            refuse_vpx_b_frames(&config)?;
             let chosen = if backend == MF_HARDWARE_BACKEND_ID {
                 hardware_choice(&found, config.codec, preferred_vendor)
             } else {
                 software_choice(&found, config.codec)
             }
             .cloned()
-            .ok_or_else(|| {
-                EncoderError::UnsupportedConfig(format!(
-                    "{backend}: no encoder MFT for {:?} on this system",
-                    config.codec
-                ))
-            })?;
-            let item = listed
-                .into_iter()
-                .find(|item| item.entry == chosen)
-                .ok_or_else(|| {
-                    EncoderError::InitializationFailed(format!(
-                        "{backend}: the chosen encoder MFT is no longer listed"
-                    ))
-                })?;
-            let mut encoder = MfVideoEncoder::open(backend, item, config.clone(), runtime)?;
-            if encoder.codec_config().is_none() {
-                // No sequence header at open: a throwaway session of the
-                // same MFT and config encodes one frame to give the record
-                // that consumers read before the first packet.
-                let probe_runtime = MfRuntime::acquire()
-                    .map_err(|e| backend_error(backend, "start Media Foundation", &e))?;
-                let again = list(config.codec)
-                    .map_err(|e| backend_error(backend, "list encoder MFTs", &e))?
-                    .into_iter()
-                    .find(|item| item.entry == chosen);
-                if let Some(again) = again {
-                    let probe = MfVideoEncoder::open(backend, again, config, probe_runtime)?;
-                    encoder.adopt_record(probe.probe_record()?);
-                }
-            }
+            .ok_or_else(missing)?;
+            let mut encoder = open_mft(backend, &chosen, config)?;
+            encoder.set_rate_switch(RateSwitch {
+                descriptor,
+                reopen: Box::new(move |config| in_mta(|| open_mft(backend, &chosen, config))),
+            });
             Ok(encoder)
         })
     }
+}
+
+/// Frames [`MediaFoundationBackend::trial`] encodes at each rate.
+const TRIAL_FRAMES: u32 = 8;
+
+/// This port's own name for `backend`.
+fn own_id(backend: &BackendId) -> Result<&'static str, EncoderError> {
+    match backend.as_str() {
+        MF_HARDWARE_BACKEND_ID => Ok(MF_HARDWARE_BACKEND_ID),
+        MF_SOFTWARE_BACKEND_ID => Ok(MF_SOFTWARE_BACKEND_ID),
+        other => Err(EncoderError::UnsupportedConfig(format!(
+            "this port opens {MF_HARDWARE_BACKEND_ID} and {MF_SOFTWARE_BACKEND_ID}, not {other}"
+        ))),
+    }
+}
+
+/// VP8 and VP9 have no B-frames, although the backend that also encodes
+/// H.264 offers them and the MFT takes the property.
+fn refuse_vpx_b_frames(config: &VideoEncoderConfig) -> Result<(), EncoderError> {
+    if matches!(config.codec, VideoCodec::Vp8 | VideoCodec::Vp9) && config.gop.max_b_frames > 0 {
+        return Err(EncoderError::UnsupportedConfig(format!(
+            "{:?} has no B-frames",
+            config.codec
+        )));
+    }
+    Ok(())
+}
+
+/// Open the listed MFT `chosen` for `config`, in the MTA, with the
+/// configuration record its stream needs.
+fn open_mft(
+    backend: &'static str,
+    chosen: &MftEntry,
+    config: VideoEncoderConfig,
+) -> Result<MfVideoEncoder, EncoderError> {
+    let session = |config: VideoEncoderConfig| {
+        let runtime = MfRuntime::acquire()
+            .map_err(|e| backend_error(backend, "start Media Foundation", &e))?;
+        let item = list(config.codec)
+            .map_err(|e| backend_error(backend, "list encoder MFTs", &e))?
+            .into_iter()
+            .find(|item| item.entry == *chosen)
+            .ok_or_else(|| {
+                EncoderError::InitializationFailed(format!(
+                    "{backend}: the chosen encoder MFT is no longer listed"
+                ))
+            })?;
+        MfVideoEncoder::open(backend, item, config, runtime)
+    };
+    let mut encoder = session(config.clone())?;
+    if has_record(config.codec) && encoder.codec_config().is_none() {
+        // No sequence header at open: a throwaway session of the same MFT
+        // and config encodes one frame to give the record that consumers
+        // read before the first packet.
+        encoder.adopt_record(session(config)?.probe_record()?);
+    }
+    Ok(encoder)
 }
 
 #[async_trait]
@@ -175,15 +246,7 @@ impl EncodingPort for MediaFoundationBackend {
         backend: &BackendId,
         config: VideoEncoderConfig,
     ) -> Result<Box<dyn VideoEncoder + Send>, EncoderError> {
-        let id = match backend.as_str() {
-            MF_HARDWARE_BACKEND_ID => MF_HARDWARE_BACKEND_ID,
-            MF_SOFTWARE_BACKEND_ID => MF_SOFTWARE_BACKEND_ID,
-            other => {
-                return Err(EncoderError::UnsupportedConfig(format!(
-                    "this port opens {MF_HARDWARE_BACKEND_ID} and {MF_SOFTWARE_BACKEND_ID}, not {other}"
-                )))
-            }
-        };
+        let id = own_id(backend)?;
         Ok(Box::new(Self::open(*self, id, config)?))
     }
 

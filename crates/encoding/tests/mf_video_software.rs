@@ -1,5 +1,5 @@
-//! Media Foundation H.264 and HEVC encoding through the encoder port
-//! (ADR-0237), on Microsoft's software encoder MFTs only.
+//! Media Foundation H.264, HEVC, VP8 and VP9 encoding through the encoder
+//! port (ADR-0237, ADR-0324), on Microsoft's software encoder MFTs only.
 //!
 //! No hardware MFT is opened here: the hardware ones are listed and the
 //! one the backend would choose is printed, from the enumeration's
@@ -7,7 +7,7 @@
 //! the local ffmpeg and compared with its input picture by picture, and
 //! ffprobe reads the pictures' types. Without the Microsoft encoder
 //! (H.264 on every Windows 10 and 11; HEVC only with the HEVC Video
-//! Extensions) or without ffmpeg and ffprobe on `PATH`, a test prints
+//! Extensions, VP8 and VP9 with the VP9 Video Extensions) or without ffmpeg and ffprobe on `PATH`, a test prints
 //! `SKIPPED` and why.
 
 #![cfg(windows)]
@@ -19,11 +19,11 @@ use std::sync::Arc;
 use futures::executor::block_on;
 use openrecord_application::ports::encoding::{
     BackendId, BackendKind, EncodedPacket, EncoderError, EncodingPort, GopConfig, LatencyMode,
-    QualityPreset, RateControlMode, VideoCodec, VideoEncoder, VideoEncoderConfig,
+    PacketFraming, QualityPreset, RateControlMode, VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_encoding::media_foundation::{
-    hardware_choice, software_choice, MediaFoundationBackend, MftEntry, MF_HARDWARE_BACKEND_ID,
-    MF_SOFTWARE_BACKEND_ID, VENDOR_AMD, VENDOR_INTEL, VENDOR_NVIDIA,
+    hardware_choice, software_choice, MediaFoundationBackend, MftEntry, MF_CODECS,
+    MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID, VENDOR_AMD, VENDOR_INTEL, VENDOR_NVIDIA,
 };
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::bitstream::{
@@ -239,20 +239,48 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// The packets in an IVF file, which keeps VP8 and VP9 frames apart.
+fn ivf(codec: VideoCodec, packets: &[EncodedPacket]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(b"DKIF\0\0\x20\0");
+    out.extend_from_slice(if codec == VideoCodec::Vp8 {
+        b"VP80"
+    } else {
+        b"VP90"
+    });
+    out.extend_from_slice(&u16::try_from(WIDTH).unwrap().to_le_bytes());
+    out.extend_from_slice(&u16::try_from(HEIGHT).unwrap().to_le_bytes());
+    let count = u32::try_from(packets.len()).unwrap();
+    for number in [FPS, 1, count, 0] {
+        out.extend_from_slice(&number.to_le_bytes());
+    }
+    for packet in packets {
+        out.extend_from_slice(&u32::try_from(packet.data.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(&u64::from(index_of(packet)).to_le_bytes());
+        out.extend_from_slice(&packet.data);
+    }
+    out
+}
+
 /// Decode an elementary stream with ffmpeg into NV12 pictures, in
 /// presentation order.
 fn decode(codec: VideoCodec, packets: &[EncodedPacket], name: &str) -> Vec<Vec<u8>> {
     let dir = scratch(name);
     let (format, extension) = match codec {
         VideoCodec::Hevc => ("hevc", "h265"),
+        VideoCodec::Vp8 | VideoCodec::Vp9 => ("ivf", "ivf"),
         _ => ("h264", "h264"),
     };
     let stream = dir.join(format!("stream.{extension}"));
     let raw = dir.join("decoded.nv12");
-    let bytes: Vec<u8> = packets
-        .iter()
-        .flat_map(|packet| packet.data.iter().copied())
-        .collect();
+    let bytes = if format == "ivf" {
+        ivf(codec, packets)
+    } else {
+        packets
+            .iter()
+            .flat_map(|packet| packet.data.iter().copied())
+            .collect()
+    };
     std::fs::write(&stream, bytes).expect("write the stream");
     let output = Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-f", format, "-i"])
@@ -439,7 +467,7 @@ fn the_hardware_mfts_that_would_be_chosen_are_reported_without_opening_them() {
             entry.clsid,
         );
     }
-    for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+    for codec in MF_CODECS {
         match hardware_choice(&entries, codec, None) {
             Some(entry) => println!("{codec:?} would run on hardware MFT {}", entry.name),
             None => println!("{codec:?}: no hardware MFT is registered"),
@@ -912,4 +940,260 @@ fn frames_the_session_cannot_read_and_configs_it_cannot_honour_are_refused() {
         encoder.feed(&frame(1, WIDTH)),
         Err(EncoderError::InvalidFrame(_))
     ));
+}
+
+/// Whether a VP8 or VP9 frame says it is a keyframe: the first bit of a
+/// VP8 frame tag (RFC 6386, section 9.1), the frame type of a VP9
+/// uncompressed header at profile 0 (section 6.2 of its specification).
+fn is_vpx_keyframe(codec: VideoCodec, frame: &[u8]) -> bool {
+    if codec == VideoCodec::Vp8 {
+        return frame[0] & 1 == 0;
+    }
+    assert_eq!(frame[0] >> 4, 0b1000, "a VP9 frame marker at profile 0");
+    frame[0] & 0b1100 == 0
+}
+
+#[test]
+fn vp8_and_vp9_on_the_microsoft_software_encoder_decode_back() {
+    let test = "vp8_and_vp9_on_the_microsoft_software_encoder_decode_back";
+    for codec in [VideoCodec::Vp8, VideoCodec::Vp9] {
+        if software_present(test, codec).is_none() || !tools_present(test) {
+            return;
+        }
+        let count = 2 * FPS;
+        let mut spent = Vec::new();
+        for target_kbps in [600, 2_400] {
+            let rate = RateControlMode::ConstantBitrate {
+                bitrate_kbps: target_kbps,
+                buffer_ms: 1_000,
+            };
+            let mut encoder = open(config(codec, rate)).expect("open the software encoder");
+            assert_eq!(encoder.codec_config(), None, "{codec:?} needs no record");
+            let packets = encode(encoder.as_mut(), count, WIDTH + 64, &[45]);
+            assert_eq!(packets.len(), count as usize, "one packet per frame");
+            for (position, packet) in packets.iter().enumerate() {
+                let index = index_of(packet);
+                assert_eq!(index as usize, position);
+                assert_eq!(packet.dts, packet.pts);
+                assert_eq!(packet.video_codec, Some(codec));
+                assert_eq!(packet.framing, PacketFraming::Raw);
+                assert_eq!(
+                    is_vpx_keyframe(codec, &packet.data),
+                    packet.is_keyframe,
+                    "{codec:?} frame {index}: the flag says what the frame is"
+                );
+                if index.is_multiple_of(FPS) || index == 45 {
+                    assert!(packet.is_keyframe, "{codec:?} frame {index}");
+                }
+            }
+            let kbps = kbps(&packets, count);
+            let decoded = decode(codec, &packets, "vpx");
+            let worst = assert_pictures_match(&decoded, count, 24.0);
+            println!("{codec:?} CBR {target_kbps} kbit/s: {kbps:.0} kbit/s spent, worst PSNR {worst:.2} dB");
+            spent.push((target_kbps, kbps));
+        }
+        for &(target, kbps) in &spent {
+            assert!(
+                // Two seconds with three keyframes: libvpx spends the first
+                // ones ahead of its buffer.
+                (0.6..=1.5).contains(&(kbps / f64::from(target))),
+                "{codec:?}: {kbps:.0} kbit/s for a {target} kbit/s target"
+            );
+        }
+    }
+}
+
+#[test]
+fn vp8_and_vp9_quality_changes_the_stream_size_and_b_frames_are_refused() {
+    let test = "vp8_and_vp9_quality_changes_the_stream_size_and_b_frames_are_refused";
+    for codec in [VideoCodec::Vp8, VideoCodec::Vp9] {
+        if software_present(test, codec).is_none() || !tools_present(test) {
+            return;
+        }
+        let mut sizes = Vec::new();
+        for (name, rate_control) in [
+            (
+                "quality 12",
+                RateControlMode::ConstantQuality { quality: 12 },
+            ),
+            (
+                "quality 40",
+                RateControlMode::ConstantQuality { quality: 40 },
+            ),
+            ("QP 16", RateControlMode::ConstantQuantization { qp: 16 }),
+            ("QP 40", RateControlMode::ConstantQuantization { qp: 40 }),
+        ] {
+            let mut encoder = open(config(codec, rate_control)).expect("open a quality mode");
+            let packets = encode(encoder.as_mut(), FPS, WIDTH, &[]);
+            let decoded = decode(codec, &packets, "vpx-quality");
+            let worst = assert_pictures_match(&decoded, FPS, 20.0);
+            let bytes = total_bytes(&packets);
+            println!("{codec:?} {name}: {bytes} bytes, worst PSNR {worst:.2} dB");
+            sizes.push((bytes, worst));
+        }
+        assert!(sizes[0].0 > sizes[1].0, "{codec:?}: {sizes:?}");
+        assert!(sizes[0].1 > sizes[1].1, "{codec:?}: {sizes:?}");
+        assert!(sizes[2].0 > sizes[3].0, "{codec:?}: {sizes:?}");
+        assert!(sizes[2].1 > sizes[3].1, "{codec:?}: {sizes:?}");
+
+        let mut settings = config(codec, RateControlMode::ConstantQuality { quality: 26 });
+        settings.latency = LatencyMode::Balanced;
+        settings.gop.max_b_frames = 1;
+        let refused = open(settings).expect_err("no B-frames");
+        assert!(refused.to_string().contains("no B-frames"), "{refused}");
+    }
+}
+
+const fn cbr(bitrate_kbps: u32) -> RateControlMode {
+    RateControlMode::ConstantBitrate {
+        bitrate_kbps,
+        buffer_ms: 1_000,
+    }
+}
+
+/// Feed frames `range` and read what comes out.
+fn feed(encoder: &mut dyn VideoEncoder, range: std::ops::Range<u32>) -> Vec<EncodedPacket> {
+    let mut packets = Vec::new();
+    for index in range {
+        encoder.feed(&frame(index, WIDTH)).expect("feed a frame");
+        encoder.drain(&mut packets).expect("drain");
+    }
+    packets
+}
+
+/// A stream's bitrate moves while it runs, the bits follow and the record
+/// stays: on the H.264 encoder itself, with no keyframe, through a second
+/// session for the others.
+#[test]
+fn a_running_encoder_takes_another_bitrate() {
+    let test = "a_running_encoder_takes_another_bitrate";
+    for codec in MF_CODECS {
+        if software_present(test, codec).is_none() || !tools_present(test) {
+            continue;
+        }
+        let mut settings = config(codec, cbr(400));
+        settings.gop.keyframe_interval_frames = 300;
+        let mut encoder = open(settings).expect("open");
+        let record = encoder.codec_config();
+        let mut packets = feed(encoder.as_mut(), 0..60);
+        encoder.switch_rate(cbr(1_600), false).expect("switch");
+        assert_eq!(encoder.config().rate_control, cbr(1_600));
+        packets.extend(feed(encoder.as_mut(), 60..120));
+        encoder.flush(&mut packets).expect("flush");
+        assert_eq!(packets.len(), 120, "{codec:?}: no frame lost");
+        assert_eq!(encoder.codec_config(), record);
+        assert_eq!(
+            packets[60].is_keyframe,
+            codec != VideoCodec::H264,
+            "{codec:?}"
+        );
+        let (before, after) = packets.split_at(60);
+        let (slow, fast) = (kbps(before, 60), kbps(&after[15..], 45));
+        println!("{codec:?} from 400 to 1600 kbit/s: {slow:.0}, then {fast:.0} kbit/s");
+        assert!(fast > 2.0 * slow, "{codec:?}: {slow:.0}, then {fast:.0}");
+        let decoded = decode(codec, &packets, "bitrate-switch");
+        assert_pictures_match(&decoded, 120, 22.0);
+
+        let refused = encoder.switch_rate(cbr(800), false);
+        assert!(refused.is_err(), "a flushed encoder switches no more");
+    }
+}
+
+/// Record's constant quality becomes a stream's constant bitrate and back
+/// (ADR-0090): each switch starts on a keyframe, loses no frame, and the
+/// file and the stream keep the record they opened with.
+#[test]
+fn a_running_encoder_takes_another_kind_of_rate_control() {
+    let test = "a_running_encoder_takes_another_kind_of_rate_control";
+    let quality = RateControlMode::ConstantQuality { quality: 23 };
+    for codec in MF_CODECS {
+        if software_present(test, codec).is_none() || !tools_present(test) {
+            continue;
+        }
+        let mut settings = config(codec, quality);
+        settings.gop.keyframe_interval_frames = 300;
+        let mut encoder = open(settings).expect("open");
+        let record = encoder.codec_config();
+        let mut packets = feed(encoder.as_mut(), 0..20);
+        encoder.switch_rate(cbr(800), false).expect("to a bitrate");
+        assert_eq!(encoder.config().rate_control, cbr(800));
+        packets.extend(feed(encoder.as_mut(), 20..40));
+        encoder.switch_rate(quality, true).expect("and back");
+        packets.extend(feed(encoder.as_mut(), 40..60));
+        encoder.flush(&mut packets).expect("flush");
+        let shown: Vec<u32> = packets.iter().map(index_of).collect();
+        assert_eq!(
+            shown,
+            (0..60).collect::<Vec<_>>(),
+            "{codec:?}: every frame once"
+        );
+        let keyframes: Vec<u32> = packets
+            .iter()
+            .filter(|packet| packet.is_keyframe)
+            .map(index_of)
+            .collect();
+        assert_eq!(keyframes, vec![0, 20, 40], "{codec:?}");
+        assert_eq!(encoder.codec_config(), record, "{codec:?}");
+        let decoded = decode(codec, &packets, "kind-switch");
+        assert_pictures_match(&decoded, 60, 22.0);
+    }
+}
+
+/// The two rates of the app at its own size write the same parameter
+/// sets, so its files stay valid when a stream joins a recording.
+#[test]
+fn the_apps_rates_share_their_parameter_sets_at_every_canvas_size() {
+    let test = "the_apps_rates_share_their_parameter_sets_at_every_canvas_size";
+    if software_present(test, VideoCodec::H264).is_none() {
+        return;
+    }
+    for (width, height, fps) in [
+        (1_280, 720, 30),
+        (1_920, 1_080, 30),
+        (1_920, 1_080, 60),
+        (1_080, 1_920, 60),
+        (2_560, 1_440, 60),
+        (1_440, 2_560, 60),
+        (3_840, 2_160, 60),
+        (2_160, 3_840, 30),
+    ] {
+        let mut settings = config(
+            VideoCodec::H264,
+            RateControlMode::ConstantQuality { quality: 23 },
+        );
+        (settings.width, settings.height) = (width, height);
+        settings.frame_rate = FrameRate { num: fps, den: 1 };
+        let mut encoder = open(settings).expect("open");
+        for kbps in [2_500, 6_000] {
+            encoder
+                .switch_rate(cbr(kbps), false)
+                .unwrap_or_else(|error| panic!("{width}x{height}, {fps} fps, {kbps}: {error}"));
+        }
+    }
+}
+
+#[test]
+fn a_trial_tells_whether_a_config_encodes() {
+    let test = "a_trial_tells_whether_a_config_encodes";
+    if software_present(test, VideoCodec::H264).is_none() {
+        return;
+    }
+    let backend = MediaFoundationBackend::new();
+    let software = BackendId::new(MF_SOFTWARE_BACKEND_ID);
+    let mut full_hd = config(
+        VideoCodec::H264,
+        RateControlMode::ConstantQuality { quality: 23 },
+    );
+    (full_hd.width, full_hd.height) = (1_920, 1_080);
+    backend
+        .trial(&software, full_hd.clone(), cbr(6_000))
+        .expect("1080p");
+    // A switch it cannot make fails the trial too.
+    assert!(backend.trial(&software, full_hd.clone(), cbr(0)).is_err());
+    full_hd.width = 8_192;
+    assert!(backend.trial(&software, full_hd, cbr(6_000)).is_err());
+    let other = BackendId::new("software.other");
+    assert!(backend
+        .trial(&other, config(VideoCodec::H264, cbr(800)), cbr(900))
+        .is_err());
 }
