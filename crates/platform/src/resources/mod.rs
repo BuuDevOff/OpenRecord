@@ -195,22 +195,25 @@ mod tests {
     fn open_handles_follow_files_opened_and_closed() {
         let monitor = SystemResourceMonitor::new();
         let path = std::env::current_exe().expect("the test binary");
-        let before = monitor.open_handles().expect("a handle count");
-        assert!(before > 0);
-        let files: Vec<std::fs::File> = (0..64)
-            .map(|_| std::fs::File::open(&path).expect("the test binary opens"))
-            .collect();
-        let open = monitor.open_handles().expect("a handle count");
         // Other tests of this binary run on other threads and open or close
         // handles meanwhile (a first resource sample opens dozens on
-        // Windows), hence the margin of 16.
-        assert!(
-            open >= before + 48,
-            "{before} then {open} with 64 more files"
-        );
-        drop(files);
-        let after = monitor.open_handles().expect("a handle count");
-        assert!(after + 48 <= open, "{open} then {after} once closed");
+        // Windows): one quiet attempt out of five is enough.
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            let before = monitor.open_handles().expect("a handle count");
+            assert!(before > 0);
+            let files: Vec<std::fs::File> = (0..64)
+                .map(|_| std::fs::File::open(&path).expect("the test binary opens"))
+                .collect();
+            let open = monitor.open_handles().expect("a handle count");
+            drop(files);
+            let after = monitor.open_handles().expect("a handle count");
+            if open >= before + 64 && after + 64 <= open {
+                return;
+            }
+            seen.push((before, open, after));
+        }
+        panic!("64 files opened then closed; handles before, open, after: {seen:?}");
     }
 
     #[cfg(any(windows, target_os = "linux"))]
