@@ -5,7 +5,10 @@
 //! thread of its own. A display or a window is captured through the
 //! capture port, opened on a thread of its own so the preview never waits
 //! for it, and closed as soon as the active scene stops showing it or the
-//! source goes away. A window whose saved key no longer names an open
+//! source goes away. It opens only the way the system allows it
+//! (ADR-0132): when the system refuses the permission, nothing is opened
+//! and the source says so, without retrying or trying another way to
+//! capture it. A window whose saved key no longer names an open
 //! window is found again by its identity and title (ADR-0140). A text
 //! source is drawn once into a frame by the text rasterizer, on a thread
 //! of its own, when the inputs were given one (ADR-0139). A slideshow
@@ -33,9 +36,9 @@ use self::video_file::{Resume, VideoPlayer};
 
 use super::layers::FrameInfo;
 use crate::ports::capture::{
-    CaptureEvent, CaptureEventReceiver, VideoCaptureConfig, VideoCaptureOpenResult,
-    VideoCapturePort, VideoCaptureSession, VideoFrameReceiver, VideoFrameReceiverExt,
-    VideoSourceKind,
+    open_with_consent, CaptureError, CaptureEvent, CaptureEventReceiver, VideoCaptureConfig,
+    VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession, VideoFrameReceiver,
+    VideoFrameReceiverExt, VideoSourceKind,
 };
 use crate::ports::program::{ImageFolderReader, StillImageLoader, VideoFileReader};
 use crate::ports::text::{TextLayout, TextRasterizer};
@@ -543,6 +546,8 @@ struct CaptureKind {
     not_listed: &'static str,
     missing: &'static str,
     failed: &'static str,
+    /// The system refuses the permission this kind needs.
+    refused: &'static str,
     lost: &'static str,
 }
 
@@ -552,6 +557,7 @@ const DISPLAY: CaptureKind = CaptureKind {
     not_listed: "The displays could not be listed.",
     missing: "This display is not connected.",
     failed: "The display could not be captured.",
+    refused: "The system does not allow displays to be captured.",
     lost: "The display is no longer available.",
 };
 
@@ -561,6 +567,7 @@ const WINDOW: CaptureKind = CaptureKind {
     not_listed: "The windows could not be listed.",
     missing: "This window is not open.",
     failed: "The window could not be captured.",
+    refused: "The system does not allow windows to be captured.",
     lost: "The window was closed.",
 };
 
@@ -612,10 +619,16 @@ fn start_capture(
                 .find(|source| source.kind == what.kind && source.id.as_str() == target.key)
         };
         let descriptor = found.ok_or_else(|| what.missing.to_owned())?;
-        let mut opened = capture.open(&descriptor, config).await.map_err(|error| {
-            warn!(%error, noun, "the preview could not open a capture");
-            what.failed.to_owned()
-        })?;
+        let mut opened = open_with_consent(capture, &descriptor, config)
+            .await
+            .map_err(|error| {
+                if let CaptureError::PermissionDenied(_) = error {
+                    warn!(noun, "the system refuses the permission to capture");
+                    return what.refused.to_owned();
+                }
+                warn!(%error, noun, "the preview could not open a capture");
+                what.failed.to_owned()
+            })?;
         opened.session.start().map_err(|error| {
             warn!(%error, noun, "the preview could not start a capture");
             what.failed.to_owned()
@@ -658,6 +671,9 @@ fn frame_size(frame: &VideoFrame) -> Size {
 mod slideshow;
 mod video_file;
 
+#[cfg(test)]
+#[path = "inputs/consent_tests.rs"]
+mod consent_tests;
 #[cfg(test)]
 #[path = "inputs/slideshow_tests.rs"]
 mod slideshow_tests;
