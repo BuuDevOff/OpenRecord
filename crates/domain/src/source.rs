@@ -20,6 +20,7 @@ use crate::ids::SourceId;
 
 pub mod alert_widget;
 pub mod audio_file;
+pub mod browser;
 pub mod chat_widget;
 pub mod edited;
 pub mod media_playlist;
@@ -29,6 +30,7 @@ pub mod video_file;
 
 pub use alert_widget::{AlertAnimation, AlertLook, AlertWidget, AlertWidgetProblem};
 pub use audio_file::AudioFile;
+pub use browser::{BrowserPage, BrowserProblem, BrowserSource};
 pub use chat_widget::{
     ChatAnimation, ChatFont, ChatLineLook, ChatWidget, ChatWidgetFilter, ChatWidgetProblem,
     PortraitPlace, WidgetRect,
