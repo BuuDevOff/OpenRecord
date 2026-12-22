@@ -16,7 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::plugin_process::{
-    LimitHit, PluginLaunch, PluginLauncher, PluginPipes, ProcessLimits,
+    LimitHit, PluginChild, PluginLaunch, PluginLauncher, PluginPipes, ProcessLimits,
 };
 use openrecord_platform::SystemPluginLauncher;
 use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
@@ -56,7 +56,31 @@ fn launch_with(args: &[OsString], folder: &Path, limits: ProcessLimits) -> Plugi
             working_dir: folder,
             limits,
         })
-        .unwrap()
+        .unwrap_or_else(|error| panic!("the launcher refused the probe: {error}"))
+}
+
+/// How the process of `child` ended, for a failure's message: a plugin the
+/// system could not finish starting says why in its exit code alone.
+fn how_it_ended(child: &mut dyn PluginChild) -> String {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(5) {
+        if let Some(code) = child.exit_code() {
+            return format!("the probe ended with {code:#010x}");
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    "the probe still runs".to_owned()
+}
+
+/// The first line the probe of `child` writes on `output`; fails with how
+/// the probe ended when it wrote none.
+fn first_line_of(
+    child: &mut dyn PluginChild,
+    output: Box<dyn Read + Send>,
+) -> (String, mpsc::Receiver<usize>) {
+    let (line, end) = first_line(output);
+    assert!(!line.is_empty(), "no line: {}", how_it_ended(child));
+    (line, end)
 }
 
 /// The first line `output` gives, waiting at most [`PATIENCE`].
@@ -98,7 +122,7 @@ fn a_plugin_runs_in_a_job_with_its_limits_an_empty_environment_and_its_folder() 
         output,
         mut child,
     } = launch("job", &folder("probe-job"), limits);
-    let (line, end) = first_line(output);
+    let (line, end) = first_line_of(child.as_mut(), output);
 
     assert_eq!(field(&line, "memory"), 48 * MIB, "{line}");
     assert_eq!(field(&line, "job"), 48 * MIB, "{line}");
@@ -144,7 +168,7 @@ fn a_plugin_writes_in_its_own_folder_only_and_holds_no_privilege() {
         &own,
         limits,
     );
-    let (line, end) = first_line(output);
+    let (line, end) = first_line_of(child.as_mut(), output);
     // The one privilege left passes through folders; every process has it.
     assert_eq!(line, "inside yes outside no privileges 1");
     assert_eq!(std::fs::read(own.join("written")).unwrap(), b"probe");
@@ -165,7 +189,7 @@ fn a_plugin_refused_memory_past_its_limit_is_reported_and_stopped() {
         output,
         mut child,
     } = launch("hog", &folder("probe-hog"), limits);
-    let (line, end) = first_line(output);
+    let (line, end) = first_line_of(child.as_mut(), output);
 
     // The probe was refused before 64 MiB and lives on, waiting.
     let held = field(&line, "refused");
@@ -208,8 +232,9 @@ fn a_plugin_that_aborts_past_its_limit_is_reported_once_it_ended() {
     });
     end.recv_timeout(PATIENCE)
         .expect("the probe did not end past its limit");
+    let ended = how_it_ended(child.as_mut());
     child.kill();
-    assert_eq!(child.limit_hit(), Some(LimitHit::Memory));
+    assert_eq!(child.limit_hit(), Some(LimitHit::Memory), "{ended}");
     drop(input);
 }
 

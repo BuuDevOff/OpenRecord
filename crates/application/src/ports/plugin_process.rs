@@ -55,6 +55,13 @@ pub trait PluginChild: Send + fmt::Debug {
     /// Once a limit is hit, it is returned at every later call.
     fn limit_hit(&mut self) -> Option<LimitHit>;
 
+    /// The code the process ended with, `None` while it runs or when the
+    /// launcher cannot tell. Never waits. On Windows a process the system
+    /// could not finish starting ends with the reason, an `NTSTATUS`.
+    fn exit_code(&mut self) -> Option<u32> {
+        None
+    }
+
     /// End the process, and every process it started, and wait for it.
     /// Calling it again does nothing.
     fn kill(&mut self);

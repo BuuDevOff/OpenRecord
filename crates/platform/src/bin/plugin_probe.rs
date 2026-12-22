@@ -11,7 +11,7 @@
 //! | `hog-abort` | allocates and touches memory 1 MiB at a time, up to 1 GiB; a refusal aborts it, as Rust's allocator does |
 //! | `write` | tries to make a file named `written` in its folder, then at the path of its second argument; writes `inside <yes or no> outside <yes or no> privileges <how many>`, then reads until its input closes |
 //! | `linger` | writes `pid <its id>`, then sleeps two minutes without reading |
-//! | `host` | starts itself in `linger` mode through the system's plugin launcher, writes the line its child wrote, then reads until its input closes |
+//! | `host` | starts itself in `linger` mode through the system's plugin launcher, writes the line its child wrote, or why there is none, then reads until its input closes |
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -79,7 +79,7 @@ fn run(mode: &str) -> ExitCode {
                 return ExitCode::FAILURE;
             }
             let args = ["linger".into()];
-            let Ok(mut pipes) = SystemPluginLauncher.launch(&PluginLaunch {
+            let launched = SystemPluginLauncher.launch(&PluginLaunch {
                 program: &program,
                 args: &args,
                 working_dir: &folder,
@@ -87,11 +87,23 @@ fn run(mode: &str) -> ExitCode {
                     memory_bytes: 64 * MIB as u64,
                     processor_percent: 50,
                 },
-            }) else {
-                return ExitCode::FAILURE;
+            });
+            let mut pipes = match launched {
+                Ok(pipes) => pipes,
+                Err(error) => {
+                    println!("the launcher refused the probe: {error}");
+                    return ExitCode::FAILURE;
+                }
             };
             let mut line = String::new();
             let _ = BufReader::new(&mut pipes.output).read_line(&mut line);
+            if line.is_empty() {
+                // Its pipe closed: it ended, or is about to.
+                std::thread::sleep(Duration::from_millis(500));
+                let code = pipes.child.exit_code().map(|code| format!("{code:#010x}"));
+                println!("no line from the probe; it ended with {code:?}");
+                return ExitCode::FAILURE;
+            }
             print!("{line}");
             // Holds the child until killed: its drop would end it, and
             // the test checks the system ends it without one.

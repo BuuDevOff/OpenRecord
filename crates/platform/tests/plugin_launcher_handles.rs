@@ -97,7 +97,12 @@ fn a_plugin_inherits_only_its_pipes() {
         .unwrap();
     // The probe is running: it wrote its line.
     let mut first = [0u8; 4];
-    pipes.output.read_exact(&mut first).unwrap();
+    if let Err(error) = pipes.output.read_exact(&mut first) {
+        // It ends with the reason when the system could not start it.
+        thread::sleep(HELD);
+        let code = pipes.child.exit_code().map(|code| format!("{code:#010x}"));
+        panic!("no line from the probe ({error}); it ended with {code:?}");
+    }
     assert_eq!(&first, b"pid ");
     drop(writer);
     end.recv_timeout(PATIENCE)

@@ -14,6 +14,8 @@
 //! `CreateProcessAsUserW`, which needs no privilege for a restricted copy
 //! of the caller's own token,
 //! <https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessasuserw>.
+//! It returns before the process has started: one that cannot start ends
+//! with the reason as its exit code.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -28,7 +30,7 @@ use std::ptr;
 
 use ::windows::core::{PCWSTR, PWSTR};
 use ::windows::Win32::Foundation::{
-    SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+    SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
 use ::windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectAssociateCompletionPortInformation,
@@ -45,11 +47,11 @@ use ::windows::Win32::System::SystemServices::{
     JOB_OBJECT_MSG_JOB_MEMORY_LIMIT, JOB_OBJECT_MSG_PROCESS_MEMORY_LIMIT,
 };
 use ::windows::Win32::System::Threading::{
-    CreateProcessAsUserW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
-    ResumeThread, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
+    CreateProcessAsUserW, DeleteProcThreadAttributeList, GetExitCodeProcess,
+    InitializeProcThreadAttributeList, ResumeThread, TerminateProcess, UpdateProcThreadAttribute,
+    WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
+    EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
 };
 use ::windows::Win32::System::IO::{CreateIoCompletionPort, GetQueuedCompletionStatus, OVERLAPPED};
 use openrecord_application::ports::plugin_process::{
@@ -68,11 +70,17 @@ const KILLED: u32 = 1;
 /// Start `launch` in a job object of its own, with its limits and the
 /// least rights.
 pub(super) fn launch(launch: &PluginLaunch<'_>) -> io::Result<PluginPipes> {
+    // Without it the plugin does not start: never with the user's rights.
+    launch_as(launch, &lowered_token()?)
+}
+
+/// Start `launch` in a job object of its own, with its limits and the
+/// rights of `token`, a primary token made from this process's own.
+pub(super) fn launch_as(launch: &PluginLaunch<'_>, token: &OwnedHandle) -> io::Result<PluginPipes> {
     let mut line = command_line(launch.program, launch.args)?;
     let program = wide_path(launch.program)?;
     let folder = wide_path(launch.working_dir)?;
     let job = Job::new(launch.limits)?;
-    let token = lowered_token()?;
     writable_when_lowered(&folder)?;
 
     let (child_input, host_input) = pipe()?;
@@ -109,7 +117,7 @@ pub(super) fn launch(launch: &PluginLaunch<'_>) -> io::Result<PluginPipes> {
     // this process's own.
     unsafe {
         CreateProcessAsUserW(
-            Some(raw(&token)),
+            Some(raw(token)),
             PCWSTR(program.as_ptr()),
             Some(PWSTR(line.as_mut_ptr())),
             None,
@@ -356,6 +364,20 @@ impl PluginChild for JobChild {
             self.drain();
         }
         self.hit
+    }
+
+    fn exit_code(&mut self) -> Option<u32> {
+        let mut code = 0;
+        // SAFETY: the process handle is open and the out-pointer valid; a
+        // zero wait returns at once. The code is read once it has ended.
+        unsafe {
+            if WaitForSingleObject(raw(&self.process), 0) != WAIT_OBJECT_0 {
+                return None;
+            }
+            GetExitCodeProcess(raw(&self.process), &raw mut code)
+        }
+        .ok()
+        .map(|()| code)
     }
 
     fn kill(&mut self) {

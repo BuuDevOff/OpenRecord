@@ -121,6 +121,22 @@ the plugin's identifier only.
   made in it from then on, so that the plugin can write there; nothing
   already inside is walked, so a link left there leads nowhere. If the
   token or the label cannot be made, the plugin does not start.
+- **Amended 2026-12-22: the plugin's own objects.** What a process makes,
+  its process and thread included, is open to those the default access
+  list of its token names. The token of an administrator who runs Open
+  Record with full rights names the Administrators group and the system,
+  and the lowered copy kept that list while holding the group only to be
+  denied: the plugin was refused its own objects and ended before it ran,
+  with `0xC0000142` (`STATUS_DLL_INIT_FAILED`) and nothing written. The
+  lowered token now gets a list of its own, the same whoever starts Open
+  Record: full access for the user and the system, nobody else; and the
+  user owns what the plugin makes. The privileges, the denied group, the
+  low integrity level, the job and the two pipes are unchanged. The
+  default list of a user without full rights also let the logon session
+  read; it no longer does.
+- `PluginChild::exit_code` gives the code a plugin ended with, which the
+  supervisor logs, as it does the launcher's error: a process that could
+  not finish starting says why nowhere else.
 - The plugin can still read what the user can read. Taking that away
   needs an AppContainer, which remains ADR-0064's later step.
 - The processor cap is fixed at half the machine; a manifest field may
@@ -139,6 +155,12 @@ the plugin's identifier only.
   drop run.
   The probe also writes a file in its folder, is refused one in a folder
   beside it, and counts one privilege.
+- `crates/platform/src/plugin_launcher/rights/tests.rs`: the lowered
+  token's access list read back, also when it is made from a token with an
+  administrator's list; one privilege, the Administrators group denied
+  and the low level; and a program that ends with `0xC0000142` under an
+  administrator's list and runs under the plugin's own. None needs an
+  administrator.
 - `crates/platform/tests/plugin_launcher_handles.rs`: an inheritable
   pipe end reaches a process the standard library starts (the control)
   and not one the launcher starts.
