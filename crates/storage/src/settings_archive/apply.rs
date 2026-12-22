@@ -19,17 +19,19 @@ use openrecord_application::ports::destinations::{
 };
 use openrecord_application::ports::live::upload::RELAY_CREDENTIAL;
 use openrecord_application::ports::settings_archive::SettingsFile;
+use openrecord_domain::ids::DestinationId;
 use thiserror::Error;
 use tracing::{info, warn};
 
-use super::entries::{names_in, path_of, read_capped, Entry};
+use super::entries::{names_in, path_of, read_capped, Entry, MAX_FILE_BYTES};
 use super::format::{decode_pending, Pending, PendingProblem, MAX_PENDING_BYTES};
+use super::pairing::unpaired;
 use super::PENDING_SETTINGS_FILE;
 use crate::atomic::{
     create_private_dir_all, parent_dir, sibling, sync_dir_best_effort, write_atomic,
 };
 use crate::claim::{set_aside, unix_seconds};
-use crate::destinations::JsonDestinationRepository;
+use crate::destinations::{under_new_profile, JsonDestinationRepository};
 use crate::paths::DESTINATIONS_FILE;
 use crate::upload_settings::UPLOAD_SETTINGS_FILE;
 
@@ -76,8 +78,9 @@ pub enum PendingSettingsError {
 
 /// Apply the request waiting in `config_dir`, if any. Call it at startup
 /// before any repository opens a file there. `secrets` gives the
-/// credential store of a destination list being reset, so that its
-/// secrets are deleted first (ADR-0063).
+/// credential store of a destination list being reset or replaced, so that
+/// its secrets are deleted first (ADR-0063): all of them for a reset,
+/// those an imported destination must not be paired with for an import.
 pub fn apply_pending(
     config_dir: &Path,
     secrets: SecretsOf<'_>,
@@ -97,7 +100,7 @@ pub fn apply_pending(
     };
     let seconds = unix_seconds();
     let applied = match pending {
-        Pending::Import(entries) => import(config_dir, &entries, seconds),
+        Pending::Import(entries) => import(config_dir, &entries, secrets, seconds),
         Pending::Reset(files) => reset(config_dir, &files, secrets, seconds),
     }
     .map_err(PendingSettingsError::Io)?;
@@ -115,7 +118,12 @@ pub fn apply_pending(
     Ok(Some(applied))
 }
 
-fn import(dir: &Path, entries: &[Entry], seconds: u64) -> io::Result<AppliedSettings> {
+fn import(
+    dir: &Path,
+    entries: &[Entry],
+    secrets: SecretsOf<'_>,
+    seconds: u64,
+) -> io::Result<AppliedSettings> {
     let mut by_kind: BTreeMap<SettingsFile, Vec<&Entry>> = BTreeMap::new();
     for entry in entries {
         if let Some(kind) = super::entries::kind_of(&entry.name) {
@@ -124,11 +132,19 @@ fn import(dir: &Path, entries: &[Entry], seconds: u64) -> io::Result<AppliedSett
     }
     let mut copies = Vec::new();
     for (kind, entries) in &by_kind {
+        let keys_apart = *kind != SettingsFile::Destinations
+            || entries.iter().try_fold(true, |apart, entry| {
+                part_secrets(dir, entry, secrets).map(|parted| apart && parted)
+            })?;
         copies.extend(move_kind_aside(dir, *kind, "import", seconds)?);
         for entry in entries {
             let path = path_of(dir, &entry.name);
             create_private_dir_all(parent_dir(&path))?;
-            write_atomic(&path, entry.text.as_bytes())?;
+            if keys_apart {
+                write_atomic(&path, entry.text.as_bytes())?;
+            } else {
+                write_atomic(&path, &under_new_profile(entry.text.as_bytes())?)?;
+            }
         }
     }
     Ok(AppliedSettings {
@@ -173,6 +189,41 @@ fn reset(
     })
 }
 
+/// Delete the secrets the destination list `imported` must not find: those
+/// saved in `dir` for a destination it changes or does not hold. Whether
+/// they are all gone.
+fn part_secrets(dir: &Path, imported: &Entry, secrets: SecretsOf<'_>) -> io::Result<bool> {
+    let Some(saved) = read_capped(&dir.join(DESTINATIONS_FILE), MAX_FILE_BYTES)? else {
+        return Ok(true);
+    };
+    let Some(unpaired) = unpaired(&saved, imported.text.as_bytes()) else {
+        return Ok(true);
+    };
+    if unpaired.ids.is_empty() {
+        return Ok(true);
+    }
+    let left = delete_secrets(secrets(&unpaired.profile).as_ref(), &unpaired.ids);
+    if left > 0 {
+        warn!(
+            count = left,
+            "some secrets of the replaced destinations stay in the credential store; \
+             the imported destinations use none of the saved ones"
+        );
+    }
+    Ok(left == 0)
+}
+
+/// Delete every secret of the destinations `ids` from `store`; the number
+/// that could not be deleted.
+fn delete_secrets(store: &dyn CredentialStore, ids: &[DestinationId]) -> usize {
+    ids.iter()
+        .flat_map(|&destination| {
+            CredentialKind::ALL.map(|kind| CredentialKey { destination, kind })
+        })
+        .filter(|&key| store.delete(key).is_err())
+        .count()
+}
+
 /// Delete every secret of the destinations listed in `path` from their
 /// credential store, and the relay's key kept beside them (ADR-0179); the
 /// number that could not be deleted. A list that cannot be read has no
@@ -189,18 +240,8 @@ fn forget_secrets(path: &Path, secrets: SecretsOf<'_>) -> usize {
         return 0;
     };
     let store = secrets(repository.profile_id());
-    let mut left = 0;
-    for destination in destinations {
-        for kind in CredentialKind::ALL {
-            let key = CredentialKey {
-                destination: destination.id,
-                kind,
-            };
-            if store.delete(key).is_err() {
-                left += 1;
-            }
-        }
-    }
+    let ids: Vec<DestinationId> = destinations.iter().map(|d| d.id).collect();
+    let mut left = delete_secrets(store.as_ref(), &ids);
     if store.delete(RELAY_CREDENTIAL).is_err() {
         left += 1;
     }

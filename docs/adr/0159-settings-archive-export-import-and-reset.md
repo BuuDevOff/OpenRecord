@@ -90,6 +90,17 @@ folders.
    it was exported with, departing from ADR-0063 ("join the current
    profile"): on the computer it came from, its keys are found again; on
    another, each destination needs its key, and the dry run says so.
+   A key is found again only by the destination it was saved for: an
+   identifier is given again after a removal (ADR-0014), and an archive
+   is a file anyone can edit, so a list with the profile saved here is
+   compared with the one saved here first. The secrets of every
+   destination whose platform, channel, protocol or server differs, or
+   that only one of the lists holds, are deleted before the list is
+   replaced, and the dry run says how many destinations lose theirs. When
+   the credential store cannot delete one, the list is written under a
+   new profile identifier, so that it finds none of them. A list with
+   another profile than the one saved here cannot be compared: its keys,
+   if this computer holds any, are found again as they are.
 
 7. **The controls** are a Settings backup section on the Advanced page:
    Export settings…, Import settings… and Reset to defaults…. Import

@@ -216,12 +216,26 @@ pub(super) fn preview_lines(preview: &ImportPreview) -> Vec<String> {
         0 => {}
         1 => lines.push(
             "1 destination comes without its stream key: on the computer it was exported from \
-             the key is found again; elsewhere, add it again."
+             the key is found again unless the destination changed since; elsewhere, add it \
+             again."
                 .to_owned(),
         ),
         count => lines.push(format!(
             "{count} destinations come without their stream keys: on the computer they were \
-             exported from the keys are found again; elsewhere, add each key again."
+             exported from the keys of those that did not change since are found again; \
+             elsewhere, add each key again."
+        )),
+    }
+    match preview.keys_deleted {
+        0 => {}
+        1 => lines.push(
+            "1 of your destinations is different or missing in this file: its saved stream key \
+             and sign-in are deleted from this computer."
+                .to_owned(),
+        ),
+        count => lines.push(format!(
+            "{count} of your destinations are different or missing in this file: their saved \
+             stream keys and sign-ins are deleted from this computer."
         )),
     }
     lines

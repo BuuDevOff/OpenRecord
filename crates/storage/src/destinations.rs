@@ -293,6 +293,23 @@ fn not_found(id: DestinationId) -> ApplicationError {
     ApplicationError::Domain(DomainError::NotFound(format!("destination {}", id.get())))
 }
 
+/// The profile identifier and the destinations of the list `bytes` hold,
+/// read without opening it as a repository; `None` when this build cannot
+/// read it.
+pub(crate) fn read_list(bytes: &[u8]) -> Option<(String, Vec<Destination>)> {
+    let contents = schema::decode(bytes).ok()?;
+    let destinations = contents.destinations.into_iter().map(|(d, _, _)| d);
+    Some((contents.profile, destinations.collect()))
+}
+
+/// The list `bytes` hold under a new profile identifier, so that no saved
+/// secret is paired with it.
+pub(crate) fn under_new_profile(bytes: &[u8]) -> io::Result<Vec<u8>> {
+    let contents = schema::decode(bytes)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not a destination list"))?;
+    schema::encode(&new_profile_id(), &contents.destinations).map_err(io::Error::other)
+}
+
 /// An empty list under a new profile.
 fn fresh() -> Contents {
     Contents {

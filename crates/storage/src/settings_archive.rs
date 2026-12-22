@@ -19,7 +19,9 @@
 //!   and version, then every file through its own reader in a scratch
 //!   folder), as a dry run that writes nothing to the settings folder.
 //!   Scheduling it checks it again and copies it into
-//!   [`PENDING_SETTINGS_FILE`].
+//!   [`PENDING_SETTINGS_FILE`]. A saved secret serves an imported
+//!   destination only when that destination is saved here as it is: the
+//!   secrets of one the import changes or drops are deleted.
 //! - **Reset** writes the kinds to reset into the same request.
 //! - **The request is applied** by [`apply_pending`], which the
 //!   composition root calls before any repository opens.
@@ -32,6 +34,7 @@ mod apply;
 mod check;
 mod entries;
 mod format;
+mod pairing;
 #[cfg(test)]
 mod tests;
 
@@ -49,12 +52,13 @@ use openrecord_application::ports::settings_archive::{
 pub use apply::{apply_pending, AppliedSettings, PendingSettingsError, SecretsOf};
 
 use self::check::check_kind;
-use self::entries::{gather, kind_of, present, read_capped, Entry};
+use self::entries::{gather, kind_of, present, read_capped, Entry, MAX_FILE_BYTES};
 use self::format::{
     decode_archive, decode_pending, encode_archive, encode_pending, Pending, PendingProblem,
     MAX_ARCHIVE_BYTES, MAX_PENDING_BYTES,
 };
 use crate::atomic::{create_private_dir_all, write_atomic};
+use crate::paths::DESTINATIONS_FILE;
 
 /// The request applied at the next start, in the settings folder.
 pub const PENDING_SETTINGS_FILE: &str = "pending-settings.json";
@@ -135,8 +139,22 @@ impl FsSettingsArchive {
                 .filter(|file| !by_kind.contains_key(file))
                 .collect(),
             destinations,
+            keys_deleted: self.keys_deleted(by_kind.get(&SettingsFile::Destinations))?,
         };
         Ok((entries, preview))
+    }
+
+    /// How many destinations saved now lose their secrets to the import of
+    /// `imported`.
+    fn keys_deleted(&self, imported: Option<&Vec<Entry>>) -> Result<usize, SettingsArchiveError> {
+        let Some([imported]) = imported.map(Vec::as_slice) else {
+            return Ok(0);
+        };
+        let saved = read_capped(&self.dir.join(DESTINATIONS_FILE), MAX_FILE_BYTES)
+            .map_err(|_| SettingsArchiveError::SettingsUnreadable)?;
+        Ok(saved
+            .and_then(|saved| pairing::unpaired(&saved, imported.text.as_bytes()))
+            .map_or(0, |unpaired| unpaired.replaced))
     }
 
     fn write_pending(&self, pending: &Pending) -> Result<(), SettingsArchiveError> {

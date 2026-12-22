@@ -43,6 +43,7 @@ fn preview() -> ImportPreview {
         ],
         kept: vec![SettingsFile::Workspace, SettingsFile::AudioRouting],
         destinations: 2,
+        keys_deleted: 1,
     }
 }
 
@@ -55,7 +56,10 @@ fn the_dry_run_is_said_in_plain_lines() {
             "Adds destinations.",
             "Leaves your production layout and audio routing as they are.",
             "2 destinations come without their stream keys: on the computer they were exported \
-             from the keys are found again; elsewhere, add each key again.",
+             from the keys of those that did not change since are found again; elsewhere, add \
+             each key again.",
+            "1 of your destinations is different or missing in this file: its saved stream key \
+             and sign-in are deleted from this computer.",
         ]
     );
     assert_eq!(

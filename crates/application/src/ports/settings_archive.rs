@@ -133,9 +133,13 @@ pub struct ImportPreview {
     /// Kinds the archive does not hold: they stay as they are.
     pub kept: Vec<SettingsFile>,
     /// Destinations in the archive. They come without their secrets: on
-    /// the computer they were exported from their keys are found again,
-    /// elsewhere each needs its key.
+    /// the computer they were exported from, the keys of those that have
+    /// not changed since are found again; elsewhere each needs its key.
     pub destinations: usize,
+    /// Destinations saved on this computer now that the archive changes or
+    /// does not hold: the import deletes their secrets, which would
+    /// otherwise go to another destination's server.
+    pub keys_deleted: usize,
 }
 
 /// A change applied at the next start.

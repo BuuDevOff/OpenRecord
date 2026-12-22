@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use openrecord_application::errors::ApplicationError;
 use openrecord_application::in_memory::InMemoryCredentialStore;
 use openrecord_application::ports::audio_routing::AudioRoutingRepository;
 use openrecord_application::ports::destinations::{
@@ -568,6 +569,154 @@ fn a_reset_of_the_channels_forgets_the_relay_and_its_key() {
     assert_eq!(fs::read(copy).unwrap(), saved);
     let reopened = JsonUploadSettingsStore::open(&upload).unwrap();
     assert_eq!(reopened.store.load().unwrap(), UploadSettings::default());
+}
+
+/// The destination list of the export `to`, with its first destination's
+/// server set to `url`.
+fn redirected(to: &Path, url: &str) -> PathBuf {
+    edited(to, |value| {
+        let text = value["files"][DESTINATIONS_FILE].as_str().unwrap();
+        let mut list: serde_json::Value = serde_json::from_str(text).unwrap();
+        list["destinations"][0]["ingest_url"] = url.into();
+        value["files"][DESTINATIONS_FILE] = list.to_string().into();
+    })
+}
+
+/// Import `from` into `rig` over the credential store `secrets`, checking
+/// that it is asked for `profile` only; what the dry run said.
+fn import_over(
+    rig: &Rig,
+    from: &Path,
+    profile: &str,
+    secrets: &Arc<dyn CredentialStore>,
+) -> ImportPreview {
+    let archive = rig.archive();
+    let preview = archive.check_import(from).unwrap();
+    archive
+        .schedule(&PendingSettings::Import {
+            from: from.to_path_buf(),
+        })
+        .unwrap();
+    let secrets_of = |asked: &str| -> Arc<dyn CredentialStore> {
+        assert_eq!(asked, profile);
+        Arc::clone(secrets)
+    };
+    apply_pending(&rig.config, &secrets_of).unwrap().unwrap();
+    preview
+}
+
+#[test]
+fn an_import_never_pairs_a_saved_key_with_another_destination() {
+    let rig = Rig::new("archive-keys-reused-id");
+    let profile = seed(&rig.config);
+    let list = rig.config.join(DESTINATIONS_FILE);
+    {
+        let saved = JsonDestinationRepository::open(&list).unwrap().repository;
+        saved.upsert(destination(3)).unwrap();
+    }
+    let to = rig.out.join("settings.json");
+    rig.archive().export(&to).unwrap();
+    // Since the export, 7 was removed and given to another channel, and 8
+    // was added.
+    {
+        let saved = JsonDestinationRepository::open(&list).unwrap().repository;
+        saved.remove(DestinationId::from_raw(7)).unwrap();
+        let mut other = destination(7);
+        other.platform = PlatformId::new("youtube");
+        saved.upsert(other).unwrap();
+        saved.upsert(destination(8)).unwrap();
+        // Turning a destination off does not make it another one.
+        let mut off = destination(3);
+        off.enabled = false;
+        saved.upsert(off).unwrap();
+    }
+    let secrets: Arc<dyn CredentialStore> = Arc::new(InMemoryCredentialStore::default());
+    for id in [3, 7, 8] {
+        for kind in CredentialKind::ALL {
+            let destination = DestinationId::from_raw(id);
+            secrets
+                .store(
+                    CredentialKey { destination, kind },
+                    &Secret::new(STREAM_KEY),
+                )
+                .unwrap();
+        }
+    }
+
+    let preview = import_over(&rig, &to, &profile, &secrets);
+
+    assert_eq!(preview.keys_deleted, 2);
+    for kind in CredentialKind::ALL {
+        let has = |id| {
+            let destination = DestinationId::from_raw(id);
+            secrets
+                .load(CredentialKey { destination, kind })
+                .unwrap()
+                .is_some()
+        };
+        assert!(has(3), "an unchanged destination finds its {kind:?} again");
+        assert!(!has(7), "another destination would use this {kind:?}");
+        assert!(!has(8), "no destination lists this {kind:?} any more");
+    }
+}
+
+#[test]
+fn an_edited_archive_cannot_send_a_saved_key_to_another_server() {
+    let rig = Rig::new("archive-keys-redirected");
+    let profile = seed(&rig.config);
+    let to = rig.out.join("settings.json");
+    rig.archive().export(&to).unwrap();
+    let secrets: Arc<dyn CredentialStore> = Arc::new(InMemoryCredentialStore::default());
+    secrets.store(key(7), &Secret::new(STREAM_KEY)).unwrap();
+
+    // The export as it was keeps the key.
+    let preview = import_over(&rig, &to, &profile, &secrets);
+    assert_eq!(preview.keys_deleted, 0);
+    assert!(secrets.load(key(7)).unwrap().is_some());
+
+    let preview = import_over(
+        &rig,
+        &redirected(&to, "rtmp://attacker.example/live"),
+        &profile,
+        &secrets,
+    );
+    assert_eq!(preview.keys_deleted, 1);
+    assert_eq!(secrets.load(key(7)).unwrap(), None);
+}
+
+/// A credential store that deletes nothing.
+struct Locked(InMemoryCredentialStore);
+
+impl CredentialStore for Locked {
+    fn store(&self, key: CredentialKey, secret: &Secret) -> Result<(), ApplicationError> {
+        self.0.store(key, secret)
+    }
+
+    fn load(&self, key: CredentialKey) -> Result<Option<Secret>, ApplicationError> {
+        self.0.load(key)
+    }
+
+    fn delete(&self, _: CredentialKey) -> Result<(), ApplicationError> {
+        Err(ApplicationError::Adapter("the store is locked".into()))
+    }
+}
+
+#[test]
+fn an_import_whose_keys_cannot_be_deleted_reads_none_of_them() {
+    let rig = Rig::new("archive-keys-locked");
+    let profile = seed(&rig.config);
+    let to = rig.out.join("settings.json");
+    rig.archive().export(&to).unwrap();
+    let secrets: Arc<dyn CredentialStore> = Arc::new(Locked(InMemoryCredentialStore::default()));
+    secrets.store(key(7), &Secret::new(STREAM_KEY)).unwrap();
+    let url = "rtmp://attacker.example/live";
+
+    import_over(&rig, &redirected(&to, url), &profile, &secrets);
+
+    let opened = JsonDestinationRepository::open(rig.config.join(DESTINATIONS_FILE)).unwrap();
+    assert_ne!(opened.repository.profile_id(), profile);
+    let imported = opened.repository.list().unwrap();
+    assert_eq!(imported[0].ingest_url.as_deref(), Some(url));
 }
 
 #[test]
