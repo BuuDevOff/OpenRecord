@@ -7,13 +7,19 @@
 //! monitored and tapped. A *recorded* track must also be encodable: its
 //! codec has to accept its channel count and its bitrate at that count.
 //!
-//! The limits are those of the one AAC-LC encoder this build has, the
-//! Media Foundation encoder (ADR-0022): 1, 2 or 6 channels; 96, 128, 160
-//! or 192 kbit/s for mono and stereo; 576, 768, 960 or 1152 kbit/s for
-//! 5.1. The AAC format itself can carry 7.1, but no encoder here accepts
-//! it, so a recorded 7.1 track is reported. The fragmented MP4 writer
-//! takes any of these channel counts; the track count is bounded by
-//! [`MAX_TRACKS`](super::limits::MAX_TRACKS).
+//! The AAC-LC limits are those of the one AAC-LC encoder this build has,
+//! the Media Foundation encoder (ADR-0022): 1, 2 or 6 channels; 96, 128,
+//! 160 or 192 kbit/s for mono and stereo; 576, 768, 960 or 1152 kbit/s
+//! for 5.1. The AAC format itself can carry 7.1, but no encoder here
+//! accepts it, so a recorded 7.1 track is reported. The fragmented MP4
+//! writer takes any of these channel counts; the track count is bounded
+//! by [`MAX_TRACKS`](super::limits::MAX_TRACKS).
+//!
+//! The lossless codecs, FLAC and PCM (ADR-0080, ADR-0226), take every
+//! layout. Their one bitrate is the PCM rate of the track at the engine's
+//! 48 kHz in their sample format (2304 kbit/s for 24-bit stereo): exact
+//! for PCM, an upper bound for FLAC, which compresses it. Which container
+//! takes them is the recording's concern (ADR-0070): Matroska only.
 //!
 //! These checks are separate from [`validate`](super::validate::validate)
 //! on purpose: a document that does not pass them still runs (its tracks
@@ -41,12 +47,59 @@ const AAC_STEREO_BITRATES: [u32; 4] = [96, 128, 160, 192];
 /// AAC-LC bitrates for 5.1, in kbit/s.
 const AAC_SURROUND_BITRATES: [u32; 4] = [576, 768, 960, 1152];
 
+/// Every layout: what the lossless codecs accept.
+const ALL_LAYOUTS: [ChannelLayout; 4] = [
+    ChannelLayout::Mono,
+    ChannelLayout::Stereo,
+    ChannelLayout::FivePointOne,
+    ChannelLayout::SevenPointOne,
+];
+
+/// The PCM rate at 48 kHz, in kbit/s, of 16, 24 and 32-bit samples for
+/// mono, stereo, 5.1 and 7.1: 48 x bits x channels.
+const PCM_16_BITRATES: [[u32; 1]; 4] = [[768], [1536], [4608], [6144]];
+const PCM_24_BITRATES: [[u32; 1]; 4] = [[1152], [2304], [6912], [9216]];
+const PCM_32_BITRATES: [[u32; 1]; 4] = [[1536], [3072], [9216], [12_288]];
+
+/// The row of a lossless bitrate table for `layout`.
+const fn layout_row(layout: ChannelLayout) -> usize {
+    match layout {
+        ChannelLayout::Mono => 0,
+        ChannelLayout::Stereo => 1,
+        ChannelLayout::FivePointOne => 2,
+        ChannelLayout::SevenPointOne => 3,
+    }
+}
+
 impl AudioCodecChoice {
     /// Name shown to the user.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::AacLc => "AAC-LC",
+            Self::Flac16 => "FLAC 16-bit",
+            Self::Flac24 => "FLAC 24-bit",
+            Self::Pcm16 => "PCM 16-bit",
+            Self::Pcm24 => "PCM 24-bit",
+            Self::PcmF32 => "PCM 32-bit float",
+        }
+    }
+
+    /// Whether the codec keeps every sample as the engine delivered it,
+    /// within its sample format: FLAC and PCM.
+    #[must_use]
+    pub const fn is_lossless(self) -> bool {
+        !matches!(self, Self::AacLc)
+    }
+
+    /// Bits of a sample of the lossless codecs; `None` for AAC-LC.
+    #[must_use]
+    pub const fn sample_bits(self) -> Option<u32> {
+        match self {
+            Self::AacLc => None,
+            Self::Flac16 | Self::Pcm16 => Some(16),
+            Self::Flac24 | Self::Pcm24 => Some(24),
+            Self::PcmF32 => Some(32),
         }
     }
 
@@ -55,6 +108,7 @@ impl AudioCodecChoice {
     pub const fn layouts(self) -> &'static [ChannelLayout] {
         match self {
             Self::AacLc => &AAC_LAYOUTS,
+            Self::Flac16 | Self::Flac24 | Self::Pcm16 | Self::Pcm24 | Self::PcmF32 => &ALL_LAYOUTS,
         }
     }
 
@@ -73,12 +127,16 @@ impl AudioCodecChoice {
             (Self::AacLc, ChannelLayout::Mono | ChannelLayout::Stereo) => &AAC_STEREO_BITRATES,
             (Self::AacLc, ChannelLayout::FivePointOne) => &AAC_SURROUND_BITRATES,
             (Self::AacLc, ChannelLayout::SevenPointOne) => &[],
+            (Self::Flac16 | Self::Pcm16, layout) => &PCM_16_BITRATES[layout_row(layout)],
+            (Self::Flac24 | Self::Pcm24, layout) => &PCM_24_BITRATES[layout_row(layout)],
+            (Self::PcmF32, layout) => &PCM_32_BITRATES[layout_row(layout)],
         }
     }
 
     /// The bitrate a track of `layout` gets when its current one does
-    /// not suit it: 96 kbit/s for mono, 160 for stereo (the default of a
-    /// new track), 768 for 5.1. `None` when the layout is not accepted.
+    /// not suit it: in AAC-LC 96 kbit/s for mono, 160 for stereo (the
+    /// default of a new track), 768 for 5.1; the one bitrate of a
+    /// lossless codec. `None` when the layout is not accepted.
     #[must_use]
     pub const fn default_bitrate_kbps(self, layout: ChannelLayout) -> Option<u32> {
         match (self, layout) {
@@ -86,6 +144,9 @@ impl AudioCodecChoice {
             (Self::AacLc, ChannelLayout::Stereo) => Some(160),
             (Self::AacLc, ChannelLayout::FivePointOne) => Some(768),
             (Self::AacLc, ChannelLayout::SevenPointOne) => None,
+            (Self::Flac16 | Self::Pcm16, layout) => Some(PCM_16_BITRATES[layout_row(layout)][0]),
+            (Self::Flac24 | Self::Pcm24, layout) => Some(PCM_24_BITRATES[layout_row(layout)][0]),
+            (Self::PcmF32, layout) => Some(PCM_32_BITRATES[layout_row(layout)][0]),
         }
     }
 }
@@ -191,6 +252,37 @@ mod tests {
                 None => assert!(!aac.accepts_layout(layout)),
             }
         }
+    }
+
+    #[test]
+    fn lossless_codecs_take_every_layout_at_their_pcm_rate() {
+        let lossless = [
+            AudioCodecChoice::Flac16,
+            AudioCodecChoice::Flac24,
+            AudioCodecChoice::Pcm16,
+            AudioCodecChoice::Pcm24,
+            AudioCodecChoice::PcmF32,
+        ];
+        assert!(!AudioCodecChoice::AacLc.is_lossless());
+        assert_eq!(AudioCodecChoice::AacLc.sample_bits(), None);
+        for codec in lossless {
+            assert!(codec.is_lossless(), "{codec:?}");
+            let bits = codec.sample_bits().unwrap();
+            for layout in ALL {
+                assert!(codec.accepts_layout(layout), "{codec:?} {layout:?}");
+                let rate = 48 * bits * u32::from(layout.channel_count());
+                assert_eq!(codec.bitrates_kbps(layout), [rate], "{codec:?} {layout:?}");
+                assert_eq!(codec.default_bitrate_kbps(layout), Some(rate));
+                let encoding = TrackEncoding {
+                    codec,
+                    bitrate_kbps: 160,
+                };
+                assert!(!encoding.accepts(layout));
+                assert_eq!(encoding.for_layout(layout).bitrate_kbps, rate);
+            }
+        }
+        assert_eq!(AudioCodecChoice::Flac24.name(), "FLAC 24-bit");
+        assert_eq!(AudioCodecChoice::PcmF32.name(), "PCM 32-bit float");
     }
 
     #[test]

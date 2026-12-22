@@ -5,12 +5,24 @@ use super::ids::{BusId, InputId};
 use super::model::{DeviceRef, TapPoint};
 use crate::ids::{AudioTrackId, DestinationId};
 
-/// Audio codec of a recorded track.
+/// Audio codec of a recorded track. The lossless codecs name their
+/// sample format, which the file keeps: Matroska is the one container
+/// that takes them (ADR-0070, ADR-0226).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum AudioCodecChoice {
     /// AAC Low Complexity.
     AacLc,
+    /// FLAC of 16-bit samples.
+    Flac16,
+    /// FLAC of 24-bit samples.
+    Flac24,
+    /// PCM, signed 16-bit integers.
+    Pcm16,
+    /// PCM, signed 24-bit integers.
+    Pcm24,
+    /// PCM, 32-bit floats.
+    PcmF32,
 }
 
 /// Encoder settings of one recorded track (TASK.md 6.1l). The sample
