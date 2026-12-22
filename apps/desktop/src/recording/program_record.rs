@@ -91,9 +91,10 @@ pub trait ProgramSide: Send + Sync {
     /// compared with to share it (ADR-0262).
     fn encode(&self) -> ProgramEncode;
 
-    /// The codec of each sound track a recording on the program writes,
-    /// as known before the pipeline starts; empty without sound.
-    fn audio_codecs(&self) -> Vec<AudioCodec> {
+    /// The codec of each sound track `tracks` keeps that a recording on
+    /// the program writes, as known before the pipeline starts; empty
+    /// without sound.
+    fn audio_codecs(&self, _tracks: &RecordedTracks) -> Vec<AudioCodec> {
         Vec::new()
     }
 
@@ -123,14 +124,10 @@ impl ProgramSide for WindowsProgram {
         ProgramEncode::of_path(VideoPath::choose(WindowsProgram::records(self)))
     }
 
-    /// The program's sound tracks are AAC (Media Foundation) when it has
-    /// an audio engine to take its sound from.
-    fn audio_codecs(&self) -> Vec<AudioCodec> {
-        if WindowsProgram::has_sound(self) {
-            vec![AudioCodec::Aac]
-        } else {
-            Vec::new()
-        }
+    /// Those of the routing's recorded tracks, when the program has an
+    /// audio engine to take its sound from.
+    fn audio_codecs(&self, tracks: &RecordedTracks) -> Vec<AudioCodec> {
+        WindowsProgram::recorded_codecs(self, tracks)
     }
 
     fn no_sound(&self) -> Option<NoSound> {
@@ -350,14 +347,12 @@ impl ProgramRecorder {
             return Err(LaunchError::Failed(WRONG_EXTENSION.into()));
         }
         // The picture's codec and the sound's are known before the
-        // pipeline starts: a container that refuses one is named. The
-        // outputs check the kept tracks again once it runs.
-        let none_kept = matches!(tracks, RecordedTracks::Only(ids) if ids.is_empty());
-        let audio = if none_kept {
-            Vec::new()
-        } else {
-            program.audio_codecs()
-        };
+        // pipeline starts: a container that refuses one is named. A
+        // pipeline already running keeps the tracks it started with,
+        // whatever the routing became since.
+        let audio = outputs
+            .recorded_codecs(tracks)
+            .unwrap_or_else(|| program.audio_codecs(tracks));
         check_codecs(container, program.video_codec(), &audio)?;
         if name_taken(path) {
             return Err(LaunchError::FileExists);

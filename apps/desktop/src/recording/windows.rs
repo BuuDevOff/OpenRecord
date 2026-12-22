@@ -22,10 +22,12 @@ use openrecord_application::ports::capture::{
     RegionCapturePort, VideoCapturePort, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter, SceneComposer};
-use openrecord_application::ports::encoding::{EncodingPort, RateControlMode, VideoCodec};
+use openrecord_application::ports::encoding::{
+    AudioCodec, EncodingPort, RateControlMode, VideoCodec,
+};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::StillImageLoader;
-use openrecord_application::ports::recorder::LaunchError;
+use openrecord_application::ports::recorder::{LaunchError, RecordedTracks};
 use openrecord_application::services::encoder_settings::output::EncoderControls;
 use openrecord_application::services::program_canvas::{
     CanvasConfig, CanvasPorts, FollowedProgram, ProgramCanvas,
@@ -751,10 +753,14 @@ impl WindowsProgram {
         self.prepared().path == VideoPath::NvencH264
     }
 
-    /// Whether the program has an audio engine to take its sound from.
+    /// The codecs of the recorded tracks `tracks` keeps, in the routing as
+    /// it is now; empty without an audio engine to take the sound from.
     #[must_use]
-    pub fn has_sound(&self) -> bool {
-        self.sound.is_some()
+    pub fn recorded_codecs(&self, tracks: &RecordedTracks) -> Vec<AudioCodec> {
+        self.sound
+            .as_ref()
+            .map(|sound| sound.recorded_codecs(tracks))
+            .unwrap_or_default()
     }
 
     /// Why the pipeline last started has no sound; `None` when it has.

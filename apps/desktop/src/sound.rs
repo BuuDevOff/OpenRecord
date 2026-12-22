@@ -43,7 +43,8 @@ use openrecord_application::ports::audio_engine::{
 };
 use openrecord_application::ports::audio_inputs::{AudioInputOffers, NoAudioInputOffers};
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
-use openrecord_application::ports::encoding::{BackendId, EncodingPort};
+use openrecord_application::ports::encoding::{AudioCodec, BackendId, EncodingPort};
+use openrecord_application::ports::recorder::{kept_codecs, RecordedTracks};
 use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
 use openrecord_application::services::audio_inputs::BackendInputOffers;
 use openrecord_application::services::audio_plan::build_plan;
@@ -518,6 +519,17 @@ impl AppAudio {
             .validate()
             .map_err(|_| NoSound::Routing)?;
         Ok(program)
+    }
+
+    /// The codecs a recording starting now writes for the recorded tracks
+    /// `tracks` keeps, read from the routing alone: nothing starts and no
+    /// engine is asked, so a container can be refused by name first.
+    #[must_use]
+    pub fn recorded_codecs(&self, tracks: &RecordedTracks) -> Vec<AudioCodec> {
+        match &self.routing {
+            Some(routing) => kept_codecs(&routing.document(), tracks),
+            None => kept_codecs(&default_document(), tracks),
+        }
     }
 
     fn audio(&self, wait: Duration, stream: bool) -> Result<ProgramAudio, NoSound> {

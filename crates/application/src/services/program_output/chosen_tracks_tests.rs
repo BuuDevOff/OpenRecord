@@ -121,6 +121,26 @@ fn no_track_chosen_records_the_picture_alone_and_every_track_records_all() {
 }
 
 #[test]
+fn a_running_pipeline_says_the_codecs_of_the_kept_tracks_and_starts_for_nothing() {
+    use crate::ports::encoding::AudioCodec;
+
+    let (engine, launcher, muxing, outputs) = rig();
+    let one = RecordedTracks::only([AudioTrackId::from_raw(2)]);
+    assert_eq!(outputs.recorded_codecs(&RecordedTracks::All), None);
+    assert_eq!(launcher.launches().len(), 0, "only asked");
+
+    outputs
+        .start_recording_of(target(), None, &RecordedTracks::All)
+        .expect("the recording starts");
+    let codecs = |tracks: &RecordedTracks| outputs.recorded_codecs(tracks);
+    assert_eq!(codecs(&RecordedTracks::All), Some(vec![AudioCodec::Aac; 3]));
+    assert_eq!(codecs(&one), Some(vec![AudioCodec::Aac]));
+    assert_eq!(codecs(&RecordedTracks::only([])), Some(Vec::new()));
+    record(&engine, &launcher, &muxing, &outputs);
+    assert_eq!(outputs.recorded_codecs(&one), None, "stopped with it");
+}
+
+#[test]
 fn the_container_is_checked_against_the_kept_tracks_only() {
     // WebM takes no AAC: with every track it refuses, with none it
     // records the picture.

@@ -2657,6 +2657,8 @@ mod stream_bitrate;
 use stream_bitrate::LoweredStream;
 pub use stream_bitrate::{StreamBitrate, StreamBitrateError};
 
+mod recorded_codecs;
+
 mod stats_feed;
 pub use stats_feed::PipelineReports;
 use stats_feed::StoppedPipelines;

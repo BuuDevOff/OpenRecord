@@ -40,7 +40,8 @@ use openrecord_application::ports::muxing::{
     SyncWrite, TrackConfig, TrackIndex,
 };
 use openrecord_application::ports::recorder::{
-    LaunchError, LaunchedRecording, Recorder, RecorderStatus, RecordingContainer, RecordingLauncher,
+    LaunchError, LaunchedRecording, RecordedTracks, Recorder, RecorderStatus, RecordingContainer,
+    RecordingLauncher,
 };
 use openrecord_application::ports::streaming::NalFraming;
 use openrecord_application::ports::volume_space::VolumeSpace;
@@ -73,6 +74,7 @@ mod canvases;
 mod encoder_place;
 mod ffprobe;
 mod split_space;
+mod track_codecs;
 
 // ---------------------------------------------------------------------------
 // The picture: a moving pattern paced by the media clock
@@ -252,6 +254,8 @@ struct TestProgram {
     codec: VideoCodec,
     /// The sound's codecs it says a recording writes.
     audio: Vec<AudioCodec>,
+    /// The app's program, which says them instead when there is one.
+    app: Option<super::windows::WindowsProgram>,
     /// Frames before the capture ends; `None`: it never does.
     frames: Option<i64>,
     launches: AtomicUsize,
@@ -264,6 +268,7 @@ impl TestProgram {
             records: true,
             codec: VideoCodec::Av1,
             audio: Vec::new(),
+            app: None,
             frames: None,
             launches: AtomicUsize::new(0),
         }
@@ -350,8 +355,12 @@ impl ProgramSide for TestProgram {
         encode
     }
 
-    fn audio_codecs(&self) -> Vec<AudioCodec> {
-        self.audio.clone()
+    fn audio_codecs(&self, tracks: &RecordedTracks) -> Vec<AudioCodec> {
+        match (&self.app, tracks) {
+            (Some(app), _) => ProgramSide::audio_codecs(app, tracks),
+            (None, RecordedTracks::Only(kept)) if kept.is_empty() => Vec::new(),
+            (None, _) => self.audio.clone(),
+        }
     }
 
     fn no_sound(&self) -> Option<NoSound> {
@@ -674,7 +683,7 @@ fn a_container_that_does_not_take_the_program_sound_is_refused_by_name() {
 #[test]
 fn a_choice_of_no_track_records_the_program_picture_alone() {
     use openrecord_application::ports::recorder::{
-        RecordedCanvas, RecordedTracks, RecordingChoice, ONLY_PC_CANVAS,
+        RecordedCanvas, RecordingChoice, ONLY_PC_CANVAS,
     };
     use openrecord_domain::canvas::CanvasMode;
     use openrecord_domain::ids::CanvasId;
