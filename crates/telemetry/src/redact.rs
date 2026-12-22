@@ -177,7 +177,7 @@ impl Redactor {
         // The end of the last word, across colour codes.
         let mut pending = String::new();
         for (text, code) in colour_segments(line) {
-            let joined = pending + text;
+            let mut joined = pending + text;
             let mut redacted = joined.clone();
             for value in &self.values {
                 redacted = replace_whole_word(&redacted, value, REDACTED);
@@ -190,10 +190,10 @@ impl Redactor {
                     .unwrap_or(&redacted),
             );
             out.push_str(code);
-            pending = joined[joined.rfind(ends_word).map_or(0, |at| {
+            let word = joined.rfind(ends_word).map_or(0, |at| {
                 at + joined[at..].chars().next().map_or(1, char::len_utf8)
-            })..]
-                .to_owned();
+            });
+            pending = joined.split_off(word);
         }
         out
     }

@@ -147,7 +147,9 @@ fn lit(preview: &dyn ProgramPreview) -> bool {
     preview.latest().is_some_and(|frame| {
         frame
             .bgra
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|pixel| pixel[..3].iter().all(|&channel| channel >= 200))
     })
 }
