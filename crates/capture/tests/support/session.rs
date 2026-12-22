@@ -12,18 +12,21 @@ use std::io::Write;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::capture::CaptureError;
-use windows::core::BOOL;
+use windows::core::{w, BOOL};
 use windows::Graphics::Capture::GraphicsCaptureItem;
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONULL};
 use windows::Win32::System::RemoteDesktop::{ProcessIdToSessionId, WTSGetActiveConsoleSessionId};
 use windows::Win32::System::StationsAndDesktops::{
     GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS,
 };
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetDesktopWindow, GetSystemMetrics, IsWindowVisible, SM_CMONITORS,
-    SM_REMOTESESSION,
+    CreateWindowExW, DestroyWindow, EnumWindows, GetClassNameW, GetDesktopWindow, GetSystemMetrics,
+    GetWindowLongW, GetWindowRect, IsWindowVisible, ShowWindow, GWL_EXSTYLE, GWL_STYLE,
+    SM_CMONITORS, SM_REMOTESESSION, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 
 /// How long a window refused is asked about again.
@@ -98,6 +101,86 @@ fn facts(window: HWND) -> String {
     }
 }
 
+/// How `window` differs from another, and whether Windows captures it: its
+/// class, styles, place and state. Never its title.
+fn described(window: HWND) -> String {
+    let mut class = [0_u16; 257];
+    let mut place = RECT::default();
+    let mut cloaked = 0_u32;
+    // SAFETY: plain queries on a window handle; every out-pointer is valid
+    // and given with the size of what it points to.
+    unsafe {
+        let length = usize::try_from(GetClassNameW(window, &mut class)).unwrap_or(0);
+        let _ = GetWindowRect(window, &raw mut place);
+        let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
+        format!(
+            "{} {}: style {:#010x}, {:#010x}, {}x{} at {},{}, on a display: {}, cloaked {cloaked}",
+            if taken(window) { "taken" } else { "refused" },
+            String::from_utf16_lossy(&class[..length.min(class.len())]),
+            GetWindowLongW(window, GWL_STYLE),
+            GetWindowLongW(window, GWL_EXSTYLE),
+            place.right - place.left,
+            place.bottom - place.top,
+            place.left,
+            place.top,
+            !MonitorFromWindow(window, MONITOR_DEFAULTTONULL).is_invalid(),
+        )
+    }
+}
+
+/// What Windows says of windows made here that differ from the test's by one
+/// thing at a time. Some are on a display: for the CI runner only.
+fn variants() -> Vec<String> {
+    let far = -20_000;
+    [
+        ("as the test's", WS_EX_NOACTIVATE, WS_POPUP, far),
+        ("may be activated", WINDOW_EX_STYLE(0), WS_POPUP, far),
+        ("framed", WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW, far),
+        ("on a display", WS_EX_NOACTIVATE, WS_POPUP, 10),
+        ("activated, on a display", WINDOW_EX_STYLE(0), WS_POPUP, 10),
+        (
+            "framed, on a display",
+            WINDOW_EX_STYLE(0),
+            WS_OVERLAPPEDWINDOW,
+            10,
+        ),
+    ]
+    .into_iter()
+    .map(|(name, ex_style, style, at)| made(name, ex_style, style, at))
+    .collect()
+}
+
+/// A window made, asked about and destroyed on this thread.
+fn made(name: &str, ex_style: WINDOW_EX_STYLE, style: WINDOW_STYLE, at: i32) -> String {
+    // SAFETY: plain window creation from a class of the system, on the
+    // thread that destroys it.
+    unsafe {
+        let window = CreateWindowExW(
+            ex_style,
+            w!("STATIC"),
+            w!("Open Record capture test window"),
+            style,
+            at,
+            at,
+            320,
+            240,
+            None,
+            None,
+            None,
+            None,
+        );
+        let Ok(window) = window else {
+            return format!("{name}: not made");
+        };
+        let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+        // As long as a new window may need to be known to the compositor.
+        std::thread::sleep(Duration::from_millis(300));
+        let said = format!("{name}: {}", described(window));
+        let _ = DestroyWindow(window);
+        said
+    }
+}
+
 /// `open` of `window`, a shown window of the test. `None`, said on the
 /// log, where Windows captures no window of this session.
 ///
@@ -133,11 +216,19 @@ pub fn open_or_say<T>(window: isize, open: impl Fn() -> Result<T, CaptureError>)
     let captured = others.iter().filter(|other| taken(**other)).count();
     let facts = facts(window);
     let on_ci = std::env::var_os("CI").is_some();
-    assert!(
-        captured == 0 && (on_ci || !others.is_empty()),
-        "Windows refuses the test's window and takes {captured} of {} others: {refused:?} ({facts})",
-        others.len()
-    );
+    if captured > 0 || !on_ci && others.is_empty() {
+        let mut lines: Vec<String> = others.iter().map(|other| described(*other)).collect();
+        if on_ci {
+            lines.extend(variants());
+        }
+        panic!(
+            "Windows refuses the test's window and takes {captured} of {} others: {refused:?} \
+             ({facts})\nthe test's: {}\n{}",
+            others.len(),
+            described(window),
+            lines.join("\n")
+        );
+    }
     say(&format!(
         "SKIPPED: Windows captures no window of this session, none of {} others either: \
          {refused} ({facts})",
