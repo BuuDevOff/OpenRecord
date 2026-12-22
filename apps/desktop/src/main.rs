@@ -101,6 +101,7 @@
 
 mod accounts;
 mod media;
+mod notices;
 mod plugins;
 mod preview;
 mod preview_media;
@@ -251,9 +252,8 @@ fn main() {
     let valve = SpaceValve::new();
     // What happens away from the window reaches its notifications, and
     // the system's while it is not in front (ADR-0247): a recording the
-    // disk space watch stopped.
-    let inbox = Arc::new(NotificationInbox::default());
-    services.notifications = Some(Arc::clone(&inbox));
+    // disk space watch stopped, an automatic remux that wrote its copy.
+    let inbox = notices::hand_inbox(&mut services);
     let RecordControl {
         recorder,
         remux_jobs,
@@ -270,8 +270,9 @@ fn main() {
         &outputs,
         valve,
         studio_wiring::scene_on_air(&services),
-        low_space_notice(inbox),
+        low_space_notice(Arc::clone(&inbox)),
     );
+    remux_jobs.when_remuxed(notices::remux_notice(inbox));
     services.recorder = Arc::clone(&recorder) as _;
     // The disk space left, in the transport bar while recording (ADR-0162).
     if let Some(meters) = meters {
@@ -640,6 +641,10 @@ fn with_system_ports(mut services: UiServices) -> UiServices {
     services.exposure = Arc::new(SystemExposureTracker::new());
     services = with_system_languages(services);
     services = with_system_contrast(services);
+    // Toasts open at the first event told while the window is behind;
+    // global hotkeys register once a shortcut is switched on for the
+    // background (ADR-0247, ADR-0248).
+    services = notices::with_system_notices(services);
     with_system_motion(services)
 }
 

@@ -1,0 +1,200 @@
+//! The system's notifications and the shortcuts that work in the
+//! background, handed to the interface (ADR-0247, ADR-0248), and the
+//! automatic remux's event for the window's inbox.
+//!
+//! - The system's notifier is opened the first time the window tells it
+//!   something, on a thread of its own ([`LazyNotifier`]): asking Windows
+//!   whether it shows Open Record's toasts may take seconds, and most
+//!   runs never need it, so the start does not wait for it. Until it
+//!   answers, what is posted waits; once it refused, every post answers
+//!   [`NotifyError::Unavailable`] and the window's own notifications
+//!   stay the only ones.
+//! - The global hotkeys adapter registers nothing until the user switches
+//!   a shortcut on for the background on the Hotkeys page: the Production
+//!   view asks it for the switches saved, and for none when none is.
+//! - The window's inbox ([`hand_inbox`]) takes what other threads post:
+//!   an automatic remux that wrote its copy posts its event there
+//!   ([`remux_notice`]), as the disk space watch posts its stop.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+
+use openrecord_application::ports::global_hotkeys::GlobalHotkeys;
+use openrecord_application::ports::notifications::{
+    Notice, NoticeTopic, NotifyError, SystemNotifier,
+};
+use openrecord_ui::{BackgroundEvent, NotificationInbox, UiServices};
+use tracing::info;
+
+/// Name of the thread that opens the system's notifier.
+pub const OPEN_THREAD: &str = "openrecord-notices-open";
+
+/// The most posts and withdrawals kept while the notifier opens; later
+/// ones are dropped, as the toast queue drops them when full.
+const WAITING: usize = 16;
+
+/// Opens the system's notifier, or says why it cannot. Run once, on a
+/// thread of its own.
+pub type OpenNotifier = Box<dyn FnOnce() -> Result<Arc<dyn SystemNotifier>, String> + Send>;
+
+/// A new inbox for what happens away from the window, which the
+/// window's notifications of `services` take from now on.
+pub fn hand_inbox(services: &mut UiServices) -> Arc<NotificationInbox> {
+    let inbox = Arc::new(NotificationInbox::default());
+    services.notifications = Some(Arc::clone(&inbox));
+    inbox
+}
+
+/// Post the end of an automatic remux that wrote its copy to `inbox`
+/// (ADR-0247): said in the window, and told to the system while the
+/// window is away. Only queues, as the remux's thread needs.
+pub fn remux_notice(inbox: Arc<NotificationInbox>) -> Arc<dyn Fn() + Send + Sync> {
+    Arc::new(move || inbox.post_event(BackgroundEvent::RemuxFinished))
+}
+
+/// `services` with the system's notifier as Windows toasts (none
+/// elsewhere) and the global hotkeys of the system. Neither is opened nor
+/// registers anything here.
+pub fn with_system_notices(services: UiServices) -> UiServices {
+    let toasts: Option<OpenNotifier> = cfg!(windows).then(|| Box::new(open_toasts) as _);
+    with_system_notices_over(
+        services,
+        toasts,
+        Arc::new(openrecord_platform::SystemGlobalHotkeys::new()),
+    )
+}
+
+/// Windows toasts, or why not (ADR-0247).
+fn open_toasts() -> Result<Arc<dyn SystemNotifier>, String> {
+    openrecord_platform::SystemToasts::open()
+        .map(|toasts| Arc::new(toasts) as Arc<dyn SystemNotifier>)
+        .map_err(|reason| reason.to_string())
+}
+
+/// [`with_system_notices`] over `toasts`, opened at the first notice, and
+/// `hotkeys`.
+pub fn with_system_notices_over(
+    mut services: UiServices,
+    toasts: Option<OpenNotifier>,
+    hotkeys: Arc<dyn GlobalHotkeys>,
+) -> UiServices {
+    services.system_notifier =
+        toasts.map(|open| Arc::new(LazyNotifier::new(open)) as Arc<dyn SystemNotifier>);
+    services.global_hotkeys = hotkeys;
+    services
+}
+
+/// A system notifier opened the first time a notice is posted.
+pub struct LazyNotifier {
+    state: Arc<Mutex<State>>,
+}
+
+/// Where the notifier stands.
+enum State {
+    /// Not asked for yet.
+    Shut(Option<OpenNotifier>),
+    /// Being opened; what was asked meanwhile, oldest first.
+    Opening(Vec<Waiting>),
+    /// Open.
+    Open(Arc<dyn SystemNotifier>),
+    /// The system refused it, or it could not be opened.
+    Refused,
+}
+
+/// What waits for the notifier to open.
+enum Waiting {
+    Post(Notice),
+    Withdraw(NoticeTopic),
+}
+
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl LazyNotifier {
+    /// A notifier that `open` makes at the first notice.
+    pub fn new(open: OpenNotifier) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(State::Shut(Some(open)))),
+        }
+    }
+
+    /// Open the notifier with `open` on a thread of its own, then hand it
+    /// what waits.
+    fn start(&self, open: OpenNotifier) -> Result<(), NotifyError> {
+        let state = Arc::clone(&self.state);
+        let spawned = thread::Builder::new()
+            .name(OPEN_THREAD.to_owned())
+            .spawn(move || {
+                let opened = open();
+                let mut state = lock(&state);
+                let waiting = match std::mem::replace(&mut *state, State::Refused) {
+                    State::Opening(waiting) => waiting,
+                    _ => Vec::new(),
+                };
+                match opened {
+                    Ok(notifier) => {
+                        // Posting only queues: the lock is held briefly.
+                        for waiting in waiting {
+                            let _ = match waiting {
+                                Waiting::Post(notice) => notifier.post(&notice),
+                                Waiting::Withdraw(topic) => notifier.withdraw(topic),
+                            };
+                        }
+                        *state = State::Open(notifier);
+                    }
+                    Err(reason) => info!(%reason, "system notifications stay in the window"),
+                }
+            });
+        if spawned.is_err() {
+            *lock(&self.state) = State::Refused;
+            return Err(NotifyError::Unavailable);
+        }
+        Ok(())
+    }
+}
+
+impl SystemNotifier for LazyNotifier {
+    fn post(&self, notice: &Notice) -> Result<(), NotifyError> {
+        let mut state = lock(&self.state);
+        match &mut *state {
+            State::Open(notifier) => notifier.post(notice),
+            State::Refused => Err(NotifyError::Unavailable),
+            State::Opening(waiting) => {
+                if waiting.len() < WAITING {
+                    waiting.push(Waiting::Post(notice.clone()));
+                }
+                Ok(())
+            }
+            State::Shut(open) => {
+                let Some(open) = open.take() else {
+                    *state = State::Refused;
+                    return Err(NotifyError::Unavailable);
+                };
+                *state = State::Opening(vec![Waiting::Post(notice.clone())]);
+                drop(state);
+                self.start(open)
+            }
+        }
+    }
+
+    fn withdraw(&self, topic: NoticeTopic) -> Result<(), NotifyError> {
+        let mut state = lock(&self.state);
+        match &mut *state {
+            State::Open(notifier) => notifier.withdraw(topic),
+            State::Refused => Err(NotifyError::Unavailable),
+            State::Opening(waiting) => {
+                if waiting.len() < WAITING {
+                    waiting.push(Waiting::Withdraw(topic));
+                }
+                Ok(())
+            }
+            // Nothing was posted, so nothing is shown.
+            State::Shut(_) => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "notices_tests.rs"]
+mod tests;

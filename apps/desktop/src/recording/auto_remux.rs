@@ -17,6 +17,10 @@
 //! A recording chosen as classic MP4 or MOV is classic once stopped
 //! (ADR-0264) and is not remuxed.
 //!
+//! A remux that ends with its copy written calls the hook given to
+//! [`RemuxJobs::when_remuxed`], on the remux's thread, so that the window
+//! and, while it is behind, the system say so (ADR-0247).
+//!
 //! At exit, [`RemuxJobs::cancel_on_exit`] cancels every remux still
 //! running and waits a bounded time for their threads: a cancelled remux
 //! removes what it began to write (the name it took and its `.partial`
@@ -24,7 +28,7 @@
 //! folder clean. No remux starts once the exit has begun.
 
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use openrecord_application::cancellation::{cancellation_pair, CancellationToken, Canceller};
@@ -42,12 +46,30 @@ pub const REMUX_THREAD: &str = "openrecord-auto-remux";
 /// What decides, at each stop, whether the recording is remuxed.
 pub type RemuxPolicy = Arc<dyn Fn() -> AutoRemux + Send + Sync>;
 
+/// What a remux that wrote its copy calls, on the remux's thread: it
+/// must only queue, as posting a notification does.
+pub type RemuxedHook = Arc<dyn Fn() + Send + Sync>;
+
 /// The automatic remuxes still running, shared by the launcher and the
 /// app's exit.
 #[derive(Debug, Default)]
 pub struct RemuxJobs {
     state: Mutex<Jobs>,
     ended: Condvar,
+    /// Told of each remux that wrote its copy.
+    remuxed: Told,
+}
+
+/// The hook of [`RemuxJobs::when_remuxed`], once given.
+#[derive(Default)]
+struct Told(OnceLock<RemuxedHook>);
+
+impl std::fmt::Debug for Told {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Told")
+            .field(&self.0.get().is_some())
+            .finish()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -62,6 +84,21 @@ struct Jobs {
 }
 
 impl RemuxJobs {
+    /// Call `hook` each time a remux writes its copy, from now on. Only
+    /// the first hook given is kept.
+    pub fn when_remuxed(&self, hook: RemuxedHook) {
+        if self.remuxed.0.set(hook).is_err() {
+            warn!("the remux hook was already given; the new one is left out");
+        }
+    }
+
+    /// A remux wrote its copy.
+    fn remuxed(&self) {
+        if let Some(hook) = self.remuxed.0.get() {
+            hook();
+        }
+    }
+
     /// Register a remux about to start: its identifier and its token, or
     /// `None` once the exit has begun.
     fn begin(&self) -> Option<(u64, CancellationToken)> {
@@ -322,7 +359,10 @@ impl LaunchedRecording for Remuxed {
             .name(REMUX_THREAD.into())
             .spawn(move || {
                 match service.after_recording(policy, &source, &cancel) {
-                    Ok(Some(remuxed)) => info!(bytes = remuxed.bytes, "recording remuxed"),
+                    Ok(Some(remuxed)) => {
+                        info!(bytes = remuxed.bytes, "recording remuxed");
+                        running.remuxed();
+                    }
                     Ok(None) => {}
                     Err(RemuxFailure::Remux(RemuxError::Cancelled)) => {
                         info!("the remux was cancelled; nothing was left behind");
@@ -638,6 +678,78 @@ mod tests {
             vec![(clip(), Container::Mp4)]
         );
         assert_eq!(rig.launcher.jobs().running(), 0, "the job ended");
+    }
+
+    #[test]
+    fn the_hook_hears_of_each_copy_written_and_of_nothing_else() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let told = |jobs: &RemuxJobs| {
+            let count = Arc::new(AtomicUsize::new(0));
+            let counted = Arc::clone(&count);
+            jobs.when_remuxed(Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }));
+            count
+        };
+        let copying = rig(true, AutoRemux::To(Container::Mp4));
+        let count = told(&copying.launcher.jobs());
+        for _ in 0..2 {
+            let run = copying.launcher.launch(&clip()).unwrap();
+            run.stop().unwrap();
+            let thread = copying
+                .threads
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap();
+            thread.join().unwrap();
+        }
+        assert_eq!(count.load(Ordering::SeqCst), 2, "one per copy written");
+
+        // Off, an unclean stop and a failed remux tell nothing.
+        for (complete, policy) in [
+            (true, AutoRemux::Off),
+            (false, AutoRemux::To(Container::Mp4)),
+        ] {
+            let rig = rig(complete, policy);
+            let count = told(&rig.launcher.jobs());
+            rig.launcher.launch(&clip()).unwrap().stop().unwrap();
+            assert!(rig.threads.try_recv().is_err(), "a remux thread started");
+            assert_eq!(count.load(Ordering::SeqCst), 0);
+        }
+        let (launcher, _, threads) = launcher_with(
+            true,
+            AutoRemux::To(Container::Mp4),
+            Arc::new(Failing) as Arc<dyn Remuxer>,
+        );
+        let count = told(&launcher.jobs());
+        launcher.launch(&clip()).unwrap().stop().unwrap();
+        threads
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(count.load(Ordering::SeqCst), 0, "a failed remux");
+    }
+
+    /// A remuxer that fails every remux.
+    struct Failing;
+
+    impl Remuxer for Failing {
+        fn targets(&self) -> Vec<Container> {
+            vec![Container::Mp4]
+        }
+
+        fn plan(&self, source: &Path, target: Container) -> Result<RemuxPlan, RemuxError> {
+            Fake::default().plan(source, target)
+        }
+
+        fn remux(
+            &self,
+            _plan: &RemuxPlan,
+            _cancel: &CancellationToken,
+        ) -> Result<Done, RemuxError> {
+            Err(RemuxError::Unreadable)
+        }
     }
 
     #[test]
