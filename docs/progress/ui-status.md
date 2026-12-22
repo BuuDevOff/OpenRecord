@@ -128,8 +128,9 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
   in `openrecord-storage`), CI on Ubuntu, macOS and Windows as TASK.md
   says.
 - **3.4b preferences file.** TASK.md and 11.7f still say "format 6": the
-  file is at version 15 now (`crates/storage/src/preferences.rs`,
-  `VERSION`), each version adding one optional part. Evidence:
+  file is at version 15 at `3ffb66e` and 16 since `d388854`
+  (`crates/storage/src/preferences.rs`, `VERSION`), each version adding
+  one optional part. Evidence:
   `preferences::tests::a_corrupt_file_is_set_aside_and_nothing_is_saved`,
   `preferences::tests::a_newer_file_is_refused_and_left_untouched`
   (re-run).
@@ -332,7 +333,7 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
   `settings::updates_tests::check_now_asks_once_and_the_switch_saves_the_check_at_startup`
   (re-run). Left as TASK.md says: no update has been offered or installed
   for real (the check never runs in a debug build or at version 0.0.0).
-  Its "format 6" is now format 15.
+  Its "format 6" is now format 16 (see 3.4b).
 - **11.8 parent, 11.8b, 11.8c, 11.8e.** Two of the parent's "left:"
   clauses are closed in code:
   - Preview quality is saved: it moved into the display settings of
