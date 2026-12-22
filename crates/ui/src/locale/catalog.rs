@@ -1401,6 +1401,127 @@ keys! {
     InspectorKnobName = "production.inspector.knob_name",
     InspectorFilterName = "production.inspector.filter_name",
     InspectorFilterNameOff = "production.inspector.filter_name_off",
+    /// The transform editor (ADR-0272).
+    /// The transform editor's heading with nothing selected.
+    TransformTitle = "production.transform.title",
+    /// The transform editor's accessible name, `{name}` what it edits.
+    TransformDialogName = "production.transform.dialog_name",
+    /// The heading of several items, `{count}` how many.
+    TransformSeveral = "production.transform.several",
+    /// The editor with nothing selected.
+    TransformNothing = "production.transform.nothing",
+    /// The button that closes the editor.
+    TransformClose = "production.transform.close",
+    /// The Close button's accessible name.
+    TransformCloseName = "production.transform.close_name",
+    /// The position's caption.
+    TransformPosition = "production.transform.position",
+    /// The size's caption.
+    TransformSize = "production.transform.size",
+    /// The rotation's caption and field name.
+    TransformRotation = "production.transform.rotation",
+    /// The caption of the alignment that pins the position.
+    TransformAlignment = "production.transform.alignment",
+    /// The crop's caption.
+    TransformCrop = "production.transform.crop",
+    /// The bounds' caption.
+    TransformBounds = "production.transform.bounds",
+    /// The bounds size's caption.
+    TransformBoundsSize = "production.transform.bounds_size",
+    /// The caption of the content's alignment in its bounds.
+    TransformBoundsAlignment = "production.transform.bounds_alignment",
+    /// The short label of the X field.
+    TransformX = "production.transform.x",
+    /// The short label of the Y field.
+    TransformY = "production.transform.y",
+    /// The short label of a width field.
+    TransformWidth = "production.transform.width",
+    /// The short label of a height field.
+    TransformHeight = "production.transform.height",
+    /// The X field's accessible name.
+    TransformPositionX = "production.transform.position_x",
+    /// The Y field's accessible name.
+    TransformPositionY = "production.transform.position_y",
+    /// The width field's accessible name.
+    TransformWidthName = "production.transform.width_name",
+    /// The height field's accessible name.
+    TransformHeightName = "production.transform.height_name",
+    /// A crop field's accessible name.
+    TransformCropLeft = "production.transform.crop_left",
+    /// A crop field's accessible name.
+    TransformCropTop = "production.transform.crop_top",
+    /// A crop field's accessible name.
+    TransformCropRight = "production.transform.crop_right",
+    /// A crop field's accessible name.
+    TransformCropBottom = "production.transform.crop_bottom",
+    /// The bounds width field's accessible name.
+    TransformBoundsWidth = "production.transform.bounds_width",
+    /// The bounds height field's accessible name.
+    TransformBoundsHeight = "production.transform.bounds_height",
+    /// An alignment.
+    TransformTopLeft = "production.transform.top_left",
+    /// An alignment, and a crop field's label.
+    TransformTop = "production.transform.top",
+    /// An alignment.
+    TransformTopRight = "production.transform.top_right",
+    /// An alignment, and a crop field's label.
+    TransformLeft = "production.transform.left",
+    /// An alignment.
+    TransformCenter = "production.transform.center",
+    /// An alignment, and a crop field's label.
+    TransformRight = "production.transform.right",
+    /// An alignment.
+    TransformBottomLeft = "production.transform.bottom_left",
+    /// An alignment, and a crop field's label.
+    TransformBottom = "production.transform.bottom",
+    /// An alignment.
+    TransformBottomRight = "production.transform.bottom_right",
+    /// No bounds.
+    TransformBoundsNone = "production.transform.bounds_none",
+    /// Bounds the content fills exactly.
+    TransformBoundsStretch = "production.transform.bounds_stretch",
+    /// Bounds the content fits inside.
+    TransformBoundsContain = "production.transform.bounds_contain",
+    /// Bounds the content covers.
+    TransformBoundsCover = "production.transform.bounds_cover",
+    /// Bounds whose width the content takes.
+    TransformBoundsFitWidth = "production.transform.bounds_fit_width",
+    /// Bounds whose height the content takes.
+    TransformBoundsFitHeight = "production.transform.bounds_fit_height",
+    /// The caption of the buttons that align one item on the canvas.
+    TransformAlignOnCanvas = "production.transform.align_on_canvas",
+    /// The caption of the buttons that align several items.
+    TransformAlignTogether = "production.transform.align_together",
+    /// A button that aligns left edges.
+    TransformAlignLeft = "production.transform.align_left",
+    /// A button that aligns vertical centre lines.
+    TransformAlignCenter = "production.transform.align_center",
+    /// A button that aligns right edges.
+    TransformAlignRight = "production.transform.align_right",
+    /// A button that aligns top edges.
+    TransformAlignTop = "production.transform.align_top",
+    /// A button that aligns horizontal centre lines.
+    TransformAlignMiddle = "production.transform.align_middle",
+    /// A button that aligns bottom edges.
+    TransformAlignBottom = "production.transform.align_bottom",
+    /// The button that resets the transform.
+    TransformReset = "production.transform.reset",
+    /// The Reset button's accessible name.
+    TransformResetName = "production.transform.reset_name",
+    /// A note on an item that is hidden or whose size is not known.
+    TransformNotShown = "production.transform.not_shown",
+    /// A note on a locked item.
+    TransformLockedNote = "production.transform.locked_note",
+    /// A note on several items, some locked.
+    TransformSomeLocked = "production.transform.some_locked",
+    /// A typed value that is not a number.
+    TransformNotANumber = "production.transform.not_a_number",
+    /// A typed value the item cannot take.
+    TransformOutOfRange = "production.transform.out_of_range",
+    /// A change refused because an item is locked.
+    TransformLockedNotice = "production.transform.locked_notice",
+    /// A change the scene refused.
+    TransformNotApplied = "production.transform.not_applied",
     // Production: the chat panel and the chat widget (ADR-0232).
     ChatTitleGlobal = "production.chat.title_global",
     ChatTitleProvider = "production.chat.title_provider",

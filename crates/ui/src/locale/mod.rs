@@ -34,6 +34,7 @@ mod english_search;
 mod english_settings;
 mod english_shell;
 mod english_stats;
+mod english_transform;
 mod english_widgets;
 mod french;
 mod french_adaptive;
@@ -54,6 +55,7 @@ mod french_search;
 mod french_settings;
 mod french_shell;
 mod french_stats;
+mod french_transform;
 mod french_widgets;
 #[cfg(test)]
 mod wording_tests;

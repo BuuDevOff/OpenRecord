@@ -50,6 +50,7 @@ mod studio;
 #[cfg(test)]
 mod studio_tests;
 mod surfaces;
+mod transform;
 mod transport;
 #[cfg(test)]
 mod transport_tests;
@@ -92,6 +93,7 @@ use self::stage::PreviewStage;
 use self::stats::StatsPanel;
 use self::studio::StudioBar;
 use self::surfaces::{Drawer, Surfaces};
+use self::transform::TransformEditor;
 use self::transport::TransportFocus;
 use self::workspace::{StageHost, Workspace};
 use super::shell::Shell;
@@ -175,6 +177,8 @@ pub struct ProductionView {
     mixer_dock: mixer::DockTabs,
     /// The blend mode and filters of the selected item (ADR-0144).
     inspector: Entity<SourceInspector>,
+    /// The numbers of the selected items' transforms (ADR-0272).
+    transform: Entity<TransformEditor>,
     /// The layout of the tab: splits, folded panels, the mixer's dock,
     /// preview only and saved layouts (ADR-0041).
     workspace: Workspace,
@@ -265,6 +269,7 @@ impl ProductionView {
         let stage = cx.new(|cx| PreviewStage::new(scenes.clone(), cx));
         let mixer = cx.new(MixerPanel::new);
         let inspector = cx.new(SourceInspector::new);
+        let transform = cx.new(|cx| TransformEditor::new(scenes.clone(), cx));
         let studio = cx.new(StudioBar::new);
         let library = cx.new(LibraryView::new);
         let delay = cx.new(QuickDelay::new);
@@ -293,6 +298,7 @@ impl ProductionView {
             mixer,
             mixer_dock: mixer::DockTabs::default(),
             inspector,
+            transform,
             workspace,
             channels: ChannelList::default(),
             channel_focus: HashMap::new(),
@@ -801,6 +807,14 @@ impl Render for ProductionView {
                 if inspector::is_inspect_key(&event.keystroke)
                     && inspector::inspect_selection(&view.inspector, &view.scenes, window, cx)
                 {
+                    view.transform.update(cx, TransformEditor::close);
+                    cx.stop_propagation();
+                } else if transform::is_edit_key(&event.keystroke) {
+                    // Ctrl+E (Cmd+E on macOS) opens the transform editor
+                    // in the inspector's place, or closes it.
+                    view.inspector.update(cx, SourceInspector::close);
+                    view.transform
+                        .update(cx, |editor, cx| editor.toggle(window, cx));
                     cx.stop_propagation();
                 }
             }))
@@ -857,6 +871,7 @@ impl Render for ProductionView {
             ))
             .children(lit.then(|| light::tracker(cx.weak_entity())))
             .children(inspector::overlay(&self.inspector, cx))
+            .children(transform::overlay(&self.transform, cx))
             .child(Exposed::probe(&self.exposed))
     }
 }

@@ -37,13 +37,22 @@ impl Targets {
     /// its members and the groups around it.
     #[must_use]
     pub fn new(canvas: Size, layout: &Layout, dragged: &[SceneItemId]) -> Self {
+        Self::excluding(canvas, layout, &[dragged])
+    }
+
+    /// As [`Targets::new`], for several items dragged together, each
+    /// named by its path (ADR-0272).
+    #[must_use]
+    pub fn excluding(canvas: Size, layout: &Layout, dragged: &[&[SceneItemId]]) -> Self {
         let (width, height) = (f64::from(canvas.width), f64::from(canvas.height));
         let mut targets = Self {
             xs: vec![0.0, width / 2.0, width],
             ys: vec![0.0, height / 2.0, height],
         };
         for placed in layout.items() {
-            let related = placed.path.starts_with(dragged) || dragged.starts_with(&placed.path);
+            let related = dragged.iter().any(|dragged| {
+                placed.path.starts_with(dragged) || dragged.starts_with(&placed.path)
+            });
             if related {
                 continue;
             }

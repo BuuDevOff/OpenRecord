@@ -14,12 +14,16 @@
 //! rectangle in its frame.
 
 mod edit;
+mod many;
+mod numeric;
 mod press;
 mod rotate;
 mod safe;
 mod snap;
 
 pub use self::edit::{centered, filled, moved, Handle};
+pub use self::many::{align_target, aligned, chosen, extent_of, rescaled, shifted, Align, Herd};
+pub use self::numeric::{bounded, bounds_sized, drawn_size, realigned, sized_to};
 pub use self::press::{press, Action, Drag, Press};
 pub use self::rotate::{knob_at, knob_under, KNOB_OFFSET};
 pub use self::safe::SafeArea;
@@ -383,5 +387,7 @@ fn bounding(points: impl IntoIterator<Item = PointF>) -> Option<RectF> {
     Some(RectF::new(left, top, right - left, bottom - top))
 }
 
+#[cfg(test)]
+mod many_tests;
 #[cfg(test)]
 mod tests;

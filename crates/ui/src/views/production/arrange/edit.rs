@@ -281,7 +281,7 @@ fn moved_edge(edge: u32, pixels: i64, length: u32, far: u32) -> u32 {
 /// `placed` without bounds, drawn the same: the scale the bounds fitted
 /// the content with, in the same box. `None` when that scale is larger
 /// than a scale may be.
-fn unbounded(placed: &Placed) -> Option<Placed> {
+pub(super) fn unbounded(placed: &Placed) -> Option<Placed> {
     if placed.transform.bounds.is_none() {
         return Some(placed.clone());
     }

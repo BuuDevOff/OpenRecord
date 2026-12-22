@@ -1,0 +1,668 @@
+//! The transform editor (TASK.md 5.4, ADR-0272): the numbers of the
+//! items selected in the scenes rail, typed rather than dragged.
+//!
+//! For one item it shows its position, size, rotation and crop as fields,
+//! its alignment and its bounds (none, or a fit, their size and the
+//! content's alignment in them) as choices, buttons that align it on the
+//! canvas, and Reset. For several items it shows where their extent lies
+//! and how large it is, and buttons that align them with each other;
+//! locked items stay where they are. It follows the selection while it is
+//! open, and the values follow the scene, whoever changes it.
+//!
+//! Every change goes through `SceneService::set_item_transforms`, so it
+//! is one undo step: a typed value (Enter), a press, and an arrow key held
+//! on a field (1 a press, 10 with Shift; 15 degrees for the rotation),
+//! whose values share one gesture. Numbers are written and read in the
+//! chosen language. Ctrl+E (Cmd+E on macOS) opens and closes it from
+//! Production; Escape closes it; Tab and Shift+Tab go round its controls;
+//! the undo keys step the scene's history from anywhere in it.
+
+mod draw;
+mod model;
+#[cfg(test)]
+mod model_tests;
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
+
+use gpui::{
+    actions, div, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement,
+    KeyBinding, Keystroke, ParentElement as _, SharedString, Styled as _, Subscription, Task,
+    Window,
+};
+use openrecord_application::services::program_preview::PreviewConfig;
+use openrecord_application::services::scene::{GestureId, SceneService};
+use openrecord_domain::canvas::Size;
+use openrecord_domain::ids::{SceneId, SceneItemId};
+use openrecord_domain::scene::{
+    Alignment, Bounds, BoundsFit, ItemContent, RectF, SceneError, Transform,
+};
+
+use self::model::{item_name, parse, several_title, Field, One, Target};
+use super::arrange::{self, align_target, aligned, bounded, chosen, realigned, Align, Placed};
+use super::scenes::keys::{REDO_KEYS, UNDO_KEYS};
+use super::scenes::ScenesRail;
+use crate::components::{FieldState, TextInput, TextInputEvent};
+use crate::locale::{self, text, Key, Language, Locale};
+use crate::services::UiServices;
+use crate::tokens::px;
+
+/// The keys that open and close the editor: Cmd+E on macOS.
+#[cfg(target_os = "macos")]
+pub(super) const EDIT_KEYS: &[&str] = &["cmd-e"];
+/// The keys that open and close the editor: Ctrl+E.
+#[cfg(not(target_os = "macos"))]
+pub(super) const EDIT_KEYS: &[&str] = &["ctrl-e"];
+
+/// The canvas the scenes are laid out on, as the stage lays them out.
+const CANVAS: Size = PreviewConfig::DEFAULT.canvas;
+
+/// Most bytes a number field takes.
+const NUMBER_BYTES: usize = 24;
+
+/// How far the editor floats from the window's top edge.
+const OVERLAY_TOP: f32 = 72.0;
+/// How far it floats from the window's right edge.
+const OVERLAY_RIGHT: f32 = 24.0;
+
+actions!(
+    transform_editor,
+    [
+        /// Close the transform editor.
+        CloseTransform,
+        /// Undo the last scene edit.
+        UndoTransform,
+        /// Redo the last undone scene edit.
+        RedoTransform,
+    ]
+);
+
+/// Key context set by the editor's panel; deeper than Production's, so
+/// Escape closes the editor first.
+pub(super) const KEY_CONTEXT: &str = "TransformEditor";
+
+fn bind_keys(cx: &mut App) {
+    let mut bindings = vec![KeyBinding::new("escape", CloseTransform, Some(KEY_CONTEXT))];
+    bindings.extend(
+        UNDO_KEYS
+            .iter()
+            .map(|keys| KeyBinding::new(keys, UndoTransform, Some(KEY_CONTEXT))),
+    );
+    bindings.extend(
+        REDO_KEYS
+            .iter()
+            .map(|keys| KeyBinding::new(keys, RedoTransform, Some(KEY_CONTEXT))),
+    );
+    cx.bind_keys(bindings);
+}
+
+/// Whether `keystroke` opens or closes the editor.
+pub(super) fn is_edit_key(keystroke: &Keystroke) -> bool {
+    EDIT_KEYS.iter().any(|key| {
+        Keystroke::parse(key).is_ok_and(|parsed| {
+            parsed.key == keystroke.key && parsed.modifiers == keystroke.modifiers
+        })
+    })
+}
+
+/// The editor floating over the tab near the window's top right corner,
+/// when it is open, as the source inspector floats.
+pub(super) fn overlay(editor: &Entity<TransformEditor>, cx: &App) -> Option<impl IntoElement> {
+    editor.read(cx).is_open().then(|| {
+        div()
+            .absolute()
+            .top(px(OVERLAY_TOP))
+            .right(px(OVERLAY_RIGHT))
+            .child(editor.clone())
+    })
+}
+
+/// A control of the editor that takes the focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Stop {
+    Close,
+    Field(Field),
+    /// The alignment that pins the item's position.
+    Pin(Alignment),
+    /// No bounds, or bounds with this fit.
+    Fit(Option<BoundsFit>),
+    /// Where the content sits in its bounds.
+    BoundsPin(Alignment),
+    /// Align on the canvas, or with each other.
+    Align(Align),
+    Reset,
+}
+
+/// What the editor shows.
+#[derive(Debug, Clone, PartialEq)]
+struct Shown {
+    scene: SceneId,
+    /// The items selected, as the rail lists them.
+    selected: Vec<SceneItemId>,
+    title: String,
+    target: Target,
+}
+
+/// The transform editor.
+pub struct TransformEditor {
+    service: Arc<SceneService>,
+    /// The rail, which owns the selection.
+    rail: Entity<ScenesRail>,
+    open: bool,
+    /// The scene service's `opened()` when the editor opened: a
+    /// collection switch closes it.
+    opened: u64,
+    shown: Option<Shown>,
+    /// The fields, made the first time the editor opens.
+    inputs: HashMap<Field, Entity<TextInput>>,
+    /// What each field was last filled with, to tell typing apart.
+    written: HashMap<Field, String>,
+    /// The field whose text was refused.
+    invalid: Option<Field>,
+    /// Why the last change was refused.
+    notice: Option<SharedString>,
+    /// The panel, which takes the keys no control takes.
+    focus: FocusHandle,
+    stops: HashMap<Stop, FocusHandle>,
+    /// The stops drawn in the last frame, in the order Tab visits them.
+    order: Vec<Stop>,
+    /// Whether the keyboard moved the focus last, for the focus ring.
+    keyboard: bool,
+    /// The arrow key held on a field, and its gesture.
+    held: Option<(Field, GestureId)>,
+    /// A stop to focus once it is drawn.
+    pending_focus: Option<Stop>,
+    /// The language the fields were filled in.
+    language: Language,
+    subscriptions: Vec<Subscription>,
+    _watch: Task<()>,
+}
+
+impl fmt::Debug for TransformEditor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Item names are the user's content: counts only.
+        f.debug_struct("TransformEditor")
+            .field("open", &self.open)
+            .field(
+                "selected",
+                &self.shown.as_ref().map(|shown| shown.selected.len()),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+impl Focusable for TransformEditor {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl TransformEditor {
+    /// A closed editor of the items selected in `rail`. It makes nothing
+    /// and reads nothing until it opens.
+    pub fn new(rail: Entity<ScenesRail>, cx: &mut Context<'_, Self>) -> Self {
+        bind_keys(cx);
+        let service = Arc::clone(&cx.global::<UiServices>().scenes.service);
+        let mut changes = service.subscribe();
+        let watch = cx.spawn(async move |this, cx| {
+            while changes.changed().await.is_some() {
+                if this.update(cx, Self::sync).is_err() {
+                    break;
+                }
+            }
+        });
+        let selection = cx.observe(&rail, |editor: &mut Self, _, cx| editor.sync(cx));
+        let language = cx.observe_global::<Locale>(|editor: &mut Self, cx| editor.relabel(cx));
+        Self {
+            opened: service.opened(),
+            service,
+            rail,
+            open: false,
+            shown: None,
+            inputs: HashMap::new(),
+            written: HashMap::new(),
+            invalid: None,
+            notice: None,
+            focus: cx.focus_handle(),
+            stops: HashMap::new(),
+            order: Vec::new(),
+            keyboard: false,
+            held: None,
+            pending_focus: None,
+            language: locale::language(cx),
+            subscriptions: vec![selection, language],
+            _watch: watch,
+        }
+    }
+
+    /// Whether the editor is open.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Open the editor on the selection, the focus on its first field, or
+    /// close it.
+    pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.open {
+            self.close(cx);
+        } else {
+            self.open(window, cx);
+        }
+    }
+
+    /// Open the editor on the selection, the focus on its first field.
+    pub fn open(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.make_fields(cx);
+        self.open = true;
+        self.opened = self.service.opened();
+        self.notice = None;
+        self.invalid = None;
+        self.written.clear();
+        self.sync(cx);
+        self.pending_focus = Some(Stop::Field(Field::X));
+        window.refresh();
+        cx.notify();
+    }
+
+    /// Close the editor.
+    pub fn close(&mut self, cx: &mut Context<'_, Self>) {
+        self.end_held();
+        if self.open {
+            self.open = false;
+            self.shown = None;
+            self.notice = None;
+            self.invalid = None;
+            self.order.clear();
+            cx.notify();
+        }
+    }
+
+    /// Make the fields, once.
+    fn make_fields(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.inputs.is_empty() {
+            return;
+        }
+        let language = locale::language(cx);
+        for field in Field::ALL {
+            let name = field.name(language);
+            let input = cx.new(|cx| TextInput::plain("", name, NUMBER_BYTES, cx));
+            let events =
+                cx.subscribe(
+                    &input,
+                    move |editor, _, event: &TextInputEvent, cx| match event {
+                        TextInputEvent::Submitted => editor.commit(field, cx),
+                        TextInputEvent::Cancelled => editor.cancel(field, cx),
+                        TextInputEvent::Changed => editor.clear_invalid(field, cx),
+                    },
+                );
+            self.subscriptions.push(events);
+            self.inputs.insert(field, input);
+        }
+    }
+
+    /// The language changed: name the fields and write their numbers in
+    /// it.
+    fn relabel(&mut self, cx: &mut Context<'_, Self>) {
+        let language = locale::language(cx);
+        if language == self.language {
+            return;
+        }
+        self.language = language;
+        for (field, input) in &self.inputs {
+            let name = field.name(language);
+            input.update(cx, |input, cx| input.set_labels("", name, cx));
+        }
+        self.written.clear();
+        self.sync(cx);
+    }
+
+    /// What the editor shows now, from the scene service and the rail.
+    fn read_target(&self, cx: &App) -> Option<Shown> {
+        let scene = self.service.active()?;
+        let snapshot = self.service.snapshot();
+        let selected = self.rail.read(cx).selected().to_vec();
+        let drawn = cx.global::<UiServices>().preview.drawn();
+        let sizes = drawn.map(|drawn| drawn.sizes);
+        let layout = arrange::layout(&snapshot, scene, CANVAS, &|source| {
+            sizes.as_ref().and_then(|sizes| sizes.get(&source).copied())
+        });
+        let language = self.language;
+        let one = |item: SceneItemId, placed: Option<&Placed>| {
+            let found = snapshot.item(scene, item)?;
+            Some((
+                item_name(&snapshot, found, language),
+                Target::One(Box::new(One {
+                    item,
+                    transform: found.transform,
+                    group: matches!(found.content, ItemContent::Group(_)),
+                    locked: found.locked,
+                    placed: placed.cloned(),
+                })),
+            ))
+        };
+        let (title, target) = match selected.as_slice() {
+            [] => return None,
+            [item] => one(*item, layout.item(*item))?,
+            _ => {
+                let items = chosen(&layout, &selected);
+                match items.as_slice() {
+                    [] => return None,
+                    [placed] => one(placed.id, Some(placed))?,
+                    _ => (
+                        several_title(items.len(), language),
+                        Target::Several(items.into_iter().cloned().collect()),
+                    ),
+                }
+            }
+        };
+        Some(Shown {
+            scene,
+            selected,
+            title,
+            target,
+        })
+    }
+
+    /// Show the selection as the service holds it, and fill the fields
+    /// the user is not typing in; close when the collection was switched.
+    fn sync(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.open {
+            return;
+        }
+        if self.service.opened() != self.opened {
+            self.close(cx);
+            return;
+        }
+        let shown = self.read_target(cx);
+        let reselected = shown.as_ref().map(|shown| &shown.selected)
+            != self.shown.as_ref().map(|shown| &shown.selected);
+        if reselected {
+            self.end_held();
+            self.written.clear();
+            self.invalid = None;
+            self.notice = None;
+        }
+        let language = self.language;
+        for field in Field::ALL {
+            let Some(input) = self.inputs.get(&field).cloned() else {
+                continue;
+            };
+            let value = shown.as_ref().and_then(|shown| shown.target.read(field));
+            let fresh =
+                value.map_or_else(String::new, |value| model::format(value, field, language));
+            let typed = input.read(cx).text().to_owned();
+            let typing = self
+                .written
+                .get(&field)
+                .is_some_and(|written| *written != typed);
+            let editable = shown
+                .as_ref()
+                .is_some_and(|shown| shown.target.editable(field));
+            let state = if !editable {
+                FieldState::Disabled
+            } else if self.invalid == Some(field) {
+                FieldState::Invalid
+            } else {
+                FieldState::Normal
+            };
+            input.update(cx, |input, cx| {
+                if !typing {
+                    input.set_text(&fresh, cx);
+                }
+                input.set_state(state, cx);
+            });
+            if !typing {
+                self.written.insert(field, fresh);
+            }
+        }
+        if self.shown != shown {
+            self.shown = shown;
+        }
+        cx.notify();
+    }
+
+    fn language(&self) -> Language {
+        self.language
+    }
+
+    /// The text of `field` was submitted: give it its value.
+    fn commit(&mut self, field: Field, cx: &mut Context<'_, Self>) {
+        let Some(input) = self.inputs.get(&field) else {
+            return;
+        };
+        let typed = input.read(cx).text().to_owned();
+        let Some(value) = parse(&typed, self.language()) else {
+            self.refuse(field, Key::TransformNotANumber, cx);
+            return;
+        };
+        self.end_held();
+        // Filled again with the value as the scene takes it.
+        self.written.insert(field, typed);
+        self.set_field(field, value, None, cx);
+    }
+
+    /// Escape: put back the text of the field that has the focus, or
+    /// close the editor when nothing was typed there or no field has the
+    /// focus. Escape is bound in the panel, so it comes here before the
+    /// field sees it.
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let focused = Field::ALL.into_iter().find(|field| {
+            self.inputs
+                .get(field)
+                .is_some_and(|input| input.focus_handle(cx).is_focused(window))
+        });
+        match focused {
+            Some(field) => self.cancel(field, cx),
+            None => self.close(cx),
+        }
+    }
+
+    /// Escape in `field`: put back its value, or close the editor when
+    /// nothing was typed.
+    fn cancel(&mut self, field: Field, cx: &mut Context<'_, Self>) {
+        let Some(input) = self.inputs.get(&field).cloned() else {
+            return;
+        };
+        let written = self.written.get(&field).cloned().unwrap_or_default();
+        if input.read(cx).text() == written && self.invalid != Some(field) {
+            self.close(cx);
+            return;
+        }
+        input.update(cx, |input, cx| input.set_text(&written, cx));
+        self.clear_invalid(field, cx);
+        self.notice = None;
+        self.sync(cx);
+    }
+
+    fn clear_invalid(&mut self, field: Field, cx: &mut Context<'_, Self>) {
+        if self.invalid == Some(field) {
+            self.invalid = None;
+            if let Some(input) = self.inputs.get(&field) {
+                input.update(cx, |input, cx| input.set_state(FieldState::Normal, cx));
+            }
+            cx.notify();
+        }
+    }
+
+    /// `field` was refused, for the reason `why`.
+    fn refuse(&mut self, field: Field, why: Key, cx: &mut Context<'_, Self>) {
+        self.invalid = Some(field);
+        self.notice = Some(text(why, self.language()).into());
+        if let Some(input) = self.inputs.get(&field) {
+            input.update(cx, |input, cx| input.set_state(FieldState::Invalid, cx));
+        }
+        cx.notify();
+    }
+
+    /// Give `field` the value `value`, in `gesture` if any.
+    fn set_field(
+        &mut self,
+        field: Field,
+        value: f64,
+        gesture: Option<GestureId>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(shown) = &self.shown else {
+            return;
+        };
+        let changes = shown.target.edit(field, value);
+        if changes.is_empty() {
+            self.refuse(field, Key::TransformOutOfRange, cx);
+            return;
+        }
+        self.invalid = None;
+        let scene = shown.scene;
+        self.change(scene, &changes, gesture, cx);
+    }
+
+    /// Make `changes` in `scene` as one step, or in `gesture`.
+    fn change(
+        &mut self,
+        scene: SceneId,
+        changes: &[(SceneItemId, Transform)],
+        gesture: Option<GestureId>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let result = self.service.set_item_transforms(scene, changes, gesture);
+        self.report(result, cx);
+    }
+
+    /// Say why a change was refused, and show the scene as it is now.
+    fn report(&mut self, result: Result<(), SceneError>, cx: &mut Context<'_, Self>) {
+        self.notice = result.err().map(|error| {
+            let why = match error {
+                SceneError::Locked => Key::TransformLockedNotice,
+                _ => Key::TransformNotApplied,
+            };
+            text(why, self.language()).into()
+        });
+        self.sync(cx);
+    }
+
+    /// An arrow key on `field`: step its value up or down, `large` with
+    /// Shift. A held key continues the press's gesture.
+    fn step(
+        &mut self,
+        field: Field,
+        up: bool,
+        large: bool,
+        held: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(value) = self
+            .shown
+            .as_ref()
+            .filter(|shown| shown.target.editable(field))
+            .and_then(|shown| shown.target.read(field))
+        else {
+            return;
+        };
+        let gesture = match self.held {
+            Some((current, gesture)) if held && current == field => gesture,
+            _ => {
+                self.end_held();
+                let gesture = self.service.begin_gesture();
+                self.held = Some((field, gesture));
+                gesture
+            }
+        };
+        let by = field.step(large);
+        let next = if up { value + by } else { value - by };
+        // The field shows the new value even while it has the focus.
+        if let Some(input) = self.inputs.get(&field) {
+            let typed = input.read(cx).text().to_owned();
+            self.written.insert(field, typed);
+        }
+        self.set_field(field, next, Some(gesture), cx);
+    }
+
+    /// The arrow key was released: its steps are one undo entry.
+    fn end_held(&mut self) {
+        if let Some((_, gesture)) = self.held.take() {
+            self.service.end_gesture(gesture);
+        }
+    }
+
+    /// A press on the button `stop`.
+    fn press(&mut self, stop: Stop, cx: &mut Context<'_, Self>) {
+        self.end_held();
+        let Some(shown) = &self.shown else {
+            return;
+        };
+        let scene = shown.scene;
+        let changes = match (&shown.target, stop) {
+            (Target::One(one), Stop::Pin(alignment)) => one
+                .placed
+                .as_ref()
+                .and_then(|placed| realigned(placed, alignment))
+                .map(|transform| vec![(one.item, transform)]),
+            (Target::One(one), Stop::Fit(fit)) => one
+                .placed
+                .as_ref()
+                .and_then(|placed| bounded(placed, fit))
+                .map(|transform| vec![(one.item, transform)]),
+            (Target::One(one), Stop::BoundsPin(alignment)) => one.transform.bounds.map(|bounds| {
+                let transform = Transform {
+                    bounds: Some(Bounds {
+                        align: alignment,
+                        ..bounds
+                    }),
+                    ..one.transform
+                };
+                vec![(one.item, transform)]
+            }),
+            (Target::One(one), Stop::Reset) => Some(vec![(one.item, Transform::IDENTITY)]),
+            (Target::Several(items), Stop::Reset) => Some(
+                items
+                    .iter()
+                    .filter(|placed| !placed.locked)
+                    .map(|placed| (placed.id, Transform::IDENTITY))
+                    .collect(),
+            ),
+            (target, Stop::Align(align)) => {
+                let items: Vec<&Placed> = match target {
+                    Target::One(one) => one.placed.iter().collect(),
+                    Target::Several(items) => items.iter().collect(),
+                };
+                align_target(&items, CANVAS).map(|to: RectF| aligned(&items, align, to))
+            }
+            _ => None,
+        };
+        let locked = match &shown.target {
+            Target::One(one) => one.locked,
+            Target::Several(items) => items.iter().all(|placed| placed.locked),
+        };
+        match changes {
+            Some(changes) if !locked => self.change(scene, &changes, None, cx),
+            _ => cx.notify(),
+        }
+    }
+
+    /// Step the scene's history back (`undo`) or forward.
+    fn step_history(&mut self, undo: bool, cx: &mut Context<'_, Self>) {
+        self.end_held();
+        let result = if undo {
+            self.service.undo()
+        } else {
+            self.service.redo()
+        };
+        self.report(result.map(|_| ()), cx);
+    }
+
+    /// The focus handle of a button, made the first time it is drawn.
+    fn stop(&mut self, stop: Stop, cx: &mut Context<'_, Self>) -> FocusHandle {
+        if let Stop::Field(field) = stop {
+            if let Some(input) = self.inputs.get(&field) {
+                return input.focus_handle(cx);
+            }
+        }
+        self.stops
+            .entry(stop)
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+}

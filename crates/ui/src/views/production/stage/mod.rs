@@ -27,13 +27,18 @@
 //! shown and snapped to, and a right click or the menu keys open the
 //! menu of the item under the pointer, or of the canvas, through the
 //! rail (ADR-0119). The item keys that menu lists work here too, on the
-//! one selected item (ADR-0168).
+//! one selected item (ADR-0168). A press on one of several selected
+//! items drags all of them, and the arrow keys nudge all of them, each
+//! drag or held key one undo step (`herding`, ADR-0272).
 
 #[cfg(test)]
 mod arrange_tests;
 #[cfg(test)]
 mod exposure_tests;
 mod gate;
+mod herding;
+#[cfg(test)]
+mod herding_tests;
 #[cfg(test)]
 mod item_keys_tests;
 mod keys;
@@ -66,7 +71,7 @@ use self::gate::{ShowGate, POLL_PERIOD};
 use self::keys::{Cancel, OpenMenu, Redo, Undo, KEY_CONTEXT};
 use self::latency::DragLatency;
 use self::overlay::{Outline, Overlay, Reach, View};
-use super::arrange::{self, Action, Drag, Guide, Layout, Placed, Press, SafeArea};
+use super::arrange::{self, Action, Drag, Guide, Herd, Layout, Placed, Press, SafeArea};
 use super::layout::{header_meta, panel_header};
 use super::sampling::Tick;
 use super::scenes::keys::{FitToCanvas, ResetTransform, ToggleLocked, ToggleVisible};
@@ -136,6 +141,8 @@ pub struct PreviewStage {
     drag: Option<Dragging>,
     /// The arrow key held down, as one gesture.
     nudge: Option<Nudging>,
+    /// The arrow key held down on several items, as one gesture.
+    herd_nudge: Option<herding::HerdNudge>,
     /// Timings of the last drag, until they are logged.
     latency: Option<DragLatency>,
     /// Where the overlay last drew the PC canvas on screen.
@@ -187,6 +194,8 @@ struct Dragging {
     /// new collection (ADR-0129), so the drag ends without another edit.
     opened: u64,
     drag: Drag,
+    /// When several selected items move together, their drag.
+    herd: Option<Herd>,
     gesture: GestureId,
     /// Whether an edit was made with the gesture, which Escape undoes.
     applied: bool,
@@ -259,6 +268,7 @@ impl PreviewStage {
             layout: Rc::default(),
             drag: None,
             nudge: None,
+            herd_nudge: None,
             latency: None,
             screen: Rc::default(),
             #[cfg(test)]
@@ -346,6 +356,7 @@ impl PreviewStage {
                 if let (Some(action), Some(start)) = (drag, self.layout.item(item)) {
                     self.latency = Some(DragLatency::default());
                     let drag = Drag::new(start.clone(), action, at, CANVAS, &self.layout);
+                    let herd = self.herd(action, at, safe_areas, cx);
                     self.drag = Some(Dragging {
                         scene,
                         item,
@@ -355,6 +366,7 @@ impl PreviewStage {
                         } else {
                             drag
                         },
+                        herd,
                         gesture: service.begin_gesture(),
                         applied: false,
                         pending: None,
@@ -476,6 +488,10 @@ impl PreviewStage {
         let Some((at, shift)) = drag.pending.take() else {
             return;
         };
+        if drag.herd.is_some() {
+            self.apply_herd(at, cx);
+            return;
+        }
         let Some((transform, guides)) = drag.drag.to(at, shift, drag.snap) else {
             return;
         };
@@ -548,10 +564,11 @@ impl PreviewStage {
         let _ = Self::service(cx).redo();
     }
 
-    /// Move the one selected item by `delta` canvas pixels. Moves while
-    /// the key is held merge into one entry.
+    /// Move the one selected item by `delta` canvas pixels, or the
+    /// several selected (`herding`). Moves while the key is held merge
+    /// into one entry.
     fn nudge(&mut self, delta: (f64, f64), cx: &mut Context<'_, Self>) {
-        if self.drag.is_some() {
+        if self.drag.is_some() || self.nudge_several(delta, cx) {
             return;
         }
         let service = Self::service(cx);
@@ -611,6 +628,9 @@ impl PreviewStage {
 
     fn end_nudge(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(nudge) = self.nudge.take() {
+            Self::service(cx).end_gesture(nudge.gesture);
+        }
+        if let Some(nudge) = self.herd_nudge.take() {
             Self::service(cx).end_gesture(nudge.gesture);
         }
     }

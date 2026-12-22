@@ -227,7 +227,7 @@ fn a_held_arrow_key_is_one_undo_entry() {
 }
 
 #[test]
-fn a_locked_item_and_no_single_selection_do_not_move() {
+fn a_locked_item_stays_and_no_selection_moves_nothing() {
     let mut opened = open();
     opened
         .service
@@ -239,16 +239,19 @@ fn a_locked_item_and_no_single_selection_do_not_move() {
     tap(&mut opened.cx, "right");
     assert_eq!(opened.position(FIRST), (100.0, 100.0));
 
+    // Selected with another, it stays while the other moves (ADR-0272).
     opened.select(&[SECOND, FIRST]);
     opened.focus_stage();
     tap(&mut opened.cx, "left");
-    assert_eq!(opened.position(SECOND), (1000.0, 500.0));
+    assert_eq!(opened.position(SECOND), (999.0, 500.0));
+    assert_eq!(opened.position(FIRST), (100.0, 100.0));
+    assert_eq!(opened.service.undo_depth(), depth + 1);
 
     opened.select(&[]);
     opened.focus_stage();
     tap(&mut opened.cx, "up");
-    assert_eq!(opened.position(SECOND), (1000.0, 500.0));
-    assert_eq!(opened.service.undo_depth(), depth);
+    assert_eq!(opened.position(SECOND), (999.0, 500.0));
+    assert_eq!(opened.service.undo_depth(), depth + 1);
 }
 
 #[test]
@@ -267,7 +270,7 @@ fn the_arrow_keys_leave_the_items_alone_when_the_stage_is_not_focused() {
 impl Opened {
     /// The window point of the canvas point `(x, y)`, as the overlay last
     /// drew the PC canvas.
-    fn on_screen(&mut self, x: f64, y: f64) -> gpui::Point<gpui::Pixels> {
+    pub(super) fn on_screen(&mut self, x: f64, y: f64) -> gpui::Point<gpui::Pixels> {
         let stage = self.stage();
         let view = stage
             .read_with(&self.cx, |stage, _| stage.screen.get())
@@ -387,21 +390,21 @@ impl Opened {
         f64::from((far.x - origin.x).as_f32()) / 1000.0
     }
 
-    fn press_at(&mut self, x: f64, y: f64) {
+    pub(super) fn press_at(&mut self, x: f64, y: f64) {
         let at = self.on_screen(x, y);
         self.cx
             .simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
         frames(&mut self.cx, 1);
     }
 
-    fn drag_to(&mut self, x: f64, y: f64, modifiers: gpui::Modifiers) {
+    pub(super) fn drag_to(&mut self, x: f64, y: f64, modifiers: gpui::Modifiers) {
         let at = self.on_screen(x, y);
         self.cx
             .simulate_mouse_move(at, Some(gpui::MouseButton::Left), modifiers);
         frames(&mut self.cx, 2);
     }
 
-    fn release_at(&mut self, x: f64, y: f64) {
+    pub(super) fn release_at(&mut self, x: f64, y: f64) {
         let at = self.on_screen(x, y);
         self.cx
             .simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
