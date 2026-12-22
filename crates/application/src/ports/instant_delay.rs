@@ -20,6 +20,8 @@ use openrecord_domain::stream::delay::state::{DelayState, OutputState};
 use openrecord_domain::stream::delay::StreamDelay;
 use thiserror::Error;
 
+use crate::services::delay_flashback::spans::MarkKind;
+
 /// What the quick control shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DelayReadout {
@@ -72,6 +74,29 @@ pub enum DelayedStop {
     /// Stop now and save what the viewers did not see as a clip.
     SaveRemaining,
 }
+
+/// What the user says of the content being captured, for when it is played
+/// later (`TASK.md` 17.7a, 17.7c; ADR-0301).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DelayMark {
+    /// It may be jumped over while a stream catches up.
+    Skip(MarkKind),
+    /// It is never replayed.
+    NeverReplay,
+}
+
+/// The marks open now: they hold everything captured until they end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct OpenMarks {
+    /// What may be jumped over.
+    pub skip: Option<MarkKind>,
+    /// Whether what is captured now is never replayed.
+    pub never_replay: bool,
+}
+
+/// Why a mark is refused while nothing is delayed.
+pub const NOTHING_TO_MARK: &str =
+    "Marks are for a delayed stream: go live with a delay, then mark what you play.";
 
 /// What one destination of the stream plays (ADR-0282): its own delay
 /// when each destination has one, and the Competitive Protection
@@ -148,6 +173,24 @@ pub trait InstantDelayControl: Send + Sync {
     /// Reach lower delays by `choice` from now on.
     fn set_lowering(&self, choice: LoweringChoice) {
         let _ = choice;
+    }
+
+    /// Begin `mark` on what is captured from now on, or end it when it is
+    /// open. A stream has one skip mark at a time: another kind ends it.
+    /// Returns the marks open afterwards.
+    ///
+    /// # Errors
+    ///
+    /// [`DelayCommandError::Refused`] while no stream is delayed, or when
+    /// this Instant Delay keeps no marks, which is the default.
+    fn mark(&self, mark: DelayMark) -> Result<OpenMarks, DelayCommandError> {
+        let _ = mark;
+        Err(DelayCommandError::Refused(NOTHING_TO_MARK.to_owned()))
+    }
+
+    /// The marks open now; none by default.
+    fn open_marks(&self) -> OpenMarks {
+        OpenMarks::default()
     }
 
     /// What each destination of the running stream plays, in the

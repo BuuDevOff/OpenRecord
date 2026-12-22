@@ -47,6 +47,7 @@
 
 mod change;
 pub mod clip;
+pub mod fillers;
 pub mod lane;
 pub mod plan;
 pub mod pumps;
@@ -73,11 +74,12 @@ use tracing::{info, warn};
 
 use self::change::Stream;
 use self::clip::{ClipSaver, ClipSpan};
+use self::fillers::{EffectPorts, LaneEffects, Preparing};
 use self::plan::StreamedDestination;
 use self::pumps::{DelayPumps, PlannedLane, Start};
 use crate::ports::instant_delay::{
-    DelayCommand, DelayCommandError, DelayReadout, DestinationDelayReadout, InstantDelayControl,
-    LoweringChoice,
+    DelayCommand, DelayCommandError, DelayMark, DelayReadout, DestinationDelayReadout,
+    InstantDelayControl, LoweringChoice, OpenMarks, NOTHING_TO_MARK,
 };
 use crate::ports::packet_store::{
     DelaySizing, DelayStorage, MediumError, PacketMedium, PacketMediumSource, StorageEstimate,
@@ -86,8 +88,11 @@ use crate::ports::packet_store::{
 use crate::ports::preferences::{
     is_large_drop, DelayPlanPreferences, DelayPreferences, PreferencesStore,
 };
+use crate::services::delay_cinema::run::Cinema;
 use crate::services::delay_controller::DelayMailbox;
+use crate::services::delay_flashback::director::DelayMarks;
 use crate::services::delay_multistream::{MinimumNote, ResolvedPlan};
+use crate::services::delay_protection::clip::ClipEncoders;
 use crate::services::delay_protection::slate::EmergencySlate;
 use crate::services::delay_timeline::feed::FedLane;
 use crate::services::packet_store::hook::{
@@ -157,6 +162,21 @@ pub trait SchedulerThreads: Send + Sync + fmt::Debug {
     ///
     /// The system's refusal to start a thread.
     fn spawn(&self, work: Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>>;
+
+    /// Run `work` on a new thread called `name`; by default as
+    /// [`Self::spawn`] does.
+    ///
+    /// # Errors
+    ///
+    /// The system's refusal to start a thread.
+    fn spawn_named(
+        &self,
+        name: &str,
+        work: Box<dyn FnOnce() + Send>,
+    ) -> io::Result<JoinHandle<()>> {
+        let _ = name;
+        self.spawn(work)
+    }
 }
 
 /// Threads named [`SCHEDULER_THREAD`].
@@ -165,9 +185,15 @@ pub struct SchedulerThread;
 
 impl SchedulerThreads for SchedulerThread {
     fn spawn(&self, work: Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>> {
-        std::thread::Builder::new()
-            .name(SCHEDULER_THREAD.into())
-            .spawn(work)
+        self.spawn_named(SCHEDULER_THREAD, work)
+    }
+
+    fn spawn_named(
+        &self,
+        name: &str,
+        work: Box<dyn FnOnce() + Send>,
+    ) -> io::Result<JoinHandle<()>> {
+        std::thread::Builder::new().name(name.into()).spawn(work)
     }
 }
 
@@ -249,6 +275,8 @@ struct Shared {
 struct Running {
     /// The delay the storage was made for.
     sized: StreamDelay,
+    /// The slate and the user's clip while they are encoded.
+    preparing: Option<Preparing>,
     shared: Arc<Shared>,
     mailboxes: Vec<(DestinationId, DelayMailbox)>,
     thread: Option<JoinHandle<()>>,
@@ -265,6 +293,7 @@ impl Running {
                 warn!("the delay scheduler panicked");
             }
         }
+        drop(self.preparing.take());
         drop(self.hold.take());
     }
 }
@@ -328,6 +357,12 @@ pub struct InstantDelay {
     streamed: Mutex<Vec<StreamedDestination>>,
     lowering: Mutex<LoweringChoice>,
     clips: Option<Arc<dyn ClipSaver>>,
+    /// Reads, draws and decodes what plays beside the delayed content.
+    effects: EffectPorts,
+    /// How the running stream encodes a clip, once it runs.
+    encoders: Mutex<Option<ClipEncoders>>,
+    /// The user's marks on the running stream.
+    marks: DelayMarks,
     slates: Option<Arc<dyn SlateSource>>,
 }
 
@@ -389,6 +424,9 @@ impl InstantDelay {
             streamed: Mutex::default(),
             lowering: Mutex::default(),
             clips: None,
+            effects: EffectPorts::default(),
+            encoders: Mutex::new(None),
+            marks: DelayMarks::default(),
             slates: None,
         }
     }
@@ -407,6 +445,71 @@ impl InstantDelay {
     pub fn with_clips(mut self, clips: Arc<dyn ClipSaver>) -> Self {
         self.clips = Some(clips);
         self
+    }
+
+    /// Prepare the user's clip and play content at another speed through
+    /// `effects`.
+    #[must_use]
+    pub fn with_effects(mut self, effects: EffectPorts) -> Self {
+        self.effects = effects;
+        self
+    }
+
+    /// The stream that starts now, or runs, encodes clips with `encoders`;
+    /// `None` for one whose encoders open once only. Told before
+    /// [`Self::start_delayed`], and forgotten when the stream ends.
+    pub fn encodes_clips_with(&self, encoders: Option<ClipEncoders>) {
+        *lock(&self.encoders) = encoders;
+    }
+
+    /// What the lanes of a stream delayed now play beside the delayed
+    /// content, and the clips being prepared for them.
+    fn effects(&self) -> (LaneEffects, Option<Preparing>) {
+        let profile = self
+            .preferences
+            .delay_policy()
+            .unwrap_or_else(|_| {
+                // The error may name the preferences file: never logged.
+                warn!("the delay's profile could not be read: the least work is done");
+                None
+            })
+            .unwrap_or_default()
+            .profile;
+        let chosen = self
+            .preferences
+            .delay_effects()
+            .unwrap_or_else(|_| {
+                warn!("what the delay plays could not be read: the last moments are replayed");
+                None
+            })
+            .unwrap_or_default()
+            .within(profile);
+        let mut effects = LaneEffects {
+            marks: self.marks.clone(),
+            chosen: Some(chosen.clone()),
+            ..LaneEffects::default()
+        };
+        let Some(encoders) = lock(&self.encoders).clone() else {
+            return (effects, None);
+        };
+        if chosen.replay_speed().is_some() || chosen.catch_up_speed().is_some() {
+            if let (Some(video), Some(audio)) = (&self.effects.video, &self.effects.audio) {
+                effects.cinema = Some(Arc::new(Cinema::new(
+                    encoders.clone(),
+                    Arc::clone(video),
+                    Arc::clone(audio),
+                    Arc::clone(&self.threads),
+                )));
+            }
+        }
+        let preparing = fillers::prepare(
+            encoders,
+            chosen.filler,
+            self.effects.media.clone(),
+            effects.clips.clone(),
+            self.threads.as_ref(),
+        );
+        (effects, preparing)
     }
 
     /// The hook to tap the program pipeline into
@@ -537,6 +640,7 @@ impl InstantDelay {
         *lock(&self.phase) = Phase::Live(Stream {
             shape: Some(shape),
             live,
+            since_ns: self.now_ns(),
             ..Stream::default()
         });
     }
@@ -609,8 +713,15 @@ impl InstantDelay {
             live,
             running: Some(running),
             finishing: false,
+            since_ns: self.now_ns(),
         });
         Ok(())
+    }
+
+    /// Now, on the media clock; never early, for a clock that cannot be
+    /// read makes nothing public.
+    fn now_ns(&self) -> i64 {
+        self.clock.now().as_nanos().unwrap_or(i64::MAX)
     }
 
     /// Make the storage for `sizing`, wake the store and start the
@@ -631,7 +742,9 @@ impl InstantDelay {
         let store = hold
             .store()
             .ok_or_else(|| "The delay could not start.".to_owned())?;
-        let mut pumps: DelayPumps<DelayedLane> = DelayPumps::new(store, Vec::new(), &self.clock);
+        let (effects, preparing) = self.effects();
+        let mut pumps: DelayPumps<DelayedLane> =
+            DelayPumps::new(store, Vec::new(), &self.clock).with_effects(effects);
         if let Some(audio) = audio {
             pumps = pumps.with_stream_audio(audio);
         }
@@ -682,6 +795,7 @@ impl InstantDelay {
         })?;
         self.prepare_slate(&shared);
         Ok(Running {
+            preparing,
             sized: sizing.delay,
             shared,
             mailboxes,
@@ -718,6 +832,8 @@ impl InstantDelay {
     pub fn end(&self) {
         *lock(&self.plan) = None;
         lock(&self.streamed).clear();
+        *lock(&self.encoders) = None;
+        self.marks.clear();
         let ended = std::mem::replace(&mut *lock(&self.phase), Phase::Idle);
         if let Phase::Live(mut stream) = ended {
             if let Some(mut running) = stream.running.take() {
@@ -856,6 +972,31 @@ impl InstantDelayControl for InstantDelay {
             Phase::Starting(saved) => armed_readout(saved.armed()),
             Phase::Idle => armed_readout(self.armed().unwrap_or(None)),
         }
+    }
+
+    fn mark(&self, mark: DelayMark) -> Result<OpenMarks, DelayCommandError> {
+        // Held while a mark is placed: a stream that ends clears them.
+        let phase = lock(&self.phase);
+        let delayed = matches!(&*phase, Phase::Live(stream) if stream.running.is_some());
+        let now_ns = self.clock.now().as_nanos().ok().filter(|_| delayed);
+        let Some(now_ns) = now_ns else {
+            return Err(DelayCommandError::Refused(NOTHING_TO_MARK.to_owned()));
+        };
+        match mark {
+            DelayMark::Skip(kind) => {
+                self.marks.toggle_skip(kind, now_ns);
+            }
+            DelayMark::NeverReplay => {
+                self.marks.toggle_private(now_ns);
+            }
+        }
+        drop(phase);
+        Ok(self.open_marks())
+    }
+
+    fn open_marks(&self) -> OpenMarks {
+        let (skip, never_replay) = self.marks.open();
+        OpenMarks { skip, never_replay }
     }
 
     fn destinations(&self) -> Vec<DestinationDelayReadout> {

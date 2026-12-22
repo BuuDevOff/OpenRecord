@@ -18,6 +18,7 @@ use openrecord_domain::stream::delay::state::{OutputState, ProtectionState, Stor
 use super::guarded::GuardedLane;
 use super::*;
 
+mod effects;
 mod faults;
 mod mailbox;
 mod property;
@@ -202,6 +203,7 @@ pub(super) enum LaneEvent {
 }
 
 #[derive(Debug, Default)]
+#[allow(clippy::struct_excessive_bools)] // each what a test scripts
 pub(super) struct RecLane {
     pub log: Vec<LaneEvent>,
     pub slate_ready: bool,
@@ -209,6 +211,24 @@ pub(super) struct RecLane {
     pub full: bool,
     /// Packets offered while set are refused by the guard.
     pub refuse: bool,
+    pub clip_ready: bool,
+    /// The lane's own runs of content at another speed; it cannot make any
+    /// when `None`.
+    pub runs: Option<Runs>,
+}
+
+/// The runs a [`RecLane`] is asked for, as a test scripts them.
+#[derive(Debug, Default)]
+pub(super) struct Runs {
+    pub asked: Vec<(u64, RetimeUntil, Retiming)>,
+    /// What [`DelayLane::retimed_ready`] answers.
+    pub ready: Option<bool>,
+    /// How long a run plays and the keyframe it ends at; it goes on when
+    /// `None`.
+    pub ends: Option<(i64, u64)>,
+    pub fails: bool,
+    /// Whether one was asked for and not let go of.
+    pub open: bool,
 }
 
 impl RecLane {
@@ -271,6 +291,51 @@ impl DelayLane<Pkt> for RecLane {
 
     fn slate(&mut self, until_ns: i64) {
         self.log.push(LaneEvent::Slate(until_ns));
+    }
+
+    fn clip_ready(&self) -> bool {
+        self.clip_ready
+    }
+
+    fn retime(
+        &mut self,
+        start: u64,
+        until: RetimeUntil,
+        retiming: Retiming,
+        _behind: StreamDelay,
+    ) -> bool {
+        let Some(runs) = &mut self.runs else {
+            return false;
+        };
+        runs.asked.push((start, until, retiming));
+        runs.open = true;
+        if runs.ready.is_none() {
+            runs.ready = Some(false);
+        }
+        true
+    }
+
+    fn retimed_ready(&self) -> Option<bool> {
+        self.runs.as_ref().filter(|runs| runs.open)?.ready
+    }
+
+    fn retimed(&mut self, played_ns: i64, _now_ns: i64) -> RetimeStep {
+        let Some(runs) = self.runs.as_mut().filter(|runs| runs.open && !runs.fails) else {
+            return RetimeStep::Failed;
+        };
+        match runs.ends {
+            Some((length_ns, resume)) if played_ns >= length_ns => {
+                runs.open = false;
+                RetimeStep::Ended { resume, length_ns }
+            }
+            _ => RetimeStep::Playing,
+        }
+    }
+
+    fn drop_retimed(&mut self) {
+        if let Some(runs) = &mut self.runs {
+            runs.open = false;
+        }
     }
 
     fn suspend(&mut self) {

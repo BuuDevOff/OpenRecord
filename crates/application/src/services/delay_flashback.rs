@@ -22,6 +22,7 @@
 //! spans detected rather than marked, slow motion and time-stretched
 //! catch-up (17.7d).
 
+pub mod director;
 pub mod ledger;
 pub mod select;
 pub mod skip;

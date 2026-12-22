@@ -12,10 +12,11 @@ use openrecord_domain::stream::delay::state::{OutputState, ProtectionState, Stor
 use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_media_core::{ManualMediaClock, MediaClock, Timestamp};
 
-use super::{DelayPumps, PlannedLane, Start};
+use super::{DelayPumps, LaneEffects, PlannedLane, Start};
 use crate::ports::encoding::AudioCodec;
 use crate::ports::instant_delay::DelayReadout;
 use crate::ports::muxing::TrackConfig;
+use crate::ports::preferences::DelayEffectsPreferences;
 use crate::ports::streaming::StreamPacket;
 use crate::services::delay_controller::{DelayMailbox, Lowering, StopChoice, TargetCommand};
 use crate::services::delay_multistream::test_support::{
@@ -681,7 +682,10 @@ fn a_channel_taken_over_while_live_repeats_what_was_seen_until_its_delay_is_buil
                 before,
             },
         },
-        Start::TakenOver(now),
+        Start::TakenOver {
+            since_ns: 0,
+            until_ns: now,
+        },
         DelayMailbox::new(false),
     );
     let boundary = now;
@@ -708,6 +712,60 @@ fn a_channel_taken_over_while_live_repeats_what_was_seen_until_its_delay_is_buil
         }
     }
     assert!(fresh > 0);
+}
+
+#[test]
+fn a_replay_never_shows_what_was_captured_before_the_stream_started() {
+    // The replay buffer ran with a recording: the store holds content from
+    // before the stream. Chosen by the controller, then by its director.
+    for chosen in [None, Some(DelayEffectsPreferences::DEFAULT)] {
+        let smart = chosen.is_some();
+        let mut program = Program::new(Format::DEFAULT, CAPACITY, StoreSettings::default());
+        for _ in 0..(3 * Format::DEFAULT.gop) {
+            program.step();
+        }
+        let since = program.now(program.video - Format::DEFAULT.gop / 2);
+        let mut now = 0;
+        for _ in 0..(4 * Format::DEFAULT.gop) {
+            now = program.step();
+        }
+        let shown = lane();
+        let before = stream_live(&program, &shown);
+        let lanes = [Arc::clone(&shown)];
+        let live = shown.received().len();
+        let mut rig = Rig::over(program, Vec::new());
+        rig.pumps = rig.pumps.with_effects(LaneEffects {
+            chosen,
+            ..LaneEffects::default()
+        });
+        rig.now = now;
+        rig.clock.at(now);
+        rig.pumps.add(
+            PlannedLane {
+                destination: DestinationId::from_raw(1),
+                delay: delay(),
+                lane: Taken {
+                    lane: Arc::clone(&shown),
+                    before,
+                },
+            },
+            Start::TakenOver {
+                since_ns: since,
+                until_ns: now,
+            },
+            DelayMailbox::new(false),
+        );
+        rig.seconds(&lanes, i64::from(DELAY_SECONDS) + 2);
+        let replayed: Vec<i64> = shown.received()[live..]
+            .iter()
+            .filter(|packet| packet.content.0 == 0)
+            .map(|packet| capture_of(&rig.program, packet))
+            .filter(|capture| *capture < now)
+            .collect();
+        assert!(!replayed.is_empty(), "smart {smart}: nothing was replayed");
+        let oldest = replayed.iter().min().unwrap();
+        assert!(*oldest >= since, "smart {smart}: {oldest} before {since}");
+    }
 }
 
 #[test]
@@ -739,7 +797,10 @@ fn a_channel_taken_over_with_nothing_stored_waits_silently_and_starts_at_a_keyfr
                 },
             },
         },
-        Start::TakenOver(boundary),
+        Start::TakenOver {
+            since_ns: 0,
+            until_ns: boundary,
+        },
         DelayMailbox::new(false),
     );
     let readout = rig.seconds(&lanes, 2);

@@ -60,6 +60,16 @@
 //! [`store_source`] reads the shared packet store of 17.2a; [`guarded`]
 //! puts the leak guard of 17.6a in front of a lane.
 //!
+//! - **Effects (17.7).** A [`DelayDirector`] chooses the moments replayed
+//!   and the marked spans a gradual decrease jumps over. With
+//!   [`ControllerSettings::replay`] a replay is made again with its sign or
+//!   in slow motion, its stored packets playing until it is ready; with
+//!   [`ControllerSettings::catch_up`] a gradual decrease plays the content
+//!   faster instead of dropping packets. Both need a lane that can
+//!   ([`DelayLane::retime`]) and go on with the stored packets when it
+//!   cannot or fails. The user's clip ([`Segment::Clip`]) fills a delay
+//!   being built, and stands in for the slate elsewhere.
+//!
 //! Not built here: the scheduler thread and the wiring of a real lane
 //! (17.4c), the leak guard and slate behind [`DelayLane`] (17.6), the
 //! clip writer that saves a reported span, several destinations on one
@@ -81,11 +91,16 @@ use openrecord_domain::stream::delay::StreamDelay;
 pub use catch_up::{catch_up_duration, TrimPercent};
 pub use mailbox::{Commands, DelayMailbox, Lowering, PostError, StopChoice, TargetCommand};
 pub use source::{
-    Content, DelayLane, DelaySource, Keyframe, LaneRefusal, ProtectionChange, Segment, SourceError,
-    SourceItem, SourceRead, SourceReader,
+    Content, DelayDirector, DelayLane, DelaySource, Keyframe, LaneRefusal, ProtectionChange,
+    ReplayAsk, RetimeStep, RetimeUntil, Segment, SkipAsk, SourceError, SourceItem, SourceRead,
+    SourceReader,
 };
 
 use mailbox::needs_confirmation;
+
+use crate::services::delay_cinema::retimer::Retiming;
+use crate::services::delay_cinema::Speed;
+use crate::services::delay_protection::guard::ActiveProtection;
 
 const NANOS_PER_SECOND: i64 = 1_000_000_000;
 
@@ -107,6 +122,12 @@ pub struct ControllerSettings {
     /// the time the next content was due before the output falls back:
     /// the store's writer stopped (it crashed, or its disk hangs).
     pub stall: Duration,
+    /// How replays are played: their sign, their speed. `None` plays the
+    /// stored packets as they are (`TASK.md` 17.7a, 17.7d).
+    pub replay: Option<Retiming>,
+    /// The speed of a gradual decrease; `None` drops the end of each GOP
+    /// instead (`TASK.md` 17.7d).
+    pub catch_up: Option<Speed>,
 }
 
 impl ControllerSettings {
@@ -120,6 +141,8 @@ impl ControllerSettings {
         slate_step: Duration::from_millis(100),
         retry: Duration::from_millis(10),
         stall: Duration::from_secs(2),
+        replay: None,
+        catch_up: None,
     };
 }
 
@@ -137,6 +160,8 @@ pub enum Filler {
     None,
     /// A Replay Loop of content already broadcast.
     Replay,
+    /// The clip the user chose.
+    Clip,
     /// The emergency slate.
     Slate,
     /// Nothing can play: the lane is suspended.
@@ -268,6 +293,9 @@ enum Mode<E> {
     Follow,
     /// Playing filler while the cursor holds.
     Fill { hold: Hold<E>, resume: Resume },
+    /// Catching up at a higher speed since `from_ns` on the clock, the
+    /// content from the keyframe `start` on.
+    Speed { start: Keyframe<E>, from_ns: i64 },
     /// The connection is lost.
     Reconnecting,
     /// Nothing can play until a stop.
@@ -290,8 +318,28 @@ struct Trim {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ReplayLoop<E> {
     start: Keyframe<E>,
+    /// The keyframe after it, when one was chosen.
+    end: Option<u64>,
     end_ns: i64,
     offset_ns: i64,
+}
+
+/// A replay made again with its sign or in slow motion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Remade {
+    /// None was asked for.
+    None,
+    /// Being made, while the stored packets of the replay play.
+    Making,
+    /// Playing since this time.
+    Playing(i64),
+}
+
+/// What a replay made again did.
+enum Remaking {
+    Playing,
+    Ended,
+    Failed,
 }
 
 enum Step {
@@ -354,6 +402,15 @@ pub struct DelayController<S: DelaySource, L> {
     finish_ns: Option<i64>,
     filler: Filler,
     replay_loop: Option<ReplayLoop<S::Epoch>>,
+    remade: Remade,
+    /// The keyframe a catch-up at a higher speed begins at once the cursor
+    /// gets there; it is being made.
+    speeding: Option<Keyframe<S::Epoch>>,
+    /// A catch-up at a higher speed failed: the decrease drops packets.
+    no_speed: bool,
+    director: Option<Box<dyn DelayDirector<S::Epoch>>>,
+    /// Nothing captured before this is replayed: the stream began then.
+    public_from_ns: i64,
     retained: Option<StreamDelay>,
     events: Vec<DelayEvent>,
 }
@@ -410,9 +467,21 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             finish_ns: None,
             filler: Filler::None,
             replay_loop: None,
+            remade: Remade::None,
+            speeding: None,
+            no_speed: false,
+            director: None,
+            public_from_ns: i64::MIN,
             retained: None,
             events: Vec::new(),
         })
+    }
+
+    /// Choose replays and jumps over marked spans through `director`.
+    #[must_use]
+    pub fn with_director(mut self, director: Box<dyn DelayDirector<S::Epoch>>) -> Self {
+        self.director = Some(director);
+        self
     }
 
     /// The three parts of the state.
@@ -470,6 +539,7 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         self.epoch = None;
         self.last_key = None;
         self.last_sent_ns = None;
+        self.public_from_ns = i64::MIN;
         if self.target.is_off() {
             self.mode = Mode::Follow;
         } else {
@@ -485,13 +555,21 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
     /// store may hold already (the replay buffer kept it). With a delay
     /// set, protection starts here as in [`Self::went_live`], and what was
     /// captured before is content already broadcast, which a Replay Loop
-    /// may play while the target is built.
-    pub fn took_over(&mut self, now_ns: i64) {
+    /// may play while the target is built. The stream started at
+    /// `since_ns`: what the store holds from before it was never public and
+    /// is never replayed.
+    pub fn took_over(&mut self, since_ns: i64, now_ns: i64) {
         if self.live {
             return;
         }
         self.go_live(now_ns, now_ns);
+        self.public_from_ns = since_ns;
         if self.protection.is_some() {
+            if let Some(director) = &mut self.director {
+                director.sent(since_ns);
+                director.sent(now_ns.saturating_sub(1));
+                director.cut();
+            }
             self.epoch = self
                 .source
                 .keyframe_at_or_before(now_ns, None)
@@ -503,6 +581,7 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
 
     /// The destination's connection was lost at `now_ns`.
     pub fn connection_lost(&mut self, now_ns: i64) {
+        self.stop_speed(now_ns);
         if self.mode != Mode::Follow {
             return;
         }
@@ -591,6 +670,7 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         };
         let built = match self.mode {
             Mode::Follow | Mode::Reconnecting => self.lag_ns,
+            Mode::Speed { .. } => self.speed_lag(now_ns),
             Mode::Fill { .. } => hold_ns.map_or(0, |hold| now_ns.saturating_sub(hold)),
             Mode::Idle | Mode::Suspended => 0,
         };
@@ -611,10 +691,11 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             })
         )
         .then(|| {
-            catch_up_duration(
-                duration_of(self.lag_ns.saturating_sub(target_ns)),
-                self.settings.trim,
-            )
+            let excess = self.speed_lag(now_ns).saturating_sub(target_ns).max(0);
+            match self.settings.catch_up.filter(|_| !self.no_speed) {
+                Some(speed) => duration_of(speed.catch_up_ns(excess).unwrap_or(0)),
+                None => catch_up_duration(duration_of(excess), self.settings.trim),
+            }
         });
         let countdown = self.finish_ns.map(|end| {
             let lag = match self.mode {
@@ -633,6 +714,7 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             built: duration_of(built),
             effective: match self.mode {
                 Mode::Follow => self.effective_ns.map(duration_of),
+                Mode::Speed { .. } => Some(duration_of(self.speed_lag(now_ns))),
                 _ => None,
             },
             filler: match self.mode {
@@ -751,6 +833,7 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             return;
         }
         if command.delay > from {
+            self.stop_speed(now_ns);
             if self.protection.is_some() {
                 self.raise(command);
             } else {
@@ -803,6 +886,8 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
     }
 
     fn lower(&mut self, now_ns: i64, command: TargetCommand) {
+        self.stop_speed(now_ns);
+        self.no_speed = false;
         let delay = command.delay;
         if delay.is_off() {
             self.protection = None;
@@ -841,7 +926,8 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
                     self.go(OutputState::ReturningToLive);
                 }
             }
-            Mode::Idle | Mode::Suspended => {}
+            // Left just above.
+            Mode::Speed { .. } | Mode::Idle | Mode::Suspended => {}
         }
     }
 
@@ -879,9 +965,8 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         self.mode = Mode::Fill { hold, resume };
         self.ahead = None;
         self.trim = None;
-        self.filler = Filler::None;
-        self.replay_loop = None;
-        self.replay_ahead = None;
+        self.forget_filler();
+        self.cut();
         if let Some(output) = output {
             self.lead_to(output);
         }
@@ -896,15 +981,30 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         self.lag_ns = now_ns.saturating_sub(key.capture_ns).max(0);
         self.effective_ns = Some(self.lag_ns);
         self.mode = Mode::Follow;
-        self.filler = Filler::None;
-        self.replay_loop = None;
-        self.replay_ahead = None;
+        self.forget_filler();
+        self.cut();
         self.lane.splice(Segment::Delayed);
         if self.state.storage == StorageHealth::Degraded {
             self.state.storage = StorageHealth::Healthy;
         }
         if self.protection.is_some() && self.state.protection == ProtectionState::Requested {
             self.state.protection = ProtectionState::Active;
+        }
+    }
+
+    fn forget_filler(&mut self) {
+        self.filler = Filler::None;
+        self.replay_loop = None;
+        self.replay_ahead = None;
+        self.remade = Remade::None;
+        self.speeding = None;
+        self.lane.drop_retimed();
+    }
+
+    /// Tell the director that what is sent next does not follow.
+    fn cut(&mut self) {
+        if let Some(director) = &mut self.director {
+            director.cut();
         }
     }
 
@@ -933,6 +1033,7 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
                 Mode::Idle | Mode::Suspended | Mode::Reconnecting => return None,
                 Mode::Follow => self.follow(now_ns),
                 Mode::Fill { hold, resume } => self.fill(now_ns, hold, resume),
+                Mode::Speed { start, from_ns } => self.speed(now_ns, start, from_ns),
             };
             match step {
                 Step::Again => {}
@@ -984,6 +1085,7 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
                     self.trim = None;
                     self.lag_ns = trim.next_lag_ns;
                     self.effective_ns = Some(self.lag_ns);
+                    self.cut();
                     self.lane.splice(Segment::Delayed);
                     if self.lag_ns <= seconds_ns(self.target) {
                         self.reduce = None;
@@ -998,8 +1100,13 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
                 return Step::Wake(Some(due));
             }
             if let Some(key) = item.keyframe() {
+                if self.jump_marked(key) || self.begin_speed(now_ns, key) {
+                    return Step::Again;
+                }
                 self.last_key = Some(key);
-                self.plan_trim(key);
+                if !self.prepare_speed(key) {
+                    self.plan_trim(key);
+                }
             }
             let SourceItem {
                 position,
@@ -1010,7 +1117,12 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
                 packet,
             } = item;
             match self.lane.send(packet, Content::Delayed, capture_ns, now_ns) {
-                Ok(()) => self.last_sent_ns = Some(capture_ns),
+                Ok(()) => {
+                    self.last_sent_ns = Some(capture_ns);
+                    if let Some(director) = self.director.as_mut().filter(|_| is_video) {
+                        director.sent(capture_ns);
+                    }
+                }
                 Err((packet, LaneRefusal::Full)) => {
                     self.ahead = Some(SourceItem {
                         position,
@@ -1068,14 +1180,190 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         )
     }
 
+    /// Whether a gradual decrease runs.
+    fn gradual(&self) -> bool {
+        self.reduce
+            .is_some_and(|reduce| reduce.lowering == Lowering::Gradual)
+    }
+
+    /// While a gradual decrease runs, jump over a marked span from `key`,
+    /// about to be played.
+    fn jump_marked(&mut self, key: Keyframe<S::Epoch>) -> bool {
+        if !self.gradual() || self.trim.is_some() {
+            return false;
+        }
+        let ask = SkipAsk {
+            epoch: key.epoch,
+            next_position: key.position,
+            lag_ns: self.lag_ns,
+            target: self.target,
+        };
+        let jump = self
+            .director
+            .as_mut()
+            .and_then(|director| director.skip(&ask))
+            .filter(|jump| jump.leave.position == key.position);
+        let Some(jump) = jump else {
+            return false;
+        };
+        let lag_ns = self.lag_ns.saturating_sub(jump.removed_ns());
+        if jump.resume.position <= key.position || lag_ns < seconds_ns(self.target) {
+            return false;
+        }
+        self.events.push(DelayEvent::Skipped(SkippedSpan {
+            from_position: key.position,
+            to_position: jump.resume.position,
+            to_capture_ns: jump.resume.capture_ns,
+            save: self.reduce.is_some_and(|reduce| reduce.save),
+        }));
+        self.playhead.seek(&jump.resume);
+        self.ahead = None;
+        if self.speeding.take().is_some() {
+            self.lane.drop_retimed();
+        }
+        self.lag_ns = lag_ns;
+        self.effective_ns = Some(lag_ns);
+        self.cut();
+        self.lane.splice(Segment::Delayed);
+        true
+    }
+
+    /// While a gradual decrease runs at a higher speed, have the content
+    /// some GOPs after `key` made at it. Whether the decrease goes that
+    /// way: packets are dropped otherwise.
+    fn prepare_speed(&mut self, key: Keyframe<S::Epoch>) -> bool {
+        let wanted = self.gradual() && !self.no_speed && self.trim.is_none();
+        let Some(speed) = self.settings.catch_up.filter(|_| wanted) else {
+            return false;
+        };
+        if self.speeding.is_some() {
+            return true;
+        }
+        // Two GOPs ahead: what is made must be ready when it begins. With
+        // less stored, the end is near.
+        let start = self
+            .source
+            .keyframe_from(key.position.saturating_add(1), Some(key.epoch))
+            .and_then(|next| {
+                self.source
+                    .keyframe_from(next.position.saturating_add(1), Some(key.epoch))
+            });
+        let Some(start) = start else {
+            return false;
+        };
+        let begun = self.lane.retime(
+            start.position,
+            RetimeUntil::Lag {
+                lag_ns: self.lag_ns,
+                target_ns: seconds_ns(self.target),
+            },
+            Retiming {
+                speed,
+                marked: false,
+            },
+            covering_delay(self.lag_ns),
+        );
+        if begun {
+            self.speeding = Some(start);
+        } else {
+            self.no_speed = true;
+        }
+        begun
+    }
+
+    /// Splice into the catch-up made from `key` on, about to be played,
+    /// when it is ready.
+    fn begin_speed(&mut self, now_ns: i64, key: Keyframe<S::Epoch>) -> bool {
+        let Some(start) = self.speeding else {
+            return false;
+        };
+        if key.position < start.position {
+            return false;
+        }
+        self.speeding = None;
+        if key.position != start.position || self.lane.retimed_ready() != Some(true) {
+            // Not made in time: the decrease goes on by dropping packets.
+            self.no_speed = true;
+            self.lane.drop_retimed();
+            return false;
+        }
+        self.mode = Mode::Speed {
+            start: key,
+            from_ns: now_ns,
+        };
+        self.ahead = None;
+        self.last_key = Some(key);
+        self.lane.splice(Segment::Retimed);
+        true
+    }
+
+    /// The delay now: it shrinks while catching up at a higher speed.
+    fn speed_lag(&self, now_ns: i64) -> i64 {
+        let Mode::Speed { from_ns, .. } = self.mode else {
+            return self.lag_ns;
+        };
+        let speed = self.settings.catch_up.unwrap_or(Speed::NORMAL);
+        let played = now_ns.saturating_sub(from_ns).max(0);
+        let gained = speed.source_ns(played).saturating_sub(played);
+        self.lag_ns.saturating_sub(gained)
+    }
+
+    /// Play the catch-up made at a higher speed.
+    fn speed(&mut self, now_ns: i64, start: Keyframe<S::Epoch>, from_ns: i64) -> Step {
+        let played = now_ns.saturating_sub(from_ns).max(0);
+        match self.lane.retimed(played, now_ns) {
+            RetimeStep::Playing => {
+                let speed = self.settings.catch_up.unwrap_or(Speed::NORMAL);
+                let at = start.capture_ns.saturating_add(speed.source_ns(played));
+                self.last_sent_ns = Some(at);
+                if let Some(director) = &mut self.director {
+                    director.sent(at);
+                }
+                Step::Wake(Some(
+                    now_ns.saturating_add(duration_ns(self.settings.retry)),
+                ))
+            }
+            RetimeStep::Ended { resume, .. } => {
+                match self.source.keyframe_from(resume, Some(start.epoch)) {
+                    Some(key) if key.position == resume => self.resume_at(now_ns, key),
+                    _ => self.fault(SourceFault::Overrun(resume)),
+                }
+                // Less than one GOP is left above the target.
+                self.reduce = None;
+                Step::Again
+            }
+            RetimeStep::Failed => {
+                self.stop_speed(now_ns);
+                self.no_speed = true;
+                Step::Again
+            }
+        }
+    }
+
+    /// Leave a catch-up at a higher speed: the stored content goes on from
+    /// the keyframe at or before what was played last, never after it.
+    fn stop_speed(&mut self, now_ns: i64) {
+        if self.speeding.take().is_some() {
+            self.lane.drop_retimed();
+        }
+        let Mode::Speed { start, .. } = self.mode else {
+            return;
+        };
+        self.lane.drop_retimed();
+        let at = now_ns.saturating_sub(self.speed_lag(now_ns));
+        let key = self
+            .source
+            .keyframe_at_or_before(at, Some(start.epoch))
+            .filter(|key| key.position >= start.position)
+            .unwrap_or(start);
+        self.resume_at(now_ns, key);
+    }
+
     /// Plan the GOP-tail cut of the GOP starting at `key` while a gradual
     /// decrease runs. With no next keyframe stored yet, less than one GOP
     /// of delay is left above the target: the decrease ends.
     fn plan_trim(&mut self, key: Keyframe<S::Epoch>) {
-        let gradual = self
-            .reduce
-            .is_some_and(|reduce| reduce.lowering == Lowering::Gradual);
-        if !gradual || self.trim.is_some() {
+        if !self.gradual() || self.trim.is_some() {
             return;
         }
         let excess = self.lag_ns.saturating_sub(seconds_ns(self.target));
@@ -1169,6 +1457,12 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         if self.filler == Filler::Suspended && self.lane.slate_ready() {
             self.filler = Filler::None;
         }
+        // The user's clip fills a delay being built, also when it was
+        // prepared since; a fault plays content broadcast already first
+        // (spec § 8.2).
+        if resume == Resume::Build && self.filler != Filler::Clip && self.lane.clip_ready() {
+            self.play_clip();
+        }
         if self.filler == Filler::None {
             match self.replay_window(now_ns, hold) {
                 Some(replay) => self.start_replay(replay),
@@ -1182,7 +1476,7 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             }
         }
         match self.filler {
-            Filler::Slate => {
+            Filler::Slate | Filler::Clip => {
                 self.lane.slate(now_ns);
                 Some(now_ns.saturating_add(duration_ns(self.settings.slate_step)))
             }
@@ -1190,9 +1484,18 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         }
     }
 
+    fn play_clip(&mut self) {
+        self.forget_filler();
+        self.filler = Filler::Clip;
+        self.lane.splice(Segment::Clip);
+    }
+
     fn slate_or_suspend(&mut self, resume: Resume) {
-        self.replay_loop = None;
-        self.replay_ahead = None;
+        self.forget_filler();
+        if self.lane.clip_ready() {
+            self.play_clip();
+            return;
+        }
         if self.lane.slate_ready() {
             self.filler = Filler::Slate;
             self.lane.splice(Segment::Slate);
@@ -1214,7 +1517,7 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
     /// (already broadcast), captured before the boundary or at least the
     /// delay ago, at most the window long.
     fn replay_window(
-        &self,
+        &mut self,
         now_ns: i64,
         hold: Option<Keyframe<S::Epoch>>,
     ) -> Option<ReplayLoop<S::Epoch>> {
@@ -1223,6 +1526,32 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             Some(key) => key.capture_ns,
             None => self.last_sent_ns?.checked_add(1)?,
         };
+        let chooser = self
+            .director
+            .as_mut()
+            .filter(|director| director.chooses_replays());
+        if let Some(director) = chooser {
+            let protection = match self.protection {
+                None => None,
+                // A protection that cannot be told lets nothing out.
+                Some(Protection { boundary_ns, .. }) => {
+                    Some(ActiveProtection::new(boundary_ns, self.target).ok()?)
+                }
+            };
+            let (start, after) = director.replay(&ReplayAsk {
+                epoch,
+                hold_ns: end,
+                public_from_ns: self.public_from_ns,
+                protection,
+                now_ns,
+            })?;
+            return Some(ReplayLoop {
+                start,
+                end: Some(after.position),
+                end_ns: after.capture_ns,
+                offset_ns: now_ns.saturating_sub(start.capture_ns),
+            });
+        }
         if let Some(protection) = self.protection {
             let old_enough = now_ns.checked_sub(protection.delay_ns)?.saturating_add(1);
             end = end.min(protection.boundary_ns.max(old_enough));
@@ -1232,12 +1561,23 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             .source
             .keyframe_at_or_before(from, Some(epoch))
             .or_else(|| self.source.keyframe_from(0, Some(epoch)))?;
+        let start = self.first_public(start)?;
         let length = end.checked_sub(start.capture_ns)?;
         (length >= duration_ns(self.settings.min_replay)).then_some(ReplayLoop {
             start,
+            end: None,
             end_ns: end,
             offset_ns: now_ns.saturating_sub(start.capture_ns),
         })
+    }
+
+    /// `key`, or the first keyframe after it of the stream itself.
+    fn first_public(&self, mut key: Keyframe<S::Epoch>) -> Option<Keyframe<S::Epoch>> {
+        while key.capture_ns < self.public_from_ns {
+            let next = key.position.checked_add(1)?;
+            key = self.source.keyframe_from(next, Some(key.epoch))?;
+        }
+        Some(key)
     }
 
     fn start_replay(&mut self, replay: ReplayLoop<S::Epoch>) {
@@ -1245,7 +1585,63 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         self.replay_ahead = None;
         self.replay_loop = Some(replay);
         self.filler = Filler::Replay;
+        // The same moment again while it is still being made goes on being
+        // made: the lane lets go of one run when it has the next.
+        let retiming = self.settings.replay;
+        self.remade = if retiming.is_some_and(|retiming| self.remake(&replay, retiming)) {
+            Remade::Making
+        } else {
+            self.lane.drop_retimed();
+            Remade::None
+        };
         self.lane.splice(Segment::Replay);
+    }
+
+    /// Have `replay` made again as `retiming` says, up to its last whole
+    /// GOP; its stored packets play until it is ready.
+    fn remake(&mut self, replay: &ReplayLoop<S::Epoch>, retiming: Retiming) -> bool {
+        let end = replay.end.or_else(|| {
+            self.source
+                .keyframe_at_or_before(replay.end_ns, Some(replay.start.epoch))
+                .map(|key| key.position)
+                .filter(|end| *end > replay.start.position)
+        });
+        end.is_some_and(|end| {
+            self.lane.retime(
+                replay.start.position,
+                RetimeUntil::Position(end),
+                retiming,
+                covering_delay(replay.offset_ns),
+            )
+        })
+    }
+
+    /// Play the replay made again, once it is ready. `None` while its stored
+    /// packets play in its place.
+    fn play_remade(&mut self, now_ns: i64) -> Option<Remaking> {
+        let from_ns = match self.remade {
+            Remade::None => return None,
+            Remade::Playing(from_ns) => from_ns,
+            Remade::Making => match self.lane.retimed_ready() {
+                Some(true) => {
+                    self.replay_ahead = None;
+                    self.remade = Remade::Playing(now_ns);
+                    self.lane.splice(Segment::Retimed);
+                    now_ns
+                }
+                Some(false) => return None,
+                None => {
+                    self.remade = Remade::None;
+                    return None;
+                }
+            },
+        };
+        let played = now_ns.saturating_sub(from_ns).max(0);
+        Some(match self.lane.retimed(played, now_ns) {
+            RetimeStep::Playing => Remaking::Playing,
+            RetimeStep::Ended { .. } => Remaking::Ended,
+            RetimeStep::Failed => Remaking::Failed,
+        })
     }
 
     /// Play the Replay Loop up to `now_ns`, looping at its end. `Err` when
@@ -1256,6 +1652,26 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         hold: Option<Keyframe<S::Epoch>>,
     ) -> Result<Option<i64>, ()> {
         let mut restarted = false;
+        match self.play_remade(now_ns) {
+            None => {}
+            Some(Remaking::Playing) => {
+                return Ok(Some(
+                    now_ns.saturating_add(duration_ns(self.settings.retry)),
+                ));
+            }
+            Some(Remaking::Ended) => self.restart_replay(now_ns, hold, &mut restarted)?,
+            Some(Remaking::Failed) => {
+                // Its stored packets, from its start.
+                let mut replay = self.replay_loop.ok_or(())?;
+                replay.offset_ns = now_ns.saturating_sub(replay.start.capture_ns);
+                self.replay.seek(&replay.start);
+                self.replay_ahead = None;
+                self.replay_loop = Some(replay);
+                self.remade = Remade::None;
+                self.lane.drop_retimed();
+                self.lane.splice(Segment::Replay);
+            }
+        }
         loop {
             let replay = self.replay_loop.ok_or(())?;
             let item = match self.replay_ahead.take() {
@@ -1390,6 +1806,8 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             StopChoice::Now | StopChoice::Emergency => self.stop_now(now_ns, false),
             StopChoice::SaveRemaining => self.stop_now(now_ns, true),
             StopChoice::Finish => {
+                self.stop_speed(now_ns);
+                self.no_speed = true;
                 if !self.live || matches!(self.mode, Mode::Idle | Mode::Suspended) {
                     self.stop_now(now_ns, false);
                 } else if self.finish_ns.is_none() {
@@ -1429,6 +1847,7 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
     }
 
     fn stop_now(&mut self, now_ns: i64, save: bool) {
+        self.stop_speed(now_ns);
         let was_live = self.live;
         if save && was_live {
             self.events.push(DelayEvent::SaveRemaining {
@@ -1454,8 +1873,9 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         self.reduce = None;
         self.trim = None;
         self.finish_ns = None;
-        self.filler = Filler::None;
-        self.replay_loop = None;
+        self.forget_filler();
+        self.cut();
+        self.no_speed = false;
         self.protection = None;
         self.epoch = None;
         self.lag_ns = 0;

@@ -15,6 +15,8 @@
 //! Neither the logs nor the words of a refusal name the folder: it holds
 //! the account name.
 
+mod effects;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -379,7 +381,8 @@ pub fn compose_with(
     let delay = Arc::new(
         InstantDelay::with_threads(storage, preferences, clock, writers, schedulers)
             .with_clips(clips)
-            .with_slates(Arc::clone(outputs) as _),
+            .with_slates(Arc::clone(outputs) as _)
+            .with_effects(effects::ports(Arc::clone(&services.scenes.service))),
     );
     outputs.set_store_hook(Some(delay.hook()));
     services.instant_delay = Some(Arc::clone(&delay) as _);

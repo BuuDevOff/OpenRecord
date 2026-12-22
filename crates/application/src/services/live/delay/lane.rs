@@ -19,8 +19,11 @@
 //!   little before the keyframe's record: it is read back from the store
 //!   and sent right after the keyframe, or once content captured as late
 //!   is due when it was captured after the keyframe.
-//! - **The slate**, when one was prepared for this stream
-//!   ([`StreamLane::with_slate`]), looped at the clock's pace.
+//! - **The slate and the user's clip**, once they are prepared for this
+//!   stream ([`PreparedClips`]), looped at the clock's pace.
+//! - **Content at another speed** ([`Cinema`]): a replay with its sign or
+//!   in slow motion, a catch-up. Its packets pass the guard by the capture
+//!   time of the newest content in them.
 //!
 //! Tracks a lane cannot carry (no video first, audio other than AAC and
 //! Opus) and a
@@ -37,15 +40,18 @@ use bytes::Bytes;
 use openrecord_media_core::{MediaClock, Timestamp};
 use tracing::warn;
 
+use super::fillers::PreparedClips;
 use crate::ports::encoding::{AudioCodec, EncodedPacket};
 use crate::ports::muxing::{TrackConfig, TrackIndex};
 use crate::ports::streaming::StreamPacket;
+use crate::services::delay_cinema::retimer::{Retimed, Retiming};
+use crate::services::delay_cinema::run::{Cinema, Next, RunReader, RunSpec, Until};
 use crate::services::delay_controller::store_source::{RecordOrigin, StorePacket};
 use crate::services::delay_controller::{
-    Content, DelayLane, LaneRefusal, ProtectionChange, Segment,
+    Content, DelayLane, LaneRefusal, ProtectionChange, RetimeStep, RetimeUntil, Segment,
 };
 use crate::services::delay_protection::guard::{
-    ActiveProtection, GuardCounts, LeakGuard, LoweringConfirmed, Origin,
+    ActiveProtection, GuardCounts, LeakGuard, LoweringConfirmed, Origin, SyntheticMark,
 };
 use crate::services::delay_protection::slate::EmergencySlate;
 use crate::services::delay_timeline::feed::FedLane;
@@ -136,6 +142,8 @@ struct SlateLoop {
     from_ns: Option<i64>,
     /// The next packet of the clip.
     next: usize,
+    /// The clip's own proof that nothing in it was captured.
+    mark: Option<SyntheticMark>,
 }
 
 /// What the controller lets the lane send.
@@ -168,8 +176,13 @@ pub struct StreamLane<L> {
     output: Output,
     /// Nothing more can be sent on this connection.
     broken: bool,
-    slate: Option<Arc<EmergencySlate>>,
+    /// The slate and the user's clip, once each is prepared.
+    clips: PreparedClips,
     looped: SlateLoop,
+    /// What plays content at another speed, if this stream can.
+    cinema: Option<Arc<Cinema>>,
+    /// Content being played at another speed.
+    retimed: Option<RunReader>,
 }
 
 impl<L> fmt::Debug for StreamLane<L> {
@@ -199,8 +212,10 @@ impl<L: FedLane> StreamLane<L> {
             early: Vec::new(),
             output: Output::Open,
             broken: false,
-            slate: None,
+            clips: PreparedClips::default(),
             looped: SlateLoop::default(),
+            cinema: None,
+            retimed: None,
         }
     }
 
@@ -215,14 +230,28 @@ impl<L: FedLane> StreamLane<L> {
     /// Play `slate`, prepared with the live stream's own settings, when
     /// nothing else can.
     #[must_use]
-    pub fn with_slate(mut self, slate: Arc<EmergencySlate>) -> Self {
+    pub fn with_slate(self, slate: Arc<EmergencySlate>) -> Self {
         self.set_slate(slate);
         self
     }
 
+    /// Play the clips of `clips` once they are prepared.
+    #[must_use]
+    pub fn with_clips(mut self, clips: PreparedClips) -> Self {
+        self.clips = clips;
+        self
+    }
+
+    /// Play content at another speed through `cinema`.
+    #[must_use]
+    pub fn with_cinema(mut self, cinema: Arc<Cinema>) -> Self {
+        self.cinema = Some(cinema);
+        self
+    }
+
     /// [`Self::with_slate`] for a slate that is ready only now.
-    pub fn set_slate(&mut self, slate: Arc<EmergencySlate>) {
-        self.slate = Some(slate);
+    pub fn set_slate(&self, slate: Arc<EmergencySlate>) {
+        self.clips.set_slate(slate);
     }
 
     /// The streaming lane.
@@ -286,7 +315,7 @@ impl<L: FedLane> StreamLane<L> {
     /// encoder session of the store's newest keyframe: the slate can play
     /// from then on.
     pub fn prepare(&mut self) {
-        if self.spliced.is_some() || self.broken || self.slate.is_none() {
+        if self.spliced.is_some() || self.broken || self.clips.is_empty() {
             return;
         }
         let newest = self
@@ -452,10 +481,10 @@ impl<L: FedLane> StreamLane<L> {
         }
     }
 
-    /// The slate's packets on the connection's tracks, in the order they
-    /// leave; `None` when the slate does not fit them.
-    fn slate_clip(&self) -> Option<SlateLoop> {
-        let (slate, spliced) = (self.slate.as_ref()?, self.spliced.as_ref()?);
+    /// The packets of `slate` on the connection's tracks, in the order they
+    /// leave; `None` when it does not fit them.
+    fn slate_clip(&self, slate: &EmergencySlate) -> Option<SlateLoop> {
+        let spliced = self.spliced.as_ref()?;
         let configs = self.configs(spliced.epoch)?;
         let (TrackConfig::Video(video), audio) = configs.split_first()? else {
             return None;
@@ -527,7 +556,69 @@ impl<L: FedLane> StreamLane<L> {
             length_ns,
             from_ns: None,
             next: 0,
+            mark: Some(slate.mark()),
         })
+    }
+}
+
+impl<L: FedLane> StreamLane<L> {
+    /// Whether `clip` can play on the connection's own sequence headers.
+    fn fits(&self, clip: &EmergencySlate) -> bool {
+        self.slate_clip(clip).is_some()
+    }
+
+    /// Send a packet made of stored content, by the capture time of the
+    /// newest content in it. `false` when the guard refuses it or the
+    /// timeline cannot place it.
+    fn send_retimed(&mut self, made: &Retimed) -> bool {
+        if self.output != Output::Open || self.broken {
+            return true;
+        }
+        let Some(spliced) = self.spliced.as_ref() else {
+            return false;
+        };
+        let layout = spliced.timeline.layout();
+        let Some(hz) = layout.timing(made.track).map(TrackTiming::time_base_hz) else {
+            // A track this connection does not carry.
+            return true;
+        };
+        let (Ok(pts), Ok(dts)) = (made.packet.pts.rescale(hz), made.packet.dts.rescale(hz)) else {
+            return false;
+        };
+        let timed = TimelinePacket {
+            epoch: layout.epoch,
+            track: made.track,
+            keyframe: made.packet.is_keyframe,
+            pts: pts.ticks,
+            dts: dts.ticks,
+            capture_ns: made.capture_ns,
+        };
+        if self.fresh {
+            if made.track != Track::Video {
+                // Sound made before the first picture is let go of.
+                return true;
+            }
+            let Some(spliced) = self.spliced.as_mut() else {
+                return false;
+            };
+            if spliced.timeline.splice(&timed).is_err() {
+                return false;
+            }
+            self.fresh = false;
+        }
+        let now_ns = self.now_ns();
+        let origin = Origin::Captured {
+            capture_ns: made.capture_ns,
+        };
+        match self.guard.clear(made.packet.clone(), origin, now_ns) {
+            Ok(cleared) => self
+                .push(made.track, cleared.into_inner(), &timed, made.capture_ns)
+                .is_ok(),
+            Err(refused) => {
+                warn!(reason = ?refused.reason, "the leak guard refused replayed content");
+                false
+            }
+        }
     }
 }
 
@@ -549,9 +640,14 @@ impl<L: FedLane> DelayLane<StorePacket> for StreamLane<L> {
         self.fresh = true;
         self.early.clear();
         self.output = Output::Open;
-        if segment == Segment::Slate {
-            self.looped = self.slate_clip().unwrap_or_default();
-        }
+        let clip = match segment {
+            Segment::Slate => self.clips.slate(),
+            Segment::Clip => self.clips.filler(),
+            Segment::Delayed | Segment::Replay | Segment::Retimed => return,
+        };
+        self.looped = clip
+            .and_then(|clip| self.slate_clip(&clip))
+            .unwrap_or_default();
     }
 
     fn send(
@@ -592,14 +688,90 @@ impl<L: FedLane> DelayLane<StorePacket> for StreamLane<L> {
     }
 
     fn slate_ready(&self) -> bool {
-        !self.broken && self.slate_clip().is_some()
+        !self.broken && self.clips.slate().is_some_and(|slate| self.fits(&slate))
+    }
+
+    fn clip_ready(&self) -> bool {
+        !self.broken && self.clips.filler().is_some_and(|clip| self.fits(&clip))
+    }
+
+    fn retime(
+        &mut self,
+        start: u64,
+        until: RetimeUntil,
+        retiming: Retiming,
+        behind: StreamDelay,
+    ) -> bool {
+        let (Some(cinema), Some(spliced)) = (&self.cinema, &self.spliced) else {
+            return false;
+        };
+        let start = self
+            .store
+            .keyframe_from(start, Some(spliced.epoch))
+            .filter(|key| key.position == start);
+        let Some(start) = start.filter(|_| !self.broken) else {
+            return false;
+        };
+        // The reader before goes once this one is there: a run asked for
+        // again is the same run.
+        self.retimed = cinema.start(
+            &self.store,
+            RunSpec {
+                start,
+                until: match until {
+                    RetimeUntil::Position(position) => Until::Position(position),
+                    RetimeUntil::Lag { lag_ns, target_ns } => Until::Lag { lag_ns, target_ns },
+                },
+                retiming,
+                audio: spliced.timeline.layout().audio.len(),
+            },
+            behind,
+        );
+        self.retimed.is_some()
+    }
+
+    fn retimed_ready(&self) -> Option<bool> {
+        self.retimed.as_ref()?.ready()
+    }
+
+    fn retimed(&mut self, played_ns: i64, _now_ns: i64) -> RetimeStep {
+        loop {
+            let next = match &mut self.retimed {
+                Some(run) => run.next(played_ns),
+                None => Next::Failed,
+            };
+            match next {
+                Next::Wait => return RetimeStep::Playing,
+                Next::Packet(packet) => {
+                    if !self.send_retimed(&packet) {
+                        self.retimed = None;
+                        return RetimeStep::Failed;
+                    }
+                }
+                Next::Ended(end) => {
+                    self.retimed = None;
+                    return RetimeStep::Ended {
+                        resume: end.resume.position,
+                        length_ns: end.length_ns,
+                    };
+                }
+                Next::Failed => {
+                    self.retimed = None;
+                    return RetimeStep::Failed;
+                }
+            }
+        }
+    }
+
+    fn drop_retimed(&mut self) {
+        self.retimed = None;
     }
 
     fn slate(&mut self, until_ns: i64) {
         if self.output != Output::Open || self.broken || self.looped.clip.is_empty() {
             return;
         }
-        let Some(mark) = self.slate.as_ref().map(|slate| slate.mark()) else {
+        let Some(mark) = self.looped.mark else {
             return;
         };
         loop {

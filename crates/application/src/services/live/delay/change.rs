@@ -46,6 +46,8 @@ impl Handover for LiveLane {
 /// The stream that runs.
 #[derive(Default)]
 pub(super) struct Stream {
+    /// When it started, in nanoseconds of the media clock.
+    pub(super) since_ns: i64,
     /// `None` when its lanes cannot be delayed while it runs.
     pub(super) shape: Option<StreamShape>,
     /// The longest delay in force.
@@ -282,7 +284,10 @@ impl InstantDelay {
                 lane,
             },
             mailbox,
-            start: Start::TakenOver(boundary_ns),
+            start: Start::TakenOver {
+                since_ns: stream.since_ns,
+                until_ns: boundary_ns,
+            },
         });
     }
 }

@@ -18,7 +18,12 @@ use crate::services::delay_protection::guard::{
     ActiveProtection, LeakGuard, LoweringConfirmed, Origin,
 };
 
-use super::source::{Content, DelayLane, LaneRefusal, ProtectionChange, Segment};
+use openrecord_domain::stream::delay::StreamDelay;
+
+use super::source::{
+    Content, DelayLane, LaneRefusal, ProtectionChange, RetimeStep, RetimeUntil, Segment,
+};
+use crate::services::delay_cinema::retimer::Retiming;
 
 /// A lane behind a leak guard; see the module documentation.
 #[derive(Debug)]
@@ -100,6 +105,35 @@ impl<P, L: DelayLane<P>> DelayLane<P> for GuardedLane<L> {
 
     fn slate(&mut self, until_ns: i64) {
         self.inner.slate(until_ns);
+    }
+
+    fn clip_ready(&self) -> bool {
+        self.inner.clip_ready()
+    }
+
+    // What the lane behind makes of stored content it guards itself, by the
+    // capture time of the newest content in each packet: this guard never
+    // sees those packets.
+    fn retime(
+        &mut self,
+        start: u64,
+        until: RetimeUntil,
+        retiming: Retiming,
+        behind: StreamDelay,
+    ) -> bool {
+        self.inner.retime(start, until, retiming, behind)
+    }
+
+    fn retimed_ready(&self) -> Option<bool> {
+        self.inner.retimed_ready()
+    }
+
+    fn retimed(&mut self, played_ns: i64, now_ns: i64) -> RetimeStep {
+        self.inner.retimed(played_ns, now_ns)
+    }
+
+    fn drop_retimed(&mut self) {
+        self.inner.drop_retimed();
     }
 
     fn suspend(&mut self) {

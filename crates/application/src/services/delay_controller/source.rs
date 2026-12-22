@@ -16,6 +16,10 @@
 
 use openrecord_domain::stream::delay::StreamDelay;
 
+use crate::services::delay_cinema::retimer::Retiming;
+use crate::services::delay_flashback::skip::SkipJump;
+use crate::services::delay_protection::guard::ActiveProtection;
+
 /// A stored video keyframe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Keyframe<E> {
@@ -169,6 +173,11 @@ pub enum Segment {
     Replay,
     /// The emergency slate.
     Slate,
+    /// The clip the user chose to fill a delay, looped as the slate is.
+    Clip,
+    /// Content decoded and encoded again: a replay with its sign or in slow
+    /// motion, or a catch-up at a higher speed.
+    Retimed,
 }
 
 /// A change of the protection, which the lane's leak guard follows.
@@ -198,6 +207,38 @@ pub enum LaneRefusal {
     Refused,
 }
 
+/// Where content played at another speed stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetimeUntil {
+    /// Before the keyframe at this position.
+    Position(u64),
+    /// At the last keyframe that leaves the output at least `target_ns`
+    /// behind the capture, `lag_ns` behind being where it begins.
+    Lag {
+        /// The delay when it begins, in nanoseconds.
+        lag_ns: i64,
+        /// The delay to reach, in nanoseconds.
+        target_ns: i64,
+    },
+}
+
+/// What content played at another speed does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetimeStep {
+    /// It is played up to the time asked.
+    Playing,
+    /// It ended `length_ns` after it began; the stored content goes on at
+    /// the keyframe at `resume`.
+    Ended {
+        /// The keyframe's position.
+        resume: u64,
+        /// How long it played.
+        length_ns: i64,
+    },
+    /// It cannot go on: stored packets must play instead.
+    Failed,
+}
+
 /// The destination as the controller sees it; see the module
 /// documentation.
 pub trait DelayLane<P> {
@@ -223,8 +264,45 @@ pub trait DelayLane<P> {
     /// Whether the emergency slate is prepared for this connection.
     fn slate_ready(&self) -> bool;
 
-    /// Play the slate up to `until_ns`.
+    /// Play the slate, or the user's clip in a [`Segment::Clip`], up to
+    /// `until_ns`.
     fn slate(&mut self, until_ns: i64);
+
+    /// Whether the clip the user chose to fill a delay is prepared for this
+    /// connection. By default there is none.
+    fn clip_ready(&self) -> bool {
+        false
+    }
+
+    /// Begin to make the content from the keyframe at `start` on, played
+    /// as `retiming` says, until `until`, held `behind` the newest content.
+    /// Whether it could begin; by default nothing here plays content at
+    /// another speed. Nothing is sent before a [`Segment::Retimed`].
+    fn retime(
+        &mut self,
+        start: u64,
+        until: RetimeUntil,
+        retiming: Retiming,
+        behind: StreamDelay,
+    ) -> bool {
+        let _ = (start, until, retiming, behind);
+        false
+    }
+
+    /// Whether enough of it is made to begin; `None` once it failed or when
+    /// there is none.
+    fn retimed_ready(&self) -> Option<bool> {
+        None
+    }
+
+    /// Send what is due `played_ns` after it began, at `now_ns`.
+    fn retimed(&mut self, played_ns: i64, now_ns: i64) -> RetimeStep {
+        let _ = (played_ns, now_ns);
+        RetimeStep::Failed
+    }
+
+    /// Let go of content being played at another speed.
+    fn drop_retimed(&mut self) {}
 
     /// Nothing can play: send nothing until the next splice.
     fn suspend(&mut self);
@@ -232,4 +310,57 @@ pub trait DelayLane<P> {
     /// The output ended: close the destination's stream. The protection
     /// ends with it; the next stream is given its own.
     fn end(&mut self);
+}
+
+/// What the controller asks a [`DelayDirector`] for a replay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplayAsk<E> {
+    /// The connection's encoder session.
+    pub epoch: E,
+    /// Capture time of the first content not played yet, in nanoseconds:
+    /// nothing from it on may be replayed.
+    pub hold_ns: i64,
+    /// Capture time from which the content is the stream's, in nanoseconds:
+    /// nothing before it was ever public.
+    pub public_from_ns: i64,
+    /// The protection in force.
+    pub protection: Option<ActiveProtection>,
+    /// Now, in nanoseconds.
+    pub now_ns: i64,
+}
+
+/// What the controller asks a [`DelayDirector`] while it catches up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkipAsk<E> {
+    /// The connection's encoder session.
+    pub epoch: E,
+    /// The position played next.
+    pub next_position: u64,
+    /// The delay now, in nanoseconds.
+    pub lag_ns: i64,
+    /// The delay to reach.
+    pub target: StreamDelay,
+}
+
+/// Chooses what a destination replays and jumps over (Smart Flashback and
+/// Smart Skip, `TASK.md` 17.7a and 17.7c). The controller checks what it
+/// answers against the protection all the same, and the leak guard after
+/// it.
+pub trait DelayDirector<E>: Send + std::fmt::Debug {
+    /// Whether it chooses the replays: when it does and finds none, none
+    /// plays. Otherwise the controller replays the last moments.
+    fn chooses_replays(&self) -> bool;
+
+    /// The first keyframe of the content to replay now and the keyframe
+    /// after it, counted as replayed; `None` when nothing qualifies.
+    fn replay(&mut self, ask: &ReplayAsk<E>) -> Option<(Keyframe<E>, Keyframe<E>)>;
+
+    /// Delayed video captured at `capture_ns` was sent.
+    fn sent(&mut self, capture_ns: i64);
+
+    /// What is sent next does not follow what was sent last.
+    fn cut(&mut self);
+
+    /// The next marked span to jump over, from a keyframe not played yet.
+    fn skip(&mut self, ask: &SkipAsk<E>) -> Option<SkipJump<E>>;
 }

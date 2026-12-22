@@ -586,6 +586,7 @@ impl LiveService {
                 })
                 .map_err(|error| start_failure(&error))?;
             if let Some(instant) = &self.delay {
+                instant.encodes_clips_with(self.outputs.clip_encoders());
                 if self.other_canvases_stream() {
                     // Their channels are not in the program's store: a
                     // delay asked now could not hold them back.
@@ -632,6 +633,7 @@ impl LiveService {
                 lane,
             })
             .collect();
+        instant.encodes_clips_with(self.outputs.clip_encoders());
         if let Err(reason) = instant.start_delayed_with(shape, lanes, undelayed) {
             warn!("the delay could not start: the stream stops");
             if let Err(error) = self.outputs.stop_stream() {

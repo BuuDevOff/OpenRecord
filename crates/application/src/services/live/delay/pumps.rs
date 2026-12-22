@@ -27,11 +27,12 @@ use openrecord_media_core::{MediaClock, Timestamp};
 use tracing::{info, warn};
 
 use super::clip::{ClipEnd, ClipSpan};
+use super::fillers::LaneEffects;
 use super::lane::StreamLane;
 use crate::ports::instant_delay::{DelayReadout, DestinationDelayReadout};
 use crate::services::delay_controller::store_source::StoreSource;
 use crate::services::delay_controller::{
-    ControllerSettings, DelayController, DelayEvent, DelayMailbox, DelayStatus, TargetCommand,
+    DelayController, DelayEvent, DelayMailbox, DelayStatus, TargetCommand,
 };
 use crate::services::delay_protection::slate::EmergencySlate;
 use crate::services::delay_timeline::feed::FedLane;
@@ -53,9 +54,14 @@ pub struct PlannedLane<L> {
 pub enum Start {
     /// With the stream: nothing of it was ever public.
     WithStream,
-    /// It streamed live until this time of the media clock, in
-    /// nanoseconds: what was captured before is public already.
-    TakenOver(i64),
+    /// It streamed live between these times of the media clock, in
+    /// nanoseconds: what was captured between them is public already.
+    TakenOver {
+        /// When the stream started.
+        since_ns: i64,
+        /// When the lane left the producers.
+        until_ns: i64,
+    },
 }
 
 /// A lane under its controller.
@@ -72,8 +78,9 @@ pub struct DelayPumps<L> {
     clock: Arc<dyn MediaClock>,
     /// The audio tracks of the store the stream carries.
     audio: Option<usize>,
+    /// What plays beside the delayed content, and how.
+    effects: LaneEffects,
     lanes: Vec<Controlled<L>>,
-    slate: Option<Arc<EmergencySlate>>,
     /// A lane could not be given a reader of the store.
     failed: bool,
     /// What the user asked to save, not handed over yet.
@@ -142,8 +149,8 @@ impl<L: FedLane> DelayPumps<L> {
             store,
             clock: Arc::clone(clock),
             audio: None,
+            effects: LaneEffects::default(),
             lanes: Vec::new(),
-            slate: None,
             failed: false,
             clips: Vec::new(),
             ended: Vec::new(),
@@ -162,14 +169,18 @@ impl<L: FedLane> DelayPumps<L> {
         self
     }
 
+    /// Play `effects` on the lanes added from now on.
+    #[must_use]
+    pub fn with_effects(mut self, effects: LaneEffects) -> Self {
+        self.effects = effects;
+        self
+    }
+
     /// Play `slate` on every lane, now and later, when nothing else can.
     pub fn set_slate(&mut self, slate: &Arc<EmergencySlate>) {
-        if self.slate.is_some() {
-            return;
-        }
-        self.slate = Some(Arc::clone(slate));
-        for lane in &mut self.lanes {
-            lane.controller.lane_mut().set_slate(Arc::clone(slate));
+        // The lanes share the clips.
+        if self.effects.clips.slate().is_none() {
+            self.effects.clips.set_slate(Arc::clone(slate));
         }
     }
 
@@ -181,17 +192,18 @@ impl<L: FedLane> DelayPumps<L> {
         if let Some(audio) = self.audio {
             lane = lane.with_stream_audio(audio);
         }
-        if let Some(slate) = &self.slate {
-            lane.set_slate(Arc::clone(slate));
+        lane = lane.with_clips(self.effects.clips.clone());
+        if let Some(cinema) = &self.effects.cinema {
+            lane = lane.with_cinema(Arc::clone(cinema));
         }
         let controller = DelayController::new(
             StoreSource::new(self.store.clone()),
             lane,
             mailbox.clone(),
-            ControllerSettings::DEFAULT,
+            self.effects.settings(),
         );
         let mut controller = match controller {
-            Ok(controller) => controller,
+            Ok(controller) => controller.with_director(self.effects.director(&self.store)),
             Err(error) => {
                 warn!(
                     ?error,
@@ -203,14 +215,14 @@ impl<L: FedLane> DelayPumps<L> {
         };
         let now_ns = match start {
             Start::WithStream => self.clock.now().as_nanos().unwrap_or(0),
-            Start::TakenOver(at) => at,
+            Start::TakenOver { until_ns, .. } => until_ns,
         };
         // Asked by the user already: never a question here. A target posted
         // since is newer and wins.
         controller.arm(now_ns, TargetCommand::to(planned.delay).confirmed());
         match start {
             Start::WithStream => controller.went_live_unseen(now_ns),
-            Start::TakenOver(_) => controller.took_over(now_ns),
+            Start::TakenOver { since_ns, .. } => controller.took_over(since_ns, now_ns),
         }
         self.lanes.push(Controlled {
             destination: planned.destination,
