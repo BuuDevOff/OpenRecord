@@ -572,6 +572,10 @@ impl PatchbayView {
     }
 
     fn duplicate(&mut self, cx: &mut Context<'_, Self>) {
+        // Nothing to copy: the clipboard would be pasted instead.
+        if self.selection.nodes(&self.scene).is_empty() {
+            return;
+        }
         let saved = (self.clipboard.clone(), self.pastes);
         self.copy();
         self.paste(cx);

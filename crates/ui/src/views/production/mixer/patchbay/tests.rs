@@ -994,3 +994,21 @@ fn undoing_a_layout_change_keeps_the_view_where_it_is() {
     assert_eq!(stored(&rig), panned);
     assert_eq!(rig.camera().viewport, panned);
 }
+
+#[gpui::test]
+fn duplicating_no_box_leaves_the_clipboard_alone() {
+    let mut rig = open(document());
+    let buses = rig.routing.draft().buses.len();
+    rig.click(point(400.0, 30.0));
+    rig.key("secondary-c");
+    // A link alone is selected, between Master and Track 1.
+    rig.click(point(568.0, 40.0));
+    rig.key("secondary-d");
+    rig.focus();
+    rig.key("secondary-d");
+    assert_eq!(rig.routing.draft().buses.len(), buses);
+    assert!(!rig.routing.can_undo());
+    // What was copied is still there to paste.
+    rig.key("secondary-v");
+    assert_eq!(rig.routing.draft().buses.len(), buses + 1);
+}
