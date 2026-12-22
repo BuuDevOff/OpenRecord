@@ -3,8 +3,8 @@
 #![allow(dead_code)]
 
 // `aac.rs`, `ffmpeg.rs` and `h264.rs` in this directory are not declared
-// here: only `receiver_e2e.rs` uses them, through `#[path]`, so their unit
-// tests run once instead of once per test binary.
+// here: the tests that need them take them through `#[path]`, so their
+// unit tests do not run once per test binary.
 pub mod certs;
 pub mod fake_rtmp;
 

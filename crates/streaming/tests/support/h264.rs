@@ -14,8 +14,14 @@
 //! layer), cross-checked against the order FFmpeg parses in
 //! `libavcodec/cbs_h264_syntax_template.c`
 //! (<https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/libavcodec/cbs_h264_syntax_template.c>).
-//! This file is compiled only by `receiver_e2e.rs`, so its unit tests run
-//! once.
+//! - Marked pictures ([`marked_access_unit`]) carry a number in their
+//!   samples: every macroblock is I_PCM, in IDR and P pictures alike, and
+//!   is light or dark for one bit. A test reads it back from a decoded
+//!   picture ([`mark_of`]).
+//!
+//! This file is compiled by `receiver_e2e.rs` and
+//! `instant_delay_privacy.rs`, not by every test binary.
+#![allow(dead_code)]
 
 /// Picture width in pixels.
 pub const WIDTH: u32 = 64;
@@ -40,6 +46,8 @@ const NAL_AUD: u8 = 9;
 
 /// `mb_type` of I_PCM in an I slice (Table 7-11).
 const MB_TYPE_I_PCM: u32 = 25;
+/// `mb_type` of I_PCM in a P slice: after the five P types (Table 7-13).
+const MB_TYPE_P_I_PCM: u32 = 5 + MB_TYPE_I_PCM;
 /// `slice_type` values meaning "every slice of the picture has this
 /// type" (Table 7-6).
 const SLICE_TYPE_P_ALL: u32 = 5;
@@ -248,6 +256,88 @@ pub fn p_skip_slice(frame_num: u32) -> Vec<u8> {
     w.ue(MACROBLOCKS); // mb_skip_run: every macroblock
     w.trailing_bits();
     nal_unit(2, NAL_SLICE, &w.into_bytes())
+}
+
+/// Luma of a macroblock whose bit of the mark is set, and unset.
+const MARK_LUMA: [u8; 2] = [48, 208];
+
+/// The slice of a marked picture: 16 I_PCM macroblocks, macroblock `i`
+/// flat and light when bit `i` of `mark` is set. An IDR slice at
+/// `position` 0 of its GOP, a P slice after it.
+fn marked_slice(position: u32, idr_pic_id: u32, mark: u16) -> Vec<u8> {
+    let keyframe = position == 0;
+    let mut w = BitWriter::new();
+    w.ue(0); // first_mb_in_slice
+    w.ue(if keyframe {
+        SLICE_TYPE_I_ALL
+    } else {
+        SLICE_TYPE_P_ALL
+    });
+    w.ue(0); // pic_parameter_set_id
+    w.bits(position % (1 << FRAME_NUM_BITS), FRAME_NUM_BITS); // frame_num
+    if keyframe {
+        w.ue(idr_pic_id);
+        w.bit(false); // no_output_of_prior_pics_flag
+        w.bit(false); // long_term_reference_flag
+    } else {
+        w.bit(false); // num_ref_idx_active_override_flag
+        w.bit(false); // ref_pic_list_modification_flag_l0
+        w.bit(false); // adaptive_ref_pic_marking_mode_flag: sliding window
+    }
+    w.se(0); // slice_qp_delta
+    w.ue(1); // disable_deblocking_filter_idc: no deblocking
+    for mb in 0..MACROBLOCKS {
+        if keyframe {
+            w.ue(MB_TYPE_I_PCM);
+        } else {
+            w.ue(0); // mb_skip_run: none skipped
+            w.ue(MB_TYPE_P_I_PCM);
+        }
+        w.align_with_zeros(); // pcm_alignment_zero_bit
+        let luma = MARK_LUMA[usize::from(mark >> mb & 1)];
+        for _ in 0..PCM_LUMA {
+            w.byte(luma);
+        }
+        for _ in 0..PCM_CHROMA {
+            w.byte(128); // Cb and Cr: neutral grey
+        }
+    }
+    w.trailing_bits();
+    if keyframe {
+        nal_unit(3, NAL_IDR, &w.into_bytes())
+    } else {
+        nal_unit(2, NAL_SLICE, &w.into_bytes())
+    }
+}
+
+/// Picture `index` of a stream with a keyframe every `gop` pictures, in
+/// Annex B, carrying `mark` in its samples.
+pub fn marked_access_unit(index: u32, gop: u32, mark: u16) -> Vec<u8> {
+    let position = index % gop;
+    let slice = marked_slice(position, index / gop % 2, mark);
+    let units = if position == 0 {
+        vec![sps(), pps(), slice]
+    } else {
+        vec![slice]
+    };
+    let mut annex_b = Vec::new();
+    for unit in units {
+        annex_b.extend_from_slice(&[0, 0, 0, 1]);
+        annex_b.extend(unit);
+    }
+    annex_b
+}
+
+/// The mark of a decoded picture, from its luma samples ([`WIDTH`] by
+/// [`HEIGHT`], no padding).
+pub fn mark_of(luma: &[u8]) -> u16 {
+    assert_eq!(luma.len(), (WIDTH * HEIGHT) as usize, "one luma plane");
+    (0..MACROBLOCKS).fold(0, |mark, mb| {
+        let (x, y) = (mb % MBS_WIDE * 16 + 8, mb / MBS_WIDE * 16 + 8);
+        let sample = luma[(y * WIDTH + x) as usize];
+        assert!(MARK_LUMA.contains(&sample), "sample {sample} of a mark");
+        mark | u16::from(sample == MARK_LUMA[1]) << mb
+    })
 }
 
 /// An access unit delimiter (section 7.3.2.4): `primary_pic_type` 0 for
