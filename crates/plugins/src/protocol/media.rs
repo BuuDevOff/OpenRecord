@@ -124,9 +124,11 @@ pub fn samples_to_bytes(samples: &[f32]) -> Vec<u8> {
 #[must_use]
 pub fn samples_from_bytes(bytes: &[u8]) -> Vec<f32> {
     bytes
-        .chunks_exact(SAMPLE_BYTES as usize)
+        .as_chunks::<{ SAMPLE_BYTES as usize }>()
+        .0
+        .iter()
         .map(|chunk| {
-            let sample = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            let sample = f32::from_le_bytes(*chunk);
             if sample.is_finite() {
                 sample
             } else {

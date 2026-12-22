@@ -25,7 +25,7 @@ fn found(there: bool) -> Availability {
 
 /// What the probes find on a Windows computer with or without each part;
 /// duplication and WARP come with every supported Windows.
-fn facts(wgc: bool, nvidia: bool, device: bool, driver: bool) -> CapabilityFacts {
+fn facts([wgc, nvidia, device, driver]: [bool; 4]) -> CapabilityFacts {
     CapabilityFacts {
         adapters: vec![GpuAdapter {
             name: "Adapter".to_owned(),
@@ -53,8 +53,9 @@ fn facts(wgc: bool, nvidia: bool, device: bool, driver: bool) -> CapabilityFacts
 #[test]
 fn the_launchers_take_the_paths_the_report_plans() {
     for case in 0..16_u8 {
-        let [wgc, nvidia, device, driver] = [1, 2, 4, 8].map(|bit| case & bit != 0);
-        let planned = plan(&facts(wgc, nvidia, device, driver));
+        let there = [1, 2, 4, 8].map(|bit| case & bit != 0);
+        let [wgc, nvidia, device, driver] = there;
+        let planned = plan(&facts(there));
 
         let capture = match DisplayBackend::choose(wgc) {
             DisplayBackend::Wgc => CapturePath::WindowsGraphicsCapture,

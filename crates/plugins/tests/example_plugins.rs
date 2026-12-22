@@ -156,11 +156,13 @@ fn bar(picture: &VideoFrame) -> usize {
         panic!("a picture in memory");
     };
     assert_eq!((*width, *height), (64, 36));
-    let rows: Vec<&[u8]> = data.chunks_exact(64 * 4).collect();
+    let (rows, _) = data.as_chunks::<{ 64 * 4 }>();
     assert!(rows.iter().all(|row| *row == rows[0]));
-    assert!(data.chunks_exact(4).all(|pixel| pixel[3] == 255));
+    assert!(data.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255));
     rows[0]
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .position(|pixel| pixel[0] == 255)
         .expect("a bar")
 }

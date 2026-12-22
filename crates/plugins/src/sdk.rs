@@ -236,6 +236,10 @@ impl<R: Read, W: Write> PluginSession<R, W> {
     /// Answer `draw` with a picture of `width` by `height` pixels, 4 bytes
     /// each: red, green, blue and straight alpha, row after row from the
     /// top.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "taking the request makes a second answer to it a compile error"
+    )]
     pub fn frame(
         &mut self,
         draw: Draw,
@@ -260,6 +264,10 @@ impl<R: Read, W: Write> PluginSession<R, W> {
     }
 
     /// Answer `draw` with nothing new: what was shown last stays.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "taking the request makes a second answer to it a compile error"
+    )]
     pub fn no_frame(&mut self, draw: Draw) -> Result<(), SdkError> {
         write_frame(&mut self.output, &PluginMessage::NoFrame { seq: draw.seq })?;
         Ok(())
@@ -267,14 +275,20 @@ impl<R: Read, W: Write> PluginSession<R, W> {
 
     /// Answer `block` with its samples, processed: as many as were given.
     pub fn audio(&mut self, block: Block) -> Result<(), SdkError> {
-        if block.samples.len() != block.length {
+        let Block {
+            seq,
+            length,
+            samples,
+            ..
+        } = block;
+        if samples.len() != length {
             return Err(SdkError::WrongSize);
         }
-        let bytes = samples_to_bytes(&block.samples);
+        let bytes = samples_to_bytes(&samples);
         write_frame_with(
             &mut self.output,
             &PluginMessage::AudioBlock {
-                seq: block.seq,
+                seq,
                 bytes: u32::try_from(bytes.len()).map_err(|_| SdkError::WrongSize)?,
             },
             &bytes,
