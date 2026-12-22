@@ -21,7 +21,7 @@ use super::ids::{BusId, ConnectionId, InputId};
 use super::limits::{
     is_valid_gain, is_valid_name, is_valid_pan, MAX_CONNECTIONS, MAX_DESTINATION_MIXES,
     MAX_EFFECT_CHAINS, MAX_GAIN, MAX_GROUPS, MAX_INPUTS, MAX_METADATA, MAX_METADATA_VALUE_CHARS,
-    MAX_NODES, MAX_TRACKS,
+    MAX_NODES, MAX_SYNC_OFFSET_MS, MAX_TRACKS,
 };
 use super::model::{
     BusKind, ChannelRoute, EditorLayout, NodeRef, ProcessorKind, RoutingDocument, Strip, TapPoint,
@@ -364,6 +364,12 @@ fn check_nodes(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
             issues.push(RoutingIssue::InvalidValue {
                 subject: input.id.to_string(),
                 reason: "trim is not a gain from silence to +24 dB",
+            });
+        }
+        if input.sync_offset_ms > MAX_SYNC_OFFSET_MS {
+            issues.push(RoutingIssue::InvalidValue {
+                subject: input.id.to_string(),
+                reason: "sync offset is longer than one second",
             });
         }
     }
@@ -1039,6 +1045,7 @@ mod tests {
                 trim: Input::UNITY_TRIM,
                 strip: Strip::default(),
                 monitor: MonitorMode::Off,
+                sync_offset_ms: 0,
             });
         }
         assert!(validate(&document)
@@ -1207,6 +1214,26 @@ mod tests {
         }
         for trim in [-0.1, MAX_GAIN * 1.01, f32::NAN, f32::INFINITY] {
             assert_eq!(trim_issue(trim), Some(true), "{trim}");
+        }
+    }
+
+    #[test]
+    fn a_sync_offset_beyond_one_second_is_reported() {
+        let offset_issue = |offset_ms: u32| {
+            let mut document = default_document();
+            document.inputs[0].sync_offset_ms = offset_ms;
+            validate(&document).err().map(|issues| {
+                issues.contains(&RoutingIssue::InvalidValue {
+                    subject: document.inputs[0].id.to_string(),
+                    reason: "sync offset is longer than one second",
+                })
+            })
+        };
+        for offset_ms in [0, 1, 120, MAX_SYNC_OFFSET_MS] {
+            assert_eq!(offset_issue(offset_ms), None, "{offset_ms}");
+        }
+        for offset_ms in [MAX_SYNC_OFFSET_MS + 1, u32::MAX] {
+            assert_eq!(offset_issue(offset_ms), Some(true), "{offset_ms}");
         }
     }
 }

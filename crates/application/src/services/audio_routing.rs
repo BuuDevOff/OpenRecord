@@ -55,6 +55,7 @@ use crate::services::audio_plan::{build_plan, destination_tap};
 
 mod effect_presets;
 mod monitoring;
+mod sync_offset;
 
 /// Undo steps kept.
 pub const MAX_HISTORY: usize = 100;
@@ -137,6 +138,9 @@ pub enum AudioRoutingError {
     /// changed.
     #[error("the trim of {0} must be a gain from silence to +24 dB")]
     InvalidTrim(NodeRef),
+    /// An input's sync offset is longer than one second; nothing changed.
+    #[error("the sync offset of {0} must be from 0 to 1000 ms")]
+    InvalidSyncOffset(NodeRef),
     /// A connection's gain is not a gain from silence to +24 dB; nothing
     /// changed.
     #[error("the gain of the connection from {0} to {1} must be from silence to +24 dB")]

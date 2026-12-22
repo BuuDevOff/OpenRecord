@@ -475,6 +475,7 @@ impl RoutingDocument {
                 trim: Input::UNITY_TRIM,
                 strip: Strip::default(),
                 monitor: MonitorMode::Off,
+                sync_offset_ms: 0,
             },
             index: None,
         }

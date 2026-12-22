@@ -6,7 +6,8 @@
 //!   (application, scene source, media file, plugin) get an input node
 //!   without a source: they are silent until their capture exists.
 //! - Inputs, buses and tracks keep their fader and mute in their node;
-//!   source trims stay at unity.
+//!   an input's trim (ADR-0110) and sync offset (ADR-0155) become its
+//!   source's trim and sync offset.
 //! - Each destination with its own mix becomes a stereo destination node,
 //!   fed by the bus or track it follows (post-fader) or by its custom
 //!   per-input entries.
@@ -118,7 +119,7 @@ fn source_of(input: &openrecord_domain::audio_routing::Input) -> Option<SourcePl
         mode,
         gain: input.trim,
         muted: false,
-        sync_offset: std::time::Duration::ZERO,
+        sync_offset: std::time::Duration::from_millis(u64::from(input.sync_offset_ms)),
     })
 }
 
@@ -449,6 +450,24 @@ mod tests {
             .find(|node| node.key == node_key(NodeRef::Input(document.inputs[0].id)))
             .unwrap();
         assert_eq!(node.gain.to_bits(), 0.5_f32.to_bits());
+    }
+
+    #[test]
+    fn an_input_sync_offset_is_its_source_sync_offset() {
+        use std::time::Duration;
+
+        use openrecord_domain::audio_routing::limits::MAX_SYNC_OFFSET_MS;
+
+        let mut document = default_document();
+        assert_eq!(plan_of(&document).sources[0].sync_offset, Duration::ZERO);
+        document.inputs[0].sync_offset_ms = 120;
+        let plan = plan_of(&document);
+        assert_eq!(plan.sources[0].sync_offset, Duration::from_millis(120));
+        document.inputs[0].sync_offset_ms = MAX_SYNC_OFFSET_MS;
+        let plan = plan_of(&document);
+        // The document's longest offset is the engine's.
+        assert_eq!(plan.sources[0].sync_offset, MixPlan::MAX_SYNC_OFFSET);
+        assert!(plan.validate().is_ok());
     }
 
     #[test]

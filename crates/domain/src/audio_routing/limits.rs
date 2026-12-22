@@ -51,6 +51,10 @@ pub const MAX_METADATA_VALUE_CHARS: usize = 256;
 /// Highest linear gain (+24 dB). The same bound as the engine's mix plan.
 pub const MAX_GAIN: f32 = 15.848_932;
 
+/// Longest sync offset of an input, in milliseconds (ADR-0155). The same
+/// bound as the engine's mix plan.
+pub const MAX_SYNC_OFFSET_MS: u32 = 1_000;
+
 /// Channels of the largest layout (7.1).
 pub const MAX_CHANNELS: u8 = 8;
 

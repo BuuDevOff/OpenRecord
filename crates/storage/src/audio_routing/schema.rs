@@ -1,5 +1,5 @@
-//! On-disk format of the audio routing, version 5 (ADR-0021, ADR-0071,
-//! ADR-0074, ADR-0110, ADR-0154).
+//! On-disk format of the audio routing, version 6 (ADR-0021, ADR-0071,
+//! ADR-0074, ADR-0110, ADR-0154, ADR-0155).
 //!
 //! The routing file holds the current document, the user's presets and
 //! their effect presets:
@@ -7,12 +7,12 @@
 //! ```json
 //! {
 //!   "format": "openrecord.audio-routing",
-//!   "version": 5,
+//!   "version": 6,
 //!   "document": {
 //!     "next_id": 10,
 //!     "inputs": [
 //!       { "id": 7, "name": "Desktop Audio", "kind": { "type": "default_loopback" },
-//!         "trim": 1.0, "monitor": "off",
+//!         "trim": 1.0, "monitor": "off", "sync_offset_ms": 0,
 //!         "strip": { "gain": 1.0, "muted": false, "solo": false, "pan": 0.0 } }
 //!     ],
 //!     "tracks": [
@@ -46,7 +46,7 @@
 //! ```
 //!
 //! An exported preset is one file of its own:
-//! `{"format": "openrecord.audio-routing-preset", "version": 5, "preset":
+//! `{"format": "openrecord.audio-routing-preset", "version": 6, "preset":
 //! {"id": 1, "name": "Podcast", "document": {...}}}`.
 //!
 //! # Versions
@@ -66,8 +66,11 @@
 //!   still read, with every input at unity trim.
 //! - **5** adds `monitor` to every input, how it is monitored: `"off"`,
 //!   `"monitor_only"` or `"monitor_and_output"` (ADR-0154). A file or
-//!   preset of an earlier version is still read, with every input off;
-//!   writing always produces version 5.
+//!   preset of an earlier version is still read, with every input off.
+//! - **6** adds `sync_offset_ms` to every input, how much later than it
+//!   was captured it is mixed, in `0..=1000` milliseconds (ADR-0155). A
+//!   file or preset of an earlier version is still read, with every
+//!   input at 0; writing always produces version 6.
 //!
 //! The types named `...V1` are unchanged since version 1, but for the
 //! fields their comments date.
@@ -107,7 +110,7 @@ pub(super) const PRESET_FORMAT: &str = "openrecord.audio-routing-preset";
 pub(super) const EFFECT_PRESET_FORMAT: &str = "openrecord.effect-preset";
 
 /// The version this build writes, for every format.
-pub(super) const VERSION: u64 = 5;
+pub(super) const VERSION: u64 = 6;
 
 /// The oldest version this build reads.
 const FIRST_VERSION: u64 = 1;
@@ -126,6 +129,9 @@ const TRIM_VERSION: u64 = 4;
 
 /// The first version with a monitoring mode on every input.
 const MONITOR_VERSION: u64 = 5;
+
+/// The first version with a sync offset on every input.
+const SYNC_OFFSET_VERSION: u64 = 6;
 
 /// Why a file could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,6 +254,9 @@ struct InputV1 {
     /// Since version 5; absent before, which is off.
     #[serde(default)]
     monitor: MonitorV5,
+    /// Since version 6; absent before, which is 0.
+    #[serde(default)]
+    sync_offset_ms: u32,
     strip: StripV1,
 }
 
@@ -482,11 +491,17 @@ fn check_envelope(bytes: &[u8], format: &str) -> Result<u64, DecodeError> {
 
 /// A document of a file in `version`: before version 2 there are no
 /// effects, before version 3 every strip is centred, before version 4
-/// every input is at unity trim and before version 5 every input's
-/// monitoring is off, whatever the file holds.
+/// every input is at unity trim, before version 5 every input's
+/// monitoring is off and before version 6 every input's sync offset is 0,
+/// whatever the file holds.
 fn document_of(mut document: DocumentV1, version: u64) -> Option<RoutingDocument> {
     if version < EFFECTS_VERSION {
         document.effects.clear();
+    }
+    if version < SYNC_OFFSET_VERSION {
+        for input in &mut document.inputs {
+            input.sync_offset_ms = 0;
+        }
     }
     if version < MONITOR_VERSION {
         for input in &mut document.inputs {
@@ -671,6 +686,7 @@ fn document_to(document: &RoutingDocument) -> Result<DocumentV1, EncodeError> {
                     kind: input_kind_to(&input.kind)?,
                     trim: input.trim,
                     monitor: input.monitor.into(),
+                    sync_offset_ms: input.sync_offset_ms,
                     strip: strip_to(input.strip),
                 })
             })
@@ -932,6 +948,7 @@ fn document_from(file: DocumentV1) -> Option<RoutingDocument> {
             trim: input.trim,
             strip: strip_from(input.strip),
             monitor: input.monitor.into(),
+            sync_offset_ms: input.sync_offset_ms,
         })
         .collect();
     document.tracks = file
@@ -1281,6 +1298,7 @@ mod tests {
         document.inputs[1].trim = 1.995_262;
         document.inputs[1].monitor = MonitorMode::MonitorOnly;
         document.inputs[0].monitor = MonitorMode::MonitorAndOutput;
+        document.inputs[1].sync_offset_ms = 120;
         document.routes.monitoring = Monitoring {
             bus: Some(monitor),
             device: Some(DeviceRef {
@@ -1509,8 +1527,9 @@ mod tests {
             "\"tap\": \"pre_fader\"",
             "\"follow\": {",
             "\"color\": \"#12abff\"",
-            "\"version\": 5",
+            "\"version\": 6",
             "\"trim\": 1.995262",
+            "\"sync_offset_ms\": 120",
             "\"monitor\": \"monitor_only\"",
             "\"monitor\": \"monitor_and_output\"",
             "\"pan\": -0.25",
@@ -1632,10 +1651,10 @@ mod tests {
 
     #[test]
     fn newer_versions_are_reported_with_their_number() {
-        let newer = edit(&state(), |v| v["version"] = 6.into());
-        assert_eq!(decode(&newer), Err(DecodeError::Newer(6)));
-        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":6}}");
-        assert_eq!(decode_preset(preset.as_bytes()), Err(DecodeError::Newer(6)));
+        let newer = edit(&state(), |v| v["version"] = 7.into());
+        assert_eq!(decode(&newer), Err(DecodeError::Newer(7)));
+        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":7}}");
+        assert_eq!(decode_preset(preset.as_bytes()), Err(DecodeError::Newer(7)));
     }
 
     /// A routing file in version 1, written by hand from the version 1
@@ -1693,10 +1712,11 @@ mod tests {
         assert_eq!(old.presets.len(), 1);
         assert!(old.presets[0].document.effects.is_empty());
 
-        // Written back, the file is version 5 and reads the same.
+        // Written back, the file is version 6 and reads the same.
         let bytes = encode(&old).unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"version\": 5"), "{text}");
+        assert!(text.contains("\"version\": 6"), "{text}");
+        assert!(text.contains("\"sync_offset_ms\": 0"), "{text}");
         assert!(text.contains("\"monitor\": \"off\""), "{text}");
         assert!(text.contains("\"trim\": 1.0"), "{text}");
         assert!(text.contains("\"pan\": 0.0"), "{text}");
@@ -1748,7 +1768,7 @@ mod tests {
         assert_eq!(preset.name, "Saved");
         assert!(preset.document.effects.is_empty());
         let bytes = encode_preset(&preset).unwrap();
-        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 5"));
+        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 6"));
         assert_eq!(decode_preset(&bytes).unwrap(), preset);
     }
 
@@ -1851,9 +1871,10 @@ mod tests {
         state
     }
 
-    /// `state` with every input of every document not monitored, as a
-    /// file before version 5 reads.
-    fn unmonitored(mut state: AudioRoutingState) -> AudioRoutingState {
+    /// `state` with every input of every document not monitored and not
+    /// offset, as a file before version 5 reads.
+    fn unmonitored(state: AudioRoutingState) -> AudioRoutingState {
+        let mut state = unoffset(state);
         let documents = std::iter::once(&mut state.document)
             .chain(state.presets.iter_mut().map(|preset| &mut preset.document));
         for document in documents {
@@ -1862,6 +1883,64 @@ mod tests {
             }
         }
         state
+    }
+
+    /// `state` with every input of every document at no sync offset, as
+    /// a file before version 6 reads.
+    fn unoffset(mut state: AudioRoutingState) -> AudioRoutingState {
+        let documents = std::iter::once(&mut state.document)
+            .chain(state.presets.iter_mut().map(|preset| &mut preset.document));
+        for document in documents {
+            for input in &mut document.inputs {
+                input.sync_offset_ms = 0;
+            }
+        }
+        state
+    }
+
+    #[test]
+    fn sync_offsets_round_trip_and_version_5_reads_them_at_zero() {
+        let state = state();
+        assert_eq!(state.document.inputs[1].sync_offset_ms, 120);
+        let back = decode(&encode(&state).unwrap()).unwrap();
+        assert_eq!(back, state);
+        let preset = decode_preset(&encode_preset(&state.presets[0]).unwrap()).unwrap();
+        assert_eq!(preset, state.presets[0]);
+
+        // Written as version 5, with offsets a version 5 build could not
+        // have written: they are ignored, as any unknown field.
+        let bytes = edit(&state, |v| v["version"] = 5.into());
+        assert_eq!(decode(&bytes).unwrap(), unoffset(state.clone()));
+        // Without the field at all, as version 5 wrote it; monitoring
+        // modes kept.
+        let bytes = edit(&state, |v| {
+            v["version"] = 5.into();
+            for input in v["document"]["inputs"].as_array_mut().unwrap() {
+                input.as_object_mut().unwrap().remove("sync_offset_ms");
+            }
+            for preset in v["presets"].as_array_mut().unwrap() {
+                for input in preset["document"]["inputs"].as_array_mut().unwrap() {
+                    input.as_object_mut().unwrap().remove("sync_offset_ms");
+                }
+            }
+        });
+        assert!(!String::from_utf8_lossy(&bytes).contains("\"sync_offset_ms\":"));
+        let read = decode(&bytes).unwrap();
+        assert_eq!(read, unoffset(state.clone()));
+        assert_eq!(read.document.inputs[1].monitor, MonitorMode::MonitorOnly);
+
+        // An offset beyond one second, or not a whole number of
+        // milliseconds, makes the file corrupt.
+        for bad in [
+            serde_json::Value::from(1001),
+            serde_json::Value::from(-5),
+            serde_json::Value::from(2.5),
+        ] {
+            let bytes = edit(&state, |v| {
+                v["document"]["inputs"][1]["sync_offset_ms"] = bad.clone();
+            });
+            assert!(decode(&bytes).is_err(), "{bad}");
+        }
     }
 
     #[test]

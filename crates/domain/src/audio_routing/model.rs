@@ -186,6 +186,12 @@ pub struct Input {
     /// How the input is monitored (ADR-0154): off, on the monitoring bus
     /// only, or there and in its other routes.
     pub monitor: MonitorMode,
+    /// How much later than it was captured the input is mixed, in
+    /// milliseconds, in `0..=MAX_SYNC_OFFSET_MS` (ADR-0155): it lines the
+    /// input up with video that reaches the canvas late. Everything of
+    /// the input hears the delayed signal. A reserved kind keeps it
+    /// without effect until its capture exists.
+    pub sync_offset_ms: u32,
 }
 
 impl Input {
