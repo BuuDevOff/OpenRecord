@@ -67,12 +67,16 @@ From the keyboard, Ctrl+Shift+N (Cmd+Shift+N on macOS) opens and closes
 the centre from anywhere in the window and puts the focus on Close;
 Clear all and each card's Copy details and Dismiss (Hide on a toast)
 are Tab stops with the shared focus ring while they are drawn, and
-Escape closes the panel. The button itself is not a Tab stop, so that
-the title bar keeps its single stop (the tab bar) and the Tab walks of
-the views stay as they are; its accessible description says the
-shortcut. The Production view, which takes the focus back when it is
-elsewhere, is told about every handle the notifications use; there is
-one set per card place (3 toasts, 50 in the list), made once.
+Escape closes the panel. Closing gives the focus back to where it was
+when the panel opened (or lets it go when that was the notifications),
+and a toast or card that goes while one of its buttons has the focus
+lets it go too, so that the view under it takes it back with its
+shortcuts. The button itself is not a Tab stop, so that the title bar
+keeps its single stop (the tab bar) and the Tab walks of the views stay
+as they are; its accessible description says the shortcut. The
+Production view, which takes the focus back when it is elsewhere, is
+told about every stop; there is one set per card place (3 toasts, 50
+in the list), made once.
 
 Times are read from GPUI's executor clock, so the expiry is tested with
 the test clock. Code on other threads posts to a `NotificationInbox`
