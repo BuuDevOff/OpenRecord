@@ -1630,8 +1630,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceDoesNotTakeSoundChooseMp4,
-        "{container} does not take {codec} sound: choose MP4 or MKV, or record no track.",
+        "{container} does not take {codec} sound: choose {formats}, another codec in Settings > \
+         Audio, or no track.",
     ),
+    (Key::ServiceMp4OrMkv, "MP4 or MKV"),
+    (Key::ServiceMp4MkvOrWebm, "MP4, MKV or WebM"),
     (
         Key::ServiceThereIsNotEnoughFreeSpace,
         "There is not enough free space for the emergency reserve.",

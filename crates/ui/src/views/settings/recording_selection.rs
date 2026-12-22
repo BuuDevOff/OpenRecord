@@ -27,7 +27,7 @@ use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::ids::AudioTrackId;
 
 use crate::components::{glass_panel, section_header, segmented, toggle, OnChange, SWITCH_RADIUS};
-use crate::locale::{self, fill, text, Key, Language};
+use crate::locale::{self, fill, text, Key, Language, Reason};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, spacing};
@@ -183,20 +183,23 @@ pub(in crate::views::settings) fn with_track(
     }
 }
 
-/// Why `selection` cannot be recorded as it is, in sentences: a canvas
-/// that is off, then tracks `container` does not take.
+/// Why `selection` cannot be recorded as it is, in sentences of
+/// `language`: a canvas that is off, then tracks `container` does not
+/// take.
 pub(in crate::views::settings) fn problems(
     selection: &RecordingSelection,
     read: &SelectionRead,
     container: RecordingContainer,
+    language: Language,
 ) -> Vec<String> {
+    let said = |problem| Reason::of(&problem).said_in(language);
     let mut problems = Vec::new();
     if let Err(problem) = recorded_canvases(&read.canvases, selection.canvases) {
-        problems.push(problem.to_string());
+        problems.push(said(problem));
     }
     if let Some(routing) = &read.routing {
         if let Err(problem) = check_tracks(container, routing, &selection.tracks) {
-            problems.push(problem.to_string());
+            problems.push(said(problem));
         }
     }
     problems
@@ -305,7 +308,7 @@ impl SettingsView {
         let view = cx.entity().downgrade();
         let canvases = self.canvas_choice(&selection, &view, palette, cx);
         let tracks = self.track_switches(&selection, &read, palette, cx);
-        let problems = problems(&selection, &read, container)
+        let problems = problems(&selection, &read, container, language)
             .into_iter()
             .enumerate()
             .map(|(at, problem)| {

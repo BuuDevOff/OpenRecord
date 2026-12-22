@@ -22,8 +22,8 @@ use openrecord_domain::canvas::{CanvasSet, CanvasSetup};
 use openrecord_domain::ids::AudioTrackId;
 
 use super::selection::{
-    problems, routed_tracks, with_every_track, with_track, SelectionNotice, SelectionRead,
-    CANVAS_FOCUS, EVERY_TRACK, TRACK_SWITCH,
+    problems as problems_in, routed_tracks, with_every_track, with_track, SelectionNotice,
+    SelectionRead, CANVAS_FOCUS, EVERY_TRACK, TRACK_SWITCH,
 };
 use crate::locale::{Language, Locale};
 use crate::services::{AudioServices, UiServices};
@@ -40,6 +40,15 @@ fn read_of(saved: Option<RecordingSelection>, canvases: CanvasSet) -> SelectionR
         canvases,
         routing: Some(default_document()),
     }
+}
+
+/// What the section says in English of a choice it cannot record.
+fn problems(
+    selection: &RecordingSelection,
+    read: &SelectionRead,
+    container: RecordingContainer,
+) -> Vec<String> {
+    problems_in(selection, read, container, Language::English)
 }
 
 fn ids() -> Vec<AudioTrackId> {
@@ -163,6 +172,47 @@ fn the_section_says_when_the_choice_cannot_be_recorded() {
         problems(&default, &no_routing, RecordingContainer::WebM),
         Vec::<String>::new()
     );
+}
+
+#[test]
+fn a_refused_codec_is_said_in_french_with_the_formats_that_take_it() {
+    let said = |codec: AudioCodecChoice, container| {
+        let mut document = default_document();
+        let route = &mut document.routes.recording[0];
+        route.encoding = route.encoding.with_codec(codec, ChannelLayout::Stereo);
+        let read = SelectionRead {
+            routing: Some(document),
+            ..read_of(None, CanvasSet::standard())
+        };
+        problems_in(
+            &RecordingSelection::default(),
+            &read,
+            container,
+            Language::French,
+        )
+    };
+    for (codec, container, sentence) in [
+        (
+            AudioCodecChoice::AacLc,
+            RecordingContainer::WebM,
+            "WebM n’accepte pas le son AAC\u{a0}: choisissez MP4 ou MKV, un autre codec dans \
+             Paramètres > Audio, ou aucune piste.",
+        ),
+        (
+            AudioCodecChoice::Opus,
+            RecordingContainer::Mov,
+            "MOV n’accepte pas le son Opus\u{a0}: choisissez MP4, MKV ou WebM, un autre codec \
+             dans Paramètres > Audio, ou aucune piste.",
+        ),
+        (
+            AudioCodecChoice::Flac24,
+            RecordingContainer::FragmentedMp4,
+            "MP4 n’accepte pas le son FLAC\u{a0}: choisissez MKV, un autre codec dans \
+             Paramètres > Audio, ou aucune piste.",
+        ),
+    ] {
+        assert_eq!(said(codec, container), [sentence]);
+    }
 }
 
 #[test]

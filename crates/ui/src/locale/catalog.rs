@@ -841,6 +841,8 @@ keys! {
     ServiceNoMobileCanvasIsOnTurn = "service.no_mobile_canvas_is_on_turn",
     ServiceNoPcCanvasIsOnTurn = "service.no_pc_canvas_is_on_turn",
     ServiceDoesNotTakeSoundChooseMp4 = "service.does_not_take_sound_choose_mp4",
+    ServiceMp4OrMkv = "service.mp4_or_mkv",
+    ServiceMp4MkvOrWebm = "service.mp4_mkv_or_webm",
     ServiceThereIsNotEnoughFreeSpace = "service.there_is_not_enough_free_space",
     ServiceTheEmergencyReserveCouldNotBe = "service.the_emergency_reserve_could_not_be",
     ServiceChoosingAFolderForTheDelay = "service.choosing_a_folder_for_the_delay",

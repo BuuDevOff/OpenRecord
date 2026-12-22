@@ -1592,9 +1592,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceDoesNotTakeSoundChooseMp4,
-        "{container} n’accepte pas le son {codec}\u{a0}: choisissez MP4 ou MKV, ou \
-         n’enregistrez aucune piste.",
+        "{container} n’accepte pas le son {codec}\u{a0}: choisissez {formats}, un autre codec \
+         dans Paramètres > Audio, ou aucune piste.",
     ),
+    (Key::ServiceMp4OrMkv, "MP4 ou MKV"),
+    (Key::ServiceMp4MkvOrWebm, "MP4, MKV ou WebM"),
     (
         Key::ServiceThereIsNotEnoughFreeSpace,
         "Il n’y a pas assez d’espace libre pour la réserve de secours.",
