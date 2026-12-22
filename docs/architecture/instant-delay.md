@@ -1099,6 +1099,8 @@ delayed segment (no drift), the effective delay within one GOP of the
 target in the first hour as in the last, and the bytes the session
 holds growing by at most 480 bytes after the first hour (about 5.5 MiB
 held, 5 MiB of them the ring's blocks). The real-time variant is
-ignored by default (`OPENRECORD_DELAY_SOAK_HOURS`, see the file); it
-was not run for hours here. Real bit rates, real encoders and a real
-lane over hours stay to measure.
+ignored by default (`OPENRECORD_DELAY_SOAK_HOURS`, see the file) and
+was not run. The memory figure counts the heap of the session's
+thread, not the process or the system file cache, and the stream is a
+synthetic one of about 70 kbit/s with headers: real bit rates, real
+encoders and a real lane over hours stay to measure.
