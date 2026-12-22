@@ -13,6 +13,29 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- The Production tab has a studio mode row above the preview: a switch,
+  a choice of canvas (both, PC or Mobile), each canvas's Preview and
+  Program, Swap and Transition, with Ctrl+Shift+S, T, X and K. In this
+  build the preview, recordings and streams still show the scene picked
+  last, which in studio mode is the Preview.
+- The Channels panel says when a channel is congested and how many
+  frames it dropped, and the Go Live summary turns amber while a live
+  channel is congested.
+- The recovery report can dismiss a recording that cannot be recovered,
+  after asking; it is not listed again unless the recording or its
+  journal changes. A recording whose journal confirms only part of it
+  can have that part copied.
+- Settings > Audio has a routing matrix: sources as rows, tracks as
+  columns, connected and set in 1 dB steps by pointer or keyboard, with
+  undo.
+- The mixer's meters show the audio engine's peak, hold, RMS and clip
+  levels; a meter whose input stops updating drops to the bottom after
+  half a second.
+- The scenes file moves to format 2, which keeps a blend mode and
+  filters for each item (not drawn yet); a format 1 file is kept as
+  `scenes.json.v1` at the first save, and earlier builds refuse format 2
+  files as newer.
+
 - Settings > Output, Video, Audio and Recovery show what this build
   does: the recorder's capture, size, frame rate and encoder, or why it
   cannot record; the audio inputs, the recorded tracks with their
