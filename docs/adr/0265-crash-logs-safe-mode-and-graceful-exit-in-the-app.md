@@ -47,7 +47,11 @@ one after another without a budget, and showed no consent.
      `StartupMode::loads_plugins` is true; they stay turned on for the
      next normal start.
    Nothing a safe start does is written over the saved scenes, layout or
-   routing.
+   routing. Studio mode kept between runs (ADR-0273) is neither read nor
+   written either, as it is kept only beside saved scenes. What a safe
+   start still does as a normal one does: the encoder probe on a thread
+   of its own (ADR-0178), and the default routing's loopback of the
+   default playback device, the audio a first start has.
 4. When the window is about to open, a thread settles the start after
    `SETTLE_AFTER` (30 s); a clean exit settles it too.
 5. `UiServices::startup` tells the interface the mode, whether crash logs
@@ -82,9 +86,17 @@ one after another without a budget, and showed no consent.
 | Stop outputs | live | The stream ends on every destination |
 | Stop outputs | remux | No automatic remux starts any more; running ones are cancelled and remove their files |
 | Stop outputs | virtual camera | The camera stops with its feed |
+| Stop outputs | plugins | Every running plugin stops; those turned on stay so for the next start |
 | Finish files | recording | The recording stops and its file is finished |
 | Flush journals | scenes | The open scene collection is saved, when it is the saved one |
+| Flush journals | studio mode | Studio mode is written once more, when it is kept |
 | Release devices | audio engine | The engine and its device streams stop, after the recording that reads it |
+
+The plugins and studio mode do their exit work when their guards are
+dropped; `Run::stop_at_exit` and `Run::flush_at_exit` hold the guards
+until the exit and drop each as a step of its own, after the steps of
+the table's phase that come before it. Nothing else does exit work after
+the exit.
 
 The recording is in Finish files because its stop is what writes the
 file's end; the remux step stays before it so that the exit's Stop
