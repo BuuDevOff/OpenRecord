@@ -38,7 +38,11 @@ pub const PROCESSOR_PERCENT: u8 = 50;
 const INBOUND_QUEUE: usize = 64;
 
 /// Messages the host may queue before the plugin counts as not reading.
-const OUTBOUND_QUEUE: usize = 16;
+/// A plugin may send many requests at once and read the answers after, so
+/// this holds the answers to two seconds of messages at the default rate
+/// (200 each) and the host's own messages. One that never reads fills it,
+/// or misses a heartbeat first.
+const OUTBOUND_QUEUE: usize = 512;
 
 /// How to start a plugin process.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -206,8 +206,10 @@ path of Open Record's environment reaches it), in the plugin's data
 folder, with standard error dropped and, on Windows, `CREATE_NO_WINDOW`
 so a console program opens no window. A reader thread decodes its
 output into a bounded queue (64 messages); a writer thread sends what
-the host queues (16 messages). The host never blocks on the plugin: a
-full outbound queue means the plugin stopped reading.
+the host queues (512 messages, more than the answers to two seconds of
+requests at the full message rate, since a plugin may send several before
+it reads). The host never blocks on the plugin: a full outbound queue
+means the plugin stopped reading.
 
 **Handshake.** The host sends `hello` and waits at most the handshake
 deadline (5 s) for `welcome`. Silence is *unresponsive*; another
