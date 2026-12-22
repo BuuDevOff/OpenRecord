@@ -139,8 +139,9 @@ fn each_chat_widget_entry_changes_one_setting_as_one_undo_step() {
         matches!(command, Command::ChatWidget(..))
     });
     // Font, larger, smaller, colour, names, background, opacity, spacing,
-    // badges, lifetime, count, links and the two sizes.
-    assert_eq!(edits.len(), 14);
+    // badges, lifetime, count, links, all platforms, five platforms and
+    // the two sizes.
+    assert_eq!(edits.len(), 20);
     let mut steps = 0;
     for command in edits {
         let depth_before = rig.service.undo_depth();
@@ -153,8 +154,10 @@ fn each_chat_widget_entry_changes_one_setting_as_one_undo_step() {
             steps += 1;
         }
     }
-    assert_eq!(steps, 13);
-    assert_eq!(rig.service.undo_depth(), depth + 13);
+    // "All platforms" changes nothing while every platform is shown;
+    // the five platforms are then chosen one by one.
+    assert_eq!(steps, 18);
+    assert_eq!(rig.service.undo_depth(), depth + 18);
     let after = chat(&rig.service, rig.chat);
     assert_ne!(after.font, before.font);
     assert_ne!(after.text_rgba, before.text_rgba);
@@ -166,6 +169,7 @@ fn each_chat_widget_entry_changes_one_setting_as_one_undo_step() {
     assert_ne!(after.lifetime_secs, before.lifetime_secs);
     assert_ne!(after.max_messages, before.max_messages);
     assert_ne!(after.filter.links, before.filter.links);
+    assert_eq!(after.filter.platforms.len(), 5);
     assert_ne!(after.size, before.size);
     // Undo takes back the last one: the portrait size.
     rig.service.undo().unwrap();

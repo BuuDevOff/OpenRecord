@@ -1,13 +1,16 @@
 //! The editor of the chat widget (ADR-0232) and of the alert widget
 //! (ADR-0239) in their item's menu: font, colours, opacity, background,
 //! spacing, badges, animation, how long a message or an alert stays,
-//! filters, and a size for a landscape or a portrait canvas. Like a text
+//! filters (links, and platforms in [`platforms`]), and a size for a
+//! landscape or a portrait canvas. Like a text
 //! source's settings, each entry shows the setting in use and moves to
 //! the next value offered, so that the menu stays short; each change is
 //! one undo step of the scene service.
 //!
 //! The alert widget's menu also sends test alerts: they go to the alert
 //! service, to this widget only, and never to a platform.
+
+mod platforms;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -169,6 +172,10 @@ pub(super) enum ChatWidgetEdit {
     Lifetime(Option<u32>),
     MaxMessages(u32),
     Links(LinkFilter),
+    /// Show this platform among the only ones shown, or stop.
+    Platform(&'static str, bool),
+    /// Show every platform again.
+    EveryPlatform,
     Size(Size),
 }
 
@@ -357,6 +364,7 @@ pub(super) fn chat_widget_lines(source: SourceId, widget: &ChatWidget) -> Vec<Me
             command(ChatWidgetEdit::Links(next_links)),
         ),
     ]);
+    lines.extend(platforms::lines(widget, command));
     lines.extend(layout_lines(widget.size, false, |size| {
         command(ChatWidgetEdit::Size(size))
     }));
@@ -487,6 +495,9 @@ pub(super) fn edited_chat_widget(kind: &SourceKind, edit: ChatWidgetEdit) -> Opt
         ChatWidgetEdit::Lifetime(secs) => edited.lifetime_secs = secs,
         ChatWidgetEdit::MaxMessages(count) => edited.max_messages = count,
         ChatWidgetEdit::Links(links) => edited.filter.links = links,
+        ChatWidgetEdit::Platform(..) | ChatWidgetEdit::EveryPlatform => {
+            platforms::apply(&mut edited, edit);
+        }
         ChatWidgetEdit::Size(size) => edited.size = size,
     }
     (edited != *widget).then_some(SourceKind::ChatWidget(edited))
@@ -695,6 +706,12 @@ mod tests {
                 "Messages stay until newer ones push them out",
                 "Messages shown: 20",
                 "Links [All messages]",
+                "All platforms [On]",
+                "Twitch [Off]",
+                "YouTube [Off]",
+                "Kick [Off]",
+                "TikTok [Off]",
+                "Facebook [Off]",
                 "(Size: 480 × 720)",
                 "Size for a landscape canvas",
                 "Size for a portrait canvas",
