@@ -231,14 +231,15 @@ decoding the written file with ffprobe in the integration tests
 (`tests/tests/`). A new container needs an ADR.
 
 **A stream transport.** `PublishTransport` and `PublishConnection` in
-`ports/streaming.rs` are the transport side of the stream service; RTMP
-and RTMPS are implemented by `RtmpTransport` in `crates/streaming`. A
-transport says which targets it can serve (`target_capabilities`) and
-fails an unsupported one with `StreamFailure::UnsupportedProtocol`
-without touching the network, which is what SRT and WHIP targets get
-today. The fan-out, reconnects and per-destination isolation are in the
+`ports/streaming.rs` are the transport side of the stream service;
+`crates/streaming` has `RtmpTransport` (RTMP and RTMPS), `SrtTransport`
+and `WhipTransport` (ADR-0312), and `StreamTransports`, which picks one
+by the destination's protocol. A transport says which targets and codecs
+it can serve (`target_capabilities`) and fails any other without touching
+the network. The fan-out, reconnects and per-destination isolation are in the
 application's `StreamingService` and need no change for a new transport.
-Wire it in `go_live` in `apps/desktop/src/main.rs`. Network tests run on
+Add it to `StreamTransports`, which `stream_service` in
+`apps/desktop/src/main.rs` wires. Network tests run on
 127.0.0.1 only (`ffmpeg -listen 1` on Linux CI).
 
 ## How to add a setting

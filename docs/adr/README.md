@@ -31,7 +31,7 @@ supersede an earlier one; we never edit history.
 | [0021](0021-audio-routing-model-and-graph-engine.md) | Audio routing model and graph engine | accepted |
 | [0022](0022-multitrack-audio-encoding-and-output.md) | Multitrack audio encoding and output | accepted |
 | [0023](0023-stream-output-transports-fan-out-and-failure-isolation.md) | Stream output transports, fan-out and failure isolation | accepted |
-| 0024 | Not written: reserved for SRT, deferred by ADR-0023 | — |
+| 0024 | Not written: reserved for SRT, which ADR-0312 decides | — |
 | [0025](0025-startup-recovery-scanner-and-repair.md) | Startup recovery scanner, repair to a separate file and validation | accepted |
 | [0026](0026-scene-model-collections-undo-and-persistence.md) | Scene model, collections, undo/redo and persistence | accepted |
 | [0027](0027-record-control-from-the-app.md) | Record control from the app | accepted |
@@ -228,6 +228,7 @@ supersede an earlier one; we never edit history.
 | [0303](0303-hdr-sources-brought-down-to-the-sdr-program.md) | HDR sources brought down to the SDR program | proposed |
 | [0306](0306-pictures-sound-and-streams-for-plugins.md) | Pictures, sound and streams for plugins, on their two pipes | proposed |
 | [0310](0310-opus-encoder-and-opus-tracks.md) | An Opus encoder, and Opus tracks in recordings | proposed |
+| [0312](0312-srt-and-whip-publishing.md) | SRT and WHIP publishing | proposed |
 | [0314](0314-one-instance-per-user-and-defaults-the-owner-chose.md) | One instance per user, and defaults the owner chose | proposed |
 | [0315](0315-production-panels-in-windows-of-their-own.md) | Production panels in windows of their own | proposed |
 | [0321](0321-scenes-on-the-software-encoder-and-encodes-per-destination.md) | Scenes on the software encoder, and an encode per destination that asks for one | proposed |

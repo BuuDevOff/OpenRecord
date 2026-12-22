@@ -124,7 +124,7 @@ Each topic page gives the details.
 - Alerts for new followers and donations; the sound of video files.
 - The input device list and buffer sizes on the Audio page; sources for
   one application's sound.
-- SRT and WHIP streaming; sending titles and categories to platforms; a
+- Sending titles and categories to platforms; a
   screen for the upload speed and the stream relay.
 - Installing plugins, and the marketplace.
 - In Instant Delay: changing the delay while live, filler during the

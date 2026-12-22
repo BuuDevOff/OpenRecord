@@ -157,8 +157,10 @@ fix the parser, and commit both together.
 
 ## Not covered yet
 
-- **SRT**: the workspace has no SRT packet parser; SRT is only a
-  destination protocol name so far.
+- **SRT and WHIP** (ADR-0312): packets are parsed by the `srt-protocol`
+  and `str0m` crates, which are not fuzzed here. The workspace's own
+  parsers there, the address options and the HTTP answers, have
+  malformed-input tests but no randomized ones.
 - **FLV**: the workspace only writes FLV tag bodies; it reads none.
 - **RTMP after the setup**: the hostile server test ends at
   `NetStream.Publish.Start`; server messages while media is sent are

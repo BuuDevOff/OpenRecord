@@ -21,6 +21,11 @@ Destinations:
    **Show**, never copied, never written to the logs, and kept in the
    Windows credential store, not in the settings files. **Open the
    platform guide** opens the platform's own help in your browser.
+   For **SRT**, the address is `srt://host:port`; the stream ID goes in
+   the key field, the passphrase in its own, and **Latency (ms)** says
+   how long the server waits for lost packets to be sent again (120 when
+   empty). For **WHIP**, the address starts with `https://` and the
+   bearer token goes in the key field.
 3. Optionally set the destination's stream profile: **Canvas**, **Video
    codec**, **Video bitrate**, **Frame rate**, **Audio bitrate** and
    **Audio channels**. Destinations on one canvas that leave them
@@ -47,8 +52,9 @@ A stream key is still what Go Live uses.
 
 **Go Live** streams the program (the same picture as Record: the active
 scene, or studio mode's Program) with the stream mix to every channel
-that is on, at once, over RTMP or RTMPS. It reads **End Live** while you
-are live. With no channel on, it says "Turn on a channel first."
+that is on, at once, over RTMP, RTMPS, SRT or WHIP. It reads **End
+Live** while you are live. With no channel on, it says "Turn on a channel
+first."
 
 The **Channels** panel has one row per destination, with its status
 (**Offline**, **Connecting**, **Live**, **Reconnecting**, **Stopping**,
@@ -66,8 +72,13 @@ To hold the stream back by a delay, see [Instant Delay](../instant-delay.md).
 
 Limits in this build:
 
-- Only RTMP and RTMPS are sent. SRT and WHIP destinations can be saved
-  (with an SRT passphrase), but going live to them fails.
+- SRT carries H.264 or HEVC video and AAC audio, not AV1.
+- WHIP carries H.264 video, and its sound is encoded in Opus. A WHIP
+  destination turned on while you record has no sound to stream until the
+  recording stops: Go Live then says "Codec not accepted" for it. An
+  Instant Delay is not available with it.
+- SRT and WHIP were tested against servers on this computer only, not
+  yet against a platform.
 - Titles and categories need a platform account, and no platform is set
   up for sign-in in a default install; none was tried on a real platform.
 - Settings > Destinations sets your upload speed, which Go Live checks the
