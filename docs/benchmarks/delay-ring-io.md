@@ -27,9 +27,9 @@ per trial). Nothing here is compared with other software.
   over the trial (24 % to 89 %). Other agents' builds were the
   bottleneck for the frame-time figures: the `none` variant, which
   touches no file at all, has trials with 30 to 75 late frames and a
-  p99 lateness of 26 ms. The disk was shared with those builds too. Run
-  E overlapped with one of this lane's own `cargo test` runs for about
-  two minutes. Read every time below as an upper figure for this
+  p99 lateness of 26 ms. The disk was shared with those builds too. Runs
+  C and E each overlapped with this lane's own `cargo test` and
+  `cargo clippy` runs for a few minutes. Read every time below as an upper figure for this
   machine under load, and the variance as mostly the load's.
 - Built from `v1/waves` near `46ebd916` in the shared checkout, so other
   lanes' uncommitted edits were in the build; the harness itself is the
@@ -246,7 +246,7 @@ baseline without any file grew 1363 to 2898 MiB in 30 s.
 - **Cached is not free of stalls.** One cached trial of run A waited
   2.84 s on one first-lap block write, and one of run E 0.57 s; the
   longest unbuffered writes were 0.21 s on NVMe and 0.47 s on the hard
-  disk. Cached stalls are rare (two writes in 21 trials), unbuffered
+  disk. Cached stalls are rare (two trials of 21 had one), unbuffered
   ones are the disk's own pace.
 - **The cache holds the ring.** With an 8 GiB ring the system cache grew
   by about the ring's size through the cache (median 8294 MiB) and stayed
@@ -297,7 +297,10 @@ baseline without any file grew 1363 to 2898 MiB in 30 s.
 
 - The real `RingFile` and packet store: the harness repeats their I/O
   (the tests crate cannot depend on `openrecord-storage`); the CRC-32 of
-  each block and the store's lock are not in these times.
+  each block and the store's lock are not in these times. Nor is the
+  store's writer reading the oldest record's header back to push it out
+  (ADR-0223): unbuffered, that read goes to the disk on the writer's
+  thread unless the block is still in the ring's read cache.
 - Frame times of the app or of a game (the idle loop is a proxy),
   overlapped I/O, a low priority on a cached handle or without a
   competitor, an idle machine, other disks, Linux and macOS (17.3c).
