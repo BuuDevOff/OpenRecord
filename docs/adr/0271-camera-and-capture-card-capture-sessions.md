@@ -52,11 +52,11 @@ existing catalog port is unchanged.
 `VideoDeviceFeeds` keeps a table of sessions keyed by device id and mode
 choice. A view subscribes and gets a `DeviceFeed` that hands the latest
 frame, or the problem in words; the first subscriber starts the session
-on a thread of its own, the last one to go stops it. A new session on
-the same device and mode waits (at most three seconds) for the previous
-session's thread to let the device go, so Reconnect, which closes an
-input and opens it again at once, never meets its own session as
-"another application". Nothing runs before a subscription.
+on a thread of its own, the last one to go stops it. A new session waits
+(at most three seconds) for the ended sessions of the same device, in
+whatever mode, to let the device go, so Reconnect, which closes an input
+and opens it again at once, or a change of format never meets the app's
+own session as "another application". Nothing runs before a subscription.
 
 Each session drives a `VideoDeviceLink` from a `VideoDeviceWatch` polled
 every second while it has no stream: it negotiates the mode from the

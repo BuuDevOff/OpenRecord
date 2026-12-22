@@ -47,8 +47,8 @@ const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// again; one just opened gets twice that for its first picture.
 const DEFAULT_SILENCE: Duration = Duration::from_secs(5);
 
-/// How long a new session waits for the previous session of the same
-/// device and mode to let the device go.
+/// How long a new session waits for the ended sessions of the same device,
+/// in whatever mode, to let the device go.
 const PREVIOUS_SESSION_WAIT: Duration = Duration::from_secs(3);
 
 /// Pause after a read that brought no frame, so a stream that never
@@ -240,7 +240,15 @@ impl VideoDeviceFeeds {
             session.retry.store(true, Ordering::Release);
             return DeviceFeed::new(session);
         }
-        let previous = table.remove(&key).map(|entry| entry.finished);
+        // Every ended session still closing this device: another mode's
+        // too, or a new format would meet the old one as a busy device.
+        let previous: Vec<Receiver<()>> = table
+            .iter()
+            .filter(|(other, entry)| {
+                other.device == key.device && entry.session.strong_count() == 0
+            })
+            .map(|(_, entry)| entry.finished.clone())
+            .collect();
         let (stop_tx, stop) = crossbeam_channel::bounded(0);
         let (finished_tx, finished) = crossbeam_channel::bounded(0);
         let session = Arc::new(Session {
@@ -269,7 +277,7 @@ impl VideoDeviceFeeds {
         };
         let spawned = std::thread::Builder::new()
             .name("openrecord-video-device".to_owned())
-            .spawn(move || runner.run(previous));
+            .spawn(move || runner.run(&previous));
         if let Err(error) = spawned {
             warn!(%error, "could not start a video device session thread");
             let mut published = lock(&session.published);
@@ -371,10 +379,11 @@ struct Runner {
 }
 
 impl Runner {
-    fn run(mut self, previous: Option<Receiver<()>>) {
-        if let Some(previous) = previous {
+    fn run(mut self, previous: &[Receiver<()>]) {
+        let deadline = Instant::now() + PREVIOUS_SESSION_WAIT;
+        for previous in previous {
             // Disconnected as soon as the previous thread let go.
-            let _ = previous.recv_timeout(PREVIOUS_SESSION_WAIT);
+            let _ = previous.recv_deadline(deadline);
         }
         let mut due = true;
         loop {

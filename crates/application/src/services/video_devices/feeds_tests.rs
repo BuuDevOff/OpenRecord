@@ -131,6 +131,35 @@ fn a_new_session_waits_for_the_previous_one_to_let_the_device_go() {
 }
 
 #[test]
+fn a_new_format_waits_for_the_session_of_the_old_one_to_let_the_device_go() {
+    let catalog = FakeCatalog::with_camera();
+    let capture = Arc::new(FakeCapture::default());
+    let feeds = feeds_of(&catalog, &capture);
+    let mut feed = subscribe(&feeds);
+    wait_for(&mut feed, "a frame", |feed| feed.frame().is_some());
+    // The old session is in a read when its last view goes.
+    capture.device().read_time = Duration::from_millis(200);
+    let reads = capture.device().reads;
+    wait_until("a slow read", || capture.device().reads != reads);
+    drop(feed);
+    let choice = ModeChoice {
+        width: 640,
+        height: 480,
+        frame_rate: FrameRate::FPS_30,
+    };
+    let mut feed = feeds.subscribe(VideoDeviceId::new(CAMERA), Some(choice));
+    wait_for(&mut feed, "a frame", |feed| feed.frame().is_some());
+    assert_eq!(
+        capture.device().opened,
+        vec![
+            mode(1920, 1080, DevicePixelFormat::Nv12),
+            mode(640, 480, DevicePixelFormat::Yuy2),
+        ],
+        "no open was refused as busy"
+    );
+}
+
+#[test]
 fn an_unplugged_device_is_waited_for_and_opened_again_in_its_mode() {
     let catalog = FakeCatalog::with_camera();
     let capture = Arc::new(FakeCapture::default());
