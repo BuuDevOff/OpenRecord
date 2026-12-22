@@ -18,7 +18,9 @@
   `FedLane::push_captured` in `services/delay_timeline/feed.rs`,
   `DelayPlanPreferences` in `ports/preferences/delay_plan.rs`,
   `InstantDelayControl::destinations` in `ports/instant_delay.rs`,
-  `crates/storage/src/preferences/delay_plan.rs` (format 24).
+  `crates/storage/src/preferences/delay_plan.rs` (format 24),
+  `crates/ui/src/views/settings/delay/destinations.rs`,
+  `crates/ui/src/views/production/delay_control.rs`.
 
 ## Context
 
@@ -89,17 +91,15 @@ below, if any; the plan is shown only once the stream runs. While each
 destination has its own delay, the quick control does not set one delay
 for all and says why.
 
-The settings view is designed but not merged yet, as it waits on new
-entries of the shared locale catalog: a Channels section on the Instant
-Delay page (one delay for all or one each, the minimum in seconds, and
-per channel whether it is public, its delay and a switch that allows it
-below the minimum, with a warning in words for each public channel below
-it; a change that makes a large drop asks first when the page asks
-before one; the settings of channels removed since are dropped when the
-section reads, as destination numbers can be given again), and in the
-quick control's menu the count of public channels below the minimum and
-of suspended ones. Until then the plan can only be set through the
-preferences port.
+The Instant Delay page of Settings gains a Channels section: one delay
+for all or one each, the minimum in seconds, and per channel whether it
+is public, its delay and a switch that allows it below the minimum, with
+a warning in words for each public channel below it. A change that makes
+a large drop in a channel's delay asks first when the page asks before
+one. The settings of channels removed since are dropped when the section
+reads, as destination numbers can be given again. The quick control's
+menu says how many public channels of the running stream play below the
+minimum and how many were suspended.
 
 ## Consequences
 
@@ -111,9 +111,8 @@ preferences port.
   on this path (17.6c).
 - Exposure cannot be overridden per destination yet: a self-hosted
   platform only friends watch is public.
-- Until the settings view is merged, nothing on screen sets the plan or
-  shows its warnings; with no plan saved, Go Live behaves as in
-  ADR-0258.
+- With no plan saved, Go Live behaves as in ADR-0258.
+- A delay field of the Channels section is saved on Enter.
 - A suspended destination stays silent until the stream stops; there is
   no way to resume it while live.
 
@@ -153,6 +152,11 @@ preferences port.
   minimum next to a custom server that streams live, and with one delay
   each and a warned destination. `live/canvases/tests.rs`: a minimum
   that delays no starting channel leaves each on its own canvas.
+- `crates/ui/src/views/settings/delay/destinations/tests.rs` and
+  `views/production/delay_control/tests.rs`: the warnings in English and
+  French, the section saving the minimum, a channel's delay and the
+  switch, a refused entry saving nothing, a large drop asked first, the
+  settings of a removed channel dropped, and the menu's counts.
 - `apps/desktop/src/instant_delay_tests.rs`: a plan saved in the
   preferences file and read again goes through the app's composition to
   the readouts the views read.

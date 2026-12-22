@@ -886,9 +886,10 @@ above 0 to cursors and lets the others stream live, makes each lane's
 feed once the first stored keyframe is its own delay old, and sizes the
 storage for the longest delay. The relay is public and plays the
 longest delay asked. A plan that delays none of the starting channels
-leaves each on its own canvas. No view sets the plan yet, exposure
-cannot be overridden per destination, and the quick control does not
-show the warnings.
+leaves each on its own canvas. The Channels section of the Instant Delay
+page sets the plan and warns in words; the quick control's menu counts
+the public channels below the minimum and the suspended ones. Exposure
+cannot be overridden per destination.
 
 ## 10. Audio
 
