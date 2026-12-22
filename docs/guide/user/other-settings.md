@@ -1,0 +1,89 @@
+# Other settings
+
+Part of the [Open Record user guide](../user-guide.md). Checked against
+commit `fcf69e45`.
+
+The pages not covered by the other topics: General, Video, Advanced,
+Privacy and Updates. Settings are saved as versioned JSON files in your
+settings folder, `%LOCALAPPDATA%\OpenRecord` on Windows. A file that
+cannot be read is moved aside and the defaults are used; a file written
+by a newer build is left untouched. Stream keys and sign-ins are only in
+the system's credential store.
+
+## General
+
+- **Language**: **Interface language** offers **System**, English and
+  Français. System follows the display language of Windows, and uses
+  English when that language is not offered. Your choice applies at once
+  and is saved for the next start. Settings and part of the Production
+  tab are translated; the page lists what is, and the rest is in
+  English.
+- **At startup**: the switch that looks for a newer version when Open
+  Record starts (not shown in a build that never looks), and a reminder
+  that Open Record looks for recordings cut short
+  ([Recovery](recovery.md)).
+- **Notifications**: **Show system notifications** lets Windows tell you,
+  while Open Record is not in front, that a replay was saved, a
+  recording was converted, a live channel dropped or a recording stopped
+  for low disk space. A copy that was not installed with Open Record's
+  setup, or with notifications off in Windows, shows them in the window
+  only, and the page says so.
+
+## Video
+
+**Canvases** sets the canvases of your production: **PC only**, **Mobile
+only**, **PC and Mobile** or **Custom**, each with its **Width**,
+**Height** (128 to 8192 px, even) and **Frame rate** (1 to 240, such as
+30 or 59.94). In Custom you can **Add canvas**, turn canvases on and off
+and remove them; **Apply** saves, **Use defaults** goes back. Each canvas
+is drawn in BT.709 SDR; its colour cannot be changed here yet.
+
+With NVENC, Record and Go Live compose at the size and frame rate of the
+first canvas that is on. Only the PC canvas is drawn in the preview and
+recorded in this build.
+
+## Advanced
+
+- **System**: what this computer offers Open Record (Windows version,
+  graphics adapter, the NVIDIA encoder, window transparency, display
+  capture, drawing, the video encoder, window surfaces) and the path
+  Open Record takes where something is missing. **Check again** looks
+  again.
+- **Settings backup**: see
+  [Settings backup and accounts](backup-and-accounts.md#settings-backup).
+- **Adaptive resources**: see
+  [Streaming](streaming.md#adaptive-resources).
+- Where your settings folder is, and where the logs go: to standard
+  output only (a Windows release build has no console, so they are not
+  shown). `RUST_LOG` sets their level.
+
+## Privacy
+
+Settings > Privacy says what is sent from this computer and what is kept
+on it:
+
+- Open Record collects no telemetry. **Telemetry** has an **Allow
+  telemetry** switch, off unless you turn it on; this build has nowhere
+  to send telemetry, so nothing is sent either way.
+- Crash logs stay on this computer ([Recovery](recovery.md#when-open-record-itself-crashes)).
+- Streams go only to the channels you turn on, once you press Go Live,
+  and a stream key only to its own server.
+- The update check asks GitHub for the list of releases, with no
+  account, token or identifier.
+- Where each kind of data is kept: destinations, preferences, scenes,
+  the layout, the audio routing and recordings.
+
+## Updates
+
+- **Check now** asks GitHub whether a newer version exists.
+- **Look for updates when Open Record starts**: once per start, in the
+  background; a check that gets no answer shows nothing.
+- When a newer version exists, a notice says so. **Update** downloads the
+  installer, checks its SHA-256 against the release's checksum list and
+  starts it; Open Record closes and the installer opens it again. Nothing
+  is installed while a recording runs. Releases are not signed yet: the
+  checksum shows the file is the one the release lists, not who
+  published it.
+- A development build, or one whose version is not a release (every
+  build today is `0.0.0`), never looks for updates, and the page says
+  so.

@@ -1,0 +1,159 @@
+# Scenes and sources
+
+Part of the [Open Record user guide](../user-guide.md). Checked against
+commit `fcf69e45`.
+
+A **scene** is a picture made of items: each item shows a **source** (a
+display, a window, a camera, an image, a text and so on) at a place on
+the canvas. A **scene collection** is a set of scenes kept in one file.
+
+## Scene collections
+
+The button under the scene list (its name reads "Scene collection:"
+followed by the collection's name) opens the collection menu:
+
+- **New collection**, **Duplicate collection**, **Rename collection…**
+  and **Remove collection…**. Removing asks first; the collection's file
+  is kept aside, not deleted.
+- **Import collection…** and **Export collection…** read and write a
+  collection file.
+
+Each collection is saved in its own file in the `scene-collections`
+folder of your settings folder. The first time the app starts with a
+`scenes.json` left by an older build, that file is copied into the
+collection library and left in place.
+
+## Scenes
+
+In the scene list you can add, rename (F2), duplicate, move (Alt+Up,
+Alt+Down) and remove scenes (Delete, after a question). A scene's menu
+(right click, Shift+F10 or the Menu key) has the same commands. In the
+scene list's header, **Add** adds a scene and the icon button beside it
+(named "More scene actions" for screen readers) opens a menu with **Import scenes…**, **Export scenes…**, **Undo** and **Redo**.
+
+Picking a scene makes it the **active scene**: the preview draws it and
+you edit it. Outside studio mode, the active scene is also what Record,
+Go Live and the virtual camera show.
+
+## Adding a source
+
+The Add button of the source tree opens **Add to the scene**: the kinds
+of source, then, under **Scene**, the other scenes of the collection,
+which can be placed in the current one as a **Nested scene** (a scene
+cannot contain itself, and scenes nest only so deep).
+
+What each kind does in this build:
+
+| Kind | Shown | How you set it |
+|------|-------|----------------|
+| **Display** | Preview, Record, Go Live | Its menu lists the displays and shows or hides the cursor. **Display and area…** opens a picker where you choose the whole display or a part of it; only that part is shown. |
+| **Window** | Preview, Record, Go Live | Its menu lists the open windows. Needs Windows.Graphics.Capture; a system without it captures displays only. A window that protects its content shows black ("Protected"), and one that asks to be left out shows nothing ("Excluded"). |
+| **Video device** | Preview, Record, Go Live | A camera or capture card. Its menu lists the devices, then **Format** with **Automatic** or one of the device's modes. If camera access is off in the Windows privacy settings, the source says so. Not tried with a real camera by the app. |
+| **Image** | Preview, Record, Go Live | **Choose image…** opens the file dialog. PNG and BMP have been tried; JPEG, GIF and WebP are accepted. |
+| **Slideshow** | Preview, Record, Go Live | **Choose images…** or **Choose folder…**, a **Duration** per image, a **Transition** (**Cut** or **Fade**), **At the end** (**Loop** or **Stop**) and **Shuffle**. |
+| **Video file** | Preview, Record, Go Live; picture only | **Choose video…**, **Pause** or **Play**, **At the end** and **When shown** (**Restart** or **Resume**). Read through Windows Media Foundation. The video's sound is not played in this build. |
+| **Media playlist** | Preview, Record, Go Live; picture only | **Add videos…**, **Play** or **Pause**, **Previous**, **At the end**, **Order** (**In order** or **Shuffled**), **When shown**, and commands that move or remove the video playing. |
+| **Audio file** | Heard, not drawn | **Choose audio file…**, **At the end** and **When shown** (**Restart** or **Play on**). Each audio file source gets an input in the mixer, sent to the Master bus, and is heard while the active scene shows it. |
+| **Color** | Preview, Record, Go Live | A solid colour of a chosen size. |
+| **Text** | Preview, Record, Go Live | **Edit text…**, alignment, size, colour and outline, drawn with the system's fonts. |
+| **Chat widget** | Not drawn yet | It can be added and set from its menu (font, text size and colour, background, names in platform colours, badges, how long messages stay, how many show), but the canvas does not draw it yet: its status says "The chat widget is not drawn on the canvas yet." |
+| **Alert widget** | Not drawn yet | It can be added and set from its menu (which alerts it shows, accent colour, animation, how long each alert stays), and **Test alerts** queue a test alert on it, but the canvas does not draw it yet: its status says "The alert widget is not drawn on the canvas yet." No platform sends alerts to it in this build. |
+
+**The virtual camera** draws displays, windows, video devices, images,
+slideshows of chosen images and colours. In this build it does not draw
+text, video files, media playlists or slideshows of a folder.
+
+The source tree shows a status badge for each source: **Open** (drawn),
+**Waiting** (no picture yet), **Protected**, **Excluded**, **Unplugged**,
+**Lost** or **Not shown**, with the reason in its tooltip. A lost source
+offers **Reconnect**.
+
+## Organising items
+
+Items can be grouped and ungrouped, shown or hidden (Ctrl+Shift+H),
+locked (Ctrl+L), renamed (F2), duplicated, moved up or down the stack
+(Alt+Up, Alt+Down), and removed after a question (Delete). Removing an
+item also removes its source when no other scene uses it. Shift+F10 or
+the Menu key opens the menu of the focused row. Every edit can be undone
+with Ctrl+Z and redone with Ctrl+Y or Ctrl+Shift+Z.
+
+## Arranging items on the canvas
+
+On the PC canvas:
+
+- click an item to select it, drag it to move it, and use the eight
+  handles to resize it (the corners keep the shape; hold Shift to free
+  it); Alt-drag on an edge crops it. Each drag is one undo step, and Esc
+  during a drag cancels it;
+- the knob above a selected item rotates it (hold Shift for 15-degree
+  steps);
+- items snap to the canvas edges, to each other and, while shown, to the
+  action-safe and title-safe areas, with guides. The canvas menu (right
+  click on an empty part) has **Show safe areas** and **Hide safe
+  areas**;
+- the arrow keys move the selected item by one pixel, Shift+arrow by
+  ten;
+- with several items selected, dragging one moves them all and the arrow
+  keys move them all. Locked items stay where they are.
+
+The item's menu (right click, Shift+F10 or the Menu key) has a
+**Transform** section: **Edit transform…** (Ctrl+E), **Fit to canvas**
+(Ctrl+F), **Stretch to canvas**, **Center** and **Reset transform**
+(Ctrl+R).
+
+**The transform editor.** **Edit transform…** opens the **Transform**
+panel for the items selected in the source tree. For one item it shows
+**Position**, **Size**, **Rotation**, **Alignment of the position**,
+**Crop**, **Bounds** (**None**, **Stretch**, **Fit**, **Fill**, **Fit
+width**, **Fit height**) with their size and alignment, **Align on the
+canvas**, and **Reset**. For several items it shows their overall
+position and size and **Align with each other** (**Left edges**,
+**Centers**, **Right edges**, **Top edges**, **Middles**, **Bottom
+edges**). A typed value takes effect with Enter, and each change is one
+undo step.
+
+**Blend modes and filters.** Alt+Enter on a selected item opens the
+**source inspector**: the item's **Blend mode** (**Normal**, **Add**,
+**Multiply**, **Screen**) and its filters, in the order they apply.
+**Add color correction** (brightness, contrast, saturation, gamma, hue
+shift), **Add chroma key** (key colour, similarity, smoothness, spill
+reduction) and **Add image mask** (an image, its **Alpha** or **Luma**
+channel, and invert). Each filter has its own switch and can be moved up
+or down or removed. Esc closes the inspector.
+
+The preview runs only while the canvas can be seen; recordings and
+streams do not depend on it. Settings > Appearance > Display sets the
+**Preview quality** (Full, Balanced or Low draws it at full,
+three-quarter or half size).
+
+Not checked on screen: the rotation knob, the safe areas, the transform
+editor and the source inspector were tested without opening a window.
+
+## Studio mode
+
+Studio mode lets you prepare the next scene while another one is on air.
+
+1. Turn on **Studio mode** in the row above the preview (Ctrl+Shift+S).
+2. The stage now shows the **Preview** (the scene you edit) and, beside
+   it, the **Program** (what is on air) of the PC canvas.
+3. Pick a scene in the scene list: it becomes the Preview. Edits you
+   make to the Preview stay off the Program until a transition.
+4. Press **Transition** (Ctrl+Shift+T) to send the Preview to the
+   Program, or **Swap** (Ctrl+Shift+X) to exchange them.
+5. The canvas choice beside them (Ctrl+Shift+K) sets which canvases a
+   Transition acts on: **Both canvases**, **PC** or **Mobile**.
+
+Record, Go Live and the virtual camera show the PC canvas's Program, so
+what studio mode puts on air is what gets recorded and streamed. Studio
+mode and its Preview and Program are kept in `studio.json` and put back
+at the next start.
+
+Limits in this build:
+
+- The transition is a 300 ms fade in the Program view. In recordings,
+  streams and the virtual camera the change is a cut.
+- No screen chooses another transition (cut, wipe or a stinger).
+- The Mobile canvas's Program is not drawn.
+
+Not checked by hand: the Program path of Record and Go Live has not been
+run on NVENC hardware for this guide.

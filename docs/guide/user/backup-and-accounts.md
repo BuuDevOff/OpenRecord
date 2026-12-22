@@ -1,0 +1,68 @@
+# Settings backup and accounts
+
+Part of the [Open Record user guide](../user-guide.md). Checked against
+commit `fcf69e45`.
+
+## Settings backup
+
+Settings > Advanced has a **Settings backup** section. Export saves your
+settings in one file that you can import there or on another computer.
+Import and reset take effect the next time Open Record starts, and each
+file they replace is kept beside it as a copy.
+
+- **Export settings…** writes one file (named
+  `open-record-settings.json` by default) holding your preferences, the
+  Production layout, your scenes and scene collections, the audio
+  routing and your destinations.
+- **Import settings…** reads such a file and says what it would do:
+  which of your settings it replaces (kept as copies), which it adds and
+  which it leaves as they are. After you confirm, the import waits for
+  the next start.
+- **Reset to defaults…** asks first, then resets every setting the next
+  time Open Record starts. Each settings file is kept beside it as a
+  copy, and the stream keys of your destinations are deleted from the
+  credential store.
+- While an import or a reset waits, the section says so and offers
+  **Cancel the import** or **Cancel the reset**.
+
+**What an export leaves out.** Stream keys, platform sign-ins and SRT
+passphrases stay in the system's credential store and are never written
+to the file. Imported on the same computer, destinations find their keys
+again; on another computer, add each key again. Plugins, crash logs and
+`oauth-providers.json` are not part of an export either.
+
+Not checked by hand for this guide: an import or a reset applied at a
+real start.
+
+## Platform accounts
+
+Settings > Accounts connects a platform account to a destination you
+already added.
+
+**Before it works.** Open Record ships with no sign-in registration for
+any platform. A platform offers **Connect** only once its registration
+is written in `oauth-providers.json` in your settings folder; the
+developer notes in [`docs/accounts/oauth.md`](../../accounts/oauth.md)
+say what goes there. Without it the page says "Sign-in is not set up for
+this platform", and you use a stream key instead (**Use a stream key**
+adds a destination on that platform).
+
+**Connecting.** **Platforms with sign-in** lists the platforms, then each
+of your destinations on them:
+
+1. **Connect** opens the platform's sign-in page in your browser. The
+   page waits ("Waiting for the browser: finish the sign-in there.");
+   **Cancel** stops waiting.
+2. The browser comes back to Open Record on this computer only, and the
+   sign-in is kept in the system's credential store. The destination
+   then reads **Account connected**.
+3. **Refresh** checks that the platform still accepts the sign-in;
+   **Disconnect** removes it here and asks the platform to revoke Open
+   Record's access. When only the copy on this computer could be
+   removed, the page says so and asks you to remove the access on the
+   platform's own page too.
+
+**What a connected account does today: nothing more yet.** Go Live still
+streams with the destination's stream key, titles and categories are not
+sent, and the chat does not use the account. Not tried with a real
+platform account for this guide.

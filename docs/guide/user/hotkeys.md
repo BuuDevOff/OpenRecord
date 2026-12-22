@@ -1,0 +1,107 @@
+# Hotkeys
+
+Part of the [Open Record user guide](../user-guide.md). Checked against
+commit `fcf69e45`.
+
+Settings > Hotkeys lists every shortcut. The keys below are the defaults
+on Windows (Cmd instead of Ctrl on macOS for the Production tab).
+
+## The Production tab
+
+Anywhere in the Production tab. These can be changed on the Hotkeys
+page: press **Change**, then the new keys (Escape cancels). A key already
+taken is refused with the name of the action that holds it. **Reset**
+appears beside a changed row and gives it its default keys back, and
+**Reset all** gives every shortcut its default keys back.
+
+| Keys | Action |
+|------|--------|
+| Ctrl+Shift+C | Open or close the chat |
+| Ctrl+Shift+P | Open or close the performance panel |
+| Ctrl+Shift+M | Collapse or expand the mixer |
+| Esc | Close the open panel, or leave preview only |
+| Ctrl+Shift+F | Show the preview alone, or the whole tab |
+| Ctrl+Shift+R | Start recording, or stop it |
+| Ctrl+Shift+S | Turn studio mode on or off |
+| Ctrl+Shift+T | Send the Preview to the Program in studio mode |
+| Ctrl+Shift+X | Swap the Preview and the Program in studio mode |
+| Ctrl+Shift+K | Choose the canvases a Transition acts on: both, PC or Mobile |
+| Ctrl+Shift+L | Open or close the recordings library |
+| Ctrl+Shift+D | Turn the last Instant Delay used on |
+| Ctrl+Shift+O | Turn Instant Delay off |
+| Ctrl+Shift+I | Raise the delay to the next built-in preset |
+| Ctrl+Shift+N | Lower the delay to the next built-in preset |
+| Ctrl+Shift+A | Apply the next of your delay presets |
+| Ctrl+Shift+E | Emergency protection: hold back what is captured from now on |
+| Ctrl+Shift+G | Return to live from Instant Delay |
+
+The Instant Delay shortcuts act only when the app runs an Instant Delay,
+and while a stream is live several of them are refused in words: see
+[Instant Delay](../instant-delay.md#what-the-app-does-today).
+
+## Shortcuts that work in the background
+
+Record and the studio commands (studio mode, Transition, Swap and the
+canvas choice) have an **In background** switch on the Hotkeys page.
+When it is on, the shortcut works while Open Record is behind other
+windows. If Windows or another program already holds those keys, the
+page says so and the shortcut works only while Open Record is in front;
+choose other keys then. The switches are saved. Not checked for this
+guide with another program holding the keys.
+
+## The scenes rail
+
+While the scenes rail has the focus:
+
+| Keys | Action |
+|------|--------|
+| Ctrl+Z | Undo the last scene edit |
+| Ctrl+Y or Ctrl+Shift+Z | Redo the edit undone last |
+| F2 | Rename the focused scene or source |
+| Delete | Remove the focused scene or the selected sources, after a question |
+| Shift+F10 or Menu | Open the menu of the focused row |
+| Alt+Up, Alt+Down | Move the focused scene or source up or down a row |
+| Esc | Close the menu, the rename field or the removal question |
+| Ctrl+Shift+H | Show or hide the focused source |
+| Ctrl+L | Lock or unlock the focused source |
+| Ctrl+F | Fit the focused source to the canvas |
+| Ctrl+R | Reset the focused source's position, size, rotation and crop |
+
+Duplicate has no shortcut on Windows (Ctrl+D means delete there); use
+the menu.
+
+## The preview
+
+After a click on the preview canvas:
+
+| Keys | Action |
+|------|--------|
+| Arrow keys | Move the selected item by one pixel |
+| Shift+Arrow keys | Move the selected item by ten pixels |
+| Ctrl+Z | Undo the last scene edit |
+| Ctrl+Y or Ctrl+Shift+Z | Redo the edit undone last |
+| Esc | Stop a drag and undo it |
+| Shift+F10 or Menu | Open the menu of the selected item, or of the canvas |
+| Ctrl+Shift+H | Show or hide the selected item |
+| Ctrl+L | Lock or unlock the selected item |
+| Ctrl+F | Fit the selected item to the canvas |
+| Ctrl+R | Reset the selected item's position, size, rotation and crop |
+
+Two more keys are not listed on the Hotkeys page: **Ctrl+E** opens or
+closes the transform editor (the item menu shows it beside **Edit
+transform…**), and **Alt+Enter** opens the source inspector of the
+selected item ([Scenes and sources](scenes-and-sources.md#arranging-items-on-the-canvas)).
+
+## Text fields, sliders and Settings
+
+- Text fields: Ctrl+arrows move by word; Ctrl+A, C, X and V select,
+  copy, cut and paste; Enter confirms, Escape cancels. Stream keys are
+  never copied or cut.
+- Sliders: arrows move by 1 %, Page Up and Page Down by 10 %, Home and
+  End to the ends.
+- Settings: Ctrl+F searches the settings, Up and Down pick a result and
+  Enter opens it; Up and Down change page in the list; Tab and Shift+Tab
+  move between controls.
+
+Only the Production tab's shortcuts can be changed; the keys of the
+scenes rail, the preview and the controls are listed only.

@@ -1,0 +1,112 @@
+# Streaming and multistream
+
+Part of the [Open Record user guide](../user-guide.md). Checked against
+commit `fcf69e45`.
+
+**What has been tried.** Go Live has been tested against local servers
+only. No stream has been sent to a real platform for this guide.
+
+## Destinations
+
+**Destinations** are the channels you stream to. In Settings >
+Destinations:
+
+1. Press **Add a destination** and pick a platform from the catalog (a
+   search field and the categories Gaming, Social, Video, Regional,
+   Professional and Self-hosted help), or a custom server ("Any RTMP,
+   RTMPS, SRT or WHIP server").
+2. Fill in the **Channel** (the name shown in Production), the
+   **Protocol**, the **Server address** (or the platform's automatic
+   one) and the **Stream key**. The key is masked until you press
+   **Show**, never copied, never written to the logs, and kept in the
+   Windows credential store, not in the settings files. **Open the
+   platform guide** opens the platform's own help in your browser.
+3. Optionally set the destination's stream profile: **Canvas**, **Video
+   codec**, **Video bitrate**, **Frame rate**, **Audio bitrate
+   (kbit/s)** and **Audio channels**. A line under them says what the
+   destination will get.
+4. Optionally set a **Stream title** and a **Category**. This build
+   saves them but does not send them to the platform yet.
+
+**Your destinations** lists them; each can be edited, switched on or
+off, and removed. A platform that does not allow streaming anywhere else
+at the same time is marked on its form, and Go Live refuses it while
+other channels are on.
+
+You can also connect a platform account to a destination; see
+[Settings backup and accounts](backup-and-accounts.md#platform-accounts).
+A stream key is still what Go Live uses.
+
+## Go Live
+
+**Go Live** streams the program (the same picture as Record: the active
+scene, or studio mode's Program) with the stream mix to every channel
+that is on, at once, over RTMP or RTMPS. It reads **End Live** while you
+are live. With no channel on, it says "Turn on a channel first."
+
+The **Channels** panel has one row per destination, with its status
+(**Offline**, **Connecting**, **Live**, **Reconnecting**, **Stopping**,
+**Stopped**, **Failed**) and, while live, its bitrate and whether it is
+**Congested**. Its switch starts or stops that channel alone while the
+others stay live, and a failed channel can be retried alone; one channel
+failing does not stop the others. The transport bar shows how long the
+stream has been on air.
+
+A destination whose profile asks for a codec the program does not
+encode fails alone. Settings > Output sets the encoder
+([Recording and the library](recording-and-library.md#settings--output-the-video-encoder)).
+
+To hold the stream back by a delay, see [Instant Delay](../instant-delay.md).
+
+Limits in this build:
+
+- Only RTMP and RTMPS are sent. SRT and WHIP destinations can be saved
+  (with an SRT passphrase), but going live to them fails.
+- Titles and categories are not sent to the platforms.
+- Go Live can check that the stream fits your upload and send to a relay
+  instead, but no screen sets the upload speed or the relay yet.
+- Not checked for this guide: whether a destination whose profile names
+  the Mobile canvas gets the Mobile picture.
+
+## The chat
+
+**Chat** in the transport bar, or Ctrl+Shift+C, opens the chat drawer,
+titled **Chat Global**. When you open it, Open Record joins the chats of
+your enabled Twitch destinations, read anonymously: they are listed as
+**Read only**, so you can read but not write. No other platform's chat is
+joined in this build. You can filter by platform (**All platforms**),
+search messages (**Search messages**), filter by user, show only
+messages with or without links, and pin the drawer. Messages show their
+time in your time zone.
+
+The chat widget source is not drawn on the canvas yet
+([Scenes and sources](scenes-and-sources.md#adding-a-source)).
+
+## Virtual camera
+
+The virtual camera lets video-call and other applications see your
+program as a webcam (Windows 11).
+
+- **Virtual camera** in the transport bar installs the camera component
+  the first time, through one Windows permission prompt, then starts and
+  stops the camera. It shows the camera's status.
+- Settings > Virtual camera sets the **Camera name** other apps list it
+  under, and removes the component (**Remove the camera component**,
+  after a question).
+- While another application watches the camera, it is fed with the
+  studio Program, or the active scene outside studio mode. See
+  [Scenes and sources](scenes-and-sources.md#adding-a-source) for the
+  kinds of source it does not draw yet.
+
+The install has run on the owner's machine; the camera has not yet been
+seen in another application.
+
+## Adaptive resources
+
+Settings > Advanced > **Adaptive resources** has **Adapt to the load**,
+off by default. When it is on and the computer stays loaded, Open Record
+lowers the preview's size, then the stream's bitrate, one step at a
+time, tells you each step, and raises them again once the load eases.
+**May lower the recording** says whether the stream may be lowered while
+a recording shares its encoder, and **Lowest stream bitrate** sets how
+far it may go. Not checked under a real load for this guide.

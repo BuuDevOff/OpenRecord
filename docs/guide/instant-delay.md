@@ -1,23 +1,25 @@
 # Instant Delay — user guide
 
-Instant Delay holds your stream back by a delay you choose, from 0 to
-20 minutes, and lets you raise, lower or remove it while you are live,
-without restarting the stream. It is meant for competitive games
-(stream sniping, leaked positions or voice) and live productions.
+Part of the [Open Record user guide](user-guide.md). Checked against
+commit `fcf69e45`.
 
-> **Not in the app yet.** This build keeps your Instant Delay settings
-> but does not delay the stream: Settings > Instant Delay says so at the
-> top of the page. The parts that do the delaying (the packet store, its
-> ring file, the delay controller, the leak guard, the emergency slate,
-> the live audio mix) exist as tested code but are not connected to Go
-> Live. Each section below says what you can use today and what is
-> built but not wired. The roadmap is section 17 of
-> [`TASK.md`](../../TASK.md); the design is
+Instant Delay holds your stream back by a delay you choose, from 0 to
+20 minutes. It is meant for competitive games (stream sniping, leaked
+positions or voice) and live productions.
+
+> **What the app does today.** The delay you set before going live
+> applies from the next Go Live, to every channel, and stays the same
+> while the stream runs. Changing the delay while live, returning to
+> live, filler while the delay builds up, the leak guard, per-destination
+> delays and sources kept live are built and tested but not connected to
+> Go Live yet. Each section below says which is which. The roadmap is
+> section 17 of [`TASK.md`](../../TASK.md); the design is
 > [`docs/architecture/instant-delay.md`](../architecture/instant-delay.md).
 
-## What you can use today
+## Settings > Instant Delay
 
-**Settings > Instant Delay** keeps:
+The page says "The delay saved here applies from the next Go Live, to
+every channel, and stays the same while the stream runs." It keeps:
 
 - **The delay**, in whole seconds from 0 to 1200, or in minutes and
   seconds from 00:00 to 20:00 (choose the unit under "Show delays in";
@@ -25,66 +27,76 @@ without restarting the stream. It is meant for competitive games
   second and no unlimited delay. A slider moves by the second, and the
   "One second less" and "One second more" buttons step it. An entry is
   checked while you type: a partial entry stays as text and is not
-  saved until it is valid.
+  saved until it is valid. 0 means no delay.
 - **"Ask before a large drop"** (on by default): a large drop is a
   lowering of at least 10 seconds that halves the delay or takes 5
   minutes or more away, for example 120 s to 60 s, or 10:00 to 05:00. A
   lowering of less than 10 s never asks.
 - **Your presets**: up to 16, each a name of 1 to 32 characters (one
   line, unique ignoring case) and a delay within the same limits.
+- **Delay file folder**: while a delay runs, the stream waits in a file
+  in this folder. The default is Open Record's cache folder; **Choose
+  folder** picks another one (for example on a larger drive) and **Use
+  default** goes back. The page shows the free space of that drive.
 
-The built-in delays of the design are Off, 15 s, 30 s, 45 s, 1 min,
-1 min 30 s, 2, 3, 5, 10, 15 and 20 minutes.
+The built-in delays are Off, 15 s, 30 s, 45 s, 1 min, 1 min 30 s, 2, 3,
+5, 10, 15 and 20 minutes.
 
-## What the protection covers, once wired
+## The quick control
 
-These rules are what the built code does in its tests; none of them
-acts on a stream in this build.
+When the app runs Instant Delay, a button beside **Go Live** says the
+delay in words, with an icon as well as a colour: for example **Delay
+off**, **Ready, 30 s**, **Building, 45 s left**, **Protected, 90 s**,
+**Degraded** or **Not protected**. A delay that is only asked for never
+reads as protected. Pressing it opens a menu with the delay now and
+where it goes, the built-in **Presets** and yours, **Return to live** and
+**Emergency protection**.
 
-- **Everything in the stream is held back together.** The video (game,
-  webcam, overlays, alerts drawn on the canvas) and the streamed audio
-  (game, microphone, voice chat, alerts) are stored and sent the same
-  delay later: the streamed audio mix is stored with the video and read
-  back with it.
-- **The protection starts when you turn it on.** Content captured from
-  that moment on leaves no earlier than its capture time plus the delay.
-  A leak guard checks every packet just before it goes to the
-  connection, separately from the part that schedules packets, so a
-  scheduling mistake cannot send something early: such a packet is
-  refused, not sent.
-- **Raising the delay applies at once.** While the longer delay builds
-  up, the stream plays filler: a Replay Loop of content viewers have
-  already seen, or, when there is none that the guard allows, the
-  emergency slate. Nothing captured after the raise leaves before the
-  new delay.
-- **Lowering the delay is always your act.** It applies only on your
-  command, and asks first for a large drop if the setting is on. Setting
-  0 turns the protection off.
-- **Faults never fall back to live.** When the delayed content cannot be
-  used (a full or removed disk, a corrupt block, a lost history after a
-  reconnect, a change of the stream's encoder settings), the destination
-  plays, in this order: the delayed content if it is still valid, an
-  allowed flashback, the emergency slate (a dark grey picture with a
-  pause sign and silent audio, prepared with the stream's own encoder
-  settings), or it is suspended. There is no step back to live.
-- **The temporary file stays private.** In the disk mode the delayed
-  content is kept in a ring file in Open Record's cache folder, never in
-  the recordings folder. It is deleted when the delay stops, a file left
-  by a crash is removed at the next start, and its path is not written
-  to logs. It is not encrypted.
+Before you go live, choosing a preset there sets the delay for the next
+Go Live, after a check that the delay file folder has room for it. The
+shortcuts of [Hotkeys](user/hotkeys.md#the-production-tab) do the same
+from the keyboard.
+
+## What the app does today
+
+- **The delay is read at Go Live.** With a delay set, Go Live first
+  checks that the delay file folder has room for the stream (against the
+  disk space levels of Settings > Recording) and refuses in words,
+  before any channel connects, when it has not.
+- **Everything in the stream is held back together.** The video and the
+  streamed audio are stored and sent the same delay later, to every
+  channel. Each channel connects at once but stays silent until the
+  delay has built up, plus up to one keyframe interval; nothing plays in
+  the meantime. The control reads **Protected** only once every channel
+  is sending delayed content.
+- **Fixed while live.** While the stream runs, a change of the delay,
+  **Return to live** and **Emergency protection** are refused, with the
+  reason in words. To change the delay, end the stream, change it, and
+  go live again.
+- **The temporary file stays private.** The delayed content is kept in a
+  file in the delay file folder, never in the recordings folder. It is
+  made when the stream starts, sized for the stream's own bitrate, and
+  deleted when the stream stops; a file left by a crash is removed at the
+  next start. Its path is not written to the logs. It is not encrypted.
+- **Your local recording records live.** It is not delayed.
+- When the stream runs above the bitrate the file was sized for, the
+  oldest content is pushed out and the control reads **Degraded**.
+
+Not checked against a real platform for this guide: the tests send to a
+local server.
 
 ## What the protection cannot cover
 
 - **What was already sent.** Anything sent before you turned the
-  protection on, or before you raised the delay, is already public.
-  Turning the delay on during a match does not hide what viewers saw a
-  minute earlier.
-- **A delay you lower.** Lowering the delay, or returning to live, makes
-  viewers see content sooner. The skipped part is not shown, but
-  everything after it reaches viewers with the new, shorter delay.
+  protection on is already public. Turning the delay on during a match
+  does not hide what viewers saw a minute earlier.
+- **A delay you lower.** Once lowering is wired, lowering the delay or
+  returning to live makes viewers see content sooner. The skipped part
+  is not shown, but everything after it reaches viewers with the new,
+  shorter delay.
 - **Destinations at 0.** A destination you keep at 0 (for example a
-  private server) gets everything live. Your local recording always
-  records live; it is not delayed.
+  private server) gets everything live. In this build every channel gets
+  the same delay.
 - **The platform's own latency.** Network, ingest, transcoding and
   player buffers come on top of the delay and are outside Open Record:
   viewers are usually further behind than the delay, never less, but
@@ -94,55 +106,47 @@ acts on a stream in this build.
   chat, a title or category you change, a clip or a post you make, your
   voice in a call with other players, and a plugin that sends data on
   its own are not delayed.
-- **Sources you keep live.** If you choose to keep a source live (see
-  below), viewers hear it as it happens.
 
-## Sources kept live (built, not wired)
+## Built, not in the app yet
 
-By default every source is delayed with the video. The built code lets a
-source be kept live instead: a microphone, music or alerts, chosen as
-inputs or as a bus (every input mixed into that bus), for every delayed
-destination or only some. It is not in the app yet: there is no setting
-for it, and the audio engine does not make the two mixes it needs. How
-it works once wired:
+These rules are what the built code does in its tests; none of them
+acts on a stream in this build.
 
-- **A privacy warning comes first.** It lists every input that would be
-  heard without the delay, microphones first. Nothing is kept live until
-  you accept it, and a bus that gained an input since needs a new
-  warning.
-- **Never in the Competitive profile.** That profile keeps every source
-  delayed.
-- **Only what the destination already carries.** Keeping a source live
-  never adds it to a destination's mix; a destination at 0 is not
-  changed (everything is live there already).
-- **How it sounds.** The destination's mix without the kept sources is
-  delayed with the video; the kept sources are added live, and the sum
-  is encoded again. The delayed sound stays exactly in time with the
-  delayed picture; the live sources are as recent as the output allows,
-  behind real time only by the small margin the audio engine needs to
-  deliver them. During the emergency slate the live sources are not
-  sent.
-- **Cost.** One audio decode and one encode per destination that keeps
-  a source live: about 0.7 % to 1.1 % of one CPU core in a benchmark on
-  one desktop machine (ADR-0243). Not measured elsewhere.
-
-## Not in the app yet
-
-- The quick control next to Go Live (current and target delay, time
-  left to build, the protection state in words, Return to live, the
-  presets) and the shortcuts.
-- Per-destination delays in the app, and Competitive Protection (a
-  minimum delay for public destinations, with a warning for each one
-  left below it).
+- **Changing the delay while live.** Raising the delay would apply at
+  once, with filler while the longer delay builds up: a Replay Loop of
+  content viewers have already seen, or the emergency slate (a dark grey
+  picture with a pause sign and silent audio). Lowering would apply only
+  on your command, asking first for a large drop if the setting is on.
+- **The leak guard.** A check of every packet just before it goes to the
+  connection, separate from the part that schedules packets, so that a
+  scheduling mistake cannot send something early.
+- **Faults never fall back to live.** When the delayed content cannot be
+  used, a destination would play, in this order: the delayed content if
+  it is still valid, an allowed flashback, the emergency slate, or it is
+  suspended.
+- **Per-destination delays** and **Competitive Protection** (a minimum
+  delay for public destinations, with a warning for each one left below
+  it).
+- **Sources kept live.** A microphone, music or alerts kept live while
+  the rest is delayed, chosen as inputs or as a bus, after a privacy
+  warning that lists every input heard without the delay, microphones
+  first; never in the Competitive profile; only what the destination
+  already carries. The delayed sound stays exactly in time with the
+  delayed picture; the live sources are as recent as the output allows.
+  It costs one audio decode and one encode per destination: about 0.7 %
+  to 1.1 % of one CPU core in a benchmark on one desktop machine
+  (ADR-0243), not measured elsewhere.
 - The choices when you stop with delayed content still pending (stop
-  now, finish the delayed stream, save the rest as a clip).
-- The replay buffer on the same store.
+  now, finish the delayed stream, save the rest as a clip), a low
+  free-space warning on screen, and the replay buffer on the same store.
 
 ## Where this is checked
 
 Each rule above comes from the code and its tests: the delay value
 (`crates/domain/src/stream/delay.rs`), the settings
 (`crates/application/src/ports/preferences/delay.rs`, ADR-0225), the
-controller (ADR-0230), the leak guard, fallback and slate (ADR-0224), the
-ring file (ADR-0223) and sources kept live (ADR-0243). The decision
+delay wired into Go Live (ADR-0258, `apps/desktop/src/instant_delay.rs`),
+the controller (ADR-0230), the leak guard, fallback and slate (ADR-0224),
+the ring file (ADR-0223), its folder (ADR-0242), the quick control and
+its shortcuts (ADR-0236) and sources kept live (ADR-0243). The decision
 records list what each test covers and what is not verified.

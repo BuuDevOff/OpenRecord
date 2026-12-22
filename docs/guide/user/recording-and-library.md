@@ -1,0 +1,120 @@
+# Recording and the library
+
+Part of the [Open Record user guide](../user-guide.md). Checked against
+commit `fcf69e45`.
+
+## Record
+
+**Record** (Ctrl+Shift+R) starts a recording; the same button reads
+**Stop** while one runs. The timer beside it shows how long it has run,
+and **Pause** and **Resume** pause it: the paused span is cut from every
+track, so the file plays on without a gap. When a recording cannot be
+paused, the button says so. The status line under the controls names
+the file being written and, once it is saved, offers **Show in folder**.
+
+What gets recorded:
+
+- **With NVENC:** the active scene, or studio mode's Program, composed at
+  the size and frame rate of the first canvas of Settings > Video (the PC
+  canvas by default), in H.264. A new installation with no scene, or a
+  scene with no item, records the primary display. Sources that are not
+  drawn are counted next to Record.
+- **Without NVENC:** the primary display in software AV1 at 640×360,
+  30 fps.
+- **Sound:** the tracks the audio routing records, in AAC; Desktop Audio
+  by default. Without sound the recording still starts and says why.
+
+Every recording is written with a recovery journal next to it, so a
+crash loses at most the last moments ([Recovery](recovery.md)).
+
+Not checked by hand in the app's window for this guide: pause, file
+splitting, the disk space stop and the formats other than MP4 are
+covered by tests.
+
+## Settings > Recording
+
+- **Folder.** **Recordings folder**: `Open Record` in your Videos folder
+  by default. **Choose…** picks another one, **Use default** goes back,
+  **Open folder** opens it. If the chosen folder cannot be reached,
+  recording does not start and nothing is written elsewhere.
+- **Output.**
+  - **Recording format**: **MP4**, **Classic MP4**, **MOV**, **MKV** or
+    **WebM**. Every format keeps what was written before a crash: Classic
+    MP4 and MOV are written like MP4 and finished when the recording
+    stops. A format that cannot hold the picture or the sound is refused
+    by name before anything is written; as the page says, "WebM takes
+    neither H.264 picture nor AAC sound, so a recording that uses them is
+    refused before it starts."
+  - **Replay buffer**: **Replay length, in seconds** (1 to 1200) and
+    **Replay memory, in MB** (1 to 4096).
+  - **Convert finished recordings**: **Off** or **Classic MP4**, which
+    copies each recording that stopped cleanly into a classic MP4 beside
+    it when the disk has room; the recording itself is kept.
+- **File names.** A **File name pattern** with `{date}`, `{time}`,
+  `{canvas}`, `{scene}` and `{counter}`. `{scene}` is the scene on air
+  when the recording starts. A name that is taken gets a number; no file
+  is overwritten.
+- **File splitting.** **New file after, in minutes** and **New file
+  after, in MB**: once a file reaches a limit, the recording goes on in a
+  new file from the next keyframe, named after the first with a part
+  number. Each part has its own recovery journal. Leave both empty to
+  record one file.
+- **Disk space.** **Say space is low under** and **Stop under**, in GB.
+  While recording, the app also holds an emergency reserve on the drive
+  and stops the recording, with its file finished, before the disk is
+  full; the notice says so.
+- **Canvases and tracks.** **Canvas** (**PC**, **Mobile** or **Both**)
+  and **Every track** or the tracks you pick. In this build only the PC
+  canvas is recorded: a choice that includes Mobile is refused with "This
+  build records the PC canvas only."
+
+Note: the page's own "In this build" list still says that `{canvas}` and
+`{scene}` stay empty; that line is out of date for `{scene}`.
+
+## Settings > Output: the video encoder
+
+The **Video encoder** section sets the encoder Record and Go Live use;
+it starts with "Settings for" and the encoder's name. Depending on what
+the encoder offers:
+
+- **Rate control**: **Constant bitrate**, **Variable bitrate**,
+  **Constant quality** or **Constant QP**;
+- **Bitrate (kbit/s)**, **Peak (kbit/s)** or **Quality**;
+- **Keyframe interval (s)** (streaming platforms ask for 2 seconds);
+- **B-frames**, **Preset** (**Fastest**, **Fast**, **Balanced**,
+  **Quality**, **Best**) and **Low latency**.
+
+The settings apply from the next start of Record or Go Live. With NVENC,
+Record and Go Live share one capture and one video encoder. Not checked
+on NVENC hardware for this guide.
+
+## Replay and screenshots
+
+- **Replay** saves the last seconds of the program to the recordings
+  folder. It is available while a recording or a stream runs; its length
+  and memory are set under **Replay buffer**.
+- **Screenshot** saves the program picture as a PNG in the recordings
+  folder.
+- The status line names the saved file and offers **Show in folder**.
+
+## The recordings library
+
+**Library** in the transport bar, or Ctrl+Shift+L, opens the
+**Recordings** list of the recordings folder, with each file's age,
+duration, size and format, and its state (for example **Being
+recorded**, **Repaired copy**, or "Interrupted: the recovery report can
+repair it").
+
+- **Sort** (**Newest first**, **Oldest first**, **By name**, **Largest
+  first**, **Longest first**) and **Show** (**All files**, **Finished**,
+  **Repaired copies**, **Needs a look**, **Being recorded**).
+- **Refresh**, **Open folder**, **Show in folder** and **Copy name**.
+- **Convert to MP4** copies a recording into a classic MP4 next to it;
+  the recording stays. It can be cancelled.
+- **Export stems** writes each audio track to a WAV file named after the
+  track, in a folder next to the recording. FLAC tracks are skipped.
+- **Delete** asks first, then moves the file to the Recycle Bin, from
+  where you can restore it. A file being recorded cannot be deleted.
+
+Not checked by hand for this guide: the delete and its restore from the
+Recycle Bin.

@@ -1,0 +1,71 @@
+# Recovery
+
+Part of the [Open Record user guide](../user-guide.md). Checked against
+commit `fcf69e45`.
+
+## Recordings cut short
+
+Every recording is written in a form that stays readable up to its last
+complete part, with a recovery journal next to it. When Open Record or
+the computer stops in the middle of a recording, at most the last
+moments are lost.
+
+At each start the app looks in the recordings folder, on a thread of its
+own, for recordings that were not stopped cleanly. When it finds some, a
+notice at the top of the window says how many need attention; **Review**
+opens the report, **Hide** hides the notice until the next start.
+
+The report, **Earlier recordings**, lists each one with what was found,
+and offers, one step at a time:
+
+- **Repair to a copy**: writes a new copy next to the recording, with
+  `recovered` added to its name (as in `clip.recovered.mp4`), and checks
+  it. The original is never changed. MP4, MKV and WebM recordings can be
+  repaired, and recordings that were to be finished as classic MP4 or
+  MOV.
+- **Copy the confirmed part**: when the journal confirms only part of the
+  recording as saved to disk, copies that part. The report says how much
+  the copy keeps and how much is missing.
+- **Keep as is**: for a recording that is complete but was not stopped
+  cleanly; it is checked, then kept as a finished recording.
+- **Remove the original…**: after a repair, removes the original, only
+  after a question that says whether the copy is partial. This cannot be
+  undone.
+- **Dismiss…**: for a recording nothing can be recovered from, after a
+  question. Nothing is deleted: it stays on disk and is not listed again
+  unless the file or its journal changes.
+
+**Check again** looks at the folder again. A recording written by a
+newer version of Open Record is left alone. The file being recorded is
+never touched. The report works from the keyboard.
+
+## Settings > Recovery
+
+- **Unfinished recordings** says what the last check found. **Scan now**
+  looks again at once.
+- **Look for unfinished recordings at startup** turns the check at
+  startup off or on; a change applies at the next start.
+- **How recordings are kept safe** explains that nothing is removed on
+  its own: originals, copies and dismissed recordings stay until you
+  remove them.
+
+The recordings library also marks an interrupted recording ("Interrupted:
+the recovery report can repair it") and lists repaired copies
+([Recording and the library](recording-and-library.md#the-recordings-library)).
+
+## When Open Record itself crashes
+
+- **Crash logs.** When Open Record crashes, it writes a crash log in the
+  `crash-logs` folder of your settings folder, with keys, paths and
+  quoted names removed. The last ten are kept, and none is ever sent
+  (Settings > Privacy says the same).
+- **Safe mode.** When the last two starts did not finish, Open Record
+  starts in **Safe mode**: it opens none of the saved scenes and their
+  sources, the saved layout, the audio routing or plugins, and saves
+  nothing over them. A banner says so. To leave safe mode, close Open
+  Record and start it again. You can also ask for safe mode by starting
+  Open Record with `--safe-mode`; then start it again without that
+  argument to leave.
+
+Not checked for this guide: a real power cut, and safe mode opened in the
+window.
