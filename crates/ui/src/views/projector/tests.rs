@@ -260,3 +260,30 @@ fn without_a_host_nothing_opens() {
     assert!(refused.is_err());
     assert!(!app.update(|cx| ProjectorHost::close(cx, ProjectorId::from_raw(1))));
 }
+
+#[test]
+fn a_projector_closed_while_its_window_opens_leaves_no_window() {
+    let (mut app, _) = app();
+    let before = app.update(|cx| cx.windows().len());
+    let screen = app.update(|cx| ProjectorHost::screens(cx)[0].key.clone());
+    let id = app
+        .update(|cx| {
+            ProjectorHost::open(
+                cx,
+                ProjectorSource::Canvas(PC),
+                &screen,
+                &CanvasSet::standard(),
+                &scenes(),
+            )
+        })
+        .unwrap();
+    // GPUI has not opened the window yet.
+    let opening = app.update(|cx| cx.global::<ProjectorHost>().windows.get(&id).copied());
+    assert_eq!(opening, Some(Slot::Opening));
+    assert!(app.update(|cx| ProjectorHost::close(cx, id)));
+    app.run_until_parked();
+    run(&mut app, 1);
+    assert_eq!(app.update(|cx| cx.windows().len()), before);
+    assert!(handle(&mut app, id).is_none());
+    assert_eq!(app.update(|cx| ProjectorHost::projectors(cx)).len(), 0);
+}

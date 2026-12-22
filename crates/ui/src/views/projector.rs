@@ -7,7 +7,9 @@
 //!   [`ProgramPreview`] drawing the projected canvas or scene) at the size
 //!   the picture takes on the display, in physical pixels, polls it about
 //!   60 times a second for a newer frame, and stops it when it closes.
-//!   Escape closes it.
+//!   Escape closes it. Every call to the feed, and the copy of each new
+//!   frame, runs on the background executor, as the preview stage's do:
+//!   a feed's `stop` waits for its captures to close.
 //! - [`ProjectorHost`] is the GPUI global that keeps the
 //!   [`ProjectorService`] and the open windows: it opens a projector
 //!   window through [`windows::GpuiProjectorWindows`], the GPUI adapter of
@@ -123,8 +125,12 @@ impl ProjectorView {
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        cx.on_release(|view: &mut Self, _| view.stop_feed())
-            .detach();
+        cx.on_release(|view: &mut Self, cx| {
+            if view.started.take().is_some() {
+                stop_in_background(&view.feed, cx);
+            }
+        })
+        .detach();
         let entity = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             let _ = entity.update(cx, |view, cx| view.close(CloseCause::Window, cx));
@@ -132,8 +138,18 @@ impl ProjectorView {
         });
         let poller = cx.spawn_in(window, async move |this, cx| loop {
             cx.background_executor().timer(POLL_PERIOD).await;
-            let polled = this.update_in(cx, Self::poll);
-            if !matches!(polled, Ok(true)) {
+            let Ok(Some(request)) = this.update_in(cx, |view, window, _| view.request(window))
+            else {
+                break;
+            };
+            let polled = cx
+                .background_executor()
+                .spawn(async move { request.run() })
+                .await;
+            if !matches!(
+                this.update_in(cx, |view, window, cx| view.apply(polled, window, cx)),
+                Ok(true)
+            ) {
                 break;
             }
         });
@@ -162,25 +178,28 @@ impl ProjectorView {
         self.started
     }
 
-    /// Start or resize the feed to the picture's size, and take a newer
-    /// frame. Returns `false` once the projector is closing.
-    fn poll(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> bool {
+    /// What the next poll asks of the feed; `None` once closing.
+    fn request(&self, window: &Window) -> Option<Request> {
+        (!self.closing).then(|| Request {
+            feed: Arc::clone(&self.feed),
+            wanted: fit(self.canvas, room(window)),
+            started: self.started,
+            shown: self.shown.as_ref().map(|(sequence, _)| *sequence),
+        })
+    }
+
+    /// Keep what a poll found. Returns `false` once closing.
+    fn apply(&mut self, polled: Polled, window: &mut Window, cx: &mut Context<'_, Self>) -> bool {
         if self.closing {
+            // Closed while the poll ran: a feed it started is stopped too.
+            if polled.started.is_some() && polled.started != self.started {
+                stop_in_background(&self.feed, cx);
+            }
             return false;
         }
-        let wanted = fit(self.canvas, room(window));
-        if wanted != (0, 0) && self.started != Some(wanted) {
-            self.feed.start(wanted.0, wanted.1);
-            self.started = Some(wanted);
-        }
-        let Some(frame) = self.feed.latest() else {
-            return true;
-        };
-        if self.shown.as_ref().map(|(sequence, _)| *sequence) == Some(frame.sequence) {
-            return true;
-        }
-        if let Some(image) = render_image(&frame) {
-            if let Some((_, old)) = self.shown.replace((frame.sequence, image)) {
+        self.started = polled.started;
+        if let Some((sequence, image)) = polled.frame {
+            if let Some((_, old)) = self.shown.replace((sequence, image)) {
                 let _ = window.drop_image(old);
             }
             cx.notify();
@@ -196,16 +215,58 @@ impl ProjectorView {
         }
         self.closing = true;
         self.poller = None;
-        self.stop_feed();
+        if self.started.take().is_some() {
+            stop_in_background(&self.feed, cx);
+        }
         let id = self.id;
         let on_close = Rc::clone(&self.on_close);
         cx.defer(move |cx| on_close(id, cause, cx));
     }
+}
 
-    fn stop_feed(&mut self) {
-        if self.started.take().is_some() {
-            self.feed.stop();
+/// Stop `feed` on the background executor: it returns once its captures
+/// are closed.
+fn stop_in_background(feed: &Arc<dyn ProgramPreview>, cx: &App) {
+    let feed = Arc::clone(feed);
+    cx.background_executor()
+        .spawn(async move { feed.stop() })
+        .detach();
+}
+
+/// One poll of the feed, run on the background executor.
+struct Request {
+    feed: Arc<dyn ProgramPreview>,
+    /// The picture's size now.
+    wanted: (u32, u32),
+    /// The size the feed was started at.
+    started: Option<(u32, u32)>,
+    /// The sequence number of the frame on screen.
+    shown: Option<u64>,
+}
+
+/// What a poll found.
+struct Polled {
+    /// The size the feed runs at now.
+    started: Option<(u32, u32)>,
+    /// A newer frame, ready for GPUI.
+    frame: Option<(u64, Arc<RenderImage>)>,
+}
+
+impl Request {
+    /// Start or resize the feed to the picture's size, and take a newer
+    /// frame.
+    fn run(self) -> Polled {
+        let mut started = self.started;
+        if self.wanted != (0, 0) && started != Some(self.wanted) {
+            self.feed.start(self.wanted.0, self.wanted.1);
+            started = Some(self.wanted);
         }
+        let frame = self
+            .feed
+            .latest()
+            .filter(|frame| Some(frame.sequence) != self.shown)
+            .and_then(|frame| Some((frame.sequence, render_image(&frame)?)));
+        Polled { started, frame }
     }
 }
 
