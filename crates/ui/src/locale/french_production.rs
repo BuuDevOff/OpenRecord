@@ -171,6 +171,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::GoLiveStarting, "Passage en direct…"),
     (Key::GoLiveStopping, "Arrêt de la diffusion…"),
+    (
+        Key::GoLiveUploadWarning,
+        "La diffusion demande environ {need} kb/s d’envoi, plus que les {usable} kb/s à ne pas \
+         dépasser sur {capacity} kb/s ({margin} % laissés libres pour les pointes et le reste du \
+         trafic). Appuyez de nouveau sur Lancer le direct pour démarrer quand même.",
+    ),
     (Key::RecordLabel, "Enregistrer"),
     (Key::RecordStopLabel, "Arrêter"),
     (Key::RecordStopName, "Arrêter l’enregistrement"),

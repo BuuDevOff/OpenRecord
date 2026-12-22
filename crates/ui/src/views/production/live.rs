@@ -24,11 +24,19 @@
 //! The summary, the rows and the time on air are said in the language
 //! the interface speaks at each sample ([`locale::current`], ADR-0158),
 //! so a change of language shows within a sample.
+//!
+//! Go Live first asks whether the stream fits the upload
+//! ([`GoLive::upload_check`], ADR-0179). When it does not, nothing starts:
+//! the control says how much the stream needs and how much it should use,
+//! and the next press goes live without asking again.
+//!
+//! [`GoLive::upload_check`]: openrecord_application::ports::live::GoLive::upload_check
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, SharedString};
+use openrecord_application::ports::live::upload::UploadWarning;
 use openrecord_application::ports::live::{LiveHealth, LiveStatus};
 use openrecord_application::ports::streaming::DestinationStatus;
 use openrecord_domain::ids::DestinationId;
@@ -71,6 +79,9 @@ pub(super) struct LiveState {
     last: (Vec<DestinationStatus>, Vec<DestinationId>),
     /// The language of the summary and of the time on air (ADR-0158).
     language: Language,
+    /// The last press warned that the stream needs more upload than it
+    /// should use (ADR-0179): the next press goes live without asking.
+    upload_warned: bool,
 }
 
 impl Default for LiveState {
@@ -89,8 +100,24 @@ impl Default for LiveState {
             on_air: None,
             last: (Vec::new(), Vec::new()),
             language: Language::English,
+            upload_warned: false,
         }
     }
+}
+
+/// The warning shown on Go Live when the stream needs more upload than it
+/// should use, in `language` (ADR-0179).
+pub(super) fn upload_warning_text(warning: &UploadWarning, language: Language) -> String {
+    fill(
+        Key::GoLiveUploadWarning,
+        language,
+        &[
+            ("need", &warning.need.total_kbps().to_string()),
+            ("usable", &warning.usable_kbps.to_string()),
+            ("capacity", &warning.capacity.kbps.to_string()),
+            ("margin", &warning.margin_percent.to_string()),
+        ],
+    )
 }
 
 /// How long the stream has been on air, as the transport bar shows it.
@@ -163,11 +190,37 @@ impl LiveState {
         self.reshow();
     }
 
+    /// The start in flight was held back: the stream needs more upload
+    /// than it should use. `text` stays on the control until the next
+    /// press, which goes live without asking.
+    pub fn warn_upload(&mut self, text: String) {
+        self.actions += 1;
+        self.pending = None;
+        self.upload_warned = true;
+        self.status = Some(LiveStatus::Ready {
+            problem: Some(text),
+        });
+        self.reshow();
+    }
+
+    /// Whether the last press was warned about the upload, so this one
+    /// goes live without asking again. Forgets it.
+    pub fn take_upload_confirmation(&mut self) -> bool {
+        std::mem::take(&mut self.upload_warned)
+    }
+
     /// Apply `status`, read when the count was `actions`. Returns whether
-    /// what is shown changed.
+    /// what is shown changed. While an upload warning is shown, a read
+    /// with nothing to say does not clear it.
     pub fn apply_refresh(&mut self, actions: u64, status: LiveStatus) -> bool {
         if actions != self.actions || self.status.as_ref() == Some(&status) {
             return false;
+        }
+        if self.upload_warned {
+            if status == (LiveStatus::Ready { problem: None }) {
+                return false;
+            }
+            self.upload_warned = false;
         }
         self.status = Some(status);
         self.reshow();
@@ -318,6 +371,8 @@ impl ProductionView {
         if !self.live.begin(action) {
             return;
         }
+        let ask = action == LiveAction::Start && !self.live.take_upload_confirmation();
+        let language = locale::current();
         // While the stream ends, no row offers Retry.
         let offered = self.live.retry_offered();
         self.channels.set_retry_offered(offered);
@@ -329,6 +384,12 @@ impl ProductionView {
             let (status, statuses) = cx
                 .background_executor()
                 .spawn(async move {
+                    if ask {
+                        if let Some(warning) = live.upload_check().warning() {
+                            let text = upload_warning_text(warning, language);
+                            return (Err(text), stream.statuses());
+                        }
+                    }
                     // A failed start or stop leaves its sentence in the
                     // status read just after.
                     let result = match action {
@@ -338,11 +399,14 @@ impl ProductionView {
                     if let Err(error) = result {
                         tracing::info!(%error, "go live: the start or stop did not complete");
                     }
-                    (live.status(), stream.statuses())
+                    (Ok(live.status()), stream.statuses())
                 })
                 .await;
             this.update(cx, |view, cx| {
-                view.live.finish(status);
+                match status {
+                    Ok(status) => view.live.finish(status),
+                    Err(warning) => view.live.warn_upload(warning),
+                }
                 view.show_destinations(statuses);
                 view.live.count_on_air(cx.background_executor().now());
                 view.request_redraw(cx);
@@ -584,6 +648,87 @@ mod tests {
         assert!(!live.apply_refresh(0, ready()));
         assert_eq!(live.shown(2).action, Some(LiveAction::Start));
         assert_eq!(live.shown(0).action, None);
+    }
+
+    fn warning() -> UploadWarning {
+        use openrecord_application::ports::live::upload::{
+            CapacitySource, FanOut, UploadCapacity, UploadNeed,
+        };
+        UploadWarning {
+            need: UploadNeed {
+                media_kbps: 12_320,
+                overhead_kbps: 494,
+                connections: 2,
+                fan_out: FanOut::Direct,
+                audio_assumed: true,
+            },
+            capacity: UploadCapacity {
+                kbps: 10_000,
+                source: CapacitySource::Entered,
+            },
+            margin_percent: 25,
+            usable_kbps: 7_500,
+        }
+    }
+
+    #[test]
+    fn the_upload_warning_says_the_numbers_in_each_language() {
+        let english = upload_warning_text(&warning(), Language::English);
+        assert_eq!(
+            english,
+            "The stream needs about 12814 kb/s of upload, more than the 7500 kb/s it should use \
+             of 10000 kb/s (25 % kept free for peaks and other traffic). Press Go Live again to \
+             start anyway."
+        );
+        let french = upload_warning_text(&warning(), Language::French);
+        assert!(
+            french.starts_with("La diffusion demande environ 12814 kb/s"),
+            "{french}"
+        );
+        assert!(french.contains("7500") && french.contains("10000") && french.contains("25 %"));
+    }
+
+    #[test]
+    fn an_upload_warning_holds_the_start_until_the_next_press() {
+        let mut live = LiveState::default();
+        assert!(live.apply_refresh(0, ready()));
+        assert!(!live.take_upload_confirmation(), "nothing warned yet");
+        assert!(live.begin(LiveAction::Start));
+        let text = upload_warning_text(&warning(), Language::English);
+        live.warn_upload(text.clone());
+        // Nothing runs: Go Live is offered again, with the warning.
+        assert_eq!(live.shown(2).action, Some(LiveAction::Start));
+        assert_eq!(live.shown(2).label, "Go Live");
+        assert_eq!(
+            live.status,
+            Some(LiveStatus::Ready {
+                problem: Some(text.clone())
+            })
+        );
+        // A read with nothing to say keeps the warning shown.
+        assert!(!live.apply_refresh(live.actions, ready()));
+        assert_eq!(
+            live.status,
+            Some(LiveStatus::Ready {
+                problem: Some(text)
+            })
+        );
+        // The next press goes live without asking, once.
+        assert!(live.begin(LiveAction::Start));
+        assert!(live.take_upload_confirmation());
+        assert!(!live.take_upload_confirmation());
+        live.finish(LiveStatus::Live { destinations: 2 });
+        assert_eq!(live.shown(2).label, "End Live");
+    }
+
+    #[test]
+    fn a_stream_started_elsewhere_clears_the_upload_warning() {
+        let mut live = LiveState::default();
+        assert!(live.apply_refresh(0, ready()));
+        assert!(live.begin(LiveAction::Start));
+        live.warn_upload(upload_warning_text(&warning(), Language::English));
+        assert!(live.apply_refresh(live.actions, LiveStatus::Live { destinations: 1 }));
+        assert!(!live.take_upload_confirmation());
     }
 
     #[test]

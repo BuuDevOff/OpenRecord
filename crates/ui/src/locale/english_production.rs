@@ -159,6 +159,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::GoLiveStop, "End the stream on every channel."),
     (Key::GoLiveStarting, "Going live…"),
     (Key::GoLiveStopping, "Ending the stream…"),
+    (
+        Key::GoLiveUploadWarning,
+        "The stream needs about {need} kb/s of upload, more than the {usable} kb/s it should \
+         use of {capacity} kb/s ({margin} % kept free for peaks and other traffic). Press Go Live \
+         again to start anyway.",
+    ),
     (Key::RecordLabel, "Record"),
     (Key::RecordStopLabel, "Stop"),
     (Key::RecordStopName, "Stop recording"),

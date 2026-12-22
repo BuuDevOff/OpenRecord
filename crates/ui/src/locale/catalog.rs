@@ -568,6 +568,7 @@ keys! {
     GoLiveStop = "production.go_live.stop",
     GoLiveStarting = "production.go_live.starting",
     GoLiveStopping = "production.go_live.stopping",
+    GoLiveUploadWarning = "production.go_live.upload_warning",
     RecordLabel = "production.record.label",
     RecordStopLabel = "production.record.stop_label",
     RecordStopName = "production.record.stop_name",
