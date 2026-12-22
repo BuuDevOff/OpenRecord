@@ -5,11 +5,8 @@
 //!
 //! The dock is drawn by Production, with the pointer light of its other
 //! panels; the strips are their own view ([`MixerPanel`]), drawn from its
-//! cache unless it changed, so the meters redraw it alone. A tab of the
-//! dock's header shows the routing as a patchbay instead (TASK.md 6.1y,
-//! ADR-0151, [`dock`]).
+//! cache unless it changed, so the meters redraw it alone.
 
-mod dock;
 mod draw;
 mod draw_effects;
 mod editor;
@@ -19,6 +16,9 @@ mod meter;
 mod monitor;
 mod pan;
 mod panel;
+// The patchbay (TASK.md 6.1y): not mounted yet, only its headless tests
+// open it.
+#[allow(dead_code)]
 mod patchbay;
 mod preset_files;
 mod rows;
@@ -26,10 +26,9 @@ mod rows;
 mod tests;
 mod trim;
 
-use gpui::{prelude::*, px, Context, Div, Role};
+use gpui::{prelude::*, px, Context, Div, Role, StyleRefinement};
 use openrecord_application::ports::workspace::MixerDock;
 
-pub(super) use self::dock::DockTabs;
 pub(super) use self::draw::bind_keys;
 pub(super) use self::panel::MixerPanel;
 use super::actions::MIXER;
@@ -51,7 +50,6 @@ pub(super) fn render(
         MixerDock::Right => ("Dock below", "Dock the mixer under the preview"),
     };
     let header = panel_header("Audio mixer", palette)
-        .child(dock::tabs(view, palette, cx))
         .child(
             ghost_button("mixer-dock", false, false, palette)
                 .role(Role::Button)
@@ -81,9 +79,10 @@ pub(super) fn render(
     } else {
         // Sized by the workspace; at its lowest the strips are cut rather
         // than pushing out of the panel.
-        panel
-            .min_h(px(0.0))
-            .overflow_hidden()
-            .child(dock::content(view))
+        panel.min_h(px(0.0)).overflow_hidden().child(
+            view.mixer
+                .clone()
+                .cached(StyleRefinement::default().w_full().flex_1().min_h(px(0.0))),
+        )
     }
 }
