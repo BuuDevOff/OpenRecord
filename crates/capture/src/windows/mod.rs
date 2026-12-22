@@ -48,6 +48,7 @@ use openrecord_application::ports::capture::{
     RegionCapturePort, VideoCaptureConfig, VideoCaptureOpenResult, VideoCapturePort,
     VideoCaptureSourceDescriptor, VideoSourceKind,
 };
+use openrecord_application::services::window_keys::{self, WindowIdentity};
 use openrecord_application::ApplicationError;
 use openrecord_gpu::d3d11::D3d11Device;
 use openrecord_gpu::GpuError;
@@ -76,9 +77,14 @@ use window_watch::WindowWatch;
 /// Prefix of the display identifiers this backend hands out.
 const DISPLAY_ID_PREFIX: &str = "windows.display:";
 /// Prefix of the window identifiers this backend hands out, followed by
-/// the window handle in hexadecimal and the owning process id:
-/// `windows.window:<hwnd>:<pid>`. A handle is only valid while its window
-/// exists; the process id keeps a reused handle from matching.
+/// the window handle in hexadecimal and the owning process id, then the
+/// window's identity (ADR-0140):
+/// `windows.window:<hwnd>:<pid>?image=<image>&class=<class>`. A handle is
+/// only valid while its window exists; the process id keeps a reused
+/// handle from matching. The identity lets
+/// `openrecord_application::services::window_keys` find the window again
+/// once the handle is gone, after a restart. Identifiers handed out before
+/// the identity was added (`windows.window:<hwnd>:<pid>`) still open.
 const WINDOW_ID_PREFIX: &str = "windows.window:";
 
 /// What a source identifier names.
@@ -95,8 +101,11 @@ enum Target {
     Window { handle: isize, process_id: u32 },
 }
 
-fn window_id(handle: isize, process_id: u32) -> CaptureSourceId {
-    CaptureSourceId::new(format!("{WINDOW_ID_PREFIX}{handle:x}:{process_id}"))
+fn window_id(handle: isize, process_id: u32, identity: &WindowIdentity) -> CaptureSourceId {
+    CaptureSourceId::new(window_keys::window_key(
+        &format!("{WINDOW_ID_PREFIX}{handle:x}:{process_id}"),
+        identity,
+    ))
 }
 
 /// What the source identifier `id` names, if this backend handed it out.
@@ -104,7 +113,8 @@ fn parse_id(id: &str) -> Option<TargetKey> {
     if id.starts_with(DISPLAY_ID_PREFIX) {
         return Some(TargetKey::Display);
     }
-    let (handle, process_id) = id.strip_prefix(WINDOW_ID_PREFIX)?.split_once(':')?;
+    let live = window_keys::live_part(id);
+    let (handle, process_id) = live.strip_prefix(WINDOW_ID_PREFIX)?.split_once(':')?;
     let handle = isize::from_str_radix(handle, 16).ok()?;
     let process_id = process_id.parse().ok()?;
     (handle > 0).then_some(TargetKey::Window { handle, process_id })
@@ -112,7 +122,7 @@ fn parse_id(id: &str) -> Option<TargetKey> {
 
 fn window_descriptor(window: top_windows::TopWindow) -> VideoCaptureSourceDescriptor {
     VideoCaptureSourceDescriptor {
-        id: window_id(window.handle, window.process_id),
+        id: window_id(window.handle, window.process_id, &window.identity),
         kind: VideoSourceKind::Window,
         // User content: never logged.
         display_name: window.title,
@@ -581,16 +591,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn window_ids_carry_the_handle_and_the_process() {
-        let id = window_id(0x0001_02A4, 4242);
-        assert_eq!(id.as_str(), "windows.window:102a4:4242");
+    fn window_ids_carry_the_handle_the_process_and_the_identity() {
+        let identity = WindowIdentity::new("notepad.exe", "Notepad");
+        let id = window_id(0x0001_02A4, 4242, &identity);
         assert_eq!(
-            parse_id(id.as_str()),
-            Some(TargetKey::Window {
-                handle: 0x0001_02A4,
-                process_id: 4242
-            })
+            id.as_str(),
+            "windows.window:102a4:4242?image=notepad.exe&class=Notepad"
         );
+        assert_eq!(window_keys::identity_of(id.as_str()), Some(identity));
+        // Identifiers saved before the identity was added still open.
+        for id in [id.as_str(), "windows.window:102a4:4242"] {
+            assert_eq!(
+                parse_id(id),
+                Some(TargetKey::Window {
+                    handle: 0x0001_02A4,
+                    process_id: 4242
+                }),
+                "{id}"
+            );
+        }
         assert_eq!(
             parse_id(r"windows.display:\\.\DISPLAY1"),
             Some(TargetKey::Display)
@@ -602,6 +621,7 @@ mod tests {
             "windows.window:0:1",
             "windows.window:-1:1",
             "windows.window:102a4:-1",
+            "windows.window:102a4?image=a.exe&class=A",
             "display:one",
         ] {
             assert_eq!(parse_id(foreign), None, "{foreign}");

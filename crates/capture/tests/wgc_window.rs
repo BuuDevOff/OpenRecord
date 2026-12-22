@@ -25,6 +25,7 @@ use futures::executor::block_on;
 use openrecord_application::ports::capture::{
     CaptureError, CaptureEvent, VideoCaptureConfig, VideoCapturePort, VideoSourceKind,
 };
+use openrecord_application::services::window_keys::{self, WindowIdentity};
 use openrecord_capture::windows::WindowsCapturePort;
 use openrecord_media_core::{PixelFormat, SystemMediaClock, VideoFrame};
 use windows::core::{w, PCWSTR};
@@ -205,11 +206,14 @@ fn own_windows_are_described_but_not_listed() {
     assert_eq!(descriptor.kind, VideoSourceKind::Window);
     assert!(descriptor.id.as_str().starts_with("windows.window:"));
     assert!(
-        descriptor
-            .id
-            .as_str()
+        window_keys::live_part(descriptor.id.as_str())
             .ends_with(&format!(":{}", std::process::id())),
         "the id names the owning process"
+    );
+    assert_eq!(
+        window_keys::identity_of(descriptor.id.as_str()),
+        Some(own_identity()),
+        "the id carries the image and class"
     );
     assert!(descriptor.display_name == TITLE, "the title was not read");
     let (width, height) = descriptor.native_resolution.expect("a size");
@@ -224,7 +228,7 @@ fn own_windows_are_described_but_not_listed() {
     assert!(
         windows
             .iter()
-            .all(|source| !source.id.as_str().ends_with(&own)),
+            .all(|source| !window_keys::live_part(source.id.as_str()).ends_with(&own)),
         "a window of this process was listed"
     );
     assert!(
@@ -253,6 +257,50 @@ fn own_windows_are_described_but_not_listed() {
     assert!(
         WindowsCapturePort::describe_window(window.handle).is_none(),
         "a closed window is still described"
+    );
+}
+
+/// The identity of this test's windows: the test binary and the test
+/// window class.
+fn own_identity() -> WindowIdentity {
+    let exe = std::env::current_exe().expect("the test's own path");
+    WindowIdentity::new(
+        &exe.file_name().unwrap().to_string_lossy(),
+        "OpenRecordCaptureTestWindow",
+    )
+}
+
+/// What a restart does to a window: the saved key names a handle that is
+/// gone, and the same application window comes back with a new one. The
+/// saved key and title find it among the windows open now; a window of
+/// another class does not match.
+#[test]
+fn a_window_opened_again_is_found_by_its_saved_key() {
+    let mut first = TestWindow::open(Place::OffScreen);
+    let saved = WindowsCapturePort::describe_window(first.handle).expect("the window is described");
+    first.close();
+    let second = TestWindow::open(Place::OffScreen);
+    let now = WindowsCapturePort::describe_window(second.handle).expect("the window is described");
+    assert_ne!(
+        window_keys::live_part(saved.id.as_str()),
+        window_keys::live_part(now.id.as_str()),
+        "the new window has a handle of its own"
+    );
+    let opened = block_on(port().open(&saved, VideoCaptureConfig::default()));
+    assert!(opened.is_err(), "the saved handle still opened");
+
+    // The desktop window: another image and class, listed first.
+    // SAFETY: GetDesktopWindow has no preconditions.
+    let desktop = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow() };
+    let other = WindowsCapturePort::describe_window(desktop.0 as isize).expect("the desktop");
+    let sources = [other, now.clone()];
+    let found = window_keys::find_window_source(&sources, saved.id.as_str(), &saved.display_name)
+        .expect("the window is found again");
+    assert_eq!(found.id, now.id);
+    // Without its window open, nothing else is taken for it.
+    assert!(
+        window_keys::find_window_source(&sources[..1], saved.id.as_str(), &saved.display_name)
+            .is_none()
     );
 }
 

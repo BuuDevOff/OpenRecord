@@ -6,18 +6,26 @@
 //! area, and not one of this process's own windows. Titles are user
 //! content: they go into source descriptors and nowhere else, never into
 //! logs or errors.
+//!
+//! Each window also carries its stable identity, the file name of its
+//! process's image and its class name, which the source key keeps so that
+//! the window can be found again after a restart (ADR-0140).
 
 use std::ffi::c_void;
 
-use windows::core::BOOL;
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use openrecord_application::services::window_keys::WindowIdentity;
+use windows::core::{BOOL, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindow, IsWindowVisible, GWL_EXSTYLE, GWL_STYLE, WS_CHILD,
-    WS_EX_TOOLWINDOW,
+    EnumWindows, GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, GWL_EXSTYLE, GWL_STYLE,
+    WS_CHILD, WS_EX_TOOLWINDOW,
 };
 
 /// One top-level window.
@@ -33,6 +41,9 @@ pub(super) struct TopWindow {
     pub title: String,
     /// Size of the window's visible frame, in pixels, when known.
     pub size: Option<(u32, u32)>,
+    /// The process image's file name and the window class, which outlive
+    /// the handle.
+    pub identity: WindowIdentity,
 }
 
 /// What decides whether a window is listed.
@@ -76,18 +87,36 @@ pub(super) fn enumerate() -> Vec<TopWindow> {
         return Vec::new();
     }
     let own = std::process::id();
+    let mut images = ImageNames::default();
     handles
         .into_iter()
-        .filter_map(|handle| listed(handle, own))
+        .filter_map(|handle| listed(handle, own, &mut images))
         .collect()
+}
+
+/// Image file names by process id, read once per process during one
+/// enumeration: many windows often share a process.
+#[derive(Default)]
+struct ImageNames(Vec<(u32, String)>);
+
+impl ImageNames {
+    fn of(&mut self, process_id: u32) -> String {
+        if let Some((_, name)) = self.0.iter().find(|(id, _)| *id == process_id) {
+            return name.clone();
+        }
+        let name = image_name(process_id);
+        self.0.push((process_id, name.clone()));
+        name
+    }
 }
 
 /// The window `handle`, if a user could pick it. The facts are read from
 /// the cheapest to the dearest and the window is refused at the first
 /// that fails; the ones not read yet count as passing. The title comes
 /// last, and never for this process's own windows: reading the title of
-/// one of them sends `WM_GETTEXT` to its thread, which may be busy.
-fn listed(handle: isize, own_process: u32) -> Option<TopWindow> {
+/// one of them sends `WM_GETTEXT` to its thread, which may be busy. The
+/// identity is read only for a window that is listed.
+fn listed(handle: isize, own_process: u32, images: &mut ImageNames) -> Option<TopWindow> {
     let hwnd = hwnd(handle);
     let process_id = process_of(hwnd)?;
     // SAFETY: plain queries on a window handle; a vanished window reads as
@@ -119,11 +148,15 @@ fn listed(handle: isize, own_process: u32) -> Option<TopWindow> {
     }
     let title = title(hwnd);
     facts.has_title = !title.trim().is_empty();
-    facts.capturable().then_some(TopWindow {
+    if !facts.capturable() {
+        return None;
+    }
+    Some(TopWindow {
         handle,
         process_id,
         title,
         size,
+        identity: WindowIdentity::new(&images.of(process_id), &class_name(hwnd)),
     })
 }
 
@@ -134,11 +167,13 @@ pub(super) fn describe(handle: isize) -> Option<TopWindow> {
     if !exists(hwnd) {
         return None;
     }
+    let process_id = process_of(hwnd)?;
     Some(TopWindow {
         handle,
-        process_id: process_of(hwnd)?,
+        process_id,
         title: title(hwnd),
         size: frame_size(hwnd),
+        identity: WindowIdentity::new(&image_name(process_id), &class_name(hwnd)),
     })
 }
 
@@ -210,6 +245,54 @@ fn title(hwnd: HWND) -> String {
     let copied = unsafe { GetWindowTextW(hwnd, &mut buffer) };
     let copied = usize::try_from(copied).unwrap_or(0).min(len);
     String::from_utf16_lossy(&buffer[..copied])
+}
+
+/// The class name of `hwnd`, or an empty string when it cannot be read.
+fn class_name(hwnd: HWND) -> String {
+    // Class names hold at most 256 characters.
+    let mut buffer = [0_u16; 257];
+    // SAFETY: the buffer is writable for its whole length, which the call
+    // receives with it; a handle that names no window reads as 0.
+    let copied = unsafe { GetClassNameW(hwnd, &mut buffer) };
+    let copied = usize::try_from(copied).unwrap_or(0).min(buffer.len());
+    String::from_utf16_lossy(&buffer[..copied])
+}
+
+/// The file name (without its folder) of the image of process
+/// `process_id`, or an empty string when it cannot be read: a process of
+/// higher integrity or a protected one refuses even the limited query.
+fn image_name(process_id: u32) -> String {
+    // SAFETY: the limited query right is enough for the image name; the
+    // handle is closed below.
+    let Ok(process) =
+        (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) })
+    else {
+        return String::new();
+    };
+    let mut buffer = vec![0_u16; 1024];
+    let mut len = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+    // SAFETY: the buffer is writable for `len` characters, and `len`
+    // receives how many were written.
+    let read = unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &raw mut len,
+        )
+    };
+    // SAFETY: `process` was opened above and is closed once.
+    let _ = unsafe { CloseHandle(process) };
+    if read.is_err() {
+        return String::new();
+    }
+    let len = usize::try_from(len).unwrap_or(0).min(buffer.len());
+    file_name(&String::from_utf16_lossy(&buffer[..len])).to_owned()
+}
+
+/// The last component of a Windows path.
+fn file_name(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
 /// Size of the visible frame (without the invisible resize borders), or of
@@ -291,5 +374,27 @@ mod tests {
     fn a_handle_that_names_no_window_is_not_described() {
         assert!(describe(0).is_none());
         assert!(!still_open(0, std::process::id()));
+    }
+
+    #[test]
+    fn the_image_name_is_the_file_name_of_the_process_image() {
+        let exe = std::env::current_exe().expect("the test's own path");
+        let expected = exe.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(image_name(std::process::id()), expected);
+        // No process has id 0 that can be opened this way.
+        assert_eq!(image_name(0), "");
+        assert_eq!(file_name(r"C:\Program Files\App\app.exe"), "app.exe");
+        assert_eq!(file_name("app.exe"), "app.exe");
+    }
+
+    #[test]
+    fn the_desktop_window_is_described_with_its_class() {
+        use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
+        // SAFETY: GetDesktopWindow has no preconditions.
+        let desktop = unsafe { GetDesktopWindow() };
+        assert_eq!(class_name(desktop), "#32769");
+        let described = describe(desktop.0 as isize).expect("the desktop window exists");
+        assert_eq!(described.identity.class, "#32769");
+        assert_eq!(class_name(hwnd(0)), "");
     }
 }
