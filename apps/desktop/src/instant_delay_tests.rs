@@ -14,22 +14,27 @@ use openrecord_application::ports::instant_delay::{
     DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl,
 };
 use openrecord_application::ports::packet_store::{DelaySizing, DelayStorage};
-use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::ports::preferences::{
+    DelayPlanPreferences, DestinationDelaySetting, PreferencesStore,
+};
 use openrecord_application::ports::streaming::StreamPacket;
 use openrecord_application::ports::volume_space::{
     VolumeSpace, VolumeSpaceError, VolumeSpaceProbe,
 };
 use openrecord_application::services::delay_folder::DelayFolderService;
+use openrecord_application::services::delay_multistream::Exposure;
 use openrecord_application::services::delay_timeline::feed::FedLane;
+use openrecord_application::services::live::delay::plan::StreamedDestination;
 use openrecord_application::services::live::delay::pumps::PlannedLane;
 use openrecord_application::services::live::delay::{InstantDelay, SchedulerThreads};
 use openrecord_application::services::packet_store::hook::WriterThreads;
 use openrecord_application::services::program_output::{
     ProgramLauncher, ProgramOutputs, ProgramPipeline, ProgramRate,
 };
+use openrecord_domain::stream::delay::state::OutputState;
 use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_media_core::SystemMediaClock;
-use openrecord_storage::FsFolderCheck;
+use openrecord_storage::{FsFolderCheck, JsonPreferencesStore};
 use openrecord_ui::UiServices;
 
 use super::{compose_with, RingStorage};
@@ -287,4 +292,77 @@ fn a_delay_the_free_space_cannot_hold_is_refused_in_words_without_a_path() {
     // At Go Live the same refusal stops the start, and nothing is left.
     assert_eq!(delay.start_delayed(sizing(600), no_lane(600)), Err(refused));
     assert_eq!(folder.files(), Vec::<String>::new());
+}
+
+#[test]
+fn a_delay_plan_saved_in_the_preferences_file_reaches_go_live_and_the_readouts() {
+    let folder = Scratch::new("plan");
+    let file = folder.0.join("preferences.json");
+    let channel = openrecord_domain::ids::DestinationId::from_raw(7);
+    let delay = |seconds| StreamDelay::from_seconds(seconds).unwrap();
+    {
+        let saved = JsonPreferencesStore::open(&file).expect("the file").store;
+        saved
+            .save_delay_folder(Some(&folder.0))
+            .expect("the folder");
+        let mut plan = DelayPlanPreferences {
+            per_destination: true,
+            minimum: delay(120),
+            ..DelayPlanPreferences::DEFAULT
+        };
+        assert!(plan.set(DestinationDelaySetting {
+            destination: channel,
+            delay: delay(2),
+            below_minimum_allowed: true,
+        }));
+        saved.save_delay_plan(&plan).expect("the plan is saved");
+    }
+    // Read again from the file, as at the next launch.
+    let mut services = UiServices::in_memory();
+    services.preferences = Arc::new(JsonPreferencesStore::open(&file).expect("again").store);
+    let outputs = ProgramOutputs::new(
+        Arc::new(NoProgram),
+        Arc::new(openrecord_muxing::Muxer::default()),
+    );
+    let instant = compose_with(
+        &mut services,
+        &outputs,
+        Arc::new(SystemMediaClock::new()),
+        Arc::new(Counted::default()) as _,
+        Arc::new(Counted::default()) as _,
+    );
+    let plan = instant
+        .resolve(&[StreamedDestination {
+            destination: channel,
+            exposure: Exposure::Public,
+            relay: false,
+        }])
+        .expect("the plan resolves");
+    let lanes = vec![PlannedLane {
+        destination: channel,
+        delay: plan.of(channel).expect("planned").target,
+        lane: NoLane,
+    }];
+    instant
+        .start_delayed(sizing(2), lanes)
+        .expect("the delay starts");
+    instant.show_plan(plan);
+
+    // What the quick control reads, through the views' port.
+    let shown = services.instant_delay.as_ref().expect("an Instant Delay");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let readout = loop {
+        let readouts = shown.destinations();
+        assert_eq!(readouts.len(), 1, "{readouts:?}");
+        if readouts[0].output != OutputState::Failed {
+            break readouts[0];
+        }
+        assert!(std::time::Instant::now() < deadline, "the lane never ran");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    assert_eq!(readout.destination, channel);
+    assert_eq!(readout.target, delay(2));
+    assert_eq!(readout.below_minimum, Some(delay(120)));
+    instant.end();
+    assert_eq!(shown.destinations(), Vec::new());
 }
