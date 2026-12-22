@@ -144,3 +144,53 @@ Levels that cannot be read give the defaults. The messages no longer
 say the disk is "almost full", which a high level would make untrue:
 a refused start says free space is under the stop level and points at
 Settings, and a stop says free space fell under it.
+
+## A full write before a read sees it (2026-12-22, `TASK.md` 8.5)
+
+Another program can fill the disk faster than the 2 second reads, and
+the muxer's next write then fails on a full volume while the reserve is
+still held: the mux loop failed, the file was left without its last
+fragment and index, and the reserve stayed held until the next stop.
+
+`services::recorder_space::SpaceValve` closes that gap without a change
+to the mux loop or to any port. The composition root gives one valve to
+the launcher and the same to the recorder
+(`SpaceWatchedRecorder::with_valve`). The launcher passes each
+`RecordingOutput` it creates through `SpaceValve::back`, which wraps the
+container's sink and the journal. A write, flush or rewrite that fails
+with `StorageFull` or `QuotaExceeded` asks the monitor to give the
+reserve back (`DiskSpaceMonitor::give_back`, the session keeps
+running), is written again once, and wakes the watch thread, which
+stops the recording as on `StopWithReserve`: the muxer finishes its last
+fragment and its index in the reserve's room, the status says why it
+stopped, and the user's stop gets the file. A failed `write` wrote
+nothing (`std::io::Write`), so writing the same bytes again is safe.
+Syncs are never retried: a failed sync may have lost what it pushed.
+
+When no reserve is held (none taken, already given back, or it could not
+be removed) or the second write fails too, the error reaches the muxer
+as before: the recording ends on its own, its bytes stay as written, and
+the recovery copies the complete fragments to a new file (ADR-0025);
+nothing is truncated. A journal record is retried whole: if the failed
+write had written part of the record, the journal reads only up to that
+part, so the recovery scan reports the finished file as whole rather
+than clean, and still never changes it.
+
+Verified by `recorder_space` and `disk_space_monitor` unit tests over
+the stand-ins (the reserve given back once and the write done once, no
+reserve and a second full write, the journal, the watch stopping the
+recording and the next start holding a new reserve), and by
+`tests/tests/low_space_reserve.rs`: the Record control's recorder over a
+launcher that writes rav1e AV1 through the real mux loop and muxer, in
+fragmented MP4 and Matroska, into a temporary folder that holds a
+reserve file. Free space read under the stop level mid-recording, and a
+volume that refuses writes while the reserve file exists, both leave no
+reserve file when the pipeline is asked to stop, a muxer that finished,
+a journal with its final record, a recovery scan that finds the file
+clean and, for MP4, every sample read back; without the valve the full
+write ends the recording and the scan finds its complete fragments.
+
+Not verified: a real volume filling up (the test's volume refuses
+writes on a flag), whether deleting the reserve frees its blocks at once
+there, and the app's use: the desktop launcher does not pass its outputs
+through a valve yet.
