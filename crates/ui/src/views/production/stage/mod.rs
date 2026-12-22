@@ -24,6 +24,8 @@
 //! frame on screen was drawn from, so they move with the picture.
 
 #[cfg(test)]
+mod arrange_tests;
+#[cfg(test)]
 mod exposure_tests;
 mod gate;
 mod keys;
