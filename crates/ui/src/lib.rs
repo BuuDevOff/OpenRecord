@@ -20,6 +20,7 @@ mod backdrop;
 mod components;
 mod exposure;
 mod locale;
+pub mod media;
 mod preview_quality;
 pub mod probe;
 mod services;
@@ -28,6 +29,7 @@ mod tokens;
 mod views;
 
 pub use app::run;
+pub use media::MediaServices;
 pub use services::{
     AudioServices, Persistence, ScenePersistence, SceneServices, UiServices, UpdateServices,
 };
