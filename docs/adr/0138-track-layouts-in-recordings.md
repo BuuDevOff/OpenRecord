@@ -70,10 +70,11 @@ A 7.1 recorded track therefore refuses the recorded tracks but not a
 stream of the Master mix on its own pipeline. Where Record and Go Live
 share one pipeline (ADR-0090) the plan holds both, and both are refused.
 
-The desktop (`apps/desktop/src/sound.rs`, not changed here) validates
-the plan when it builds it and, on this error, records without sound
-with its note "the routing is not valid"; it does not yet show the
-track or the reason.
+The desktop (`apps/desktop/src/sound.rs`) validates each plan on the
+tracks its caller keeps: Record and the shared program validate every
+track, a program that only streams validates its streamed mix alone.
+On this error the desktop records without sound with its note "the
+routing is not valid"; it does not yet show the track or the reason.
 
 ### The routing service says so before Record
 
@@ -175,5 +176,9 @@ Windows 11 Pro 10.0.26300, rustc 1.100.1, ffmpeg and ffprobe 9.1 on
 - Linux and macOS: the non-Windows path of the muxing test (AAC from
   ffmpeg's encoder) was not compiled or run here.
 - Editors and players other than ffmpeg (6.1t).
-- The desktop application: it builds its plans through the code above,
-  but no test runs it with a 7.1 track.
+- The desktop's whole Record and Go Live flow with a 7.1 track: a unit
+  test (`a_recorded_track_the_encoder_refuses_leaves_go_live_alone_its_sound`)
+  checks the plans it builds (Record and the shared program refused, Go
+  Live alone keeps the Master mix), not a recording or a stream.
+- The program pipeline's refusal (`ProgramAudio::validate`) is read from
+  the code, not tested with a 7.1 track.
