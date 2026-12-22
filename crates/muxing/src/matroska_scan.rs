@@ -11,9 +11,9 @@
 //! refused.
 //!
 //! [`scan_matroska_reader`] reads the same from a file without loading
-//! it: it reads the header elements and each cluster, or each child of a
-//! cluster of unknown size, and never more than the largest element it
-//! is given.
+//! it: the header elements whole, and of the clusters only element
+//! headers, timestamps and the first bytes of each block, never a
+//! payload.
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
@@ -305,12 +305,25 @@ fn block(
     cluster_time: i64,
     simple: bool,
 ) -> Result<MatroskaBlock, ScanError> {
-    let (len, track) = vint(data, 0)?.ok_or_else(|| malformed("block cut short"))?;
-    let head = data
-        .get(len..len + 3)
+    block_head(data, base, data.len(), cluster_time, simple)
+}
+
+/// [`block`] from the first bytes `head` of a block element whose data,
+/// `len` bytes long, starts at `base`.
+fn block_head(
+    head: &[u8],
+    base: usize,
+    len: usize,
+    cluster_time: i64,
+    simple: bool,
+) -> Result<MatroskaBlock, ScanError> {
+    let (number_len, track) = vint(head, 0)?.ok_or_else(|| malformed("block cut short"))?;
+    let fields = head
+        .get(number_len..number_len + 3)
+        .filter(|_| number_len + 3 <= len)
         .ok_or_else(|| malformed("block cut short"))?;
-    let offset = i16::from_be_bytes([head[0], head[1]]);
-    let flags = head[2];
+    let offset = i16::from_be_bytes([fields[0], fields[1]]);
+    let flags = fields[2];
     if flags & 0x06 != 0 {
         return Err(malformed("laced blocks are not read"));
     }
@@ -318,7 +331,7 @@ fn block(
         track,
         time: cluster_time + i64::from(offset),
         keyframe: simple && flags & 0x80 != 0,
-        payload: base + len + 3..base + data.len(),
+        payload: base + number_len + 3..base + len,
     })
 }
 
@@ -485,11 +498,81 @@ fn read_data<R: Read + Seek>(
     Ok(data)
 }
 
+/// The block whose element data runs from `data_at` to `end`, read from
+/// its first bytes only: the track number (8 bytes at most), the time
+/// offset and the flags. The payload is not read.
+fn read_block<R: Read + Seek>(
+    input: &mut R,
+    data_at: usize,
+    end: usize,
+    cluster_time: i64,
+    simple: bool,
+) -> Result<MatroskaBlock, MatroskaReadError> {
+    let mut head = [0; 11];
+    let len = (end - data_at).min(head.len());
+    input.seek(SeekFrom::Start(data_at as u64))?;
+    input.read_exact(&mut head[..len])?;
+    Ok(block_head(
+        &head[..len],
+        data_at,
+        end - data_at,
+        cluster_time,
+        simple,
+    )?)
+}
+
+/// [`cluster_child`] on the child `element` of a cluster whose time is
+/// `time`, ending at `end`, read from `input`: a `Timestamp` is read, a
+/// block's head only, and other children not at all.
+fn read_cluster_child<R: Read + Seek>(
+    input: &mut R,
+    scan: &mut MatroskaScan,
+    element: &Header,
+    end: usize,
+    time: i64,
+    max_element: u64,
+) -> Result<i64, MatroskaReadError> {
+    match element.id {
+        TIMESTAMP => {
+            let value = read_data(input, element, end, max_element)?;
+            Ok(cluster_child(
+                scan,
+                TIMESTAMP,
+                &value,
+                element.data_at,
+                time,
+            )?)
+        }
+        SIMPLE_BLOCK => {
+            let block = read_block(input, element.data_at, end, time, true)?;
+            scan.blocks.push(block);
+            Ok(time)
+        }
+        BLOCK_GROUP => {
+            let mut at = element.data_at;
+            while at < end {
+                let child = read_header(input, at as u64, end as u64)?
+                    .ok_or_else(|| malformed("block group child cut short"))?;
+                let child_end = element_end(&child, end)
+                    .ok_or_else(|| malformed("block group child overruns its group"))?;
+                if child.id == BLOCK {
+                    let block = read_block(input, child.data_at, child_end, time, false)?;
+                    scan.blocks.push(block);
+                }
+                at = child_end;
+            }
+            Ok(time)
+        }
+        _ => Ok(time),
+    }
+}
+
 /// [`scan_matroska`] on a file read through `input`, without loading it:
-/// the header elements and every cluster are read one at a time, block
-/// payloads are given as ranges of the file, and `Cues`, `Tags` and other
-/// elements are skipped unread. No element longer than `max_element`
-/// bytes is read.
+/// the header elements are read whole, and of each cluster only the
+/// element headers, the `Timestamp` and the first bytes of each block;
+/// block payloads are given as ranges of the file and never read, and
+/// `Cues`, `Tags` and other elements are skipped unread. No element longer
+/// than `max_element` bytes is read whole.
 ///
 /// # Errors
 ///
@@ -538,12 +621,14 @@ pub fn scan_matroska_reader<R: Read + Seek>(
                 let Some(child_end) = element_end(&element, end) else {
                     break;
                 };
-                let time = if matches!(element.id, TIMESTAMP | SIMPLE_BLOCK | BLOCK_GROUP) {
-                    let value = read_data(input, &element, child_end, max_element)?;
-                    cluster_child(&mut scan, element.id, &value, element.data_at, cluster_time)?
-                } else {
-                    cluster_time
-                };
+                let time = read_cluster_child(
+                    input,
+                    &mut scan,
+                    &element,
+                    child_end,
+                    cluster_time,
+                    max_element,
+                )?;
                 open_cluster = Some(time);
                 at = child_end;
                 scan.readable_len = at;
@@ -559,7 +644,18 @@ pub fn scan_matroska_reader<R: Read + Seek>(
         let Some(stop) = element_end(&element, end) else {
             break;
         };
-        if matches!(element.id, INFO | TRACKS | CLUSTER) {
+        if element.id == CLUSTER {
+            let mut child_at = element.data_at;
+            let mut time = 0;
+            while child_at < stop {
+                let child = read_header(input, child_at as u64, stop as u64)?
+                    .ok_or_else(|| malformed("cluster child cut short"))?;
+                let child_end = element_end(&child, stop)
+                    .ok_or_else(|| malformed("cluster child overruns the cluster"))?;
+                time = read_cluster_child(input, &mut scan, &child, child_end, time, max_element)?;
+                child_at = child_end;
+            }
+        } else if matches!(element.id, INFO | TRACKS) {
             let value = read_data(input, &element, stop, max_element)?;
             level_1(&mut scan, element.id, &value, element.data_at)?;
         }

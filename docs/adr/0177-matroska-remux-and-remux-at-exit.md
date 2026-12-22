@@ -35,11 +35,15 @@ nanoseconds rather than an edit list.
    the EBML magic `1A 45 DF A3` is planned as Matroska or WebM. Anything
    else is planned as fragmented MP4. The extension is not consulted.
 2. **The file is never loaded whole.** `scan_matroska_reader` reads the
-   header elements and then one cluster at a time (or one child of a
-   cluster of unknown size). Each element is read under a 256 MiB limit,
-   and block payloads are kept as file ranges and never read. `Cues`,
-   `Tags` and other elements are skipped. The in-memory `scan_matroska`
-   is unchanged and finds the same tracks and blocks (tested).
+   header elements (`EBML`, `Info`, `Tracks`) whole, under a 256 MiB
+   limit. Of each cluster it reads only the element headers, the
+   `Timestamp` and the first 11 bytes of each block (track number, time
+   offset, flags), whether the cluster's size is known or not. Block
+   payloads are kept as file ranges and never read, and `Cues`, `Tags`
+   and other elements are skipped. A test counts the bytes read: under
+   8 KiB for a 4 MB file of 60 pictures, with sizes filled in and with
+   sizes left unknown. The in-memory `scan_matroska` is unchanged, and
+   both find the same tracks and blocks (tested).
 3. **One plan for both sources.** Each Matroska track becomes the
    `TrackConfig` the MP4 writers take: the `CodecPrivate` is the `avcC`,
    `hvcC` or `av1C` record, or the AAC `AudioSpecificConfig`. The video
@@ -102,5 +106,14 @@ nanoseconds rather than an edit list.
   in-repo reader only.
 - The exit call and the up-front sound check are not wired in the app
   yet. Their lines belong to the app-wiring and program-recorder lanes.
-- A real recording of several gigabytes has not been remuxed. The memory
-  bound comes from the reader's design and the element limit test.
+- A real recording of several gigabytes has not been remuxed. The plan
+  reads two small pieces per block (about 550,000 reads for an hour of
+  30 fps video with one AAC track). Its time was not measured, and the
+  plan does not look at the cancellation, so an exit during a plan waits
+  for it or gives up at its limit.
+- The audio gap check measures each block from the first one. It was
+  tested with exact synthetic times only. AAC times that drift slowly
+  would be refused as a gap.
+- A remuxed MKV's AAC sample entry carries a bitrate of 0, because
+  Matroska does not keep one. Only video sample entries are compared
+  with the fMP4 remux.

@@ -4,7 +4,7 @@
 //! a millisecond, Matroska's precision, with the same video sample
 //! description.
 
-use std::io::Cursor;
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -12,7 +12,7 @@ use openrecord_application::ports::encoding::{
     AudioCodec, EncodedPacket, PacketFraming, VideoCodec,
 };
 use openrecord_application::ports::muxing::{
-    AudioTrackConfig, ContainerWriter, TrackConfig, VideoTrackConfig,
+    AudioTrackConfig, ContainerWriter, SyncWrite, TrackConfig, VideoTrackConfig,
 };
 use openrecord_media_core::{ColorSpace, FrameRate, Timestamp};
 
@@ -20,6 +20,7 @@ use super::super::tests::{
     audio, audio_packet, audio_track, av1, fragmented, read, remuxed, sorted, top, ReadTrack,
 };
 use super::*;
+use crate::av1::tests::{obu, TD};
 use crate::fmp4::tests::{length_prefixed, nal_packet, nal_track, packet};
 use crate::matroska_scan::scan_matroska;
 use crate::{write_defragmented, MatroskaFlavor, MatroskaWriter};
@@ -297,7 +298,7 @@ fn codecs_classic_mp4_does_not_hold_cut_files_and_gaps_are_refused() {
 }
 
 #[test]
-fn the_reader_finds_what_the_in_memory_scan_finds_without_reading_payloads() {
+fn the_reader_finds_what_the_in_memory_scan_finds() {
     let file = av1_matroska_file();
     let in_memory = scan_matroska(&file).unwrap();
     let read = scan_matroska_reader(&mut Cursor::new(&file), 1 << 20).unwrap();
@@ -336,4 +337,92 @@ fn hevc_video_keeps_its_record_and_frame_rate() {
         &[TrackConfig::Video(track)],
         &packets,
     );
+}
+
+/// A sink that cannot rewrite, as a pipe: every size stays unknown.
+struct Pipe<'a>(&'a mut Vec<u8>);
+
+impl io::Write for Pipe<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl SyncWrite for Pipe<'_> {
+    fn sync_data(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A reader that counts the bytes read through it.
+struct Counting<'a> {
+    inner: Cursor<&'a [u8]>,
+    read: u64,
+}
+
+impl Read for Counting<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(buf)?;
+        self.read += read as u64;
+        Ok(read)
+    }
+}
+
+impl Seek for Counting<'_> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.inner.seek(to)
+    }
+}
+
+#[test]
+fn the_reader_reads_no_block_payload() {
+    // 60 pictures of 64 KiB each, in clusters of known size, and the same
+    // left with unknown sizes as on a pipe.
+    let big = |index: i64, keyframe: bool| {
+        let mut data = TD.to_vec();
+        if keyframe {
+            data.extend(obu(1, &[0xAA, 0xBB, 0xCC]));
+        }
+        data.extend(obu(6, &vec![u8::try_from(index).unwrap(); 64 << 10]));
+        EncodedPacket {
+            data: Bytes::from(data),
+            ..packet(index, keyframe)
+        }
+    };
+    let packets: Vec<(usize, EncodedPacket)> = (0..60).map(|i| (0, big(i, i % 30 == 0))).collect();
+    let sized = matroska(MatroskaFlavor::Matroska, &[av1()], &packets);
+    let mut piped = Vec::new();
+    {
+        let mut writer = MatroskaWriter::new(
+            Pipe(&mut piped),
+            MatroskaFlavor::Matroska,
+            vec![av1()],
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        for (track, packet) in &packets {
+            writer.write_packet(*track, packet).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    for file in [&sized, &piped] {
+        let mut counting = Counting {
+            inner: Cursor::new(file.as_slice()),
+            read: 0,
+        };
+        let scan = scan_matroska_reader(&mut counting, 1 << 20).unwrap();
+        assert_eq!(scan, scan_matroska(file).unwrap());
+        assert_eq!(scan.blocks.len(), 60);
+        assert!(
+            counting.read < 8 << 10,
+            "{} bytes read of a {}-byte file",
+            counting.read,
+            file.len()
+        );
+    }
 }
