@@ -8,8 +8,11 @@
 //! with its progress and a Cancel; ADR-0204), and Delete after a question
 //! that names the file.
 //!
-//! Above the list, Refresh reads the folder again and Open folder opens
-//! it in the system's file manager. The list is read when the dock opens
+//! Above the list, Refresh reads the folder again, Open folder opens
+//! it in the system's file manager and Copy name puts the folder's name
+//! on the clipboard (ADR-0206). A conversion's result is also kept in
+//! the notification centre, as it may end while the user looks
+//! elsewhere. The list is read when the dock opens
 //! and after each conversion, export or deletion; the files being
 //! recorded are listed without being read, and cannot be deleted.
 //!
@@ -47,9 +50,47 @@ use self::model::{
 };
 use super::actions::CloseDrawer;
 use crate::components::{focus_ring, ghost_button, tooltip};
+use crate::native::clipboard::copy_text;
+use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, line_height, px, radius, spacing};
+
+/// The last part of `folder`: what Copy name copies. `None` for a root
+/// or an empty path.
+fn folder_name(folder: &Path) -> Option<String> {
+    folder
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
+/// What the library and the notification centre say of a conversion of
+/// `path` (ADR-0206): the status line's sentence, and a notification
+/// unless the user cancelled it.
+fn conversion_said(
+    path: &Path,
+    result: &Result<openrecord_application::ports::remux::Remuxed, RemuxFailure>,
+) -> (String, Option<Notification>) {
+    match result {
+        Ok(remuxed) => {
+            let message = format!("Converted to {}.", name_of(&remuxed.output));
+            let notification = Notification::new(NotificationTone::Done, message.clone())
+                .with_body("The MP4 copy is next to the recording, which stays as it was.");
+            (message, Some(notification))
+        }
+        Err(RemuxFailure::Remux(RemuxError::Cancelled)) => (
+            "The conversion was cancelled; nothing was left behind.".to_owned(),
+            None,
+        ),
+        Err(failure) => {
+            let message = format!("Could not convert {}: {failure}", name_of(path));
+            let notification = Notification::new(NotificationTone::Failure, message.clone())
+                .with_body("The recording stays as it was.")
+                .with_details(failure.to_string());
+            (message, Some(notification))
+        }
+    }
+}
 
 /// The Tab stops of one row.
 struct RowStops {
@@ -78,6 +119,7 @@ const PROGRESS_POLL: Duration = Duration::from_millis(100);
 struct Stops {
     refresh: FocusHandle,
     open_folder: FocusHandle,
+    copy_folder: FocusHandle,
     /// One set per row, by the row's place in the list.
     rows: Vec<RowStops>,
     /// The question's Keep, then Delete.
@@ -91,6 +133,7 @@ impl Stops {
         Self {
             refresh: stop(),
             open_folder: stop(),
+            copy_folder: stop(),
             rows: Vec::new(),
             keep: stop(),
             confirm: stop(),
@@ -220,6 +263,13 @@ impl LibraryView {
         opener.open_folder(folder, cx);
     }
 
+    /// Put the name of the folder listed on the clipboard (ADR-0206).
+    fn copy_folder_name(&self, cx: &mut App) {
+        if let Some(name) = self.model.folder.as_deref().and_then(folder_name) {
+            copy_text(name, cx);
+        }
+    }
+
     /// Show `path` in its folder.
     fn show(path: &Path, cx: &App) {
         let opener = Arc::clone(&cx.global::<UiServices>().media.opener);
@@ -241,18 +291,15 @@ impl LibraryView {
             let message = cx
                 .background_executor()
                 .spawn(async move {
-                    match remux.remux(&path, Container::Mp4, &token) {
-                        Ok(remuxed) => format!("Converted to {}.", name_of(&remuxed.output)),
-                        Err(RemuxFailure::Remux(RemuxError::Cancelled)) => {
-                            "The conversion was cancelled; nothing was left behind.".to_owned()
-                        }
-                        Err(failure) => {
-                            format!("Could not convert {}: {failure}", name_of(&path))
-                        }
-                    }
+                    let result = remux.remux(&path, Container::Mp4, &token);
+                    conversion_said(&path, &result)
                 })
                 .await;
+            let (message, notification) = message;
             this.update(cx, |view, cx| {
+                if let Some(notification) = notification {
+                    notifications::post(notification, cx);
+                }
                 view.canceller = None;
                 view.model.finish(message);
                 view.reload(cx);
@@ -504,6 +551,27 @@ impl LibraryView {
             |view, _, cx| view.open_folder(cx),
         )
         .debug_selector(|| "library-open-folder".to_owned());
+        let named = self.model.folder.as_deref().and_then(folder_name).is_some();
+        let copy = Self::action(
+            Action {
+                id: "library-copy-folder".into(),
+                label: "Copy name",
+                name: Some("Copy the recordings folder's name".into()),
+                allowed: if named {
+                    Allowed::Yes
+                } else {
+                    Allowed::No(model::NO_FOLDER_YET)
+                },
+                focus: &self.stops.copy_folder,
+                tip: "library-copy-folder-tip".into(),
+                description: Some("Puts the recordings folder's name on the clipboard."),
+            },
+            palette,
+            window,
+            cx,
+            |view, _, cx| view.copy_folder_name(cx),
+        )
+        .debug_selector(|| "library-copy-folder".to_owned());
         div()
             .flex()
             .flex_none()
@@ -511,6 +579,7 @@ impl LibraryView {
             .gap(px(spacing::XS))
             .child(refresh)
             .child(open)
+            .child(copy)
     }
 
     /// One recording: its name, its details, where it stands, its

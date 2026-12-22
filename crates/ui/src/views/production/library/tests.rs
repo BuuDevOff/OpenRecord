@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{Entity, Modifiers, VisualTestContext};
+use gpui::{AppContext as _, Entity, Modifiers, VisualTestContext};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::services::recording_library::LibraryState;
@@ -16,6 +16,7 @@ use super::model::{
 };
 use super::LibraryView;
 use crate::media::MediaServices;
+use crate::native::notifications::{NotificationTone, Notifications};
 use crate::views::production::actions::LIBRARY;
 use crate::views::production::media_fakes::{
     entry, file, folder, frames, open, press, FakeFiles, FakeLister, FakeOpener, FakeRecorder,
@@ -23,6 +24,8 @@ use crate::views::production::media_fakes::{
 };
 use crate::views::production::surfaces::Drawer;
 use crate::views::production::ProductionView;
+use openrecord_application::ports::remux::RemuxError;
+use openrecord_application::services::remux::RemuxFailure;
 
 /// Two recordings: a finished fragmented MP4, then an older Matroska.
 fn two() -> Arc<FakeLister> {
@@ -218,6 +221,62 @@ fn convert_copies_the_recording_and_reads_the_folder_again() {
 }
 
 #[test]
+fn copy_name_puts_the_folder_s_name_on_the_clipboard() {
+    let (media, _ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    click(&mut cx, "library-copy-folder");
+    let held = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(
+        held.as_deref(),
+        Some("Open Record"),
+        "the name, not the path"
+    );
+}
+
+#[test]
+fn a_conversion_is_kept_in_the_notification_centre() {
+    let (media, _ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    let centre = cx.update(|_, cx| cx.new(|cx| Notifications::new(None, cx)));
+    open_library(&view, &mut cx);
+    click(&mut cx, "library-convert-0");
+    let titles: Vec<String> = centre.read_with(&cx, |centre, _| {
+        centre
+            .centre()
+            .all()
+            .map(|posted| posted.notification.title.to_string())
+            .collect()
+    });
+    assert_eq!(titles, ["Converted to Clip.remuxed.mp4."]);
+}
+
+#[test]
+fn a_cancelled_conversion_is_not_notified_and_a_failed_one_is_with_its_reason() {
+    let cancelled = super::conversion_said(
+        &file("Clip.mp4"),
+        &Err(RemuxFailure::Remux(RemuxError::Cancelled)),
+    );
+    assert_eq!(cancelled.1, None);
+    let failed = super::conversion_said(
+        &file("Clip.mp4"),
+        &Err(RemuxFailure::Remux(RemuxError::Full)),
+    );
+    let notification = failed.1.expect("a notification");
+    assert_eq!(notification.tone, NotificationTone::Failure);
+    assert_eq!(notification.title.as_ref(), failed.0);
+    assert_eq!(
+        notification.details.as_deref(),
+        Some(RemuxError::Full.to_string().as_str())
+    );
+    assert_eq!(
+        super::folder_name(&folder()).as_deref(),
+        Some("Open Record")
+    );
+    assert_eq!(super::folder_name(std::path::Path::new("")), None);
+}
+
+#[test]
 fn convert_and_delete_without_their_ports_are_disabled_and_say_why() {
     let lister = two();
     let opener = Arc::new(FakeOpener::default());
@@ -336,8 +395,9 @@ fn tab_walks_every_control_of_the_library_in_order() {
     open_library(&view, &mut cx);
     let library = library(&view, &mut cx);
     focus(&library, &mut cx, |library| &library.stops.refresh);
-    let order: [fn(&LibraryView) -> &gpui::FocusHandle; 8] = [
+    let order: [fn(&LibraryView) -> &gpui::FocusHandle; 9] = [
         |library| &library.stops.open_folder,
+        |library| &library.stops.copy_folder,
         |library| &library.stops.rows[0].show,
         |library| &library.stops.rows[0].convert,
         |library| &library.stops.rows[0].stems,
