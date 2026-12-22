@@ -14,6 +14,17 @@ use openrecord_domain::ids::CanvasId;
 use super::super::program_record::canvases::{Beside, CanvasRecording};
 use super::*;
 
+/// Wait until the recording at `path` holds bytes. The muxers write
+/// nothing before the first picture, which a busy machine may encode long
+/// after the recording's clock started.
+fn wait_for_a_picture(path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while std::fs::metadata(path).map_or(0, |file| file.len()) == 0 {
+        assert!(Instant::now() < deadline, "nothing was recorded");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// The Mobile canvas's pipeline, beside the program's PC canvas.
 struct MobileBeside {
     program: Arc<TestProgram>,
@@ -87,7 +98,7 @@ fn the_mobile_canvas_records_on_its_own_pipeline_and_the_pc_canvas_on_the_progra
     assert_eq!(beside.program.launches.load(Ordering::SeqCst), 1);
     assert_eq!(rig.program.launches.load(Ordering::SeqCst), 0);
     assert!(beside.outputs.is_recording() && !rig.outputs.is_recording());
-    std::thread::sleep(Duration::from_millis(900));
+    wait_for_a_picture(&path);
     let file = run.stop().expect("it stops");
     assert!(file.complete && file.frames > 0, "{file:?}");
     let data = std::fs::read(&path).unwrap();
@@ -164,11 +175,7 @@ fn a_recording_of_a_canvas_beside_the_program_carries_the_time_it_was_opened() {
     let run = recorder
         .launch_in(&path, RecordingContainer::Matroska)
         .expect("the Mobile canvas records");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while run.recorded() < Duration::from_millis(300) {
-        assert!(Instant::now() < deadline, "nothing was recorded");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    wait_for_a_picture(&path);
     run.stop().expect("it stops");
     let after = SystemTime::now() + Duration::from_secs(1);
     let created = openrecord_muxing::scan_matroska(&std::fs::read(&path).unwrap())
@@ -207,11 +214,6 @@ fn both_canvases_chosen_record_two_files_from_one_start() {
     assert!(beside.outputs.is_recording(), "the Mobile canvas beside it");
     assert_eq!(program.launches.load(Ordering::SeqCst), 1);
     assert_eq!(beside.program.launches.load(Ordering::SeqCst), 1);
-    std::thread::sleep(Duration::from_millis(900));
-    let stopped = recorder.stop().expect("both stop");
-    assert_eq!(stopped.path, first);
-    assert!(!outputs.is_recording() && !beside.outputs.is_recording());
-
     let folder = scratch.0.join("Open Record");
     let mut recordings: Vec<PathBuf> = std::fs::read_dir(&folder)
         .unwrap()
@@ -223,6 +225,13 @@ fn both_canvases_chosen_record_two_files_from_one_start() {
         .collect();
     recordings.sort();
     assert_eq!(recordings.len(), 2, "{recordings:?}");
+    for path in &recordings {
+        wait_for_a_picture(path);
+    }
+    let stopped = recorder.stop().expect("both stop");
+    assert_eq!(stopped.path, first);
+    assert!(!outputs.is_recording() && !beside.outputs.is_recording());
+
     for path in &recordings {
         let data = std::fs::read(path).unwrap();
         assert!(
