@@ -24,11 +24,13 @@ use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::{Destination, Protocol};
 
 use super::*;
+use crate::audio_buffers::AUDIO_BUFFERS_FILE;
 use crate::audio_routing::AUDIO_ROUTING_FILE;
 use crate::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE, SCENE_COLLECTIONS_DIR};
 use crate::scenes::JsonSceneLibrary;
 use crate::studio_state::STUDIO_STATE_FILE;
 use crate::test_support::TempDir;
+use crate::upload_settings::UPLOAD_SETTINGS_FILE;
 use crate::workspace::{JsonWorkspaceStore, WORKSPACE_FILE};
 use crate::{
     JsonAudioRoutingRepository, JsonDestinationRepository, JsonPreferencesStore,
@@ -293,10 +295,10 @@ fn archives_that_cannot_be_imported_are_refused_with_a_clear_message() {
         "This file is not an Open Record settings archive."
     );
 
-    let newer = edited(&to, |value| value["version"] = 2.into());
+    let newer = edited(&to, |value| value["version"] = 3.into());
     assert_eq!(
         refused(&newer).to_string(),
-        "This archive was made by a newer Open Record (format 2; this build reads format 1). \
+        "This archive was made by a newer Open Record (format 3; this build reads format 2). \
          Update Open Record to import it."
     );
 
@@ -358,8 +360,8 @@ fn archives_that_cannot_be_imported_are_refused_with_a_clear_message() {
     assert_eq!(
         archive.schedule(&PendingSettings::Import { from: newer }),
         Err(SettingsArchiveError::NewerArchive {
-            found: 2,
-            supported: 1
+            found: 3,
+            supported: 2
         })
     );
     assert_eq!(archive.scheduled(), Ok(None));
@@ -523,7 +525,7 @@ fn a_reset_of_the_channels_forgets_the_relay_and_its_key() {
         RelaySettings, UploadSettings, UploadSettingsStore, RELAY_CREDENTIAL,
     };
 
-    use crate::upload_settings::{JsonUploadSettingsStore, UPLOAD_SETTINGS_FILE};
+    use crate::upload_settings::JsonUploadSettingsStore;
 
     let rig = Rig::new("archive-reset-relay");
     seed(&rig.config);
@@ -762,6 +764,199 @@ fn a_saved_studio_mode_goes_aside_with_the_scenes_it_names() {
         .unwrap();
     apply_pending(&rig.config, &no_secrets).unwrap();
     assert!(studio.exists());
+}
+
+/// Save the files kept with the scene collections, the routing and the
+/// destinations in `dir`, the relay being the one at `relay`.
+fn seed_companions(dir: &Path, relay: &str) {
+    use openrecord_application::ports::audio::BufferSize;
+    use openrecord_application::ports::audio_device_settings::buffer_sizes::{
+        BufferSizeStore, ChosenBufferSizes,
+    };
+    use openrecord_application::ports::audio_engine::SourceKey;
+    use openrecord_application::ports::live::upload::{
+        RelaySettings, UploadSettings, UploadSettingsStore,
+    };
+
+    fs::write(
+        dir.join(STUDIO_STATE_FILE),
+        STUDIO_FIXTURE.replace("KEY", "collection-000001"),
+    )
+    .unwrap();
+    let sizes = ChosenBufferSizes::from([(
+        SourceKey(3),
+        BufferSize {
+            frames: 144,
+            sample_rate: 48_000,
+        },
+    )]);
+    crate::audio_buffers::JsonBufferSizeStore::new(dir.join(AUDIO_BUFFERS_FILE))
+        .save(&sizes)
+        .unwrap();
+    let upload = UploadSettings {
+        upload_kbps: Some(20_000),
+        relay: Some(RelaySettings {
+            enabled: true,
+            url: relay.into(),
+        }),
+    };
+    crate::upload_settings::JsonUploadSettingsStore::open(dir.join(UPLOAD_SETTINGS_FILE))
+        .unwrap()
+        .store
+        .save(&upload)
+        .unwrap();
+}
+
+/// The format documented in `studio_state.rs`.
+const STUDIO_FIXTURE: &str = r#"{
+  "format": "openrecord.studio", "version": 1, "collection": "KEY", "enabled": true,
+  "pc": { "program": 3, "preview": 4, "transition": { "kind": "fade", "duration_ms": 300 } },
+  "mobile": { "program": 3, "preview": null, "transition": { "kind": "cut", "duration_ms": 0 } }
+}"#;
+
+const COMPANION_FILES: [&str; 3] = [STUDIO_STATE_FILE, AUDIO_BUFFERS_FILE, UPLOAD_SETTINGS_FILE];
+const RELAY: &str = "rtmps://relay.example/live";
+
+#[test]
+fn the_files_kept_with_a_kind_travel_with_it() {
+    let source = Rig::new("archive-companions-source");
+    seed(&source.config);
+    seed_companions(&source.config, RELAY);
+    let to = source.out.join("settings.json");
+    let report = source.archive().export(&to).unwrap();
+    assert_eq!(report.files, SettingsFile::ALL);
+    let archive: serde_json::Value = serde_json::from_slice(&fs::read(&to).unwrap()).unwrap();
+    assert_eq!(archive["version"], 2, "older builds do not know the files");
+
+    let rig = Rig::new("archive-companions");
+    let archive = rig.archive();
+    assert_eq!(archive.check_import(&to).unwrap().version, 2);
+    archive
+        .schedule(&PendingSettings::Import { from: to })
+        .unwrap();
+    apply_pending(&rig.config, &no_secrets).unwrap();
+    assert_eq!(settings_files(&rig.config), settings_files(&source.config));
+
+    // And a reset takes them away again, keeping copies.
+    archive
+        .schedule(&PendingSettings::Reset(SettingsFile::ALL.to_vec()))
+        .unwrap();
+    let applied = apply_pending(&rig.config, &no_secrets).unwrap().unwrap();
+    assert_eq!(settings_files(&rig.config), BTreeMap::new());
+    for name in COMPANION_FILES {
+        let kept = |copy: &PathBuf| {
+            let copy = copy.file_name().unwrap().to_string_lossy();
+            copy.starts_with(&format!("{name}.reset-"))
+        };
+        assert_eq!(applied.copies.iter().filter(|copy| kept(copy)).count(), 1);
+    }
+}
+
+#[test]
+fn an_archive_without_them_is_one_older_builds_read() {
+    let rig = Rig::new("archive-version-1");
+    let to = exported(&rig);
+    let archive: serde_json::Value = serde_json::from_slice(&fs::read(&to).unwrap()).unwrap();
+    assert_eq!(archive["version"], 1);
+    assert_eq!(rig.archive().check_import(&to).unwrap().version, 1);
+}
+
+#[test]
+fn a_damaged_companion_never_costs_the_settings_it_is_kept_with() {
+    let rig = Rig::new("archive-companion-damaged");
+    seed(&rig.config);
+    seed_companions(&rig.config, RELAY);
+    for name in COMPANION_FILES {
+        fs::write(rig.config.join(name), [0xff, 0xfe]).unwrap();
+    }
+    fs::write(rig.config.join(STUDIO_STATE_FILE), "{ not json").unwrap();
+    let to = rig.out.join("settings.json");
+    let report = rig.archive().export(&to).unwrap();
+    assert_eq!(report.files, SettingsFile::ALL);
+    assert_eq!(report.left_out, []);
+    let names: Vec<String> = decode_archive(&fs::read(&to).unwrap())
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert!(
+        COMPANION_FILES
+            .iter()
+            .all(|name| !names.iter().any(|n| n == name)),
+        "{names:?}"
+    );
+
+    // One in an archive is refused, and so is one without its settings.
+    let damaged = edited(&to, |value| {
+        value["files"][STUDIO_STATE_FILE] = "{ not json".into();
+    });
+    assert_eq!(
+        rig.archive().check_import(&damaged),
+        Err(SettingsArchiveError::DamagedFile(
+            SettingsFile::SceneCollections
+        ))
+    );
+    let alone = edited(&to, |value| {
+        value["files"] = serde_json::json!({
+            UPLOAD_SETTINGS_FILE: "{ \"format\": \"openrecord.upload\", \"version\": 1 }",
+        });
+    });
+    assert_eq!(
+        rig.archive().check_import(&alone),
+        Err(SettingsArchiveError::Damaged)
+    );
+}
+
+/// The relay's key saved here serves an imported relay only when it is the
+/// same one: an archive cannot send it to a server of its own.
+#[test]
+fn an_imported_relay_never_gets_the_key_of_another() {
+    use openrecord_application::ports::live::upload::RELAY_CREDENTIAL;
+
+    for (imported, kept) in [(RELAY, true), ("rtmps://elsewhere.example/live", false)] {
+        let rig = Rig::new("archive-relay-key");
+        seed(&rig.config);
+        seed_companions(&rig.config, imported);
+        let to = rig.out.join("settings.json");
+        rig.archive().export(&to).unwrap();
+        seed_companions(&rig.config, RELAY);
+        let secrets = Arc::new(InMemoryCredentialStore::default());
+        for stored in [key(7), RELAY_CREDENTIAL] {
+            secrets.store(stored, &Secret::new("a-key")).unwrap();
+        }
+        rig.archive()
+            .schedule(&PendingSettings::Import { from: to })
+            .unwrap();
+        let store = Arc::clone(&secrets);
+        let secrets_of = |_: &str| -> Arc<dyn CredentialStore> { store.clone() };
+        apply_pending(&rig.config, &secrets_of).unwrap();
+        assert_eq!(
+            secrets.load(RELAY_CREDENTIAL).unwrap().is_some(),
+            kept,
+            "{imported}"
+        );
+        // The channels did not change, so they keep theirs.
+        assert!(secrets.load(key(7)).unwrap().is_some());
+    }
+}
+
+#[test]
+fn an_imported_channel_list_without_a_relay_leaves_the_saved_one() {
+    let rig = Rig::new("archive-relay-stays");
+    let to = exported(&rig);
+    seed_companions(&rig.config, RELAY);
+    let upload = fs::read(rig.config.join(UPLOAD_SETTINGS_FILE)).unwrap();
+    rig.archive()
+        .schedule(&PendingSettings::Import { from: to })
+        .unwrap();
+    apply_pending(&rig.config, &no_secrets).unwrap();
+    assert_eq!(
+        fs::read(rig.config.join(UPLOAD_SETTINGS_FILE)).unwrap(),
+        upload
+    );
+    // The studio mode and the buffer sizes named what the import replaced.
+    assert!(!rig.config.join(STUDIO_STATE_FILE).exists());
+    assert!(!rig.config.join(AUDIO_BUFFERS_FILE).exists());
 }
 
 #[test]

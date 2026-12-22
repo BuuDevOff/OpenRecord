@@ -230,6 +230,11 @@ fn decode(bytes: &[u8]) -> Result<UploadSettings, Unread> {
     Ok(settings)
 }
 
+/// The relay's URL in the upload settings file `bytes`, if they hold one.
+pub(crate) fn relay_url(bytes: &[u8]) -> Option<String> {
+    decode(bytes).ok()?.relay.map(|relay| relay.url)
+}
+
 /// Serialise the settings: pretty-printed, with a final newline.
 fn encode(settings: &UploadSettings) -> serde_json::Result<Vec<u8>> {
     let file = File {

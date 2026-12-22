@@ -133,6 +133,24 @@ folders.
 - The section's text is English; it moves onto the catalog (ADR-0118)
   with the rest of the Advanced page.
 
+- **Amended 2026-12-22: the files kept with another kind's.** An archive
+  also holds `studio.json` with the scene collections, whose scenes it
+  names (ADR-0273), `audio-buffers.json` with the audio routing, whose
+  inputs it names (ADR-0285), and `upload.json` with the destinations,
+  whose streams its relay forwards (ADR-0179). Each goes where its kind
+  goes, on export, import and reset, without a kind of its own in the
+  pages. One this build cannot read is left out of an export without
+  costing the settings it is kept with, as the app starts without it; in
+  an archive it is refused like any damaged file, and so is one without
+  its settings. An imported destination list without `upload.json`
+  leaves the saved one.
+  - The relay's key saved on this computer serves an imported relay only
+    when its URL is the one saved here; otherwise it is deleted, or, when
+    the store refuses, the imported list gets a new profile, as for the
+    channels' keys.
+  - An archive with one of these files is format version 2, which older
+    builds refuse by name; without any it is still written as version 1.
+
 ## Evidence
 
 - `cargo test -p openrecord-storage settings_archive`: export byte for

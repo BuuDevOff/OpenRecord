@@ -70,7 +70,9 @@ atomically, so a crash leaves the old or the new contents.
 | `scenes.json` | The single scene file of older versions | As above | Left as it was after it is copied into `scene-collections/` once; Open Record does not delete it | Yes, while it exists |
 | `audio-routing.json` | Inputs, buses, tracks, effects, monitoring | Names the user gave to inputs; audio device identifiers and device name hints; executable names of captured applications; paths of audio files | Changed or reset | Yes |
 | `destinations.json` | Destinations: platform, channel name, protocol, server URL, on or off; a profile identifier | Channel names; a server URL, and any key the user pasted into it | Changed or reset | Yes |
-| `upload.json` | The upload the user entered and the relay's URL | The relay URL | Changed or reset | No |
+| `upload.json` | The upload the user entered and the relay's URL | The relay URL | Changed, or reset with the destinations | Yes, with the destinations |
+| `studio.json` | Studio mode: on or off, the scene and the transition of each canvas, by number | None | Changed, or reset with the scene collections | Yes, with the scene collections |
+| `audio-buffers.json` | The buffer size chosen for each audio input, by number | None | Changed, or reset with the audio routing | Yes, with the audio routing |
 | `oauth-providers.json` | The owner's platform registrations (client identifier, possibly a client secret) | None about the user | Written and removed by hand; Open Record only reads it | No |
 | `pending-settings.json` | An import or reset waiting for the next start | As the files it holds | Applied and removed at the next start | No |
 | `<file>.corrupt-<seconds>`, `<file>.import-<seconds>`, `<file>.reset-<seconds>` | A damaged file moved aside, or the copy kept before an import or a reset | As the file it copies | Never deleted by Open Record: they are the user's backup | No |

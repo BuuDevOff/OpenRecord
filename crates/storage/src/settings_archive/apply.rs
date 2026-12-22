@@ -4,10 +4,13 @@
 //! `<file>.import-<unix seconds>[-n]` or `<file>.reset-<unix seconds>[-n]`
 //! beside it: that copy is the backup, never deleted by Open Record. Then
 //! an import writes its files atomically, a reset leaves the folder empty
-//! of that kind so the defaults apply. The saved studio mode names scenes
-//! by collection key and scene identifier (ADR-0273), which other scene
-//! collections use again: it is moved aside with them. The request file is removed last,
-//! so a start cut short part way applies it again at the next start, which
+//! of that kind so the defaults apply. The file kept with a kind goes
+//! aside with it even when the import brings none: the saved studio mode
+//! names scenes by collection key and scene identifier (ADR-0273), which
+//! other scene collections use again, and the audio buffer sizes name
+//! inputs the same way (ADR-0285). Only the upload settings stay when an
+//! imported destination list comes without any. The request file is
+//! removed last, so a start cut short part way applies it again at the next start, which
 //! ends in the same files.
 
 use std::collections::BTreeMap;
@@ -25,7 +28,7 @@ use openrecord_domain::ids::DestinationId;
 use thiserror::Error;
 use tracing::{info, warn};
 
-use super::entries::{names_in, path_of, read_capped, Entry, MAX_FILE_BYTES};
+use super::entries::{companion_in, names_in, path_of, read_capped, Entry, MAX_FILE_BYTES};
 use super::format::{decode_pending, Pending, PendingProblem, MAX_PENDING_BYTES};
 use super::pairing::unpaired;
 use super::PENDING_SETTINGS_FILE;
@@ -33,10 +36,9 @@ use crate::atomic::{
     create_private_dir_all, parent_dir, sibling, sync_dir_best_effort, write_atomic,
 };
 use crate::claim::{set_aside, unix_seconds};
-use crate::destinations::{under_new_profile, JsonDestinationRepository};
+use crate::destinations::{read_list, under_new_profile, JsonDestinationRepository};
 use crate::paths::DESTINATIONS_FILE;
-use crate::studio_state::STUDIO_STATE_FILE;
-use crate::upload_settings::UPLOAD_SETTINGS_FILE;
+use crate::upload_settings::{relay_url, UPLOAD_SETTINGS_FILE};
 
 /// The credential store of a destination list, from its profile
 /// identifier. The composition root passes the system store's.
@@ -135,15 +137,21 @@ fn import(
     }
     let mut copies = Vec::new();
     for (kind, entries) in &by_kind {
-        let keys_apart = *kind != SettingsFile::Destinations
-            || entries.iter().try_fold(true, |apart, entry| {
-                part_secrets(dir, entry, secrets).map(|parted| apart && parted)
-            })?;
-        copies.extend(move_kind_aside(dir, *kind, "import", seconds)?);
+        let named = |name: &str| entries.iter().copied().find(|entry| entry.name == name);
+        let upload = named(UPLOAD_SETTINGS_FILE);
+        let keys_apart = match named(DESTINATIONS_FILE) {
+            Some(list) => {
+                let channels = part_secrets(dir, list, secrets)?;
+                channels & part_relay(dir, list, upload, secrets)?
+            }
+            None => true,
+        };
+        let companion = *kind != SettingsFile::Destinations || upload.is_some();
+        copies.extend(move_aside_all(dir, *kind, companion, "import", seconds)?);
         for entry in entries {
             let path = path_of(dir, &entry.name);
             create_private_dir_all(parent_dir(&path))?;
-            if keys_apart {
+            if keys_apart || entry.name != DESTINATIONS_FILE {
                 write_atomic(&path, entry.text.as_bytes())?;
             } else {
                 write_atomic(&path, &under_new_profile(entry.text.as_bytes())?)?;
@@ -168,15 +176,11 @@ fn reset(
     let mut secrets_left = 0;
     for &kind in files {
         if kind == SettingsFile::Destinations {
-            secrets_left += forget_secrets(&dir.join(DESTINATIONS_FILE), secrets);
             // The relay goes with the channels it forwards to (ADR-0179):
-            // its key above, its URL and the entered upload here.
-            let upload = dir.join(UPLOAD_SETTINGS_FILE);
-            if fs::symlink_metadata(&upload).is_ok() {
-                copies.push(move_aside(&upload, "reset", seconds)?);
-            }
+            // its key here, its URL and the entered upload below.
+            secrets_left += forget_secrets(&dir.join(DESTINATIONS_FILE), secrets);
         }
-        copies.extend(move_kind_aside(dir, kind, "reset", seconds)?);
+        copies.extend(move_aside_all(dir, kind, true, "reset", seconds)?);
     }
     if secrets_left > 0 {
         warn!(
@@ -216,6 +220,40 @@ fn part_secrets(dir: &Path, imported: &Entry, secrets: SecretsOf<'_>) -> io::Res
     Ok(left == 0)
 }
 
+/// Delete the relay's key saved with the destination list of `dir` when
+/// the settings `upload` imported with `list` name another relay: an
+/// archive is a file anyone can edit, and must not send a saved key to a
+/// server of its own. Whether no such key is left.
+fn part_relay(
+    dir: &Path,
+    list: &Entry,
+    upload: Option<&Entry>,
+    secrets: SecretsOf<'_>,
+) -> io::Result<bool> {
+    let Some(upload) = upload else {
+        // The saved relay stays, with its key.
+        return Ok(true);
+    };
+    let saved = read_capped(&dir.join(DESTINATIONS_FILE), MAX_FILE_BYTES)?;
+    let profile = |bytes: &[u8]| read_list(bytes).map(|(profile, _)| profile);
+    let Some(profile) = saved
+        .and_then(|saved| profile(&saved))
+        .filter(|saved| profile(list.text.as_bytes()).as_ref() == Some(saved))
+    else {
+        // The keys of two profiles never meet.
+        return Ok(true);
+    };
+    let here = read_capped(&dir.join(UPLOAD_SETTINGS_FILE), MAX_FILE_BYTES)?;
+    if here.and_then(|bytes| relay_url(&bytes)) == relay_url(upload.text.as_bytes()) {
+        return Ok(true);
+    }
+    let gone = secrets(&profile).delete(RELAY_CREDENTIAL).is_ok();
+    if !gone {
+        warn!("the saved relay's key stays in the credential store; the imported settings do not use it");
+    }
+    Ok(gone)
+}
+
 /// Delete every secret of the destinations `ids` from `store`; the number
 /// that could not be deleted.
 fn delete_secrets(store: &dyn CredentialStore, ids: &[DestinationId]) -> usize {
@@ -251,20 +289,20 @@ fn forget_secrets(path: &Path, secrets: SecretsOf<'_>) -> usize {
     left
 }
 
-/// Move every file of `kind` in `dir`, and the studio mode saved with the
-/// scene collections, to a free `.<label>-<seconds>[-n]` name beside it;
-/// the names they went to.
-pub(super) fn move_kind_aside(
+/// Move every file of `kind` in `dir`, and with `companion` the file kept
+/// with them, to a free `.<label>-<seconds>[-n]` name beside it; the names
+/// they went to.
+fn move_aside_all(
     dir: &Path,
     kind: SettingsFile,
+    companion: bool,
     label: &str,
     seconds: u64,
 ) -> io::Result<Vec<PathBuf>> {
     let mut moved = Vec::new();
-    if kind == SettingsFile::SceneCollections {
-        let studio = dir.join(STUDIO_STATE_FILE);
-        if fs::symlink_metadata(&studio).is_ok() {
-            moved.push(move_aside(&studio, label, seconds)?);
+    if companion {
+        if let Some(name) = companion_in(dir, kind)? {
+            moved.push(move_aside(&dir.join(name), label, seconds)?);
         }
     }
     for name in names_in(dir, kind)? {

@@ -12,8 +12,9 @@ file they replace is kept beside it as a copy.
 
 - **Export settings…** writes one file (named
   `open-record-settings.json` by default) holding your preferences, the
-  Production layout, your scenes and scene collections, the audio
-  routing and your destinations.
+  Production layout, your scenes and scene collections with studio mode,
+  the audio routing with the buffer sizes, and your destinations with
+  the upload speed and the relay.
 - **Import settings…** reads such a file and says what it would do:
   which of your settings it replaces (kept as copies), which it adds and
   which it leaves as they are. After you confirm, the import waits for

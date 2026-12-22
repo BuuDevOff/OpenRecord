@@ -14,15 +14,19 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use openrecord_application::ports::audio_device_settings::buffer_sizes::BufferSizeStore;
 use openrecord_application::ports::destinations::DestinationRepository;
 use openrecord_application::ports::settings_archive::{SettingsArchiveError, SettingsFile};
 
-use super::entries::{is_collection_key, is_current_file, path_of, Entry};
+use super::entries::{is_collection_key, is_companion, is_current_file, path_of, Entry};
 use crate::atomic::{create_private_dir_all, parent_dir};
+use crate::audio_buffers::{JsonBufferSizeStore, AUDIO_BUFFERS_FILE};
 use crate::audio_routing::{AudioRoutingFileError, JsonAudioRoutingRepository};
 use crate::destinations::{DestinationFileError, JsonDestinationRepository};
 use crate::preferences::{JsonPreferencesStore, PreferencesFileError};
 use crate::scenes::{JsonSceneFiles, JsonSceneRepository, SceneFileError};
+use crate::studio_state::{JsonStudioStateStore, STUDIO_STATE_FILE};
+use crate::upload_settings::{JsonUploadSettingsStore, UPLOAD_SETTINGS_FILE};
 use crate::workspace::{JsonWorkspaceStore, Unread};
 
 /// Makes scratch folder names unique within the process.
@@ -80,6 +84,20 @@ impl Drop for Scratch {
     }
 }
 
+/// Whether the store of the companion `name` reads the file at `path`.
+fn companion_reads(name: &str, path: &Path) -> bool {
+    match name {
+        STUDIO_STATE_FILE => {
+            JsonStudioStateStore::open(path).is_ok_and(|opened| opened.unread.is_none())
+        }
+        AUDIO_BUFFERS_FILE => JsonBufferSizeStore::new(path).load().is_ok(),
+        UPLOAD_SETTINGS_FILE => {
+            JsonUploadSettingsStore::open(path).is_ok_and(|opened| opened.unread.is_none())
+        }
+        _ => false,
+    }
+}
+
 /// Check the files of `kind` with their own reader, in a scratch folder
 /// under `scratch_root`. Returns the number of destinations they hold
 /// (zero for the other kinds).
@@ -101,6 +119,12 @@ pub(super) fn check_kind(
     let newer = SettingsArchiveError::NewerFile(kind);
     let mut destinations = 0;
     for (entry, path) in &paths {
+        if is_companion(&entry.name) {
+            if !companion_reads(&entry.name, path) {
+                return Err(damaged);
+            }
+            continue;
+        }
         match kind {
             SettingsFile::Preferences => match JsonPreferencesStore::open(path) {
                 Ok(opened) if opened.set_aside.is_none() => {}

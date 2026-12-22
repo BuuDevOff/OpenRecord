@@ -6,7 +6,9 @@
 //!
 //! - **What is in an archive**: `preferences.json`, `workspace.json`,
 //!   `scenes.json`, the `scene-collections` folder, `audio-routing.json`
-//!   and `destinations.json`, each byte for byte. Never a secret: stream
+//!   and `destinations.json`, with the file kept beside the last three when
+//!   there is one (`studio.json`, `audio-buffers.json`, `upload.json`),
+//!   each byte for byte. Never a secret: stream
 //!   keys, sign-in tokens and SRT passphrases are in the credential store,
 //!   and `destinations.json` holds none (ADR-0014). Never the plugin trust
 //!   store or the plugin state (ADR-0064), copies left by migrations,
@@ -52,9 +54,12 @@ use openrecord_application::ports::settings_archive::{
 pub use apply::{apply_pending, AppliedSettings, PendingSettingsError, SecretsOf};
 
 use self::check::check_kind;
-use self::entries::{gather, kind_of, present, read_capped, Entry, MAX_FILE_BYTES};
+use self::entries::{
+    gather, is_companion, kind_of, present, read_capped, Entry, MAX_FILE_BYTES,
+};
 use self::format::{
-    decode_archive, decode_pending, encode_archive, encode_pending, Pending, PendingProblem,
+    decode_archive, decode_pending, encode_archive, encode_pending, version_of, Pending,
+    PendingProblem,
     MAX_ARCHIVE_BYTES, MAX_PENDING_BYTES,
 };
 use crate::atomic::{create_private_dir_all, write_atomic};
@@ -126,7 +131,7 @@ impl FsSettingsArchive {
         }
         let saved = present(&self.dir).map_err(|_| SettingsArchiveError::SettingsUnreadable)?;
         let preview = ImportPreview {
-            version: format::VERSION,
+            version: version_of(entries.iter().map(|entry| entry.name.as_str())),
             files: by_kind
                 .keys()
                 .map(|&file| ImportedFile {
@@ -147,7 +152,9 @@ impl FsSettingsArchive {
     /// How many destinations saved now lose their secrets to the import of
     /// `imported`.
     fn keys_deleted(&self, imported: Option<&Vec<Entry>>) -> Result<usize, SettingsArchiveError> {
-        let Some([imported]) = imported.map(Vec::as_slice) else {
+        let imported =
+            imported.and_then(|files| files.iter().find(|entry| entry.name == DESTINATIONS_FILE));
+        let Some(imported) = imported else {
             return Ok(0);
         };
         let saved = read_capped(&self.dir.join(DESTINATIONS_FILE), MAX_FILE_BYTES)
@@ -175,7 +182,16 @@ impl SettingsArchive for FsSettingsArchive {
         if self.inside_settings(to) {
             return Err(SettingsArchiveError::InsideSettingsFolder);
         }
-        let gathered = gather(&self.dir).map_err(|_| SettingsArchiveError::SettingsUnreadable)?;
+        let mut gathered =
+            gather(&self.dir).map_err(|_| SettingsArchiveError::SettingsUnreadable)?;
+        // The app starts without a companion it cannot read, so one leaves
+        // its kind whole.
+        for (&kind, entries) in &mut gathered.entries {
+            entries.retain(|entry| {
+                !is_companion(&entry.name)
+                    || check_kind(kind, std::slice::from_ref(entry), &self.scratch_root).is_ok()
+            });
+        }
         let mut report = ExportReport::default();
         let mut included = Vec::new();
         for kind in SettingsFile::ALL {

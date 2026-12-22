@@ -1,17 +1,20 @@
 //! The archive file and the pending request, as JSON.
 //!
 //! An archive is
-//! `{"format": "openrecord.settings-export", "version": 1, "files": {...},
+//! `{"format": "openrecord.settings-export", "version": 2, "files": {...},
 //! "not_included": [...]}`: each settings file's text under its name,
 //! byte for byte as it was saved, so that nothing (key order, a float's
 //! last digit) changes on the way through. `not_included` lists the
 //! secrets left in the credential store; it is for a person reading the
-//! file and is ignored when reading.
+//! file and is ignored when reading. Version 2 added the files kept with
+//! another kind's (`studio.json`, `audio-buffers.json`, `upload.json`); an
+//! archive without any is still written as version 1, which older builds
+//! read.
 //!
 //! The pending request, `pending-settings.json` in the settings folder, is
-//! `{"format": "openrecord.pending-settings", "version": 1, "action":
+//! `{"format": "openrecord.pending-settings", "version": 2, "action":
 //! "import", "files": {...}}` or `{..., "action": "reset", "reset":
-//! ["preferences", ...]}`.
+//! ["preferences", ...]}`, with the versions of the archive.
 
 use std::collections::BTreeMap;
 
@@ -21,19 +24,21 @@ use openrecord_application::ports::settings_archive::{
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::entries::{kind_of, Entry, MAX_COLLECTIONS};
+use super::entries::{is_companion, kind_of, Entry, MAX_COLLECTIONS};
 
 /// The archive's `format`.
 pub(super) const FORMAT: &str = "openrecord.settings-export";
-/// The archive version this build writes, and the newest it reads.
-pub(super) const VERSION: u64 = 1;
+/// The newest archive version this build writes and reads; it reads every
+/// one since 1.
+pub(super) const VERSION: u64 = 2;
 /// Largest archive read or written, in bytes.
 pub(super) const MAX_ARCHIVE_BYTES: u64 = MAX_ARCHIVE_MIB * 1024 * 1024;
 
 /// The pending request's `format`.
 pub(super) const PENDING_FORMAT: &str = "openrecord.pending-settings";
-/// The pending request version this build writes, and the newest it reads.
-pub(super) const PENDING_VERSION: u64 = 1;
+/// The newest pending request version this build writes and reads; it
+/// reads every one since 1.
+pub(super) const PENDING_VERSION: u64 = 2;
 /// Largest pending request read, in bytes: an archive's files, escaped
 /// once more at worst.
 pub(super) const MAX_PENDING_BYTES: u64 = 2 * MAX_ARCHIVE_BYTES;
@@ -49,15 +54,26 @@ struct ArchiveOut<'a> {
     not_included: [&'static str; 3],
 }
 
+/// The version of an archive or a request holding the files `names`: the
+/// oldest one that knows them all.
+pub(super) fn version_of<'a>(names: impl IntoIterator<Item = &'a str>) -> u64 {
+    if names.into_iter().any(is_companion) {
+        2
+    } else {
+        1
+    }
+}
+
 /// The archive holding `entries`.
 pub(super) fn encode_archive<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<u8> {
+    let files: BTreeMap<&str, &str> = entries
+        .into_iter()
+        .map(|entry| (entry.name.as_str(), entry.text.as_str()))
+        .collect();
     let archive = ArchiveOut {
         format: FORMAT,
-        version: VERSION,
-        files: entries
-            .into_iter()
-            .map(|entry| (entry.name.as_str(), entry.text.as_str()))
-            .collect(),
+        version: version_of(files.keys().copied()),
+        files,
         not_included: NOT_INCLUDED,
     };
     // Strings and fixed keys only: serialising cannot fail.
@@ -76,7 +92,7 @@ pub(super) fn decode_archive(bytes: &[u8]) -> Result<Vec<Entry>, SettingsArchive
         return Err(SettingsArchiveError::NotArchive);
     }
     match object.get("version").and_then(Value::as_u64) {
-        Some(VERSION) => {}
+        Some(1..=VERSION) => {}
         Some(found) if found > VERSION => {
             return Err(SettingsArchiveError::NewerArchive {
                 found,
@@ -101,21 +117,28 @@ fn parse_object(bytes: &[u8]) -> Option<Map<String, Value>> {
 }
 
 /// The entries of a `files` object: every name one an archive may hold,
-/// every value a string, at most [`MAX_COLLECTIONS`] scene collections.
+/// every value a string, at most [`MAX_COLLECTIONS`] scene collections, and
+/// no companion without the files it is kept with.
 fn decode_files(files: Option<&Value>) -> Option<Vec<Entry>> {
     let files = files?.as_object()?;
     let mut entries = Vec::with_capacity(files.len());
     let mut collections = 0;
+    let (mut kinds, mut companions) = (Vec::new(), Vec::new());
     for (name, text) in files {
-        if kind_of(name)? == SettingsFile::SceneCollections {
-            collections += 1;
+        let kind = kind_of(name)?;
+        if is_companion(name) {
+            companions.push(kind);
+        } else {
+            kinds.push(kind);
+            collections += usize::from(kind == SettingsFile::SceneCollections);
         }
         entries.push(Entry {
             name: name.clone(),
             text: text.as_str()?.to_owned(),
         });
     }
-    (collections <= MAX_COLLECTIONS + 1).then_some(entries)
+    let kept = companions.iter().all(|kind| kinds.contains(kind));
+    (kept && collections <= MAX_COLLECTIONS + 1).then_some(entries)
 }
 
 /// A change waiting for the next start.
@@ -152,7 +175,7 @@ pub(super) fn encode_pending(pending: &Pending) -> Vec<u8> {
     let out = match pending {
         Pending::Import(entries) => PendingOut {
             format: PENDING_FORMAT,
-            version: PENDING_VERSION,
+            version: version_of(entries.iter().map(|entry| entry.name.as_str())),
             action: "import",
             files: entries
                 .iter()
@@ -162,7 +185,7 @@ pub(super) fn encode_pending(pending: &Pending) -> Vec<u8> {
         },
         Pending::Reset(files) => PendingOut {
             format: PENDING_FORMAT,
-            version: PENDING_VERSION,
+            version: 1,
             action: "reset",
             files: BTreeMap::new(),
             reset: files.iter().map(|file| file.slug()).collect(),
@@ -183,7 +206,7 @@ pub(super) fn decode_pending(bytes: &[u8]) -> Result<Pending, PendingProblem> {
         return Err(PendingProblem::Corrupt);
     }
     match object.get("version").and_then(Value::as_u64) {
-        Some(PENDING_VERSION) => {}
+        Some(1..=PENDING_VERSION) => {}
         Some(found) if found > PENDING_VERSION => return Err(PendingProblem::Newer(found)),
         _ => return Err(PendingProblem::Corrupt),
     }
@@ -257,10 +280,10 @@ mod tests {
             Err(SettingsArchiveError::NotArchive)
         );
         assert_eq!(
-            decode_archive(br#"{"format": "openrecord.settings-export", "version": 2}"#),
+            decode_archive(br#"{"format": "openrecord.settings-export", "version": 3}"#),
             Err(SettingsArchiveError::NewerArchive {
-                found: 2,
-                supported: 1
+                found: 3,
+                supported: 2
             })
         );
         assert_eq!(
