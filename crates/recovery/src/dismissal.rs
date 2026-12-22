@@ -456,6 +456,9 @@ pub(crate) fn is_marker(name: &str) -> bool {
 }
 
 #[cfg(test)]
+mod fuzz_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
