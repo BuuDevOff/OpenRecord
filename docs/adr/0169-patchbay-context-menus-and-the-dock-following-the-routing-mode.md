@@ -13,6 +13,8 @@
   `crates/ui/src/views/routing_modes/mod.rs`,
   `rename_node_command` and `node_mute_command` in
   `crates/domain/src/audio_routing/node_editor/edit.rs`.
+- **Amended by:** ADR-0182 (replaces decision 4's "Inputs and processors
+  have no colour field and the menu says so": every node has a colour).
 
 ## Context
 
