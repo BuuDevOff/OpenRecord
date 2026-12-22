@@ -58,7 +58,7 @@ use crate::ports::capture::{
 };
 use crate::ports::program::{ImageFolderReader, StillImageLoader, VideoFileReader};
 use crate::ports::text::{TextLayout, TextRasterizer};
-use crate::services::scene::playlists::PlaylistBoard;
+use crate::services::scene::playlists::{PlaylistBoard, PlaylistPen};
 use crate::services::video_devices::VideoDeviceFeeds;
 use crate::services::window_keys;
 
@@ -173,7 +173,7 @@ pub(crate) struct Inputs {
     playlist_resume: HashMap<SourceId, PlaylistResume>,
     /// Where the playlists say what they play; without it they say it to
     /// no one.
-    playlists: Option<Arc<PlaylistBoard>>,
+    playlists: Option<PlaylistPen>,
     /// Times slideshows and videos.
     clock: Arc<dyn MediaClock>,
     entries: HashMap<SourceId, Input>,
@@ -212,7 +212,7 @@ impl Inputs {
     /// plays (ADR-0274).
     #[must_use]
     pub(crate) fn with_playlists(mut self, playlists: Arc<PlaylistBoard>) -> Self {
-        self.playlists = Some(playlists);
+        self.playlists = Some(PlaylistBoard::pen(playlists));
         self
     }
 
