@@ -15,7 +15,9 @@
   and ADR-0065 (platform ports).
 - **Supersedes / superseded by:** none
 - **Amended by:** ADR-0159 (carries out "Backup, reset, import and
-  export" and departs from it where it says so).
+  export" and departs from it where it says so); ADR-0228 (writes the
+  `RecordingLibrary` port as a list of a folder, without the index and
+  its `refresh`, with its adapter in `openrecord-recovery`).
 
 ## Context
 

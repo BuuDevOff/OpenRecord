@@ -13,6 +13,9 @@
   (screenshots, library, remux), ADR-0027 (Record and its "Show in
   folder"), ADR-0041 (the right rail's dock) and ADR-0126 (dismissal
   markers).
+- **Amended by:** ADR-0228 (the library lists through the application's
+  `RecordingLibrary` port, and Delete moves the files to the system's
+  recycle bin instead of removing them for good).
 
 ## Context
 
