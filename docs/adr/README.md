@@ -157,6 +157,7 @@ supersede an earlier one; we never edit history.
 | [0199](0199-monitor-playback-output.md) | The monitor playback output | proposed |
 | [0200](0200-routing-node-kinds-and-latency-compensation-in-the-engine.md) | Routing node kinds, and latency compensation run by the engine | proposed |
 | [0201](0201-wasapi-device-periods-and-process-loopback.md) | WASAPI device periods and process loopback streams | proposed |
+| [0215](0215-plugin-host-interface-over-stdio.md) | The plugin host interface, a versioned protocol on standard input and output | proposed |
 
 ## Writing a new ADR
 

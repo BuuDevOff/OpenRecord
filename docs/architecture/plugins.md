@@ -1,0 +1,403 @@
+# Plugins: manifest, capabilities and the host interface
+
+How Open Record describes, admits and runs third-party plugins: the
+versioned manifest, the capability model and the permission prompt, the
+stable host interface (out-of-process plugins speaking a versioned
+message protocol on their standard input and output), the lifecycle with
+crash containment, the quotas the host checks, compatibility checks, the
+evaluation of a WebAssembly sandbox (`TASK.md` 12.2) and the threat model
+of plugins and their supply chain (`TASK.md` 12.6).
+
+Decision records:
+[ADR-0064](../adr/0064-plugin-abi-manifest-capabilities-and-isolation.md)
+(two kinds of plugin, no native code in Open Record's process, package
+signing, the port),
+[ADR-0086](../adr/0086-plugin-manifest-file-and-capability-gate.md) (how
+the manifest file is read, the capability gate),
+[ADR-0156](../adr/0156-third-party-audio-plugins-out-of-process.md)
+(VST3 and CLAP in a bridge process) and
+[ADR-0215](../adr/0215-plugin-host-interface-over-stdio.md) (the host
+interface of this document). All are proposed.
+
+**Status of this document.** What is built and tested is marked
+*(built)*; everything else is design. No plugin runs in the application
+yet: nothing in `apps/desktop` creates a supervisor, and no package is
+read from disk.
+
+## 1. Two kinds of plugin, one rule
+
+| | Component plugin | Process plugin (`media-process`) |
+|---|---|---|
+| For | control-plane work: widget data, chat filters, automation | sources, audio effects, video filters, and control-plane work until components can run |
+| Runs as | a WebAssembly component inside Open Record | a separate native process |
+| Boundary | the WIT world `openrecord:plugin@0.1.0` | protocol 1 on standard input and output *(built)*, plus shared memory rings for frames and samples (ADR-0064, not built) |
+| Isolation | a sandbox with no ambient authority | a process boundary; **not a sandbox** |
+| In this build | refused: no WebAssembly runtime *(built: `compatibility::check_runtime`)* | runs under a supervisor *(built)* |
+
+The rule both share: **Open Record never loads a plugin's code into its
+own process.** There is no Rust ABI between Open Record and a plugin —
+Rust has none that is stable across compiler versions — and no C ABI
+either. The only binary contracts are documents this project versions:
+the manifest format, protocol 1, and later the WIT world and the ring
+layout. A plugin can be written in any language that can read and write
+its standard streams.
+
+## 2. The manifest *(built)*
+
+`openrecord-plugin.json`, format 1, read by `manifest::decode` in
+`crates/plugins` under ADR-0086's rules: at most 64 KiB, one JSON object,
+no key twice at any depth, no field format 1 does not define, every
+capability and target name from an exhaustive table, file paths that are
+safe on every system. The domain model (`openrecord_domain::plugin`) adds
+`PluginManifest::validate`: name, publisher and licence rules, capability
+allowed for the kind, no capability twice, storage quota, memory and call
+budget in range.
+
+```json
+{
+  "format": "openrecord.plugin",
+  "version": 1,
+  "id": "org.example.scene-notes",
+  "name": "Scene notes",
+  "plugin_version": "1.0.0",
+  "publisher": "Example",
+  "license": "MIT",
+  "kind": "media-process",
+  "host_api": "0.1.0",
+  "capabilities": ["notify", {"storage": {"quota_bytes": 65536}}],
+  "entry": {"windows-x86_64": "bin/scene-notes.exe"},
+  "files": [
+    {"path": "bin/scene-notes.exe", "size": 412345, "sha256": "<64 hex>"}
+  ]
+}
+```
+
+**Versioning.** Two numbers version a plugin's contract with the host:
+
+- the manifest's `version` (the file format): format 1 is frozen; a new
+  field or capability raises it, and an older build refuses a newer
+  manifest as such rather than ignoring what it cannot check;
+- `host_api`, read as a compatible range (`0.1.0` means from 0.1.0 up to
+  0.2.0 excluded; `1.2.0` up to 2.0.0 excluded). This build offers host
+  API **0.1.0** (`HOST_API_VERSION`). Protocol 1 is part of host API 0.1.
+
+## 3. Capabilities and the permission prompt
+
+A capability is one power a plugin asks for in its manifest; the user
+grants all of them or none (version 1). The host holds what the manifest
+asked for and nothing more, even when a grant is larger
+(`gate::CapabilityGate`, *built*), and checks the gate on every request
+(*built*, section 5).
+
+| Capability | Risk | Kinds | Text id (`plugins.consent.…`) | English text |
+|---|---|---|---|---|
+| `read-scenes` | low | both | `read-scenes` | See your scenes and which one is live |
+| `switch-scenes` | elevated | both | `switch-scenes` | Switch the live scene |
+| `read-output-state` | low | both | `read-output-state` | See whether you are recording or streaming, and their statistics |
+| `control-outputs` | elevated | both | `control-outputs` | Start and stop your recordings and streams |
+| `read-chat` | elevated | both | `read-chat` | Read the messages of your chat |
+| `send-chat` | elevated | both | `send-chat` | Send chat messages in your name |
+| `notify` | low | both | `notify` | Show notifications |
+| `storage` (quota) | low | both | `storage` | Keep up to {size} of its own data |
+| `video-source` | elevated | process | `video-source` | Provide a video source |
+| `audio-source` | elevated | process | `audio-source` | Provide an audio source |
+| `audio-effect` | elevated | process | `audio-effect` | Process the sound of an audio track |
+| `video-filter` | elevated | process | `video-filter` | Process the video of a source |
+
+Network access is deliberately absent from host API 0.1 (ADR-0064) — for
+a component. A process plugin can open sockets whatever it is granted;
+see the threat model.
+
+**The prompt** (`ConsentPrompt` in `openrecord_domain::plugin::consent`,
+*built*): one line per capability to consent to, elevated ones first,
+the manifest's order kept otherwise. For an update, only the
+capabilities it adds (`PluginManifest::added_since`). An explicit check
+box is required for any elevated capability and for every process
+plugin, whose prompt also carries the warning:
+
+- `plugins.consent.runs-as-program`: "This plugin runs as a program on
+  this computer with your rights. It can read and change your files and
+  use the network. Install it only if you trust its publisher."
+- `plugins.consent.check-box`: "I understand and want to allow this"
+
+The texts are not in the string catalog yet: `crates/ui/src/locale` has
+no plugin screen, and the identifiers above are what its tables will use.
+
+## 4. The host interface: protocol 1 on standard input and output *(built)*
+
+`crates/plugins/src/protocol.rs`.
+
+**Transport.** The host starts the plugin's executable with its standard
+input and output piped. Anonymous pipes have no name another program
+could open or squat, and every language can use them. The plugin must
+not write anything else to standard output; its standard error is
+dropped (ADR-0064 lets developer mode keep it later).
+
+**Frames.** A 4-byte little-endian length `n`, from 1 to 65,536, then `n`
+bytes of one UTF-8 JSON object. The length is checked before the body is
+read, so a frame never makes the host hold more than 64 KiB. The body's
+`"type"` names the message.
+
+**Strictness.** A message this version does not define, a field it does
+not define, a field given twice, a field of the wrong type (a negative,
+fractional or quoted number), trailing data or a byte order mark is
+refused. Errors keep only their category, never the frame's content.
+
+**Messages.**
+
+| Direction | Message | Fields | Meaning |
+|---|---|---|---|
+| host → plugin | `hello` | `protocol`, `host_api`, `plugin_id`, `granted` | First message; `granted` lists capability names (`storage` for storage) |
+| plugin → host | `welcome` | `protocol`, `plugin_id`, `plugin_version` | Must match protocol 1 and the manifest's identifier and version |
+| host → plugin | `ping` | `seq` | Heartbeat |
+| plugin → host | `pong` | `seq` | Answer with the same `seq` |
+| plugin → host | `request` | `id`, `call` | `call` is `{"op": "notify", "text"}` or `{"op": "store", "key", "value"}` |
+| host → plugin | `reply` | `id`, `outcome` | `"done"` or `{"refused": "not-granted" \| "over-quota" \| "invalid" \| "failed"}` |
+| plugin → host | `log` | `text` | Kept in developer mode only, rate-limited; never answered |
+| host → plugin | `shutdown` | — | Stop |
+| plugin → host | `goodbye` | — | Answer to `shutdown`, then exit |
+
+Example, a request and its reply:
+
+```text
+<len>{"type":"request","id":1,"call":{"op":"notify","text":"hi"}}
+<len>{"type":"reply","id":1,"outcome":{"refused":"not-granted"}}
+```
+
+Field rules: a notification or log text has 1 to 256 characters and no
+control character; a storage key has 1 to 64 bytes of `a-z`, `0-9`, `-`,
+`_`, `.`, starting with a letter or a digit (never `.` or `..`).
+
+**Versioning of the protocol.** `protocol` in `hello` and `welcome` must
+be equal: a plugin speaking another version is stopped at the
+handshake. Adding a message or a call is a new protocol version and a
+new host API minor version; a plugin built for host API 0.1 keeps
+speaking protocol 1, which a later host may keep offering for a stated
+period.
+
+**The plugin side.** `write_frame` and `read_frame` with the message
+types are the whole kit a Rust plugin needs; the example plugin
+(`crates/plugins/src/bin/example_plugin.rs`) is 130 lines with its
+failure modes. An SDK crate and templates for other languages are
+`TASK.md` 12.5.
+
+**Frames and samples** do not go through these pipes: ADR-0064's shared
+memory rings carry them, with the audio thread never waiting for a
+plugin. Not built.
+
+## 5. Running a plugin: the supervisor *(built)*
+
+`crates/plugins/src/process.rs` and `supervisor.rs`.
+
+**Starting.** The process starts with a cleared environment (no token or
+path of Open Record's environment reaches it), in the plugin's data
+folder, with standard error dropped and, on Windows, `CREATE_NO_WINDOW`
+so a console program opens no window. A reader thread decodes its
+output into a bounded queue (64 messages); a writer thread sends what
+the host queues (16 messages). The host never blocks on the plugin: a
+full outbound queue means the plugin stopped reading.
+
+**Handshake.** The host sends `hello` and waits at most the handshake
+deadline (5 s) for `welcome`. Silence is *unresponsive*; another
+protocol, identifier or version is a *handshake* fault; any other
+message is a *protocol* fault.
+
+**Serving.** Each poll drains what the plugin sent, then sends a
+heartbeat every second and expects its `pong` within 2 s. Each request
+is checked in this order, and only one that passes reaches the host's
+`CallHandler`:
+
+1. the message rate (a fault when exceeded);
+2. the call's field rules (refused `invalid`);
+3. the capability gate (refused `not-granted`);
+4. for a store, the storage quota (refused `over-quota`).
+
+Refusals are answered and are not faults: a plugin may ask, and be told
+no.
+
+**Stopping.** Disabling sends `shutdown`, waits up to 0.5 s for
+`goodbye`, then kills the process. Dropping a process kills it.
+
+## 6. Lifecycle and crash containment *(built)*
+
+`crates/plugins/src/lifecycle.rs`, pure; the supervisor drives it.
+
+```text
+ Installed --enable--> Enabled --handshake passed--> Running
+                         ^  |                          |
+              restart    |  +----------fault-----------+
+              when due   |  v
+                       Crashed --4th fault within 10 min--> Disabled(TooManyFaults)
+ any state but Installed --disable--> Disabled(User)
+ Disabled(any) --enable--> Enabled, fault history cleared
+```
+
+| Fault | Seen when |
+|---|---|
+| `Spawn` | the executable could not be started |
+| `Exited` | the process ended or closed its output without being asked |
+| `Unresponsive` | no `welcome` in 5 s, no `pong` in 2 s, or it stopped reading |
+| `Handshake` | `welcome` named another protocol, identifier or version |
+| `Protocol` | a frame outside protocol 1, or a message out of turn (a second `welcome`, an unexpected `pong`) |
+| `Quota` | more than 200 messages in one second |
+
+A fault kills the process at once, and the plugin is started again after
+1, 5, then 30 seconds. The fourth fault within 10 minutes disables it
+until the user enables it again (the port reports `Quarantined`). A
+fault reaches nothing but the plugin: the handler is never called for a
+faulted plugin, and the supervisor holds no reference to a recording, a
+stream or the audio engine. When plugins feed media, a fault removes the
+plugin's effect (ADR-0064: placeholder source, bypassed effect,
+unchanged frame).
+
+The states map to the port's `PluginStatus`: `Installed` and
+`Disabled(User)` are `Disabled`, `Enabled` is `Starting`, `Crashed` is
+`Faulted { faults }`, `Disabled(TooManyFaults)` is `Quarantined`.
+
+## 7. Resource quotas *(built, except memory and processor time)*
+
+`crates/plugins/src/quota.rs`. Every limit is checked on the host's side
+of the pipe.
+
+| Limit | Default | When exceeded |
+|---|---|---|
+| Frame size | 64 KiB | the frame is not read; *protocol* fault |
+| Messages | 200 in any one-second window | *quota* fault |
+| Log lines | 60 per minute | dropped and counted |
+| Storage | the quota granted (at most 1 GiB) | the store is refused |
+| Handshake | 5 s | *unresponsive* fault |
+| Heartbeat answer | 2 s | *unresponsive* fault |
+| Memory, processor time | the manifest's `memory_bytes` | **not enforced**: needs a job object (below) |
+
+The storage ledger counts the bytes stored during a session; the bytes
+already on disk from earlier sessions are not counted yet, since nothing
+writes a plugin's storage to disk yet.
+
+## 8. Compatibility checks *(built)*
+
+Before a plugin is started, in this order:
+
+1. its kind has a runtime in this build (`check_runtime`): process
+   plugins yes, components no (section 9);
+2. its `host_api` range contains this build's host API
+   (`check_host_api`): too old a host says which version it needs, too
+   new a host says the plugin was built for an older one;
+3. the manifest has an entry for this operating system and processor
+   (`entry_to_run`), when it is read from a package;
+4. the grants cover every capability (`CapabilityGate::new`);
+5. at start, the handshake's protocol, identifier and version.
+
+Steps 1, 2 and 4 are refused by `Supervisor::new`; each maps to a
+`PluginHostError` the interface can show (`Incompatible`, `WrongSystem`,
+`NotGranted`).
+
+## 9. Evaluation: a WebAssembly sandbox for control-plane plugins (`TASK.md` 12.2)
+
+**What exists.** No WebAssembly runtime is in the workspace: `Cargo.lock`
+holds no `wasmtime`, `wasmi` or `wasmer`; the `wasm-bindgen` crates it
+holds come from other dependencies and run nothing. Adding a runtime is a
+new third-party dependency, which needs the owner's approval. This
+evaluation therefore ran no WebAssembly code and measured nothing.
+
+**What a sandbox would give that a process does not.** A component has
+no ambient authority: it reaches files, the network or the clock only
+through what the host links (ADR-0064's reading of the wasmtime security
+documentation). A process plugin runs with the user's rights: it can
+read the user's files, open sockets and start programs, whatever
+capabilities it was granted. The capability gate stops it from doing
+those things *through Open Record*, not on its own. For control-plane
+plugins — chat filters, widgets' data, automation — that difference is
+the whole point of a sandbox, and the cost of a component call is small
+next to chat and event rates.
+
+**What it would cost.** ADR-0064 records wasmtime's licence
+(Apache-2.0 WITH LLVM-exception, in `deny.toml`'s allow list), a monthly
+major release with a 24-month LTS line, Tier 1 support on the three
+x86_64 desktop targets and Tier 3 on Windows on ARM, epoch interruption
+and `ResourceLimiter` for processor and memory limits, and code compiled
+when a plugin loads. Its transitive licences, the size it adds to the
+installer and its compile time were not checked. A smaller interpreter
+(such as `wasmi`) would trade speed for size; it was not evaluated.
+
+**Recommendation.**
+
+- *Control-plane plugins:* a WebAssembly component under wasmtime's LTS
+  line, as ADR-0064 proposes — **pending the owner's approval of the
+  dependency**, after `cargo deny` passes on its whole tree. Until then,
+  component manifests are refused with "needs a different version of
+  Open Record", never run another way.
+- *Performance-critical media plugins:* isolated native processes, as
+  built here, with shared memory rings for media. WebAssembly is not
+  proposed for them: no WASI interface read reaches the GPU, and every
+  block would cross the canonical ABI by copy (ADR-0064).
+- *Meanwhile,* a control-plane plugin can ship as a process plugin with
+  the same capabilities. It then gets the process prompt and its
+  "runs with your rights" warning, because it is not sandboxed.
+
+**Not verified:** anything measured about a runtime (start time, call
+cost, memory, binary size); whether the wasmtime API lists a
+component's imports before instantiating it (ADR-0064).
+
+## 10. Threat model (`TASK.md` 12.6)
+
+**Assets.** The user's files, credentials (the OS credential store,
+ADR-0014; stream keys), chat and its users' messages, the recording and
+the live stream, the machine's resources, and Open Record's reputation.
+
+**Actors.** A malicious publisher; an honest publisher whose build or
+account is compromised; an attacker on the network or controlling a
+registry mirror; a malicious local file posing as a package; a buggy
+plugin.
+
+**Trust boundaries.** The package (untrusted bytes until verified); the
+manifest (signed third-party text); the pipe between host and plugin
+(untrusted messages); the plugin process itself (the user's rights, not
+sandboxed); a future component (sandboxed).
+
+| Threat | Mitigation | State |
+|---|---|---|
+| Arbitrary silent code execution: a plugin runs without the user knowing | Nothing installs, updates or enables itself; a supervisor starts a process only after `enable`, which follows a user action; no install from web links (ADR-0064) | built for the supervisor; installation not built |
+| A plugin does more than it was allowed through Open Record | Capability gate checked on every request; grants all or nothing; held capabilities limited to what the manifest asked | built |
+| A process plugin reads files, opens sockets, starts programs on its own | **Not prevented**: a process is not a sandbox. Process plugins need a trusted signature, an explicit check box and the "runs with your rights" warning; control-plane work should move to sandboxed components when a runtime is accepted | prompt model built; signatures not built |
+| A malicious or compromised publisher, a tampered or replayed package or index | Ed25519 signatures over the manifest, SHA-256 of every file, a signed registry index with growing sequence numbers and an expiry, files hashed before every load (ADR-0064) | not built (`TASK.md` 12.4) |
+| An update quietly adds powers | `added_since`: an update's new capabilities need consent again; the prompt shows only those | built (model) |
+| A look-alike name or publisher | Format characters refused in names; identifier, publisher and signature state shown; registry admission is the owner's | partly built |
+| Malformed or hostile frames (huge lengths, deep JSON, duplicate fields to confuse two readers) | Length checked before reading, 64 KiB cap, serde_json's depth limit of 128, strict decoding, errors without content | built; fuzzing not done (`TASK.md` 13.6) |
+| A plugin floods, hangs or stops reading | Bounded queues, message rate quota, handshake and heartbeat deadlines, kill and back-off, disabled after 4 faults in 10 minutes | built |
+| A crash takes Open Record down | No plugin code in Open Record's process; a fault reaches only the plugin | built |
+| Memory or processor exhaustion by a process | A job object with memory and process limits and kill-on-close (ADR-0064) | **not built**: needs `unsafe` in a separate crate |
+| A plugin outlives Open Record | Dropping a supervisor kills its process; a job object with kill-on-close would cover a crash of Open Record itself | partly built |
+| Secrets leak to a plugin through its environment | Environment cleared at start; no credential is ever passed | built |
+| Inherited handles give a plugin access to Open Record's files or pipes | Rust's standard library creates its handles non-inheritable and passes only the child's pipes | not verified by a test |
+| A plugin escapes its storage with a crafted key | Keys refuse `/`, `\`, `..` and a leading `.` | built |
+| A plugin pollutes logs with user content or floods them | Log lines kept only in developer mode, 60 per minute, the rest counted | rate built; developer mode not built |
+| A console window or a window spoofing Open Record | `CREATE_NO_WINDOW` for the process; a process plugin can still open windows on its own | partly built |
+| A sandbox escape through a runtime bug (components) | LTS line, advisories watched, no ambient authority, plugin thread apart from real-time work (ADR-0064) | no runtime yet |
+
+**Residual risks the owner should know.** A process plugin is trusted
+code. The defences above make it visible (prompt), accountable
+(signature, not built) and contained when it fails (supervisor), not
+confined when it misbehaves on purpose. Confinement on Windows would need
+an AppContainer or a restricted token, not evaluated.
+
+## 11. What is built, what is not
+
+Built and tested in `crates/plugins` and `crates/domain`:
+
+- the protocol (`protocol.rs`), with unit tests for every message, the
+  wire form, every frame error, strict decoding and the field rules;
+- the lifecycle (`lifecycle.rs`), the quotas (`quota.rs`), the runtime
+  check (`compatibility.rs`) and the permission prompt
+  (`openrecord_domain::plugin::consent`), with unit tests;
+- the process and the supervisor (`process.rs`, `supervisor.rs`), tested
+  in `crates/plugins/tests/process_plugin.rs` against the example plugin
+  process: a steady plugin (handshake, heartbeats, gated calls, a log
+  line, a graceful stop), refused calls, a store over its quota, a crash
+  restarted three times then disabled and enabled again, a hang, a
+  silent plugin, a bad frame, a wrong protocol and a wrong identifier, a
+  flood, a missing executable, and plugins refused before they start.
+
+Not built: reading packages and signatures (12.4), the shared memory
+rings, job objects, a WebAssembly runtime, the plugin screen and its
+strings, the SDK crate and templates (12.5), fuzzing (13.6), and any
+wiring into the application.
