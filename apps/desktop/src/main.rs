@@ -115,6 +115,7 @@ mod preview;
 mod preview_media;
 mod recording;
 mod recovery;
+mod scene_audio;
 mod settings_backup;
 mod sound;
 mod stats;
@@ -223,7 +224,8 @@ fn main() {
     // (ADR-0074).
     services.audio = match routing {
         Some(routing) => AudioServices {
-            routing: Some(routing),
+            // The scenes' audio files play as its inputs (ADR-0274).
+            routing: Some(scene_audio::follow(&services.scenes.service, routing)),
             meters: audio.meters(),
             levels: audio.meter_levels(),
             unavailable: String::new(),
