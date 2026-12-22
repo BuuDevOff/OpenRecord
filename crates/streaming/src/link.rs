@@ -422,13 +422,18 @@ impl Link {
     }
 
     /// Append at least one byte from the server to `out`, waiting until
-    /// `deadline`. A closed connection fails with
-    /// [`StreamFailure::ConnectionLost`].
+    /// `deadline`; past it nothing more is read, whatever has arrived, so
+    /// a server that never stops talking does not hold its caller. A
+    /// closed connection fails with [`StreamFailure::ConnectionLost`].
     pub(crate) fn read_more(
         &mut self,
         out: &mut Vec<u8>,
         deadline: Instant,
     ) -> Result<(), PublishError> {
+        if Instant::now() >= deadline {
+            let late = Err(PublishError::retryable(StreamFailure::TimedOut));
+            return unless_aborted(&self.sock.abort, late);
+        }
         let mut pacer = Pacer::new();
         loop {
             let before = out.len();

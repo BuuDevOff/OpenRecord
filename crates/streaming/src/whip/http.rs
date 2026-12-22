@@ -367,6 +367,47 @@ mod tests {
         });
     }
 
+    /// A server that has an interim answer ready at every read is held to
+    /// the deadline as a silent one is.
+    #[test]
+    fn endless_interim_answers_end_at_the_deadline() {
+        use std::io::Write;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let abort = AbortSignal::new();
+        let server = std::thread::spawn({
+            let abort = abort.clone();
+            move || {
+                let (mut client, _) = listener.accept().unwrap();
+                let many = b"HTTP/1.1 100 Continue\r\n\r\n".repeat(4096);
+                let started = Instant::now();
+                // Until the client hangs up. One that does not is stopped,
+                // so that this fails instead of running for ever.
+                while client.write_all(&many).is_ok() {
+                    if started.elapsed() > Duration::from_secs(30) {
+                        abort.abort();
+                    }
+                }
+            }
+        });
+        let error = Http {
+            tls: None,
+            connect_timeout: Duration::from_secs(30),
+            deadline: Instant::now() + Duration::from_secs(1),
+            abort: &abort,
+        }
+        .request(
+            "POST",
+            &WhipAddress::parse(&format!("http://{address}/whip")).unwrap(),
+            None,
+            Some("v=0"),
+        )
+        .unwrap_err();
+        assert_eq!(error, PublishError::retryable(StreamFailure::TimedOut));
+        server.join().unwrap();
+    }
+
     #[test]
     fn a_request_carries_the_token_and_the_offer() {
         let address = WhipAddress::parse("https://ingest.example:8443/whip?x=1").unwrap();
