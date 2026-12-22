@@ -341,6 +341,70 @@ fn the_record_control_hands_its_free_space_to_the_transport_bar() {
     assert_eq!(meters.sample().free_space, None, "the watch ended");
 }
 
+/// The R'G'B' of the middle pixel of the preview's newest frame.
+fn middle_pixel(preview: &ProgramPreviewService) -> Option<[u8; 3]> {
+    use openrecord_application::ports::program::ProgramPreview;
+    let frame = preview.latest()?;
+    let at = ((frame.height / 2 * frame.width + frame.width / 2) * 4) as usize;
+    Some([frame.bgra[at + 2], frame.bgra[at + 1], frame.bgra[at]])
+}
+
+/// Whether the middle pixel of the preview's newest frame is `rgb`, to
+/// within one step of rounding.
+fn middle_is(preview: &ProgramPreviewService, rgb: [u8; 3]) -> bool {
+    middle_pixel(preview).is_some_and(|got| got.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 1))
+}
+
+#[test]
+fn the_preview_passes_each_layer_through_its_filters() {
+    use openrecord_application::ports::program::ProgramPreview;
+    use openrecord_domain::canvas::Size;
+    use openrecord_domain::scene::{ChromaKey, SourceFilter};
+    use openrecord_domain::source::SourceKind;
+
+    let color = |[r, g, b]: [u8; 3]| SourceKind::Color {
+        rgba: u32::from_be_bytes([r, g, b, 0xFF]),
+        size: Size::new(1920, 1080),
+    };
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("Main")).unwrap();
+    scenes.set_active(scene).unwrap();
+    scenes
+        .add_source(scene, color([200, 100, 50]), None)
+        .unwrap();
+    let (_, top) = scenes.add_source(scene, color([0, 255, 0]), None).unwrap();
+    // The CPU renderer: no GPU and no capture in this test.
+    let preview = program_preview(
+        Arc::clone(&scenes),
+        PreviewPorts {
+            capture: None,
+            capture_unavailable: "No capture in this test.".to_owned(),
+            images: Arc::new(ImageFileLoader::new()),
+            renderer: Arc::new(openrecord_compositor::CpuPreviewRenderer::new()),
+        },
+    );
+    preview.start(192, 108);
+    wait_for("the top layer drawn", || middle_is(&preview, [0, 255, 0]));
+    // A key on the top layer's own colour takes it out: the layer under it
+    // shows.
+    scenes
+        .add_item_filter(
+            scene,
+            top,
+            SourceFilter::ChromaKey(ChromaKey {
+                key: [0, 255, 0],
+                similarity: 0.2,
+                smoothness: 0.0,
+                spill: 0.0,
+            }),
+        )
+        .unwrap();
+    wait_for("the top layer keyed out", || {
+        middle_is(&preview, [200, 100, 50])
+    });
+    preview.stop();
+}
+
 #[test]
 fn the_upload_settings_are_kept_beside_the_saved_destinations() {
     let scratch = Scratch::new("upload-settings");

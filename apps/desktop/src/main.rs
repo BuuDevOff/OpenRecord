@@ -22,7 +22,8 @@
 //! - Draw the active scene for the preview stage, with display capture on
 //!   Windows (Windows.Graphics.Capture, or DXGI Desktop Duplication where
 //!   the system lacks it, ADR-0140), still images, text drawn with the
-//!   system fonts (ADR-0139), and the Direct3D 11 preview renderer on
+//!   system fonts (ADR-0139), each layer's filters applied on the CPU
+//!   (ADR-0127), and the Direct3D 11 preview renderer on
 //!   Windows or the CPU one (ADR-0028, ADR-0030).
 //! - Wire the Record control (ADR-0027): on Windows the primary display,
 //!   NVENC H.264 or the software AV1 encoder, with the routed audio tracks
@@ -113,7 +114,7 @@ use openrecord_application::services::scene::{SaveState, SceneCollections, Scene
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
 use openrecord_application::services::updates::{checks_for_updates, UpdateCheck, UpdatePlatform};
 use openrecord_capture::ImageFileLoader;
-use openrecord_compositor::SystemFontText;
+use openrecord_compositor::{CpuSceneFilterer, SystemFontText};
 use openrecord_domain::version::Version;
 use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_platform::{
@@ -857,10 +858,12 @@ fn with_video_devices(services: UiServices) -> UiServices {
 }
 
 /// The preview of the active scene of `scenes`, drawn through `ports`,
-/// with text sources drawn with the system fonts (ADR-0139).
+/// with text sources drawn with the system fonts (ADR-0139) and each
+/// layer passed through its filter chain on the CPU first (ADR-0127).
 fn program_preview(scenes: Arc<SceneService>, ports: PreviewPorts) -> ProgramPreviewService {
     ProgramPreviewService::new(scenes, ports, PreviewConfig::DEFAULT)
         .with_text(Arc::new(SystemFontText::new()))
+        .with_filters(Arc::new(CpuSceneFilterer::new()))
 }
 
 /// Display and window capture through Windows.Graphics.Capture, or DXGI
