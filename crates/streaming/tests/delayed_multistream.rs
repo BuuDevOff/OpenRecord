@@ -65,6 +65,14 @@ const DROP_AFTER: usize = 200;
 /// One AAC frame at 48 kHz, in ms (21.33, rounded up).
 const AAC_FRAME_MS: i64 = 22;
 
+/// Sizes of the video frames, about 6 Mbit/s: the 12 s a destination 2 s
+/// behind is sent are over 8 MiB, twice what Linux keeps for a socket
+/// whose peer stopped reading (`tcp_wmem`, 4 MiB; Windows and macOS keep
+/// less). With less, the system took the whole stream and the stalled
+/// destination had nothing to notice.
+const KEYFRAME_BYTES: usize = 64 * 1024;
+const FRAME_BYTES: usize = 24 * 1024;
+
 const WAIT: Duration = Duration::from_secs(20);
 
 fn frame_ns(frame: i64) -> i64 {
@@ -190,7 +198,11 @@ impl Program {
         }
         let keyframe = frame % GOP == 0;
         let at = Timestamp::new(frame * 3_000, 90_000);
-        let size = if keyframe { 8 * 1024 } else { 1024 };
+        let size = if keyframe {
+            KEYFRAME_BYTES
+        } else {
+            FRAME_BYTES
+        };
         let packet = EncodedPacket {
             video_codec: Some(VideoCodec::H264),
             framing: PacketFraming::AnnexB,
