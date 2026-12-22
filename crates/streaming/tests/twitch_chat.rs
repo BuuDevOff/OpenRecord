@@ -728,6 +728,7 @@ fn a_chat_without_an_account_takes_no_message() {
     let mut connection = TwitchChat::new(server.config(TlsTrust::Roots(ca.roots())))
         .join("nova", Arc::clone(&recorder) as Arc<dyn ChatSink>)
         .unwrap();
+    recorder.wait(|events| Recorder::statuses(events).contains(&ChatStatus::Joined));
     assert_eq!(connection.send("hello"), Err(ChatError::NotSignedIn));
     drop(connection);
 }
