@@ -1,6 +1,7 @@
-//! Where the sound of a recording on the program pipeline starts, next to
-//! its picture (ADR-0340), when the video encoder holds frames whose sound
-//! is encoded already.
+//! Where the sound of a recording on the program pipeline starts and
+//! ends, next to its picture (ADR-0340): when the video encoder holds
+//! frames whose sound is encoded already, and when a recording stops,
+//! while a stream goes on, with its last sound still being encoded.
 
 use std::sync::Arc;
 
@@ -9,7 +10,7 @@ use openrecord_domain::stream::Protocol;
 
 use super::fakes::{
     streaming, wait_until, AudioSeen, FakeAudio, FakeEngine, FakeLauncher, KeepingMuxing,
-    LaneTransport, AUDIO_BLOCK, GOP,
+    LaneTransport, AUDIO_BLOCK, GOP, WAIT,
 };
 use super::*;
 use crate::ports::destinations::Secret;
@@ -21,6 +22,10 @@ const DESTINATION: u64 = 1;
 
 /// Engine samples in one frame at 30 fps.
 const SAMPLES_PER_FRAME: i64 = 1_600;
+
+/// Blocks the audio encoders hold in the tests of a stop: 100 ms, three
+/// frames of sound behind the picture.
+const HELD_BLOCKS: usize = 10;
 
 /// Frames a video encoder holds: none, one in flight, a lookahead.
 const HELD_FRAMES: [usize; 3] = [0, 1, 5];
@@ -69,7 +74,9 @@ impl Rig {
         let outputs = ProgramOutputs::new(
             Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
             Arc::clone(&muxing) as Arc<dyn MuxingPort>,
-        );
+        )
+        // How long the sound takes on a busy machine is not tested.
+        .with_recording_sound(WAIT);
         let transport = Arc::new(LaneTransport::default());
         let service = streaming(Arc::clone(&transport));
         Self {
@@ -281,4 +288,126 @@ fn every_file_of_a_split_recording_has_the_sound_of_its_picture() {
             }
         }
     }
+}
+
+#[test]
+fn a_recording_stopped_while_live_has_the_sound_of_its_last_picture() {
+    for held in HELD_FRAMES {
+        let rig = Rig::over(&Arc::default(), held, HELD_BLOCKS);
+        rig.go_live();
+        rig.feed(2 * GOP);
+        rig.outputs
+            .start_recording(Rig::target())
+            .expect("the recording starts");
+        rig.feed(20);
+        wait_until("the recording's pictures", || rig.muxing.len(0) > 10);
+        let report = rig.stop_while_live();
+        assert_eq!(report.state, RecordingState::Stopped);
+        assert_eq!(report.audio_cut_short, 0, "{held} held");
+        let pictures = i64::try_from(rig.muxing.len(0)).unwrap() * SAMPLES_PER_FRAME;
+        for track in [1, 2] {
+            let end = end_from_zero(&rig.sound(1, track));
+            assert!(
+                end >= pictures,
+                "{held} held, track {track}: {end} of {pictures}"
+            );
+        }
+
+        // The stream went on: no picture and no sound is missing.
+        rig.feed(5);
+        rig.outputs.stop_stream().expect("the stream stops");
+        let video = rig.transport.received(DESTINATION);
+        assert!(video.windows(2).all(|pair| pair[1].0 == pair[0].0 + 1));
+        let sound = rig.transport.received_audio(DESTINATION);
+        for pair in sound.windows(2) {
+            assert_eq!(pair[1].pts, pair[0].pts + pair[0].samples, "{pair:?}");
+        }
+    }
+}
+
+#[test]
+fn a_stop_gives_up_on_sound_that_does_not_come_and_says_so() {
+    let mut rig = Rig::over(&Arc::default(), 0, HELD_BLOCKS);
+    rig.outputs = rig.outputs.with_recording_sound(Duration::from_millis(20));
+    rig.go_live();
+    rig.feed(2 * GOP);
+    rig.outputs
+        .start_recording(Rig::target())
+        .expect("the recording starts");
+    rig.feed(20);
+    wait_until("the recording's pictures", || rig.muxing.len(0) == 20);
+    wait_until("some of its sound", || {
+        [1, 2].iter().all(|&track| !rig.sound(1, track).is_empty())
+    });
+    // Nothing is fed any more: the encoders keep their last blocks.
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(report.audio_cut_short, 2);
+    assert_eq!(report.state, RecordingState::Stopped);
+    for track in [1, 2] {
+        let end = end_from_zero(&rig.sound(1, track));
+        assert!(end < 20 * SAMPLES_PER_FRAME, "{end}");
+    }
+    // The stream goes on, and another recording can start.
+    let received = rig.transport.received(DESTINATION).len();
+    rig.outputs
+        .start_recording(Rig::target())
+        .expect("another recording starts");
+    rig.feed(5);
+    wait_until("the stream's pictures", || {
+        rig.transport.received(DESTINATION).len() == received + 5
+    });
+    rig.outputs.stop_recording().expect("the recording stops");
+    rig.outputs.stop_stream().expect("the stream stops");
+}
+
+#[test]
+fn a_canvas_stopped_among_others_leaves_their_recordings_whole() {
+    // Two canvases, each with its pipeline, over one audio engine: one is
+    // live and records, the other records.
+    let engine = Arc::new(FakeEngine::default());
+    let live = Rig::over(&engine, 1, HELD_BLOCKS);
+    let other = Rig::over(&engine, 1, HELD_BLOCKS);
+    live.go_live();
+    live.outputs
+        .start_recording(Rig::target())
+        .expect("a recording starts");
+    other
+        .outputs
+        .start_recording(Rig::target())
+        .expect("the other starts");
+    let feed = |frames: i64| {
+        for _ in 0..frames {
+            live.feed(1);
+            assert_eq!(other.launcher.capture.feed(1), 1);
+        }
+    };
+    feed(30);
+    wait_until("the recording's pictures", || live.muxing.len(0) > 10);
+    let stopped = AtomicBool::new(false);
+    let report = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !stopped.load(Ordering::SeqCst) {
+                feed(1);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        let report = live.outputs.stop_recording();
+        stopped.store(true, Ordering::SeqCst);
+        report.expect("the recording stops")
+    });
+    assert_eq!(report.audio_cut_short, 0);
+    assert!(other.outputs.is_recording(), "the other goes on");
+    feed(10);
+    let last = other.launcher.capture.next_index();
+    let whole = other.outputs.stop_recording().expect("the other stops");
+    assert_eq!(whole.state, RecordingState::Stopped);
+    assert_eq!(whole.sent, u64::try_from(last).unwrap());
+    let pictures = i64::try_from(live.muxing.len(0)).unwrap();
+    for track in [1, 2] {
+        let end = end_from_zero(&live.sound(1, track));
+        assert!(end >= pictures * SAMPLES_PER_FRAME, "track {track}: {end}");
+        let end = end_from_zero(&other.sound(1, track));
+        assert_eq!(end, last * SAMPLES_PER_FRAME, "the other, track {track}");
+    }
+    live.outputs.stop_stream().expect("the stream stops");
 }

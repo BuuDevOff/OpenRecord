@@ -50,6 +50,7 @@ impl FanOut {
         let branch = RecordBranch::new(
             sender,
             vec![Some(sound), None],
+            FrameRate::FPS_30,
             Arc::clone(&counters),
             Duration::from_secs(3),
         );

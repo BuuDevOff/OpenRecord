@@ -7,17 +7,22 @@
 //! when the keyframe was in the encoder by then. The fan-out keeps it,
 //! bounded ([`AudioLead`]), and the branch hands it over right after the
 //! keyframe, so every track starts with the picture (ADR-0340).
+//!
+//! A recording stopped while a stream goes on takes no more pictures, but
+//! the sound of its last ones may still be on its way through the mixer
+//! and the encoders: the branch stays until every track has come to the
+//! end of the last picture ([`RecordBranch::end`]).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crossbeam_channel::Sender;
-use openrecord_media_core::Timestamp;
+use crossbeam_channel::{bounded, Receiver, Sender};
+use openrecord_media_core::{FrameRate, Timestamp};
 use tracing::warn;
 
 use crate::ports::encoding::EncodedPacket;
-use crate::services::audio_lead::AudioLead;
+use crate::services::audio_lead::{before, AudioLead};
 
 /// What a recording branch did, shared between the fan-out and the
 /// recording that owns the branch.
@@ -53,12 +58,32 @@ pub(super) struct Delivery {
     pub(super) stall_limit: Option<Duration>,
 }
 
+/// One audio track of the recording.
+struct Sound {
+    sender: Sender<EncodedPacket>,
+    /// Presentation time of the last packet it sent.
+    newest: Option<Timestamp>,
+}
+
+/// The end of a recording whose sound is still coming.
+struct Ending {
+    /// The end of its last picture.
+    at: Timestamp,
+    /// Disconnects when the branch goes.
+    _done: Sender<()>,
+}
+
 /// The recording side of the fan-out.
 pub(super) struct RecordBranch {
     sender: Sender<EncodedPacket>,
     /// The muxer's queue of each recorded audio track, `None` for a
-    /// track this recording leaves out (ADR-0191).
-    audio: Vec<Option<Sender<EncodedPacket>>>,
+    /// track this recording leaves out (ADR-0191), and for one that came
+    /// to the end of a recording being stopped.
+    audio: Vec<Option<Sound>>,
+    frame_rate: FrameRate,
+    /// The end of the last picture sent.
+    video_end: Option<Timestamp>,
+    ending: Option<Ending>,
     /// Decode time of the first packet sent, subtracted from every packet.
     origin: Option<Timestamp>,
     pub(super) counters: Arc<BranchCounters>,
@@ -72,12 +97,20 @@ impl RecordBranch {
     pub(super) fn new(
         sender: Sender<EncodedPacket>,
         audio: Vec<Option<Sender<EncodedPacket>>>,
+        frame_rate: FrameRate,
         counters: Arc<BranchCounters>,
         stall_limit: Duration,
     ) -> Self {
+        let sound = |sender| Sound {
+            sender,
+            newest: None,
+        };
         Self {
             sender,
-            audio,
+            audio: audio.into_iter().map(|sender| sender.map(sound)).collect(),
+            frame_rate,
+            video_end: None,
+            ending: None,
             origin: None,
             counters,
             stall_limit,
@@ -94,6 +127,9 @@ impl RecordBranch {
         others_live: bool,
         deliveries: &mut Vec<Delivery>,
     ) {
+        if self.ending.is_some() {
+            return;
+        }
         let starts = self.origin.is_none();
         let origin = match self.origin {
             Some(origin) => origin,
@@ -102,6 +138,17 @@ impl RecordBranch {
                 self.counters.skipped.fetch_add(1, Ordering::Relaxed);
                 return;
             }
+        };
+        let end = packet.pts.rescale(self.frame_rate.num).ok().map(|at| {
+            Timestamp::new(
+                at.ticks.saturating_add(i64::from(self.frame_rate.den)),
+                self.frame_rate.num,
+            )
+        });
+        self.video_end = match (self.video_end, end) {
+            // Pictures shown before the last one sent may follow it.
+            (Some(last), Some(end)) if before(end, last) => Some(last),
+            (last, end) => end.or(last),
         };
         deliveries.push(self.delivery(
             self.sender.clone(),
@@ -127,7 +174,7 @@ impl RecordBranch {
         others_live: bool,
         deliveries: &mut Vec<Delivery>,
     ) {
-        let Some(Some(sender)) = self.audio.get(track) else {
+        let Some(Some(sound)) = self.audio.get_mut(track) else {
             return;
         };
         let Some(origin) = self.origin else {
@@ -139,8 +186,51 @@ impl RecordBranch {
                 .fetch_add(1, Ordering::Relaxed);
             return;
         }
-        let sender = sender.clone();
+        if self
+            .ending
+            .as_ref()
+            .is_some_and(|ending| !before(packet.pts, ending.at))
+        {
+            // The track came to the end: its queue closes.
+            self.audio[track] = None;
+            return;
+        }
+        sound.newest = Some(packet.pts);
+        let sender = sound.sender.clone();
         deliveries.push(self.delivery(sender, rebased(packet, origin), true, others_live));
+    }
+
+    /// End the recording at its last picture: no more video, and each
+    /// audio track up to the end of that picture. `None` when every track
+    /// is there already: the branch can go. Otherwise it stays until
+    /// [`Self::has_ended`], and what is returned disconnects when it goes.
+    pub(super) fn end(&mut self) -> Option<Receiver<()>> {
+        let at = self.video_end?;
+        for track in &mut self.audio {
+            if track
+                .as_ref()
+                .is_some_and(|sound| sound.newest.is_some_and(|newest| !before(newest, at)))
+            {
+                *track = None;
+            }
+        }
+        if self.open_tracks() == 0 {
+            return None;
+        }
+        let (done, ended) = bounded(0);
+        self.ending = Some(Ending { at, _done: done });
+        Some(ended)
+    }
+
+    /// Whether the recording was ended and every audio track came to its
+    /// end.
+    pub(super) fn has_ended(&self) -> bool {
+        self.ending.is_some() && self.open_tracks() == 0
+    }
+
+    /// Audio tracks that still take packets.
+    pub(super) fn open_tracks(&self) -> usize {
+        self.audio.iter().flatten().count()
     }
 
     /// Whether the branch still waits for its first keyframe and records

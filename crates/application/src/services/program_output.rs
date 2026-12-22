@@ -110,6 +110,15 @@ pub const FANOUT_THREAD: &str = "openrecord-fanout";
 /// stream is attached before it cuts the recording off (ADR-0246).
 pub const RECORDING_STALL_LIMIT: Duration = Duration::from_secs(3);
 
+/// How long a recording stopped while a stream goes on waits for the
+/// sound of its last picture (ADR-0340). That sound is behind by the
+/// engine's latency (30 ms), the packet being filled (21 ms of AAC or
+/// PCM, 85 ms of FLAC) and the next one, which says the track is there:
+/// about 70 ms with AAC, 200 ms with FLAC, and 370 ms at the longest
+/// latency an engine takes. A second leaves a busy machine more than
+/// twice that and still answers Stop.
+pub const RECORDING_SOUND_LIMIT: Duration = Duration::from_secs(1);
+
 /// Name of a recording's mux thread.
 pub const MUX_THREAD: &str = "openrecord-mux";
 
@@ -764,6 +773,9 @@ fn fan_audio(
     let others_live = branches.stream.is_some();
     if let Some(branch) = branches.recording.as_mut() {
         branch.offer_audio(track, packet, others_live, deliveries);
+        if branch.has_ended() {
+            branches.recording = None;
+        }
     }
     branches.hold_ahead(track, packet);
 }
@@ -1290,10 +1302,33 @@ impl ProgramPipeline {
         true
     }
 
-    /// Detach the recording at the current packet: its muxer gets what
-    /// was sent so far, then the end of its queue.
-    fn detach_recording(&self) {
-        lock(&self.branches).recording = None;
+    /// Detach the recording at the current picture. Each of its audio
+    /// tracks goes on to the end of that picture, for at most `limit`:
+    /// its sound may still be in the mixer and the encoders. Then its
+    /// muxer gets the end of its queues. The stream is not held up. How
+    /// many tracks were cut short at the limit.
+    fn end_recording(&self, limit: Duration) -> usize {
+        let ended = {
+            let mut branches = lock(&self.branches);
+            let ended = branches.recording.as_mut().and_then(RecordBranch::end);
+            if ended.is_none() {
+                branches.recording = None;
+            }
+            ended
+        };
+        // Nothing is sent: it disconnects when the branch goes.
+        if !ended.is_some_and(|ended| ended.recv_timeout(limit) == Err(RecvTimeoutError::Timeout)) {
+            return 0;
+        }
+        let branch = lock(&self.branches).recording.take();
+        let short = branch.map_or(0, |branch| branch.open_tracks());
+        if short > 0 {
+            warn!(
+                tracks = short,
+                "the sound did not come to the recording's last picture in time"
+            );
+        }
+        short
     }
 
     /// Offer every later packet to `sink` through a timestamp guard of
@@ -1655,6 +1690,11 @@ pub struct ProgramRecordingReport {
     /// late by as much, at most. Zero unless the encoder holds more
     /// than that (ADR-0340).
     pub audio_lost_at_start: u64,
+    /// Audio tracks that end before the last picture, because their
+    /// sound had not come [`RECORDING_SOUND_LIMIT`] after a stop while a
+    /// stream went on (ADR-0340). A pipeline that stops with the
+    /// recording says so in its own report.
+    pub audio_cut_short: usize,
     /// Frames dropped at the capture while it ran.
     pub capture_dropped: u64,
     /// The spans cut out by its pauses, oldest first.
@@ -1691,6 +1731,8 @@ struct AttachedRecording {
     /// its own and a stream start replaced it before the recording
     /// stopped.
     ended: Option<PipelineReport>,
+    /// See [`ProgramRecordingReport::audio_cut_short`].
+    audio_cut_short: usize,
     /// The files of a split recording; `None` when not split.
     split: Option<Arc<Mutex<SplitLog>>>,
 }
@@ -1736,6 +1778,7 @@ impl AttachedRecording {
             audio_sent: self.counters.audio_sent.load(Ordering::Relaxed),
             audio_before_start: self.counters.audio_before_start.load(Ordering::Relaxed),
             audio_lost_at_start: self.counters.audio_lost_at_start.load(Ordering::Relaxed),
+            audio_cut_short: self.audio_cut_short,
             capture_dropped: capture_dropped_now.saturating_sub(self.capture_dropped_at_start),
             pauses: self.pause.spans().split_off(self.earlier_pauses),
             timestamps: self.timestamps.get(),
@@ -1797,6 +1840,8 @@ pub struct ProgramOutputs {
     last_health: Mutex<Option<StreamHealth>>,
     /// How long a recording's muxer may hold a stream back.
     recording_stall: Duration,
+    /// How long a stopped recording waits for its last sound while live.
+    recording_sound: Duration,
     /// Where the report of each pipeline stopped goes (ADR-0267).
     stopped: StoppedPipelines,
     /// Called just before each pipeline launches.
@@ -1820,6 +1865,7 @@ impl ProgramOutputs {
             outputs: Mutex::new(Outputs::default()),
             last_health: Mutex::new(None),
             recording_stall: RECORDING_STALL_LIMIT,
+            recording_sound: RECORDING_SOUND_LIMIT,
             stopped: StoppedPipelines::default(),
             before_launch: OnceLock::new(),
         }
@@ -1841,6 +1887,13 @@ impl ProgramOutputs {
     #[must_use]
     pub fn with_recording_stall(mut self, limit: Duration) -> Self {
         self.recording_stall = limit;
+        self
+    }
+
+    /// These outputs with `limit` in place of [`RECORDING_SOUND_LIMIT`].
+    #[cfg(test)]
+    pub(crate) fn with_recording_sound(mut self, limit: Duration) -> Self {
+        self.recording_sound = limit;
         self
     }
 
@@ -2276,6 +2329,7 @@ impl ProgramOutputs {
         let branch = RecordBranch::new(
             sender,
             audio_senders,
+            pipeline.video().frame_rate,
             Arc::clone(&counters),
             self.recording_stall,
         );
@@ -2308,6 +2362,7 @@ impl ProgramOutputs {
             pause: Arc::clone(&pause),
             earlier_pauses,
             ended: None,
+            audio_cut_short: 0,
             split: split_log,
         });
         Ok(RecordingClock {
@@ -2323,7 +2378,9 @@ impl ProgramOutputs {
 
     /// Stop the recording. With no stream running the whole pipeline
     /// stops and drains into the file; otherwise the recording is
-    /// detached at the current packet and the stream goes on. A pipeline
+    /// detached at the current picture and the stream goes on: the stop
+    /// waits for the sound of that picture, which takes a few tens of
+    /// milliseconds, for at most [`RECORDING_SOUND_LIMIT`]. A pipeline
     /// that ended on its own under the recording fails it, whether or not
     /// a stream was attached too.
     ///
@@ -2345,7 +2402,7 @@ impl ProgramOutputs {
             pipeline.map(|pipeline| self.stopped.stop(pipeline))
         } else {
             if let Some(pipeline) = &outputs.pipeline {
-                pipeline.detach_recording();
+                recording.audio_cut_short = pipeline.end_recording(self.recording_sound);
             }
             recording.ended.take()
         };
@@ -2364,6 +2421,7 @@ impl ProgramOutputs {
             sent = report.sent,
             joined_after = report.joined_after,
             audio_lost_at_start = report.audio_lost_at_start,
+            audio_cut_short = report.audio_cut_short,
             timestamps_rejected = report.timestamps.rejected(),
             "recording stopped"
         );
