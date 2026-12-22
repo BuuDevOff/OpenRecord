@@ -32,7 +32,7 @@ use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, spacing};
 use crate::views::settings::page::{error_note, note};
-use crate::views::settings::{program_facts, SettingsView};
+use crate::views::settings::{audio_codecs, program_facts, SettingsView};
 
 /// The canvas choice, one Tab stop.
 pub(in crate::views::settings) const CANVAS_FOCUS: &str = "recording-canvases";
@@ -316,6 +316,11 @@ impl SettingsView {
                 )
                 .into_any_element()
             });
+        let opus = read
+            .routing
+            .as_ref()
+            .and_then(|routing| audio_codecs::opus_note(routing, &selection.tracks, language))
+            .map(|said| note(said, palette));
         let facts = program_facts::current(cx);
         let pc_only = program_facts::canvases_not_recorded(facts, selection.canvases).map(|key| {
             error_note("recording-selection-pc-only", say(key), palette)
@@ -339,6 +344,7 @@ impl SettingsView {
             .child(note(say(Key::SelectionHelp), palette))
             .child(canvases)
             .child(tracks)
+            .children(opus)
             .children(problems)
             .children(pc_only)
             .children(notice)

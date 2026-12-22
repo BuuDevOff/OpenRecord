@@ -103,8 +103,10 @@ Two kinds of node do more than pass sound:
 Besides the routing, Settings > Audio sets:
 
 - **Recorded tracks**: which tracks a recording writes, in file order,
-  with the AAC bitrate of each. Recordings carry at least one track; the
-  AAC encoder takes mono, stereo or 5.1.
+  with the layout, the codec and the bitrate of each. Recordings carry at
+  least one track. **AAC** takes mono, stereo or 5.1 and plays almost
+  everywhere; **Opus** also takes 7.1 and goes into MP4, MKV and WebM;
+  **FLAC** and **PCM** keep every sample and go into MKV only.
 - **Default track**: the track a player selects first.
 - **Stream mix**: what streams carry (the Master mix by default), unless
   a channel has a mix of its own.
@@ -119,6 +121,3 @@ The tracks, the mixes and the VOD track cannot change while a recording
 or a stream runs: each keeps those it started with. The page warns when the
 Monitor bus feeds a track or the stream mix, since solo and the
 monitor's fader would then change what is recorded or streamed.
-
-Not in this build: choosing FLAC or PCM for a track (recordings use
-AAC).

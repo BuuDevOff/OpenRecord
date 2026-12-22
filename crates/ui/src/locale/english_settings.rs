@@ -529,8 +529,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::AudioTracksCaption,
-        "The tracks written to each recording, in file order, with the AAC bitrate of each. \
-         The next recording uses them.",
+        "The tracks written to each recording, in file order, with the codec and the bitrate \
+         of each. MP4 and MOV take AAC, MP4 and WebM take Opus, and MKV takes all four. The \
+         next recording uses them.",
     ),
     (
         Key::AudioStreamCaption,
@@ -546,16 +547,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioStereo, "Stereo"),
     (
         Key::AudioCannotStart,
-        "{layout}. Recorded, but a recording cannot start: the AAC encoder takes mono, \
-         stereo or 5.1.",
-    ),
-    (
-        Key::AudioCannotRecord,
-        "{layout}. Cannot be recorded: the AAC encoder takes mono, stereo or 5.1.",
+        "{layout}. Recorded, but a recording cannot start: {codec} does not take this \
+         layout. Choose another codec or layout.",
     ),
     (
         Key::AudioRateRefused,
-        "{layout}, recorded at {kbps} kbit/s, which the AAC encoder does not take: choose a \
+        "{layout}, recorded at {kbps} kbit/s, which {codec} does not take: choose a \
          bitrate before recording.",
     ),
     (
@@ -584,6 +581,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioUseKbpsName, "Use {kbps} kbit/s for {track}"),
     (Key::AudioRecordName, "Record {track}"),
     (Key::AudioBitrateName, "Bitrate of {track}"),
+    (Key::AudioCodecName, "Codec of {track}"),
+    (
+        Key::RecordingOpusNote,
+        "Recorded in Opus: {tracks}. Opus sounds close to the source at a lower bitrate than \
+         AAC. MP4, MKV and WebM take it, MOV does not, and some video editors and players do \
+         not read it in MP4.",
+    ),
     (Key::AudioLayoutName, "Channels of {track}"),
     (Key::AudioStreamMix, "Stream mix"),
     (Key::AudioStreamsCarry, "Streams carry {mix}."),

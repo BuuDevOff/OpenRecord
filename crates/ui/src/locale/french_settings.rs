@@ -595,7 +595,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::AudioTracksCaption,
         "Les pistes écrites dans chaque enregistrement, dans l’ordre du fichier, avec le \
-         débit AAC de chacune. Le prochain enregistrement les utilise.",
+         codec et le débit de chacune. MP4 et MOV prennent l’AAC, MP4 et WebM l’Opus, et \
+         MKV les quatre. Le prochain enregistrement les utilise.",
     ),
     (
         Key::AudioStreamCaption,
@@ -615,16 +616,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::AudioCannotStart,
         "{layout}. Enregistrée, mais un enregistrement ne peut pas démarrer\u{a0}: \
-         l’encodeur AAC prend le mono, la stéréo ou le 5.1.",
-    ),
-    (
-        Key::AudioCannotRecord,
-        "{layout}. Ne peut pas être enregistrée\u{a0}: l’encodeur AAC prend le mono, la \
-         stéréo ou le 5.1.",
+         {codec} ne prend pas cette disposition. Choisissez un autre codec ou une autre \
+         disposition.",
     ),
     (
         Key::AudioRateRefused,
-        "{layout}, enregistrée à {kbps} kbit/s, un débit que l’encodeur AAC ne prend \
+        "{layout}, enregistrée à {kbps} kbit/s, un débit que {codec} ne prend \
          pas\u{a0}: choisissez un débit avant d’enregistrer.",
     ),
     (
@@ -653,6 +650,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioUseKbpsName, "Utiliser {kbps} kbit/s pour {track}"),
     (Key::AudioRecordName, "Enregistrer {track}"),
     (Key::AudioBitrateName, "Débit de {track}"),
+    (Key::AudioCodecName, "Codec de {track}"),
+    (
+        Key::RecordingOpusNote,
+        "Enregistrées en Opus\u{a0}: {tracks}. L’Opus reste proche de la source à un débit plus \
+         bas que l’AAC. MP4, MKV et WebM le prennent, pas MOV, et certains logiciels de \
+         montage et lecteurs ne le lisent pas dans un MP4.",
+    ),
     (Key::AudioLayoutName, "Canaux de {track}"),
     (Key::AudioStreamMix, "Mix de diffusion"),
     (Key::AudioStreamsCarry, "Les diffusions portent {mix}."),

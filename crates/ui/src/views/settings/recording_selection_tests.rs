@@ -17,7 +17,7 @@ use openrecord_application::ports::recorder::{
     RecordedCanvases, RecordedTracks, RecordingContainer, RecordingSelection,
 };
 use openrecord_application::services::audio_routing::AudioRoutingService;
-use openrecord_domain::audio_routing::default_document;
+use openrecord_domain::audio_routing::{default_document, AudioCodecChoice, ChannelLayout};
 use openrecord_domain::canvas::{CanvasSet, CanvasSetup};
 use openrecord_domain::ids::AudioTrackId;
 
@@ -25,9 +25,10 @@ use super::selection::{
     problems, routed_tracks, with_every_track, with_track, SelectionNotice, SelectionRead,
     CANVAS_FOCUS, EVERY_TRACK, TRACK_SWITCH,
 };
-use crate::locale::Locale;
+use crate::locale::{Language, Locale};
 use crate::services::{AudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::settings::audio_codecs::opus_note;
 use crate::views::settings::{SettingsCategory, SettingsView};
 
 /// More Tab presses than the page has stops.
@@ -86,6 +87,31 @@ fn switching_tracks_changes_the_choice_and_keeps_the_canvases() {
         with_every_track(&without, true, &ids).tracks,
         RecordedTracks::All
     );
+}
+
+#[test]
+fn the_section_says_what_opus_tracks_mean_for_the_file() {
+    let mut document = default_document();
+    let all = RecordedTracks::All;
+    assert_eq!(opus_note(&document, &all, Language::English), None);
+    for index in [0, 2] {
+        let route = &mut document.routes.recording[index];
+        route.encoding = route
+            .encoding
+            .with_codec(AudioCodecChoice::Opus, ChannelLayout::Stereo);
+    }
+    let said = opus_note(&document, &all, Language::English).expect("a note");
+    assert!(
+        said.starts_with("Recorded in Opus: Track 1, Track 3. "),
+        "{said}"
+    );
+    assert!(said.contains("MOV does not"), "{said}");
+    let french = opus_note(&document, &all, Language::French).expect("a note");
+    assert!(french.contains("Track 1, Track 3"), "{french}");
+    assert!(french.contains("pas MOV"), "{french}");
+    // Only of the tracks the recording keeps.
+    let second = RecordedTracks::only([document.routes.recording[1].track]);
+    assert_eq!(opus_note(&document, &second, Language::English), None);
 }
 
 #[test]

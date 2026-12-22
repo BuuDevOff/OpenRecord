@@ -1,5 +1,5 @@
 //! The settings of the Audio page (TASK.md 11.7): which tracks recordings
-//! carry, the channel layout and the AAC bitrate of each, and the mix
+//! carry, the channel layout, the codec and the bitrate of each, and the mix
 //! that streams carry.
 //!
 //! Each change is one undoable edit of the audio routing's draft
@@ -12,9 +12,9 @@
 //! (`AudioRecordingPlan::from_routing`).
 //!
 //! The routes offered keep the routing valid and encodable: a track the
-//! AAC encoder cannot take (7.1) is not offered for recording, the last
-//! recorded track cannot be turned off, and each recorded track offers
-//! the bitrates of its layout. Every layout is offered, as the routing
+//! AAC encoder cannot take (7.1) starts in Opus, the last recorded track
+//! cannot be turned off, and each recorded track offers the codecs
+//! (`audio_codecs.rs`) and the bitrates of its codec and layout. Every layout is offered, as the routing
 //! service takes every layout: a recorded track given one the encoder
 //! cannot take says beside it that a recording cannot start, from the
 //! routing's own recording issues ([`encoding_issues`], what
@@ -36,12 +36,13 @@ use openrecord_application::services::audio_routing::{
     AudioRoutingError, AudioRoutingService, EditOutcome,
 };
 use openrecord_domain::audio_routing::{
-    encoding_issues, separation_issues, BusId, BusKind, ChannelLayout, MixRef, Output,
-    RecordingTrack, Routes, RoutingCommand, RoutingDocument, RoutingIssue, TrackEncoding,
+    encoding_issues, separation_issues, AudioCodecChoice, BusId, BusKind, ChannelLayout, MixRef,
+    Output, RecordingTrack, Routes, RoutingCommand, RoutingDocument, RoutingIssue, TrackEncoding,
 };
 use openrecord_domain::ids::AudioTrackId;
 
 use super::audio_channels::{self, ChannelEdit};
+use super::audio_codecs;
 use super::page::{column, error_note, note, page_header};
 use super::status_pages::{audio_page, facts_panel, routing_service, AudioRouting};
 use super::{service_status, SettingsCategory, SettingsView};
@@ -81,6 +82,13 @@ pub(super) enum AudioEdit {
         track: AudioTrackId,
         /// The bitrate, in kbit/s.
         kbps: u32,
+    },
+    /// Record `track` in `codec`.
+    Codec {
+        /// The track.
+        track: AudioTrackId,
+        /// Its new codec.
+        codec: AudioCodecChoice,
     },
     /// Stream `mix`.
     StreamMix(MixRef),
@@ -126,13 +134,15 @@ pub(super) struct TrackRow {
     pub name: String,
     /// Its channel layout.
     pub layout: ChannelLayout,
+    /// Its codec: the one it is recorded in, or would be.
+    pub codec: AudioCodecChoice,
     /// Its bitrate, in kbit/s, when it is recorded.
     pub bitrate_kbps: Option<u32>,
     /// The bitrates its encoder takes at its layout, in increasing order;
     /// empty when the encoder cannot take the layout.
     pub bitrates_kbps: &'static [u32],
     /// Whether its Record switch can be flipped: not for the last
-    /// recorded track, nor for a track the encoder cannot take.
+    /// recorded track.
     pub can_flip: bool,
     /// Why a recording cannot start with the track, as the routing
     /// reports it; `None` for a track that is not recorded.
@@ -146,6 +156,16 @@ impl TrackRow {
     /// Whether recordings carry the track.
     pub fn recorded(&self) -> bool {
         self.bitrate_kbps.is_some()
+    }
+
+    /// Whether there is a bitrate to choose: a lossless codec has one, its
+    /// samples', and a codec that does not take the layout none.
+    fn offers_bitrates(&self) -> bool {
+        match self.bitrates_kbps {
+            [] => false,
+            [_] => self.bitrate_index().is_none(),
+            _ => true,
+        }
     }
 
     /// The offered bitrate the track is recorded at, as an index into
@@ -183,18 +203,19 @@ pub(super) fn track_rows(document: &RoutingDocument) -> Vec<TrackRow> {
         .iter()
         .map(|track| {
             let entry = recording.iter().find(|entry| entry.track == track.id);
-            let encoding = entry.map_or_else(TrackEncoding::default, |entry| entry.encoding);
+            let encoding = entry.map_or_else(
+                || audio_codecs::first_encoding(track.layout),
+                |entry| entry.encoding,
+            );
             let bitrates_kbps = encoding.codec.bitrates_kbps(track.layout);
             TrackRow {
                 id: track.id,
                 name: track.name.clone(),
                 layout: track.layout,
+                codec: encoding.codec,
                 bitrate_kbps: entry.map(|entry| entry.encoding.bitrate_kbps),
                 bitrates_kbps,
-                can_flip: match entry {
-                    Some(_) => recording.len() > 1,
-                    None => !bitrates_kbps.is_empty(),
-                },
+                can_flip: entry.is_none() || recording.len() > 1,
                 problem: problems.iter().find_map(|issue| match issue {
                     RoutingIssue::LayoutNotEncodable { track: id, .. } if *id == track.id => {
                         Some(EncodingProblem::Layout)
@@ -226,16 +247,16 @@ pub(super) fn track_rows(document: &RoutingDocument) -> Vec<TrackRow> {
 /// feeds it.
 pub(super) fn track_caption(row: &TrackRow, language: Language) -> String {
     let layout = ("layout", layout_name(row.layout, language));
+    let codec = ("codec", row.codec.name());
     let mut caption = match (row.problem, row.bitrate_kbps) {
-        (Some(EncodingProblem::Layout), _) => fill(Key::AudioCannotStart, language, &[layout]),
+        (Some(EncodingProblem::Layout), _) => {
+            fill(Key::AudioCannotStart, language, &[layout, codec])
+        }
         (Some(EncodingProblem::Bitrate(kbps)), _) => fill(
             Key::AudioRateRefused,
             language,
-            &[layout, ("kbps", &kbps.to_string())],
+            &[layout, codec, ("kbps", &kbps.to_string())],
         ),
-        (None, None) if row.bitrates_kbps.is_empty() => {
-            fill(Key::AudioCannotRecord, language, &[layout])
-        }
         (None, Some(_)) if !row.can_flip => fill(Key::AudioLastTrack, language, &[layout]),
         (None, Some(_)) => fill(Key::AudioRecorded, language, &[layout]),
         (None, None) => fill(Key::AudioNotRecorded, language, &[layout]),
@@ -301,12 +322,7 @@ pub(super) fn edited_routes(document: &RoutingDocument, edit: AudioEdit) -> Opti
             if routes.is_recorded(track) {
                 return None;
             }
-            // A track starts at its codec's usual rate for its layout.
-            let codec = TrackEncoding::default().codec;
-            let encoding = TrackEncoding {
-                codec,
-                bitrate_kbps: codec.default_bitrate_kbps(found.layout)?,
-            };
+            let encoding = audio_codecs::first_encoding(found.layout);
             // File order follows the mixer's order of the tracks.
             let position = |id: AudioTrackId| document.tracks.iter().position(|t| t.id == id);
             let rank = position(track)?;
@@ -347,6 +363,7 @@ pub(super) fn edited_routes(document: &RoutingDocument, edit: AudioEdit) -> Opti
             }
             entry.encoding = encoding;
         }
+        AudioEdit::Codec { track, codec } => return audio_codecs::edited(document, track, codec),
         AudioEdit::StreamMix(mix) => {
             if routes.streaming == Some(mix)
                 || !stream_mixes(document)
@@ -656,7 +673,7 @@ impl SettingsView {
     }
 
     /// The Recorded tracks panel: a Record switch per track and the
-    /// bitrate of each recorded one.
+    /// codec and bitrate of each recorded one.
     fn tracks_panel(
         &mut self,
         document: &RoutingDocument,
@@ -717,7 +734,7 @@ impl SettingsView {
         panel
     }
 
-    /// The bitrate choice and the Record switch of one track.
+    /// The codec and bitrate choices and the Record switch of one track.
     fn track_controls(
         &mut self,
         row: &TrackRow,
@@ -729,8 +746,10 @@ impl SettingsView {
         let track = row.id;
         let view = cx.entity().downgrade();
         let mut controls = div().flex().flex_wrap().items_center().gap(px(spacing::M));
-        controls = controls.child(self.layout_choice(row, palette, cx));
-        if row.recorded() && !row.bitrates_kbps.is_empty() {
+        controls = controls
+            .child(self.layout_choice(row, palette, cx))
+            .children(self.codec_choice(row, palette, cx));
+        if row.recorded() && row.offers_bitrates() {
             let rates = row.bitrates_kbps;
             let labels: Vec<SharedString> = rates
                 .iter()
@@ -772,9 +791,7 @@ impl SettingsView {
             } else {
                 // A rate the encoder does not take: no option is chosen,
                 // so offer the usual one for the layout.
-                let fallback = TrackEncoding::default()
-                    .codec
-                    .default_bitrate_kbps(row.layout);
+                let fallback = row.codec.default_bitrate_kbps(row.layout);
                 let index = rates
                     .iter()
                     .position(|rate| Some(*rate) == fallback)

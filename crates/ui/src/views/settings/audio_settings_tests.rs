@@ -62,7 +62,7 @@ fn every_track_of_the_default_routing_is_recorded_at_160_kbit_s() {
 }
 
 #[test]
-fn the_last_recorded_track_and_a_7_1_track_cannot_be_flipped() {
+fn the_last_recorded_track_cannot_be_flipped_and_a_7_1_track_starts_in_opus() {
     let mut document = wide_document();
     document.routes.recording.truncate(1);
     let first = document.tracks[0].id;
@@ -78,12 +78,12 @@ fn the_last_recorded_track_and_a_7_1_track_cannot_be_flipped() {
         track_caption(&rows[1], Language::English),
         "Stereo, not recorded."
     );
+    // The AAC encoder does not take 7.1: Opus does.
     let surround = rows.last().expect("the 7.1 track");
-    assert!(!surround.can_flip);
-    assert_eq!(surround.bitrates_kbps, &[] as &[u32]);
+    assert!(surround.can_flip);
     assert_eq!(
         track_caption(surround, Language::English),
-        "7.1. Cannot be recorded: the AAC encoder takes mono, stereo or 5.1."
+        "7.1, not recorded."
     );
     assert_eq!(
         edited_routes(
@@ -102,9 +102,94 @@ fn the_last_recorded_track_and_a_7_1_track_cannot_be_flipped() {
                 track: surround.id,
                 on: true
             }
-        ),
-        None
+        )
+        .and_then(|routes| routes.recording.last().copied())
+        .map(|entry| (entry.track, entry.encoding)),
+        Some((
+            surround.id,
+            TrackEncoding {
+                codec: AudioCodecChoice::Opus,
+                bitrate_kbps: 512
+            }
+        ))
     );
+}
+
+#[test]
+fn a_codec_is_chosen_per_track_and_keeps_the_bitrate_it_takes() {
+    let routing = routing_service();
+    let first = routing.document().tracks[0].id;
+    let choose = |codec| {
+        apply_audio_edit(
+            &routing,
+            AudioEdit::Codec {
+                track: first,
+                codec,
+            },
+        )
+        .expect("the edit applies")
+    };
+    let encoding = || routing.document().routes.recording[0].encoding;
+    assert_eq!(choose(AudioCodecChoice::Opus), EditOutcome::Applied);
+    assert_eq!(encoding().codec, AudioCodecChoice::Opus);
+    assert_eq!(encoding().bitrate_kbps, 160, "160 kbit/s suits both");
+    assert_eq!(choose(AudioCodecChoice::Opus), EditOutcome::Unchanged);
+    let row = &track_rows(&routing.document())[0];
+    assert_eq!(row.bitrates_kbps, [96, 128, 160, 192, 256]);
+    // The other tracks keep theirs.
+    assert_eq!(
+        routing.document().routes.recording[1].encoding,
+        TrackEncoding::default()
+    );
+
+    // 7.1 in Opus is recorded; back in AAC, the caption says who refuses.
+    let wide = AudioEdit::Layout {
+        track: first,
+        layout: ChannelLayout::SevenPointOne,
+    };
+    assert_eq!(
+        apply_audio_edit(&routing, wide).expect("the edit applies"),
+        EditOutcome::Applied
+    );
+    assert_eq!(routing.recording_issues(), Vec::<RoutingIssue>::new());
+    assert_eq!(encoding().bitrate_kbps, 512);
+    assert_eq!(choose(AudioCodecChoice::AacLc), EditOutcome::Applied);
+    assert_eq!(routing.recording_issues().len(), 1);
+
+    // FLAC and PCM: the 24-bit formats, at their samples' rate. An
+    // imported 16-bit track shows as its codec and is left alone.
+    assert_eq!(choose(AudioCodecChoice::Flac24), EditOutcome::Applied);
+    assert_eq!(encoding().bitrate_kbps, 9_216);
+    let mut document = routing.document();
+    document.routes.recording[0].encoding.codec = AudioCodecChoice::Pcm16;
+    let edit = AudioEdit::Codec {
+        track: first,
+        codec: AudioCodecChoice::Pcm24,
+    };
+    assert_eq!(edited_routes(&document, edit), None);
+
+    // A track that is not recorded has no codec to change.
+    document.routes.recording.remove(0);
+    assert_eq!(edited_routes(&document, edit), None);
+}
+
+#[test]
+fn the_codec_choice_edits_the_routing_from_the_keyboard() {
+    let (view, mut cx, routing, _) = audio_page_with(LiveStatus::Ready { problem: None });
+    let first = routing.document().tracks[0].id;
+    let codec =
+        |routing: &AudioRoutingService| routing.document().routes.recording[0].encoding.codec;
+    press_on(&view, &mut cx, "audio-codec", first.get(), "right");
+    assert_eq!(codec(&routing), AudioCodecChoice::Opus);
+    // Its bitrates are the new codec's: End is the highest.
+    press_on(&view, &mut cx, "audio-bitrate", first.get(), "end");
+    assert_eq!(
+        routing.document().routes.recording[0].encoding.bitrate_kbps,
+        256
+    );
+    press_on(&view, &mut cx, "audio-codec", first.get(), "home");
+    assert_eq!(codec(&routing), AudioCodecChoice::AacLc);
+    view.read_with(&cx, |view, _| assert_eq!(view.audio_edits.problem(), None));
 }
 
 #[test]
@@ -637,7 +722,8 @@ fn a_layout_is_one_undo_step_and_what_stops_a_recording_shows_beside_the_track()
     assert_eq!(shown.problem, Some(EncodingProblem::Layout));
     assert_eq!(
         track_caption(&shown, Language::English),
-        "7.1. Recorded, but a recording cannot start: the AAC encoder takes mono, stereo or 5.1."
+        "7.1. Recorded, but a recording cannot start: AAC-LC does not take this layout. Choose \
+         another codec or layout."
     );
     assert!(track_caption(&shown, Language::French).starts_with("7.1. Enregistrée"));
 
@@ -675,10 +761,10 @@ fn a_track_not_recorded_has_no_recording_issue_whatever_its_layout() {
     let rows = track_rows(&routing.document());
     let shown = rows.last().expect("the last track");
     assert_eq!(shown.problem, None);
-    assert!(!shown.can_flip);
+    assert!(shown.can_flip);
     assert_eq!(
         track_caption(shown, Language::English),
-        "7.1. Cannot be recorded: the AAC encoder takes mono, stereo or 5.1."
+        "7.1, not recorded."
     );
 }
 

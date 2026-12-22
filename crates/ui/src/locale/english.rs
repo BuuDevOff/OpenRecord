@@ -278,8 +278,8 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::OutputWebmHelp,
-        "WebM takes neither H.264 picture nor AAC sound, so a recording that uses them \
-         is refused before it starts.",
+        "WebM takes an AV1 picture and Opus sound. A recording with an H.264 picture or AAC \
+         sound is refused before it starts: choose Opus for its tracks in Settings, Audio.",
     ),
     (Key::OutputSaved, "Saved."),
     (Key::OutputNotSaved, "Could not save the choice: {reason}."),
