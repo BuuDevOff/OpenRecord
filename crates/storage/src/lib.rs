@@ -26,7 +26,9 @@
 //!   of an output folder and the reserve file held there while recording
 //!   (ADR-0063);
 //! - [`png`] and [`screenshot`]: a minimal PNG encoder and the screenshot
-//!   files written with it (`TASK.md` 8.7).
+//!   files written with it (`TASK.md` 8.7);
+//! - [`settings_archive`]: export, import and reset of the settings, with
+//!   import and reset applied at the next start (ADR-0063, ADR-0159).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -43,6 +45,7 @@ pub mod png;
 pub mod preferences;
 pub mod scenes;
 pub mod screenshot;
+pub mod settings_archive;
 pub mod volume_space;
 pub mod workspace;
 
@@ -58,6 +61,7 @@ pub use paths::config_dir;
 pub use preferences::{JsonPreferencesStore, OpenedPreferences, PreferencesFileError};
 pub use scenes::{JsonSceneFiles, JsonSceneRepository, OpenedScenes, SceneFileError};
 pub use screenshot::FsScreenshotWriter;
+pub use settings_archive::{apply_pending, FsSettingsArchive, PENDING_SETTINGS_FILE};
 pub use volume_space::FsVolumeSpace;
 
 /// Placeholder for the storage facade.

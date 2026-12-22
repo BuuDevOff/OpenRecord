@@ -1,0 +1,238 @@
+//! Applying the pending request at startup, before any repository opens.
+//!
+//! Each file replaced or reset is first moved to a free
+//! `<file>.import-<unix seconds>[-n]` or `<file>.reset-<unix seconds>[-n]`
+//! beside it: that copy is the backup, never deleted by Open Record. Then
+//! an import writes its files atomically, a reset leaves the folder empty
+//! of that kind so the defaults apply. The request file is removed last,
+//! so a start cut short part way applies it again at the next start, which
+//! ends in the same files.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use openrecord_application::ports::destinations::{
+    CredentialKey, CredentialKind, CredentialStore, DestinationRepository,
+};
+use openrecord_application::ports::settings_archive::SettingsFile;
+use thiserror::Error;
+use tracing::{info, warn};
+
+use super::entries::{names_in, path_of, read_capped, Entry};
+use super::format::{decode_pending, Pending, PendingProblem, MAX_PENDING_BYTES};
+use super::PENDING_SETTINGS_FILE;
+use crate::atomic::{
+    create_private_dir_all, parent_dir, sibling, sync_dir_best_effort, write_atomic,
+};
+use crate::claim::{set_aside, unix_seconds};
+use crate::destinations::JsonDestinationRepository;
+use crate::paths::DESTINATIONS_FILE;
+
+/// The credential store of a destination list, from its profile
+/// identifier. The composition root passes the system store's.
+pub type SecretsOf<'a> = &'a dyn Fn(&str) -> Arc<dyn CredentialStore>;
+
+/// What [`apply_pending`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppliedSettings {
+    /// Whether it was an import (else a reset).
+    pub import: bool,
+    /// The kinds of settings replaced or reset.
+    pub files: Vec<SettingsFile>,
+    /// Where the files it replaced were moved, beside them.
+    pub copies: Vec<PathBuf>,
+    /// Secrets of reset destinations that could not be deleted from the
+    /// credential store.
+    pub secrets_left: usize,
+}
+
+/// Why the pending request was not applied. Startup goes on either way.
+#[derive(Debug, Error)]
+pub enum PendingSettingsError {
+    /// The request was not one this build wrote; it was moved aside and
+    /// nothing was applied.
+    #[error("the pending settings request was damaged and was moved aside; nothing was applied")]
+    Corrupt {
+        /// Where it went.
+        moved_to: Option<PathBuf>,
+    },
+    /// The request was made by a newer Open Record; it was left as it was
+    /// and nothing was applied.
+    #[error("the pending settings request was made by a newer Open Record (version {found}); nothing was applied")]
+    Newer {
+        /// Its version.
+        found: u64,
+    },
+    /// A file could not be moved, written or removed. What was done stays
+    /// done; the request stays and is applied again at the next start.
+    #[error("the pending settings request could not be applied: {0}")]
+    Io(#[source] io::Error),
+}
+
+/// Apply the request waiting in `config_dir`, if any. Call it at startup
+/// before any repository opens a file there. `secrets` gives the
+/// credential store of a destination list being reset, so that its
+/// secrets are deleted first (ADR-0063).
+pub fn apply_pending(
+    config_dir: &Path,
+    secrets: SecretsOf<'_>,
+) -> Result<Option<AppliedSettings>, PendingSettingsError> {
+    let path = config_dir.join(PENDING_SETTINGS_FILE);
+    let Some(bytes) = read_capped(&path, MAX_PENDING_BYTES).map_err(PendingSettingsError::Io)?
+    else {
+        return Ok(None);
+    };
+    let pending = match decode_pending(&bytes) {
+        Ok(pending) => pending,
+        Err(PendingProblem::Newer(found)) => return Err(PendingSettingsError::Newer { found }),
+        Err(PendingProblem::Corrupt) => {
+            let moved_to = set_aside(&path, unix_seconds()).ok();
+            return Err(PendingSettingsError::Corrupt { moved_to });
+        }
+    };
+    let seconds = unix_seconds();
+    let applied = match pending {
+        Pending::Import(entries) => import(config_dir, &entries, seconds),
+        Pending::Reset(files) => reset(config_dir, &files, secrets, seconds),
+    }
+    .map_err(PendingSettingsError::Io)?;
+    match fs::remove_file(&path) {
+        Ok(()) => sync_dir_best_effort(config_dir),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(PendingSettingsError::Io(error)),
+    }
+    info!(
+        import = applied.import,
+        kinds = applied.files.len(),
+        copies = applied.copies.len(),
+        "pending settings applied"
+    );
+    Ok(Some(applied))
+}
+
+fn import(dir: &Path, entries: &[Entry], seconds: u64) -> io::Result<AppliedSettings> {
+    let mut by_kind: BTreeMap<SettingsFile, Vec<&Entry>> = BTreeMap::new();
+    for entry in entries {
+        if let Some(kind) = super::entries::kind_of(&entry.name) {
+            by_kind.entry(kind).or_default().push(entry);
+        }
+    }
+    let mut copies = Vec::new();
+    for (kind, entries) in &by_kind {
+        copies.extend(move_kind_aside(dir, *kind, "import", seconds)?);
+        for entry in entries {
+            let path = path_of(dir, &entry.name);
+            create_private_dir_all(parent_dir(&path))?;
+            write_atomic(&path, entry.text.as_bytes())?;
+        }
+    }
+    Ok(AppliedSettings {
+        import: true,
+        files: by_kind.into_keys().collect(),
+        copies,
+        secrets_left: 0,
+    })
+}
+
+fn reset(
+    dir: &Path,
+    files: &[SettingsFile],
+    secrets: SecretsOf<'_>,
+    seconds: u64,
+) -> io::Result<AppliedSettings> {
+    let mut copies = Vec::new();
+    let mut secrets_left = 0;
+    for &kind in files {
+        if kind == SettingsFile::Destinations {
+            secrets_left += forget_secrets(&dir.join(DESTINATIONS_FILE), secrets);
+        }
+        copies.extend(move_kind_aside(dir, kind, "reset", seconds)?);
+    }
+    if secrets_left > 0 {
+        warn!(
+            count = secrets_left,
+            "some secrets of the reset destinations stay in the credential store"
+        );
+    }
+    Ok(AppliedSettings {
+        import: false,
+        files: files.to_vec(),
+        copies,
+        secrets_left,
+    })
+}
+
+/// Delete every secret of the destinations listed in `path` from their
+/// credential store; the number that could not be deleted. A list that
+/// cannot be read has no secrets this build can name.
+fn forget_secrets(path: &Path, secrets: SecretsOf<'_>) -> usize {
+    let Ok(opened) = JsonDestinationRepository::open(path) else {
+        return 0;
+    };
+    if opened.set_aside.is_some() {
+        return 0;
+    }
+    let repository = opened.repository;
+    let Ok(destinations) = repository.list() else {
+        return 0;
+    };
+    let store = secrets(repository.profile_id());
+    let mut left = 0;
+    for destination in destinations {
+        for kind in CredentialKind::ALL {
+            let key = CredentialKey {
+                destination: destination.id,
+                kind,
+            };
+            if store.delete(key).is_err() {
+                left += 1;
+            }
+        }
+    }
+    left
+}
+
+/// Move every file of `kind` in `dir` to a free `.<label>-<seconds>[-n]`
+/// name beside it; the names they went to.
+pub(super) fn move_kind_aside(
+    dir: &Path,
+    kind: SettingsFile,
+    label: &str,
+    seconds: u64,
+) -> io::Result<Vec<PathBuf>> {
+    let mut moved = Vec::new();
+    for name in names_in(dir, kind)? {
+        moved.push(move_aside(&path_of(dir, &name), label, seconds)?);
+    }
+    Ok(moved)
+}
+
+/// Move `path` to a free `<file>.<label>-<seconds>[-n]` beside it.
+fn move_aside(path: &Path, label: &str, seconds: u64) -> io::Result<PathBuf> {
+    let base = format!(".{label}-{seconds}");
+    for attempt in 0..1000_u32 {
+        let suffix = if attempt == 0 {
+            base.clone()
+        } else {
+            format!("{base}-{attempt}")
+        };
+        let candidate = sibling(path, &suffix);
+        match fs::symlink_metadata(&candidate) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // `rename` replaces a file on Windows, hence the check.
+                fs::rename(path, &candidate)?;
+                sync_dir_best_effort(parent_dir(path));
+                return Ok(candidate);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free name to keep the settings file aside",
+    ))
+}
