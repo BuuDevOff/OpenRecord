@@ -360,6 +360,24 @@ impl RecoveryUi {
         self.refused = result.err().map(|error| error.to_string());
     }
 
+    /// Show `status`, read after a scan started outside the report, such
+    /// as Settings > Recovery's Scan now. The new list gives new keys, so
+    /// a question about the earlier one is dropped, and the notice shows
+    /// again even if it was hidden: the user asked to look. Returns
+    /// `false`, changing nothing, while a step of the report runs: its
+    /// own read after it comes next.
+    pub fn show_outside_scan(&mut self, status: RecoveryStatus) -> bool {
+        if self.rescanning || self.pending.is_some() {
+            return false;
+        }
+        self.actions += 1;
+        self.status = Some(status);
+        self.hidden = false;
+        self.refused = None;
+        self.drop_questions();
+        true
+    }
+
     /// Why the last step was refused, as a sentence in `language`.
     pub fn refusal(&self, language: Language) -> Option<String> {
         self.refused
@@ -797,6 +815,40 @@ mod tests {
 
     fn row(ui: &RecoveryUi, index: usize) -> Row {
         ui.rows(Language::English).swap_remove(index)
+    }
+
+    #[test]
+    fn a_scan_made_outside_the_report_is_shown_unless_a_step_runs() {
+        let mut ui = shown(scanned());
+        ui.set_choices(vec![RecordingChoices {
+            key: key(1),
+            dismiss: true,
+            confirmed_part: None,
+        }]);
+        assert!(ui.ask_dismissal(key(1)));
+        let before = ui.actions;
+        let found = RecoveryStatus::Scanned(RecoveryList {
+            recordings: vec![item(0, "cut.mp4", SessionStatus::Recoverable)],
+            leftovers: 0,
+        });
+        assert!(ui.show_outside_scan(found.clone()));
+        assert_eq!(ui.status, Some(found.clone()));
+        assert_eq!(
+            ui.dismissing, None,
+            "the question was about the earlier list"
+        );
+        assert!(ui.actions > before, "a read made before it is dropped");
+
+        ui.hide();
+        assert!(ui.notice(Language::English).is_none());
+        assert!(ui.show_outside_scan(found.clone()));
+        assert!(!ui.hidden, "the user asked to look, so the notice shows");
+        assert!(ui.notice(Language::English).is_some());
+
+        // While the report's own scan runs, its read after it comes next.
+        assert!(ui.begin_rescan());
+        assert!(!ui.show_outside_scan(scanned()));
+        assert_eq!(ui.status, Some(found));
     }
 
     #[test]

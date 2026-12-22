@@ -33,7 +33,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, App, Context, FocusHandle, KeyDownEvent, Render, Subscription, Task, Window,
+    div, prelude::*, App, Context, FocusHandle, Global, KeyDownEvent, Render, Subscription, Task,
+    Window,
 };
 use openrecord_application::ports::startup_recovery::{
     ConfirmedDismissal, ConfirmedRemoval, RecordingKey, StartupRecovery,
@@ -46,6 +47,20 @@ use crate::tokens::{px, spacing};
 
 /// How often the status is read while the startup scan runs.
 const POLL: Duration = Duration::from_millis(500);
+
+/// How many scans finished outside the report, such as Settings >
+/// Recovery's Scan now. The report reads the status again at each.
+#[derive(Debug, Clone, Copy, Default)]
+struct OutsideScans(u64);
+
+impl Global for OutsideScans {}
+
+/// A scan started outside the report finished: the report reads what it
+/// found.
+pub(crate) fn scanned_elsewhere(cx: &mut App) {
+    let count = cx.try_global::<OutsideScans>().map_or(0, |scans| scans.0);
+    cx.set_global(OutsideScans(count.wrapping_add(1)));
+}
 
 /// A step the user started.
 enum Step {
@@ -98,6 +113,8 @@ pub struct RecoveryView {
     _watch: Option<Task<()>>,
     /// Escape, before anything else sees it, while the report is open.
     _escape: Subscription,
+    /// Reads the status again after a scan made outside the report.
+    _outside: Subscription,
 }
 
 impl std::fmt::Debug for RecoveryView {
@@ -166,12 +183,36 @@ impl RecoveryView {
                 cx.background_executor().timer(POLL).await;
             })
         });
+        let outside = cx.observe_global::<OutsideScans>(|_, cx| Self::read_outside_scan(cx));
         Self {
             ui: RecoveryUi::default(),
             stops: Stops::new(cx),
             _watch: watch,
             _escape: escape,
+            _outside: outside,
         }
+    }
+
+    /// Read the status a scan made outside the report left, on the
+    /// background executor, and show it.
+    fn read_outside_scan(cx: &mut Context<'_, Self>) {
+        let Some(recovery) = port(cx) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let (status, choices) = cx
+                .background_executor()
+                .spawn(async move { (recovery.status(), recovery.choices()) })
+                .await;
+            this.update(cx, |view, cx| {
+                if view.ui.show_outside_scan(status) {
+                    view.ui.set_choices(choices);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn toggle(&mut self, cx: &mut Context<'_, Self>) {

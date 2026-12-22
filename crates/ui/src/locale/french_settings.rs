@@ -391,11 +391,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          de la fenêtre ouvre le rapport, sauf si vous l’avez masqué.",
     ),
     (
-        Key::StatusRepairAtStartup,
-        "Au démarrage, Open Record cherche les enregistrements interrompus et propose de \
-         les réparer.",
-    ),
-    (
         Key::StatusRepairCopy,
         "Une réparation écrit une copie\u{a0}; l’original n’est supprimé qu’après votre \
          confirmation.",
@@ -408,7 +403,58 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::StatusRecoveryLater,
-        "Le tampon de relecture et le choix de la réserve disque.",
+        "Un dossier à part pour les copies réparées, la durée pendant laquelle les \
+         enregistrements écartés restent hors de la liste, et le choix de la réserve \
+         disque.",
+    ),
+    (
+        Key::RecoverySettingsScanSection,
+        "Enregistrements inachevés",
+    ),
+    (Key::RecoverySettingsScanNow, "Chercher maintenant"),
+    (
+        Key::RecoverySettingsScanNowName,
+        "Chercher maintenant les enregistrements inachevés",
+    ),
+    (
+        Key::RecoverySettingsLookedNow,
+        "Nouvelle recherche faite à l’instant.",
+    ),
+    (
+        Key::RecoverySettingsScanRefused,
+        "Impossible de chercher maintenant\u{a0}: {reason}.",
+    ),
+    (
+        Key::RecoverySettingsAtStartup,
+        "Chercher les enregistrements inachevés au démarrage",
+    ),
+    (
+        Key::RecoverySettingsAtStartupHelp,
+        "Désactivé, Open Record ne cherche que lorsque vous choisissez Chercher maintenant. \
+         Un changement s’applique au prochain démarrage.",
+    ),
+    (
+        Key::RecoverySettingsNotSaved,
+        "Impossible d’enregistrer le réglage de récupération\u{a0}: {reason}.",
+    ),
+    (
+        Key::RecoverySettingsKeptSafe,
+        "Comment les enregistrements sont protégés",
+    ),
+    (
+        Key::RecoverySettingsCopyPlace,
+        "Une copie réparée est écrite à côté de son enregistrement, avec recovered ajouté à \
+         son nom, comme dans clip.recovered.mp4.",
+    ),
+    (
+        Key::RecoverySettingsNothingRemoved,
+        "Rien n’est supprimé de lui-même\u{a0}: originaux, copies et enregistrements \
+         écartés restent jusqu’à ce que vous les supprimiez.",
+    ),
+    (
+        Key::RecoverySettingsDismissed,
+        "Un enregistrement écarté reste sur le disque et revient dans la liste si lui ou son \
+         journal change.",
     ),
     // Settings > Audio.
     (

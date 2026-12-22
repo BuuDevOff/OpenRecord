@@ -488,3 +488,25 @@ fn a_screen_reader_reads_every_control_of_the_notice_and_the_report() {
     problems.extend(screen_reader_problems(&mut rig, "Recovery question"));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+#[test]
+fn a_scan_made_in_settings_brings_the_hidden_notice_back() {
+    let mut rig = open();
+    let view = rig.view.clone();
+    rig.cx.update(|_, cx| view.update(cx, RecoveryView::hide));
+    frame(&mut rig.cx);
+    let shown = |rig: &mut Rig| {
+        let view = rig.view.clone();
+        rig.cx.update(|_, cx| {
+            view.read_with(cx, |view, _| view.ui.notice(Language::English).is_some())
+        })
+    };
+    assert!(!shown(&mut rig), "hidden until Open Record starts again");
+
+    // Settings > Recovery's Scan now ran the port's scan, then said so.
+    rig.port.scan().expect("the fake scans");
+    rig.cx.update(|_, cx| super::scanned_elsewhere(cx));
+    frame(&mut rig.cx);
+    assert!(shown(&mut rig), "the user asked to look");
+    assert_eq!(rig.port.scans.load(Ordering::SeqCst), 1);
+}

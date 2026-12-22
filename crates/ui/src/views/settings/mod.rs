@@ -34,6 +34,9 @@ mod rail;
 mod recording;
 mod recording_names;
 mod recording_space;
+mod recovery_settings;
+#[cfg(test)]
+mod recovery_settings_tests;
 mod search;
 mod search_bar;
 #[cfg(test)]
@@ -110,6 +113,11 @@ pub struct SettingsView {
     audio_devices: audio_devices::DeviceSection,
     /// The Instant Delay page (ADR-0225).
     delay: delay::DelayPage,
+    /// The Recovery page: the startup scan switch and Scan now
+    /// (ADR-0249).
+    recovery: recovery_settings::RecoveryPage,
+    /// The General page: the save of the language choice (ADR-0249).
+    language_save: language::LanguageSave,
     /// The search field, its results and the mark it leaves (ADR-0208).
     search: search_bar::SearchState,
     /// Focus handles of the page controls.
@@ -150,6 +158,8 @@ impl SettingsView {
             routing_modes: None,
             audio_devices: audio_devices::DeviceSection::default(),
             delay: delay::DelayPage::default(),
+            recovery: recovery_settings::RecoveryPage::default(),
+            language_save: language::LanguageSave::default(),
             search: search_bar::SearchState::new(cx),
             focus: FocusPool::default(),
             pending_focus: None,
@@ -312,7 +322,8 @@ impl SettingsView {
             SettingsCategory::Audio => self.render_audio(palette, cx),
             SettingsCategory::Video => self.render_video(palette, cx),
             SettingsCategory::InstantDelay => self.render_instant_delay(palette, cx),
-            category @ (SettingsCategory::Output | SettingsCategory::Recovery) => {
+            SettingsCategory::Recovery => self.render_recovery(palette, cx),
+            category @ SettingsCategory::Output => {
                 status_pages::render_status_page(category, palette, cx)
                     .unwrap_or_else(|| div().into_any_element())
             }

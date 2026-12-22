@@ -1,0 +1,360 @@
+//! The Recovery page (TASK.md 11.7, ADR-0249): what the last look for
+//! unfinished recordings found (ADR-0025), Scan now, which looks again
+//! and says what it found, the switch that turns the look at startup on
+//! or off, saved with the preferences, and how recordings are kept safe.
+//!
+//! Scan now runs the recovery port's scan on the background executor,
+//! the one the report's Check again runs, so the files being recorded
+//! are left alone. When it found something, the report at the top of the
+//! window reads the status again ([`crate::views::recovery::scanned_elsewhere`]).
+//! The switch is read by the composition root as Open Record starts
+//! ([`scans_at_start`](openrecord_application::services::startup_recovery::scans_at_start)),
+//! so a change applies at the next start. Repaired copies are written
+//! next to their recording and nothing expires on its own: the recovery
+//! port offers no other place and no retention, so the page says so
+//! instead of offering a control.
+
+use std::sync::Arc;
+
+use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString, Toggled};
+use openrecord_application::ports::emergency_reserve::DEFAULT_RESERVE_BYTES;
+use openrecord_application::ports::preferences::RecoveryPreferences;
+use openrecord_application::ports::startup_recovery::{
+    RecoveryActionError, RecoveryStatus, StartupRecovery,
+};
+
+use super::page::{column, error_note, page_header};
+use super::status_pages::facts_panel;
+use super::{SettingsCategory, SettingsView};
+use crate::components::{button, glass_panel, section_header, toggle, ButtonKind};
+use crate::locale::{self, fill, text, Key, Language};
+use crate::services::UiServices;
+use crate::theme::Palette;
+use crate::tokens::{font_size, px, radius, spacing};
+
+/// Corner radius of the switch, for its focus ring.
+const SWITCH_RADIUS: f32 = 11.0;
+
+/// Where Scan now stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) enum ScanNow {
+    /// Not pressed since the page was made.
+    #[default]
+    Idle,
+    /// Looking now.
+    Running,
+    /// Looked: the status says what it found.
+    Done,
+    /// Refused, in the port's words.
+    Refused(String),
+}
+
+/// What the page holds between frames.
+#[derive(Debug, Default)]
+pub(super) struct RecoveryPage {
+    /// The switch as the user set it, until the store has saved it.
+    pending: Option<bool>,
+    /// Why the switch could not be saved, in the store's words.
+    pub(super) error: Option<String>,
+    /// Where Scan now stands.
+    pub(super) scan: ScanNow,
+}
+
+impl RecoveryPage {
+    /// Why the switch could not be saved, in a sentence of `language`.
+    pub(super) fn error_text(&self, language: Language) -> Option<String> {
+        self.error.as_ref().map(|reason| {
+            fill(
+                Key::RecoverySettingsNotSaved,
+                language,
+                &[("reason", reason)],
+            )
+        })
+    }
+}
+
+/// What the last look for unfinished recordings found, in a sentence of
+/// `language`. A reason is the port's own words.
+pub(super) fn found_line(status: &RecoveryStatus, language: Language) -> String {
+    match status {
+        RecoveryStatus::Unavailable { reason } => reason.clone(),
+        RecoveryStatus::NotScanned => text(Key::StatusNotScanned, language).to_owned(),
+        RecoveryStatus::Scanning => text(Key::StatusScanning, language).to_owned(),
+        RecoveryStatus::ScanFailed { reason } => {
+            fill(Key::StatusScanFailed, language, &[("reason", reason)])
+        }
+        RecoveryStatus::Scanned(list) => match list.recordings.len() {
+            0 => text(Key::StatusNoneFound, language).to_owned(),
+            1 => text(Key::StatusOneFound, language).to_owned(),
+            count => fill(
+                Key::StatusManyFound,
+                language,
+                &[("count", &count.to_string())],
+            ),
+        },
+    }
+}
+
+/// What the line beside Scan now says: what the last look found, with
+/// that it looked just now once Scan now did, or why it could not look.
+pub(super) fn scan_line(scan: &ScanNow, status: &RecoveryStatus, language: Language) -> String {
+    match scan {
+        ScanNow::Idle => found_line(status, language),
+        ScanNow::Running => text(Key::StatusScanning, language).to_owned(),
+        ScanNow::Done => format!(
+            "{} {}",
+            text(Key::RecoverySettingsLookedNow, language),
+            found_line(status, language)
+        ),
+        ScanNow::Refused(reason) => fill(
+            Key::RecoverySettingsScanRefused,
+            language,
+            &[("reason", reason)],
+        ),
+    }
+}
+
+/// Whether Scan now can be pressed: not while a look runs, nor where
+/// nothing can be checked.
+pub(super) fn can_scan(scan: &ScanNow, status: &RecoveryStatus) -> bool {
+    *scan != ScanNow::Running
+        && !matches!(
+            status,
+            RecoveryStatus::Scanning | RecoveryStatus::Unavailable { .. }
+        )
+}
+
+/// How recordings are kept safe, one sentence each.
+pub(super) fn safety_facts(language: Language) -> Vec<String> {
+    let mut facts: Vec<String> = [
+        Key::StatusRepairCopy,
+        Key::RecoverySettingsCopyPlace,
+        Key::RecoverySettingsNothingRemoved,
+        Key::RecoverySettingsDismissed,
+    ]
+    .into_iter()
+    .map(|key| text(key, language).to_owned())
+    .collect();
+    facts.push(fill(
+        Key::StatusReserve,
+        language,
+        &[("mib", &(DEFAULT_RESERVE_BYTES / (1024 * 1024)).to_string())],
+    ));
+    facts
+}
+
+impl SettingsView {
+    /// The Recovery page.
+    pub(super) fn render_recovery(
+        &mut self,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let language = locale::language(cx);
+        let category = SettingsCategory::Recovery;
+        let Some(services) = cx.try_global::<UiServices>().cloned() else {
+            return column()
+                .child(page_header(
+                    category.label_in(language),
+                    category.summary_in(language),
+                    palette,
+                ))
+                .into_any_element();
+        };
+        let status = services.recovery.status();
+        let mut scan = glass_panel(palette)
+            .child(section_header(
+                text(Key::RecoverySettingsScanSection, language),
+                None,
+                palette,
+            ))
+            .child(self.scan_row(&services, &status, palette, cx));
+        // Where nothing can be checked, the line under the title says why
+        // and the startup scan has nothing to look at.
+        if !matches!(status, RecoveryStatus::Unavailable { .. }) {
+            scan = scan.child(self.recovery_switch(&services, palette, cx));
+        }
+        if let Some(error) = self.recovery.error_text(language) {
+            scan = scan.child(error_note("recovery-error", error, palette));
+        }
+        let facts: Vec<SharedString> = safety_facts(language)
+            .into_iter()
+            .map(SharedString::from)
+            .collect();
+        let later = [SharedString::new_static(text(
+            Key::StatusRecoveryLater,
+            language,
+        ))];
+        column()
+            .child(page_header(
+                category.label_in(language),
+                category.summary_in(language),
+                palette,
+            ))
+            .child(scan)
+            .child(facts_panel(
+                text(Key::RecoverySettingsKeptSafe, language),
+                &facts,
+                palette,
+            ))
+            .child(facts_panel(
+                text(Key::PageComingLater, language),
+                &later,
+                palette,
+            ))
+            .into_any_element()
+    }
+
+    /// Scan now and what the last look found.
+    fn scan_row(
+        &mut self,
+        services: &UiServices,
+        status: &RecoveryStatus,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let language = locale::language(cx);
+        let enabled = can_scan(&self.recovery.scan, status);
+        let focus = self.focus.get("recovery-scan", 0, cx);
+        let port = Arc::clone(&services.recovery);
+        let scan_now = self
+            .focusable(
+                button(
+                    "recovery-scan-now",
+                    text(Key::RecoverySettingsScanNow, language),
+                    ButtonKind::Secondary,
+                    !enabled,
+                    palette,
+                )
+                .role(Role::Button)
+                .aria_label(text(Key::RecoverySettingsScanNowName, language)),
+                &focus,
+                radius::MD,
+                palette,
+            )
+            .when(enabled, |scan_now| {
+                scan_now.on_click(cx.listener(move |view, _, _, cx| {
+                    view.scan_recordings(Arc::clone(&port), cx);
+                }))
+            });
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(spacing::M))
+            .py(px(spacing::XS))
+            .child(scan_now)
+            .child(
+                div()
+                    .id("recovery-scan-status")
+                    .role(Role::Status)
+                    .flex_1()
+                    .min_w(px(200.0))
+                    .text_size(px(font_size::BODY))
+                    .text_color(palette.text_muted)
+                    .child(scan_line(&self.recovery.scan, status, language)),
+            )
+    }
+
+    /// Look for unfinished recordings now, on the background executor,
+    /// then say what was found and let the report read it.
+    fn scan_recordings(&mut self, port: Arc<dyn StartupRecovery>, cx: &mut Context<'_, Self>) {
+        if self.recovery.scan == ScanNow::Running {
+            return;
+        }
+        self.recovery.scan = ScanNow::Running;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { port.scan() })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.recovery.scan = match result {
+                    Ok(()) => {
+                        crate::views::recovery::scanned_elsewhere(cx);
+                        ScanNow::Done
+                    }
+                    Err(RecoveryActionError::Unavailable(reason)) => ScanNow::Refused(reason),
+                    Err(error) => ScanNow::Refused(error.to_string()),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The switch that turns the look at startup on or off.
+    fn recovery_switch(
+        &mut self,
+        services: &UiServices,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let language = locale::language(cx);
+        let saved = services
+            .preferences
+            .recovery_preferences()
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let on = self.recovery.pending.unwrap_or(saved.scan_at_start);
+        let focus = self.focus.get("recovery-switch", 0, cx);
+        let store = Arc::clone(&services.preferences);
+        let switch = self
+            .focusable(
+                toggle("recovery-at-startup", on, palette)
+                    .role(Role::Switch)
+                    .aria_label(text(Key::RecoverySettingsAtStartup, language))
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False }),
+                &focus,
+                SWITCH_RADIUS,
+                palette,
+            )
+            .on_click(cx.listener(move |view, _, _, cx| {
+                let mut next: RecoveryPreferences = saved;
+                next.scan_at_start = !on;
+                view.recovery.pending = Some(next.scan_at_start);
+                cx.notify();
+                let store = Arc::clone(&store);
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move { store.save_recovery_preferences(next) })
+                        .await;
+                    let _ = this.update(cx, |view, cx| {
+                        view.recovery.pending = None;
+                        view.recovery.error = result.err().map(|error| error.to_string());
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }));
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(spacing::L))
+            .py(px(spacing::XS))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(text(Key::RecoverySettingsAtStartup, language)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(font_size::CAPTION))
+                            .text_color(palette.text_faint)
+                            .child(text(Key::RecoverySettingsAtStartupHelp, language)),
+                    ),
+            )
+            .child(switch)
+    }
+}

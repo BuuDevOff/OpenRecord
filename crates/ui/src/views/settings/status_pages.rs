@@ -1,25 +1,23 @@
-//! The Output and Recovery pages, and the facts of the Audio page: what
-//! the ports report about this computer and this build (TASK.md 11.7).
-//! The Audio page's controls are in `audio_settings.rs` and the Video
-//! page, which shows the recorder's setup line from here, is in
-//! `video.rs`; the encoder and the disk reserve have no port that saves
-//! them yet, so their pages show no control.
+//! The Output page, and the facts of the Audio page: what the ports
+//! report about this computer and this build (TASK.md 11.7). The Audio
+//! page's controls are in `audio_settings.rs`, the Video page, which
+//! shows the recorder's setup line from here, is in `video.rs`, and the
+//! Recovery page, which has controls of its own, is in
+//! `recovery_settings.rs`; the encoder has no port that saves it yet, so
+//! the Output page shows no control.
 //!
 //! Each page is a plain model built from a port's status, tested without
 //! a window: the recorder's setup sentence (what is captured, at what
-//! size and rate, by which encoder), Go Live's status, the applied audio
-//! routing and the recovery report's status. The recorder, Go Live and
-//! recovery statuses are cheap reads that never touch the disk; the audio
-//! routing is read on the background executor each time the Audio page is
-//! selected, as the mixer reads it.
+//! size and rate, by which encoder), Go Live's status and the applied
+//! audio routing. The recorder and Go Live statuses are cheap reads that
+//! never touch the disk; the audio routing is read on the background
+//! executor each time the Audio page is selected, as the mixer reads it.
 
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Div, SharedString};
-use openrecord_application::ports::emergency_reserve::DEFAULT_RESERVE_BYTES;
 use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::recorder::RecorderStatus;
-use openrecord_application::ports::startup_recovery::RecoveryStatus;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_domain::audio_routing::RoutingDocument;
 
@@ -162,44 +160,6 @@ pub(super) fn audio_page(routing: &AudioRouting<'_>, language: Language) -> Stat
     }
 }
 
-/// The Recovery page: what the last look for unfinished recordings
-/// found (ADR-0025), and how recordings are kept safe.
-pub(super) fn recovery_page(status: &RecoveryStatus, language: Language) -> StatusPage {
-    let found = match status {
-        RecoveryStatus::Unavailable { reason } => reason.clone(),
-        RecoveryStatus::NotScanned => text(Key::StatusNotScanned, language).to_owned(),
-        RecoveryStatus::Scanning => text(Key::StatusScanning, language).to_owned(),
-        RecoveryStatus::ScanFailed { reason } => {
-            fill(Key::StatusScanFailed, language, &[("reason", reason)])
-        }
-        RecoveryStatus::Scanned(list) => match list.recordings.len() {
-            0 => text(Key::StatusNoneFound, language).to_owned(),
-            1 => text(Key::StatusOneFound, language).to_owned(),
-            count => fill(
-                Key::StatusManyFound,
-                language,
-                &[("count", &count.to_string())],
-            ),
-        },
-    };
-    let mut now = vec![found];
-    if !matches!(status, RecoveryStatus::Unavailable { .. }) {
-        now.extend([
-            text(Key::StatusRepairAtStartup, language).to_owned(),
-            text(Key::StatusRepairCopy, language).to_owned(),
-        ]);
-    }
-    now.push(fill(
-        Key::StatusReserve,
-        language,
-        &[("mib", &(DEFAULT_RESERVE_BYTES / (1024 * 1024)).to_string())],
-    ));
-    StatusPage {
-        now,
-        later: vec![text(Key::StatusRecoveryLater, language)],
-    }
-}
-
 /// The audio routing the Audio page shows.
 #[derive(Debug, Default)]
 pub(super) struct AudioSummary {
@@ -297,21 +257,12 @@ fn status_page(category: SettingsCategory, cx: &App) -> Option<StatusPage> {
             );
             output_page(&recorder(), &live, language)
         }
-        SettingsCategory::Recovery => {
-            let status = services.map_or_else(
-                || RecoveryStatus::Unavailable {
-                    reason: text(NOT_WIRED, language).to_owned(),
-                },
-                |services| services.recovery.status(),
-            );
-            recovery_page(&status, language)
-        }
         _ => return None,
     };
     Some(page)
 }
 
-/// The page of `category`, if it is the Output or the Recovery page.
+/// The page of `category`, if it is the Output page.
 pub(super) fn render_status_page(
     category: SettingsCategory,
     palette: &Palette,
@@ -354,9 +305,6 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use openrecord_application::ports::startup_recovery::{
-        RecordingKey, RecoveryItem, RecoveryList, RecoveryStep,
-    };
     use openrecord_domain::audio_routing::default_document;
     use openrecord_domain::audio_routing::model::{DeviceRef, InputKind};
     use openrecord_domain::audio_routing::InputId;
@@ -486,67 +434,6 @@ mod tests {
         assert_eq!(page.now, ["Reading the audio routing."]);
     }
 
-    fn item(index: u32) -> RecoveryItem {
-        RecoveryItem {
-            key: RecordingKey { scan: 1, index },
-            name: format!("take {index}.mkv"),
-            status: openrecord_application::ports::recovery::SessionStatus::Whole,
-            details: Vec::new(),
-            repairable: true,
-            step: RecoveryStep::Found,
-        }
-    }
-
-    #[test]
-    fn the_recovery_page_says_what_the_last_look_found() {
-        let cases = [
-            (RecoveryStatus::NotScanned, "has not looked"),
-            (RecoveryStatus::Scanning, "Looking for"),
-            (
-                RecoveryStatus::ScanFailed {
-                    reason: "the folder is gone".into(),
-                },
-                "failed: the folder is gone.",
-            ),
-            (
-                RecoveryStatus::Scanned(RecoveryList::default()),
-                "No recording needs attention.",
-            ),
-            (
-                RecoveryStatus::Scanned(RecoveryList {
-                    recordings: vec![item(0)],
-                    leftovers: 0,
-                }),
-                "One recording needs attention",
-            ),
-            (
-                RecoveryStatus::Scanned(RecoveryList {
-                    recordings: vec![item(0), item(1)],
-                    leftovers: 0,
-                }),
-                "Recordings that need attention: 2;",
-            ),
-        ];
-        for (status, said) in cases {
-            let page = recovery_page(&status, Language::English);
-            sentences(&page);
-            assert!(page.now[0].contains(said), "{:?}", page.now[0]);
-            assert!(page.now.iter().any(|line| line.contains("repair")));
-            assert!(page.now.last().unwrap().contains("256 MiB"));
-            assert!(!page.now.iter().any(|line| line.contains(".mkv")));
-        }
-        let reason = "Recovery is not available in this build.";
-        let page = recovery_page(
-            &RecoveryStatus::Unavailable {
-                reason: reason.into(),
-            },
-            Language::English,
-        );
-        sentences(&page);
-        assert_eq!(page.now[0], reason);
-        assert!(!page.now.iter().any(|line| line.contains("At startup")));
-    }
-
     #[test]
     fn the_pages_speak_french_around_the_ports_own_words() {
         let page = output_page(
@@ -559,15 +446,6 @@ mod tests {
             page.now[0],
             format!("Choisi pour cet ordinateur\u{a0}: {SETUP}")
         );
-        let page = recovery_page(
-            &RecoveryStatus::ScanFailed {
-                reason: "the folder is gone".into(),
-            },
-            Language::French,
-        );
-        sentences(&page);
-        assert!(page.now[0].ends_with("a échoué\u{a0}: the folder is gone."));
-        assert!(page.now.last().unwrap().contains("256 Mio"));
         let page = audio_page(&AudioRouting::Read(&default_document()), Language::French);
         sentences(&page);
         assert_eq!(page.now[0], "Entrées\u{a0}: Desktop Audio.");
@@ -634,7 +512,6 @@ mod tests {
             SettingsCategory::Output,
             SettingsCategory::Video,
             SettingsCategory::Audio,
-            SettingsCategory::Recovery,
         ] {
             let (view, cx) = settings(UiServices::in_memory(), category);
             view.read_with(&cx, |view, _| {

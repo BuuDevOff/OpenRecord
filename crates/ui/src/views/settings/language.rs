@@ -2,20 +2,43 @@
 //! which language the interface speaks, System (the computer's display
 //! language) or one picked here, and what System gives on this computer.
 //!
-//! The choice applies at once, to every window. It is kept in memory: the
-//! preferences port has no field for it yet, so it resets when Open
-//! Record closes.
+//! The choice applies at once, to every window, and is saved with the
+//! preferences on the background executor (ADR-0249); `locale::init`
+//! restores it at the next start. A save that fails says why under the
+//! choice; the language still applies for the session. A choice made
+//! while a save runs is saved once that one returns, so the last choice
+//! is the one kept.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{div, prelude::*, Context, Div, FontWeight, SharedString};
 
-use super::page::note;
+use super::page::{error_note, note};
 use super::SettingsView;
 use crate::components::{glass_panel, section_header, segmented, OnChange};
 use crate::locale::{self, fill, text, Key, Language, LanguageChoice, Locale, SystemLanguage};
+use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::px;
+
+/// The save of the language choice.
+#[derive(Debug, Default)]
+pub(super) struct LanguageSave {
+    /// A save runs.
+    saving: bool,
+    /// Why the last save failed, in the store's words.
+    pub(super) error: Option<String>,
+}
+
+impl LanguageSave {
+    /// Why the choice could not be saved, in a sentence of `language`.
+    pub(super) fn error_text(&self, language: Language) -> Option<String> {
+        self.error
+            .as_ref()
+            .map(|reason| fill(Key::LanguageNotSaved, language, &[("reason", reason)]))
+    }
+}
 
 /// How `choice` is offered to a reader of `language`: System in that
 /// language, a language by its own name, as language menus do.
@@ -40,6 +63,46 @@ pub(super) fn system_line(system: SystemLanguage, language: Language) -> String 
 }
 
 impl SettingsView {
+    /// Save the language the interface speaks now, on the background
+    /// executor; again once it returns if the choice changed meanwhile.
+    pub(super) fn save_language(&mut self, cx: &mut Context<'_, Self>) {
+        if self.language_save.saving {
+            return;
+        }
+        let Some(store) = cx
+            .try_global::<UiServices>()
+            .map(|services| Arc::clone(&services.preferences))
+        else {
+            return;
+        };
+        let choice = cx
+            .try_global::<Locale>()
+            .copied()
+            .unwrap_or_default()
+            .choice();
+        self.language_save.saving = true;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { store.save_interface_language(locale::stored_tag(choice)) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.language_save.saving = false;
+                view.language_save.error = result.as_ref().err().map(ToString::to_string);
+                let now = cx
+                    .try_global::<Locale>()
+                    .copied()
+                    .unwrap_or_default()
+                    .choice();
+                if result.is_ok() && now != choice {
+                    view.save_language(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The Language section.
     pub(super) fn language_section(
         &mut self,
@@ -56,9 +119,11 @@ impl SettingsView {
             .iter()
             .position(|choice| *choice == locale.choice())
             .unwrap_or_default();
-        let on_select: OnChange<usize> = Rc::new(|index: usize, _, cx| {
+        let this = cx.weak_entity();
+        let on_select: OnChange<usize> = Rc::new(move |index: usize, _, cx| {
             if let Some(choice) = LanguageChoice::ALL.get(index) {
                 locale::choose(*choice, cx);
+                let _ = this.update(cx, Self::save_language);
             }
         });
         let focus = self.focus.get("general-language", 0, cx);
@@ -68,7 +133,7 @@ impl SettingsView {
             "language", &labels, selected, &focus, ringed, palette, &on_select,
         )
         .aria_label(title);
-        glass_panel(palette)
+        let section = glass_panel(palette)
             .child(section_header(
                 text(Key::LanguageSection, language),
                 None,
@@ -83,8 +148,12 @@ impl SettingsView {
                     .gap(px(2.0))
                     .child(note(system_line(locale.system(), language), palette))
                     .child(note(text(Key::LanguageScope, language), palette))
-                    .child(note(text(Key::LanguageMemory, language), palette)),
-            )
+                    .child(note(text(Key::LanguageSaved, language), palette)),
+            );
+        match self.language_save.error_text(language) {
+            Some(error) => section.child(error_note("language-error", error, palette)),
+            None => section,
+        }
     }
 }
 
@@ -120,5 +189,22 @@ mod tests {
         assert!(system_line(SystemLanguage::Unsupported, EN).ends_with("System uses English."));
         assert!(system_line(SystemLanguage::Unread, EN).contains("could not read"));
         assert!(system_line(SystemLanguage::Unread, FR).contains("n’a pas pu lire"));
+    }
+
+    #[test]
+    fn a_failed_save_is_said_in_the_language_of_the_frame() {
+        let save = LanguageSave {
+            saving: false,
+            error: Some("disk full".to_owned()),
+        };
+        assert_eq!(
+            save.error_text(EN).as_deref(),
+            Some("Could not save the language: disk full.")
+        );
+        assert_eq!(
+            save.error_text(FR).as_deref(),
+            Some("Impossible d’enregistrer la langue\u{a0}: disk full.")
+        );
+        assert_eq!(LanguageSave::default().error_text(EN), None);
     }
 }

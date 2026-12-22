@@ -344,10 +344,6 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          the report, unless you hid it.",
     ),
     (
-        Key::StatusRepairAtStartup,
-        "At startup Open Record looks for recordings cut short and offers to repair them.",
-    ),
-    (
         Key::StatusRepairCopy,
         "A repair writes a copy; the original is removed only when you confirm.",
     ),
@@ -358,7 +354,51 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::StatusRecoveryLater,
-        "Replay buffer and a choice of the disk reserve.",
+        "A folder of their own for repaired copies, how long dismissed recordings stay out \
+         of the list, and a choice of the disk reserve.",
+    ),
+    (Key::RecoverySettingsScanSection, "Unfinished recordings"),
+    (Key::RecoverySettingsScanNow, "Scan now"),
+    (
+        Key::RecoverySettingsScanNowName,
+        "Look for unfinished recordings now",
+    ),
+    (Key::RecoverySettingsLookedNow, "Looked again just now."),
+    (
+        Key::RecoverySettingsScanRefused,
+        "Could not look now: {reason}.",
+    ),
+    (
+        Key::RecoverySettingsAtStartup,
+        "Look for unfinished recordings at startup",
+    ),
+    (
+        Key::RecoverySettingsAtStartupHelp,
+        "When off, Open Record looks only when you choose Scan now. A change applies at the \
+         next start.",
+    ),
+    (
+        Key::RecoverySettingsNotSaved,
+        "Could not save the recovery setting: {reason}.",
+    ),
+    (
+        Key::RecoverySettingsKeptSafe,
+        "How recordings are kept safe",
+    ),
+    (
+        Key::RecoverySettingsCopyPlace,
+        "A repaired copy is written next to its recording, with recovered added to its \
+         name, as in clip.recovered.mp4.",
+    ),
+    (
+        Key::RecoverySettingsNothingRemoved,
+        "Nothing is removed on its own: originals, copies and dismissed recordings stay \
+         until you remove them.",
+    ),
+    (
+        Key::RecoverySettingsDismissed,
+        "A dismissed recording stays on disk and is listed again if it or its journal \
+         changes.",
     ),
     // Settings > Audio.
     (

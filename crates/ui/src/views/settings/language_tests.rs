@@ -3,9 +3,15 @@
 //! test window (ADR-0040), over in-memory ports, nothing on screen. The
 //! language is chosen with the keys alone; the page is drawn in English,
 //! switched to French and back, and the fields' names, which the fields
-//! keep, follow at the next frame.
+//! keep, follow at the next frame. The choice is saved with the
+//! preferences and the next start speaks it (ADR-0249).
+
+use std::sync::Arc;
 
 use gpui::{px, size, Entity, TestAppContext, VisualTestContext, WeakEntity, Window};
+use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::ports::system_languages::FixedLanguages;
 
 use crate::locale::{self, Language, LanguageChoice, Locale};
 use crate::services::UiServices;
@@ -176,4 +182,114 @@ fn every_settings_page_draws_in_french() {
         view.read_with(&cx, |view, _| assert_eq!(view.category(), category));
         assert_ne!(category.label_in(Language::French), category.slug());
     }
+}
+
+/// A Settings tab on the General page, as the shell opens it: the
+/// locale set by `locale::init` from `preferences` and a system that
+/// prefers `system`.
+fn start(
+    preferences: &Arc<InMemoryPreferencesStore>,
+    system: &[&str],
+) -> (VisualTestContext, Entity<SettingsView>) {
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices {
+        preferences: Arc::clone(preferences) as Arc<dyn PreferencesStore>,
+        system_languages: Arc::new(FixedLanguages::new(system.iter().copied())),
+        ..UiServices::in_memory()
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    app.update(locale::init);
+    let window = app.open_window(size(px(1280.0), px(900.0)), |_, cx| {
+        let mut view = SettingsView::new(WeakEntity::new_invalid(), cx);
+        view.select(SettingsCategory::General, cx);
+        view
+    });
+    let view = window
+        .root(&mut app)
+        .expect("the window's root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    frame(&mut cx);
+    (cx, view)
+}
+
+#[test]
+fn the_chosen_language_is_saved_and_comes_back_at_the_next_start() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (mut cx, view) = start(&preferences, &["de-DE"]);
+    assert_eq!(cx.update(|_, cx| locale::language(cx)), Language::English);
+    assert_eq!(preferences.interface_language().expect("readable"), None);
+
+    // Français, from the keyboard: System, English, then Français.
+    let control = view.update(&mut cx, |view, cx| {
+        view.focus.get("general-language", 0, cx)
+    });
+    cx.update(|window, cx| window.focus(&control, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("right right");
+    frame(&mut cx);
+    assert_eq!(cx.update(|_, cx| locale::language(cx)), Language::French);
+    assert_eq!(
+        preferences
+            .interface_language()
+            .expect("readable")
+            .as_deref(),
+        Some("fr"),
+        "the last of two quick choices is the one kept"
+    );
+    view.read_with(&cx, |view, _| assert_eq!(view.language_save.error, None));
+    drop((cx, view));
+
+    // The next start, on the same preferences, speaks French at once.
+    let (mut cx, view) = start(&preferences, &["de-DE"]);
+    assert_eq!(cx.update(|_, cx| locale::language(cx)), Language::French);
+    assert_eq!(
+        cx.update(|_, cx| cx.global::<Locale>().choice()),
+        LanguageChoice::Fixed(Language::French)
+    );
+
+    // Back to System: nothing is kept, and the next start follows the
+    // computer's languages again.
+    let control = view.update(&mut cx, |view, cx| {
+        view.focus.get("general-language", 0, cx)
+    });
+    cx.update(|window, cx| window.focus(&control, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("home");
+    frame(&mut cx);
+    assert_eq!(preferences.interface_language().expect("readable"), None);
+    drop((cx, view));
+    let (mut cx, _view) = start(&preferences, &["fr-CA"]);
+    assert_eq!(
+        cx.update(|_, cx| cx.global::<Locale>().choice()),
+        LanguageChoice::System
+    );
+    assert_eq!(cx.update(|_, cx| locale::language(cx)), Language::French);
+    // Leave the thread in English for whatever runs on it next.
+    cx.update(|_, cx| locale::choose(LanguageChoice::Fixed(Language::English), cx));
+}
+
+#[test]
+fn a_saved_language_this_build_does_not_have_follows_the_system() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    preferences
+        .save_interface_language(Some("de"))
+        .expect("a valid tag");
+    let (mut cx, _view) = start(&preferences, &["fr-FR"]);
+    assert_eq!(
+        cx.update(|_, cx| cx.global::<Locale>().choice()),
+        LanguageChoice::System
+    );
+    assert_eq!(cx.update(|_, cx| locale::language(cx)), Language::French);
+    assert_eq!(
+        preferences
+            .interface_language()
+            .expect("readable")
+            .as_deref(),
+        Some("de"),
+        "kept as it is until the user chooses"
+    );
+    cx.update(|_, cx| locale::choose(LanguageChoice::Fixed(Language::English), cx));
 }
