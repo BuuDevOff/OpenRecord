@@ -29,18 +29,18 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::time::Duration;
 
-use openrecord_domain::audio_routing::BusId;
+use openrecord_domain::audio_routing::{BusId, RoutingDocument};
 use thiserror::Error;
 
 use crate::ports::audio::endpoint_details::frames_to_duration;
 use crate::ports::audio::{
     resolve_endpoint, AudioDeviceBackend, AudioDeviceError, AudioEndpointId, AudioEndpointInfo,
-    AudioFlow, BufferSize, BufferSizeError, BufferSizeRange, EndpointSelector, PhysicalDeviceId,
-    StreamMode,
+    AudioFlow, BufferSize, BufferSizeError, BufferSizeRange, DeviceRef, EndpointSelector,
+    PhysicalDeviceId, StreamMode,
 };
 use crate::ports::audio_engine::{
-    GraphPlan, MixPlan, NodeKey, NodeKind, SourceKey, SourcePlan, ENGINE_BLOCK_FRAMES,
-    ENGINE_SAMPLE_RATE,
+    GraphPlan, MixPlan, MonitorOutputRequest, NodeKey, NodeKind, SourceKey, SourcePlan,
+    ENGINE_BLOCK_FRAMES, ENGINE_SAMPLE_RATE,
 };
 
 // ---------------------------------------------------------------------------
@@ -98,10 +98,41 @@ pub fn validate_buffer_size(
 // The monitor output
 // ---------------------------------------------------------------------------
 
+/// The device the routing's monitoring bus plays on: the device its
+/// monitoring route names, the default playback device when it names
+/// none (as [`monitor_feedback`](openrecord_domain::audio_routing::monitor_feedback)
+/// assumes).
+#[must_use]
+pub fn monitoring_device(document: &RoutingDocument) -> EndpointSelector {
+    document.routes.monitoring.device.as_ref().map_or(
+        EndpointSelector::Default(AudioFlow::Render),
+        |device| {
+            EndpointSelector::Device(DeviceRef {
+                flow: AudioFlow::Render,
+                id: AudioEndpointId::new(device.endpoint_id.clone()),
+                name_hint: device.name_hint.clone(),
+            })
+        },
+    )
+}
+
+/// The monitor output the routing asks for (ADR-0199): its monitoring
+/// bus played on [`monitoring_device`], with the default buffering.
+/// `None` when the routing names no monitoring bus.
+///
+/// Before the output is opened, [`resolve_monitor_output`] on its device
+/// and [`guard_monitoring`] keep what would feed back off the bus.
+#[must_use]
+pub fn monitor_output_request(document: &RoutingDocument) -> Option<MonitorOutputRequest> {
+    let bus = document.monitoring_bus()?.id;
+    Some(MonitorOutputRequest::new(bus, monitoring_device(document)))
+}
+
 /// The device the Monitor bus plays on, resolved, with its buffer.
 ///
-/// The engine has no playback output yet: this is what one would open,
-/// and what latency and feedback are computed against.
+/// What latency and feedback are computed against, and what a monitor
+/// output opens ([`AudioEnginePort::open_monitor_output`](crate::ports::audio_engine::AudioEnginePort::open_monitor_output),
+/// ADR-0199).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonitorOutput {
     /// The render endpoint.

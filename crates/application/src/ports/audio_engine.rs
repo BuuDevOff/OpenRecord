@@ -37,11 +37,13 @@ use crate::ports::audio::{
 use crate::ports::capture::AudioFrameReceiver;
 
 pub mod files;
+pub mod monitor_output;
 pub mod node_kinds;
 
 pub use files::{
     audio_file_endpoint, is_audio_file_endpoint, AudioFileSource, AUDIO_FILE_ENDPOINT_PREFIX,
 };
+pub use monitor_output::{MonitorOutputHandle, MonitorOutputMetrics, MonitorOutputRequest};
 pub use node_kinds::RoutingCondition;
 
 /// Sample rate of every block the engine produces.
@@ -1071,6 +1073,27 @@ pub trait AudioEnginePort: Send + Sync {
     /// default, for an engine without conditional nodes, ignores it.
     fn set_condition(&self, condition: RoutingCondition, active: bool) {
         let _ = (condition, active);
+    }
+
+    /// Play the Monitor bus `request.bus` on a render device until the
+    /// handle is stopped or dropped (ADR-0199). What is recorded and
+    /// streamed does not change. The default, for an engine that plays
+    /// nothing, fails with [`AudioDeviceError::Unsupported`].
+    ///
+    /// # Errors
+    ///
+    /// [`AudioEngineError::UnknownTap`] when the bus is not in the mix,
+    /// [`AudioEngineError::TooManyTaps`] when every tap slot is taken,
+    /// [`AudioEngineError::Device`] when the device does not resolve to a
+    /// render endpoint or cannot be opened.
+    fn open_monitor_output(
+        &self,
+        request: MonitorOutputRequest,
+    ) -> Result<Box<dyn MonitorOutputHandle>, AudioEngineError> {
+        let _ = request;
+        Err(AudioEngineError::Device(AudioDeviceError::Unsupported(
+            "this audio engine plays nothing".into(),
+        )))
     }
 }
 

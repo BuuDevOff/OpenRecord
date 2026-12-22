@@ -782,3 +782,38 @@ fn the_guard_runs_on_a_plan_built_from_a_document_with_solo() {
         .collect();
     assert_eq!(into_monitor, vec![true]);
 }
+
+#[test]
+fn the_monitor_output_plays_the_monitoring_bus_on_the_routing_device_or_the_default() {
+    use openrecord_domain::audio_routing::{default_document, DeviceRef as RoutedDevice};
+
+    let mut document = default_document();
+    assert_eq!(monitor_output_request(&document), None);
+    let add = document.add_bus_command("Monitor", BusKind::Monitor, ChannelLayout::Stereo);
+    add.apply(&mut document).unwrap();
+    let bus = document.buses.last().unwrap().id;
+    // A monitoring bus that is not the route plays nowhere.
+    assert_eq!(monitor_output_request(&document), None);
+    document.routes.monitoring.bus = Some(bus);
+    let request = monitor_output_request(&document).unwrap();
+    assert_eq!(request.bus, bus);
+    assert_eq!(request.device, EndpointSelector::Default(AudioFlow::Render));
+    assert_eq!(
+        request.prime_frames,
+        MonitorOutputRequest::DEFAULT_PRIME_FRAMES
+    );
+
+    document.routes.monitoring.device = Some(RoutedDevice {
+        endpoint_id: "phones".into(),
+        name_hint: Some("Headphones".into()),
+        stable_id: None,
+    });
+    assert_eq!(
+        monitor_output_request(&document).unwrap().device,
+        EndpointSelector::Device(DeviceRef {
+            flow: AudioFlow::Render,
+            id: AudioEndpointId::new("phones"),
+            name_hint: Some("Headphones".into()),
+        })
+    );
+}
