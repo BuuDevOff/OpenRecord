@@ -125,7 +125,7 @@ fn a_stalled_consumer_pushes_backpressure_to_the_capture_queue() {
     } = opened;
 
     // The consumer accepts one packet and then never reads again.
-    let (packets_tx, _packets_rx) = bounded::<EncodedPacket>(1);
+    let (packets_tx, packets_rx) = bounded::<EncodedPacket>(1);
     let (canceller, token) = cancellation_pair();
     let encoder = spawn_encode_loop("harness-stall", open_encoder(), frames, packets_tx, token)
         .expect("encode thread starts");
@@ -133,7 +133,14 @@ fn a_stalled_consumer_pushes_backpressure_to_the_capture_queue() {
 
     session.start().unwrap();
     let deadline = Instant::now() + TIMEOUT;
-    let mut index = 0;
+    // Wait for the first packet to reach the consumer, so a busy machine
+    // cannot fill the capture queue before the encoder takes a frame.
+    assert_eq!(pump.pump_frame(0), PumpOutcome::Accepted);
+    while packets_rx.is_empty() {
+        assert!(Instant::now() < deadline, "first packet never arrived");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let mut index = 1;
     while pump.pump_frame(index) != PumpOutcome::DroppedFull {
         assert!(Instant::now() < deadline, "capture queue never filled");
         index += 1;
