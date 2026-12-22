@@ -54,6 +54,8 @@ mod display_backend_tests;
 mod filterer;
 #[cfg(test)]
 mod filterer_tests;
+#[cfg(test)]
+mod gpu_sources_tests;
 mod output_settings;
 #[cfg(test)]
 mod output_settings_tests;

@@ -122,7 +122,9 @@ pub type ComposerFactory =
 /// What the canvas draws with.
 #[derive(Clone)]
 pub struct CanvasPorts {
-    /// Display and window capture, if this build has it.
+    /// Display and window capture, if this build has it. It delivers
+    /// frames the composer draws: on the CPU, or textures of the
+    /// composer's device.
     pub capture: Option<Arc<dyn VideoCapturePort>>,
     /// Why there is no capture, in one sentence for the user.
     pub capture_unavailable: String,
@@ -545,6 +547,7 @@ impl Runner {
         .with_playlists(self.scenes.playlists())
         .with_regions(self.regions.clone())
         .with_video_devices(self.devices.clone())
+        .with_gpu_frames()
         // Slideshows and videos run on the clock that stamps the frames.
         .with_clock(Arc::clone(&self.clock));
         let mut masks = Masks::new(Arc::clone(&self.ports.images), self.filterer.is_some());

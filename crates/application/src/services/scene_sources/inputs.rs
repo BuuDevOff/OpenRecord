@@ -174,6 +174,9 @@ pub(crate) struct Inputs {
     /// Where the playlists say what they play; without it they say it to
     /// no one.
     playlists: Option<PlaylistPen>,
+    /// Whether what draws the inputs takes captured frames kept on the
+    /// GPU.
+    gpu_frames: bool,
     /// Times slideshows and videos.
     clock: Arc<dyn MediaClock>,
     entries: HashMap<SourceId, Input>,
@@ -194,6 +197,7 @@ impl Inputs {
             resume: HashMap::new(),
             playlist_resume: HashMap::new(),
             playlists: None,
+            gpu_frames: false,
             clock: Arc::new(SystemMediaClock::new()),
             entries: HashMap::new(),
             generation: 0,
@@ -240,6 +244,15 @@ impl Inputs {
         self
     }
 
+    /// The same inputs, also taking captured frames kept on the GPU: for
+    /// what composes on the device its captures deliver on (ADR-0061
+    /// section 14). Without it only CPU frames are drawn (ADR-0030).
+    #[must_use]
+    pub(crate) fn with_gpu_frames(mut self) -> Self {
+        self.gpu_frames = true;
+        self
+    }
+
     /// The same inputs, timing slideshows and videos by `clock` instead of
     /// a clock of their own started with them.
     #[must_use]
@@ -273,7 +286,7 @@ impl Inputs {
         let now = self.clock.now();
         let mut changed = false;
         for (id, input) in &mut self.entries {
-            if input.poll(now) {
+            if input.poll(now, self.gpu_frames) {
                 changed = true;
                 if let (State::Playlist(player), Some(board)) = (&input.state, &self.playlists) {
                     board.set(*id, player.now_playing());
@@ -589,8 +602,9 @@ impl Input {
         now.differs_only_by_pause(new).then_some(*paused)
     }
 
-    /// Take what arrived by `now`; `true` when something changed.
-    fn poll(&mut self, now: Timestamp) -> bool {
+    /// Take what arrived by `now`, captured frames on the GPU included
+    /// with `gpu_frames`; `true` when something changed.
+    fn poll(&mut self, now: Timestamp, gpu_frames: bool) -> bool {
         match &mut self.state {
             State::Ready | State::Problem(_) => false,
             State::Chat(feed) => {
@@ -664,7 +678,10 @@ impl Input {
                     return true;
                 }
                 match live.frames.take() {
-                    Some(captured) if is_cpu_rgba(&captured.frame) => {
+                    Some(captured)
+                        if is_cpu_rgba(&captured.frame)
+                            || (gpu_frames && is_gpu_rgba(&captured.frame)) =>
+                    {
                         self.frame = Some(captured.frame);
                         self.captured = Some(captured.capture_pts);
                         true
@@ -872,6 +889,16 @@ fn is_cpu_rgba(frame: &VideoFrame) -> bool {
     matches!(
         frame,
         VideoFrame::Cpu {
+            format: PixelFormat::Bgra8 | PixelFormat::Rgba8,
+            ..
+        }
+    )
+}
+
+fn is_gpu_rgba(frame: &VideoFrame) -> bool {
+    matches!(
+        frame,
+        VideoFrame::Gpu {
             format: PixelFormat::Bgra8 | PixelFormat::Rgba8,
             ..
         }
