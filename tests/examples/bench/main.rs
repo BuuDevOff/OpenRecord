@@ -9,7 +9,8 @@
 //!
 //!   list                       the scenarios, and the GPU runs left to the owner
 //!   run [options]              run scenarios and write the results
-//!       --scenarios a,b        names from `list` (default: every CPU scenario)
+//!       --scenarios a,b        names from `list` (default: every scenario this
+//!                              OS runs)
 //!       --trials N             trials per scenario, each in a new process (default 5)
 //!       --seconds N            measured seconds per trial (default 30)
 //!       --warmup N             seconds before the measurement (default 5)
@@ -24,15 +25,25 @@
 //!                              reference, as JSON
 //! ```
 //!
+//! The Live scenarios run in the streaming harness, an example of
+//! `openrecord-streaming` built beside this one (ADR-0281):
+//!
+//! ```text
+//! cargo build --release -p openrecord-streaming --example bench_live
+//! ```
+//!
 //! Every file is written under the results folder; the recording
-//! scenario writes into a temporary folder it deletes. Nothing names a
+//! scenarios write into a temporary folder they delete. Nothing names a
 //! user, a path, a window or a device other than the CPU and GPU models.
 
 mod environment;
+mod preview;
 mod quality;
+mod record;
 mod sampler;
 mod scenarios;
 mod summary;
+mod synthetic;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -154,8 +165,27 @@ fn run(args: &[String]) -> Result<(), String> {
                 scenarios::find(name).ok_or_else(|| format!("no scenario named {name}; see list"))
             })
             .collect::<Result<Vec<_>, _>>()?,
-        None => scenarios::SCENARIOS.iter().collect(),
+        None => scenarios::SCENARIOS
+            .iter()
+            .filter(|scenario| scenario.runs_here())
+            .collect(),
     };
+    if let Some(scenario) = selected.iter().find(|scenario| !scenario.runs_here()) {
+        return Err(format!("{} does not run on this OS", scenario.name));
+    }
+    if selected
+        .iter()
+        .any(|scenario| matches!(scenario.kind, scenarios::Kind::Live))
+    {
+        let live = live_harness()?;
+        if !live.is_file() {
+            return Err(format!(
+                "the Live scenarios need the streaming harness at {}: cargo build --release \
+                 -p openrecord-streaming --example bench_live (or leave them out with --scenarios)",
+                live.display()
+            ));
+        }
+    }
     let out = out.unwrap_or_else(|| {
         PathBuf::from("bench-results").join(environment::utc_stamp(std::time::SystemTime::now()))
     });
@@ -174,7 +204,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 "bench: {} trial {index}/{} ({} s + {} s warm-up)",
                 scenario.name, protocol.trials, protocol.seconds, protocol.warmup
             );
-            trials.push(spawn_trial(scenario.name, &protocol)?);
+            trials.push(spawn_trial(scenario, &protocol)?);
         }
         let result = summary::scenario_result(scenario, &protocol, &environment, &trials);
         let path = out.join(format!("{}.json", scenario.name));
@@ -191,9 +221,23 @@ fn run(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Run one trial in a new process of this executable and read its JSON.
-fn spawn_trial(name: &str, protocol: &Protocol) -> Result<serde_json::Value, String> {
+/// The streaming harness, built by Cargo in the folder of this example.
+fn live_harness() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    Ok(exe.with_file_name(format!("bench_live{}", std::env::consts::EXE_SUFFIX)))
+}
+
+/// Run one trial in a new process, of this executable or of the
+/// streaming harness, and read its JSON.
+fn spawn_trial(
+    scenario: &scenarios::Scenario,
+    protocol: &Protocol,
+) -> Result<serde_json::Value, String> {
+    let name = scenario.name;
+    let exe = match scenario.kind {
+        scenarios::Kind::Live => live_harness()?,
+        _ => std::env::current_exe().map_err(|error| error.to_string())?,
+    };
     let output = std::process::Command::new(exe)
         .args([
             "trial",
@@ -252,7 +296,7 @@ fn quality_source(args: &[String]) -> Result<(), String> {
     let out = out.ok_or("quality-source needs --out DIR")?;
     std::fs::create_dir_all(&out)
         .map_err(|error| format!("cannot create {}: {error}", out.display()))?;
-    let report = scenarios::encode_quality_source(&out, frames)?;
+    let report = record::encode_quality_source(&out, frames)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?

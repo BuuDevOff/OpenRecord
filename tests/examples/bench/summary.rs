@@ -19,7 +19,7 @@ struct Resource {
     read: fn(&Value, f64) -> Option<f64>,
 }
 
-const RESOURCES: [Resource; 5] = [
+const RESOURCES: [Resource; 8] = [
     Resource {
         name: "process_cpu_percent_of_one_core",
         read: |sample, cores| {
@@ -47,6 +47,22 @@ const RESOURCES: [Resource; 5] = [
     Resource {
         name: "private_mib",
         read: |sample, _| sample["private_bytes"].as_f64().map(|bytes| bytes / MIB),
+    },
+    Resource {
+        name: "process_gpu_busiest_engine_percent",
+        read: |sample, _| sample["process_gpu_percent"].as_f64(),
+    },
+    Resource {
+        name: "system_gpu_busiest_engine_percent",
+        read: |sample, _| sample["system_gpu_percent"].as_f64(),
+    },
+    Resource {
+        name: "process_video_memory_mib",
+        read: |sample, _| {
+            sample["process_gpu_memory_bytes"]
+                .as_f64()
+                .map(|bytes| bytes / MIB)
+        },
     },
 ];
 
@@ -159,8 +175,9 @@ pub fn scenario_result(
         .collect();
 
     json!({
-        "harness": "openrecord-tests example bench (ADR-0221)",
+        "harness": "openrecord-tests example bench (ADR-0221, ADR-0281)",
         "scenario": scenario.name,
+        "stands_for": scenario.stands_for,
         "description": scenario.description,
         "protocol": {
             "trials": protocol.trials,

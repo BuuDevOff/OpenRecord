@@ -1,5 +1,9 @@
 //! Summary statistics of the benchmark harness (ADR-0221): the
-//! percentiles, mean and variance of a set of measurements.
+//! percentiles, mean and variance of a set of measurements, the frame
+//! times of a stage inside a measured window, and a byte rate
+//! (ADR-0281).
+
+use std::time::{Duration, Instant};
 
 /// What [`summarize`] reports about a set of values.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -72,6 +76,81 @@ fn nearest_rank(sorted: &[f64], percent: f64) -> f64 {
     sorted[index]
 }
 
+/// The frames a stage handled inside a measured window: how long each
+/// took and the time between the starts of consecutive frames, both in
+/// milliseconds and exact (not bucketed).
+#[derive(Debug, Clone)]
+pub struct FrameTimes {
+    from: Instant,
+    to: Instant,
+    took_ms: Vec<f64>,
+    intervals_ms: Vec<f64>,
+    previous: Option<Instant>,
+}
+
+impl FrameTimes {
+    /// Count the frames that start in `[from, to)`.
+    #[must_use]
+    pub fn new(from: Instant, to: Instant) -> Self {
+        Self {
+            from,
+            to,
+            took_ms: Vec::new(),
+            intervals_ms: Vec::new(),
+            previous: None,
+        }
+    }
+
+    /// A frame started at `at` and took `took`. Frames outside the
+    /// window are left out; an interval is counted only between two
+    /// frames inside it.
+    pub fn record(&mut self, at: Instant, took: Duration) {
+        if at < self.from || at >= self.to {
+            return;
+        }
+        self.took_ms.push(took.as_secs_f64() * 1e3);
+        if let Some(previous) = self.previous {
+            self.intervals_ms
+                .push(at.saturating_duration_since(previous).as_secs_f64() * 1e3);
+        }
+        self.previous = Some(at);
+    }
+
+    /// Frames counted.
+    #[must_use]
+    pub fn frames(&self) -> usize {
+        self.took_ms.len()
+    }
+
+    /// How long each frame took.
+    #[must_use]
+    pub fn took(&self) -> Option<Summary> {
+        summarize(&self.took_ms)
+    }
+
+    /// Time between the starts of consecutive frames.
+    #[must_use]
+    pub fn intervals(&self) -> Option<Summary> {
+        summarize(&self.intervals_ms)
+    }
+
+    /// Frames a second over the window, `None` for an empty window.
+    #[must_use]
+    pub fn per_second(&self) -> Option<f64> {
+        let seconds = self.to.saturating_duration_since(self.from).as_secs_f64();
+        #[allow(clippy::cast_precision_loss)] // frame counts are far below 2^52
+        (seconds > 0.0).then(|| self.took_ms.len() as f64 / seconds)
+    }
+}
+
+/// Kilobits a second for `bytes` over `seconds`; `None` when no time
+/// passed.
+#[must_use]
+pub fn kbps(bytes: u64, seconds: f64) -> Option<f64> {
+    #[allow(clippy::cast_precision_loss)] // byte counts of a run are far below 2^52
+    (seconds > 0.0).then(|| bytes as f64 * 8.0 / seconds / 1e3)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,5 +188,43 @@ mod tests {
         assert_eq!(summarize(&[]), None);
         assert_eq!(summarize(&[f64::NAN, f64::INFINITY]), None);
         assert_eq!(summarize(&[f64::NAN, 2.0]).unwrap().count, 1);
+    }
+
+    #[test]
+    fn frame_times_inside_the_window_only() {
+        let from = Instant::now();
+        let ms = Duration::from_millis;
+        let mut times = FrameTimes::new(from + ms(100), from + ms(300));
+        times.record(from, ms(50)); // before the window
+        times.record(from + ms(100), ms(4));
+        times.record(from + ms(120), ms(6));
+        times.record(from + ms(170), ms(8));
+        times.record(from + ms(300), ms(9)); // at its end: outside
+        assert_eq!(times.frames(), 3);
+        let took = times.took().unwrap();
+        assert_eq!((took.min, took.p50, took.max), (4.0, 6.0, 8.0));
+        let intervals = times.intervals().unwrap();
+        assert_eq!(intervals.count, 2);
+        assert!((intervals.min - 20.0).abs() < 1e-9);
+        assert!((intervals.max - 50.0).abs() < 1e-9);
+        assert!((times.per_second().unwrap() - 15.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_empty_window_has_no_figures() {
+        let at = Instant::now();
+        let times = FrameTimes::new(at, at);
+        assert_eq!(
+            (times.frames(), times.took(), times.intervals()),
+            (0, None, None)
+        );
+        assert_eq!(times.per_second(), None);
+    }
+
+    #[test]
+    fn kilobits_a_second() {
+        assert_eq!(kbps(125_000, 1.0), Some(1000.0));
+        assert_eq!(kbps(250_000, 4.0), Some(500.0));
+        assert_eq!(kbps(1, 0.0), None);
     }
 }

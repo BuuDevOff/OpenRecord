@@ -1,5 +1,10 @@
 //! Resource samples of this process, taken on their own thread at a fixed
-//! interval from the start of a trial.
+//! interval from the start of a trial: CPU, memory, and on Windows the
+//! busiest GPU engine of this process and of the machine and this
+//! process's video memory (ADR-0281).
+//!
+//! The streaming harness of `openrecord-streaming` includes this file
+//! too, so its trials sample the same figures the same way.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -54,6 +59,8 @@ fn sample_until(stop: &AtomicBool, interval: Duration, warmup: Duration) -> Vec<
             "process_cpu_percent": snapshot.process_cpu_percent,
             "system_cpu_percent": snapshot.system_cpu_percent,
             "process_gpu_percent": snapshot.process_gpu_percent,
+            "system_gpu_percent": snapshot.system_gpu_percent,
+            "process_gpu_memory_bytes": snapshot.process_gpu_memory_bytes,
             "working_set_bytes": monitor.working_set_bytes(),
             "private_bytes": snapshot.process_memory_bytes,
             "system_memory_used_bytes": snapshot.system_memory_used_bytes,
