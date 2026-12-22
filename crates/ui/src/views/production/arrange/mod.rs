@@ -15,10 +15,12 @@
 
 mod edit;
 mod press;
+mod rotate;
 mod snap;
 
 pub use self::edit::{centered, filled, moved, Handle};
 pub use self::press::{press, Action, Drag, Press};
+pub use self::rotate::{knob_at, knob_under, KNOB_OFFSET};
 pub use self::snap::{Guide, SNAP_REACH};
 
 use openrecord_domain::canvas::Size;

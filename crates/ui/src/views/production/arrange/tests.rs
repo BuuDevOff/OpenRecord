@@ -971,3 +971,177 @@ fn the_parent_of_a_member_is_its_group() {
     );
     assert_eq!(parent_of(scene, id(9)), None);
 }
+
+// ---------------------------------------------------------------------
+// Rotation
+// ---------------------------------------------------------------------
+
+/// `point` turned about `centre` by `degrees`, clockwise on screen.
+fn turned_about(point: PointF, centre: PointF, degrees: f64) -> PointF {
+    Affine2::translation(centre.x, centre.y)
+        .compose(Affine2::rotation_deg(degrees))
+        .compose(Affine2::translation(-centre.x, -centre.y))
+        .apply(point)
+}
+
+/// A 200 × 100 colour as item 1 inside group 2, mirrored left to right.
+fn mirrored(transform: Transform) -> Placed {
+    let group_transform = Transform {
+        position: Vec2::new(900.0, 300.0),
+        rotation_deg: -20.0,
+        scale: Vec2::new(-1.5, 1.5),
+        ..Transform::IDENTITY
+    };
+    let collection = collection(
+        vec![color(1, 200, 100)],
+        vec![group(2, group_transform, vec![item(1, 1, transform)])],
+    );
+    lay_out(&collection).item(id(1)).unwrap().clone()
+}
+
+#[test]
+fn a_turn_keeps_the_centre_and_brings_the_knob_onto_the_pointer() {
+    use super::rotate::{knob, rotated};
+
+    let starts = variants()
+        .into_iter()
+        .flat_map(|t| [single(t), grouped(t), mirrored(t)]);
+    for start in starts {
+        let centre = start.point((0.5, 0.5));
+        let from = knob(&start, 20.0).unwrap();
+        for sweep in [30.0, -75.0, 179.0] {
+            let to = turned_about(from, centre, sweep);
+            let transform = rotated(&start, from, to, None).unwrap();
+            let after = relaid(&start, transform);
+            assert_close(after.point((0.5, 0.5)), centre, "centre");
+            // The size does not change, so the knob lands on the pointer.
+            assert_close(knob(&after, 20.0).unwrap(), to, "knob");
+            assert!(transform.rotation_deg > -180.0 && transform.rotation_deg <= 180.0);
+            assert_eq!(transform.scale, start.transform.scale);
+            assert_eq!(transform.crop, start.transform.crop);
+            assert_eq!(transform.bounds, start.transform.bounds);
+        }
+    }
+}
+
+#[test]
+fn a_turn_follows_the_pointer_wherever_it_is_grabbed() {
+    use super::rotate::rotated;
+
+    let start = single(transform(
+        Alignment::TopLeft,
+        0.0,
+        Vec2::new(1.0, 1.0),
+        None,
+    ));
+    let centre = start.point((0.5, 0.5));
+    // Grabbed off the knob, far out to the right: a quarter turn of the
+    // pointer is a quarter turn of the box, with no jump at the start.
+    let from = PointF::new(centre.x + 500.0, centre.y + 3.0);
+    assert_eq!(
+        rotated(&start, from, from, None).unwrap(),
+        start.transform,
+        "no sweep, no change"
+    );
+    let to = turned_about(from, centre, 90.0);
+    let turned = rotated(&start, from, to, None).unwrap();
+    assert!((turned.rotation_deg - 90.0).abs() < 1e-3);
+    assert_close(relaid(&start, turned).point((0.5, 0.5)), centre, "centre");
+    // The pointer on the centre gives no angle.
+    assert_eq!(rotated(&start, from, centre, None), None);
+}
+
+#[test]
+fn shift_turns_in_steps_and_a_quarter_turn_snaps_again() {
+    use super::rotate::{knob, rotated, ROTATE_STEP};
+
+    let start = single(transform(Alignment::Center, 0.0, Vec2::new(1.0, 1.0), None));
+    let centre = start.point((0.5, 0.5));
+    let from = knob(&start, 20.0).unwrap();
+    for (sweep, expected) in [
+        (8.0, 15.0),
+        (6.0, 0.0),
+        (88.0, 90.0),
+        (-91.0, -90.0),
+        (-178.0, 180.0),
+        (-44.0, -45.0),
+    ] {
+        let to = turned_about(from, centre, sweep);
+        let transform = rotated(&start, from, to, Some(ROTATE_STEP)).unwrap();
+        assert_eq!(transform.rotation_deg, expected, "sweep {sweep}");
+        assert!(transform.rotation_deg.is_sign_positive() || expected < 0.0);
+    }
+    // Stored exactly, a quarter turn is upright: it snaps and is
+    // outlined as a rectangle again.
+    let to = turned_about(from, centre, 87.0);
+    let quarter = rotated(&start, from, to, Some(ROTATE_STEP)).unwrap();
+    assert!(upright(&relaid(&start, quarter)).is_some());
+    // A drag with Shift does the same.
+    let layout = Layout {
+        items: vec![start.clone()],
+    };
+    let drag = Drag::new(start.clone(), Action::Rotate, from, CANVAS, &layout);
+    let (dragged, guides) = drag.to(to, true, 8.0).unwrap();
+    assert_eq!(dragged, quarter);
+    assert_eq!(guides, Vec::new());
+    let (free, _) = drag.to(to, false, 8.0).unwrap();
+    assert!((free.rotation_deg - 87.0).abs() < 1e-3);
+}
+
+#[test]
+fn turns_wrap_into_a_half_turn_either_way() {
+    use super::rotate::{knob, rotated};
+
+    let start = single(transform(
+        Alignment::Center,
+        170.0,
+        Vec2::new(1.0, 1.0),
+        None,
+    ));
+    let centre = start.point((0.5, 0.5));
+    let from = knob(&start, 20.0).unwrap();
+    let to = turned_about(from, centre, 20.0);
+    let transform = rotated(&start, from, to, None).unwrap();
+    assert!((transform.rotation_deg + 170.0).abs() < 1e-3);
+}
+
+#[test]
+fn only_selected_unlocked_boxes_have_a_knob_to_grab() {
+    use super::rotate::knob;
+
+    let mut locked = item(3, 1, Transform::IDENTITY);
+    locked.locked = true;
+    let collection = collection(
+        vec![color(1, 200, 100)],
+        vec![
+            item(
+                1,
+                1,
+                transform(Alignment::TopLeft, 0.0, Vec2::new(1.0, 1.0), None),
+            ),
+            group(
+                2,
+                Transform::IDENTITY,
+                vec![item(4, 1, Transform::IDENTITY)],
+            ),
+            locked,
+        ],
+    );
+    let layout = lay_out(&collection);
+    let first = layout.item(id(1)).unwrap();
+    let at = knob(first, 20.0).unwrap();
+    // 20 px above the middle of the top edge of the box at (640, 360),
+    // 170 px wide once cropped.
+    assert_close(at, PointF::new(725.0, 340.0), "knob");
+    assert_eq!(knob_under(&layout, &[id(1)], at, 6.0, 20.0), Some(id(1)));
+    assert_eq!(knob_under(&layout, &[], at, 6.0, 20.0), None);
+    let near = PointF::new(at.x + 5.0, at.y);
+    assert_eq!(knob_under(&layout, &[id(1)], near, 6.0, 20.0), Some(id(1)));
+    let far = PointF::new(at.x + 7.0, at.y);
+    assert_eq!(knob_under(&layout, &[id(1)], far, 6.0, 20.0), None);
+    // A group has no knob; a locked box shows none to grab.
+    assert_eq!(knob(layout.item(id(2)).unwrap(), 20.0), None);
+    let locked = layout.item(id(3)).unwrap();
+    let locked_knob = knob(locked, 20.0).unwrap();
+    assert_eq!(knob_under(&layout, &[id(3)], locked_knob, 6.0, 20.0), None);
+}

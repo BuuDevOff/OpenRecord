@@ -395,7 +395,7 @@ fn linear(map: Affine2) -> Affine2 {
 }
 
 /// `value` as a position the check accepts.
-fn position(value: f64) -> f32 {
+pub(super) fn position(value: f64) -> f32 {
     let limit = f64::from(MAX_POSITION);
     narrow(value.clamp(-limit, limit))
 }
@@ -412,7 +412,7 @@ fn signed(magnitude: f64, like: f32) -> f32 {
 
 /// `value` as the scene model's `f32`.
 #[allow(clippy::cast_possible_truncation)] // positions, scales and sizes are clamped far below f32::MAX
-fn narrow(value: f64) -> f32 {
+pub(super) fn narrow(value: f64) -> f32 {
     value as f32
 }
 

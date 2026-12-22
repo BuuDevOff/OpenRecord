@@ -6,6 +6,7 @@ use openrecord_domain::ids::SceneItemId;
 use openrecord_domain::scene::{PointF, RectF, Transform};
 
 use super::edit::{cropped, handle_at, moved, Handle};
+use super::rotate::{rotated, ROTATE_STEP};
 use super::snap::{upright, Guide, Targets};
 use super::{pick, Layout, Placed};
 
@@ -18,6 +19,8 @@ pub enum Action {
     Resize(Handle),
     /// Crop it by this edge.
     Crop(Handle),
+    /// Turn it about its centre, by its knob.
+    Rotate,
 }
 
 /// What a press on the canvas does.
@@ -105,7 +108,7 @@ impl Drag {
     #[must_use]
     pub fn new(start: Placed, action: Action, from: PointF, canvas: Size, layout: &Layout) -> Self {
         let grab = match action {
-            Action::Move => PointF::default(),
+            Action::Move | Action::Rotate => PointF::default(),
             Action::Resize(handle) | Action::Crop(handle) => {
                 let at = start.point(handle.fractions());
                 PointF::new(at.x - from.x, at.y - from.y)
@@ -122,11 +125,13 @@ impl Drag {
     }
 
     /// The item's transform with the pointer at `to`, and the lines it
-    /// snapped to. `free_aspect` (Shift) lets a corner change the aspect
-    /// ratio; `reach` is how near a line must be to snap, in canvas
-    /// pixels. `None` when the drag cannot change the item.
+    /// snapped to. `shift` lets a corner change the aspect ratio, and
+    /// turns a rotation in steps of [`ROTATE_STEP`] degrees; `reach` is
+    /// how near a line must be to snap, in canvas pixels. `None` when the
+    /// drag cannot change the item.
     #[must_use]
-    pub fn to(&self, to: PointF, free_aspect: bool, reach: f64) -> Option<(Transform, Vec<Guide>)> {
+    pub fn to(&self, to: PointF, shift: bool, reach: f64) -> Option<(Transform, Vec<Guide>)> {
+        let free_aspect = shift;
         let handle_at = PointF::new(to.x + self.grab.x, to.y + self.grab.y);
         match self.action {
             Action::Move => {
@@ -149,6 +154,8 @@ impl Drag {
             Action::Crop(handle) => {
                 cropped(&self.start, handle, handle_at).map(|transform| (transform, Vec::new()))
             }
+            Action::Rotate => rotated(&self.start, self.from, to, shift.then_some(ROTATE_STEP))
+                .map(|transform| (transform, Vec::new())),
         }
     }
 }

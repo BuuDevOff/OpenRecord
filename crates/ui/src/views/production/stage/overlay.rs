@@ -16,13 +16,19 @@ use openrecord_domain::scene::PointF;
 
 use super::PreviewStage;
 use crate::tokens::px;
-use crate::views::production::arrange::{Guide, Handle, Placed, Shape, SNAP_REACH};
+use crate::views::production::arrange::{
+    knob_at, Guide, Handle, Placed, Shape, KNOB_OFFSET, SNAP_REACH,
+};
 
 /// Side of a handle's square, in screen pixels.
 const HANDLE_SIDE: f32 = 7.0;
 /// How near the pointer must come to a handle to grab it, in screen
 /// pixels.
 const HANDLE_REACH: f64 = 6.0;
+/// Diameter of the rotation knob, in screen pixels.
+const KNOB_SIDE: f32 = 9.0;
+/// The cursor over the rotation knob and while turning.
+const ROTATE_CURSOR: CursorStyle = CursorStyle::Crosshair;
 
 /// The outline of one selected item.
 #[derive(Debug, Clone)]
@@ -31,6 +37,9 @@ pub(super) struct Outline {
     /// Its handles and the cursor each shows; none for a group or a
     /// locked item.
     handles: Vec<(PointF, CursorStyle)>,
+    /// The middle of its top edge and its centre, which place the
+    /// rotation knob; none for a group or a locked item.
+    knob: Option<(PointF, PointF)>,
 }
 
 impl Outline {
@@ -47,10 +56,20 @@ impl Outline {
         } else {
             Vec::new()
         };
+        let knob = (placed.shape == Shape::Box && !placed.locked)
+            .then(|| (placed.point((0.5, 0.0)), placed.point((0.5, 0.5))));
         Self {
             corners: placed.corners(),
             handles,
+            knob,
         }
+    }
+
+    /// Where its knob is drawn, on the canvas, at `scale` screen pixels
+    /// per canvas pixel.
+    fn knob(&self, scale: f64) -> Option<(PointF, PointF)> {
+        let (top, centre) = self.knob?;
+        knob_at(top, centre, KNOB_OFFSET / scale).map(|at| (top, at))
     }
 }
 
@@ -141,6 +160,27 @@ impl Overlay {
                 true,
                 self.line,
             );
+            if let Some((top, at)) = outline.knob(view.scale) {
+                stroke(
+                    window,
+                    &[view.screen(top), view.screen(at)],
+                    false,
+                    self.line,
+                );
+                let center = view.screen(at);
+                let half = px(KNOB_SIDE / 2.0);
+                window.paint_quad(quad(
+                    Bounds::new(
+                        point(center.x - half, center.y - half),
+                        size(px(KNOB_SIDE), px(KNOB_SIDE)),
+                    ),
+                    half,
+                    white(),
+                    px(1.0),
+                    self.line,
+                    BorderStyle::Solid,
+                ));
+            }
             for (at, _) in &outline.handles {
                 let center = view.screen(*at);
                 let half = px(HANDLE_SIDE / 2.0);
@@ -162,24 +202,43 @@ impl Overlay {
         } else if hitbox.is_hovered(window) {
             let mouse = view.canvas(window.mouse_position());
             let reach = HANDLE_REACH / view.scale;
+            let near = |at: &PointF| (at.x - mouse.x).hypot(at.y - mouse.y) <= reach;
+            let on_knob = self
+                .outlines
+                .iter()
+                .filter_map(|outline| outline.knob(view.scale))
+                .any(|(_, at)| near(&at));
             let over = self
                 .outlines
                 .iter()
                 .rev()
                 .flat_map(|outline| outline.handles.iter())
-                .find(|(at, _)| (at.x - mouse.x).hypot(at.y - mouse.y) <= reach);
-            if let Some((_, cursor)) = over {
-                window.set_cursor_style(*cursor, hitbox);
+                .find(|(at, _)| near(at))
+                .map(|(_, cursor)| *cursor);
+            if let Some(cursor) = on_knob.then_some(ROTATE_CURSOR).or(over) {
+                window.set_cursor_style(cursor, hitbox);
             }
         }
         listen(&self.stage, view, hitbox.clone(), window);
     }
 }
 
+/// Distances of a press, in canvas pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Reach {
+    /// How near a handle or the knob must be.
+    pub(super) handle: f64,
+    /// How near a line must come to snap.
+    pub(super) snap: f64,
+    /// How far the knob sits beyond the top edge.
+    pub(super) knob: f64,
+}
+
 /// Hand the pointer's presses, drags and releases to the stage.
 fn listen(stage: &Entity<PreviewStage>, view: View, hitbox: Hitbox, window: &mut Window) {
     let reach = HANDLE_REACH / view.scale;
     let snap = SNAP_REACH / view.scale;
+    let knob = KNOB_OFFSET / view.scale;
     let pressed = stage.clone();
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         if phase != DispatchPhase::Bubble
@@ -191,7 +250,17 @@ fn listen(stage: &Entity<PreviewStage>, view: View, hitbox: Hitbox, window: &mut
         let at = view.canvas(event.position);
         let modifiers = event.modifiers;
         pressed.update(cx, |stage, cx| {
-            stage.press(at, modifiers, reach, snap, window, cx);
+            stage.press(
+                at,
+                modifiers,
+                Reach {
+                    handle: reach,
+                    snap,
+                    knob,
+                },
+                window,
+                cx,
+            );
         });
         // The stage took the focus; the views around it would take it back.
         cx.stop_propagation();
@@ -258,6 +327,7 @@ pub(super) fn drag_cursor(
     use crate::views::production::arrange::Action;
     match action {
         Action::Move => CursorStyle::ClosedHand,
+        Action::Rotate => ROTATE_CURSOR,
         Action::Resize(handle) | Action::Crop(handle) => {
             cursor_towards(placed.point((0.5, 0.5)), placed.point(handle.fractions()))
         }

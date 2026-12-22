@@ -53,8 +53,8 @@ use openrecord_domain::scene::{PointF, SceneCollection};
 use self::gate::{ShowGate, POLL_PERIOD};
 use self::keys::{Cancel, Redo, Undo, KEY_CONTEXT};
 use self::latency::DragLatency;
-use self::overlay::{Outline, Overlay};
-use super::arrange::{self, Drag, Guide, Layout, Placed, Press};
+use self::overlay::{Outline, Overlay, Reach};
+use super::arrange::{self, Action, Drag, Guide, Layout, Placed, Press};
 use super::layout::{header_meta, panel_header};
 use super::sampling::Tick;
 use super::scenes::ScenesRail;
@@ -272,17 +272,22 @@ impl PreviewStage {
         self.drag.is_some()
     }
 
-    /// A press on the canvas at `at`. `reach` is how near a handle must
-    /// be, `snap` how near a line, both in canvas pixels.
+    /// A press on the canvas at `at`. `reach` says how near a handle or
+    /// the rotation knob must be, how near a line, and where the knob
+    /// sits, in canvas pixels; the knob of a selected item comes first.
     fn press(
         &mut self,
         at: PointF,
         modifiers: Modifiers,
-        reach: f64,
-        snap: f64,
+        reach: Reach,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        let Reach {
+            handle: reach,
+            snap,
+            knob,
+        } = reach;
         window.focus(&self.focus, cx);
         self.release(cx);
         self.end_nudge(cx);
@@ -293,7 +298,17 @@ impl PreviewStage {
         let selected = self.rail.read(cx).selected().to_vec();
         let toggle = modifiers.secondary(cx);
         self.log_latency();
-        match arrange::press(&self.layout, &selected, at, reach, toggle, modifiers.alt) {
+        let turned = (!toggle)
+            .then(|| arrange::knob_under(&self.layout, &selected, at, reach, knob))
+            .flatten()
+            .map(|item| Press::Select {
+                item,
+                drag: Some(Action::Rotate),
+            });
+        let press = turned.unwrap_or_else(|| {
+            arrange::press(&self.layout, &selected, at, reach, toggle, modifiers.alt)
+        });
+        match press {
             Press::Select { item, drag } => {
                 self.rail
                     .update(cx, |rail, cx| rail.select_from_canvas(item, cx));
