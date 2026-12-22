@@ -102,8 +102,8 @@ removed without the user's confirmation (ADR-0025).
    gone. While a step of the report runs, the report's own read after
    it comes next.
 8. **Storage.** `preferences.json` gains `language` (a string or
-   `null`) and `recovery` (`{ "scan_at_start": bool }` or `null`) in one
-   new format version; the version before reads both as `null`. A tag
+   `null`) and `recovery` (`{ "scan_at_start": bool }` or `null`) in
+   format version 20; version 19 reads both as `null`. A tag
    that is not valid makes the file corrupt, as for every other field.
 
 ## Consequences
@@ -140,8 +140,12 @@ removed without the user's confirmation (ADR-0025).
   computer again, an unknown saved language follows the system) and
   `recovery::` (a scan made in Settings brings the hidden notice back
   with the new list; a question about the earlier list is dropped).
-- `cargo test -p openrecord-storage` for the format (see the storage
-  commit).
+- `cargo test -p openrecord-storage --lib preferences` (a version 19
+  file reads both as `null` and keeps them once chosen; a language that
+  is not a subtag, or a `recovery` that is not one, makes the file
+  corrupt) and `--test upgrade` (the version 19 fixture, written by the
+  code of `8a23685c`, loads and is written back as version 20 without
+  losing a value).
 - Not verified: the app's window was not opened; the switch has no
   effect on the app until the composition root reads it.
 
