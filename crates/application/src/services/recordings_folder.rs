@@ -23,8 +23,11 @@
 //! The container recordings are written in (ADR-0123) is chosen here too:
 //! fragmented MP4 until another is chosen, and only the containers a crash
 //! leaves readable ([`RecordingContainer`]); classic MP4 and MOV are
-//! refused with the reason. The choice is kept in memory for the session:
-//! the preferences port has no field for it yet.
+//! refused with the reason. The choice saved in the preferences
+//! (ADR-0149), which the Recording page of Settings edits, is read at
+//! every start like the pattern; a choice made for the session with
+//! [`RecordingsFolderService::choose_recording_container`] comes before
+//! it. A choice that cannot be read writes fragmented MP4.
 //!
 //! Logs say which rule named the folder ("custom folder", "default
 //! folder") and what happened, never the path: it holds the account name.
@@ -82,8 +85,8 @@ pub struct RecordingsFolderService {
     default: Option<PathBuf>,
     override_dir: Option<PathBuf>,
     clock: fn() -> LocalTime,
-    /// The container of the next recording, for this session.
-    container: Mutex<RecordingContainer>,
+    /// The container chosen for this session, over the saved one.
+    container: Mutex<Option<RecordingContainer>>,
 }
 
 impl std::fmt::Debug for RecordingsFolderService {
@@ -115,17 +118,18 @@ impl RecordingsFolderService {
             default,
             override_dir: None,
             clock,
-            container: Mutex::new(RecordingContainer::default()),
+            container: Mutex::new(None),
         }
     }
 
     /// Write the next recordings in `container` (ADR-0123), from the next
-    /// start on. A recording that runs keeps its container.
+    /// start on, for this session, whatever the preferences keep. A
+    /// recording that runs keeps its container.
     pub fn choose_recording_container(&self, container: RecordingContainer) {
         *self
             .container
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = container;
+            .unwrap_or_else(PoisonError::into_inner) = Some(container);
         info!(
             container = container.short_name(),
             "the recording container was chosen"
@@ -252,10 +256,19 @@ impl RecordingFolder for RecordingsFolderService {
     }
 
     fn recording_container(&self) -> RecordingContainer {
-        *self
+        let session = *self
             .container
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(container) = session {
+            return container;
+        }
+        if let Ok(saved) = self.preferences.recording_container() {
+            saved.unwrap_or_default()
+        } else {
+            warn!("the recording container setting could not be read; MP4 is used");
+            RecordingContainer::default()
+        }
     }
 }
 
@@ -743,5 +756,103 @@ mod tests {
         assert_eq!(check.asked(), Vec::<PathBuf>::new());
         let printed = format!("{service:?}");
         assert!(printed.contains("Matroska"), "{printed}");
+    }
+
+    #[test]
+    fn the_saved_container_is_read_at_every_start_and_a_session_choice_comes_first() {
+        let Setup {
+            service,
+            preferences,
+            ..
+        } = setup(Check::default(), Some(absolute("Videos")));
+        assert_eq!(
+            service.recording_container(),
+            RecordingContainer::FragmentedMp4
+        );
+        // Saved in Settings: the next start reads it, no restart needed.
+        preferences
+            .save_recording_container(Some(RecordingContainer::WebM))
+            .unwrap();
+        assert_eq!(service.recording_container(), RecordingContainer::WebM);
+        preferences
+            .save_recording_container(Some(RecordingContainer::Matroska))
+            .unwrap();
+        assert_eq!(service.recording_container(), RecordingContainer::Matroska);
+        preferences.save_recording_container(None).unwrap();
+        assert_eq!(
+            service.recording_container(),
+            RecordingContainer::FragmentedMp4
+        );
+        // A choice for the session comes before what is saved.
+        preferences
+            .save_recording_container(Some(RecordingContainer::WebM))
+            .unwrap();
+        service.choose_recording_container(RecordingContainer::Matroska);
+        assert_eq!(service.recording_container(), RecordingContainer::Matroska);
+    }
+
+    #[test]
+    fn a_container_setting_that_cannot_be_read_records_fragmented_mp4() {
+        struct Failing(InMemoryPreferencesStore);
+        impl PreferencesStore for Failing {
+            fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError> {
+                self.0.appearance()
+            }
+            fn save_appearance(&self, a: AppearancePreferences) -> Result<(), ApplicationError> {
+                self.0.save_appearance(a)
+            }
+            fn checks_for_updates(&self) -> Result<bool, ApplicationError> {
+                self.0.checks_for_updates()
+            }
+            fn save_checks_for_updates(&self, on: bool) -> Result<(), ApplicationError> {
+                self.0.save_checks_for_updates(on)
+            }
+            fn recordings_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
+                self.0.recordings_folder()
+            }
+            fn save_recordings_folder(&self, f: Option<&Path>) -> Result<(), ApplicationError> {
+                self.0.save_recordings_folder(f)
+            }
+            fn file_name_template(&self) -> Result<Option<FileNameTemplate>, ApplicationError> {
+                self.0.file_name_template()
+            }
+            fn save_file_name_template(
+                &self,
+                t: Option<&FileNameTemplate>,
+            ) -> Result<(), ApplicationError> {
+                self.0.save_file_name_template(t)
+            }
+            fn camera_name(&self) -> Result<Option<CameraName>, ApplicationError> {
+                self.0.camera_name()
+            }
+            fn save_camera_name(&self, n: &CameraName) -> Result<(), ApplicationError> {
+                self.0.save_camera_name(n)
+            }
+            fn disk_space_limits(
+                &self,
+            ) -> Result<Option<crate::ports::preferences::DiskSpaceLimits>, ApplicationError>
+            {
+                self.0.disk_space_limits()
+            }
+            fn save_disk_space_limits(
+                &self,
+                l: Option<crate::ports::preferences::DiskSpaceLimits>,
+            ) -> Result<(), ApplicationError> {
+                self.0.save_disk_space_limits(l)
+            }
+            fn recording_container(&self) -> Result<Option<RecordingContainer>, ApplicationError> {
+                Err(ApplicationError::Adapter("unreadable".into()))
+            }
+        }
+        let service = RecordingsFolderService::new(
+            Arc::new(Failing(InMemoryPreferencesStore::default())),
+            Arc::new(Check::default()),
+            Some(absolute("Videos")),
+            clock,
+        );
+        assert_eq!(
+            service.recording_container(),
+            RecordingContainer::FragmentedMp4
+        );
     }
 }

@@ -6,7 +6,10 @@
 //! recordings and the pattern their files are named with, which the
 //! Recording page edits, the virtual camera's
 //! name (ADR-0033), which the Virtual camera page edits, and the canvas
-//! set (ADR-0130), which the Video page edits. The types are
+//! set (ADR-0130), which the Video page edits. The output choices of the
+//! Recording page are kept here too (ADR-0149): the container recordings
+//! are written in (ADR-0123), the replay buffer's length and memory cap
+//! (ADR-0121) and the automatic remux (ADR-0122). The types are
 //! plain data, so that the storage adapter can validate and version them
 //! without knowing the UI's theme types.
 
@@ -16,7 +19,11 @@ use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::naming::FileNameTemplate;
 
 use crate::errors::ApplicationError;
+use crate::ports::muxing::Container;
+use crate::ports::recorder::RecordingContainer;
 use crate::ports::virtual_camera::CameraName;
+use crate::services::remux::AutoRemux;
+use crate::services::replay_buffer::ReplaySettings;
 
 /// The two glass themes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -123,6 +130,71 @@ impl Default for DiskSpaceLimits {
     }
 }
 
+/// The replay buffer's length and memory cap as the user set them
+/// (ADR-0121, ADR-0149): whole seconds, and whole MiB. Valid within the
+/// bounds of [`ReplaySettings`]: 1 to 1200 seconds, 1 to 4096 MiB. An
+/// adapter refuses to store or return anything else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ReplayPreferences {
+    /// How many seconds a replay save holds.
+    pub seconds: u32,
+    /// The memory the buffer may take, in MiB.
+    pub max_mib: u32,
+}
+
+impl ReplayPreferences {
+    /// The longest replay, in seconds.
+    pub const MAX_SECONDS: u32 = ReplaySettings::MAX_SECONDS;
+    /// The smallest memory cap, in MiB: [`ReplaySettings::MIN_BYTES`].
+    pub const MIN_MIB: u32 = 1;
+    /// The largest memory cap, in MiB: [`ReplaySettings::MAX_BYTES`].
+    pub const MAX_MIB: u32 = 4096;
+    /// The defaults of [`ReplaySettings`]: 15 seconds in 64 MiB.
+    pub const DEFAULT: Self = Self {
+        seconds: ReplaySettings::DEFAULT_SECONDS,
+        max_mib: 64,
+    };
+
+    /// Whether the length and the cap are within their bounds.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        (1..=Self::MAX_SECONDS).contains(&self.seconds)
+            && (Self::MIN_MIB..=Self::MAX_MIB).contains(&self.max_mib)
+    }
+
+    /// The replay buffer's settings, or `None` when these are not
+    /// [valid](Self::is_valid).
+    #[must_use]
+    pub fn settings(&self) -> Option<ReplaySettings> {
+        ReplaySettings::new(self.seconds, u64::from(self.max_mib) * MIB).ok()
+    }
+}
+
+impl Default for ReplayPreferences {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+const MIB: u64 = 1024 * 1024;
+
+/// The containers an automatic remux may target: classic MP4 alone, the
+/// only target of the remuxer (ADR-0122).
+pub const AUTO_REMUX_TARGETS: [Container; 1] = [Container::Mp4];
+
+/// Whether `policy` may be kept: off, or a remux to one of
+/// [`AUTO_REMUX_TARGETS`].
+#[must_use]
+pub fn is_valid_auto_remux(policy: AutoRemux) -> bool {
+    match policy {
+        AutoRemux::Off => true,
+        AutoRemux::To(target) => AUTO_REMUX_TARGETS.contains(&target),
+    }
+}
+
+/// The sentence of a store that cannot keep an output choice.
+const NOT_KEPT: &str = "this preferences store does not keep the output choices";
+
 /// Whether `folder` may be kept as the recordings folder: an absolute
 /// path. A relative one would depend on the working directory of each
 /// launch.
@@ -208,6 +280,60 @@ pub trait PreferencesStore: Send + Sync {
             "this preferences store does not keep canvases",
         ))
     }
+
+    /// The container recordings are written in (ADR-0123), or `None` when
+    /// the user kept the default, fragmented MP4.
+    ///
+    /// Added after the other preferences: a store that does not keep it
+    /// reads as `None`.
+    fn recording_container(&self) -> Result<Option<RecordingContainer>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `container` for the next recordings, or go back to the
+    /// default with `None`. A store that does not keep it refuses,
+    /// changing nothing.
+    fn save_recording_container(
+        &self,
+        container: Option<RecordingContainer>,
+    ) -> Result<(), ApplicationError> {
+        let _ = container;
+        Err(ApplicationError::NotImplemented(NOT_KEPT))
+    }
+
+    /// The replay buffer's length and memory cap (ADR-0121), or `None`
+    /// when the user kept the defaults. Never an invalid value: an
+    /// adapter refuses to store or return one. A store that does not keep
+    /// them reads as `None`.
+    fn replay_preferences(&self) -> Result<Option<ReplayPreferences>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `replay`, or go back to the defaults with `None`. Fails
+    /// without changing anything when it is not
+    /// [valid](ReplayPreferences::is_valid), or when the store does not
+    /// keep it.
+    fn save_replay_preferences(
+        &self,
+        replay: Option<ReplayPreferences>,
+    ) -> Result<(), ApplicationError> {
+        let _ = replay;
+        Err(ApplicationError::NotImplemented(NOT_KEPT))
+    }
+
+    /// Whether finished recordings are remuxed on their own (ADR-0122):
+    /// off until the user turns it on, and for a store that does not keep
+    /// it. Never a target outside [`AUTO_REMUX_TARGETS`].
+    fn auto_remux(&self) -> Result<AutoRemux, ApplicationError> {
+        Ok(AutoRemux::Off)
+    }
+
+    /// Keep `policy`. Fails without changing anything when it is not
+    /// [valid](is_valid_auto_remux), or when the store does not keep it.
+    fn save_auto_remux(&self, policy: AutoRemux) -> Result<(), ApplicationError> {
+        let _ = policy;
+        Err(ApplicationError::NotImplemented(NOT_KEPT))
+    }
 }
 
 #[cfg(test)]
@@ -234,6 +360,111 @@ mod tests {
         assert_eq!(thresholds.low_floor, 20 * 1024 * 1024 * 1024);
         assert_eq!(thresholds.critical_floor, 5 * 1024 * 1024 * 1024);
         assert!(thresholds.is_valid());
+    }
+
+    #[test]
+    fn replay_preferences_follow_the_bounds_of_the_replay_buffer() {
+        let defaults = ReplayPreferences::DEFAULT;
+        assert!(defaults.is_valid());
+        assert_eq!(defaults.settings(), Some(ReplaySettings::default()));
+        // The same bounds as the buffer's, in its units.
+        assert_eq!(
+            u64::from(ReplayPreferences::MIN_MIB) * MIB,
+            ReplaySettings::MIN_BYTES
+        );
+        assert_eq!(
+            u64::from(ReplayPreferences::MAX_MIB) * MIB,
+            ReplaySettings::MAX_BYTES
+        );
+        assert_eq!(ReplayPreferences::MAX_SECONDS, ReplaySettings::MAX_SECONDS);
+        let replay = |seconds, max_mib| ReplayPreferences { seconds, max_mib };
+        for valid in [replay(1, 1), replay(1200, 4096), replay(30, 256)] {
+            assert!(valid.is_valid(), "{valid:?}");
+            let settings = valid.settings().expect("settings");
+            assert_eq!(settings.seconds(), valid.seconds);
+            assert_eq!(settings.max_bytes(), u64::from(valid.max_mib) * MIB);
+        }
+        for invalid in [
+            replay(0, 64),
+            replay(1201, 64),
+            replay(15, 0),
+            replay(15, 4097),
+        ] {
+            assert!(!invalid.is_valid(), "{invalid:?}");
+            assert_eq!(invalid.settings(), None, "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn an_automatic_remux_may_target_classic_mp4_only() {
+        assert!(is_valid_auto_remux(AutoRemux::Off));
+        assert!(is_valid_auto_remux(AutoRemux::To(Container::Mp4)));
+        for refused in [
+            Container::FMp4,
+            Container::Mkv,
+            Container::WebM,
+            Container::Mov,
+        ] {
+            assert!(!is_valid_auto_remux(AutoRemux::To(refused)), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_store_without_the_output_choices_answers_the_defaults_and_refuses_saves() {
+        struct Bare;
+        impl PreferencesStore for Bare {
+            fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_appearance(&self, _: AppearancePreferences) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn checks_for_updates(&self) -> Result<bool, ApplicationError> {
+                Ok(true)
+            }
+            fn save_checks_for_updates(&self, _: bool) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn recordings_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_recordings_folder(&self, _: Option<&Path>) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn file_name_template(&self) -> Result<Option<FileNameTemplate>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_file_name_template(
+                &self,
+                _: Option<&FileNameTemplate>,
+            ) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn camera_name(&self) -> Result<Option<CameraName>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_camera_name(&self, _: &CameraName) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn disk_space_limits(&self) -> Result<Option<DiskSpaceLimits>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_disk_space_limits(
+                &self,
+                _: Option<DiskSpaceLimits>,
+            ) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+        }
+        let bare = Bare;
+        assert_eq!(bare.recording_container().unwrap(), None);
+        assert_eq!(bare.replay_preferences().unwrap(), None);
+        assert_eq!(bare.auto_remux().unwrap(), AutoRemux::Off);
+        assert!(bare
+            .save_recording_container(Some(RecordingContainer::Matroska))
+            .is_err());
+        assert!(bare.save_replay_preferences(None).is_err());
+        assert!(bare.save_auto_remux(AutoRemux::Off).is_err());
     }
 
     #[test]
@@ -339,6 +570,7 @@ mod tests {
         store.save_canvas_set(None).unwrap();
         assert_eq!(store.canvas_set().unwrap(), None);
     }
+
     #[test]
     fn only_an_absolute_recordings_folder_is_kept() {
         let absolute = if cfg!(windows) {

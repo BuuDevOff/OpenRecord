@@ -26,10 +26,13 @@ use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
 use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
-    is_valid_recordings_folder, AppearancePreferences, DiskSpaceLimits, PreferencesStore,
+    is_valid_auto_remux, is_valid_recordings_folder, AppearancePreferences, DiskSpaceLimits,
+    PreferencesStore, ReplayPreferences,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
-use crate::ports::recorder::{RecordedFile, Recorder, RecorderError, RecorderStatus};
+use crate::ports::recorder::{
+    RecordedFile, Recorder, RecorderError, RecorderStatus, RecordingContainer,
+};
 use crate::ports::recordings_folder::{
     FolderSource, RecordingsFolderError, RecordingsFolderSettings, RecordingsFolderState,
 };
@@ -46,6 +49,7 @@ use crate::ports::virtual_camera::{
     CameraName, SetupAvailability, SetupError, VirtualCameraPort, VirtualCameraSetup,
     VirtualCameraStatus,
 };
+use crate::services::remux::AutoRemux;
 
 fn poisoned() -> ApplicationError {
     ApplicationError::Adapter("in-memory store lock poisoned".into())
@@ -134,9 +138,55 @@ pub struct InMemoryPreferencesStore {
     camera_name: Mutex<Option<CameraName>>,
     disk_space_limits: Mutex<Option<DiskSpaceLimits>>,
     canvas_set: Mutex<Option<CanvasSet>>,
+    recording_container: Mutex<Option<RecordingContainer>>,
+    replay: Mutex<Option<ReplayPreferences>>,
+    auto_remux: Mutex<AutoRemux>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
+    fn recording_container(&self) -> Result<Option<RecordingContainer>, ApplicationError> {
+        Ok(*self.recording_container.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_recording_container(
+        &self,
+        container: Option<RecordingContainer>,
+    ) -> Result<(), ApplicationError> {
+        *self.recording_container.lock().map_err(|_| poisoned())? = container;
+        Ok(())
+    }
+
+    fn replay_preferences(&self) -> Result<Option<ReplayPreferences>, ApplicationError> {
+        Ok(*self.replay.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_replay_preferences(
+        &self,
+        replay: Option<ReplayPreferences>,
+    ) -> Result<(), ApplicationError> {
+        if replay.is_some_and(|replay| !replay.is_valid()) {
+            return Err(ApplicationError::Adapter(
+                "the replay buffer settings are not valid".into(),
+            ));
+        }
+        *self.replay.lock().map_err(|_| poisoned())? = replay;
+        Ok(())
+    }
+
+    fn auto_remux(&self) -> Result<AutoRemux, ApplicationError> {
+        Ok(*self.auto_remux.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_auto_remux(&self, policy: AutoRemux) -> Result<(), ApplicationError> {
+        if !is_valid_auto_remux(policy) {
+            return Err(ApplicationError::Adapter(
+                "an automatic remux to that format is not possible".into(),
+            ));
+        }
+        *self.auto_remux.lock().map_err(|_| poisoned())? = policy;
+        Ok(())
+    }
+
     fn canvas_set(&self) -> Result<Option<CanvasSet>, ApplicationError> {
         Ok(self.canvas_set.lock().map_err(|_| poisoned())?.clone())
     }
