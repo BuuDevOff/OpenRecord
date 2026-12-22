@@ -10,17 +10,21 @@
 //! - [`PluginManifest`] gathers them, with [`PluginManifest::validate`]
 //!   for every rule that needs no file and the consent checks the host
 //!   applies before it installs, updates or enables a plugin.
+//! - [`ConsentPrompt`] is what the permission prompt shows: one line per
+//!   capability to consent to, elevated first, with its text's identifier.
 //!
 //! The model is pure: no serde, no I/O. Reading the manifest file, checking
 //! the package's signature and running a plugin are the plugins adapter's.
 
 mod capability;
+pub mod consent;
 mod id;
 pub mod limits;
 mod manifest;
 mod version;
 
 pub use capability::{Capability, CapabilityRisk, PluginKind};
+pub use consent::{ConsentLine, ConsentPrompt};
 pub use id::{PluginId, PluginIdError};
 pub use manifest::{ManifestError, PluginLimits, PluginManifest};
 pub use version::{PluginVersion, PluginVersionError, VersionRange};
