@@ -16,6 +16,11 @@ pub const PREFERENCES_FILE: &str = "preferences.json";
 /// Name of the scene collection inside [`config_dir`] (ADR-0026).
 pub const SCENES_FILE: &str = "scenes.json";
 
+/// Name of the directory inside [`config_dir`] that holds the scene
+/// collections, one file each (ADR-0129). A [`SCENES_FILE`] left from an
+/// older version is copied into it once, when it is empty.
+pub const SCENE_COLLECTIONS_DIR: &str = "scene-collections";
+
 /// Name of the folder inside the user's Videos folder that recordings go
 /// to (ADR-0027).
 pub const RECORDINGS_FOLDER: &str = "Open Record";
