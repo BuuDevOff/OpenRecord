@@ -167,6 +167,7 @@ supersede an earlier one; we never edit history.
 | [0219](0219-graceful-shutdown-crash-logs-safe-mode-and-telemetry-consent.md) | Graceful shutdown, redacted crash logs, safe mode and the telemetry consent | proposed |
 | [0220](0220-opt-in-adaptive-resource-policy.md) | An opt-in adaptive resource policy that never lowers a recording without leave | proposed |
 | [0221](0221-benchmark-harness-and-objective-quality.md) | The benchmark harness, and PSNR and SSIM over decoded frames | proposed |
+| [0224](0224-leak-guard-fallback-order-and-emergency-slate.md) | The leak guard, the fallback order and the emergency slate | proposed |
 
 ## Writing a new ADR
 

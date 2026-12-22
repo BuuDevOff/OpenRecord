@@ -685,6 +685,45 @@ The ring file holds the stream's media; it is not part of recordings,
 logs or crash reports. Encryption with a session key is an open
 question.
 
+### 8.4 Protection as built (17.6a, 17.6b, 17.6c)
+
+Code: `crates/application/src/services/delay_protection` (ADR-0224,
+proposed). Pure application code; nothing is wired to a lane, the
+controller or the composition root yet.
+
+- **Leak guard.** `LeakGuard` keeps its own boundary and delay. A
+  packet passes only as a `Cleared` value, which nothing else can make,
+  so a lane that takes `Cleared<EncodedPacket>` cannot get an unchecked
+  packet. Content captured before the boundary passes; content captured
+  at or after it passes once `capture <= now - D`; a `now - D` past 64
+  bits refuses. The slate passes by a `SyntheticMark` that only a
+  prepared slate hands out. Raising applies at the command and keeps
+  the boundary; lowering takes the user's confirmation, and 0 turns
+  protection off. A Replay Loop of content captured after the boundary
+  and less than the new delay ago is refused during a raise, and the
+  slate fills in (ADR-0224, decision 3).
+- **Fallback.** `decide` gives `ContinueDelayed`, `PlayFlashback`,
+  `PlaySlate` or `Suspend`, in the order of § 8.2, and has no live
+  variant. A slate whose sequence header differs from the connection's
+  plays only if new sequence headers mid-connection are allowed (off
+  until 17.1a). `Fault` names the faults of § 8.2 and 17.6d and maps the
+  store, splice, timeline and guard errors onto them.
+- **Slate.** A dark grey picture with a light pause sign, no text,
+  encoded for one GOP of the live settings (at most 600 frames) through
+  the live video encoder, and silent AAC frames covering it through the
+  live audio encoder. `EmergencySlate::state_for` says whether they
+  match a connection. Encoders that take GPU frames are refused by name.
+
+Verified: unit tests and seeded random runs of the guard against an
+independent oracle; every fallback input against § 8.2; the slate
+looped through the output timeline; a rav1e slate parsed back with the
+same configuration bytes as a live session; the Media Foundation silent
+frames decoded back as silence with the live `AudioSpecificConfig`.
+
+Not verified: the privacy tests of § 14.6 at a loopback receiver (no
+lane is fed by a cursor yet), NVENC and Media Foundation H.264 slates,
+and the fault injection of 17.6d.
+
 ## 9. Multistream
 
 ```mermaid
