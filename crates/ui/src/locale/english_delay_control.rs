@@ -12,6 +12,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayQuickBuildingUntimed, "Building"),
     (Key::DelayQuickProtected, "Protected, {delay}"),
     (Key::DelayQuickProtectedTo, "Protected, {delay} → {target}"),
+    (Key::DelayQuickPartly, "Partly protected, {delay}"),
     (Key::DelayQuickLowering, "Lowering to {delay}"),
     (Key::DelayQuickReturning, "Returning to live"),
     (Key::DelayQuickReconnecting, "Reconnecting"),
@@ -32,6 +33,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Protection not active yet",
     ),
     (Key::DelayQuickProtectionActive, "Protection active"),
+    (
+        Key::DelayQuickProtectionPartly,
+        "Protection active on the delayed channels only",
+    ),
     (
         Key::DelayQuickProtectionViolated,
         "Protection broken: the leak guard held back a packet",
@@ -78,6 +83,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::DelayQuickNoDelay,
         "Choose a delay first: none was used yet.",
+    ),
+    (
+        Key::DelayQuickLiveChannels,
+        "Channels that stream live, without a delay: {count}.",
     ),
     (
         Key::DelayQuickBelowMinimum,

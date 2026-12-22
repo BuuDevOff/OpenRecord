@@ -28,6 +28,11 @@ mod marks;
 #[path = "running_tests.rs"]
 mod running;
 
+/// What the control shows with no channel live beside the delayed ones.
+fn shown(readout: &DelayReadout, unit: DelayUnit, language: Language) -> Shown {
+    super::shown(readout, 0, unit, language)
+}
+
 fn seconds(value: u32) -> StreamDelay {
     StreamDelay::from_seconds(value).expect("a delay")
 }
@@ -798,7 +803,7 @@ fn the_menu_counts_public_channels_below_the_minimum_and_suspended_ones_in_words
         below_minimum,
     };
     assert_eq!(
-        destination_notes(&[one(1, OutputState::Delayed, None)], Language::English),
+        destination_notes(&[one(1, OutputState::Delayed, None)], 0, Language::English),
         Vec::<String>::new()
     );
     let destinations = [
@@ -807,14 +812,15 @@ fn the_menu_counts_public_channels_below_the_minimum_and_suspended_ones_in_words
         one(3, OutputState::Disabled, None),
     ];
     assert_eq!(
-        destination_notes(&destinations, Language::English),
+        destination_notes(&destinations, 1, Language::English),
         [
+            "Channels that stream live, without a delay: 1.",
             "Public channels below the Competitive Protection minimum: 2.",
             "Channels suspended rather than sent anything early: 1.",
         ]
     );
     assert_eq!(
-        destination_notes(&destinations, Language::French)[1],
+        destination_notes(&destinations, 0, Language::French)[1],
         "Chaînes suspendues plutôt que de rien envoyer trop tôt\u{a0}: 1."
     );
 }

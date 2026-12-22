@@ -4,6 +4,9 @@
 
 use openrecord_application::ports::instant_delay::{DelayedStop, LoweringChoice};
 use openrecord_application::ports::live::{GoLive, LiveError, LiveStatus};
+use openrecord_application::ports::streaming::{
+    DestinationStatus, LinkStatus, OutputCounters, StreamStatusPort,
+};
 use openrecord_domain::ids::DestinationId;
 
 use super::*;
@@ -12,6 +15,8 @@ use super::*;
 struct Stream {
     readout: Mutex<DelayReadout>,
     channels: Vec<DestinationDelayReadout>,
+    /// The connections, when the stream tells them.
+    links: Mutex<Vec<LinkStatus>>,
     lowering: Mutex<LoweringChoice>,
     stops: Mutex<Vec<(DelayedStop, Option<DestinationId>)>>,
     refuse: bool,
@@ -31,6 +36,7 @@ impl Stream {
         Arc::new(Self {
             readout: Mutex::new(readout),
             channels,
+            links: Mutex::default(),
             lowering: Mutex::default(),
             stops: Mutex::default(),
             refuse,
@@ -53,6 +59,22 @@ impl InstantDelayControl for Stream {
     }
     fn destinations(&self) -> Vec<DestinationDelayReadout> {
         self.channels.clone()
+    }
+}
+
+impl StreamStatusPort for Stream {
+    fn statuses(&self) -> Vec<DestinationStatus> {
+        let links = self.links.lock().unwrap();
+        let of = |(status, id): (&LinkStatus, u64)| DestinationStatus {
+            destination: DestinationId::from_raw(id),
+            status: *status,
+            counters: OutputCounters::default(),
+            live_for: None,
+        };
+        links.iter().zip(1..).map(of).collect()
+    }
+    fn subscribe(&self) -> crossbeam_channel::Receiver<DestinationStatus> {
+        crossbeam_channel::never()
     }
 }
 
@@ -90,6 +112,7 @@ fn open_menu(stream: &Arc<Stream>) -> (VisualTestContext, Entity<QuickDelay>) {
     app.set_global(UiServices {
         instant_delay: Some(Arc::clone(stream) as Arc<dyn InstantDelayControl>),
         live: Arc::clone(stream) as Arc<dyn GoLive>,
+        stream_status: Arc::clone(stream) as Arc<dyn StreamStatusPort>,
         ..UiServices::in_memory()
     });
     app.set_global(Appearance {
@@ -182,6 +205,48 @@ fn only_a_delayed_stream_offers_how_the_delay_goes_down_and_how_it_stops() {
     let left = entries(&cx, &quick);
     assert!(!left.contains(&Entry::Finish));
     assert!(left.contains(&Entry::SaveAndStop));
+}
+
+/// A channel at 0 beside delayed ones streams live: the control does not
+/// call the stream protected, and its menu says how many do.
+#[test]
+fn a_stream_one_channel_of_which_is_live_reads_as_protected_in_part() {
+    let delayed = readout(OutputState::Delayed, ProtectionState::Active);
+    let stream = Stream::new(delayed, 2, false);
+    let mut stream = Arc::try_unwrap(stream).ok().expect("nobody else has it");
+    stream.channels[1].target = StreamDelay::OFF;
+    stream.channels[1].output = OutputState::Disabled;
+    stream.channels[1].current = Duration::ZERO;
+    let stream = Arc::new(stream);
+    let (mut cx, quick) = open_menu(&stream);
+    cx.executor().advance_clock(POLL * 2);
+    frames(&mut cx, 2);
+    let says = |cx: &VisualTestContext, language| {
+        quick.read_with(cx, |control, _| {
+            let shown = control.shown(language);
+            let notes = destination_notes(&control.destinations, control.live, language);
+            (shown.words, shown.glyph, shown.sentence, notes)
+        })
+    };
+    let (words, glyph, sentence, notes) = says(&cx, Language::English);
+    assert_eq!(words, "Partly protected, 90 s");
+    assert_eq!(glyph, IconName::LockOpen);
+    assert!(sentence.ends_with("Protection active on the delayed channels only."));
+    assert_eq!(notes, ["Channels that stream live, without a delay: 1."]);
+    assert_eq!(
+        says(&cx, Language::French).0,
+        "Protégé en partie, 90\u{a0}s"
+    );
+
+    // Stopped alone, it sends nothing any more: every channel that streams
+    // is delayed.
+    *stream.links.lock().unwrap() = vec![LinkStatus::Connecting, LinkStatus::Stopped];
+    cx.executor().advance_clock(POLL * 2);
+    frames(&mut cx, 2);
+    let (words, glyph, _, notes) = says(&cx, Language::English);
+    assert_eq!(words, "Protected, 90 s");
+    assert_eq!(glyph, IconName::Lock);
+    assert_eq!(notes, Vec::<String>::new());
 }
 
 #[test]

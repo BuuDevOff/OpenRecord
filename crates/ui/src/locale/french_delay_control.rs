@@ -12,6 +12,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayQuickBuildingUntimed, "Mise en place"),
     (Key::DelayQuickProtected, "Protégé, {delay}"),
     (Key::DelayQuickProtectedTo, "Protégé, {delay} → {target}"),
+    (Key::DelayQuickPartly, "Protégé en partie, {delay}"),
     (Key::DelayQuickLowering, "Baisse vers {delay}"),
     (Key::DelayQuickReturning, "Retour au direct"),
     (Key::DelayQuickReconnecting, "Reconnexion"),
@@ -32,6 +33,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Protection pas encore active",
     ),
     (Key::DelayQuickProtectionActive, "Protection en vigueur"),
+    (
+        Key::DelayQuickProtectionPartly,
+        "Protection en vigueur sur les chaînes avec délai seulement",
+    ),
     (
         Key::DelayQuickProtectionViolated,
         "Protection rompue\u{a0}: le garde-fou a retenu un paquet",
@@ -84,6 +89,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (
         Key::DelayQuickNoDelay,
         "Choisissez d’abord un délai\u{a0}: aucun n’a encore servi.",
+    ),
+    (
+        Key::DelayQuickLiveChannels,
+        "Chaînes en direct, sans délai\u{a0}: {count}.",
     ),
     (
         Key::DelayQuickBelowMinimum,

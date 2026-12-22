@@ -3831,6 +3831,8 @@ keys! {
     DelayQuickProtected = "production.delay.protected",
     /// Protected at `{delay}`, going to `{target}`.
     DelayQuickProtectedTo = "production.delay.protected_to",
+    /// Protected at `{delay}` while other channels stream live.
+    DelayQuickPartly = "production.delay.partly",
     /// The delay goes down to `{delay}`.
     DelayQuickLowering = "production.delay.lowering",
     /// Going back to no delay.
@@ -3853,6 +3855,8 @@ keys! {
     DelayQuickProtectionRequested = "production.delay.protection.requested",
     /// The protection, in force.
     DelayQuickProtectionActive = "production.delay.protection.active",
+    /// The protection, in force while other channels stream live.
+    DelayQuickProtectionPartly = "production.delay.protection.partly",
     /// The protection, broken.
     DelayQuickProtectionViolated = "production.delay.protection.violated",
     /// The `{current}` and the `{target}` delay.
@@ -3901,6 +3905,9 @@ keys! {
     DelayQuickRefused = "production.delay.refused",
     /// The last delay shortcut with no delay used yet.
     DelayQuickNoDelay = "production.delay.no_delay",
+    /// Channels at 0 beside delayed ones, in the quick control's menu;
+    /// `{count}`.
+    DelayQuickLiveChannels = "production.delay.live_channels",
     /// Public channels below the minimum, in the quick control's menu;
     /// `{count}` (ADR-0282).
     DelayQuickBelowMinimum = "production.delay.below_minimum",

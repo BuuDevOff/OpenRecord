@@ -159,7 +159,8 @@ The connections, the encoder and the stream go on through every change.
   plus up to one keyframe interval, it shows what you chose to show, or
   the grey picture with the pause sign, or nothing when that picture could
   not be made. The control reads **Protected** only once every channel
-  is sending delayed content.
+  is sending delayed content, and **Partly protected** while a channel you
+  keep at 0 streams live beside them; the menu says how many do.
 - **The leak guard.** Every packet is checked just before it goes to a
   channel, against the clock the capture is stamped on and separately
   from the part that schedules packets, so a scheduling mistake cannot

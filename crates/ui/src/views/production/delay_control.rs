@@ -4,7 +4,8 @@
 //! One button beside Go Live says the delay in words, with an icon as
 //! well as a colour: "Delay off", "Building, 45 s left", "Protected,
 //! 90 s", "Degraded", "Not protected". A delay that is only asked for
-//! never reads as protected. Its accessible name is the whole sentence:
+//! never reads as protected, and one some channels stream without reads as
+//! protected in part. Its accessible name is the whole sentence:
 //! the state, the current and the target delay, and the protection. A
 //! press opens a menu above it: what the delay is now and where it goes,
 //! the built-in presets and the user's, Return to live and Emergency
@@ -59,6 +60,7 @@ use openrecord_application::ports::instant_delay::{
     InstantDelayControl, LoweringChoice, OpenMarks,
 };
 use openrecord_application::ports::preferences::DelayPreferences;
+use openrecord_application::ports::streaming::{LinkStatus, StreamStatusPort};
 use openrecord_application::services::delay_flashback::spans::MarkKind;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::stream::delay::state::{OutputState, ProtectionState, StorageHealth};
@@ -200,10 +202,12 @@ pub(super) struct Shown {
     pub(super) detail: String,
 }
 
-/// The words, icon and tone of `readout`; `current` and `target` are the
-/// delays written in `unit`.
+/// The words, icon and tone of `readout` while `live` channels stream
+/// without a delay; `current` and `target` are the delays written in
+/// `unit`.
 fn look(
     readout: &DelayReadout,
+    live: usize,
     unit: DelayUnit,
     language: Language,
     current: &str,
@@ -219,6 +223,8 @@ fn look(
     let slot =
         |key, name, value: &str, glyph, tone| (fill(key, language, &[(name, value)]), glyph, tone);
     let active = state.protection == ProtectionState::Active;
+    // The closed lock is for a stream none of whose channels is live.
+    let lock = if active && live == 0 { Lock } else { LockOpen };
     if state.protection == ProtectionState::Violated {
         return said(Key::DelayQuickNotProtected, Broken, Danger);
     }
@@ -239,6 +245,9 @@ fn look(
             }
             None => said(Key::DelayQuickBuildingUntimed, LockOpen, Watch),
         },
+        O::Delayed if active && live > 0 => {
+            slot(Key::DelayQuickPartly, "delay", current, lock, Watch)
+        }
         O::Delayed if active && floor(readout.current) == readout.target => {
             slot(Key::DelayQuickProtected, "delay", current, Lock, Accent)
         }
@@ -263,17 +272,13 @@ fn look(
                     language,
                     &[("delay", target), ("left", &left)],
                 ),
-                if active { Lock } else { LockOpen },
+                lock,
                 Watch,
             )
         }
-        O::DecreasingDelay | O::CatchingUp => slot(
-            Key::DelayQuickLowering,
-            "delay",
-            target,
-            if active { Lock } else { LockOpen },
-            Watch,
-        ),
+        O::DecreasingDelay | O::CatchingUp => {
+            slot(Key::DelayQuickLowering, "delay", target, lock, Watch)
+        }
         O::ReturningToLive => said(Key::DelayQuickReturning, LockOpen, Watch),
         O::Reconnecting => said(Key::DelayQuickReconnecting, Warning, Watch),
         O::ProtectedFallback => said(Key::DelayQuickDegraded, Warning, Watch),
@@ -288,16 +293,23 @@ fn look(
     }
 }
 
-/// What the control shows for `readout`, delays in `unit`.
-pub(super) fn shown(readout: &DelayReadout, unit: DelayUnit, language: Language) -> Shown {
+/// What the control shows for `readout` while `live` channels stream
+/// without a delay, delays in `unit`.
+pub(super) fn shown(
+    readout: &DelayReadout,
+    live: usize,
+    unit: DelayUnit,
+    language: Language,
+) -> Shown {
     let state = readout.state;
     let current = delay_text(floor(readout.current), unit, language);
     let target = delay_text(readout.target, unit, language);
-    let (words, glyph, tone) = look(readout, unit, language, &current, &target);
+    let (words, glyph, tone) = look(readout, live, unit, language, &current, &target);
     let protection = text(
         match state.protection {
             ProtectionState::Off => Key::DelayQuickProtectionOff,
             ProtectionState::Requested => Key::DelayQuickProtectionRequested,
+            ProtectionState::Active if live > 0 => Key::DelayQuickProtectionPartly,
             ProtectionState::Active => Key::DelayQuickProtectionActive,
             ProtectionState::Violated => Key::DelayQuickProtectionViolated,
         },
@@ -327,11 +339,43 @@ pub(super) fn shown(readout: &DelayReadout, unit: DelayUnit, language: Language)
     }
 }
 
+/// How many of `destinations` stream live while the others are delayed. One
+/// whose output ended is not counted; one whose status is not known is.
+fn streaming_live(
+    destinations: &[DestinationDelayReadout],
+    stream: &dyn StreamStatusPort,
+) -> usize {
+    let live = |readout: &&DestinationDelayReadout| {
+        readout.output == OutputState::Disabled && readout.target.is_off()
+    };
+    if !destinations.iter().any(|one| runs_delayed(one.output))
+        || !destinations.iter().any(|one| live(&one))
+    {
+        return 0;
+    }
+    let statuses = stream.statuses();
+    destinations
+        .iter()
+        .filter(live)
+        .filter(|readout| {
+            !statuses.iter().any(|link| {
+                link.destination == readout.destination
+                    && matches!(
+                        link.status,
+                        LinkStatus::Stopping | LinkStatus::Stopped | LinkStatus::Failed { .. }
+                    )
+            })
+        })
+        .count()
+}
+
 /// What the menu says of the stream's destinations (ADR-0282): how many
-/// public ones play below the Competitive Protection minimum, and how many
-/// were suspended rather than sent anything early. Nothing when neither.
+/// stream live beside the delayed ones, how many public ones play below the
+/// Competitive Protection minimum, and how many were suspended rather than
+/// sent anything early. Nothing when none.
 pub(super) fn destination_notes(
     destinations: &[DestinationDelayReadout],
+    live: usize,
     language: Language,
 ) -> Vec<String> {
     let count = |keep: fn(&DestinationDelayReadout) -> bool| {
@@ -340,6 +384,7 @@ pub(super) fn destination_notes(
     let below = count(|readout| readout.below_minimum.is_some());
     let suspended = count(|readout| readout.output == OutputState::Failed);
     [
+        (live, Key::DelayQuickLiveChannels),
         (below, Key::DelayQuickBelowMinimum),
         (suspended, Key::DelayQuickChannelsSuspended),
     ]
@@ -454,6 +499,8 @@ pub(super) struct QuickDelay {
     readout: DelayReadout,
     /// What each destination of the running stream plays.
     destinations: Vec<DestinationDelayReadout>,
+    /// How many of them stream live beside delayed ones.
+    live: usize,
     /// The names of the channels, for the ways one of them stops.
     names: Vec<(DestinationId, String)>,
     /// How a lower delay is reached.
@@ -505,6 +552,7 @@ impl QuickDelay {
             destinations: service
                 .as_ref()
                 .map_or_else(Vec::new, |service| service.destinations()),
+            live: 0,
             doing: None,
             waiting: VecDeque::new(),
             names: Vec::new(),
@@ -540,7 +588,7 @@ impl QuickDelay {
 
     /// What the control shows now.
     pub(super) fn shown(&self, language: Language) -> Shown {
-        shown(&self.readout, self.settings.unit, language)
+        shown(&self.readout, self.live, self.settings.unit, language)
     }
 
     /// Whether the menu is open.
@@ -610,12 +658,20 @@ impl QuickDelay {
         };
         let readout = service.readout();
         let destinations = service.destinations();
+        let live = cx.try_global::<UiServices>().map_or(0, |services| {
+            streaming_live(&destinations, services.stream_status.as_ref())
+        });
         let marks = service.open_marks();
-        if readout != self.readout || destinations != self.destinations || marks != self.marks {
+        if readout != self.readout
+            || destinations != self.destinations
+            || live != self.live
+            || marks != self.marks
+        {
             self.marks = marks;
             self.remember(readout.target);
             self.readout = readout;
             self.destinations = destinations;
+            self.live = live;
             cx.notify();
         }
     }
@@ -1197,7 +1253,7 @@ impl QuickDelay {
             ))
             .child(menu_section(shown.words.clone(), palette))
             .child(menu_caption(shown.detail.clone(), palette));
-        for (index, said) in destination_notes(&self.destinations, language)
+        for (index, said) in destination_notes(&self.destinations, self.live, language)
             .into_iter()
             .enumerate()
         {
