@@ -91,6 +91,7 @@ supersede an earlier one; we never edit history.
 | [0112](0112-graph-validation-and-fading-out-removed-nodes.md) | Graph validation and fading out removed nodes | proposed |
 | [0113](0113-monitor-buffers-latency-and-feedback-prevention.md) | Monitor buffers, path latency and feedback prevention | proposed |
 | [0118](0118-localization-catalog-and-language-choice.md) | Localization catalog and language choice | proposed |
+| [0119](0119-rotation-knob-safe-areas-and-canvas-menus.md) | Rotation knob, safe areas and canvas menus | proposed |
 | [0121](0121-replay-buffer-of-encoded-packets.md) | Replay buffer of encoded packets | proposed |
 | [0122](0122-screenshots-recording-library-and-remux.md) | Screenshots, the recording library and remuxing to classic MP4 | proposed |
 | [0123](0123-recording-container-choice.md) | Recording container choice | proposed |
