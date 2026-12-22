@@ -14,6 +14,8 @@ use openrecord_domain::scene::{
     SourceFilter,
 };
 
+use crate::locale::{current, fill, text, Key};
+
 /// The filters the inspector adds, in the order its Add buttons show
 /// them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -36,22 +38,25 @@ impl FilterKind {
         }
     }
 
-    /// The title of a filter of this kind.
-    pub(super) const fn title(self) -> &'static str {
-        match self {
-            Self::ColorCorrection => "Color correction",
-            Self::ChromaKey => "Chroma key",
-            Self::ImageMask => "Image mask",
-        }
+    /// The title of a filter of this kind, in the language of the moment.
+    pub(super) fn title(self) -> &'static str {
+        let key = match self {
+            Self::ColorCorrection => Key::InspectorColorCorrection,
+            Self::ChromaKey => Key::InspectorChroma,
+            Self::ImageMask => Key::InspectorImageMask,
+        };
+        text(key, current())
     }
 
-    /// The label of the button that adds one.
-    pub(super) const fn add_label(self) -> &'static str {
-        match self {
-            Self::ColorCorrection => "Add color correction",
-            Self::ChromaKey => "Add chroma key",
-            Self::ImageMask => "Add image mask",
-        }
+    /// The label of the button that adds one, in the language of the
+    /// moment.
+    pub(super) fn add_label(self) -> &'static str {
+        let key = match self {
+            Self::ColorCorrection => Key::InspectorAddColorCorrection,
+            Self::ChromaKey => Key::InspectorAddChroma,
+            Self::ImageMask => Key::InspectorAddImageMask,
+        };
+        text(key, current())
     }
 
     /// A new filter of this kind: one that changes nothing for a colour
@@ -66,14 +71,15 @@ impl FilterKind {
     }
 }
 
-/// The label of a blend mode.
-pub(super) const fn blend_label(mode: BlendMode) -> &'static str {
-    match mode {
-        BlendMode::Normal => "Normal",
-        BlendMode::Additive => "Add",
-        BlendMode::Multiply => "Multiply",
-        BlendMode::Screen => "Screen",
-    }
+/// The label of a blend mode, in the language of the moment.
+pub(super) fn blend_label(mode: BlendMode) -> &'static str {
+    let key = match mode {
+        BlendMode::Normal => Key::InspectorBlendNormal,
+        BlendMode::Additive => Key::InspectorBlendAdd,
+        BlendMode::Multiply => Key::InspectorBlendMultiply,
+        BlendMode::Screen => Key::InspectorBlendScreen,
+    };
+    text(key, current())
 }
 
 /// One parameter of a filter, shown as a slider.
@@ -136,20 +142,25 @@ impl Knob {
         }
     }
 
-    /// Its label.
-    pub(super) const fn label(self) -> &'static str {
+    /// Its label, in the language of the moment.
+    pub(super) fn label(self) -> &'static str {
+        text(self.key(), current())
+    }
+
+    /// The key of its label.
+    const fn key(self) -> Key {
         match self {
-            Self::Brightness => "Brightness",
-            Self::Contrast => "Contrast",
-            Self::Saturation => "Saturation",
-            Self::Gamma => "Gamma",
-            Self::HueShift => "Hue shift",
-            Self::Similarity => "Similarity",
-            Self::Smoothness => "Smoothness",
-            Self::Spill => "Spill reduction",
-            Self::KeyRed => "Key red",
-            Self::KeyGreen => "Key green",
-            Self::KeyBlue => "Key blue",
+            Self::Brightness => Key::InspectorBrightness,
+            Self::Contrast => Key::InspectorContrast,
+            Self::Saturation => Key::InspectorSaturation,
+            Self::Gamma => Key::InspectorGamma,
+            Self::HueShift => Key::InspectorHueShift,
+            Self::Similarity => Key::InspectorSimilarity,
+            Self::Smoothness => Key::InspectorSmoothness,
+            Self::Spill => Key::InspectorSpill,
+            Self::KeyRed => Key::InspectorKeyRed,
+            Self::KeyGreen => Key::InspectorKeyGreen,
+            Self::KeyBlue => Key::InspectorKeyBlue,
         }
     }
 
@@ -432,24 +443,27 @@ fn file_name(path: &str) -> SharedString {
         .into()
 }
 
-/// What the inspector shows of `item`, placed in `collection`.
+/// What the inspector shows of `item`, placed in `collection`, in the
+/// language of the moment.
 pub(super) fn shown(collection: &SceneCollection, item: &SceneItem) -> Shown {
     use openrecord_domain::scene::ItemContent;
 
+    let language = current();
+    let say = |key| text(key, language).to_owned();
     let (fallback, source) = match &item.content {
         ItemContent::Source(id) => (
             collection
                 .source(*id)
-                .map_or_else(|| "Source".to_owned(), |found| found.name.clone()),
+                .map_or_else(|| say(Key::InspectorSource), |found| found.name.clone()),
             true,
         ),
         ItemContent::Scene(id) => (
             collection
                 .scene(*id)
-                .map_or_else(|| "Scene".to_owned(), |found| found.name.clone()),
+                .map_or_else(|| say(Key::InspectorScene), |found| found.name.clone()),
             false,
         ),
-        ItemContent::Group(_) => ("Group".to_owned(), false),
+        ItemContent::Group(_) => (say(Key::ScenesGroup), false),
     };
     let count = item.filters.len();
     let filters = item
@@ -468,7 +482,15 @@ pub(super) fn shown(collection: &SceneCollection, item: &SceneItem) -> Shown {
                         value,
                         position: knob.position(value),
                         readout: knob.readout(value),
-                        spoken: format!("{} {}", kind.title(), knob.label().to_lowercase()).into(),
+                        spoken: fill(
+                            Key::InspectorKnobName,
+                            language,
+                            &[
+                                ("filter", kind.title()),
+                                ("knob", &knob.label().to_lowercase()),
+                            ],
+                        )
+                        .into(),
                     })
                 })
                 .collect();
@@ -490,11 +512,18 @@ pub(super) fn shown(collection: &SceneCollection, item: &SceneItem) -> Shown {
                 knobs,
                 key,
                 mask,
-                spoken: format!(
-                    "{} {} of {count}{}",
-                    kind.title(),
-                    index + 1,
-                    if enabled { "" } else { ", off" }
+                spoken: fill(
+                    if enabled {
+                        Key::InspectorFilterName
+                    } else {
+                        Key::InspectorFilterNameOff
+                    },
+                    language,
+                    &[
+                        ("filter", kind.title()),
+                        ("place", &(index + 1).to_string()),
+                        ("count", &count.to_string()),
+                    ],
                 )
                 .into(),
             }
@@ -645,6 +674,36 @@ mod tests {
             }],
         )
         .unwrap();
+        let app = gpui::TestAppContext::single();
+        let speak = |language| {
+            app.update(|cx| {
+                crate::locale::choose(crate::locale::LanguageChoice::Fixed(language), cx);
+            });
+        };
+        speak(crate::locale::Language::French);
+        let french = shown(&collection, &item);
+        let labels = (
+            FilterKind::ChromaKey.add_label(),
+            blend_label(BlendMode::Multiply),
+            Knob::Spill.label(),
+        );
+        speak(crate::locale::Language::English);
+        assert_eq!(
+            french.filters[1].spoken.as_ref(),
+            "Incrustation chromatique 2 sur 3, désactivé"
+        );
+        assert_eq!(
+            french.filters[0].knobs[0].spoken.as_ref(),
+            "Correction colorimétrique luminosité"
+        );
+        assert_eq!(
+            labels,
+            (
+                "Ajouter une incrustation chromatique",
+                "Produit",
+                "Réduction du débordement"
+            )
+        );
         let shown = shown(&collection, &item);
         assert_eq!(shown.name.as_ref(), "Camera");
         assert!(shown.source);
