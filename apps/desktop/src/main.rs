@@ -1024,6 +1024,12 @@ fn with_persistent_workspace(services: UiServices) -> UiServices {
         );
         return services;
     };
+    with_workspace_in(services, &dir)
+}
+
+/// [`with_persistent_workspace`] with the `workspace.json` of `dir`, which
+/// also keeps where the panels' own windows were (ADR-0315).
+fn with_workspace_in(services: UiServices, dir: &Path) -> UiServices {
     match JsonWorkspaceStore::open(dir.join(WORKSPACE_FILE)) {
         Ok(opened) => {
             if let Some(unread) = opened.unread {

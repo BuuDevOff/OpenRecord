@@ -228,6 +228,64 @@ fn a_safe_start_opens_neither_the_saved_layout_nor_the_saved_scenes() {
     assert!(!opens_saved_routing(StartupMode::NORMAL, false));
 }
 
+/// The app's own `workspace.json` says at the next start which panels were
+/// in windows of their own and where (ADR-0315); a safe start opens none
+/// and leaves the file as it was.
+#[test]
+fn the_panels_windows_survive_a_restart_and_a_safe_start_leaves_them_alone() {
+    use openrecord_application::ports::panel_windows::{PanelKind, PanelWindows};
+    use openrecord_application::ports::preferences::WindowPlacement;
+
+    let scratch = Scratch::new("panel-windows");
+    let start = |mode| {
+        saved_state_by(
+            UiServices::in_memory(),
+            mode,
+            |services| crate::with_workspace_in(services, &scratch.0),
+            |services| services,
+        )
+    };
+    let services = start(StartupMode::NORMAL);
+    assert!(!services.startup.mode.is_safe(), "panels may leave");
+    let mut windows = PanelWindows::default();
+    assert!(windows.place(
+        PanelKind::Chat,
+        WindowPlacement {
+            x: 2_000,
+            y: 80,
+            width: 360,
+            height: 640,
+            maximized: false,
+            display: None,
+        }
+    ));
+    services.workspace.save_panel_windows(&windows).unwrap();
+    drop(services);
+    let file = scratch
+        .0
+        .join(openrecord_storage::workspace::WORKSPACE_FILE);
+    let saved = std::fs::read(&file).unwrap();
+
+    let safe = StartupMode::decide(
+        true,
+        openrecord_application::ports::start_history::StartRecord::default(),
+    );
+    let services = start(safe);
+    assert_eq!(
+        services.workspace.panel_windows().unwrap(),
+        PanelWindows::default()
+    );
+    services
+        .workspace
+        .save_panel_windows(&PanelWindows::default())
+        .unwrap();
+    drop(services);
+    assert_eq!(std::fs::read(&file).unwrap(), saved);
+
+    let services = start(StartupMode::NORMAL);
+    assert_eq!(services.workspace.panel_windows().unwrap(), windows);
+}
+
 /// What the fakes of the exit did, in order.
 type Log = Arc<Mutex<Vec<&'static str>>>;
 
