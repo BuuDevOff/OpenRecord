@@ -18,7 +18,7 @@ use openrecord_application::services::studio::StudioService;
 use openrecord_compositor::{CpuPreviewRenderer, CpuSceneFilterer, Stinger};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SceneId;
-use openrecord_domain::scene::{BlendMode, ChromaKey, SourceFilter};
+use openrecord_domain::scene::{BlendMode, ChromaKey, ImageMask, MaskChannel, SourceFilter};
 use openrecord_domain::source::SourceKind;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas, Transition};
 use openrecord_media_core::{
@@ -61,12 +61,19 @@ fn color([r, g, b]: [u8; 3]) -> SourceKind {
 }
 
 fn preview(scenes: &Arc<SceneService>) -> ProgramPreviewService {
+    preview_with(scenes, Arc::new(NoImages))
+}
+
+fn preview_with(
+    scenes: &Arc<SceneService>,
+    images: Arc<dyn StillImageLoader>,
+) -> ProgramPreviewService {
     ProgramPreviewService::new(
         Arc::clone(scenes),
         PreviewPorts {
             capture: None,
             capture_unavailable: "No capture here.".into(),
-            images: Arc::new(NoImages),
+            images,
             renderer: Arc::new(CpuPreviewRenderer::new()) as Arc<dyn PreviewRenderer>,
         },
         PreviewConfig {
@@ -144,6 +151,52 @@ fn a_multiply_layer_and_a_chroma_key_are_drawn_in_the_preview() {
         preview.status(),
         PreviewStatus::Running { problem: None, .. }
     ));
+    preview.stop();
+}
+
+/// A 2 × 1 mask: transparent on the left, opaque on the right.
+struct HalfMask;
+
+impl StillImageLoader for HalfMask {
+    fn load(&self, _: &std::path::Path) -> Result<VideoFrame, String> {
+        Ok(VideoFrame::Cpu {
+            format: PixelFormat::Rgba8,
+            width: 2,
+            height: 1,
+            stride: 8,
+            data: Arc::from(vec![0, 0, 0, 0, 0, 0, 0, 255].into_boxed_slice()),
+            color_space: ColorSpace::SRGB,
+            pts: Timestamp::new(0, 1_000),
+        })
+    }
+}
+
+#[test]
+fn an_image_mask_loaded_from_its_path_hides_part_of_a_layer() {
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("Main")).unwrap();
+    scenes.set_active(scene).unwrap();
+    let under = [30, 60, 90];
+    let over = [240, 200, 10];
+    scenes.add_source(scene, color(under), None).unwrap();
+    let (_, top) = scenes.add_source(scene, color(over), None).unwrap();
+    scenes
+        .add_item_filter(
+            scene,
+            top,
+            SourceFilter::ImageMask(ImageMask {
+                file: Some("mask.png".into()),
+                channel: MaskChannel::Alpha,
+                invert: false,
+            }),
+        )
+        .unwrap();
+    let preview =
+        preview_with(&scenes, Arc::new(HalfMask)).with_filters(Arc::new(CpuSceneFilterer::new()));
+    preview.start(WIDTH, HEIGHT);
+    frame_where(&preview, |bgra| {
+        near(pixel(bgra, 20, 54), under) && near(pixel(bgra, 170, 54), over)
+    });
     preview.stop();
 }
 
