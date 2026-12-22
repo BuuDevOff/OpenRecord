@@ -272,6 +272,44 @@ fn the_section_opens_with_the_saved_choice() {
 }
 
 #[test]
+fn a_canvas_turned_on_or_off_elsewhere_is_seen_when_the_page_comes_back() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let both = RecordingSelection {
+        canvases: RecordedCanvases::Both,
+        tracks: RecordedTracks::All,
+    };
+    preferences.save_recording_selection(Some(&both)).unwrap();
+    let mut pc_only = CanvasSet::standard();
+    pc_only.apply_setup(CanvasSetup::PcOnly).unwrap();
+    preferences.save_canvas_set(Some(&pc_only)).unwrap();
+    let (mut cx, view) = open(Arc::clone(&preferences) as Arc<dyn PreferencesStore>);
+    let shown = |cx: &VisualTestContext| {
+        let read = view
+            .read_with(cx, |view, _| view.recording.selection.read().cloned())
+            .expect("read");
+        problems(&read.selection(), &read, RecordingContainer::FragmentedMp4).len()
+    };
+    assert_eq!(shown(&cx), 1, "no Mobile canvas is on");
+
+    // Turned on from the Video page.
+    let go = |cx: &mut VisualTestContext, category| {
+        view.update(cx, |view, cx| view.select(category, cx));
+        frame(cx);
+    };
+    go(&mut cx, SettingsCategory::Video);
+    preferences.save_canvas_set(None).unwrap();
+    go(&mut cx, SettingsCategory::Recording);
+    assert_eq!(shown(&cx), 0, "both canvases are on");
+
+    // Turned off while the Settings tab is hidden on this page.
+    view.update(&mut cx, SettingsView::leave);
+    preferences.save_canvas_set(Some(&pc_only)).unwrap();
+    cx.update(|window, _| window.refresh());
+    frame(&mut cx);
+    assert_eq!(shown(&cx), 1, "the Mobile canvas is off again");
+}
+
+#[test]
 fn the_canvas_and_the_tracks_are_chosen_from_the_keyboard() {
     let preferences = Arc::new(InMemoryPreferencesStore::default());
     let (mut cx, view) = open(Arc::clone(&preferences) as Arc<dyn PreferencesStore>);

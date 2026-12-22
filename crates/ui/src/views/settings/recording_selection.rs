@@ -91,6 +91,10 @@ impl SelectionRead {
 pub(in crate::views::settings) struct SelectionSection {
     /// The last answer; `None` until the first.
     read: Option<SelectionRead>,
+    /// The page was left, or the choice saved, since the last read began:
+    /// the Video page or the mixer may have changed what it looked up, so
+    /// the page reads again when it is shown.
+    stale: bool,
     /// A read is in flight.
     reading: bool,
     /// A save is in flight.
@@ -100,9 +104,15 @@ pub(in crate::views::settings) struct SelectionSection {
 }
 
 impl SelectionSection {
-    /// Whether nothing was read and nothing asked yet.
+    /// Whether the section is to be read: never yet, or not since the page
+    /// was left.
     pub(in crate::views::settings) fn needs_read(&self) -> bool {
-        self.read.is_none() && !self.reading
+        (self.read.is_none() || self.stale) && !self.reading && !self.saving
+    }
+
+    /// The page is left: read again when it comes back.
+    pub(in crate::views::settings) fn leave(&mut self) {
+        self.stale = true;
     }
 
     /// The last answer.
@@ -200,6 +210,7 @@ impl SettingsView {
             return;
         };
         self.recording.selection.reading = true;
+        self.recording.selection.stale = false;
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
@@ -214,7 +225,11 @@ impl SettingsView {
             this.update(cx, |view, cx| {
                 let section = &mut view.recording.selection;
                 section.reading = false;
-                section.read = Some(read);
+                // An answer older than a saved choice is not shown: the
+                // section reads again.
+                if !section.stale || section.read.is_none() {
+                    section.read = Some(read);
+                }
                 cx.notify();
             })
             .ok();
@@ -237,6 +252,7 @@ impl SettingsView {
             return;
         }
         section.saving = true;
+        section.stale |= section.reading;
         section.notice = None;
         cx.notify();
         let kept = (selection != RecordingSelection::default()).then(|| selection.clone());

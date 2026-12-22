@@ -214,8 +214,9 @@ impl SettingsView {
     /// Show the page of `category`. Leaving the Destinations page closes
     /// its form, wiping the key typed into it; selecting Destinations
     /// again keeps the form open. Selecting Recording reads the folder
-    /// again, selecting Audio reads the audio routing again, and leaving
-    /// Virtual camera resets that page.
+    /// again, and the canvases and tracks once it was left; selecting Audio
+    /// reads the audio routing again, and leaving Virtual camera resets
+    /// that page.
     pub fn select(&mut self, category: SettingsCategory, cx: &mut Context<'_, Self>) {
         if self.category == category {
             return;
@@ -227,6 +228,9 @@ impl SettingsView {
         }
         if category == SettingsCategory::Recording {
             self.read_recording_folder(cx);
+        }
+        if self.category == SettingsCategory::Recording {
+            self.recording.leave();
         }
         if self.category == SettingsCategory::Audio {
             self.audio_devices.stop();
@@ -263,6 +267,7 @@ impl SettingsView {
     /// typed into it. The category stays selected.
     pub fn leave(&mut self, cx: &mut Context<'_, Self>) {
         self.destinations.close(cx);
+        self.recording.leave();
         self.camera.leave();
         self.hotkeys.leave();
         self.delay.leave();

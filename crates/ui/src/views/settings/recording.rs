@@ -165,6 +165,12 @@ pub(super) struct RecordingPage {
 }
 
 impl RecordingPage {
+    /// The page is left: what other pages change is read again when it
+    /// comes back.
+    pub(super) fn leave(&mut self) {
+        self.selection.leave();
+    }
+
     /// The format the next recording is written in, as the Output section
     /// shows it.
     pub(super) fn container(&self) -> RecordingContainer {
