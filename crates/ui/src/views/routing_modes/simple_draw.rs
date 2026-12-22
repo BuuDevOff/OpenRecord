@@ -196,25 +196,27 @@ impl SimpleRoutingView {
             // The view only goes away with its window.
             let _ = view.update(cx, |view, cx| view.set_volume(input, volume, cx));
         });
+        let name = SharedString::from(fill(
+            Key::SimpleVolumeName,
+            locale::language(cx),
+            &[("name", row.name.as_ref())],
+        ));
         div()
             .id(("simple-volume-box", index))
             .w(px(VOLUME_WIDTH))
             .flex_none()
-            .role(Role::Group)
-            .aria_label(SharedString::from(fill(
-                Key::SimpleVolumeName,
-                locale::language(cx),
-                &[("name", row.name.as_ref())],
-            )))
-            .child(slider(
-                SharedString::from(format!("simple-volume-{index}")),
-                volume_of(row.gain),
-                &focus,
-                ringed,
-                palette,
-                &on_change,
-                cx,
-            ))
+            .child(
+                slider(
+                    SharedString::from(format!("simple-volume-{index}")),
+                    volume_of(row.gain),
+                    &focus,
+                    ringed,
+                    palette,
+                    &on_change,
+                    cx,
+                )
+                .aria_label(name),
+            )
     }
 
     /// The mute switch of the source at `index`.

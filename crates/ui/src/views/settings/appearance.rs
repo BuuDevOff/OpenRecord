@@ -302,8 +302,14 @@ impl SettingsView {
                 palette,
                 &on_change,
                 cx,
-            );
-            section = section.child(setting_row(row.title, row.caption, control, palette));
+            )
+            .aria_label(row.title);
+            section = section.child(setting_row(
+                row.title,
+                row.caption,
+                control.into_any_element(),
+                palette,
+            ));
             if row.id == "blur" {
                 section = section.child(self.material_row(settings, palette, cx));
             }
@@ -338,7 +344,8 @@ impl SettingsView {
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let choices = segmented(
             "material", &labels, selected, &focus, ringed, palette, &on_select,
-        );
+        )
+        .aria_label(MATERIAL_TITLE);
         setting_row(
             MATERIAL_TITLE,
             "Acrylic blurs windows; Mica tints from the wallpaper.",
@@ -414,7 +421,8 @@ impl SettingsView {
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let choices = segmented(
             "ui-scale", &labels, selected, &focus, ringed, palette, &on_select,
-        );
+        )
+        .aria_label(SCALE_TITLE);
         setting_row(
             SCALE_TITLE,
             SCALE_CAPTION,
@@ -455,7 +463,8 @@ impl SettingsView {
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let choices = segmented(
             "motion", &labels, selected, &focus, ringed, palette, &on_select,
-        );
+        )
+        .aria_label(MOTION_TITLE);
         let caption = if display::system_reduces(cx).is_some() {
             MOTION_CAPTION
         } else {
@@ -493,7 +502,8 @@ impl SettingsView {
             ringed,
             palette,
             &on_select,
-        );
+        )
+        .aria_label(PREVIEW_QUALITY_TITLE);
         setting_row(
             PREVIEW_QUALITY_TITLE,
             PREVIEW_QUALITY_CAPTION,

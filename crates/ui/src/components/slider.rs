@@ -17,7 +17,8 @@
 //!
 //! A screen reader meets a slider from 0 to 100 by 1, with its value as
 //! a number and as the readout's text ("72 %"); its increment and
-//! decrement actions move the value by one, as the arrow keys do.
+//! decrement actions move the value by one, as the arrow keys do. The
+//! caller names it (`.aria_label(...)` on the returned slider).
 //!
 //! Drawing a slider formats nothing: the readout and the bubble take
 //! their text from a table built at compile time, and the springs have
@@ -28,8 +29,8 @@ use std::rc::Rc;
 
 use gpui::{
     canvas, div, linear_color_stop, linear_gradient, prelude::*, relative, AccessibleAction,
-    AnimationExt, AnyElement, App, Bounds, Div, ElementId, FocusHandle, Global, Hsla, KeyDownEvent,
-    MouseButton, Pixels, Render, Role, SharedString, SpringAnimation, Window,
+    AnimationExt, App, Bounds, Div, ElementId, FocusHandle, Global, Hsla, KeyDownEvent,
+    MouseButton, Pixels, Render, Role, SharedString, SpringAnimation, Stateful, Window,
 };
 
 use super::focus_ring::focus_ring;
@@ -178,7 +179,7 @@ pub fn slider(
     palette: &Palette,
     on_change: &OnChange<Percent>,
     cx: &App,
-) -> AnyElement {
+) -> Stateful<Div> {
     let id: SharedString = id.into();
     let on_key = on_change.clone();
     let on_increment = on_change.clone();
@@ -232,9 +233,9 @@ pub fn slider(
         let ring = focus_ring(radius::MD, 0.0, palette);
         #[cfg(test)]
         let ring = ring.debug_selector(|| "slider-ring".to_owned());
-        slider.child(ring).into_any_element()
+        slider.child(ring)
     } else {
-        slider.into_any_element()
+        slider
     }
 }
 

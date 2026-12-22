@@ -1,6 +1,6 @@
 //! The shell as a screen reader meets it (TASK.md 3, 11.3b): with a
 //! screen reader attached to GPUI's test window, Tab walks every stop of
-//! the Production tab, and each stop must be
+//! the Production tab and of every Settings page, and each stop must be
 //! a node of the accessibility tree with a control's role, a name and
 //! the value its role announces. Every node that can be pressed or
 //! focused, Tab stop or not, is held to the same rule. The shell is
@@ -10,6 +10,7 @@
 use gpui::{px, size, TestAppContext, VisualTestContext};
 
 use super::a11y_audit::{frame, press, tree, walk_tab_stops};
+use super::settings::SettingsCategory;
 use super::Shell;
 use crate::services::UiServices;
 use crate::theme::ThemeSettings;
@@ -54,6 +55,8 @@ fn tab_to(cx: &mut VisualTestContext, element: &str) {
 
 /// The tab bar's element id.
 const TAB_BAR: &str = "\"tab-bar\"";
+/// The Settings category rail's element id.
+const RAIL: &str = "\"settings-rail\"";
 
 /// The tab bar's tabs, by name, and the one selected.
 fn tabs(cx: &mut VisualTestContext) -> Vec<String> {
@@ -79,6 +82,40 @@ fn every_stop_of_production_has_a_role_and_a_name() {
             .map(|problem| format!("Production: {problem}")),
     );
     assert!(walk.stops.len() >= 16, "only {} stops", walk.stops.len());
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn every_stop_of_every_settings_page_has_a_role_and_a_name() {
+    let mut cx = open();
+    tab_to(&mut cx, TAB_BAR);
+    // Right then Enter opens Settings, on its first category.
+    press(&mut cx, "right");
+    press(&mut cx, "enter");
+    let mut problems = Vec::new();
+    for (index, category) in SettingsCategory::ALL.into_iter().enumerate() {
+        if index > 0 {
+            // Down on the category rail opens the next page.
+            tab_to(&mut cx, RAIL);
+            press(&mut cx, "down");
+        }
+        for _ in 0..4 {
+            frame(&mut cx);
+        }
+        let place = format!("Settings > {}", category.label());
+        let walk = walk_tab_stops(&mut cx, &place);
+        println!("{place}: {} stops {:?}", walk.stops.len(), walk.stops);
+        // The tab bar and the category rail at least.
+        assert!(walk.stops.len() >= 2, "{place}: {} stops", walk.stops.len());
+        problems.extend(walk.problems);
+        problems.extend(
+            tree(&mut cx)
+                .unnamed_controls()
+                .into_iter()
+                .map(|problem| format!("{place}: {problem}")),
+        );
+    }
+    problems.dedup();
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
