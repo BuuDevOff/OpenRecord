@@ -1,9 +1,10 @@
 //! The Plugins page in a headless window, over the plugin host stand-in:
-//! what it lists, and its words in each language. No plugin runs.
+//! what it lists, the permission prompt before a plugin is turned on,
+//! turning plugins off, and its words in each language. No plugin runs.
 
 use std::sync::Arc;
 
-use gpui::{px, size, Entity, TestAppContext, VisualTestContext, WeakEntity, Window};
+use gpui::{px, size, Entity, Modifiers, TestAppContext, VisualTestContext, WeakEntity, Window};
 use openrecord_application::ports::plugin_host::{InstalledPlugin, PluginStatus};
 use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::stand_ins::InMemoryPluginHost;
@@ -206,5 +207,172 @@ fn sizes_use_the_largest_whole_binary_unit() {
     ] {
         assert_eq!(size_text(bytes, Language::English), english);
         assert_eq!(size_text(bytes, Language::French), french);
+    }
+}
+
+/// Click the element drawn under `selector`.
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    cx.update(Window::simulate_next_frame);
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not drawn"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+}
+
+/// The page over a stand-in holding `installed`.
+fn page_with(
+    installed: &[InstalledPlugin],
+) -> (
+    Arc<InMemoryPluginHost>,
+    Entity<SettingsView>,
+    VisualTestContext,
+) {
+    let host = Arc::new(InMemoryPluginHost::default());
+    for plugin in installed {
+        host.seed(plugin.clone());
+    }
+    let services = UiServices {
+        plugins: Some(Arc::new(PluginCatalog::new(host.clone(), HOST_API))),
+        ..UiServices::in_memory()
+    };
+    let (view, cx) = page(services);
+    (host, view, cx)
+}
+
+fn status_of(view: &Entity<SettingsView>, cx: &VisualTestContext) -> PluginStatus {
+    view.read_with(cx, |view, _| match &view.plugins.listing {
+        Listing::Read(plugins) => plugins[0].status,
+        other => panic!("not read: {other:?}"),
+    })
+}
+
+#[test]
+fn a_plugin_is_turned_on_only_after_its_permissions_are_allowed() {
+    let asked = [Capability::Notify, Capability::SendChat];
+    let (host, view, mut cx) = page_with(&[plugin(
+        "org.example.chat",
+        PluginStatus::Disabled,
+        &asked,
+        None,
+    )]);
+    click(&mut cx, "plugin-turn-org.example.chat");
+    view.read_with(&cx, |view, _| {
+        let asking = view.plugins.asking.as_ref().expect("the prompt is shown");
+        assert!(!asking.ticked);
+        assert!(!super::consent::may_allow(asking));
+    });
+    // The prompt lists each permission, elevated first, and says the
+    // plugin runs as a program.
+    let prompt = view.read_with(&cx, |view, _| {
+        super::consent::prompt_of(&view.plugins.asking.as_ref().unwrap().plugin)
+    });
+    let lines: Vec<Capability> = prompt.lines.iter().map(|line| line.capability).collect();
+    assert_eq!(lines, [Capability::SendChat, Capability::Notify]);
+    assert!(prompt.runs_as_program && prompt.needs_check_box);
+    // Allow waits for the box.
+    click(&mut cx, "plugin-consent-allow");
+    assert_eq!(host.calls().enables, 0);
+    click(&mut cx, "plugin-consent-check");
+    view.read_with(&cx, |view, _| {
+        assert!(view.plugins.asking.as_ref().unwrap().ticked);
+    });
+    click(&mut cx, "plugin-consent-allow");
+    assert_eq!(host.calls().enables, 1);
+    view.read_with(&cx, |view, _| {
+        assert_eq!(view.plugins.asking, None);
+        assert_eq!(view.plugins.busy, None);
+        assert_eq!(view.plugins.refused, None);
+    });
+    assert_eq!(status_of(&view, &cx), PluginStatus::Running);
+}
+
+#[test]
+fn closing_the_prompt_turns_nothing_on() {
+    let (host, view, mut cx) = page_with(&[plugin(
+        "org.example.notes",
+        PluginStatus::Quarantined,
+        &[Capability::Notify],
+        None,
+    )]);
+    click(&mut cx, "plugin-turn-org.example.notes");
+    assert!(view.read_with(&cx, |view, _| view.plugins.asking.is_some()));
+    view.update(&mut cx, |view, cx| view.cancel_consent(0, cx));
+    cx.run_until_parked();
+    assert!(view.read_with(&cx, |view, _| view.plugins.asking.is_none()));
+    assert_eq!(host.calls().enables, 0);
+    assert_eq!(status_of(&view, &cx), PluginStatus::Quarantined);
+}
+
+#[test]
+fn a_running_plugin_is_turned_off_without_a_prompt() {
+    let (host, view, mut cx) = page_with(&[plugin(
+        "org.example.notes",
+        PluginStatus::Running,
+        &[Capability::Notify],
+        None,
+    )]);
+    click(&mut cx, "plugin-turn-org.example.notes");
+    assert_eq!(host.calls().disables, 1);
+    assert!(view.read_with(&cx, |view, _| view.plugins.asking.is_none()));
+    assert_eq!(status_of(&view, &cx), PluginStatus::Disabled);
+}
+
+#[test]
+fn a_refused_turn_on_is_said_in_the_page() {
+    // Granted less than it asks for: the catalog refuses before the host.
+    let mut refused = plugin(
+        "org.example.notes",
+        PluginStatus::Disabled,
+        &[Capability::Notify, Capability::ReadScenes],
+        None,
+    );
+    refused.granted = vec![Capability::Notify];
+    let (host, view, mut cx) = page_with(&[refused]);
+    click(&mut cx, "plugin-turn-org.example.notes");
+    click(&mut cx, "plugin-consent-check");
+    click(&mut cx, "plugin-consent-allow");
+    assert_eq!(host.calls().enables, 0);
+    view.read_with(&cx, |view, _| {
+        let refused = view.plugins.refused.as_ref().expect("the refusal is kept");
+        assert_eq!(refused.error, PluginHostError::NotGranted);
+        assert!(refused.turning_on);
+    });
+    assert!(cx.debug_bounds("plugins-refused").is_some());
+    assert_eq!(status_of(&view, &cx), PluginStatus::Disabled);
+}
+
+#[test]
+fn the_page_reads_the_list_again_when_a_plugin_changes() {
+    let (host, view, mut cx) = page_with(&[plugin(
+        "org.example.notes",
+        PluginStatus::Running,
+        &[Capability::Notify],
+        None,
+    )]);
+    let catalog = cx.update(|_, cx| cx.global::<UiServices>().plugins.clone().unwrap());
+    host.fault(&PluginId::parse("org.example.notes").unwrap())
+        .unwrap();
+    // Nothing changed as far as the page knows: it reads nothing.
+    cx.executor().advance_clock(REFRESH_PERIOD * 2);
+    cx.run_until_parked();
+    assert_eq!(status_of(&view, &cx), PluginStatus::Running);
+    catalog.events().changed();
+    cx.executor().advance_clock(REFRESH_PERIOD * 2);
+    cx.run_until_parked();
+    assert_eq!(status_of(&view, &cx), PluginStatus::Faulted { faults: 1 });
+}
+
+#[test]
+fn the_prompts_warning_and_box_are_in_the_catalog() {
+    assert_eq!(
+        Key::PluginsConsentRunsAsProgram.id(),
+        consent::RUNS_AS_PROGRAM_TEXT_ID
+    );
+    assert_eq!(Key::PluginsConsentCheckBox.id(), consent::CHECK_BOX_TEXT_ID);
+    for language in Language::ALL {
+        assert_ne!(text(Key::PluginsConsentRunsAsProgram, language), "");
+        assert_ne!(text(Key::PluginsConsentCheckBox, language), "");
     }
 }
