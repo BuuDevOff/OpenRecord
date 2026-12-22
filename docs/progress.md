@@ -45,6 +45,513 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-22 — Rounds 3 and 4 of the workflows: wiring into the app
+
+Rounds 3 and 4 had 42 code agents on `v1/waves`: round 2 of the design
+system (6 lanes) and rounds 3 and 4 of capture and GPU, media output and
+audio (36 lanes). Round 3 lanes often built what the app could not
+reach, as `main.rs` and the pipeline files were reserved; in round 4 an
+app-wiring lane and others connected part of it. Each bullet gives the
+state at the end of round 4 and says plainly when the app does not use
+the work. Figures are as reported by the lanes, not re-run for this
+entry. No lane opened an app window; new Direct3D 11 tests ran on WARP.
+Many lanes tested on a copy of HEAD plus their own files, or ran clippy
+with `--no-deps`, because other lanes' unfinished work broke the shared
+tree. Three commits do not build alone and were repaired next: `a618fce`
+by `89ef9b4`, `b4907db` by `53b0ff3`, `e2edecd` by `e12c2c8`. A cited
+commit that does not exist, `0fd2ad6`, is left out. Some gaps here were
+taken up after these rounds; this entry keeps to the reports.
+
+The full gate on `0cf7a60` gave 3950 tests passed, 0 failed; fmt failed
+on one file an agent was still editing. After re-running their tests on
+`main`, the lead ticked 5.7c, 6.1a, 6.1g, 6.1m and the destination
+isolation item of section 9 (on `d3314a9`), 6.1y and the VST3/CLAP
+evaluation (on `0cf7a60`), and 6.1u and 11.4 (on `ac6ea24`).
+
+Not approved: `c692fc3` made `resvg` 0.49 (Apache-2.0 OR MIT, already in
+`Cargo.lock` through GPUI) a direct dependency of
+`openrecord-compositor`. The owner has not decided yet whether it stays.
+
+#### GPUI design system, round 2
+
+- **11.4, the Production tab's anatomy.** A headless test at 1280x720 to
+  2560x1440: the stage is the largest part, at least 60 % of the width;
+  compact scene, source and channel rows in order; the mixer docked
+  under the stage or in the right rail; no accessible text naming a
+  folder, encoder, bitrate or `rtmp://` address. Test only. Commit
+  `ad01451`. Tests: ui `anatomy_tests` 5, `production` 314. Ticked by
+  the lead (re-run on `ac6ea24`).
+  - Not verified: on screen; text with no accessible role.
+- **11.3b, contrast at any opacity, lit controls, tooltips.** Below
+  about 35 % window opacity (18 % at the default blur) panels thicken up
+  to 87 % and faint text moves toward the muted colour; the defaults
+  look as before. A switch that is on and a slider's fill get a
+  `lit_edge` outline (at least 4.88:1), since the violet fill falls to
+  1.03:1. Replay and Screenshot name themselves in their tooltip when
+  usable. In the app. Commits `e4255ff`, `64f3966`, `5be694e`,
+  `f61dec3`, `664b536`. Tests: sweeps over 517 and 27 backdrops (faint
+  text at least 4.57 Dark, 4.55 Light); ui 614.
+  - Not verified: on screen, a screen reader; text on the bare window at
+    low opacity; one faint note in `audio_settings.rs`.
+  - Owner: a clear window over white and black desktops in both themes;
+    the lit outlines.
+- **11.7, Settings pages.** Settings > Audio now edits the routing off the
+  UI thread: a Record switch per track, each track's AAC bitrate, the
+  default track and the stream mix, with only valid choices and no edits
+  while recording or live. General has the startup update check and
+  Language; Privacy says no telemetry or logs are sent and where data is
+  kept; Advanced names logs and the settings folder. Commits `03ffae1`,
+  `03d230a`, `8a35857`, `ea79e9b`, `d4c840d`. Tests: ui `settings::`
+  159; ui lib 699.
+  - Not verified: on screen; the real engine and `audio-routing.json`
+    (in-memory service only).
+  - Owner: the four pages, and one recording after an Audio change.
+    Suggested sub-items 11.7h and 11.7i.
+- **Section 3, localization.** A string catalog with English and French
+  tables checked by tests, a language choice in Settings > General
+  (System, English, Français) applied at once, and Settings > Recording in
+  French. System languages come from `GetUserPreferredUILanguages` on
+  Windows; the app reads them since round 4 (`9a4591c`). The choice is
+  not saved. Commits `62739ac`, `6fa2f8c`, `c36b09d`, `031467b`,
+  `2de9153`, `31184ff`, `6fa9089`, `2202b12`, `0618c03` (ADR-0118).
+  Tests: ui lib 714; platform `languages` 5.
+  - Not verified: on screen and French widths; the non-Windows adapter;
+    the rest of the app is English.
+  - Owner: a French speaker reads `french.rs`; a preferences field to
+    keep the choice.
+- **5.4, rotation knob, safe areas, canvas menus.** A knob above a
+  selected item turns it about its centre (Shift: 15 degree steps; one
+  undo entry); action-safe (93 %) and title-safe (90 %) areas snap boxes
+  while shown; right click, Shift+F10 or the Menu key open an item's or
+  the canvas's menu. In the app. Commits `aa246ea`, `57188e5`,
+  `bde6c12`, `e12c159`, `d42ef3a`, `0c3c10b`, `584a7cf` (ADR-0119).
+  Tests: ui lib 733; `arrange` 49, 11 headless.
+  - Not verified: the overlay's painting; 93 and 90 % against the SMPTE
+    and EBU texts.
+  - Owner: the knob, safe areas and Canvas actions menu on screen.
+    Suggested sub-item 5.4c.
+- **11.10, follow-ups.** The add-destination platform filter wraps onto
+  a second row (at 960 x 600 it ended 23 px past the window).
+  Keyboard-only tests: the Layout menu, a layout kept across a simulated
+  restart, the scene list and source tree, and the mixer's Tab order
+  over 8 strips. Commits `57a9073`, `e784d3c`, `cd779c3`, `0699a1d`,
+  `2fca500`, `28a1aad`. Tests: 96 on the lane's filter.
+  - Found, not fixed: on every strip clip overlaps pan by about 18 x 12
+    px, and on the input strip trim overlaps mute and clip.
+  - Owner: Add destination at 960 x 600; a mixer strip at 1080p; whether
+    Tab reaches trim before clip.
+
+#### Capture and GPU pipeline, round 3
+
+- **4.1f, window keys and the pointer.** Window ids carry the program's
+  image name and window class (never the title), and `find_window` finds
+  a saved window after a restart by key, then image, class and an alike
+  title. Desktop Duplication frames now carry the pointer. Since round 4
+  the preview captures through `display_capture_port` (`d9c8952`), so a
+  system without WGC uses duplication; nothing calls
+  `find_window_source`, so saved windows still match by exact key.
+  Commits `6529c0f`, `e22c867`, `1e6f7fc`, `db11824` (ADR-0140). Tests:
+  application `window_keys` 14; capture `duplication` 23, `top_windows`
+  4, `wgc_window` 3.
+  - Not verified: the pointer in real frames; a rotated display; a real
+    restart of another program.
+  - Owner: logs naming a window source now show its program file and
+    class; the pointer through duplication on hardware.
+- **5.7b, the stinger.** A folder of images with alpha, its own rate and
+  a cut point, drawn as one more full-canvas layer on the CPU and
+  Direct3D 11 with exact timing; each canvas has its own transition. Not
+  in the app: recordings and streams do not draw it, and there is no
+  setting. Commits `4197b21`, `4d54762`, `a162736`, `466be4a`,
+  `6fa8559`, `20c1967`, `7a4638d`, `d3314a9` (ADR-0141). Tests:
+  compositor `stinger` 7, `cpu_stinger` 7, `d3d11_stinger` 2 (WARP,
+  bit-exact); capture `stinger_folder` 1; application `studio` 27.
+  - Not verified: a hardware GPU and the 8 MiB upload per 1080p frame.
+  - Owner: the limits (1,200 frames, 1 GiB) and the halfway default cut.
+- **5.1, the collection menu.** A button under Scenes opens, creates,
+  duplicates, renames, removes, imports and exports scene collections; a
+  switch drops menus, selection and drags begun before it. In the app
+  since round 4 (`0405105` opens the library in `scene-collections` and
+  copies an older `scenes.json` in once, leaving it in place). Commits
+  `07835e2`, `bb5976f`, `90aa71d`, `3d388c9`, `03f6f53`, `100ffef`
+  (ADR-0129). Tests: ui `collections` 19 (14 headless); ui lib 749.
+  - Not verified: on screen, the system file dialogs; other views across
+    a switch.
+  - Owner: the menu with a real config folder. Suggested sub-item 5.1b.
+- **Section 5 canvas modes, Settings > Video.** The canvas set is saved
+  (preferences format 9), and Settings > Video has a Canvases section: PC
+  only, Mobile only, PC and Mobile, or Custom (up to 4), with shape,
+  size and frame rate checked as typed and saved at once. Record and Go
+  Live did not read it in these rounds: the round 4 wiring lane found no
+  `with_canvases` to call. Commits `7d9afc6`, `efc6bbf`, `3583328`,
+  `6acd344`, `784def3`, `c1f1dcd` (ADR-0130). Tests: domain `canvas` 27;
+  storage `preferences` 28; ui `views::settings` 164.
+  - Not verified: on screen; English only.
+  - Owner: once wired, NVENC accepting sizes such as ultrawide, 4:5 or
+    8K.
+- **5.2a, text sources.** Text has an alignment and an outline (scenes
+  file version 4) and is drawn with the system fonts through resvg; the
+  item menu has Edit text…, Alignment, Text color, Outline, Larger and
+  Smaller. Since round 4 the preview draws text (`407a898`); Record and
+  Go Live did not in these rounds. Commits `c692fc3`, `0bbadc9`,
+  `1c90af4`, `f63e74e`, `8ff7e72`, `5286e58`, `5a6ca8a`, `fb13aab`,
+  `e452e04`, `964ad45`, `dbf2361` (ADR-0139). Tests: compositor
+  `text::tests` 9; application `scene_sources` 9; storage `scenes` 54;
+  ui `production::scenes` 66.
+  - Not verified: Linux and macOS; other machines' fonts; the menu in a
+    small window.
+  - Owner: the `resvg` dependency; a Text source in the preview with
+    `Live\nnow`, centred and outlined.
+- **5.4 and 4.7, filter switches and the source inspector.** Undoable
+  scene-service edits of blend modes and filter chains, a filter
+  switched off without leaving the chain (scenes file version 3), and a
+  source inspector opened with Alt+Enter. The inspector is not in the
+  app: its hook in `production/mod.rs` was left uncommitted, and nothing
+  at HEAD declares the `inspector` module. Commits `bc2dd63`, `408b031`,
+  `f555aff`, `63b3e14`, `4b0bd38` (ADR-0144). Tests: application
+  `services::scene` 72; storage `scenes` 52; ui `inspector` 12 (with the
+  hook in the working tree).
+  - Not verified: on screen; the mask's file dialog; the macOS Cmd+I
+    binding.
+  - Owner: a "Blend and filters…" item menu entry; the panel's place
+    once seen.
+
+#### Capture and GPU pipeline, round 4
+
+- **4.7, 5.7a, 5.7b, what the program preview can draw.** Opt-in
+  builders draw each layer's blend mode and filters (a new
+  `SceneFilterer` port), mask images loaded from their path, text, and a
+  canvas's Program with its stinger; fades and wipes show as a cut. The
+  app calls only `with_text`, so the stage draws no blend mode, filter,
+  mask or stinger. Commits `3d9f184`, `64bb5e4`, `c3666c0`, `c7091db`,
+  `f32be9a`, `51e8c16`, `8c850fe`, `6941dbe`, `7c31e7c`, `2fae6ff`,
+  `337fba0` (ADR-0163). Tests: application `program_preview` 28;
+  compositor `preview_effects` 3, `d3d11_preview_effects` 2 (WARP, max
+  difference 0).
+  - Not verified: a hardware GPU; filtering cost on live captures.
+  - Owner: `d3d11_preview_effects` on the hardware GPU.
+- **Section 3, capability detection.** Probes that open no device report
+  the OS, transparency, adapters, Direct3D 11 level, WGC, duplication
+  and the NVENC driver; pure rules pick fallbacks with notices;
+  Settings > Advanced has a System section. Not in the app:
+  `UiServices::capabilities` is not set, so the section says "This build
+  does not check the computer." Commits `3d74ad6`, `684017a`, `798cf4f`,
+  `c925ebb`, `95b8414` (ADR-0167). Tests: application `capabilit` 22;
+  gpu, platform and nvenc 2 each; capture 5; ui 19.
+  - Not verified: the hardware Direct3D 11 and NVENC probes never ran.
+  - Owner: once wired, the System section on the RTX 3090 Ti machine.
+- **5.2a and section 4, the video device menu.** Mode choices, polled
+  hotplug, a session counted only once stable (closing ADR-0108's
+  unbounded retry), a saved mode (scenes file version 6) and a source
+  menu listing devices and formats. Not in the app: `main.rs` passes no
+  device catalog, and there is no camera capture session. Commits
+  `8c6a763`, `675bb5f`, `6fcb532`, `c852925`, `cab571f`, `a61d28d`,
+  `de5a2f5`, `bf17ea9`, `309e287` (ADR-0164). Tests: application
+  `video_devices` 65; storage 224; ui lib 905.
+  - Not verified: no camera listed or opened.
+  - Owner: ADR-0164's webcam plan once wired; opening the menu activates
+    the camera.
+- **Section 5, slideshow sources.** Files or a folder, with a duration
+  per image, cut or fade, loop or stop, and shuffle (scenes file version
+  5), set from the item and add menus. A slideshow of files needs no
+  wiring; a folder one says "Slideshow folders are not read in this
+  build." Commits `115a2cd`, `555f71b`, `c966fae`, `198b779`, `c3f0a13`,
+  `1cfbf17`, `80e8194`, `2b3353d`, `d67f7a7` (ADR-0165). Tests: domain
+  360; application 1051; capture `slideshow_folder` 1; ui lib 1042.
+  - Not verified: the file dialogs; the CPU fade's cost at 4K; on
+    screen.
+  - Owner: fade and shuffle in the preview and a recording.
+- **Section 5, preview switches and projectors.** A switch per canvas
+  preview (an unread canvas stays idle) and a fullscreen projector of a
+  canvas or scene on a chosen display, Escape closing it. Not in the
+  app: no menu opens a projector and no feed draws another scene or
+  canvas. Commits `84690c2`, `e6d6a09`, `866991e`, `8240e67`, `93df270`,
+  `a383da0` (ADR-0166). Tests: domain `projector` 9; application 15; ui
+  `projector` 10.
+  - Not verified: a real projector window and the display key.
+  - Owner: a projector on a real second display (edges, DPI, Escape and
+    Alt+F4, an unplug).
+- **5.4, item keys and cursors.** Shift+Ctrl+H, Ctrl+L, Ctrl+F and
+  Ctrl+R show or hide, lock, fit and reset an item in the Sources list
+  and on the PC canvas, listed in its menu; the canvas cursor follows
+  the pointer between paints. In the app. Commits `bedb1c5`, `2048b86`,
+  `b68c1f8`, `24458e5` (ADR-0168). Tests: ui lib 1014; `overlay_tests`
+  7, `item_keys_tests` 3.
+  - Found, not fixed: with the canvas focused, F2, Delete and
+    Alt+Up/Down listed in its menu do nothing.
+  - Owner: a Duplicate key on Windows; the rail's keys on the canvas.
+
+#### Encoding and media output, round 3
+
+- **Section 8, finishing in the reserve.** `SpaceValve` gives the 256
+  MiB reserve back when a write finds the disk full, writes again once
+  and stops the recording, so the file ends whole. In the app since
+  round 4 for the rav1e pipeline only (`7f5bbc6`), not NVENC. Commits
+  `a3240eb`, `4f950dd`, `3ef498f`, `05b333c`, `e609851` (ADR-0084
+  amended). Tests: `low_space_reserve` 4 (fMP4 and Matroska, real mux
+  loop); application `recorder_space` 18.
+  - Not verified: a real disk filling up; a torn journal record.
+  - Owner: a real disk filling up during a recording.
+- **Output choices.** Preferences format 11 keeps the container, the
+  replay length and memory, and the automatic remux, set in an Output
+  section of Settings > Recording; the container is read at every start,
+  the remux choice at each stop (`2fba56b`), and the replay settings
+  within a second (`ccb63b4`). Commits `5a11aab`, `733da0a`, `6f7ac59`,
+  `3ee302b`, `d55ff57` (ADR-0149). Tests: application 37; storage
+  `preferences` 34; ui 199.
+  - Not verified: on screen; a saved MKV reaching a real recording.
+- **7.7, 7.5j and 8.3, the program recorder.** An NVENC recording whose
+  file or pipeline fails now stops on its own, keeps its file and says
+  why (`ended()`). The program recorder writes fMP4, MKV or WebM and
+  refuses by name a container that cannot hold its video. A replay
+  buffer rides on the program, saved as `Replay <date> <time>`; the
+  automatic remux runs after a clean stop. In the app through `2fba56b`
+  and `63044d5`. Commits `3e5f925`, `1893ba7`, `4fd0f56`, `fd3d862`,
+  `67443c0` (ADR-0121, ADR-0123 amended). Tests: desktop 80, 5 ignored
+  (rav1e).
+  - Not verified: NVENC into MKV; a refused sound codec fails only once
+    the pipeline runs.
+  - Owner: on the NVIDIA machine, Record into MKV with AAC, and WebM
+    refused.
+- **7.6 and 9.7, stream guard and live health.** The stream has its own
+  timestamp guard: a packet whose time does not move forward is left out
+  with the pictures up to a keyframe asked once. The summary beside Go
+  Live adds the frames lost to its accessible name and turns amber while
+  they rise. In the app. Commits `36475ec`, `4fc67bd`, `594a886`,
+  `5b6b7f7`, `a5c539e`, `671900e`, `15f58a3` (ADR-0146). Tests:
+  application 94; ui `stream_health` 4.
+  - Not verified: the NVENC `program_live` test; on screen. ADR-0125 was
+    never written.
+  - Owner: `program_live` with `--ignored` on the NVIDIA machine.
+- **8.7, the composition root.** `apps/desktop/src/media.rs` gives
+  Production the replay save, PNG screenshots, the library, Convert to
+  MP4 and Delete (file, journal and marker), each keeping the critical
+  disk level free. Commits `3c185c8` (superseded), `375b9a6`, `2fba56b`,
+  `0cf7a60`, `63044d5`. Tests: desktop `media` 9; bin 80, 1 timing
+  failure elsewhere that passed alone.
+  - Not verified: no control pressed in the app; Delete is permanent; a
+    remux cut at exit may leave a `.partial` file.
+  - Owner: each control with a real recording; quitting while recording
+    with auto-remux on.
+- **8.7, Replay, Screenshot and the Library.** Replay and Screenshot
+  save off the UI thread and the status line names the file with Show in
+  folder. A Library dock (Ctrl+Shift+L, or a button from 1360 px) lists
+  recordings with Convert to MP4, Cancel and Delete after a question. In
+  the app. Commits `6a04620`, `e216724`, `8132326`, `26e6173`, `0eb9ba0`
+  (ADR-0148). Tests: ui lib 894 (fakes only).
+  - Not verified: the binary never launched; no screen reader.
+  - Owner: Replay, Screenshot and the Library in the running app.
+
+#### Encoding and media output, round 4
+
+- **7.5j and 8.7, Matroska remux.** `FileRemuxer` reads MKV and WebM,
+  block heads only, and writes classic MP4 with `moov` first, so the
+  automatic remux works for MKV. Written, not wired: the sound codecs
+  checked by name before a start, and the automatic remux cancelled at
+  exit. Commits `1da28e2`, `9f04185`, `6828cb1`, `8671feb`, `b36532f`,
+  `53e10f5` (ADR-0177). Tests: muxing lib 124 and an ffprobe test;
+  desktop 33.
+  - Not verified: a real MKV remuxed and played; drifting AAC times.
+  - Owner: remux a real NVENC MKV and play it.
+- **7.9g, the virtual camera feed.** The camera reports the format a
+  viewer asked for; a feed opens a canvas only while watched and
+  composes on Direct3D 11. Not in the app: it installs the unfed camera.
+  For 9.6c only the owner's run is left. Commits `ac69f46`, `b3674c9`,
+  `4841114`, `515e97a`, `b6ede8d`, `e89088a` (ADR-0180). Tests:
+  application `virtual_camera` 19; virtual-camera `windows::` 24;
+  desktop `camera::` 2 (WARP).
+  - Not verified: Frame Server loading the DLL; a hardware adapter; the
+    cost of composing twice while recording.
+  - Owner: once wired, the camera in Teams at each size, 30 and 60 fps.
+- **App wiring.** `main.rs` now passes the system languages (`9a4591c`),
+  captures the preview through `display_capture_port` (`d9c8952`), opens
+  the collection library (`0405105`), draws text in the preview
+  (`407a898`), follows replay settings (`ccb63b4`) and puts rav1e behind
+  the valve (`7f5bbc6`). Not done: the canvas set, window keys, text in
+  Record and Go Live, the valve on NVENC. No ADR; ADR-0084 and 0118 left
+  partly stale. Tests: desktop 95, 5 ignored (three runs).
+  - Not verified: the duplication branch (this machine has WGC); 2
+    failures in one earlier run, not identified.
+  - Owner: duplication without WGC; a French system starting in French.
+- **9.6, upload estimate and relay.** An estimate before Go Live (per
+  connection, with approximate RTMP and RTMPS overhead, 25 % of upload
+  kept free) that warns in English and French, and an optional relay
+  with its key in the credential store. Not in the app: no
+  `UploadService` is built, so the check answers Unknown; no Settings
+  page. Commits `025f159`, `f0e3e83`, `e12c2c8`, `ea3ba40`, `951bde9`,
+  `173f98e`, `eff6586`, `dce5ebf`, `63f8f05` (ADR-0179). Tests:
+  application `live::` 44; storage 22; ui 13.
+  - Not verified: a real relay; a relay key saved before any channel is
+    lost.
+  - Owner: whether to measure upload, and against which server; a run
+    against an authorized relay.
+- **9.4b, stream profiles.** Each destination has a canvas, codec,
+  bitrate, frame rate and audio profile (automatic by default), checked
+  and edited in a Stream section of Settings > Destinations
+  (`destinations.json` format 2 when set). Go Live takes the lowest
+  bitrate asked and fails alone a destination asking for another codec;
+  the canvas, frame rate and audio are not streamed. Commits `fb5a378`,
+  `2ee821b`, `d4e03cc`, `82d9abf`, `ae9a3c9`, `bdcfc22`, `0806fc0`,
+  `20c7dfe` (ADR-0178). Tests: application `destination` 85,
+  `services::live` 41; ui `destinations` 69.
+  - Not verified: on screen; the encoder check is not called in the app.
+  - Owner: TikTok is landscape in the catalog, so only Instagram gets
+    Mobile by default; older builds refuse a format 2 destinations file.
+- **8.1f, file splitting.** The program pipeline splits by duration or
+  size at a keyframe, with no gap or repeated frame, into `<stem> part
+  002.<ext>` with a journal each; Settings > Recording > File splitting
+  (preferences format 14) says Record does not split yet. Not in the
+  app. Commits `7a6705e`, `e2edecd`, `86b0cdc`, `c574563`, `743acf0`,
+  `259078f`, `a8f9d2e`, `1c9caaa`, `705c118`, `a7c912a` (ADR-0176).
+  Tests: muxing `split_parts` 4 (ffprobe); application `split_tests` 5.
+  - Not verified: real `.orjournal` files per part; the library sees the
+    first part only.
+  - Owner: once wired, NVENC split by time and size, each part playing.
+
+#### Professional audio engine, round 3
+
+- **Section 6, VST3 and CLAP evaluation.**
+  `docs/architecture/audio-plugins.md`: plugins in a bridge process
+  each, scanning in a separate process, no third-party hosting in V1,
+  CLAP first after it; a pure latency compensation planner (delays up to
+  1 s), which the engine does not apply yet. Commits `6b5ab40`,
+  `4525e86`, `f333440`, `e3fd1fe` (ADR-0156). Tests:
+  `audio_plan::latency` 11. Ticked by the lead (`0cf7a60`).
+  - Not verified: every licence statement, written from memory.
+  - Owner: the licences and the "VST3" name; hosting after V1 or never.
+- **6.1j, a mix per destination.** Go Live gives each destination its
+  own mix, each encoded once and shared with a recording of the same
+  track; past the engine's 16 taps everyone gets the streaming mix
+  (logged only). No screen picks a destination's mix. Long QuickTime
+  track names are cut at a character boundary. Commits `f74a546`,
+  `8cb5888`, `4cd45dc`, `f6b4e50` (ADR-0152). Tests: application 109;
+  desktop `sound` 20.
+  - Not verified: a real server; the VOD track reaches no platform.
+  - Owner: whether the too-many-mixes fallback is shown.
+- **6.4b (proposed), sync offset.** Each input can be mixed up to 1 s
+  late (routing format 6); on simulated devices clicks land within 1.710
+  samples, and six recorded tracks within 1.6. No control in the UI.
+  Commits `26a219e`, `a0a4f42`, `90dba6f`, `7d324d7`, `55553ce`,
+  `de2008b` (ADR-0155). Tests: audio `sync_offset` 4; application 866.
+  - Not verified: hardware; the monitor latency leaves the offset out.
+  - Owner: negative offsets or not; a clap test with a real camera.
+- **6.1z, Simple and Advanced modes.** Settings > Audio switches between
+  Simple (sources with volume, mute and a checkbox per track) and
+  Advanced (the matrix) over one routing; switching writes nothing;
+  preferences format 10. In the app. Commits `24d4a14`, `4437f1f`,
+  `42791d6`, `26a35ab`, `8420bad` (ADR-0153). Tests: ui `routing_modes`
+  15; storage 31.
+  - Not verified: on screen; Tab order in Simple; English only.
+  - Owner: the default mode (Advanced now); the rest of section 6.
+- **6.5 and 6.6, monitoring.** Each input has a mode (Off, MonitorOnly,
+  MonitorAndOutput; routing format 5) from a Mon button on its strip;
+  feedback is refused. Nothing is heard: no device plays the Monitor
+  bus. Commits `5732ddb`, `1247c6f`, `04d5304`, `b4907db`, `f6e4446`,
+  `10a0b61`, `53b0ff3` (ADR-0154). Tests: audio `source_monitoring` 3;
+  ui `mixer` 84.
+  - Not verified: the app does not run `guard_monitoring`; no monitor
+    device choice.
+  - Owner: a headset microphone monitored on its own headset.
+- **6.1y, patchbay in the dock.** A Patchbay tab in the mixer dock, lit
+  from the meters, with groups, search, a node menu, link gain and the
+  viewport saved. Commits `db20f67`, `29f3f46`, `667099c`, `0e60a30`,
+  `e0bbc46`, `ad58984`, `a04977e` (ADR-0151). Tests: application
+  `audio_routing` 27; ui `mixer::` 83 (25 patchbay, 4 dock). Ticked by
+  the lead (`0cf7a60`).
+  - Not verified: the running app; a file-backed restart; a pan in the
+    last 500 ms before quitting is lost.
+
+#### Professional audio engine, round 4
+
+- **6.1u, a killed multitrack recording.** `killed_multitrack.rs` kills
+  a child process recording video with mono, stereo, 5.1 and 7.1 AAC
+  tracks (one starting late) through the real mux loop, writers and
+  journal; each repaired copy holds every track's first packets byte for
+  byte at their stamped times, in fMP4 and Matroska. Nothing needed
+  fixing. Commit `0423de9`. Tests: `killed_multitrack` 3 (seven runs);
+  recovery all passed. Ticked by the lead (`ac6ea24`).
+  - Not verified: whole fragments past the confirmed point never
+    occurred; channel order; Linux.
+- **6.1t, track details for editors.** Audio tracks in MP4, fMP4 and MOV
+  also carry their name in `udta/name`; MOV writes a `chan` box for mono
+  and stereo and a version 2 sound description above two channels, byte
+  for byte as FFmpeg 9.1 does.
+  `docs/architecture/multitrack-compatibility.md` lists what each
+  container writes, with check steps per application. Commits `65edf9c`,
+  `c42d83c`, `6395369`. Tests: muxing lib 116; `multitrack_layouts` 4
+  with ffprobe 9.1.
+  - Not verified: no editor or player opened; `openrecord-tests` not
+    re-run after the change.
+  - Owner: `OPENRECORD_KEEP_MEDIA=1` on `multitrack_layouts`, then the
+    document's steps in Resolve, Premiere and VLC; 6.1t waits for that.
+- **Processor meters.** Gain, balance and channel map nodes have meters
+  (`MeterTarget::Processor`, no allocation on the mixer thread), and the
+  patchbay lights the links leaving a processor. Commits `a618fce`,
+  `89ef9b4`, `55ab449`, `fd85c91`, `c90ac7f` (ADR-0170). Tests: audio
+  `processor_meters` (a gain of 0.5 reads -12.04 dBFS within 0.01 dB);
+  application lib 961; ui `mixer` 106.
+  - Not verified: a real window and engine; the full ui suite.
+- **6.1z and 6.1y, the dock follows the mode; patchbay menus.** The dock
+  shows its Patchbay tab in Advanced mode only and gives way to the
+  strips in Simple mode, keeping the viewport. Node, group, link and
+  background menus open by right click, Shift+F10 or the Menu key, each
+  entry one undo step, with bus, track and group colours kept in the
+  routing. In the app. Commits `c5be9ab`, `eb249a7`, `e0ca940`,
+  `d843bb4`, `2ad1c77`, `bad832b`, `b3a3182` (ADR-0169). Tests: ui lib
+  892 on an archive copy.
+  - Not verified: on screen; English only; inputs and processors have no
+    colour.
+  - Owner: the menus and the dock in both modes. The lane says 6.1y
+    still lacks tap and alignment controls; the lead had ticked it.
+- **Section 5 audio file source.** A WAV file set as a media file input
+  plays through the engine like a device (resampled to 48 kHz), looping
+  or silent at its end (routing format 7). No screen adds one, only
+  `audio-routing.json`; nothing restarts a file on a scene change; FLAC
+  and MP3 are not read. Commits `7a2465e`, `e680d67`, `32717c1`,
+  `1e81efd`, `7088d5c`, `3d81a4a`, `5897024`, `8c268f0` (ADR-0173).
+  Tests: audio `audio_file` 12 and `audio_file_rt` 3 (ten runs; 0
+  allocations in the pacer); storage 225.
+  - Not verified: listening on a real device; the settings status page
+    still calls file inputs silent.
+  - Owner: a listening check; whether an ended file restarts when loop
+    turns on; which scene event restarts a file.
+- **6.1v, benchmarks.** Two ignored benchmarks and
+  `docs/benchmarks/audio-tracks.md`: clicks land where each route's
+  chains put them; the threaded engine's median latency is about 38 to
+  39 ms, tails up to 138.8 ms under load; about 0.80 MB of heap per
+  tapped track; per track PCM 0.06 to 0.08 %, FLAC 0.81 to 0.93 % and
+  AAC 0.90 to 0.99 % of a core, each AAC encoder about 9 to 10 MB.
+  Commits `af9e937`, `cee4aad`, `22b9c67`, `7d405ef`, `7449b77`,
+  `3e4d6d0`, `8d76f18`, `46050ab`, `44d3799`. Tests: `bench_track_paths`
+  2, `bench_track_encoding` 1, plus one ignored each run in release.
+  - Not verified: real devices and MMCSS; an idle machine (90 to 97 %
+    load); Opus.
+  - Owner: a run on real devices on an idle machine.
+
+#### Not done in these rounds
+
+- Only the lead's ticks above; every other lane leaves its box open.
+- Not used by the app at the end of round 4: the stinger; blend modes,
+  filters and masks in the preview; the source inspector (not compiled);
+  the capability report; the video device menu; preview switches and
+  projectors; the upload warning and the relay; the virtual camera feed;
+  file splitting; the saved canvas set, and the profiles' canvas, frame
+  rate and audio; the sound codec check and the remux cancel at exit;
+  window keys after a restart; text in Record and Go Live; the low-space
+  valve on NVENC; per-strip monitoring (nothing plays the Monitor bus).
+- Proposed `TASK.md` sub-items left to the lead: 5.1b (collection menu),
+  5.4c (rotation knob, safe areas, canvas menus), 6.4b (sync offset),
+  11.7h (Audio page) and 11.7i (General, Advanced and Privacy).
+- ADR index rows not committed, as `docs/adr/README.md` held other
+  lanes' rows: 0166, 0169, 0173 and 0176 to 0180.
+- Twenty-nine proposed ADRs wait for the owner: 0118, 0119, 0139 to
+  0141, 0144, 0146, 0148, 0149, 0151 to 0156, 0163 to 0170, 0173 and
+  0176 to 0180. Amended: 0084, 0121, 0123, 0129, 0130, 0135 and 0153.
+  Reserved and not used: 0115 to 0117, 0120, 0142, 0143, 0145, 0147,
+  0150, 0171, 0172 and 0174.
+- Found, not fixed: the mixer strip overlaps, the rail keys that do
+  nothing on a focused canvas, a faint note in `audio_settings.rs`, file
+  inputs listed as silent.
+
 ### 2026-12-22 — Round 2 of the workflows: capture and GPU, media output, audio; main gets everything
 
 On 2026-12-22 `main` received the scene program branch and rounds 1
