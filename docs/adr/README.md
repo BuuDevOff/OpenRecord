@@ -186,6 +186,7 @@ supersede an earlier one; we never edit history.
 | [0244](0244-smart-flashback-and-smart-skip-selection.md) | Smart Flashback and Smart Skip chosen from the keyframe index | proposed |
 | [0245](0245-output-encoder-settings-and-rav1e-constant-bitrate.md) | Output encoder settings per backend, and a constant bitrate on rav1e | proposed |
 | [0247](0247-system-notifications-as-windows-toasts.md) | System notifications as Windows toasts | proposed |
+| [0249](0249-kept-language-and-recovery-page-controls.md) | The kept language choice and the Recovery page's controls | proposed |
 
 ## Writing a new ADR
 
