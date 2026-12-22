@@ -3,8 +3,10 @@
 //! General holds the one startup setting a port saves, the look for a
 //! newer version (the same preference as the Updates page), says what
 //! else happens at startup, and holds the switch of system notifications
-//! (ADR-0247). Advanced shows no control: no port saves a thread count,
-//! a GPU choice, a log level or a retention period. Privacy holds the
+//! (ADR-0247). Advanced holds the capability report, the settings backup
+//! and the adaptive resource policy (`adaptive.rs`, ADR-0266); no port
+//! saves a thread count, a GPU choice, a log level or a retention
+//! period. Privacy holds the
 //! telemetry consent, which sends nothing either way
 //! (`telemetry_consent.rs`, ADR-0265). Each says what is true
 //! of this build, following the adapters the composition root wired
