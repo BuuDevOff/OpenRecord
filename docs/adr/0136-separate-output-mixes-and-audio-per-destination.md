@@ -10,11 +10,12 @@
   output and its lanes), ADR-0071 (effect chains on any node), ADR-0075
   (sound on the program pipeline).
 - **Code:** `crates/domain/src/audio_routing/outputs.rs` (`Output`,
-  `OutputMix`, `Routes::outputs`, `Routes::destination_output`, the
-  separation check), `RoutingIssue::MonitorFeedsOutput` in
+  `OutputMix`, `Routes::outputs`, `Routes::destination_output`,
+  `separation_issues`), `RoutingIssue::MonitorFeedsOutput` in
   `crates/domain/src/audio_routing/validate.rs`;
   `crates/application/src/services/audio_plan/outputs.rs`
-  (`output_taps`, `StreamAudio`, `add_stream_outputs`);
+  (`output_taps`, `StreamAudio`, `add_stream_outputs`,
+  `StreamAudio::audio_selection`);
   `crates/application/src/services/streaming/audio.rs`
   (`AudioSelection`, the lane's renumbering),
   `StreamingService::start_routed`.
@@ -52,12 +53,19 @@ own, or the streaming mix.
 
 ### 2. Monitoring stays apart
 
-`validate` reports `MonitorFeedsOutput { bus, output }` for each Monitor
-bus that feeds, directly or through other nodes, a recorded track, the
-streaming mix, the VOD track or a destination mix. A Monitor bus may
-hear anything. A custom destination mix reads inputs only, which nothing
-feeds, so it can never hear a Monitor bus. With this rule, solo, the
-monitor's fader, mute and effects can change nothing but monitoring.
+`separation_issues` reports `MonitorFeedsOutput { bus, output }` for
+each Monitor bus that feeds, directly or through other nodes, a recorded
+track, the streaming mix, the VOD track or a destination mix. A Monitor
+bus may hear anything. A custom destination mix reads inputs only, which
+nothing feeds, so it can never hear a Monitor bus. With this rule, solo,
+the monitor's fader, mute and effects can change nothing but monitoring.
+
+The rule is checked apart from `validate`, as `encoding_issues` is
+(ADR-0081). A routing file that fails `validate` is set aside as corrupt
+when it loads, so a rule inside `validate` would discard a saved routing
+that breaks it; this one is meant for the editor to refuse the edit that
+would break it, while a saved routing that already does still loads and
+runs.
 
 ### 3. One tap per mix, and the stream's tracks
 
@@ -100,15 +108,21 @@ audio track.
 ## Consequences
 
 - A routing that sends a Monitor bus into anything that leaves the
-  program is refused with the bus and the output named. A saved routing
-  that does so is no longer valid.
+  program can be refused with the bus and the output named; a saved
+  routing that does so still loads.
 - Each destination can stream a mix of its own with the VOD track
   beside it, through any transport that carries two audio tracks.
 - Each extra mix costs an engine tap and an AAC encoder while the
-  pipeline runs; the engine has room for 16 taps.
+  pipeline runs. `add_stream_outputs` keeps a plan within the 32 tracks
+  of ADR-0022, but the engine opens 16 taps by default
+  (`AudioEngineConfig::max_taps`): a plan past that fails to open its
+  taps and the pipeline starts without sound, as ADR-0075 does for any
+  audio that does not open.
 
 ### Not done yet
 
+- `AudioRoutingService` does not yet refuse an edit that
+  `separation_issues` reports, and no screen shows it.
 - The program pipeline (`ProgramAudio`, the fan-out) still streams one
   track: it does not yet encode the tracks of `StreamAudio` nor push
   them under their stream indices, and Go Live does not yet call
@@ -123,8 +137,9 @@ audio track.
 
 - `crates/domain/src/audio_routing/outputs.rs`: the outputs of a routing
   with every kind; a Monitor bus feeding a recorded and VOD track and a
-  destination through an Aux bus is refused for each, and as the
-  streaming mix; a custom destination mix never hears one.
+  destination through an Aux bus is reported for each, and as the
+  streaming mix, while the routing still validates; a custom destination
+  mix never hears one.
 - `crates/application/src/services/audio_plan/outputs.rs`: the tap of
   every output; five destinations over a stream of five tracks (the
   Master bus, a custom mix, an Aux bus, two recorded tracks), each mix
@@ -136,7 +151,11 @@ audio track.
   (bitrates 96 and 128, and 160 and 128 kbit/s) and receive their own
   mix as track 0 and the VOD track as track 1; over a transport that
   carries one track each receives its own mix alone; a selection of a
-  missing track is refused before any connection.
+  missing track is refused before any connection; from a routing
+  document through `add_stream_outputs` and `audio_selection` to the
+  lanes, a destination with its own mix, one following a track and one
+  with none each receive their own mix as track 0 and the VOD track as
+  track 1.
 - `crates/audio/tests/output_mixes.rs`, through the offline engine over
   simulated devices: one routing with monitoring, six recorded tracks,
   the streaming mix, a VOD track and two destination mixes. Each of the
