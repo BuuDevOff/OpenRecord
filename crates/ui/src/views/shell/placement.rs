@@ -256,9 +256,6 @@ fn screens(cx: &App) -> Vec<(DisplayId, Screen)> {
         .collect()
 }
 
-// `app::run` opens the window with it (ADR-0206); until that line is
-// there, only the tests call it.
-#[allow(dead_code)]
 /// Where the main window opens, from the placement saved at the last run
 /// and the displays there are now; `None` when nothing was saved, it
 /// could not be read or there is no display, and the window opens where

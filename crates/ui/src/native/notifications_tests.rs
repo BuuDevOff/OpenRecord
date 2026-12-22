@@ -129,12 +129,18 @@ struct Host {
 }
 
 impl Render for Host {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let palette = crate::theme::ThemeSettings::default().palette();
+        let notifications = self.notifications.clone();
         div()
             .relative()
             .size_full()
-            .child(centre_button(&self.notifications, &palette, cx))
+            .on_key_down(move |event, window, cx| {
+                if on_shortcut(&notifications, event, window, cx) {
+                    cx.stop_propagation();
+                }
+            })
+            .child(centre_button(&self.notifications, &palette, window, cx))
             .child(self.notifications.clone())
     }
 }
@@ -254,4 +260,72 @@ fn what_another_thread_posts_reaches_the_window() {
 fn without_the_window_s_notifications_a_post_does_nothing() {
     let app = TestAppContext::single();
     app.update(|cx| post(note("Replay saved"), cx));
+}
+
+/// Press and release `key`, as a person does: GPUI clicks a focused
+/// button on the key up.
+fn press(cx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = gpui::Keystroke::parse(key).expect("a key name");
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    frame(cx);
+}
+
+#[test]
+fn the_shortcut_opens_the_centre_and_escape_closes_it() {
+    let (mut cx, notifications) = open(None);
+    cx.update(|_, cx| {
+        post(
+            Notification::new(NotificationTone::Failure, "Could not save the replay.")
+                .with_details("the disk is full"),
+            cx,
+        );
+    });
+    frame(&mut cx);
+    let focused = |cx: &mut VisualTestContext, handle: &gpui::FocusHandle| {
+        cx.update(|window, _| handle.is_focused(window))
+    };
+    // Somewhere in the window: the toast's first button.
+    cx.update(Window::focus_next);
+    frame(&mut cx);
+    press(&mut cx, SHORTCUT);
+    assert!(notifications.read_with(&cx, |n, _| n.is_open()));
+    let close = notifications.read_with(&cx, |n, _| n.close_stop.clone());
+    assert!(focused(&mut cx, &close), "on Close");
+    assert!(cx.debug_bounds("focus-ring").is_some(), "the ring shows it");
+
+    // Tab walks on to the notification's Copy details; Enter copies.
+    let copy = notifications.read_with(&cx, |n, _| n.card_stops[0].copy.clone());
+    for _ in 0..4 {
+        if focused(&mut cx, &copy) {
+            break;
+        }
+        press(&mut cx, "tab");
+    }
+    assert!(focused(&mut cx, &copy), "on Copy details");
+    press(&mut cx, "enter");
+    let held = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(held.as_deref(), Some("the disk is full"));
+
+    // Escape closes the panel and gives the focus to the centre's button.
+    press(&mut cx, "escape");
+    assert!(!notifications.read_with(&cx, |n, _| n.is_open()));
+    let bell = notifications.read_with(&cx, |n, _| n.bell.clone());
+    assert!(focused(&mut cx, &bell), "on the button");
+    // The shortcut again opens it; once more closes it.
+    press(&mut cx, SHORTCUT);
+    assert!(notifications.read_with(&cx, |n, _| n.is_open()));
+    press(&mut cx, SHORTCUT);
+    assert!(!notifications.read_with(&cx, |n, _| n.is_open()));
+}
+
+#[test]
+fn every_stop_of_the_notifications_is_offered_to_the_views() {
+    let (cx, notifications) = open(None);
+    let stops = notifications.read_with(&cx, |n, _| n.focus_stops().count());
+    assert_eq!(stops, 3 + 2 * (MAX_TOASTS + CAPACITY));
 }

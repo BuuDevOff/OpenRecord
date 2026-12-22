@@ -19,11 +19,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, App, Context, Entity, Global, Render, Role, SharedString, Task, Window,
+    div, prelude::*, App, Context, Entity, FocusHandle, Global, KeyDownEvent, Render, Role,
+    SharedString, Stateful, Task, Window,
 };
 
 use super::clipboard::copy_text;
-use crate::components::{button, glass_panel, icon, icon_button, ButtonKind, IconName};
+use crate::components::{button, focus_ring, glass_panel, icon, icon_button, ButtonKind, IconName};
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -37,6 +38,22 @@ pub(crate) const TOAST_FOR: Duration = Duration::from_secs(6);
 pub(crate) const FAILURE_TOAST_FOR: Duration = Duration::from_secs(12);
 /// How often the centre takes what other threads posted.
 pub(crate) const INBOX_PERIOD: Duration = Duration::from_millis(500);
+/// The shortcut that opens and closes the notification centre, in GPUI
+/// syntax: Ctrl+Shift+N (Cmd+Shift+N on macOS). The centre's button is
+/// not a Tab stop of its own, so that the title bar keeps its one stop;
+/// the shortcut is the keyboard's way in, and the panel's buttons are
+/// Tab stops while it is open.
+pub(crate) const SHORTCUT: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-n"
+} else {
+    "ctrl-shift-n"
+};
+/// [`SHORTCUT`] as the user reads it.
+pub(crate) const SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") {
+    "Cmd+Shift+N"
+} else {
+    "Ctrl+Shift+N"
+};
 /// The longest details kept for Copy details, in bytes.
 const MAX_DETAILS: usize = 4_096;
 
@@ -255,6 +272,23 @@ pub(crate) struct Notifications {
     expiry: Option<Task<()>>,
     /// Empties the inbox now and then.
     _inbox: Option<Task<()>>,
+    /// The Tab stops: the centre's button, the panel's Close and Clear
+    /// all, and each card's Copy details and Dismiss or Hide, by the
+    /// card's place (toasts, then the panel's list). Made once, so that
+    /// the views that keep the focus to themselves can be told about
+    /// every one ([`Notifications::tab_stops`]).
+    pub(crate) bell: FocusHandle,
+    pub(crate) close_stop: FocusHandle,
+    clear_stop: FocusHandle,
+    toast_stops: Vec<CardStops>,
+    card_stops: Vec<CardStops>,
+}
+
+/// A card's Tab stops: Copy details, then Dismiss or Hide.
+#[derive(Clone)]
+pub(crate) struct CardStops {
+    pub copy: FocusHandle,
+    pub close: FocusHandle,
 }
 
 /// The window's notifications, for [`post`].
@@ -284,12 +318,37 @@ impl Notifications {
                 }
             })
         });
+        let stop = || cx.focus_handle().tab_stop(true);
+        let card = || CardStops {
+            copy: stop(),
+            close: stop(),
+        };
         Self {
             centre: Centre::default(),
             open: false,
             expiry: None,
             _inbox: poll,
+            bell: cx.focus_handle(),
+            close_stop: stop(),
+            clear_stop: stop(),
+            toast_stops: (0..MAX_TOASTS).map(|_| card()).collect(),
+            card_stops: (0..CAPACITY).map(|_| card()).collect(),
         }
+    }
+
+    /// Every handle the notifications move the focus to (the button and
+    /// the Tab stops of the panel and the toasts), for a view that takes
+    /// the focus back when it is elsewhere.
+    pub(crate) fn focus_stops(&self) -> impl Iterator<Item = FocusHandle> + '_ {
+        [&self.bell, &self.close_stop, &self.clear_stop]
+            .into_iter()
+            .chain(
+                self.toast_stops
+                    .iter()
+                    .chain(&self.card_stops)
+                    .flat_map(|stops| [&stops.copy, &stops.close]),
+            )
+            .cloned()
     }
 
     /// The notifications kept.
@@ -317,32 +376,39 @@ impl Notifications {
         id
     }
 
-    /// Open or close the centre's panel; opening it sees everything.
-    pub(crate) fn toggle(&mut self, cx: &mut Context<'_, Self>) {
-        self.open = !self.open;
+    /// Open or close the centre's panel; opening it sees everything and
+    /// takes the focus to its Close, so that the keyboard is in it.
+    pub(crate) fn toggle(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.open {
-            self.centre.see_all();
+            self.close(window, cx);
+            return;
         }
+        self.open = true;
+        self.centre.see_all();
+        self.close_stop.focus(window, cx);
         cx.notify();
     }
 
-    /// Close the centre's panel.
-    pub(crate) fn close(&mut self, cx: &mut Context<'_, Self>) {
+    /// Close the centre's panel and give the focus back to its button.
+    pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.open {
             self.open = false;
+            self.bell.focus(window, cx);
             cx.notify();
         }
     }
 
-    /// Remove notification `id`.
-    pub(crate) fn dismiss(&mut self, id: u64, cx: &mut Context<'_, Self>) {
+    /// Remove notification `id`; the focus goes to the panel's Close.
+    pub(crate) fn dismiss(&mut self, id: u64, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.centre.dismiss(id);
+        self.close_stop.focus(window, cx);
         cx.notify();
     }
 
-    /// Remove every notification.
-    pub(crate) fn clear(&mut self, cx: &mut Context<'_, Self>) {
+    /// Remove every notification; the focus goes to the panel's Close.
+    pub(crate) fn clear(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.centre.clear();
+        self.close_stop.focus(window, cx);
         cx.notify();
     }
 
@@ -396,6 +462,7 @@ pub(crate) fn post(notification: Notification, cx: &mut App) {
 pub(crate) fn centre_button(
     notifications: &Entity<Notifications>,
     palette: &Palette,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
     let state = notifications.read(cx);
@@ -405,16 +472,26 @@ pub(crate) fn centre_button(
         1 => "Notifications, 1 new".into(),
         n => format!("Notifications, {n} new").into(),
     };
+    let description: SharedString =
+        format!("Opens the notifications of background events. {SHORTCUT_LABEL}.").into();
     let entity = notifications.clone();
     div()
         .relative()
         .flex_none()
         .child(
-            icon_button("notifications", IconName::Info, state.open, palette)
-                .aria_label(label)
-                .debug_selector(|| "notifications".to_owned())
-                .occlude()
-                .on_click(move |_, _, cx| entity.update(cx, Notifications::toggle)),
+            reachable(
+                icon_button("notifications", IconName::Info, state.open, palette)
+                    .aria_label(label)
+                    .aria_description(description)
+                    .debug_selector(|| "notifications".to_owned())
+                    .occlude(),
+                &state.bell,
+                palette,
+                window,
+            )
+            .on_click(move |_, window, cx| {
+                entity.update(cx, |notifications, cx| notifications.toggle(window, cx));
+            }),
         )
         .when(unseen > 0, |this| {
             this.child(
@@ -441,6 +518,56 @@ pub(crate) fn centre_button(
         })
 }
 
+/// Open or close the centre of `notifications` when `event` is
+/// [`SHORTCUT`]. Returns whether it was. Called by the window's root view.
+pub(crate) fn on_shortcut(
+    notifications: &Entity<Notifications>,
+    event: &KeyDownEvent,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Ok(wanted) = gpui::Keystroke::parse(SHORTCUT) else {
+        return false;
+    };
+    let keystroke = &event.keystroke;
+    if keystroke.modifiers != wanted.modifiers || !keystroke.key.eq_ignore_ascii_case(&wanted.key) {
+        return false;
+    }
+    notifications.update(cx, |notifications, cx| notifications.toggle(window, cx));
+    true
+}
+
+/// Move the focus on with Tab and back with Shift+Tab, as the tab bar
+/// does: the notifications sit outside the views that move it.
+fn tab_moves(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    let keystroke = &event.keystroke;
+    let modifiers = keystroke.modifiers;
+    if keystroke.key == "tab" && !(modifiers.control || modifiers.alt || modifiers.platform) {
+        cx.stop_propagation();
+        if modifiers.shift {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+    }
+}
+
+/// `element` as a Tab stop on `focus`, ringed while the keyboard is on
+/// it.
+fn reachable(
+    element: Stateful<gpui::Div>,
+    focus: &FocusHandle,
+    palette: &Palette,
+    window: &Window,
+) -> Stateful<gpui::Div> {
+    let element = element.relative().track_focus(focus).on_key_down(tab_moves);
+    if focus.is_focused(window) && window.last_input_was_keyboard() {
+        element.child(focus_ring(radius::SM, 1.0, palette))
+    } else {
+        element
+    }
+}
+
 fn tone_icon(tone: NotificationTone) -> IconName {
     match tone {
         NotificationTone::Done => IconName::Check,
@@ -453,7 +580,9 @@ fn tone_icon(tone: NotificationTone) -> IconName {
 fn card(
     posted: &Posted,
     toast: bool,
+    stops: &CardStops,
     palette: &Palette,
+    window: &Window,
     cx: &mut Context<'_, Notifications>,
 ) -> impl IntoElement {
     let id = posted.id;
@@ -464,19 +593,24 @@ fn card(
         NotificationTone::Failure => palette.error_text,
     };
     let close_label: SharedString = if toast { "Hide" } else { "Dismiss" }.into();
-    let close = icon_button(
-        (if toast { "toast-close" } else { "note-dismiss" }, id),
-        IconName::Close,
-        false,
+    let close = reachable(
+        icon_button(
+            (if toast { "toast-close" } else { "note-dismiss" }, id),
+            IconName::Close,
+            false,
+            palette,
+        )
+        .aria_label(close_label)
+        .debug_selector(move || if toast { "toast-close" } else { "note-dismiss" }.to_owned()),
+        &stops.close,
         palette,
+        window,
     )
-    .aria_label(close_label)
-    .debug_selector(move || if toast { "toast-close" } else { "note-dismiss" }.to_owned())
-    .on_click(cx.listener(move |this, _, _, cx| {
+    .on_click(cx.listener(move |this, _, window, cx| {
         if toast {
             this.close_toast(id, cx);
         } else {
-            this.dismiss(id, cx);
+            this.dismiss(id, window, cx);
         }
     }));
     let copy = posted.notification.details.as_ref().map(|_| {
@@ -485,14 +619,19 @@ fn card(
         } else {
             "Copy details"
         };
-        button(
-            (if toast { "toast-copy" } else { "note-copy" }, id),
-            label,
-            ButtonKind::Quiet,
-            false,
+        reachable(
+            button(
+                (if toast { "toast-copy" } else { "note-copy" }, id),
+                label,
+                ButtonKind::Quiet,
+                false,
+                palette,
+            )
+            .debug_selector(move || if toast { "toast-copy" } else { "note-copy" }.to_owned()),
+            &stops.copy,
             palette,
+            window,
         )
-        .debug_selector(move || if toast { "toast-copy" } else { "note-copy" }.to_owned())
         .on_click(cx.listener(move |this, _, _, cx| this.copy_details(id, cx)))
     });
     div()
@@ -530,8 +669,103 @@ fn card(
         .child(close)
 }
 
+impl Notifications {
+    /// The centre's panel: its header with Clear all and Close, then
+    /// every notification kept, newest first.
+    fn panel(
+        &mut self,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<gpui::Div> {
+        let posted: Vec<Posted> = self.centre.all().cloned().collect();
+        let mut cards = Vec::with_capacity(posted.len());
+        for (posted, stops) in posted.iter().zip(self.card_stops.clone()) {
+            let card = card(posted, false, &stops, palette, window, cx);
+            cards.push(card.into_any_element());
+        }
+        let empty = cards.is_empty();
+        glass_panel(palette)
+            .id("notification-centre")
+            .debug_selector(|| "notification-centre".to_owned())
+            .role(Role::Dialog)
+            .aria_label("Notifications")
+            .occlude()
+            // Escape anywhere in the panel closes it.
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .absolute()
+            .top(px(spacing::S))
+            .right(px(spacing::L))
+            .w(px(360.0))
+            .max_h(px(480.0))
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_size(px(font_size::TITLE)).child("Notifications"))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(spacing::XS))
+                            .when(!empty, |this| {
+                                this.child(
+                                    reachable(
+                                        button(
+                                            "notifications-clear",
+                                            "Clear all",
+                                            ButtonKind::Quiet,
+                                            false,
+                                            palette,
+                                        ),
+                                        &self.clear_stop,
+                                        palette,
+                                        window,
+                                    )
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.clear(window, cx);
+                                    })),
+                                )
+                            })
+                            .child(
+                                reachable(
+                                    icon_button(
+                                        "notifications-close",
+                                        IconName::Close,
+                                        false,
+                                        palette,
+                                    )
+                                    .aria_label("Close notifications")
+                                    .debug_selector(|| "notifications-close".to_owned()),
+                                    &self.close_stop,
+                                    palette,
+                                    window,
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.close(window, cx);
+                                })),
+                            ),
+                    ),
+            )
+            .when(empty, |this| {
+                this.child(
+                    div()
+                        .text_color(palette.text_muted)
+                        .child("Nothing new. What happens in the background shows here."),
+                )
+            })
+            .children(cards)
+    }
+}
+
 impl Render for Notifications {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let palette = cx.try_global::<Appearance>().map_or_else(
             || crate::theme::ThemeSettings::default().palette(),
             |appearance| appearance.settings.palette(),
@@ -544,72 +778,12 @@ impl Render for Notifications {
         } else {
             self.centre.toasts(now).into_iter().cloned().collect()
         };
-        let toast_cards: Vec<_> = toasts
-            .iter()
-            .map(|posted| card(posted, true, &palette, cx).into_any_element())
-            .collect();
-        let panel = self.open.then(|| {
-            let posted: Vec<Posted> = self.centre.all().cloned().collect();
-            let cards: Vec<_> = posted
-                .iter()
-                .map(|posted| card(posted, false, &palette, cx).into_any_element())
-                .collect();
-            let empty = cards.is_empty();
-            glass_panel(&palette)
-                .id("notification-centre")
-                .debug_selector(|| "notification-centre".to_owned())
-                .role(Role::Dialog)
-                .aria_label("Notifications")
-                .occlude()
-                .absolute()
-                .top(px(spacing::S))
-                .right(px(spacing::L))
-                .w(px(360.0))
-                .max_h(px(480.0))
-                .overflow_y_scroll()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(div().text_size(px(font_size::TITLE)).child("Notifications"))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(spacing::XS))
-                                .when(!empty, |this| {
-                                    this.child(
-                                        button(
-                                            "notifications-clear",
-                                            "Clear all",
-                                            ButtonKind::Quiet,
-                                            false,
-                                            &palette,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
-                                    )
-                                })
-                                .child(
-                                    icon_button(
-                                        "notifications-close",
-                                        IconName::Close,
-                                        false,
-                                        &palette,
-                                    )
-                                    .aria_label("Close notifications")
-                                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-                                ),
-                        ),
-                )
-                .when(empty, |this| {
-                    this.child(
-                        div()
-                            .text_color(palette.text_muted)
-                            .child("Nothing new. What happens in the background shows here."),
-                    )
-                })
-                .children(cards)
-        });
+        let mut toast_cards = Vec::with_capacity(toasts.len());
+        for (posted, stops) in toasts.iter().zip(self.toast_stops.clone()) {
+            let card = card(posted, true, &stops, &palette, window, cx);
+            toast_cards.push(card.into_any_element());
+        }
+        let panel = self.open.then(|| self.panel(&palette, window, cx));
         div()
             .absolute()
             .inset_0()

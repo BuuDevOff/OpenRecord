@@ -18,7 +18,7 @@ use super::update::{UpdateHandle, UpdateView};
 use super::{marketplace, ProductionView, SettingsView};
 use crate::backdrop;
 use crate::components::{motion, tab_bar, OnChange};
-use crate::native::notifications::{centre_button, Notifications};
+use crate::native::notifications::{centre_button, on_shortcut, Notifications};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Contrast, ThemeSettings};
 use crate::tokens::{font_size, px, spacing};
@@ -213,6 +213,14 @@ impl Shell {
             .try_global::<UiServices>()
             .and_then(|services| services.notifications.clone());
         let notifications = cx.new(|cx| Notifications::new(inbox, cx));
+        // The notifications' buttons sit outside Production, which would
+        // otherwise take the focus back from them.
+        let stops: Vec<_> = notifications.read(cx).focus_stops().collect();
+        production.update(cx, |production, _| {
+            for stop in stops {
+                production.keep_focus_on(stop);
+            }
+        });
         let placement = placement::Keeper::new(cx);
         let shell = cx.weak_entity();
         Self {
@@ -233,6 +241,20 @@ impl Shell {
             resize_animation,
             settle: motion::ResizeSettle::default(),
         }
+    }
+
+    /// Where the main window opens (ADR-0206): the bounds and the display
+    /// of the placement saved at the last run, fitted to the displays
+    /// there are now, at least `min_width` by `min_height` where there is
+    /// room. `None` when nothing was saved or there is no display: the
+    /// window then opens where it opens by default. Pass the display
+    /// with the bounds in the window's options.
+    pub fn restored_window(
+        min_width: f32,
+        min_height: f32,
+        cx: &App,
+    ) -> Option<(gpui::WindowBounds, gpui::DisplayId)> {
+        placement::restored_window(min_width, min_height, cx)
     }
 
     /// Current appearance settings.
@@ -494,7 +516,7 @@ impl Render for Shell {
             .child(title_bar(
                 &self.logo,
                 tabs,
-                centre_button(&self.notifications, &palette, cx),
+                centre_button(&self.notifications, &palette, window, cx),
                 &palette,
                 window,
                 cx,
@@ -535,8 +557,16 @@ impl Render for Shell {
         // otherwise show the desktop through pixels the app does not paint.
         let margin = (self.settings.background_appearance() == WindowBackgroundAppearance::Opaque)
             .then_some(palette.window);
+        let notifications = self.notifications.clone();
         div()
             .size_full()
+            // Ctrl+Shift+N (Cmd+Shift+N on macOS) opens and closes the
+            // notification centre from anywhere in the window (ADR-0206).
+            .on_key_down(move |event, window, cx| {
+                if on_shortcut(&notifications, event, window, cx) {
+                    cx.stop_propagation();
+                }
+            })
             .when_some(margin, Styled::bg)
             .px(viewport.width * ((1.0 - scale) / 2.0))
             .py(viewport.height * ((1.0 - scale) / 2.0))
