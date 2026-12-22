@@ -129,6 +129,13 @@ pub struct Target {
 }
 
 impl Target {
+    /// The target written `<os>-<arch>` in a manifest, such as
+    /// `windows-x86_64`.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        wire::target_from(text)
+    }
+
     /// The target this build runs on, if a manifest can name it.
     #[must_use]
     pub const fn current() -> Option<Self> {

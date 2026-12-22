@@ -78,12 +78,13 @@ budget in range.
 
 **Versioning.** Two numbers version a plugin's contract with the host:
 
-- the manifest's `version` (the file format): format 1 is frozen; a new
-  field or capability raises it, and an older build refuses a newer
-  manifest as such rather than ignoring what it cannot check;
+- the manifest's `version` (the file format): formats 1 and 2 are
+  frozen; a new field or capability raises it, and an older build refuses
+  a newer manifest as such rather than ignoring what it cannot check.
+  Format 2 adds the capability `stream-output` and nothing else;
 - `host_api`, read as a compatible range (`0.1.0` means from 0.1.0 up to
   0.2.0 excluded; `1.2.0` up to 2.0.0 excluded). This build offers host
-  API **0.1.0** (`HOST_API_VERSION`). Protocol 1 is part of host API 0.1.
+  API **0.1.1** (`HOST_API_VERSION`). Protocol 1 is part of host API 0.1.
 
 ## 3. Capabilities and the permission prompt
 
@@ -107,6 +108,7 @@ asked for and nothing more, even when a grant is larger
 | `audio-source` | elevated | process | `audio_source` | Provide an audio source |
 | `audio-effect` | elevated | process | `audio_effect` | Process the sound of an audio track |
 | `video-filter` | elevated | process | `video_filter` | Process the video of a source |
+| `stream-output` (manifest format 2) | elevated | process | `stream_output` | Receive your live stream, picture and sound, and send it elsewhere |
 
 Network access is deliberately absent from host API 0.1 (ADR-0064) — for
 a component. A process plugin can open sockets whatever it is granted;
@@ -180,22 +182,31 @@ key can later name a file.
 
 **Versioning of the protocol.** `protocol` in `hello` and `welcome` must
 be equal: a plugin speaking another version is stopped at the
-handshake. Adding a message or a call is a new protocol version and a
-new host API minor version; a plugin built for host API 0.1 keeps
-speaking protocol 1, which a later host may keep offering for a stated
-period.
+handshake. A message or a call added is a new host API version, and is
+sent only to a plugin whose manifest needs that version; a message that
+changes is a new protocol version (ADR-0306). A plugin built for host API
+0.1.0 runs on a host that offers 0.1.1.
 
 **The plugin side.** `write_frame` and `read_frame` with the message
 types are the whole kit a Rust plugin needs; the example plugin
 (`crates/plugins/src/bin/example_plugin.rs`) is 130 lines with its
 failure modes. `sdk::PluginSession` wraps them for Rust plugins, and
-four example plugins use it (ADR-0233, the SDK guide). A crate for
-plugins apart from the host's, and templates tested in other languages,
-are not built.
+the four templates of `templates/plugins/` use it: the workspace builds,
+packages and runs them in its tests (the SDK guide). A crate for plugins
+apart from the host's, and templates in other languages, are not built.
 
-**Frames and samples** do not go through these pipes: ADR-0064's shared
-memory rings carry them, with the audio thread never waiting for a
-plugin. Not built.
+**Pictures, sound and streams** *(built, ADR-0306)*. Since host API
+0.1.1 a message with a `bytes` field is followed by that many raw bytes
+on the same pipe, their size checked before one is read. The host asks
+for a picture (`draw-frame`, answered with `video-frame` or `no-frame`)
+or hands over a block of sound (`process-audio`, answered with
+`audio-block`), and a plugin that sends one unasked is stopped. The call
+`show-text` gives a widget's text, which Open Record draws. A plugin that
+holds `stream-output` receives the encoded stream (`stream-start`,
+`packet`, `stream-end`). `media::PluginMedia` is the host's side, shared
+by the supervisor, the reader thread and whoever uses the plugin. The
+shared memory rings of ADR-0064 are not built: they would carry larger
+pictures faster behind the same interface.
 
 ## 5. Running a plugin: the supervisor *(built)*
 
@@ -355,6 +366,12 @@ installer and its compile time were not checked. A smaller interpreter
 - *Meanwhile,* a control-plane plugin can ship as a process plugin with
   the same capabilities. It then gets the process prompt and its
   "runs with your rights" warning, because it is not sandboxed.
+
+- *What a process costs, measured* (ADR-0306): a 1920 x 1080 picture
+  asked for and received in 5.7 ms, 480 stereo samples processed and
+  returned in 0.29 ms, both medians in an unoptimised build on a busy
+  computer. A process is fast enough for the media plugins of host API
+  0.1.
 
 **Not verified:** anything measured about a runtime (start time, call
 cost, memory, binary size); whether the wasmtime API lists a

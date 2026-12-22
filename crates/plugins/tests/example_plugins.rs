@@ -1,21 +1,25 @@
-//! The example plugins of `docs/guide/plugin-sdk.md` (`TASK.md` 12.5),
-//! end to end: each binary is packaged and signed as a publisher would,
+//! The plugin templates of `docs/guide/plugin-sdk.md` (`TASK.md` 12.5),
+//! end to end: each is built from `templates/plugins`, packaged and signed
+//! as its author would,
 //! reviewed, installed and enabled by the package host, and run under its
-//! supervisor until it has made its calls over protocol 1.
+//! supervisor while the test uses it as Open Record does (ADR-0306): it
+//! asks the source for pictures, reads the widget's text, has the effect
+//! process sound and hands the destination a stream.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use openrecord_application::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
 use openrecord_application::ports::plugin_host::{PluginHostPort, PluginStatus, SignatureState};
-use openrecord_domain::plugin::{
-    Capability, PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
-};
-use openrecord_plugins::compatibility::HOST_API_VERSION;
+use openrecord_domain::plugin::{Capability, PluginId};
+use openrecord_media_core::{Timestamp, VideoFrame};
 use openrecord_plugins::host::{HostConfig, PackageHost};
-use openrecord_plugins::manifest::{encode, Entry, PackageFile, PackagePath, Target};
-use openrecord_plugins::package::write_package;
+use openrecord_plugins::manifest::Target;
+use openrecord_plugins::media::{PluginMedia, Shown};
+use openrecord_plugins::pack::pack;
+use openrecord_plugins::protocol::media::{StreamAudio, StreamVideo};
 use openrecord_plugins::protocol::{Call, Outcome};
-use openrecord_plugins::signature::SigningKey;
+use openrecord_plugins::signature::{PublicKey, SigningKey};
 use openrecord_plugins::supervisor::CallHandler;
 use openrecord_plugins::trust::{Publisher, TrustStore};
 
@@ -25,7 +29,6 @@ const PATIENCE: Duration = Duration::from_secs(60);
 #[derive(Debug, Default)]
 struct Recorder {
     calls: Vec<Call>,
-    logs: usize,
 }
 
 impl CallHandler for Recorder {
@@ -34,9 +37,7 @@ impl CallHandler for Recorder {
         Outcome::Done
     }
 
-    fn log(&mut self, _plugin: &PluginId, _text: &str) {
-        self.logs += 1;
-    }
+    fn log(&mut self, _plugin: &PluginId, _text: &str) {}
 }
 
 impl Recorder {
@@ -68,66 +69,58 @@ fn folder(name: &str) -> PathBuf {
     path
 }
 
-/// Package `program` as the plugin `id` with `capabilities`, sign it,
-/// then review, install and enable it, and poll it until `done` holds.
-fn run_example(
-    name: &str,
-    program: &str,
-    id: &str,
-    capabilities: &[Capability],
-    done: impl Fn(&Recorder) -> bool,
-) -> Recorder {
-    let root = folder(name);
-    let entry_name = if cfg!(windows) {
-        format!("bin/{name}.exe")
-    } else {
-        format!("bin/{name}")
-    };
-    let binary = std::fs::read(program).unwrap();
-    let manifest = PluginManifest {
-        id: PluginId::parse(id).unwrap(),
-        name: format!("Example {name}"),
-        version: PluginVersion::new(1, 0, 0),
-        publisher: "Open Record examples".into(),
-        license: "MIT OR Apache-2.0".into(),
-        kind: PluginKind::MediaProcess,
-        host_api: VersionRange::compatible_with(HOST_API_VERSION),
-        capabilities: capabilities.to_vec(),
-        limits: PluginLimits::DEFAULT,
-    };
-    let bytes = encode(
-        &manifest,
-        &Entry::PerTarget(vec![(
-            Target::current().unwrap(),
-            PackagePath::parse(&entry_name).unwrap(),
-        )]),
-        &[PackageFile::of(&entry_name, &binary).unwrap()],
-    );
-    let package = write_package(
-        &root.join("package"),
-        &bytes,
-        &[(&entry_name, &binary)],
-        Some(&publisher()),
-    )
-    .unwrap();
-    let trust = TrustStore::new(
+/// The description of a template, `templates/plugins/<name>/plugin.json`.
+fn description(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../templates/plugins")
+        .join(name)
+        .join("plugin.json")
+}
+
+/// Trust what `key` signs for the examples' identifiers.
+fn trusting(key: PublicKey) -> TrustStore {
+    TrustStore::new(
         None,
         vec![Publisher {
             name: "Open Record examples".into(),
-            key: publisher().public_key(),
+            key,
             id_prefix: Some("org.openrecord.example.".into()),
         }],
     )
+    .unwrap()
+}
+
+/// Package the template `name`, built as `program`, and sign it, then
+/// review, install and enable it, and poll it, handing `use_it` the
+/// plugin's media and its data folder each time it runs, until it is done.
+fn run_example(
+    name: &str,
+    program: &str,
+    mut use_it: impl FnMut(&Recorder, &PluginMedia, &Path) -> bool,
+) -> Recorder {
+    let root = folder(name);
+    let package = pack(
+        &description(name),
+        &[(Target::current().unwrap(), PathBuf::from(program))],
+        &root.join("package"),
+        &publisher(),
+    )
     .unwrap();
-    let host = PackageHost::open(HostConfig::new(root.join("data"), trust)).unwrap();
+    let host = PackageHost::open(HostConfig::new(
+        root.join("data"),
+        trusting(publisher().public_key()),
+    ))
+    .unwrap();
     let review = host.review(&package).unwrap();
     assert_eq!(review.signature, SignatureState::TrustedKey);
-    assert_eq!(review.manifest, manifest);
-    let plugin_id = manifest.id.clone();
-    let installed = host.install(review, capabilities).unwrap();
+    let plugin_id = review.manifest.id.clone();
+    let capabilities = review.manifest.capabilities.clone();
+    let installed = host.install(review, &capabilities).unwrap();
     assert_eq!(installed.status, PluginStatus::Disabled);
     host.set_enabled(&plugin_id, true).unwrap();
 
+    let media = host.media(&plugin_id);
+    let data = host.data_folder(&plugin_id);
     let mut recorder = Recorder::default();
     let deadline = Instant::now() + PATIENCE;
     loop {
@@ -136,7 +129,7 @@ fn run_example(
         // A heartbeat missed on a loaded machine is a fault the host
         // recovers from by a restart; four in a row would quarantine it.
         assert_ne!(status, PluginStatus::Quarantined, "{name}");
-        if status == PluginStatus::Running && done(&recorder) {
+        if status == PluginStatus::Running && use_it(&recorder, &media, &data) {
             break;
         }
         assert!(Instant::now() < deadline, "{name}: {:?}", recorder.calls);
@@ -144,82 +137,217 @@ fn run_example(
     }
     host.set_enabled(&plugin_id, false).unwrap();
     assert_eq!(host.installed().unwrap()[0].status, PluginStatus::Disabled);
+    assert!(matches!(media.shown().1, Shown::Nothing), "{name}");
     host.uninstall(&plugin_id, true).unwrap();
     assert_eq!(host.installed().unwrap(), []);
     let _ = std::fs::remove_dir_all(&root);
     recorder
 }
 
+/// The first column of the white bar in a picture of the source example.
+fn bar(picture: &VideoFrame) -> usize {
+    let VideoFrame::Cpu {
+        data,
+        width,
+        height,
+        ..
+    } = picture
+    else {
+        panic!("a picture in memory");
+    };
+    assert_eq!((*width, *height), (64, 36));
+    let rows: Vec<&[u8]> = data.chunks_exact(64 * 4).collect();
+    assert!(rows.iter().all(|row| *row == rows[0]));
+    assert!(data.chunks_exact(4).all(|pixel| pixel[3] == 255));
+    rows[0]
+        .chunks_exact(4)
+        .position(|pixel| pixel[0] == 255)
+        .expect("a bar")
+}
+
 #[test]
-fn the_source_example_draws_its_frames() {
+fn the_source_example_draws_the_picture_of_the_time_asked_for() {
+    let times = [Duration::ZERO, Duration::from_millis(500)];
+    let mut bars = Vec::new();
+    let mut asked = None;
     let recorder = run_example(
         "source",
         env!("CARGO_BIN_EXE_openrecord-plugin-example-source"),
-        "org.openrecord.example.source",
-        &[
-            Capability::VideoSource,
-            Capability::Notify,
-            Capability::Storage { quota_bytes: 4096 },
-        ],
-        |recorder| recorder.notified("Test pattern ready"),
+        |recorder, media, _| {
+            if let (revision, Shown::Picture(picture)) = media.shown() {
+                if asked.is_some_and(|before| revision > before) {
+                    bars.push(bar(&picture));
+                    asked = None;
+                }
+            }
+            if asked.is_none() && bars.len() < times.len() {
+                let before = media.revision();
+                if media.want_picture(times[bars.len()]).is_ok() {
+                    asked = Some(before);
+                }
+            }
+            bars.len() == times.len() && recorder.notified("Test pattern ready")
+        },
     );
-    assert_eq!(recorder.stored("frames"), Some("30"));
-    // 30 frames of 64 x 36 RGBA pixels.
-    assert_eq!(recorder.stored("frame-bytes"), Some("276480"));
+    // 60 pixels a second: 30 pixels on after half a second.
+    assert_eq!(bars, [0, 30]);
+    assert!(recorder.notified("Test pattern ready"));
 }
 
 #[test]
 fn the_audio_effect_example_halves_the_level() {
-    let recorder = run_example(
+    let dry: Vec<f32> = (0..960_u16)
+        .map(|n| (std::f32::consts::TAU * 1_000.0 * f32::from(n / 2) / 48_000.0).sin())
+        .collect();
+    let mut wet = Vec::new();
+    run_example(
         "audio-effect",
         env!("CARGO_BIN_EXE_openrecord-plugin-example-audio-effect"),
-        "org.openrecord.example.gain",
-        &[
-            Capability::AudioEffect,
-            Capability::Storage { quota_bytes: 4096 },
-        ],
-        |recorder| recorder.stored("peak-out").is_some(),
+        |_, media, _| {
+            let mut block = dry.clone();
+            // The time a loaded machine may take, not the time of a block.
+            let done = media.process_audio(48_000, 2, &mut block, Duration::from_secs(1));
+            wet = block;
+            done.is_ok()
+        },
     );
-    assert_eq!(recorder.stored("peak-in"), Some("1.000"));
-    assert_eq!(recorder.stored("peak-out"), Some("0.500"));
-}
-
-#[test]
-fn the_widget_example_updates_its_text_on_heartbeats() {
-    let recorder = run_example(
-        "widget",
-        env!("CARGO_BIN_EXE_openrecord-plugin-example-widget"),
-        "org.openrecord.example.widget",
-        &[Capability::Storage { quota_bytes: 4096 }],
-        |recorder| recorder.stored("widget.text") == Some("Ticks: 3"),
-    );
-    // Only the widget's text, and only its first three updates (counted
-    // again from 1 if a restart came between).
-    for call in &recorder.calls {
-        assert!(
-            matches!(
-                call,
-                Call::Store { key, value }
-                    if key == "widget.text" && ["Ticks: 1", "Ticks: 2", "Ticks: 3"].contains(&value.as_str())
-            ),
-            "{call:?}"
-        );
+    assert_eq!(wet.len(), dry.len());
+    for (wet, dry) in wet.iter().zip(&dry) {
+        assert!((wet - dry * 0.5).abs() < f32::EPSILON, "{wet} of {dry}");
     }
 }
 
 #[test]
-fn the_destination_stub_says_it_is_ready() {
+fn the_widget_example_shows_its_count_of_heartbeats() {
+    let mut shown = Vec::new();
+    run_example(
+        "widget",
+        env!("CARGO_BIN_EXE_openrecord-plugin-example-widget"),
+        |_, media, _| {
+            // Asked for a picture as any source, it answers that it has
+            // none before its first text.
+            let _ = media.want_picture(Duration::ZERO);
+            if let Shown::Text(text) = media.shown().1 {
+                if shown.last() != Some(&text) {
+                    shown.push(text);
+                }
+            }
+            shown.last().is_some_and(|text| **text == *"Ticks: 3")
+        },
+    );
+    for text in &shown {
+        assert!(text.starts_with("Ticks: "), "{text}");
+    }
+}
+
+fn packet(data: &[u8], at_ms: i64, is_video: bool) -> EncodedPacket {
+    EncodedPacket {
+        video_codec: is_video.then_some(VideoCodec::H264),
+        framing: PacketFraming::AnnexB,
+        data: data.to_vec().into(),
+        pts: Timestamp::from_nanos(at_ms * 1_000_000),
+        dts: Timestamp::from_nanos(at_ms * 1_000_000),
+        is_keyframe: at_ms == 0,
+    }
+}
+
+#[test]
+fn the_destination_example_receives_the_stream_it_is_handed() {
+    let video = [vec![1_u8; 100_000], vec![2; 5], vec![3; 70_000]];
+    let mut handed = false;
+    let mut written = Vec::new();
     let recorder = run_example(
         "destination",
         env!("CARGO_BIN_EXE_openrecord-plugin-example-destination"),
-        "org.openrecord.example.destination",
-        &[
-            Capability::ReadOutputState,
-            Capability::Notify,
-            Capability::Storage { quota_bytes: 4096 },
-        ],
-        |recorder| recorder.stored("packets").is_some() && recorder.logs == 1,
+        |recorder, media, data| {
+            if !handed {
+                let described = media.start_stream(
+                    StreamVideo {
+                        codec: "h264".into(),
+                        width: 1920,
+                        height: 1080,
+                        fps_num: 60,
+                        fps_den: 1,
+                        framing: "annex-b".into(),
+                        config: String::new(),
+                    },
+                    vec![StreamAudio {
+                        codec: "aac".into(),
+                        sample_rate: 48_000,
+                        channels: 2,
+                        config: "1190".into(),
+                    }],
+                );
+                if described.is_err() {
+                    return false;
+                }
+                for (at, data) in (0..).zip(&video) {
+                    media
+                        .send_packet(packet(data, at * 16, true), None)
+                        .unwrap();
+                }
+                media
+                    .send_packet(packet(&[9; 300], 0, false), Some(0))
+                    .unwrap();
+                media.end_stream();
+                handed = true;
+            }
+            written = std::fs::read(data.join("stream.bin")).unwrap_or_default();
+            recorder.stored("audio-packets").is_some()
+        },
     );
-    assert!(recorder.notified("Destination stub ready"));
-    assert_eq!(recorder.stored("packets"), Some("0"));
+    assert_eq!(recorder.stored("video-packets"), Some("3"));
+    assert_eq!(recorder.stored("audio-packets"), Some("1"));
+    assert!(written == video.concat(), "{} bytes", written.len());
+}
+
+/// Run the packaging tool with `args`, and return what it said.
+fn tool(args: &[&str]) -> Result<String, String> {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_openrecord-plugin-pack"))
+        .args(args)
+        .output()
+        .unwrap();
+    let said = |bytes| String::from_utf8(bytes).unwrap().trim().to_owned();
+    if output.status.success() {
+        Ok(said(output.stdout))
+    } else {
+        Err(said(output.stderr))
+    }
+}
+
+#[test]
+fn the_packaging_tool_makes_a_key_and_a_package_the_host_accepts() {
+    let root = folder("tool");
+    let at = |name: &str| root.join(name).to_str().unwrap().to_owned();
+    let (seed, package) = (at("publisher.seed"), at("package"));
+    let said = tool(&["new-key", &seed]).unwrap();
+    let key = PublicKey::from_hex(said.strip_prefix("public key: ").unwrap()).unwrap();
+    // A key is never written over another.
+    tool(&["new-key", &seed]).unwrap_err();
+
+    let description = description("destination");
+    let program = env!("CARGO_BIN_EXE_openrecord-plugin-example-destination");
+    let here = Target::current().unwrap();
+    let pack = [
+        "pack",
+        description.to_str().unwrap(),
+        &seed,
+        &package,
+        &format!("{here}={program}"),
+    ];
+    tool(&pack).unwrap();
+    tool(&pack).unwrap_err();
+    assert!(tool(&["pack"]).unwrap_err().starts_with("usage:"));
+
+    let host = PackageHost::open(HostConfig::new(root.join("data"), trusting(key))).unwrap();
+    let review = host.review(Path::new(&package)).unwrap();
+    assert_eq!(review.signature, SignatureState::TrustedKey);
+    assert_eq!(
+        review.manifest.capabilities,
+        [
+            Capability::StreamOutput,
+            Capability::Storage { quota_bytes: 4096 }
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

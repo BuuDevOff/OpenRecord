@@ -1,0 +1,12 @@
+{
+  "format": "openrecord.plugin",
+  "version": 1,
+  "id": "org.openrecord.example.gain",
+  "name": "Example gain",
+  "plugin_version": "1.0.0",
+  "publisher": "Open Record examples",
+  "license": "MIT",
+  "kind": "media-process",
+  "host_api": "0.1.1",
+  "capabilities": ["audio-effect"]
+}

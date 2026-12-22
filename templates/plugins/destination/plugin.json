@@ -1,0 +1,12 @@
+{
+  "format": "openrecord.plugin",
+  "version": 2,
+  "id": "org.openrecord.example.destination",
+  "name": "Example destination",
+  "plugin_version": "1.0.0",
+  "publisher": "Open Record examples",
+  "license": "MIT",
+  "kind": "media-process",
+  "host_api": "0.1.1",
+  "capabilities": ["stream-output", {"storage": {"quota_bytes": 4096}}]
+}

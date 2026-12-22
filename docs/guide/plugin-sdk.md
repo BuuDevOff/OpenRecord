@@ -9,46 +9,43 @@ Written against `main` as of 2026-12-22. The design is in
 proposed.
 
 **What works and what does not.** A plugin is a separate program that
-speaks protocol 1 on its standard input and output. The host checks its
-package, installs it, starts it under a supervisor, answers its
-heartbeats and serves two calls: `notify` and `store`. **No frame, no
-audio sample and no packet crosses to Open Record yet**: the shared
-memory rings that will carry media (ADR-0064) are not built. The
-desktop app opens the plugin host, runs the installed plugins the user
-turns on in Settings > Plugins after a permission prompt, and shows
-their notifications (ADR-0256); it does not install packages yet. The
-four examples below make their media on their own side and report what
-they made through their storage, which the tests read. How the host
-works inside the app is in the developer guide's
+speaks protocol 1 on its standard input and output. Open Record checks
+its package, installs it from Settings > Plugins, starts it once the user
+turned it on after a permission prompt, answers its heartbeats, shows its
+notifications and keeps what it stores (ADR-0256, ADR-0290). Since host
+API 0.1.1 a plugin can also draw pictures, show a text, process sound and
+receive the encoded stream, on the same two pipes
+([ADR-0306](../adr/0306-pictures-sound-and-streams-for-plugins.md)).
+How the host works inside the app is in the developer guide's
 [plugins page](../dev/plugins.md).
 
 ## Contents
 
-1. [The four examples](#the-four-examples)
+1. [Start from a template](#start-from-a-template)
 2. [A plugin in Rust](#a-plugin-in-rust)
 3. [Protocol 1 for other languages](#protocol-1-for-other-languages)
 4. [The package](#the-package)
 5. [Signing and trust](#signing-and-trust)
 6. [The registry](#the-registry)
 7. [Install, update, roll back, uninstall](#install-update-roll-back-uninstall)
-8. [Templates](#templates)
 
-## The four examples
+## Start from a template
 
-Each is a binary of `crates/plugins` (`src/bin/`), built with the
-workspace and never shipped. `crates/plugins/tests/example_plugins.rs`
-packages each one, signs it with a test key, and has the package host
-review, install, enable, run, disable and uninstall it.
+`templates/plugins/` holds a whole plugin of each kind. Copy the folder,
+rename the package, and put your identifier and version in both
+`src/main.rs` and `plugin.json`.
 
-| Binary | Identifier | Capabilities | What it does |
+| Template | Identifier | Capabilities | What it does |
 |---|---|---|---|
-| `openrecord-plugin-example-source` | `org.openrecord.example.source` | `video-source`, `notify`, `storage` | draws 30 frames of a moving bar, 64 x 36 RGBA; stores `frames` = `30` and `frame-bytes` = `276480`; notifies "Test pattern ready" |
-| `openrecord-plugin-example-audio-effect` | `org.openrecord.example.gain` | `audio-effect`, `storage` | halves (-6.02 dB) a 480-sample block of a 1 kHz sine at 48 kHz; stores `peak-in` = `1.000` and `peak-out` = `0.500` |
-| `openrecord-plugin-example-widget` | `org.openrecord.example.widget` | `storage` | counts heartbeats and stores the widget's text, `widget.text` = `Ticks: 1` to `Ticks: 3` |
-| `openrecord-plugin-example-destination` | `org.openrecord.example.destination` | `read-output-state`, `notify`, `storage` | a stub: notifies "Destination stub ready", stores `packets` = `0`, logs a line, waits |
+| [`source`](../../templates/plugins/source) | `org.openrecord.example.source` | `video-source`, `notify` | draws a white bar crossing a 64 x 36 picture at 60 pixels a second, at the time Open Record asks for; notifies "Test pattern ready" |
+| [`widget`](../../templates/plugins/widget) | `org.openrecord.example.widget` | `video-source` | shows the text `Ticks: 1`, `Ticks: 2`, ..., which Open Record draws |
+| [`audio-effect`](../../templates/plugins/audio-effect) | `org.openrecord.example.gain` | `audio-effect` | halves every sample (-6.02 dB) |
+| [`destination`](../../templates/plugins/destination) | `org.openrecord.example.destination` | `stream-output`, `storage` | writes the encoded video to `stream.bin` in its data folder, then stores how many packets came |
 
-Run them through the test, never by hand: a plugin waits for the host's
-`hello` on its standard input.
+The workspace builds these files themselves, and
+`crates/plugins/tests/example_plugins.rs` packages each with the tool
+below, has the package host review, install, enable and run it, asks it
+for pictures or hands it sound or a stream, and checks what comes back.
 
 ```sh
 cargo test -p openrecord-plugins --test example_plugins
@@ -66,8 +63,23 @@ cargo test -p openrecord-plugins --test example_plugins
   `over-quota`, `invalid`, `failed`) is an answer, not an error; more
   than 10 notifications in a minute are `over-quota`;
 - `session.log(text)` sends a log line (kept in developer mode only);
-- `session.next_event()` answers the next heartbeat (`Event::Tick`) or
-  says goodbye to a shutdown (`Event::Shutdown`); exit then.
+- `session.show_text(text)` shows a text of at most 1,024 characters as
+  the plugin's picture;
+- `session.next_event()` waits for what comes next and answers the
+  heartbeats itself:
+
+| Event | What to do |
+|---|---|
+| `Event::Tick(n)` | nothing: a heartbeat, already answered |
+| `Event::Draw(draw)` | `session.frame(draw, width, height, &rgba)`, or `session.no_frame(draw)` when nothing changed |
+| `Event::Audio(block)` | change `block.samples` in place, then `session.audio(block)`, well within the time the block lasts |
+| `Event::StreamStart`, `Event::Packet`, `Event::StreamEnd` | take the stream; nothing to answer |
+| `Event::Shutdown`, `Event::Closed` | exit |
+
+Handle one event before the next: a picture or a block not answered
+within 2 seconds stops the plugin, as a missed heartbeat does. A plugin
+that needs longer works on a thread of its own and answers with what it
+has.
 
 Never print to standard output: it carries the protocol. Standard error
 is dropped. The process starts with an empty environment, in its data
@@ -82,7 +94,7 @@ anything after the object is refused, and the plugin is stopped.
 
 | Direction | Message | Fields |
 |---|---|---|
-| host to plugin | `hello` | `protocol` (1), `host_api` (`"0.1.0"`), `plugin_id`, `granted` (names) |
+| host to plugin | `hello` | `protocol` (1), `host_api` (the host's, `"0.1.1"`), `plugin_id`, `granted` (names) |
 | plugin to host | `welcome` | `protocol`, `plugin_id`, `plugin_version` (the manifest's) |
 | host to plugin | `ping` | `seq` |
 | plugin to host | `pong` | `seq` (within 2 seconds) |
@@ -91,6 +103,29 @@ anything after the object is refused, and the plugin is stopped.
 | plugin to host | `log` | `text` |
 | host to plugin | `shutdown` | none |
 | plugin to host | `goodbye` | none, then exit |
+
+### Pictures, sound and streams
+
+For a plugin whose manifest says `"host_api": "0.1.1"`. A message with a
+`bytes` field is followed by that many raw bytes, outside the JSON and
+outside the frame's length.
+
+| Direction | Message | Fields | Raw bytes |
+|---|---|---|---|
+| host to plugin | `draw-frame` | `seq`, `time_us` | none |
+| plugin to host | `video-frame` | `seq`, `width`, `height`, `bytes` | `width` x `height` x 4: red, green, blue, straight alpha, rows from the top; at most 3840 x 2160 pixels, either way up |
+| plugin to host | `no-frame` | `seq` | none |
+| host to plugin | `process-audio` | `seq`, `sample_rate`, `channels`, `bytes` | 32-bit little-endian floats, channels interleaved; at most 8,192 samples of 8 channels |
+| plugin to host | `audio-block` | `seq`, `bytes` | as many as came |
+| host to plugin | `stream-start` | `video`: `codec`, `width`, `height`, `fps_num`, `fps_den`, `framing` (`annex-b`, `length-prefixed-4` or `obu`), `config` (hex); `audio`: a list of `codec`, `sample_rate`, `channels`, `config` | none |
+| host to plugin | `packet` | `audio_track` (left out for the video), `pts_us`, `dts_us`, `keyframe`, `bytes` | the packet, at most 8 MiB |
+| host to plugin | `stream-end` | none | none |
+
+`{"op":"show-text","text"}` is a `request` like the others. An answer
+carries the `seq` of what it answers. A picture or a block that was not
+asked for, or not of the size asked, stops the plugin. A plugin that
+holds `video-source` and only shows a text still answers `draw-frame`,
+with `no-frame`.
 
 The host stops a plugin that is silent for 5 seconds after `hello`,
 misses a `pong`, sends more than 200 messages in a second, or breaks a
@@ -132,11 +167,28 @@ The manifest, format 1 (`docs/architecture/plugins.md` section 2):
 }
 ```
 
+A manifest that asks for `stream-output` says `"version": 2`; every other
+one stays in format 1, which older versions of Open Record read too.
+
 The host refuses a package with a file or folder the manifest does not
 list, a link, a listed file missing or of another size or SHA-256, more
 than 256 MiB in all, a manifest over 64 KiB, or an entry for another
-system. `openrecord_plugins::manifest::encode` writes a manifest and
-`openrecord_plugins::package::write_package` a signed package folder.
+system.
+
+`openrecord-plugin-pack` writes such a folder from `plugin.json`, the
+manifest without its `entry` and `files`, and one program per system:
+
+```sh
+openrecord-plugin-pack new-key publisher.seed
+openrecord-plugin-pack pack plugin.json publisher.seed package target/release/notes.exe
+openrecord-plugin-pack pack plugin.json publisher.seed package windows-x86_64=win/notes.exe linux-x86_64=linux/notes
+```
+
+It works for a plugin in any language. It hashes the programs, checks the
+manifest as Open Record will and signs it; it never writes over a key or
+a package. It is a binary of `crates/plugins`
+(`cargo build --release -p openrecord-plugins --bin openrecord-plugin-pack`);
+from Rust, `openrecord_plugins::pack::pack` does the same.
 
 ## Signing and trust
 
@@ -144,8 +196,9 @@ system. `openrecord_plugins::manifest::encode` writes a manifest and
 then the 32-byte public key. What is signed is the ASCII text
 `openrecord-plugin-manifest-v1`, a zero byte, then the exact bytes of
 `openrecord-plugin.json`. The manifest hashes every file, so the
-signature covers the whole package. Keep the 32-byte secret seed
-offline; `openrecord_plugins::signature::SigningKey::from_seed` signs.
+signature covers the whole package. Keep the 32-byte secret seed that
+`new-key` wrote offline, and keep a copy: whoever trusts your key has to
+trust another if you lose it. Your users need the public key it printed.
 
 The user decides whom to trust in `plugin-trust.json`, in the
 configuration folder:
@@ -213,100 +266,13 @@ refresh, disabled where installed. Only a mirror folder
 - **offline**, installed plugins run and folder installs work; registry
   actions fail and change nothing.
 
-## Templates
-
-### Cargo.toml
+## Depending on the SDK
 
 ```toml
-[package]
-name = "notes-plugin"
-version = "1.0.0"
-edition = "2021"
-
 [dependencies]
 openrecord-plugins = { git = "https://github.com/BuuDevOff/OpenRecord" }
 ```
 
-The crate is not published on crates.io; depending on it from Git pulls
-the host's dependencies too. A smaller SDK crate is future work.
-
-### src/main.rs
-
-```rust
-use std::io;
-use std::process::ExitCode;
-
-use openrecord_plugins::protocol::Call;
-use openrecord_plugins::sdk::{Event, PluginSession, SdkError};
-
-const PLUGIN_ID: &str = "org.example.notes";
-const PLUGIN_VERSION: &str = "1.0.0";
-
-fn main() -> ExitCode {
-    match run() {
-        Ok(()) | Err(SdkError::Shutdown) => ExitCode::SUCCESS,
-        Err(_) => ExitCode::FAILURE,
-    }
-}
-
-fn run() -> Result<(), SdkError> {
-    let mut session = PluginSession::connect(
-        io::stdin().lock(),
-        io::stdout().lock(),
-        PLUGIN_ID,
-        PLUGIN_VERSION,
-    )?;
-    if session.holds("notify") {
-        session.request(Call::Notify { text: "Notes ready".into() })?;
-    }
-    while let Event::Tick(_) = session.next_event()? {
-        // Work between heartbeats; answer within 2 seconds.
-    }
-    Ok(())
-}
-```
-
-### A packaging program
-
-```rust
-use openrecord_domain::plugin::{
-    Capability, PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
-};
-use openrecord_plugins::manifest::{encode, Entry, PackageFile, PackagePath, Target};
-use openrecord_plugins::package::write_package;
-use openrecord_plugins::signature::SigningKey;
-
-fn main() -> std::io::Result<()> {
-    let binary = std::fs::read("target/release/notes-plugin.exe")?;
-    let manifest = PluginManifest {
-        id: PluginId::parse("org.example.notes").unwrap(),
-        name: "Notes".into(),
-        version: PluginVersion::new(1, 0, 0),
-        publisher: "Example".into(),
-        license: "MIT".into(),
-        kind: PluginKind::MediaProcess,
-        host_api: VersionRange::compatible_with(PluginVersion::new(0, 1, 0)),
-        capabilities: vec![Capability::Notify],
-        limits: PluginLimits::DEFAULT,
-    };
-    let entry = "bin/notes.exe";
-    let target = Target::current().expect("a system a manifest can name");
-    let bytes = encode(
-        &manifest,
-        &Entry::PerTarget(vec![(target, PackagePath::parse(entry).unwrap())]),
-        &[PackageFile::of(entry, &binary).unwrap()],
-    );
-    // The 32-byte secret seed, kept out of the repository.
-    let seed: [u8; 32] = std::fs::read("publisher.seed")?.try_into().unwrap();
-    write_package(
-        std::path::Path::new("dist/notes"),
-        &bytes,
-        &[(entry, &binary)],
-        Some(&SigningKey::from_seed(&seed)),
-    )?;
-    Ok(())
-}
-```
-
-The Rust templates follow the example binaries, which the tests build
-and run; the templates themselves are not compiled by the workspace.
+The crate is not on crates.io, and depending on it from Git builds the
+host too. A plugin does not have to: the protocol above is all that ties
+it to Open Record.

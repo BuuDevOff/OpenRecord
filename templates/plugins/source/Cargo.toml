@@ -1,0 +1,13 @@
+# A copy of this folder is a project of its own: rename it, choose your
+# licence, and put your identifier in src/main.rs and plugin.json.
+[package]
+name = "example-source"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+openrecord-plugins = { git = "https://github.com/BuuDevOff/OpenRecord" }
+
+# Not a member of Open Record's workspace.
+[workspace]

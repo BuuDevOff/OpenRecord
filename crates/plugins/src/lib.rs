@@ -48,6 +48,7 @@ pub mod host;
 pub mod lifecycle;
 pub mod manifest;
 pub mod media;
+pub mod pack;
 pub mod package;
 pub mod process;
 pub mod protocol;

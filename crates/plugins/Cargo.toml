@@ -17,29 +17,37 @@ path = "src/bin/example_plugin.rs"
 test = false
 doc = false
 
-# The example plugins of `docs/guide/plugin-sdk.md` (TASK.md 12.5), each
-# a process speaking protocol 1 through `sdk`. Not shipped either.
+# The plugin templates of `docs/guide/plugin-sdk.md` (TASK.md 12.5), each
+# a process speaking protocol 1 through `sdk`, built here so the tests
+# package, install and run what a plugin's author copies. Not shipped.
 [[bin]]
 name = "openrecord-plugin-example-source"
-path = "src/bin/example_source.rs"
+path = "../../templates/plugins/source/src/main.rs"
 test = false
 doc = false
 
 [[bin]]
 name = "openrecord-plugin-example-audio-effect"
-path = "src/bin/example_audio_effect.rs"
+path = "../../templates/plugins/audio-effect/src/main.rs"
 test = false
 doc = false
 
 [[bin]]
 name = "openrecord-plugin-example-widget"
-path = "src/bin/example_widget.rs"
+path = "../../templates/plugins/widget/src/main.rs"
 test = false
 doc = false
 
 [[bin]]
 name = "openrecord-plugin-example-destination"
-path = "src/bin/example_destination.rs"
+path = "../../templates/plugins/destination/src/main.rs"
+test = false
+doc = false
+
+# Packages and signs a plugin, for its author (ADR-0306). Not shipped.
+[[bin]]
+name = "openrecord-plugin-pack"
+path = "src/bin/pack.rs"
 test = false
 doc = false
 
