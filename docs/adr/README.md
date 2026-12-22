@@ -170,6 +170,7 @@ supersede an earlier one; we never edit history.
 | [0221](0221-benchmark-harness-and-objective-quality.md) | The benchmark harness, and PSNR and SSIM over decoded frames | proposed |
 | [0223](0223-delay-ring-file-blocks-ram-window-and-activation.md) | The delay ring file: blocks, the RAM window and activation | proposed |
 | [0224](0224-leak-guard-fallback-order-and-emergency-slate.md) | The leak guard, the fallback order and the emergency slate | proposed |
+| [0233](0233-plugin-packages-trust-and-registry.md) | Plugin packages as signed folders, the trust store and the registry index | proposed |
 
 ## Writing a new ADR
 
