@@ -26,6 +26,7 @@ pub mod oauth;
 pub mod packet_store;
 pub mod platform;
 pub mod plugin_host;
+pub mod plugin_process;
 pub mod plugins;
 pub mod preferences;
 pub mod program;
