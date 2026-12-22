@@ -4,6 +4,10 @@
 //!
 //! Every call may block (Media Foundation, the operating system's
 //! permission prompt, a disk sync): call them from a background executor.
+//!
+//! [`feed`] composes the program for the camera while it runs (ADR-0180).
+
+pub mod feed;
 
 use std::fmt;
 use std::sync::Arc;

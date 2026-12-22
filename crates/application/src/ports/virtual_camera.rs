@@ -10,7 +10,7 @@
 
 use std::fmt;
 
-use openrecord_media_core::VideoFrame;
+use openrecord_media_core::{FrameRate, VideoFrame};
 use thiserror::Error;
 
 use crate::errors::ApplicationError;
@@ -108,6 +108,27 @@ fn is_bidi_control(ch: char) -> bool {
     )
 }
 
+/// The picture an application watching the camera streams: the size and
+/// rate program frames are composed at for it (ADR-0180).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CameraFeedFormat {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Frames per second.
+    pub frame_rate: FrameRate,
+}
+
+impl CameraFeedFormat {
+    /// 1920 × 1080 at 30 frames per second: the camera's default type.
+    pub const DEFAULT: Self = Self {
+        width: 1920,
+        height: 1080,
+        frame_rate: FrameRate::FPS_30,
+    };
+}
+
 /// The virtual camera.
 pub trait VirtualCameraPort: Send + Sync {
     /// Current status.
@@ -123,6 +144,15 @@ pub trait VirtualCameraPort: Send + Sync {
 
     /// Publish one program frame. Frames sent while stopped are dropped.
     fn push_frame(&self, frame: &VideoFrame) -> Result<(), ApplicationError>;
+
+    /// The size and rate program frames are wanted at now: those of the
+    /// application watching the camera, or `None` while none watches (or
+    /// the camera is stopped), so that nothing is composed for it. Cheap
+    /// and never waits for a `start` or `stop`. By default
+    /// [`CameraFeedFormat::DEFAULT`] while the camera runs.
+    fn feed_format(&self) -> Option<CameraFeedFormat> {
+        (self.status() == VirtualCameraStatus::Running).then_some(CameraFeedFormat::DEFAULT)
+    }
 }
 
 /// Whether the app can install the camera component here.
