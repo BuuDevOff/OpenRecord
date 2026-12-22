@@ -31,6 +31,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::audio::{AudioDeviceBackend, RealtimeThreads};
+use openrecord_application::ports::audio_device_settings::{NoPlaybackDevices, PlaybackDevices};
 use openrecord_application::ports::audio_engine::{
     AudioEnginePort, AudioMeterSource, MeterReading, MeterTarget,
 };
@@ -40,7 +41,7 @@ use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
 use openrecord_application::services::audio_plan::build_plan;
 use openrecord_application::services::audio_plan::outputs::add_stream_outputs;
 use openrecord_application::services::audio_routing::AudioRoutingService;
-use openrecord_application::services::monitor_output::MonitorOutputs;
+use openrecord_application::services::monitor_output::{BackendPlaybackDevices, MonitorOutputs};
 use openrecord_application::services::program_output::ProgramAudio;
 use openrecord_application::services::recording_audio::{AudioRecordingPlan, RecordingAudio};
 use openrecord_audio::{AudioEngine, AudioEngineConfig};
@@ -208,6 +209,9 @@ pub struct AppAudio {
     /// The taps the engine opens at most (`AudioEngineConfig::max_taps`):
     /// a program's plan with a mix per destination stays within them.
     max_taps: usize,
+    /// The playback devices of the engine's backend, for the choice of
+    /// the monitoring device (ADR-0254).
+    playback: Arc<dyn PlaybackDevices>,
 }
 
 impl std::fmt::Debug for AppAudio {
@@ -234,6 +238,7 @@ impl AppAudio {
         encoders: AudioEncoders,
     ) -> Self {
         let max_taps = parts.config.max_taps;
+        let playback = Arc::new(BackendPlaybackDevices::new(Arc::clone(&parts.devices)));
         let shared = Arc::new(Shared::new(Slot::Starting));
         let starter = {
             let shared = Arc::clone(&shared);
@@ -265,6 +270,7 @@ impl AppAudio {
             encoders,
             hold_blocks: None,
             max_taps,
+            playback,
         }
     }
 
@@ -280,6 +286,7 @@ impl AppAudio {
             encoders,
             hold_blocks: None,
             max_taps: AudioEngineConfig::default().max_taps,
+            playback: Arc::new(NoPlaybackDevices),
         }
     }
 
@@ -296,7 +303,15 @@ impl AppAudio {
             encoders,
             hold_blocks: None,
             max_taps: AudioEngineConfig::default().max_taps,
+            playback: Arc::new(NoPlaybackDevices),
         }
+    }
+
+    /// The playback devices the Monitor bus may play on, listed by the
+    /// engine's backend when asked; none without an engine backend.
+    #[must_use]
+    pub fn playback_devices(&self) -> Arc<dyn PlaybackDevices> {
+        Arc::clone(&self.playback)
     }
 
     /// Let a recording's gate hold up to `blocks` engine blocks per track

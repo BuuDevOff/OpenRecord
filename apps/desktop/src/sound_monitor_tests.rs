@@ -221,3 +221,28 @@ fn a_feedback_route_is_muted_before_it_reaches_the_playback_device() {
     drop(engine);
     assert!(audio.stop());
 }
+
+#[test]
+fn the_monitoring_device_choice_lists_the_playback_devices_and_opens_none() {
+    let backend = devices();
+    let (audio, _routing) = start(&backend);
+    let listed: Vec<String> = audio
+        .playback_devices()
+        .playback_devices()
+        .unwrap()
+        .into_iter()
+        .map(|device| device.endpoint_id)
+        .collect();
+    assert_eq!(listed, ["speakers", "phones"]);
+    assert!(backend.renders().is_empty());
+    assert!(audio.stop());
+
+    let none = AppAudio::unavailable(
+        super::NoSound::NoDevices,
+        AudioEncoders {
+            port: Arc::new(AudioCodecRegistry::new()),
+            aac: None,
+        },
+    );
+    assert!(none.playback_devices().playback_devices().is_err());
+}

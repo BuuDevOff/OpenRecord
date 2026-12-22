@@ -214,6 +214,8 @@ fn main() {
             "The audio routing could not be loaded or saved: see the log.",
         ),
     };
+    // The playback devices the Monitor bus may be given (ADR-0254).
+    services.playback_devices = audio.playback_devices();
     // The one recordings folder: the Record control writes to it, the
     // Recording page of Settings shows and changes it, and the startup
     // recovery scan reads the folder its `current()` names at startup.
