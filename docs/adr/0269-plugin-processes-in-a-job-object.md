@@ -13,7 +13,8 @@
   (`Fault::Limit`), `host.rs` (`HostConfig::launcher`),
   `tests/process_limits.rs`; `crates/platform/src/plugin_launcher.rs`,
   `plugin_launcher/win32.rs`, `src/bin/plugin_probe.rs`,
-  `tests/plugin_launcher.rs`, `tests/plugin_launcher_handles.rs`.
+  `tests/plugin_launcher.rs`, `tests/plugin_launcher_handles.rs`;
+  `apps/desktop/src/plugins.rs` (`host_config`).
 - **Supersedes / superseded by:** none
 
 ## Context
@@ -56,9 +57,8 @@ and kills it with its children. Standard types only.
   features of the `windows` crate it already uses: `Win32_Security`,
   `Win32_System_IO`, `Win32_System_JobObjects`, `Win32_System_Pipes`.
 - `apps/desktop` gives the host the system's launcher where it opens the
-  plugin host (one line, `HostConfig::new(..).with_launcher(..)`). When
-  this ADR was written the app did not open the plugin host yet; until
-  that line lands, plugins started by the app would run unconfined.
+  plugin host (`host_config` in `apps/desktop/src/plugins.rs`, on
+  Windows); a test checks the app's configuration names it.
 
 **The job.** For each launch, a job object with no name and no
 inheritable handle:
