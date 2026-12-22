@@ -35,6 +35,7 @@ mod displays;
 pub mod duplication;
 mod gpu_delivery;
 mod monitors;
+mod protection;
 mod session;
 mod top_windows;
 pub mod video_devices;
@@ -67,6 +68,7 @@ use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemIntero
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
 pub use capabilities::WindowsCaptureCapabilities;
+pub use protection::WindowsContentProtection;
 pub use session::{TimingSummary, WgcCaptureSession, WgcStats};
 
 use crate::region::RegionTracker;
