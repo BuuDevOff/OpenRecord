@@ -63,6 +63,7 @@ use crate::compatibility::HOST_API_VERSION;
 use crate::durable;
 use crate::lifecycle::{DisabledBy, PluginState, RestartPolicy};
 use crate::manifest::{decode, Target, MANIFEST_FILE_NAME};
+use crate::media::PluginMedia;
 use crate::package::{check, CheckedPackage, Checks};
 use crate::process::{Launch, UnconfinedLauncher};
 use crate::registry::{
@@ -175,6 +176,9 @@ struct Inner {
 pub struct PackageHost {
     config: HostConfig,
     inner: Mutex<Inner>,
+    /// The media of the plugins somebody asked for or that ran, kept while
+    /// their processes come and go.
+    media: Mutex<HashMap<PluginId, Arc<PluginMedia>>>,
 }
 
 impl PackageHost {
@@ -217,6 +221,7 @@ impl PackageHost {
                 next_staged: 1,
                 supervisors: HashMap::new(),
             }),
+            media: Mutex::default(),
         })
     }
 
@@ -331,6 +336,18 @@ impl PackageHost {
     #[must_use]
     pub fn data_folder(&self, id: &PluginId) -> PathBuf {
         self.config.data_dir.join("plugin-data").join(id.as_str())
+    }
+
+    /// The pictures, sound and streams of the plugin `id` (ADR-0306): the
+    /// same for as long as the host lives, whether the plugin runs, is
+    /// updated or is not even installed. Starts nothing.
+    #[must_use]
+    pub fn media(&self, id: &PluginId) -> Arc<PluginMedia> {
+        let mut media = self
+            .media
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(media.entry(id.clone()).or_default())
     }
 
     /// Fetch the registry's index from `source` and accept it if it
@@ -501,7 +518,8 @@ impl PackageHost {
                 SupervisorError::Gate(error) => error.host_error(),
             })?
             .with_policy(self.config.restart.clone())
-            .with_launcher(Arc::clone(&self.config.launcher));
+            .with_launcher(Arc::clone(&self.config.launcher))
+            .with_media(self.media(&entry.id));
         // A new supervisor is installed, and may always be enabled.
         let _ = supervisor.enable();
         Ok(supervisor)

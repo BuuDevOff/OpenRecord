@@ -22,14 +22,29 @@
 //! answers the next heartbeat and returns [`Event::Tick`], or says goodbye
 //! when the host asks the plugin to stop and returns [`Event::Shutdown`].
 //! Standard output belongs to the protocol: a plugin never prints there.
+//!
+//! Since host API 0.1.1 a plugin also takes part in the media Open Record
+//! handles (ADR-0306), one event at a time and always asked first:
+//!
+//! - [`Event::Draw`] asks for a picture, answered with
+//!   [`PluginSession::frame`], or [`PluginSession::no_frame`] when it did
+//!   not change;
+//! - [`Event::Audio`] hands over a block of sound, answered with
+//!   [`PluginSession::audio`], within the few milliseconds a block lasts;
+//! - [`Event::StreamStart`], [`Event::Packet`] and [`Event::StreamEnd`]
+//!   hand over the encoded stream, and are not answered.
 
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 
 use thiserror::Error;
 
+use crate::protocol::media::{
+    picture_bytes, read_payload, samples_from_bytes, samples_to_bytes, StreamAudio, StreamVideo,
+};
 use crate::protocol::{
-    read_frame, write_frame, Call, HostMessage, Outcome, PluginMessage, ProtocolError,
-    PROTOCOL_VERSION,
+    read_frame, write_frame, write_frame_with, Call, HostMessage, Outcome, PluginMessage,
+    ProtocolError, PROTOCOL_VERSION,
 };
 
 /// What ended or broke a session.
@@ -51,10 +66,54 @@ pub enum SdkError {
     /// goodbye was said.
     #[error("the host asked the plugin to stop")]
     Shutdown,
+    /// The picture's pixels do not fit its size, or the block answered is
+    /// not of the size asked: nothing was sent.
+    #[error("the picture or the block has the wrong size")]
+    WrongSize,
+}
+
+/// A picture asked for, to answer with [`PluginSession::frame`] or
+/// [`PluginSession::no_frame`].
+#[derive(Debug, PartialEq, Eq)]
+#[must_use = "the host waits for an answer, and stops a plugin that gives none"]
+pub struct Draw {
+    seq: u64,
+    /// The time the picture is for, in microseconds.
+    pub time_us: u64,
+}
+
+/// A block of sound to process in place and answer with
+/// [`PluginSession::audio`].
+#[derive(Debug, PartialEq)]
+#[must_use = "the host waits for an answer, and stops a plugin that gives none"]
+pub struct Block {
+    seq: u64,
+    length: usize,
+    /// Samples per second.
+    pub sample_rate: u32,
+    /// Channels, interleaved in `samples`.
+    pub channels: u8,
+    /// The samples, from -1.0 to 1.0 at full scale.
+    pub samples: Vec<f32>,
+}
+
+/// One encoded packet of the stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Packet {
+    /// The audio track it belongs to, `None` for the video.
+    pub audio_track: Option<u8>,
+    /// When it is shown or heard, in microseconds of the stream.
+    pub pts_us: i64,
+    /// When it is decoded, in microseconds of the stream.
+    pub dts_us: i64,
+    /// Whether decoding can start here.
+    pub keyframe: bool,
+    /// The encoded bytes.
+    pub data: Vec<u8>,
 }
 
 /// What the host did next.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Event {
     /// A heartbeat, already answered; `seq` grows by one each time, about
     /// once a second.
@@ -63,6 +122,21 @@ pub enum Event {
     Shutdown,
     /// The host closed the pipe: exit now.
     Closed,
+    /// The host asks for a picture. Needs `video-source`.
+    Draw(Draw),
+    /// The host hands over a block of sound. Needs `audio-effect`.
+    Audio(Block),
+    /// A stream starts. Needs `stream-output`.
+    StreamStart {
+        /// The video track.
+        video: StreamVideo,
+        /// The audio tracks.
+        audio: Vec<StreamAudio>,
+    },
+    /// A packet of the stream.
+    Packet(Packet),
+    /// The stream ended.
+    StreamEnd,
 }
 
 /// A plugin's side of a connection to the host.
@@ -72,6 +146,8 @@ pub struct PluginSession<R, W> {
     output: W,
     granted: Vec<String>,
     next_id: u64,
+    /// Media that came while a request waited for its reply.
+    waiting: VecDeque<Event>,
 }
 
 impl<R: Read, W: Write> PluginSession<R, W> {
@@ -104,6 +180,7 @@ impl<R: Read, W: Write> PluginSession<R, W> {
             output,
             granted,
             next_id: 1,
+            waiting: VecDeque::new(),
         })
     }
 
@@ -140,8 +217,69 @@ impl<R: Read, W: Write> PluginSession<R, W> {
                 HostMessage::Reply { .. } | HostMessage::Hello { .. } => {
                     return Err(SdkError::Unexpected)
                 }
+                media => {
+                    let event = self.media(media)?;
+                    self.waiting.push_back(event);
+                }
             }
         }
+    }
+
+    /// Show `text`, which Open Record draws, instead of a picture: a
+    /// widget. Empty shows nothing.
+    pub fn show_text(&mut self, text: &str) -> Result<Outcome, SdkError> {
+        self.request(Call::ShowText {
+            text: text.to_owned(),
+        })
+    }
+
+    /// Answer `draw` with a picture of `width` by `height` pixels, 4 bytes
+    /// each: red, green, blue and straight alpha, row after row from the
+    /// top.
+    pub fn frame(
+        &mut self,
+        draw: Draw,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<(), SdkError> {
+        let bytes = picture_bytes(width, height)
+            .filter(|&bytes| bytes as usize == rgba.len())
+            .ok_or(SdkError::WrongSize)?;
+        write_frame_with(
+            &mut self.output,
+            &PluginMessage::VideoFrame {
+                seq: draw.seq,
+                width,
+                height,
+                bytes,
+            },
+            rgba,
+        )?;
+        Ok(())
+    }
+
+    /// Answer `draw` with nothing new: what was shown last stays.
+    pub fn no_frame(&mut self, draw: Draw) -> Result<(), SdkError> {
+        write_frame(&mut self.output, &PluginMessage::NoFrame { seq: draw.seq })?;
+        Ok(())
+    }
+
+    /// Answer `block` with its samples, processed: as many as were given.
+    pub fn audio(&mut self, block: Block) -> Result<(), SdkError> {
+        if block.samples.len() != block.length {
+            return Err(SdkError::WrongSize);
+        }
+        let bytes = samples_to_bytes(&block.samples);
+        write_frame_with(
+            &mut self.output,
+            &PluginMessage::AudioBlock {
+                seq: block.seq,
+                bytes: u32::try_from(bytes.len()).map_err(|_| SdkError::WrongSize)?,
+            },
+            &bytes,
+        )?;
+        Ok(())
     }
 
     /// Send a log line; the host keeps it only in developer mode.
@@ -155,9 +293,12 @@ impl<R: Read, W: Write> PluginSession<R, W> {
         Ok(())
     }
 
-    /// Wait for the host's next message: answer a heartbeat, or say
-    /// goodbye to a shutdown.
+    /// Wait for the host's next message: answer a heartbeat, say goodbye
+    /// to a shutdown, or hand over the media it came with.
     pub fn next_event(&mut self) -> Result<Event, SdkError> {
+        if let Some(event) = self.waiting.pop_front() {
+            return Ok(event);
+        }
         match self.read() {
             Ok(HostMessage::Ping { seq }) => {
                 self.pong(seq)?;
@@ -168,9 +309,55 @@ impl<R: Read, W: Write> PluginSession<R, W> {
                 Ok(Event::Shutdown)
             }
             Ok(HostMessage::Reply { .. } | HostMessage::Hello { .. }) => Err(SdkError::Unexpected),
+            Ok(media) => self.media(media),
             Err(SdkError::Closed) => Ok(Event::Closed),
             Err(error) => Err(error),
         }
+    }
+
+    /// The event of a media message, with the bytes that follow it.
+    fn media(&mut self, message: HostMessage) -> Result<Event, SdkError> {
+        let bytes = message
+            .payload_bytes()
+            .ok_or(SdkError::Protocol(ProtocolError::Malformed))?;
+        let payload = read_payload(&mut self.input, bytes)?;
+        Ok(match message {
+            HostMessage::DrawFrame { seq, time_us } => Event::Draw(Draw { seq, time_us }),
+            HostMessage::ProcessAudio {
+                seq,
+                sample_rate,
+                channels,
+                ..
+            } => {
+                let samples = samples_from_bytes(&payload);
+                Event::Audio(Block {
+                    seq,
+                    length: samples.len(),
+                    sample_rate,
+                    channels,
+                    samples,
+                })
+            }
+            HostMessage::StreamStart { video, audio } => Event::StreamStart { video, audio },
+            HostMessage::Packet {
+                audio_track,
+                pts_us,
+                dts_us,
+                keyframe,
+                ..
+            } => Event::Packet(Packet {
+                audio_track,
+                pts_us,
+                dts_us,
+                keyframe,
+                data: payload,
+            }),
+            HostMessage::StreamEnd {} => Event::StreamEnd,
+            HostMessage::Hello { .. }
+            | HostMessage::Ping { .. }
+            | HostMessage::Reply { .. }
+            | HostMessage::Shutdown {} => return Err(SdkError::Unexpected),
+        })
     }
 
     fn read(&mut self) -> Result<HostMessage, SdkError> {
@@ -321,5 +508,122 @@ mod tests {
             session.request(Call::Notify { text: "x".into() }),
             Err(SdkError::Unexpected)
         );
+    }
+    #[test]
+    fn media_is_handed_over_and_answered_even_during_a_request() {
+        let mut input = Vec::new();
+        write_frame(&mut input, &hello(PROTOCOL_VERSION)).unwrap();
+        // The picture and the block come before the request's reply.
+        write_frame(
+            &mut input,
+            &HostMessage::DrawFrame {
+                seq: 1,
+                time_us: 40,
+            },
+        )
+        .unwrap();
+        write_frame_with(
+            &mut input,
+            &HostMessage::ProcessAudio {
+                seq: 2,
+                sample_rate: 48_000,
+                channels: 2,
+                bytes: 8,
+            },
+            &samples_to_bytes(&[1.0, -1.0]),
+        )
+        .unwrap();
+        let reply = HostMessage::Reply {
+            id: 1,
+            outcome: Outcome::Done,
+        };
+        write_frame(&mut input, &reply).unwrap();
+        write_frame_with(
+            &mut input,
+            &HostMessage::Packet {
+                audio_track: None,
+                pts_us: 7,
+                dts_us: 5,
+                keyframe: true,
+                bytes: 3,
+            },
+            b"abc",
+        )
+        .unwrap();
+        write_frame(&mut input, &HostMessage::StreamEnd {}).unwrap();
+
+        let mut output = Vec::new();
+        let mut session =
+            PluginSession::connect(Cursor::new(input), &mut output, "a.b", "1.0.0").unwrap();
+        assert_eq!(session.show_text("hi"), Ok(Outcome::Done));
+        let Ok(Event::Draw(draw)) = session.next_event() else {
+            panic!("a picture asked for");
+        };
+        assert_eq!(draw.time_us, 40);
+        session.frame(draw, 1, 1, &[1, 2, 3, 4]).unwrap();
+        let Ok(Event::Audio(mut block)) = session.next_event() else {
+            panic!("a block of sound");
+        };
+        assert_eq!((block.sample_rate, block.channels), (48_000, 2));
+        assert_eq!(block.samples, [1.0, -1.0]);
+        block.samples = vec![0.5, -0.5];
+        session.audio(block).unwrap();
+        assert_eq!(
+            session.next_event(),
+            Ok(Event::Packet(Packet {
+                audio_track: None,
+                pts_us: 7,
+                dts_us: 5,
+                keyframe: true,
+                data: b"abc".to_vec(),
+            }))
+        );
+        assert_eq!(session.next_event(), Ok(Event::StreamEnd));
+        assert_eq!(session.next_event(), Ok(Event::Closed));
+
+        let mut written = Cursor::new(output);
+        let mut next = || read_frame::<_, PluginMessage>(&mut written).unwrap();
+        assert!(matches!(next(), Some(PluginMessage::Welcome { .. })));
+        assert!(matches!(next(), Some(PluginMessage::Request { .. })));
+        assert_eq!(
+            next(),
+            Some(PluginMessage::VideoFrame {
+                seq: 1,
+                width: 1,
+                height: 1,
+                bytes: 4
+            })
+        );
+        assert_eq!(read_payload(&mut written, 4), Ok(vec![1, 2, 3, 4]));
+        assert_eq!(
+            read_frame(&mut written),
+            Ok(Some(PluginMessage::AudioBlock { seq: 2, bytes: 8 }))
+        );
+        assert_eq!(
+            read_payload(&mut written, 8),
+            Ok(samples_to_bytes(&[0.5, -0.5]))
+        );
+    }
+
+    #[test]
+    fn an_answer_of_the_wrong_size_is_not_sent() {
+        let mut output = Vec::new();
+        let mut session =
+            PluginSession::connect(frames(&[hello(1)]), &mut output, "a.b", "1.0.0").unwrap();
+        let draw = || Draw { seq: 1, time_us: 0 };
+        assert_eq!(
+            session.frame(draw(), 2, 2, &[0; 15]),
+            Err(SdkError::WrongSize)
+        );
+        assert_eq!(session.frame(draw(), 0, 2, &[]), Err(SdkError::WrongSize));
+        let short = Block {
+            seq: 1,
+            length: 2,
+            sample_rate: 48_000,
+            channels: 1,
+            samples: vec![0.0],
+        };
+        assert_eq!(session.audio(short), Err(SdkError::WrongSize));
+        assert_eq!(sent(&output).len(), 1, "the welcome only");
     }
 }

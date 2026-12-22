@@ -35,6 +35,25 @@ fn every_message_survives_a_round_trip() {
             outcome: Outcome::Refused(Refusal::OverQuota),
         },
         HostMessage::Shutdown {},
+        HostMessage::DrawFrame { seq: 1, time_us: 5 },
+        HostMessage::StreamStart {
+            video: StreamVideo {
+                codec: "h264".into(),
+                width: 1920,
+                height: 1080,
+                fps_num: 60,
+                fps_den: 1,
+                framing: "annex-b".into(),
+                config: "0164".into(),
+            },
+            audio: vec![StreamAudio {
+                codec: "aac".into(),
+                sample_rate: 48_000,
+                channels: 2,
+                config: "1190".into(),
+            }],
+        },
+        HostMessage::StreamEnd {},
     ];
     let plugin = [
         PluginMessage::Welcome {
@@ -58,6 +77,11 @@ fn every_message_survives_a_round_trip() {
             text: "line".into(),
         },
         PluginMessage::Goodbye {},
+        PluginMessage::Request {
+            id: 3,
+            call: Call::ShowText { text: "a".into() },
+        },
+        PluginMessage::NoFrame { seq: 1 },
     ];
     let mut bytes = Vec::new();
     for message in &host {
@@ -246,4 +270,84 @@ fn calls_keep_the_field_rules() {
     assert!(!store("lpt9").is_well_formed());
     assert!(!store("name.").is_well_formed());
     assert!(store("console").is_well_formed());
+}
+
+#[test]
+fn a_media_message_is_followed_by_its_raw_bytes() {
+    let message = PluginMessage::VideoFrame {
+        seq: 3,
+        width: 1,
+        height: 1,
+        bytes: 4,
+    };
+    let mut bytes = Vec::new();
+    write_frame_with(&mut bytes, &message, &[1, 2, 3, 4]).unwrap();
+    write_frame(&mut bytes, &PluginMessage::Pong { seq: 9 }).unwrap();
+    let body = br#"{"type":"video-frame","seq":3,"width":1,"height":1,"bytes":4}"#;
+    let mut expected = framed(body);
+    expected.extend_from_slice(&[1, 2, 3, 4]);
+    assert_eq!(bytes[..expected.len()], expected);
+
+    let mut input = Cursor::new(bytes);
+    assert_eq!(read_frame(&mut input), Ok(Some(message)));
+    assert_eq!(media::read_payload(&mut input, 4), Ok(vec![1, 2, 3, 4]));
+    assert_eq!(
+        read_frame(&mut input),
+        Ok(Some(PluginMessage::Pong { seq: 9 }))
+    );
+}
+
+#[test]
+fn the_host_never_announces_bytes_beyond_a_limit() {
+    let packet = |bytes| HostMessage::Packet {
+        audio_track: None,
+        pts_us: 0,
+        dts_us: 0,
+        keyframe: true,
+        bytes,
+    };
+    assert_eq!(packet(1).payload_bytes(), Some(1));
+    assert_eq!(packet(0).payload_bytes(), None);
+    assert_eq!(packet(media::MAX_PACKET_BYTES + 1).payload_bytes(), None);
+    let block = |channels, bytes| HostMessage::ProcessAudio {
+        seq: 1,
+        sample_rate: 48_000,
+        channels,
+        bytes,
+    };
+    assert_eq!(block(2, 8).payload_bytes(), Some(8));
+    assert_eq!(block(2, 4).payload_bytes(), None);
+    assert_eq!(HostMessage::Shutdown {}.payload_bytes(), Some(0));
+}
+
+#[test]
+fn only_the_audio_tracks_of_a_stream_are_a_list_of_objects() {
+    let video = r#"{"codec":"h264","width":2,"height":2,"fps_num":1,"fps_den":1,"framing":"annex-b","config":""}"#;
+    let start = |audio: &str| {
+        read_host(&framed(
+            format!(r#"{{"type":"stream-start","video":{video},"audio":{audio}}}"#).as_bytes(),
+        ))
+    };
+    assert!(start("[]").unwrap().is_some());
+    assert!(
+        start(r#"[{"codec":"aac","sample_rate":48000,"channels":2,"config":""}]"#)
+            .unwrap()
+            .is_some()
+    );
+    // A track written as an array of its fields is no track.
+    assert_eq!(
+        start(r#"[["aac",48000,2,""]]"#),
+        Err(ProtocolError::Malformed)
+    );
+}
+
+#[test]
+fn a_widget_shows_lines_but_no_other_control_character() {
+    let show = |text: &str| Call::ShowText { text: text.into() }.is_well_formed();
+    assert!(show(""));
+    assert!(show("Goal\n12 of 50"));
+    assert!(show(&"é".repeat(MAX_WIDGET_CHARS)));
+    assert!(!show(&"é".repeat(MAX_WIDGET_CHARS + 1)));
+    assert!(!show("a\tb"));
+    assert!(!show("a\u{1b}[0m"));
 }

@@ -31,10 +31,13 @@ use openrecord_application::ports::plugin_process::{LimitHit, PluginLauncher, Pr
 use openrecord_domain::plugin::{Capability, PluginId, PluginManifest};
 use thiserror::Error;
 
-use crate::compatibility::{check_host_api, check_runtime, CompatibilityError, HOST_API_VERSION};
+use crate::compatibility::{
+    check_host_api, check_runtime, CompatibilityError, HOST_API_VERSION, MEDIA_HOST_API,
+};
 use crate::gate::{CapabilityGate, GateError};
 use crate::lifecycle::{Fault, Lifecycle, PluginState, RestartPolicy, TransitionError};
 use crate::manifest::wire::capability_key;
+use crate::media::{PluginMedia, Roles};
 use crate::process::{
     Inbound, Launch, PluginProcess, SendError, UnconfinedLauncher, PROCESSOR_PERCENT,
 };
@@ -108,6 +111,7 @@ pub struct Supervisor {
     lifecycle: Lifecycle,
     session: Option<Session>,
     activity: Activity,
+    media: Arc<PluginMedia>,
 }
 
 #[derive(Debug)]
@@ -145,7 +149,39 @@ impl Supervisor {
             lifecycle: Lifecycle::default(),
             session: None,
             activity: Activity::default(),
+            media: Arc::default(),
         })
+    }
+
+    /// Exchange the plugin's pictures, sound and streams through `media`,
+    /// which its users keep while its processes come and go.
+    #[must_use]
+    pub fn with_media(mut self, media: Arc<PluginMedia>) -> Self {
+        self.media = media;
+        self
+    }
+
+    /// The plugin's pictures, sound and streams.
+    #[must_use]
+    pub const fn media(&self) -> &Arc<PluginMedia> {
+        &self.media
+    }
+
+    /// Whether the plugin was built for a host API that has media: one
+    /// built for an earlier one would not know the messages.
+    fn knows_media(&self) -> bool {
+        self.manifest.host_api.min() >= MEDIA_HOST_API
+    }
+
+    /// The media the plugin takes part in: what it holds, if its host API
+    /// has media.
+    fn roles(&self) -> Roles {
+        let known = self.knows_media();
+        Roles {
+            draws: known && self.gate.permits(Capability::VideoSource),
+            processes: known && self.gate.permits(Capability::AudioEffect),
+            receives: known && self.gate.permits(Capability::StreamOutput),
+        }
     }
 
     /// Use `quotas` instead of the defaults. The storage quota stays the
@@ -256,8 +292,12 @@ impl Supervisor {
     /// at a later poll.
     fn start(&mut self, handler: &mut dyn CallHandler) {
         self.activity.starts += 1;
-        let Ok(process) = PluginProcess::spawn(self.launcher.as_ref(), &self.launch, self.limits())
-        else {
+        let Ok(process) = PluginProcess::spawn(
+            self.launcher.as_ref(),
+            &self.launch,
+            self.limits(),
+            Arc::clone(&self.media),
+        ) else {
             return self.fault(None, Fault::Spawn);
         };
         let hello = HostMessage::Hello {
@@ -294,7 +334,7 @@ impl Supervisor {
     /// Take the plugin's welcome if it came, or give up on it past the
     /// handshake deadline.
     fn greet(&mut self) {
-        let Some(session) = self.session.take() else {
+        let Some(mut session) = self.session.take() else {
             return;
         };
         let fault = match session.process.receive(Duration::ZERO) {
@@ -325,6 +365,7 @@ impl Supervisor {
         }
         // Enabled, as `poll` checked.
         let _ = self.lifecycle.started();
+        session.process.open_media(self.roles());
         self.session = Some(Session {
             next_ping: Instant::now() + self.quotas.heartbeat_every,
             ..session
@@ -339,6 +380,13 @@ impl Supervisor {
             return self.fault(Some(session), Fault::Limit(hit));
         }
         let now = Instant::now();
+        // Answers its heartbeats but not what it was asked to draw or
+        // process: as stuck as one that answers nothing.
+        if self.media.waiting_since().is_some_and(|since| {
+            now.saturating_duration_since(since) >= self.quotas.answer_deadline
+        }) {
+            return self.fault(Some(session), Fault::Unresponsive);
+        }
         loop {
             let message = match session.process.receive(Duration::ZERO) {
                 Inbound::Nothing => break,
@@ -375,7 +423,13 @@ impl Supervisor {
                         handler.log(&self.manifest.id, &text);
                     }
                 }
-                PluginMessage::Welcome { .. } | PluginMessage::Goodbye {} => {
+                // The media messages go to `PluginMedia` and never come
+                // here.
+                PluginMessage::Welcome { .. }
+                | PluginMessage::Goodbye {}
+                | PluginMessage::VideoFrame { .. }
+                | PluginMessage::NoFrame { .. }
+                | PluginMessage::AudioBlock { .. } => {
                     return self.fault(Some(session), Fault::Protocol);
                 }
             }
@@ -425,6 +479,16 @@ impl Supervisor {
                 if meter.admit_store(key, bytes).is_err() {
                     return Outcome::Refused(Refusal::OverQuota);
                 }
+            }
+            Call::ShowText { text } => {
+                if !self.gate.permits(Capability::VideoSource) {
+                    return Outcome::Refused(Refusal::NotGranted);
+                }
+                if !self.knows_media() {
+                    return Outcome::Refused(Refusal::Invalid);
+                }
+                self.media.show_text(text);
+                return Outcome::Done;
             }
         }
         handler.call(&self.manifest.id, call)

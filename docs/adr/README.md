@@ -223,6 +223,9 @@ supersede an earlier one; we never edit history.
 | [0292](0292-settings-sentences-follow-the-wiring.md) | Settings says what the wiring does, and offers nothing it ignores | accepted |
 | [0295](0295-edited-sources-stay-on-air.md) | Sources stay on air while they are edited, and what plays goes on | proposed |
 | [0303](0303-hdr-sources-brought-down-to-the-sdr-program.md) | HDR sources brought down to the SDR program | proposed |
+| [0306](0306-pictures-sound-and-streams-for-plugins.md) | Pictures, sound and streams for plugins, on their two pipes | proposed |
+| [0315](0315-production-panels-in-windows-of-their-own.md) | Production panels in windows of their own | proposed |
+| [0314](0314-one-instance-per-user-and-defaults-the-owner-chose.md) | One instance per user, and defaults the owner chose | proposed |
 | [0325](0325-dependency-audit-test-runner-and-what-a-release-proves.md) | Dependency audit, test runner and what a release proves | proposed |
 
 ## Writing a new ADR

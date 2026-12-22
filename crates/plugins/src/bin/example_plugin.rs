@@ -17,12 +17,16 @@
 //! | `wrong-protocol` | welcomes with protocol 2 |
 //! | `wrong-id` | welcomes with another identifier |
 //! | `flood` | welcomes, then sends 1,000 log lines at once |
+//! | `unasked` | welcomes, then sends a picture nobody asked for |
+//! | `wrong-size` | as `steady`, but answers a picture asked for with fewer bytes than its size needs |
+//! | `large` | as `steady`, with pictures of 1920 x 1080 pixels |
+//! | `undrawn` | as `steady`, but never answers a picture asked for |
 
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
 use openrecord_plugins::protocol::{
-    read_frame, write_frame, Call, HostMessage, PluginMessage, PROTOCOL_VERSION,
+    read_frame, write_frame, write_frame_with, Call, HostMessage, PluginMessage, PROTOCOL_VERSION,
 };
 
 /// The identifier in the example's manifest.
@@ -90,12 +94,27 @@ fn main() -> ExitCode {
             }
             drain(&mut input)
         }
-        _ => steady(&mut input, &mut output),
+        "unasked" => {
+            let _ = write_frame_with(&mut output, &picture(1, 2), &[255; 16]);
+            drain(&mut input)
+        }
+        mode => steady(mode, &mut input, &mut output),
+    }
+}
+
+/// The answer to a picture asked for as `seq`: 2 x 2 pixels, said to be
+/// `width` wide.
+fn picture(seq: u64, width: u32) -> PluginMessage {
+    PluginMessage::VideoFrame {
+        seq,
+        width,
+        height: 2,
+        bytes: 16,
     }
 }
 
 /// Ask for two calls, log a line, then answer the host until shutdown.
-fn steady(input: &mut impl Read, output: &mut impl Write) -> ExitCode {
+fn steady(mode: &str, input: &mut impl Read, output: &mut impl Write) -> ExitCode {
     let requests = [
         PluginMessage::Request {
             id: 1,
@@ -123,12 +142,32 @@ fn steady(input: &mut impl Read, output: &mut impl Write) -> ExitCode {
         let answer = match read_frame::<_, HostMessage>(input) {
             Ok(Some(HostMessage::Ping { seq })) => PluginMessage::Pong { seq },
             Ok(Some(HostMessage::Reply { .. })) => continue,
+            Ok(Some(HostMessage::DrawFrame { seq, .. })) => {
+                let drawn = match mode {
+                    "undrawn" => continue,
+                    "wrong-size" => write_frame_with(output, &picture(seq, 3), &[255; 16]),
+                    "large" => {
+                        let large = PluginMessage::VideoFrame {
+                            seq,
+                            width: 1920,
+                            height: 1080,
+                            bytes: 1920 * 1080 * 4,
+                        };
+                        write_frame_with(output, &large, &vec![255; 1920 * 1080 * 4])
+                    }
+                    _ => write_frame_with(output, &picture(seq, 2), &[255; 16]),
+                };
+                if drawn.is_err() {
+                    return ExitCode::FAILURE;
+                }
+                continue;
+            }
             Ok(Some(HostMessage::Shutdown {})) => {
                 let _ = write_frame(output, &PluginMessage::Goodbye {});
                 return ExitCode::SUCCESS;
             }
             Ok(None) => return ExitCode::SUCCESS,
-            Ok(Some(HostMessage::Hello { .. })) | Err(_) => return ExitCode::FAILURE,
+            Ok(Some(_)) | Err(_) => return ExitCode::FAILURE,
         };
         if write_frame(output, &answer).is_err() {
             return ExitCode::FAILURE;

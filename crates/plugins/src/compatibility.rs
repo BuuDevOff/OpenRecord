@@ -8,9 +8,13 @@ use thiserror::Error;
 
 use crate::manifest::{ManifestFile, PackagePath, Target};
 
-/// The host API this build offers: the version of the WIT package
-/// `openrecord:plugin` (ADR-0064). A plugin built for 0.1.x runs here.
-pub const HOST_API_VERSION: PluginVersion = PluginVersion::new(0, 1, 0);
+/// The host API this build offers (ADR-0064, ADR-0306). A plugin built
+/// for 0.1.0 or 0.1.1 runs here.
+pub const HOST_API_VERSION: PluginVersion = PluginVersion::new(0, 1, 1);
+
+/// The host API that first carried pictures, sound and streams
+/// (ADR-0306). A plugin built for an earlier one is sent none.
+pub const MEDIA_HOST_API: PluginVersion = PluginVersion::new(0, 1, 1);
 
 /// Why a plugin does not run on this host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]

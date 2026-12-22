@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 use openrecord_domain::plugin::{
     Capability, PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
 };
-use openrecord_plugins::compatibility::CompatibilityError;
+use openrecord_plugins::compatibility::{CompatibilityError, MEDIA_HOST_API};
 use openrecord_plugins::gate::GateError;
 use openrecord_plugins::lifecycle::{DisabledBy, Fault, PluginState, RestartPolicy};
+use openrecord_plugins::media::{MediaError, Shown};
 use openrecord_plugins::process::Launch;
 use openrecord_plugins::protocol::{Call, Outcome};
 use openrecord_plugins::quota::Quotas;
@@ -406,4 +407,96 @@ fn plugins_this_build_cannot_run_or_were_not_granted_are_refused() {
         Supervisor::new(manifest(&[Capability::Notify]), &[], launch("steady")).unwrap_err(),
         SupervisorError::Gate(GateError::NotGranted)
     );
+}
+
+/// A supervisor of the example that holds `video-source`, built for a
+/// host API with pictures when `media` says so.
+fn drawing(mode: &str, media: bool) -> Supervisor {
+    let capabilities = [Capability::VideoSource];
+    let mut manifest = manifest(&capabilities);
+    if media {
+        manifest.host_api = VersionRange::compatible_with(MEDIA_HOST_API);
+    }
+    Supervisor::new(manifest, &capabilities, launch(mode))
+        .unwrap()
+        .with_quotas(quick(defaults(&capabilities)))
+        .with_policy(quick_policy())
+}
+
+#[test]
+fn a_picture_is_drawn_only_when_asked_and_goes_when_the_plugin_stops() {
+    let mut supervisor = drawing("steady", true);
+    let media = supervisor.media().clone();
+    let mut recorder = Recorder::default();
+    assert_eq!(
+        media.want_picture(Duration::ZERO),
+        Err(MediaError::NotRunning)
+    );
+    supervisor.enable().unwrap();
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        supervisor.activity().heartbeats >= 2
+    });
+    assert!(matches!(media.shown(), (0, Shown::Nothing)));
+
+    media.want_picture(Duration::from_secs(1)).unwrap();
+    poll_until(&mut supervisor, &mut recorder, |_| media.revision() == 1);
+    let (_, Shown::Picture(picture)) = media.shown() else {
+        panic!("no picture");
+    };
+    assert_eq!(picture.size(), (2, 2));
+    assert_eq!(supervisor.activity().faults, 0);
+
+    supervisor.disable().unwrap();
+    assert!(matches!(media.shown(), (2, Shown::Nothing)));
+    assert!(!media.is_running());
+}
+
+#[test]
+fn a_plugin_built_before_media_is_never_asked_for_a_picture() {
+    let mut supervisor = drawing("steady", false);
+    let media = supervisor.media().clone();
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        supervisor.activity().heartbeats >= 2
+    });
+    assert_eq!(
+        media.want_picture(Duration::ZERO),
+        Err(MediaError::NotTaken)
+    );
+    assert_eq!(supervisor.activity().faults, 0);
+}
+
+#[test]
+fn a_picture_unasked_or_of_the_wrong_size_stops_the_plugin() {
+    for mode in ["unasked", "wrong-size"] {
+        let mut supervisor = drawing(mode, true);
+        let media = supervisor.media().clone();
+        let mut recorder = Recorder::default();
+        supervisor.enable().unwrap();
+        let started = Instant::now();
+        while crashed_by(&supervisor).is_none() {
+            assert!(started.elapsed() < PATIENCE, "{mode}");
+            supervisor.poll(&mut recorder);
+            if mode == "wrong-size" {
+                let _ = media.want_picture(Duration::ZERO);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(crashed_by(&supervisor), Some(Fault::Protocol), "{mode}");
+        assert!(matches!(media.shown(), (0, Shown::Nothing)), "{mode}");
+    }
+}
+
+#[test]
+fn a_plugin_that_answers_heartbeats_but_never_draws_is_unresponsive() {
+    let mut supervisor = drawing("undrawn", true);
+    let media = supervisor.media().clone();
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        let _ = media.want_picture(Duration::ZERO);
+        crashed_by(supervisor) == Some(Fault::Unresponsive)
+    });
+    assert!(supervisor.activity().heartbeats > 2);
 }

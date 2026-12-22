@@ -32,6 +32,10 @@
 //! port. The [`runtime::PluginRuntime`] polls it on a thread of its own
 //! while plugins run, inside Open Record (ADR-0256).
 //!
+//! Pictures, sound and streams (ADR-0306): [`media::PluginMedia`] asks a
+//! running plugin for pictures, has it process sound and hands it the
+//! encoded stream.
+//!
 //! See `TASK.md` section 12.
 
 #![forbid(unsafe_code)]
@@ -43,6 +47,7 @@ pub mod gate;
 pub mod host;
 pub mod lifecycle;
 pub mod manifest;
+pub mod media;
 pub mod package;
 pub mod process;
 pub mod protocol;

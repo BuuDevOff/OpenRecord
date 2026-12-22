@@ -1,0 +1,545 @@
+//! The pictures, the sound and the streams Open Record and a running
+//! plugin exchange (ADR-0306).
+//!
+//! A [`PluginMedia`] stands between one plugin and the parts of Open
+//! Record that use it, and outlives the plugin's processes: while none
+//! runs, or once one stopped, there is no picture, sound is refused and
+//! the caller keeps its own (a source shows nothing, an effect is
+//! bypassed), and a stream has to be started again.
+//!
+//! **Open Record leads.** [`PluginMedia::want_picture`] asks for the next
+//! picture and is ignored while one is being drawn, so a plugin draws as
+//! fast as somebody looks and never faster than it can;
+//! [`PluginMedia::process_audio`] hands over a block and waits at most as
+//! long as its caller allows. What a plugin sends without being asked, or
+//! of another size, is refused by its reader thread before a byte of it
+//! is read, and stops the plugin.
+//!
+//! Nothing here is for the audio thread: it takes a lock. An effect on
+//! that thread goes through a thread of its own.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use openrecord_application::ports::encoding::EncodedPacket;
+use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
+use thiserror::Error;
+
+use crate::protocol::media::{
+    is_block, picture_bytes, samples_from_bytes, samples_to_bytes, StreamAudio, StreamVideo,
+    MAX_PACKET_BYTES, SAMPLE_BYTES,
+};
+use crate::protocol::{HostMessage, PluginMessage, ProtocolError};
+
+/// Blocks of sound a plugin may have to answer before the next is
+/// refused.
+const MAX_BLOCKS: usize = 8;
+
+/// Bytes of packets that may wait for a plugin before the next is
+/// refused: 16 MiB, more than two seconds of a 50 Mbit/s stream.
+const MAX_QUEUED_BYTES: usize = 16 * 1024 * 1024;
+
+/// Why a plugin did not take what Open Record had for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
+pub enum MediaError {
+    /// The plugin does not run, stopped, or no stream was started.
+    #[error("the plugin is not running")]
+    NotRunning,
+    /// The plugin does not hold the permission this needs, or was built
+    /// for a host API without media.
+    #[error("the plugin does not take this kind of media")]
+    NotTaken,
+    /// The plugin has more to do than it can keep up with, or did not
+    /// answer in time.
+    #[error("the plugin is behind")]
+    Behind,
+    /// The block or packet is empty, too large or not a whole number of
+    /// samples.
+    #[error("the media is not one a plugin can be sent")]
+    Invalid,
+}
+
+/// What a plugin shows.
+#[derive(Debug, Clone, Default)]
+pub enum Shown {
+    /// Nothing: it does not run, or has not drawn yet.
+    #[default]
+    Nothing,
+    /// A picture it drew, RGBA with straight alpha.
+    Picture(VideoFrame),
+    /// A text for Open Record to draw, the last one it asked to show.
+    Text(Arc<str>),
+}
+
+/// The kinds of media a plugin may take part in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Roles {
+    /// Draws pictures or shows a text: holds `video-source`.
+    pub draws: bool,
+    /// Processes sound: holds `audio-effect`.
+    pub processes: bool,
+    /// Receives streams: holds `stream-output`.
+    pub receives: bool,
+}
+
+/// What the writer thread sends to the plugin.
+#[derive(Debug)]
+pub(crate) struct Outbound {
+    /// The message.
+    pub message: HostMessage,
+    payload: Payload,
+    /// Frees the packet's bytes once sent, or dropped unsent.
+    _queued: Option<Queued>,
+}
+
+#[derive(Debug)]
+enum Payload {
+    None,
+    Samples(Vec<u8>),
+    Packet(EncodedPacket),
+}
+
+impl Outbound {
+    /// The raw bytes that follow the message.
+    pub(crate) fn payload(&self) -> &[u8] {
+        match &self.payload {
+            Payload::None => &[],
+            Payload::Samples(bytes) => bytes,
+            Payload::Packet(packet) => &packet.data,
+        }
+    }
+}
+
+impl From<HostMessage> for Outbound {
+    fn from(message: HostMessage) -> Self {
+        Self {
+            message,
+            payload: Payload::None,
+            _queued: None,
+        }
+    }
+}
+
+/// Bytes counted as waiting for the plugin until dropped.
+#[derive(Debug)]
+struct Queued {
+    total: Arc<AtomicUsize>,
+    bytes: usize,
+}
+
+impl Drop for Queued {
+    fn drop(&mut self) {
+        self.total.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
+}
+
+/// The way to the process that runs.
+#[derive(Debug)]
+struct Wire {
+    /// Which process this is, so a process ending late closes only its
+    /// own.
+    run: u64,
+    outbound: SyncSender<Outbound>,
+    roles: Roles,
+    queued: Arc<AtomicUsize>,
+    streaming: bool,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    wire: Option<Wire>,
+    runs: u64,
+    /// Never starts again, so an answer to an earlier process is no
+    /// answer to this one.
+    seq: u64,
+    shown: Shown,
+    revision: u64,
+    /// The picture asked for and not drawn yet.
+    drawing: Option<(u64, Instant)>,
+    /// The blocks not answered yet, oldest first, with their size.
+    blocks: VecDeque<(u64, u32, Instant)>,
+    /// The blocks answered and not taken yet.
+    answered: VecDeque<(u64, Vec<f32>)>,
+}
+
+/// One plugin's media, shared by its supervisor, its reader thread and
+/// the parts of Open Record that use the plugin.
+#[derive(Debug, Default)]
+pub struct PluginMedia {
+    state: Mutex<State>,
+    answered: Condvar,
+}
+
+impl PluginMedia {
+    /// What the plugin shows, and a number that changes when it does.
+    #[must_use]
+    pub fn shown(&self) -> (u64, Shown) {
+        let state = self.state();
+        (state.revision, state.shown.clone())
+    }
+
+    /// The number [`Self::shown`] gives, alone.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.state().revision
+    }
+
+    /// Whether a process of the plugin runs and takes media.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        self.state().wire.is_some()
+    }
+
+    /// Ask for the picture of `time`, unless one is being drawn: the
+    /// caller asks again at its own pace and shows the last picture
+    /// meanwhile. A plugin that shows a text is asked for no picture.
+    pub fn want_picture(&self, time: Duration) -> Result<(), MediaError> {
+        let mut state = self.state();
+        let wire = state.wire.as_ref().ok_or(MediaError::NotRunning)?;
+        if !wire.roles.draws {
+            return Err(MediaError::NotTaken);
+        }
+        if state.drawing.is_some() || matches!(state.shown, Shown::Text(_)) {
+            return Ok(());
+        }
+        let seq = state.seq + 1;
+        let time_us = u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
+        send(
+            &wire.outbound,
+            HostMessage::DrawFrame { seq, time_us }.into(),
+        )?;
+        state.seq = seq;
+        state.drawing = Some((seq, Instant::now()));
+        Ok(())
+    }
+
+    /// Have the plugin process `samples` in place, the channels
+    /// interleaved, waiting at most `patience` for its answer. On any
+    /// error the samples are left as they were: the effect is bypassed.
+    pub fn process_audio(
+        &self,
+        sample_rate: u32,
+        channels: u8,
+        samples: &mut [f32],
+        patience: Duration,
+    ) -> Result<(), MediaError> {
+        let deadline = Instant::now() + patience;
+        let seq = self.push_block(sample_rate, channels, samples)?;
+        let mut state = self.state();
+        loop {
+            // Answers to blocks their callers gave up on.
+            while state
+                .answered
+                .front()
+                .is_some_and(|(answered, _)| *answered < seq)
+            {
+                state.answered.pop_front();
+            }
+            if state
+                .answered
+                .front()
+                .is_some_and(|(answered, _)| *answered == seq)
+            {
+                if let Some((_, processed)) = state.answered.pop_front() {
+                    samples.copy_from_slice(&processed);
+                }
+                return Ok(());
+            }
+            if !state.blocks.iter().any(|(sent, _, _)| *sent == seq) {
+                return Err(MediaError::NotRunning);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(MediaError::Behind);
+            }
+            state = self
+                .answered
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    fn push_block(
+        &self,
+        sample_rate: u32,
+        channels: u8,
+        samples: &[f32],
+    ) -> Result<u64, MediaError> {
+        let bytes = u32::try_from(samples.len())
+            .ok()
+            .and_then(|samples| samples.checked_mul(SAMPLE_BYTES))
+            .filter(|&bytes| is_block(channels, bytes))
+            .ok_or(MediaError::Invalid)?;
+        let mut state = self.state();
+        let wire = state.wire.as_ref().ok_or(MediaError::NotRunning)?;
+        if !wire.roles.processes {
+            return Err(MediaError::NotTaken);
+        }
+        if state.blocks.len() >= MAX_BLOCKS {
+            return Err(MediaError::Behind);
+        }
+        let seq = state.seq + 1;
+        send(
+            &wire.outbound,
+            Outbound {
+                message: HostMessage::ProcessAudio {
+                    seq,
+                    sample_rate,
+                    channels,
+                    bytes,
+                },
+                payload: Payload::Samples(samples_to_bytes(samples)),
+                _queued: None,
+            },
+        )?;
+        state.seq = seq;
+        state.blocks.push_back((seq, bytes, Instant::now()));
+        Ok(seq)
+    }
+
+    /// Tell the plugin that a stream of these tracks starts. One already
+    /// started is ended first.
+    pub fn start_stream(
+        &self,
+        video: StreamVideo,
+        audio: Vec<StreamAudio>,
+    ) -> Result<(), MediaError> {
+        let mut state = self.state();
+        let wire = state.wire.as_mut().ok_or(MediaError::NotRunning)?;
+        if !wire.roles.receives {
+            return Err(MediaError::NotTaken);
+        }
+        if wire.streaming {
+            send(&wire.outbound, HostMessage::StreamEnd {}.into())?;
+            wire.streaming = false;
+        }
+        send(
+            &wire.outbound,
+            HostMessage::StreamStart { video, audio }.into(),
+        )?;
+        wire.streaming = true;
+        Ok(())
+    }
+
+    /// Queue `packet` for the plugin, on audio track `audio_track` or on
+    /// the video. Never waits: a plugin that does not keep up is
+    /// [`MediaError::Behind`], and the caller decides what to leave out.
+    pub fn send_packet(
+        &self,
+        packet: EncodedPacket,
+        audio_track: Option<u8>,
+    ) -> Result<(), MediaError> {
+        let length = packet.data.len();
+        let bytes = u32::try_from(length)
+            .ok()
+            .filter(|bytes| (1..=MAX_PACKET_BYTES).contains(bytes))
+            .ok_or(MediaError::Invalid)?;
+        let at = |time: Timestamp| {
+            time.as_nanos()
+                .map(|nanos| nanos / 1_000)
+                .map_err(|_| MediaError::Invalid)
+        };
+        let (pts_us, dts_us) = (at(packet.pts)?, at(packet.dts)?);
+        let state = self.state();
+        let wire = state
+            .wire
+            .as_ref()
+            .filter(|wire| wire.streaming)
+            .ok_or(MediaError::NotRunning)?;
+        if wire.queued.load(Ordering::Acquire) + length > MAX_QUEUED_BYTES {
+            return Err(MediaError::Behind);
+        }
+        wire.queued.fetch_add(length, Ordering::AcqRel);
+        let queued = Queued {
+            total: Arc::clone(&wire.queued),
+            bytes: length,
+        };
+        send(
+            &wire.outbound,
+            Outbound {
+                message: HostMessage::Packet {
+                    audio_track,
+                    pts_us,
+                    dts_us,
+                    keyframe: packet.is_keyframe,
+                    bytes,
+                },
+                payload: Payload::Packet(packet),
+                _queued: Some(queued),
+            },
+        )
+    }
+
+    /// Tell the plugin that the stream ended. Nothing when none runs.
+    pub fn end_stream(&self) {
+        let mut state = self.state();
+        if let Some(wire) = state.wire.as_mut().filter(|wire| wire.streaming) {
+            wire.streaming = false;
+            let _ = send(&wire.outbound, HostMessage::StreamEnd {}.into());
+        }
+    }
+
+    /// A process welcomed: media may cross through `outbound` as `roles`
+    /// allow. Returns the number to close it with.
+    pub(crate) fn open(&self, outbound: SyncSender<Outbound>, roles: Roles) -> u64 {
+        let mut state = self.state();
+        clear(&mut state);
+        state.runs += 1;
+        let run = state.runs;
+        state.wire = Some(Wire {
+            run,
+            outbound,
+            roles,
+            queued: Arc::default(),
+            streaming: false,
+        });
+        drop(state);
+        self.answered.notify_all();
+        run
+    }
+
+    /// The process opened as `run` ended: what it showed goes, and who
+    /// waits for it is told.
+    pub(crate) fn close(&self, run: u64) {
+        let mut state = self.state();
+        if state.wire.as_ref().is_some_and(|wire| wire.run == run) {
+            state.wire = None;
+            clear(&mut state);
+        }
+        drop(state);
+        self.answered.notify_all();
+    }
+
+    /// Show `text`, or nothing when it is empty. The plugin runs, holds
+    /// `video-source` and speaks of media, as its supervisor checked.
+    pub(crate) fn show_text(&self, text: &str) {
+        let mut state = self.state();
+        state.shown = if text.is_empty() {
+            Shown::Nothing
+        } else {
+            Shown::Text(text.into())
+        };
+        state.revision += 1;
+    }
+
+    /// Since when the oldest thing asked waits for its answer.
+    pub(crate) fn waiting_since(&self) -> Option<Instant> {
+        let state = self.state();
+        let block = state.blocks.front().map(|(_, _, at)| *at);
+        let drawing = state.drawing.map(|(_, at)| at);
+        block.into_iter().chain(drawing).min()
+    }
+
+    /// The bytes that follow `message`, when it answers what was asked
+    /// and as it was asked: anything else is no message of the protocol,
+    /// and nothing of it is read.
+    pub(crate) fn payload_of(&self, message: &PluginMessage) -> Result<u32, ProtocolError> {
+        let state = self.state();
+        match *message {
+            PluginMessage::VideoFrame {
+                seq,
+                width,
+                height,
+                bytes,
+            } if state.drawing.is_some_and(|(asked, _)| asked == seq)
+                && picture_bytes(width, height) == Some(bytes) =>
+            {
+                Ok(bytes)
+            }
+            PluginMessage::NoFrame { seq }
+                if state.drawing.is_some_and(|(asked, _)| asked == seq) =>
+            {
+                Ok(0)
+            }
+            PluginMessage::AudioBlock { seq, bytes }
+                if state
+                    .blocks
+                    .front()
+                    .is_some_and(|(asked, size, _)| (*asked, *size) == (seq, bytes)) =>
+            {
+                Ok(bytes)
+            }
+            _ => Err(ProtocolError::Malformed),
+        }
+    }
+
+    /// Take the answer `message` with its `payload`, checked by
+    /// [`Self::payload_of`]. One whose process was stopped meanwhile is
+    /// dropped.
+    pub(crate) fn deliver(&self, message: &PluginMessage, payload: Vec<u8>) {
+        let mut state = self.state();
+        match *message {
+            PluginMessage::VideoFrame {
+                seq, width, height, ..
+            } => {
+                if state.drawing.is_none_or(|(asked, _)| asked != seq) {
+                    return;
+                }
+                state.drawing = None;
+                state.shown = Shown::Picture(VideoFrame::Cpu {
+                    format: PixelFormat::Rgba8,
+                    width,
+                    height,
+                    stride: width * 4,
+                    data: Arc::from(payload),
+                    color_space: ColorSpace::SRGB,
+                    pts: Timestamp::from_nanos(0),
+                });
+                state.revision += 1;
+            }
+            PluginMessage::NoFrame { seq } => {
+                if state.drawing.is_some_and(|(asked, _)| asked == seq) {
+                    state.drawing = None;
+                }
+            }
+            PluginMessage::AudioBlock { seq, .. } => {
+                if state
+                    .blocks
+                    .front()
+                    .is_none_or(|(asked, _, _)| *asked != seq)
+                {
+                    return;
+                }
+                state.blocks.pop_front();
+                state
+                    .answered
+                    .push_back((seq, samples_from_bytes(&payload)));
+                while state.answered.len() > MAX_BLOCKS {
+                    state.answered.pop_front();
+                }
+                drop(state);
+                self.answered.notify_all();
+            }
+            _ => {}
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Forget what the last process showed and was asked.
+fn clear(state: &mut State) {
+    if !matches!(state.shown, Shown::Nothing) {
+        state.shown = Shown::Nothing;
+        state.revision += 1;
+    }
+    state.drawing = None;
+    state.blocks.clear();
+    state.answered.clear();
+}
+
+fn send(outbound: &SyncSender<Outbound>, message: Outbound) -> Result<(), MediaError> {
+    outbound.try_send(message).map_err(|error| match error {
+        TrySendError::Full(_) => MediaError::Behind,
+        TrySendError::Disconnected(_) => MediaError::NotRunning,
+    })
+}
+
+#[cfg(test)]
+mod tests;

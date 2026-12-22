@@ -1,0 +1,262 @@
+use std::sync::mpsc::{sync_channel, Receiver};
+use std::thread;
+
+use openrecord_application::ports::encoding::PacketFraming;
+
+use super::*;
+
+const ALL: Roles = Roles {
+    draws: true,
+    processes: true,
+    receives: true,
+};
+
+const LONG: Duration = Duration::from_secs(30);
+
+fn open(roles: Roles) -> (Arc<PluginMedia>, Receiver<Outbound>, u64) {
+    let media = Arc::new(PluginMedia::default());
+    let (sender, receiver) = sync_channel(64);
+    let run = media.open(sender, roles);
+    (media, receiver, run)
+}
+
+fn frame(seq: u64) -> PluginMessage {
+    PluginMessage::VideoFrame {
+        seq,
+        width: 1,
+        height: 1,
+        bytes: 4,
+    }
+}
+
+fn packet(bytes: usize) -> EncodedPacket {
+    EncodedPacket {
+        video_codec: None,
+        framing: PacketFraming::AnnexB,
+        data: vec![7; bytes].into(),
+        pts: Timestamp::from_nanos(2_000_000),
+        dts: Timestamp::from_nanos(1_000_000),
+        is_keyframe: true,
+    }
+}
+
+fn video() -> StreamVideo {
+    StreamVideo {
+        codec: "h264".into(),
+        width: 2,
+        height: 2,
+        fps_num: 60,
+        fps_den: 1,
+        framing: "annex-b".into(),
+        config: String::new(),
+    }
+}
+
+#[test]
+fn a_picture_is_asked_for_once_until_it_is_drawn() {
+    let (media, sent, _) = open(ALL);
+    media.want_picture(Duration::from_millis(3)).unwrap();
+    media.want_picture(Duration::from_millis(4)).unwrap();
+    assert_eq!(
+        sent.try_recv().unwrap().message,
+        HostMessage::DrawFrame {
+            seq: 1,
+            time_us: 3_000
+        }
+    );
+    assert!(sent.try_recv().is_err());
+    assert!(media.waiting_since().is_some());
+
+    // Not the picture asked for, or not of its size.
+    assert!(media.payload_of(&frame(2)).is_err());
+    let wrong = PluginMessage::VideoFrame {
+        seq: 1,
+        width: 2,
+        height: 1,
+        bytes: 4,
+    };
+    assert!(media.payload_of(&wrong).is_err());
+    assert_eq!(media.payload_of(&frame(1)), Ok(4));
+    media.deliver(&frame(1), vec![1, 2, 3, 4]);
+    assert!(media.payload_of(&frame(1)).is_err(), "answered once");
+    assert_eq!(media.waiting_since(), None);
+    let (1, Shown::Picture(VideoFrame::Cpu { data, .. })) = media.shown() else {
+        panic!("no picture");
+    };
+    assert_eq!(data[..], [1, 2, 3, 4]);
+
+    // Nothing new keeps what is shown.
+    media.want_picture(Duration::ZERO).unwrap();
+    let none = PluginMessage::NoFrame { seq: 2 };
+    assert_eq!(media.payload_of(&none), Ok(0));
+    media.deliver(&none, Vec::new());
+    assert_eq!(media.revision(), 1);
+    assert_eq!(media.waiting_since(), None);
+}
+
+#[test]
+fn a_text_is_shown_until_another_and_no_picture_is_asked_for_meanwhile() {
+    let (media, sent, _) = open(ALL);
+    media.show_text("Goal 3");
+    let (1, Shown::Text(text)) = media.shown() else {
+        panic!("no text");
+    };
+    assert_eq!(&*text, "Goal 3");
+    media.want_picture(Duration::ZERO).unwrap();
+    assert!(sent.try_recv().is_err());
+    media.show_text("");
+    assert!(matches!(media.shown(), (2, Shown::Nothing)));
+}
+
+#[test]
+fn sound_comes_back_processed_or_stays_as_it_was() {
+    let (media, sent, _) = open(ALL);
+    let plugin = {
+        let media = Arc::clone(&media);
+        thread::spawn(move || {
+            let block = sent.recv().unwrap();
+            let HostMessage::ProcessAudio { seq, bytes, .. } = block.message else {
+                panic!("{:?}", block.message);
+            };
+            let answer = PluginMessage::AudioBlock { seq, bytes };
+            assert_eq!(media.payload_of(&answer), Ok(bytes));
+            let halved: Vec<f32> = samples_from_bytes(block.payload())
+                .iter()
+                .map(|sample| sample / 2.0)
+                .collect();
+            media.deliver(&answer, samples_to_bytes(&halved));
+            sent
+        })
+    };
+    let mut samples = [1.0, -0.5, 0.25, 0.0];
+    assert_eq!(media.process_audio(48_000, 2, &mut samples, LONG), Ok(()));
+    assert_eq!(samples, [0.5, -0.25, 0.125, 0.0]);
+
+    // No answer in time: bypassed. A late one is not taken for the next.
+    let sent = plugin.join().unwrap();
+    let before = samples;
+    assert_eq!(
+        media.process_audio(48_000, 2, &mut samples, Duration::ZERO),
+        Err(MediaError::Behind)
+    );
+    assert_eq!(samples, before);
+    let late = PluginMessage::AudioBlock { seq: 2, bytes: 16 };
+    assert_eq!(media.payload_of(&late), Ok(16));
+    media.deliver(&late, samples_to_bytes(&[9.0; 4]));
+    assert_eq!(
+        media.process_audio(48_000, 2, &mut samples, Duration::ZERO),
+        Err(MediaError::Behind)
+    );
+    assert_eq!(samples, before);
+    drop(sent);
+
+    assert_eq!(
+        media.process_audio(48_000, 2, &mut [0.0; 3], LONG),
+        Err(MediaError::Invalid),
+        "half a stereo sample"
+    );
+}
+
+#[test]
+fn a_plugin_that_never_answers_is_sent_a_few_blocks_only() {
+    let (media, sent, _) = open(ALL);
+    let mut block = [0.0; 2];
+    for _ in 0..MAX_BLOCKS + 3 {
+        assert_eq!(
+            media.process_audio(48_000, 2, &mut block, Duration::ZERO),
+            Err(MediaError::Behind)
+        );
+    }
+    assert_eq!(sent.try_iter().count(), MAX_BLOCKS);
+}
+
+#[test]
+fn who_waits_for_sound_is_told_that_the_plugin_stopped() {
+    let (media, sent, run) = open(ALL);
+    let stopped = {
+        let media = Arc::clone(&media);
+        thread::spawn(move || {
+            sent.recv().unwrap();
+            media.close(run);
+        })
+    };
+    assert_eq!(
+        media.process_audio(48_000, 1, &mut [1.0], LONG),
+        Err(MediaError::NotRunning)
+    );
+    stopped.join().unwrap();
+}
+
+#[test]
+fn a_stream_is_started_before_its_packets_and_bounded() {
+    let (media, sent, _) = open(ALL);
+    assert_eq!(
+        media.send_packet(packet(1), None),
+        Err(MediaError::NotRunning)
+    );
+    media.start_stream(video(), Vec::new()).unwrap();
+    media.send_packet(packet(3), Some(1)).unwrap();
+    assert!(matches!(
+        sent.recv().unwrap().message,
+        HostMessage::StreamStart { .. }
+    ));
+    let first = sent.recv().unwrap();
+    assert_eq!(first.payload(), [7, 7, 7]);
+    assert_eq!(
+        first.message,
+        HostMessage::Packet {
+            audio_track: Some(1),
+            pts_us: 2_000,
+            dts_us: 1_000,
+            keyframe: true,
+            bytes: 3
+        }
+    );
+    drop(first);
+
+    // Two packets of 8 MiB may wait, a third may not until one is sent.
+    let large = MAX_PACKET_BYTES as usize;
+    media.send_packet(packet(large), None).unwrap();
+    media.send_packet(packet(large), None).unwrap();
+    assert_eq!(media.send_packet(packet(1), None), Err(MediaError::Behind));
+    drop(sent.recv().unwrap());
+    media.send_packet(packet(1), None).unwrap();
+    assert_eq!(
+        media.send_packet(packet(large + 1), None),
+        Err(MediaError::Invalid)
+    );
+    media.end_stream();
+    media.end_stream();
+    let rest: Vec<HostMessage> = sent.try_iter().map(|outbound| outbound.message).collect();
+    assert_eq!(rest.len(), 3, "the second end says nothing");
+    assert_eq!(rest[2], HostMessage::StreamEnd {});
+}
+
+#[test]
+fn a_plugin_takes_only_the_media_it_was_granted() {
+    let (media, sent, _) = open(Roles::default());
+    let untaken = Err(MediaError::NotTaken);
+    assert_eq!(media.want_picture(Duration::ZERO), untaken);
+    assert_eq!(
+        media.process_audio(48_000, 1, &mut [0.0], Duration::ZERO),
+        untaken
+    );
+    assert_eq!(media.start_stream(video(), Vec::new()), untaken);
+    assert!(sent.try_recv().is_err());
+}
+
+#[test]
+fn a_process_ending_late_does_not_close_the_next_one() {
+    let (media, _sent, first) = open(ALL);
+    media.want_picture(Duration::ZERO).unwrap();
+    let (sender, _receiver) = sync_channel(4);
+    let second = media.open(sender, ALL);
+    // The answer to the first process's request is nobody's.
+    assert!(media.payload_of(&frame(1)).is_err());
+    media.deliver(&frame(1), vec![0; 4]);
+    assert!(matches!(media.shown(), (_, Shown::Nothing)));
+    media.close(first);
+    assert!(media.is_running());
+    media.close(second);
+    assert!(!media.is_running());
+}

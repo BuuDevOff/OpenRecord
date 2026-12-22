@@ -22,6 +22,7 @@ use std::io::Cursor;
 
 use harness::Rng;
 use openrecord_plugins::manifest::{decode, MAX_MANIFEST_BYTES};
+use openrecord_plugins::protocol::media::{StreamAudio, StreamVideo};
 use openrecord_plugins::protocol::{
     read_frame, write_frame, Call, HostMessage, Outcome, PluginMessage, Refusal, MAX_FRAME_BYTES,
     PROTOCOL_VERSION,
@@ -112,6 +113,18 @@ fn plugin_stream() -> Vec<u8> {
         PluginMessage::Log {
             text: "line".into(),
         },
+        PluginMessage::Request {
+            id: 3,
+            call: Call::ShowText { text: "a".into() },
+        },
+        PluginMessage::VideoFrame {
+            seq: 1,
+            width: 64,
+            height: 36,
+            bytes: 9216,
+        },
+        PluginMessage::NoFrame { seq: 2 },
+        PluginMessage::AudioBlock { seq: 3, bytes: 8 },
         PluginMessage::Goodbye {},
     ];
     let mut bytes = Vec::new();
@@ -138,6 +151,38 @@ fn host_stream() -> Vec<u8> {
             id: 4,
             outcome: Outcome::Refused(Refusal::OverQuota),
         },
+        HostMessage::DrawFrame { seq: 1, time_us: 5 },
+        HostMessage::ProcessAudio {
+            seq: 2,
+            sample_rate: 48_000,
+            channels: 2,
+            bytes: 8,
+        },
+        HostMessage::StreamStart {
+            video: StreamVideo {
+                codec: "h264".into(),
+                width: 1920,
+                height: 1080,
+                fps_num: 60,
+                fps_den: 1,
+                framing: "annex-b".into(),
+                config: "0164".into(),
+            },
+            audio: vec![StreamAudio {
+                codec: "aac".into(),
+                sample_rate: 48_000,
+                channels: 2,
+                config: "1190".into(),
+            }],
+        },
+        HostMessage::Packet {
+            audio_track: Some(0),
+            pts_us: 1,
+            dts_us: 0,
+            keyframe: true,
+            bytes: 9,
+        },
+        HostMessage::StreamEnd {},
         HostMessage::Shutdown {},
     ];
     let mut bytes = Vec::new();
@@ -195,7 +240,7 @@ fn read_all<M: serde::de::DeserializeOwned>(input: &[u8]) -> Vec<M> {
 #[test]
 fn fuzz_plugin_messages_read_by_the_host() {
     let seed = plugin_stream();
-    assert_eq!(read_all::<PluginMessage>(&seed).len(), 6);
+    assert_eq!(read_all::<PluginMessage>(&seed).len(), 10);
     harness::check_with(
         "plugin messages",
         vec![seed],
@@ -223,7 +268,7 @@ fn fuzz_plugin_messages_read_by_the_host() {
 #[test]
 fn fuzz_host_messages_read_by_a_plugin() {
     let seed = host_stream();
-    assert_eq!(read_all::<HostMessage>(&seed).len(), 5);
+    assert_eq!(read_all::<HostMessage>(&seed).len(), 10);
     harness::check_with(
         "host messages",
         vec![seed],
@@ -237,8 +282,12 @@ fn fuzz_host_messages_read_by_a_plugin() {
             }
         },
         |input| {
-            alloc::bounded("host frames", 4 * MAX_FRAME_BYTES, || {
-                let _ = read_all::<HostMessage>(input);
+            // A frame full of repeated audio tracks takes more as values
+            // than as text, but no more than this.
+            alloc::bounded("host frames", 32 * MAX_FRAME_BYTES, || {
+                for message in read_all::<HostMessage>(input) {
+                    let _ = message.payload_bytes();
+                }
             });
         },
     );

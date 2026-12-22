@@ -19,7 +19,13 @@
 //! input, so only the category is kept.
 //!
 //! Both sides use the same types: [`write_frame`] and [`read_frame`] are
-//! the whole plugin-side software kit of protocol 1.
+//! the whole plugin-side software kit of the messages without media.
+//!
+//! Since host API 0.1.1 the same pipes carry media (ADR-0306, [`media`]):
+//! a message with a `bytes` field is followed by that many raw bytes. The
+//! host sends those messages only to a plugin whose manifest needs host
+//! API 0.1.1 and that holds the capability each one is for, so a plugin
+//! built for 0.1.0 never meets one.
 
 use std::io::{self, Read, Write};
 
@@ -30,6 +36,10 @@ use thiserror::Error;
 
 use crate::manifest::path::is_portable;
 
+pub mod media;
+
+use self::media::{StreamAudio, StreamVideo};
+
 /// The protocol version this build speaks. A plugin answering another
 /// version is stopped at the handshake.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -39,6 +49,9 @@ pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 
 /// Longest text of a notification or a log line, in characters.
 pub const MAX_TEXT_CHARS: usize = 256;
+
+/// Longest text a widget shows, in characters.
+pub const MAX_WIDGET_CHARS: usize = 1024;
 
 /// Longest storage key, in bytes.
 pub const MAX_KEY_BYTES: usize = 64;
@@ -75,6 +88,78 @@ pub enum HostMessage {
     },
     /// Stop: the plugin answers [`PluginMessage::Goodbye`] and exits.
     Shutdown {},
+    /// Draw the picture of `time_us`: the plugin answers
+    /// [`PluginMessage::VideoFrame`] or [`PluginMessage::NoFrame`] with
+    /// the same `seq`. Asked again only once it answered. Needs `video-source`.
+    DrawFrame {
+        /// Grows with each media message.
+        seq: u64,
+        /// The time the picture is for, in microseconds on a clock that
+        /// only goes forward while the plugin runs.
+        time_us: u64,
+    },
+    /// Process a block of sound, whose samples follow the frame: 32-bit
+    /// little-endian floats, the channels interleaved. The plugin answers
+    /// [`PluginMessage::AudioBlock`] with the same `seq`, in order. Needs
+    /// `audio-effect`.
+    ProcessAudio {
+        /// Grows with each media message.
+        seq: u64,
+        /// Samples per second.
+        sample_rate: u32,
+        /// Channels, 1 to 8.
+        channels: u8,
+        /// The bytes that follow.
+        bytes: u32,
+    },
+    /// A stream starts: its packets follow until
+    /// [`HostMessage::StreamEnd`]. Needs `stream-output`.
+    StreamStart {
+        /// The video track.
+        video: StreamVideo,
+        /// The audio tracks.
+        audio: Vec<StreamAudio>,
+    },
+    /// One encoded packet of the stream, whose bytes follow the frame.
+    /// Never answered.
+    Packet {
+        /// The audio track it belongs to; the video when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio_track: Option<u8>,
+        /// When it is shown or heard, in microseconds of the stream.
+        pts_us: i64,
+        /// When it is decoded, in microseconds of the stream.
+        dts_us: i64,
+        /// Whether decoding can start here.
+        keyframe: bool,
+        /// The bytes that follow.
+        bytes: u32,
+    },
+    /// The stream ended.
+    StreamEnd {},
+}
+
+impl HostMessage {
+    /// The raw bytes that follow the message's frame, `None` when its
+    /// fields break a limit of [`media`].
+    #[must_use]
+    pub fn payload_bytes(&self) -> Option<u32> {
+        match self {
+            Self::ProcessAudio {
+                channels, bytes, ..
+            } => media::is_block(*channels, *bytes).then_some(*bytes),
+            Self::Packet { bytes, .. } => (1..=media::MAX_PACKET_BYTES)
+                .contains(bytes)
+                .then_some(*bytes),
+            Self::Hello { .. }
+            | Self::Ping { .. }
+            | Self::Reply { .. }
+            | Self::Shutdown {}
+            | Self::DrawFrame { .. }
+            | Self::StreamStart { .. }
+            | Self::StreamEnd {} => Some(0),
+        }
+    }
 }
 
 /// What a plugin sends to the host.
@@ -110,6 +195,33 @@ pub enum PluginMessage {
     },
     /// The answer to [`HostMessage::Shutdown`], just before exiting.
     Goodbye {},
+    /// The answer to [`HostMessage::DrawFrame`]: a picture whose pixels
+    /// follow the frame, 4 bytes each (red, green, blue, straight alpha),
+    /// row after row from the top.
+    VideoFrame {
+        /// The request's `seq`.
+        seq: u64,
+        /// Width in pixels.
+        width: u32,
+        /// Height in pixels.
+        height: u32,
+        /// The bytes that follow: `width` x `height` x 4.
+        bytes: u32,
+    },
+    /// Another answer to [`HostMessage::DrawFrame`]: nothing new to show,
+    /// so what the plugin showed last stays.
+    NoFrame {
+        /// The request's `seq`.
+        seq: u64,
+    },
+    /// The answer to [`HostMessage::ProcessAudio`]: as many samples as
+    /// were sent, which follow the frame.
+    AudioBlock {
+        /// The request's `seq`.
+        seq: u64,
+        /// The bytes that follow.
+        bytes: u32,
+    },
 }
 
 /// A request of protocol 1, each needing one capability.
@@ -132,6 +244,14 @@ pub enum Call {
         /// Counted in bytes against the quota.
         value: String,
     },
+    /// Show `text` as the plugin's picture, drawn by Open Record: how a
+    /// widget changes what it shows. Needs `video-source` and host API
+    /// 0.1.1.
+    ShowText {
+        /// At most [`MAX_WIDGET_CHARS`] characters; line feeds separate
+        /// lines, no other control character. Empty shows nothing.
+        text: String,
+    },
 }
 
 impl Call {
@@ -141,6 +261,7 @@ impl Call {
         match self {
             Self::Notify { text } => is_text(text),
             Self::Store { key, .. } => is_key(key),
+            Self::ShowText { text } => is_widget_text(text),
         }
     }
 }
@@ -152,6 +273,16 @@ pub fn is_text(text: &str) -> bool {
     !text.is_empty()
         && text.chars().count() <= MAX_TEXT_CHARS
         && !text.chars().any(char::is_control)
+}
+
+/// Whether a widget may show `text`: at most [`MAX_WIDGET_CHARS`]
+/// characters, no control character but the line feed.
+#[must_use]
+pub fn is_widget_text(text: &str) -> bool {
+    text.chars().count() <= MAX_WIDGET_CHARS
+        && !text
+            .chars()
+            .any(|character| character.is_control() && character != '\n')
 }
 
 /// Whether `key` may name a value of a plugin's storage.
@@ -217,6 +348,16 @@ pub fn write_frame<W: Write, M: Serialize>(
     writer: &mut W,
     message: &M,
 ) -> Result<(), ProtocolError> {
+    write_frame_with(writer, message, &[])
+}
+
+/// Write `message` as one frame, then the `payload` its `bytes` field
+/// announces, and flush.
+pub fn write_frame_with<W: Write, M: Serialize>(
+    writer: &mut W,
+    message: &M,
+    payload: &[u8],
+) -> Result<(), ProtocolError> {
     let body = serde_json::to_vec(message).map_err(|_| ProtocolError::Malformed)?;
     if body.is_empty() {
         return Err(ProtocolError::Empty);
@@ -230,6 +371,7 @@ pub fn write_frame<W: Write, M: Serialize>(
     writer
         .write_all(&length.to_le_bytes())
         .and_then(|()| writer.write_all(&body))
+        .and_then(|()| writer.write_all(payload))
         .and_then(|()| writer.flush())
         .map_err(|error| ProtocolError::Io(error.kind()))
 }
@@ -279,11 +421,13 @@ pub fn read_frame<R: Read, M: DeserializeOwned>(
         .map_err(|_| ProtocolError::Malformed)
 }
 
-/// Whether `value` is an object whose only array is a `"granted"` list of
-/// strings: no message or call of protocol 1 is written as an array.
+/// Whether `value` is an object whose only arrays are a `"granted"` list
+/// of strings and an `"audio"` list of objects: no message or call of
+/// protocol 1 is written as an array.
 fn is_message_shape(value: &Value) -> bool {
     fn fields_have_shape(fields: &serde_json::Map<String, Value>) -> bool {
         fields.iter().all(|(key, value)| match value {
+            Value::Array(items) if key == "audio" => items.iter().all(is_message_shape),
             Value::Array(items) => key == "granted" && items.iter().all(Value::is_string),
             Value::Object(inner) => fields_have_shape(inner),
             _ => true,

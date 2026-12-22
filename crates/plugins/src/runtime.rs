@@ -295,6 +295,8 @@ impl CallHandler for AppCalls {
                     Outcome::Refused(Refusal::Failed)
                 }
             }
+            // The supervisor answers it itself.
+            Call::ShowText { .. } => Outcome::Refused(Refusal::Failed),
         }
     }
 

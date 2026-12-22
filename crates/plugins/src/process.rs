@@ -6,6 +6,9 @@
 //! as unresponsive; one that floods is slowed by the bounded queue and
 //! caught by the message rate quota.
 //!
+//! The answers that carry media go from the reader thread straight to the
+//! plugin's [`PluginMedia`], and only when they were asked for (ADR-0306).
+//!
 //! The process starts with a cleared environment, in the folder the host
 //! names, with its standard error dropped, and on Windows without a
 //! console window. It is killed when [`PluginProcess`] is dropped.
@@ -21,6 +24,7 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -28,7 +32,9 @@ use openrecord_application::ports::plugin_process::{
     LimitHit, PluginChild, PluginLaunch, PluginLauncher, PluginPipes, ProcessLimits,
 };
 
-use crate::protocol::{read_frame, write_frame, HostMessage, PluginMessage, ProtocolError};
+use crate::media::{Outbound, PluginMedia, Roles};
+use crate::protocol::media::read_payload;
+use crate::protocol::{read_frame, write_frame_with, HostMessage, PluginMessage, ProtocolError};
 
 /// The share of the machine's processor time a plugin process may take,
 /// in percent: half, so a plugin that spins cannot starve a recording.
@@ -83,16 +89,22 @@ pub enum SendError {
 pub struct PluginProcess {
     child: Box<dyn PluginChild>,
     inbound: Receiver<Result<PluginMessage, ProtocolError>>,
-    outbound: SyncSender<HostMessage>,
+    outbound: SyncSender<Outbound>,
+    media: Arc<PluginMedia>,
+    /// The number `media` was opened with, once it was.
+    media_run: Option<u64>,
 }
 
 impl PluginProcess {
     /// Start `launch`'s program through `launcher`, under `limits`, with
-    /// piped standard input and output.
+    /// piped standard input and output. `media` takes the pictures and
+    /// the sound the plugin answers with, none until
+    /// [`PluginProcess::open_media`].
     pub fn spawn(
         launcher: &dyn PluginLauncher,
         launch: &Launch,
         limits: ProcessLimits,
+        media: Arc<PluginMedia>,
     ) -> io::Result<Self> {
         let PluginPipes {
             input,
@@ -104,11 +116,16 @@ impl PluginProcess {
             working_dir: &launch.working_dir,
             limits,
         })?;
-        match (start_reader(output), start_writer(input)) {
+        match (
+            start_reader(output, Arc::clone(&media)),
+            start_writer(input),
+        ) {
             (Ok(inbound), Ok(outbound)) => Ok(Self {
                 child,
                 inbound,
                 outbound,
+                media,
+                media_run: None,
             }),
             (Err(error), _) | (_, Err(error)) => {
                 child.kill();
@@ -120,11 +137,16 @@ impl PluginProcess {
     /// Queue `message` for the plugin without waiting.
     pub fn send(&self, message: HostMessage) -> Result<(), SendError> {
         self.outbound
-            .try_send(message)
+            .try_send(message.into())
             .map_err(|error| match error {
                 TrySendError::Full(_) => SendError::NotReading,
                 TrySendError::Disconnected(_) => SendError::Closed,
             })
+    }
+
+    /// Let media cross, as `roles` allow, until the process ends.
+    pub(crate) fn open_media(&mut self, roles: Roles) {
+        self.media_run = Some(self.media.open(self.outbound.clone(), roles));
     }
 
     /// The next message, waiting at most `wait` (not at all when zero).
@@ -152,6 +174,9 @@ impl PluginProcess {
 
     /// Stop the process now and wait for it.
     pub fn kill(&mut self) {
+        if let Some(run) = self.media_run.take() {
+            self.media.close(run);
+        }
         self.child.kill();
     }
 }
@@ -164,6 +189,7 @@ impl Drop for PluginProcess {
 
 fn start_reader(
     stdout: Box<dyn Read + Send>,
+    media: Arc<PluginMedia>,
 ) -> io::Result<Receiver<Result<PluginMessage, ProtocolError>>> {
     let (sender, receiver) = mpsc::sync_channel(INBOUND_QUEUE);
     thread::Builder::new()
@@ -172,6 +198,23 @@ fn start_reader(
             let mut reader = BufReader::new(stdout);
             loop {
                 let read = read_frame::<_, PluginMessage>(&mut reader);
+                let read = match read {
+                    Ok(Some(
+                        message @ (PluginMessage::VideoFrame { .. }
+                        | PluginMessage::NoFrame { .. }
+                        | PluginMessage::AudioBlock { .. }),
+                    )) => match media
+                        .payload_of(&message)
+                        .and_then(|bytes| read_payload(&mut reader, bytes))
+                    {
+                        Ok(payload) => {
+                            media.deliver(&message, payload);
+                            continue;
+                        }
+                        Err(error) => Err(error),
+                    },
+                    other => other,
+                };
                 let stop = !matches!(read, Ok(Some(_)));
                 let item = match read {
                     Ok(Some(message)) => Ok(message),
@@ -186,14 +229,14 @@ fn start_reader(
     Ok(receiver)
 }
 
-fn start_writer(stdin: Box<dyn Write + Send>) -> io::Result<SyncSender<HostMessage>> {
-    let (sender, receiver) = mpsc::sync_channel::<HostMessage>(OUTBOUND_QUEUE);
+fn start_writer(stdin: Box<dyn Write + Send>) -> io::Result<SyncSender<Outbound>> {
+    let (sender, receiver) = mpsc::sync_channel::<Outbound>(OUTBOUND_QUEUE);
     thread::Builder::new()
         .name("plugin-writer".into())
         .spawn(move || {
             let mut writer = BufWriter::new(stdin);
-            while let Ok(message) = receiver.recv() {
-                if write_frame(&mut writer, &message).is_err() {
+            while let Ok(outbound) = receiver.recv() {
+                if write_frame_with(&mut writer, &outbound.message, outbound.payload()).is_err() {
                     break;
                 }
             }
