@@ -35,8 +35,8 @@ use std::sync::Arc;
 
 use gpui::{
     actions, div, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyBinding, Keystroke, ParentElement as _, PathPromptOptions, Pixels, ScrollHandle,
-    SharedString, Styled as _, Task, Window,
+    KeyBinding, Keystroke, ParentElement as _, Pixels, ScrollHandle, SharedString, Styled as _,
+    Task, Window,
 };
 use openrecord_application::services::scene::{GestureId, SceneService};
 use openrecord_domain::ids::{SceneId, SceneItemId};
@@ -47,6 +47,7 @@ use openrecord_domain::scene::{
 use self::model::{FilterKind, Knob, Shown};
 use super::scenes::keys::{REDO_KEYS, UNDO_KEYS};
 use super::scenes::ScenesRail;
+use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
 use crate::tokens::px;
 
@@ -635,27 +636,19 @@ impl SourceInspector {
 
     /// Ask for a mask image for the filter at `slot`.
     fn choose_mask(slot: usize, cx: &mut Context<'_, Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
+        let picked = pick_path(OpenRequest::file("Choose"), cx);
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(_)) => {
+                Picked::Chosen(path) => path,
+                Picked::Cancelled => return,
+                Picked::Failed => {
                     this.update(cx, |inspector, cx| {
                         inspector.notice = Some("The system file dialog did not open.".into());
                         cx.notify();
                     })
                     .ok();
-                    None
+                    return;
                 }
-            };
-            let Some(path) = path else {
-                return;
             };
             this.update(cx, |inspector, cx| {
                 let Some(file) = path.to_str() else {
