@@ -396,10 +396,10 @@ Rules:
 
 ### 5.1 Output timeline and splice rules as built (17.4a, 17.4b)
 
-Code: `crates/application/src/services/delay_timeline` (ADR-0213,
-proposed). Pure application code over an abstract packet description,
-so it does not depend on how the store lays out its records. Nothing
-here is wired to the store, the scheduler or a lane yet (17.4c).
+Code: `crates/application/src/services/delay_timeline` (ADR-0213).
+Pure application code over an abstract packet description, so it does
+not depend on how the store lays out its records. The cursor feed of
+§ 5.2 runs it over the store.
 
 **The timeline.** `OutputTimeline` serves one cursor and one
 connection. It is made from a `TimelineLayout`: the epoch whose
@@ -430,6 +430,14 @@ output PTS and DTS, `Skip` (`BeforeSplice` or `Overlap`), or an error.
   segment's last frame usually runs past the cut, the covering frame is
   often skipped as `Overlap`, and the new segment's first audio frame
   may start up to just under two frames after the video splice.
+  When the audio sent runs more than one AAC frame past the video sent
+  (an encoder that reorders frames), the shift also takes the whole
+  frames that keep that bound, and the video leaves the gap. When audio
+  is stored ahead of the video, the old segment's audio has gone out
+  ahead of the cut, so the first audio frame may start up to two frames
+  plus that lead after the splice (49.3 ms measured at 59.94 fps, 48 kHz
+  and a 30 ms lead), until the cursor ends the old segment's audio at
+  the cut (duty 3 below).
 - Refused, with the timeline left as it was: a splice at a packet that
   is not a video keyframe, a packet or keyframe of another epoch
   (`EpochMismatch`: new sequence headers or the slate, § 8.2), a
@@ -880,6 +888,17 @@ cursor that falls behind retention is overrun and goes to its fallback.
 A destination enabled while protection is on starts behind its cursor
 at a stored keyframe, never at live.
 
+As built (17.8, ADR-0235): `services/delay_multistream` holds the plan
+(`DelayPlan`: one delay for all or one per destination, and a
+Competitive Protection minimum that raises public destinations unless
+the user allowed one below it, which is then warned about; the
+catalog's platforms and unknown ids are public, the custom server is
+not), `post_changes` (every destination's mailbox or none when a large
+drop needs a confirmation) and `DelayedDestinations` (one store per
+profile, one cursor feed per destination, each pumped on its own; a
+removed destination gives its retention back, one added while live
+starts at a stored keyframe at least its delay old).
+
 As wired in Go Live (ADR-0282, proposed): the plan is saved with the
 preferences (format 24); Go Live resolves it over the destinations it starts, hands only those
 above 0 to cursors and lets the others stream live, makes each lane's
@@ -903,6 +922,13 @@ privacy warning and off in Competitive:
 | Music or alerts kept live | same, per source | same |
 | A delay per audio bus | buses encoded separately, mixed after the delay | more tracks, decode and encode |
 | A routing per destination | per-destination mixes (9.4b) | one encode per mix |
+
+As built (17.9a, ADR-0235): `check_stored_audio` refuses a connection
+that carries an audio track its epoch does not store with the video.
+Audio stored before a keyframe but captured after it waits behind the
+keyframe until it is due. Measured over two tracks, at eight frame rates
+with 44.1 and 48 kHz: no packet before its capture time plus the delay,
+and within a segment an A/V offset of at most one audio tick.
 
 ### 10.1 Sources kept live as built (17.9b)
 
