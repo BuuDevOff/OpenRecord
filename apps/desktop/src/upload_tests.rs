@@ -5,6 +5,9 @@
 
 use std::path::PathBuf;
 
+use openrecord_application::ports::destinations::Secret;
+use openrecord_application::services::destinations::StreamKeyChange;
+
 use super::*;
 
 /// An empty folder of its own under the system's temporary folder.
@@ -31,6 +34,30 @@ fn settings_and_go_live_share_one_upload_service() {
     // A speed saved through Settings' handle is what Go Live's reads.
     shown.set_upload(Some(4500)).expect("saved");
     assert_eq!(upload.settings().expect("readable").upload_kbps, Some(4500));
+}
+
+#[test]
+fn a_relay_key_saved_before_any_channel_is_found_at_the_next_start() {
+    let dir = folder("relay-key");
+    let file = dir.join(DESTINATIONS_FILE);
+    let open = || JsonDestinationRepository::open(&file).expect("the list opens");
+    let repository = open().repository;
+    // The credential store is named by this profile (`main`).
+    let profile = repository.profile_id().to_owned();
+    let mut services = UiServices {
+        destinations: Arc::new(repository),
+        ..UiServices::in_memory()
+    }
+    .with_destination_service();
+    let upload = shared_upload(&mut services, Some(&dir));
+    assert!(!file.exists(), "nothing is saved yet");
+    let key = StreamKeyChange::Replace(Secret::new("relay-test-key".to_owned()));
+    upload
+        .set_relay("rtmp://127.0.0.1/relay", true, key)
+        .expect("saved");
+    drop((upload, services));
+    assert_eq!(open().repository.profile_id(), profile);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -234,6 +234,15 @@ impl DestinationRepository for JsonDestinationRepository {
         Ok(())
     }
 
+    /// Writes the file when there is none, so that its profile stays.
+    fn keep(&self) -> Result<(), ApplicationError> {
+        let current = self.lock();
+        if self.path.exists() {
+            return Ok(());
+        }
+        self.persist(&current).map_err(|error| adapter(&error))
+    }
+
     fn profile(&self, id: DestinationId) -> Result<Option<DestinationProfile>, ApplicationError> {
         Ok(self
             .lock()

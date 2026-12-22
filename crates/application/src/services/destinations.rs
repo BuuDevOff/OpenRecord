@@ -720,6 +720,17 @@ impl DestinationService {
         self.repository.list().map_err(DestinationError::Storage)
     }
 
+    /// Save the list as it is, before a secret that belongs to none of its
+    /// destinations is stored ([`DestinationRepository::keep`]).
+    ///
+    /// # Errors
+    ///
+    /// A storage failure.
+    pub fn keep(&self) -> Result<(), DestinationError> {
+        let _guard = self.lock();
+        self.repository.keep().map_err(DestinationError::Storage)
+    }
+
     fn find(&self, id: DestinationId) -> Result<Destination, DestinationError> {
         self.list()?
             .into_iter()

@@ -30,6 +30,15 @@ pub trait DestinationRepository: Send + Sync {
     /// error.
     fn remove(&self, id: DestinationId) -> Result<(), ApplicationError>;
 
+    /// Save the list as it is, an empty one too. A store that names its
+    /// credentials by something kept with the list writes it then, so that
+    /// a secret stored beside no destination, the relay's key, is found
+    /// again at the next start. A store with nothing of the kind does
+    /// nothing.
+    fn keep(&self) -> Result<(), ApplicationError> {
+        Ok(())
+    }
+
     /// The stream profile saved with destination `id` (ADR-0178), or
     /// `None` when none is saved: every choice is then automatic. A
     /// store that keeps no profile answers `None`.

@@ -204,6 +204,12 @@ impl UploadService {
         match key {
             StreamKeyChange::Keep => self.save(&after),
             StreamKeyChange::Replace(secret) => {
+                // The credential store is named by the destination list: a
+                // list never saved would have another name next time, and
+                // the key would be lost.
+                self.destinations
+                    .keep()
+                    .map_err(|error| RelayError::Storage(error.into()))?;
                 self.save(&after)?;
                 self.credentials
                     .store(RELAY_CREDENTIAL, &secret)

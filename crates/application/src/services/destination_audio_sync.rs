@@ -143,6 +143,10 @@ impl DestinationRepository for RoutingAwareDestinations {
         }
     }
 
+    fn keep(&self) -> Result<(), ApplicationError> {
+        self.inner.keep()
+    }
+
     fn profile(&self, id: DestinationId) -> Result<Option<DestinationProfile>, ApplicationError> {
         self.inner.profile(id)
     }
@@ -190,6 +194,37 @@ mod tests {
             ingest_url: None,
             enabled: true,
         }
+    }
+
+    /// A list that only notes that it was asked to stay.
+    #[derive(Default)]
+    struct Kept(std::sync::atomic::AtomicBool);
+
+    impl DestinationRepository for Kept {
+        fn list(&self) -> Result<Vec<Destination>, ApplicationError> {
+            Ok(Vec::new())
+        }
+
+        fn upsert(&self, _: Destination) -> Result<(), ApplicationError> {
+            Ok(())
+        }
+
+        fn remove(&self, _: DestinationId) -> Result<(), ApplicationError> {
+            Ok(())
+        }
+
+        fn keep(&self) -> Result<(), ApplicationError> {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn keeping_the_list_reaches_the_store() {
+        let inner = Arc::new(Kept::default());
+        let sync = RoutingAwareDestinations::new(inner.clone(), rig().service.clone());
+        sync.keep().unwrap();
+        assert!(inner.0.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[test]
