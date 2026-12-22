@@ -4722,7 +4722,9 @@ mod tests {
                 );
             }
             // Sentence case: a capital first letter in both, or a slot;
-            // a clause joined into a sentence starts small in both.
+            // a clause joined into a sentence starts small in both. The
+            // rule is about words: a number may have a "less than" sign
+            // before it, as "< 1 MiB" does.
             let fragment = FRAGMENTS.contains(key)
                 || super::super::english_audio::FRAGMENTS.contains(key)
                 || super::super::english::MORE_FRAGMENTS
@@ -4737,6 +4739,9 @@ mod tests {
                     text.starts_with(char::is_uppercase)
                         || text.starts_with(char::is_numeric)
                         || text.starts_with(['{', '«', '"'])
+                        || text
+                            .strip_prefix('<')
+                            .is_some_and(|rest| rest.trim_start().starts_with(char::is_numeric))
                 };
                 assert!(first_ok, "{key:?}: {text}");
             }
