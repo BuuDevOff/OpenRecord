@@ -1,0 +1,56 @@
+/// What Open Record and a component plugin say to each other (ADR-0064,
+/// ADR-0311). A component imports only the interfaces its manifest's
+/// capabilities justify, and `log`; anything else, WASI included, is
+/// refused when the package is shown to the user.
+package openrecord:plugin@0.1.0;
+
+interface types {
+  /// Why the host did not do what it was asked.
+  enum refusal {
+    /// The plugin does not hold the capability.
+    not-granted,
+    /// Over the storage quota, or over 10 notifications a minute.
+    over-quota,
+    /// A text or a key breaks a rule below.
+    invalid,
+    /// The host could not do it.
+    failed,
+  }
+}
+
+/// Always there.
+interface log {
+  /// 1 to 256 characters, no control character. Kept in developer mode
+  /// only, at most 60 lines a minute.
+  write: func(text: string);
+}
+
+/// Needs the capability `notify`.
+interface notify {
+  use types.{refusal};
+  /// Show `text` to the user, under the plugin's name: 1 to 256
+  /// characters, no control character.
+  show: func(text: string) -> result<_, refusal>;
+}
+
+/// Needs the capability `storage`. A key has 1 to 64 bytes of a-z, 0-9,
+/// `-`, `_` and `.`, starting with a letter or a digit.
+interface storage {
+  use types.{refusal};
+  /// Keep `value` under `key`, in place of what it held.
+  store: func(key: string, value: string) -> result<_, refusal>;
+  /// What `key` holds, from this run or an earlier one.
+  load: func(key: string) -> result<option<string>, refusal>;
+}
+
+world plugin {
+  import log;
+  import notify;
+  import storage;
+
+  /// Called once, after the plugin starts.
+  export init: func();
+  /// Called about once a second while the plugin runs. A component gets
+  /// no clock: this is its only sense of time.
+  export tick: func();
+}

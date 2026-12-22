@@ -283,11 +283,9 @@ fn unsigned_packages_are_refused_except_components_in_developer_mode() {
         check(&folder, &checks(&store, None), None),
         Err(PackageError::Unsigned)
     );
-    // Accepted as unsigned, then refused: this build runs no component.
-    assert_eq!(
-        check(&folder, &developer, None),
-        Err(PackageError::Incompatible(CompatibilityError::NoRuntime))
-    );
+    // What is in its file is the host's to check, before it is shown.
+    let accepted = check(&folder, &developer, None).unwrap();
+    assert_eq!(accepted.signature, SignatureState::DeveloperUnsigned);
 }
 
 #[test]

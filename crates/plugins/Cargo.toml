@@ -64,6 +64,15 @@ thiserror.workspace = true
 # registry index (ADR-0064, ADR-0233). Already a dependency of
 # `openrecord-updates` and of rustls; no new crate.
 ring = "0.17"
+# Runs component plugins in a sandbox (ADR-0311): the long-term-support
+# line, with the component model, the Cranelift compiler and nothing
+# else (no WASI, threads, garbage collector, cache or profiler).
+wasmtime = { version = "48.0.12", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
+
+[dev-dependencies]
+# Turns the components the tests write as text into binary ones, so that
+# building them needs no WebAssembly tool.
+wat = "1"
 
 [lints]
 workspace = true

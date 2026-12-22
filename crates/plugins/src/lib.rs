@@ -36,12 +36,16 @@
 //! running plugin for pictures, has it process sound and hands it the
 //! encoded stream.
 //!
+//! A plugin that is a WebAssembly [`component`] runs inside Open Record
+//! in a sandbox (ADR-0311), under the same supervisor.
+//!
 //! See `TASK.md` section 12.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 pub mod compatibility;
+pub mod component;
 mod durable;
 pub mod gate;
 pub mod host;

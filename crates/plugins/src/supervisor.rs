@@ -28,12 +28,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::plugin_process::{LimitHit, PluginLauncher, ProcessLimits};
-use openrecord_domain::plugin::{Capability, PluginId, PluginManifest};
+use openrecord_domain::plugin::{Capability, PluginId, PluginKind, PluginManifest};
 use thiserror::Error;
 
-use crate::compatibility::{
-    check_host_api, check_runtime, CompatibilityError, HOST_API_VERSION, MEDIA_HOST_API,
-};
+use crate::compatibility::{check_host_api, CompatibilityError, HOST_API_VERSION, MEDIA_HOST_API};
+use crate::component::{self, ComponentLauncher};
 use crate::gate::{CapabilityGate, GateError};
 use crate::lifecycle::{Fault, Lifecycle, PluginState, RestartPolicy, TransitionError};
 use crate::manifest::wire::capability_key;
@@ -137,15 +136,22 @@ impl Supervisor {
         granted: &[Capability],
         launch: Launch,
     ) -> Result<Self, SupervisorError> {
-        check_runtime(manifest.kind)?;
         check_host_api(manifest.host_api, HOST_API_VERSION)?;
         let gate = CapabilityGate::new(&manifest, granted)?;
+        let mut quotas = Quotas::for_gate(&gate);
+        let launcher: Arc<dyn PluginLauncher> = match manifest.kind {
+            PluginKind::MediaProcess => Arc::new(UnconfinedLauncher),
+            PluginKind::Component => {
+                quotas.handshake_deadline = component::START_DEADLINE;
+                Arc::new(ComponentLauncher::new(&manifest, gate.clone()))
+            }
+        };
         Ok(Self {
-            quotas: Quotas::for_gate(&gate),
+            quotas,
             manifest,
             gate,
             launch,
-            launcher: Arc::new(UnconfinedLauncher),
+            launcher,
             lifecycle: Lifecycle::default(),
             session: None,
             activity: Activity::default(),
@@ -195,10 +201,13 @@ impl Supervisor {
         self
     }
 
-    /// Start the process through `launcher`, which may confine it.
+    /// Start the process through `launcher`, which may confine it. A
+    /// component never starts a process: it keeps its sandbox.
     #[must_use]
     pub fn with_launcher(mut self, launcher: Arc<dyn PluginLauncher>) -> Self {
-        self.launcher = launcher;
+        if self.manifest.kind == PluginKind::MediaProcess {
+            self.launcher = launcher;
+        }
         self
     }
 

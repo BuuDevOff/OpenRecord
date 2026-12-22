@@ -1,9 +1,8 @@
-//! Whether a plugin runs on this host: its host API range, its entry for
-//! this system (ADR-0064, step 3 of reading a package), and whether this
-//! build can run its kind at all (ADR-0215).
+//! Whether a plugin runs on this host: its host API range and its entry
+//! for this system (ADR-0064, step 3 of reading a package).
 
 use openrecord_application::ports::plugin_host::PluginHostError;
-use openrecord_domain::plugin::{PluginKind, PluginVersion, VersionRange};
+use openrecord_domain::plugin::{PluginVersion, VersionRange};
 use thiserror::Error;
 
 use crate::manifest::{ManifestFile, PackagePath, Target};
@@ -42,11 +41,6 @@ pub enum CompatibilityError {
     /// or a manifest cannot name this system.
     #[error("the plugin does not run on this operating system and processor")]
     WrongSystem,
-    /// This build has no runtime for the plugin's kind: component plugins
-    /// wait for a WebAssembly runtime the owner has not accepted
-    /// (ADR-0215).
-    #[error("this build cannot run this kind of plugin")]
-    NoRuntime,
 }
 
 impl CompatibilityError {
@@ -54,9 +48,7 @@ impl CompatibilityError {
     #[must_use]
     pub const fn host_error(self) -> PluginHostError {
         match self {
-            Self::HostTooOld { .. } | Self::HostTooNew { .. } | Self::NoRuntime => {
-                PluginHostError::Incompatible
-            }
+            Self::HostTooOld { .. } | Self::HostTooNew { .. } => PluginHostError::Incompatible,
             Self::WrongSystem => PluginHostError::WrongSystem,
         }
     }
@@ -76,15 +68,6 @@ pub fn check_host_api(range: VersionRange, host: PluginVersion) -> Result<(), Co
             until: range.max(),
             host,
         })
-    }
-}
-
-/// Whether this build can run a plugin of `kind`: media processes yes,
-/// components not until a WebAssembly runtime is in the workspace.
-pub const fn check_runtime(kind: PluginKind) -> Result<(), CompatibilityError> {
-    match kind {
-        PluginKind::MediaProcess => Ok(()),
-        PluginKind::Component => Err(CompatibilityError::NoRuntime),
     }
 }
 
@@ -109,19 +92,6 @@ mod tests {
 
     const fn v(major: u32, minor: u32, patch: u32) -> PluginVersion {
         PluginVersion::new(major, minor, patch)
-    }
-
-    #[test]
-    fn only_media_processes_have_a_runtime() {
-        assert_eq!(check_runtime(PluginKind::MediaProcess), Ok(()));
-        assert_eq!(
-            check_runtime(PluginKind::Component),
-            Err(CompatibilityError::NoRuntime)
-        );
-        assert_eq!(
-            CompatibilityError::NoRuntime.host_error(),
-            PluginHostError::Incompatible
-        );
     }
 
     #[test]

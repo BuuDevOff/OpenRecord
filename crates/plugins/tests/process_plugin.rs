@@ -387,14 +387,6 @@ fn a_program_that_cannot_start_is_a_spawn_fault() {
 
 #[test]
 fn plugins_this_build_cannot_run_or_were_not_granted_are_refused() {
-    let component = PluginManifest {
-        kind: PluginKind::Component,
-        ..manifest(&[])
-    };
-    assert_eq!(
-        Supervisor::new(component, &[], launch("steady")).unwrap_err(),
-        SupervisorError::Incompatible(CompatibilityError::NoRuntime)
-    );
     let newer = PluginManifest {
         host_api: VersionRange::compatible_with(PluginVersion::new(0, 2, 0)),
         ..manifest(&[])

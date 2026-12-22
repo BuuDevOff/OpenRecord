@@ -49,7 +49,7 @@ use openrecord_application::ports::plugin_host::{PluginHostError, SignatureState
 use openrecord_domain::plugin::{PluginKind, PluginVersion};
 use thiserror::Error;
 
-use crate::compatibility::{check_runtime, entry_to_run, CompatibilityError};
+use crate::compatibility::{entry_to_run, CompatibilityError};
 use crate::durable::write_synced;
 use crate::manifest::{
     decode, ManifestFile, ManifestFileError, PackagePath, Target, MANIFEST_FILE_NAME,
@@ -206,7 +206,6 @@ pub fn check(
     let file = decode(&manifest_bytes).map_err(PackageError::Manifest)?;
     let manifest_sha256 = sha256(&manifest_bytes);
     let state = vouch(&file, manifest_sha256, signature.as_ref(), checks)?;
-    check_runtime(file.manifest().kind).map_err(PackageError::Incompatible)?;
     let entry = entry_to_run(&file, checks.host_api, checks.target)
         .map_err(PackageError::Incompatible)?
         .clone();

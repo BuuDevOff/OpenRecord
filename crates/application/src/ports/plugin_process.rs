@@ -34,6 +34,9 @@ pub struct ProcessLimits {
 pub enum LimitHit {
     /// It asked for more memory than [`ProcessLimits::memory_bytes`].
     Memory,
+    /// One call into it ran longer than its call budget: only a plugin
+    /// that runs in the sandbox has one (ADR-0311).
+    CallTime,
 }
 
 /// How to start a plugin process.

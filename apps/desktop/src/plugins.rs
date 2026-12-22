@@ -16,7 +16,9 @@
 //!
 //! On Windows the host starts each plugin process through the system's
 //! launcher, in a job object with its memory limit and processor share,
-//! ended with Open Record, inheriting only its pipes (ADR-0269).
+//! ended with Open Record, inheriting only its pipes (ADR-0269). A
+//! component plugin starts no process: the host runs it in a sandbox
+//! inside Open Record (ADR-0311).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -133,6 +135,9 @@ pub fn at_launch(services: UiServices, mode: StartupMode) -> (UiServices, Runnin
     (services, running)
 }
 
+#[cfg(test)]
+#[path = "plugins_component_tests.rs"]
+mod component_tests;
 #[cfg(test)]
 #[path = "plugins_install_tests.rs"]
 mod install_tests;

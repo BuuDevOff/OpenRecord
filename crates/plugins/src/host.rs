@@ -64,6 +64,7 @@ use thiserror::Error;
 
 use self::state::{Entry, Installed, State, STATE_FILE_NAME};
 use crate::compatibility::HOST_API_VERSION;
+use crate::component;
 use crate::durable;
 use crate::lifecycle::{DisabledBy, PluginState, RestartPolicy};
 use crate::manifest::{decode, Target, MANIFEST_FILE_NAME};
@@ -656,9 +657,10 @@ impl PluginHostPort for PackageHost {
 
     fn inspect(&self, package: &Path) -> Result<PackageInspection, PluginHostError> {
         let index = self.index_for_new();
-        let checked = folder_of(package)
-            .and_then(|folder| check(folder, &self.checks_with(index.as_ref()), None))
+        let folder = folder_of(package).map_err(PackageError::host_error)?;
+        let checked = check(folder, &self.checks_with(index.as_ref()), None)
             .map_err(PackageError::host_error)?;
+        component::check_package(folder, &checked)?;
         Ok(PackageInspection {
             signature: checked.signature,
             signer: checked.signer,
@@ -686,6 +688,10 @@ impl PluginHostPort for PackageHost {
         let checked = folder_of(package)
             .and_then(|package| check(package, &self.checks_with(index.as_ref()), Some(&folder)))
             .map_err(PackageError::host_error)?;
+        if let Err(error) = component::check_package(&folder, &checked) {
+            let _ = fs::remove_dir_all(&folder);
+            return Err(error);
+        }
         let review = PackageReview {
             manifest: checked.file.manifest().clone(),
             signature: checked.signature,

@@ -52,6 +52,8 @@ openrecord-gpu.workspace = true
 openrecord-nvenc.workspace = true
 
 [dev-dependencies]
+# Builds the example component plugin from its text (ADR-0311).
+wat = "1"
 # The application-level recording tests (ADR-0074): a synthetic capture
 # source, and the fragmented MP4 reader that checks their files.
 openrecord-tests = { path = "../../tests" }
