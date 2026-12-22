@@ -354,8 +354,10 @@ fn assemble_scene(
     shape: SceneShape,
 ) -> (Assembly, Arc<ProgramCanvas>) {
     let capture = Arc::from(display.port(clock, Some(device)));
+    // Frame time and capture to output, for the Stats panel (ADR-0267).
     let canvas = Arc::new(with_scene_inputs(
-        device_canvas(device, scene, program, Some(capture), shape, clock),
+        device_canvas(device, scene, program, Some(capture), shape, clock)
+            .with_render_metrics(Arc::clone(crate::stats::media_metrics()) as _),
         scene,
         display,
         clock,
