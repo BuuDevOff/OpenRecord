@@ -285,6 +285,7 @@ impl UpdateView {
                 .is_some_and(|services| services.updates.installer.is_some());
         let strip = div()
             .id("update-notice")
+            .debug_selector(|| "update-notice".to_owned())
             .role(Role::Status)
             .aria_label(text.clone())
             .flex()
@@ -351,6 +352,10 @@ impl Render for UpdateView {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+#[path = "update_tests.rs"]
+mod window_tests;
 
 #[cfg(test)]
 mod tests {
