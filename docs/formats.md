@@ -45,10 +45,13 @@ with AAC in MKV.
   the computer stops during a recording, everything up to the last
   fragment (about two seconds) stays playable.
 - **MP4** and **QuickTime** (`.mov`) are single-piece files with the index
-  at the end, the form most editors expect. They are **not crash-safe**:
-  a file whose writing stops early cannot be played, so recordings do not
-  use them. They need a video track (audio alone is refused) and take up
-  to 32 AAC tracks next to it.
+  at the end, the form most editors expect. Written directly they are
+  **not crash-safe**: a file whose writing stops early cannot be played.
+  A recording chosen as **Classic MP4** or **MOV** is therefore written
+  as fragmented MP4 and finished in place when it stops, without copying
+  a sample (ADR-0264, proposed); interrupted before then, it is recovered
+  as the fragmented MP4 it is. They need a video track (audio alone is
+  refused) and take up to 32 AAC tracks next to it.
 - **Matroska** (`.mkv`) keeps every complete cluster (about two seconds)
   if writing stops, takes the widest set of codecs, and up to 32 audio
   tracks. It is the one format that takes lossless audio: FLAC, and PCM
@@ -58,8 +61,9 @@ with AAC in MKV.
 - **WebM** (`.webm`) is the Matroska subset that web browsers play: AV1,
   VP8 or VP9 video and Opus audio.
 
-A recording is written as fragmented MP4 unless Matroska or WebM is
-chosen in Settings > Recording (ADR-0123, ADR-0149, proposed). Each
+A recording is written as fragmented MP4 unless Classic MP4, MOV,
+Matroska or WebM is chosen in Settings > Recording (ADR-0123, ADR-0149,
+ADR-0264, proposed). Each
 recorded track of the audio routing has its codec: AAC-LC, or FLAC (16 or
 24-bit) or PCM (16 or 24-bit integers, 32-bit floats), which only a
 Matroska recording takes; in another format the recording is refused with
@@ -68,9 +72,10 @@ proposed). A track recorded in FLAC or PCM is streamed through an AAC
 track of its own. The routing file keeps the choice; Settings does not
 offer it yet.
 
-Classic MP4 and QuickTime are not offered for recordings, since they are
-not crash-safe; a finished fragmented MP4, Matroska or WebM recording can
-be remuxed to classic MP4 without re-encoding (ADR-0177, proposed).
+Classic MP4 and QuickTime recordings are finished in place at their stop
+(ADR-0264, proposed); a finished fragmented MP4, Matroska or WebM
+recording can be remuxed to classic MP4 without re-encoding (ADR-0177,
+proposed).
 
 ## What has been checked
 
