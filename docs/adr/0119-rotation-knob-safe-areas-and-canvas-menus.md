@@ -24,7 +24,11 @@ Sources list, and the canvas answered only the left button.
 
 1. **Rotation knob.** A selected, unlocked source or nested scene shows
    a round knob 20 screen pixels beyond the middle of its top edge, on
-   a stem. A press on it comes before the resize handles and the item
+   a stem. The canvas well clips what lies outside it, so when that
+   spot is off the canvas the knob goes beyond the middle of the bottom
+   edge, and when that one is off the canvas too (a box as large as the
+   canvas), inside the box below the top edge; the overlay and the
+   press use the same placement. A press on it comes before the resize handles and the item
    under the pointer. Dragging it turns the box about its centre, which
    stays in place: the position is recomputed for the item's anchor.
    The turn is the pointer's sweep about the centre, measured in the

@@ -1,5 +1,6 @@
 //! Safe areas of the canvas (ADR-0119): the action safe and title safe
-//! rectangles of SMPTE ST 2046-1 and EBU R 95, centred on the canvas.
+//! rectangles, centred on the canvas, with the 16:9 sizes SMPTE ST 2046-1
+//! and EBU R 95 are commonly cited for.
 //!
 //! Action safe keeps 93 % of the width and of the height, title safe
 //! 90 %: what must be seen, such as text, stays inside title safe, and
