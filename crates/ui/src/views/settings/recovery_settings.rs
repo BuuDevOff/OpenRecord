@@ -39,7 +39,7 @@ const SWITCH_RADIUS: f32 = 11.0;
 /// Where Scan now stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) enum ScanNow {
-    /// Not pressed since the page was made.
+    /// Not pressed since the page was opened.
     #[default]
     Idle,
     /// Looking now.
@@ -64,6 +64,14 @@ pub(super) struct RecoveryPage {
 }
 
 impl RecoveryPage {
+    /// The page is being left: a look that ended is no longer "just now"
+    /// when the user comes back. One still running goes on.
+    pub(super) fn leave(&mut self) {
+        if self.scan != ScanNow::Running {
+            self.scan = ScanNow::Idle;
+        }
+    }
+
     /// Why the switch could not be saved, in a sentence of `language`.
     pub(super) fn error_text(&self, language: Language) -> Option<String> {
         self.error.as_ref().map(|reason| {

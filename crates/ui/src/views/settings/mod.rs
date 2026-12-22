@@ -266,6 +266,9 @@ impl SettingsView {
         if self.category == SettingsCategory::InstantDelay {
             self.delay.leave();
         }
+        if self.category == SettingsCategory::Recovery {
+            self.recovery.leave();
+        }
         // The camera page reads its state again each time it is shown.
         if self.category == SettingsCategory::VirtualCamera {
             self.camera.leave();
@@ -282,6 +285,7 @@ impl SettingsView {
         self.camera.leave();
         self.hotkeys.leave();
         self.delay.leave();
+        self.recovery.leave();
         self.accounts.leave();
         self.sync_hotkey_capture(None, cx);
         self.search.forget();

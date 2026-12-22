@@ -279,6 +279,38 @@ fn scan_now_looks_once_and_says_what_it_found() {
 }
 
 #[test]
+fn a_look_is_no_longer_just_now_once_the_page_was_left() {
+    let port = Arc::new(FakeRecovery::default());
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (view, mut cx) = open(&port, &preferences, EN);
+    press(&view, &mut cx, "recovery-scan");
+    assert!(said(&view, &port, &mut cx).starts_with("Looked again just now."));
+
+    // To another page and back.
+    view.update(&mut cx, |view, cx| {
+        view.select(SettingsCategory::General, cx);
+        view.select(SettingsCategory::Recovery, cx);
+    });
+    frame(&mut cx);
+    let line = said(&view, &port, &mut cx);
+    assert!(line.starts_with("One recording needs attention"), "{line}");
+
+    // To another tab and back.
+    press(&view, &mut cx, "recovery-scan");
+    assert!(said(&view, &port, &mut cx).starts_with("Looked again just now."));
+    view.update(&mut cx, |view, cx| view.leave(cx));
+    let line = said(&view, &port, &mut cx);
+    assert!(line.starts_with("One recording needs attention"), "{line}");
+
+    // A look still running is not forgotten.
+    view.update(&mut cx, |view, _| {
+        view.recovery.scan = ScanNow::Running;
+        view.recovery.leave();
+        assert_eq!(view.recovery.scan, ScanNow::Running);
+    });
+}
+
+#[test]
 fn a_refused_scan_is_said_in_french_and_changes_nothing() {
     let port = Arc::new(FakeRecovery {
         refuse: Some(RecoveryActionError::Busy),
