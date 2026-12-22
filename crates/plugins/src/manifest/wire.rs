@@ -37,6 +37,16 @@ pub(super) const fn capability_name(capability: Capability) -> Option<&'static s
     })
 }
 
+/// The name of a capability's kind: its string, or `storage` for the
+/// storage object. Used where a quota does not matter, such as the
+/// capabilities listed in a plugin process's handshake.
+pub(crate) const fn capability_key(capability: Capability) -> &'static str {
+    match capability_name(capability) {
+        Some(name) => name,
+        None => STORAGE,
+    }
+}
+
 /// Every capability written as a string, for reading.
 pub(super) const NAMED_CAPABILITIES: [Capability; 11] = [
     Capability::ReadScenes,

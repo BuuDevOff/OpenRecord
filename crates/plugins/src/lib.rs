@@ -17,6 +17,14 @@
 //! before it links a component or answers a call. The domain model they
 //! build on is `openrecord_domain::plugin`.
 //!
+//! The stable host interface (ADR-0215): plugin processes speak the
+//! versioned [`protocol`] on their standard input and output, started by
+//! [`process`] and run by a [`supervisor::Supervisor`], which checks the
+//! capability gate and the [`quota`]s on every request and contains a
+//! plugin that crashes or stops answering through its [`lifecycle`]. The
+//! example plugin process (`src/bin/example_plugin.rs`) is what the tests
+//! start.
+//!
 //! See `TASK.md` section 12.
 
 #![forbid(unsafe_code)]
@@ -26,8 +34,10 @@ pub mod compatibility;
 pub mod gate;
 pub mod lifecycle;
 pub mod manifest;
+pub mod process;
 pub mod protocol;
 pub mod quota;
+pub mod supervisor;
 
 /// Placeholder for the plugin host.
 #[derive(Debug, Default)]

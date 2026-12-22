@@ -63,7 +63,7 @@
 
 mod json;
 mod path;
-mod wire;
+pub(crate) mod wire;
 
 use std::collections::HashSet;
 use std::fmt;

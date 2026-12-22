@@ -1,0 +1,364 @@
+//! The host supervising the example plugin process over its standard
+//! input and output (ADR-0215): handshake, heartbeats, gated calls,
+//! quotas, and crash containment with restarts and a back-off.
+
+use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use openrecord_domain::plugin::{
+    Capability, PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
+};
+use openrecord_plugins::compatibility::CompatibilityError;
+use openrecord_plugins::gate::GateError;
+use openrecord_plugins::lifecycle::{DisabledBy, Fault, PluginState, RestartPolicy};
+use openrecord_plugins::process::Launch;
+use openrecord_plugins::protocol::{Call, Outcome};
+use openrecord_plugins::quota::Quotas;
+use openrecord_plugins::supervisor::{CallHandler, Supervisor, SupervisorError};
+
+const EXAMPLE: &str = env!("CARGO_BIN_EXE_openrecord-plugin-example");
+
+/// How long a test waits for a state before it fails.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Default)]
+struct Recorder {
+    calls: Vec<Call>,
+    logs: Vec<String>,
+}
+
+impl CallHandler for Recorder {
+    fn call(&mut self, plugin: &PluginId, call: &Call) -> Outcome {
+        assert_eq!(plugin.as_str(), "org.openrecord.example");
+        self.calls.push(call.clone());
+        Outcome::Done
+    }
+
+    fn log(&mut self, _plugin: &PluginId, text: &str) {
+        self.logs.push(text.to_owned());
+    }
+}
+
+fn manifest(capabilities: &[Capability]) -> PluginManifest {
+    PluginManifest {
+        id: PluginId::parse("org.openrecord.example").unwrap(),
+        name: "Example".into(),
+        version: PluginVersion::new(1, 0, 0),
+        publisher: "Open Record".into(),
+        license: "MIT".into(),
+        kind: PluginKind::MediaProcess,
+        host_api: VersionRange::compatible_with(PluginVersion::new(0, 1, 0)),
+        capabilities: capabilities.to_vec(),
+        limits: PluginLimits::DEFAULT,
+    }
+}
+
+fn launch(mode: &str) -> Launch {
+    Launch {
+        program: PathBuf::from(EXAMPLE),
+        args: vec![mode.into()],
+        working_dir: PathBuf::from(env!("CARGO_TARGET_TMPDIR")),
+    }
+}
+
+/// Short heartbeats and restarts, so a test takes well under a second
+/// per fault.
+fn quick(quotas: Quotas) -> Quotas {
+    Quotas {
+        heartbeat_every: Duration::from_millis(20),
+        answer_deadline: Duration::from_millis(500),
+        ..quotas
+    }
+}
+
+fn quick_policy() -> RestartPolicy {
+    RestartPolicy {
+        backoff: vec![
+            Duration::from_millis(20),
+            Duration::from_millis(40),
+            Duration::from_millis(60),
+        ],
+        window: Duration::from_secs(600),
+        max_restarts: 3,
+    }
+}
+
+fn supervisor(mode: &str, capabilities: &[Capability]) -> Supervisor {
+    let supervisor = Supervisor::new(manifest(capabilities), capabilities, launch(mode)).unwrap();
+    let quotas = quick(defaults(capabilities));
+    supervisor.with_quotas(quotas).with_policy(quick_policy())
+}
+
+fn defaults(capabilities: &[Capability]) -> Quotas {
+    let gate = openrecord_plugins::gate::CapabilityGate::new(&manifest(capabilities), capabilities)
+        .unwrap();
+    Quotas::for_gate(&gate)
+}
+
+/// Poll until `done` holds for the supervisor, and return every state
+/// seen on the way.
+fn poll_until(
+    supervisor: &mut Supervisor,
+    handler: &mut Recorder,
+    done: impl Fn(&Supervisor) -> bool,
+) -> Vec<PluginState> {
+    let started = Instant::now();
+    let mut seen = Vec::new();
+    while !done(supervisor) {
+        assert!(
+            started.elapsed() < PATIENCE,
+            "still {:?} after {PATIENCE:?}, saw {seen:?}",
+            supervisor.state()
+        );
+        let state = supervisor.poll(handler);
+        if seen.last() != Some(&state) {
+            seen.push(state);
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    seen
+}
+
+fn crashed_by(supervisor: &Supervisor) -> Option<Fault> {
+    match supervisor.state() {
+        PluginState::Crashed { fault, .. } => Some(fault),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_steady_plugin_runs_answers_heartbeats_and_has_its_calls_done() {
+    let capabilities = [Capability::Notify, Capability::Storage { quota_bytes: 64 }];
+    let mut supervisor = supervisor("steady", &capabilities);
+    let mut recorder = Recorder::default();
+    assert_eq!(supervisor.state(), PluginState::Installed);
+    assert_eq!(supervisor.poll(&mut recorder), PluginState::Installed);
+
+    supervisor.enable().unwrap();
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        let activity = supervisor.activity();
+        activity.heartbeats >= 3 && activity.done == 2 && activity.logs_kept == 1
+    });
+    assert_eq!(supervisor.state(), PluginState::Running);
+    assert_eq!(
+        recorder.calls,
+        [
+            Call::Notify {
+                text: "Example plugin started".into()
+            },
+            Call::Store {
+                key: "greeting".into(),
+                value: "hello".into()
+            },
+        ]
+    );
+    assert_eq!(recorder.logs, ["started"]);
+    let activity = supervisor.activity();
+    assert_eq!(
+        (activity.starts, activity.faults, activity.refused),
+        (1, 0, 0)
+    );
+
+    supervisor.disable().unwrap();
+    assert_eq!(supervisor.state(), PluginState::Disabled(DisabledBy::User));
+    assert_eq!(supervisor.activity().faults, 0, "a goodbye is not a fault");
+    assert_eq!(
+        supervisor.poll(&mut recorder),
+        PluginState::Disabled(DisabledBy::User)
+    );
+}
+
+#[test]
+fn calls_without_their_capability_are_refused_and_the_plugin_keeps_running() {
+    let mut supervisor = supervisor("steady", &[]);
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        let activity = supervisor.activity();
+        activity.refused == 2 && activity.heartbeats >= 2
+    });
+    assert_eq!(supervisor.state(), PluginState::Running);
+    assert_eq!(recorder.calls, Vec::<Call>::new());
+    assert_eq!(supervisor.activity().done, 0);
+}
+
+#[test]
+fn a_store_beyond_the_storage_quota_is_refused() {
+    let capabilities = [Capability::Notify, Capability::Storage { quota_bytes: 4 }];
+    let mut supervisor = supervisor("steady", &capabilities);
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        let activity = supervisor.activity();
+        activity.done + activity.refused == 2
+    });
+    assert_eq!(
+        recorder.calls,
+        [Call::Notify {
+            text: "Example plugin started".into()
+        }]
+    );
+    assert_eq!(supervisor.activity().refused, 1);
+    assert_eq!(supervisor.state(), PluginState::Running);
+}
+
+#[test]
+fn a_crashing_plugin_is_restarted_with_a_back_off_then_disabled() {
+    let mut supervisor = supervisor("crash", &[]);
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    let seen = poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        matches!(supervisor.state(), PluginState::Disabled(_))
+    });
+    assert_eq!(
+        supervisor.state(),
+        PluginState::Disabled(DisabledBy::TooManyFaults)
+    );
+    let faults: Vec<u32> = seen
+        .iter()
+        .filter_map(|state| match state {
+            PluginState::Crashed {
+                fault: Fault::Exited,
+                faults,
+                ..
+            } => Some(*faults),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(faults, [1, 2, 3], "{seen:?}");
+    let activity = supervisor.activity();
+    assert_eq!(activity.starts, 4);
+    assert_eq!(activity.faults, 4);
+    assert_eq!(activity.last_fault, Some(Fault::Exited));
+
+    // Quarantined: polling does not start it again; the user can.
+    thread::sleep(Duration::from_millis(100));
+    supervisor.poll(&mut recorder);
+    assert_eq!(supervisor.activity().starts, 4);
+    supervisor.enable().unwrap();
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        supervisor.activity().starts == 5 && crashed_by(supervisor).is_some()
+    });
+}
+
+#[test]
+fn a_plugin_that_stops_answering_heartbeats_is_stopped() {
+    let mut supervisor = supervisor("hang", &[]);
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    let seen = poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        crashed_by(supervisor).is_some()
+    });
+    assert!(seen.contains(&PluginState::Running), "{seen:?}");
+    assert_eq!(crashed_by(&supervisor), Some(Fault::Unresponsive));
+}
+
+#[test]
+fn a_plugin_that_never_welcomes_is_stopped_at_the_handshake_deadline() {
+    let capabilities: [Capability; 0] = [];
+    let mut supervisor = Supervisor::new(manifest(&capabilities), &capabilities, launch("silent"))
+        .unwrap()
+        .with_quotas(Quotas {
+            handshake_deadline: Duration::from_millis(300),
+            ..quick(defaults(&capabilities))
+        })
+        .with_policy(quick_policy());
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    let seen = poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        crashed_by(supervisor).is_some()
+    });
+    assert!(!seen.contains(&PluginState::Running), "{seen:?}");
+    assert_eq!(crashed_by(&supervisor), Some(Fault::Unresponsive));
+}
+
+#[test]
+fn a_frame_outside_the_protocol_stops_the_plugin() {
+    let mut supervisor = supervisor("garbage", &[]);
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        crashed_by(supervisor).is_some()
+    });
+    assert_eq!(crashed_by(&supervisor), Some(Fault::Protocol));
+}
+
+#[test]
+fn a_welcome_with_another_protocol_or_identifier_fails_the_handshake() {
+    for mode in ["wrong-protocol", "wrong-id"] {
+        let mut supervisor = supervisor(mode, &[]);
+        let mut recorder = Recorder::default();
+        supervisor.enable().unwrap();
+        let seen = poll_until(&mut supervisor, &mut recorder, |supervisor| {
+            crashed_by(supervisor).is_some()
+        });
+        assert!(!seen.contains(&PluginState::Running), "{mode}: {seen:?}");
+        assert_eq!(crashed_by(&supervisor), Some(Fault::Handshake), "{mode}");
+    }
+}
+
+#[test]
+fn a_plugin_flooding_the_host_goes_beyond_its_message_rate() {
+    let capabilities: [Capability; 0] = [];
+    let mut supervisor = Supervisor::new(manifest(&capabilities), &capabilities, launch("flood"))
+        .unwrap()
+        .with_quotas(Quotas {
+            messages_per_second: 50,
+            ..quick(defaults(&capabilities))
+        })
+        .with_policy(quick_policy());
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        crashed_by(supervisor).is_some()
+    });
+    assert_eq!(crashed_by(&supervisor), Some(Fault::Quota));
+    assert!(recorder.logs.len() <= 50, "{}", recorder.logs.len());
+}
+
+#[test]
+fn a_program_that_cannot_start_is_a_spawn_fault() {
+    let capabilities: [Capability; 0] = [];
+    let missing = Launch {
+        program: PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("no-such-plugin.exe"),
+        ..launch("steady")
+    };
+    let mut supervisor = Supervisor::new(manifest(&capabilities), &capabilities, missing)
+        .unwrap()
+        .with_policy(quick_policy());
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    assert!(matches!(
+        supervisor.poll(&mut recorder),
+        PluginState::Crashed {
+            fault: Fault::Spawn,
+            faults: 1,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn plugins_this_build_cannot_run_or_were_not_granted_are_refused() {
+    let component = PluginManifest {
+        kind: PluginKind::Component,
+        ..manifest(&[])
+    };
+    assert_eq!(
+        Supervisor::new(component, &[], launch("steady")).unwrap_err(),
+        SupervisorError::Incompatible(CompatibilityError::NoRuntime)
+    );
+    let newer = PluginManifest {
+        host_api: VersionRange::compatible_with(PluginVersion::new(0, 2, 0)),
+        ..manifest(&[])
+    };
+    assert!(matches!(
+        Supervisor::new(newer, &[], launch("steady")).unwrap_err(),
+        SupervisorError::Incompatible(CompatibilityError::HostTooOld { .. })
+    ));
+    assert_eq!(
+        Supervisor::new(manifest(&[Capability::Notify]), &[], launch("steady")).unwrap_err(),
+        SupervisorError::Gate(GateError::NotGranted)
+    );
+}

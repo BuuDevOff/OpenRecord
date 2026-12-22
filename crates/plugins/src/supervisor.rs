@@ -1,0 +1,375 @@
+//! Runs one plugin process: handshake, heartbeat, gated requests, quotas
+//! and crash containment (ADR-0215).
+//!
+//! A [`Supervisor`] owns a plugin's [`Lifecycle`] and, while it runs, its
+//! [`PluginProcess`]. The caller polls it from a background thread, never
+//! the UI thread or a real-time thread; [`Supervisor::poll`] waits only
+//! while a process is starting, at most the handshake deadline.
+//!
+//! What the plugin asks is checked in this order, and only a call that
+//! passes reaches the [`CallHandler`]: the message rate (a fault), the
+//! call's fields (refused), the capability gate (refused), the storage
+//! quota (refused). Any fault kills the process at once and hands the
+//! plugin to its lifecycle, which restarts it with a back-off or disables
+//! it. A fault never reaches anything but the plugin: the handler is not
+//! called for a faulted plugin, and nothing here touches a recording or a
+//! stream.
+
+use std::time::{Duration, Instant};
+
+use openrecord_domain::plugin::{Capability, PluginId, PluginManifest};
+use thiserror::Error;
+
+use crate::compatibility::{check_host_api, check_runtime, CompatibilityError, HOST_API_VERSION};
+use crate::gate::{CapabilityGate, GateError};
+use crate::lifecycle::{Fault, Lifecycle, PluginState, RestartPolicy, TransitionError};
+use crate::manifest::wire::capability_key;
+use crate::process::{Inbound, Launch, PluginProcess, SendError};
+use crate::protocol::{
+    is_text, Call, HostMessage, Outcome, PluginMessage, Refusal, PROTOCOL_VERSION,
+};
+use crate::quota::{QuotaMeter, Quotas};
+
+/// How long a plugin asked to stop may take to say goodbye before it is
+/// killed.
+const GOODBYE_WAIT: Duration = Duration::from_millis(500);
+
+/// Does what plugins ask, once the supervisor has checked it.
+pub trait CallHandler {
+    /// Do `call` for `plugin`. The call is well formed, its capability is
+    /// held and, for a store, its bytes are within the quota.
+    fn call(&mut self, plugin: &PluginId, call: &Call) -> Outcome;
+
+    /// A log line within the rate. Open Record keeps it only in developer
+    /// mode, since it may hold user content.
+    fn log(&mut self, plugin: &PluginId, text: &str);
+}
+
+/// Why a plugin cannot be supervised.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum SupervisorError {
+    /// The plugin does not run on this build.
+    #[error(transparent)]
+    Incompatible(#[from] CompatibilityError),
+    /// The manifest is invalid or its capabilities were not all granted.
+    #[error(transparent)]
+    Gate(#[from] GateError),
+}
+
+/// What a plugin did, for the host's diagnostics. Holds no plugin text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Activity {
+    /// Processes started.
+    pub starts: u32,
+    /// Faults, all kinds.
+    pub faults: u32,
+    /// The last fault.
+    pub last_fault: Option<Fault>,
+    /// Heartbeats answered.
+    pub heartbeats: u64,
+    /// Requests done.
+    pub done: u64,
+    /// Requests refused.
+    pub refused: u64,
+    /// Log lines kept.
+    pub logs_kept: u64,
+    /// Log lines dropped: over the rate or not valid text.
+    pub logs_dropped: u64,
+}
+
+/// One plugin process under supervision.
+#[derive(Debug)]
+pub struct Supervisor {
+    manifest: PluginManifest,
+    gate: CapabilityGate,
+    launch: Launch,
+    quotas: Quotas,
+    lifecycle: Lifecycle,
+    session: Option<Session>,
+    activity: Activity,
+}
+
+#[derive(Debug)]
+struct Session {
+    process: PluginProcess,
+    meter: QuotaMeter,
+    next_ping: Instant,
+    awaiting: Option<(u64, Instant)>,
+    seq: u64,
+}
+
+impl Supervisor {
+    /// Supervise the plugin of `manifest`, started by `launch`, with the
+    /// capabilities the user `granted`. Refused when this build cannot run
+    /// it (its kind, its host API) or when `granted` does not cover what
+    /// it asks for. The plugin starts installed, not enabled.
+    pub fn new(
+        manifest: PluginManifest,
+        granted: &[Capability],
+        launch: Launch,
+    ) -> Result<Self, SupervisorError> {
+        check_runtime(manifest.kind)?;
+        check_host_api(manifest.host_api, HOST_API_VERSION)?;
+        let gate = CapabilityGate::new(&manifest, granted)?;
+        Ok(Self {
+            quotas: Quotas::for_gate(&gate),
+            manifest,
+            gate,
+            launch,
+            lifecycle: Lifecycle::default(),
+            session: None,
+            activity: Activity::default(),
+        })
+    }
+
+    /// Use `quotas` instead of the defaults. The storage quota stays the
+    /// one the plugin was granted.
+    #[must_use]
+    pub fn with_quotas(mut self, quotas: Quotas) -> Self {
+        self.quotas = Quotas {
+            storage_bytes: self.gate.storage_quota(),
+            ..quotas
+        };
+        self
+    }
+
+    /// Use `policy` instead of the default restarts. Starts over as
+    /// installed.
+    #[must_use]
+    pub fn with_policy(mut self, policy: RestartPolicy) -> Self {
+        self.lifecycle = Lifecycle::new(policy);
+        self
+    }
+
+    /// Where the plugin stands.
+    #[must_use]
+    pub const fn state(&self) -> PluginState {
+        self.lifecycle.state()
+    }
+
+    /// What the plugin did so far.
+    #[must_use]
+    pub fn activity(&self) -> Activity {
+        let mut activity = self.activity;
+        if let Some(session) = &self.session {
+            activity.logs_dropped += session.meter.logs_dropped();
+        }
+        activity
+    }
+
+    /// The user enables the plugin; the next poll starts it.
+    pub fn enable(&mut self) -> Result<(), TransitionError> {
+        self.lifecycle.enable().map(drop)
+    }
+
+    /// The user disables the plugin: a running process is asked to stop,
+    /// given half a second to say goodbye, then killed.
+    pub fn disable(&mut self) -> Result<(), TransitionError> {
+        self.lifecycle.disable()?;
+        if let Some(session) = self.session.take() {
+            if session.process.send(HostMessage::Shutdown {}).is_ok() {
+                let deadline = Instant::now() + GOODBYE_WAIT;
+                loop {
+                    let wait = deadline.saturating_duration_since(Instant::now());
+                    match session.process.receive(wait) {
+                        Inbound::Message(PluginMessage::Goodbye {})
+                        | Inbound::Closed
+                        | Inbound::Broken(_)
+                        | Inbound::Nothing => break,
+                        Inbound::Message(_) => {}
+                    }
+                }
+            }
+            self.end(session);
+        }
+        Ok(())
+    }
+
+    /// Start, restart or serve the plugin as its state asks, and return
+    /// the state after.
+    pub fn poll(&mut self, handler: &mut dyn CallHandler) -> PluginState {
+        let now = Instant::now();
+        if self.lifecycle.restart_due(now) {
+            // `restart_due` was just checked.
+            let _ = self.lifecycle.restart(now);
+        }
+        match self.lifecycle.state() {
+            PluginState::Enabled => self.start(),
+            PluginState::Running => self.serve(handler),
+            PluginState::Installed | PluginState::Crashed { .. } | PluginState::Disabled(_) => {}
+        }
+        self.state()
+    }
+
+    fn start(&mut self) {
+        self.activity.starts += 1;
+        let Ok(process) = PluginProcess::spawn(&self.launch) else {
+            return self.fault(None, Fault::Spawn);
+        };
+        let hello = HostMessage::Hello {
+            protocol: PROTOCOL_VERSION,
+            host_api: HOST_API_VERSION.to_string(),
+            plugin_id: self.manifest.id.to_string(),
+            granted: self
+                .gate
+                .held()
+                .iter()
+                .map(|&capability| capability_key(capability).to_owned())
+                .collect(),
+        };
+        let session = Session {
+            process,
+            meter: QuotaMeter::new(self.quotas),
+            next_ping: Instant::now(),
+            awaiting: None,
+            seq: 0,
+        };
+        if let Err(error) = session.process.send(hello) {
+            return self.fault(Some(session), send_fault(error));
+        }
+        let wait = self.quotas.handshake_deadline.max(Duration::from_millis(1));
+        let fault = match session.process.receive(wait) {
+            Inbound::Message(PluginMessage::Welcome {
+                protocol,
+                plugin_id,
+                plugin_version,
+            }) => {
+                if protocol == PROTOCOL_VERSION
+                    && plugin_id == self.manifest.id.as_str()
+                    && plugin_version == self.manifest.version.to_string()
+                {
+                    None
+                } else {
+                    Some(Fault::Handshake)
+                }
+            }
+            Inbound::Message(_) | Inbound::Broken(_) => Some(Fault::Protocol),
+            Inbound::Nothing => Some(Fault::Unresponsive),
+            Inbound::Closed => Some(Fault::Exited),
+        };
+        if let Some(fault) = fault {
+            return self.fault(Some(session), fault);
+        }
+        // Enabled, as `poll` checked.
+        let _ = self.lifecycle.started();
+        self.session = Some(Session {
+            next_ping: Instant::now() + self.quotas.heartbeat_every,
+            ..session
+        });
+    }
+
+    fn serve(&mut self, handler: &mut dyn CallHandler) {
+        let Some(mut session) = self.session.take() else {
+            return self.fault(None, Fault::Exited);
+        };
+        let now = Instant::now();
+        loop {
+            let message = match session.process.receive(Duration::ZERO) {
+                Inbound::Nothing => break,
+                Inbound::Message(message) => message,
+                Inbound::Closed => return self.fault(Some(session), Fault::Exited),
+                Inbound::Broken(_) => return self.fault(Some(session), Fault::Protocol),
+            };
+            if session.meter.admit_message(now).is_err() {
+                return self.fault(Some(session), Fault::Quota);
+            }
+            match message {
+                PluginMessage::Pong { seq } => match session.awaiting {
+                    Some((awaited, _)) if awaited == seq => {
+                        session.awaiting = None;
+                        self.activity.heartbeats += 1;
+                    }
+                    _ => return self.fault(Some(session), Fault::Protocol),
+                },
+                PluginMessage::Request { id, call } => {
+                    let outcome = self.answer(&mut session.meter, &call, handler);
+                    match outcome {
+                        Outcome::Done => self.activity.done += 1,
+                        Outcome::Refused(_) => self.activity.refused += 1,
+                    }
+                    if let Err(error) = session.process.send(HostMessage::Reply { id, outcome }) {
+                        return self.fault(Some(session), send_fault(error));
+                    }
+                }
+                PluginMessage::Log { text } => {
+                    if !is_text(&text) {
+                        self.activity.logs_dropped += 1;
+                    } else if session.meter.admit_log(now) {
+                        self.activity.logs_kept += 1;
+                        handler.log(&self.manifest.id, &text);
+                    }
+                }
+                PluginMessage::Welcome { .. } | PluginMessage::Goodbye {} => {
+                    return self.fault(Some(session), Fault::Protocol);
+                }
+            }
+        }
+        match session.awaiting {
+            Some((_, deadline)) if now >= deadline => {
+                return self.fault(Some(session), Fault::Unresponsive);
+            }
+            None if now >= session.next_ping => {
+                session.seq += 1;
+                let seq = session.seq;
+                if let Err(error) = session.process.send(HostMessage::Ping { seq }) {
+                    return self.fault(Some(session), send_fault(error));
+                }
+                session.awaiting = Some((seq, now + self.quotas.answer_deadline));
+                session.next_ping = now + self.quotas.heartbeat_every;
+            }
+            _ => {}
+        }
+        self.session = Some(session);
+    }
+
+    fn answer(
+        &self,
+        meter: &mut QuotaMeter,
+        call: &Call,
+        handler: &mut dyn CallHandler,
+    ) -> Outcome {
+        if !call.is_well_formed() {
+            return Outcome::Refused(Refusal::Invalid);
+        }
+        match call {
+            Call::Notify { .. } => {
+                if !self.gate.permits(Capability::Notify) {
+                    return Outcome::Refused(Refusal::NotGranted);
+                }
+            }
+            Call::Store { key, value } => {
+                if self.gate.storage_quota().is_none() {
+                    return Outcome::Refused(Refusal::NotGranted);
+                }
+                let bytes = u64::try_from(value.len()).unwrap_or(u64::MAX);
+                if meter.admit_store(key, bytes).is_err() {
+                    return Outcome::Refused(Refusal::OverQuota);
+                }
+            }
+        }
+        handler.call(&self.manifest.id, call)
+    }
+
+    /// Kill the session's process, if any, and keep what it counted.
+    fn end(&mut self, mut session: Session) {
+        session.process.kill();
+        self.activity.logs_dropped += session.meter.logs_dropped();
+    }
+
+    fn fault(&mut self, session: Option<Session>, fault: Fault) {
+        if let Some(session) = session {
+            self.end(session);
+        }
+        self.activity.faults += 1;
+        self.activity.last_fault = Some(fault);
+        // Only an enabled or running plugin is started or served.
+        let _ = self.lifecycle.fault(fault, Instant::now());
+    }
+}
+
+const fn send_fault(error: SendError) -> Fault {
+    match error {
+        SendError::NotReading => Fault::Unresponsive,
+        SendError::Closed => Fault::Exited,
+    }
+}

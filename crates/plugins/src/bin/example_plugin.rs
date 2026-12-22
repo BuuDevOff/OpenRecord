@@ -1,0 +1,130 @@
+//! A tiny plugin process speaking protocol 1 on its standard input and
+//! output (ADR-0215). The host's tests start it; it is not shipped.
+//!
+//! Its first argument picks a behaviour: `steady` is a plugin that works;
+//! every other mode breaks one rule, so the tests can watch the host
+//! contain it.
+//!
+//! | Mode | What it does after the hello |
+//! |---|---|
+//! | `steady` | welcomes, asks to notify and to store 5 bytes, logs a line, answers every heartbeat, says goodbye on shutdown |
+//! | `crash` | welcomes, then exits with status 3 |
+//! | `hang` | welcomes, then reads and never answers |
+//! | `silent` | never welcomes |
+//! | `garbage` | welcomes, then writes a frame that is not JSON |
+//! | `wrong-protocol` | welcomes with protocol 2 |
+//! | `wrong-id` | welcomes with another identifier |
+//! | `flood` | welcomes, then sends 1,000 log lines at once |
+
+use std::io::{self, Read, Write};
+use std::process::ExitCode;
+
+use openrecord_plugins::protocol::{
+    read_frame, write_frame, Call, HostMessage, PluginMessage, PROTOCOL_VERSION,
+};
+
+/// The identifier in the example's manifest.
+const PLUGIN_ID: &str = "org.openrecord.example";
+
+/// The version in the example's manifest.
+const PLUGIN_VERSION: &str = "1.0.0";
+
+fn main() -> ExitCode {
+    let mode = std::env::args().nth(1).unwrap_or_default();
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    match read_frame::<_, HostMessage>(&mut input) {
+        Ok(Some(HostMessage::Hello { protocol, .. })) if protocol == PROTOCOL_VERSION => {}
+        _ => return ExitCode::from(2),
+    }
+    if mode == "silent" {
+        return drain(&mut input);
+    }
+    let (protocol, plugin_id) = match mode.as_str() {
+        "wrong-protocol" => (PROTOCOL_VERSION + 1, PLUGIN_ID),
+        "wrong-id" => (PROTOCOL_VERSION, "org.openrecord.other"),
+        _ => (PROTOCOL_VERSION, PLUGIN_ID),
+    };
+    let welcome = PluginMessage::Welcome {
+        protocol,
+        plugin_id: plugin_id.to_owned(),
+        plugin_version: PLUGIN_VERSION.to_owned(),
+    };
+    if write_frame(&mut output, &welcome).is_err() {
+        return ExitCode::FAILURE;
+    }
+    match mode.as_str() {
+        "crash" => ExitCode::from(3),
+        "hang" => drain(&mut input),
+        "garbage" => {
+            let body = b"not json";
+            let mut frame = u32::try_from(body.len())
+                .unwrap_or(0)
+                .to_le_bytes()
+                .to_vec();
+            frame.extend_from_slice(body);
+            let _ = output.write_all(&frame).and_then(|()| output.flush());
+            drain(&mut input)
+        }
+        "flood" => {
+            for line in 0..1_000 {
+                let log = PluginMessage::Log {
+                    text: format!("line {line}"),
+                };
+                if write_frame(&mut output, &log).is_err() {
+                    break;
+                }
+            }
+            drain(&mut input)
+        }
+        _ => steady(&mut input, &mut output),
+    }
+}
+
+/// Ask for two calls, log a line, then answer the host until shutdown.
+fn steady(input: &mut impl Read, output: &mut impl Write) -> ExitCode {
+    let requests = [
+        PluginMessage::Request {
+            id: 1,
+            call: Call::Notify {
+                text: "Example plugin started".to_owned(),
+            },
+        },
+        PluginMessage::Request {
+            id: 2,
+            call: Call::Store {
+                key: "greeting".to_owned(),
+                value: "hello".to_owned(),
+            },
+        },
+        PluginMessage::Log {
+            text: "started".to_owned(),
+        },
+    ];
+    for message in &requests {
+        if write_frame(output, message).is_err() {
+            return ExitCode::FAILURE;
+        }
+    }
+    loop {
+        let answer = match read_frame::<_, HostMessage>(input) {
+            Ok(Some(HostMessage::Ping { seq })) => PluginMessage::Pong { seq },
+            Ok(Some(HostMessage::Reply { .. })) => continue,
+            Ok(Some(HostMessage::Shutdown {})) => {
+                let _ = write_frame(output, &PluginMessage::Goodbye {});
+                return ExitCode::SUCCESS;
+            }
+            Ok(None) => return ExitCode::SUCCESS,
+            Ok(Some(HostMessage::Hello { .. })) | Err(_) => return ExitCode::FAILURE,
+        };
+        if write_frame(output, &answer).is_err() {
+            return ExitCode::FAILURE;
+        }
+    }
+}
+
+/// Read and ignore everything until the host closes the pipe.
+fn drain(input: &mut impl Read) -> ExitCode {
+    let _ = io::copy(input, &mut io::sink());
+    ExitCode::SUCCESS
+}
