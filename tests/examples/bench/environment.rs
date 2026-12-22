@@ -146,10 +146,7 @@ fn gpus() -> Value {
     let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
         return Value::Array(Vec::new());
     };
-    let mut adapters = Vec::new();
-    // DXGI may list one adapter more than once (once per output path):
-    // keep the first of each LUID.
-    let mut seen = Vec::new();
+    let mut adapters: Vec<Value> = Vec::new();
     for index in 0.. {
         // SAFETY: `factory` is live; a missing index returns an error.
         let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else {
@@ -159,11 +156,6 @@ fn gpus() -> Value {
         let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
             continue;
         };
-        let luid = (desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart);
-        if seen.contains(&luid) {
-            continue;
-        }
-        seen.push(luid);
         if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0.cast_unsigned() != 0 {
             continue;
         }
@@ -181,12 +173,28 @@ fn gpus() -> Value {
                 let part = |at: usize| u16::from_be_bytes([parts[at], parts[at + 1]]);
                 format!("{}.{}.{}.{}", part(0), part(2), part(4), part(6))
             });
-        adapters.push(json!({
+        let entry = json!({
             "model": String::from_utf16_lossy(&desc.Description[..length]),
             "vendor_id": format!("{:#06x}", desc.VendorId),
             "driver": driver,
             "dedicated_video_memory_bytes": desc.DedicatedVideoMemory,
-        }));
+        });
+        // DXGI lists one GPU more than once when a virtual display renders
+        // on it, under another LUID: identical entries are counted, not
+        // repeated (two identical GPUs read the same way).
+        let found = adapters.iter().position(|known| {
+            known["model"] == entry["model"]
+                && known["driver"] == entry["driver"]
+                && known["dedicated_video_memory_bytes"] == entry["dedicated_video_memory_bytes"]
+        });
+        if let Some(index) = found {
+            let count = adapters[index]["dxgi_entries"].as_u64().unwrap_or(1);
+            adapters[index]["dxgi_entries"] = json!(count + 1);
+        } else {
+            let mut entry = entry;
+            entry["dxgi_entries"] = json!(1);
+            adapters.push(entry);
+        }
     }
     Value::Array(adapters)
 }

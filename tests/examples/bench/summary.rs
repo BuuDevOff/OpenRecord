@@ -193,9 +193,10 @@ pub fn markdown(environment: &Value, protocol: &Protocol, results: &[Value]) -> 
         .flatten()
         .map(|gpu| {
             format!(
-                "{} (driver {})",
+                "{} (driver {}, {} DXGI entries)",
                 gpu["model"].as_str().unwrap_or("?"),
-                gpu["driver"].as_str().unwrap_or("?")
+                gpu["driver"].as_str().unwrap_or("?"),
+                gpu["dxgi_entries"]
             )
         })
         .collect();
