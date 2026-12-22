@@ -82,8 +82,17 @@ message, never with data, and the block is counted (`RingReport`'s
 `corrupt_blocks` and `last_corrupt`) and logged by sequence. The store
 then skips it as it skips a damaged record: a cursor seeks the next
 keyframe, and the writer pushes the damage out from the next indexed
-keyframe. A check that fails because the writer rewrote the slot during
-the read is counted as overwritten, not corrupt. No `MediumError`
+keyframe. A block failing again in a row is counted once. A check that
+fails because the writer rewrote the slot during the read is counted as
+overwritten, not corrupt.
+
+The writer holds the open block's lock while it writes a block, but the
+open block's number is also published apart from that lock, so a read of
+an older block never waits for a block write. Only a read of the open
+block itself, of a slot being written again (the writer retrying), or
+of a block that fails its check takes that lock; the last is read again
+there, where no block is being written, before it is counted as corrupt,
+so a read torn by a concurrent rewrite is not reported. No `MediumError`
 variant is added: the port stays as ADR-0212 left it, and the report
 goes through `RingHealth`, a handle that outlives the medium the store
 owns.
@@ -138,9 +147,15 @@ output; logs carry error kinds and block numbers.
 - Memory is the open block, the read cache and the window, about 5 MiB
   with the defaults and no window, independent of the delay.
 - I/O goes through the system cache with the standard library's
-  positioned calls, on the store writer's thread, under the store's
-  metadata lock (ADR-0212 §2): a block write adds to the time a cursor
-  waits to seek, never to its reads.
+  positioned calls. Block writes run on the store writer's thread under
+  the store's metadata lock (ADR-0212 §2), so a block write adds to the
+  time a cursor waits to seek or open. A read that misses the cache
+  reads the file on the cursor's own thread; reads of older blocks never
+  wait for a block write, reads of the open block do.
+- The file is deleted when the medium is dropped, that is once the
+  store, its writer and every cursor are gone; the composition root must
+  drop them all at stop, and call `clear_stale` on the delay folder at
+  start, not only through `activate`.
 
 ## Verification
 
@@ -155,13 +170,34 @@ through a real `PacketStore`, the same log of appends and reads as on
 memory, a corrupt block skipped by a cursor and pushed out by the
 writer, refused writes losing only their records, and three reader
 threads against the writer on a real file behind a window with no
-corrupt block; preallocation, deletion when dropped, removal of a file
-a crash left while a live one stays, a full disk while allocating, the
-space decision and activation over `InMemoryVolumeSpace`; the sizing
-against the table of § 4.2.
+corrupt block; reads of a cached and of an uncached older block that
+finish while a block write is held in the middle (the same test times
+out when reads take the open block's lock); preallocation, deletion
+when dropped, removal of a file a crash left while a live one stays, a
+full disk while allocating, the space decision and activation over
+`InMemoryVolumeSpace`; the sizing against the table of § 4.2.
+`crates/storage/tests/delay_ring_alloc.rs` counts no allocation once
+warm while the store appends to the ring file behind a window and two
+cursors read it back, one of them from the file.
+
+The fault injection is the ring's own I/O seam (`BlockIo`), which fails
+writes and reads with the raw codes the recovery fault tests use
+(`ERROR_DISK_FULL` / `ENOSPC`, `ERROR_DEVICE_NOT_CONNECTED` / `EIO`);
+those helpers are private to their test file.
+
+Read from the code, not tested: the settings archive takes its named
+files and the scene collections folder only, and the crash log folder
+its own file names only, so neither picks up a ring file in the cache
+folder; the recordings library and the recovery scan take media
+extensions only.
 
 Not verified: unbuffered or direct I/O, a low I/O priority and any
-performance figure (17.3b and 17.3c); the system file cache growth; a
-real disk filling up; the folder as a preference, the activation wired
-into the app, and the Instant Delay controller reading `RingHealth`;
-encryption of the file (ADR-0089 open question 4).
+performance figure (17.3b and 17.3c), including the cost of a block
+write under the store's lock and more divergent cursors than cache
+blocks; the system file cache growth; a real disk filling up; a read
+torn by the writer's retry of a block (handled in code, not provoked by
+a test); the Unix code paths (positioned I/O, owner-only mode), built
+and tested on Windows only; the folder as a preference, the activation
+and the start-up sweep wired into the app, and the Instant Delay
+controller reading `RingHealth`; encryption of the file (ADR-0089 open
+question 4).
