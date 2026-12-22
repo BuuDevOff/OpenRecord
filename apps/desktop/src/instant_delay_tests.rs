@@ -15,7 +15,8 @@ use openrecord_application::ports::instant_delay::{
 };
 use openrecord_application::ports::packet_store::{DelaySizing, DelayStorage};
 use openrecord_application::ports::preferences::{
-    DelayPlanPreferences, DestinationDelaySetting, PreferencesStore,
+    DelayPlanPreferences, DelayPolicyPreferences, DelayProfile, DelayStorageMode,
+    DestinationDelaySetting, PreferencesStore,
 };
 use openrecord_application::ports::streaming::StreamPacket;
 use openrecord_application::ports::volume_space::{
@@ -292,6 +293,109 @@ fn a_delay_the_free_space_cannot_hold_is_refused_in_words_without_a_path() {
     // At Go Live the same refusal stops the start, and nothing is left.
     assert_eq!(delay.start_delayed(sizing(600), no_lane(600)), Err(refused));
     assert_eq!(folder.files(), Vec::<String>::new());
+}
+
+/// The policy with `storage` in a profile that allows it.
+fn policy(
+    storage: DelayStorageMode,
+    memory_mib: u32,
+    disk_gib: Option<u32>,
+) -> DelayPolicyPreferences {
+    DelayPolicyPreferences {
+        profile: DelayProfile::Balanced,
+        storage,
+        memory_mib,
+        disk_gib,
+    }
+}
+
+#[test]
+fn a_delay_kept_in_memory_makes_no_file_and_needs_no_folder() {
+    let folder = Scratch::new("memory");
+    let preferences = preferences_in(&folder.0);
+    preferences
+        .save_delay_policy(policy(DelayStorageMode::Memory, 64, None))
+        .expect("the policy is kept");
+    // No free space at all: memory does not need any.
+    let ring = storage(&preferences, 0);
+    ring.check(&sizing(5)).expect("memory holds five seconds");
+    let told = ring.estimate(&sizing(5)).expect("an estimate");
+    assert_eq!((told.disk_bytes, told.bytes_per_hour), (0, 0));
+    assert!(told.memory_bytes > 5 * 2_160_000 / 8, "{told:?}");
+    assert!(told.within_budget);
+
+    let delay = InstantDelay::new(
+        Arc::clone(&ring) as _,
+        Arc::clone(&preferences) as _,
+        Arc::new(SystemMediaClock::new()),
+    );
+    delay
+        .start_delayed(sizing(5), no_lane(5))
+        .expect("the delay starts");
+    let store = delay.hook().status().store.expect("the store is awake");
+    assert!(store.capacity > 0);
+    assert_eq!(folder.files(), Vec::<String>::new(), "a file was made");
+    delay.end();
+
+    // Twenty minutes do not fit 64 MiB: refused in words, at the check and
+    // at the start.
+    let refused = ring.check(&sizing(1200)).expect_err("over the budget");
+    assert!(
+        refused.contains("more than its limit of 64 MB"),
+        "{refused}"
+    );
+    assert_eq!(
+        delay.start_delayed(sizing(1200), no_lane(1200)),
+        Err(refused)
+    );
+    let told = ring.estimate(&sizing(1200)).expect("an estimate");
+    assert!(!told.within_budget);
+}
+
+#[test]
+fn the_budgets_and_the_profile_say_how_the_delay_is_stored() {
+    let folder = Scratch::new("budgets");
+    let preferences = preferences_in(&folder.0);
+    let ring = storage(&preferences, 500 * GIB);
+    // As before any choice: the ring file and its blocks of memory.
+    let disk = ring.estimate(&sizing(600)).expect("an estimate");
+    assert_eq!(disk.memory_bytes, 5 * 1024 * 1024);
+    assert_eq!(disk.bytes_per_hour.div_ceil(3600), disk.bytes_per_second);
+
+    // A window of memory in front of the file, within the budget.
+    preferences
+        .save_delay_policy(policy(DelayStorageMode::Hybrid, 64, None))
+        .unwrap();
+    let hybrid = ring.estimate(&sizing(600)).expect("an estimate");
+    assert_eq!(hybrid.disk_bytes, disk.disk_bytes);
+    assert_eq!(hybrid.memory_bytes, 64 * 1024 * 1024);
+    let medium = ring.open(&sizing(5)).expect("a hybrid medium");
+    assert!(format!("{medium:?}").starts_with("HybridMedium"));
+    assert_eq!(folder.files().len(), 1);
+    drop(medium);
+    assert_eq!(folder.files(), Vec::<String>::new());
+
+    // The Competitive profile stays on the disk whatever was chosen.
+    preferences
+        .save_delay_policy(DelayPolicyPreferences {
+            profile: DelayProfile::Competitive,
+            ..policy(DelayStorageMode::Memory, 64, None)
+        })
+        .unwrap();
+    assert_eq!(ring.estimate(&sizing(600)), Some(disk));
+
+    // A limit on the file refuses a longer delay, though the drive has room.
+    preferences
+        .save_delay_policy(policy(DelayStorageMode::Disk, 64, Some(1)))
+        .unwrap();
+    ring.check(&sizing(600)).expect("under a gigabyte");
+    let long = DelaySizing {
+        video_kbps: 12_000,
+        ..sizing(1200)
+    };
+    let refused = ring.check(&long).expect_err("over the limit");
+    assert!(refused.contains("more than its limit of 1 GB"), "{refused}");
+    assert!(!refused.contains(&*folder.0.to_string_lossy()), "{refused}");
 }
 
 #[test]

@@ -31,7 +31,6 @@ supersede an earlier one; we never edit history.
 | [0021](0021-audio-routing-model-and-graph-engine.md) | Audio routing model and graph engine | accepted |
 | [0022](0022-multitrack-audio-encoding-and-output.md) | Multitrack audio encoding and output | accepted |
 | [0023](0023-stream-output-transports-fan-out-and-failure-isolation.md) | Stream output transports, fan-out and failure isolation | accepted |
-| 0024 | Not written: reserved for SRT, deferred by ADR-0023 | — |
 | [0025](0025-startup-recovery-scanner-and-repair.md) | Startup recovery scanner, repair to a separate file and validation | accepted |
 | [0026](0026-scene-model-collections-undo-and-persistence.md) | Scene model, collections, undo/redo and persistence | accepted |
 | [0027](0027-record-control-from-the-app.md) | Record control from the app | accepted |
@@ -222,11 +221,13 @@ supersede an earlier one; we never edit history.
 | [0285](0285-audio-buffer-sizes-applied-in-the-app.md) | Audio buffer sizes applied in the app | accepted |
 | [0292](0292-settings-sentences-follow-the-wiring.md) | Settings says what the wiring does, and offers nothing it ignores | accepted |
 | [0295](0295-edited-sources-stay-on-air.md) | Sources stay on air while they are edited, and what plays goes on | proposed |
+| [0302](0302-delay-profile-storage-budgets-and-preset-shortcuts.md) | The delay's profile, storage and budgets, and a shortcut for each preset | proposed |
 | [0303](0303-hdr-sources-brought-down-to-the-sdr-program.md) | HDR sources brought down to the SDR program | proposed |
 | [0306](0306-pictures-sound-and-streams-for-plugins.md) | Pictures, sound and streams for plugins, on their two pipes | proposed |
-| [0315](0315-production-panels-in-windows-of-their-own.md) | Production panels in windows of their own | proposed |
 | [0314](0314-one-instance-per-user-and-defaults-the-owner-chose.md) | One instance per user, and defaults the owner chose | proposed |
+| [0315](0315-production-panels-in-windows-of-their-own.md) | Production panels in windows of their own | proposed |
 | [0325](0325-dependency-audit-test-runner-and-what-a-release-proves.md) | Dependency audit, test runner and what a release proves | proposed |
+| 0024 | Not written: reserved for SRT, deferred by ADR-0023 | — |
 
 ## Writing a new ADR
 

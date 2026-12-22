@@ -1975,6 +1975,56 @@ keys! {
     DelayFolderUseDefault = "settings.delay.folder.use_default",
     /// No folder can be chosen in this build.
     DelayFolderUnavailable = "settings.delay.folder.unavailable",
+    /// How the delayed content is kept (ADR-0302).
+    DelayStorageSection = "settings.delay.storage.section",
+    /// The title of the choice of the profile.
+    DelayProfileTitle = "settings.delay.storage.profile.title",
+    /// The Competitive profile.
+    DelayProfileCompetitive = "settings.delay.storage.profile.competitive",
+    /// The Balanced profile.
+    DelayProfileBalanced = "settings.delay.storage.profile.balanced",
+    /// What the Competitive profile does.
+    DelayProfileCompetitiveHelp = "settings.delay.storage.profile.competitive_help",
+    /// What the Balanced profile does.
+    DelayProfileBalancedHelp = "settings.delay.storage.profile.balanced_help",
+    /// The title of the choice of the storage.
+    DelayStorageTitle = "settings.delay.storage.mode.title",
+    /// The disk only.
+    DelayStorageDisk = "settings.delay.storage.mode.disk",
+    /// The disk and a window of memory.
+    DelayStorageHybrid = "settings.delay.storage.mode.hybrid",
+    /// Memory only.
+    DelayStorageMemory = "settings.delay.storage.mode.memory",
+    /// What the disk alone does.
+    DelayStorageDiskHelp = "settings.delay.storage.mode.disk_help",
+    /// What the disk and memory do.
+    DelayStorageHybridHelp = "settings.delay.storage.mode.hybrid_help",
+    /// What memory alone does.
+    DelayStorageMemoryHelp = "settings.delay.storage.mode.memory_help",
+    /// The memory limit's field.
+    DelayMemoryLimitLabel = "settings.delay.storage.memory.label",
+    /// Under it; `{least}` and `{most}` are its bounds.
+    DelayMemoryLimitHelp = "settings.delay.storage.memory.help",
+    /// A memory limit that does not read; `{least}`, `{most}`.
+    DelayMemoryLimitRefused = "settings.delay.storage.memory.refused",
+    /// The disk limit's field.
+    DelayDiskLimitLabel = "settings.delay.storage.disk.label",
+    /// Under it; `{disk}` is the largest.
+    DelayDiskLimitHelp = "settings.delay.storage.disk.help",
+    /// A disk limit that does not read; `{disk}`.
+    DelayDiskLimitRefused = "settings.delay.storage.disk.refused",
+    /// What a delay takes; `{delay}`, `{rate}`, `{disk}`, `{memory}`.
+    DelayEstimateDisk = "settings.delay.storage.estimate.disk",
+    /// What a delay kept in memory takes; `{delay}`, `{rate}`, `{memory}`.
+    DelayEstimateMemory = "settings.delay.storage.estimate.memory",
+    /// What it writes; `{second}`, `{hour}`.
+    DelayEstimateWrites = "settings.delay.storage.estimate.writes",
+    /// The limits do not hold the delay.
+    DelayEstimateOver = "settings.delay.storage.estimate.over",
+    /// The policy could not be read; `{reason}` is the port's.
+    DelayPolicyNotRead = "settings.delay.storage.not_read",
+    /// The policy could not be saved; `{reason}` is the port's.
+    DelayPolicyNotSaved = "settings.delay.storage.not_saved",
     /// The section of the delay of each channel (ADR-0282).
     DelayPlanSection = "settings.delay.plan.section",
     /// What Competitive Protection does.

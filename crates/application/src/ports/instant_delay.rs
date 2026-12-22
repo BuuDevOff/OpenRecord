@@ -14,6 +14,7 @@
 
 use std::time::Duration;
 
+use super::packet_store::StorageEstimate;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::stream::delay::state::{DelayState, OutputState};
 use openrecord_domain::stream::delay::StreamDelay;
@@ -114,5 +115,13 @@ pub trait InstantDelayControl: Send + Sync {
     /// Delay does not tell.
     fn destinations(&self) -> Vec<DestinationDelayReadout> {
         Vec::new()
+    }
+
+    /// What holding `delay` would take on the disk and in memory, by the
+    /// settings saved now; `None` without a delay, or when this Instant
+    /// Delay does not tell. Reads no disk.
+    fn estimate(&self, delay: StreamDelay) -> Option<StorageEstimate> {
+        let _ = delay;
+        None
     }
 }

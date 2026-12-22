@@ -64,7 +64,7 @@ use crate::ports::instant_delay::{
     DelayCommand, DelayCommandError, DelayReadout, DestinationDelayReadout, InstantDelayControl,
 };
 use crate::ports::packet_store::{
-    DelaySizing, DelayStorage, MediumError, PacketMedium, PacketMediumSource,
+    DelaySizing, DelayStorage, MediumError, PacketMedium, PacketMediumSource, StorageEstimate,
 };
 use crate::ports::preferences::{
     is_large_drop, DelayPlanPreferences, DelayPreferences, PreferencesStore,
@@ -619,6 +619,29 @@ impl InstantDelayControl for InstantDelay {
                 }
             })
             .collect()
+    }
+
+    fn estimate(&self, delay: StreamDelay) -> Option<StorageEstimate> {
+        if delay.is_off() {
+            return None;
+        }
+        // The highest rate the saved encoder settings let a stream reach,
+        // or the highest one the platforms take.
+        let video_kbps = self
+            .preferences
+            .output_video()
+            .ok()
+            .flatten()
+            .map_or(CHECK_VIDEO_KBPS, |video| {
+                video.peak_kbps.max(video.bitrate_kbps)
+            })
+            .min(CHECK_VIDEO_KBPS);
+        self.media.storage.estimate(&DelaySizing {
+            delay,
+            video_kbps,
+            audio_kbps: AUDIO_KBPS,
+            frames_per_second: CHECK_FRAMES_PER_SECOND,
+        })
     }
 
     fn command(&self, command: DelayCommand, confirmed: bool) -> Result<(), DelayCommandError> {

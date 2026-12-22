@@ -301,6 +301,8 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     section(C::InstantDelay, Text::Key(Key::DelayPresetsSection), None),
     section(C::InstantDelay, Text::Key(Key::DelayDropSection), None),
+    section(C::InstantDelay, Text::Key(Key::DelayPlanSection), None),
+    section(C::InstantDelay, Text::Key(Key::DelayStorageSection), None),
     // Video.
     section(C::Video, Text::Key(Key::VideoCanvases), None),
     // Audio.

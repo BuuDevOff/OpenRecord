@@ -34,7 +34,9 @@ the same while the stream runs." It keeps:
   minutes or more away, for example 120 s to 60 s, or 10:00 to 05:00. A
   lowering of less than 10 s never asks.
 - **Your presets**: up to 16, each a name of 1 to 32 characters (one
-  line, unique ignoring case) and a delay within the same limits.
+  line, unique ignoring case) and a delay within the same limits. **Set
+  shortcut** records keys that apply that preset in the Production tab;
+  keys another shortcut or preset has are refused.
 - **Channels**: one delay for all (the one above) or one each, typed in
   seconds and saved with Enter. **Competitive Protection minimum** keeps
   every public channel at least that far behind; a custom server may stay
@@ -42,6 +44,15 @@ the same while the stream runs." It keeps:
   page then warns about it in words. A change that lowers a channel's
   delay a lot asks first. While each channel has its own delay, the quick
   control does not set one for all and says why.
+- **Storage**: the profile, where the delayed stream waits and how much
+  room it may take. **Competitive**, the default, keeps it on disk with a
+  few MB of memory. **Balanced** lets you choose: **On disk**, **On disk
+  and in memory** (the newest part is read from memory; everything is
+  still written) or **In memory only**, for short delays, with nothing
+  written. The memory limit goes from 16 to 4096 MB, the disk limit from
+  1 to 64 GB (0 for none but the free space). The page says what your
+  longest delay takes at most, and warns when it does not fit: Go Live
+  then refuses to start, with the reason.
 - **Delay file folder**: while a delay runs, the stream waits in a file
   in this folder. The default is Open Record's cache folder; **Choose
   folder** picks another one (for example on a larger drive) and **Use

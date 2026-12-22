@@ -123,6 +123,14 @@ impl PlanRow {
         self.problem = None;
     }
 
+    /// The longest delay a channel could play with `target` as the one
+    /// delay, by the plan shown.
+    pub(super) fn longest(&self, target: StreamDelay) -> StreamDelay {
+        self.shown
+            .as_ref()
+            .map_or(target, |(plan, _)| plan.longest(target))
+    }
+
     fn field_mut(&mut self, which: Which) -> Option<&mut DelayField> {
         match which {
             Which::Minimum => self.minimum.as_mut(),

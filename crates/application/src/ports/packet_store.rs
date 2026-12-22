@@ -93,6 +93,24 @@ pub struct DelaySizing {
     pub frames_per_second: u32,
 }
 
+/// What the storage of a delay would take, for the user to see before it
+/// starts (spec § 4.2, TASK.md 17.10b, ADR-0302).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StorageEstimate {
+    /// The video rate it is sized for, in kilobits per second.
+    pub video_kbps: u32,
+    /// Bytes of the ring file; 0 when the content waits in memory only.
+    pub disk_bytes: u64,
+    /// Bytes of memory the content takes.
+    pub memory_bytes: u64,
+    /// Bytes written to the disk per second.
+    pub bytes_per_second: u64,
+    /// Bytes written to the disk per hour of streaming.
+    pub bytes_per_hour: u64,
+    /// Whether the memory and disk budgets of the settings hold it.
+    pub within_budget: bool,
+}
+
 /// The storage of an Instant Delay: a medium sized for a delay, in the
 /// folder the user chose, after a free-space check (TASK.md 17.3e,
 /// ADR-0223). The composition root gives the ring file of
@@ -108,6 +126,13 @@ pub trait DelayStorage: Send + Sync + fmt::Debug {
     ///
     /// Why it could not, in words.
     fn check(&self, sizing: &DelaySizing) -> Result<(), String>;
+
+    /// What storage for `sizing` would take, without reading the disk;
+    /// `None` when this storage does not tell.
+    fn estimate(&self, sizing: &DelaySizing) -> Option<StorageEstimate> {
+        let _ = sizing;
+        None
+    }
 
     /// A new, empty medium for `sizing`. Dropping it gives back its
     /// memory or deletes its file.

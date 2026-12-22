@@ -8,7 +8,9 @@
 //! program pipeline into the delay's dormant store hook. No thread, no
 //! memory and no file is used until a stream starts with a delay set:
 //! then [`RingStorage`] makes the ring file in the chosen folder after
-//! its free-space check, and refuses in words when it cannot.
+//! its free-space check, and refuses in words when it cannot. The policy
+//! of the preferences (ADR-0302) says whether the content also waits in a
+//! window of memory, or in memory only, and how much of each it may take.
 //!
 //! Neither the logs nor the words of a refusal name the folder: it holds
 //! the account name.
@@ -18,9 +20,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use openrecord_application::ports::packet_store::{
-    DelaySizing, DelayStorage, MediumError, PacketMedium,
+    DelaySizing, DelayStorage, MediumError, PacketMedium, StorageEstimate,
 };
-use openrecord_application::ports::preferences::{DiskSpaceLimits, PreferencesStore};
+use openrecord_application::ports::preferences::{
+    DelayPolicyPreferences, DelayStorageMode, DiskSpaceLimits, PreferencesStore,
+};
 use openrecord_application::ports::volume_space::{SpaceThresholds, VolumeSpace, VolumeSpaceProbe};
 use openrecord_application::services::delay_folder::DelayFolderService;
 use openrecord_application::services::disk_space_guard::StartDecision;
@@ -28,7 +32,7 @@ use openrecord_application::services::live::delay::{
     InstantDelay, SchedulerThread, SchedulerThreads,
 };
 use openrecord_application::services::packet_store::hook::{NamedThreads, WriterThreads};
-use openrecord_application::services::packet_store::StoreSettings;
+use openrecord_application::services::packet_store::{MemoryMedium, StoreSettings};
 use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_media_core::MediaClock;
 use openrecord_storage::delay_ring::{
@@ -55,10 +59,14 @@ const STREAM_GOP: Duration = Duration::from_secs(4);
 const BUFFER_SECONDS: u64 = 2;
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+const MIB: u64 = 1024 * 1024;
 
 /// Why the folder cannot be named.
 const NO_FOLDER: &str =
     "No folder can hold the delay: choose one on the Instant Delay page of Settings.";
+
+/// Why the storage settings cannot be read.
+const POLICY_UNREADABLE: &str = "The storage settings of the delay could not be read.";
 
 /// Why the folder setting cannot be read.
 const FOLDER_UNREADABLE: &str = "The folder for the delay could not be read.";
@@ -144,16 +152,92 @@ impl RingStorage {
             .thresholds()
     }
 
-    fn estimate(sizing: &DelaySizing) -> Result<RingEstimate, String> {
-        estimate(
-            &rates(sizing),
-            sizing.delay,
-            StoreSettings::DEFAULT_GOP_MARGIN,
-            DEFAULT_BLOCK,
-            DEFAULT_READ_BLOCKS,
-            0,
-        )
-        .map_err(|error| words(&error))
+    fn policy(&self) -> Result<DelayPolicyPreferences, String> {
+        // The error may name the preferences file: never logged.
+        self.preferences
+            .delay_policy()
+            .map(Option::unwrap_or_default)
+            .map_err(|_| POLICY_UNREADABLE.to_owned())
+    }
+
+    /// How the content of `sizing` waits by the policy saved now.
+    fn plan(&self, sizing: &DelaySizing) -> Result<Planned, String> {
+        let policy = self.policy()?;
+        let of_window = |window| {
+            estimate(
+                &rates(sizing),
+                sizing.delay,
+                StoreSettings::DEFAULT_GOP_MARGIN,
+                DEFAULT_BLOCK,
+                DEFAULT_READ_BLOCKS,
+                window,
+            )
+            .map_err(|error| words(&error))
+        };
+        let ring = of_window(0)?;
+        let mode = policy.effective_storage();
+        let ring = if mode == DelayStorageMode::Hybrid {
+            // The window takes what the ring's own blocks leave of the
+            // memory budget; more than the file holds is no use.
+            let left = policy.memory_bytes().saturating_sub(ring.memory_bytes);
+            of_window(left.min(ring.layout.capacity()))?
+        } else {
+            ring
+        };
+        Ok(Planned { policy, mode, ring })
+    }
+}
+
+/// How the content of a delay waits.
+struct Planned {
+    policy: DelayPolicyPreferences,
+    mode: DelayStorageMode,
+    /// The ring file, its memory and its window; for
+    /// [`DelayStorageMode::Memory`], the content only.
+    ring: RingEstimate,
+}
+
+impl Planned {
+    /// Bytes on the disk.
+    fn disk(&self) -> u64 {
+        match self.mode {
+            DelayStorageMode::Disk | DelayStorageMode::Hybrid => self.ring.file_bytes(),
+            DelayStorageMode::Memory => 0,
+        }
+    }
+
+    /// Bytes in memory.
+    fn memory(&self) -> u64 {
+        match self.mode {
+            DelayStorageMode::Disk | DelayStorageMode::Hybrid => self.ring.memory_bytes,
+            DelayStorageMode::Memory => self.ring.layout.capacity(),
+        }
+    }
+
+    /// Whether the budgets of the policy hold it.
+    ///
+    /// # Errors
+    ///
+    /// Which one does not, in words.
+    fn within_budget(&self) -> Result<(), String> {
+        if let Some(most) = self.policy.disk_bytes().filter(|most| self.disk() > *most) {
+            #[allow(clippy::cast_precision_loss)] // shown to one decimal
+            let (needed, most) = (self.disk() as f64 / GIB, most as f64 / GIB);
+            return Err(format!(
+                "The delay needs {needed:.1} GB on disk, more than its limit of {most:.0} GB: \
+                 choose a shorter delay or raise the limit on the Instant Delay page of Settings."
+            ));
+        }
+        if self.mode == DelayStorageMode::Memory && self.memory() > self.policy.memory_bytes() {
+            return Err(format!(
+                "The delay needs {} MB of memory, more than its limit of {} MB: choose a \
+                 shorter delay, raise the limit or keep it on disk on the Instant Delay page \
+                 of Settings.",
+                self.memory().div_ceil(MIB),
+                self.policy.memory_mib
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -167,11 +251,15 @@ fn space_above(probe: &dyn VolumeSpaceProbe, folder: &Path) -> Option<VolumeSpac
 
 impl DelayStorage for RingStorage {
     fn check(&self, sizing: &DelaySizing) -> Result<(), String> {
+        let planned = self.plan(sizing)?;
+        planned.within_budget()?;
+        if planned.mode == DelayStorageMode::Memory {
+            return Ok(());
+        }
         let folder = self.folder()?;
-        let estimate = Self::estimate(sizing)?;
         let space = space_above(self.space.as_ref(), &folder)
             .ok_or_else(|| words(&RingError::Unreadable))?;
-        let needed = estimate.file_bytes();
+        let needed = planned.ring.file_bytes();
         match space_decision(space, needed, 0, self.thresholds()) {
             StartDecision::Refuse => Err(words(&RingError::Space {
                 needed,
@@ -181,9 +269,29 @@ impl DelayStorage for RingStorage {
         }
     }
 
+    fn estimate(&self, sizing: &DelaySizing) -> Option<StorageEstimate> {
+        let planned = self.plan(sizing).ok()?;
+        let writes = planned.mode != DelayStorageMode::Memory;
+        let written = |bytes| if writes { bytes } else { 0 };
+        Some(StorageEstimate {
+            video_kbps: sizing.video_kbps,
+            disk_bytes: planned.disk(),
+            memory_bytes: planned.memory(),
+            bytes_per_second: written(planned.ring.bytes_per_second()),
+            bytes_per_hour: written(planned.ring.bytes_per_hour),
+            within_budget: planned.within_budget().is_ok(),
+        })
+    }
+
     fn open(&self, sizing: &DelaySizing) -> Result<Box<dyn PacketMedium>, MediumError> {
+        let planned = self.plan(sizing).map_err(MediumError::Failed)?;
+        planned.within_budget().map_err(MediumError::Failed)?;
+        let estimate = planned.ring;
+        if planned.mode == DelayStorageMode::Memory {
+            info!(bytes = planned.memory(), "the delay waits in memory");
+            return Ok(Box::new(MemoryMedium::new(planned.memory())));
+        }
         let folder = self.folder().map_err(MediumError::Failed)?;
-        let estimate = Self::estimate(sizing).map_err(MediumError::Failed)?;
         let active = self
             .ring
             .activate(
@@ -203,6 +311,7 @@ impl DelayStorage for RingStorage {
         info!(
             file_bytes = estimate.file_bytes(),
             removed_stale = active.removed_stale,
+            window_bytes = estimate.window,
             unbuffered = active.unbuffered,
             "the delay ring file is ready"
         );

@@ -353,6 +353,13 @@ cache growth. The ring file is preallocated (with the disk space
 monitor's check), deleted at stop, and removed at the next start if a
 crash left it.
 
+As built (17.10b, ADR-0302): the Instant Delay page of Settings chooses
+the profile (Competitive or Balanced), the mode outside Competitive, a
+memory budget and a largest file, and shows what the longest delay would
+take at the highest rate the encoder settings allow. The app's storage
+follows them at the check and at the start; a delay over a budget is
+refused in words.
+
 ## 5. Timeline and synchronization
 
 Two time lines exist: the **capture timeline** (pts and capture time
