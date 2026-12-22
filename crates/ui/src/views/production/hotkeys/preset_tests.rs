@@ -67,5 +67,5 @@ fn keys_a_shortcut_of_the_tab_has_now_are_the_tabs() {
     assert_eq!(table.preset_keys(0), Some(record.as_str()));
     let table = ShortcutTable::defaults().with_presets(&presets);
     assert_eq!(table.preset_keys(0), None);
-    assert!(table.presets().is_empty());
+    assert_eq!(table.presets().len(), 0);
 }

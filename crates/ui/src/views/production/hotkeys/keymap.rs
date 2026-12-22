@@ -133,8 +133,7 @@ fn presets(cx: &App) -> Vec<UserDelayPreset> {
     }
     cx.try_global::<UiServices>()
         .and_then(|services| services.preferences.delay_preferences().ok().flatten())
-        .map(|settings| settings.presets)
-        .unwrap_or_default()
+        .map_or_else(Vec::new, |settings| settings.presets)
 }
 
 /// Bind the tab's shortcuts: the defaults, then the user's changes over
@@ -148,7 +147,7 @@ pub fn bind(cx: &mut App) {
         .map(|row| (row.id, row.default.clone()))
         .collect();
     let presets = presets(cx);
-    apply(cx, table, live, presets, Vec::new());
+    apply(cx, table, live, presets, &[]);
 }
 
 /// Bind the tab's shortcuts as `overrides` says, once they are saved.
@@ -168,20 +167,19 @@ pub fn set_presets(cx: &mut App, presets: &[UserDelayPreset]) {
 
 /// Bring the keymap from what it holds to `table`.
 fn rebind(cx: &mut App, table: ShortcutTable, presets: Vec<UserDelayPreset>) {
-    let (live, live_presets) = match cx.try_global::<Bound>() {
-        Some(bound) => (bound.live.clone(), bound.live_presets.clone()),
-        None => {
-            // Nothing was bound through `bind` yet: the keymap holds the
-            // defaults, if anything.
-            let defaults = table
-                .rows()
-                .iter()
-                .map(|row| (row.id, row.default.clone()))
-                .collect();
-            (defaults, Vec::new())
-        }
+    let (live, live_presets) = if let Some(bound) = cx.try_global::<Bound>() {
+        (bound.live.clone(), bound.live_presets.clone())
+    } else {
+        // Nothing was bound through `bind` yet: the keymap holds the
+        // defaults, if anything.
+        let defaults = table
+            .rows()
+            .iter()
+            .map(|row| (row.id, row.default.clone()))
+            .collect();
+        (defaults, Vec::new())
     };
-    apply(cx, table, live, presets, live_presets);
+    apply(cx, table, live, presets, &live_presets);
 }
 
 /// `keys` bound to `action` in the tab, when they parse.
@@ -196,7 +194,7 @@ fn apply(
     table: ShortcutTable,
     mut live: HashMap<&'static str, String>,
     presets: Vec<UserDelayPreset>,
-    live_presets: Vec<(String, u32)>,
+    live_presets: &[(String, u32)],
 ) {
     let mut bindings = Vec::new();
     let wanted: Vec<(String, u32)> = table

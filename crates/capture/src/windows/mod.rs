@@ -349,21 +349,14 @@ impl WindowsCapturePort {
             session.SetIsCursorCaptureEnabled(config.capture_cursor)?;
             Ok((item, size, pool_size, pool, session))
         };
-        let (item, size, pool_size, pool, session) = open().map_err(|error| backend_error(&error))?;
+        let (item, size, pool_size, pool, session) =
+            open().map_err(|error| backend_error(&error))?;
         drop(winrt);
         let region = region
             .map(|region| region_tracker(region, size))
             .transpose()?;
 
-        // Cap the delivery rate where the OS supports it (Windows 11 24H2
-        // and later); older builds ignore the request and deliver on
-        // every change.
-        if let Some(interval) = config.frame_rate.frame_duration() {
-            let ticks_100ns = i64::try_from(interval.as_nanos() / 100).unwrap_or(i64::MAX);
-            let _ = session.SetMinUpdateInterval(TimeSpan {
-                duration: ticks_100ns,
-            });
-        }
+        cap_delivery_rate(&session, config);
 
         let (frame_tx, frame_rx) = bounded(config.frame_queue_capacity);
         let (event_tx, event_rx) = bounded(config.event_queue_capacity);
@@ -451,6 +444,18 @@ impl WindowsCapturePort {
                 source.id
             ))),
         }
+    }
+}
+
+/// Cap the delivery rate of `session` where the OS supports it (Windows 11
+/// 24H2 and later); older builds ignore the request and deliver on every
+/// change.
+fn cap_delivery_rate(session: &GraphicsCaptureSession, config: &VideoCaptureConfig) {
+    if let Some(interval) = config.frame_rate.frame_duration() {
+        let ticks_100ns = i64::try_from(interval.as_nanos() / 100).unwrap_or(i64::MAX);
+        let _ = session.SetMinUpdateInterval(TimeSpan {
+            duration: ticks_100ns,
+        });
     }
 }
 
