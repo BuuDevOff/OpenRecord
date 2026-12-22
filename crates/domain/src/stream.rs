@@ -7,7 +7,9 @@ use crate::errors::DomainError;
 use crate::ids::DestinationId;
 use crate::platform::PlatformId;
 
+pub mod metadata;
 pub mod profile;
+pub mod simultaneous;
 
 /// Supported transport protocols.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
