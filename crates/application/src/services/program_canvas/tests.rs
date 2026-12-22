@@ -258,7 +258,7 @@ fn a_text_source_is_composed_once_the_canvas_has_a_rasterizer() {
             .any(|&(layers, sources, _)| layers == 1 && sources == 1)
     });
     wait_for("the text shown", || canvas.shown().layers == 1);
-    assert!(canvas.shown().not_drawn.is_empty());
+    assert_eq!(canvas.shown().not_drawn, Vec::new());
     opened.session.stop().unwrap();
 }
 
