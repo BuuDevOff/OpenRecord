@@ -19,6 +19,7 @@ use gpui::{
     div, prelude::*, Context, Div, FocusHandle, FontWeight, Hsla, Role, SharedString, Stateful,
     Toggled, Window,
 };
+use openrecord_application::ports::panel_windows::PanelKind;
 use openrecord_application::ports::streaming::{DestinationStatus, LinkStatus};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformInfo};
@@ -528,6 +529,7 @@ pub(super) fn render(
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ProductionEvent::OpenDestinationSettings)))
             .child(say(Key::PanelManage)),
     );
+    header = header.children(view.panels.button(PanelKind::Channels, cx));
 
     let mut panel = glass_panel(palette)
         .children(view.light.overlay(palette))

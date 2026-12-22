@@ -40,7 +40,7 @@ use gpui::{
     InspectorElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PaintQuad, Pixels, Point, Role, ShapedLine, SharedString, Style, Subscription,
     TextAlign, TextInputAction, TextInputConfiguration, TextRun, UTF16Selection, UnderlineStyle,
-    Window,
+    Window, WindowId,
 };
 use openrecord_application::ports::destinations::Secret;
 
@@ -123,7 +123,7 @@ pub struct TextInput {
     selecting: bool,
     /// Hides a revealed secret when focus leaves the field. Created on
     /// first render, which is the first time a window is at hand.
-    focus_out: Option<Subscription>,
+    focus_out: Option<(WindowId, Subscription)>,
 }
 
 impl TextInput {
@@ -750,12 +750,18 @@ impl EntityInputHandler for TextInput {
 
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        if self.focus_out.is_none() {
-            self.focus_out = Some(cx.on_focus_out(
-                &self.focus,
-                window,
-                |this, _event, _window, cx| this.on_focus_out(cx),
-            ));
+        // Followed in the window that draws the field now: a panel's field
+        // moves with it to a window of its own and back (ADR-0315).
+        let drawn_in = window.window_handle().window_id();
+        if self
+            .focus_out
+            .as_ref()
+            .is_none_or(|(window, _)| *window != drawn_in)
+        {
+            let left = cx.on_focus_out(&self.focus, window, |this, _event, _window, cx| {
+                this.on_focus_out(cx);
+            });
+            self.focus_out = Some((drawn_in, left));
         }
         let palette = cx.global::<Appearance>().settings.palette();
         let shared = palette.shared;

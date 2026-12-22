@@ -2,8 +2,11 @@
 //! recordings library.
 
 use gpui::{
-    div, prelude::*, Context, Div, FontWeight, Role, SharedString, StyleRefinement, Toggled,
+    div, prelude::*, Context, Div, FontWeight, Role, SharedString, Stateful, StyleRefinement,
+    Toggled,
 };
+
+use openrecord_application::ports::panel_windows::PanelKind;
 
 use super::actions::{CHAT, CLOSE};
 use super::hotkeys::shown_shortcut;
@@ -87,6 +90,7 @@ pub(super) fn chat(
                         .text_color(palette.text_muted)
                         .child(title),
                 )
+                .children(view.panels.button(PanelKind::Chat, cx))
                 .child(pin)
                 .child(hide),
         )
@@ -110,12 +114,14 @@ pub(super) fn library(
         .flex_1()
         .min_h(px(0.0))
         .child(
-            panel_header(say(Key::PanelRecordings), palette).child(close_button(
-                "library-close",
-                say(Key::PanelCloseRecordings),
-                palette,
-                cx,
-            )),
+            panel_header(say(Key::PanelRecordings), palette)
+                .children(view.panels.button(PanelKind::Recordings, cx))
+                .child(close_button(
+                    "library-close",
+                    say(Key::PanelCloseRecordings),
+                    palette,
+                    cx,
+                )),
         )
         .child(screen_reader::cached(
             view.library.clone(),
@@ -130,8 +136,33 @@ pub(super) fn performance(
     palette: &Palette,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
+    glass_panel(palette)
+        .debug_selector(|| "performance-drawer".to_owned())
+        .children(view.light.overlay(palette))
+        .flex_1()
+        .min_h(px(0.0))
+        .child(
+            panel_header(say(Key::PanelPerformance), palette)
+                .children(view.panels.button(PanelKind::Performance, cx))
+                .child(close_button(
+                    "performance-close",
+                    say(Key::PanelClosePerformance),
+                    palette,
+                    cx,
+                )),
+        )
+        .child(performance_body(view, palette, cx))
+}
+
+/// The figures of the performance panel, under its header in the dock or
+/// alone in the panel's own window.
+pub(super) fn performance_body(
+    view: &ProductionView,
+    palette: &Palette,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
     let readout = &view.readout;
-    let body = div()
+    div()
         .id("performance-body")
         .flex_1()
         .min_h(px(0.0))
@@ -178,22 +209,7 @@ pub(super) fn performance(
             crate::locale::language(cx),
             palette,
         ))
-        .child(caption(say(Key::PanelUpdated), palette));
-
-    glass_panel(palette)
-        .debug_selector(|| "performance-drawer".to_owned())
-        .children(view.light.overlay(palette))
-        .flex_1()
-        .min_h(px(0.0))
-        .child(
-            panel_header(say(Key::PanelPerformance), palette).child(close_button(
-                "performance-close",
-                say(Key::PanelClosePerformance),
-                palette,
-                cx,
-            )),
-        )
-        .child(body)
+        .child(caption(say(Key::PanelUpdated), palette))
 }
 
 fn section(title: &'static str, palette: &Palette) -> Div {

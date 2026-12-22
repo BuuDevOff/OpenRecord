@@ -9,6 +9,10 @@
 //! the dock, while another drawer opens and closes below it, and Escape
 //! leaves it open. Hiding it (its button, its shortcut) unpins it. The
 //! pin lasts for the session.
+//!
+//! A drawer can also leave for a window of its own (`panels`, ADR-0315):
+//! it is then open, but neither in the dock nor pinned, and leaves the
+//! dock to the others until it comes back.
 
 /// A surface that opens in the right rail's dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,6 +33,26 @@ pub struct Surfaces {
     drawer: Option<Drawer>,
     /// Whether the chat stays in the rail above the dock.
     chat_pinned: bool,
+    /// The drawers in windows of their own.
+    away: Away,
+}
+
+/// Which drawers are in windows of their own.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Away {
+    chat: bool,
+    performance: bool,
+    library: bool,
+}
+
+impl Away {
+    fn of(&mut self, drawer: Drawer) -> &mut bool {
+        match drawer {
+            Drawer::Chat => &mut self.chat,
+            Drawer::Performance => &mut self.performance,
+            Drawer::Library => &mut self.library,
+        }
+    }
 }
 
 impl Surfaces {
@@ -37,9 +61,34 @@ impl Surfaces {
         self.drawer
     }
 
-    /// Whether `drawer` is shown, in the dock or, for the chat, pinned.
-    pub fn is_open(self, drawer: Drawer) -> bool {
-        self.drawer == Some(drawer) || (drawer == Drawer::Chat && self.chat_pinned)
+    /// Whether `drawer` is shown: in the dock, in a window of its own or,
+    /// for the chat, pinned.
+    pub fn is_open(mut self, drawer: Drawer) -> bool {
+        self.drawer == Some(drawer)
+            || (drawer == Drawer::Chat && self.chat_pinned)
+            || *self.away.of(drawer)
+    }
+
+    /// `drawer` goes to a window of its own: the dock and the pin are free.
+    pub fn leave(&mut self, drawer: Drawer) {
+        if self.drawer == Some(drawer) {
+            self.drawer = None;
+        }
+        if drawer == Drawer::Chat {
+            self.chat_pinned = false;
+        }
+        *self.away.of(drawer) = true;
+    }
+
+    /// `drawer` is back from its window: in the dock, in place of what was
+    /// there, or for a `pinned` chat above it.
+    pub fn come_back(&mut self, drawer: Drawer, pinned: bool) {
+        *self.away.of(drawer) = false;
+        if pinned && drawer == Drawer::Chat {
+            self.chat_pinned = true;
+        } else {
+            self.drawer = Some(drawer);
+        }
     }
 
     /// Whether the chat is pinned above the dock.
@@ -158,6 +207,37 @@ mod tests {
         surfaces.toggle(Drawer::Performance);
         surfaces.set_chat_pinned(false);
         assert_eq!(surfaces.drawer(), Some(Drawer::Performance));
+        assert!(!surfaces.is_open(Drawer::Chat));
+    }
+
+    #[test]
+    fn a_drawer_in_its_own_window_is_open_and_leaves_the_dock_free() {
+        let mut surfaces = Surfaces::default();
+        surfaces.toggle(Drawer::Performance);
+        surfaces.leave(Drawer::Performance);
+        assert!(surfaces.is_open(Drawer::Performance));
+        assert_eq!(surfaces.drawer(), None);
+        surfaces.toggle(Drawer::Library);
+        assert!(surfaces.is_open(Drawer::Performance), "not replaced");
+        assert!(surfaces.close(), "the library");
+        assert!(surfaces.is_open(Drawer::Performance), "Escape leaves it");
+        surfaces.toggle(Drawer::Library);
+        surfaces.come_back(Drawer::Performance, false);
+        assert_eq!(surfaces.drawer(), Some(Drawer::Performance));
+        assert!(!surfaces.is_open(Drawer::Library));
+    }
+
+    #[test]
+    fn a_pinned_chat_comes_back_pinned_beside_the_open_drawer() {
+        let mut surfaces = Surfaces::default();
+        surfaces.set_chat_pinned(true);
+        surfaces.toggle(Drawer::Library);
+        surfaces.leave(Drawer::Chat);
+        assert!(surfaces.is_open(Drawer::Chat) && !surfaces.is_chat_pinned());
+        surfaces.come_back(Drawer::Chat, true);
+        assert!(surfaces.is_chat_pinned());
+        assert_eq!(surfaces.drawer(), Some(Drawer::Library), "the dock is kept");
+        surfaces.toggle(Drawer::Chat);
         assert!(!surfaces.is_open(Drawer::Chat));
     }
 

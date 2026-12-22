@@ -44,6 +44,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_inspect::TABLE,
     super::english_service::TABLE,
     super::english_transports::TABLE,
+    super::english_panels::TABLE,
     super::english_upload::TABLE,
 ];
 

@@ -38,6 +38,7 @@ mod live;
 #[cfg(test)]
 mod media_fakes;
 mod mixer;
+mod panels;
 mod readout;
 mod record;
 mod sampling;
@@ -63,9 +64,10 @@ use std::fmt;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton,
-    Pixels, Point, Render, Subscription, Task, Window,
+    div, prelude::*, App, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
+    MouseButton, Pixels, Point, Render, Subscription, Task, Window,
 };
+use openrecord_application::ports::panel_windows::PanelKind;
 use openrecord_application::ports::resources::{OutputSnapshot, ResourceSnapshot};
 use openrecord_application::ports::virtual_camera::{SetupAvailability, VirtualCameraStatus};
 use openrecord_application::services::destinations::DestinationError;
@@ -87,6 +89,7 @@ use self::library::LibraryView;
 use self::light::PointerLight;
 use self::live::LiveState;
 use self::mixer::MixerPanel;
+use self::panels::Panels;
 use self::readout::ResourceReadout;
 use self::record::RecordState;
 use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
@@ -111,6 +114,8 @@ pub enum ProductionEvent {
     OpenDestinationSettings,
     /// Show the settings where the recordings folder is chosen.
     OpenRecordingSettings,
+    /// Show this tab: a panel in its own window opens something over it.
+    ShowProduction,
 }
 
 /// The virtual camera as the view knows it.
@@ -164,6 +169,28 @@ impl CameraState {
     }
 }
 
+/// The tab in the main window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabView {
+    /// Another tab is shown.
+    Hidden,
+    /// Shown, but out of sight: the window is minimised or covered.
+    Covered,
+    /// Shown and seen, as far as the exposure tracker can tell.
+    Seen,
+}
+
+impl TabView {
+    /// The tab, shown, whose probe `seen` is about.
+    fn shown(seen: bool) -> Self {
+        if seen {
+            Self::Seen
+        } else {
+            Self::Covered
+        }
+    }
+}
+
 /// Whether a view outside the tab holds the focus.
 type HoldsFocus = Box<dyn Fn(&Window, &App) -> bool>;
 
@@ -188,6 +215,8 @@ pub struct ProductionView {
     /// The layout of the tab: splits, folded panels, the mixer's dock,
     /// preview only and saved layouts (ADR-0041).
     workspace: Workspace,
+    /// The panels in windows of their own (ADR-0315).
+    panels: Panels,
     channels: ChannelList,
     /// The Tab stop of each channel's Retry, made as the list loads.
     channel_focus: HashMap<DestinationId, FocusHandle>,
@@ -201,6 +230,9 @@ pub struct ProductionView {
     /// Whether the tab can be seen at all (ADR-0034): sampling also stops
     /// while other windows cover all of it.
     exposed: Entity<Exposed>,
+    /// The tab in the main window, as last known: sampling can also run
+    /// for a panel's own window.
+    tab: TabView,
     camera: CameraState,
     /// The virtual camera's setup dialog, when open (ADR-0033).
     camera_setup: Option<CameraSetup>,
@@ -300,16 +332,23 @@ impl ProductionView {
         let workspace = Workspace::new(stage_host, cx);
         // A change that has not been saved yet is saved as the view goes
         // away and as the application quits.
-        cx.on_release(|view, cx| view.save_workspace_now(cx))
-            .detach();
+        cx.on_release(|view, cx| {
+            view.save_workspace_now(cx);
+            view.save_panels_now(cx);
+        })
+        .detach();
         cx.on_app_quit(|view, cx| {
             view.save_workspace_now(cx);
+            view.save_panels_now(cx);
             async {}
         })
         .detach();
         // A change redraws the tab, which restarts sampling if it is seen.
         let exposed = cx.new(Exposed::new);
         let exposure = cx.observe(&exposed, |view: &mut Self, _, cx| view.request_redraw(cx));
+        let panels = Panels::new(cx);
+        let detach = panels.button_view(PanelKind::Scenes);
+        scenes.update(cx, |rail, _| rail.set_detach_button(detach.into()));
         Self {
             focus: cx.focus_handle(),
             surfaces: Surfaces::default(),
@@ -321,6 +360,7 @@ impl ProductionView {
             inspector,
             transform,
             workspace,
+            panels,
             channels: ChannelList::default(),
             channel_focus: HashMap::new(),
             readout: ResourceReadout::default(),
@@ -328,6 +368,7 @@ impl ProductionView {
             gate: SamplerGate::default(),
             sampler: None,
             exposed,
+            tab: TabView::Hidden,
             camera: CameraState::default(),
             camera_setup: None,
             camera_setup_opening: false,
@@ -383,7 +424,9 @@ impl ProductionView {
     /// The pointer moved to `at`, or left the window (`None`), while the
     /// pointer light is on.
     fn follow_pointer(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<'_, Self>) {
-        self.scenes.update(cx, |rail, cx| rail.catch_light(at, cx));
+        if !self.panels.is_out(PanelKind::Scenes) {
+            self.scenes.update(cx, |rail, cx| rail.catch_light(at, cx));
+        }
         if self.light.follow(at) {
             self.request_redraw(cx);
         }
@@ -420,11 +463,12 @@ impl ProductionView {
         // What held the focus is gone (a notice hidden, a question
         // answered): the shortcuts follow the focus, so the view takes it.
         let lost = cx.on_focus_lost(window, |view, window, cx| {
-            if view.gate.is_running() {
+            if view.tab != TabView::Hidden && view.gate.is_running() {
                 window.focus(&view.focus, cx);
             }
         });
         self.subscriptions.push(lost);
+        self.wire_panels(window, cx);
     }
 
     /// The view became active: start sampling and refresh what the ports
@@ -444,7 +488,11 @@ impl ProductionView {
     pub(crate) fn hide(&mut self, cx: &mut Context<'_, Self>) {
         self.sampler = None;
         self.gate = SamplerGate::default();
+        self.tab = TabView::Hidden;
         self.stop_sampling(cx);
+        // A panel in its own window is still seen: drawn again, it starts
+        // the sampling it needs.
+        cx.notify();
     }
 
     /// What follows the end of sampling: the meters and the figures that
@@ -464,8 +512,15 @@ impl ProductionView {
             .arranged
             .get()
             .is_none_or(|arranged| arranged.mixer != workspace::model::MixerPlace::Hidden);
-        let open =
-            self.gate.is_running() && !layout.preview_only && !layout.collapsed.mixer && placed;
+        let open = if self.panels.is_out(PanelKind::Mixer) {
+            self.panels.is_seen(PanelKind::Mixer)
+        } else {
+            self.gate.is_running()
+                && self.tab == TabView::Seen
+                && !layout.preview_only
+                && !layout.collapsed.mixer
+                && placed
+        };
         self.mixer_dock.sync_metering(&self.mixer, open, cx);
     }
 
@@ -540,12 +595,14 @@ impl ProductionView {
             loop {
                 let tick = cx.update(|window, cx| {
                     this.update(cx, |view, cx| {
-                        let visible = view.exposed.read(cx).shows(window);
-                        (
-                            view.tick(visible, cx),
-                            view.record.actions,
-                            view.live.actions,
-                        )
+                        if view.tab != TabView::Hidden {
+                            let now = TabView::shown(view.exposed.read(cx).shows(window));
+                            if std::mem::replace(&mut view.tab, now) != now {
+                                view.sync_metering(cx);
+                            }
+                        }
+                        let seen = view.tab == TabView::Seen || view.panels.needs_sampling();
+                        (view.tick(seen, cx), view.record.actions, view.live.actions)
                     })
                 });
                 let Ok(Ok((Tick::Sample, actions, live_actions))) = tick else {
@@ -796,6 +853,9 @@ impl ProductionView {
     }
 
     fn toggle_drawer(&mut self, drawer: Drawer, cx: &mut Context<'_, Self>) {
+        if self.show_panel_window(panels::panel_of(drawer), cx) {
+            return;
+        }
         self.surfaces.toggle(drawer);
         // The library reads the folder each time it opens.
         if drawer == Drawer::Library && self.surfaces.is_open(Drawer::Library) {
@@ -832,13 +892,69 @@ impl ProductionView {
             cx.propagate();
         }
     }
+
+    /// `root` with the shortcuts of the tab that work in any of its
+    /// windows: the panels, Record, the studio commands and Instant Delay.
+    fn with_shortcuts(&self, root: Div, cx: &mut Context<'_, Self>) -> Div {
+        root.on_action(cx.listener(|view, _: &ToggleChat, _, cx| {
+            view.toggle_drawer(Drawer::Chat, cx);
+        }))
+        .on_action(cx.listener(|view, _: &TogglePerformance, _, cx| {
+            view.toggle_drawer(Drawer::Performance, cx);
+        }))
+        .on_action(cx.listener(|view, _: &ToggleLibrary, _, cx| {
+            view.toggle_drawer(Drawer::Library, cx);
+        }))
+        .on_action(cx.listener(|view, _: &ToggleMixer, _, cx| view.toggle_mixer(cx)))
+        .on_action(cx.listener(|view, _: &TogglePreviewOnly, _, cx| {
+            view.toggle_preview_only(cx);
+        }))
+        .on_action(cx.listener(|view, _: &ToggleRecord, _, cx| {
+            if let Some(action) = view.record.shortcut_action() {
+                view.run_record(action, cx);
+            }
+        }))
+        .on_action(cx.listener(|view, _: &ToggleStudioMode, _, cx| {
+            view.studio.update(cx, StudioBar::toggle_mode);
+        }))
+        .on_action(cx.listener(|view, _: &StudioTransition, _, cx| {
+            view.studio.update(cx, StudioBar::transition);
+        }))
+        .on_action(cx.listener(|view, _: &StudioSwap, _, cx| {
+            view.studio.update(cx, StudioBar::swap);
+        }))
+        .on_action(cx.listener(|view, _: &StudioCanvas, _, cx| {
+            view.studio.update(cx, StudioBar::cycle_target);
+        }))
+        .map(|root| delay_control::on_actions(root, &self.delay))
+    }
+}
+
+/// Tab and Shift+Tab move through the tab stops of a window (the scenes
+/// rail's lists and buttons); nothing else in the tab handles Tab.
+fn move_by_tab(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    let modifiers = event.keystroke.modifiers;
+    if event.keystroke.key != "tab" || modifiers.control || modifiers.alt || modifiers.platform {
+        return;
+    }
+    cx.stop_propagation();
+    if modifiers.shift {
+        window.focus_prev(cx);
+    } else {
+        window.focus_next(cx);
+    }
 }
 
 impl Render for ProductionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let _probe = crate::probe::enter(crate::probe::View::ProductionView);
         self.wire_window(window, cx);
-        if self.gate.rendered(self.exposed.read(cx).shows(window)) {
+        let seen = self.exposed.read(cx).shows(window);
+        // Seen again while a panel's own window kept the sampling running:
+        // the tab still reads again what changed meanwhile.
+        let before = std::mem::replace(&mut self.tab, TabView::shown(seen));
+        let again = seen && before != TabView::Seen;
+        if self.gate.rendered(seen) || (again && self.panels.needs_sampling()) {
             self.activate(window, cx);
         }
         self.claim_focus(window, cx);
@@ -847,20 +963,9 @@ impl Render for ProductionView {
         let settings = cx.global::<Appearance>().settings;
         let palette = settings.palette();
         let lit = self.light.begin(&settings, cx);
-        div()
-            .size_full()
+        self.with_shortcuts(div().size_full(), cx)
             .track_focus(&self.focus)
             .key_context(KEY_CONTEXT)
-            .on_action(cx.listener(|view, _: &ToggleChat, _, cx| {
-                view.toggle_drawer(Drawer::Chat, cx);
-            }))
-            .on_action(cx.listener(|view, _: &TogglePerformance, _, cx| {
-                view.toggle_drawer(Drawer::Performance, cx);
-            }))
-            .on_action(cx.listener(|view, _: &ToggleLibrary, _, cx| {
-                view.toggle_drawer(Drawer::Library, cx);
-            }))
-            .on_action(cx.listener(|view, _: &ToggleMixer, _, cx| view.toggle_mixer(cx)))
             // Alt+Enter (Cmd+I on macOS) inspects the selected item.
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 if inspector::is_inspect_key(&event.keystroke)
@@ -885,50 +990,12 @@ impl Render for ProductionView {
                         .update(cx, |editor, cx| editor.open(window, cx));
                 }),
             )
-            .on_action(cx.listener(|view, _: &TogglePreviewOnly, _, cx| {
-                view.toggle_preview_only(cx);
-            }))
-            .on_action(cx.listener(|view, _: &ToggleRecord, _, cx| {
-                if let Some(action) = view.record.shortcut_action() {
-                    view.run_record(action, cx);
-                }
-            }))
-            .on_action(cx.listener(|view, _: &ToggleStudioMode, _, cx| {
-                view.studio.update(cx, StudioBar::toggle_mode);
-            }))
-            .on_action(cx.listener(|view, _: &StudioTransition, _, cx| {
-                view.studio.update(cx, StudioBar::transition);
-            }))
-            .on_action(cx.listener(|view, _: &StudioSwap, _, cx| {
-                view.studio.update(cx, StudioBar::swap);
-            }))
-            .on_action(cx.listener(|view, _: &StudioCanvas, _, cx| {
-                view.studio.update(cx, StudioBar::cycle_target);
-            }))
             .on_action(cx.listener(Self::on_close_drawer))
-            .map(|root| delay_control::on_actions(root, &self.delay))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, _, window, cx| view.focus.focus(window, cx)),
             )
-            // Tab and Shift+Tab move through the tab stops (the scenes
-            // rail's lists and buttons); nothing else here handles Tab.
-            .on_key_down(|event: &KeyDownEvent, window, cx| {
-                let modifiers = event.keystroke.modifiers;
-                if event.keystroke.key != "tab"
-                    || modifiers.control
-                    || modifiers.alt
-                    || modifiers.platform
-                {
-                    return;
-                }
-                cx.stop_propagation();
-                if modifiers.shift {
-                    window.focus_prev(cx);
-                } else {
-                    window.focus_next(cx);
-                }
-            })
+            .on_key_down(move_by_tab)
             .child(layout::render(
                 self,
                 &palette,

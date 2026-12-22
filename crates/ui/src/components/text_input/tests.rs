@@ -65,6 +65,39 @@ fn tab_to(cx: &mut VisualTestContext, focus: &FocusHandle) {
     frames(cx, 1);
 }
 
+/// The root of a window that shows one field.
+struct Moved(Entity<TextInput>);
+
+impl Render for Moved {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+/// A panel's field moves with it to another window (ADR-0315): a secret
+/// shown there is hidden again as the focus leaves it there.
+#[test]
+fn a_secret_is_hidden_as_the_focus_leaves_it_in_the_window_it_moved_to() {
+    let (mut cx, input) = open(true);
+    let shown = input.clone();
+    let window = cx.open_window(gpui::size(gpui::px(300.0), gpui::px(200.0)), |_, _| {
+        Moved(shown)
+    });
+    let mut moved = VisualTestContext::from_window(window.into(), &cx);
+    let focus = input.read_with(&moved, |input, _| input.focus.clone());
+    moved.update(|window, cx| {
+        window.activate_window();
+        window.focus(&focus, cx);
+    });
+    frames(&mut moved, 2);
+    input.update(&mut moved, |input, cx| input.set_revealed(true, cx));
+    frames(&mut moved, 2);
+    assert!(input.read_with(&moved, |input, _| input.is_revealed()));
+    moved.update(|window, cx| window.blur(cx));
+    frames(&mut moved, 2);
+    assert!(!input.read_with(&moved, |input, _| input.is_revealed()));
+}
+
 #[test]
 fn keyboard_focus_draws_the_shared_ring_around_the_field() {
     let (mut cx, input) = open(false);

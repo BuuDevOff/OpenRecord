@@ -164,14 +164,7 @@ impl Shell {
             production.keep_focus_on(tabs_focus.clone());
         });
         cx.subscribe(&production, |shell, _, event, cx| {
-            let category = match event {
-                ProductionEvent::OpenDestinationSettings => SettingsCategory::Destinations,
-                ProductionEvent::OpenRecordingSettings => SettingsCategory::Recording,
-            };
-            shell.settings_view.update(cx, |settings, cx| {
-                settings.select(category, cx);
-            });
-            shell.select_tab(Tab::Settings, cx);
+            shell.asked_by_production(*event, cx);
         })
         .detach();
         // Debug builds only: `OPENRECORD_UI_START=settings/...` opens the
@@ -283,6 +276,26 @@ impl Shell {
         cx: &App,
     ) -> Option<(gpui::WindowBounds, gpui::DisplayId)> {
         placement::restored_window(min_width, min_height, cx)
+    }
+
+    /// Show what the Production tab, or one of its panels in a window of
+    /// its own, asks for.
+    fn asked_by_production(&mut self, event: ProductionEvent, cx: &mut Context<'_, Self>) {
+        let category = match event {
+            ProductionEvent::OpenDestinationSettings => SettingsCategory::Destinations,
+            ProductionEvent::OpenRecordingSettings => SettingsCategory::Recording,
+            ProductionEvent::ShowProduction => return self.select_tab(Tab::Production, cx),
+        };
+        self.settings_view.update(cx, |settings, cx| {
+            settings.select(category, cx);
+        });
+        self.select_tab(Tab::Settings, cx);
+    }
+
+    /// The Production tab.
+    #[cfg(test)]
+    pub(super) fn production(&self) -> &Entity<ProductionView> {
+        &self.production
     }
 
     /// Current appearance settings.

@@ -64,7 +64,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    div, prelude::*, AnyView, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
     MouseButton, Pixels, Point, SharedString, Subscription, Task, Window,
 };
 use openrecord_application::ports::browser_page::BrowserPageControl;
@@ -241,6 +241,9 @@ pub struct ScenesRail {
     save_task: Option<Task<()>>,
     /// The pointer light on the scene list and on the sources.
     lights: [Entity<PanelLight>; 2],
+    /// The button that opens the rail in its own window, at the end of its
+    /// first header (ADR-0315).
+    detach: Option<AnyView>,
     /// What each source is doing, as last read (ADR-0197).
     statuses: source_status::Statuses,
     _watch: Task<()>,
@@ -317,6 +320,7 @@ impl ScenesRail {
             pending_focus: None,
             visible_focus: None,
             save_task: None,
+            detach: None,
             lights: [
                 cx.new(|_| PanelLight::default()),
                 cx.new(|_| PanelLight::default()),
@@ -330,6 +334,11 @@ impl ScenesRail {
         rail.sync(cx);
         rail.refresh_statuses(cx);
         rail
+    }
+
+    /// Draw `button` at the end of the rail's first header.
+    pub(super) fn set_detach_button(&mut self, button: AnyView) {
+        self.detach = Some(button);
     }
 
     /// The pointer moved to `at`, or left the window (`None`), while the

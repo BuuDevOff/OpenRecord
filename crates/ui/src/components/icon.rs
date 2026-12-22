@@ -71,12 +71,16 @@ pub enum IconName {
     Grip,
     /// The workspace layout: a window split into panels.
     Layout,
+    /// Open a panel in its own window: an arrow leaving a frame.
+    Detach,
+    /// Bring a panel back: an arrow entering a frame.
+    Attach,
 }
 
 #[cfg(test)]
 impl IconName {
     /// Every icon.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 32] = [
         Self::Eye,
         Self::EyeOff,
         Self::Lock,
@@ -107,6 +111,8 @@ impl IconName {
         Self::Mixer,
         Self::Grip,
         Self::Layout,
+        Self::Detach,
+        Self::Attach,
     ];
 
     /// File name of the drawing, without the folder.
@@ -142,6 +148,8 @@ impl IconName {
             Self::Mixer => "mixer.svg",
             Self::Grip => "grip.svg",
             Self::Layout => "layout.svg",
+            Self::Detach => "detach.svg",
+            Self::Attach => "attach.svg",
         }
     }
 }

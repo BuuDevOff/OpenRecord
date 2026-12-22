@@ -21,13 +21,14 @@ use gpui::{
     container_query, div, prelude::*, AnyElement, Context, Div, Entity, FocusHandle, FontWeight,
     Pixels, SharedString, Size, StyleRefinement, Window,
 };
+use openrecord_application::ports::panel_windows::PanelKind;
 use openrecord_application::ports::workspace::WorkspaceLayout;
 
 use super::scenes::ScenesRail;
 use super::surfaces::Drawer;
 use super::workspace::model::{self, Arrangement, MixerPlace, MixerShown, GAP};
 use super::workspace::{splitter_value, Handle, StageHost};
-use super::{channels, drawers, mixer, transport, ProductionView};
+use super::{channels, drawers, mixer, panels, transport, ProductionView};
 use crate::components::{
     splitter, OnChange, Splitter, SplitterInput, GHOST_HEIGHT, GHOST_LINE_HEIGHT,
 };
@@ -96,7 +97,11 @@ impl Parts {
         cx: &mut Context<'_, ProductionView>,
     ) -> Self {
         let workspace = &view.workspace;
-        let layout = workspace.layout();
+        // A panel in its own window leaves its room (ADR-0315).
+        let layout = view
+            .panels
+            .docked(workspace.layout(), view.right_rail_used());
+        let mixer_docked = !view.panels.is_out(PanelKind::Mixer);
         let keyboard = window.last_input_was_keyboard();
         let drag = workspace.drag.map(|drag| drag.handle);
         let part = |handle: Handle| {
@@ -115,7 +120,7 @@ impl Parts {
             stage: workspace.stage_host.clone(),
             right: (shown && !layout.collapsed.right_rail)
                 .then(|| right_rail(view, palette, window, cx)),
-            mixer: shown.then(|| mixer::render(view, palette, window, cx)),
+            mixer: (shown && mixer_docked).then(|| mixer::render(view, palette, window, cx)),
             splitters: [part(Handle::Left), part(Handle::Right), part(Handle::Mixer)],
             palette: *palette,
             arranged: Rc::clone(&workspace.arranged),
@@ -248,18 +253,15 @@ fn right_rail(
 ) -> Div {
     let drawer = view.surfaces.drawer();
     let pinned = view.surfaces.is_chat_pinned();
-    let rail = div()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::M))
-        .min_h(px(0.0))
-        .child(channels::render(
-            view,
-            palette,
-            drawer.is_some() || pinned,
-            window,
-            cx,
-        ));
+    let shared = drawer.is_some() || pinned;
+    let rail = div().flex().flex_col().gap(px(spacing::M)).min_h(px(0.0));
+    let rail = if !view.panels.is_out(PanelKind::Channels) {
+        rail.child(channels::render(view, palette, shared, window, cx))
+    } else if shared {
+        rail
+    } else {
+        rail.child(panels::channels_away(palette, cx))
+    };
     // A pinned chat stays above the dock (ADR-0232).
     let rail = if pinned {
         rail.child(drawers::chat(view, palette, cx))

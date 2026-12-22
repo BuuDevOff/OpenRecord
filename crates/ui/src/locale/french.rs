@@ -46,6 +46,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_inspect::TABLE,
     super::french_service::TABLE,
     super::french_transports::TABLE,
+    super::french_panels::TABLE,
     super::french_upload::TABLE,
 ];
 
@@ -54,6 +55,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
 #[cfg(test)]
 pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
     super::french_indicators::SAME_AS_ENGLISH,
+    super::french_panels::SAME_AS_ENGLISH,
     super::french_scenes::SAME_AS_ENGLISH,
     super::french_inspector::SAME_AS_ENGLISH,
     super::french_transform::SAME_AS_ENGLISH,

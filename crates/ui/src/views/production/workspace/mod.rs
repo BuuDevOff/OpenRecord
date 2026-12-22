@@ -25,6 +25,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{prelude::*, App, Context, Entity, FocusHandle, Task, Window};
+use openrecord_application::ports::panel_windows::PanelKind;
 use openrecord_application::ports::workspace::{
     Motion, WorkspaceLayout, WorkspaceState, MIXER_MIN, RAIL_MAX, RAIL_MIN,
 };
@@ -385,17 +386,28 @@ impl ProductionView {
 
     /// Fold or unfold the left rail.
     pub(super) fn toggle_left_rail(&mut self, cx: &mut Context<'_, Self>) {
-        self.change_layout(state::toggle_left_rail, cx);
+        if !self.show_panel_window(PanelKind::Scenes, cx) {
+            self.change_layout(state::toggle_left_rail, cx);
+        }
     }
 
     /// Fold or unfold the right rail.
     pub(super) fn toggle_right_rail(&mut self, cx: &mut Context<'_, Self>) {
-        self.change_layout(state::toggle_right_rail, cx);
+        if self
+            .panels
+            .takes_right_rail(self.workspace.layout(), self.right_rail_used())
+        {
+            self.show_panel_window(PanelKind::Channels, cx);
+        } else {
+            self.change_layout(state::toggle_right_rail, cx);
+        }
     }
 
     /// Fold the mixer to its header, or open it.
     pub(super) fn toggle_mixer(&mut self, cx: &mut Context<'_, Self>) {
-        self.change_layout(state::toggle_mixer, cx);
+        if !self.show_panel_window(PanelKind::Mixer, cx) {
+            self.change_layout(state::toggle_mixer, cx);
+        }
     }
 
     /// Move the mixer to the other dock.
@@ -429,6 +441,7 @@ impl ProductionView {
         self.dismiss_layout_menu(window, cx);
         match command {
             MenuCommand::Reset => {
+                self.dock_every_panel(cx);
                 self.change_layout(|layout| *layout = WorkspaceLayout::DEFAULT, cx);
             }
             MenuCommand::Save => {

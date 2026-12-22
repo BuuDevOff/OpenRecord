@@ -272,9 +272,20 @@ pub(crate) fn restored_window(
         .window_placement()
         .ok()
         .flatten()?;
+    open_at(&saved, min_width, min_height, cx)
+}
+
+/// Where a window saved as `saved` opens on the displays there are now, by
+/// the rules of [`restore`].
+pub(crate) fn open_at(
+    saved: &WindowPlacement,
+    min_width: f32,
+    min_height: f32,
+    cx: &App,
+) -> Option<(WindowBounds, DisplayId)> {
     let screens = screens(cx);
     let only: Vec<Screen> = screens.iter().map(|(_, screen)| screen.clone()).collect();
-    let restored = restore(&saved, &only, min_width, min_height)?;
+    let restored = restore(saved, &only, min_width, min_height)?;
     let bounds = Bounds {
         origin: point(px(restored.bounds.x), px(restored.bounds.y)),
         size: size(px(restored.bounds.width), px(restored.bounds.height)),
@@ -285,6 +296,27 @@ pub(crate) fn restored_window(
         WindowBounds::Windowed(bounds)
     };
     Some((window, screens[restored.screen].0))
+}
+
+/// Whether the display the system calls `id` is connected now.
+pub(crate) fn is_connected(id: &str, cx: &App) -> bool {
+    cx.displays()
+        .iter()
+        .any(|display| display.uuid().is_ok_and(|uuid| uuid.to_string() == id))
+}
+
+/// Where `window` is now, as it is kept; `None` for bounds no store keeps.
+pub(crate) fn placement_now(window: &Window, cx: &App) -> Option<WindowPlacement> {
+    let bounds = match window.window_bounds() {
+        WindowBounds::Windowed(bounds)
+        | WindowBounds::Maximized(bounds)
+        | WindowBounds::Fullscreen(bounds) => bounds,
+    };
+    let display = window
+        .display(cx)
+        .and_then(|display| display.uuid().ok())
+        .map(|uuid| uuid.to_string());
+    placement_of(rect(bounds), window.is_maximized(), display)
 }
 
 /// The window's placement as last noted, and its delayed save. Held by
@@ -322,17 +354,7 @@ impl Keeper {
         keeper: fn(&mut T) -> &mut Self,
         cx: &mut Context<'_, T>,
     ) {
-        let maximized = window.is_maximized();
-        let bounds = match window.window_bounds() {
-            WindowBounds::Windowed(bounds)
-            | WindowBounds::Maximized(bounds)
-            | WindowBounds::Fullscreen(bounds) => bounds,
-        };
-        let display = window
-            .display(cx)
-            .and_then(|display| display.uuid().ok())
-            .map(|uuid| uuid.to_string());
-        let Some(placement) = placement_of(rect(bounds), maximized, display) else {
+        let Some(placement) = placement_now(window, cx) else {
             return;
         };
         if self.noted.as_ref() == Some(&placement) {

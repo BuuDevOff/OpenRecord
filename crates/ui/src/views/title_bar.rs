@@ -15,8 +15,8 @@
 use std::sync::{Arc, OnceLock};
 
 use gpui::{
-    div, img, prelude::*, App, Div, FontWeight, Hsla, Image, MouseButton, Role, Stateful, Window,
-    WindowControlArea,
+    div, img, prelude::*, App, Div, FontWeight, Hsla, Image, MouseButton, Role, SharedString,
+    Stateful, Window, WindowControlArea,
 };
 
 use crate::locale::{self, text, Key};
@@ -134,6 +134,55 @@ pub fn title_bar(
         bar = bar.child(div().w(px(spacing::L)));
     }
     bar
+}
+
+/// Height of the bar of a panel's own window, in design pixels.
+const PANEL_BAR_HEIGHT: f32 = 36.0;
+
+/// The bar of a panel in a window of its own (ADR-0315): what the panel
+/// is called on the left, then `tools` before the window buttons. `tools`
+/// must occlude the bar under it, as those of [`title_bar`].
+pub(crate) fn panel_bar(
+    title: SharedString,
+    tools: impl IntoElement,
+    palette: &Palette,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let left = if cfg!(target_os = "macos") {
+        TRAFFIC_LIGHTS
+    } else {
+        spacing::L
+    };
+    let bar = div()
+        .id("panel-bar")
+        .flex_none()
+        .h(px(PANEL_BAR_HEIGHT))
+        .flex()
+        .items_center()
+        .child(
+            drag_area("panel-bar-title")
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .pl(px(left))
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                ),
+        )
+        .child(div().flex_none().child(tools));
+    if draws_buttons() {
+        bar.child(drag_area("panel-bar-gap").w(px(spacing::XS)).h_full())
+            .child(window_buttons(palette, window, cx))
+    } else {
+        bar.child(div().w(px(spacing::M)))
+    }
 }
 
 /// A small badge next to the name: the release stage, and in debug

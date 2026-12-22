@@ -35,6 +35,7 @@ mod tests;
 mod trim;
 
 use gpui::{prelude::*, px, Context, Div, Role, Window};
+use openrecord_application::ports::panel_windows::PanelKind;
 use openrecord_application::ports::workspace::MixerDock;
 
 pub(super) use self::dock::DockTabs;
@@ -72,6 +73,7 @@ pub(super) fn render(
                 .on_click(cx.listener(|view, _, _, cx| view.toggle_mixer_dock(cx)))
                 .child(dock_label),
         )
+        .children(view.panels.button(PanelKind::Mixer, cx))
         .child(
             ghost_button("mixer-toggle", false, false, palette)
                 .role(Role::Button)
@@ -104,4 +106,18 @@ pub(super) fn render(
             .overflow_hidden()
             .child(dock::content(view, read, cx))
     }
+}
+
+/// Render the mixer in a window of its own (ADR-0315): the tabs, then the
+/// strips or the patchbay, open whatever the dock's folding is.
+pub(super) fn render_alone(
+    view: &ProductionView,
+    palette: &Palette,
+    read: bool,
+    cx: &mut Context<'_, ProductionView>,
+) -> Div {
+    glass_panel(palette)
+        .overflow_hidden()
+        .child(dock::tabs(view, palette, cx))
+        .child(dock::content(view, read, cx))
 }

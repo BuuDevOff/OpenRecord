@@ -238,6 +238,16 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "a duration in unit symbols, written the same in English and French",
     ),
     (
+        "views/production/panels/mod.rs",
+        "a panel's window could not be opened",
+        "a log message, never shown",
+    ),
+    (
+        "views/production/panels/store.rs",
+        "the panels' windows were not saved",
+        "a log message, never shown",
+    ),
+    (
         "views/production/live.rs",
         "go live: the start or stop did not complete",
         "a log message, never shown",

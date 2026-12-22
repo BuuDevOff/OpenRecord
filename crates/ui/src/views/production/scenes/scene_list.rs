@@ -77,7 +77,8 @@ impl ScenesRail {
         }
         header = header
             .child(self.add_scene_button(palette, cx))
-            .child(self.more_button(palette, window, cx));
+            .child(self.more_button(palette, window, cx))
+            .children(self.detach.clone());
 
         let mut panel = glass_panel(palette)
             .child(self.lights[0].clone())

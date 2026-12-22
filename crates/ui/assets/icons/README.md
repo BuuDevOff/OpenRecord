@@ -41,5 +41,7 @@ link, script or embedded image, and at most 1 KiB (checked by the
 | `mixer.svg` | the audio mixer |
 | `grip.svg` | a handle to drag a row or panel |
 | `layout.svg` | the workspace layout |
+| `detach.svg` | open a panel in its own window |
+| `attach.svg` | bring a panel back to the main window |
 
 Licence: the project's own licence.

@@ -2538,6 +2538,27 @@ keys! {
     RecoveryKeepListed = "recovery.keep_listed",
     RecoveryRemoveOriginal = "recovery.remove_original",
     RecoveryDismiss = "recovery.dismiss",
+    // Panels in windows of their own (ADR-0315).
+    /// The scenes and sources rail.
+    PanelWindowScenes = "production.panel_windows.scenes",
+    /// The title of the window of `{panel}`, as the system shows it.
+    PanelWindowTitle = "production.panel_windows.title",
+    /// The tooltip of the button that opens a panel's window.
+    PanelWindowOpen = "production.panel_windows.open",
+    /// That button's name for the `{panel}`.
+    PanelWindowOpenName = "production.panel_windows.open_name",
+    /// The button that brings a panel back.
+    PanelWindowReturn = "production.panel_windows.return",
+    /// In the right rail while the channels are in their window.
+    PanelWindowChannelsAway = "production.panel_windows.channels_away",
+    /// Over a chat whose window opened with the app.
+    PanelWindowChatWaits = "production.panel_windows.chat_waits",
+    /// The button that joins the chats then.
+    PanelWindowChatJoin = "production.panel_windows.chat_join",
+    /// The window of `{panel}` could not be opened.
+    PanelWindowNotOpened = "production.panel_windows.not_opened",
+    /// Where the windows are could not be saved, for `{reason}`.
+    PanelWindowNotSaved = "production.panel_windows.not_saved",
     // The recordings library (ADR-0207).
     LibraryUnavailable = "library.unavailable",
     LibraryReading = "library.reading",
