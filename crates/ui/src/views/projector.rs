@@ -1,0 +1,429 @@
+//! Fullscreen projector (ADR-0166): one canvas or one scene, alone and
+//! edge to edge on a display, letterboxed on black when the display's
+//! shape differs from the canvas's. Nothing of the app's interface is
+//! drawn on it.
+//!
+//! - [`ProjectorView`] is the window's root. It starts its frame feed (a
+//!   [`ProgramPreview`] drawing the projected canvas or scene) at the size
+//!   the picture takes on the display, in physical pixels, polls it about
+//!   60 times a second for a newer frame, and stops it when it closes.
+//!   Escape closes it.
+//! - [`ProjectorHost`] is the GPUI global that keeps the
+//!   [`ProjectorService`] and the open windows: it opens a projector
+//!   window through [`windows::GpuiProjectorWindows`], the GPUI adapter of
+//!   the [`ProjectorWindows`] port, and closes it on Escape, from a menu,
+//!   or when its display, canvas or scene goes away.
+//!
+//! The tests open windows on GPUI's test platform only: no real window.
+//!
+//! [`ProjectorWindows`]: openrecord_application::ports::projector::ProjectorWindows
+
+pub(crate) mod windows;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{
+    div, img, prelude::*, App, Context, FocusHandle, Global, ImageSource, KeyDownEvent,
+    RenderImage, Rgba, Task, Window, WindowHandle,
+};
+use openrecord_application::ports::program::{PreviewFrame, ProgramPreview};
+use openrecord_application::ports::projector::ProjectorWindow;
+use openrecord_application::services::projectors::{OpenProjectorError, ProjectorService};
+use openrecord_domain::canvas::{CanvasSet, Size as CanvasSize};
+use openrecord_domain::projector::{
+    CloseReason, Projector, ProjectorId, ProjectorSource, Screen, ScreenKey,
+};
+use openrecord_domain::scene::SceneCollection;
+
+use self::windows::{GpuiProjectorWindows, Slot};
+
+/// How often the projector looks for a newer frame: about 60 times a
+/// second.
+pub const POLL_PERIOD: Duration = Duration::from_micros(16_667);
+
+/// Why a projector window closes from inside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseCause {
+    /// The Escape key: the window must be closed.
+    Escape,
+    /// The window system closed the window (its close button, Alt+F4).
+    Window,
+}
+
+/// Called, deferred, when a projector window closes from inside.
+pub type OnClose = Rc<dyn Fn(ProjectorId, CloseCause, &mut App)>;
+
+/// Makes the frame feed of a projector window.
+pub type FeedFactory = Arc<dyn Fn(&ProjectorWindow) -> Arc<dyn ProgramPreview>>;
+
+/// The size, in whole pixels, of a `canvas`-shaped picture as large as
+/// fits in `room`, centred with black bars on the other sides. Never
+/// zero on a side unless `room` is.
+#[must_use]
+pub fn fit(canvas: CanvasSize, room: (u32, u32)) -> (u32, u32) {
+    let (room_w, room_h) = room;
+    if canvas.width == 0 || canvas.height == 0 || room_w == 0 || room_h == 0 {
+        return (0, 0);
+    }
+    // Compare room_w / room_h with canvas.width / canvas.height exactly.
+    let wider =
+        u64::from(room_w) * u64::from(canvas.height) > u64::from(room_h) * u64::from(canvas.width);
+    if wider {
+        let width = u64::from(room_h) * u64::from(canvas.width) / u64::from(canvas.height);
+        (u32::try_from(width).unwrap_or(room_w).max(1), room_h)
+    } else {
+        let height = u64::from(room_w) * u64::from(canvas.height) / u64::from(canvas.width);
+        (room_w, u32::try_from(height).unwrap_or(room_h).max(1))
+    }
+}
+
+/// The root of a projector window.
+pub struct ProjectorView {
+    id: ProjectorId,
+    feed: Arc<dyn ProgramPreview>,
+    canvas: CanvasSize,
+    focus: FocusHandle,
+    /// Size the feed was last started at.
+    started: Option<(u32, u32)>,
+    /// The frame on screen and its sequence number.
+    shown: Option<(u64, Arc<RenderImage>)>,
+    on_close: OnClose,
+    closing: bool,
+    /// The polling loop; dropping it cancels the loop.
+    poller: Option<Task<()>>,
+}
+
+impl std::fmt::Debug for ProjectorView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProjectorView")
+            .field("id", &self.id)
+            .field("canvas", &self.canvas)
+            .field("started", &self.started)
+            .field("closing", &self.closing)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ProjectorView {
+    /// The view of projector `id`, fed by `feed`, showing a canvas of
+    /// size `canvas`. It takes the focus so that Escape reaches it.
+    pub fn new(
+        id: ProjectorId,
+        feed: Arc<dyn ProgramPreview>,
+        canvas: CanvasSize,
+        on_close: OnClose,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        cx.on_release(|view: &mut Self, _| view.stop_feed())
+            .detach();
+        let entity = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            let _ = entity.update(cx, |view, cx| view.close(CloseCause::Window, cx));
+            true
+        });
+        let poller = cx.spawn_in(window, async move |this, cx| loop {
+            cx.background_executor().timer(POLL_PERIOD).await;
+            let polled = this.update_in(cx, Self::poll);
+            if !matches!(polled, Ok(true)) {
+                break;
+            }
+        });
+        Self {
+            id,
+            feed,
+            canvas,
+            focus,
+            started: None,
+            shown: None,
+            on_close,
+            closing: false,
+            poller: Some(poller),
+        }
+    }
+
+    /// Its projector.
+    #[must_use]
+    pub fn id(&self) -> ProjectorId {
+        self.id
+    }
+
+    /// The size the feed runs at, if started.
+    #[must_use]
+    pub fn started(&self) -> Option<(u32, u32)> {
+        self.started
+    }
+
+    /// Start or resize the feed to the picture's size, and take a newer
+    /// frame. Returns `false` once the projector is closing.
+    fn poll(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> bool {
+        if self.closing {
+            return false;
+        }
+        let wanted = fit(self.canvas, room(window));
+        if wanted != (0, 0) && self.started != Some(wanted) {
+            self.feed.start(wanted.0, wanted.1);
+            self.started = Some(wanted);
+        }
+        let Some(frame) = self.feed.latest() else {
+            return true;
+        };
+        if self.shown.as_ref().map(|(sequence, _)| *sequence) == Some(frame.sequence) {
+            return true;
+        }
+        if let Some(image) = render_image(&frame) {
+            if let Some((_, old)) = self.shown.replace((frame.sequence, image)) {
+                let _ = window.drop_image(old);
+            }
+            cx.notify();
+        }
+        true
+    }
+
+    /// Close the projector: stop the feed and tell the host, after this
+    /// update. Closing twice does nothing.
+    fn close(&mut self, cause: CloseCause, cx: &mut Context<'_, Self>) {
+        if self.closing {
+            return;
+        }
+        self.closing = true;
+        self.poller = None;
+        self.stop_feed();
+        let id = self.id;
+        let on_close = Rc::clone(&self.on_close);
+        cx.defer(move |cx| on_close(id, cause, cx));
+    }
+
+    fn stop_feed(&mut self) {
+        if self.started.take().is_some() {
+            self.feed.stop();
+        }
+    }
+}
+
+/// The window's inside in physical pixels.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn room(window: &Window) -> (u32, u32) {
+    let viewport = window.viewport_size();
+    let scale = window.scale_factor();
+    let physical = |logical: gpui::Pixels| (f32::from(logical) * scale).round().max(0.0) as u32;
+    (physical(viewport.width), physical(viewport.height))
+}
+
+/// `frame` as a GPUI image. GPUI draws a `RenderImage`'s bytes as BGRA
+/// whatever the buffer's pixel type says, so the rows are copied as they
+/// are.
+fn render_image(frame: &PreviewFrame) -> Option<Arc<RenderImage>> {
+    let buffer = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra.to_vec())?;
+    Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
+}
+
+impl Render for ProjectorView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let black = Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        };
+        let scale = window.scale_factor().max(f32::EPSILON);
+        let picture = self.shown.as_ref().map(|(_, image)| {
+            #[allow(clippy::cast_precision_loss)]
+            let (width, height) = {
+                let (width, height) = fit(self.canvas, room(window));
+                (width as f32 / scale, height as f32 / scale)
+            };
+            img(ImageSource::Render(Arc::clone(image)))
+                .id("projector-picture")
+                .w(gpui::px(width))
+                .h(gpui::px(height))
+        });
+        div()
+            .id("projector")
+            .track_focus(&self.focus)
+            .size_full()
+            .bg(black)
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+                let keystroke = &event.keystroke;
+                if keystroke.key == "escape" && !keystroke.modifiers.modified() {
+                    view.close(CloseCause::Escape, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .children(picture)
+    }
+}
+
+/// The open projectors and their windows, a GPUI global.
+pub struct ProjectorHost {
+    service: ProjectorService,
+    windows: HashMap<ProjectorId, Slot>,
+    feed: FeedFactory,
+}
+
+impl Global for ProjectorHost {}
+
+impl ProjectorHost {
+    /// No projector open; `feed` makes each window's frame feed.
+    #[must_use]
+    pub fn new(feed: FeedFactory) -> Self {
+        Self {
+            service: ProjectorService::new(),
+            windows: HashMap::new(),
+            feed,
+        }
+    }
+
+    /// The connected screens, in the window system's order.
+    #[must_use]
+    pub fn screens(cx: &App) -> Vec<Screen> {
+        windows::screens(cx)
+    }
+
+    /// The open projectors, oldest first; empty when there is no host.
+    #[must_use]
+    pub fn projectors(cx: &App) -> Vec<Projector> {
+        cx.try_global::<Self>()
+            .map_or_default(|host| host.service.projectors().to_vec())
+    }
+
+    /// The canvases the open projectors draw.
+    #[must_use]
+    pub fn projected_canvases(cx: &App) -> Vec<openrecord_domain::ids::CanvasId> {
+        cx.try_global::<Self>()
+            .map_or_default(|host| host.service.projected_canvases())
+    }
+
+    /// Open a projector of `source` fullscreen on `screen`.
+    ///
+    /// # Errors
+    ///
+    /// Why it did not open; also when no host was installed.
+    pub fn open(
+        cx: &mut App,
+        source: ProjectorSource,
+        screen: &ScreenKey,
+        canvases: &CanvasSet,
+        scenes: &SceneCollection,
+    ) -> Result<ProjectorId, OpenProjectorError> {
+        Self::with_windows(cx, |service, windows| {
+            service.open(windows, source, screen, canvases, scenes)
+        })
+        .unwrap_or_else(|| {
+            Err(OpenProjectorError::Window(
+                "Projectors are not available in this build.".to_owned(),
+            ))
+        })
+    }
+
+    /// Close the projector `id` and its window. Returns `false` when it
+    /// was not open.
+    pub fn close(cx: &mut App, id: ProjectorId) -> bool {
+        Self::with_windows(cx, |service, windows| service.close(windows, id)).unwrap_or(false)
+    }
+
+    /// Close every projector (the app quits or the collection switches).
+    pub fn close_all(cx: &mut App) {
+        Self::with_windows(cx, |service, windows| service.close_all(windows));
+    }
+
+    /// Close the projectors whose screen, canvas or scene went away.
+    pub fn reconcile(
+        cx: &mut App,
+        canvases: &CanvasSet,
+        scenes: &SceneCollection,
+    ) -> Vec<(Projector, CloseReason)> {
+        Self::with_windows(cx, |service, windows| {
+            service.reconcile(windows, canvases, scenes)
+        })
+        .unwrap_or_default()
+    }
+
+    /// Run `f` on the service with the GPUI adapter; `None` when no host
+    /// was installed.
+    fn with_windows<R>(
+        cx: &mut App,
+        f: impl FnOnce(&mut ProjectorService, &mut GpuiProjectorWindows<'_>) -> R,
+    ) -> Option<R> {
+        if !cx.has_global::<Self>() {
+            return None;
+        }
+        Some(cx.update_global::<Self, _>(|host, cx| {
+            let mut windows = GpuiProjectorWindows::new(
+                cx,
+                &mut host.windows,
+                Arc::clone(&host.feed),
+                Rc::new(on_close),
+            );
+            f(&mut host.service, &mut windows)
+        }))
+    }
+}
+
+impl std::fmt::Debug for ProjectorHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProjectorHost")
+            .field("service", &self.service)
+            .field("windows", &self.windows.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// GPUI opened the window of projector `id`, or failed to. A window whose
+/// projector was closed while it opened is closed at once; a projector
+/// whose window failed is forgotten.
+fn window_opened(
+    id: ProjectorId,
+    opened: &gpui::Result<WindowHandle<ProjectorView>>,
+    cx: &mut App,
+) {
+    let opening = cx
+        .try_global::<ProjectorHost>()
+        .is_some_and(|host| host.windows.get(&id) == Some(&Slot::Opening));
+    match *opened {
+        Ok(handle) if opening => {
+            cx.global_mut::<ProjectorHost>()
+                .windows
+                .insert(id, Slot::Open(handle));
+        }
+        Ok(handle) => {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+        Err(_) => {
+            tracing::warn!("a projector window could not be opened");
+            if opening {
+                let host = cx.global_mut::<ProjectorHost>();
+                host.windows.remove(&id);
+                host.service.window_closed(id);
+            }
+        }
+    }
+}
+
+/// What a projector window does when it closes from inside.
+fn on_close(id: ProjectorId, cause: CloseCause, cx: &mut App) {
+    match cause {
+        CloseCause::Escape => {
+            ProjectorHost::close(cx, id);
+        }
+        CloseCause::Window => {
+            if cx.has_global::<ProjectorHost>() {
+                cx.update_global::<ProjectorHost, _>(|host, _| {
+                    host.windows.remove(&id);
+                    host.service.window_closed(id);
+                });
+            }
+        }
+    }
+}

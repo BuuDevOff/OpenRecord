@@ -37,4 +37,7 @@ pub use theme::{
     Appearance, BlurMaterial, Palette, Percent, ThemeKind, ThemeSettings, MAX_FROST_ALPHA,
     MIN_TEXT_PANEL_ALPHA,
 };
-pub use views::{ProductionView, RoutingMatrixView, SettingsView, Shell, Tab};
+pub use views::{
+    CloseCause, FeedFactory, OnClose, ProductionView, ProjectorHost, ProjectorView,
+    RoutingMatrixView, SettingsView, Shell, Tab,
+};

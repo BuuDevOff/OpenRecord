@@ -2,6 +2,7 @@
 
 mod marketplace;
 mod production;
+mod projector;
 mod recovery;
 mod routing_matrix;
 mod routing_modes;
@@ -11,6 +12,7 @@ mod title_bar;
 mod update;
 
 pub use production::ProductionView;
+pub use projector::{CloseCause, FeedFactory, OnClose, ProjectorHost, ProjectorView};
 pub use routing_matrix::RoutingMatrixView;
 pub use routing_modes::RoutingModesView;
 pub use settings::SettingsView;
