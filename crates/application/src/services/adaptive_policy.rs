@@ -19,9 +19,20 @@
 //! announced.
 //!
 //! A reading where nothing was measured is no evidence: the policy holds.
+//!
+//! In the running app, [`AdaptiveService`] owns the policy: it reads the
+//! load about once a second on a thread of its own, keeps the user's
+//! settings and leaves the steps on an [`AdaptiveBoard`] for the
+//! interface to draw and announce (ADR-0266).
 
+mod session;
 #[cfg(test)]
 mod tests;
+
+pub use session::{
+    AdaptiveBoard, AdaptiveLoop, AdaptiveService, AdaptiveSettingsError, AdaptiveSources,
+    MonitorFactory, RunningOutputs, READING_PERIOD,
+};
 
 use std::sync::Arc;
 
