@@ -17,7 +17,7 @@ use openrecord_gpu::d3d11::LayerBlend as GpuBlend;
 use openrecord_gpu::d3d11::{
     ComposeEngine, D3d11Device, FitPlacement, GpuPassTimes, LayerDraw, LayerFilter, LayerParams,
     PoolStats, PooledTexture, TexturePool, TexturePoolConfig, TransitionMix, UploadSlot, YuvMatrix,
-    BACKEND,
+    BACKEND, MAX_TEXELS_PER_PIXEL,
 };
 use openrecord_gpu::GpuError;
 use openrecord_media_core::{FrameStorage, PixelFormat, Timestamp, VideoFrame};
@@ -550,6 +550,9 @@ pub(crate) fn upload<'a>(
     .map_err(gpu_error)
 }
 
+/// How the engine draws a layer of geometry `g`. A layer shrunk so far
+/// that the area filter would pass the engine's limit is sampled bilinear:
+/// the engine refuses the whole frame otherwise, not that layer alone.
 pub(crate) fn layer_params(g: &LayerGeometry) -> LayerParams {
     LayerParams {
         center: g.center,
@@ -561,8 +564,8 @@ pub(crate) fn layer_params(g: &LayerGeometry) -> LayerParams {
         crop: g.crop,
         opacity: g.opacity,
         filter: match g.filter {
-            Filter::Area => LayerFilter::Area,
-            Filter::Bilinear => LayerFilter::Bilinear,
+            Filter::Area if !too_small_for_area(g.to_source) => LayerFilter::Area,
+            Filter::Area | Filter::Bilinear => LayerFilter::Bilinear,
         },
         bounds: g.bounds,
         blend: match g.blend {
@@ -572,6 +575,14 @@ pub(crate) fn layer_params(g: &LayerGeometry) -> LayerParams {
             LayerBlend::Screen => GpuBlend::Screen,
         },
     }
+}
+
+/// Whether the area filter would average more source texels for each pixel
+/// of the layer than one GPU thread may, `to_source` texels lying under a
+/// pixel along each axis.
+fn too_small_for_area(to_source: [f32; 2]) -> bool {
+    let taps = |per_pixel: f32| f64::from(per_pixel.abs()).ceil() + 1.0;
+    taps(to_source[0]) * taps(to_source[1]) > MAX_TEXELS_PER_PIXEL
 }
 
 /// GPU errors as compositor errors: a texture of another device or backend

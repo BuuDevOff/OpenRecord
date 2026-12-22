@@ -27,9 +27,8 @@ use openrecord_application::ports::compositor::{
 };
 use openrecord_application::ports::program::PreviewRenderer;
 use openrecord_gpu::d3d11::{
-    ContextGuard, D3d11Device, GpuPassTimes, LayerDraw, LayerFilter, LayerParams, PooledTexture,
-    PreviewEngine, PreviewStats, PreviewTicket, ReadWait, TransitionMix, UploadSlot,
-    DEFAULT_RING_DEPTH, MAX_PREVIEW_SIDE, MAX_TEXELS_PER_PIXEL,
+    ContextGuard, D3d11Device, GpuPassTimes, LayerDraw, PooledTexture, PreviewEngine, PreviewStats,
+    PreviewTicket, ReadWait, TransitionMix, UploadSlot, DEFAULT_RING_DEPTH, MAX_PREVIEW_SIDE,
 };
 use openrecord_media_core::{PixelFormat, VideoFrame};
 
@@ -388,24 +387,12 @@ fn layer_draws<'a>(
                     CompositorError::Unsupported("a CPU source was not uploaded".into())
                 })?,
         };
-        let mut params = layer_params(geometry);
-        if too_small_for_area(&params) {
-            params.filter = LayerFilter::Bilinear;
-        }
         draws.push(LayerDraw {
             source: texture,
-            params,
+            params: layer_params(geometry),
         });
     }
     Ok(draws)
-}
-
-/// Whether the area filter would average more source texels for each pixel
-/// of the layer than one GPU thread may.
-fn too_small_for_area(params: &LayerParams) -> bool {
-    let taps = |per_pixel: f32| f64::from(per_pixel.abs()).ceil() + 1.0;
-    matches!(params.filter, LayerFilter::Area)
-        && taps(params.to_source[0]) * taps(params.to_source[1]) > MAX_TEXELS_PER_PIXEL
 }
 
 /// The layers of `scene` that cover a pixel of the canvas, with the index
