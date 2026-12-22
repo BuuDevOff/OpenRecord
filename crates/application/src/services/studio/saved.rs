@@ -189,6 +189,10 @@ impl StudioSaver {
         let Some(studio) = self.studio.upgrade() else {
             return false;
         };
+        // Repaired first, so no removed scene, and no scene of the
+        // collection open before a switch, is written under the open
+        // collection's key.
+        studio.reconcile();
         let saved = studio.saved((self.open)());
         drop(studio);
         let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);

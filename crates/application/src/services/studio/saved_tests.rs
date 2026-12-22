@@ -256,3 +256,20 @@ fn the_running_saver_follows_every_change_and_ends_with_the_studio() {
     thread.join().unwrap();
     assert!(!saver.save_now());
 }
+
+#[test]
+fn a_scene_removed_before_the_studio_was_repaired_is_never_written() {
+    let (scenes, [live, next, _]) = scenes();
+    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    studio.enter();
+    studio.set_preview(CanvasTarget::Both, next).unwrap();
+    // Removed in the scenes rail; the studio row has not repaired yet.
+    scenes.remove_scene(next).unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let saver = StudioSaver::new(&studio, Arc::clone(&store) as _, open("main"), None);
+    assert!(saver.save_now());
+    let kept = store.kept().unwrap();
+    for canvas in StudioCanvas::ALL {
+        assert_eq!(kept.canvas(canvas).preview, Some(live), "{canvas}");
+    }
+}
