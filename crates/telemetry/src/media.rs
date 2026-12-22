@@ -18,7 +18,9 @@
 
 mod reader;
 
-pub use reader::{AudioEngineReading, LiveVideoDrops, MediaMeterReader, StreamReading};
+pub use reader::{
+    AudioEngineReading, LiveEncodeLatency, LiveVideoDrops, MediaMeterReader, StreamReading,
+};
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -30,7 +32,7 @@ use openrecord_application::ports::resources::{
 };
 use openrecord_application::ports::streaming::DestinationStatus;
 use openrecord_application::services::canvas_loop::PacingStats;
-use openrecord_application::services::encode_loop::EncodeLoopReport;
+use openrecord_application::services::encode_loop::{EncodeLoopReport, LatencyHistogram};
 use openrecord_application::services::program_output::PipelineReport;
 use openrecord_application::services::recording::RecordingReport;
 use openrecord_application::services::recording_audio::AudioRecordingReport;
@@ -300,6 +302,13 @@ impl MediaMetrics {
             .add(baseline.frames_dropped.delta(frames));
         self.network_audio_dropped
             .add(baseline.audio_dropped.delta(audio));
+    }
+
+    /// The encode latency of the stopped pipelines with that of the
+    /// pipeline still `running` added, not stored (ADR-0263).
+    #[must_use]
+    pub fn encode_latency_with(&self, running: &LatencyHistogram) -> LatencySummary {
+        self.encode_latency.summary_with(running)
     }
 
     /// The figures now.

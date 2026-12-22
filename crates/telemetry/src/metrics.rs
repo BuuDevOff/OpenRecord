@@ -152,9 +152,24 @@ impl Histogram {
     /// The current figures.
     #[must_use]
     pub fn summary(&self) -> LatencySummary {
-        let counts = self.bucket_counts();
-        let max = Duration::from_nanos(self.max_nanos.load(Ordering::Relaxed));
-        let total = self.total_nanos.load(Ordering::Relaxed);
+        self.summary_with(&LatencyHistogram::default())
+    }
+
+    /// The current figures with the samples of `extra` added, which are
+    /// not kept: a running encode loop's, read at each sample while its
+    /// stop report has not added them for good.
+    #[must_use]
+    pub fn summary_with(&self, extra: &LatencyHistogram) -> LatencySummary {
+        let mut counts = self.bucket_counts();
+        for (count, more) in counts.iter_mut().zip(extra.bucket_counts()) {
+            *count = count.saturating_add(more);
+        }
+        let max = Duration::from_nanos(self.max_nanos.load(Ordering::Relaxed))
+            .max(extra.max().unwrap_or_default());
+        let total = self
+            .total_nanos
+            .load(Ordering::Relaxed)
+            .saturating_add(nanos(extra.sum()));
         let count = counts
             .iter()
             .fold(0_u64, |sum, count| sum.saturating_add(*count));

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use openrecord_application::ports::audio_engine::AudioEngineMetrics;
 use openrecord_application::ports::resources::{FrameDrops, MediaMeters, MediaSnapshot};
 use openrecord_application::ports::streaming::DestinationStatus;
+use openrecord_application::services::encode_loop::LatencyHistogram;
 
 use super::MediaMetrics;
 
@@ -31,6 +32,11 @@ pub type StreamReading = dyn Fn() -> Vec<DestinationStatus> + Send + Sync;
 /// stage; `None` while none runs. Must not wait on a start or a stop.
 pub type LiveVideoDrops = dyn Fn() -> Option<FrameDrops> + Send + Sync;
 
+/// Reads the encode latency so far of the video pipeline running now;
+/// `None` while none runs, or while it stops (its report then adds it).
+/// Must not wait on a start or a stop.
+pub type LiveEncodeLatency = dyn Fn() -> Option<LatencyHistogram> + Send + Sync;
+
 /// What the Stats panel reads: the shared [`MediaMetrics`], fed at each
 /// sample from the sources given.
 pub struct MediaMeterReader {
@@ -38,6 +44,7 @@ pub struct MediaMeterReader {
     audio: Option<Arc<AudioEngineReading>>,
     streams: Option<Arc<StreamReading>>,
     video: Option<Arc<LiveVideoDrops>>,
+    encode: Option<Arc<LiveEncodeLatency>>,
     /// The origin of the stream readings' times.
     epoch: Instant,
 }
@@ -49,6 +56,7 @@ impl std::fmt::Debug for MediaMeterReader {
             .field("audio", &self.audio.is_some())
             .field("streams", &self.streams.is_some())
             .field("video", &self.video.is_some())
+            .field("encode", &self.encode.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -62,6 +70,7 @@ impl MediaMeterReader {
             audio: None,
             streams: None,
             video: None,
+            encode: None,
             epoch: Instant::now(),
         }
     }
@@ -90,6 +99,15 @@ impl MediaMeterReader {
         self
     }
 
+    /// The same reader, adding at each sample the encode latency so far
+    /// of the video pipeline `encode` reports as running (ADR-0263), so
+    /// the figure moves while a stream or a recording runs.
+    #[must_use]
+    pub fn with_live_encode(mut self, encode: Arc<LiveEncodeLatency>) -> Self {
+        self.encode = Some(encode);
+        self
+    }
+
     /// Read the sources at `at`, time since this reader was made.
     fn sample_at(&self, at: Duration) -> MediaSnapshot {
         if let Some(metrics) = self.audio.as_ref().and_then(|audio| audio()) {
@@ -99,7 +117,11 @@ impl MediaMeterReader {
             self.metrics.observe_streams(at, &streams());
         }
         let live = self.video.as_ref().and_then(|video| video());
-        self.metrics.snapshot().for_panel(live)
+        let mut snapshot = self.metrics.snapshot();
+        if let Some(running) = self.encode.as_ref().and_then(|encode| encode()) {
+            snapshot.encode_latency = self.metrics.encode_latency_with(&running);
+        }
+        snapshot.for_panel(live)
     }
 }
 
@@ -250,6 +272,53 @@ mod tests {
             (stopped.capture, stopped.canvas, stopped.encoder),
             (1, 2, 3)
         );
+    }
+
+    /// The encode latency moves while a pipeline runs, and its stop
+    /// report adds it for good once the running reading has ended, so
+    /// no packet counts twice (ADR-0263).
+    #[test]
+    fn the_running_encode_latency_shows_before_the_stop() {
+        let metrics = Arc::new(MediaMetrics::new());
+        let mut first = LatencyHistogram::default();
+        for latency in [ms(4), ms(5), ms(6)] {
+            first.record(latency);
+        }
+        metrics.observe_encode(&EncodeLoopReport {
+            frames_encoded: 3,
+            frames_skipped_busy: 0,
+            frames_paused: 0,
+            packets_forwarded: 3,
+            feed_to_packet: first,
+            frames_over_budget: 0,
+            exit: EncodeLoopExit::InputClosed,
+        });
+        let running = Arc::new(Mutex::new(None::<LatencyHistogram>));
+        let read = Arc::clone(&running);
+        let reader = MediaMeterReader::new(Arc::clone(&metrics))
+            .with_live_encode(Arc::new(move || *read.lock().unwrap()));
+        assert_eq!(reader.sample_at(ms(0)).encode.count, 3, "stopped only");
+        let mut so_far = LatencyHistogram::default();
+        so_far.record(ms(40));
+        so_far.record(ms(45));
+        *running.lock().unwrap() = Some(so_far);
+        let live = reader.sample_at(ms(1_000)).encode;
+        assert_eq!(live.count, 5, "the running pipeline's packets added");
+        assert_eq!(live.max, Some(ms(45)));
+        // Read again: nothing is stored from the running pipeline.
+        assert_eq!(reader.sample_at(ms(2_000)).encode, live);
+        // It stops: the reading ends and its report adds the same packets.
+        *running.lock().unwrap() = None;
+        metrics.observe_encode(&EncodeLoopReport {
+            frames_encoded: 2,
+            frames_skipped_busy: 0,
+            frames_paused: 0,
+            packets_forwarded: 2,
+            feed_to_packet: so_far,
+            frames_over_budget: 0,
+            exit: EncodeLoopExit::InputClosed,
+        });
+        assert_eq!(reader.sample_at(ms(3_000)).encode, live);
     }
 
     #[test]
