@@ -102,7 +102,8 @@ tried" means nobody has done it by hand in the app's window yet.
   A 5 s live test of the recorder passed with NVENC; the scene path and a
   second canvas have not been run on hardware.
 - **Replay, screenshots and library.** Replay saves the last seconds while
-  a recording or stream runs; Screenshot saves the preview as PNG; the
+  a recording or stream runs (without NVENC, while a stream runs);
+  Screenshot saves the preview as PNG; the
   Library (Ctrl+Shift+L) lists recordings, converts them to classic MP4,
   exports their audio tracks as WAV and deletes them after a question.
 - **Recovery.** At start, unless turned off, the app scans the recordings
@@ -134,8 +135,9 @@ tried" means nobody has done it by hand in the app's window yet.
   stream profile and a stream title per destination, and stream keys kept
   in the operating system's credential store (a write to the real Windows
   store has not been tested).
-- **Virtual camera.** Settings > Virtual camera installs the Windows camera
-  component (one permission prompt) and names it; the camera is fed with
+- **Virtual camera.** The Virtual camera control of the Production tab
+  installs the Windows camera component (one permission prompt); Settings >
+  Virtual camera names it and removes it. The camera is fed with
   the active scene while another application watches it. The install ran
   on the owner's machine; the camera has not yet been seen in another
   application.

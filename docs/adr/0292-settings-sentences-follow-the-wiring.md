@@ -39,7 +39,11 @@ said "Streams PC at 1920x1080, 30 fps, audio 96 kbit/s mono".
    already names the encoder to the Output page. It answers from the path
    the program chose and probes nothing. The Recording, Video and Output
    pages and the destination form pick their sentence from it; while it is
-   not known they name the condition ("with NVENC") or say nothing.
+   not known they name the condition ("with NVENC") or say nothing. With
+   the software encoder the Recording page also says that Mobile is not
+   recorded and that a recording alone does not fill the replay, and
+   Adaptive resources leaves out the settings of the stream's bitrate,
+   which that encoder cannot change while it runs.
 2. **`Wiring` covers what is sent and kept.** The Privacy page names the
    chat, the sign-in, plugins, the relay and the Instant Delay file when
    the services hold them; the General page says whether the look for

@@ -64,8 +64,9 @@ Limits in this build:
 - Only RTMP and RTMPS are sent. SRT and WHIP destinations can be saved
   (with an SRT passphrase), but going live to them fails.
 - Titles and categories are not sent to the platforms.
-- Go Live can check that the stream fits your upload and send to a relay
-  instead, but no screen sets the upload speed or the relay yet.
+- Settings > Destinations sets your upload speed, which Go Live checks the
+  stream against, and a relay to send to instead. No real relay has been
+  tried.
 - With NVENC, each destination is streamed from the canvas its profile
   takes (**Canvas**), each canvas composed on its own pipeline and
   following its own Program; without NVENC every destination gets the

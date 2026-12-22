@@ -10,8 +10,9 @@ complete part, with a recovery journal next to it. When Open Record or
 the computer stops in the middle of a recording, at most the last
 moments are lost.
 
-At each start the app looks in the recordings folder, on a thread of its
-own, for recordings that were not stopped cleanly. When it finds some, a
+At each start, unless you [turned that off](#settings--recovery), the app
+looks in the recordings folder, on a thread of its own, for recordings
+that were not stopped cleanly. When it finds some, a
 notice at the top of the window says how many need attention; **Review**
 opens the report, **Hide** hides the notice until the next start.
 
