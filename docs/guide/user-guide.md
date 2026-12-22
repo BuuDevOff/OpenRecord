@@ -50,9 +50,8 @@ is [`TASK.md`](../../TASK.md); the evidence for each feature is in
   source as the [README](../../README.md#build) says, and use a release
   build to record.
 - **GPU.** With an NVIDIA GPU (driver 570 or newer) Record and Go Live use
-  the NVENC hardware encoder and compose your scene. Without one they
-  fall back to the software AV1 encoder at 640×360 and capture the
-  primary display instead of the scene.
+  the NVENC hardware encoder. Without one they fall back to the software
+  AV1 encoder, your canvases made smaller (640×360 for 1920×1080).
 - **What has been tried by hand.** The app has been opened on one
   Windows 11 machine, and a 5-second recording of the primary display was
   measured (150 frames at 30 fps, none lost, NVENC H.264). No recording

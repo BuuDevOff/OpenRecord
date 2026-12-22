@@ -22,12 +22,17 @@ Destinations:
    Windows credential store, not in the settings files. **Open the
    platform guide** opens the platform's own help in your browser.
 3. Optionally set the destination's stream profile: **Canvas**, **Video
-   codec** and **Video bitrate**. Destinations on one canvas share its
-   encoder, at the lowest bitrate among them, and get the canvas's frame
-   rate and the routed sound. A line under the choices says what the
-   destination will get.
-4. Optionally set a **Stream title** and a **Category**. This build
-   saves them but does not send them to the platform yet.
+   codec**, **Video bitrate**, **Frame rate**, **Audio bitrate** and
+   **Audio channels**. Destinations on one canvas that leave them
+   automatic share its encoder, at the lowest bitrate they all take; one
+   that asks for something else gets an encoder of its own, which costs
+   this computer more work. A line under the choices says what the
+   destination will get. While an [Instant Delay](../instant-delay.md) is
+   set, every destination gets the program instead.
+4. Optionally set a **Stream title** and a **Category** (Twitch, YouTube
+   and Kick). They are set on the platform when you go live, once its
+   account is connected in Settings > Accounts; the stream goes on when
+   the platform refuses them, and a notification says so.
 
 **Your destinations** lists them; each can be edited, switched on or
 off, and removed. A platform that does not allow streaming anywhere else
@@ -53,8 +58,8 @@ others stay live, and a failed channel can be retried alone; one channel
 failing does not stop the others. The transport bar shows how long the
 stream has been on air.
 
-A destination whose profile asks for a codec the program does not
-encode fails alone. Settings > Output sets the encoder
+A destination whose profile asks for a codec no encoder of this computer
+makes fails alone. Settings > Output sets the encoder
 ([Recording and the library](recording-and-library.md#settings--output-the-video-encoder)).
 
 To hold the stream back by a delay, see [Instant Delay](../instant-delay.md).
@@ -63,14 +68,14 @@ Limits in this build:
 
 - Only RTMP and RTMPS are sent. SRT and WHIP destinations can be saved
   (with an SRT passphrase), but going live to them fails.
-- Titles and categories are not sent to the platforms.
+- Titles and categories need a platform account, and no platform is set
+  up for sign-in in a default install; none was tried on a real platform.
 - Settings > Destinations sets your upload speed, which Go Live checks the
   stream against, and a relay to send to instead. No real relay has been
   tried.
-- With NVENC, each destination is streamed from the canvas its profile
-  takes (**Canvas**), each canvas composed on its own pipeline and
-  following its own Program; without NVENC every destination gets the
-  program. Not checked on NVENC hardware for this guide.
+- Each destination is streamed from the canvas its profile takes
+  (**Canvas**), each canvas composed on its own pipeline and following its
+  own Program. Not checked on NVENC hardware for this guide.
 
 ## The chat
 

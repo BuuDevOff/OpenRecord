@@ -14,13 +14,13 @@ the file being written and, once it is saved, offers **Show in folder**.
 
 What gets recorded:
 
-- **With NVENC:** the active scene, or studio mode's Program, composed at
-  the size and frame rate of the first canvas of Settings > Video (the PC
-  canvas by default), in H.264. A new installation with no scene, or a
+- **The picture:** the active scene, or studio mode's Program, composed at
+  the size of the first canvas of Settings > Video (the PC canvas by
+  default). With NVENC it is encoded at that size and the canvas's frame
+  rate, in H.264; without NVENC in software AV1, made smaller (640×360 for
+  a 1920×1080 canvas) at 30 fps at most. A new installation with no scene, or a
   scene with no item, records the primary display. Sources that are not
   drawn are counted next to Record.
-- **Without NVENC:** the primary display in software AV1 at 640×360,
-  30 fps.
 - **Sound:** the tracks the audio routing records, in AAC; Desktop Audio
   by default. Without sound the recording still starts and says why.
 
@@ -68,14 +68,12 @@ covered by tests.
   and **Every track** or the tracks you pick. **Both** records two files
   from one start, one per canvas; the canvas's name ends each file's name
   unless the pattern holds `{canvas}`. The canvas must be turned on in
-  Settings > Video (for example **PC and Mobile**). With NVENC, each
+  Settings > Video (for example **PC and Mobile**). Each
   canvas other than the first is composed on a pipeline of its own,
   at its own size and frame rate; a canvas with no scene on air there
-  does not start rather than record the display. Without NVENC only the
-  PC canvas is recorded: **Both** records PC alone and says so, and
-  **Mobile** is refused with "This encoder records the PC canvas only."
-  The page says it under the choice. Not checked on NVENC hardware for
-  this guide.
+  does not start rather than record the display. Without NVENC the
+  software encoder makes every canvas smaller and may drop frames when it
+  encodes two at once. Not checked on NVENC hardware for this guide.
 
 
 ## Settings > Output: the video encoder

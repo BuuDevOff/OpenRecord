@@ -37,12 +37,12 @@ only**, **PC and Mobile** or **Custom**, each with its **Width**,
 and remove them; **Apply** saves, **Use defaults** goes back. Each canvas
 is drawn in BT.709 SDR; its colour cannot be changed here yet.
 
-With NVENC, Record and Go Live compose the first canvas that is on, and
-every other canvas that is on beside it, each at its own size and frame
-rate; a recording or a destination chooses its canvas
+Record and Go Live compose the first canvas that is on, and every other
+canvas that is on beside it, each at its own size and frame rate with
+NVENC, and made smaller without it (640×360 for a 1920×1080 canvas, at
+most 30 frames per second); a recording or a destination chooses its canvas
 ([Recording](recording-and-library.md#settings--recording),
-[Streaming](streaming.md#destinations)). Without NVENC they capture the
-primary display at 640×360. The preview draws the PC canvas only.
+[Streaming](streaming.md#destinations)). The preview draws the PC canvas only.
 
 ## Advanced
 
