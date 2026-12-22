@@ -22,8 +22,9 @@ Destinations:
    Windows credential store, not in the settings files. **Open the
    platform guide** opens the platform's own help in your browser.
 3. Optionally set the destination's stream profile: **Canvas**, **Video
-   codec**, **Video bitrate**, **Frame rate**, **Audio bitrate
-   (kbit/s)** and **Audio channels**. A line under them says what the
+   codec** and **Video bitrate**. Destinations on one canvas share its
+   encoder, at the lowest bitrate among them, and get the canvas's frame
+   rate and the routed sound. A line under the choices says what the
    destination will get.
 4. Optionally set a **Stream title** and a **Category**. This build
    saves them but does not send them to the platform yet.
