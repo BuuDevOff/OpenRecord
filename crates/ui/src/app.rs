@@ -1,7 +1,8 @@
 //! Application entry point: opens the main window.
 
 use gpui::{
-    point, prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions,
+    point, prelude::*, px, size, App, Bounds, DisplayId, TitlebarOptions, WindowBounds,
+    WindowOptions,
 };
 use gpui_platform::application;
 
@@ -31,9 +32,10 @@ pub fn run(services: UiServices) {
             Ok(None) => (ThemeSettings::default(), None),
             Err(error) => (ThemeSettings::default(), Some(error.to_string())),
         };
-        let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
+        let (bounds, display_id) = opening_place(cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(bounds),
+            display_id,
             // The app draws its own title bar (`views/title_bar.rs`); the
             // title still names the window in the taskbar and switchers.
             titlebar: Some(TitlebarOptions {
@@ -63,3 +65,20 @@ pub fn run(services: UiServices) {
         cx.activate(true);
     });
 }
+
+/// Where the main window opens: where the last run left it, moved onto a
+/// display that is connected (ADR-0206), or 1440 by 900 in the middle of
+/// the primary one.
+fn opening_place(cx: &App) -> (WindowBounds, Option<DisplayId>) {
+    Shell::restored_window(MIN_WIDTH, MIN_HEIGHT, cx).map_or_else(
+        || {
+            let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
+            (WindowBounds::Windowed(bounds), None)
+        },
+        |(bounds, display)| (bounds, Some(display)),
+    )
+}
+
+#[cfg(test)]
+#[path = "app_tests.rs"]
+mod tests;
