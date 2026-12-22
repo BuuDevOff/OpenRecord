@@ -211,13 +211,14 @@ impl LiveState {
 
     /// Apply `status`, read when the count was `actions`. Returns whether
     /// what is shown changed. While an upload warning is shown, a read
-    /// with nothing to say does not clear it.
+    /// that finds the stream ready does not clear it, even with the
+    /// sentence of an earlier failure: the start it held back never ran.
     pub fn apply_refresh(&mut self, actions: u64, status: LiveStatus) -> bool {
         if actions != self.actions || self.status.as_ref() == Some(&status) {
             return false;
         }
         if self.upload_warned {
-            if status == (LiveStatus::Ready { problem: None }) {
+            if matches!(status, LiveStatus::Ready { .. }) {
                 return false;
             }
             self.upload_warned = false;
@@ -719,6 +720,32 @@ mod tests {
         assert!(!live.take_upload_confirmation());
         live.finish(LiveStatus::Live { destinations: 2 });
         assert_eq!(live.shown(2).label, "End Live");
+    }
+
+    #[test]
+    fn an_earlier_failure_does_not_replace_the_upload_warning() {
+        let mut live = LiveState::default();
+        let failed = LiveStatus::Ready {
+            problem: Some("Could not go live: Resume the recording before going live.".into()),
+        };
+        assert!(live.apply_refresh(0, failed.clone()));
+        assert!(live.begin(LiveAction::Start));
+        let text = upload_warning_text(&warning(), Language::English);
+        live.warn_upload(text.clone());
+        // The service still reports the earlier failure: the held-back
+        // start never reached it.
+        assert!(!live.apply_refresh(live.actions, failed));
+        assert_eq!(
+            live.status,
+            Some(LiveStatus::Ready {
+                problem: Some(text)
+            })
+        );
+        assert!(live.begin(LiveAction::Start));
+        assert!(
+            live.take_upload_confirmation(),
+            "the second press goes live"
+        );
     }
 
     #[test]
