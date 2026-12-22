@@ -192,8 +192,19 @@ impl Program {
 
     /// A program over `medium`.
     pub fn over(format: Format, medium: Box<dyn PacketMedium>, settings: StoreSettings) -> Self {
+        Self::storing(format, format.tracks(), medium, settings)
+    }
+
+    /// A program over `medium` whose store describes `tracks`, one for
+    /// each track of `format`.
+    pub fn storing(
+        format: Format,
+        tracks: Vec<TrackConfig>,
+        medium: Box<dyn PacketMedium>,
+        settings: StoreSettings,
+    ) -> Self {
         let (store, mut writer) = PacketStore::new(medium, settings);
-        let epoch = writer.begin_epoch(format.tracks()).expect("epoch");
+        let epoch = writer.begin_epoch(tracks).expect("epoch");
         Self {
             format,
             store,

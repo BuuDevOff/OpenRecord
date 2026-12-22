@@ -153,8 +153,10 @@ pipeline runs gets its sound at the next start.
   - WHIP estimates no bandwidth. A link too slow for the stream loses
     pictures and asks for keyframes; the congestion policy does not see
     it. `str0m` has an estimator, which needs the bitrate to follow it.
-  - WHIP has no Opus under an Instant Delay: the delay's timeline knows
-    AAC only.
+  - The emergency slate of an Instant Delay has no Opus silence: a WHIP
+    destination gets its picture alone. The delay's timeline times the Opus
+    track like the AAC ones; it has to, since every delayed destination
+    times all the tracks of the stream.
   - One audio track on SRT, though a transport stream holds more: no
     ingest documents a second one.
   - SRT listener and rendezvous modes, and bonding, are not offered.

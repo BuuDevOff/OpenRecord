@@ -12,11 +12,12 @@ use crate::ports::encoding::{
     AudioEncoderConfig, GopConfig, LatencyMode, PacketFraming, QualityPreset, RateControlMode,
     VideoCodec, VideoEncoderConfig,
 };
+use crate::ports::streaming::Track as StreamTrack;
 use crate::services::delay_controller::store_source::StoreSource;
 use crate::services::delay_controller::{DelaySource, SourceRead, SourceReader};
-use crate::services::delay_multistream::test_support::{FakeLane, Format, Program};
+use crate::services::delay_multistream::test_support::{FakeLane, Format, Program, Received};
 use crate::services::delay_protection::slate::{SilentAudio, SlateVideo};
-use crate::services::packet_store::StoreSettings;
+use crate::services::packet_store::{MemoryMedium, StoreSettings};
 
 const CAPACITY: u64 = 16 * 1024 * 1024;
 
@@ -214,6 +215,62 @@ fn the_slate_loops_at_the_clock_s_pace_after_what_played() {
     lane.suspend();
     lane.slate(now + 10_000_000_000);
     assert_eq!(shown.received().len(), before + played.len());
+}
+
+/// The stream of a WHIP destination beside the others (ADR-0312): its mix
+/// is one more track of the store, in Opus. Every delayed destination goes
+/// on, slate included, and the Opus track is timed as it was encoded.
+#[test]
+fn an_opus_track_for_whip_stops_neither_the_delayed_stream_nor_the_slate() {
+    let format = Format {
+        audio_tracks: 2,
+        ..Format::DEFAULT
+    };
+    let mut tracks = format.tracks();
+    if let TrackConfig::Audio(audio) = &mut tracks[2] {
+        audio.codec = AudioCodec::Opus;
+        audio.frame_samples = 960;
+        audio.codec_config = Some(Bytes::from_static(b"OpusHead"));
+    }
+    let mut program = Program::storing(
+        format,
+        tracks.clone(),
+        Box::new(MemoryMedium::new(CAPACITY)),
+        StoreSettings::default(),
+    );
+    let layout = timeline_layout(program.epoch, 30, &tracks).expect("layout");
+    assert_eq!(
+        layout.audio[1],
+        TrackTiming::new(48_000, 960, 48_000).unwrap()
+    );
+    let mut now = 0;
+    for _ in 0..format.gop {
+        now = program.step();
+    }
+    let (lane, shown) = lane(&program, now);
+    let mut lane = lane.with_slate(slate(30, None));
+    play_from(&program, &mut lane, 0, now);
+    assert!(!lane.is_broken());
+    let sent = |track: u8| {
+        let received = shown.received();
+        received.iter().filter(|got| got.content.0 == track).count()
+    };
+    assert_eq!(sent(0), 30);
+    assert!(sent(1) > 40 && sent(2) > 40, "{} {}", sent(1), sent(2));
+
+    // The slate has no Opus silence: its picture and the AAC play.
+    assert!(lane.slate_ready());
+    lane.splice(Segment::Slate);
+    lane.slate(now);
+    lane.slate(now + 500_000_000);
+    assert!(sent(90) > 10 && sent(91) > 10);
+    let received = shown.received();
+    let on_opus = |got: &&Received| got.track == StreamTrack::Audio(1);
+    assert!(received
+        .iter()
+        .filter(on_opus)
+        .all(|got| got.content.0 == 2));
+    assert_eq!(shown.rejected(), 0);
 }
 
 #[test]

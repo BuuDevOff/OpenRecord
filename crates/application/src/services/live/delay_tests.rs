@@ -7,6 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use openrecord_domain::ids::AudioTrackId;
 use openrecord_domain::stream::delay::state::{OutputState, ProtectionState};
 use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_domain::stream::Protocol;
@@ -18,7 +19,9 @@ use super::*;
 use crate::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
 };
+use crate::ports::audio_engine::TapId;
 use crate::ports::destinations::Secret;
+use crate::ports::encoding::{AudioCodec, AudioEncoderConfig};
 use crate::ports::instant_delay::{
     DelayCommand, DelayCommandError, DelayedStop, InstantDelayControl,
 };
@@ -29,12 +32,14 @@ use crate::ports::preferences::{
     DelayPlanPreferences, DelayPreferences, DestinationDelaySetting, PreferencesStore,
 };
 use crate::ports::streaming::{LinkStatus, StreamStatusPort};
+use crate::services::audio_plan::outputs::StreamAudio;
 use crate::services::destinations::DestinationDraft;
 use crate::services::packet_store::MemoryMedium;
 use crate::services::program_output::fakes::{
-    streaming, wait_until, FakeLauncher, KeepingMuxing, LaneTransport,
+    streaming, wait_until, FakeAudio, FakeEngine, FakeLauncher, KeepingMuxing, LaneTransport,
 };
 use crate::services::program_output::ProgramLauncher;
+use crate::services::recording_audio::AudioTrackPlan;
 
 /// Storage in memory, or a refusal in words: at the check and when made,
 /// or only when made (the disk filled up meanwhile).
@@ -78,8 +83,15 @@ fn rig(storage: MemoryStorage) -> Rig {
 }
 
 fn rig_saving(storage: MemoryStorage, clips: Option<Arc<KeptClips>>) -> Rig {
+    rig_over(FakeLauncher::new(VideoCodec::H264), storage, clips)
+}
+
+fn rig_over(
+    mut launcher: FakeLauncher,
+    storage: MemoryStorage,
+    clips: Option<Arc<KeptClips>>,
+) -> Rig {
     let clock = Arc::new(ManualMediaClock::new());
-    let mut launcher = FakeLauncher::new(VideoCodec::H264);
     launcher.clock = Some(Arc::clone(&clock));
     let launcher = Arc::new(launcher);
     let outputs = Arc::new(ProgramOutputs::new(
@@ -818,4 +830,55 @@ fn a_program_that_stops_sending_frames_is_told_without_waiting_for_one() {
     });
     assert_eq!(rig.live.stop(), Ok(()));
     assert!(!rig.delay.hook().status().active);
+}
+
+/// An enabled WHIP destination has its mix encoded in Opus beside the AAC
+/// of the others (ADR-0312): one more track of the stream, which must not
+/// keep a delayed channel that does not publish it from sending.
+#[test]
+fn the_opus_track_of_a_whip_destination_leaves_the_delayed_channels_alone() {
+    let engine = Arc::new(FakeEngine::default());
+    let track = |number: u64, codec, frame_samples| AudioTrackPlan {
+        tap: TapId::Track(AudioTrackId::from_raw(number)),
+        name: format!("Track {number}"),
+        language: *b"und",
+        default: number == 1,
+        encoder: AudioEncoderConfig {
+            codec,
+            sample_rate: 48_000,
+            channels: 2,
+            bitrate_kbps: 160,
+        },
+        frame_samples,
+    };
+    let launcher = FakeLauncher::with_audio(FakeAudio {
+        engine: Arc::clone(&engine),
+        tracks: 2,
+        recorded: 0,
+        streamed: Some(0),
+        routed: Some(StreamAudio {
+            tracks: vec![0, 1],
+            streaming: Some(0),
+            default: vec![0],
+            destinations: vec![(DestinationId::from_raw(99), vec![1])],
+        }),
+        plan: Some(vec![
+            track(1, AudioCodec::Aac, 1_024),
+            track(2, AudioCodec::Opus, 960),
+        ]),
+    });
+    let rig = rig_over(launcher, MemoryStorage::default(), None);
+    rig.set_delay(1);
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    rig.feed_until("the delayed frames", || {
+        engine.feed_until((rig.launcher.capture.next_index() + 10) * 1_600);
+        rig.received() > 30
+    });
+    wait_until("their sound", || {
+        !rig.transport
+            .received_audio(rig.destination.get())
+            .is_empty()
+    });
+    assert_eq!(rig.live.stop(), Ok(()));
 }

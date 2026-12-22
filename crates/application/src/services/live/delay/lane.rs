@@ -25,10 +25,13 @@
 //!   in slow motion, a catch-up. Its packets pass the guard by the capture
 //!   time of the newest content in them.
 //!
+//! Every lane times all the tracks the stream carries, whichever its
+//! destination publishes: the AAC mixes, and the Opus ones of the WHIP
+//! destinations (ADR-0312), which the slate leaves silent.
+//!
 //! Tracks a lane cannot carry (no video first, audio other than AAC and
-//! Opus) and a
-//! slate that does not fit stop the lane: it sends nothing more
-//! ([`StreamLane::is_broken`]), never something else.
+//! Opus) and a slate that does not fit stop the lane: it sends nothing
+//! more ([`StreamLane::is_broken`]), never something else.
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -538,6 +541,10 @@ impl<L: FedLane> StreamLane<L> {
             let TrackConfig::Audio(config) = track else {
                 return None;
             };
+            if config.codec == AudioCodec::Opus {
+                // The slate's silence is AAC: its picture plays alone.
+                continue;
+            }
             if slate.audio().codec_config() != config.codec_config.as_ref() {
                 return None;
             }
