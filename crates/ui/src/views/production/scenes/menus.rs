@@ -405,7 +405,7 @@ pub(super) fn add_source_menu(collection: &SceneCollection, host: SceneId) -> Ve
     }
     lines.push(MenuLine::Separator);
     lines.push(MenuLine::Caption(
-        "Display, Window, Image, Color, Text, Slideshow and Video file show in the preview.".into(),
+        "Display, Window, Video device, Image, Color, Text, Slideshow and Video file show in the preview.".into(),
     ));
     lines
 }
