@@ -24,11 +24,15 @@ use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::SystemMediaClock;
 use openrecord_nvenc::config::{settings as nvenc_settings, RateControl as NvencRate, Tuning};
 
-use super::super::plan::{VideoPath, FRAME_RATE};
+use openrecord_application::ports::recorder::LaunchError;
+use openrecord_media_core::MediaClock;
+
+use super::super::launch::VideoSide;
+use super::super::plan::{VideoPath, FRAME_RATE, NO_DISPLAY};
 use super::output_settings::{
     path_controls, saved, settle, switched_rate, ProgramEncoder, SETTING_REFUSED,
 };
-use super::{EncoderChoice, WindowsProgram};
+use super::{EncoderChoice, WgcVideo, WindowsProgram};
 
 /// NVENC's controls as `openrecord_nvenc::controls` gives them for a GPU
 /// with H.264 and HEVC and up to 4 B-frames, without a probe.
@@ -265,4 +269,35 @@ fn the_output_page_learns_the_encoder_once_the_program_chose_it() {
     };
     assert_eq!(named.controls.descriptor.id.as_str(), RAV1E_BACKEND_ID);
     assert_eq!(named.frame_rate, FRAME_RATE);
+}
+
+/// Record on a pipeline of its own (rav1e) opens with the saved settings
+/// through the launcher's own call: the capture is built and its
+/// displays listed, nothing is started.
+#[test]
+fn record_on_its_own_pipeline_plans_the_saved_settings() {
+    let store: Arc<dyn PreferencesStore> = Arc::new(InMemoryPreferencesStore::default());
+    store.save_output_video(kept()).unwrap();
+    let video =
+        WgcVideo::new(EncoderChoice::Software).with_output_settings(Some(Arc::clone(&store)));
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    match video.open(&clock, 1) {
+        Ok(parts) => {
+            let encoder = parts.plan.encoder;
+            assert_eq!(
+                encoder.rate_control,
+                RateControlMode::VariableBitrate {
+                    average_kbps: 1_500,
+                    max_kbps: 3_000
+                }
+            );
+            assert_eq!(encoder.gop.keyframe_interval_frames, 30);
+            assert_eq!(encoder.gop.max_b_frames, 0);
+            assert_eq!(encoder.preset, QualityPreset::Fast);
+        }
+        Err(LaunchError::Failed(reason)) => {
+            assert_eq!(reason, NO_DISPLAY, "only a computer without a display");
+        }
+        Err(other) => panic!("{other}"),
+    }
 }
