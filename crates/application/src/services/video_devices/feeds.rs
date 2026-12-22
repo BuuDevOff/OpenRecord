@@ -253,7 +253,9 @@ impl VideoDeviceFeeds {
             .spawn(move || runner.run(previous));
         if let Err(error) = spawned {
             warn!(%error, "could not start a video device session thread");
-            lock(&session.published).problem = Some(DeviceProblem::Failed);
+            let mut published = lock(&session.published);
+            published.sequence += 1;
+            published.problem = Some(DeviceProblem::Failed);
         }
         table.insert(
             key,

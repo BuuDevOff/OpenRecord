@@ -6,9 +6,12 @@
 //! camera use in the system's privacy settings. Run it by hand only on a
 //! machine whose owner agrees, with
 //! `cargo test -p openrecord-capture --test mf_video_device_capture_live -- --ignored --nocapture`.
-//! It goes through the shared session the app uses, so it also checks the
-//! mode negotiated from Automatic and the first frames' size. Device names
-//! and ids are not printed.
+//! It goes through the shared session the app uses: it prints the mode
+//! Automatic resolves to (size, rate and format, which tells whether the
+//! Motion JPEG path ran) and checks the frames come in that size. A
+//! different size means the mode set on the device's stream did not
+//! survive the reader's output request. Device names and ids are not
+//! printed.
 
 #![cfg(windows)]
 
@@ -17,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use openrecord_application::ports::video_devices::capture::VideoDeviceCapture;
 use openrecord_application::ports::video_devices::VideoDeviceCatalog;
-use openrecord_application::services::video_devices::VideoDeviceFeeds;
+use openrecord_application::services::video_devices::{resolve_mode, VideoDeviceFeeds};
 use openrecord_capture::windows::device_capture::MediaFoundationVideoCapture;
 use openrecord_capture::windows::video_devices::MediaFoundationVideoDevices;
 use openrecord_media_core::{PixelFormat, VideoFrame};
@@ -31,6 +34,16 @@ fn the_first_device_streams_bgra_frames_through_its_session() {
         println!("no video device: nothing to capture");
         return;
     };
+    let modes = catalog
+        .modes(&device.id)
+        .expect("reading the device's modes");
+    let mode = resolve_mode(&modes, None)
+        .expect("a mode Automatic can use")
+        .mode();
+    println!(
+        "Automatic: {}x{} at {}/{} fps, {}",
+        mode.width, mode.height, mode.frame_rate.num, mode.frame_rate.den, mode.format
+    );
     let feeds = VideoDeviceFeeds::new(
         Arc::new(MediaFoundationVideoDevices::new()) as Arc<dyn VideoDeviceCatalog>,
         Arc::new(MediaFoundationVideoCapture::new()) as Arc<dyn VideoDeviceCapture>,
@@ -58,6 +71,7 @@ fn the_first_device_streams_bgra_frames_through_its_session() {
                 assert_eq!(*format, PixelFormat::Bgra8);
                 assert_eq!(*stride, width * 4);
                 assert_eq!(data.len(), (stride * height) as usize);
+                assert_eq!((*width, *height), (mode.width, mode.height));
                 if frames == 0 {
                     println!("first frame {width}x{height} after {:?}", started.elapsed());
                 }

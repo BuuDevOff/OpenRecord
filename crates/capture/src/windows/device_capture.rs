@@ -43,6 +43,10 @@ use crate::video_file::{choose_output, convert, geometry, Geometry};
 /// Media Foundation's time unit, in nanoseconds.
 const UNIT_NS: i64 = 100;
 
+/// Samples in a row whose pictures cannot be read before the stream
+/// counts as failed, so the source says so instead of waiting.
+const MAX_UNREADABLE: u32 = 60;
+
 /// Opens cameras and capture cards with Media Foundation.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MediaFoundationVideoCapture;
@@ -90,6 +94,8 @@ struct MfDeviceStream {
     source: IMFMediaSource,
     activate: IMFActivate,
     geometry: Geometry,
+    /// Samples in a row whose picture could not be read.
+    unreadable: u32,
     // Dropped last: the reader and the source need Media Foundation.
     _runtime: MfRuntime,
 }
@@ -132,6 +138,7 @@ impl MfDeviceStream {
                 source,
                 activate,
                 geometry,
+                unreadable: 0,
                 _runtime: runtime,
             }),
             Err(error) => {
@@ -189,8 +196,20 @@ impl VideoDeviceStream for MfDeviceStream {
         let Some(sample) = self.read()? else {
             return Ok(None);
         };
-        // A picture that cannot be read is skipped, as a gap.
-        Ok(sample_frame(&sample, &self.geometry))
+        // A picture that cannot be read is skipped, as a gap, unless no
+        // picture can be.
+        let frame = sample_frame(&sample, &self.geometry);
+        self.unreadable = match frame {
+            Some(_) => 0,
+            None => self.unreadable + 1,
+        };
+        if self.unreadable >= MAX_UNREADABLE {
+            return Err(VideoDeviceError::Backend {
+                backend: BACKEND,
+                message: "the device's pictures cannot be read".to_owned(),
+            });
+        }
+        Ok(frame)
     }
 }
 
