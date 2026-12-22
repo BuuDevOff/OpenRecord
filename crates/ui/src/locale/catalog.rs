@@ -2595,6 +2595,8 @@ mod tests {
         Key::StreamJumpedMany,
         Key::StreamDriftedOne,
         Key::StreamDriftedMany,
+        Key::UpdateWhileRecording,
+        Key::UpdateWhileLive,
     ];
 
     #[test]
