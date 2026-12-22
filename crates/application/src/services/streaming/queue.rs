@@ -408,6 +408,14 @@ impl PacketQueue {
         self.closed
     }
 
+    /// Accept packets again after [`Self::close`], offline until the next
+    /// [`Self::go_live`]: the destination was stopped alone and its worker
+    /// ended, the stream goes on.
+    pub(crate) fn reopen(&mut self) {
+        self.closed = false;
+        self.go_offline();
+    }
+
     /// Whether the destination is live (including while it waits for a
     /// keyframe).
     pub(crate) fn is_live(&self) -> bool {
@@ -710,6 +718,26 @@ mod tests {
         assert!(queue.is_closed());
         assert_eq!(queue.push(key(99)), Pushed::Dropped);
         assert_eq!(queue.counters().discarded_offline, 6);
+    }
+
+    #[test]
+    fn a_reopened_queue_waits_offline_for_its_next_connection() {
+        let mut queue = PacketQueue::new(CongestionPolicy::DEFAULT, 1, 1);
+        queue.go_live();
+        assert_eq!(queue.push(key(0)), Pushed::Queued);
+        queue.close();
+        queue.reopen();
+        assert!(!queue.is_closed());
+        assert!(!queue.is_live(), "offline until a worker connects it");
+        assert_eq!(
+            queue.len(),
+            0,
+            "what the stopped connection left is dropped"
+        );
+        assert_eq!(queue.push(key(33)), Pushed::Dropped);
+        queue.go_live();
+        assert_eq!(queue.push(key(66)), Pushed::Queued);
+        assert_eq!(popped(&mut queue), [(Track::Video, 66, true)]);
     }
 
     #[test]

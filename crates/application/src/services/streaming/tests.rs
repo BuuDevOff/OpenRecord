@@ -1828,3 +1828,7 @@ fn a_routing_document_gives_each_destination_its_own_mix() {
         );
     }
 }
+
+// ----- one destination stopped and started alone --------------------------------
+
+mod one_destination;

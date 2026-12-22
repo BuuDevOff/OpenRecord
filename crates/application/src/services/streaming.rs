@@ -37,6 +37,12 @@
 //! A rejection after the destination was live is retried, because a stale
 //! session on the server can still hold the stream name.
 //!
+//! # One destination stopped alone
+//!
+//! [`StreamSession::stop_destination`] stops one destination while the
+//! others stay live, and [`StreamSession::start_destination`] connects it
+//! again later, as a retry connects a failed one (ADR-0234).
+//!
 //! # Status
 //!
 //! The service implements [`StreamStatusPort`]: a snapshot that never
@@ -59,6 +65,7 @@
 //! [`DestinationState`]: openrecord_domain::stream::DestinationState
 
 mod audio;
+mod control;
 mod jitter;
 mod lane;
 mod queue;
@@ -496,7 +503,9 @@ pub enum RetryError {
     #[error("destination {} is not part of the stream", .0.get())]
     UnknownDestination(DestinationId),
     /// The destination has not failed: it is connecting, live,
-    /// reconnecting or stopping on its own.
+    /// reconnecting or stopping on its own. For
+    /// [`StreamSession::start_destination`], it is neither stopped nor
+    /// failed.
     #[error("the destination has not failed")]
     NotFailed,
     /// Its worker thread could not be started.
@@ -608,6 +617,21 @@ impl StreamSession {
         resolved: Result<PublishTarget, DestinationError>,
         gate: &TargetGate<'_>,
     ) -> Result<(), RetryError> {
+        self.connect_again(destination, resolved, gate, |status| {
+            matches!(status, LinkStatus::Failed { .. })
+        })
+    }
+
+    /// Start a new worker for `destination` when its status passes
+    /// `startable`: the body of [`Self::retry`] and of
+    /// [`Self::start_destination`].
+    fn connect_again(
+        &mut self,
+        destination: DestinationId,
+        resolved: Result<PublishTarget, DestinationError>,
+        gate: &TargetGate<'_>,
+        startable: fn(LinkStatus) -> bool,
+    ) -> Result<(), RetryError> {
         if self.ended {
             return Err(RetryError::Ended);
         }
@@ -622,9 +646,9 @@ impl StreamSession {
             return Err(RetryError::Ended);
         }
         self.reap();
-        // A failed worker writes Failed last, so nothing else writes this
-        // lane until the worker started below.
-        if !matches!(lane.status().status, LinkStatus::Failed { .. }) {
+        // A failed or stopped worker writes its status last, so nothing
+        // else writes this lane until the worker started below.
+        if !startable(lane.status().status) {
             return Err(RetryError::NotFailed);
         }
         let spawner = &self.spawner;
@@ -648,7 +672,7 @@ impl StreamSession {
         spawner.hub.broadcast(lane.status());
         info!(
             destination = destination.get(),
-            "stream destination retried"
+            "stream destination connecting again"
         );
         self.spawn(index, target).map_err(|error| {
             lane.update(|info| {

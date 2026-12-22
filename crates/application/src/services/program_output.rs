@@ -2354,6 +2354,8 @@ impl ProgramOutputs {
     }
 }
 
+mod destination_control;
+
 mod ended;
 pub use ended::RecordingEnd;
 

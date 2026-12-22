@@ -199,6 +199,12 @@ impl Lane {
         lock(&self.queue).is_closed()
     }
 
+    /// Undo [`Self::close`] once the lane's worker ended: the lane takes
+    /// packets again, offline until a new worker connects it.
+    pub(crate) fn reopen(&self) {
+        lock(&self.queue).reopen();
+    }
+
     /// Open the queue for a new connection, unless the lane is closed;
     /// returns whether it opened.
     pub(crate) fn go_live(&self) -> bool {
