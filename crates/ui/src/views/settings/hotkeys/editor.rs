@@ -27,6 +27,7 @@ use super::{key_cap, ROW_HEIGHT};
 use crate::components::{
     button, glass_panel, mark, section_header, toggle, ButtonKind, SWITCH_RADIUS,
 };
+use crate::locale::language;
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -482,8 +483,9 @@ impl SettingsView {
                         self.save_hotkeys(overrides, saved, Some(slot), cx);
                     }
                     Err(refusal) => {
-                        self.hotkeys.said =
-                            Some(Said::Refused(refusal.sentence(&shortcut_label(&keys))));
+                        self.hotkeys.said = Some(Said::Refused(
+                            refusal.sentence(&shortcut_label(&keys), language(cx)),
+                        ));
                         cx.notify();
                     }
                 }
@@ -508,7 +510,7 @@ impl SettingsView {
             }
             Err(refusal) => {
                 self.hotkeys.said = Some(Said::Refused(
-                    refusal.sentence(&shortcut_label(&row.default)),
+                    refusal.sentence(&shortcut_label(&row.default), language(cx)),
                 ));
                 cx.notify();
             }

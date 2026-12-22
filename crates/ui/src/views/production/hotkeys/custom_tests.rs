@@ -16,8 +16,10 @@ use openrecord_application::ports::preferences::{HotkeyOverrides, PreferencesSto
 
 use super::custom::{canonical, captured, changeable, Captured, Refusal, ShortcutTable};
 use super::keymap;
+use crate::locale::Language;
 use crate::services::UiServices;
 use crate::views::production::actions::{self, CloseDrawer, ToggleChat, ToggleRecord};
+use crate::views::production::scenes::keys::shortcut_label;
 
 const RECORD: &str = "production::ToggleRecord";
 const CHAT: &str = "production::ToggleChat";
@@ -208,6 +210,88 @@ fn saved_changes_load_whatever_order_they_were_made_in() {
     assert!(!table.any_changed());
 }
 
+/// The GPUI name of the action that lowers the Instant Delay.
+#[cfg(not(target_os = "macos"))]
+const LOWER: &str = "production::DelayDecrease";
+
+#[test]
+fn no_default_takes_the_keys_of_the_notifications_or_of_another_row() {
+    let notifications = canonical(&keys(crate::native::notifications::SHORTCUT));
+    let rows = changeable();
+    let [_, rail, preview] = crate::views::production::hotkeys::groups();
+    for (index, row) in rows.iter().enumerate() {
+        assert_ne!(row.default, notifications, "{row:?}");
+        assert!(
+            rows[index + 1..]
+                .iter()
+                .all(|other| other.default != row.default),
+            "{row:?}"
+        );
+        // Escape closes whatever is open, in each part of the tab.
+        let label = shortcut_label(&row.default);
+        if row.id != CLOSE {
+            for other in rail.hotkeys.iter().chain(&preview.hotkeys) {
+                assert!(!other.keys.contains(&label), "{row:?} and {other:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_keys_of_the_notifications_are_refused_to_every_action() {
+    let table = ShortcutTable::defaults();
+    let notifications = crate::native::notifications::SHORTCUT;
+    for row in changeable() {
+        assert_eq!(
+            table.check(row.id, notifications),
+            Err(Refusal::Notifications),
+            "{row:?}"
+        );
+    }
+    assert_eq!(
+        table.check_preset(0, notifications),
+        Err(Refusal::Notifications),
+        "nor to a delay preset"
+    );
+    // Saved by an earlier build, on another action: it gets its default
+    // back rather than hide the notifications.
+    let table = ShortcutTable::new(&overrides(&[(CHAT, notifications)]));
+    assert!(!table.any_changed());
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_binding_of_the_users_is_kept_when_the_lower_delay_default_moves_onto_it() {
+    let table = ShortcutTable::defaults();
+    assert_eq!(table.keys(LOWER), Some("ctrl-shift-j"));
+
+    // The user had the chat on Ctrl+Shift+J before it became a default:
+    // the chat keeps it, and lowering the delay takes spare keys.
+    let table = ShortcutTable::new(&overrides(&[(CHAT, "ctrl-shift-j")]));
+    assert_eq!(table.keys(CHAT), Some("ctrl-shift-j"));
+    assert_eq!(table.keys(LOWER), Some("ctrl-shift-u"));
+    // It holds after a save and a load, and Reset says who has the keys.
+    let again = ShortcutTable::new(table.overrides());
+    assert_eq!(again.overrides(), table.overrides());
+    assert_eq!(
+        table.without(LOWER),
+        Err(Refusal::Taken("Open or close the chat"))
+    );
+
+    // Spare keys the user has given away are passed over.
+    let table = ShortcutTable::new(&overrides(&[
+        (CHAT, "ctrl-shift-j"),
+        (RECORD, "ctrl-shift-u"),
+    ]));
+    assert_eq!(table.keys(CHAT), Some("ctrl-shift-j"));
+    assert_eq!(table.keys(RECORD), Some("ctrl-shift-u"));
+    assert_eq!(table.keys(LOWER), Some("ctrl-shift-b"));
+
+    // The user's own keys for lowering the delay stay.
+    let mine = overrides(&[(LOWER, "f7"), (CHAT, "ctrl-shift-j")]);
+    assert_eq!(ShortcutTable::new(&mine).overrides(), &mine);
+}
+
 #[test]
 fn every_refusal_reads_as_sentences() {
     for refusal in [
@@ -217,10 +301,13 @@ fn every_refusal_reads_as_sentences() {
         Refusal::SystemKey,
         Refusal::TextEditing,
         Refusal::Taken("Open or close the chat"),
+        Refusal::Notifications,
     ] {
-        let sentence = refusal.sentence("Ctrl+Alt+R");
-        assert!(sentence.starts_with("Ctrl+Alt+R "), "{sentence}");
-        assert!(sentence.ends_with('.'), "{sentence}");
+        for language in Language::ALL {
+            let sentence = refusal.sentence("Ctrl+Alt+R", language);
+            assert!(sentence.starts_with("Ctrl+Alt+R "), "{sentence}");
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
     }
 }
 

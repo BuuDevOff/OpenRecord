@@ -36,6 +36,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeLowSpaceBody,
         "Free some disk space before you record again.",
     ),
+    // The Hotkeys page, for the keys of the notifications (ADR-0314).
+    (
+        Key::HotkeyOpensNotifications,
+        "{keys} opens and closes the notifications. Choose other keys.",
+    ),
     // The General page.
     (Key::GeneralNotifications, "Notifications"),
     (Key::GeneralSystemNotices, "Show system notifications"),

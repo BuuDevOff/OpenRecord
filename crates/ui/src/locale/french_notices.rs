@@ -35,6 +35,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeLowSpaceBody,
         "Libérez de l’espace disque avant d’enregistrer à nouveau.",
     ),
+    (
+        Key::HotkeyOpensNotifications,
+        "{keys} ouvre et ferme les notifications. Choisissez d’autres touches.",
+    ),
     (Key::GeneralNotifications, "Notifications"),
     (
         Key::GeneralSystemNotices,

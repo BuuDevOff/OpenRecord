@@ -30,10 +30,13 @@ appears beside a changed row and gives it its default keys back, and
 | Ctrl+Shift+D | Turn the last Instant Delay used on |
 | Ctrl+Shift+O | Turn Instant Delay off |
 | Ctrl+Shift+I | Raise the delay to the next built-in preset |
-| Ctrl+Shift+N | Lower the delay to the next built-in preset |
+| Ctrl+Shift+J | Lower the delay to the next built-in preset |
 | Ctrl+Shift+A | Apply the next of your delay presets |
 | Ctrl+Shift+E | Emergency protection: hold back what is captured from now on |
 | Ctrl+Shift+G | Return to live from Instant Delay |
+
+Ctrl+Shift+N opens and closes the notifications anywhere in the window. It
+cannot be changed, and it is refused to every other shortcut.
 
 The Instant Delay shortcuts act only when the app runs an Instant Delay,
 and while a stream is live several of them are refused in words: see

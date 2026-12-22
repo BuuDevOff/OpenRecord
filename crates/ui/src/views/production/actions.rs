@@ -129,8 +129,9 @@ pub const DELAY_ON: Shortcut = secondary_shift!("d", "D");
 pub const DELAY_OFF: Shortcut = secondary_shift!("o", "O");
 /// Raises the delay to the next built-in preset. I for increase.
 pub const DELAY_INCREASE: Shortcut = secondary_shift!("i", "I");
-/// Lowers the delay to the next built-in preset. N for nearer live.
-pub const DELAY_DECREASE: Shortcut = secondary_shift!("n", "N");
+/// Lowers the delay to the next built-in preset. J, the letter after I:
+/// N opens the notifications anywhere in the window (ADR-0314).
+pub const DELAY_DECREASE: Shortcut = secondary_shift!("j", "J");
 /// Applies the next of the user's delay presets. A for apply.
 pub const DELAY_PRESET: Shortcut = secondary_shift!("a", "A");
 /// Asks for emergency protection. E for emergency.

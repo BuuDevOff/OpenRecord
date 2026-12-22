@@ -16,13 +16,15 @@
 //! for the platform key. The user reads them through
 //! [`shortcut_label`].
 
-use gpui::{Keystroke, OperatingSystem};
+use gpui::{Action, Keystroke, OperatingSystem};
 use openrecord_application::ports::preferences::{
     is_valid_hotkey_keys, HotkeyOverrides, UserDelayPreset,
 };
 use openrecord_domain::stream::delay::StreamDelay;
 
 use super::groups;
+use crate::locale::{fill, Key, Language};
+use crate::native::notifications;
 use crate::views::production::actions;
 use crate::views::production::scenes::keys::shortcut_label;
 
@@ -155,6 +157,9 @@ pub enum Refusal {
     TextEditing,
     /// Another shortcut, named here, has these keys.
     Taken(&'static str),
+    /// They open the notifications anywhere in the window, and cannot be
+    /// changed (ADR-0314).
+    Notifications,
     /// The user's delay preset named here has these keys.
     TakenByPreset(String),
 }
@@ -163,7 +168,7 @@ impl Refusal {
     /// What the page says when `keys` (as the user reads them) are
     /// refused.
     #[must_use]
-    pub fn sentence(&self, keys: &str) -> String {
+    pub fn sentence(&self, keys: &str, language: Language) -> String {
         match self {
             Self::Unreadable => format!("{keys} cannot be kept as a shortcut. Try other keys."),
             Self::ControlKey => format!(
@@ -183,6 +188,7 @@ impl Refusal {
             Self::Taken(action) => format!(
                 "{keys} is taken by \"{action}\". Choose other keys, or change that shortcut first."
             ),
+            Self::Notifications => fill(Key::HotkeyOpensNotifications, language, &[("keys", keys)]),
             Self::TakenByPreset(name) => format!(
                 "{keys} applies your delay preset \"{name}\". Choose other keys, or change it on the Instant Delay page first."
             ),
@@ -250,8 +256,12 @@ fn rule(keystroke: &Keystroke) -> Option<Refusal> {
 }
 
 /// Whether `keystroke`, kept as `keys`, meets the rules of a new shortcut
-/// and is not one of the scenes rail's or the preview's keys.
+/// and is not one of the scenes rail's, the preview's or the
+/// notifications' keys.
 fn free_of_the_other_parts(keystroke: &Keystroke, keys: &str) -> Result<(), Refusal> {
+    if parse(notifications::SHORTCUT).is_some_and(|held| canonical(&held) == keys) {
+        return Err(Refusal::Notifications);
+    }
     if let Some(refusal) = rule(keystroke) {
         return Err(refusal);
     }
@@ -276,6 +286,18 @@ pub struct PresetShortcut {
     /// Its keys, in GPUI syntax.
     pub keys: String,
 }
+
+/// The actions whose default keys changed after a build let the user choose
+/// keys, by their GPUI name, each with the spare keys it takes when the user
+/// already has another action on its new default.
+const MOVED_DEFAULTS: [(fn() -> &'static str, [&str; 4]); 1] = [(
+    actions::DelayDecrease::name_for_type,
+    if cfg!(target_os = "macos") {
+        ["cmd-shift-u", "cmd-shift-b", "cmd-shift-y", "f8"]
+    } else {
+        ["ctrl-shift-u", "ctrl-shift-b", "ctrl-shift-y", "f8"]
+    },
+)];
 
 /// The shortcuts of the tab with the user's changes: what each action is
 /// bound to, and the checks a change goes through.
@@ -318,6 +340,7 @@ impl ShortcutTable {
                 table.overrides.set(row.id, &keys);
             }
         }
+        table.make_room();
         // Each pass leaves out one change that fails against all the
         // others; at most one pass per change.
         while let Some(failing) = table
@@ -401,6 +424,28 @@ impl ShortcutTable {
             .map_or(Ok(()), |preset| {
                 Err(Refusal::TakenByPreset(preset.name.clone()))
             })
+    }
+
+    /// Give an action whose default keys a later build moved
+    /// ([`MOVED_DEFAULTS`]) spare keys when the user already has another
+    /// action on the new ones, so an update never takes a choice of theirs
+    /// away. The spare keys count as a change of the user's: they are kept
+    /// at the next save, and Reset gives the default back once it is free.
+    fn make_room(&mut self) {
+        for (id, spares) in MOVED_DEFAULTS {
+            let id = id();
+            let Some(row) = self.row(id) else { continue };
+            let wanted = self.overrides.get(id).is_none()
+                && self.rows.iter().any(|other| {
+                    other.id != id && self.overrides.get(other.id) == Some(row.default.as_str())
+                });
+            if !wanted {
+                continue;
+            }
+            if let Some(spare) = spares.iter().find(|keys| self.check(id, keys).is_ok()) {
+                self.overrides.set(id, spare);
+            }
+        }
     }
 
     /// The shortcuts, in the order of the tab's bindings.

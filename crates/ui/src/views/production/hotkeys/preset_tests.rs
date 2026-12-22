@@ -5,6 +5,7 @@ use openrecord_application::ports::preferences::{HotkeyOverrides, UserDelayPrese
 use openrecord_domain::stream::delay::StreamDelay;
 
 use super::{Refusal, ShortcutTable};
+use crate::locale::Language;
 
 fn preset(name: &str, seconds: u32, keys: Option<&str>) -> UserDelayPreset {
     UserDelayPreset {
@@ -47,7 +48,7 @@ fn a_shortcut_of_the_tab_cannot_take_the_keys_of_a_preset() {
     let table = ShortcutTable::defaults().with_presets(&presets);
     let refusal = table.with("production::ToggleRecord", "ctrl-alt-1");
     assert_eq!(refusal, Err(Refusal::TakenByPreset("Ranked".into())));
-    let said = Refusal::TakenByPreset("Ranked".into()).sentence("Ctrl+Alt+1");
+    let said = Refusal::TakenByPreset("Ranked".into()).sentence("Ctrl+Alt+1", Language::English);
     assert!(said.starts_with("Ctrl+Alt+1 applies your delay preset"));
     assert!(said.ends_with('.'));
 }

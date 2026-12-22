@@ -108,8 +108,9 @@ Tab work in it, and Escape gives the keys back to the button.
 **Shortcuts.** Seven actions of the Production tab, in its key context,
 listed on the Hotkeys page and changeable there like the others
 (ADR-0160): Ctrl+Shift+D turns the last delay used on, Ctrl+Shift+O
-turns it off, Ctrl+Shift+I and Ctrl+Shift+N raise and lower it to the
-next built-in preset, Ctrl+Shift+A applies the next of the user's
+turns it off, Ctrl+Shift+I and Ctrl+Shift+J raise and lower it to the
+next built-in preset (it was Ctrl+Shift+N, which opens the notifications;
+the owner changed it on 2026-12-22, ADR-0314), Ctrl+Shift+A applies the next of the user's
 presets (the built-in ones when there are none), Ctrl+Shift+E asks for
 emergency protection and Ctrl+Shift+G returns to live (Cmd on macOS).
 A lowering is never confirmed for the user: when the controller asks,

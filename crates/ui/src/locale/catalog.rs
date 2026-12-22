@@ -904,6 +904,8 @@ keys! {
     SystemNoticeLowSpaceBody = "notifications.system.low_space_body",
     /// The General page's Notifications section header.
     GeneralNotifications = "settings.general.notifications",
+    /// The Hotkeys page refuses `{keys}`: they open the notifications.
+    HotkeyOpensNotifications = "settings.hotkeys.opens_notifications",
     /// The switch of system notifications.
     GeneralSystemNotices = "settings.general.system_notices",
     /// Its accessible name.

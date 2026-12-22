@@ -57,6 +57,7 @@ fn refusal_text(refusal: &Refusal, keys: &str, language: Language) -> String {
             language,
             &[("keys", keys), ("name", name)],
         ),
+        Refusal::Notifications => refusal.sentence(keys, language),
         Refusal::Unreadable
         | Refusal::ControlKey
         | Refusal::NeedsModifier

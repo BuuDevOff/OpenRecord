@@ -9,6 +9,11 @@ use gpui::{
     VisualTestContext, Window,
 };
 
+use openrecord_application::ports::instant_delay::{
+    DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl,
+};
+use openrecord_domain::stream::delay::StreamDelay;
+
 use super::{Shell, Tab};
 use crate::services::UiServices;
 use crate::theme::ThemeSettings;
@@ -104,6 +109,58 @@ fn assert_shift_tab_walks_back(cx: &mut VisualTestContext, stops: &[FocusHandle]
             stops.len()
         );
     }
+}
+
+/// An Instant Delay that is on and counts the commands it is sent.
+struct CountingDelay(std::sync::Mutex<Vec<DelayCommand>>);
+
+impl InstantDelayControl for CountingDelay {
+    fn readout(&self) -> DelayReadout {
+        let mut readout = DelayReadout::OFF;
+        readout.target = StreamDelay::from_seconds(30).expect("a delay");
+        readout
+    }
+
+    fn command(&self, command: DelayCommand, _: bool) -> Result<(), DelayCommandError> {
+        self.0.lock().unwrap().push(command);
+        Ok(())
+    }
+}
+
+#[test]
+fn the_notifications_open_in_production_without_lowering_the_delay() {
+    let delay = std::sync::Arc::new(CountingDelay(std::sync::Mutex::default()));
+    let (mut cx, shell) = open_with(UiServices {
+        instant_delay: Some(std::sync::Arc::clone(&delay) as _),
+        ..UiServices::in_memory()
+    });
+    let open = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| shell.notifications.read(cx).is_open())
+    };
+    // The shell opens on Production, which has the focus.
+    assert_eq!(shell.read_with(&cx, |shell, _| shell.tab), Tab::Production);
+    press(&mut cx, crate::native::notifications::SHORTCUT);
+    assert!(open(&mut cx), "the notifications opened");
+    assert_eq!(*delay.0.lock().unwrap(), [], "and the delay stayed");
+    press(&mut cx, "escape");
+    assert!(!open(&mut cx));
+
+    // The keys that lower the delay now do only that.
+    press(
+        &mut cx,
+        if cfg!(target_os = "macos") {
+            "cmd-shift-j"
+        } else {
+            "ctrl-shift-j"
+        },
+    );
+    assert!(!open(&mut cx));
+    assert_eq!(
+        *delay.0.lock().unwrap(),
+        [DelayCommand::Target(
+            StreamDelay::from_seconds(15).expect("a delay")
+        )]
+    );
 }
 
 #[test]
