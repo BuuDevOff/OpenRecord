@@ -324,7 +324,13 @@ impl AppAudio {
     ///
     /// Why the recording has no sound.
     pub fn recording_audio(&self, wait: Duration) -> Result<RecordingAudio, NoSound> {
-        self.audio(wait, false).map(|program| program.audio)
+        let program = self.audio(wait, false)?;
+        program
+            .audio
+            .plan
+            .validate()
+            .map_err(|_| NoSound::Routing)?;
+        Ok(program.audio)
     }
 
     /// The audio of a program pipeline Record does not run on (ADR-0075):
@@ -360,7 +366,13 @@ impl AppAudio {
     pub fn shared_audio(&self, wait: Duration) -> Result<ProgramAudio, NoSound> {
         // A routing with no streamed mix still records its tracks: Go
         // Live then streams without sound, as from a program of its own.
-        self.audio(wait, true)
+        let program = self.audio(wait, true)?;
+        program
+            .audio
+            .plan
+            .validate()
+            .map_err(|_| NoSound::Routing)?;
+        Ok(program)
     }
 
     fn audio(&self, wait: Duration, stream: bool) -> Result<ProgramAudio, NoSound> {
@@ -382,7 +394,9 @@ impl AppAudio {
         } else {
             None
         };
-        plan.validate().map_err(|_| NoSound::Routing)?;
+        // Validated by each caller on the tracks it keeps: a recorded
+        // track the encoder refuses (ADR-0138) must not take the sound
+        // of a program that only streams.
         Ok(ProgramAudio {
             audio: RecordingAudio {
                 plan,

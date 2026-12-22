@@ -1376,3 +1376,54 @@ fn a_fragmented_mp4_only_launch_never_writes_under_another_extension() {
     // What a failed launch created is removed again.
     assert_eq!(files_in(&scratch.0), Vec::<String>::new());
 }
+
+/// A recorded track the AAC encoder refuses (7.1, ADR-0138) takes the
+/// sound of Record, alone or on the program it shares with Go Live, but
+/// not of a program that only streams the Master mix.
+#[test]
+fn a_recorded_track_the_encoder_refuses_leaves_go_live_alone_its_sound() {
+    use openrecord_application::ports::audio_engine::TapId;
+    use openrecord_application::services::audio_routing::EditOutcome;
+    use openrecord_domain::audio_routing::RoutingIssue;
+    use openrecord_media_core::ChannelLayout;
+
+    let scratch = Scratch::new("seven-one");
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let backend = devices();
+    let routing = saved_routing(&scratch.0);
+    let document = routing.document();
+    let (track, master) = (document.tracks[1].id, document.master().unwrap().id);
+    assert_eq!(
+        routing
+            .set_track_layout(track, ChannelLayout::SevenPointOne)
+            .unwrap(),
+        EditOutcome::Applied
+    );
+    assert!(matches!(
+        routing.recording_issues().as_slice(),
+        [RoutingIssue::LayoutNotEncodable { .. }]
+    ));
+    // The plans are checked before any encoder opens: no encoder is
+    // needed to see the refusal.
+    let audio = AppAudio::start(
+        engine_parts(&backend, &clock),
+        Some(routing),
+        AudioEncoders {
+            port: Arc::new(AudioCodecRegistry::new()),
+            aac: Some(BackendId::new("test.no-such-encoder")),
+        },
+    );
+    assert_eq!(
+        audio.recording_audio(AUDIO_WAIT).err(),
+        Some(NoSound::Routing)
+    );
+    assert_eq!(audio.shared_audio(AUDIO_WAIT).err(), Some(NoSound::Routing));
+    let program = audio
+        .program_audio(AUDIO_WAIT)
+        .expect("Go Live alone keeps the Master mix");
+    let tracks = &program.audio.plan.tracks;
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].tap, TapId::Bus(master));
+    assert_eq!(tracks[0].encoder.channels, 2);
+    assert!(audio.stop(), "the engine ran");
+}
