@@ -817,3 +817,34 @@ fn the_monitor_output_plays_the_monitoring_bus_on_the_routing_device_or_the_defa
         })
     );
 }
+
+#[test]
+fn only_the_risks_the_monitor_bus_hears_would_feed_back() {
+    let devices = devices();
+    let headset =
+        resolve_monitor_output(&devices, &device(AudioFlow::Render, "headset"), None).unwrap();
+    let mut plan = plan();
+    let risks = feedback_risks(&devices, &plan.sources, &headset).unwrap();
+    assert_eq!(risks.len(), 1);
+    // The headset microphone goes straight into the Monitor bus.
+    let graph = plan.graph.clone().unwrap();
+    assert_eq!(feedback_reaching(&graph, MONITOR, &risks), risks);
+    // Muted there, it is heard no more, though it still reaches Master.
+    guard_monitoring(&devices, &mut plan, MONITOR, &headset).unwrap();
+    let guarded = plan.graph.clone().unwrap();
+    assert_eq!(feedback_reaching(&guarded, MONITOR, &risks), Vec::new());
+
+    // On the speakers, Desktop Audio and the laptop microphone are risks
+    // but reach Master only: nothing the Monitor bus hears.
+    let speakers =
+        resolve_monitor_output(&devices, &device(AudioFlow::Render, "speakers"), None).unwrap();
+    let risks = feedback_risks(&devices, &plan.sources, &speakers).unwrap();
+    assert_eq!(risks.len(), 2);
+    assert_eq!(feedback_reaching(&graph, MONITOR, &risks), Vec::new());
+    // Master into the Monitor bus: both are heard through it.
+    let mut through_master = graph.clone();
+    through_master
+        .connections
+        .push(post(NodeKey::Bus(MASTER), NodeKey::Bus(MONITOR)));
+    assert_eq!(feedback_reaching(&through_master, MONITOR, &risks), risks);
+}

@@ -1,9 +1,12 @@
 //! Monitoring latency of the running engine (ADR-0113).
 //!
-//! The engine has no playback output yet: the output term is the buffer
-//! the monitor device would use, as checked by
+//! The output term is the monitor device's buffer, as checked by
 //! [`resolve_monitor_output`](openrecord_application::services::audio_plan::monitoring::resolve_monitor_output).
-//! Everything else comes from what the engine runs.
+//! A [`MonitorOutput`](crate::MonitorOutput) (ADR-0199) adds the priming
+//! of its ring,
+//! [`MonitorOutputRequest::ring_latency`](openrecord_application::ports::audio_engine::MonitorOutputRequest::ring_latency),
+//! which is not counted here. Everything else comes from what the
+//! engine runs.
 
 use std::collections::HashMap;
 use std::time::Duration;

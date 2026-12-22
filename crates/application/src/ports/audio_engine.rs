@@ -1112,6 +1112,10 @@ pub enum AudioEngineError {
     /// The engine has stopped.
     #[error("audio engine stopped")]
     Stopped,
+    /// A monitor output would feed back: a source its bus hears records
+    /// the device it would play on (ADR-0199). Names each source and why.
+    #[error("the monitor would feed back: {0}")]
+    Feedback(String),
     /// A device error.
     #[error(transparent)]
     Device(#[from] AudioDeviceError),

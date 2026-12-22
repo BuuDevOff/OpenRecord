@@ -14,13 +14,17 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use openrecord_application::ports::audio::{
-    AudioDeviceError, AudioEndpointId, AudioFlow, AudioOutputSource, AudioRenderHandle,
-    RenderBuffer, RenderFormat, StreamEnd, StreamFormat,
+    AudioDeviceError, AudioEndpointId, AudioEndpointInfo, AudioFlow, AudioOutputSource,
+    AudioRenderHandle, RenderBuffer, RenderFormat, StreamEnd, StreamFormat,
 };
 use openrecord_application::ports::audio_engine::{
     AudioEngineError, MonitorOutputHandle, MonitorOutputMetrics, MonitorOutputRequest, TapId,
     ENGINE_BLOCK_FRAMES, ENGINE_SAMPLE_RATE,
 };
+use openrecord_application::services::audio_plan::monitoring::{
+    feedback_reaching, feedback_risks, MonitorOutput as ResolvedMonitor,
+};
+use openrecord_domain::audio_routing::BusId;
 use tracing::info;
 
 use super::{AudioEngine, Inner};
@@ -232,22 +236,59 @@ fn ring_blocks(request: &MonitorOutputRequest) -> usize {
 }
 
 impl AudioEngine {
+    /// Refuse to play `bus` on `endpoint` when a source of the running
+    /// plan records that device (its loopback, or a microphone of the
+    /// same physical device) and reaches the bus through unmuted
+    /// connections ([`feedback_reaching`]).
+    fn refuse_feedback(
+        &self,
+        bus: BusId,
+        endpoint: &AudioEndpointInfo,
+    ) -> Result<(), AudioEngineError> {
+        let backend = self.inner.backend.as_ref();
+        let output = ResolvedMonitor {
+            endpoint: endpoint.clone(),
+            matched_by_name: false,
+            buffer: None,
+            physical_device: backend
+                .endpoint_details(&endpoint.id)
+                .ok()
+                .and_then(|details| details.physical_device),
+        };
+        let (sources, graph) = {
+            let core = self.inner.core();
+            (core.source_plans(), core.graph_plan().clone())
+        };
+        let risks = feedback_risks(backend, &sources, &output)?;
+        let reaching = feedback_reaching(&graph, bus, &risks);
+        if reaching.is_empty() {
+            return Ok(());
+        }
+        let reasons: Vec<String> = reaching.iter().map(ToString::to_string).collect();
+        Err(AudioEngineError::Feedback(reasons.join("; ")))
+    }
+
     /// Play the bus `request.bus` on the render device `request.device`
     /// (ADR-0199). The device stream takes the engine's format (48 kHz,
     /// the bus's channels); the platform converts it to the device's.
     ///
     /// The device is resolved now: a default selector plays on the
     /// current default device, and the owner opens a new output when the
-    /// default changes or [`MonitorOutput::has_ended`]. What feeds back
-    /// into this device is the plan's business
-    /// ([`guard_monitoring`](openrecord_application::services::audio_plan::monitoring::guard_monitoring)).
+    /// default changes or [`MonitorOutput::has_ended`]. A device that a
+    /// source the bus hears records is refused: the owner first mutes
+    /// those feeds with
+    /// [`guard_monitoring`](openrecord_application::services::audio_plan::monitoring::guard_monitoring).
+    /// Only the plan running now is checked; the owner guards every plan
+    /// it applies while the output plays (ADR-0113).
     ///
     /// # Errors
     ///
     /// [`AudioEngineError::UnknownTap`] for a bus not in the mix,
     /// [`AudioEngineError::TooManyTaps`] when every tap slot is taken,
     /// [`AudioEngineError::Device`] when the device does not resolve to
-    /// a render endpoint, cannot be opened, or opens in another format.
+    /// a render endpoint, cannot be opened, or opens in another format;
+    /// [`AudioEngineError::Feedback`] when the bus hears a source that
+    /// records the device.
     pub fn open_monitor(
         &self,
         request: &MonitorOutputRequest,
@@ -260,6 +301,7 @@ impl AudioEngine {
             }
             .into());
         }
+        self.refuse_feedback(request.bus, &resolved.info)?;
         let endpoint = resolved.info.id;
         let tap = self
             .inner
@@ -308,7 +350,6 @@ impl AudioEngine {
 #[cfg(test)]
 mod tests {
     use openrecord_application::ports::audio::EndpointSelector;
-    use openrecord_domain::audio_routing::BusId;
 
     use super::*;
 

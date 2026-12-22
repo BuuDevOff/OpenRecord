@@ -285,6 +285,46 @@ pub fn feedback_risks(
     Ok(risks)
 }
 
+/// The risks of `risks` whose source reaches the bus `monitor` of
+/// `graph` through unmuted connections: what would feed back if the bus
+/// played on their device now. Muted faders are not looked at, so a
+/// source behind one counts (ADR-0199).
+#[must_use]
+pub fn feedback_reaching(
+    graph: &GraphPlan,
+    monitor: BusId,
+    risks: &[FeedbackRisk],
+) -> Vec<FeedbackRisk> {
+    let target = NodeKey::Bus(monitor);
+    let mut outgoing: HashMap<NodeKey, Vec<NodeKey>> = HashMap::new();
+    for connection in graph.connections.iter().filter(|c| !c.muted) {
+        outgoing
+            .entry(connection.from)
+            .or_default()
+            .push(connection.to);
+    }
+    risks
+        .iter()
+        .filter(|risk| {
+            let start = NodeKey::Input(risk.source);
+            let mut seen = HashSet::from([start]);
+            let mut queue = VecDeque::from([start]);
+            while let Some(node) = queue.pop_front() {
+                if node == target {
+                    return true;
+                }
+                for next in outgoing.get(&node).into_iter().flatten() {
+                    if seen.insert(*next) {
+                        queue.push_back(*next);
+                    }
+                }
+            }
+            false
+        })
+        .cloned()
+        .collect()
+}
+
 /// A connection into the Monitor bus muted because it carries a source
 /// that would feed back.
 #[derive(Debug, Clone, PartialEq, Eq)]

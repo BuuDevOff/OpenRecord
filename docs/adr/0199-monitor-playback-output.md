@@ -93,10 +93,18 @@ bus on a render device:
   thread by a `MonitorSource` instead of the tap pump;
 - the stream is opened at 48 kHz with the bus's channels; a stream that
   opens in another format is refused;
+- a device that a source of the running plan records (its loopback, or
+  a microphone of the same physical device, ADR-0113) is refused with
+  `AudioEngineError::Feedback` when that source reaches the bus through
+  unmuted connections (`feedback_reaching`); the owner mutes those
+  feeds with `guard_monitoring` first. Only the plan running at open is
+  checked: the owner guards every plan it applies while the output
+  plays;
 - the returned `MonitorOutput` stops the stream and closes the tap when
   it is closed or dropped; it reports `has_ended` when the device is
   lost, and its owner opens a new output (a default selector is
-  resolved again then).
+  resolved again then). It must be dropped before the engine: shutting
+  the engine down does not stop it (its stream then plays silence).
 
 The mixer runs on the media clock and the device on its own, so the
 ring is kept near a target fill:
@@ -111,7 +119,8 @@ ring is kept near a target fill:
 The defaults are 960 frames of priming (20 ms) and 2 400 of slack
 (50 ms). The ring holds the target, the slack and three blocks. The
 output's delay is the priming plus the device's buffer; ADR-0113's
-latency report counts the device's buffer only, the priming is
+latency report (`AudioEngine::monitor_latencies`) counts the device's
+buffer only and so understates it by the priming,
 `MonitorOutputRequest::ring_latency`.
 
 ### 4. The monitoring device
@@ -159,8 +168,9 @@ the Monitor bus.
   underruns, priming, skips and overflows counted; the stream stopped
   and the tap freed on close and on drop; a lost device ending the
   output; refusals that leave no tap; feedback checked against the
-  chosen device. A counting allocator shows the mixer and the render
-  path allocate nothing.
+  chosen device, and a device that the bus hears recorded refused until
+  the guard mutes the feed. A counting allocator shows the mixer and the
+  render path allocate nothing.
 - Over a long session the two clocks drift: at 100 ppm the ring gains
   or loses a block about every 100 s, which the output absorbs with a
   skip or a priming gap (an audible glitch on the monitor only).

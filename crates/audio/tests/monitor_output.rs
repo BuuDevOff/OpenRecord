@@ -386,3 +386,44 @@ fn feedback_is_checked_against_the_chosen_monitoring_device() {
     let muted = guard_monitoring(&rig.backend, &mut open, bus, &resolved).unwrap();
     assert_eq!(muted, Vec::new());
 }
+
+#[test]
+fn a_device_that_the_monitor_bus_hears_recorded_is_refused_until_the_guard_mutes_it() {
+    // Master into the Monitor bus: desktop audio, the loopback of the
+    // default device "a", reaches it with no monitor mode set.
+    let mut document = document(PHONES);
+    let bus = monitor_bus(&document);
+    let master = NodeRef::Bus(document.master().unwrap().id);
+    document
+        .connect_command(master, NodeRef::Bus(bus), TapPoint::PostFader)
+        .apply(&mut document)
+        .unwrap();
+    validate(&document).unwrap();
+    let rig = rig(&document);
+    let taps = rig.engine.metrics().taps.len();
+    let default = MonitorOutputRequest::new(bus, EndpointSelector::Default(AudioFlow::Render));
+    let refused = rig.engine.open_monitor(&default).unwrap_err();
+    let AudioEngineError::Feedback(reason) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(reason.contains("Desktop Audio"), "{reason}");
+    assert_eq!(rig.engine.metrics().taps.len(), taps);
+    assert!(rig.backend.renders().is_empty());
+
+    // The headphones are recorded by nothing: accepted as is.
+    drop(
+        rig.engine
+            .open_monitor(&MonitorOutputRequest::new(bus, render_device(PHONES)))
+            .unwrap(),
+    );
+
+    // Guarded for "a", the plan mutes Master into the Monitor bus, and
+    // the output opens there.
+    let resolved = resolve_monitor_output(&rig.backend, &default.device, None).unwrap();
+    let mut guarded = plan(&document);
+    let muted = guard_monitoring(&rig.backend, &mut guarded, bus, &resolved).unwrap();
+    assert_eq!(muted.len(), 1);
+    rig.engine.apply(guarded).unwrap();
+    let output = rig.engine.open_monitor(&default).unwrap();
+    assert_eq!(output.endpoint().as_str(), "a");
+}
