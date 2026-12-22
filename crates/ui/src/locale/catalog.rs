@@ -1920,6 +1920,46 @@ keys! {
     DelayFolderUseDefault = "settings.delay.folder.use_default",
     /// No folder can be chosen in this build.
     DelayFolderUnavailable = "settings.delay.folder.unavailable",
+    /// The section of the delay of each channel (ADR-0282).
+    DelayPlanSection = "settings.delay.plan.section",
+    /// What Competitive Protection does.
+    DelayPlanHelp = "settings.delay.plan.help",
+    /// The title of the choice between one delay and one each.
+    DelayPlanModeTitle = "settings.delay.plan.mode.title",
+    /// One delay for every channel.
+    DelayPlanModeAll = "settings.delay.plan.mode.all",
+    /// A delay of each channel's own.
+    DelayPlanModeEach = "settings.delay.plan.mode.each",
+    /// The minimum's field.
+    DelayPlanMinimumLabel = "settings.delay.plan.minimum.label",
+    /// Under the minimum's field.
+    DelayPlanMinimumHelp = "settings.delay.plan.minimum.help",
+    /// A public channel, in words.
+    DelayPlanPublic = "settings.delay.plan.public",
+    /// A custom server, in words.
+    DelayPlanExempt = "settings.delay.plan.exempt",
+    /// A channel's delay field; `{name}` is the channel.
+    DelayPlanChannelLabel = "settings.delay.plan.channel.label",
+    /// The accessible name of a channel's switch; `{name}` is the channel.
+    DelayPlanAllowBelow = "settings.delay.plan.allow_below",
+    /// The words next to that switch.
+    DelayPlanAllowBelowShort = "settings.delay.plan.allow_below_short",
+    /// A public channel below the minimum; `{name}`, `{seconds}`,
+    /// `{minimum}`.
+    DelayPlanBelowMinimum = "settings.delay.plan.below_minimum",
+    /// A public channel raised to the minimum; `{name}`, `{minimum}`.
+    DelayPlanRaised = "settings.delay.plan.raised",
+    /// No channel to list.
+    DelayPlanNoChannels = "settings.delay.plan.no_channels",
+    /// The plan could not be read; `{reason}` is the port's.
+    DelayPlanNotRead = "settings.delay.plan.not_read",
+    /// The plan could not be saved; `{reason}` is the port's.
+    DelayPlanNotSaved = "settings.delay.plan.not_saved",
+    /// The plan holds as many channels as it keeps.
+    DelayPlanTooMany = "settings.delay.plan.too_many",
+    /// The question before a change with a large drop; `{name}` is the
+    /// channel, `{seconds}` the delay it would play.
+    DelayPlanQuestion = "settings.delay.plan.question",
     /// The quick control with no delay (ADR-0236).
     DelayQuickOff = "production.delay.off",
     /// A `{delay}` set before the stream goes live.
@@ -1982,6 +2022,11 @@ keys! {
     DelayQuickRefused = "production.delay.refused",
     /// The last delay shortcut with no delay used yet.
     DelayQuickNoDelay = "production.delay.no_delay",
+    /// Public channels below the minimum, in the quick control's menu;
+    /// `{count}` (ADR-0282).
+    DelayQuickBelowMinimum = "production.delay.below_minimum",
+    /// Channels suspended rather than sent anything early; `{count}`.
+    DelayQuickChannelsSuspended = "production.delay.channels_suspended",
 
     // The window's frame: the title bar and the Marketplace tab.
     /// The title bar's badge of the release stage, in small letters.

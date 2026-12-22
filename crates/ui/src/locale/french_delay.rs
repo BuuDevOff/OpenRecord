@@ -20,7 +20,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DelayAppliesAtGoLive,
-        "Le délai enregistré ici s’applique dès le prochain passage en direct, à toutes les chaînes, et ne change pas pendant la diffusion.",
+        "Les délais enregistrés ici s’appliquent dès le prochain passage en direct et ne changent pas pendant la diffusion.",
     ),
     (Key::DelayReading, "Lecture du délai enregistré…"),
     // The delay.
@@ -125,4 +125,60 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayFolderChoose, "Choisir un dossier"),
     (Key::DelayFolderUseDefault, "Dossier par défaut"),
     (Key::DelayFolderUnavailable, "Le choix d’un dossier pour le délai n’est pas disponible dans cette version."),
+    // Le délai de chaque chaîne et la protection compétitive (ADR-0282).
+    (Key::DelayPlanSection, "Chaînes"),
+    (
+        Key::DelayPlanHelp,
+        "La protection compétitive garde les chaînes publiques au moins au minimum de retard. Un serveur personnalisé peut rester à 0.",
+    ),
+    (Key::DelayPlanModeTitle, "Délai des chaînes"),
+    (Key::DelayPlanModeAll, "Un délai pour toutes"),
+    (Key::DelayPlanModeEach, "Un délai par chaîne"),
+    (
+        Key::DelayPlanMinimumLabel,
+        "Minimum de la protection compétitive en secondes",
+    ),
+    (
+        Key::DelayPlanMinimumHelp,
+        "Secondes entières, de 0 à 1200. 0 la désactive.",
+    ),
+    (
+        Key::DelayPlanPublic,
+        "Publique\u{a0}: la protection compétitive s’applique.",
+    ),
+    (
+        Key::DelayPlanExempt,
+        "Serveur personnalisé\u{a0}: peut rester à 0.",
+    ),
+    (Key::DelayPlanChannelLabel, "Délai de {name} en secondes"),
+    (Key::DelayPlanAllowBelow, "Autoriser {name} sous le minimum"),
+    (Key::DelayPlanAllowBelowShort, "Autoriser sous le minimum"),
+    (
+        Key::DelayPlanBelowMinimum,
+        "Attention\u{a0}: {name} diffuse à {seconds}\u{a0}s, sous le minimum de la protection compétitive de {minimum}\u{a0}s.",
+    ),
+    (
+        Key::DelayPlanRaised,
+        "{name} diffuse à {minimum}\u{a0}s\u{a0}: la protection compétitive l’a relevée au minimum.",
+    ),
+    (
+        Key::DelayPlanNoChannels,
+        "Aucune chaîne pour l’instant. Ajoutez-en une dans Paramètres, Destinations, pour lui donner son propre délai.",
+    ),
+    (
+        Key::DelayPlanNotRead,
+        "Impossible de lire le délai de chaque chaîne\u{a0}: {reason}.",
+    ),
+    (
+        Key::DelayPlanNotSaved,
+        "Impossible d’enregistrer le délai de chaque chaîne\u{a0}: {reason}.",
+    ),
+    (
+        Key::DelayPlanTooMany,
+        "Les délais de 64\u{a0}chaînes au plus sont conservés.",
+    ),
+    (
+        Key::DelayPlanQuestion,
+        "Enregistrer ce changement\u{a0}? {name} serait diffusé à {seconds}\u{a0}s, une forte baisse de la protection.",
+    ),
 ];

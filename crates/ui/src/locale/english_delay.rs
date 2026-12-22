@@ -22,7 +22,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DelayAppliesAtGoLive,
-        "The delay saved here applies from the next Go Live, to every channel, and stays the same while the stream runs.",
+        "The delays saved here apply from the next Go Live and stay the same while the stream runs.",
     ),
     (Key::DelayReading, "Reading the saved delay…"),
     // The delay.
@@ -121,4 +121,57 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayFolderChoose, "Choose folder"),
     (Key::DelayFolderUseDefault, "Use default"),
     (Key::DelayFolderUnavailable, "Choosing a folder for the delay is not available in this build."),
+    // The delay of each channel and Competitive Protection (ADR-0282).
+    (Key::DelayPlanSection, "Channels"),
+    (
+        Key::DelayPlanHelp,
+        "Competitive Protection keeps public channels at least the minimum behind. A custom server may stay at 0.",
+    ),
+    (Key::DelayPlanModeTitle, "Delay of the channels"),
+    (Key::DelayPlanModeAll, "One delay for all"),
+    (Key::DelayPlanModeEach, "One delay each"),
+    (
+        Key::DelayPlanMinimumLabel,
+        "Competitive Protection minimum in seconds",
+    ),
+    (
+        Key::DelayPlanMinimumHelp,
+        "Whole seconds, from 0 to 1200. 0 turns it off.",
+    ),
+    (
+        Key::DelayPlanPublic,
+        "Public: Competitive Protection applies.",
+    ),
+    (Key::DelayPlanExempt, "Custom server: may stay at 0."),
+    (Key::DelayPlanChannelLabel, "Delay of {name} in seconds"),
+    (Key::DelayPlanAllowBelow, "Allow {name} below the minimum"),
+    (Key::DelayPlanAllowBelowShort, "Allow below the minimum"),
+    (
+        Key::DelayPlanBelowMinimum,
+        "Warning: {name} plays {seconds} s, below the Competitive Protection minimum of {minimum} s.",
+    ),
+    (
+        Key::DelayPlanRaised,
+        "{name} plays {minimum} s: Competitive Protection raised it to the minimum.",
+    ),
+    (
+        Key::DelayPlanNoChannels,
+        "No channel yet. Add one in Settings, Destinations, to give it its own delay.",
+    ),
+    (
+        Key::DelayPlanNotRead,
+        "Could not read the delay of each channel: {reason}.",
+    ),
+    (
+        Key::DelayPlanNotSaved,
+        "Could not save the delay of each channel: {reason}.",
+    ),
+    (
+        Key::DelayPlanTooMany,
+        "The delays of 64 channels at most are kept.",
+    ),
+    (
+        Key::DelayPlanQuestion,
+        "Save this change? {name} would play {seconds} s, a large drop in protection.",
+    ),
 ];

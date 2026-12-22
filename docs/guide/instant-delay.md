@@ -8,18 +8,19 @@ Instant Delay holds your stream back by a delay you choose, from 0 to
 positions or voice) and live productions.
 
 > **What the app does today.** The delay you set before going live
-> applies from the next Go Live, to every channel, and stays the same
-> while the stream runs, with a leak guard in front of every channel.
+> applies from the next Go Live, to every channel or to each its own, and
+> stays the same while the stream runs, with a leak guard in front of
+> every channel.
 > Changing the delay while live, returning to live, filler while the
-> delay builds up, per-destination delays and sources kept live are
+> delay builds up and sources kept live are
 > built and tested but not connected to Go Live yet. Each section below says which is which. The roadmap is
 > section 17 of [`TASK.md`](../../TASK.md); the design is
 > [`docs/architecture/instant-delay.md`](../architecture/instant-delay.md).
 
 ## Settings > Instant Delay
 
-The page says "The delay saved here applies from the next Go Live, to
-every channel, and stays the same while the stream runs." It keeps:
+The page says "The delays saved here apply from the next Go Live and stay
+the same while the stream runs." It keeps:
 
 - **The delay**, in whole seconds from 0 to 1200, or in minutes and
   seconds from 00:00 to 20:00 (choose the unit under "Show delays in";
@@ -34,6 +35,13 @@ every channel, and stays the same while the stream runs." It keeps:
   lowering of less than 10 s never asks.
 - **Your presets**: up to 16, each a name of 1 to 32 characters (one
   line, unique ignoring case) and a delay within the same limits.
+- **Channels**: one delay for all (the one above) or one each, typed in
+  seconds and saved with Enter. **Competitive Protection minimum** keeps
+  every public channel at least that far behind; a custom server may stay
+  at 0. A switch per public channel allows it below the minimum, and the
+  page then warns about it in words. A change that lowers a channel's
+  delay a lot asks first. While each channel has its own delay, the quick
+  control does not set one for all and says why.
 - **Delay file folder**: while a delay runs, the stream waits in a file
   in this folder. The default is Open Record's cache folder; **Choose
   folder** picks another one (for example on a larger drive) and **Use
@@ -49,7 +57,8 @@ delay in words, with an icon as well as a colour: for example **Delay
 off**, **Ready, 30 s**, **Building, 45 s left**, **Protected, 90 s**,
 **Degraded** or **Not protected**. A delay that is only asked for never
 reads as protected. Pressing it opens a menu with the delay now and
-where it goes, the built-in **Presets** and yours, **Return to live** and
+where it goes, how many public channels play below the minimum and how
+many were suspended, the built-in **Presets** and yours, **Return to live** and
 **Emergency protection**.
 
 Before you go live, choosing a preset there sets the delay for the next
@@ -104,8 +113,7 @@ local server.
   is not shown, but everything after it reaches viewers with the new,
   shorter delay.
 - **Destinations at 0.** A destination you keep at 0 (for example a
-  private server) gets everything live. In this build every channel gets
-  the same delay.
+  private server) gets everything live.
 - **The platform's own latency.** Network, ingest, transcoding and
   player buffers come on top of the delay and are outside Open Record:
   viewers are usually further behind than the delay, never less, but
@@ -130,9 +138,6 @@ acts on a stream in this build.
   destination would play, in this order: the delayed content if it is
   still valid, an allowed flashback, the emergency slate, and only then
   be suspended.
-- **Per-destination delays** and **Competitive Protection** (a minimum
-  delay for public destinations, with a warning for each one left below
-  it).
 - **Sources kept live.** A microphone, music or alerts kept live while
   the rest is delayed, chosen as inputs or as a bus, after a privacy
   warning that lists every input heard without the delay, microphones

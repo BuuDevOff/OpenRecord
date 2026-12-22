@@ -37,7 +37,7 @@ use gpui::{
     Task, Toggled, Window,
 };
 use openrecord_application::ports::instant_delay::{
-    DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl,
+    DelayCommand, DelayCommandError, DelayReadout, DestinationDelayReadout, InstantDelayControl,
 };
 use openrecord_application::ports::preferences::DelayPreferences;
 use openrecord_domain::stream::delay::state::{OutputState, ProtectionState, StorageHealth};
@@ -287,6 +287,28 @@ pub(super) fn shown(readout: &DelayReadout, unit: DelayUnit, language: Language)
     }
 }
 
+/// What the menu says of the stream's destinations (ADR-0282): how many
+/// public ones play below the Competitive Protection minimum, and how many
+/// were suspended rather than sent anything early. Nothing when neither.
+pub(super) fn destination_notes(
+    destinations: &[DestinationDelayReadout],
+    language: Language,
+) -> Vec<String> {
+    let count = |keep: fn(&DestinationDelayReadout) -> bool| {
+        destinations.iter().filter(|readout| keep(readout)).count()
+    };
+    let below = count(|readout| readout.below_minimum.is_some());
+    let suspended = count(|readout| readout.output == OutputState::Failed);
+    [
+        (below, Key::DelayQuickBelowMinimum),
+        (suspended, Key::DelayQuickChannelsSuspended),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, key)| fill(key, language, &[("count", &count.to_string())]))
+    .collect()
+}
+
 /// An entry of the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Entry {
@@ -316,6 +338,8 @@ fn entry_shortcut(entry: Entry) -> Option<Shortcut> {
 pub(super) struct QuickDelay {
     service: Option<Arc<dyn InstantDelayControl>>,
     readout: DelayReadout,
+    /// What each destination of the running stream plays.
+    destinations: Vec<DestinationDelayReadout>,
     /// The saved settings: the unit, the user's presets, the target.
     settings: DelayPreferences,
     /// The last delay other than off, for the shortcut that turns it on.
@@ -358,6 +382,9 @@ impl QuickDelay {
             readout: service
                 .as_ref()
                 .map_or(DelayReadout::OFF, |service| service.readout()),
+            destinations: service
+                .as_ref()
+                .map_or_else(Vec::new, |service| service.destinations()),
             service,
             settings: DelayPreferences::default(),
             last: StreamDelay::OFF,
@@ -443,9 +470,11 @@ impl QuickDelay {
             return;
         };
         let readout = service.readout();
-        if readout != self.readout {
+        let destinations = service.destinations();
+        if readout != self.readout || destinations != self.destinations {
             self.remember(readout.target);
             self.readout = readout;
+            self.destinations = destinations;
             cx.notify();
         }
     }
@@ -777,6 +806,16 @@ impl QuickDelay {
             ))
             .child(menu_section(shown.words.clone(), palette))
             .child(menu_caption(shown.detail.clone(), palette));
+        for (index, said) in destination_notes(&self.destinations, language)
+            .into_iter()
+            .enumerate()
+        {
+            panel = panel.child(
+                menu_caption(said, palette)
+                    .id(("delay-destinations", index))
+                    .role(Role::Alert),
+            );
+        }
         if let Some(command) = self.question {
             let to = match command {
                 DelayCommand::Target(delay) => delay,

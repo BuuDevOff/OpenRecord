@@ -742,3 +742,37 @@ fn a_preset_saved_in_settings_is_applied_without_opening_the_menu() {
     let unit = control(&view, &mut cx).read_with(&cx, |control, _| control.settings.unit);
     assert_eq!(unit, DelayUnit::MinutesSeconds);
 }
+
+#[test]
+fn the_menu_counts_public_channels_below_the_minimum_and_suspended_ones_in_words() {
+    use openrecord_application::ports::instant_delay::DestinationDelayReadout;
+    use openrecord_domain::ids::DestinationId;
+
+    let one = |id, output, below_minimum| DestinationDelayReadout {
+        destination: DestinationId::from_raw(id),
+        target: seconds(30),
+        current: Duration::ZERO,
+        output,
+        below_minimum,
+    };
+    assert_eq!(
+        destination_notes(&[one(1, OutputState::Delayed, None)], Language::English),
+        Vec::<String>::new()
+    );
+    let destinations = [
+        one(1, OutputState::Delayed, Some(seconds(120))),
+        one(2, OutputState::Failed, Some(seconds(120))),
+        one(3, OutputState::Disabled, None),
+    ];
+    assert_eq!(
+        destination_notes(&destinations, Language::English),
+        [
+            "Public channels below the Competitive Protection minimum: 2.",
+            "Channels suspended rather than sent anything early: 1.",
+        ]
+    );
+    assert_eq!(
+        destination_notes(&destinations, Language::French)[1],
+        "Chaînes suspendues plutôt que de rien envoyer trop tôt\u{a0}: 1."
+    );
+}

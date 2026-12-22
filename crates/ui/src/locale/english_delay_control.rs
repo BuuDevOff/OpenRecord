@@ -60,4 +60,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::DelayQuickNoDelay,
         "Choose a delay first: none was used yet.",
     ),
+    (
+        Key::DelayQuickBelowMinimum,
+        "Public channels below the Competitive Protection minimum: {count}.",
+    ),
+    (
+        Key::DelayQuickChannelsSuspended,
+        "Channels suspended rather than sent anything early: {count}.",
+    ),
 ];

@@ -3,7 +3,8 @@
 //! in sync, with a slider by the second and steps of one second; the
 //! unit delays are shown in; the user's presets; and whether a large
 //! drop in protection asks first; and the folder of the ring file, with
-//! the free space on its drive (17.3e, ADR-0242).
+//! the free space on its drive (17.3e, ADR-0242); and the delay of each
+//! channel with Competitive Protection (17.8, ADR-0282).
 //!
 //! The settings come from the preferences port and are saved through it,
 //! on the background executor. The delay is a draft until Save: typing,
@@ -21,6 +22,7 @@
 //! keyboard and named for screen readers, in the interface's language
 //! (ADR-0118).
 
+mod destinations;
 mod draft;
 mod folder;
 mod presets;
@@ -185,6 +187,8 @@ pub(super) struct DelayPage {
     notice: Option<DelayNotice>,
     /// The ring file's folder (ADR-0242).
     folder: folder::FolderRow,
+    /// The delay of each channel and Competitive Protection (ADR-0282).
+    plan: destinations::PlanRow,
 }
 
 impl DelayPage {
@@ -208,6 +212,7 @@ impl DelayPage {
         self.stale = true;
         self.confirming = None;
         self.renaming = None;
+        self.plan.leave();
     }
 }
 
@@ -585,6 +590,7 @@ impl SettingsView {
             ))
             .child(page_note(text(note_key(cx), language), palette))
             .child(self.delay_section(palette, cx))
+            .child(self.delay_plan_section(palette, cx))
             .child(self.delay_presets_section(palette, cx))
             .child(self.delay_drop_section(palette, cx))
             .child(self.delay_folder_section(palette, cx))
