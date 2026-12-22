@@ -99,12 +99,18 @@ impl Receiver {
     }
 
     fn spawn(url: &str, output: &Path, output_options: &[&str]) -> Self {
+        // Act as the server, and give up after 30 s without a publisher
+        // (`timeout` is in seconds for RTMP).
+        let input = ["-listen", "1", "-timeout", "30", "-i", url];
+        Self::spawn_input(&input, output, output_options)
+    }
+
+    /// Copy what `input`, ffmpeg's options up to its `-i`, receives.
+    pub fn spawn_input(input: &[&str], output: &Path, output_options: &[&str]) -> Self {
         assert!(!output.exists(), "{} is left over", output.display());
         let mut child = Command::new("ffmpeg")
             .args(["-hide_banner", "-nostdin", "-y", "-loglevel", "warning"])
-            // Input options: act as the server, and give up after 30 s
-            // without a publisher (`timeout` is in seconds for RTMP).
-            .args(["-listen", "1", "-timeout", "30", "-i", url])
+            .args(input)
             .args(output_options)
             .args(["-c", "copy"])
             .arg(output)

@@ -199,7 +199,7 @@ impl fmt::Debug for Origin<'_> {
 }
 
 /// Host and port of `host`, `host:port`, `[v6]` or `[v6]:port`.
-fn parse_authority(authority: &str, default_port: u16) -> Option<(String, u16)> {
+pub(crate) fn parse_authority(authority: &str, default_port: u16) -> Option<(String, u16)> {
     if authority.contains('@') {
         return None;
     }

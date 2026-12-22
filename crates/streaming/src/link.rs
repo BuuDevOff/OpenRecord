@@ -222,16 +222,30 @@ impl Link {
         abort: &AbortSignal,
         deadline: Instant,
     ) -> Result<Self, PublishError> {
+        let (host, port) = (endpoint.host(), endpoint.port());
+        Self::open_host(host, port, tls, connect_timeout, abort, deadline)
+    }
+
+    /// [`Self::open`] to a host, a name or an address without IPv6
+    /// brackets, and a port.
+    pub(crate) fn open_host(
+        host: &str,
+        port: u16,
+        tls: Option<Arc<ClientConfig>>,
+        connect_timeout: Duration,
+        abort: &AbortSignal,
+        deadline: Instant,
+    ) -> Result<Self, PublishError> {
         let server_name = match tls {
             Some(_) => Some(
-                ServerName::try_from(endpoint.host().to_owned())
+                ServerName::try_from(host.to_owned())
                     .map_err(|_| PublishError::fatal(StreamFailure::InvalidServerUrl))?,
             ),
             None => None,
         };
         let tcp = unless_aborted(
             abort,
-            connect_tcp(endpoint, connect_timeout, abort, deadline),
+            connect_tcp(host, port, connect_timeout, abort, deadline),
         )?;
         tcp.set_nodelay(true).map_err(|e| io_failure(&e))?;
         tcp.set_nonblocking(true).map_err(|e| io_failure(&e))?;
@@ -482,23 +496,41 @@ fn flush_tls(conn: &mut ClientConnection, sock: &mut PacedSocket) -> Result<(), 
     Ok(())
 }
 
-/// Resolve the host and try each address in turn.
+/// The addresses of `host`, never none.
 ///
 /// Name resolution has no timeout in the standard library; the abort
 /// signal is checked before and after it.
+pub(crate) fn resolve(
+    host: &str,
+    port: u16,
+    abort: &AbortSignal,
+) -> Result<Vec<SocketAddr>, PublishError> {
+    if abort.is_aborted() {
+        return Err(aborted());
+    }
+    let not_found = || PublishError::retryable(StreamFailure::HostNotFound);
+    let addresses: Vec<SocketAddr> = (host, port)
+        .to_socket_addrs()
+        .map_err(|_| not_found())?
+        .collect();
+    if abort.is_aborted() {
+        return Err(aborted());
+    }
+    if addresses.is_empty() {
+        return Err(not_found());
+    }
+    Ok(addresses)
+}
+
+/// Resolve the host and try each address in turn.
 fn connect_tcp(
-    endpoint: &Endpoint,
+    host: &str,
+    port: u16,
     connect_timeout: Duration,
     abort: &AbortSignal,
     deadline: Instant,
 ) -> Result<TcpStream, PublishError> {
-    if abort.is_aborted() {
-        return Err(aborted());
-    }
-    let addresses: Vec<SocketAddr> = (endpoint.host(), endpoint.port())
-        .to_socket_addrs()
-        .map_err(|_| PublishError::retryable(StreamFailure::HostNotFound))?
-        .collect();
+    let addresses = resolve(host, port, abort)?;
     let mut last = PublishError::retryable(StreamFailure::HostNotFound);
     for address in addresses {
         if abort.is_aborted() {

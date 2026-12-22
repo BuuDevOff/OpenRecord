@@ -11,6 +11,7 @@ pub mod delay;
 pub mod metadata;
 pub mod profile;
 pub mod simultaneous;
+pub mod srt;
 
 /// Supported transport protocols.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

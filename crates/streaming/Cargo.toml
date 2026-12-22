@@ -21,6 +21,12 @@ tracing.workspace = true
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # The operating system's trust store and revocation checks (ADR-0023).
 rustls-platform-verifier = "0.7"
+# SRT (ADR-0312): the protocol without I/O, in Rust, Apache-2.0.
+srt-protocol = { version = "0.5", default-features = false }
+# WHIP (ADR-0312): WebRTC without I/O, MIT OR Apache-2.0. Its default
+# crypto, aws-lc-rs, comes with its assembly built for Windows, so no
+# NASM is needed. `pii` keeps addresses and credentials out of its logs.
+str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs", "pii"] }
 
 [dev-dependencies]
 # Test certificate authorities for the RTMPS tests.

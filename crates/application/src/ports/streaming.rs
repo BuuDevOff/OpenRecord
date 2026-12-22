@@ -609,6 +609,15 @@ pub trait PublishConnection: Send + fmt::Debug {
     /// Bytes of protocol payload written since the connection opened,
     /// excluding any TLS overhead.
     fn bytes_sent(&self) -> u64;
+
+    /// Whether the receiver asked for a keyframe since the last call,
+    /// because it lost a picture or someone began to watch (WebRTC,
+    /// ADR-0312). The encoder is shared, so a connection answers `true`
+    /// once every few seconds at most. Protocols that never ask keep this
+    /// default.
+    fn take_keyframe_request(&mut self) -> bool {
+        false
+    }
 }
 
 // ---------------------------------------------------------------------------

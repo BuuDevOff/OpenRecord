@@ -326,6 +326,11 @@ impl Run {
                     Ended::Lost(error)
                 };
             }
+            // A lane a cursor feeds is behind the live encoder: a keyframe
+            // made now would not reach the receiver that asked.
+            if connection.take_keyframe_request() && !self.worker.lane.is_fed() {
+                self.worker.keyframe_wanted.store(true, Ordering::SeqCst);
+            }
             if !stopping && meter.due(self.worker.settings.status_interval) {
                 let kbps = meter.take(connection.bytes_sent());
                 self.set_live(kbps);

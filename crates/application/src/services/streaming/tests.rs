@@ -46,6 +46,8 @@ struct Script {
     block: bool,
     /// Every send takes this long.
     send_delay: Duration,
+    /// The receiver asks for a keyframe once this many packets were sent.
+    asks_keyframe_after: Option<usize>,
 }
 
 /// What a connection saw, per destination.
@@ -206,6 +208,14 @@ impl PublishConnection for MockConnection {
 
     fn bytes_sent(&self) -> u64 {
         self.bytes
+    }
+
+    fn take_keyframe_request(&mut self) -> bool {
+        let asked = self.script.asks_keyframe_after == Some(self.sends);
+        if asked {
+            self.script.asks_keyframe_after = None;
+        }
+        asked
     }
 }
 
@@ -865,6 +875,32 @@ fn a_blocked_destination_never_holds_up_the_others() {
     for destination in [2, 3] {
         assert!(mock.events(destination).contains(&Event::Finished(1)));
     }
+}
+
+#[test]
+fn a_keyframe_a_receiver_asks_for_is_asked_of_the_encoder() {
+    let mock = Arc::new(Mock::default());
+    mock.script(
+        1,
+        vec![Step::Connect(Script {
+            asks_keyframe_after: Some(5),
+            ..Script::default()
+        })],
+    );
+    let service = service(&mock, config(), 0);
+    let updates = service.subscribe();
+    let session = service
+        .start(vec![rtmp(1)], layout(VideoCodec::H264))
+        .unwrap();
+    statuses_until(&updates, 1, is_live);
+    assert!(session.wants_keyframe(), "going live asks for a keyframe");
+    let mut asked = 0;
+    push_until(&session, 33, Duration::from_millis(2), |_| {
+        asked += usize::from(session.wants_keyframe());
+        mock.sent(1).len() >= 20
+    });
+    session.stop();
+    assert_eq!(asked, 1);
 }
 
 #[test]
