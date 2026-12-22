@@ -64,6 +64,25 @@ impl ColorPrimaries {
             Self::DisplayP3 => 12,
         }
     }
+
+    /// CIE 1931 chromaticities `(x, y)` of red, green, blue and the white
+    /// point. Every primaries set here uses D65 white.
+    #[must_use]
+    pub const fn chromaticities(self) -> [[f64; 2]; 4] {
+        const D65: [f64; 2] = [0.3127, 0.3290];
+        match self {
+            // ITU-R BT.709.
+            Self::Bt709 => [[0.64, 0.33], [0.30, 0.60], [0.15, 0.06], D65],
+            // SMPTE 170M (BT.601 525 lines).
+            Self::Bt601Ntsc => [[0.630, 0.340], [0.310, 0.595], [0.155, 0.070], D65],
+            // EBU Tech 3213 (BT.601 625 lines).
+            Self::Bt601Pal => [[0.64, 0.33], [0.29, 0.60], [0.15, 0.06], D65],
+            // ITU-R BT.2020.
+            Self::Bt2020 => [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046], D65],
+            // SMPTE EG 432-1 (P3 primaries, D65 white).
+            Self::DisplayP3 => [[0.680, 0.320], [0.265, 0.690], [0.150, 0.060], D65],
+        }
+    }
 }
 
 impl TransferFunction {

@@ -2,21 +2,27 @@
 //!
 //! This crate contains types shared by every media-handling crate: the
 //! media clock and timestamps, frame rates, pixel and sample formats,
-//! color-space descriptors and the opaque frame types that cross trait
+//! color-space descriptors, static HDR metadata and the opaque frame types that cross trait
 //! boundaries. It depends on no platform SDK, codec or other workspace
 //! crate, so any layer may use it.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod bitstream;
 mod color;
 mod format;
 mod frame;
+mod hdr_metadata;
 mod time;
 
 pub use color::{ColorPrimaries, ColorRange, ColorSpace, MatrixCoefficients, TransferFunction};
 pub use format::{ChannelLayout, PixelFormat, SampleFormat};
 pub use frame::{AudioFrame, FrameStorage, GpuTextureHandle, VideoFrame};
+pub use hdr_metadata::{
+    Chromaticity, ContentLightLevel, HdrMetadata, HdrMetadataError, MasteringDisplay,
+    CHROMATICITY_UNIT, LUMINANCE_UNIT, MAX_CHROMATICITY, MAX_LUMINANCE,
+};
 pub use time::{
     FrameRate, ManualMediaClock, MediaClock, SystemMediaClock, Timestamp, NANOSECOND_TIME_BASE,
 };
