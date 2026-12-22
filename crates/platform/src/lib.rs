@@ -10,8 +10,10 @@
 //! ([`SystemExposureTracker`]), the display languages the user prefers
 //! ([`SystemDisplayLanguages`]), the system's high-contrast setting
 //! ([`SystemHighContrast`]), its animation setting
-//! ([`SystemAnimations`]) and the system's version and window
-//! transparency for the capability report ([`SystemPlatformCapabilities`]).
+//! ([`SystemAnimations`]), the system's version and window
+//! transparency for the capability report ([`SystemPlatformCapabilities`])
+//! and the recycle bin the recordings library deletes to
+//! ([`SystemRecycleBin`]).
 //!
 //! See `TASK.md` sections 3 and 13.
 //!
@@ -20,11 +22,12 @@
 //! clock (`clock/win32.rs`), of the window backdrop (`backdrop/win32.rs`),
 //! of the exposure tracker (`exposure/windows/ffi.rs`), of the display
 //! languages (`languages/win32.rs`), of the high-contrast setting
-//! (`contrast/win32.rs`), of the animation setting (`motion/win32.rs`)
-//! and of the capability probe (`capabilities/win32.rs`) allow it, with
+//! (`contrast/win32.rs`), of the animation setting (`motion/win32.rs`),
+//! of the capability probe (`capabilities/win32.rs`) and of the recycle
+//! bin (`recycle_bin/win32.rs`) allow it, with
 //! `clippy::undocumented_unsafe_blocks` enabled (ADR-0015, ADR-0027,
-//! ADR-0032, ADR-0034, ADR-0118, ADR-0157, ADR-0161, ADR-0167, same policy
-//! as ADR-0008 for the capture crate).
+//! ADR-0032, ADR-0034, ADR-0118, ADR-0157, ADR-0161, ADR-0167, ADR-0228,
+//! same policy as ADR-0008 for the capture crate).
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
@@ -36,6 +39,7 @@ pub mod contrast;
 pub mod exposure;
 pub mod languages;
 pub mod motion;
+pub mod recycle_bin;
 pub mod resources;
 
 pub use backdrop::SystemWindowBackdrop;
@@ -44,6 +48,7 @@ pub use contrast::SystemHighContrast;
 pub use exposure::SystemExposureTracker;
 pub use languages::SystemDisplayLanguages;
 pub use motion::SystemAnimations;
+pub use recycle_bin::SystemRecycleBin;
 pub use resources::SystemResourceMonitor;
 
 #[cfg(target_os = "windows")]
