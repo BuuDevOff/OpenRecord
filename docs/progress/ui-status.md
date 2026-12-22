@@ -61,8 +61,8 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
 | 3.3 clipboard | 2 | a real clipboard |
 | 3.3 notifications | 4 | no system notification adapter |
 | 3.3 shortcuts | 2 | a real keyboard (Shift with digits, AltGr) |
-| 3.3 shortcut hints after a change | 4 | tooltips and `aria-keyshortcuts` name the default keys |
-| 3.3 global shortcuts | 4 | not started |
+| 3.3 shortcut hints after a change | 2 | a screen reader check |
+| 3.3 global shortcuts | 4 | the app installs no adapter; the switches are not kept in the preferences file |
 | 3.3 DPI scaling | 2 | real displays at 125 to 200 % |
 | 3.3 multi-monitor | 4 | projector windows have no caller; the display picker is being built this round |
 | 3.3 accessibility | 2 | a screen reader check |
@@ -202,6 +202,14 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
   `preferences::tests::a_version_12_file_reads_with_no_shortcut_changed_and_keeps_the_rest`
   (re-run). Left: a real keyboard for Shift with digits and for AltGr
   layouts (ADR-0160, Consequences).
+- **3.3 shortcut hints after a change.** The status line's hints,
+  Record's description and the `aria-keyshortcuts` of the transport bar,
+  the mixer, the studio bar, the drawers and the layout buttons name the
+  keys bound now, and the cached views redraw when a change is bound
+  (ADR-0248, round 5). Evidence:
+  `production::hotkeys::shown_tests::every_control_names_the_keys_bound_now_not_the_defaults`,
+  `production::hotkeys::shown_tests::the_record_description_and_the_hover_hints_name_the_keys_bound_now`.
+  Left: a screen reader; the Instant Delay controls name no keys.
 - **3.3 DPI scaling.** The system's scale applies through GPUI, and an
   interface scale of the app's own (80 to 150 %) sits on top (ADR-0161,
   `1619f8e`). Evidence: `shell::ui_scale_tests::every_tab_and_settings_page_fits_at_each_interface_scale`,
@@ -414,6 +422,23 @@ the 10 `settings::audio_devices::tests`, among them
 `settings::audio_devices::tests::a_device_that_goes_and_comes_back_is_seen_while_the_page_is_shown`,
 and `production::indicators::tests` (present).
 
+- **3.3 global shortcuts.** Record and the studio commands have an "In
+  background" switch on the Hotkeys page; a shortcut switched on is
+  registered through the `GlobalHotkeys` port on its current keys, and
+  keys another program holds, or that cannot work there, are said in
+  words (ADR-0248, round 5). `openrecord_platform::SystemGlobalHotkeys`
+  registers them with `RegisterHotKey` on a thread of its own, with no
+  window. Evidence: the tests of `production/hotkeys/background_tests.rs`
+  and `settings/hotkeys/editor_tests.rs` with the in-memory stand-in,
+  and the pure tests of `crates/platform/src/hotkeys.rs`. Left:
+  `apps/desktop/src/main.rs` installs no adapter
+  (`services.global_hotkeys = Arc::new(openrecord_platform::SystemGlobalHotkeys::new());`
+  in `with_system_ports`), so the app says global shortcuts are not
+  available; the storage adapter does not write `BackgroundHotkeys`, so
+  the switches last for the session; the live registration test is
+  ignored and was not run; macOS and Linux register nothing; the
+  Instant Delay shortcuts have no switch.
+
 ### 4.2 Not written, or not compiled
 
 - **3.2 capability detection and fallback.** Beyond the wiring above,
@@ -423,13 +448,6 @@ and `production::indicators::tests` (present).
 - **3.3 notifications.** `ports/notifications.rs` (ADR-0065, `c23ab6a`)
   has only the in-memory `InMemoryNotifier`; no Windows toast, macOS
   user notification or freedesktop adapter, and nothing posts a notice.
-- **3.3 shortcut hints after a change.** The tooltips and
-  `aria-keyshortcuts` of the transport bar, the mixer, the studio bar,
-  the drawers and the layout buttons are written from the default keys
-  (`production/actions.rs` constants), so after a change on the Hotkeys
-  page they still name the old keys (ADR-0160, Consequences).
-- **3.3 global shortcuts.** Shortcuts that work while Open Record is in
-  the background: not started.
 - **3.3 multi-monitor.** Projector windows on another display are built
   and tested (`projector::tests::a_projector_opens_a_fullscreen_window_and_draws_its_feed_at_the_picture_size`,
   re-run; ADR-0166, `8240e67`), but nothing in Production opens one and
