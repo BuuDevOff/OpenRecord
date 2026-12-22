@@ -104,6 +104,7 @@ supersede an earlier one; we never edit history.
 | [0135](0135-node-editor-model-and-patchbay-view.md) | Node editor model in the domain, patchbay view in GPUI | proposed |
 | [0136](0136-separate-output-mixes-and-audio-per-destination.md) | Separate output mixes and audio per destination | proposed |
 | [0137](0137-wasapi-endpoint-details-and-application-sessions.md) | WASAPI endpoint details and application audio sessions | proposed |
+| [0138](0138-track-layouts-in-recordings.md) | Track layouts in recordings | proposed |
 
 ## Writing a new ADR
 
