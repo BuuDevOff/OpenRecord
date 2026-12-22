@@ -16,6 +16,10 @@
 //! - **Secrets.** The stream key and the server URL path never reach a
 //!   log, an error or `Debug` output; only `scheme://host:port` does.
 //!
+//! The [`provider_metadata`] module builds the requests that set a
+//! stream's title and category through a platform's API (ADR-0190); it
+//! sends nothing by itself.
+//!
 //! SRT and WHIP are not implemented: their destinations fail with
 //! `StreamFailure::UnsupportedProtocol` (ADR-0023 records why).
 //!
@@ -34,6 +38,7 @@ mod handshake;
 mod link;
 mod message;
 mod nal;
+pub mod provider_metadata;
 mod tls;
 mod transport;
 

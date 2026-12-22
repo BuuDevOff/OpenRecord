@@ -1,0 +1,168 @@
+//! YouTube: the Data API's `videos.list` and `videos.update` on the
+//! broadcast's video (to be checked by the owner against
+//! <https://developers.google.com/youtube/v3/docs/videos/update> and
+//! <https://developers.google.com/youtube/v3/docs/videos/list>).
+//!
+//! An update of the `snippet` part replaces every writable field of the
+//! snippet, and needs `title` and `categoryId` (a number, as a string).
+//! So the snippet is read first, `GET
+//! {base}/youtube/v3/videos?part=snippet&id={id}`, and its description,
+//! tags and languages are sent back with the new title and category,
+//! `PUT {base}/youtube/v3/videos?part=snippet` with `{"id": ..,
+//! "snippet": {..}}`. Both carry `Authorization: Bearer {token}`; the
+//! token needs the `youtube` or `youtube.force-ssl` scope; success is
+//! `200 OK`. Which snippet fields are writable is the part the owner
+//! checks most closely: one left out here would be cleared on YouTube.
+
+use openrecord_application::ports::destinations::metadata::MetadataError;
+use openrecord_domain::stream::metadata::StreamMetadata;
+
+use super::json::{self, Value};
+use super::{is_number, json_content, HttpMethod, MetadataRequest, ProviderSession};
+
+/// The catalog identifier.
+pub(super) const PLATFORM: &str = "youtube";
+
+/// The writable snippet fields an update sends back as they were read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct KeptSnippet {
+    /// `snippet.description`.
+    pub(super) description: Option<String>,
+    /// `snippet.tags`.
+    pub(super) tags: Vec<String>,
+    /// `snippet.defaultLanguage`.
+    pub(super) default_language: Option<String>,
+    /// `snippet.defaultAudioLanguage`.
+    pub(super) default_audio_language: Option<String>,
+}
+
+/// The broadcast's video ID: YouTube's IDs are letters, digits, `-` and
+/// `_`.
+fn video_id(session: &ProviderSession) -> Result<&str, MetadataError> {
+    session
+        .target
+        .as_deref()
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+        .ok_or(MetadataError::NotSignedIn)
+}
+
+/// The request that reads the video's snippet.
+///
+/// # Errors
+///
+/// [`MetadataError::NotSignedIn`] without a video ID.
+pub(super) fn read(
+    base: &str,
+    session: &ProviderSession,
+) -> Result<MetadataRequest, MetadataError> {
+    let id = video_id(session)?;
+    Ok(MetadataRequest {
+        method: HttpMethod::Get,
+        url: format!("{base}/youtube/v3/videos?part=snippet&id={id}"),
+        headers: Vec::new(),
+        body: None,
+    })
+}
+
+/// The fields to keep, from the reply to [`read`].
+///
+/// # Errors
+///
+/// [`MetadataError::Refused`] when the reply lists no video (it does not
+/// exist or the sign-in cannot see it), [`MetadataError::Unreachable`]
+/// when the reply cannot be read.
+pub(super) fn kept_snippet(body: &[u8]) -> Result<KeptSnippet, MetadataError> {
+    let reply = json::parse(body).ok_or(MetadataError::Unreachable)?;
+    let items = reply
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or(MetadataError::Unreachable)?;
+    let snippet = items
+        .first()
+        .ok_or(MetadataError::Refused)?
+        .get("snippet")
+        .ok_or(MetadataError::Unreachable)?;
+    let text = |key: &str| snippet.get(key).and_then(Value::as_str).map(str::to_owned);
+    let tags = match snippet.get("tags") {
+        None => Vec::new(),
+        Some(tags) => tags
+            .as_array()
+            .ok_or(MetadataError::Unreachable)?
+            .iter()
+            .map(|tag| tag.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(MetadataError::Unreachable)?,
+    };
+    Ok(KeptSnippet {
+        description: text("description"),
+        tags,
+        default_language: text("defaultLanguage"),
+        default_audio_language: text("defaultAudioLanguage"),
+    })
+}
+
+/// Whether `metadata` is in the form an update needs: a title and a
+/// numeric category, both.
+///
+/// # Errors
+///
+/// [`MetadataError::Invalid`] otherwise.
+pub(super) fn check(metadata: &StreamMetadata) -> Result<(), MetadataError> {
+    if metadata.title().is_empty() || !is_number(metadata.category()) {
+        return Err(MetadataError::Invalid);
+    }
+    Ok(())
+}
+
+/// The request that sets `metadata` on the video, with `kept` sent back.
+///
+/// # Errors
+///
+/// [`MetadataError::NotSignedIn`] without a video ID,
+/// [`MetadataError::Invalid`] without both a title and a numeric
+/// category.
+pub(super) fn update(
+    base: &str,
+    session: &ProviderSession,
+    metadata: &StreamMetadata,
+    kept: &KeptSnippet,
+) -> Result<MetadataRequest, MetadataError> {
+    let id = video_id(session)?;
+    check(metadata)?;
+    let mut snippet = vec![
+        format!("\"title\":{}", json::string(metadata.title())),
+        format!("\"categoryId\":{}", json::string(metadata.category())),
+    ];
+    if let Some(description) = &kept.description {
+        snippet.push(format!("\"description\":{}", json::string(description)));
+    }
+    if !kept.tags.is_empty() {
+        let tags: Vec<String> = kept.tags.iter().map(|tag| json::string(tag)).collect();
+        snippet.push(format!("\"tags\":[{}]", tags.join(",")));
+    }
+    if let Some(language) = &kept.default_language {
+        snippet.push(format!("\"defaultLanguage\":{}", json::string(language)));
+    }
+    if let Some(language) = &kept.default_audio_language {
+        snippet.push(format!(
+            "\"defaultAudioLanguage\":{}",
+            json::string(language)
+        ));
+    }
+    Ok(MetadataRequest {
+        method: HttpMethod::Put,
+        url: format!("{base}/youtube/v3/videos?part=snippet"),
+        headers: vec![json_content()],
+        body: Some(format!(
+            "{{\"id\":{},\"snippet\":{{{}}}}}",
+            json::string(id),
+            snippet.join(",")
+        )),
+    })
+}
