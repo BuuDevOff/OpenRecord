@@ -55,6 +55,7 @@
 //! file instead of silently dropping the field. These types are private so
 //! that the domain types stay free of serde.
 
+use openrecord_application::ports::live::upload::RELAY_DESTINATION;
 use openrecord_domain::ids::{CanvasId, DestinationId};
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::metadata::StreamMetadata;
@@ -168,7 +169,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Contents, DecodeError> {
     }
     let mut destinations: Vec<Record> = Vec::with_capacity(file.destinations.len());
     for entry in file.destinations {
-        if destinations.iter().any(|(d, _, _)| d.id.get() == entry.id)
+        // No destination is ever saved under 0: the relay's key is kept
+        // there (ADR-0179), and would be sent to the server of this one.
+        if entry.id == RELAY_DESTINATION.get()
+            || destinations.iter().any(|(d, _, _)| d.id.get() == entry.id)
             || !is_platform_id(&entry.platform)
         {
             return Err(DecodeError::Corrupt);

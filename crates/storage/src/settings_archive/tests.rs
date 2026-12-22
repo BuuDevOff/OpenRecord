@@ -720,6 +720,24 @@ fn an_import_whose_keys_cannot_be_deleted_reads_none_of_them() {
 }
 
 #[test]
+fn an_archive_cannot_name_the_relay_as_a_destination() {
+    let rig = Rig::new("archive-relay-id");
+    let to = exported(&rig);
+    let relay = edited(&to, |value| {
+        let text = value["files"][DESTINATIONS_FILE].as_str().unwrap();
+        let mut list: serde_json::Value = serde_json::from_str(text).unwrap();
+        list["destinations"][0]["id"] = 0.into();
+        value["files"][DESTINATIONS_FILE] = list.to_string().into();
+    });
+    assert_eq!(
+        rig.archive().check_import(&relay),
+        Err(SettingsArchiveError::DamagedFile(
+            SettingsFile::Destinations
+        ))
+    );
+}
+
+#[test]
 fn a_scheduled_change_can_be_cancelled_and_an_empty_reset_is_refused() {
     let rig = Rig::new("archive-cancel");
     let archive = rig.archive();
