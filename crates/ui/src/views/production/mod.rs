@@ -22,6 +22,7 @@ mod capture_tests;
 mod channels;
 mod chat;
 mod controls;
+mod delay_control;
 #[cfg(debug_assertions)]
 mod demo;
 mod drawers;
@@ -76,6 +77,7 @@ use self::capture::CaptureState;
 use self::channels::ChannelList;
 use self::chat::ChatPanel;
 use self::controls::{CameraAction, Hint};
+use self::delay_control::QuickDelay;
 use self::indicators::{IndicatorState, Sampling};
 use self::inspector::SourceInspector;
 use self::library::LibraryView;
@@ -203,6 +205,8 @@ pub struct ProductionView {
     live: LiveState,
     /// Replay and Screenshot (`TASK.md` 8.7).
     capture: CaptureState,
+    /// The Instant Delay quick control (ADR-0236).
+    delay: Entity<QuickDelay>,
     /// The recordings library, in the right rail's dock when open.
     library: Entity<LibraryView>,
     /// The chat panel, in the right rail's dock or pinned above it
@@ -263,6 +267,7 @@ impl ProductionView {
         let inspector = cx.new(SourceInspector::new);
         let studio = cx.new(StudioBar::new);
         let library = cx.new(LibraryView::new);
+        let delay = cx.new(QuickDelay::new);
         let chat = cx.new(ChatPanel::new);
         let stats = cx.new(StatsPanel::new);
         let stage_host = cx.new(|_| StageHost::new(stage.clone(), studio.clone()));
@@ -303,6 +308,7 @@ impl ProductionView {
             record: RecordState::default(),
             live: LiveState::default(),
             capture: CaptureState::default(),
+            delay,
             library,
             chat,
             stats,
@@ -819,6 +825,7 @@ impl Render for ProductionView {
                 view.studio.update(cx, StudioBar::cycle_target);
             }))
             .on_action(cx.listener(Self::on_close_drawer))
+            .map(|root| delay_control::on_actions(root, &self.delay))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, _, window, cx| view.focus.focus(window, cx)),

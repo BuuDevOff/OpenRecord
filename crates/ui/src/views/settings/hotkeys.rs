@@ -239,6 +239,7 @@ mod tests {
         assert!(actions.contains(&"Turn studio mode on or off"));
         assert!(actions.contains(&"Send the Preview to the Program in studio mode"));
         assert!(actions.contains(&"Open or close the recordings library"));
-        assert_eq!(actions.len(), 11);
+        assert!(actions.contains(&"Return to live from Instant Delay"));
+        assert_eq!(actions.len(), 18);
     }
 }

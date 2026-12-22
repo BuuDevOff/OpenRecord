@@ -32,8 +32,9 @@ pub use self::keymap::{
 pub use super::scenes::keys::shortcut_label;
 
 use super::actions::{
-    Shortcut, CANVAS, CHAT, CLOSE, LIBRARY, MIXER, PERFORMANCE, PREVIEW_ONLY, RECORD, STUDIO_MODE,
-    SWAP, TRANSITION,
+    Shortcut, CANVAS, CHAT, CLOSE, DELAY_DECREASE, DELAY_EMERGENCY, DELAY_INCREASE, DELAY_OFF,
+    DELAY_ON, DELAY_PRESET, DELAY_RETURN, LIBRARY, MIXER, PERFORMANCE, PREVIEW_ONLY, RECORD,
+    STUDIO_MODE, SWAP, TRANSITION,
 };
 use super::scenes::keys::{
     CANCEL_KEYS, DUPLICATE_KEYS, FIT_KEYS, LOCK_KEYS, MENU_KEYS, MOVE_DOWN_KEYS, MOVE_UP_KEYS,
@@ -88,6 +89,28 @@ fn bound(keys: &[&str], action: &'static str) -> Option<Hotkey> {
     })
 }
 
+/// The rows of the Instant Delay shortcuts (ADR-0236).
+fn delay_rows() -> [Hotkey; 7] {
+    [
+        written(DELAY_ON, "Turn the last Instant Delay used on"),
+        written(DELAY_OFF, "Turn Instant Delay off"),
+        written(
+            DELAY_INCREASE,
+            "Raise the delay to the next built-in preset",
+        ),
+        written(
+            DELAY_DECREASE,
+            "Lower the delay to the next built-in preset",
+        ),
+        written(DELAY_PRESET, "Apply the next of your delay presets"),
+        written(
+            DELAY_EMERGENCY,
+            "Emergency protection: hold back what is captured from now on",
+        ),
+        written(DELAY_RETURN, "Return to live from Instant Delay"),
+    ]
+}
+
 /// Every shortcut of the Production tab, by part: the tab, the scenes
 /// rail, the preview.
 pub fn groups() -> [HotkeyGroup; 3] {
@@ -95,7 +118,7 @@ pub fn groups() -> [HotkeyGroup; 3] {
         HotkeyGroup {
             title: "Production",
             scope: "Anywhere in the Production tab",
-            hotkeys: vec![
+            hotkeys: [
                 written(CHAT, "Open or close the chat"),
                 written(PERFORMANCE, "Open or close the performance panel"),
                 written(MIXER, "Collapse or expand the mixer"),
@@ -110,7 +133,10 @@ pub fn groups() -> [HotkeyGroup; 3] {
                     "Choose the canvases a Transition acts on: both, PC or Mobile",
                 ),
                 written(LIBRARY, "Open or close the recordings library"),
-            ],
+            ]
+            .into_iter()
+            .chain(delay_rows())
+            .collect(),
         },
         HotkeyGroup {
             title: "Scenes and sources",

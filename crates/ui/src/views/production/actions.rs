@@ -39,6 +39,20 @@ actions!(
         /// Choose the canvases the next Transition or Swap acts on: both,
         /// PC, then Mobile.
         StudioCanvas,
+        /// Turn the last Instant Delay used on (TASK.md 17.10d).
+        DelayOn,
+        /// Turn Instant Delay off.
+        DelayOff,
+        /// Raise the delay to the next built-in preset.
+        DelayIncrease,
+        /// Lower the delay to the next built-in preset.
+        DelayDecrease,
+        /// Apply the next of the user's delay presets.
+        DelayPresetNext,
+        /// Ask for emergency protection.
+        DelayEmergency,
+        /// Return to live.
+        DelayReturnToLive,
     ]
 );
 
@@ -99,6 +113,21 @@ pub const SWAP: Shortcut = secondary_shift!("x", "X");
 pub const CANVAS: Shortcut = secondary_shift!("k", "K");
 /// Opens or closes the recordings library. L for library.
 pub const LIBRARY: Shortcut = secondary_shift!("l", "L");
+/// Turns the last Instant Delay used on. D for delay.
+pub const DELAY_ON: Shortcut = secondary_shift!("d", "D");
+/// Turns Instant Delay off. O for off.
+pub const DELAY_OFF: Shortcut = secondary_shift!("o", "O");
+/// Raises the delay to the next built-in preset. I for increase.
+pub const DELAY_INCREASE: Shortcut = secondary_shift!("i", "I");
+/// Lowers the delay to the next built-in preset. N for nearer live.
+pub const DELAY_DECREASE: Shortcut = secondary_shift!("n", "N");
+/// Applies the next of the user's delay presets. A for apply.
+pub const DELAY_PRESET: Shortcut = secondary_shift!("a", "A");
+/// Asks for emergency protection. E for emergency.
+pub const DELAY_EMERGENCY: Shortcut = secondary_shift!("e", "E");
+/// Returns to live. G for go live again: L is the library, V pastes
+/// plain text in fields.
+pub const DELAY_RETURN: Shortcut = secondary_shift!("g", "G");
 /// Closes the open drawer, and leaves preview only.
 pub const CLOSE: Shortcut = Shortcut {
     keys: "escape",
@@ -108,7 +137,7 @@ pub const CLOSE: Shortcut = Shortcut {
 
 /// Every shortcut of the tab, in the order of [`bindings`].
 #[cfg(test)]
-pub const SHORTCUTS: [Shortcut; 11] = [
+pub const SHORTCUTS: [Shortcut; 18] = [
     CHAT,
     PERFORMANCE,
     MIXER,
@@ -120,10 +149,17 @@ pub const SHORTCUTS: [Shortcut; 11] = [
     SWAP,
     CANVAS,
     LIBRARY,
+    DELAY_ON,
+    DELAY_OFF,
+    DELAY_INCREASE,
+    DELAY_DECREASE,
+    DELAY_PRESET,
+    DELAY_EMERGENCY,
+    DELAY_RETURN,
 ];
 
-/// The eleven bindings of the Production tab.
-pub fn bindings() -> [KeyBinding; 11] {
+/// The eighteen bindings of the Production tab.
+pub fn bindings() -> [KeyBinding; 18] {
     let context = Some(KEY_CONTEXT);
     [
         KeyBinding::new(CHAT.keys, ToggleChat, context),
@@ -137,6 +173,13 @@ pub fn bindings() -> [KeyBinding; 11] {
         KeyBinding::new(SWAP.keys, StudioSwap, context),
         KeyBinding::new(CANVAS.keys, StudioCanvas, context),
         KeyBinding::new(LIBRARY.keys, ToggleLibrary, context),
+        KeyBinding::new(DELAY_ON.keys, DelayOn, context),
+        KeyBinding::new(DELAY_OFF.keys, DelayOff, context),
+        KeyBinding::new(DELAY_INCREASE.keys, DelayIncrease, context),
+        KeyBinding::new(DELAY_DECREASE.keys, DelayDecrease, context),
+        KeyBinding::new(DELAY_PRESET.keys, DelayPresetNext, context),
+        KeyBinding::new(DELAY_EMERGENCY.keys, DelayEmergency, context),
+        KeyBinding::new(DELAY_RETURN.keys, DelayReturnToLive, context),
     ]
 }
 
@@ -241,5 +284,7 @@ mod tests {
         assert!(SWAP.label.ends_with("+Shift+X"));
         assert!(CANVAS.label.ends_with("+Shift+K"));
         assert!(LIBRARY.label.ends_with("+Shift+L"));
+        assert!(DELAY_ON.label.ends_with("+Shift+D"));
+        assert!(DELAY_RETURN.label.ends_with("+Shift+G"));
     }
 }

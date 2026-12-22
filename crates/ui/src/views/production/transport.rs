@@ -26,8 +26,8 @@
 use std::sync::{Arc, LazyLock};
 
 use gpui::{
-    div, prelude::*, App, Context, Div, FocusHandle, FontFeatures, MouseButton, Pixels, Role,
-    SharedString, Stateful, Window,
+    div, prelude::*, App, Context, Div, Entity, FocusHandle, FontFeatures, MouseButton, Pixels,
+    Role, SharedString, Stateful, Window,
 };
 
 use super::actions::{CHAT, LIBRARY, PERFORMANCE, RECORD};
@@ -37,6 +37,7 @@ use super::controls::{
     Availability, Capture, Hint, HintKeys, LiveAction, RecordControl, RecordFollowUp, StatusLine,
     VirtualCameraControl,
 };
+use super::delay_control::QuickDelay;
 use super::hotkeys::shown_shortcut;
 use super::live::OnAir;
 use super::stream_status::LiveSummary;
@@ -78,6 +79,19 @@ static TABULAR: LazyLock<FontFeatures> =
 /// summary, overflowed by 1 px with it (headless test, GPUI's test
 /// fonts); every failed channel's row has its own Retry.
 const RETRY_FROM: f32 = 1280.0;
+
+/// From this window width the bar shows the Instant Delay quick control
+/// (ADR-0236): its icon at least, its words as room allows. A 926 px
+/// window recording for 99:59:59 leaves 19 px (headless test, GPUI's
+/// test fonts); narrower bars reach Instant Delay through its shortcuts.
+const DELAY_FROM: f32 = 960.0;
+
+/// The Instant Delay quick control, when the services run one and the
+/// window has room for it.
+fn delay_control(view: &ProductionView, window: &Window, cx: &App) -> Option<Entity<QuickDelay>> {
+    (view.delay.read(cx).is_available() && window.viewport_size().width >= px(DELAY_FROM))
+        .then(|| view.delay.clone())
+}
 
 /// Whether a window `width` wide has room for the summary's Retry.
 pub(super) fn has_room_for_retry(width: Pixels) -> bool {
@@ -199,6 +213,7 @@ pub(super) fn render(
         .gap(px(spacing::S))
         .child(go_live_button)
         .children(live_chip(view.live.summary(), view.live.on_air(), palette))
+        .children(delay_control(view, window, cx))
         .children(
             view.live
                 .retry_all()
