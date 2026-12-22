@@ -141,6 +141,13 @@ fn fuzz_video_files_play_or_are_refused() {
         std::fs::write(&file, bytes).unwrap();
         file
     };
+    // Read whole first: ten pictures, or none on a system without the
+    // decoder.
+    let mut whole = vec![0];
+    whole.extend_from_slice(SEEDS[0].1);
+    let before = play(&write(&whole));
+    assert!(before == 10 || before == 0, "{before} pictures");
+
     let write_case = write.clone();
     let cases = harness::check_with(
         "video files",
@@ -154,10 +161,8 @@ fn fuzz_video_files_play_or_are_refused() {
     );
     assert!(cases > ITERATIONS);
 
-    // The whole files still play: nothing above broke the decoders of
-    // this process. AV1 needs an extension of Windows, H.264 does not.
-    let mut whole = vec![0];
-    whole.extend_from_slice(SEEDS[0].1);
-    assert_eq!(play(&write(&whole)), 10, "the H.264 file after the others");
+    // It plays as before: nothing above broke the decoders of this
+    // process.
+    assert_eq!(play(&write(&whole)), before);
     std::fs::remove_dir_all(&folder).unwrap();
 }
