@@ -13,6 +13,9 @@
 //!   thread stops the recording, which finishes its file and journal
 //!   through its own muxer, and the status says why it stopped.
 //! - A stop gives the reserve back.
+//! - A write that finds the volume full before a read saw it fall gets
+//!   the reserve back through a [`SpaceValve`], writes again in its room
+//!   and wakes the watch, which stops the recording the same way.
 //!
 //! A folder whose space cannot be read records without the watch: the
 //! monitor is best effort and never stops a start for its own failure.
@@ -24,8 +27,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{bounded, RecvTimeoutError, Sender};
+use crossbeam_channel::{bounded, never, select, Sender};
 use tracing::{info, warn};
+
+mod valve;
+
+pub use valve::{is_full, SpaceValve};
 
 use crate::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus, RecordingFolder,
@@ -91,6 +98,8 @@ pub struct SpaceWatchedRecorder {
     /// during a start is busy.
     starting: Mutex<()>,
     interval: Duration,
+    /// Gives the reserve back to writes that find the volume full.
+    valve: Option<SpaceValve>,
 }
 
 impl std::fmt::Debug for SpaceWatchedRecorder {
@@ -123,10 +132,10 @@ impl SpaceWatchedRecorder {
             starting: Mutex::new(()),
             thresholds: None,
             interval: POLL_INTERVAL,
+            valve: None,
         }
     }
 
-    /// Tests: read free space every `interval`.
     /// Read the thresholds from `source` at each start, so a change in
     /// the settings applies to the next recording.
     #[must_use]
@@ -135,11 +144,30 @@ impl SpaceWatchedRecorder {
         self
     }
 
-    #[cfg(test)]
+    /// Read free space every `interval` while recording instead of every
+    /// [`POLL_INTERVAL`], for tests.
     #[must_use]
-    fn with_interval(mut self, interval: Duration) -> Self {
+    pub fn with_interval(mut self, interval: Duration) -> Self {
         self.interval = interval;
         self
+    }
+
+    /// Give the reserve back to the writes of the recordings through
+    /// `valve` when they find the volume full, and stop those recordings.
+    /// The launcher passes the outputs it creates through
+    /// [`SpaceValve::back`] of the same valve.
+    #[must_use]
+    pub fn with_valve(mut self, valve: SpaceValve) -> Self {
+        valve.bind(Arc::clone(&self.monitor));
+        self.valve = Some(valve);
+        self
+    }
+
+    /// A new recording is about to start: its valve forgets the last one.
+    fn reset_valve(&self) {
+        if let Some(valve) = &self.valve {
+            valve.reset();
+        }
     }
 
     /// Ask the monitor before a start on `folder`; `Ok(true)` when the
@@ -180,6 +208,7 @@ impl SpaceWatchedRecorder {
     /// Start the thread that watches the recording written to `path`.
     fn spawn_watch(&self, path: PathBuf) {
         let (stop, stopped) = bounded::<()>(0);
+        let full = self.valve.as_ref().map_or_else(never, SpaceValve::woken);
         let inner = Arc::clone(&self.inner);
         let monitor = Arc::clone(&self.monitor);
         let shared = Arc::clone(&self.shared);
@@ -190,17 +219,24 @@ impl SpaceWatchedRecorder {
                 let mut rate = ASSUMED_BYTES_PER_SECOND;
                 let mut last = (Instant::now(), file_len(&path));
                 loop {
-                    match stopped.recv_timeout(interval) {
-                        Err(RecvTimeoutError::Timeout) => {}
+                    let full = select! {
                         // The user stopped the recording.
-                        Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
-                    }
-                    let now = (Instant::now(), file_len(&path));
-                    if let Some(measured) = growth(last, now) {
-                        rate = measured;
-                    }
-                    last = now;
-                    let action = lock(&monitor).poll(rate);
+                        recv(stopped) -> _ => return,
+                        // A write found the volume full and got the
+                        // reserve back.
+                        recv(full) -> woken => woken.is_ok(),
+                        default(interval) => false,
+                    };
+                    let action = if full {
+                        Ok(SpaceAction::StopWithReserve)
+                    } else {
+                        let now = (Instant::now(), file_len(&path));
+                        if let Some(measured) = growth(last, now) {
+                            rate = measured;
+                        }
+                        last = now;
+                        lock(&monitor).poll(rate)
+                    };
                     match action {
                         Ok(SpaceAction::Continue) => {}
                         Ok(SpaceAction::Warn) => {
@@ -251,6 +287,7 @@ impl SpaceWatchedRecorder {
     fn watch_started(&self, path: PathBuf) -> Result<PathBuf, RecorderError> {
         self.end_watch();
         *lock(&self.shared) = Shared::default();
+        self.reset_valve();
         let watched = match self.folder.directory() {
             Ok(folder) => match self.before_start(&folder) {
                 Ok(watched) => watched,
@@ -333,6 +370,7 @@ impl Recorder for SpaceWatchedRecorder {
         // A watch left by a recording the watch itself stopped.
         self.end_watch();
         *lock(&self.shared) = Shared::default();
+        self.reset_valve();
         let watched = match self.folder.directory() {
             Ok(folder) => self.before_start(&folder)?,
             // The recorder says why the folder cannot be used.
@@ -787,6 +825,74 @@ mod tests {
             rig.inner.stops.load(Ordering::SeqCst) == 1
         });
         assert_eq!(rig.recorder.stop(), Ok(file()));
+    }
+
+    #[test]
+    fn a_full_write_gets_the_reserve_back_and_stops_the_recording() {
+        use std::io::Write;
+
+        use crate::ports::muxing::SyncWrite;
+
+        /// A volume full while the reserve is held.
+        struct Full(InMemoryEmergencyReserve);
+
+        impl Write for Full {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                if self.0.held() > 0 {
+                    return Err(std::io::ErrorKind::StorageFull.into());
+                }
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        impl SyncWrite for Full {
+            fn sync_data(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let inner = Arc::new(FakeRecorder::default());
+        let reserves = InMemoryEmergencyReserve::new();
+        let monitor = DiskSpaceMonitor::new(
+            Arc::new(InMemoryVolumeSpace::new(Ok(free(100 * GIB)))),
+            Arc::new(reserves.clone()),
+            DiskSpaceSettings::DEFAULT,
+        )
+        .unwrap();
+        let valve = SpaceValve::new();
+        // Reads every minute: only the full write can stop it here.
+        let recorder = SpaceWatchedRecorder::new(inner.clone(), Arc::new(Folder), monitor)
+            .with_interval(Duration::from_secs(60))
+            .with_valve(valve.clone());
+        recorder.start().expect("it starts");
+        assert_eq!(reserves.held(), 256 * MIB);
+
+        let mut sink = valve.back_sink(Box::new(Full(reserves.clone())));
+        sink.write_all(b"fragment")
+            .expect("written in the reserve's room");
+        wait_until("the watch to stop it", || {
+            inner.stops.load(Ordering::SeqCst) == 1
+        });
+        wait_until("the reason", || {
+            matches!(
+                recorder.status(),
+                RecorderStatus::Ready { problem: Some(ref problem), .. } if problem == STOPPED_FULL
+            )
+        });
+        assert_eq!(recorder.stop(), Ok(file()), "the file is kept");
+
+        // The next recording holds a new reserve and its writes go on.
+        recorder.start().expect("it starts again");
+        assert!(!valve.opened());
+        assert_eq!(reserves.held(), 256 * MIB);
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(inner.stops.load(Ordering::SeqCst), 1, "still recording");
+        recorder.stop().expect("it stops");
+        assert_eq!(reserves.held(), 0);
     }
 
     #[test]

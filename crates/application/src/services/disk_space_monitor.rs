@@ -202,6 +202,19 @@ impl DiskSpaceMonitor {
         self.end();
     }
 
+    /// Give the reserve back now, outside a poll: a write found the
+    /// volume full before a read saw it fall (ADR-0084). The session
+    /// keeps running, so the outputs can finish in the room it held;
+    /// the caller stops them. Returns whether a reserve was held and is
+    /// now given back, so that a write retried after it may succeed.
+    pub fn give_back(&mut self) -> bool {
+        if self.held.is_none() {
+            return false;
+        }
+        self.release(ReserveState::Released);
+        self.reserve == ReserveState::Released
+    }
+
     fn take_reserve(&mut self, folder: &Path, bytes_per_second: u64) {
         if self.reserve_bytes == 0 {
             return;
@@ -517,6 +530,31 @@ mod tests {
         assert_eq!(rig.reserves.held(), DEFAULT_RESERVE_BYTES);
         drop(rig.monitor);
         assert_eq!(rig.reserves.held(), 0);
+    }
+
+    #[test]
+    fn a_full_write_gets_the_reserve_back_once_and_the_session_runs_on() {
+        let mut rig = rig(100 * GIB);
+        assert!(!rig.monitor.give_back(), "no session, nothing held");
+        assert_eq!(rig.monitor.start(&folder(), 0), Ok(StartDecision::Start));
+        assert!(rig.monitor.give_back());
+        assert_eq!(rig.reserves.held(), 0);
+        let status = rig.monitor.status();
+        assert!(status.active, "the outputs finish in the session");
+        assert_eq!(status.reserve, ReserveState::Released);
+        assert!(!rig.monitor.give_back(), "given back already");
+        rig.monitor.stop();
+        assert_eq!(rig.reserves.counts(), (1, 1));
+
+        // A reserve that cannot be removed gives no room back.
+        assert_eq!(rig.monitor.start(&folder(), 0), Ok(StartDecision::Start));
+        rig.reserves
+            .fail_release_with(Some(ReserveError::NotWritable));
+        assert!(!rig.monitor.give_back());
+        assert_eq!(
+            rig.monitor.status().reserve,
+            ReserveState::Failed(ReserveError::NotWritable)
+        );
     }
 
     #[test]
