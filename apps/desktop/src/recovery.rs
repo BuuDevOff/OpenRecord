@@ -21,7 +21,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::recorder::{
-    LaunchError, LaunchedRecording, RecordedFile, RecordingLauncher,
+    LaunchError, LaunchedRecording, RecordedFile, RecordingContainer, RecordingLauncher,
 };
 use openrecord_application::ports::recordings_folder::FolderProblem;
 use openrecord_application::ports::recovery::RecoveryPort;
@@ -157,6 +157,16 @@ impl RecordingLauncher for Tracked {
         // On failure the guard goes with the error: the launcher removed
         // what it created.
         let run = self.inner.launch(path)?;
+        Ok(Box::new(TrackedRun { run, in_use }))
+    }
+
+    fn launch_in(
+        &self,
+        path: &Path,
+        container: RecordingContainer,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        let in_use = self.outputs.begin(path);
+        let run = self.inner.launch_in(path, container)?;
         Ok(Box::new(TrackedRun { run, in_use }))
     }
 }
@@ -386,6 +396,54 @@ mod tests {
                 generation: 2,
                 files: Vec::new(),
             }
+        );
+    }
+
+    /// A launcher that writes every container and keeps which one each
+    /// launch asked for.
+    struct AnyContainer {
+        outputs: Arc<OutputsInUse>,
+        asked: Mutex<Vec<(RecordingContainer, bool)>>,
+    }
+
+    impl RecordingLauncher for AnyContainer {
+        fn setup(&self) -> Result<String, String> {
+            Ok("Primary display.".into())
+        }
+
+        fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            self.launch_in(path, RecordingContainer::FragmentedMp4)
+        }
+
+        fn launch_in(
+            &self,
+            path: &Path,
+            container: RecordingContainer,
+        ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            let listed = self.outputs.in_progress().files.contains(&path.to_owned());
+            self.asked.lock().unwrap().push((container, listed));
+            Ok(Box::new(Run))
+        }
+    }
+
+    #[test]
+    fn the_container_asked_for_goes_through_and_its_file_is_listed() {
+        let outputs = Arc::new(OutputsInUse::default());
+        let inner = Arc::new(AnyContainer {
+            outputs: Arc::clone(&outputs),
+            asked: Mutex::new(Vec::new()),
+        });
+        let launcher = track(Arc::clone(&inner) as _, &outputs);
+        let path = Path::new(FOLDER).join("clip.mkv");
+        let run = launcher
+            .launch_in(&path, RecordingContainer::Matroska)
+            .unwrap();
+        assert_eq!(outputs.in_progress().files, vec![path]);
+        run.stop().unwrap();
+        assert_eq!(outputs.in_progress().files, Vec::<PathBuf>::new());
+        assert_eq!(
+            *inner.asked.lock().unwrap(),
+            [(RecordingContainer::Matroska, true)]
         );
     }
 

@@ -40,7 +40,8 @@ use openrecord_application::ports::encoding::{
 };
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::{
-    LaunchError, RecordedFile, Recorder, RecorderStatus, RecordingLauncher,
+    LaunchError, RecordedFile, Recorder, RecorderError, RecorderStatus, RecordingContainer,
+    RecordingLauncher, ONLY_FRAGMENTED_MP4,
 };
 use openrecord_application::services::mux_loop::SyncPolicy;
 use openrecord_application::services::recorder::RecorderService;
@@ -62,12 +63,12 @@ use openrecord_media_core::{
     ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, Timestamp, VideoFrame,
     NANOSECOND_TIME_BASE,
 };
-use openrecord_recovery::{journal_path_for, read_journal};
+use openrecord_recovery::{journal_container, journal_path_for, read_journal};
 use openrecord_storage::{JsonAudioRoutingRepository, AUDIO_ROUTING_FILE};
-use openrecord_tests::fmp4;
+use openrecord_tests::{fmp4, mkv};
 
 use super::folder_service;
-use super::launch::{AvLauncher, VideoParts, VideoSide, AUDIO_WAIT};
+use super::launch::{create_output, AvLauncher, Created, VideoParts, VideoSide, AUDIO_WAIT};
 use crate::sound::{AppAudio, AudioEncoders, EngineParts, NoSound};
 
 const RATE: u32 = 48_000;
@@ -1124,4 +1125,254 @@ fn a_recording_on_the_shared_program_holds_every_routed_track() {
         assert!(!track.samples.is_empty(), "an empty track");
     }
     assert!(report.audio_sent > 0);
+}
+
+// ---------------------------------------------------------------------------
+// Recording containers (ADR-0123)
+// ---------------------------------------------------------------------------
+
+/// A recorder whose folder writes recordings in `container`.
+fn recorder_in(
+    launcher: AvLauncher<PatternVideo>,
+    dir: &Path,
+    container: RecordingContainer,
+) -> RecorderService {
+    let folder = folder_service(
+        Arc::new(InMemoryPreferencesStore::default()),
+        Some(dir.join("Open Record")),
+        None,
+    );
+    folder.choose_recording_container(container);
+    RecorderService::new(Arc::new(launcher), folder)
+}
+
+/// The video frames of the recording at `path` in `container`, read back
+/// with the readers of the tests crate; also checks the file's own type.
+fn frames_read_back(data: &[u8], container: RecordingContainer) -> u64 {
+    match container {
+        RecordingContainer::FragmentedMp4 => {
+            let movie = fmp4::read(data).expect("a readable fragmented MP4");
+            println!("{}", fmp4::describe(&movie));
+            assert_eq!(movie.tracks.len(), 1, "the picture only");
+            assert_eq!(&movie.tracks[0].handler, b"vide");
+            movie.tracks[0].samples.len() as u64
+        }
+        RecordingContainer::Matroska | RecordingContainer::WebM => {
+            let file = mkv::read(data).expect("a readable Matroska file");
+            println!("{}", mkv::describe(&file));
+            let doc_type = if container == RecordingContainer::WebM {
+                "webm"
+            } else {
+                "matroska"
+            };
+            assert_eq!(file.doc_type, doc_type);
+            assert!(!file.truncated);
+            assert_eq!(file.tracks.len(), 1, "the picture only");
+            let video = &file.tracks[0];
+            assert_eq!((video.kind, video.codec_id.as_str()), (1, "V_AV1"));
+            assert_eq!(video.pixels, Some((u64::from(SIZE.0), u64::from(SIZE.1))));
+            assert!(!file.cues.is_empty(), "no cue point");
+            let blocks = file.blocks(video.number);
+            assert!(blocks[0].keyframe, "the first block is not a keyframe");
+            assert_eq!(blocks[0].time, 0);
+            blocks.len() as u64
+        }
+    }
+}
+
+#[test]
+fn each_recording_container_records_the_picture_and_reads_back() {
+    for container in RecordingContainer::ALL {
+        let scratch = Scratch::new(&format!("container-{}", container.extension()));
+        let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+        let recorder = recorder_in(
+            AvLauncher::new(PatternVideo, None, clock),
+            &scratch.0,
+            container,
+        );
+        let (file, note) = record(&recorder, Duration::from_secs(1));
+        assert_eq!(note, None);
+        assert!(file.complete, "{container}: {file:?}");
+        assert!(file.frames > 0, "{container}: no frame");
+        // The name, the bytes and the journal agree on the container.
+        assert_eq!(
+            file.path.extension().and_then(|e| e.to_str()),
+            Some(container.extension())
+        );
+        let data = std::fs::read(&file.path).unwrap();
+        assert_eq!(data.len() as u64, file.bytes);
+        assert_eq!(frames_read_back(&data, container), file.frames);
+        let journal = read_journal(&std::fs::read(journal_path_for(&file.path)).unwrap()).unwrap();
+        assert_eq!(
+            journal.header.container,
+            journal_container(container.container())
+        );
+        let finalized = journal.finalized.expect("a final journal record");
+        assert!(finalized.durable);
+        assert_eq!(finalized.committed.bytes_written, file.bytes);
+        let name = file
+            .path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            files_in(&scratch.0),
+            [name.clone(), format!("{name}.orjournal")]
+        );
+        println!(
+            "{container}: {} frames, {} bytes, journal {:?}",
+            file.frames, file.bytes, journal.header.container
+        );
+    }
+}
+
+#[test]
+fn matroska_holds_the_picture_and_every_routed_track_in_aac() {
+    if !mf_available() {
+        return;
+    }
+    let scratch = Scratch::new("mkv-routed");
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let backend = devices();
+    let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
+    let audio = Arc::new(
+        AppAudio::start(
+            engine_parts(&backend, &clock),
+            Some(saved_routing(&scratch.0)),
+            AudioEncoders::platform(),
+        )
+        .with_hold_blocks(30_000),
+    );
+    let (reports_tx, reports) = mpsc::channel::<AudioRecordingReport>();
+    let recorder = recorder_in(
+        AvLauncher::new(PatternVideo, Some(Arc::clone(&audio)), Arc::clone(&clock))
+            .with_audio_reports(reports_tx),
+        &scratch.0,
+        RecordingContainer::Matroska,
+    );
+    wait_for_streams(&backend, 2);
+    std::thread::sleep(Duration::from_millis(200));
+
+    let (file, note) = record(&recorder, Duration::from_secs(2));
+    assert_eq!(note, None, "a recording with sound has nothing to say");
+    assert_eq!(
+        crate::stop_media_on_exit(&recorder, &audio, Duration::from_secs(10)),
+        (false, true)
+    );
+    drop(feeder);
+    assert!(file.complete, "{file:?}");
+    assert_eq!(file.path.extension().and_then(|e| e.to_str()), Some("mkv"));
+    let report = reports.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let data = std::fs::read(&file.path).unwrap();
+    let mkv = mkv::read(&data).expect("a readable Matroska file");
+    println!("{}", mkv::describe(&mkv));
+    assert_eq!(mkv.doc_type, "matroska");
+    assert!(!mkv.truncated);
+    // The picture first, then the six recorded tracks of the routing.
+    assert_eq!(mkv.tracks.len(), 7);
+    let video = &mkv.tracks[0];
+    assert_eq!((video.kind, video.codec_id.as_str()), (1, "V_AV1"));
+    assert_eq!(mkv.blocks(video.number).len() as u64, file.frames);
+    assert_eq!(report.tracks.len(), 6);
+    for (track, recorded) in mkv.tracks[1..].iter().zip(&report.tracks) {
+        assert_eq!((track.kind, track.codec_id.as_str()), (2, "A_AAC"));
+        assert_eq!(track.sampling_frequency, Some(f64::from(RATE)));
+        let blocks = mkv.blocks(track.number);
+        assert_eq!(blocks.len() as u64, recorded.packets, "{}", recorded.name);
+        assert!(!blocks.is_empty(), "{}: no block", recorded.name);
+    }
+    let journal = read_journal(&std::fs::read(journal_path_for(&file.path)).unwrap()).unwrap();
+    assert_eq!(journal.header.container, "mkv");
+    assert_eq!(
+        journal
+            .finalized
+            .expect("a final journal record")
+            .committed
+            .bytes_written,
+        file.bytes
+    );
+}
+
+#[test]
+fn webm_refuses_aac_sound_by_name_before_any_file_is_created() {
+    let scratch = Scratch::new("webm-aac");
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let backend = devices();
+    let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
+    // The tracks are planned in AAC whatever opens their encoder: the
+    // container is checked before any encoder opens.
+    let audio = Arc::new(AppAudio::start(
+        engine_parts(&backend, &clock),
+        None,
+        AudioEncoders {
+            port: Arc::new(AudioCodecRegistry::new()),
+            aac: Some(BackendId::new("test.no-such-encoder")),
+        },
+    ));
+    let recorder = recorder_in(
+        AvLauncher::new(PatternVideo, Some(Arc::clone(&audio)), Arc::clone(&clock)),
+        &scratch.0,
+        RecordingContainer::WebM,
+    );
+    wait_for_streams(&backend, 1);
+    let refused = recorder.start().unwrap_err();
+    println!("WebM with AAC: {refused}");
+    assert_eq!(
+        refused,
+        RecorderError::Failed("WebM cannot hold AAC sound.".into())
+    );
+    // Never a recording without its sound: nothing was created.
+    assert_eq!(files_in(&scratch.0), Vec::<String>::new());
+    let RecorderStatus::Ready { problem, .. } = recorder.status() else {
+        panic!("not ready: {:?}", recorder.status());
+    };
+    assert_eq!(
+        problem.as_deref(),
+        Some("Could not start recording: WebM cannot hold AAC sound.")
+    );
+    assert_eq!(
+        crate::stop_media_on_exit(&recorder, &audio, Duration::from_secs(10)),
+        (false, true)
+    );
+    drop(feeder);
+}
+
+#[test]
+fn a_fragmented_mp4_only_launch_never_writes_under_another_extension() {
+    let scratch = Scratch::new("fmp4-only");
+    let dir = scratch.0.join("Open Record");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["clip.mkv", "clip.webm", "clip.mov"] {
+        let mut created = Created::default();
+        let refused = create_output(&dir.join(name), 1, &mut created).err();
+        assert_eq!(
+            refused,
+            Some(LaunchError::Failed(ONLY_FRAGMENTED_MP4.into())),
+            "{name}"
+        );
+    }
+    assert_eq!(files_in(&scratch.0), Vec::<String>::new());
+    // The launcher refuses a name whose extension is not its container's.
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let launcher = AvLauncher::new(PatternVideo, None, clock);
+    for (name, container) in [
+        ("clip.mp4", RecordingContainer::Matroska),
+        ("clip.mkv", RecordingContainer::WebM),
+        ("clip.webm", RecordingContainer::FragmentedMp4),
+    ] {
+        let refused = launcher.launch_in(&dir.join(name), container).err();
+        assert_eq!(
+            refused.map(|error| error.to_string()).as_deref(),
+            Some(super::plan::WRONG_EXTENSION),
+            "{name} as {container}"
+        );
+    }
+    assert_eq!(files_in(&scratch.0), Vec::<String>::new());
+    let mut created = Created::default();
+    assert!(create_output(&dir.join("clip.MP4"), 1, &mut created).is_ok());
+    drop(created);
+    // What a failed launch created is removed again.
+    assert_eq!(files_in(&scratch.0), Vec::<String>::new());
 }
