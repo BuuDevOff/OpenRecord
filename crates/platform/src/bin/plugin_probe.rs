@@ -9,6 +9,7 @@
 //! | `job` | writes the limits of the job it runs in, the number of its environment variables and its folder's name, then reads until its input closes |
 //! | `hog` | allocates and touches memory 1 MiB at a time, without aborting when refused; writes `refused <bytes held>` (or `unrefused` past 1 GiB), then reads until its input closes |
 //! | `hog-abort` | allocates and touches memory 1 MiB at a time, up to 1 GiB; a refusal aborts it, as Rust's allocator does |
+//! | `write` | tries to make a file named `written` in its folder, then at the path of its second argument; writes `inside <yes or no> outside <yes or no> privileges <how many>`, then reads until its input closes |
 //! | `linger` | writes `pid <its id>`, then sleeps two minutes without reading |
 //! | `host` | starts itself in `linger` mode through the system's plugin launcher, writes the line its child wrote, then reads until its input closes |
 
@@ -44,6 +45,20 @@ fn run(mode: &str) -> ExitCode {
             hog_abort();
             ExitCode::FAILURE
         }
+        "write" => {
+            let made = |path: &std::path::Path| match std::fs::write(path, b"probe") {
+                Ok(()) => "yes",
+                Err(_) => "no",
+            };
+            let outside = std::env::args_os().nth(2).unwrap_or_default();
+            println!(
+                "inside {} outside {} privileges {}",
+                made(std::path::Path::new("written")),
+                made(std::path::Path::new(&outside)),
+                windows::privileges(),
+            );
+            wait_for_input()
+        }
         "linger" => {
             println!("pid {}", std::process::id());
             std::thread::sleep(Duration::from_secs(120));
@@ -58,7 +73,11 @@ fn run(mode: &str) -> ExitCode {
             let Ok(program) = std::env::current_exe() else {
                 return ExitCode::FAILURE;
             };
-            let folder = std::env::temp_dir();
+            // One of its own: the launch opens it to low-integrity programs.
+            let folder = std::env::temp_dir().join("openrecord-plugin-probe");
+            if std::fs::create_dir_all(&folder).is_err() {
+                return ExitCode::FAILURE;
+            }
             let args = ["linger".into()];
             let Ok(mut pipes) = SystemPluginLauncher.launch(&PluginLaunch {
                 program: &program,
@@ -143,6 +162,34 @@ mod windows {
         QueryInformationJobObject, JOBOBJECT_CPU_RATE_CONTROL_INFORMATION,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     };
+
+    /// How many privileges this process holds, `None` as `unknown`.
+    pub(super) fn privileges() -> String {
+        use ::windows::Win32::Foundation::{CloseHandle, HANDLE};
+        use ::windows::Win32::Security::{GetTokenInformation, TokenPrivileges, TOKEN_QUERY};
+        use ::windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+        let mut token = HANDLE::default();
+        // The count, then the privileges: room for far more than exist.
+        let mut held = [0_u32; 512];
+        let mut size = 0;
+        // SAFETY: the pseudo handle needs no closing; the buffer is
+        // aligned and its size is given; the token is closed once.
+        let read = unsafe {
+            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token).and_then(|()| {
+                let read = GetTokenInformation(
+                    token,
+                    TokenPrivileges,
+                    Some(held.as_mut_ptr().cast::<c_void>()),
+                    byte_size::<[u32; 512]>(),
+                    &raw mut size,
+                );
+                let _ = CloseHandle(token);
+                read
+            })
+        };
+        read.map_or_else(|_| String::from("unknown"), |()| held[0].to_string())
+    }
 
     /// `memory <process limit> job <job limit> flags <limit flags> cpu
     /// <control flags> <rate> env <variables> folder <name>`, or `nojob`.

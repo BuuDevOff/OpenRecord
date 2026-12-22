@@ -111,9 +111,18 @@ the plugin's identifier only.
   standard library would inherit them, and the plugin's pipe would close
   only when that process ends: a delay in seeing the plugin stop, not a
   leak of Open Record's handles.
-- The plugin still runs with the user's rights: it can read the user's
-  files. An AppContainer or a restricted token remains ADR-0064's later
-  step.
+- **Amended 2026-12-22: less than the user's rights.** The process is
+  started with a restricted copy of Open Record's token
+  (`plugin_launcher/rights.rs`): every privilege taken out but the one to
+  pass through folders, the Administrators group kept only to be denied,
+  and the low integrity level. Windows then refuses it every write to the
+  user's files and settings, and every way into the user's other
+  programs. The launch labels the plugin's own data folder, and what is
+  made in it from then on, so that the plugin can write there; nothing
+  already inside is walked, so a link left there leads nowhere. If the
+  token or the label cannot be made, the plugin does not start.
+- The plugin can still read what the user can read. Taking that away
+  needs an AppContainer, which remains ADR-0064's later step.
 - The processor cap is fixed at half the machine; a manifest field may
   later let a media plugin ask for more.
 
@@ -128,6 +137,8 @@ the plugin's identifier only.
   cannot start, ends at once and is reported over its limit; a probe
   started by a harness process ends when that process is killed, with no
   drop run.
+  The probe also writes a file in its folder, is refused one in a folder
+  beside it, and counts one privilege.
 - `crates/platform/tests/plugin_launcher_handles.rs`: an inheritable
   pipe end reaches a process the standard library starts (the control)
   and not one the launcher starts.

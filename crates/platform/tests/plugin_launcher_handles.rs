@@ -81,11 +81,14 @@ fn a_plugin_inherits_only_its_pipes() {
     let (writer, end) = inheritable_pipe();
     let program = PathBuf::from(PROBE);
     let args = [OsString::from("linger")];
+    // A folder of its own: the launch opens it to low-integrity programs.
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("probe-handles");
+    std::fs::create_dir_all(&folder).unwrap();
     let mut pipes = SystemPluginLauncher
         .launch(&PluginLaunch {
             program: &program,
             args: &args,
-            working_dir: Path::new(env!("CARGO_TARGET_TMPDIR")),
+            working_dir: &folder,
             limits: ProcessLimits {
                 memory_bytes: 64 * 1024 * 1024,
                 processor_percent: 50,

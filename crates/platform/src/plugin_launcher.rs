@@ -15,6 +15,11 @@
 //!   it and ends the plugin and its children;
 //! - **die on unhandled exception**: no error report dialog for a plugin.
 //!
+//! It runs with less than the user's rights ([`rights`]): no privilege, at
+//! low integrity, so Windows refuses it every write outside its own
+//! working folder, which the launch opens to it, and every way into the
+//! user's other programs.
+//!
 //! The process is created suspended, put in the job, then resumed: it
 //! never runs outside it. It inherits only its two pipes, named in an
 //! explicit handle list; its standard error is no handle at all. Its
@@ -29,6 +34,7 @@
 //! [`PluginChild::limit_hit`]: openrecord_application::ports::plugin_process::PluginChild::limit_hit
 //! [`LimitHit::Memory`]: openrecord_application::ports::plugin_process::LimitHit::Memory
 
+mod rights;
 mod win32;
 
 use std::ffi::{OsStr, OsString};
@@ -38,7 +44,9 @@ use std::path::Path;
 
 use openrecord_application::ports::plugin_process::{PluginLaunch, PluginLauncher, PluginPipes};
 
-/// Starts plugin processes in a job object with their limits.
+/// Starts plugin processes in a job object with their limits and the
+/// least rights. The working folder of a launch becomes writable by any
+/// low-integrity program: give each plugin a folder of its own.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemPluginLauncher;
 

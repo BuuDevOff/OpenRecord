@@ -44,12 +44,15 @@ fn folder(name: &str) -> PathBuf {
 }
 
 fn launch(mode: &str, folder: &Path, limits: ProcessLimits) -> PluginPipes {
+    launch_with(&[OsString::from(mode)], folder, limits)
+}
+
+fn launch_with(args: &[OsString], folder: &Path, limits: ProcessLimits) -> PluginPipes {
     let program = PathBuf::from(PROBE);
-    let args = [OsString::from(mode)];
     SystemPluginLauncher
         .launch(&PluginLaunch {
             program: &program,
-            args: &args,
+            args,
             working_dir: folder,
             limits,
         })
@@ -116,6 +119,39 @@ fn a_plugin_runs_in_a_job_with_its_limits_an_empty_environment_and_its_folder() 
     end.recv_timeout(PATIENCE).expect("the probe did not end");
     child.kill();
     assert_eq!(child.limit_hit(), None);
+}
+
+#[test]
+fn a_plugin_writes_in_its_own_folder_only_and_holds_no_privilege() {
+    let limits = ProcessLimits {
+        memory_bytes: 48 * MIB,
+        processor_percent: 25,
+    };
+    // A fresh folder, so the file is one the plugin made.
+    let own = folder("probe-write");
+    std::fs::remove_dir_all(&own).unwrap();
+    std::fs::create_dir_all(&own).unwrap();
+    let user = folder("probe-write-user");
+    let kept = user.join("settings.json");
+    std::fs::write(&kept, b"the user's").unwrap();
+
+    let PluginPipes {
+        input,
+        output,
+        mut child,
+    } = launch_with(
+        &[OsString::from("write"), kept.clone().into()],
+        &own,
+        limits,
+    );
+    let (line, end) = first_line(output);
+    // The one privilege left passes through folders; every process has it.
+    assert_eq!(line, "inside yes outside no privileges 1");
+    assert_eq!(std::fs::read(own.join("written")).unwrap(), b"probe");
+    assert_eq!(std::fs::read(&kept).unwrap(), b"the user's");
+    drop(input);
+    end.recv_timeout(PATIENCE).expect("the probe did not end");
+    child.kill();
 }
 
 #[test]

@@ -11,8 +11,9 @@
 //! <https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_associate_completion_port>;
 //! `UpdateProcThreadAttribute` and `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`,
 //! <https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute>;
-//! `CreateProcessW`,
-//! <https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw>.
+//! `CreateProcessAsUserW`, which needs no privilege for a restricted copy
+//! of the caller's own token,
+//! <https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessasuserw>.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -44,9 +45,9 @@ use ::windows::Win32::System::SystemServices::{
     JOB_OBJECT_MSG_JOB_MEMORY_LIMIT, JOB_OBJECT_MSG_PROCESS_MEMORY_LIMIT,
 };
 use ::windows::Win32::System::Threading::{
-    CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList, ResumeThread,
-    TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW,
-    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+    CreateProcessAsUserW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
+    ResumeThread, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
     LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
 };
@@ -55,6 +56,7 @@ use openrecord_application::ports::plugin_process::{
     LimitHit, PluginChild, PluginLaunch, PluginPipes, ProcessLimits,
 };
 
+use super::rights::{lowered_token, writable_when_lowered};
 use super::{command_line, wide_path};
 
 /// How long a kill waits for the process to end.
@@ -63,12 +65,15 @@ const KILL_WAIT_MS: u32 = 5_000;
 /// The exit code of a plugin ended by the host.
 const KILLED: u32 = 1;
 
-/// Start `launch` in a job object of its own, with its limits.
+/// Start `launch` in a job object of its own, with its limits and the
+/// least rights.
 pub(super) fn launch(launch: &PluginLaunch<'_>) -> io::Result<PluginPipes> {
     let mut line = command_line(launch.program, launch.args)?;
     let program = wide_path(launch.program)?;
     let folder = wide_path(launch.working_dir)?;
     let job = Job::new(launch.limits)?;
+    let token = lowered_token()?;
+    writable_when_lowered(&folder)?;
 
     let (child_input, host_input) = pipe()?;
     let (host_output, child_output) = pipe()?;
@@ -100,9 +105,11 @@ pub(super) fn launch(launch: &PluginLaunch<'_>) -> io::Result<PluginPipes> {
     // `EXTENDED_STARTUPINFO_PRESENT` requires, and its attribute list
     // names the two handles above, inheritable and open; the environment
     // block is two NULs, as `CREATE_UNICODE_ENVIRONMENT` reads it; `info`
-    // is written by the call.
+    // is written by the call; the token is open, a primary one made from
+    // this process's own.
     unsafe {
-        CreateProcessW(
+        CreateProcessAsUserW(
+            Some(raw(&token)),
             PCWSTR(program.as_ptr()),
             Some(PWSTR(line.as_mut_ptr())),
             None,
@@ -155,7 +162,7 @@ pub(super) fn launch(launch: &PluginLaunch<'_>) -> io::Result<PluginPipes> {
     })
 }
 
-fn raw(handle: &OwnedHandle) -> HANDLE {
+pub(super) fn raw(handle: &OwnedHandle) -> HANDLE {
     HANDLE(handle.as_raw_handle())
 }
 
@@ -299,7 +306,7 @@ fn set<T>(job: &OwnedHandle, class: JOBOBJECTINFOCLASS, value: &T) -> io::Result
 }
 
 /// The size of a `T`, as the calls take it.
-fn byte_size<T>() -> io::Result<u32> {
+pub(super) fn byte_size<T>() -> io::Result<u32> {
     u32::try_from(size_of::<T>()).map_err(|_| io::Error::other("a structure too large"))
 }
 
