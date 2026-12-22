@@ -77,6 +77,7 @@ supersede an earlier one; we never edit history.
 | [0088](0088-media-pipeline-metrics.md) | Media pipeline metrics in the telemetry adapter | proposed |
 | [0089](0089-dynamic-stream-delay-and-shared-encoded-packet-storage.md) | Dynamic stream delay and shared encoded packet storage | proposed |
 | [0090](0090-record-and-go-live-on-one-encoder.md) | Record and Go Live on one encoder | proposed |
+| [0095](0095-preview-quality-and-interface-scale.md) | Preview quality, and why the interface scale follows the system | proposed |
 | [0097](0097-encoder-settings-check-and-rav1e-rate-mapping.md) | Encoder settings checked by name and mapped to rav1e | proposed |
 | [0098](0098-flac-and-pcm-in-matroska.md) | FLAC and PCM in Matroska | proposed |
 | [0100](0100-timestamp-guard-before-muxing.md) | Timestamp guard before muxing | proposed |
@@ -120,17 +121,37 @@ supersede an earlier one; we never edit history.
 | [0155](0155-per-source-sync-offset.md) | Per-source sync offset | proposed |
 | [0156](0156-third-party-audio-plugins-out-of-process.md) | Third-party audio plugins out of process, and latency compensation | proposed |
 | [0157](0157-high-contrast-palette-following-the-system.md) | High-contrast palette following the system | proposed |
+| [0158](0158-localization-coverage-and-text-made-off-the-draw-path.md) | Localization coverage and text made off the draw path | proposed |
 | [0159](0159-settings-archive-export-import-and-reset.md) | Settings archive: export, import and reset | proposed |
+| [0160](0160-changeable-shortcuts-of-the-production-tab.md) | Changeable shortcuts of the Production tab | proposed |
 | [0161](0161-interface-scale-and-motion-in-the-display-settings.md) | Interface scale and motion in the display settings | proposed |
 | [0162](0162-transport-bar-resource-and-output-indicators.md) | Transport bar resource and output indicators | proposed |
 | [0167](0167-capability-report-and-graceful-fallbacks.md) | Capability report and graceful fallbacks | proposed |
 | [0163](0163-what-the-program-preview-draws.md) | What the program preview draws: effects, text and the Program's stinger | proposed |
 | [0164](0164-video-device-source-settings-and-polled-hotplug.md) | Video device source settings and polled hotplug | proposed |
 | [0165](0165-slideshow-sources.md) | Slideshow sources | proposed |
+| [0166](0166-canvas-preview-switches-and-fullscreen-projectors.md) | Canvas preview switches and fullscreen projectors | proposed |
 | [0168](0168-item-shortcuts-and-overlay-cursors.md) | Item shortcuts in the item menu, and the overlay's cursors | proposed |
+| [0169](0169-patchbay-context-menus-and-the-dock-following-the-routing-mode.md) | Patchbay context menus, and the dock following the routing mode | proposed |
 | [0170](0170-processor-meters.md) | Meters on processor nodes | proposed |
+| [0173](0173-audio-file-sources.md) | Audio file sources | proposed |
+| [0176](0176-file-splitting-in-the-app.md) | File splitting on the program pipeline, its names and its setting | proposed |
+| [0177](0177-matroska-remux-and-remux-at-exit.md) | Remuxing Matroska and WebM recordings, and the remux at exit | proposed |
+| [0178](0178-destination-stream-profiles.md) | Stream profiles per destination | proposed |
+| [0179](0179-upload-estimate-and-optional-stream-relay.md) | Upload estimate before Go Live, and an optional stream relay | proposed |
+| [0180](0180-feeding-the-virtual-camera-from-the-program.md) | Feeding the virtual camera from the program | proposed |
+| [0181](0181-enhanced-rtmp-multitrack-audio.md) | Enhanced RTMP multitrack audio for the VOD track | proposed |
+| [0182](0182-node-colours-and-track-labels-in-the-mixer-and-matrix.md) | Colours on every node, and track labels edited from the mixer and the matrix | proposed |
+| [0183](0183-audio-devices-in-settings.md) | Audio devices in Settings | proposed |
+| [0184](0184-sends-to-aux-buses.md) | Sends to Aux buses, before and after the fader | proposed |
 | [0186](0186-routing-views-follow-changes-and-share-gestures.md) | Routing views follow each other's changes and share gesture numbers | proposed |
 | [0189](0189-oauth-sign-in-with-pkce-and-a-loopback-redirect.md) | OAuth sign-in with PKCE and a loopback redirect | proposed |
+| [0190](0190-stream-titles-and-simultaneous-stream-terms.md) | Stream titles per destination, and platform terms on simultaneous streams | proposed |
+| [0191](0191-canvas-and-track-selection-of-a-recording.md) | Which canvases and audio tracks a recording records | proposed |
+| [0195](0195-fades-and-wipes-in-the-program-preview.md) | Fades and wipes in the program preview | proposed |
+| [0196](0196-display-regions-and-the-display-picker.md) | Display regions and the display picker | proposed |
+| [0198](0198-cheaper-cpu-source-filters-and-kept-filtered-copies.md) | Cheaper CPU source filters, and filtered copies kept between preview frames | proposed |
+| [0201](0201-wasapi-device-periods-and-process-loopback.md) | WASAPI device periods and process loopback streams | proposed |
 
 ## Writing a new ADR
 
