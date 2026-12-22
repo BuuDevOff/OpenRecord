@@ -17,6 +17,7 @@ use gpui::{
 };
 
 use super::super::actions::PREVIEW_ONLY;
+use super::super::hotkeys::{observe_shortcuts, shown_shortcut};
 use super::super::{transport, ProductionView};
 use super::menu::MenuData;
 use crate::components::{focus_ring, icon_button, tooltip, IconName, GHOST_HEIGHT};
@@ -37,7 +38,12 @@ pub(in crate::views::production) struct LayoutBar {
 }
 
 impl LayoutBar {
-    pub(in crate::views::production) fn new(production: WeakEntity<ProductionView>) -> Self {
+    pub(in crate::views::production) fn new(
+        production: WeakEntity<ProductionView>,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        // Drawn from its cache: redrawn when the keys it names change.
+        observe_shortcuts(cx).detach();
         Self {
             production,
             menu_button: Rc::new(Cell::new(None)),
@@ -201,7 +207,7 @@ impl Render for LayoutBar {
                 cx,
             )
         });
-        let preview = preview.aria_keyshortcuts(PREVIEW_ONLY.aria);
+        let preview = preview.aria_keyshortcuts(shown_shortcut(cx, PREVIEW_ONLY).aria);
         let compact = transport::is_compact(window.viewport_size().width);
         let menu_button = if let Some(menu) = menu {
             let bounds = Rc::clone(&self.menu_button);

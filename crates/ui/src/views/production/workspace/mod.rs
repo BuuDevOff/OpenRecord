@@ -213,7 +213,7 @@ impl Workspace {
     /// memory (the store read its file when it was opened).
     pub(super) fn new(stage_host: Entity<StageHost>, cx: &mut Context<'_, ProductionView>) -> Self {
         let production = cx.weak_entity();
-        let bar = cx.new(|_| LayoutBar::new(production));
+        let bar = cx.new(|cx| LayoutBar::new(production, cx));
         let state = cx
             .try_global::<UiServices>()
             .and_then(|services| services.workspace.load().ok())

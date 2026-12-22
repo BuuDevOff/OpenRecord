@@ -13,9 +13,14 @@ mod custom;
 #[cfg(test)]
 mod custom_tests;
 mod keymap;
+#[cfg(test)]
+mod shown_tests;
 
 pub use self::custom::{captured, Captured, Changeable, ShortcutTable};
-pub use self::keymap::{bind as bind_shortcuts, set as set_shortcuts, table as shortcut_table};
+pub use self::keymap::{
+    bind as bind_shortcuts, observe as observe_shortcuts, set as set_shortcuts,
+    shown as shown_shortcut, table as shortcut_table,
+};
 pub use super::scenes::keys::shortcut_label;
 
 use super::actions::{

@@ -30,13 +30,14 @@ use gpui::{
     SharedString, Stateful, Window,
 };
 
-use super::actions::{CHAT, LIBRARY, RECORD};
+use super::actions::{CHAT, LIBRARY, PERFORMANCE, RECORD};
 use super::capture;
 use super::channels::{RETRY, RETRYING};
 use super::controls::{
-    Availability, Capture, Hint, LiveAction, RecordControl, RecordFollowUp, StatusLine,
+    Availability, Capture, Hint, HintKeys, LiveAction, RecordControl, RecordFollowUp, StatusLine,
     VirtualCameraControl,
 };
+use super::hotkeys::shown_shortcut;
 use super::live::OnAir;
 use super::stream_status::LiveSummary;
 use super::surfaces::Drawer;
@@ -144,6 +145,7 @@ pub(super) fn render(
     let outputs = view
         .capture
         .controls(capture::wired(cx.try_global::<UiServices>()));
+    let keys = hint_keys(cx);
     let line = StatusLine {
         hovered: view.hint,
         camera_error: view.camera.error.as_ref(),
@@ -153,6 +155,7 @@ pub(super) fn render(
         follow_up: view.record.follow_up(),
         camera: &camera,
         outputs: &outputs,
+        keys: &keys,
     };
     let status: SharedString = line.text();
     let follow_up = line.shown_follow_up().map(|follow_up| {
@@ -235,6 +238,17 @@ pub(super) fn render(
             LayoutBar::embedded(compact),
             window.is_a11y_active(),
         ))
+}
+
+/// The keys the status line's hints name: those the user bound
+/// (ADR-0160).
+fn hint_keys(cx: &App) -> HintKeys {
+    HintKeys {
+        record: shown_shortcut(cx, RECORD).label,
+        performance: shown_shortcut(cx, PERFORMANCE).label,
+        chat: shown_shortcut(cx, CHAT).label,
+        library: shown_shortcut(cx, LIBRARY).label,
+    }
 }
 
 /// The status line: it takes what the controls leave, down to an
@@ -467,6 +481,7 @@ fn record_button(
     window: &Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Stateful<Div> {
+    let shortcut = shown_shortcut(cx, RECORD);
     let glyph = if record.elapsed.is_some() {
         IconName::Stop
     } else {
@@ -486,8 +501,8 @@ fn record_button(
     )
     .role(Role::Button)
     .aria_label(record.name)
-    .aria_description(record.hint())
-    .aria_keyshortcuts(RECORD.aria)
+    .aria_description(record.hint(&shortcut.label))
+    .aria_keyshortcuts(shortcut.aria)
     .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
         view.hover(Hint::Record, *hovered, cx);
     }));
@@ -764,7 +779,7 @@ fn library_button(
         .role(Role::Button)
         .aria_label("Recordings library")
         .aria_expanded(open)
-        .aria_keyshortcuts(LIBRARY.aria)
+        .aria_keyshortcuts(shown_shortcut(cx, LIBRARY).aria)
         .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Library, cx)))
         .on_hover(
             cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Library, *hovered, cx)),
@@ -791,7 +806,7 @@ fn chat_button(
         .role(Role::Button)
         .aria_label("Chat")
         .aria_expanded(open)
-        .aria_keyshortcuts(CHAT.aria)
+        .aria_keyshortcuts(shown_shortcut(cx, CHAT).aria)
         .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Chat, cx)))
         .on_hover(cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Chat, *hovered, cx)))
         .child("Chat");

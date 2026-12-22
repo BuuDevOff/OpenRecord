@@ -41,6 +41,7 @@ use openrecord_domain::studio::{CanvasTarget, StudioCanvas, StudioError};
 
 use self::program_view::ProgramView;
 use super::actions::{CANVAS, STUDIO_MODE, SWAP, TRANSITION};
+use super::hotkeys::{observe_shortcuts, shown_shortcut};
 use super::transport::reachable;
 use crate::components::{button, segmented, toggle, ButtonKind, OnChange, SWITCH_RADIUS};
 use crate::services::UiServices;
@@ -117,6 +118,8 @@ impl StudioBar {
     /// otherwise a studio of its own with studio mode off and both
     /// canvases on its active scene.
     pub(super) fn new(cx: &mut Context<'_, Self>) -> Self {
+        // The switch and the buttons name the keys bound now.
+        observe_shortcuts(cx).detach();
         let services = cx.global::<UiServices>();
         let scenes = Arc::clone(&services.scenes.service);
         let shared = services.studio.shared(&scenes).cloned();
@@ -351,7 +354,7 @@ impl StudioBar {
             .role(Role::Switch)
             .aria_label("Studio mode")
             .aria_toggled(Toggled::from(enabled))
-            .aria_keyshortcuts(STUDIO_MODE.aria)
+            .aria_keyshortcuts(shown_shortcut(cx, STUDIO_MODE).aria)
             .debug_selector(|| "studio-mode".to_owned());
         let switch = reachable(switch, &self.focus.mode, SWITCH_RADIUS, palette, window)
             .on_click(cx.listener(|bar, _, _, cx| bar.toggle_mode(cx)));
@@ -401,7 +404,7 @@ impl StudioBar {
             &on_select,
         )
         .aria_label("Canvases a Transition acts on")
-        .aria_keyshortcuts(CANVAS.aria)
+        .aria_keyshortcuts(shown_shortcut(cx, CANVAS).aria)
     }
 
     fn command_button(
@@ -430,7 +433,7 @@ impl StudioBar {
         let element = button(id, label, kind, false, palette)
             .role(Role::Button)
             .aria_label(label)
-            .aria_keyshortcuts(shortcut.aria)
+            .aria_keyshortcuts(shown_shortcut(cx, shortcut).aria)
             .debug_selector(move || id.to_owned());
         reachable(element, focus, radius::MD, palette, window).on_click(cx.listener(
             move |bar, _, _, cx| match command {

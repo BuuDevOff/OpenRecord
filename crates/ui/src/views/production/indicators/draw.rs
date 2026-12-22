@@ -18,6 +18,7 @@ use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::production::actions::PERFORMANCE;
 use crate::views::production::controls::Hint;
+use crate::views::production::hotkeys::shown_shortcut;
 use crate::views::production::surfaces::Drawer;
 use crate::views::production::transport::reachable;
 use crate::views::production::ProductionView;
@@ -162,7 +163,7 @@ pub(in crate::views::production) fn readout_button(
         .aria_label(indicators.label.clone())
         .aria_description(indicators.description.clone())
         .aria_expanded(open)
-        .aria_keyshortcuts(PERFORMANCE.aria)
+        .aria_keyshortcuts(shown_shortcut(cx, PERFORMANCE).aria)
         .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Performance, cx)))
         .on_hover(
             cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Readout, *hovered, cx)),

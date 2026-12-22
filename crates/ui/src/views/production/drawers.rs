@@ -4,6 +4,7 @@
 use gpui::{div, prelude::*, Context, Div, FontWeight, Role, SharedString, Toggled};
 
 use super::actions::{CHAT, CLOSE};
+use super::hotkeys::shown_shortcut;
 use super::layout::panel_header;
 use super::surfaces::Drawer;
 use super::ProductionView;
@@ -58,7 +59,7 @@ pub(super) fn chat(
         .text_size(px(font_size::BODY + 1.0))
         .role(Role::Button)
         .aria_label(text(Key::ChatHide, language))
-        .aria_keyshortcuts(CHAT.aria)
+        .aria_keyshortcuts(shown_shortcut(cx, CHAT).aria)
         .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Chat, cx)))
         .child("×");
     glass_panel(palette)
@@ -216,7 +217,7 @@ fn close_button(
         .text_size(px(font_size::BODY + 1.0))
         .role(Role::Button)
         .aria_label(label)
-        .aria_keyshortcuts(CLOSE.aria)
+        .aria_keyshortcuts(shown_shortcut(cx, CLOSE).aria)
         .on_click(cx.listener(|view, _, _, cx| view.close_drawer(cx)))
         .child("×")
 }

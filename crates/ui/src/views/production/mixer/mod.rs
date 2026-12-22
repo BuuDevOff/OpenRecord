@@ -39,6 +39,7 @@ pub(super) use self::dock::DockTabs;
 pub(super) use self::draw::bind_keys;
 pub(super) use self::panel::MixerPanel;
 use super::actions::MIXER;
+use super::hotkeys::shown_shortcut;
 use super::layout::panel_header;
 use super::ProductionView;
 use crate::components::{ghost_button, glass_panel};
@@ -78,7 +79,7 @@ pub(super) fn render(
                     Key::MixerHideName
                 }))
                 .aria_expanded(!collapsed)
-                .aria_keyshortcuts(MIXER.aria)
+                .aria_keyshortcuts(shown_shortcut(cx, MIXER).aria)
                 .on_click(cx.listener(|view, _, _, cx| view.toggle_mixer(cx)))
                 .child(said(if collapsed {
                     Key::MixerShow

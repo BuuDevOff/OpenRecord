@@ -16,15 +16,20 @@
 //!
 //! Each Production view binds the defaults again as it is made, so
 //! [`bind`] puts the user's changes back on top every time.
+//!
+//! The controls name the keys that work now: their tooltips, status hints
+//! and `aria-keyshortcuts` read [`shown`], and the views that draw them
+//! redraw through [`observe`] when a change is bound.
 
 use std::collections::HashMap;
 
-use gpui::{App, Global, KeyBinding, Unbind};
+use gpui::{App, Context, Global, KeyBinding, SharedString, Subscription, Unbind};
 use openrecord_application::ports::preferences::HotkeyOverrides;
 
 use super::custom::ShortcutTable;
 use crate::services::UiServices;
-use crate::views::production::actions;
+use crate::views::production::actions::{self, Shortcut};
+use crate::views::production::scenes::keys::{aria_shortcut, shortcut_label};
 
 /// What the keymap holds for the tab's shortcuts.
 struct Bound {
@@ -32,6 +37,51 @@ struct Bound {
     table: ShortcutTable,
     /// The keys each action is bound to in the keymap now.
     live: HashMap<&'static str, String>,
+    /// The keys each shortcut is named by now, by its default keys.
+    shown: HashMap<String, ShownKeys>,
+}
+
+/// The keys of a shortcut as the controls name them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownKeys {
+    /// As the user reads them: `"Ctrl+Alt+R"`.
+    pub label: SharedString,
+    /// As `aria-keyshortcuts` reads them: `"Control+Alt+R"`.
+    pub aria: SharedString,
+}
+
+impl ShownKeys {
+    /// `keys`, in GPUI syntax, named for the user and for screen readers.
+    fn of(keys: &str) -> Self {
+        Self {
+            label: shortcut_label(keys).into(),
+            aria: aria_shortcut(keys).into(),
+        }
+    }
+
+    /// The written-out default of `shortcut`.
+    fn default_of(shortcut: Shortcut) -> Self {
+        Self {
+            label: SharedString::new_static(shortcut.label),
+            aria: SharedString::new_static(shortcut.aria),
+        }
+    }
+}
+
+/// The keys `shortcut` works with now: the user's, once a change is bound,
+/// else its default.
+#[must_use]
+pub fn shown(cx: &App, shortcut: Shortcut) -> ShownKeys {
+    cx.try_global::<Bound>()
+        .and_then(|bound| bound.shown.get(shortcut.keys))
+        .cloned()
+        .unwrap_or_else(|| ShownKeys::default_of(shortcut))
+}
+
+/// Redraw the view of `cx` whenever the tab's shortcuts are bound anew,
+/// so that the keys its controls name follow the change.
+pub fn observe<V: 'static>(cx: &mut Context<'_, V>) -> Subscription {
+    cx.observe_global::<Bound>(|_, cx| cx.notify())
 }
 
 impl Global for Bound {}
@@ -119,5 +169,13 @@ fn apply(cx: &mut App, table: ShortcutTable, mut live: HashMap<&'static str, Str
         }
     }
     cx.bind_keys(bindings);
-    cx.set_global(Bound { table, live });
+    let shown = table
+        .rows()
+        .iter()
+        .map(|row| {
+            let keys = live.get(row.id).unwrap_or(&row.default);
+            (row.default.clone(), ShownKeys::of(keys))
+        })
+        .collect();
+    cx.set_global(Bound { table, live, shown });
 }

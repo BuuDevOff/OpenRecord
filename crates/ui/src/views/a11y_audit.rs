@@ -210,6 +210,10 @@ pub(crate) struct Node {
     pub label: Option<String>,
     /// The text value (a slider's readout, a text field's text).
     pub value: Option<String>,
+    /// What a screen reader adds after the name.
+    pub description: Option<String>,
+    /// The keys it names (`aria-keyshortcuts`).
+    pub shortcut: Option<String>,
     /// Whether it carries a number (sliders).
     pub numeric: bool,
     /// Whether it says whether it is on (switches).
@@ -341,6 +345,8 @@ pub(crate) fn tree(cx: &mut VisualTestContext) -> Tree {
                 role: field("role").unwrap_or_default(),
                 label: field("label"),
                 value: field("value"),
+                description: field("description"),
+                shortcut: field("keyboard_shortcut"),
                 numeric: has("numeric_value"),
                 toggled: has("toggled"),
                 actions: aria

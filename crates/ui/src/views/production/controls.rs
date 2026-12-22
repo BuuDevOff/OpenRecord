@@ -12,7 +12,6 @@ use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
 
-use super::actions::RECORD;
 use crate::components::ButtonKind;
 use crate::locale::{fill, text, Key, Language};
 
@@ -26,24 +25,49 @@ const IDLE_REPLAY: &str = "Replays go to the recordings folder.";
 /// The same, when only Screenshot can be used.
 const IDLE_SCREENSHOT: &str = "Screenshots go to the recordings folder.";
 
-/// What the readout says under the pointer, with the panel's shortcut.
-const READOUT_HINT: &str = if cfg!(target_os = "macos") {
-    "Resource use. Click for details (Cmd+Shift+P)."
-} else {
-    "Resource use. Click for details (Ctrl+Shift+P)."
-};
-/// What the chat button says under the pointer, with its shortcut.
-const CHAT_HINT: &str = if cfg!(target_os = "macos") {
-    "Show or hide chat (Cmd+Shift+C)."
-} else {
-    "Show or hide chat (Ctrl+Shift+C)."
-};
-/// What the library button says under the pointer, with its shortcut.
-const LIBRARY_HINT: &str = if cfg!(target_os = "macos") {
-    "Show or hide the recordings (Cmd+Shift+L)."
-} else {
-    "Show or hide the recordings (Ctrl+Shift+L)."
-};
+/// The keys the hints name: the shortcuts as the user bound them on the
+/// Hotkeys page (ADR-0160), as the user reads them, such as
+/// `"Ctrl+Shift+R"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HintKeys {
+    /// Start or stop recording.
+    pub record: SharedString,
+    /// Open or close the performance panel.
+    pub performance: SharedString,
+    /// Open or close the chat.
+    pub chat: SharedString,
+    /// Open or close the recordings library.
+    pub library: SharedString,
+}
+
+#[cfg(test)]
+impl HintKeys {
+    /// The default keys of this build.
+    pub fn defaults() -> Self {
+        use super::actions::{CHAT, LIBRARY, PERFORMANCE, RECORD};
+        Self {
+            record: RECORD.label.into(),
+            performance: PERFORMANCE.label.into(),
+            chat: CHAT.label.into(),
+            library: LIBRARY.label.into(),
+        }
+    }
+}
+
+/// What the readout says under the pointer, with the panel's `shortcut`.
+fn readout_hint(shortcut: &str) -> SharedString {
+    format!("Resource use. Click for details ({shortcut}).").into()
+}
+
+/// What the chat button says under the pointer, with its `shortcut`.
+fn chat_hint(shortcut: &str) -> SharedString {
+    format!("Show or hide chat ({shortcut}).").into()
+}
+
+/// What the library button says under the pointer, with its `shortcut`.
+fn library_hint(shortcut: &str) -> SharedString {
+    format!("Show or hide the recordings ({shortcut}).").into()
+}
 /// Why Replay is unavailable: the replay buffer it saves from is not
 /// built (TASK.md section 8).
 pub const REPLAY_UNWIRED: &str = "Replay needs the replay buffer, which is not built yet.";
@@ -389,8 +413,9 @@ impl RecordControl {
         }
     }
 
-    /// What the status line says while the pointer is over the control.
-    pub fn hint(&self) -> SharedString {
+    /// What the status line says while the pointer is over the control,
+    /// naming `shortcut`, the keys that start and stop a recording.
+    pub fn hint(&self, shortcut: &str) -> SharedString {
         if let Some(reason) = &self.reason {
             return reason.clone();
         }
@@ -398,7 +423,7 @@ impl RecordControl {
             Some(RecordAction::Stop) => Key::RecordStopHint,
             _ => Key::RecordStartHint,
         };
-        fill(key, self.language, &[("shortcut", RECORD.label)]).into()
+        fill(key, self.language, &[("shortcut", shortcut)]).into()
     }
 
     /// Whether the control is disabled.
@@ -756,6 +781,8 @@ pub struct StatusLine<'a> {
     pub camera: &'a VirtualCameraControl,
     /// Replay and Screenshot as they stand, with the last save's note.
     pub outputs: &'a OutputControls<'a>,
+    /// The keys the hints name.
+    pub keys: &'a HintKeys,
 }
 
 impl StatusLine<'_> {
@@ -780,18 +807,18 @@ impl StatusLine<'_> {
         };
         match hovered {
             Hint::GoLive => self.go_live.hint(),
-            Hint::Record => self.record.hint(),
+            Hint::Record => self.record.hint(&self.keys.record),
             Hint::Pause => self
                 .record
                 .pause
                 .as_ref()
-                .map_or_else(|| self.record.hint(), PauseToggle::hint),
+                .map_or_else(|| self.record.hint(&self.keys.record), PauseToggle::hint),
             Hint::VirtualCamera => self.camera.hint(),
             Hint::Replay => self.outputs.hint(Capture::Replay),
             Hint::Screenshot => self.outputs.hint(Capture::Screenshot),
-            Hint::Readout => READOUT_HINT.into(),
-            Hint::Library => LIBRARY_HINT.into(),
-            Hint::Chat => CHAT_HINT.into(),
+            Hint::Readout => readout_hint(&self.keys.performance),
+            Hint::Library => library_hint(&self.keys.library),
+            Hint::Chat => chat_hint(&self.keys.chat),
         }
     }
 
@@ -831,12 +858,18 @@ mod tests {
 
     use openrecord_application::ports::recorder::RecordedFile;
 
-    use super::super::actions::{CHAT, LIBRARY, PERFORMANCE};
+    use super::super::actions::{CHAT, LIBRARY, PERFORMANCE, RECORD};
     use super::*;
 
     /// The English text of `key`.
     fn en(key: Key) -> &'static str {
         text(key, Language::English)
+    }
+
+    /// The default keys, named by every status line of these tests.
+    fn default_keys() -> &'static HintKeys {
+        static KEYS: std::sync::OnceLock<HintKeys> = std::sync::OnceLock::new();
+        KEYS.get_or_init(HintKeys::defaults)
     }
 
     /// The English hint of Record for `key`, with its shortcut.
@@ -864,12 +897,15 @@ mod tests {
             format!("Stop recording ({}).", RECORD.label)
         );
         assert_eq!(
-            READOUT_HINT,
+            readout_hint(PERFORMANCE.label),
             format!("Resource use. Click for details ({}).", PERFORMANCE.label)
         );
-        assert_eq!(CHAT_HINT, format!("Show or hide chat ({}).", CHAT.label));
         assert_eq!(
-            LIBRARY_HINT,
+            chat_hint(CHAT.label),
+            format!("Show or hide chat ({}).", CHAT.label)
+        );
+        assert_eq!(
+            library_hint(LIBRARY.label),
             format!("Show or hide the recordings ({}).", LIBRARY.label)
         );
     }
@@ -963,6 +999,7 @@ mod tests {
             follow_up: None,
             camera: &camera,
             outputs: &unwired,
+            keys: default_keys(),
         };
         assert_eq!(
             line.text(),
@@ -1015,7 +1052,7 @@ mod tests {
         assert_eq!(record.label, "Arrêter");
         assert_eq!(record.name, "Arrêter l’enregistrement");
         assert_eq!(
-            record.hint(),
+            record.hint(RECORD.label),
             format!("Arrêter l’enregistrement ({}).", RECORD.label)
         );
         assert_eq!(record.idle.as_deref(), Some("En cours\u{a0}: Clip.mp4"));
@@ -1089,7 +1126,7 @@ mod tests {
         let control = RecordControl::from_status(Some(&unavailable), None);
         assert!(control.is_blocked());
         assert_eq!(
-            control.hint(),
+            control.hint(RECORD.label),
             "Recording is not available on this system yet."
         );
         assert_eq!(control.idle, None);
@@ -1100,7 +1137,10 @@ mod tests {
         let control = RecordControl::from_status(Some(&ready(None, None)), None);
         assert_eq!(control.action, Some(RecordAction::Start));
         assert_eq!(control.label, "Record");
-        assert_eq!(control.hint(), record_hint(Key::RecordStartHint));
+        assert_eq!(
+            control.hint(RECORD.label),
+            record_hint(Key::RecordStartHint)
+        );
         assert_eq!(control.idle.as_deref(), Some(SETUP));
 
         let saved = RecordControl::from_status(Some(&ready(Some("Clip.mp4"), None)), None);
@@ -1153,7 +1193,7 @@ mod tests {
         assert_eq!(control.label, "Stop");
         assert_eq!(control.elapsed.as_deref(), Some("1:05"));
         assert_eq!(control.name, "Stop recording");
-        assert_eq!(control.hint(), record_hint(Key::RecordStopHint));
+        assert_eq!(control.hint(RECORD.label), record_hint(Key::RecordStopHint));
         assert_eq!(control.idle.as_deref(), Some("Recording to Clip.mp4"));
     }
 
@@ -1292,6 +1332,53 @@ mod tests {
     }
 
     #[test]
+    fn the_hints_name_the_keys_the_user_bound() {
+        let unwired = OutputControls::unwired();
+        let go_live = GoLiveControl::from_status(None, None, 0);
+        let ready_record = RecordControl::from_status(Some(&ready(None, None)), None);
+        let running = RecordControl::from_status(Some(&recording(3)), None);
+        let camera =
+            VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None, true);
+        let keys = HintKeys {
+            record: "Ctrl+Alt+R".into(),
+            performance: "F9".into(),
+            chat: "Ctrl+Alt+C".into(),
+            library: "Alt+L".into(),
+        };
+        let line = |record: &RecordControl, hovered| {
+            StatusLine {
+                hovered: Some(hovered),
+                camera_error: None,
+                go_live: &go_live,
+                record,
+                record_note: None,
+                follow_up: None,
+                camera: &camera,
+                outputs: &unwired,
+                keys: &keys,
+            }
+            .text()
+        };
+        assert_eq!(
+            line(&ready_record, Hint::Record),
+            "Start recording (Ctrl+Alt+R)."
+        );
+        assert_eq!(line(&running, Hint::Record), "Stop recording (Ctrl+Alt+R).");
+        assert_eq!(
+            line(&ready_record, Hint::Readout),
+            "Resource use. Click for details (F9)."
+        );
+        assert_eq!(
+            line(&ready_record, Hint::Chat),
+            "Show or hide chat (Ctrl+Alt+C)."
+        );
+        assert_eq!(
+            line(&ready_record, Hint::Library),
+            "Show or hide the recordings (Alt+L)."
+        );
+    }
+
+    #[test]
     fn the_status_line_names_the_hovered_controls_reason() {
         let unwired = OutputControls::unwired();
         let go_live = GoLiveControl::from_status(None, None, 1);
@@ -1312,6 +1399,7 @@ mod tests {
             follow_up: None,
             camera: &camera,
             outputs: &unwired,
+            keys: default_keys(),
         };
         assert_eq!(line(None, None).text(), IDLE_STATUS);
         assert_eq!(
@@ -1359,6 +1447,7 @@ mod tests {
                 follow_up: None,
                 camera: &camera,
                 outputs: &unwired,
+                keys: default_keys(),
             }
             .text()
         };
@@ -1470,6 +1559,7 @@ mod tests {
             follow_up: None,
             camera: &camera,
             outputs,
+            keys: default_keys(),
         };
         for hovered in [None, Some(Hint::Replay), Some(Hint::Screenshot)] {
             assert_eq!(line(hovered, &outputs).text(), note);
@@ -1501,6 +1591,7 @@ mod tests {
             follow_up: Some(&show),
             camera: &camera,
             outputs: &unwired,
+            keys: default_keys(),
         };
         assert_eq!(line(None, None, None).text(), "Saved Clip.mp4");
         assert_eq!(line(None, None, None).shown_follow_up(), Some(&show));
@@ -1625,6 +1716,7 @@ mod tests {
                                     follow_up: None,
                                     camera: &camera,
                                     outputs,
+                                    keys: default_keys(),
                                 }
                                 .text();
                                 assert!(
