@@ -13,8 +13,12 @@
 //! catalog are translated; the rest of the interface is still English.
 
 mod catalog;
+#[cfg(test)]
+mod coverage_tests;
 mod english;
+mod english_settings;
 mod french;
+mod french_settings;
 
 use gpui::{App, Global};
 use openrecord_application::ports::system_languages::SystemLanguages;

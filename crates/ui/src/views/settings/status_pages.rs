@@ -26,12 +26,13 @@ use openrecord_domain::audio_routing::RoutingDocument;
 use super::page::{column, page_header};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{glass_panel, section_header};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, spacing};
 
 /// Said when the composition root handed the views no services.
-const NOT_WIRED: &str = "Open Record was started without its services, so nothing can be read.";
+const NOT_WIRED: Key = Key::StatusNotWired;
 
 /// What one of these pages says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,27 +40,32 @@ pub(super) struct StatusPage {
     /// What is true now, one sentence each.
     pub now: Vec<String>,
     /// What the category will hold.
-    pub later: &'static [&'static str],
+    pub later: Vec<&'static str>,
 }
 
 /// The setup line of the recorder, shared by the Output and Video pages:
-/// what is captured, at what size and rate, by which encoder.
-pub(super) fn setup_line(recorder: &RecorderStatus) -> String {
+/// what is captured, at what size and rate, by which encoder. The setup
+/// and a reason are the recorder's own words.
+pub(super) fn setup_line(recorder: &RecorderStatus, language: Language) -> String {
     match recorder {
         RecorderStatus::Unavailable { reason } => reason.clone(),
-        RecorderStatus::Ready { setup, .. } => format!("Chosen for this computer: {setup}"),
+        RecorderStatus::Ready { setup, .. } => {
+            fill(Key::StatusChosen, language, &[("setup", setup)])
+        }
         RecorderStatus::Starting
         | RecorderStatus::Recording { .. }
-        | RecorderStatus::Stopping { .. } => {
-            "A recording is running; its setup shows here once it ends.".to_owned()
-        }
+        | RecorderStatus::Stopping { .. } => text(Key::StatusRecordingRuns, language).to_owned(),
     }
 }
 
 /// The Output page: the encoder the recorder chose and whether Go Live
 /// shares it (ADR-0072).
-pub(super) fn output_page(recorder: &RecorderStatus, live: &LiveStatus) -> StatusPage {
-    let mut now = vec![setup_line(recorder)];
+pub(super) fn output_page(
+    recorder: &RecorderStatus,
+    live: &LiveStatus,
+    language: Language,
+) -> StatusPage {
+    let mut now = vec![setup_line(recorder, language)];
     match live {
         LiveStatus::Unavailable { reason } => {
             if !matches!(recorder, RecorderStatus::Unavailable { reason: r } if r == reason) {
@@ -70,13 +76,13 @@ pub(super) fn output_page(recorder: &RecorderStatus, live: &LiveStatus) -> Statu
         | LiveStatus::Starting
         | LiveStatus::Live { .. }
         | LiveStatus::Stopping => {
-            now.push("Go Live and Record share one capture and one video encoder.".to_owned());
+            now.push(text(Key::StatusShared, language).to_owned());
         }
     }
-    now.push("The encoder, bitrate and keyframe interval cannot be changed yet.".to_owned());
+    now.push(text(Key::StatusFixed, language).to_owned());
     StatusPage {
         now,
-        later: &["Encoders, rate control, bitrate and keyframes."],
+        later: vec![text(Key::StatusOutputLater, language)],
     }
 }
 
@@ -91,26 +97,30 @@ pub(super) enum AudioRouting<'a> {
     Read(&'a RoutingDocument),
 }
 
-/// `names` joined with commas, ending with a full stop.
+/// `names` joined with commas.
 fn listed(names: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     let names: Vec<String> = names
         .into_iter()
         .map(|name| name.as_ref().to_owned())
         .collect();
-    format!("{}.", names.join(", "))
+    names.join(", ")
 }
 
 /// What the routing `document` captures and mixes besides the recorded
 /// tracks and the stream mix, which the Audio page sets
 /// (`audio_settings.rs`).
-fn routing_facts(document: &RoutingDocument) -> Vec<String> {
+fn routing_facts(document: &RoutingDocument, language: Language) -> Vec<String> {
     let mut now = Vec::new();
     if document.inputs.is_empty() {
-        now.push("No audio input yet.".to_owned());
+        now.push(text(Key::StatusNoInput, language).to_owned());
     } else {
-        now.push(format!(
-            "Inputs: {}",
-            listed(document.inputs.iter().map(|input| &input.name))
+        now.push(fill(
+            Key::StatusInputs,
+            language,
+            &[(
+                "names",
+                &listed(document.inputs.iter().map(|input| &input.name)),
+            )],
         ));
         let silent: Vec<&str> = document
             .inputs
@@ -119,75 +129,74 @@ fn routing_facts(document: &RoutingDocument) -> Vec<String> {
             .map(|input| input.name.as_str())
             .collect();
         if !silent.is_empty() {
-            now.push(format!(
-                "Silent until their kind of capture is built: {}",
-                listed(silent)
+            now.push(fill(
+                Key::StatusSilent,
+                language,
+                &[("names", &listed(silent))],
             ));
         }
     }
     match document.routes.destination_mixes.len() {
         0 => {}
-        1 => now.push("One channel has a mix of its own.".to_owned()),
-        count => now.push(format!("{count} channels have a mix of their own.")),
+        1 => now.push(text(Key::StatusOneMix, language).to_owned()),
+        count => now.push(fill(
+            Key::StatusMixes,
+            language,
+            &[("count", &count.to_string())],
+        )),
     }
-    now.push(
-        "Faders, mute, solo, pan and effects are in the mixer of the Production tab.".to_owned(),
-    );
+    now.push(text(Key::StatusMixer, language).to_owned());
     now
 }
 
 /// The Audio page.
-pub(super) fn audio_page(routing: &AudioRouting<'_>) -> StatusPage {
+pub(super) fn audio_page(routing: &AudioRouting<'_>, language: Language) -> StatusPage {
     let now = match routing {
         AudioRouting::Unavailable(reason) => vec![reason.clone()],
-        AudioRouting::Reading => vec!["Reading the audio routing.".to_owned()],
-        AudioRouting::Read(document) => routing_facts(document),
+        AudioRouting::Reading => vec![text(Key::StatusReadingRouting, language).to_owned()],
+        AudioRouting::Read(document) => routing_facts(document, language),
     };
     StatusPage {
         now,
-        later: &["Input devices and the monitoring output."],
+        later: vec![text(Key::StatusAudioLater, language)],
     }
 }
 
 /// The Recovery page: what the last look for unfinished recordings
 /// found (ADR-0025), and how recordings are kept safe.
-pub(super) fn recovery_page(status: &RecoveryStatus) -> StatusPage {
+pub(super) fn recovery_page(status: &RecoveryStatus, language: Language) -> StatusPage {
     let found = match status {
         RecoveryStatus::Unavailable { reason } => reason.clone(),
-        RecoveryStatus::NotScanned => {
-            "Open Record has not looked for unfinished recordings yet.".to_owned()
-        }
-        RecoveryStatus::Scanning => "Looking for unfinished recordings.".to_owned(),
+        RecoveryStatus::NotScanned => text(Key::StatusNotScanned, language).to_owned(),
+        RecoveryStatus::Scanning => text(Key::StatusScanning, language).to_owned(),
         RecoveryStatus::ScanFailed { reason } => {
-            format!("The last look for unfinished recordings failed: {reason}.")
+            fill(Key::StatusScanFailed, language, &[("reason", reason)])
         }
         RecoveryStatus::Scanned(list) => match list.recordings.len() {
-            0 => "No recording needs attention.".to_owned(),
-            1 => "One recording needs attention; the notice at the top of the window opens the \
-                  report, unless you hid it."
-                .to_owned(),
-            count => format!(
-                "Recordings that need attention: {count}; the notice at the top of the window \
-                 opens the report, unless you hid it."
+            0 => text(Key::StatusNoneFound, language).to_owned(),
+            1 => text(Key::StatusOneFound, language).to_owned(),
+            count => fill(
+                Key::StatusManyFound,
+                language,
+                &[("count", &count.to_string())],
             ),
         },
     };
     let mut now = vec![found];
     if !matches!(status, RecoveryStatus::Unavailable { .. }) {
         now.extend([
-            "At startup Open Record looks for recordings cut short and offers to repair them."
-                .to_owned(),
-            "A repair writes a copy; the original is removed only when you confirm.".to_owned(),
+            text(Key::StatusRepairAtStartup, language).to_owned(),
+            text(Key::StatusRepairCopy, language).to_owned(),
         ]);
     }
-    now.push(format!(
-        "While recording, {} MiB of the drive is held in reserve and given back before a \
-         low-space stop; the levels are on the Recording page.",
-        DEFAULT_RESERVE_BYTES / (1024 * 1024)
+    now.push(fill(
+        Key::StatusReserve,
+        language,
+        &[("mib", &(DEFAULT_RESERVE_BYTES / (1024 * 1024)).to_string())],
     ));
     StatusPage {
         now,
-        later: &["Replay buffer and a choice of the disk reserve."],
+        later: vec![text(Key::StatusRecoveryLater, language)],
     }
 }
 
@@ -215,9 +224,10 @@ impl AudioSummary {
 /// The routing service, or why there is none.
 pub(super) fn routing_service(
     services: Option<&UiServices>,
+    language: Language,
 ) -> Result<Arc<AudioRoutingService>, String> {
     let Some(services) = services else {
-        return Err(NOT_WIRED.to_owned());
+        return Err(text(NOT_WIRED, language).to_owned());
     };
     services
         .audio
@@ -249,7 +259,7 @@ impl SettingsView {
         if self.audio_summary.reading {
             return;
         }
-        let Ok(routing) = routing_service(cx.try_global::<UiServices>()) else {
+        let Ok(routing) = routing_service(cx.try_global::<UiServices>(), Language::English) else {
             return;
         };
         self.audio_summary.reading = true;
@@ -272,28 +282,29 @@ impl SettingsView {
 /// The model of `category`'s page, if it is one of these pages.
 fn status_page(category: SettingsCategory, cx: &App) -> Option<StatusPage> {
     let services = cx.try_global::<UiServices>();
+    let language = locale::language(cx);
     let unwired = || RecorderStatus::Unavailable {
-        reason: NOT_WIRED.to_owned(),
+        reason: text(NOT_WIRED, language).to_owned(),
     };
     let recorder = || services.map_or_else(unwired, |services| services.recorder.status());
     let page = match category {
         SettingsCategory::Output => {
             let live = services.map_or_else(
                 || LiveStatus::Unavailable {
-                    reason: NOT_WIRED.to_owned(),
+                    reason: text(NOT_WIRED, language).to_owned(),
                 },
                 |services| services.live.status(),
             );
-            output_page(&recorder(), &live)
+            output_page(&recorder(), &live, language)
         }
         SettingsCategory::Recovery => {
             let status = services.map_or_else(
                 || RecoveryStatus::Unavailable {
-                    reason: NOT_WIRED.to_owned(),
+                    reason: text(NOT_WIRED, language).to_owned(),
                 },
                 |services| services.recovery.status(),
             );
-            recovery_page(&status)
+            recovery_page(&status, language)
         }
         _ => return None,
     };
@@ -307,17 +318,26 @@ pub(super) fn render_status_page(
     cx: &App,
 ) -> Option<AnyElement> {
     let page = status_page(category, cx)?;
+    let language = locale::language(cx);
     let now: Vec<SharedString> = page.now.into_iter().map(SharedString::from).collect();
-    let later: Vec<SharedString> = page
-        .later
-        .iter()
-        .map(|line| SharedString::from(*line))
-        .collect();
+    let later: Vec<SharedString> = page.later.into_iter().map(SharedString::from).collect();
     Some(
         column()
-            .child(page_header(category.label(), category.summary(), palette))
-            .child(facts_panel("In this build", &now, palette))
-            .child(facts_panel("Coming later", &later, palette))
+            .child(page_header(
+                category.label_in(language),
+                category.summary_in(language),
+                palette,
+            ))
+            .child(facts_panel(
+                text(Key::PageInThisBuild, language),
+                &now,
+                palette,
+            ))
+            .child(facts_panel(
+                text(Key::PageComingLater, language),
+                &later,
+                palette,
+            ))
             .into_any_element(),
     )
 }
@@ -361,7 +381,11 @@ mod tests {
 
     #[test]
     fn the_output_page_shows_the_chosen_encoder_and_that_go_live_shares_it() {
-        let page = output_page(&ready(), &LiveStatus::Ready { problem: None });
+        let page = output_page(
+            &ready(),
+            &LiveStatus::Ready { problem: None },
+            Language::English,
+        );
         sentences(&page);
         assert_eq!(page.now[0], format!("Chosen for this computer: {SETUP}"));
         assert!(page.now.iter().any(|line| line.contains("share one")));
@@ -377,7 +401,7 @@ mod tests {
         let live = LiveStatus::Unavailable {
             reason: reason.into(),
         };
-        let page = output_page(&recorder, &live);
+        let page = output_page(&recorder, &live, Language::English);
         sentences(&page);
         assert_eq!(page.now.iter().filter(|line| *line == reason).count(), 1);
         assert!(!page.now.iter().any(|line| line.contains("share one")));
@@ -386,7 +410,7 @@ mod tests {
         let live = LiveStatus::Unavailable {
             reason: other.into(),
         };
-        let page = output_page(&recorder, &live);
+        let page = output_page(&recorder, &live, Language::English);
         assert!(page.now.iter().any(|line| line == other));
     }
 
@@ -398,15 +422,15 @@ mod tests {
             note: None,
             paused: false,
         };
-        let line = setup_line(&recording);
+        let line = setup_line(&recording, Language::English);
         assert!(line.contains("once it ends"), "{line}");
         assert!(!line.contains("take.mkv"), "{line}");
-        assert!(setup_line(&ready()).ends_with(SETUP));
+        assert!(setup_line(&ready(), Language::English).ends_with(SETUP));
     }
 
     #[test]
     fn the_audio_page_lists_the_default_routing() {
-        let page = audio_page(&AudioRouting::Read(&default_document()));
+        let page = audio_page(&AudioRouting::Read(&default_document()), Language::English);
         sentences(&page);
         assert_eq!(page.now[0], "Inputs: Desktop Audio.");
         assert!(page.now[1].contains("mixer of the Production tab"));
@@ -433,7 +457,7 @@ mod tests {
             executable: "game.exe".into(),
         };
         document.inputs.extend([microphone, game]);
-        let page = audio_page(&AudioRouting::Read(&document));
+        let page = audio_page(&AudioRouting::Read(&document), Language::English);
         sentences(&page);
         assert_eq!(page.now[0], "Inputs: Desktop Audio, Microphone, Game.");
         assert_eq!(
@@ -447,10 +471,10 @@ mod tests {
     #[test]
     fn the_audio_page_says_why_there_is_no_routing() {
         let reason = "The audio routing could not be read.";
-        let page = audio_page(&AudioRouting::Unavailable(reason.into()));
+        let page = audio_page(&AudioRouting::Unavailable(reason.into()), Language::English);
         sentences(&page);
         assert_eq!(page.now, [reason]);
-        let page = audio_page(&AudioRouting::Reading);
+        let page = audio_page(&AudioRouting::Reading, Language::English);
         sentences(&page);
         assert_eq!(page.now, ["Reading the audio routing."]);
     }
@@ -497,7 +521,7 @@ mod tests {
             ),
         ];
         for (status, said) in cases {
-            let page = recovery_page(&status);
+            let page = recovery_page(&status, Language::English);
             sentences(&page);
             assert!(page.now[0].contains(said), "{:?}", page.now[0]);
             assert!(page.now.iter().any(|line| line.contains("repair")));
@@ -505,12 +529,41 @@ mod tests {
             assert!(!page.now.iter().any(|line| line.contains(".mkv")));
         }
         let reason = "Recovery is not available in this build.";
-        let page = recovery_page(&RecoveryStatus::Unavailable {
-            reason: reason.into(),
-        });
+        let page = recovery_page(
+            &RecoveryStatus::Unavailable {
+                reason: reason.into(),
+            },
+            Language::English,
+        );
         sentences(&page);
         assert_eq!(page.now[0], reason);
         assert!(!page.now.iter().any(|line| line.contains("At startup")));
+    }
+
+    #[test]
+    fn the_pages_speak_french_around_the_ports_own_words() {
+        let page = output_page(
+            &ready(),
+            &LiveStatus::Ready { problem: None },
+            Language::French,
+        );
+        sentences(&page);
+        assert_eq!(
+            page.now[0],
+            format!("Choisi pour cet ordinateur\u{a0}: {SETUP}")
+        );
+        let page = recovery_page(
+            &RecoveryStatus::ScanFailed {
+                reason: "the folder is gone".into(),
+            },
+            Language::French,
+        );
+        sentences(&page);
+        assert!(page.now[0].ends_with("a échoué\u{a0}: the folder is gone."));
+        assert!(page.now.last().unwrap().contains("256 Mio"));
+        let page = audio_page(&AudioRouting::Read(&default_document()), Language::French);
+        sentences(&page);
+        assert_eq!(page.now[0], "Entrées\u{a0}: Desktop Audio.");
     }
 
     /// A Settings view in a headless test window, with `services`.

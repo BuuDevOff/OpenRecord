@@ -108,12 +108,14 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
         let selectable = is_selectable(platform);
-        let (category, detail) = if is_custom(platform) {
-            (category_label(platform.category), "RTMP, RTMPS, SRT, WHIP")
+        let language = crate::locale::language(cx);
+        let category = category_label(platform.category, language);
+        let detail = if is_custom(platform) {
+            "RTMP, RTMPS, SRT, WHIP"
         } else if platform.auth == AuthMethod::OAuth {
-            (category_label(platform.category), "Sign-in only")
+            crate::locale::text(crate::locale::Key::AccountsSignInOnly, language)
         } else {
-            (category_label(platform.category), auth_label(platform.auth))
+            auth_label(platform.auth, language)
         };
         let tile = div()
             .id(("platform-tile", index))
@@ -187,13 +189,12 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
+        let language = crate::locale::language(cx);
         let mut labels: Vec<SharedString> =
             vec![format!("All {}", platform_count(self.catalog)).into()];
-        labels.extend(
-            counts
-                .iter()
-                .map(|(category, count)| format!("{} {count}", category_label(*category)).into()),
-        );
+        labels.extend(counts.iter().map(|(category, count)| {
+            format!("{} {count}", category_label(*category, language)).into()
+        }));
         let categories: Vec<PlatformCategory> =
             counts.iter().map(|(category, _)| *category).collect();
         let index = selected

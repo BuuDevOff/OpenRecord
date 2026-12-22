@@ -5,6 +5,7 @@
 //! domain's `PLATFORMS`, so tests can pass a synthetic catalog of the size
 //! the real one is expected to reach.
 
+use crate::locale::{text, Key, Language};
 use openrecord_domain::platform::{
     AuthMethod, PlatformCategory, PlatformId, PlatformInfo, CUSTOM, CUSTOM_ID,
 };
@@ -35,24 +36,29 @@ pub(in crate::views::settings) const UNKNOWN_PLATFORM: PlatformInfo = PlatformIn
 };
 
 /// User-facing name of `category`.
-pub(in crate::views::settings) fn category_label(category: PlatformCategory) -> &'static str {
-    match category {
-        PlatformCategory::Gaming => "Gaming",
-        PlatformCategory::Social => "Social",
-        PlatformCategory::Video => "Video",
-        PlatformCategory::Regional => "Regional",
-        PlatformCategory::Professional => "Professional",
-        PlatformCategory::SelfHosted => "Self-hosted",
-    }
+pub(in crate::views::settings) fn category_label(
+    category: PlatformCategory,
+    language: Language,
+) -> &'static str {
+    let key = match category {
+        PlatformCategory::Gaming => Key::PlatformGaming,
+        PlatformCategory::Social => Key::PlatformSocial,
+        PlatformCategory::Video => Key::PlatformVideo,
+        PlatformCategory::Regional => Key::PlatformRegional,
+        PlatformCategory::Professional => Key::PlatformProfessional,
+        PlatformCategory::SelfHosted => Key::PlatformSelfHosted,
+    };
+    text(key, language)
 }
 
 /// How the user signs in to a platform, as the picker says it.
-pub(in crate::views::settings) fn auth_label(auth: AuthMethod) -> &'static str {
-    match auth {
-        AuthMethod::StreamKey => "Stream key",
-        AuthMethod::OAuthOrStreamKey => "Sign-in or stream key",
-        AuthMethod::OAuth => "Sign-in only: not available yet",
-    }
+pub(in crate::views::settings) fn auth_label(auth: AuthMethod, language: Language) -> &'static str {
+    let key = match auth {
+        AuthMethod::StreamKey => Key::AuthKeyOnly,
+        AuthMethod::OAuthOrStreamKey => Key::AuthEither,
+        AuthMethod::OAuth => Key::AuthOAuth,
+    };
+    text(key, language)
 }
 
 /// Whether a destination can be added for `platform` today: sign-in is
@@ -117,10 +123,11 @@ fn rank(platform: &PlatformInfo, query: &str) -> Option<u8> {
         Some(2)
     } else if name.contains(query) || id.contains(query) {
         Some(3)
-    } else if category_label(platform.category)
-        .to_lowercase()
-        .contains(query)
-    {
+    } else if Language::ALL.into_iter().any(|language| {
+        category_label(platform.category, language)
+            .to_lowercase()
+            .contains(query)
+    }) {
         Some(4)
     } else {
         None
@@ -305,7 +312,7 @@ mod tests {
         assert!(is_selectable(entry("test-01")));
         assert!(is_selectable(&CUSTOM));
         assert_eq!(
-            auth_label(AuthMethod::OAuth),
+            auth_label(AuthMethod::OAuth, Language::English),
             "Sign-in only: not available yet"
         );
     }
@@ -339,8 +346,26 @@ mod tests {
 
     #[test]
     fn every_category_has_a_label() {
-        for category in CATEGORIES {
-            assert_ne!(category_label(category), "");
+        for language in Language::ALL {
+            for category in CATEGORIES {
+                assert_ne!(category_label(category, language), "");
+            }
+        }
+    }
+
+    #[test]
+    fn a_category_is_found_by_its_name_in_any_language() {
+        let gaming: Vec<&str> = CATALOG
+            .iter()
+            .filter(|p| !is_custom(p) && p.category == PlatformCategory::Gaming)
+            .map(|p| p.id)
+            .collect();
+        assert_ne!(gaming.len(), 0);
+        for query in ["gaming", "jeux vid"] {
+            let found = ids(&visible(CATALOG, query, None));
+            for id in &gaming {
+                assert!(found.contains(id), "{query}: {id}");
+            }
         }
     }
 }

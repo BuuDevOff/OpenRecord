@@ -1,4 +1,7 @@
-//! The Settings categories, in rail order (TASK.md 11.7).
+//! The Settings categories, in rail order (TASK.md 11.7), with their
+//! names and summaries from the catalog (ADR-0118).
+
+use crate::locale::{text, Key, Language};
 
 /// One Settings category: an entry of the rail and the page it opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -59,43 +62,65 @@ impl SettingsCategory {
     /// The last category of the rail.
     pub const LAST: Self = Self::ALL[Self::ALL.len() - 1];
 
-    /// User-facing name: the rail entry and the page title.
+    /// User-facing name, the rail entry and the page title, in English.
     pub fn label(self) -> &'static str {
+        self.label_in(Language::English)
+    }
+
+    /// What the category covers, in one line under the page title, in
+    /// English.
+    pub fn summary(self) -> &'static str {
+        self.summary_in(Language::English)
+    }
+
+    /// User-facing name in `language`: the rail entry and the page title.
+    pub fn label_in(self, language: Language) -> &'static str {
+        text(self.label_key(), language)
+    }
+
+    /// What the category covers in `language`, in one line under the
+    /// page title.
+    pub fn summary_in(self, language: Language) -> &'static str {
+        text(self.summary_key(), language)
+    }
+
+    /// The catalog key of the name.
+    fn label_key(self) -> Key {
         match self {
-            Self::General => "General",
-            Self::Appearance => "Appearance",
-            Self::Accounts => "Accounts",
-            Self::Destinations => "Destinations",
-            Self::Output => "Output",
-            Self::Recording => "Recording",
-            Self::Recovery => "Recovery",
-            Self::Video => "Video",
-            Self::Audio => "Audio",
-            Self::VirtualCamera => "Virtual camera",
-            Self::Hotkeys => "Hotkeys",
-            Self::Advanced => "Advanced",
-            Self::Privacy => "Privacy",
-            Self::Updates => "Updates",
+            Self::General => Key::CategoryGeneral,
+            Self::Appearance => Key::CategoryAppearance,
+            Self::Accounts => Key::CategoryAccounts,
+            Self::Destinations => Key::CategoryDestinations,
+            Self::Output => Key::CategoryOutput,
+            Self::Recording => Key::RecordingTitle,
+            Self::Recovery => Key::CategoryRecovery,
+            Self::Video => Key::CategoryVideo,
+            Self::Audio => Key::CategoryAudio,
+            Self::VirtualCamera => Key::CategoryVirtualCamera,
+            Self::Hotkeys => Key::CategoryHotkeys,
+            Self::Advanced => Key::CategoryAdvanced,
+            Self::Privacy => Key::CategoryPrivacy,
+            Self::Updates => Key::CategoryUpdates,
         }
     }
 
-    /// What the category covers, in one line under the page title.
-    pub fn summary(self) -> &'static str {
+    /// The catalog key of the summary.
+    fn summary_key(self) -> Key {
         match self {
-            Self::General => "Language and startup.",
-            Self::Appearance => "Theme, glass and preview canvases.",
-            Self::Accounts => "Platform accounts you sign in to.",
-            Self::Destinations => "Where you stream, with servers and keys.",
-            Self::Output => "Encoders, bitrate and keyframes.",
-            Self::Recording => "Containers, file names, folders and splitting.",
-            Self::Recovery => "Replay buffer, disk reserve and recovery journal.",
-            Self::Video => "Canvases, resolutions, frame rates and color.",
-            Self::Audio => "Devices, tracks, routing and monitoring.",
-            Self::VirtualCamera => "The webcam other apps can use, and its name.",
-            Self::Hotkeys => "Global and in-app shortcuts.",
-            Self::Advanced => "Threads, GPU and diagnostics.",
-            Self::Privacy => "Telemetry and data retention.",
-            Self::Updates => "Looking for a newer version of Open Record.",
+            Self::General => Key::CategoryGeneralSummary,
+            Self::Appearance => Key::CategoryAppearanceSummary,
+            Self::Accounts => Key::CategoryAccountsSummary,
+            Self::Destinations => Key::CategoryDestinationsSummary,
+            Self::Output => Key::CategoryOutputSummary,
+            Self::Recording => Key::CategoryRecordingSummary,
+            Self::Recovery => Key::CategoryRecoverySummary,
+            Self::Video => Key::CategoryVideoSummary,
+            Self::Audio => Key::CategoryAudioSummary,
+            Self::VirtualCamera => Key::CategoryVirtualCameraSummary,
+            Self::Hotkeys => Key::CategoryHotkeysSummary,
+            Self::Advanced => Key::CategoryAdvancedSummary,
+            Self::Privacy => Key::CategoryPrivacySummary,
+            Self::Updates => Key::CategoryUpdatesSummary,
         }
     }
 
@@ -197,6 +222,29 @@ mod tests {
             assert!(summary.ends_with('.'), "{summary}");
             assert!(summary.starts_with(char::is_uppercase), "{summary}");
         }
+    }
+
+    #[test]
+    fn every_language_names_each_category_once() {
+        for language in Language::ALL {
+            let labels: HashSet<&str> = SettingsCategory::ALL
+                .iter()
+                .map(|c| c.label_in(language))
+                .collect();
+            assert_eq!(labels.len(), SettingsCategory::ALL.len(), "{language:?}");
+        }
+        assert_eq!(
+            SettingsCategory::General.label_in(Language::French),
+            "Général"
+        );
+        assert_eq!(
+            SettingsCategory::Recording.label_in(Language::French),
+            "Enregistrement"
+        );
+        assert_eq!(
+            SettingsCategory::Updates.summary_in(Language::French),
+            "La recherche d’une version plus récente d’Open Record."
+        );
     }
 
     #[test]

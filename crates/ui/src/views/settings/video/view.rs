@@ -263,7 +263,7 @@ impl SettingsView {
         let category = SettingsCategory::Video;
         let recorder = cx.try_global::<UiServices>().map_or_else(
             || "Open Record was started without its services, so nothing can be read.".to_owned(),
-            |services| setup_line(&services.recorder.status()),
+            |services| setup_line(&services.recorder.status(), crate::locale::language(cx)),
         );
         let facts = glass_panel(palette)
             .child(section_header("In this build", None, palette))

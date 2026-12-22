@@ -56,7 +56,7 @@ fn every_track_of_the_default_routing_is_recorded_at_160_kbit_s() {
         assert_eq!(row.bitrates_kbps, &[96, 128, 160, 192]);
         assert_eq!(row.bitrate_index(), Some(2));
         assert!(row.can_flip);
-        assert_eq!(track_caption(row), "Stereo, recorded.");
+        assert_eq!(track_caption(row, Language::English), "Stereo, recorded.");
     }
 }
 
@@ -69,16 +69,19 @@ fn the_last_recorded_track_and_a_7_1_track_cannot_be_flipped() {
     let rows = track_rows(&document);
     assert!(!rows[0].can_flip);
     assert_eq!(
-        track_caption(&rows[0]),
+        track_caption(&rows[0], Language::English),
         "Stereo, recorded. Recordings carry at least one track."
     );
     assert!(rows[1].can_flip);
-    assert_eq!(track_caption(&rows[1]), "Stereo, not recorded.");
+    assert_eq!(
+        track_caption(&rows[1], Language::English),
+        "Stereo, not recorded."
+    );
     let surround = rows.last().expect("the 7.1 track");
     assert!(!surround.can_flip);
     assert_eq!(surround.bitrates_kbps, &[] as &[u32]);
     assert_eq!(
-        track_caption(surround),
+        track_caption(surround, Language::English),
         "7.1. Cannot be recorded: the AAC encoder takes mono, stereo or 5.1."
     );
     assert_eq!(
@@ -109,7 +112,7 @@ fn a_rate_the_encoder_does_not_take_is_named_and_not_selected() {
     document.routes.recording[0].encoding.bitrate_kbps = 320;
     let rows = track_rows(&document);
     assert_eq!(rows[0].bitrate_index(), None);
-    let caption = track_caption(&rows[0]);
+    let caption = track_caption(&rows[0], Language::English);
     assert!(caption.contains("320 kbit/s"), "{caption}");
     assert!(caption.contains("choose a bitrate"), "{caption}");
     // The fix offered is accepted.
@@ -346,30 +349,39 @@ fn nothing_changes_while_a_recording_or_a_stream_runs() {
 
 #[test]
 fn an_edit_not_applied_says_why_in_a_sentence() {
-    assert_eq!(edit_problem(&Ok(EditOutcome::Applied)), None);
-    assert_eq!(edit_problem(&Ok(EditOutcome::Unchanged)), None);
-    let pending = edit_problem(&Ok(EditOutcome::Pending(vec![
+    let said = |result: &Result<EditOutcome, AudioRoutingError>| {
+        edit_problem(result).map(|problem| problem.text(Language::English))
+    };
+    assert_eq!(said(&Ok(EditOutcome::Applied)), None);
+    assert_eq!(said(&Ok(EditOutcome::Unchanged)), None);
+    let pending = said(&Ok(EditOutcome::Pending(vec![
         RoutingIssue::NoRecordingTrack,
     ])))
     .expect("a pending edit is reported");
     assert!(pending.starts_with("Not applied yet"), "{pending}");
     assert!(pending.contains("mixer of the Production tab"), "{pending}");
-    let failed =
-        edit_problem(&Err(AudioRoutingError::NothingToUndo)).expect("a failed edit is reported");
+    let failed = said(&Err(AudioRoutingError::NothingToUndo)).expect("a failed edit is reported");
     assert!(failed.starts_with("Could not change the audio routing"));
     assert!(failed.ends_with('.'));
-    for text in [
-        OUTPUTS_RUN,
-        TRACKS_CAPTION,
-        STREAM_CAPTION,
-        NO_STREAM_MIX,
-        DEFAULT_CAPTION,
-    ] {
-        assert!(
-            text.ends_with('.') && text.starts_with(char::is_uppercase),
-            "{text}"
-        );
+    for language in Language::ALL {
+        for key in [
+            OUTPUTS_RUN,
+            TRACKS_CAPTION,
+            STREAM_CAPTION,
+            NO_STREAM_MIX,
+            DEFAULT_CAPTION,
+        ] {
+            let text = text(key, language);
+            assert!(
+                text.ends_with('.') && text.starts_with(char::is_uppercase),
+                "{text}"
+            );
+        }
     }
+    let pending = AudioProblem::Pending(Some("no recording track".to_owned()));
+    assert!(pending
+        .text(Language::French)
+        .starts_with("Pas encore appliqué\u{a0}: "));
 }
 
 /// Go Live as a test sets it.
@@ -473,7 +485,10 @@ fn the_page_refuses_an_edit_while_live_and_says_why() {
     cx.update(Window::simulate_next_frame);
     assert_eq!(routing.document(), before);
     view.read_with(&cx, |view, _| {
-        assert_eq!(view.audio_edits.problem(), Some(OUTPUTS_RUN));
+        assert_eq!(
+            view.audio_edits.problem().as_deref(),
+            Some(text(OUTPUTS_RUN, Language::English))
+        );
     });
 
     // Once the stream stops, the same edit goes through.

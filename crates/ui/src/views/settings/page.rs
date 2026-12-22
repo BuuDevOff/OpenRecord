@@ -7,6 +7,7 @@ use gpui::{div, prelude::*, App, Div, FocusHandle, FontWeight, Role, SharedStrin
 
 use super::SettingsView;
 use crate::components::{focus_ring, glass_panel, section_header};
+use crate::locale::{text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
 
@@ -110,6 +111,11 @@ pub(super) fn fact_list(title: &'static str, facts: &[&'static str], palette: &P
     glass_panel(palette)
         .child(section_header(title, None, palette))
         .child(list)
+}
+
+/// `facts`, catalog keys, in `language`: what [`fact_list`] lists.
+pub(super) fn said(facts: &[Key], language: Language) -> Vec<&'static str> {
+    facts.iter().map(|fact| text(*fact, language)).collect()
 }
 
 /// Focus handles of the controls of the Settings pages, kept between

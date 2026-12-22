@@ -1,0 +1,483 @@
+//! The French table of the Settings pages moved onto the catalog after
+//! the Recording page. Same rules as `french.rs`: a no-break space before
+//! `:`, `;`, `?` and `!`, typographic apostrophes. The names of pages and
+//! buttons quoted in a sentence are the French ones, as the pages show
+//! them.
+
+use super::Key;
+
+/// The keys of the other Settings pages with their French text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    // Settings: the rail and the categories.
+    (Key::SettingsRail, "Catégories des paramètres"),
+    (Key::CategoryGeneral, "Général"),
+    (Key::CategoryGeneralSummary, "Langue et démarrage."),
+    (Key::CategoryAppearance, "Apparence"),
+    (
+        Key::CategoryAppearanceSummary,
+        "Thème, verre et canevas d’aperçu.",
+    ),
+    (Key::CategoryAccounts, "Comptes"),
+    (
+        Key::CategoryAccountsSummary,
+        "Les comptes de plateformes auxquels vous vous connectez.",
+    ),
+    (Key::CategoryDestinations, "Destinations"),
+    (
+        Key::CategoryDestinationsSummary,
+        "Où vous diffusez, avec les serveurs et les clés.",
+    ),
+    (Key::CategoryOutput, "Sortie"),
+    (
+        Key::CategoryOutputSummary,
+        "Encodeurs, débit et images clés.",
+    ),
+    (
+        Key::CategoryRecordingSummary,
+        "Conteneurs, noms de fichiers, dossiers et découpage.",
+    ),
+    (Key::CategoryRecovery, "Récupération"),
+    (
+        Key::CategoryRecoverySummary,
+        "Tampon de relecture, réserve disque et journal de récupération.",
+    ),
+    (Key::CategoryVideo, "Vidéo"),
+    (
+        Key::CategoryVideoSummary,
+        "Canevas, résolutions, fréquences d’images et couleur.",
+    ),
+    (Key::CategoryAudio, "Audio"),
+    (
+        Key::CategoryAudioSummary,
+        "Périphériques, pistes, routage et retour.",
+    ),
+    (Key::CategoryVirtualCamera, "Caméra virtuelle"),
+    (
+        Key::CategoryVirtualCameraSummary,
+        "La webcam que les autres applications peuvent utiliser, et son nom.",
+    ),
+    (Key::CategoryHotkeys, "Raccourcis"),
+    (
+        Key::CategoryHotkeysSummary,
+        "Raccourcis globaux et dans l’application.",
+    ),
+    (Key::CategoryAdvanced, "Avancé"),
+    (Key::CategoryAdvancedSummary, "Threads, GPU et diagnostics."),
+    (Key::CategoryPrivacy, "Confidentialité"),
+    (
+        Key::CategoryPrivacySummary,
+        "Télémétrie et conservation des données.",
+    ),
+    (Key::CategoryUpdates, "Mises à jour"),
+    (
+        Key::CategoryUpdatesSummary,
+        "La recherche d’une version plus récente d’Open Record.",
+    ),
+    // Settings > General.
+    (Key::PageThisBuild, "Cette version"),
+    (Key::PageVersion, "Open Record {version}"),
+    (Key::GeneralAtStartup, "Au démarrage"),
+    (
+        Key::GeneralRecovery,
+        "Open Record cherche les enregistrements interrompus et propose de les \
+         réparer\u{a0}; la page Récupération indique ce qu’il a trouvé.",
+    ),
+    (
+        Key::GeneralPrefsSaved,
+        "L’apparence et les autres préférences sont lues dans votre dossier de paramètres.",
+    ),
+    (
+        Key::GeneralPrefsMemory,
+        "Les préférences ne sont pas enregistrées dans cette session\u{a0}; Open Record \
+         démarre donc avec les réglages par défaut.",
+    ),
+    // Settings > Privacy.
+    (Key::PrivacySent, "Envoyé depuis cet ordinateur"),
+    (Key::PrivacyKept, "Conservé sur cet ordinateur"),
+    (
+        Key::PrivacyNoTelemetry,
+        "Open Record ne collecte aucune télémétrie\u{a0}: il n’envoie nulle part de données \
+         d’utilisation, de rapport de plantage ni de journal.",
+    ),
+    (
+        Key::PrivacyUpdatesNever,
+        "Cette version ne cherche jamais de mises à jour\u{a0}; elle n’ouvre donc aucune \
+         connexion d’elle-même.",
+    ),
+    (
+        Key::PrivacyUpdatesAtStartup,
+        "Au démarrage, Open Record demande à GitHub la liste de ses versions, sans compte, \
+         jeton ni identifiant. Les pages Général et Mises à jour le désactivent.",
+    ),
+    (
+        Key::PrivacyUpdatesOnRequest,
+        "Open Record ne cherche pas de mises à jour au démarrage\u{a0}; Rechercher \
+         maintenant, sur la page Mises à jour, interroge GitHub une fois, sans compte, \
+         jeton ni identifiant.",
+    ),
+    (
+        Key::PrivacyInstaller,
+        "Un programme d’installation n’est téléchargé que si vous appuyez sur Mettre à \
+         jour.",
+    ),
+    (
+        Key::PrivacyStreams,
+        "Les diffusions ne partent que vers les chaînes que vous activez, et seulement une \
+         fois le direct lancé\u{a0}; une clé de stream n’est envoyée qu’à son propre \
+         serveur.",
+    ),
+    (
+        Key::PrivacyDestinationsSaved,
+        "Les destinations sont enregistrées dans destinations.json, dans votre dossier de \
+         paramètres, et les clés de stream dans le gestionnaire d’identifiants du système.",
+    ),
+    (
+        Key::PrivacyDestinationsMemory,
+        "Les destinations et les clés de stream sont perdues à la fermeture d’Open Record.",
+    ),
+    (
+        Key::PrivacyPrefsSaved,
+        "Les préférences, comme l’apparence et le dossier des enregistrements, sont \
+         enregistrées dans preferences.json, dans votre dossier de paramètres.",
+    ),
+    (
+        Key::PrivacyPrefsMemory,
+        "Les préférences sont oubliées à la fermeture d’Open Record.",
+    ),
+    (
+        Key::PrivacyScenesSaved,
+        "Les scènes sont enregistrées dans scenes.json, dans votre dossier de paramètres.",
+    ),
+    (
+        Key::PrivacyScenesMemory,
+        "Les scènes sont perdues à la fermeture d’Open Record.",
+    ),
+    (
+        Key::PrivacyLayoutSaved,
+        "La disposition de l’onglet Production est enregistrée dans workspace.json, dans \
+         votre dossier de paramètres, sauf si ce fichier n’a pas pu être ouvert.",
+    ),
+    (
+        Key::PrivacyRoutingSaved,
+        "Le routage audio est enregistré dans audio-routing.json, dans votre dossier de \
+         paramètres.",
+    ),
+    (
+        Key::PrivacyRecordings,
+        "Les enregistrements vont dans le dossier indiqué sur la page Enregistrement\u{a0}; \
+         un journal de récupération est écrit à côté de chacun pour qu’un enregistrement \
+         interrompu puisse être réparé.",
+    ),
+    (
+        Key::PrivacyKeysHidden,
+        "Les clés de stream restent masquées tant que vous n’appuyez pas sur Afficher, et \
+         ne sont jamais copiées.",
+    ),
+    (
+        Key::PrivacyNoLogFile,
+        "Les journaux vont uniquement sur la sortie standard\u{a0}: Open Record n’écrit \
+         aucun fichier journal.",
+    ),
+    (
+        Key::PrivacyLater,
+        "Des rapports de plantage sur demande et la conservation des données.",
+    ),
+    // Settings > Advanced.
+    (
+        Key::AdvancedFolderWindows,
+        "Votre dossier de paramètres est %LOCALAPPDATA%\\OpenRecord\u{a0}; la variable \
+         OPENRECORD_CONFIG_DIR le remplace.",
+    ),
+    (
+        Key::AdvancedFolderMacos,
+        "Votre dossier de paramètres est ~/Library/Application Support/OpenRecord\u{a0}; la \
+         variable OPENRECORD_CONFIG_DIR le remplace.",
+    ),
+    (
+        Key::AdvancedFolderXdg,
+        "Votre dossier de paramètres est $XDG_CONFIG_HOME/openrecord, ou \
+         ~/.config/openrecord\u{a0}; la variable OPENRECORD_CONFIG_DIR le remplace.",
+    ),
+    (
+        Key::AdvancedLogs,
+        "Les journaux vont sur la sortie standard. RUST_LOG fixe leur niveau\u{a0}: info, \
+         et debug pour Open Record, quand elle n’est pas définie.",
+    ),
+    (
+        Key::AdvancedNoConsole,
+        "Une version publiée pour Windows n’a pas de console\u{a0}; ses journaux ne sont \
+         donc pas affichés.",
+    ),
+    (
+        Key::AdvancedChosen,
+        "La capture, l’encodeur et la taille d’image sont choisis pour cet \
+         ordinateur\u{a0}; les pages Sortie et Vidéo indiquent lesquels.",
+    ),
+    (
+        Key::AdvancedLater,
+        "Les threads, le choix du GPU et des diagnostics.",
+    ),
+    // Settings > Updates.
+    (Key::UpdatesHow, "Comment arrivent les mises à jour"),
+    (
+        Key::UpdatesAsksGithub,
+        "Open Record demande à GitHub la liste de ses versions. La requête ne porte ni \
+         compte, ni jeton, ni identifiant.",
+    ),
+    (
+        Key::UpdatesInstaller,
+        "Mettre à jour télécharge le programme d’installation, compare son SHA-256 à \
+         SHA256SUMS.txt de la même version, puis le lance. Open Record se ferme, et le \
+         programme d’installation le rouvre.",
+    ),
+    (
+        Key::UpdatesNotSigned,
+        "Les versions ne sont pas encore signées\u{a0}: la somme de contrôle montre que le \
+         fichier est celui que la version liste, pas qui l’a publié.",
+    ),
+    (
+        Key::UpdatesTestBuilds,
+        "Une version de test, comme 1.0.0-rc.1, n’est proposée qu’à qui en utilise déjà \
+         une.",
+    ),
+    (
+        Key::UpdatesNotWhileRecording,
+        "Rien n’est installé pendant un enregistrement.",
+    ),
+    (
+        Key::UpdatesDownloadPage,
+        "Sur ce système, Télécharger ouvre la page de la version\u{a0}; installez la \
+         nouvelle version depuis celle-ci.",
+    ),
+    (
+        Key::UpdatesNeverChecks,
+        "Cette version ne cherche pas de mises à jour\u{a0}: c’est une version de \
+         développement, ou son numéro n’est pas celui d’une publication.",
+    ),
+    (
+        Key::UpdatesNotSaved,
+        "Impossible d’enregistrer le réglage des mises à jour\u{a0}: {reason}.",
+    ),
+    (
+        Key::UpdatesAtStartup,
+        "Chercher les mises à jour au démarrage d’Open Record",
+    ),
+    (
+        Key::UpdatesAtStartupName,
+        "Chercher une version plus récente au démarrage d’Open Record",
+    ),
+    (
+        Key::UpdatesAtStartupHelp,
+        "Une fois par démarrage, en arrière-plan\u{a0}; une recherche qui échoue n’affiche \
+         rien.",
+    ),
+    (Key::UpdatesCheckNow, "Rechercher maintenant"),
+    (
+        Key::UpdatesCheckNowName,
+        "Chercher une version plus récente maintenant",
+    ),
+    (Key::UpdatesUpdate, "Mettre à jour"),
+    (Key::UpdatesDownload, "Télécharger"),
+    (
+        Key::UpdatesUpdateName,
+        "Mettre à jour vers Open Record {version}",
+    ),
+    (
+        Key::UpdatesDownloadName,
+        "Télécharger Open Record {version}",
+    ),
+    // Settings > Accounts.
+    (Key::AccountsPlatforms, "Plateformes avec connexion"),
+    (
+        Key::AccountsNone,
+        "Aucune plateforme ne propose encore de connexion.",
+    ),
+    (
+        Key::AccountsUnavailable,
+        "La connexion n’est pas encore disponible.",
+    ),
+    (Key::AccountsConnect, "Connecter"),
+    (Key::AccountsConnectName, "Connecter {platform}"),
+    (Key::AccountsNotYet, "Connexion pas encore disponible"),
+    (Key::AccountsUseKeyButton, "Utiliser une clé de stream"),
+    (
+        Key::AccountsUseKeyName,
+        "Ajouter {platform} avec une clé de stream",
+    ),
+    (Key::AccountsSignInOnly, "Connexion uniquement"),
+    (Key::AccountsKind, "{category} · {auth}"),
+    // The platform catalog's words.
+    (Key::PlatformGaming, "Jeux vidéo"),
+    (Key::PlatformSocial, "Réseaux sociaux"),
+    (Key::PlatformVideo, "Vidéo"),
+    (Key::PlatformRegional, "Régional"),
+    (Key::PlatformProfessional, "Professionnel"),
+    (Key::PlatformSelfHosted, "Auto-hébergé"),
+    (Key::AuthKeyOnly, "Clé de stream"),
+    (Key::AuthEither, "Connexion ou clé de stream"),
+    (
+        Key::AuthOAuth,
+        "Connexion uniquement\u{a0}: pas encore disponible",
+    ),
+    // Settings > Output, Recovery and the Audio page's facts.
+    (
+        Key::StatusNotWired,
+        "Open Record a été lancé sans ses services\u{a0}; rien ne peut donc être lu.",
+    ),
+    (
+        Key::StatusChosen,
+        "Choisi pour cet ordinateur\u{a0}: {setup}",
+    ),
+    (
+        Key::StatusRecordingRuns,
+        "Un enregistrement est en cours\u{a0}; sa configuration s’affichera ici quand il \
+         sera terminé.",
+    ),
+    (
+        Key::StatusShared,
+        "Le direct et l’enregistrement partagent une capture et un encodeur vidéo.",
+    ),
+    (
+        Key::StatusFixed,
+        "L’encodeur, le débit et l’intervalle des images clés ne peuvent pas encore être \
+         modifiés.",
+    ),
+    (
+        Key::StatusOutputLater,
+        "Les encodeurs, le contrôle du débit, le débit et les images clés.",
+    ),
+    (Key::StatusNoInput, "Aucune entrée audio pour l’instant."),
+    (Key::StatusInputs, "Entrées\u{a0}: {names}."),
+    (
+        Key::StatusSilent,
+        "Muettes tant que leur type de capture n’existe pas\u{a0}: {names}.",
+    ),
+    (Key::StatusOneMix, "Une chaîne a son propre mix."),
+    (Key::StatusMixes, "{count} chaînes ont leur propre mix."),
+    (
+        Key::StatusMixer,
+        "Les faders, la coupure, le solo, le panoramique et les effets sont dans la console \
+         de l’onglet Production.",
+    ),
+    (Key::StatusReadingRouting, "Lecture du routage audio."),
+    (
+        Key::StatusAudioLater,
+        "Les périphériques d’entrée et la sortie de retour.",
+    ),
+    (
+        Key::StatusNotScanned,
+        "Open Record n’a pas encore cherché d’enregistrements inachevés.",
+    ),
+    (
+        Key::StatusScanning,
+        "Recherche d’enregistrements inachevés.",
+    ),
+    (
+        Key::StatusScanFailed,
+        "La dernière recherche d’enregistrements inachevés a échoué\u{a0}: {reason}.",
+    ),
+    (
+        Key::StatusNoneFound,
+        "Aucun enregistrement ne demande d’attention.",
+    ),
+    (
+        Key::StatusOneFound,
+        "Un enregistrement demande votre attention\u{a0}; l’avis en haut de la fenêtre \
+         ouvre le rapport, sauf si vous l’avez masqué.",
+    ),
+    (
+        Key::StatusManyFound,
+        "Enregistrements qui demandent votre attention\u{a0}: {count}\u{a0}; l’avis en haut \
+         de la fenêtre ouvre le rapport, sauf si vous l’avez masqué.",
+    ),
+    (
+        Key::StatusRepairAtStartup,
+        "Au démarrage, Open Record cherche les enregistrements interrompus et propose de \
+         les réparer.",
+    ),
+    (
+        Key::StatusRepairCopy,
+        "Une réparation écrit une copie\u{a0}; l’original n’est supprimé qu’après votre \
+         confirmation.",
+    ),
+    (
+        Key::StatusReserve,
+        "Pendant un enregistrement, {mib} Mio du disque sont gardés en réserve et rendus \
+         avant un arrêt pour manque de place\u{a0}; les seuils sont sur la page \
+         Enregistrement.",
+    ),
+    (
+        Key::StatusRecoveryLater,
+        "Le tampon de relecture et le choix de la réserve disque.",
+    ),
+    // Settings > Audio.
+    (
+        Key::AudioOutputsRun,
+        "Ces réglages ne peuvent pas changer pendant un enregistrement ou une \
+         diffusion\u{a0}: chacun garde les pistes et le mix de son début.",
+    ),
+    (
+        Key::AudioTracksCaption,
+        "Les pistes écrites dans chaque enregistrement, dans l’ordre du fichier, avec le \
+         débit AAC de chacune. Le prochain enregistrement les utilise.",
+    ),
+    (
+        Key::AudioStreamCaption,
+        "Ce que portent les diffusions, sauf si une chaîne a son propre mix. La prochaine \
+         diffusion l’utilise.",
+    ),
+    (
+        Key::AudioDefaultCaption,
+        "La piste qu’un lecteur choisit d’abord quand il ouvre un enregistrement.",
+    ),
+    (
+        Key::AudioNoStreamMix,
+        "Aucun mix n’est choisi pour les diffusions.",
+    ),
+    (Key::AudioMono, "Mono"),
+    (Key::AudioStereo, "Stéréo"),
+    (
+        Key::AudioCannotStart,
+        "{layout}. Enregistrée, mais un enregistrement ne peut pas démarrer\u{a0}: \
+         l’encodeur AAC prend le mono, la stéréo ou le 5.1.",
+    ),
+    (
+        Key::AudioCannotRecord,
+        "{layout}. Ne peut pas être enregistrée\u{a0}: l’encodeur AAC prend le mono, la \
+         stéréo ou le 5.1.",
+    ),
+    (
+        Key::AudioRateRefused,
+        "{layout}, enregistrée à {kbps} kbit/s, un débit que l’encodeur AAC ne prend \
+         pas\u{a0}: choisissez un débit avant d’enregistrer.",
+    ),
+    (
+        Key::AudioLastTrack,
+        "{layout}, enregistrée. Les enregistrements portent au moins une piste.",
+    ),
+    (Key::AudioRecorded, "{layout}, enregistrée."),
+    (Key::AudioNotRecorded, "{layout}, non enregistrée."),
+    (
+        Key::AudioPending,
+        "Pas encore appliqué\u{a0}: le routage audio a une autre modification qui n’est pas \
+         valide ({issue}). Corrigez-la dans la console de l’onglet Production.",
+    ),
+    (
+        Key::AudioPendingBare,
+        "Pas encore appliqué\u{a0}: le routage audio n’est pas valide.",
+    ),
+    (
+        Key::AudioEditFailed,
+        "Impossible de modifier le routage audio\u{a0}: {reason}.",
+    ),
+    (Key::AudioRecordedTracks, "Pistes enregistrées"),
+    (Key::AudioDefaultTrack, "Piste par défaut"),
+    (Key::AudioKbps, "{kbps} kbit/s"),
+    (Key::AudioUseKbps, "Utiliser {kbps} kbit/s"),
+    (Key::AudioUseKbpsName, "Utiliser {kbps} kbit/s pour {track}"),
+    (Key::AudioRecordName, "Enregistrer {track}"),
+    (Key::AudioStreamMix, "Mix de diffusion"),
+    (Key::AudioStreamsCarry, "Les diffusions portent {mix}."),
+    (Key::AudioStreamName, "Diffuser {mix}"),
+    (Key::AudioRoutingTitle, "Routage"),
+];

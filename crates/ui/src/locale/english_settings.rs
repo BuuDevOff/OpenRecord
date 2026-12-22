@@ -1,0 +1,429 @@
+//! The English table of the Settings pages moved onto the catalog after
+//! the Recording page: the rail, General, Advanced, Privacy, Updates and
+//! the pages that follow. Same rules as `english.rs`.
+
+use super::Key;
+
+/// The keys of the other Settings pages with their English text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    // Settings: the rail and the categories.
+    (Key::SettingsRail, "Settings categories"),
+    (Key::CategoryGeneral, "General"),
+    (Key::CategoryGeneralSummary, "Language and startup."),
+    (Key::CategoryAppearance, "Appearance"),
+    (
+        Key::CategoryAppearanceSummary,
+        "Theme, glass and preview canvases.",
+    ),
+    (Key::CategoryAccounts, "Accounts"),
+    (
+        Key::CategoryAccountsSummary,
+        "Platform accounts you sign in to.",
+    ),
+    (Key::CategoryDestinations, "Destinations"),
+    (
+        Key::CategoryDestinationsSummary,
+        "Where you stream, with servers and keys.",
+    ),
+    (Key::CategoryOutput, "Output"),
+    (
+        Key::CategoryOutputSummary,
+        "Encoders, bitrate and keyframes.",
+    ),
+    (
+        Key::CategoryRecordingSummary,
+        "Containers, file names, folders and splitting.",
+    ),
+    (Key::CategoryRecovery, "Recovery"),
+    (
+        Key::CategoryRecoverySummary,
+        "Replay buffer, disk reserve and recovery journal.",
+    ),
+    (Key::CategoryVideo, "Video"),
+    (
+        Key::CategoryVideoSummary,
+        "Canvases, resolutions, frame rates and color.",
+    ),
+    (Key::CategoryAudio, "Audio"),
+    (
+        Key::CategoryAudioSummary,
+        "Devices, tracks, routing and monitoring.",
+    ),
+    (Key::CategoryVirtualCamera, "Virtual camera"),
+    (
+        Key::CategoryVirtualCameraSummary,
+        "The webcam other apps can use, and its name.",
+    ),
+    (Key::CategoryHotkeys, "Hotkeys"),
+    (Key::CategoryHotkeysSummary, "Global and in-app shortcuts."),
+    (Key::CategoryAdvanced, "Advanced"),
+    (
+        Key::CategoryAdvancedSummary,
+        "Threads, GPU and diagnostics.",
+    ),
+    (Key::CategoryPrivacy, "Privacy"),
+    (Key::CategoryPrivacySummary, "Telemetry and data retention."),
+    (Key::CategoryUpdates, "Updates"),
+    (
+        Key::CategoryUpdatesSummary,
+        "Looking for a newer version of Open Record.",
+    ),
+    // Settings > General.
+    (Key::PageThisBuild, "This build"),
+    (Key::PageVersion, "Open Record {version}"),
+    (Key::GeneralAtStartup, "At startup"),
+    (
+        Key::GeneralRecovery,
+        "Open Record looks for recordings cut short and offers to repair them; the Recovery \
+         page says what it found.",
+    ),
+    (
+        Key::GeneralPrefsSaved,
+        "The appearance and the other preferences are read from your settings folder.",
+    ),
+    (
+        Key::GeneralPrefsMemory,
+        "Preferences are not saved in this session, so Open Record starts with the \
+         defaults.",
+    ),
+    // Settings > Privacy.
+    (Key::PrivacySent, "Sent from this computer"),
+    (Key::PrivacyKept, "Kept on this computer"),
+    (
+        Key::PrivacyNoTelemetry,
+        "Open Record collects no telemetry: it sends no usage data, crash report or log \
+         anywhere.",
+    ),
+    (
+        Key::PrivacyUpdatesNever,
+        "This build never looks for updates, so it opens no connection on its own.",
+    ),
+    (
+        Key::PrivacyUpdatesAtStartup,
+        "When it starts, Open Record asks GitHub for its list of releases, with no account, \
+         token or identifier. The General and Updates pages turn this off.",
+    ),
+    (
+        Key::PrivacyUpdatesOnRequest,
+        "Open Record does not look for updates when it starts; Check now on the Updates \
+         page asks GitHub once, with no account, token or identifier.",
+    ),
+    (
+        Key::PrivacyInstaller,
+        "An installer is downloaded only when you press Update.",
+    ),
+    (
+        Key::PrivacyStreams,
+        "Streams go only to the channels you turn on, and only once you press Go Live; a \
+         stream key is sent only to its own server.",
+    ),
+    (
+        Key::PrivacyDestinationsSaved,
+        "Destinations are saved in destinations.json in your settings folder, stream keys \
+         in the system credential store.",
+    ),
+    (
+        Key::PrivacyDestinationsMemory,
+        "Destinations and stream keys are lost when Open Record closes.",
+    ),
+    (
+        Key::PrivacyPrefsSaved,
+        "Preferences, such as the appearance and the recordings folder, are saved in \
+         preferences.json in your settings folder.",
+    ),
+    (
+        Key::PrivacyPrefsMemory,
+        "Preferences reset when Open Record closes.",
+    ),
+    (
+        Key::PrivacyScenesSaved,
+        "Scenes are saved in scenes.json in your settings folder.",
+    ),
+    (
+        Key::PrivacyScenesMemory,
+        "Scenes are lost when Open Record closes.",
+    ),
+    (
+        Key::PrivacyLayoutSaved,
+        "The layout of the Production tab is saved in workspace.json in your settings \
+         folder, unless that file could not be opened.",
+    ),
+    (
+        Key::PrivacyRoutingSaved,
+        "The audio routing is saved in audio-routing.json in your settings folder.",
+    ),
+    (
+        Key::PrivacyRecordings,
+        "Recordings go to the folder shown on the Recording page; a recovery journal is \
+         written beside each one so that a recording cut short can be repaired.",
+    ),
+    (
+        Key::PrivacyKeysHidden,
+        "Stream keys stay hidden until you press Show and are never copied.",
+    ),
+    (
+        Key::PrivacyNoLogFile,
+        "Logs go to standard output only: Open Record writes no log file.",
+    ),
+    (
+        Key::PrivacyLater,
+        "Opt-in crash reports and data retention.",
+    ),
+    // Settings > Advanced.
+    (
+        Key::AdvancedFolderWindows,
+        "Your settings folder is %LOCALAPPDATA%\\OpenRecord; the OPENRECORD_CONFIG_DIR \
+         variable replaces it.",
+    ),
+    (
+        Key::AdvancedFolderMacos,
+        "Your settings folder is ~/Library/Application Support/OpenRecord; the \
+         OPENRECORD_CONFIG_DIR variable replaces it.",
+    ),
+    (
+        Key::AdvancedFolderXdg,
+        "Your settings folder is $XDG_CONFIG_HOME/openrecord, or ~/.config/openrecord; the \
+         OPENRECORD_CONFIG_DIR variable replaces it.",
+    ),
+    (
+        Key::AdvancedLogs,
+        "Logs go to standard output. RUST_LOG sets their level: info, and debug for Open \
+         Record, when it is not set.",
+    ),
+    (
+        Key::AdvancedNoConsole,
+        "A Windows release build has no console, so its logs are not shown.",
+    ),
+    (
+        Key::AdvancedChosen,
+        "The capture, the encoder and the frame size are chosen for this computer; the \
+         Output and Video pages say which.",
+    ),
+    (
+        Key::AdvancedLater,
+        "Threads, a choice of GPU and diagnostics.",
+    ),
+    // Settings > Updates.
+    (Key::UpdatesHow, "How updates come"),
+    (
+        Key::UpdatesAsksGithub,
+        "Open Record asks GitHub for the list of its releases. The request carries no \
+         account, token or identifier.",
+    ),
+    (
+        Key::UpdatesInstaller,
+        "Update downloads the installer, checks its SHA-256 against SHA256SUMS.txt of the \
+         same release and starts it. Open Record closes, and the installer opens it again.",
+    ),
+    (
+        Key::UpdatesNotSigned,
+        "Releases are not signed yet: the checksum shows the file is the one the release \
+         lists, not who published it.",
+    ),
+    (
+        Key::UpdatesTestBuilds,
+        "A test build, such as 1.0.0-rc.1, is offered only to someone who runs one.",
+    ),
+    (
+        Key::UpdatesNotWhileRecording,
+        "Nothing is installed while a recording runs.",
+    ),
+    (
+        Key::UpdatesDownloadPage,
+        "On this system, Download opens the release page; install the new version from \
+         there.",
+    ),
+    (
+        Key::UpdatesNeverChecks,
+        "This build does not look for updates: it is a development build, or its version is \
+         not a release.",
+    ),
+    (
+        Key::UpdatesNotSaved,
+        "Could not save the update setting: {reason}.",
+    ),
+    (
+        Key::UpdatesAtStartup,
+        "Look for updates when Open Record starts",
+    ),
+    (
+        Key::UpdatesAtStartupName,
+        "Look for a newer version when Open Record starts",
+    ),
+    (
+        Key::UpdatesAtStartupHelp,
+        "Once per start, off the screen; a failed check shows nothing.",
+    ),
+    (Key::UpdatesCheckNow, "Check now"),
+    (Key::UpdatesCheckNowName, "Look for a newer version now"),
+    (Key::UpdatesUpdate, "Update"),
+    (Key::UpdatesDownload, "Download"),
+    (Key::UpdatesUpdateName, "Update Open Record {version}"),
+    (Key::UpdatesDownloadName, "Download Open Record {version}"),
+    // Settings > Accounts.
+    (Key::AccountsPlatforms, "Platforms with sign-in"),
+    (Key::AccountsNone, "No platform offers sign-in yet."),
+    (Key::AccountsUnavailable, "Sign-in is not available yet."),
+    (Key::AccountsConnect, "Connect"),
+    (Key::AccountsConnectName, "Connect {platform}"),
+    (Key::AccountsNotYet, "Sign-in not available yet"),
+    (Key::AccountsUseKeyButton, "Use a stream key"),
+    (Key::AccountsUseKeyName, "Add {platform} with a stream key"),
+    (Key::AccountsSignInOnly, "Sign-in only"),
+    (Key::AccountsKind, "{category} · {auth}"),
+    // The platform catalog's words.
+    (Key::PlatformGaming, "Gaming"),
+    (Key::PlatformSocial, "Social"),
+    (Key::PlatformVideo, "Video"),
+    (Key::PlatformRegional, "Regional"),
+    (Key::PlatformProfessional, "Professional"),
+    (Key::PlatformSelfHosted, "Self-hosted"),
+    (Key::AuthKeyOnly, "Stream key"),
+    (Key::AuthEither, "Sign-in or stream key"),
+    (Key::AuthOAuth, "Sign-in only: not available yet"),
+    // Settings > Output, Recovery and the Audio page's facts.
+    (
+        Key::StatusNotWired,
+        "Open Record was started without its services, so nothing can be read.",
+    ),
+    (Key::StatusChosen, "Chosen for this computer: {setup}"),
+    (
+        Key::StatusRecordingRuns,
+        "A recording is running; its setup shows here once it ends.",
+    ),
+    (
+        Key::StatusShared,
+        "Go Live and Record share one capture and one video encoder.",
+    ),
+    (
+        Key::StatusFixed,
+        "The encoder, bitrate and keyframe interval cannot be changed yet.",
+    ),
+    (
+        Key::StatusOutputLater,
+        "Encoders, rate control, bitrate and keyframes.",
+    ),
+    (Key::StatusNoInput, "No audio input yet."),
+    (Key::StatusInputs, "Inputs: {names}."),
+    (
+        Key::StatusSilent,
+        "Silent until their kind of capture is built: {names}.",
+    ),
+    (Key::StatusOneMix, "One channel has a mix of its own."),
+    (
+        Key::StatusMixes,
+        "{count} channels have a mix of their own.",
+    ),
+    (
+        Key::StatusMixer,
+        "Faders, mute, solo, pan and effects are in the mixer of the Production tab.",
+    ),
+    (Key::StatusReadingRouting, "Reading the audio routing."),
+    (
+        Key::StatusAudioLater,
+        "Input devices and the monitoring output.",
+    ),
+    (
+        Key::StatusNotScanned,
+        "Open Record has not looked for unfinished recordings yet.",
+    ),
+    (Key::StatusScanning, "Looking for unfinished recordings."),
+    (
+        Key::StatusScanFailed,
+        "The last look for unfinished recordings failed: {reason}.",
+    ),
+    (Key::StatusNoneFound, "No recording needs attention."),
+    (
+        Key::StatusOneFound,
+        "One recording needs attention; the notice at the top of the window opens the \
+         report, unless you hid it.",
+    ),
+    (
+        Key::StatusManyFound,
+        "Recordings that need attention: {count}; the notice at the top of the window opens \
+         the report, unless you hid it.",
+    ),
+    (
+        Key::StatusRepairAtStartup,
+        "At startup Open Record looks for recordings cut short and offers to repair them.",
+    ),
+    (
+        Key::StatusRepairCopy,
+        "A repair writes a copy; the original is removed only when you confirm.",
+    ),
+    (
+        Key::StatusReserve,
+        "While recording, {mib} MiB of the drive is held in reserve and given back before a \
+         low-space stop; the levels are on the Recording page.",
+    ),
+    (
+        Key::StatusRecoveryLater,
+        "Replay buffer and a choice of the disk reserve.",
+    ),
+    // Settings > Audio.
+    (
+        Key::AudioOutputsRun,
+        "These settings cannot change while a recording or a stream runs: each keeps the \
+         tracks and the mix it started with.",
+    ),
+    (
+        Key::AudioTracksCaption,
+        "The tracks written to each recording, in file order, with the AAC bitrate of each. \
+         The next recording uses them.",
+    ),
+    (
+        Key::AudioStreamCaption,
+        "What streams carry, unless a channel has a mix of its own. The next stream uses \
+         it.",
+    ),
+    (
+        Key::AudioDefaultCaption,
+        "The track a player selects first when it opens a recording.",
+    ),
+    (Key::AudioNoStreamMix, "No mix is chosen for streams."),
+    (Key::AudioMono, "Mono"),
+    (Key::AudioStereo, "Stereo"),
+    (
+        Key::AudioCannotStart,
+        "{layout}. Recorded, but a recording cannot start: the AAC encoder takes mono, \
+         stereo or 5.1.",
+    ),
+    (
+        Key::AudioCannotRecord,
+        "{layout}. Cannot be recorded: the AAC encoder takes mono, stereo or 5.1.",
+    ),
+    (
+        Key::AudioRateRefused,
+        "{layout}, recorded at {kbps} kbit/s, which the AAC encoder does not take: choose a \
+         bitrate before recording.",
+    ),
+    (
+        Key::AudioLastTrack,
+        "{layout}, recorded. Recordings carry at least one track.",
+    ),
+    (Key::AudioRecorded, "{layout}, recorded."),
+    (Key::AudioNotRecorded, "{layout}, not recorded."),
+    (
+        Key::AudioPending,
+        "Not applied yet: the audio routing has another change that does not check out \
+         ({issue}). Fix it in the mixer of the Production tab.",
+    ),
+    (
+        Key::AudioPendingBare,
+        "Not applied yet: the audio routing does not check out.",
+    ),
+    (
+        Key::AudioEditFailed,
+        "Could not change the audio routing: {reason}.",
+    ),
+    (Key::AudioRecordedTracks, "Recorded tracks"),
+    (Key::AudioDefaultTrack, "Default track"),
+    (Key::AudioKbps, "{kbps} kbit/s"),
+    (Key::AudioUseKbps, "Use {kbps} kbit/s"),
+    (Key::AudioUseKbpsName, "Use {kbps} kbit/s for {track}"),
+    (Key::AudioRecordName, "Record {track}"),
+    (Key::AudioStreamMix, "Stream mix"),
+    (Key::AudioStreamsCarry, "Streams carry {mix}."),
+    (Key::AudioStreamName, "Stream {mix}"),
+    (Key::AudioRoutingTitle, "Routing"),
+];

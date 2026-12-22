@@ -32,27 +32,22 @@ use super::{SettingsCategory, SettingsView};
 use crate::components::{
     button, glass_panel, section_header, segmented, toggle, ButtonKind, OnChange, SWITCH_RADIUS,
 };
+use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, line_height, px, radius, spacing};
 use crate::views::RoutingModesView;
 
 /// Said instead of the controls while a recording or a stream runs.
-pub(super) const OUTPUTS_RUN: &str = "These settings cannot change while a recording or a \
-                                      stream runs: each keeps the tracks and the mix it \
-                                      started with.";
+pub(super) const OUTPUTS_RUN: Key = Key::AudioOutputsRun;
 /// Under the Recorded tracks title.
-pub(super) const TRACKS_CAPTION: &str = "The tracks written to each recording, in file order, \
-                                         with the AAC bitrate of each. The next recording uses \
-                                         them.";
+pub(super) const TRACKS_CAPTION: Key = Key::AudioTracksCaption;
 /// Under the Stream mix title.
-pub(super) const STREAM_CAPTION: &str = "What streams carry, unless a channel has a mix of its \
-                                         own. The next stream uses it.";
+pub(super) const STREAM_CAPTION: Key = Key::AudioStreamCaption;
 /// Under the Default track title.
-pub(super) const DEFAULT_CAPTION: &str = "The track a player selects first when it opens a \
-                                          recording.";
+pub(super) const DEFAULT_CAPTION: Key = Key::AudioDefaultCaption;
 /// When the routing names no stream mix.
-pub(super) const NO_STREAM_MIX: &str = "No mix is chosen for streams.";
+pub(super) const NO_STREAM_MIX: Key = Key::AudioNoStreamMix;
 
 /// One change the page makes to the routes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,11 +105,11 @@ impl TrackRow {
     }
 }
 
-/// The name of `layout` shown to the user.
-pub(super) fn layout_name(layout: ChannelLayout) -> &'static str {
+/// The name of `layout` shown to the user, in `language`.
+pub(super) fn layout_name(layout: ChannelLayout, language: Language) -> &'static str {
     match layout {
-        ChannelLayout::Mono => "Mono",
-        ChannelLayout::Stereo => "Stereo",
+        ChannelLayout::Mono => text(Key::AudioMono, language),
+        ChannelLayout::Stereo => text(Key::AudioStereo, language),
         ChannelLayout::FivePointOne => "5.1",
         ChannelLayout::SevenPointOne => "7.1",
     }
@@ -147,26 +142,25 @@ pub(super) fn track_rows(document: &RoutingDocument) -> Vec<TrackRow> {
 
 /// The line under a track's name: its layout and whether it is recorded,
 /// or why it cannot be.
-pub(super) fn track_caption(row: &TrackRow) -> String {
-    let layout = layout_name(row.layout);
+pub(super) fn track_caption(row: &TrackRow, language: Language) -> String {
+    let layout = ("layout", layout_name(row.layout, language));
     match row.bitrate_kbps {
         _ if row.bitrates_kbps.is_empty() => {
-            let recorded = if row.recorded() {
-                "Recorded, but a recording cannot start"
+            let key = if row.recorded() {
+                Key::AudioCannotStart
             } else {
-                "Cannot be recorded"
+                Key::AudioCannotRecord
             };
-            format!("{layout}. {recorded}: the AAC encoder takes mono, stereo or 5.1.")
+            fill(key, language, &[layout])
         }
-        Some(kbps) if row.bitrate_index().is_none() => format!(
-            "{layout}, recorded at {kbps} kbit/s, which the AAC encoder does not take: choose a \
-             bitrate before recording."
+        Some(kbps) if row.bitrate_index().is_none() => fill(
+            Key::AudioRateRefused,
+            language,
+            &[layout, ("kbps", &kbps.to_string())],
         ),
-        Some(_) if !row.can_flip => {
-            format!("{layout}, recorded. Recordings carry at least one track.")
-        }
-        Some(_) => format!("{layout}, recorded."),
-        None => format!("{layout}, not recorded."),
+        Some(_) if !row.can_flip => fill(Key::AudioLastTrack, language, &[layout]),
+        Some(_) => fill(Key::AudioRecorded, language, &[layout]),
+        None => fill(Key::AudioNotRecorded, language, &[layout]),
     }
 }
 
@@ -291,17 +285,40 @@ pub(super) fn outputs_run(recorder: &RecorderStatus, live: &LiveStatus) -> bool 
 }
 
 /// What the page says after an edit, when it was not applied.
-pub(super) fn edit_problem(result: &Result<EditOutcome, AudioRoutingError>) -> Option<String> {
+pub(super) fn edit_problem(
+    result: &Result<EditOutcome, AudioRoutingError>,
+) -> Option<AudioProblem> {
     match result {
         Ok(EditOutcome::Applied | EditOutcome::Unchanged) => None,
-        Ok(EditOutcome::Pending(issues)) => Some(match issues.first() {
-            Some(issue) => format!(
-                "Not applied yet: the audio routing has another change that does not check out \
-                 ({issue}). Fix it in the mixer of the Production tab."
-            ),
-            None => "Not applied yet: the audio routing does not check out.".to_owned(),
-        }),
-        Err(error) => Some(format!("Could not change the audio routing: {error}.")),
+        Ok(EditOutcome::Pending(issues)) => Some(AudioProblem::Pending(
+            issues.first().map(ToString::to_string),
+        )),
+        Err(error) => Some(AudioProblem::Failed(error.to_string())),
+    }
+}
+
+/// Why the last edit was not applied: kept as what happened, and said in
+/// the language of the frame that draws it (ADR-0118).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum AudioProblem {
+    /// A recording or a stream runs.
+    OutputsRun,
+    /// The draft has another change that does not check out: the first
+    /// issue, in the routing's own words.
+    Pending(Option<String>),
+    /// The routing refused the edit, for this reason.
+    Failed(String),
+}
+
+impl AudioProblem {
+    /// The problem in one sentence of `language`.
+    pub(super) fn text(&self, language: Language) -> String {
+        match self {
+            Self::OutputsRun => text(OUTPUTS_RUN, language).to_owned(),
+            Self::Pending(Some(issue)) => fill(Key::AudioPending, language, &[("issue", issue)]),
+            Self::Pending(None) => text(Key::AudioPendingBare, language).to_owned(),
+            Self::Failed(reason) => fill(Key::AudioEditFailed, language, &[("reason", reason)]),
+        }
     }
 }
 
@@ -311,14 +328,16 @@ pub(super) struct AudioEdits {
     /// An edit is being applied.
     saving: bool,
     /// Why the last edit was not applied.
-    problem: Option<String>,
+    problem: Option<AudioProblem>,
 }
 
 impl AudioEdits {
     /// Why the last edit was not applied.
     #[cfg(test)]
-    pub(super) fn problem(&self) -> Option<&str> {
-        self.problem.as_deref()
+    pub(super) fn problem(&self) -> Option<String> {
+        self.problem
+            .as_ref()
+            .map(|problem| problem.text(Language::English))
     }
 }
 
@@ -368,12 +387,12 @@ impl SettingsView {
             return;
         }
         let services = cx.try_global::<UiServices>().cloned();
-        let Ok(routing) = routing_service(services.as_ref()) else {
+        let Ok(routing) = routing_service(services.as_ref(), Language::English) else {
             return;
         };
         if let Some(services) = &services {
             if outputs_run(&services.recorder.status(), &services.live.status()) {
-                self.audio_edits.problem = Some(OUTPUTS_RUN.to_owned());
+                self.audio_edits.problem = Some(AudioProblem::OutputsRun);
                 cx.notify();
                 return;
             }
@@ -411,9 +430,14 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let category = SettingsCategory::Audio;
+        let language = locale::language(cx);
         let services = cx.try_global::<UiServices>().cloned();
-        let header = page_header(category.label(), category.summary(), palette);
-        let document = routing_service(services.as_ref()).map(|_| {
+        let header = page_header(
+            category.label_in(language),
+            category.summary_in(language),
+            palette,
+        );
+        let document = routing_service(services.as_ref(), language).map(|_| {
             if self.audio_summary.document().is_none() {
                 self.read_audio_routing(cx);
             }
@@ -424,7 +448,7 @@ impl SettingsView {
             Ok(None) => AudioRouting::Reading,
             Ok(Some(document)) => AudioRouting::Read(document),
         };
-        let facts = audio_page(&routing);
+        let facts = audio_page(&routing, language);
         let mut page = column().child(header);
         if let Ok(Some(document)) = &document {
             let locked = services.as_ref().is_some_and(|services| {
@@ -435,21 +459,29 @@ impl SettingsView {
                 .child(self.stream_panel(document, locked, palette, cx))
                 .child(self.routing_panel(palette, cx));
             if locked {
-                page = page.child(note(OUTPUTS_RUN, palette));
+                page = page.child(note(text(OUTPUTS_RUN, language), palette));
             }
             if let Some(problem) = &self.audio_edits.problem {
-                page = page.child(error_note("audio-settings-error", problem.clone(), palette));
+                page = page.child(error_note(
+                    "audio-settings-error",
+                    problem.text(language),
+                    palette,
+                ));
             }
         }
         let now: Vec<SharedString> = facts.now.into_iter().map(SharedString::from).collect();
-        let later: Vec<SharedString> = facts
-            .later
-            .iter()
-            .map(|line| SharedString::from(*line))
-            .collect();
-        page.child(facts_panel("In this build", &now, palette))
-            .child(facts_panel("Coming later", &later, palette))
-            .into_any_element()
+        let later: Vec<SharedString> = facts.later.into_iter().map(SharedString::from).collect();
+        page.child(facts_panel(
+            text(Key::PageInThisBuild, language),
+            &now,
+            palette,
+        ))
+        .child(facts_panel(
+            text(Key::PageComingLater, language),
+            &later,
+            palette,
+        ))
+        .into_any_element()
     }
 
     /// The Recorded tracks panel: a Record switch per track and the
@@ -461,11 +493,16 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
+        let language = locale::language(cx);
         let mut panel = glass_panel(palette)
-            .child(section_header("Recorded tracks", None, palette))
-            .child(note(TRACKS_CAPTION, palette));
+            .child(section_header(
+                text(Key::AudioRecordedTracks, language),
+                None,
+                palette,
+            ))
+            .child(note(text(TRACKS_CAPTION, language), palette));
         for row in track_rows(document) {
-            let caption = track_caption(&row);
+            let caption = track_caption(&row, language);
             let controls = (!locked).then(|| self.track_controls(&row, palette, cx));
             panel = panel.child(control_row(row.name.clone(), caption, controls, palette));
         }
@@ -499,8 +536,8 @@ impl SettingsView {
                 &on_select,
             );
             panel = panel.child(control_row(
-                "Default track",
-                DEFAULT_CAPTION,
+                text(Key::AudioDefaultTrack, language),
+                text(DEFAULT_CAPTION, language),
                 Some(choice.into_any_element()),
                 palette,
             ));
@@ -515,6 +552,7 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
+        let language = locale::language(cx);
         let key = row.id.get();
         let track = row.id;
         let view = cx.entity().downgrade();
@@ -523,7 +561,13 @@ impl SettingsView {
             let rates = row.bitrates_kbps;
             let labels: Vec<SharedString> = rates
                 .iter()
-                .map(|kbps| SharedString::from(format!("{kbps} kbit/s")))
+                .map(|kbps| {
+                    SharedString::from(fill(
+                        Key::AudioKbps,
+                        language,
+                        &[("kbps", &kbps.to_string())],
+                    ))
+                })
                 .collect();
             let on_select: OnChange<usize> = Rc::new(move |index: usize, _, cx| {
                 if let Some(kbps) = rates.get(index).copied() {
@@ -555,18 +599,24 @@ impl SettingsView {
                     .iter()
                     .position(|rate| Some(*rate) == fallback)
                     .unwrap_or(0);
-                let label = format!("Use {} kbit/s", rates[index]);
+                let kbps = rates[index].to_string();
+                let label = fill(Key::AudioUseKbps, language, &[("kbps", &kbps)]);
+                let name = fill(
+                    Key::AudioUseKbpsName,
+                    language,
+                    &[("kbps", &kbps), ("track", &row.name)],
+                );
                 controls = controls.child(
                     self.focusable(
                         button(
                             SharedString::from(format!("audio-bitrate-fix-{key}")),
-                            label.clone(),
+                            label,
                             ButtonKind::Secondary,
                             false,
                             palette,
                         )
                         .role(Role::Button)
-                        .aria_label(format!("{label} for {}", row.name)),
+                        .aria_label(name),
                         &focus,
                         radius::MD,
                         palette,
@@ -583,7 +633,11 @@ impl SettingsView {
             palette,
         )
         .role(Role::Switch)
-        .aria_label(format!("Record {}", row.name))
+        .aria_label(fill(
+            Key::AudioRecordName,
+            language,
+            &[("track", &row.name)],
+        ))
         .aria_toggled(if on { Toggled::True } else { Toggled::False });
         let switch = if row.can_flip {
             self.focusable(switch, &focus, SWITCH_RADIUS, palette)
@@ -609,15 +663,24 @@ impl SettingsView {
         let mixes = stream_mixes(document);
         let current = document.routes.streaming;
         let selected = mixes.iter().position(|(mix, _)| Some(*mix) == current);
+        let language = locale::language(cx);
         let mut panel = glass_panel(palette)
-            .child(section_header("Stream mix", None, palette))
-            .child(note(STREAM_CAPTION, palette));
+            .child(section_header(
+                text(Key::AudioStreamMix, language),
+                None,
+                palette,
+            ))
+            .child(note(text(STREAM_CAPTION, language), palette));
         if selected.is_none() {
-            panel = panel.child(div().child(NO_STREAM_MIX));
+            panel = panel.child(div().child(text(NO_STREAM_MIX, language)));
         }
         if locked {
             if let Some(index) = selected {
-                panel = panel.child(div().child(format!("Streams carry {}.", mixes[index].1)));
+                panel = panel.child(div().child(fill(
+                    Key::AudioStreamsCarry,
+                    language,
+                    &[("mix", &mixes[index].1)],
+                )));
             }
             return panel;
         }
@@ -667,7 +730,11 @@ impl SettingsView {
                         palette,
                     )
                     .role(Role::Button)
-                    .aria_label(format!("Stream {label}")),
+                    .aria_label(fill(
+                        Key::AudioStreamName,
+                        language,
+                        &[("mix", label)],
+                    )),
                     &focus,
                     radius::MD,
                     palette,
@@ -687,7 +754,11 @@ impl SettingsView {
             .get_or_insert_with(|| cx.new(RoutingModesView::new))
             .clone();
         glass_panel(palette)
-            .child(section_header("Routing", None, palette))
+            .child(section_header(
+                text(Key::AudioRoutingTitle, locale::language(cx)),
+                None,
+                palette,
+            ))
             .child(modes)
     }
 }

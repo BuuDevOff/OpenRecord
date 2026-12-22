@@ -1,6 +1,8 @@
 //! The string catalog (ADR-0118): one [`Key`] per user-facing string,
-//! each with a stable dotted identifier, and one table per language
-//! (`english.rs`, `french.rs`) mapping every key to its text.
+//! each with a stable dotted identifier, and the tables of each language
+//! mapping every key to its text: one per area (`english.rs` and
+//! `french.rs` for the first ones, `*_settings.rs` for the other Settings
+//! pages, `*_production.rs` for the Production tab).
 //!
 //! A table is built into an array indexed by key the first time it is
 //! read; a lookup after that is an index, and returns `&'static str`. A
@@ -240,6 +242,163 @@ keys! {
     RemuxOff = "settings.recording.output.remux_off",
     /// The automatic conversion to classic MP4.
     RemuxClassicMp4 = "settings.recording.output.remux_classic_mp4",
+    // Settings: the rail and the categories.
+    SettingsRail = "settings.rail",
+    CategoryGeneral = "settings.category.general",
+    CategoryGeneralSummary = "settings.category.general_summary",
+    CategoryAppearance = "settings.category.appearance",
+    CategoryAppearanceSummary = "settings.category.appearance_summary",
+    CategoryAccounts = "settings.category.accounts",
+    CategoryAccountsSummary = "settings.category.accounts_summary",
+    CategoryDestinations = "settings.category.destinations",
+    CategoryDestinationsSummary = "settings.category.destinations_summary",
+    CategoryOutput = "settings.category.output",
+    CategoryOutputSummary = "settings.category.output_summary",
+    CategoryRecordingSummary = "settings.category.recording_summary",
+    CategoryRecovery = "settings.category.recovery",
+    CategoryRecoverySummary = "settings.category.recovery_summary",
+    CategoryVideo = "settings.category.video",
+    CategoryVideoSummary = "settings.category.video_summary",
+    CategoryAudio = "settings.category.audio",
+    CategoryAudioSummary = "settings.category.audio_summary",
+    CategoryVirtualCamera = "settings.category.virtual_camera",
+    CategoryVirtualCameraSummary = "settings.category.virtual_camera_summary",
+    CategoryHotkeys = "settings.category.hotkeys",
+    CategoryHotkeysSummary = "settings.category.hotkeys_summary",
+    CategoryAdvanced = "settings.category.advanced",
+    CategoryAdvancedSummary = "settings.category.advanced_summary",
+    CategoryPrivacy = "settings.category.privacy",
+    CategoryPrivacySummary = "settings.category.privacy_summary",
+    CategoryUpdates = "settings.category.updates",
+    CategoryUpdatesSummary = "settings.category.updates_summary",
+    // Settings > General.
+    PageThisBuild = "settings.page.this_build",
+    PageVersion = "settings.page.version",
+    GeneralAtStartup = "settings.general.at_startup",
+    GeneralRecovery = "settings.general.recovery",
+    GeneralPrefsSaved = "settings.general.prefs_saved",
+    GeneralPrefsMemory = "settings.general.prefs_memory",
+    // Settings > Privacy.
+    PrivacySent = "settings.privacy.sent",
+    PrivacyKept = "settings.privacy.kept",
+    PrivacyNoTelemetry = "settings.privacy.no_telemetry",
+    PrivacyUpdatesNever = "settings.privacy.updates_never",
+    PrivacyUpdatesAtStartup = "settings.privacy.updates_at_startup",
+    PrivacyUpdatesOnRequest = "settings.privacy.updates_on_request",
+    PrivacyInstaller = "settings.privacy.installer",
+    PrivacyStreams = "settings.privacy.streams",
+    PrivacyDestinationsSaved = "settings.privacy.destinations_saved",
+    PrivacyDestinationsMemory = "settings.privacy.destinations_memory",
+    PrivacyPrefsSaved = "settings.privacy.prefs_saved",
+    PrivacyPrefsMemory = "settings.privacy.prefs_memory",
+    PrivacyScenesSaved = "settings.privacy.scenes_saved",
+    PrivacyScenesMemory = "settings.privacy.scenes_memory",
+    PrivacyLayoutSaved = "settings.privacy.layout_saved",
+    PrivacyRoutingSaved = "settings.privacy.routing_saved",
+    PrivacyRecordings = "settings.privacy.recordings",
+    PrivacyKeysHidden = "settings.privacy.keys_hidden",
+    PrivacyNoLogFile = "settings.privacy.no_log_file",
+    PrivacyLater = "settings.privacy.later",
+    // Settings > Advanced.
+    AdvancedFolderWindows = "settings.advanced.folder_windows",
+    AdvancedFolderMacos = "settings.advanced.folder_macos",
+    AdvancedFolderXdg = "settings.advanced.folder_xdg",
+    AdvancedLogs = "settings.advanced.logs",
+    AdvancedNoConsole = "settings.advanced.no_console",
+    AdvancedChosen = "settings.advanced.chosen",
+    AdvancedLater = "settings.advanced.later",
+    // Settings > Updates.
+    UpdatesHow = "settings.updates.how",
+    UpdatesAsksGithub = "settings.updates.asks_github",
+    UpdatesInstaller = "settings.updates.installer",
+    UpdatesNotSigned = "settings.updates.not_signed",
+    UpdatesTestBuilds = "settings.updates.test_builds",
+    UpdatesNotWhileRecording = "settings.updates.not_while_recording",
+    UpdatesDownloadPage = "settings.updates.download_page",
+    UpdatesNeverChecks = "settings.updates.never_checks",
+    UpdatesNotSaved = "settings.updates.not_saved",
+    UpdatesAtStartup = "settings.updates.at_startup",
+    UpdatesAtStartupName = "settings.updates.at_startup_name",
+    UpdatesAtStartupHelp = "settings.updates.at_startup_help",
+    UpdatesCheckNow = "settings.updates.check_now",
+    UpdatesCheckNowName = "settings.updates.check_now_name",
+    UpdatesUpdate = "settings.updates.update",
+    UpdatesDownload = "settings.updates.download",
+    UpdatesUpdateName = "settings.updates.update_name",
+    UpdatesDownloadName = "settings.updates.download_name",
+    // Settings > Accounts.
+    AccountsPlatforms = "settings.accounts.platforms",
+    AccountsNone = "settings.accounts.none",
+    AccountsUnavailable = "settings.accounts.unavailable",
+    AccountsConnect = "settings.accounts.connect",
+    AccountsConnectName = "settings.accounts.connect_name",
+    AccountsNotYet = "settings.accounts.not_yet",
+    AccountsUseKeyButton = "settings.accounts.use_key",
+    AccountsUseKeyName = "settings.accounts.use_key_name",
+    AccountsSignInOnly = "settings.accounts.sign_in_only",
+    AccountsKind = "settings.accounts.kind",
+    // The platform catalog's words.
+    PlatformGaming = "settings.platform.gaming",
+    PlatformSocial = "settings.platform.social",
+    PlatformVideo = "settings.platform.video",
+    PlatformRegional = "settings.platform.regional",
+    PlatformProfessional = "settings.platform.professional",
+    PlatformSelfHosted = "settings.platform.self_hosted",
+    AuthKeyOnly = "settings.platform.auth_stream_key",
+    AuthEither = "settings.platform.auth_either",
+    AuthOAuth = "settings.platform.auth_oauth",
+    // Settings > Output, Recovery and the Audio page's facts.
+    StatusNotWired = "settings.status.not_wired",
+    StatusChosen = "settings.status.chosen",
+    StatusRecordingRuns = "settings.status.recording_runs",
+    StatusShared = "settings.status.shared",
+    StatusFixed = "settings.status.fixed",
+    StatusOutputLater = "settings.status.output_later",
+    StatusNoInput = "settings.status.no_input",
+    StatusInputs = "settings.status.inputs",
+    StatusSilent = "settings.status.silent",
+    StatusOneMix = "settings.status.one_mix",
+    StatusMixes = "settings.status.mixes",
+    StatusMixer = "settings.status.mixer",
+    StatusReadingRouting = "settings.status.reading_routing",
+    StatusAudioLater = "settings.status.audio_later",
+    StatusNotScanned = "settings.status.not_scanned",
+    StatusScanning = "settings.status.scanning",
+    StatusScanFailed = "settings.status.scan_failed",
+    StatusNoneFound = "settings.status.none_found",
+    StatusOneFound = "settings.status.one_found",
+    StatusManyFound = "settings.status.many_found",
+    StatusRepairAtStartup = "settings.status.repair_at_startup",
+    StatusRepairCopy = "settings.status.repair_copy",
+    StatusReserve = "settings.status.reserve",
+    StatusRecoveryLater = "settings.status.recovery_later",
+    // Settings > Audio.
+    AudioOutputsRun = "settings.audio.outputs_run",
+    AudioTracksCaption = "settings.audio.tracks_caption",
+    AudioStreamCaption = "settings.audio.stream_caption",
+    AudioDefaultCaption = "settings.audio.default_caption",
+    AudioNoStreamMix = "settings.audio.no_stream_mix",
+    AudioMono = "settings.audio.mono",
+    AudioStereo = "settings.audio.stereo",
+    AudioCannotStart = "settings.audio.cannot_start",
+    AudioCannotRecord = "settings.audio.cannot_record",
+    AudioRateRefused = "settings.audio.rate_refused",
+    AudioLastTrack = "settings.audio.last_track",
+    AudioRecorded = "settings.audio.recorded",
+    AudioNotRecorded = "settings.audio.not_recorded",
+    AudioPending = "settings.audio.pending",
+    AudioPendingBare = "settings.audio.pending_bare",
+    AudioEditFailed = "settings.audio.edit_failed",
+    AudioRecordedTracks = "settings.audio.recorded_tracks",
+    AudioDefaultTrack = "settings.audio.default_track",
+    AudioKbps = "settings.audio.kbps",
+    AudioUseKbps = "settings.audio.use_kbps",
+    AudioUseKbpsName = "settings.audio.use_kbps_name",
+    AudioRecordName = "settings.audio.record_name",
+    AudioStreamMix = "settings.audio.stream_mix",
+    AudioStreamsCarry = "settings.audio.streams_carry",
+    AudioStreamName = "settings.audio.stream_name",
+    AudioRoutingTitle = "settings.audio.routing",
 }
 
 impl Key {
@@ -249,14 +408,22 @@ impl Key {
     }
 }
 
-/// `table` as an array indexed by key; a key it lacks takes `fallback`'s
-/// text for that key.
+/// The tables of `language`, one per area.
+pub(super) fn tables(language: Language) -> &'static [&'static [(Key, &'static str)]] {
+    match language {
+        Language::English => english::TABLES,
+        Language::French => french::TABLES,
+    }
+}
+
+/// `tables` as one array indexed by key; a key they lack takes
+/// `fallback`'s text for that key.
 fn build(
-    table: &[(Key, &'static str)],
+    tables: &[&[(Key, &'static str)]],
     fallback: impl Fn(Key) -> &'static str,
 ) -> Box<[&'static str]> {
     let mut texts: Vec<Option<&'static str>> = vec![None; Key::ALL.len()];
-    for (key, text) in table {
+    for (key, text) in tables.iter().copied().flatten() {
         texts[key.index()] = Some(text);
     }
     Key::ALL
@@ -265,10 +432,11 @@ fn build(
         .collect()
 }
 
-static ENGLISH: LazyLock<Box<[&'static str]>> = LazyLock::new(|| build(english::TABLE, Key::id));
+static ENGLISH: LazyLock<Box<[&'static str]>> =
+    LazyLock::new(|| build(tables(Language::English), Key::id));
 
 static FRENCH: LazyLock<Box<[&'static str]>> =
-    LazyLock::new(|| build(french::TABLE, |key| ENGLISH[key.index()]));
+    LazyLock::new(|| build(tables(Language::French), |key| ENGLISH[key.index()]));
 
 /// The text of `key` in `language`.
 pub(crate) fn text(key: Key, language: Language) -> &'static str {
@@ -297,14 +465,6 @@ mod tests {
 
     use super::*;
 
-    /// The table of `language`.
-    fn table(language: Language) -> &'static [(Key, &'static str)] {
-        match language {
-            Language::English => english::TABLE,
-            Language::French => french::TABLE,
-        }
-    }
-
     /// The `{name}` slots of `text`, sorted: lower-case names only, so
     /// `{{` and the like are not slots.
     fn slots(text: &str) -> Vec<&str> {
@@ -328,7 +488,7 @@ mod tests {
     fn every_key_is_in_every_language_once_and_nothing_else_is() {
         for language in Language::ALL {
             let mut seen = HashSet::new();
-            for (key, text) in table(language) {
+            for (key, text) in tables(language).iter().copied().flatten() {
                 assert!(seen.insert(*key), "{key:?} twice in {language:?}");
                 assert!(!text.trim().is_empty(), "{key:?} empty in {language:?}");
                 assert_eq!(text.trim(), *text, "{key:?} padded in {language:?}");
@@ -390,7 +550,13 @@ mod tests {
         for key in Key::ALL {
             let english = text(*key, Language::English);
             let french = text(*key, Language::French);
-            assert_ne!(english, french, "{key:?} is not translated");
+            // A word French spells as English does is listed as such, so
+            // a forgotten translation still fails.
+            assert_eq!(
+                english == french,
+                french::SAME_AS_ENGLISH.contains(key),
+                "{key:?} is not translated, or is listed as the same: {french}"
+            );
             // A no-break space before the high punctuation, never a plain
             // one, and typographic apostrophes. The forbidden characters
             // of a file name are listed as themselves, not as punctuation.
@@ -437,7 +603,7 @@ mod tests {
 
     #[test]
     fn a_missing_translation_falls_back_to_english_then_to_the_identifier() {
-        let french = build(&[(Key::CommonSave, "Enregistrer")], |key| {
+        let french = build(&[&[(Key::CommonSave, "Enregistrer")]], |key| {
             text(key, Language::English)
         });
         assert_eq!(french[Key::CommonSave.index()], "Enregistrer");

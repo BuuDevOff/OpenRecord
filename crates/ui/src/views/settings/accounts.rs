@@ -9,6 +9,7 @@ use super::destinations::catalog::{auth_label, category_label, is_custom};
 use super::page::{column, page_header, page_note};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{button, glass_panel, platform_badge, section_header, ButtonKind};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -38,9 +39,10 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let category = SettingsCategory::Accounts;
+        let language = locale::language(cx);
         let platforms = sign_in_platforms(self.catalog);
         let panel = glass_panel(palette).child(section_header(
-            "Platforms with sign-in",
+            text(Key::AccountsPlatforms, language),
             (!platforms.is_empty()).then(|| platforms.len().to_string().into()),
             palette,
         ));
@@ -48,24 +50,28 @@ impl SettingsView {
             panel.child(
                 div()
                     .text_color(palette.text_muted)
-                    .child("No platform offers sign-in yet."),
+                    .child(text(Key::AccountsNone, language)),
             )
         } else {
             let mut rows = div()
                 .id("account-list")
                 .role(Role::List)
-                .aria_label("Platforms with sign-in")
+                .aria_label(text(Key::AccountsPlatforms, language))
                 .flex()
                 .flex_col()
                 .gap(px(2.0));
             for (index, platform) in platforms.into_iter().enumerate() {
-                rows = rows.child(self.account_row(index, platform, palette, cx));
+                rows = rows.child(self.account_row(index, platform, language, palette, cx));
             }
             panel.child(rows)
         };
         column()
-            .child(page_header(category.label(), category.summary(), palette))
-            .child(page_note("Sign-in is not available yet.", palette))
+            .child(page_header(
+                category.label_in(language),
+                category.summary_in(language),
+                palette,
+            ))
+            .child(page_note(text(Key::AccountsUnavailable, language), palette))
             .child(panel)
             .into_any_element()
     }
@@ -74,18 +80,20 @@ impl SettingsView {
         &mut self,
         index: usize,
         platform: &PlatformInfo,
+        language: Language,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
+        let name = [("platform", platform.name)];
         let connect = button(
             ("connect-account", index),
-            "Connect",
+            text(Key::AccountsConnect, language),
             ButtonKind::Secondary,
             true,
             palette,
         )
-        .aria_label(format!("Connect {}", platform.name))
-        .aria_description("Sign-in not available yet");
+        .aria_label(fill(Key::AccountsConnectName, language, &name))
+        .aria_description(text(Key::AccountsNotYet, language));
         let mut actions = div().flex().items_center().gap(px(spacing::S));
         if platform.auth == AuthMethod::OAuthOrStreamKey {
             let focus = self.focus.get(
@@ -98,7 +106,7 @@ impl SettingsView {
                 self.focusable(
                     button(
                         ("use-stream-key", index),
-                        "Use a stream key",
+                        text(Key::AccountsUseKeyButton, language),
                         ButtonKind::Secondary,
                         false,
                         palette,
@@ -107,7 +115,7 @@ impl SettingsView {
                     radius::MD,
                     palette,
                 )
-                .aria_label(format!("Add {} with a stream key", platform.name))
+                .aria_label(fill(Key::AccountsUseKeyName, language, &name))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.select(SettingsCategory::Destinations, cx);
                     view.open_add(&platform, cx);
@@ -143,14 +151,20 @@ impl SettingsView {
                             .text_size(px(font_size::CAPTION))
                             .text_color(palette.text_faint)
                             .truncate()
-                            .child(format!(
-                                "{} · {}",
-                                category_label(platform.category),
-                                if platform.auth == AuthMethod::OAuth {
-                                    "Sign-in only"
-                                } else {
-                                    auth_label(platform.auth)
-                                }
+                            .child(fill(
+                                Key::AccountsKind,
+                                language,
+                                &[
+                                    ("category", category_label(platform.category, language)),
+                                    (
+                                        "auth",
+                                        if platform.auth == AuthMethod::OAuth {
+                                            text(Key::AccountsSignInOnly, language)
+                                        } else {
+                                            auth_label(platform.auth, language)
+                                        },
+                                    ),
+                                ],
                             )),
                     ),
             )
@@ -165,7 +179,7 @@ impl SettingsView {
                         div()
                             .text_size(px(font_size::CAPTION))
                             .text_color(palette.text_faint)
-                            .child("Sign-in not available yet"),
+                            .child(text(Key::AccountsNotYet, language)),
                     ),
             )
     }

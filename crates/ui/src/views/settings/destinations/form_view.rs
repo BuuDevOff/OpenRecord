@@ -486,8 +486,8 @@ fn identity(model: &FormModel, palette: &Palette) -> Div {
     } else {
         format!(
             "{} · {}",
-            category_label(platform.category),
-            auth_label(platform.auth)
+            category_label(platform.category, crate::locale::Language::English),
+            auth_label(platform.auth, crate::locale::Language::English)
         )
     };
     div()

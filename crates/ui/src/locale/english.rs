@@ -4,8 +4,12 @@
 
 use super::Key;
 
-/// Every key with its English text.
-pub(super) const TABLE: &[(Key, &str)] = &[
+/// The tables of the language, one per area.
+pub(super) const TABLES: &[&[(Key, &str)]] = &[TABLE, super::english_settings::TABLE];
+
+/// The keys of the first areas with their English text: the Language section
+/// and the Recording page.
+const TABLE: &[(Key, &str)] = &[
     (Key::CommonSave, "Save"),
     (Key::CommonUseDefault, "Use default"),
     (Key::PageInThisBuild, "In this build"),
