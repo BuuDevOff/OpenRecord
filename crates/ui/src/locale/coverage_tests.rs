@@ -30,6 +30,8 @@ const COVERED: &[&str] = &[
     "views/settings/recording_space.rs",
     "views/settings/status_pages.rs",
     "views/settings/updates.rs",
+    "views/settings/video.rs",
+    "views/settings/video",
     "views/settings/virtual_camera.rs",
     "views/update.rs",
 ];
@@ -49,6 +51,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "views/production/live.rs",
         "go live: retry",
         "a log message, never shown",
+    ),
+    (
+        "views/settings/video.rs",
+        "FPS",
+        "a suffix a typed frame rate may end with, read and never shown",
     ),
 ];
 

@@ -29,6 +29,7 @@ use openrecord_domain::canvas::{
 use openrecord_domain::ids::CanvasId;
 
 use crate::components::TextInput;
+use crate::locale::{fill, text, Key, Language};
 
 /// Room in a field: more than any valid value, so that a long paste is
 /// reported rather than cut to a value that passes.
@@ -62,55 +63,54 @@ const CUSTOM: usize = 3;
 pub(super) const CUSTOM_SHAPE: usize = AspectPreset::ALL.len();
 
 /// A field that holds no whole number of pixels.
-pub(super) const NOT_PIXELS: &str = "Type a whole number of pixels.";
+pub(super) const NOT_PIXELS: Key = Key::VideoNotPixels;
 /// A side under [`MIN_CANVAS_SIDE`].
-pub(super) const TOO_SMALL: &str = "Use 128 px or more.";
+pub(super) const TOO_SMALL: Key = Key::VideoTooSmall;
 /// A side over [`MAX_CANVAS_SIDE`].
-pub(super) const TOO_LARGE: &str = "Use 8192 px or less.";
+pub(super) const TOO_LARGE: Key = Key::VideoTooLarge;
 /// An odd side.
-pub(super) const ODD: &str = "Use an even number: video encoders need it.";
+pub(super) const ODD: Key = Key::VideoOdd;
 /// More than [`MAX_CANVAS_PIXELS`] pixels.
-pub(super) const TOO_MANY_PIXELS: &str = "Use at most 7680 × 4320 pixels in all.";
+pub(super) const TOO_MANY_PIXELS: Key = Key::VideoTooManyPixels;
 /// A PC canvas that is not wider than tall.
-pub(super) const NOT_WIDE: &str = "A PC canvas is wider than tall. Pick a shape for this size.";
+pub(super) const NOT_WIDE: Key = Key::VideoNotWide;
 /// A Mobile canvas that is not taller than wide.
-pub(super) const NOT_TALL: &str =
-    "A Mobile canvas is taller than wide. Pick a shape for this size.";
+pub(super) const NOT_TALL: Key = Key::VideoNotTall;
 /// A square canvas that is not square.
-pub(super) const NOT_SQUARE: &str =
-    "A square canvas is as wide as tall. Pick a shape for this size.";
+pub(super) const NOT_SQUARE: Key = Key::VideoNotSquare;
 /// A field that holds no frame rate.
-pub(super) const NOT_A_RATE: &str = "Type a rate such as 30, 59.94 or 30000/1001.";
+pub(super) const NOT_A_RATE: Key = Key::VideoNotARate;
 /// A rate outside 1 to 240 frames a second.
-pub(super) const RATE_OUT_OF_RANGE: &str = "Use 1 to 240 frames a second.";
+pub(super) const RATE_OUT_OF_RANGE: Key = Key::VideoRateOutOfRange;
 /// A fraction over more than 1001.
-pub(super) const RATE_DENOMINATOR: &str = "Use a fraction over 1001 or less.";
+pub(super) const RATE_DENOMINATOR: Key = Key::VideoRateDenominator;
 /// Under the width and height fields.
-pub(super) const SIZE_HELP: &str = "From 128 to 8192 px, even.";
+pub(super) const SIZE_HELP: Key = Key::VideoSizeHelp;
 /// Under the frame rate field.
-pub(super) const RATE_HELP: &str = "Frames a second, such as 30 or 59.94.";
+pub(super) const RATE_HELP: Key = Key::VideoRateHelp;
 /// Before the first read.
-pub(super) const READING: &str = "Reading the canvases…";
+pub(super) const READING: Key = Key::VideoReading;
 /// What the page says about the pipeline, until it reads the saved set.
-pub(super) const NOT_USED_YET: &str = "Record and Go Live still draw the canvas chosen for this \
-                                       computer: they do not read these canvases yet.";
+pub(super) const NOT_USED_YET: Key = Key::VideoNotUsedYet;
 
-/// The words of `setup` in the setup choice.
-pub(super) fn setup_label(setup: CanvasSetup) -> &'static str {
-    match setup {
-        CanvasSetup::PcOnly => "PC only",
-        CanvasSetup::MobileOnly => "Mobile only",
-        CanvasSetup::Dual => "PC and Mobile",
-        CanvasSetup::Custom => "Custom",
-    }
+/// The words of `setup` in the setup choice, in `language`.
+pub(super) fn setup_label(setup: CanvasSetup, language: Language) -> &'static str {
+    let key = match setup {
+        CanvasSetup::PcOnly => Key::VideoPcOnly,
+        CanvasSetup::MobileOnly => Key::VideoMobileOnly,
+        CanvasSetup::Dual => Key::VideoDual,
+        CanvasSetup::Custom => Key::VideoCustom,
+    };
+    text(key, language)
 }
 
-/// The words of the shape at `index` in the shape choice: a preset, or
-/// the custom size.
-fn shape_label(index: usize) -> SharedString {
-    AspectPreset::ALL
-        .get(index)
-        .map_or_else(|| "Custom size".into(), |preset| preset.to_string().into())
+/// The words of the shape at `index` in the shape choice: a preset, as
+/// the domain names it, or the custom size in `language`.
+fn shape_label(index: usize, language: Language) -> SharedString {
+    AspectPreset::ALL.get(index).map_or_else(
+        || text(Key::VideoCustomSize, language).into(),
+        |preset| preset.to_string().into(),
+    )
 }
 
 /// The index in the shape choice of the preset `size` has, or
@@ -136,10 +136,10 @@ pub(super) enum CanvasField {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct CanvasProblem {
     pub(super) field: CanvasField,
-    pub(super) message: &'static str,
+    pub(super) message: Key,
 }
 
-const fn problem(field: CanvasField, message: &'static str) -> CanvasProblem {
+const fn problem(field: CanvasField, message: Key) -> CanvasProblem {
     CanvasProblem { field, message }
 }
 
@@ -314,12 +314,17 @@ pub(super) fn parse_canvas(
     Ok((size, rate))
 }
 
-/// Why the set refused a change, in a sentence.
-pub(super) fn refusal(error: &CanvasError) -> String {
+/// Why the set refused a change, in a sentence of `language`; the
+/// domain's own words for the other refusals.
+pub(super) fn refusal(error: &CanvasError, language: Language) -> String {
     match error {
-        CanvasError::TooMany => format!("A profile has at most {MAX_CANVASES} canvases."),
-        CanvasError::NoneEnabled => "At least one canvas stays on.".to_owned(),
-        CanvasError::Empty => "At least one canvas is needed.".to_owned(),
+        CanvasError::TooMany => fill(
+            Key::VideoTooMany,
+            language,
+            &[("count", &MAX_CANVASES.to_string())],
+        ),
+        CanvasError::NoneEnabled => text(Key::VideoNoneEnabled, language).to_owned(),
+        CanvasError::Empty => text(Key::VideoEmpty, language).to_owned(),
         other => {
             let said = other.to_string();
             let mut chars = said.chars();
@@ -330,26 +335,47 @@ pub(super) fn refusal(error: &CanvasError) -> String {
     }
 }
 
-/// `Canvas 3`, or the next number no canvas of `set` has as its name.
-fn free_name(set: &CanvasSet) -> String {
+/// `Canvas 3` in `language`, or the next number no canvas of `set` has
+/// as its name. The name is kept with the canvas, so it stays in the
+/// language it was made in.
+fn free_name(set: &CanvasSet, language: Language) -> String {
     let taken = |name: &str| set.canvases().iter().any(|canvas| canvas.name() == name);
     (set.canvases().len() + 1..)
         .take(MAX_CANVASES + 2)
-        .map(|n| format!("Canvas {n}"))
+        .map(|n| {
+            fill(
+                Key::VideoCanvasName,
+                language,
+                &[("number", &n.to_string())],
+            )
+        })
         .find(|name| !taken(name))
-        .unwrap_or_else(|| "Canvas".to_owned())
+        .unwrap_or_else(|| text(Key::VideoCanvas, language).to_owned())
 }
 
-/// What a canvas is, in one line: its size, shape and rate.
-pub(super) fn canvas_summary(settings: CanvasSettings) -> String {
-    let shape = AspectPreset::of(settings.size)
-        .map_or_else(|| "custom size".to_owned(), |preset| preset.to_string());
-    format!(
-        "{} × {}, {shape}, {} fps",
-        settings.size.width,
-        settings.size.height,
-        rate_text(settings.frame_rate)
-    )
+/// What a canvas is, in one line of `language`: its size, shape and
+/// rate.
+pub(super) fn canvas_summary(settings: CanvasSettings, language: Language) -> String {
+    let width = settings.size.width.to_string();
+    let height = settings.size.height.to_string();
+    let rate = rate_text(settings.frame_rate);
+    match AspectPreset::of(settings.size) {
+        Some(preset) => fill(
+            Key::VideoSummary,
+            language,
+            &[
+                ("width", &width),
+                ("height", &height),
+                ("shape", &preset.to_string()),
+                ("rate", &rate),
+            ],
+        ),
+        None => fill(
+            Key::VideoSummaryCustom,
+            language,
+            &[("width", &width), ("height", &height), ("rate", &rate)],
+        ),
+    }
 }
 
 /// A line under the section: what happened.
@@ -361,16 +387,16 @@ pub(super) enum CanvasNotice {
     /// shown again.
     NotSaved(String),
     /// The set refused a change, for this reason.
-    Refused(String),
+    Refused(CanvasError),
 }
 
 impl CanvasNotice {
-    /// What the line says.
-    pub(super) fn text(&self) -> String {
+    /// What the line says, in `language`.
+    pub(super) fn text(&self, language: Language) -> String {
         match self {
-            Self::Saved => "Saved.".to_owned(),
-            Self::NotSaved(reason) => format!("Could not save the canvases: {reason}."),
-            Self::Refused(reason) => reason.clone(),
+            Self::Saved => text(Key::VideoSaved, language).to_owned(),
+            Self::NotSaved(reason) => fill(Key::VideoNotSaved, language, &[("reason", reason)]),
+            Self::Refused(error) => refusal(error, language),
         }
     }
 }
@@ -385,6 +411,8 @@ struct CanvasFields {
     width: Entity<TextInput>,
     height: Entity<TextInput>,
     rate: Entity<TextInput>,
+    /// The language the fields were last named in.
+    language: Language,
     _events: [Subscription; 3],
 }
 
@@ -460,7 +488,7 @@ impl CanvasSection {
         let mut next = shown.clone();
         match change(&mut next) {
             Err(error) => {
-                self.notice = Some(CanvasNotice::Refused(refusal(&error)));
+                self.notice = Some(CanvasNotice::Refused(error));
                 false
             }
             Ok(()) if Some(&next) == self.shown.as_ref() => false,

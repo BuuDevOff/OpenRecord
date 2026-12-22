@@ -560,4 +560,93 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::CameraRemove, "Supprimer le composant caméra"),
     (Key::CameraKeep, "Garder"),
     (Key::CameraRemoveConfirm, "Supprimer"),
+    // Settings > Video.
+    (Key::VideoNotPixels, "Saisissez un nombre entier de pixels."),
+    (Key::VideoTooSmall, "Utilisez 128 px ou plus."),
+    (Key::VideoTooLarge, "Utilisez 8192 px ou moins."),
+    (
+        Key::VideoOdd,
+        "Utilisez un nombre pair\u{a0}: les encodeurs vidéo l’exigent.",
+    ),
+    (
+        Key::VideoTooManyPixels,
+        "Utilisez au plus 7680 × 4320 pixels en tout.",
+    ),
+    (
+        Key::VideoNotWide,
+        "Un canevas PC est plus large que haut. Choisissez une forme pour cette taille.",
+    ),
+    (
+        Key::VideoNotTall,
+        "Un canevas Mobile est plus haut que large. Choisissez une forme pour cette taille.",
+    ),
+    (
+        Key::VideoNotSquare,
+        "Un canevas carré est aussi large que haut. Choisissez une forme pour cette taille.",
+    ),
+    (
+        Key::VideoNotARate,
+        "Saisissez une fréquence comme 30, 59.94 ou 30000/1001.",
+    ),
+    (
+        Key::VideoRateOutOfRange,
+        "Utilisez de 1 à 240 images par seconde.",
+    ),
+    (
+        Key::VideoRateDenominator,
+        "Utilisez une fraction dont le dénominateur vaut 1001 au plus.",
+    ),
+    (Key::VideoSizeHelp, "De 128 à 8192 px, pair."),
+    (Key::VideoRateHelp, "Images par seconde, comme 30 ou 59.94."),
+    (Key::VideoReading, "Lecture des canevas…"),
+    (
+        Key::VideoNotUsedYet,
+        "L’enregistrement et le direct dessinent encore le canevas choisi pour cet \
+         ordinateur\u{a0}: ils ne lisent pas encore ces canevas.",
+    ),
+    (Key::VideoPcOnly, "PC seul"),
+    (Key::VideoMobileOnly, "Mobile seul"),
+    (Key::VideoDual, "PC et Mobile"),
+    (Key::VideoCustom, "Personnalisé"),
+    (Key::VideoCustomSize, "Taille personnalisée"),
+    (Key::VideoSummary, "{width} × {height}, {shape}, {rate} i/s"),
+    (
+        Key::VideoSummaryCustom,
+        "{width} × {height}, taille personnalisée, {rate} i/s",
+    ),
+    (Key::VideoTooMany, "Un profil a au plus {count} canevas."),
+    (Key::VideoNoneEnabled, "Au moins un canevas reste allumé."),
+    (Key::VideoEmpty, "Il faut au moins un canevas."),
+    (Key::VideoCanvasName, "Canevas {number}"),
+    (Key::VideoCanvas, "Canevas"),
+    (Key::VideoSaved, "Enregistré."),
+    (
+        Key::VideoNotSaved,
+        "Impossible d’enregistrer les canevas\u{a0}: {reason}.",
+    ),
+    (Key::VideoWidthName, "Largeur de {name} en pixels"),
+    (Key::VideoHeightName, "Hauteur de {name} en pixels"),
+    (Key::VideoRateName, "Fréquence d’images de {name}"),
+    (
+        Key::VideoColour,
+        "Chaque canevas est dessiné en BT.709 SDR\u{a0}; sa couleur ne peut pas encore être \
+         changée ici.",
+    ),
+    (Key::VideoCanvases, "Canevas"),
+    (Key::VideoAdd, "Ajouter un canevas"),
+    (Key::VideoUseDefaults, "Valeurs par défaut"),
+    (
+        Key::VideoCustomCaption,
+        "Allumez les canevas un par un, ajoutez-en ou retirez-en.",
+    ),
+    (
+        Key::VideoSetupCaption,
+        "Les canevas qui tournent. Un canevas éteint garde ses réglages.",
+    ),
+    (Key::VideoApply, "Appliquer"),
+    (Key::VideoWidth, "Largeur"),
+    (Key::VideoHeight, "Hauteur"),
+    (Key::VideoRate, "Fréquence d’images"),
+    (Key::VideoOnName, "{name} allumé"),
+    (Key::VideoRemove, "Retirer"),
 ];

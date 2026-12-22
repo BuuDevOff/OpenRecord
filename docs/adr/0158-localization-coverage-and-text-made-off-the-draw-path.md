@@ -79,13 +79,15 @@ questions the first area did not:
 ## Consequences
 
 - The Settings rail and the General, Accounts, Output, Recording,
-  Recovery, Audio, Virtual camera, Advanced, Privacy and Updates pages,
+  Recovery, Video, Audio, Virtual camera, Advanced, Privacy and Updates
+  pages,
   the update notice, and the stream's status (the summary beside Go
   Live, its accessible name, the time on air, and the status words of a
   channel's row) speak French. The Language section says which pages
   are.
 - Still English, and not covered by the check: the Appearance,
-  Destinations, Video and Hotkeys pages, the routing view on the Audio
+  Destinations and Hotkeys pages, the names of the canvas shapes on the
+  Video page (the domain's `AspectPreset` names, such as Square), the routing view on the Audio
   page, the rest of the Channels panel, the Go Live, Record, Replay and
   Screenshot controls and the transport bar's status line
   (`transport.rs`, `controls.rs`), which other work was changing at the

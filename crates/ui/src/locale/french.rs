@@ -55,8 +55,9 @@ const TABLE: &[(Key, &str)] = &[
     (
         Key::LanguageScope,
         "Traduit pour l’instant\u{a0}: les catégories des paramètres, les pages Général, \
-         Comptes, Sortie, Enregistrement, Récupération, Audio, Caméra virtuelle, Avancé, \
-         Confidentialité et Mises à jour, et l’état de la diffusion. Le reste est en anglais.",
+         Comptes, Sortie, Enregistrement, Récupération, Vidéo, Audio, Caméra virtuelle, \
+         Avancé, Confidentialité et Mises à jour, et l’état de la diffusion. Le reste est en \
+         anglais.",
     ),
     (
         Key::LanguageMemory,

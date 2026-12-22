@@ -29,6 +29,7 @@ use crate::components::{
     button, field, glass_panel, section_header, segmented, toggle, ButtonKind, FieldMessage,
     FieldState, OnChange, TextInput, TextInputEvent, SWITCH_RADIUS,
 };
+use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -151,22 +152,11 @@ impl SettingsView {
         let make = |value: String, label: String, cx: &mut Context<'_, Self>| {
             cx.new(|cx| TextInput::plain("", label, FIELD_BYTES, cx).with_text(&value))
         };
-        let name = canvas.name();
-        let width = make(
-            settings.size.width.to_string(),
-            format!("{name} width in pixels"),
-            cx,
-        );
-        let height = make(
-            settings.size.height.to_string(),
-            format!("{name} height in pixels"),
-            cx,
-        );
-        let rate = make(
-            rate_text(settings.frame_rate),
-            format!("{name} frame rate"),
-            cx,
-        );
+        let language = locale::language(cx);
+        let [width_name, height_name, rate_name] = field_names(canvas.name(), language);
+        let width = make(settings.size.width.to_string(), width_name, cx);
+        let height = make(settings.size.height.to_string(), height_name, cx);
+        let rate = make(rate_text(settings.frame_rate), rate_name, cx);
         let subscribe = |input: &Entity<TextInput>, cx: &mut Context<'_, Self>| {
             cx.subscribe(
                 input,
@@ -192,6 +182,7 @@ impl SettingsView {
             width,
             height,
             rate,
+            language,
             _events: events,
         }
     }
@@ -261,23 +252,32 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let category = SettingsCategory::Video;
+        let language = locale::language(cx);
         let recorder = cx.try_global::<UiServices>().map_or_else(
-            || "Open Record was started without its services, so nothing can be read.".to_owned(),
-            |services| setup_line(&services.recorder.status(), crate::locale::language(cx)),
+            || text(Key::StatusNotWired, language).to_owned(),
+            |services| setup_line(&services.recorder.status(), language),
         );
         let facts = glass_panel(palette)
-            .child(section_header("In this build", None, palette))
+            .child(section_header(
+                text(Key::PageInThisBuild, language),
+                None,
+                palette,
+            ))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(spacing::S))
                     .child(recorder)
-                    .child(NOT_USED_YET)
-                    .child("Each canvas is drawn in BT.709 SDR; its colour cannot be changed here yet."),
+                    .child(text(NOT_USED_YET, language))
+                    .child(text(Key::VideoColour, language)),
             );
         column()
-            .child(page_header(category.label(), category.summary(), palette))
+            .child(page_header(
+                category.label_in(language),
+                category.summary_in(language),
+                palette,
+            ))
             .child(self.canvas_section(palette, cx))
             .child(facts)
             .into_any_element()
@@ -288,9 +288,14 @@ impl SettingsView {
         if self.canvases.needs_read() {
             self.read_canvases(cx);
         }
-        let panel = glass_panel(palette).child(section_header("Canvases", None, palette));
+        let language = locale::language(cx);
+        let panel = glass_panel(palette).child(section_header(
+            text(Key::VideoCanvases, language),
+            None,
+            palette,
+        ));
         let Some(set) = self.canvases.shown.clone() else {
-            return panel.child(note(READING, palette));
+            return panel.child(note(text(READING, language), palette));
         };
         let mut panel = panel.child(self.setup_choice(palette, cx));
         for canvas in self.canvases.visible() {
@@ -303,16 +308,16 @@ impl SettingsView {
                 ADD_FOCUS,
                 0,
                 "add-canvas",
-                "Add canvas",
+                text(Key::VideoAdd, language),
                 can_add,
                 palette,
                 cx,
             );
             let add = if can_add {
-                add.on_click(cx.listener(|view, _, _, cx| {
+                add.on_click(cx.listener(move |view, _, _, cx| {
                     view.change_canvases(
                         |set| {
-                            let name = free_name(set);
+                            let name = free_name(set, language);
                             set.add(&name, CanvasSettings::standard_pc(), true)
                                 .map(|_| ())
                         },
@@ -338,7 +343,7 @@ impl SettingsView {
             DEFAULTS_FOCUS,
             0,
             "canvas-defaults",
-            "Use defaults",
+            text(Key::VideoUseDefaults, language),
             can_reset,
             palette,
             cx,
@@ -361,9 +366,10 @@ impl SettingsView {
             reset
         };
         let notice = self.canvases.notice.as_ref().map(|notice| match notice {
-            CanvasNotice::Saved => note(notice.text(), palette).into_any_element(),
+            CanvasNotice::Saved => note(notice.text(language), palette).into_any_element(),
             CanvasNotice::NotSaved(_) | CanvasNotice::Refused(_) => {
-                error_note("video-canvas-problem", notice.text(), palette).into_any_element()
+                error_note("video-canvas-problem", notice.text(language), palette)
+                    .into_any_element()
             }
         });
         panel.child(buttons.child(reset)).children(notice)
@@ -371,9 +377,10 @@ impl SettingsView {
 
     /// The setup choice and its caption.
     fn setup_choice(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let language = locale::language(cx);
         let labels: Vec<SharedString> = SETUPS
             .iter()
-            .map(|setup| SharedString::new_static(setup_label(*setup)))
+            .map(|setup| SharedString::new_static(setup_label(*setup, language)))
             .collect();
         let this = cx.entity().downgrade();
         let on_select: OnChange<usize> = std::rc::Rc::new(move |index: usize, _, cx| {
@@ -391,11 +398,14 @@ impl SettingsView {
             palette,
             &on_select,
         );
-        let caption = if self.canvases.custom_open {
-            "Turn canvases on one by one, add or remove them."
-        } else {
-            "Which canvases run. A canvas that is off keeps its settings."
-        };
+        let caption = text(
+            if self.canvases.custom_open {
+                Key::VideoCustomCaption
+            } else {
+                Key::VideoSetupCaption
+            },
+            language,
+        );
         div()
             .flex()
             .flex_col()
@@ -430,6 +440,7 @@ impl SettingsView {
         let id = canvas.id();
         let number = id.get();
         let settings = canvas.settings();
+        let language = locale::language(cx);
         let mut title = div()
             .flex()
             .flex_wrap()
@@ -446,14 +457,16 @@ impl SettingsView {
                     .min_w_0()
                     .text_size(px(font_size::CAPTION))
                     .text_color(palette.text_faint)
-                    .child(canvas_summary(settings)),
+                    .child(canvas_summary(settings, language)),
             );
         if self.canvases.custom_open {
             title = title
                 .child(self.canvas_switch(canvas, palette, cx))
                 .child(self.remove_button(canvas, set, palette, cx));
         }
-        let shapes: Vec<SharedString> = (0..=CUSTOM_SHAPE).map(shape_label).collect();
+        let shapes: Vec<SharedString> = (0..=CUSTOM_SHAPE)
+            .map(|index| shape_label(index, language))
+            .collect();
         let this = cx.entity().downgrade();
         let on_shape: OnChange<usize> = std::rc::Rc::new(move |index: usize, _, cx| {
             let _ = this.update(cx, |view, cx| view.pick_shape(id, index, cx));
@@ -496,12 +509,26 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> Option<Div> {
         let id = canvas.id();
-        let fields = self.canvases.fields.iter().find(|fields| fields.id == id)?;
+        let language = locale::language(cx);
+        let fields = self
+            .canvases
+            .fields
+            .iter_mut()
+            .find(|fields| fields.id == id)?;
         let inputs = fields.inputs().map(Entity::clone);
+        if fields.language != language {
+            // The language changed since the fields were made: rename them.
+            fields.language = language;
+            for (input, name) in inputs.iter().zip(field_names(canvas.name(), language)) {
+                input.update(cx, |input, cx| input.set_labels("", name, cx));
+            }
+        }
         let parsed = self.parsed_canvas(id, cx)?;
-        let message = |field: CanvasField, help: &'static str| match parsed {
-            Err(problem) if problem.field == field => FieldMessage::Error(problem.message.into()),
-            _ => FieldMessage::Help(help.into()),
+        let message = |field: CanvasField, help: Key| match parsed {
+            Err(problem) if problem.field == field => {
+                FieldMessage::Error(text(problem.message, language).into())
+            }
+            _ => FieldMessage::Help(text(help, language).into()),
         };
         let settings = canvas.settings();
         let can_apply = parsed.is_ok_and(|typed| typed != (settings.size, settings.frame_rate));
@@ -512,7 +539,7 @@ impl SettingsView {
                 "apply-canvas",
                 usize::try_from(id.get()).unwrap_or(usize::MAX),
             ),
-            "Apply",
+            text(Key::VideoApply, language),
             can_apply,
             palette,
             cx,
@@ -540,19 +567,19 @@ impl SettingsView {
                 .items_end()
                 .gap(px(spacing::M))
                 .child(sized(field(
-                    "Width",
+                    text(Key::VideoWidth, language),
                     width,
                     message(CanvasField::Width, SIZE_HELP),
                     palette,
                 )))
                 .child(sized(field(
-                    "Height",
+                    text(Key::VideoHeight, language),
                     height,
                     message(CanvasField::Height, SIZE_HELP),
                     palette,
                 )))
                 .child(sized(field(
-                    "Frame rate",
+                    text(Key::VideoRate, language),
                     rate,
                     message(CanvasField::Rate, RATE_HELP),
                     palette,
@@ -594,7 +621,11 @@ impl SettingsView {
                 palette,
             )
             .role(Role::Switch)
-            .aria_label(format!("{} on", canvas.name()))
+            .aria_label(fill(
+                Key::VideoOnName,
+                locale::language(cx),
+                &[("name", canvas.name())],
+            ))
             .aria_toggled(if on { Toggled::True } else { Toggled::False }),
             &focus,
             SWITCH_RADIUS,
@@ -624,7 +655,7 @@ impl SettingsView {
                 "remove-canvas",
                 usize::try_from(id.get()).unwrap_or(usize::MAX),
             ),
-            "Remove",
+            text(Key::VideoRemove, locale::language(cx)),
             can_remove,
             palette,
             cx,
@@ -659,6 +690,17 @@ impl SettingsView {
         let focus = self.focus.get(kind, index, cx);
         self.focusable(element, &focus, radius::MD, palette)
     }
+}
+
+/// The accessible names of the width, height and rate fields of the
+/// canvas `name`, in `language`.
+fn field_names(name: &str, language: Language) -> [String; 3] {
+    [
+        Key::VideoWidthName,
+        Key::VideoHeightName,
+        Key::VideoRateName,
+    ]
+    .map(|key| fill(key, language, &[("name", name)]))
 }
 
 /// The preferences port, if the services are wired.

@@ -25,6 +25,7 @@ use super::video::{
     NOT_WIDE, ODD, RATE_DENOMINATOR, RATE_HELP, RATE_OUT_OF_RANGE, READING, REMOVE_FOCUS, SETUPS,
     SETUP_FOCUS, SHAPE_FOCUS, SIZE_HELP, SWITCH_FOCUS, TOO_LARGE, TOO_MANY_PIXELS, TOO_SMALL,
 };
+use crate::locale::{text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::settings::{SettingsCategory, SettingsView};
@@ -36,7 +37,7 @@ const fn rate(num: u32, den: u32) -> FrameRate {
     FrameRate { num, den }
 }
 
-fn wrong(field: CanvasField, message: &'static str) -> CanvasProblem {
+fn wrong(field: CanvasField, message: Key) -> CanvasProblem {
     CanvasProblem { field, message }
 }
 
@@ -64,8 +65,11 @@ fn the_messages_state_the_domain_limits() {
         READING,
         NOT_USED_YET,
     ] {
-        assert!(line.starts_with(char::is_uppercase), "{line}");
-        assert!(line.ends_with('.') || line.ends_with('…'), "{line}");
+        for language in Language::ALL {
+            let line = text(line, language);
+            assert!(line.starts_with(char::is_uppercase), "{line}");
+            assert!(line.ends_with('.') || line.ends_with('…'), "{line}");
+        }
     }
 }
 
@@ -207,13 +211,14 @@ fn shapes_setups_and_summaries_read_as_the_page_shows_them() {
     assert_eq!(shape_index(Size::new(3440, 1440)), 4);
     assert_eq!(shape_index(Size::new(1920, 800)), CUSTOM_SHAPE);
     assert_eq!(CUSTOM_SHAPE, AspectPreset::ALL.len());
-    let labels: Vec<&str> = SETUPS.iter().map(|setup| setup_label(*setup)).collect();
+    let en = Language::English;
+    let labels: Vec<&str> = SETUPS.iter().map(|setup| setup_label(*setup, en)).collect();
     assert_eq!(
         labels,
         ["PC only", "Mobile only", "PC and Mobile", "Custom"]
     );
     assert_eq!(
-        canvas_summary(CanvasSettings::standard_pc()),
+        canvas_summary(CanvasSettings::standard_pc(), en),
         "1920 × 1080, 16:9, 60 fps"
     );
     let custom = CanvasSettings {
@@ -221,19 +226,34 @@ fn shapes_setups_and_summaries_read_as_the_page_shows_them() {
         frame_rate: rate(30_000, 1001),
         ..CanvasSettings::standard_pc()
     };
-    assert_eq!(canvas_summary(custom), "1920 × 800, custom size, 29.97 fps");
     assert_eq!(
-        refusal(&CanvasError::NoneEnabled),
+        canvas_summary(custom, en),
+        "1920 × 800, custom size, 29.97 fps"
+    );
+    assert_eq!(
+        refusal(&CanvasError::NoneEnabled, en),
         "At least one canvas stays on."
     );
     assert_eq!(
-        refusal(&CanvasError::TooMany),
+        refusal(&CanvasError::TooMany, en),
         "A profile has at most 4 canvases."
     );
     assert_eq!(
-        refusal(&CanvasError::DuplicateName),
+        refusal(&CanvasError::DuplicateName, en),
         "Another canvas already has this name."
     );
+    // French, around the domain's own names of the shapes.
+    let fr = Language::French;
+    assert_eq!(setup_label(CanvasSetup::Dual, fr), "PC et Mobile");
+    assert_eq!(
+        canvas_summary(custom, fr),
+        "1920 × 800, taille personnalisée, 29.97 i/s"
+    );
+    assert_eq!(
+        CanvasNotice::Refused(CanvasError::NoneEnabled).text(fr),
+        "Au moins un canevas reste allumé."
+    );
+    assert_eq!(text(Key::VideoCanvasName, en), "Canvas {number}");
 }
 
 #[test]
@@ -263,7 +283,9 @@ fn a_change_is_shown_at_once_saved_after_the_save_in_flight_and_put_back_if_it_f
     let mobile = second.canvases()[1].id();
     assert!(!section.edit(|set| set.set_enabled(mobile, false)));
     assert_eq!(
-        section.notice().map(CanvasNotice::text),
+        section
+            .notice()
+            .map(|notice| notice.text(Language::English)),
         Some("At least one canvas stays on.".to_owned())
     );
     assert_eq!(section.shown(), Some(&second));
@@ -276,7 +298,9 @@ fn a_change_is_shown_at_once_saved_after_the_save_in_flight_and_put_back_if_it_f
     assert!(!section.finish_save(third, Err("the disk is full".into())));
     assert_eq!(section.shown(), Some(&second));
     assert_eq!(
-        section.notice().map(CanvasNotice::text),
+        section
+            .notice()
+            .map(|notice| notice.text(Language::English)),
         Some("Could not save the canvases: the disk is full.".to_owned())
     );
 
@@ -595,7 +619,7 @@ fn custom_adds_switches_and_removes_canvases_from_the_keyboard() {
         .expect("a set")
         .is_enabled(mobile));
     assert_eq!(
-        notice(&view, &cx).map(|notice| notice.text()),
+        notice(&view, &cx).map(|notice| notice.text(Language::English)),
         Some("At least one canvas stays on.".to_owned())
     );
 }
