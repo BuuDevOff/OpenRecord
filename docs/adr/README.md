@@ -235,6 +235,7 @@ supersede an earlier one; we never edit history.
 | [0310](0310-opus-encoder-and-opus-tracks.md) | An Opus encoder, and Opus tracks in recordings | proposed |
 | [0311](0311-component-plugins-in-a-wasmtime-sandbox.md) | Component plugins run in a wasmtime sandbox, under the same supervisor | proposed |
 | [0312](0312-srt-and-whip-publishing.md) | SRT and WHIP publishing | proposed |
+| [0313](0313-browser-sources-through-the-systems-webview2.md) | Browser sources through the system's WebView2, in a process of their own | proposed |
 | [0314](0314-one-instance-per-user-and-defaults-the-owner-chose.md) | One instance per user, and defaults the owner chose | proposed |
 | [0315](0315-production-panels-in-windows-of-their-own.md) | Production panels in windows of their own | proposed |
 | [0320](0320-browsing-the-plugin-registry-in-the-marketplace.md) | Browsing the plugin registry in the Marketplace | Proposed |

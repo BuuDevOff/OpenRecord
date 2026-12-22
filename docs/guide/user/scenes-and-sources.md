@@ -56,6 +56,7 @@ What each kind does in this build:
 | **Audio file** | Heard, not drawn | **Choose audio file…**, **At the end** and **When shown** (**Restart** or **Play on**). Each audio file source gets an input in the mixer, sent to the Master bus, and is heard while the active scene shows it. |
 | **Color** | Preview, Record, Go Live | A solid colour of a chosen size. |
 | **Text** | Preview, Record, Go Live | **Edit text…**, alignment, size, colour and outline, drawn with the system's fonts. |
+| **Browser** | Preview, Record, Go Live; Windows only | A web page drawn as a transparent layer, such as an alert or goal overlay. See below. |
 | **Chat widget** | Preview, Record, Go Live | The messages of the chats you joined by opening the chat drawer; adding the widget joins none, so it is empty until then. Its menu sets the font, the text size and colour, the background, names in platform colours, badges, how messages come in and go (**Animation**), how long they stay, how many show and from which platforms, and with **On a mobile canvas** a place of its own on canvases taller than wide. |
 | **Alert widget** | Preview, Record, Go Live | Its menu sets which alerts it shows, the accent colour, the animation and how long each alert stays. **Test alerts** queue a test alert on it: if you are recording or live, the recording and your viewers see it too. **Skip the alert shown** and **Clear the alerts waiting** act everywhere at once. It also shows the subscriptions, gifts, raids and cheers of the Twitch chats you joined, and the paid messages and memberships of the YouTube ones, while its scene is shown; not tried with a real channel. |
 | **Plugin** | Preview, Record, Go Live | The pictures or the text of an installed plugin. Pick the plugin in the item's menu, which lists the installed ones that provide a video source. It is shown while it is turned on in **Settings > Plugins**; otherwise the source's status says so. A text is drawn white with a dark outline; scale the item to change its size. See [Plugins](plugins-and-marketplace.md). |
@@ -70,6 +71,29 @@ The source tree shows a status badge for each source: **Open** (drawn),
 **Waiting** (no picture yet), **Protected**, **Excluded**, **Unplugged**,
 **Lost** or **Not shown**, with the reason in its tooltip. A lost source
 offers **Reconnect**.
+
+### Browser sources
+
+A browser source's menu has **Web address…** (`http` or `https`),
+**Choose a local page…**, **Size…**, **Pictures per second**, **Custom
+style sheet…** and **Reload the page**. The address is typed on the
+source's row; the lists then show the site only, since such addresses
+often hold a private token.
+
+- The page is drawn by the Microsoft Edge WebView2 Runtime of your
+  computer, in a process of its own that runs only while the source is
+  shown. If the runtime is missing, the source says so; Open Record does
+  not install it.
+- **The page is muted**: its sound is not recorded, streamed or heard.
+- The page cannot open windows, download files, use the camera or the
+  microphone, or be clicked. It keeps nothing: each time it opens, it
+  starts without cookies.
+- A local page can read the other files of its folder: give each overlay
+  a folder of its own.
+- **All browser sources** turns every one of them off at once, until you
+  turn it on again. A safe start leaves them off.
+
+This has not been tried with real overlays yet.
 
 ## Organising items
 

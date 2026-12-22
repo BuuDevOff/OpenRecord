@@ -30,10 +30,7 @@ the date above, so they are not yet exposed to a user:
   chat connection;
 - the platform title and category requests
   (`crates/streaming/src/provider_metadata.rs`): there is no HTTPS
-  exchange behind them;
-- browser sources: there is no browser source kind
-  (`crates/domain/src/source.rs` lists it as still to come) and no
-  embedded browser in the build.
+  exchange behind them.
 
 Their threats are still listed below, so that the design is checked
 before they are switched on.
@@ -147,12 +144,19 @@ token request (`apps/desktop/src/accounts.rs`).
 
 ### 5.5 Browser sources
 
-No browser source exists. When one is added (`TASK.md` section 5 and
-12), it must: run in its own process with no access to Open Record's
-credentials; load only the URL or file the user named; have no access to
-the local file system beyond that file; get no microphone, camera or
-screen permission; be listed in this document with its process rights.
-Until then there is nothing to mitigate.
+A browser source draws a web page through the system's WebView2 runtime,
+in a process of its own that exists only while a view shows the source
+(ADR-0313). No browser ships with Open Record.
+
+| Threat | STRIDE | In the code | Gap |
+|---|---|---|---|
+| A page reads the user's files. | I | The page and its frames load `http` and `https` only (`may_load`, `crates/platform/src/browser_source/policy.rs`); `file://` is refused. A local page is served from its own folder under a reserved name no site can use. | A local page can read every file of its folder and reach the web: an overlay needs a folder of its own, as the user guide says. |
+| A page reaches Open Record: its settings, keys or pipes. | I, E | Web messages and host objects are off. The process gets an empty environment, its two pipes and no other handle (ADR-0269); it exits `main` before any setting, log or credential store is opened (`run_host_step`). The app reads pictures of the size it asked for and a few fixed messages; anything else ends the process (`protocol.rs`). | The process runs at low integrity with no privilege, as a plugin does: it writes in its own folder only, but a flaw that escapes the browser's own sandbox could read what the user can. No AppContainer yet. |
+| A page opens windows, downloads, asks for the camera or a password, or starts another application. | E, S | All refused or turned off before it loads (`restrict`, `browser_source/webview.rs`). The page is in no window and takes no input. | Written from the reference; not yet seen refused by a real runtime. |
+| A page takes the machine's memory or processor, or hangs. | D | The job object caps the page's processes at 2 GiB and half the processor time, and ends them with Open Record. A silent process is killed; restarts are bounded (`session.rs`). | Graphics memory and network use are not limited. |
+| A page tracks the user, or leaves data on the disk. | I | Each process starts with an empty profile under the temporary folder, removed at its end or at the next page (`profile.rs`). | The page sees the computer's network address, and can reach the local network, as in any browser. |
+| An address with a private token leaks. | I | It is in no log and no `Debug` text; the interface shows its site only. | It is saved in the scene file, and leaves with an exported collection. |
+| An imported scene opens a page the user did not choose. | S | Imported addresses pass the same check as typed ones (`BrowserSource::problem`). "All browser sources" turns every page off, and a safe start opens none. | Importing a scene and showing it opens its pages without asking. |
 
 ### 5.6 Chat
 
@@ -243,6 +247,7 @@ What each part runs with, on Windows:
 | Camera setup step (`openrecord.exe --vcam-install` / `--vcam-uninstall`) | Administrator, once per change, after the system prompt | Writes `HKLM` and `Program Files` (ADR-0033). |
 | Camera media source DLL | Loaded by Frame Server (LOCAL SERVICE) | Windows' virtual camera design. |
 | Plugin processes (only those the user turned on) | The signed-in user, low integrity, no privilege | ADR-0256, ADR-0269; reads as the user, writes in its data folder only. A component plugin starts no process: it runs in a sandbox (ADR-0311). |
+| Browser source processes (one per page shown) and the browser's own | As a plugin process, and the page itself in the browser's sandbox | ADR-0313. |
 | The release installer | The user, or administrator when an all-users install is chosen | `tools/release/windows/openrecord.iss`. |
 
 Rules for new code (from the mitigations above):
@@ -269,7 +274,8 @@ Rules for new code (from the mitigations above):
    exists: who holds that key is an owner decision too.
 2. The elevated camera setup trusts files in a per-user, user-writable
    install folder (5.8). Owner decision.
-3. Plugin processes read what the user can read (5.7). On Windows they
+3. Plugin processes (5.7) and those of browser sources (5.5) read what
+   the user can read. On Windows they
    run at low integrity in a job object that limits their memory and
    processor and ends them with Open Record (ADR-0269). Only component
    plugins run in a sandbox (ADR-0311).

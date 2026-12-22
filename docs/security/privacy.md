@@ -38,6 +38,7 @@ Related: [`threat-model.md`](threat-model.md),
 | Emote pictures and avatars | Twitch's emote server and YouTube's picture server | Only once turned on in the chat | The picture's address; no cookie or token (`crates/updates/src/chat_pictures.rs`). |
 | Platform sign-in (OAuth) | The endpoints of the platform, as listed in the user's `oauth-providers.json` | On Connect, Refresh and Disconnect on the Accounts page | The authorization code and the tokens, to that platform only (ADR-0189, ADR-0253). |
 | What a plugin sends | Whatever the plugin contacts | While a plugin the user turned on runs | Not controlled by Open Record: a plugin is a program with the user's rights (ADR-0256). None ships with the app. |
+| Pages of browser sources | The site the user typed, and whatever that page loads | While a scene shows the source, and again when it is reloaded; also when an imported scene shows one | What a browser sends to a site: the computer's network address and the browser's version. No cookie from an earlier time (ADR-0313) |
 | Release and help pages | The system's browser | When the user clicks the link | Whatever the browser sends. |
 
 Built but not used by the app on the date above, so nothing is sent
@@ -81,6 +82,7 @@ atomically, so a crash leaves the old or the new contents.
 | `crash-logs/crash-<ms>-<pid>-<n>.log` | One redacted report per crash: version, system, thread, place, message, backtrace (`crates/telemetry/src/crash_log.rs`), written by the hook the desktop app installs first thing at start (ADR-0265). | What redaction misses: a name or title written into a panic message as plain words | The newest 10 are kept; older ones are removed | No |
 | `start-history.txt` | How many starts in a row did not settle, for safe mode (ADR-0219) | None | Set back to zero once a run has been up 30 s or exits cleanly | No |
 | `telemetry-consent.txt` | The answer of Settings > Privacy's telemetry switch, `on` or `off` | None | Changed by the switch | No |
+| `browser-sources.json` | Whether browser sources are on | None | Changed by the switch | No |
 | `<file>.tmp-<pid>-<n>` | A temporary file a crash left during a save | As the file it was replacing | Never read; not deleted, since another instance could still be writing it | No |
 
 The settings archive (Settings > Advanced, ADR-0159) copies the files
@@ -121,6 +123,7 @@ user's Videos folder.
 | What | Where | Kept until |
 |---|---|---|
 | A downloaded installer | `%TEMP%\OpenRecord-update` | Deleted once it has run. One that was downloaded and not started stays until the next update, Windows' temporary file clean-up or the user removes it. `started.txt` there names the last installer started; no path or account |
+| A browser source's profile (cookies, cache) | `%TEMP%\OpenRecord-browser-source`, one folder per page | The page is closed; a crash's leftover is removed when the next page opens |
 | The virtual camera's last frames | A shared memory section, while the camera runs | The camera stops |
 | The camera's allowed users | `HKLM\SOFTWARE\OpenRecord\VirtualCamera` (`AllowedUsers`: account SIDs) | The camera component is removed |
 | Replay buffer; chat history | Memory only | Open Record closes, or the buffer is emptied |
