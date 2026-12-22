@@ -13,6 +13,86 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Settings > General has a Language choice (System, English or Français),
+  applied at once to every window, and Settings > Recording is in French
+  when French is chosen; System follows the display languages Windows
+  prefers. The choice is not kept after a restart yet.
+- Settings > Audio changes the recorded tracks: a Record switch for each
+  track, each track's AAC bitrate, the default track and the mix sent to
+  streams. It offers only valid choices and changes nothing while a
+  recording or stream runs.
+- Settings > Audio has Simple and Advanced modes over the same routing:
+  Simple lists microphones, desktop audio and applications with a
+  volume, a mute and a checkbox per track; Advanced shows the routing
+  matrix. The mode is kept in the preferences.
+- Settings > General has the switch for checking for updates at startup;
+  Settings > Privacy says that no telemetry or logs are sent and where
+  each kind of data is kept; Settings > Advanced names the logs and the
+  settings folder.
+- Settings > Recording has an Output section: the recording format (MP4,
+  MKV or WebM), the replay length and memory, and whether finished
+  recordings are converted to classic MP4. The next recording uses them.
+- Record with NVENC writes fragmented MP4, MKV or WebM as chosen, and
+  refuses by name a format that cannot hold its video.
+- Replay saves the last seconds of a recording or stream to the
+  recordings folder, and Screenshot saves the preview as a PNG there;
+  the status line names the file and offers Show in folder.
+- A Library dock (Ctrl+Shift+L, or its button in windows 1360 px wide or
+  more) lists the recordings with their age, duration, size and format,
+  and can open their folder, convert a finished recording to classic MP4
+  or delete it after a question. The delete is permanent.
+- Finished recordings, MKV ones included, can be converted to classic
+  MP4 on their own after a clean stop.
+- The scenes rail has a collection button to open, create, duplicate,
+  rename, remove, import and export scene collections. At the first
+  start the old `scenes.json` is copied into the new `scene-collections`
+  folder and left in place.
+- Text sources are drawn in the preview with the system fonts; the
+  item's menu sets the text, its alignment, size, colour and an outline.
+- Slideshow sources show a list of images or a folder's images, with a
+  duration per image, cut or fade, loop or stop, and shuffle. A folder
+  slideshow is not read yet.
+- The PC canvas has a rotation knob above a selected item (Shift turns
+  in 15 degree steps), action-safe and title-safe areas that items snap
+  to while shown, and menus by right click, Shift+F10 or the Menu key.
+- Shift+Ctrl+H shows or hides an item, Ctrl+L locks it, Ctrl+F fits it
+  to the canvas and Ctrl+R resets its transform, in the Sources list and
+  on the PC canvas.
+- Settings > Video sets the canvases: PC only, Mobile only, PC and Mobile,
+  or Custom with up to four canvases, each with a shape, size and frame
+  rate.
+- Settings > Destinations has a Stream section for each destination:
+  canvas, codec, bitrate, frame rate and audio. Go Live streams at the
+  lowest bitrate the destinations ask for, and a destination that asks
+  for another codec fails alone; the canvas, frame rate and audio
+  choices are kept but not applied yet.
+- Settings > Recording has a File splitting section, by minutes or by
+  size; Record does not split files yet.
+- Go Live gives each destination the mix the audio routing selects for
+  it, each mix encoded once. No screen chooses a destination's mix yet.
+- The summary beside Go Live tells screen readers how many frames the
+  program lost or the stream left out, and its dot turns amber while
+  that count rises.
+- The mixer dock has a Patchbay tab in Advanced routing mode: links lit
+  by the meters, processors' included, groups, search, a node menu, link
+  gain in 1 dB steps, menus by right click or keyboard, and the view
+  kept with the routing.
+- Each input strip has a monitoring button (Mon, Only or Mon+), with the
+  modes that would feed back disabled and the reason given. Nothing
+  plays the Monitor bus yet, so monitoring is not heard.
+- The preview captures displays through Desktop Duplication, with the
+  pointer drawn in, on systems without Windows Graphics Capture.
+- Audio tracks in MP4 and fragmented MP4 files also carry their name in
+  a `udta/name` box, which ffprobe shows as the stream's name.
+- The scenes file moves to format 6 (filter switches, text alignment and
+  outline, slideshows, a video device's mode), the audio routing file to
+  format 7 (each input's monitoring mode and sync offset, and a media
+  file's loop), the preferences file to format 14 and the destinations
+  file to format 2 when a destination has a stream profile. Earlier
+  builds refuse these files as newer.
+- A WAV file set as a media file input in `audio-routing.json` plays
+  through the audio engine; no screen adds one yet.
+
 - The Production tab has a studio mode row above the preview: a switch,
   a choice of canvas (both, PC or Mobile), each canvas's Preview and
   Program, Swap and Transition, with Ctrl+Shift+S, T, X and K. In this
@@ -571,6 +651,24 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- Below about 35 % window opacity, panels let too much of the desktop
+  through for their text to stay readable; they now thicken up to 87 %
+  and faint text moves toward the muted colour, so every panel colour
+  meets WCAG AA at any opacity and blur. A switch that is on and a
+  slider's fill have an outline that shows on any panel.
+- The platform filter of the add destination picker ran past a 960 x 600
+  window; it now wraps onto a second row.
+- The pointer over the PC canvas kept its old shape when it moved onto a
+  handle until something was drawn again; it now changes at once.
+- A recording with NVENC whose file could no longer be written, or whose
+  capture or encoder failed, kept running; it now stops on its own,
+  keeps the file and says why.
+- A recording with the software encoder whose write found the disk full
+  lost its last part and kept the 256 MiB reserve; it now gives the
+  reserve back, finishes the file and stops.
+- The stream left out a packet with a repeated timestamp but still sent
+  the pictures that depend on it; it now leaves them out too, up to a
+  keyframe it asks for.
 - After the GPU was lost (for example in a driver reset), the preview
   stayed on the CPU for the rest of the session. It now draws on the
   CPU only until a new GPU device is ready, then goes back to the GPU.
