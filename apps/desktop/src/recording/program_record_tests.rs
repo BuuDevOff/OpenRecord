@@ -10,9 +10,12 @@
 //! - A recording whose file can no longer be written, or whose pipeline
 //!   ends under it, stops on its own and says why (TASK.md 7.7).
 //! - The replay buffer rides on the program and is saved (TASK.md 8.3).
+//! - A write that finds the volume full goes through the space watch's
+//!   valve, and the watch stops the recording with its file finished
+//!   (ADR-0084).
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -33,7 +36,7 @@ use openrecord_application::ports::encoding::{
 };
 use openrecord_application::ports::muxing::{
     Checkpoint, Container, ContainerWriter, DataSync, MuxError, MuxSink, MuxSummary, MuxingPort,
-    TrackConfig, TrackIndex,
+    SyncWrite, TrackConfig, TrackIndex,
 };
 use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, Recorder, RecorderStatus, RecordingContainer, RecordingLauncher,
@@ -769,4 +772,147 @@ fn the_replay_rides_on_a_recording_and_is_saved_after_it() {
             file.frames, written.bytes, written.duration
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// A full volume under the space watch (ADR-0084)
+// ---------------------------------------------------------------------------
+
+/// The reserve files the space watch holds in `dir`.
+fn reserves_in(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".openrecord-reserve-"))
+        .collect()
+}
+
+/// A recording's file on a volume that `full` fills up: while it is set,
+/// a write fails as on a full volume, writing nothing, as long as a
+/// reserve file holds room in the folder.
+struct FillingVolume {
+    inner: MuxSink,
+    dir: PathBuf,
+    full: Arc<AtomicBool>,
+    refused: Arc<AtomicU64>,
+}
+
+impl FillingVolume {
+    fn check(&self) -> std::io::Result<()> {
+        if self.full.load(Ordering::SeqCst) && !reserves_in(&self.dir).is_empty() {
+            self.refused.fetch_add(1, Ordering::SeqCst);
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
+        Ok(())
+    }
+}
+
+impl std::io::Write for FillingVolume {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.check()?;
+        self.inner.write(bytes)
+    }
+
+    fn write_vectored(&mut self, bytes: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
+        self.check()?;
+        self.inner.write_vectored(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl SyncWrite for FillingVolume {
+    fn sync_data(&mut self) -> std::io::Result<()> {
+        self.inner.sync_data()
+    }
+
+    fn sync_handle(&self) -> std::io::Result<Option<Box<dyn DataSync>>> {
+        self.inner.sync_handle()
+    }
+
+    // Overwrites take no new room: never refused.
+    fn can_rewrite(&self) -> bool {
+        self.inner.can_rewrite()
+    }
+
+    fn rewrite_behind(&mut self, distance: u64, bytes: &[u8]) -> std::io::Result<()> {
+        self.inner.rewrite_behind(distance, bytes)
+    }
+}
+
+/// The app's space watch over a recording on the program, both given the
+/// same valve: the disk fills up between two reads of the free space, a
+/// write of the recording finds it full while the reserve is held, the
+/// reserve is given back and the write goes into its room, and the watch
+/// stops the recording at once. Its file is finished and reads back
+/// whole. Without the recorder's valve the write fails instead and the
+/// file is left unfinished.
+#[test]
+fn a_full_volume_on_the_program_gives_the_reserve_back_and_the_watch_stops_it() {
+    use openrecord_application::services::recorder_space::{SpaceValve, STOPPED_FULL};
+    use openrecord_application::services::recording::RecordingOutput;
+
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let scratch = Scratch::new("full-volume");
+    let dir = scratch.0.join("Open Record");
+    let full = Arc::new(AtomicBool::new(false));
+    let refused = Arc::new(AtomicU64::new(0));
+    let valve = SpaceValve::new();
+    let volume: super::launch::TestVolume = {
+        let (dir, full, refused) = (dir.clone(), Arc::clone(&full), Arc::clone(&refused));
+        Box::new(move |output: RecordingOutput| RecordingOutput {
+            sink: Box::new(FillingVolume {
+                inner: output.sink,
+                dir: dir.clone(),
+                full: Arc::clone(&full),
+                refused: Arc::clone(&refused),
+            }),
+            journal: output.journal,
+        })
+    };
+    let rig = rig(TestProgram::new(&clock));
+    let launcher = rig.recorder.with_volume(volume).with_valve(valve.clone());
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let folder = folder_service(Arc::clone(&preferences) as _, Some(dir.clone()), None);
+    let service = RecorderService::new(Arc::new(launcher), Arc::clone(&folder) as _);
+    let recorder = super::watch_space(Arc::new(service), folder as _, preferences, valve.clone());
+
+    let media = recorder
+        .start()
+        .expect("the recording starts on the program");
+    assert_eq!(rig.program.launches.load(Ordering::SeqCst), 1);
+    assert_eq!(reserves_in(&dir).len(), 1, "the reserve is held");
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(refused.load(Ordering::SeqCst), 0);
+    full.store(true, Ordering::SeqCst);
+    let stopped = wait_until(Duration::from_secs(30), || {
+        matches!(
+            recorder.status(),
+            RecorderStatus::Ready { problem: Some(ref problem), .. } if problem == STOPPED_FULL
+        )
+    });
+    assert!(
+        stopped,
+        "the watch did not stop it: {:?}",
+        recorder.status()
+    );
+    assert!(refused.load(Ordering::SeqCst) >= 1, "no write was refused");
+    assert!(valve.opened(), "the reserve was not given back");
+    assert!(!rig.outputs.is_recording());
+    let file = recorder.stop().expect("the user's stop gets the file");
+    assert_eq!(file.path, media);
+    assert!(file.complete, "{file:?}");
+    assert!(file.frames > 0);
+    assert_eq!(reserves_in(&dir), Vec::<String>::new());
+    let data = std::fs::read(&file.path).unwrap();
+    assert_eq!(data.len() as u64, file.bytes);
+    assert_eq!(
+        frames_read_back(&data, RecordingContainer::FragmentedMp4),
+        file.frames
+    );
+    let journal = read_journal(&std::fs::read(journal_path_for(&file.path)).unwrap()).unwrap();
+    let finalized = journal.finalized.expect("a final journal record");
+    assert_eq!(finalized.committed.bytes_written, file.bytes);
 }

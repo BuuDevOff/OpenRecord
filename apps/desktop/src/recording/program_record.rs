@@ -14,6 +14,11 @@
 //! A recording whose file can no longer be written, or whose pipeline
 //! ended under it, says so ([`LaunchedRecording::ended`]), and the
 //! recorder stops it at once with its file kept (TASK.md 7.7).
+//!
+//! Each recording's file and journal write through the space watch's
+//! valve when one is given ([`ProgramRecorder::with_valve`], ADR-0084): a
+//! write that finds the volume full gets the emergency reserve back, is
+//! written again in its room, and the watch stops the recording.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,6 +36,7 @@ use openrecord_application::services::program_output::{
     OutputError, ProgramLauncher, ProgramOutputs, ProgramRecordingReport, RecordingClock,
     RecordingTarget,
 };
+use openrecord_application::services::recorder_space::SpaceValve;
 use openrecord_domain::recording::RecordingState;
 use tracing::{info, warn};
 
@@ -104,6 +110,14 @@ pub struct ProgramRecorder {
     own: Arc<dyn RecordingLauncher>,
     /// Identifier of the last recording, for its journal.
     sessions: AtomicU64,
+    /// The space watch's valve: each recording's file and journal write
+    /// on through the emergency reserve's room when the volume is full
+    /// (ADR-0084). `None`: a full write ends the recording.
+    valve: Option<SpaceValve>,
+    /// Tests: the volume each recording's file and journal are written
+    /// on, around the files the launch created.
+    #[cfg(test)]
+    volume: Option<super::launch::TestVolume>,
 }
 
 impl std::fmt::Debug for ProgramRecorder {
@@ -126,7 +140,30 @@ impl ProgramRecorder {
             outputs,
             own,
             sessions: AtomicU64::new(0),
+            valve: None,
+            #[cfg(test)]
+            volume: None,
         }
+    }
+
+    /// Pass the file and the journal of each recording on the program
+    /// through `valve`, the one the space watch holds the reserve with
+    /// (`SpaceWatchedRecorder::with_valve`, ADR-0084). The launcher of a
+    /// pipeline of its own takes the same valve on its own.
+    // Used once the composition root passes its valve here too.
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[must_use]
+    pub fn with_valve(mut self, valve: SpaceValve) -> Self {
+        self.valve = Some(valve);
+        self
+    }
+
+    /// Tests: write each recording's file and journal on `volume`.
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_volume(mut self, volume: super::launch::TestVolume) -> Self {
+        self.volume = Some(volume);
+        self
     }
 }
 
@@ -192,6 +229,15 @@ impl RecordingLauncher for ProgramRecorder {
         let output = match container {
             RecordingContainer::FragmentedMp4 => create_output(path, session, &mut created)?,
             other => create_output_in(path, session, other.container(), &mut created)?,
+        };
+        #[cfg(test)]
+        let output = match &self.volume {
+            Some(volume) => volume(output),
+            None => output,
+        };
+        let output = match &self.valve {
+            Some(valve) => valve.back(output),
+            None => output,
         };
         let clock = self
             .outputs
