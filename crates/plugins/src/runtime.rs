@@ -300,11 +300,13 @@ impl CallHandler for AppCalls {
 }
 
 /// Write `bytes` to `folder/key` through a temporary file renamed over
-/// it. The key was checked by the supervisor: a plain file name.
+/// it. The key was checked by the supervisor: a plain file name that
+/// starts with a letter or a digit, so the temporary file's name, which
+/// starts with a dot, is never another key.
 fn store(folder: &Path, key: &str, bytes: &[u8]) -> std::io::Result<()> {
     fs::create_dir_all(folder)?;
     let target = folder.join(key);
-    let temporary = folder.join(format!("{key}.new"));
+    let temporary = folder.join(format!(".{key}.new"));
     fs::write(&temporary, bytes)?;
     fs::rename(&temporary, &target)
 }
@@ -345,5 +347,25 @@ impl PluginHostPort for PluginRuntime {
         let result = self.host.uninstall(id, delete_data);
         self.events.changed();
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::Scratch;
+
+    #[test]
+    fn storing_a_key_leaves_every_other_key_as_it_was() {
+        let scratch = Scratch::new("runtime-store");
+        let folder = scratch.path().join(STORE_FOLDER);
+        store(&folder, "config.new", b"A").unwrap();
+        store(&folder, "config", b"B").unwrap();
+        assert_eq!(fs::read(folder.join("config.new")).unwrap(), b"A");
+        assert_eq!(fs::read(folder.join("config")).unwrap(), b"B");
+        store(&folder, "config", b"C").unwrap();
+        assert_eq!(fs::read(folder.join("config")).unwrap(), b"C");
+        // Nothing else is left behind.
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
     }
 }
