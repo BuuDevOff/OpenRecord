@@ -46,7 +46,7 @@ mod top_windows;
 pub mod video_devices;
 mod window_watch;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use crossbeam_channel::bounded;
@@ -68,9 +68,9 @@ use windows::Graphics::Capture::{
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::SizeInt32;
 use windows::Win32::Graphics::Gdi::{MonitorFromWindow, HMONITOR, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
-use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
 pub use capabilities::WindowsCaptureCapabilities;
 pub use protection::WindowsContentProtection;
@@ -214,6 +214,7 @@ impl WindowsCapturePort {
     /// Whether this Windows build supports Windows.Graphics.Capture.
     #[must_use]
     pub fn is_supported() -> bool {
+        keep_multithreaded_apartment();
         GraphicsCaptureSession::IsSupported().unwrap_or(false)
     }
 
@@ -340,12 +341,7 @@ impl WindowsCapturePort {
         }
         let target = Self::resolve(source)?;
 
-        // WinRT needs an initialized apartment on the calling thread. A
-        // thread that is already single-threaded reports RPC_E_CHANGED_MODE,
-        // which is fine: the WGC objects are agile.
-        // SAFETY: RoInitialize has no preconditions; it is balanced by the
-        // process exit, as for any long-lived WinRT client thread.
-        let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+        keep_multithreaded_apartment();
 
         let sdr_white_nits = hdr_display::sdr_white_nits(target.monitor());
         let pixel_format = pixel_format(sdr_white_nits.is_some());
@@ -531,6 +527,23 @@ impl RegionCapturePort for WindowsCapturePort {
     }
 }
 
+/// Keep the process's multithreaded COM apartment for as long as it runs.
+///
+/// WinRT calls from a thread that joined no apartment run in that one, if
+/// it exists. Without a hold of our own it is some other thread's, an audio
+/// or a Media Foundation one's, and goes away under a call in progress when
+/// that thread leaves it: the call then crashes the process.
+fn keep_multithreaded_apartment() {
+    static HELD: OnceLock<()> = OnceLock::new();
+    HELD.get_or_init(|| {
+        // SAFETY: no arguments. Never given back, on purpose: the process
+        // ends with it.
+        if let Err(error) = unsafe { CoIncrementMTAUsage() } {
+            tracing::warn!(code = %error.code(), "keeping the COM apartment failed");
+        }
+    });
+}
+
 /// The size of every display, in pixels.
 fn display_sizes() -> Vec<(u32, u32)> {
     monitors::enumerate()
@@ -636,7 +649,30 @@ fn qpc_nanos() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::System::Com::{
+        CoGetApartmentType, APTTYPE, APTTYPEQUALIFIER, APTTYPEQUALIFIER_IMPLICIT_MTA, APTTYPE_MTA,
+    };
+
     use super::*;
+
+    /// The apartment a thread that joined none finds itself in.
+    fn implicit_apartment() -> Option<(APTTYPE, APTTYPEQUALIFIER)> {
+        let mut kind = APTTYPE::default();
+        let mut qualifier = APTTYPEQUALIFIER::default();
+        // SAFETY: both out-pointers are valid for one write.
+        unsafe { CoGetApartmentType(&raw mut kind, &raw mut qualifier) }.ok()?;
+        Some((kind, qualifier))
+    }
+
+    #[test]
+    fn asking_for_support_keeps_an_apartment_for_the_whole_process() {
+        // Asked on a thread that ends at once, as an audio thread would.
+        std::thread::spawn(WindowsCapturePort::is_supported)
+            .join()
+            .unwrap();
+        let found = std::thread::spawn(implicit_apartment).join().unwrap();
+        assert_eq!(found, Some((APTTYPE_MTA, APTTYPEQUALIFIER_IMPLICIT_MTA)));
+    }
 
     #[test]
     fn window_ids_carry_the_handle_the_process_and_the_identity() {
