@@ -5,10 +5,12 @@
 //! thread of its own. A display or a window is captured through the
 //! capture port, opened on a thread of its own so the preview never waits
 //! for it, and closed as soon as the active scene stops showing it or the
-//! source goes away. A text source is drawn once into a frame by the
-//! text rasterizer, on a thread of its own, when the inputs were given
-//! one (ADR-0139). A slideshow shows its images in turn, timed by the
-//! inputs' clock (ADR-0165). The other kinds are reported as not drawn.
+//! source goes away. A window whose saved key no longer names an open
+//! window is found again by its identity and title (ADR-0140). A text
+//! source is drawn once into a frame by the text rasterizer, on a thread
+//! of its own, when the inputs were given one (ADR-0139). A slideshow
+//! shows its images in turn, timed by the inputs' clock (ADR-0165). The
+//! other kinds are reported as not drawn.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -34,6 +36,7 @@ use crate::ports::capture::{
 };
 use crate::ports::program::{ImageFolderReader, StillImageLoader};
 use crate::ports::text::{TextLayout, TextRasterizer};
+use crate::services::window_keys;
 
 /// Side of the uniform frame a colour source is drawn from.
 const COLOR_FRAME_SIDE: u32 = 2;
@@ -492,10 +495,16 @@ fn start_capture(
             warn!(%error, noun, "listing capture sources for the preview failed");
             what.not_listed.to_owned()
         })?;
-        let descriptor = sources
-            .into_iter()
-            .find(|source| source.kind == what.kind && source.id.as_str() == target.key)
-            .ok_or_else(|| what.missing.to_owned())?;
+        // A window's key holds its handle, which a restart changes: the
+        // same window is found again by its identity and title.
+        let found = if what.kind == VideoSourceKind::Window {
+            window_keys::find_window_source(&sources, &target.key, &target.label).cloned()
+        } else {
+            sources
+                .into_iter()
+                .find(|source| source.kind == what.kind && source.id.as_str() == target.key)
+        };
+        let descriptor = found.ok_or_else(|| what.missing.to_owned())?;
         let mut opened = capture.open(&descriptor, config).await.map_err(|error| {
             warn!(%error, noun, "the preview could not open a capture");
             what.failed.to_owned()
@@ -547,3 +556,6 @@ mod slideshow_tests;
 #[cfg(test)]
 #[path = "inputs/text_tests.rs"]
 mod text_tests;
+#[cfg(test)]
+#[path = "inputs/window_tests.rs"]
+mod window_tests;
