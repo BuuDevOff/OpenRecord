@@ -14,15 +14,16 @@
 
 #![cfg(windows)]
 
+#[path = "support/session.rs"]
+mod session;
+
 use std::io::Write;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
-use openrecord_application::ports::capture::{
-    CaptureError, CaptureEvent, VideoCaptureConfig, VideoCapturePort,
-};
+use openrecord_application::ports::capture::{CaptureEvent, VideoCaptureConfig, VideoCapturePort};
 use openrecord_capture::windows::WindowsCapturePort;
 use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device, PooledTexture};
 use openrecord_media_core::{SystemMediaClock, VideoFrame};
@@ -135,13 +136,6 @@ impl Drop for TestWindow {
     }
 }
 
-/// Whether `error` is the refusal of the CI runner, whose Windows captures
-/// no window: `CreateForWindow` answers `E_INVALIDARG` for one that is open
-/// and shown. Anywhere else that answer is a failure.
-fn ci_captures_no_window(error: &CaptureError) -> bool {
-    std::env::var_os("CI").is_some() && error.to_string().contains("0x80070057")
-}
-
 /// The picture of a window: a swap chain on `device`.
 struct Picture {
     device: Arc<D3d11Device>,
@@ -219,19 +213,9 @@ fn captured(
     let source =
         WindowsCapturePort::describe_window(window.handle).expect("the window is described");
     let port = WindowsCapturePort::with_gpu(Arc::new(SystemMediaClock::new()), Arc::clone(&device));
-    let mut opened = match block_on(port.open(&source, VideoCaptureConfig::default())) {
-        Ok(opened) => opened,
-        Err(error) if ci_captures_no_window(&error) => {
-            // Past the test harness, which keeps the output of a test that
-            // passes: a run that captured nothing must show in its log.
-            let _ = writeln!(
-                std::io::stderr(),
-                "SKIPPED: Windows captures no window here: {error}"
-            );
-            return None;
-        }
-        Err(error) => panic!("open the window: {error:?}"),
-    };
+    let mut opened = session::open_or_say(window.handle, || {
+        block_on(port.open(&source, VideoCaptureConfig::default()))
+    })?;
     opened.session.start().expect("start capture");
     let started = Instant::now();
     let mut seen = Vec::new();
