@@ -13,7 +13,7 @@ use gpui::{
 use openrecord_application::services::scene::EditLabel;
 use openrecord_domain::alert::AlertKindTag;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
-use openrecord_domain::scene::{ItemContent, Scene, SceneCollection};
+use openrecord_domain::scene::{ItemContent, Scene, SceneCollection, SceneItem};
 use openrecord_domain::source::{SourceKindTag, VideoModeChoice};
 
 use super::keys;
@@ -146,6 +146,8 @@ pub(super) enum Command {
     ShowSafeAreas(bool),
     /// Open a lost source again (ADR-0197).
     Reconnect(SourceId),
+    /// Open the transform editor on the selection (ADR-0272).
+    EditTransform,
 }
 
 /// How the Transform section places an item on the canvas (ADR-0029).
@@ -276,39 +278,7 @@ pub(super) fn item_menu(
         ),
     ]);
     lines.push(MenuLine::Separator);
-    lines.push(MenuLine::Section("Transform"));
-    let locked = || found.locked.then(|| "Unlock it first".to_owned());
-    // Groups cannot have bounds.
-    if !matches!(found.content, ItemContent::Group(_)) {
-        lines.extend([
-            entry_unless(
-                "Fit to canvas",
-                keys::FIT_KEYS,
-                Command::Arrange(item, Arrangement::Fit),
-                locked(),
-            ),
-            entry_unless(
-                "Stretch to canvas",
-                &[],
-                Command::Arrange(item, Arrangement::Stretch),
-                locked(),
-            ),
-        ]);
-    }
-    lines.extend([
-        entry_unless(
-            "Center",
-            &[],
-            Command::Arrange(item, Arrangement::Center),
-            locked(),
-        ),
-        entry_unless(
-            "Reset transform",
-            keys::RESET_TRANSFORM_KEYS,
-            Command::Arrange(item, Arrangement::Reset),
-            locked(),
-        ),
-    ]);
+    lines.extend(transform_section(item, found));
     lines.push(MenuLine::Separator);
     if let Some(group) = group_to_ungroup(scene, &[item]) {
         lines.push(entry("Ungroup", &[], Command::Ungroup(group)));
@@ -351,6 +321,53 @@ pub(super) fn item_menu(
             },
             keys::REMOVE_KEYS,
             Command::RemoveItems,
+        ),
+    ]);
+    lines
+}
+
+/// The Transform section of the item menu of `item`, which is `found`:
+/// the transform editor, then Fit, Stretch, Center and Reset (ADR-0029,
+/// ADR-0272).
+fn transform_section(item: SceneItemId, found: &SceneItem) -> Vec<MenuLine> {
+    let mut lines = vec![
+        MenuLine::Section("Transform"),
+        entry(
+            "Edit transform…",
+            super::super::transform::EDIT_KEYS,
+            Command::EditTransform,
+        ),
+    ];
+    let locked = || found.locked.then(|| "Unlock it first".to_owned());
+    // Groups cannot have bounds.
+    if !matches!(found.content, ItemContent::Group(_)) {
+        lines.extend([
+            entry_unless(
+                "Fit to canvas",
+                keys::FIT_KEYS,
+                Command::Arrange(item, Arrangement::Fit),
+                locked(),
+            ),
+            entry_unless(
+                "Stretch to canvas",
+                &[],
+                Command::Arrange(item, Arrangement::Stretch),
+                locked(),
+            ),
+        ]);
+    }
+    lines.extend([
+        entry_unless(
+            "Center",
+            &[],
+            Command::Arrange(item, Arrangement::Center),
+            locked(),
+        ),
+        entry_unless(
+            "Reset transform",
+            keys::RESET_TRANSFORM_KEYS,
+            Command::Arrange(item, Arrangement::Reset),
+            locked(),
         ),
     ]);
     lines
@@ -867,11 +884,12 @@ mod tests {
         let snapshot = service.snapshot();
         let main = snapshot.scene(scene).unwrap();
         let lines = item_menu(&snapshot, main, a, &[a], &CaptureLists::default());
-        let expected: [(&str, &[&str]); 9] = [
+        let expected: [(&str, &[&str]); 10] = [
             ("Rename", keys::RENAME_KEYS),
             ("Duplicate", keys::DUPLICATE_KEYS),
             ("Hide", keys::VISIBILITY_KEYS),
             ("Lock", keys::LOCK_KEYS),
+            ("Edit transform…", super::super::super::transform::EDIT_KEYS),
             ("Fit to canvas", keys::FIT_KEYS),
             ("Reset transform", keys::RESET_TRANSFORM_KEYS),
             ("Move up", keys::MOVE_UP_KEYS),
@@ -902,6 +920,8 @@ mod tests {
         assert_eq!(keys_of(&lines, "Unlock"), keys::LOCK_KEYS);
         assert!(entries(&lines).contains(&("Fit to canvas".to_owned(), false)));
         assert!(entries(&lines).contains(&("Reset transform".to_owned(), false)));
+        // A locked item's numbers can still be read.
+        assert!(entries(&lines).contains(&("Edit transform…".to_owned(), true)));
     }
 
     #[test]

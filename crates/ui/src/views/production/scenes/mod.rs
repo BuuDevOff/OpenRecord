@@ -1092,6 +1092,9 @@ impl ScenesRail {
             Command::ImportCollection => self.import_collection(cx),
             Command::ShowSafeAreas(show) => self.safe_areas = show,
             Command::Reconnect(source) => self.reconnect_source(source, cx),
+            Command::EditTransform => {
+                window.dispatch_action(Box::new(super::transform::EditTransform), cx);
+            }
         }
         cx.notify();
     }

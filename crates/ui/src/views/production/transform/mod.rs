@@ -71,6 +71,8 @@ const OVERLAY_RIGHT: f32 = 24.0;
 actions!(
     transform_editor,
     [
+        /// Open the transform editor on the selection, from a menu.
+        EditTransform,
         /// Close the transform editor.
         CloseTransform,
         /// Undo the last scene edit.

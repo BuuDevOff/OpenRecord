@@ -22,7 +22,7 @@ use openrecord_domain::scene::{
 use openrecord_domain::source::{Source, SourceKind};
 
 use super::model::Field;
-use super::{TransformEditor, EDIT_KEYS};
+use super::{EditTransform, TransformEditor, EDIT_KEYS};
 use crate::locale::{self, Language, LanguageChoice};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
@@ -464,4 +464,19 @@ fn the_editor_follows_the_selection_and_the_scene() {
     // The edit key closes it again.
     tap(&mut rig, EDIT_KEYS[0]);
     assert!(!rig.is_open());
+}
+
+#[test]
+fn the_item_menu_entry_opens_the_editor_in_the_inspector_place() {
+    let mut rig = open();
+    rig.select(&[SECOND]);
+    // What "Edit transform…" sends from the item menu.
+    rig.cx.dispatch_action(EditTransform);
+    frames(&mut rig.cx, 2);
+    assert!(rig.is_open());
+    assert_eq!(rig.text(Field::X), "1000");
+    // Sent again, it stays open on the selection.
+    rig.cx.dispatch_action(EditTransform);
+    frames(&mut rig.cx, 2);
+    assert!(rig.is_open());
 }

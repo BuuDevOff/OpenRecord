@@ -818,6 +818,14 @@ impl Render for ProductionView {
                     cx.stop_propagation();
                 }
             }))
+            // The item menu's "Edit transform…" (ADR-0272).
+            .on_action(
+                cx.listener(|view, _: &transform::EditTransform, window, cx| {
+                    view.inspector.update(cx, SourceInspector::close);
+                    view.transform
+                        .update(cx, |editor, cx| editor.open(window, cx));
+                }),
+            )
             .on_action(cx.listener(|view, _: &TogglePreviewOnly, _, cx| {
                 view.toggle_preview_only(cx);
             }))
