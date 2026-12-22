@@ -21,7 +21,9 @@
 //! (else `SKIPPED`, unless `OPENRECORD_REQUIRE_FFPROBE=1`); the crate's
 //! Matroska reader always does.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(windows)]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -30,7 +32,9 @@ use async_trait::async_trait;
 use crossbeam_channel::{bounded, Sender};
 use futures::executor::block_on;
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
-use openrecord_application::ports::audio::{AudioFlow, NoRealtimeThreads, PacketFlags};
+#[cfg(windows)]
+use openrecord_application::ports::audio::PacketFlags;
+use openrecord_application::ports::audio::{AudioFlow, NoRealtimeThreads};
 use openrecord_application::ports::audio_engine::AudioEnginePort;
 use openrecord_application::ports::capture::{
     CaptureError, CaptureEvent, CaptureSourceId, CapturedVideoFrame, PermissionKind,
@@ -54,7 +58,10 @@ use openrecord_application::services::recording::{
 };
 use openrecord_application::services::recording_audio::{AudioRecordingPlan, RecordingAudio};
 use openrecord_application::ApplicationError;
-use openrecord_audio::testing::fake_backend::{default_format, FakeDeviceBackend, FakeStream};
+#[cfg(windows)]
+use openrecord_audio::testing::fake_backend::FakeStream;
+use openrecord_audio::testing::fake_backend::{default_format, FakeDeviceBackend};
+#[cfg(windows)]
 use openrecord_audio::testing::sim_device::SimDevice;
 use openrecord_audio::{AudioEngine, AudioEngineConfig};
 use openrecord_compositor::CpuConverter;
@@ -74,6 +81,7 @@ const SIZE: (u32, u32) = (160, 90);
 /// (Desktop Audio through the Master bus into Track 1), the others feed
 /// tracks 2 and 3.
 const TONES: [(&str, f64); 3] = [("speakers", 300.0), ("voice", 500.0), ("bed", 700.0)];
+#[cfg(windows)]
 const TONE_LEVEL: f64 = 0.25;
 
 // ---------------------------------------------------------------------------
@@ -82,11 +90,13 @@ const TONE_LEVEL: f64 = 0.25;
 
 /// Plays the device thread of every running fake stream: a tone each,
 /// in 10 ms packets as the media clock reaches them.
+#[cfg(windows)]
 struct Feeder {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
+#[cfg(windows)]
 impl Feeder {
     fn start(backend: FakeDeviceBackend, clock: Arc<dyn MediaClock>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
@@ -128,6 +138,7 @@ impl Feeder {
     }
 }
 
+#[cfg(windows)]
 impl Drop for Feeder {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
@@ -161,6 +172,7 @@ fn engine(backend: &FakeDeviceBackend, clock: &Arc<dyn MediaClock>) -> Arc<Audio
 }
 
 /// Wait (up to 10 s) until `count` fake streams run.
+#[cfg(windows)]
 fn wait_for_streams(backend: &FakeDeviceBackend, count: usize) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while backend.running_streams().len() < count {
