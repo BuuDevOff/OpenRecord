@@ -238,7 +238,7 @@ them off the UI thread. They run one at a time.
   `SceneCollections` over the real adapter across two restarts, with a
   collection corrupted on disk refused on switch and skipped at the next
   start.
-- `crates/ui/src/views/production/scenes/collections_tests.rs` (12
+- `crates/ui/src/views/production/scenes/collections_tests.rs` (14
   headless GPUI tests, Production at 926 x 540 and 1440 x 900): each
   action by pointer and from the keyboard alone; a taken and a blank
   name kept in the field with the reason; the last readable collection
@@ -246,7 +246,11 @@ them off the UI thread. They run one at a time.
   that is not a collection refused, a cancelled dialog doing nothing;
   undo and redo of a rename by their keys, no undo after a switch; the
   selection, folded groups and open menus dropped by a switch, also one
-  made outside the rail. The file dialogs are GPUI's test platform's.
+  made outside the rail; a scene dragged before a switch and dropped
+  after it changing nothing (the same drag without a switch moves the
+  scene; with the guard removed the test fails). The file dialogs are
+  GPUI's test platform's. Source drags carry the same guard but are not
+  driven across a switch.
 
 ## Not verified
 
