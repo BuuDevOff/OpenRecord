@@ -92,16 +92,16 @@ Forces:
   ("The name has another file type."), so `launch`, which means
   fragmented MP4, never writes under another name either.
 - The program recorder (`apps/desktop/src/recording/program_record.rs`)
-  keeps the default `launch_in` until it is given its own. It wraps the
-  app's own launcher too (it hands rav1e recordings to it through
-  `launch`), so until then the app refuses MKV and WebM on both video
-  paths with `ONLY_FRAGMENTED_MP4`, rather than writing them into the
-  wrong container. Its own `launch_in` would hand rav1e recordings on
-  with `self.own.launch_in(path, container)`, and on the program path
-  check the codecs, create the file with `create_output_in(path,
-  session, container.container(), &mut created)` and start the
-  recording with `RecordingTarget { container: container.container(),
-  .. }`.
+  has its own `launch_in` (2026-12-22): rav1e recordings go to the app's
+  own launcher with `self.own.launch_in(path, container)`; on the
+  program path the container is checked against the program's video
+  codec before any file or pipeline opens (H.264 with NVENC, so WebM is
+  refused by name), the file is created with its journal header naming
+  the container, and the recording starts with `RecordingTarget {
+  container: container.container(), .. }`. The outputs check the sound's
+  tracks again once the pipeline runs; a refusal there reads as the
+  generic plan sentence. Tests on a paced rav1e program record and read
+  back all three containers (`program_record_tests.rs`).
 - Nothing in the app calls `choose_recording_container` yet: the
   composition root and the Recording page have no control for it.
 - WebM with sound is refused on this build: the only audio encoder of

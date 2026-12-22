@@ -94,9 +94,14 @@ the packet is kept. That store (17.2a) does not exist yet.
   part of this buffer.
 - Holding at least the length means the memory to plan for is the
   length plus one GOP at the stream's peak rate.
-- The app does not offer it yet: no Replay button action, no settings
-  page, no preferences format change, no hotkey. Those belong to 8.7 and
-  to the desktop wiring.
+- In the app (2026-12-22), the program's outputs hold a buffer from
+  startup, so it fills while a recording or a stream runs.
+  `Program::replay_saver` (`apps/desktop/src/recording.rs`) gives it the
+  replay settings of the preferences and saves `Replay <date> <time>`
+  into the recordings folder in the recording container, after a
+  free-space check against the critical level. The composition root does
+  not hand that save to the Replay control yet, and there is no hotkey;
+  a settings change applies through `ReplaySaver::apply_settings`.
 
 ## Open questions
 
