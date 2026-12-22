@@ -1802,3 +1802,43 @@ fn each_strip_says_its_aux_sends_and_whether_the_monitor_hears_it() {
         "Master: no Aux send; not heard on the monitor"
     );
 }
+
+#[test]
+fn a_solo_pressed_on_a_strip_relights_every_monitoring_dot_without_a_reload() {
+    let mut document = with_monitor();
+    let monitor = document
+        .buses
+        .iter()
+        .find(|bus| bus.kind == BusKind::Monitor)
+        .expect("a monitor")
+        .id;
+    document.routes.monitoring.bus = Some(monitor);
+    let input = NodeRef::Input(document.inputs[0].id);
+    let master = NodeRef::Bus(document.master().expect("a master").id);
+    let mut rig = open(document);
+    let heard = |rig: &Rig, node: NodeRef| {
+        let index = index_of(rig, node);
+        rig.panel
+            .read_with(&rig.cx, |panel, _| panel.strips[index].routes.heard)
+    };
+    assert!(heard(&rig, master), "through Track 1");
+
+    // Solo Desktop Audio from its strip: the monitor hears it alone, and
+    // Master's dot goes out with no reload asked.
+    let index = index_of(&rig, input);
+    let panel = rig.panel.clone();
+    rig.cx.update(|window, cx| {
+        let focus = panel.read_with(cx, |panel, _| panel.strips[index].focus.solo.clone());
+        window.focus(&focus, cx);
+    });
+    press(&mut rig.cx, "space");
+    frames(&mut rig.cx, 4);
+    assert!(strip_of(&rig, input).solo);
+    assert!(heard(&rig, input));
+    assert!(!heard(&rig, master), "solo replaces what it heard");
+
+    // Undone from the routing, as another view would: lit again.
+    rig.routing.undo().expect("the solo undone");
+    frames(&mut rig.cx, 4);
+    assert!(heard(&rig, master));
+}

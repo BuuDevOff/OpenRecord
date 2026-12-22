@@ -20,6 +20,11 @@
 //! clears the engine's latch for that strip's target. Production starts and stops the loop
 //! ([`MixerPanel::set_metering`]): it runs only while the tab is seen and
 //! the mixer is open.
+//!
+//! The panel follows the routing's changes (ADR-0186): an edit made in
+//! another view, and what its own edits change beyond the strip that
+//! sent them, such as what the monitor hears after a solo, are read again
+//! once its own edits are through.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -65,6 +70,8 @@ pub struct MixerPanel {
     pub(super) error: Option<SharedString>,
     /// The meter loop; dropping it stops the loop.
     metering: Option<Task<()>>,
+    /// Follows the routing's changes; dropping it stops following.
+    watching: Option<Task<()>>,
     /// Gestures numbered so far.
     gestures: u64,
     /// An undo or a redo is with the service.
@@ -112,6 +119,7 @@ impl MixerPanel {
             reads: 0,
             error: None,
             metering: None,
+            watching: None,
             gestures: 0,
             history_busy: false,
             document: None,
@@ -121,8 +129,34 @@ impl MixerPanel {
             monitor_focus: cx.focus_handle(),
             pending_focus: None,
         };
+        panel.follow(cx);
         panel.reload(cx);
         panel
+    }
+
+    /// Follow the routing's changes (ADR-0186): an edit made elsewhere,
+    /// and what the panel's own edits change beyond the strip that sent
+    /// them (what the monitor hears after a solo or a mute), are read
+    /// again once the panel's own edits, undos and redos are through, so
+    /// that no read shows an older draft under one still on its way.
+    fn follow(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(routing) = &self.routing else {
+            return;
+        };
+        let mut watch = routing.watch();
+        self.watching = Some(cx.spawn(async move |this, cx| loop {
+            watch.changed().await;
+            loop {
+                match this.update(cx, |panel, _| panel.history_busy || panel.editing()) {
+                    Ok(false) => break,
+                    Ok(true) => cx.background_executor().timer(METER_PERIOD).await,
+                    Err(_) => return,
+                }
+            }
+            if this.update(cx, MixerPanel::reload).is_err() {
+                return;
+            }
+        }));
     }
 
     /// Whether there is a routing to show.
