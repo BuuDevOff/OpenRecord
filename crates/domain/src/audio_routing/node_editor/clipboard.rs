@@ -128,7 +128,9 @@ impl Fragment {
     /// The command adding a copy of the fragment to `document`, moved by
     /// `offset`, with identifiers allocated from `document`. A Master bus
     /// becomes a submix when the document already has its Master; tracks
-    /// are added unrecorded, so a paste never changes what is recorded.
+    /// are added unrecorded, so a paste never changes what is recorded. A
+    /// monitoring bus becomes the one the user hears when there is none,
+    /// as after a cut.
     pub fn paste(
         &self,
         document: &mut RoutingDocument,
@@ -152,6 +154,7 @@ impl Fragment {
             });
         }
         let mut has_master = document.master().is_some();
+        let mut route = None;
         for bus in &self.buses {
             let id = BusId::from_raw(document.allocate_id());
             mapping.push((NodeRef::Bus(bus.id), NodeRef::Bus(id)));
@@ -161,6 +164,9 @@ impl Fragment {
                 bus.kind
             };
             has_master |= kind == BusKind::Master;
+            if kind == BusKind::Monitor && route.is_none() {
+                route = document.monitoring_route_command(id);
+            }
             commands.push(RoutingCommand::AddBus {
                 bus: Bus {
                     id,
@@ -170,6 +176,7 @@ impl Fragment {
                 index: None,
             });
         }
+        commands.extend(route);
         for track in &self.tracks {
             let id = AudioTrackId::from_raw(document.allocate_id());
             mapping.push((NodeRef::Track(track.id), NodeRef::Track(id)));
@@ -278,6 +285,7 @@ mod tests {
     use crate::audio_routing::defaults::default_document;
     use crate::audio_routing::effects::{Effect, EffectKind};
     use crate::audio_routing::validate::validate;
+    use crate::audio_routing::ChannelLayout;
 
     fn saved(document: &RoutingDocument) -> impl Fn(NodeRef) -> Option<Point> + '_ {
         move |node| {
@@ -379,5 +387,32 @@ mod tests {
             Fragment::default().paste(&mut document, point(0.0, 0.0)),
             Err(PasteError::Empty)
         );
+    }
+
+    #[test]
+    fn a_monitoring_bus_cut_and_pasted_is_still_the_one_heard() {
+        let mut document = default_document();
+        let add = document.add_bus_command("Monitor", BusKind::Monitor, ChannelLayout::Stereo);
+        add.apply(&mut document).unwrap();
+        let bus = document.buses.last().unwrap().id;
+        document.routes.monitoring.bus = Some(bus);
+        let node = NodeRef::Bus(bus);
+        let fragment = Fragment::copy(&document, &[node], saved(&document));
+        // Pasted beside it, the route stays.
+        let copy = fragment.paste(&mut document, DUPLICATE_OFFSET).unwrap();
+        let inverse = copy.command.apply(&mut document).unwrap();
+        assert_eq!(document.monitoring_bus().map(|b| b.id), Some(bus));
+        inverse.apply(&mut document).unwrap();
+        // Cut, then pasted: the copy takes the route.
+        let cut = RoutingCommand::Remove { node };
+        cut.apply(&mut document).unwrap();
+        assert!(document.monitoring_bus().is_none());
+        let paste = fragment.paste(&mut document, DUPLICATE_OFFSET).unwrap();
+        paste.command.apply(&mut document).unwrap();
+        assert_eq!(
+            document.monitoring_bus().map(|b| NodeRef::Bus(b.id)),
+            Some(paste.nodes[0])
+        );
+        validate(&document).unwrap();
     }
 }

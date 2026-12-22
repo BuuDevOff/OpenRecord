@@ -203,7 +203,8 @@ pub fn search(document: &RoutingDocument, query: &str) -> Vec<&'static NodeTempl
 
 /// The command creating the node of `template` at `at`, as one step,
 /// with the node it creates. Identifiers are allocated from `document`.
-/// A track is named after its place ("Track 7") and added unrecorded.
+/// A track is named after its place ("Track 7") and added unrecorded. A
+/// monitoring bus becomes the one the user hears when there is none.
 pub fn create_command(
     document: &mut RoutingDocument,
     template: &NodeTemplate,
@@ -266,8 +267,15 @@ pub fn create_command(
         // The builders above only make additions.
         _ => unreachable!("a node addition"),
     };
-    let command = RoutingCommand::Batch(vec![add, RoutingCommand::MoveNode { node, position: at }]);
-    (command, node)
+    let route = match &add {
+        RoutingCommand::AddBus { bus, .. } if bus.kind == BusKind::Monitor => {
+            document.monitoring_route_command(bus.id)
+        }
+        _ => None,
+    };
+    let mut commands = vec![add, RoutingCommand::MoveNode { node, position: at }];
+    commands.extend(route);
+    (RoutingCommand::Batch(commands), node)
 }
 
 /// The boxes whose title contains `query` (case ignored), those it
@@ -381,5 +389,34 @@ mod tests {
         // "Master" starts with "mas"; nothing else contains it.
         assert_eq!(find_nodes(&scene, "MAS").len(), 1);
         assert_eq!(find_nodes(&scene, "  ").len(), 0);
+    }
+
+    #[test]
+    fn the_first_monitoring_bus_added_is_the_one_the_user_hears() {
+        let monitoring = TEMPLATES
+            .iter()
+            .find(|t| t.kind == TemplateKind::Bus(BusKind::Monitor))
+            .unwrap();
+        let mut document = default_document();
+        let (command, first) = create_command(&mut document, monitoring, point(0.0, 0.0));
+        let before = document.clone();
+        let inverse = command.apply(&mut document).unwrap();
+        assert_eq!(
+            document.monitoring_bus().map(|b| NodeRef::Bus(b.id)),
+            Some(first)
+        );
+        // One step: its undo takes back the route with the bus.
+        inverse.apply(&mut document).unwrap();
+        assert_eq!(document, before);
+        command.apply(&mut document).unwrap();
+        // A second one leaves the user on the first.
+        let (command, second) = create_command(&mut document, monitoring, point(0.0, 96.0));
+        command.apply(&mut document).unwrap();
+        assert!(document.contains(second));
+        assert_eq!(
+            document.monitoring_bus().map(|b| NodeRef::Bus(b.id)),
+            Some(first)
+        );
+        validate(&document).unwrap();
     }
 }

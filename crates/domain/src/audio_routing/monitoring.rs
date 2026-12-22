@@ -149,8 +149,21 @@ impl RoutingDocument {
         self.bus(id).filter(|b| b.kind == BusKind::Monitor)
     }
 
+    /// The command making `bus`, a monitoring bus being added, the one
+    /// the user hears, or `None` when the routes already name one: a
+    /// monitoring bus that is no route is played on no device.
+    pub(super) fn monitoring_route_command(&self, bus: BusId) -> Option<RoutingCommand> {
+        if self.monitoring_bus().is_some() {
+            return None;
+        }
+        let mut routes: Routes = self.routes.clone();
+        routes.monitoring.bus = Some(bus);
+        Some(RoutingCommand::SetRoutes(Box::new(routes)))
+    }
+
     /// A command giving `input` the monitoring mode `mode`, as one undo
-    /// step, or `None` when it already has it.
+    /// step, or `None` when it already has it and the monitoring bus the
+    /// mode needs.
     ///
     /// A monitored mode needs a monitoring bus: when the routes name
     /// none, the first monitoring bus of the document becomes the route,
@@ -172,7 +185,8 @@ impl RoutingDocument {
             .input(input)
             .ok_or(MonitorError::UnknownInput(input))?
             .clone();
-        if current.monitor == mode {
+        // The mode it has, unless its monitoring bus was removed since.
+        if current.monitor == mode && !(mode.is_monitored() && self.monitoring_bus().is_none()) {
             return Ok(None);
         }
         if mode.is_monitored() {
@@ -204,9 +218,7 @@ impl RoutingDocument {
                 commands.push(RoutingCommand::AddBus { bus, index: None });
                 id
             });
-            let mut routes: Routes = self.routes.clone();
-            routes.monitoring.bus = Some(bus);
-            commands.push(RoutingCommand::SetRoutes(Box::new(routes)));
+            commands.extend(self.monitoring_route_command(bus));
         }
         commands.push(RoutingCommand::UpdateInput(Box::new(Input {
             monitor: mode,
@@ -486,5 +498,31 @@ mod tests {
             document.monitoring_device_command(None),
             Err(MonitorError::Feedback { input, .. }) if input == desktop
         ));
+    }
+
+    #[test]
+    fn the_same_mode_again_brings_back_a_monitoring_bus_that_was_removed() {
+        let mut document = default_document();
+        let mic = add_input(&mut document, InputKind::DefaultCapture);
+        let set = document.monitor_command(mic, MonitorMode::MonitorAndOutput);
+        set.unwrap().unwrap().apply(&mut document).unwrap();
+        let bus = document.monitoring_bus().unwrap().id;
+        let remove = RoutingCommand::Remove {
+            node: NodeRef::Bus(bus),
+        };
+        remove.apply(&mut document).unwrap();
+        assert!(document.monitoring_bus().is_none());
+        let set = document.monitor_command(mic, MonitorMode::MonitorAndOutput);
+        set.unwrap().unwrap().apply(&mut document).unwrap();
+        assert!(document.monitoring_bus().is_some());
+        assert_eq!(
+            document.input(mic).unwrap().monitor,
+            MonitorMode::MonitorAndOutput
+        );
+        // Off needs no bus.
+        let off = document.monitor_command(mic, MonitorMode::Off);
+        off.unwrap().unwrap().apply(&mut document).unwrap();
+        document.routes.monitoring.bus = None;
+        assert_eq!(document.monitor_command(mic, MonitorMode::Off), Ok(None));
     }
 }

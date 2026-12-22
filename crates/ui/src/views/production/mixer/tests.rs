@@ -1930,3 +1930,27 @@ fn a_change_the_routing_keeps_pending_is_never_shown_as_done() {
     assert_eq!(rig.routing.issues(), []);
     assert_eq!(said(&rig), None);
 }
+
+#[test]
+fn choosing_the_same_monitoring_mode_again_brings_back_a_removed_bus() {
+    let mut rig = open(with_microphone());
+    let mic = NodeRef::Input(rig.routing.document().inputs[1].id);
+    let index = index_of(&rig, mic);
+    let choose = |rig: &mut Rig| {
+        rig.panel.update(&mut rig.cx, |panel, cx| {
+            panel.change_monitor(index, MonitorMode::MonitorAndOutput, cx);
+        });
+        frames(&mut rig.cx, 3);
+    };
+    choose(&mut rig);
+    assert_eq!(rig.routing.heard_on_monitor(), [mic]);
+    let bus = rig.routing.document().monitoring_bus().expect("a bus").id;
+    let remove = RoutingCommand::Remove {
+        node: NodeRef::Bus(bus),
+    };
+    rig.routing.edit(&remove).expect("an edit");
+    frames(&mut rig.cx, 3);
+    assert_eq!(rig.routing.heard_on_monitor(), []);
+    choose(&mut rig);
+    assert_eq!(rig.routing.heard_on_monitor(), [mic]);
+}

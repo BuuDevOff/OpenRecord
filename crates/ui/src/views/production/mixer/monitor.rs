@@ -212,7 +212,13 @@ impl MixerPanel {
         let Some(row) = self.strips.get_mut(index) else {
             return;
         };
-        if row.monitor.is_none_or(|shown| shown == mode) {
+        // A monitored mode is sent again even when shown: it brings back
+        // the monitoring bus when that was removed, and changes nothing
+        // otherwise.
+        if row
+            .monitor
+            .is_none_or(|shown| shown == mode && !mode.is_monitored())
+        {
             return;
         }
         row.show_monitor(mode);
