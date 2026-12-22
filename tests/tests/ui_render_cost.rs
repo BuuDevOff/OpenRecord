@@ -267,7 +267,8 @@ fn tab_centre(tab: Tab) -> Point<Pixels> {
 /// border and 8 px padding, rows of 32 px 2 px apart; the rail is 208 px
 /// wide after the tab area's 16 px side padding.
 fn settings_row_centre(index: usize) -> Point<Pixels> {
-    let top = 1.0 + 44.0 + 8.0 + 1.0 + 8.0;
+    // Under the search field of ADR-0208: 34 px high, then an 8 px gap.
+    let top = 1.0 + 44.0 + 8.0 + 1.0 + 8.0 + 34.0 + 8.0;
     point(
         px(1.0 + 16.0 + 104.0),
         px(top + small(index) * (32.0 + 2.0) + 16.0),
