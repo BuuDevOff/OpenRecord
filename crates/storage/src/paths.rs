@@ -1,7 +1,8 @@
 //! Where Open Record keeps its per-user configuration (ADR-0014).
 
+use std::borrow::Cow;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Environment variable that replaces [`config_dir`], for tests and smoke
 /// runs. An empty value is ignored.
@@ -24,6 +25,15 @@ pub const SCENE_COLLECTIONS_DIR: &str = "scene-collections";
 /// Name of the folder inside the user's Videos folder that recordings go
 /// to (ADR-0027).
 pub const RECORDINGS_FOLDER: &str = "Open Record";
+
+/// How an error or a log line names `path`: its last component only,
+/// because the whole path names the user's account and an error can be
+/// logged or shown on a screen that is streamed. A path without a last
+/// component is "the file".
+pub(crate) fn shown_name(path: &Path) -> Cow<'_, str> {
+    path.file_name()
+        .map_or(Cow::Borrowed("the file"), |name| name.to_string_lossy())
+}
 
 /// Name of Open Record's directory inside the per-user config directory.
 #[cfg(any(windows, target_os = "macos"))]
@@ -119,6 +129,13 @@ mod tests {
             Some(PathBuf::from("Videos").join("Open Record"))
         );
         assert_eq!(resolve_recordings_dir(None), None);
+    }
+
+    #[test]
+    fn errors_name_a_file_without_its_folder() {
+        let path = PathBuf::from("private-folder").join(DESTINATIONS_FILE);
+        assert_eq!(shown_name(&path), DESTINATIONS_FILE);
+        assert_eq!(shown_name(Path::new("")), "the file");
     }
 
     #[test]

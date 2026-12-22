@@ -56,11 +56,12 @@ pub const AUDIO_ROUTING_FILE: &str = "audio-routing.json";
 /// Extension suggested for exported presets.
 pub const PRESET_EXTENSION: &str = "orpreset.json";
 
-/// Why a routing file could not be opened or written.
+/// Why a routing file could not be opened or written. The message names
+/// the file, not its folder; `path` holds the whole path.
 #[derive(Debug, Error)]
 pub enum AudioRoutingFileError {
     /// The file or its directory could not be read or written.
-    #[error("cannot access {}: {source}", path.display())]
+    #[error("cannot access {}: {source}", crate::paths::shown_name(path))]
     Io {
         /// The path involved.
         path: PathBuf,
@@ -71,7 +72,7 @@ pub enum AudioRoutingFileError {
     /// The file was written by a newer version of Open Record.
     #[error(
         "{} was written by a newer Open Record (format version {found}; this build reads versions up to {supported})",
-        path.display()
+        crate::paths::shown_name(path)
     )]
     NewerSchema {
         /// The file.
@@ -82,7 +83,10 @@ pub enum AudioRoutingFileError {
         supported: u64,
     },
     /// The file is not a valid routing file and could not be moved aside.
-    #[error("{} is not a valid audio routing file and could not be moved aside: {source}", path.display())]
+    #[error(
+        "{} is not a valid audio routing file and could not be moved aside: {source}",
+        crate::paths::shown_name(path)
+    )]
     Corrupt {
         /// The file.
         path: PathBuf,
@@ -91,7 +95,7 @@ pub enum AudioRoutingFileError {
         source: io::Error,
     },
     /// The file is already open in this process.
-    #[error("{} is already open in this process", path.display())]
+    #[error("{} is already open in this process", crate::paths::shown_name(path))]
     AlreadyOpen {
         /// The file.
         path: PathBuf,
@@ -412,6 +416,10 @@ mod tests {
             }
         ));
         assert!(error.to_string().contains("newer Open Record"));
+        // The file's name, never the folder: it names the user's account.
+        assert!(error.to_string().contains(AUDIO_ROUTING_FILE), "{error}");
+        let folder = dir.path().to_string_lossy().into_owned();
+        assert!(!error.to_string().contains(&folder), "{error}");
         assert_eq!(fs::read(&path).unwrap(), newer);
         assert_eq!(file_names(dir.path()), [AUDIO_ROUTING_FILE]);
     }

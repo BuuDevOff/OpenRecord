@@ -210,11 +210,12 @@ const VERSION: u64 = 16;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
-/// Why a preferences file could not be opened or written.
+/// Why a preferences file could not be opened or written. The message
+/// names the file, not its folder; `path` holds the whole path.
 #[derive(Debug, Error)]
 pub enum PreferencesFileError {
     /// The file or its directory could not be read or written.
-    #[error("cannot access {}: {source}", path.display())]
+    #[error("cannot access {}: {source}", crate::paths::shown_name(path))]
     Io {
         /// The path involved.
         path: PathBuf,
@@ -225,7 +226,7 @@ pub enum PreferencesFileError {
     /// The file was written by a newer version of Open Record.
     #[error(
         "{} was written by a newer Open Record (format version {found}; this build reads version {supported})",
-        path.display()
+        crate::paths::shown_name(path)
     )]
     NewerSchema {
         /// The file.
@@ -237,7 +238,10 @@ pub enum PreferencesFileError {
     },
     /// The file is not a valid preferences file and could not be moved
     /// aside.
-    #[error("{} is not a valid preferences file and could not be moved aside: {source}", path.display())]
+    #[error(
+        "{} is not a valid preferences file and could not be moved aside: {source}",
+        crate::paths::shown_name(path)
+    )]
     Corrupt {
         /// The file.
         path: PathBuf,
@@ -2058,6 +2062,10 @@ mod tests {
         };
         let error = store.save_appearance(changed).unwrap_err();
         assert!(error.to_string().contains("cannot access"), "{error}");
+        // The file's name, never the folder: it names the user's account.
+        assert!(error.to_string().contains(PREFERENCES_FILE), "{error}");
+        let folder = dir.path().to_string_lossy().into_owned();
+        assert!(!error.to_string().contains(&folder), "{error}");
         assert_eq!(store.appearance().unwrap(), Some(sample()));
 
         fs::remove_dir(&path).unwrap();
