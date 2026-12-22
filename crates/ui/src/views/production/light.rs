@@ -26,7 +26,7 @@ use gpui::{
 
 use super::ProductionView;
 use crate::components::{paint_pointer_sheen, POINTER_REACH};
-use crate::theme::{Appearance, Palette, ThemeSettings};
+use crate::theme::{Appearance, Contrast, Palette, ThemeSettings};
 use crate::tokens::radius;
 
 /// The smallest pointer move that redraws, in logical pixels.
@@ -45,9 +45,13 @@ pub(super) struct PointerLight {
 
 impl PointerLight {
     /// Whether the light is on: switched on, glass rather than opaque
-    /// surfaces, and no request from the system to reduce motion.
+    /// surfaces, not in the system's high contrast, whose palette is
+    /// unlit (ADR-0157), and no request from the system to reduce motion.
     pub(super) fn is_on(settings: &ThemeSettings, cx: &App) -> bool {
-        settings.pointer_sheen && !settings.opaque && !cx.reduce_motion()
+        settings.pointer_sheen
+            && !settings.opaque
+            && settings.contrast == Contrast::Standard
+            && !cx.reduce_motion()
     }
 
     /// Start drawing the view: whether the light is on. The panels note
@@ -247,6 +251,12 @@ mod tests {
             cx.set_reduce_motion(false);
             let opaque = ThemeSettings { opaque: true, ..on };
             assert!(!light.begin(&opaque, cx));
+            let high = ThemeSettings {
+                contrast: Contrast::High,
+                ..on
+            };
+            assert!(!light.begin(&high, cx));
+            assert!(light.overlay(&high.palette()).is_none());
         });
     }
 }
