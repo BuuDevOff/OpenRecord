@@ -987,7 +987,12 @@ impl ProgramPipeline {
         });
         let opened = match &audio {
             Some(program) => {
-                let opened = OpenedAudio::open("program", &program.audio).await?;
+                // An owner of its own: the canvases' pipelines run at once
+                // through one hub (ADR-0276), each with its own cut.
+                static PIPELINES: AtomicU64 = AtomicU64::new(1);
+                let number = PIPELINES.fetch_add(1, Ordering::Relaxed);
+                let owner = format!("program-{number}");
+                let opened = OpenedAudio::open(&owner, &program.audio).await?;
                 let configs = opened.codec_configs();
                 let plan = &program.audio.plan;
                 sound.recorded = configs

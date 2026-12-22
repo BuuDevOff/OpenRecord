@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -48,6 +48,7 @@ use crate::ports::streaming::{
     AbortSignal, NalFraming, PublishConnection, PublishError, PublishTransport, StreamFailure,
     StreamLayout, StreamPacket, TransportCaps,
 };
+use crate::services::audio_encode_hub::AudioEncodeHub;
 use crate::services::audio_plan::outputs::StreamAudio;
 use crate::services::destinations::PublishTarget;
 use crate::services::recording_audio::AudioTrackPlan;
@@ -554,7 +555,6 @@ impl FakeAudio {
     }
 
     fn program(&self, encoding: &Arc<FakeEncoding>) -> ProgramAudio {
-        use crate::services::audio_encode_hub::AudioEncodeHub;
         use crate::services::recording_audio::{
             AudioRecordingPlan, RecordingAudio, AAC_FRAME_SAMPLES,
         };
@@ -750,6 +750,8 @@ pub(crate) struct FakeLauncher {
     /// The clock its pipelines run on: the system's by default, a manual
     /// one for tests that place a pause on the frames' grid.
     pub(crate) clock: Option<Arc<ManualMediaClock>>,
+    /// The hub every pipeline encodes its audio through, as in the app.
+    hub: OnceLock<Arc<AudioEncodeHub>>,
 }
 
 /// The rate control of the fake launcher's encoder for `rate`.
@@ -775,6 +777,7 @@ impl FakeLauncher {
             audio: None,
             switches: true,
             clock: None,
+            hub: OnceLock::new(),
         }
     }
 
@@ -844,7 +847,11 @@ impl ProgramLauncher for FakeLauncher {
         let audio = self
             .audio
             .as_ref()
-            .map(|audio| audio.program(&self.encoding));
+            .map(|audio| audio.program(&self.encoding))
+            .map(|mut program| {
+                program.audio.hub = Arc::clone(self.hub.get_or_init(|| program.audio.hub.clone()));
+                program
+            });
         let clock: Arc<dyn MediaClock> = match &self.clock {
             Some(clock) => Arc::clone(clock) as Arc<dyn MediaClock>,
             None => Arc::new(SystemMediaClock::new()),

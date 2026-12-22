@@ -133,3 +133,24 @@ fn a_recording_and_a_stream_of_the_same_track_share_one_audio_encode() {
         );
     }
 }
+
+#[test]
+fn two_canvases_never_share_an_audio_encode() {
+    let engine = Arc::new(FakeEngine::default());
+    let launcher = FakeLauncher::with_audio(FakeAudio {
+        engine: Arc::clone(&engine),
+        tracks: 1,
+        recorded: 1,
+        streamed: Some(0),
+        routed: None,
+        plan: None,
+    });
+    // The pipelines of two canvases run at once through one hub. Each
+    // cuts the sound to its own picture, so each encodes it: on a shared
+    // encoder the second would carry the first's cut, and fall silent
+    // when the first stops.
+    let first = launcher.launch(ProgramRate::Recording).unwrap();
+    let second = launcher.launch(ProgramRate::Recording).unwrap();
+    assert_eq!(launcher.encoding.audio_opens.load(Ordering::SeqCst), 2);
+    drop((first, second));
+}
