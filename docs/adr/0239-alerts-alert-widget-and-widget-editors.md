@@ -126,12 +126,8 @@ platform's event into an `AlertEvent` yet.
 ## Consequences
 
 - Alerts are modelled, paced, sanitized, drawn and tested, and the
-  editors change both widgets.
-- The menu's test alerts, Skip and Clear need the alert service in the
-  services lists of the application and of the views, two files other
-  changes held when this was written: they were built and tested in a
-  tree of their own and land with those lists. Until then the menu has
-  no test alert.
+  editors change both widgets. A test alert from the menu reaches the
+  `AlertService` of the views for that widget only.
 - Not built here, and needed before an alert is seen on stream: the
   scene inputs and the program canvas do not draw alert widgets (they
   say so), the composition root does not create one `AlertService` for
@@ -139,9 +135,6 @@ platform's event into an `AlertEvent` yet.
   scenes' widgets on each change; no provider adapter produces alerts.
 - The scrolling of a menu taller than 560 pixels is set but no test
   scrolls one.
-- The catalog still holds `ChatWidgetSettingsSaved`, which the chat
-  widget's menu no longer says; it leaves with the next change to the
-  chat tables.
 - The chat widget's animations are not built: its renderer (ADR-0232)
   draws no time-based look, and adding a setting nothing draws was left
   out. The chat widget's platform filter is saved and checked but not
