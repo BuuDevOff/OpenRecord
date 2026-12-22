@@ -16,16 +16,18 @@
 //! the program whether or not they run (ADR-0180 says why). Given the
 //! studio's Program, it composes that Program, as Record and Go Live do:
 //! the Mobile canvas's when the watching application asks for a
-//! portrait picture, the PC canvas's otherwise (ADR-0273).
+//! portrait picture, the PC canvas's otherwise (ADR-0273), its studio
+//! fades and wipes mixed on the canvas's device, or on the CPU without
+//! one (ADR-0260).
 
 use std::sync::Arc;
 
 use openrecord_application::ports::compositor::{
-    CanvasFormat, CompositorError, Scene, SceneComposer,
+    CanvasFormat, CompositorError, ProgramTransition, Scene, SceneComposer, TransitionComposer,
 };
 use openrecord_application::ports::virtual_camera::{CameraFeedFormat, VirtualCameraPort};
 use openrecord_application::services::program_canvas::{
-    CanvasConfig, CanvasPorts, FollowedProgram, ProgramCanvas,
+    CanvasConfig, CanvasPorts, FollowedProgram, ProgramCanvas, TransitionComposerFactory,
 };
 use openrecord_application::services::virtual_camera::feed::{CameraCanvas, FedVirtualCamera};
 use openrecord_compositor::{CpuSceneCompositor, D3d11Compositor};
@@ -72,43 +74,56 @@ pub(super) fn camera_canvas(
     program: Option<FollowedProgram>,
 ) -> CameraCanvas {
     Arc::new(move |format: CameraFeedFormat| {
-        let canvas = CanvasFormat {
-            width: format.width,
-            height: format.height,
-            pixel_format: PixelFormat::Nv12,
-            color_space: ColorSpace::BT709_SDR,
-        };
-        let device = D3d11Device::create(preference)
-            .inspect_err(|error| {
-                info!(%error, "no Direct3D 11 device: the camera's canvas composes on the CPU");
-            })
-            .ok();
-        let ports = match &device {
-            Some(device) => gpu_ports(device, &scene, &clock),
-            None => cpu_ports(&scene, &clock),
-        };
-        let canvas = ProgramCanvas::new(
-            Arc::clone(&scene.scenes),
-            ports,
-            CanvasConfig {
-                canvas,
-                background: [0, 0, 0],
-            },
-            Arc::clone(&clock),
-        );
-        let canvas = match &program {
-            Some(program) => canvas.with_program(program.on(studio_canvas_of(format))),
-            None => canvas,
-        };
-        let canvas = with_scene_inputs(
-            canvas,
-            &scene,
-            DisplayBackend::of_system(),
-            &clock,
-            device.as_ref(),
-        );
+        let canvas = format_canvas(preference, &scene, &clock, program.as_ref(), format);
         Ok(Arc::new(canvas) as _)
     })
+}
+
+/// The camera's canvas for a picture of `format`, on the adapter
+/// `preference` picks.
+fn format_canvas(
+    preference: AdapterPreference,
+    scene: &SceneSource,
+    clock: &Arc<dyn MediaClock>,
+    program: Option<&FollowedProgram>,
+    format: CameraFeedFormat,
+) -> ProgramCanvas {
+    let canvas = CanvasFormat {
+        width: format.width,
+        height: format.height,
+        pixel_format: PixelFormat::Nv12,
+        color_space: ColorSpace::BT709_SDR,
+    };
+    let device = D3d11Device::create(preference)
+        .inspect_err(|error| {
+            info!(%error, "no Direct3D 11 device: the camera's canvas composes on the CPU");
+        })
+        .ok();
+    let (ports, transitions) = match &device {
+        Some(device) => (gpu_ports(device, scene, clock), gpu_transitions(device)),
+        None => (cpu_ports(scene, clock), cpu_transitions()),
+    };
+    let canvas = ProgramCanvas::new(
+        Arc::clone(&scene.scenes),
+        ports,
+        CanvasConfig {
+            canvas,
+            background: [0, 0, 0],
+        },
+        Arc::clone(clock),
+    )
+    .with_transitions(transitions);
+    let canvas = match program {
+        Some(program) => canvas.with_program(program.on(studio_canvas_of(format))),
+        None => canvas,
+    };
+    with_scene_inputs(
+        canvas,
+        scene,
+        DisplayBackend::of_system(),
+        clock,
+        device.as_ref(),
+    )
 }
 
 /// Captures and a compositor on `device`, read back after each frame.
@@ -133,6 +148,32 @@ fn gpu_ports(
                 })
         }),
     }
+}
+
+/// The compositor on `device`, mixing fades and wipes too, its frames
+/// read back after each one.
+fn gpu_transitions(device: &Arc<D3d11Device>) -> TransitionComposerFactory {
+    let device = Arc::clone(device);
+    Arc::new(move |format| {
+        D3d11Compositor::new(Arc::clone(&device), format)
+            .map(|inner| Box::new(ReadBack { inner }) as Box<dyn TransitionComposer>)
+            .map_err(|error| {
+                warn!(%error, "the camera's canvas could not be prepared");
+                NO_CANVAS.to_owned()
+            })
+    })
+}
+
+/// The CPU compositor, mixing fades and wipes too.
+fn cpu_transitions() -> TransitionComposerFactory {
+    Arc::new(|format| {
+        CpuSceneCompositor::new(format)
+            .map(|composer| Box::new(composer) as Box<dyn TransitionComposer>)
+            .map_err(|error| {
+                warn!(%error, "the camera's canvas could not be prepared");
+                NO_CANVAS.to_owned()
+            })
+    })
 }
 
 /// CPU captures and the CPU compositor.
@@ -174,6 +215,18 @@ impl SceneComposer for ReadBack {
     }
 }
 
+impl TransitionComposer for ReadBack {
+    fn compose_transition(
+        &mut self,
+        frame: &ProgramTransition<'_>,
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        let mixed = TransitionComposer::compose_transition(&mut self.inner, frame, sources, pts)?;
+        read_back(self.inner.device(), &mixed)
+    }
+}
+
 /// `frame`, an NV12 texture of `device`, copied to the CPU with the
 /// texture's row pitch as stride. A CPU frame is returned as it is.
 fn read_back(device: &D3d11Device, frame: &VideoFrame) -> Result<VideoFrame, CompositorError> {
@@ -206,6 +259,10 @@ fn read_back(device: &D3d11Device, frame: &VideoFrame) -> Result<VideoFrame, Com
         pts: *pts,
     })
 }
+
+#[cfg(test)]
+#[path = "camera_transition_tests.rs"]
+mod transition_tests;
 
 #[cfg(test)]
 mod tests {
