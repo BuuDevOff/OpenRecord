@@ -1,6 +1,8 @@
 //! [`FileRemuxer`]: the [`Remuxer`] port on files (`TASK.md` 8.7).
 //!
-//! A recording `clip.mp4` is remuxed to `clip.remuxed.mp4`, then
+//! A fragmented MP4, Matroska or WebM recording, told apart by its first
+//! bytes, is remuxed into a classic MP4. A recording `clip.mp4` (or
+//! `clip.mkv`) is remuxed to `clip.remuxed.mp4`, then
 //! `clip.remuxed-2.mp4` up to `-99`. The name is taken first with an
 //! empty file made with `create_new`, so no existing file is ever opened
 //! or replaced; the new file is written to `<name>.partial` (also made
@@ -11,7 +13,7 @@
 //! Logs carry the kind of error only, never a path.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufWriter};
+use std::io::{self, BufWriter, Read};
 use std::path::{Path, PathBuf};
 
 use openrecord_application::cancellation::CancellationToken;
@@ -19,7 +21,10 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::remux::{RemuxError, RemuxPlan, Remuxed, Remuxer};
 use tracing::warn;
 
-use crate::remux::{plan_defragment, write_defragmented, DefragmentError, Defragmented};
+use crate::remux::{
+    plan_defragment, plan_matroska_remux, write_defragmented, DefragmentError, Defragmented,
+    EBML_MAGIC,
+};
 
 /// Tag of a remuxed file's name, before its extension.
 const TAG: &str = "remuxed";
@@ -28,7 +33,8 @@ const MAX_NAMES: u32 = 99;
 /// Extension of the file while it is written.
 const PARTIAL: &str = "partial";
 
-/// Remuxes finished fragmented MP4 recordings into classic MP4 files.
+/// Remuxes finished fragmented MP4, Matroska and WebM recordings into
+/// classic MP4 files.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FileRemuxer;
 
@@ -101,7 +107,14 @@ fn read_plan(source: &Path) -> Result<Defragmented, RemuxError> {
         warn!(kind = ?error.kind(), "recording not opened for a remux");
         RemuxError::Unreadable
     })?;
-    plan_defragment(&mut input).map_err(|error| {
+    let mut magic = [0; 4];
+    let matroska = input.read_exact(&mut magic).is_ok() && magic == EBML_MAGIC;
+    let planned = if matroska {
+        plan_matroska_remux(&mut input)
+    } else {
+        plan_defragment(&mut input)
+    };
+    planned.map_err(|error| {
         warn!(%error, "recording not remuxed");
         read_error(&error)
     })
@@ -215,7 +228,8 @@ mod tests {
     use openrecord_application::cancellation::cancellation_pair;
 
     use super::*;
-    use crate::remux::tests::av1_file;
+    use crate::remux::tests::{av1_file, read};
+    use crate::remux::tests_matroska::av1_matroska_file;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir =
@@ -349,6 +363,49 @@ mod tests {
             Err(RemuxError::NamesTaken)
         );
         assert_eq!(names(&dir), before);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_matroska_recording_is_remuxed_to_mp4_and_a_cancelled_one_leaves_nothing() {
+        let dir = temp_dir("matroska");
+        let source = dir.join("clip.mkv");
+        let bytes = av1_matroska_file();
+        fs::write(&source, &bytes).unwrap();
+
+        let plan = FileRemuxer.plan(&source, Container::Mp4).unwrap();
+        assert_eq!((plan.tracks, plan.samples), (3, 90 + 141 + 141));
+        let (stop, stopped) = cancellation_pair();
+        stop.cancel();
+        assert_eq!(
+            FileRemuxer.remux(&plan, &stopped),
+            Err(RemuxError::Cancelled)
+        );
+        assert_eq!(names(&dir), set(&["clip.mkv"]), "nothing is left behind");
+
+        let (_keep, cancel) = cancellation_pair();
+        let done = FileRemuxer.remux(&plan, &cancel).unwrap();
+        assert_eq!(done.output, dir.join("clip.remuxed.mp4"));
+        assert_eq!(fs::metadata(&done.output).unwrap().len(), plan.output_len);
+        assert_eq!(
+            fs::read(&source).unwrap(),
+            bytes,
+            "the recording is only read"
+        );
+        let remuxed = read(&fs::read(&done.output).unwrap());
+        assert_eq!(remuxed.tracks.len(), 3);
+        assert_eq!(names(&dir), set(&["clip.mkv", "clip.remuxed.mp4"]));
+
+        // A WebM name or a cut file are told apart by their bytes.
+        fs::write(&source, &bytes[..bytes.len() - 40]).unwrap();
+        assert_eq!(
+            FileRemuxer.plan(&source, Container::Mp4),
+            Err(RemuxError::NotFinished)
+        );
+        assert_eq!(
+            FileRemuxer.plan(&source, Container::Mkv),
+            Err(RemuxError::TargetUnsupported)
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }

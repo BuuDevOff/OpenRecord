@@ -19,6 +19,9 @@
 //! sample description, a track whose fragments leave time out between
 //! them (a repaired copy that skipped damage), and a file cut inside a
 //! box. The recording is only read.
+//!
+//! [`plan_matroska_remux`] plans the same for a Matroska or WebM
+//! recording (`remux_matroska.rs`).
 
 use std::fmt;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -1076,6 +1079,14 @@ pub fn write_defragmented<R: Read + Seek, W: Write>(
     output.flush()?;
     Ok(written)
 }
+
+#[path = "remux_matroska.rs"]
+mod matroska;
+
+pub use matroska::plan_matroska_remux;
+#[cfg(test)]
+pub(crate) use matroska::tests as tests_matroska;
+pub(crate) use matroska::EBML_MAGIC;
 
 #[cfg(test)]
 #[path = "remux_tests.rs"]

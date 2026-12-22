@@ -787,6 +787,30 @@ impl<W: SyncWrite> ContainerWriter for Fmp4MultitrackWriter<W> {
     }
 }
 
+/// The `ftyp` and `moov` an init segment for `tracks` starts with, each
+/// audio edit at the track's priming and no video edit. An AV1 track's
+/// sample entry takes the whole of its `codec_config`, sequence header
+/// included, as Matroska's `CodecPrivate` holds it: the remux of a
+/// Matroska recording describes its tracks with it.
+pub(crate) fn init_segment(tracks: Vec<TrackConfig>) -> Result<Vec<u8>, MuxError> {
+    let mut writer = Fmp4MultitrackWriter::new(Vec::new(), tracks, Duration::from_secs(1))?;
+    for track in &mut writer.tracks {
+        if let Kind::Video {
+            config,
+            codec: CodecTrack::Av1 { config_obus },
+        } = &mut track.kind
+        {
+            *config_obus = config
+                .codec_config
+                .as_ref()
+                .filter(|record| record.len() > 4)
+                .map(|record| record.slice(4..));
+        }
+    }
+    writer.write_init()?;
+    Ok(writer.sink)
+}
+
 fn write_video_trak(
     out: &mut Vec<u8>,
     track_id: u32,

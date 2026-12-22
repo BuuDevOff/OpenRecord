@@ -1,0 +1,339 @@
+//! The remux of a Matroska or WebM recording against the remux of the
+//! same packets written as fragmented MP4: each track must hold the same
+//! samples (bytes, sync flags, count) presented at the same times within
+//! a millisecond, Matroska's precision, with the same video sample
+//! description.
+
+use std::io::Cursor;
+use std::time::Duration;
+
+use bytes::Bytes;
+use openrecord_application::ports::encoding::{
+    AudioCodec, EncodedPacket, PacketFraming, VideoCodec,
+};
+use openrecord_application::ports::muxing::{
+    AudioTrackConfig, ContainerWriter, TrackConfig, VideoTrackConfig,
+};
+use openrecord_media_core::{ColorSpace, FrameRate, Timestamp};
+
+use super::super::tests::{
+    audio, audio_packet, audio_track, av1, fragmented, read, remuxed, sorted, top, ReadTrack,
+};
+use super::*;
+use crate::fmp4::tests::{length_prefixed, nal_packet, nal_track, packet};
+use crate::matroska_scan::scan_matroska;
+use crate::{write_defragmented, MatroskaFlavor, MatroskaWriter};
+
+/// `packets` of `tracks` written by the Matroska writer.
+pub(crate) fn matroska(
+    flavor: MatroskaFlavor,
+    tracks: &[TrackConfig],
+    packets: &[(usize, EncodedPacket)],
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut writer =
+        MatroskaWriter::new(&mut out, flavor, tracks.to_vec(), Duration::from_secs(2)).unwrap();
+    for (track, packet) in packets {
+        writer.write_packet(*track, packet).unwrap();
+    }
+    writer.finish().unwrap();
+    drop(writer);
+    out
+}
+
+/// The classic file `plan_matroska_remux` and `write_defragmented` make
+/// of `file`, checked against the plan.
+fn remuxed_matroska(file: &[u8]) -> Vec<u8> {
+    let plan = plan_matroska_remux(&mut Cursor::new(file)).unwrap();
+    let mut out = Vec::new();
+    let written = write_defragmented(&plan, &mut Cursor::new(file), &mut out, &|| false).unwrap();
+    assert_eq!(written, out.len() as u64);
+    assert_eq!(plan.output_len(), out.len() as u64);
+    assert_eq!(top(&out)[0].0, *b"ftyp");
+    assert_eq!(top(&out)[1].0, *b"moov", "the moov comes first");
+    out
+}
+
+/// When each sample of `track` is presented, in nanoseconds of the
+/// movie, through its edit list.
+fn presented(track: &ReadTrack, movie_timescale: u32) -> Vec<i128> {
+    let mut empty = 0_i128;
+    let mut media_time = 0_i128;
+    for (duration, time) in &track.edits {
+        if *time < 0 {
+            empty += i128::from(*duration);
+        } else {
+            media_time = i128::from(*time);
+            break;
+        }
+    }
+    let scale = i128::from(track.timescale);
+    let empty_ns = empty * 1_000_000_000 / i128::from(movie_timescale);
+    let mut dts = 0_i128;
+    track
+        .samples
+        .iter()
+        .map(|(_, duration, offset, _)| {
+            let at = empty_ns + (dts + i128::from(*offset) - media_time) * 1_000_000_000 / scale;
+            dts += i128::from(*duration);
+            at
+        })
+        .collect()
+}
+
+/// How long `track` lasts in the movie, in nanoseconds.
+fn track_ns(track: &ReadTrack, movie_timescale: u32) -> i128 {
+    i128::from(track.tkhd_duration) * 1_000_000_000 / i128::from(movie_timescale)
+}
+
+/// Remux the same packets from fragmented MP4 and from `flavor`, and
+/// check that both classic files hold the same tracks.
+fn assert_matches_fragmented(
+    flavor: MatroskaFlavor,
+    tracks: &[TrackConfig],
+    packets: &[(usize, EncodedPacket)],
+) -> Vec<u8> {
+    let (from_fmp4, _) = remuxed(&fragmented(tracks, packets));
+    let from_mkv = remuxed_matroska(&matroska(flavor, tracks, packets));
+    let expected = read(&from_fmp4);
+    let found = read(&from_mkv);
+    assert_eq!(found.tracks.len(), expected.tracks.len());
+    for (index, (found_track, expected_track)) in
+        found.tracks.iter().zip(&expected.tracks).enumerate()
+    {
+        let bytes = |track: &ReadTrack| -> Vec<(Vec<u8>, bool)> {
+            track
+                .samples
+                .iter()
+                .map(|(data, _, _, sync)| (data.clone(), *sync))
+                .collect()
+        };
+        assert_eq!(
+            bytes(found_track),
+            bytes(expected_track),
+            "track {index}: sample bytes and sync flags"
+        );
+        let at = presented(found_track, found.movie.0);
+        let want = presented(expected_track, expected.movie.0);
+        for (k, (at, want)) in at.iter().zip(&want).enumerate() {
+            assert!(
+                (at - want).abs() <= 1_000_000,
+                "track {index} sample {k}: presented at {at} ns, not {want} ns"
+            );
+        }
+        let (length, want_length) = (
+            track_ns(found_track, found.movie.0),
+            track_ns(expected_track, expected.movie.0),
+        );
+        assert!(
+            (length - want_length).abs() <= 1_000_000,
+            "track {index}: lasts {length} ns, not {want_length} ns"
+        );
+        if index == 0 && matches!(tracks[0], TrackConfig::Video(_)) {
+            assert_eq!(found_track.stsd, expected_track.stsd, "video sample entry");
+        } else {
+            assert_eq!(&found_track.stsd[12..16], b"mp4a");
+        }
+    }
+    from_mkv
+}
+
+fn av1_and_audio() -> (Vec<TrackConfig>, Vec<(usize, EncodedPacket)>) {
+    let mut packets: Vec<(usize, EncodedPacket)> =
+        (0..90).map(|i| (0, packet(i, i % 30 == 0))).collect();
+    packets.extend((0..141).map(|k| (1, audio_packet(1, 0, 1024, k))));
+    packets.extend((0..141).map(|k| (2, audio_packet(2, 0, 0, k))));
+    (
+        vec![av1(), audio(1024), audio_track(0, false)],
+        sorted(packets),
+    )
+}
+
+/// A Matroska recording of AV1 and two AAC tracks, for the file tests.
+pub(crate) fn av1_matroska_file() -> Vec<u8> {
+    let (tracks, packets) = av1_and_audio();
+    matroska(MatroskaFlavor::Matroska, &tracks, &packets)
+}
+
+#[test]
+fn av1_and_two_aac_tracks_remux_as_from_fragmented_mp4() {
+    let (tracks, packets) = av1_and_audio();
+    let out = assert_matches_fragmented(MatroskaFlavor::Matroska, &tracks, &packets);
+    let found = read(&out);
+    assert_eq!(found.tracks[0].samples.len(), 90);
+    assert_eq!(found.tracks[1].samples.len(), 141);
+    // Whole frames: the times are snapped to the track's frame length.
+    assert!(found.tracks[0]
+        .samples
+        .iter()
+        .all(|sample| sample.1 == 3_000));
+    // The primed track skips its priming, the other starts with its
+    // first sample.
+    assert_eq!(found.tracks[1].edits.first().map(|edit| edit.1), Some(1024));
+    assert_eq!(found.tracks[2].edits, Vec::new());
+}
+
+#[test]
+fn h264_with_b_frames_keeps_its_keyframes_and_presentation_order() {
+    // Decode order 0 3 1 2 6 4 5, decoding times two frames early.
+    let order = [0, 3, 1, 2, 6, 4, 5];
+    let mut packets: Vec<(usize, EncodedPacket)> = order
+        .iter()
+        .zip(0..)
+        .map(|(&display, decode)| {
+            let (annex_b, _) = nal_packet(VideoCodec::H264, display, decode - 2, display == 0);
+            (0, length_prefixed(&annex_b))
+        })
+        .collect();
+    packets.extend((0..12).map(|k| (1, audio_packet(1, 0, 1024, k))));
+    let tracks = [TrackConfig::Video(nal_track(VideoCodec::H264)), audio(1024)];
+    let out = assert_matches_fragmented(MatroskaFlavor::Matroska, &tracks, &sorted(packets));
+    let found = read(&out);
+    assert!(found.tracks[0].samples.iter().any(|sample| sample.2 != 0));
+    let first = presented(&found.tracks[0], found.movie.0);
+    assert_eq!(first[0], 0, "the first picture opens the movie");
+}
+
+#[test]
+fn audio_that_starts_late_begins_with_an_empty_edit() {
+    let mut packets: Vec<(usize, EncodedPacket)> =
+        (0..60).map(|i| (0, packet(i, i % 30 == 0))).collect();
+    // Audio from 0.5 s.
+    packets.extend((0..70).map(|k| (1, audio_packet(1, 24_000, 0, k))));
+    let out = assert_matches_fragmented(
+        MatroskaFlavor::Matroska,
+        &[av1(), audio(0)],
+        &sorted(packets),
+    );
+    assert_eq!(read(&out).tracks[1].edits[0], (500, -1));
+}
+
+#[test]
+fn webm_with_av1_alone_remuxes() {
+    let packets: Vec<(usize, EncodedPacket)> =
+        (0..75).map(|i| (0, packet(i, i % 25 == 0))).collect();
+    let out = assert_matches_fragmented(MatroskaFlavor::WebM, &[av1()], &packets);
+    let sync: Vec<usize> = read(&out).tracks[0]
+        .samples
+        .iter()
+        .enumerate()
+        .filter(|(_, sample)| sample.3)
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(sync, [0, 25, 50]);
+}
+
+fn opus() -> TrackConfig {
+    let mut head = b"OpusHead".to_vec();
+    head.extend_from_slice(&[1, 2, 0x38, 0x01, 0x80, 0xBB, 0, 0, 0, 0, 0]);
+    TrackConfig::Audio(AudioTrackConfig {
+        codec: AudioCodec::Opus,
+        sample_rate: 48_000,
+        channels: 2,
+        timescale: 48_000,
+        codec_config: Some(Bytes::from(head)),
+        priming_samples: 312,
+        frame_samples: 960,
+        name: String::new(),
+        language: *b"und",
+        default: true,
+        avg_bitrate: 0,
+        max_bitrate: 0,
+    })
+}
+
+fn opus_packet(k: i64) -> EncodedPacket {
+    let at = Timestamp::new(960 * k, 48_000);
+    EncodedPacket {
+        video_codec: None,
+        framing: PacketFraming::Raw,
+        data: Bytes::from(vec![0xFC, u8::try_from(k).unwrap()]),
+        pts: at,
+        dts: at,
+        is_keyframe: true,
+    }
+}
+
+#[test]
+fn codecs_classic_mp4_does_not_hold_cut_files_and_gaps_are_refused() {
+    // Opus next to AV1, in WebM.
+    let mut packets: Vec<(usize, EncodedPacket)> =
+        (0..30).map(|i| (0, packet(i, i == 0))).collect();
+    packets.extend((0..50).map(|k| (1, opus_packet(k))));
+    let webm = matroska(MatroskaFlavor::WebM, &[av1(), opus()], &sorted(packets));
+    assert!(matches!(
+        plan_matroska_remux(&mut Cursor::new(&webm)),
+        Err(DefragmentError::Unsupported(_))
+    ));
+
+    // A recording cut inside its last cluster.
+    let whole = av1_matroska_file();
+    let cut = &whole[..whole.len() - 40];
+    assert!(matches!(
+        plan_matroska_remux(&mut Cursor::new(cut)),
+        Err(DefragmentError::Truncated)
+    ));
+
+    // An audio packet missing in the middle.
+    let mut packets: Vec<(usize, EncodedPacket)> =
+        (0..30).map(|i| (0, packet(i, i == 0))).collect();
+    packets.extend(
+        (0..40)
+            .filter(|k| *k != 20)
+            .map(|k| (1, audio_packet(1, 0, 0, k))),
+    );
+    let gap = matroska(
+        MatroskaFlavor::Matroska,
+        &[av1(), audio(0)],
+        &sorted(packets),
+    );
+    assert!(matches!(
+        plan_matroska_remux(&mut Cursor::new(&gap)),
+        Err(DefragmentError::Gap { track_id: 2 })
+    ));
+
+    // Not Matroska at all.
+    assert!(plan_matroska_remux(&mut Cursor::new(b"\x00\x00\x00\x18ftypisom")).is_err());
+}
+
+#[test]
+fn the_reader_finds_what_the_in_memory_scan_finds_without_reading_payloads() {
+    let file = av1_matroska_file();
+    let in_memory = scan_matroska(&file).unwrap();
+    let read = scan_matroska_reader(&mut Cursor::new(&file), 1 << 20).unwrap();
+    assert_eq!(read, in_memory);
+    assert_eq!(read.readable_len, file.len());
+    let video = read.track(1).unwrap();
+    assert_eq!(
+        (video.pixel_width, video.pixel_height),
+        (Some(320), Some(180))
+    );
+    assert_eq!(video.default_duration_ns, Some(33_333_333));
+    let colour = video.colour.unwrap();
+    assert_eq!((colour.matrix, colour.range), (Some(1), Some(1)));
+    // A limit below a cluster's length is refused rather than read.
+    assert!(matches!(
+        scan_matroska_reader(&mut Cursor::new(&file), 64),
+        Err(MatroskaReadError::TooLarge)
+    ));
+}
+
+#[test]
+fn hevc_video_keeps_its_record_and_frame_rate() {
+    let packets: Vec<(usize, EncodedPacket)> = (0..20)
+        .map(|i| {
+            let (annex_b, _) = nal_packet(VideoCodec::Hevc, i, i, i % 10 == 0);
+            (0, length_prefixed(&annex_b))
+        })
+        .collect();
+    let track = VideoTrackConfig {
+        frame_rate: FrameRate::FPS_30,
+        color_space: ColorSpace::BT709_SDR,
+        ..nal_track(VideoCodec::Hevc)
+    };
+    assert_matches_fragmented(
+        MatroskaFlavor::Matroska,
+        &[TrackConfig::Video(track)],
+        &packets,
+    );
+}

@@ -24,7 +24,7 @@ use crate::{ClassicFlavor, ClassicMp4Writer, Fmp4MultitrackWriter};
 const AV1C: [u8; 4] = [0x81, 0x00, 0x0C, 0x00];
 const ASC: [u8; 2] = [0x11, 0x90];
 
-fn av1() -> TrackConfig {
+pub(crate) fn av1() -> TrackConfig {
     TrackConfig::Video(VideoTrackConfig {
         codec: VideoCodec::Av1,
         width: 320,
@@ -36,11 +36,11 @@ fn av1() -> TrackConfig {
     })
 }
 
-fn audio(priming: u32) -> TrackConfig {
+pub(crate) fn audio(priming: u32) -> TrackConfig {
     audio_track(priming, true)
 }
 
-fn audio_track(priming: u32, default: bool) -> TrackConfig {
+pub(crate) fn audio_track(priming: u32, default: bool) -> TrackConfig {
     TrackConfig::Audio(AudioTrackConfig {
         codec: AudioCodec::Aac,
         sample_rate: 48_000,
@@ -59,7 +59,7 @@ fn audio_track(priming: u32, default: bool) -> TrackConfig {
 
 /// Audio packet `k` whose first input sample (after `priming`) lands on
 /// `start + 1024 k` at 48 kHz.
-fn audio_packet(tag: u8, start: i64, priming: i64, k: i64) -> EncodedPacket {
+pub(crate) fn audio_packet(tag: u8, start: i64, priming: i64, k: i64) -> EncodedPacket {
     let at = Timestamp::new(start - priming + 1024 * k, 48_000);
     EncodedPacket {
         video_codec: None,
@@ -71,12 +71,12 @@ fn audio_packet(tag: u8, start: i64, priming: i64, k: i64) -> EncodedPacket {
     }
 }
 
-fn sorted(mut packets: Vec<(usize, EncodedPacket)>) -> Vec<(usize, EncodedPacket)> {
+pub(crate) fn sorted(mut packets: Vec<(usize, EncodedPacket)>) -> Vec<(usize, EncodedPacket)> {
     packets.sort_by_key(|(track, packet)| (packet.dts.as_nanos().unwrap(), *track));
     packets
 }
 
-fn fragmented(tracks: &[TrackConfig], packets: &[(usize, EncodedPacket)]) -> Vec<u8> {
+pub(crate) fn fragmented(tracks: &[TrackConfig], packets: &[(usize, EncodedPacket)]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut writer =
         Fmp4MultitrackWriter::new(&mut out, tracks.to_vec(), Duration::from_millis(400)).unwrap();
@@ -105,7 +105,7 @@ fn classic(tracks: &[TrackConfig], packets: &[(usize, EncodedPacket)]) -> Vec<u8
     out
 }
 
-fn remuxed(fragmented: &[u8]) -> (Vec<u8>, Defragmented) {
+pub(crate) fn remuxed(fragmented: &[u8]) -> (Vec<u8>, Defragmented) {
     let plan = plan_defragment(&mut Cursor::new(fragmented)).unwrap();
     let mut out = Vec::new();
     let written =
@@ -117,7 +117,7 @@ fn remuxed(fragmented: &[u8]) -> (Vec<u8>, Defragmented) {
 
 // A small reader of classic files.
 
-fn top(file: &[u8]) -> Vec<([u8; 4], &[u8])> {
+pub(crate) fn top(file: &[u8]) -> Vec<([u8; 4], &[u8])> {
     children(file)
         .unwrap()
         .into_iter()
@@ -125,7 +125,7 @@ fn top(file: &[u8]) -> Vec<([u8; 4], &[u8])> {
         .collect()
 }
 
-fn one(data: &[u8], kind: [u8; 4]) -> &[u8] {
+pub(crate) fn one(data: &[u8], kind: [u8; 4]) -> &[u8] {
     children(data)
         .unwrap()
         .into_iter()
@@ -156,20 +156,20 @@ fn header_times(payload: &[u8]) -> (u32, u64) {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct ReadTrack {
-    tkhd_duration: u64,
-    edits: Vec<(u64, i64)>,
-    timescale: u32,
-    media_duration: u64,
-    stsd: Vec<u8>,
+pub(crate) struct ReadTrack {
+    pub(crate) tkhd_duration: u64,
+    pub(crate) edits: Vec<(u64, i64)>,
+    pub(crate) timescale: u32,
+    pub(crate) media_duration: u64,
+    pub(crate) stsd: Vec<u8>,
     /// (bytes, duration, composition offset, sync).
-    samples: Vec<(Vec<u8>, u32, i32, bool)>,
+    pub(crate) samples: Vec<(Vec<u8>, u32, i32, bool)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct ReadFile {
-    movie: (u32, u64),
-    tracks: Vec<ReadTrack>,
+pub(crate) struct ReadFile {
+    pub(crate) movie: (u32, u64),
+    pub(crate) tracks: Vec<ReadTrack>,
 }
 
 fn runs(table: Option<&[u8]>) -> Vec<(u32, u32)> {
@@ -210,7 +210,7 @@ fn read_edits(trak: &[u8]) -> Vec<(u64, i64)> {
     })
 }
 
-fn read(file: &[u8]) -> ReadFile {
+pub(crate) fn read(file: &[u8]) -> ReadFile {
     let boxes = top(file);
     assert!(
         boxes.iter().all(|(kind, _)| kind != b"moof"),

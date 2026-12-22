@@ -9,14 +9,21 @@
 //! what was written, for tests and diagnostics, not a demuxer: block
 //! payloads are given as ranges of the input, and laced blocks are
 //! refused.
+//!
+//! [`scan_matroska_reader`] reads the same from a file without loading
+//! it: it reads the header elements and each cluster, or each child of a
+//! cluster of unknown size, and never more than the largest element it
+//! is given.
 
+use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
 
 use crate::ebml::{
-    AUDIO, BIT_DEPTH, CHANNELS, CLUSTER, CODEC_DELAY, CODEC_ID, CODEC_PRIVATE, CUES, DOC_TYPE,
-    DURATION, EBML, FLAG_DEFAULT, INFO, LANGUAGE, NAME, SAMPLING_FREQUENCY, SEEK_HEAD,
+    AUDIO, BIT_DEPTH, CHANNELS, CLUSTER, CODEC_DELAY, CODEC_ID, CODEC_PRIVATE, COLOUR, CUES,
+    DEFAULT_DURATION, DOC_TYPE, DURATION, EBML, FLAG_DEFAULT, INFO, LANGUAGE, MATRIX_COEFFICIENTS,
+    NAME, PIXEL_HEIGHT, PIXEL_WIDTH, PRIMARIES, RANGE, SAMPLING_FREQUENCY, SEEK_HEAD,
     SEEK_PRE_ROLL, SEGMENT, SIMPLE_BLOCK, TIMESTAMP, TIMESTAMP_SCALE, TRACKS, TRACK_ENTRY,
-    TRACK_NUMBER, TRACK_TYPE,
+    TRACK_NUMBER, TRACK_TYPE, TRANSFER_CHARACTERISTICS, VIDEO,
 };
 use crate::scan::ScanError;
 
@@ -91,6 +98,28 @@ pub struct MatroskaTrack {
     pub channels: Option<u64>,
     /// `BitDepth` of an audio track.
     pub bit_depth: Option<u64>,
+    /// `DefaultDuration` in nanoseconds, when present.
+    pub default_duration_ns: Option<u64>,
+    /// `PixelWidth` of a video track.
+    pub pixel_width: Option<u64>,
+    /// `PixelHeight` of a video track.
+    pub pixel_height: Option<u64>,
+    /// The `Colour` of a video track as H.273 codes, when present.
+    pub colour: Option<MatroskaColour>,
+}
+
+/// A video track's `Colour`: H.273 codes, and the range (1 broadcast,
+/// 2 full). Each is `None` when absent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MatroskaColour {
+    /// `MatrixCoefficients`.
+    pub matrix: Option<u64>,
+    /// `Range`.
+    pub range: Option<u64>,
+    /// `TransferCharacteristics`.
+    pub transfer: Option<u64>,
+    /// `Primaries`.
+    pub primaries: Option<u64>,
 }
 
 /// One block.
@@ -227,6 +256,17 @@ fn track_entry(data: &[u8]) -> Result<MatroskaTrack, ScanError> {
             FLAG_DEFAULT => track.default = unsigned(value)? != 0,
             NAME => track.name = Some(text(value)),
             LANGUAGE => track.language = Some(text(value)),
+            DEFAULT_DURATION => track.default_duration_ns = Some(unsigned(value)?),
+            VIDEO => {
+                for (id, value) in children(value)? {
+                    match id {
+                        PIXEL_WIDTH => track.pixel_width = Some(unsigned(value)?),
+                        PIXEL_HEIGHT => track.pixel_height = Some(unsigned(value)?),
+                        COLOUR => track.colour = Some(colour(value)?),
+                        _ => {}
+                    }
+                }
+            }
             AUDIO => {
                 for (id, value) in children(value)? {
                     match id {
@@ -241,6 +281,20 @@ fn track_entry(data: &[u8]) -> Result<MatroskaTrack, ScanError> {
         }
     }
     Ok(track)
+}
+
+fn colour(data: &[u8]) -> Result<MatroskaColour, ScanError> {
+    let mut colour = MatroskaColour::default();
+    for (id, value) in children(data)? {
+        match id {
+            MATRIX_COEFFICIENTS => colour.matrix = Some(unsigned(value)?),
+            RANGE => colour.range = Some(unsigned(value)?),
+            TRANSFER_CHARACTERISTICS => colour.transfer = Some(unsigned(value)?),
+            PRIMARIES => colour.primaries = Some(unsigned(value)?),
+            _ => {}
+        }
+    }
+    Ok(colour)
 }
 
 /// A block's track, time offset and flags, and where its payload starts
@@ -351,6 +405,164 @@ pub fn scan_matroska(data: &[u8]) -> Result<MatroskaScan, ScanError> {
             &data[element.data_at..stop],
             element.data_at,
         )?;
+        at = stop;
+        scan.readable_len = at;
+    }
+    Ok(scan)
+}
+
+/// Why [`scan_matroska_reader`] stopped.
+#[derive(Debug)]
+pub enum MatroskaReadError {
+    /// Reading failed.
+    Io(io::Error),
+    /// The file is not Matroska, or an element read is malformed.
+    Scan(ScanError),
+    /// An element to read is longer than the limit given.
+    TooLarge,
+}
+
+impl std::fmt::Display for MatroskaReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(error) => write!(f, "reading failed ({})", error.kind()),
+            Self::Scan(error) => write!(f, "{error}"),
+            Self::TooLarge => f.write_str("an element is too large to read"),
+        }
+    }
+}
+
+impl std::error::Error for MatroskaReadError {}
+
+impl From<io::Error> for MatroskaReadError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<ScanError> for MatroskaReadError {
+    fn from(error: ScanError) -> Self {
+        Self::Scan(error)
+    }
+}
+
+/// The header of the element at `at`, read from `input`; `None` when the
+/// file ends (at `limit`) inside it. Its data position is absolute.
+fn read_header<R: Read + Seek>(
+    input: &mut R,
+    at: u64,
+    limit: u64,
+) -> Result<Option<Header>, MatroskaReadError> {
+    // An ID of 4 bytes and a size of 8 at most.
+    let len = usize::try_from(limit.saturating_sub(at).min(12)).unwrap_or(12);
+    let mut bytes = [0; 12];
+    input.seek(SeekFrom::Start(at))?;
+    input.read_exact(&mut bytes[..len])?;
+    let Some(found) = header(&bytes[..len], 0)? else {
+        return Ok(None);
+    };
+    let at = usize::try_from(at).map_err(|_| MatroskaReadError::TooLarge)?;
+    Ok(Some(Header {
+        data_at: at + found.data_at,
+        ..found
+    }))
+}
+
+/// The data of `element`, which ends at `end`.
+fn read_data<R: Read + Seek>(
+    input: &mut R,
+    element: &Header,
+    end: usize,
+    max: u64,
+) -> Result<Vec<u8>, MatroskaReadError> {
+    let len = end - element.data_at;
+    if len as u64 > max {
+        return Err(MatroskaReadError::TooLarge);
+    }
+    let mut data = vec![0; len];
+    input.seek(SeekFrom::Start(element.data_at as u64))?;
+    input.read_exact(&mut data)?;
+    Ok(data)
+}
+
+/// [`scan_matroska`] on a file read through `input`, without loading it:
+/// the header elements and every cluster are read one at a time, block
+/// payloads are given as ranges of the file, and `Cues`, `Tags` and other
+/// elements are skipped unread. No element longer than `max_element`
+/// bytes is read.
+///
+/// # Errors
+///
+/// [`MatroskaReadError::Scan`] as [`scan_matroska`] says,
+/// [`MatroskaReadError::TooLarge`] for an element to read past
+/// `max_element`, or a read error.
+pub fn scan_matroska_reader<R: Read + Seek>(
+    input: &mut R,
+    max_element: u64,
+) -> Result<MatroskaScan, MatroskaReadError> {
+    let file_len = input.seek(SeekFrom::End(0))?;
+    let limit = usize::try_from(file_len).map_err(|_| MatroskaReadError::TooLarge)?;
+    let ebml = read_header(input, 0, file_len)?
+        .filter(|ebml| ebml.id == EBML)
+        .ok_or_else(|| malformed("no EBML header"))?;
+    let ebml_end = element_end(&ebml, limit).ok_or_else(|| malformed("EBML header cut short"))?;
+    let mut scan = MatroskaScan {
+        timestamp_scale_ns: 1_000_000,
+        ..MatroskaScan::default()
+    };
+    for (id, value) in children(&read_data(input, &ebml, ebml_end, max_element)?)? {
+        if id == DOC_TYPE {
+            scan.doc_type = text(value);
+        }
+    }
+    let segment = read_header(input, ebml_end as u64, file_len)?
+        .filter(|segment| segment.id == SEGMENT)
+        .ok_or_else(|| malformed("no Segment after the EBML header"))?;
+    let end = segment
+        .size
+        .and_then(|size| usize::try_from(size).ok())
+        .map_or(limit, |size| {
+            segment.data_at.saturating_add(size).min(limit)
+        });
+    let mut at = segment.data_at;
+    let mut open_cluster: Option<i64> = None;
+    scan.readable_len = at;
+    while at < end {
+        let Some(element) = read_header(input, at as u64, end as u64)? else {
+            break;
+        };
+        if let Some(cluster_time) = open_cluster {
+            if is_level_1(element.id) {
+                open_cluster = None;
+            } else {
+                let Some(child_end) = element_end(&element, end) else {
+                    break;
+                };
+                let time = if matches!(element.id, TIMESTAMP | SIMPLE_BLOCK | BLOCK_GROUP) {
+                    let value = read_data(input, &element, child_end, max_element)?;
+                    cluster_child(&mut scan, element.id, &value, element.data_at, cluster_time)?
+                } else {
+                    cluster_time
+                };
+                open_cluster = Some(time);
+                at = child_end;
+                scan.readable_len = at;
+                continue;
+            }
+        }
+        if element.id == CLUSTER && element.size.is_none() {
+            open_cluster = Some(0);
+            at = element.data_at;
+            scan.readable_len = at;
+            continue;
+        }
+        let Some(stop) = element_end(&element, end) else {
+            break;
+        };
+        if matches!(element.id, INFO | TRACKS | CLUSTER) {
+            let value = read_data(input, &element, stop, max_element)?;
+            level_1(&mut scan, element.id, &value, element.data_at)?;
+        }
         at = stop;
         scan.readable_len = at;
     }

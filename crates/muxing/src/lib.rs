@@ -9,8 +9,8 @@
 //! Matroska and WebM, whose complete clusters stay readable when writing
 //! stops (ADR-0070), with FLAC and PCM audio in Matroska (ADR-0098);
 //! [`scan_matroska`] reads such a file back. [`FileRemuxer`] copies a
-//! finished fragmented MP4 recording into a classic MP4 with its `moov`
-//! first, without decoding (`TASK.md` 8.7).
+//! finished fragmented MP4, Matroska or WebM recording into a classic MP4
+//! with its `moov` first, without decoding (`TASK.md` 8.7).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -43,8 +43,13 @@ pub use classic::{ClassicFlavor, ClassicMp4Writer};
 pub use fmp4::Fmp4Writer;
 pub use fmp4_multitrack::{Fmp4MultitrackWriter, MAX_TRACKS};
 pub use matroska::{MatroskaFlavor, MatroskaWriter};
-pub use matroska_scan::{scan_matroska, MatroskaBlock, MatroskaScan, MatroskaTrack};
-pub use remux::{plan_defragment, write_defragmented, DefragmentError, Defragmented};
+pub use matroska_scan::{
+    scan_matroska, scan_matroska_reader, MatroskaBlock, MatroskaColour, MatroskaReadError,
+    MatroskaScan, MatroskaTrack,
+};
+pub use remux::{
+    plan_defragment, plan_matroska_remux, write_defragmented, DefragmentError, Defragmented,
+};
 pub use remux_file::FileRemuxer;
 pub use scan::{scan_fragmented_mp4, FragmentScan, ScanError};
 
