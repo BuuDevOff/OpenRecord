@@ -6,6 +6,9 @@
 //! - Apply the settings import or reset scheduled in Settings > Advanced
 //!   before any store opens, and hand the Settings backup section the
 //!   archive over the settings folder (ADR-0159, [`settings_backup`]).
+//! - Wire platform sign-in for the saved destinations, set up in
+//!   `oauth-providers.json`, with the refresh tokens beside the stream
+//!   keys in the credential store (ADR-0189, ADR-0253, [`accounts`]).
 //! - Wire the persistent destination list and the operating system's
 //!   credential store (ADR-0014), the preferences file and the workspace
 //!   layout file (ADR-0041).
@@ -96,6 +99,7 @@
 // lines then go nowhere; a debug build keeps the console.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod accounts;
 mod media;
 mod plugins;
 mod preview;
@@ -755,7 +759,8 @@ fn with_persistent_destinations(services: UiServices) -> (UiServices, bool) {
                 persistence: Persistence::Saved,
                 ..services
             };
-            (services, true)
+            // Sign-in keeps its tokens beside the stream keys (ADR-0253).
+            (accounts::with_accounts(services, &dir), true)
         }
         Err(error) => {
             warn!(%error, "destinations and stream keys are kept in memory for this session");
