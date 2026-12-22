@@ -215,6 +215,13 @@ impl SettingsView {
     ) -> Div {
         let language = locale::language(cx);
         let enabled = can_scan(&self.recovery.scan, status);
+        // What the line under the title says already is not said again.
+        let line = Some(scan_line(&self.recovery.scan, status, language))
+            .filter(|line| {
+                super::service_notice::current(SettingsCategory::Recovery, cx).as_ref()
+                    != Some(line)
+            })
+            .unwrap_or_default();
         let focus = self.focus.get("recovery-scan", 0, cx);
         let port = Arc::clone(&services.recovery);
         let scan_now = self
@@ -252,7 +259,7 @@ impl SettingsView {
                     .min_w(px(200.0))
                     .text_size(px(font_size::BODY))
                     .text_color(palette.text_muted)
-                    .child(scan_line(&self.recovery.scan, status, language)),
+                    .child(line),
             )
     }
 
