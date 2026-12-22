@@ -13,8 +13,74 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Open Record follows the Windows high contrast setting: each theme
+  becomes opaque, without lights or glow, with stronger text and
+  outlines, and goes back when the setting is turned off.
+- Settings > Appearance > Display has an Interface scale from 80 to
+  150 % and a Motion choice (System, Full or Reduced), where System
+  follows the Windows animation setting. At a scale other than 100 % the
+  preview canvases are not yet drawn at the right size.
+- Most Settings pages, the stream summary beside Go Live, the channel
+  statuses, the Go Live and Record controls, the routing matrix, the
+  audio modes, the mixer and the patchbay are in French when French is
+  chosen.
+- Settings > Hotkeys changes the Production tab's shortcuts: Change
+  records the next keys pressed, keys used by another shortcut are
+  refused with its name, and Reset puts the default back.
+- The transport bar's readout marks a figure that runs high with an
+  amber or red line, gives each figure a tooltip, and shows the free
+  space while recording.
+- The routing matrix and the mixer follow changes made in other views at
+  once. The matrix mutes the crosspoint under the cursor (M) and names a
+  monitoring bus that feeds a track, the stream or a channel.
+- Each mixer strip shows its sends to Aux buses with a Pre/Post button,
+  a level and a mute, a line with its send count and whether the monitor
+  hears it, and a name button to rename it and set its colour.
+- Inputs and processors can have a colour, and tracks can be renamed
+  from the routing matrix; recordings name their tracks after them.
+- Settings > Audio chooses each track's layout (Mono, Stereo, 5.1 or
+  7.1) and says beside the track when a recording could not start with
+  it.
+- The patchbay moves a link before or after the fader (P) and aligns or
+  spreads the selected boxes.
+- Export stems in the Library writes each audio track of a finished
+  recording as a WAV file named after its track, in a folder beside the
+  recording.
+- Go Live sends the VOD track to Twitch as a second audio track
+  (Enhanced RTMP) when the routing has one; not yet tried against
+  Twitch.
+- Settings > Recording chooses which tracks a recording keeps; the
+  Mobile canvas and both canvases are refused for now. File names can
+  carry the scene on air.
+- With NVENC, Record and Go Live compose the scene at the size and frame
+  rate of the first canvas of Settings > Video, and draw text sources,
+  folder slideshows and each layer's blend mode and filters; image masks
+  are not drawn yet.
+- In studio mode the Program shows beside the Preview, with fades and
+  wipes mixed, and with NVENC Record and Go Live show the PC Program;
+  there, fades and wipes are a cut.
+- The preview draws each layer's filters.
+- The source tree marks a source that waits, is lost or is not shown,
+  with the reason in a tooltip and at the top of its menu.
+- A window source finds its window again after that program restarts,
+  by the program and the window's title.
+- The virtual camera shows the program while an application watches it,
+  and stops when Open Record quits.
+- Settings > Advanced > System reports this computer's graphics, capture
+  and encoder support.
+- A video device source's menu lists the cameras and capture cards
+  found through Media Foundation; no camera is opened yet.
+- Settings > Destinations checks a stream profile against the encoders
+  this computer has, and has a Title section for Twitch, YouTube and
+  Kick; the title is saved but not sent yet.
+- The scenes file moves to format 8 (a display's region, video file
+  sources), the audio routing file to format 8 (colours), the
+  preferences file to formats 12, 13 and 15 (display settings, changed
+  shortcuts, the tracks a recording keeps) and the destinations file to
+  format 3 when a destination has a title. Earlier builds refuse these
+  files as newer.
 - Settings > General has a Language choice (System, English or Français),
-  applied at once to every window, and Settings > Recording is in French
+  applied at once to every window, and most of Settings is in French
   when French is chosen; System follows the display languages Windows
   prefers. The choice is not kept after a restart yet.
 - Settings > Audio changes the recorded tracks: a Record switch for each
@@ -47,11 +113,13 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   rename, remove, import and export scene collections. At the first
   start the old `scenes.json` is copied into the new `scene-collections`
   folder and left in place.
-- Text sources are drawn in the preview with the system fonts; the
-  item's menu sets the text, its alignment, size, colour and an outline.
+- Text sources are drawn with the system fonts in the preview and, with
+  NVENC, in Record and Go Live; the item's menu sets the text, its
+  alignment, size, colour and an outline.
 - Slideshow sources show a list of images or a folder's images, with a
-  duration per image, cut or fade, loop or stop, and shuffle. A folder
-  slideshow is not read yet.
+  duration per image, cut or fade, loop or stop, and shuffle. The
+  preview does not read a folder slideshow yet; Record and Go Live with
+  NVENC do.
 - The PC canvas has a rotation knob above a selected item (Shift turns
   in 15 degree steps), action-safe and title-safe areas that items snap
   to while shown, and menus by right click, Shift+F10 or the Menu key.
@@ -67,7 +135,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   for another codec fails alone; the canvas, frame rate and audio
   choices are kept but not applied yet.
 - Settings > Recording has a File splitting section, by minutes or by
-  size; Record does not split files yet.
+  size, and Record splits its files there, each part with its recovery
+  journal.
 - Go Live gives each destination the mix the audio routing selects for
   it, each mix encoded once. No screen chooses a destination's mix yet.
 - The summary beside Go Live tells screen readers how many frames the
@@ -95,9 +164,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 - The Production tab has a studio mode row above the preview: a switch,
   a choice of canvas (both, PC or Mobile), each canvas's Preview and
-  Program, Swap and Transition, with Ctrl+Shift+S, T, X and K. In this
-  build the preview, recordings and streams still show the scene picked
-  last, which in studio mode is the Preview.
+  Program, Swap and Transition, with Ctrl+Shift+S, T, X and K. The stage
+  preview shows the Preview; with NVENC, recordings and streams show the
+  PC Program.
 - The Channels panel says when a channel is congested and how many
   frames it dropped, and the Go Live summary turns amber while a live
   channel is congested.
@@ -124,7 +193,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   recording. They have no controls yet.
 - Settings > Appearance > Display has a Preview quality choice: Full,
   Balanced or Low draws the preview at full, three-quarter or half size.
-  The choice is not kept after a restart yet.
+  The choice is kept in the preferences.
 - The transport bar shows how long the stream has been on air beside
   Go Live, kept through reconnections; the stream summary reads its
   state and bitrate.
@@ -249,8 +318,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   Ctrl+Shift+F (Cmd+Shift+F on macOS), Esc to come back. The layout is
   kept in `workspace.json` (format version 2; version 1 still reads).
   Settings > Appearance > Display offers Default, Focus on the preview
-  and Large mixer, and Motion, Full or Reduced. Checked with headless
-  GPUI tests on Windows 11, not yet looked at on screen.
+  and Large mixer, and Motion (System, Full or Reduced). Checked with
+  headless GPUI tests on Windows 11, not yet looked at on screen.
 - Glass controls v2: design tokens (type scale, control heights, icon
   sizes, elevation, glow, springs), violet and graphite buttons, switch,
   slider and segmented control with specular edges, 28 shared icons, one
@@ -365,8 +434,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   local date and time. NVENC H.264 at 1920×1080 when an NVIDIA GPU
   offers it, otherwise software AV1 at 640×360. The button shows the
   time recorded; the status line shows the file's name or why it
-  failed. Not available on macOS and Linux yet; no pause, splitting or
-  scene recording.
+  failed. Not available on macOS and Linux yet.
 - Progress treemap of `TASK.md` in `docs/progress/treemap.svg`, shown in
   the README: one tile per section, sized by its checklist items
   (sub-items included) and coloured by the share checked.
@@ -652,6 +720,21 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- A recording with NVENC whose write found the disk full kept the
+  256 MiB reserve; like the software encoder's, it now gives the reserve
+  back, finishes the file and stops.
+- Record into WebM with AAC sound failed only once the recording ran; it
+  is now refused by name before it starts.
+- Quitting while a finished recording was being converted to MP4 could
+  leave a partial file; the conversion is now cancelled at exit.
+- Settings > Audio went stale after an undo in the routing matrix or a
+  change in the patchbay; it now follows them.
+- A held link gain key in the patchbay made one undo step per repeat,
+  and a held key in one routing view and a drag in another could merge
+  into one undo step; each gesture is now one step of its own.
+- Patchbay links stayed lit at their last level after the audio engine
+  stopped rendering a node; like the meters, they now go out after half
+  a second.
 - Below about 35 % window opacity, panels let too much of the desktop
   through for their text to stay readable; they now thicken up to 87 %
   and faint text moves toward the muted colour, so every panel colour
