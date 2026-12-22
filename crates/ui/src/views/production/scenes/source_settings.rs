@@ -29,6 +29,7 @@ use super::menus::{
     entry, entry_unless, first_available, hinted, Arrangement, Command, MenuKind, MenuLine,
 };
 use super::{Pane, ScenesRail};
+use crate::locale::{current, text, Key};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
 use crate::views::production::arrange;
@@ -212,6 +213,11 @@ pub(super) fn settings_lines(
         }
         SourceKind::VideoFile(video) => {
             lines.extend(super::video_file_settings::video_file_lines(id, video));
+        }
+        SourceKind::ChatWidget(_) => {
+            lines.push(MenuLine::Caption(
+                text(Key::ChatWidgetSettingsSaved, current()).to_owned(),
+            ));
         }
         SourceKind::VideoDevice { device, mode } => {
             lines.extend(device_lines(

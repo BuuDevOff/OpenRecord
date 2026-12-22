@@ -8,19 +8,21 @@
 //! The kinds are data. Version 1 has six of them, each with a render path
 //! planned for the first compositor; other kinds are added with their
 //! render path and a schema version bump: the slideshow (ADR-0165) and
-//! the video file (ADR-0193) came that way, and game, browser, chat,
-//! alerts, media playlist, network, plugin and audio file are still to
-//! come.
+//! the video file (ADR-0193) and the chat widget (ADR-0232) came that
+//! way, and game, browser, alerts, media playlist, network, plugin and
+//! audio file are still to come.
 //! Kinds that capture something only name their target: the domain never
 //! opens a display, window, device or file.
 
 use crate::canvas::{FrameRate, Size};
 use crate::ids::SourceId;
 
+pub mod chat_widget;
 pub mod region;
 pub mod slideshow;
 pub mod video_file;
 
+pub use chat_widget::{ChatFont, ChatWidget, ChatWidgetFilter, ChatWidgetProblem};
 pub use region::{RegionProblem, SourceRegion};
 pub use slideshow::{SlideAt, SlideTransition, Slides, Slideshow, SlideshowEnd};
 pub use video_file::{Playhead, VideoFile};
@@ -98,6 +100,9 @@ pub enum SourceKind {
     Slideshow(Slideshow),
     /// A video file played on the canvas (ADR-0193).
     VideoFile(VideoFile),
+    /// The chat of the linked channels, drawn for the audience
+    /// (ADR-0232).
+    ChatWidget(ChatWidget),
 }
 
 /// The size and frame rate chosen for a video device source (ADR-0164).
@@ -134,6 +139,8 @@ pub enum SourceKindTag {
     Slideshow,
     /// [`SourceKind::VideoFile`].
     VideoFile,
+    /// [`SourceKind::ChatWidget`].
+    ChatWidget,
 }
 
 /// How the lines of a text source line up with each other.
@@ -190,7 +197,7 @@ pub const DEFAULT_TEXT_RGBA: u32 = 0xFF_FF_FF_FF;
 
 impl SourceKindTag {
     /// Every kind, in the order menus list them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Display,
         Self::Window,
         Self::VideoDevice,
@@ -199,6 +206,7 @@ impl SourceKindTag {
         Self::VideoFile,
         Self::Color,
         Self::Text,
+        Self::ChatWidget,
     ];
 
     /// Name of the kind for the user, also the default name of a new
@@ -214,6 +222,7 @@ impl SourceKindTag {
             Self::Text => "Text",
             Self::Slideshow => "Slideshow",
             Self::VideoFile => "Video file",
+            Self::ChatWidget => "Chat widget",
         }
     }
 
@@ -255,6 +264,7 @@ impl SourceKindTag {
             },
             Self::Slideshow => SourceKind::Slideshow(Slideshow::default()),
             Self::VideoFile => SourceKind::VideoFile(VideoFile::default()),
+            Self::ChatWidget => SourceKind::ChatWidget(ChatWidget::default()),
         }
     }
 }
@@ -272,6 +282,7 @@ impl SourceKind {
             Self::Text { .. } => SourceKindTag::Text,
             Self::Slideshow(_) => SourceKindTag::Slideshow,
             Self::VideoFile(_) => SourceKindTag::VideoFile,
+            Self::ChatWidget(_) => SourceKindTag::ChatWidget,
         }
     }
 
@@ -285,17 +296,19 @@ impl SourceKind {
             | Self::Color { .. }
             | Self::Text { .. }
             | Self::Slideshow(_)
-            | Self::VideoFile(_) => None,
+            | Self::VideoFile(_)
+            | Self::ChatWidget(_) => None,
         }
     }
 
     /// Size the source has without asking an adapter: only a colour source
-    /// knows its own size. Captures, images and text are sized by the
-    /// adapter that produces their pixels.
+    /// and a chat widget know their own size. Captures, images and text
+    /// are sized by the adapter that produces their pixels.
     #[must_use]
     pub const fn intrinsic_size(&self) -> Option<Size> {
         match self {
             Self::Color { size, .. } => Some(*size),
+            Self::ChatWidget(widget) => Some(widget.size),
             _ => None,
         }
     }
@@ -348,7 +361,8 @@ mod tests {
                 "Slideshow",
                 "Video file",
                 "Color",
-                "Text"
+                "Text",
+                "Chat widget"
             ]
         );
         for tag in SourceKindTag::ALL {

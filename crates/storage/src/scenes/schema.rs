@@ -1,10 +1,11 @@
-//! On-disk format of the scene collection, version 8 (ADR-0026,
-//! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193).
+//! On-disk format of the scene collection, version 9 (ADR-0026,
+//! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193,
+//! ADR-0232).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 8,
+//!   "version": 9,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -53,8 +54,14 @@
 //!   "files": [paths] }` or `{ "type": "folder", "folder": path }`,
 //!   `slide_ms`, `transition` either `{ "type": "cut" }` or `{ "type":
 //!   "fade", "ms" }`, `end` one of `loop` and `stop`, `shuffle`), and
-//!   `video_file` (`file`, `looping`, `restart_on_activate`, `paused`). A
-//!   capture target is `{ "key", "label" }`; colours are `"#rrggbbaa"`.
+//!   `video_file` (`file`, `looping`, `restart_on_activate`, `paused`), and
+//!   `chat_widget` (`width`, `height`, `font` one of `sans`, `serif` and
+//!   `monospace`, `font_px`, `text_rgba`, `author_colors`,
+//!   `background_rgba`, `opacity_percent`, `spacing_px`, `padding_px`,
+//!   `badges`, `lifetime_secs` `null` or seconds, `max_messages`,
+//!   `platforms` a list of platform identifiers, `links` one of `any`,
+//!   `only_links` and `no_links`). A capture target is `{ "key", "label"
+//!   }`; colours are `"#rrggbbaa"`.
 //!   Every source has a `region`: `null`, or for a display source the
 //!   part of the display it keeps, `{ "x", "y", "width", "height" }` in
 //!   the display's pixels, on even pixels (ADR-0196).
@@ -93,21 +100,25 @@
 //! `mode`, and its step gives them `null`, Automatic; version 6 sources
 //! had no `region`, and its step gives every source `null`, the whole
 //! display; version 7 had no video file kind, so its step changes
-//! nothing (ADR-0193). The types keep the suffix of the version that
+//! nothing (ADR-0193), nor does version 8's, which had no chat widget
+//! kind (ADR-0232). The types keep the suffix of the version that
 //! introduced them. They are private so that
 //! the domain stays free of serde.
 
 use openrecord_application::ports::scenes::SceneDocument;
 use openrecord_domain::canvas::{FrameRate, Size};
+use openrecord_domain::chat::LinkFilter;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
+use openrecord_domain::platform::PlatformId;
 use openrecord_domain::scene::{
     Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, DisabledFilters,
     ImageMask, ItemContent, MaskChannel, Scene, SceneCollection, SceneError, SceneItem,
     SourceFilter, Transform, Vec2,
 };
 use openrecord_domain::source::{
-    CaptureTarget, SlideTransition, Slides, Slideshow, SlideshowEnd, Source, SourceKind,
-    SourceRegion, TextAlign, TextOutline, VideoFile, VideoModeChoice,
+    CaptureTarget, ChatFont, ChatWidget, ChatWidgetFilter, SlideTransition, Slides, Slideshow,
+    SlideshowEnd, Source, SourceKind, SourceRegion, TextAlign, TextOutline, VideoFile,
+    VideoModeChoice,
 };
 use serde::{Deserialize, Serialize};
 
@@ -115,7 +126,7 @@ use serde::{Deserialize, Serialize};
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 8;
+pub(super) const VERSION: u64 = 9;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -137,7 +148,7 @@ pub(super) struct Migration {
 /// Every migration step, oldest first. There is none from version 0: a
 /// version 0 file is not valid.
 pub(super) const MIGRATIONS: &[Migration] = &[
-    V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8,
+    V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8, V8_TO_V9,
 ];
 
 /// Version 1 to 2: every item, group members included, gets the blend
@@ -316,6 +327,19 @@ fn v7_to_v8(_: &mut serde_json::Value) -> Result<(), ()> {
     Ok(())
 }
 
+/// Version 8 to 9: nothing to change, since version 8 had no chat widget
+/// source (ADR-0232).
+pub(super) const V8_TO_V9: Migration = Migration {
+    from: 8,
+    apply: v8_to_v9,
+};
+
+// The signature every step shares.
+#[allow(clippy::unnecessary_wraps)]
+fn v8_to_v9(_: &mut serde_json::Value) -> Result<(), ()> {
+    Ok(())
+}
+
 /// A valid file.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Decoded {
@@ -434,6 +458,112 @@ enum KindV1 {
         restart_on_activate: bool,
         paused: bool,
     },
+    /// Since version 9.
+    ChatWidget(ChatWidgetV9),
+}
+
+/// The settings of a chat widget (ADR-0232).
+#[derive(Serialize, Deserialize)]
+struct ChatWidgetV9 {
+    width: u32,
+    height: u32,
+    font: ChatFontV9,
+    font_px: u32,
+    text_rgba: String,
+    author_colors: bool,
+    background_rgba: String,
+    opacity_percent: u8,
+    spacing_px: u32,
+    padding_px: u32,
+    badges: bool,
+    lifetime_secs: Option<u32>,
+    max_messages: u32,
+    platforms: Vec<String>,
+    links: LinksV9,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ChatFontV9 {
+    Sans,
+    Serif,
+    Monospace,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LinksV9 {
+    Any,
+    OnlyLinks,
+    NoLinks,
+}
+
+impl From<&ChatWidget> for ChatWidgetV9 {
+    fn from(widget: &ChatWidget) -> Self {
+        Self {
+            width: widget.size.width,
+            height: widget.size.height,
+            font: match widget.font {
+                ChatFont::Sans => ChatFontV9::Sans,
+                ChatFont::Serif => ChatFontV9::Serif,
+                ChatFont::Monospace => ChatFontV9::Monospace,
+            },
+            font_px: widget.font_px,
+            text_rgba: format_rgba(widget.text_rgba),
+            author_colors: widget.author_colors,
+            background_rgba: format_rgba(widget.background_rgba),
+            opacity_percent: widget.opacity_percent,
+            spacing_px: widget.spacing_px,
+            padding_px: widget.padding_px,
+            badges: widget.badges,
+            lifetime_secs: widget.lifetime_secs,
+            max_messages: widget.max_messages,
+            platforms: widget
+                .filter
+                .platforms
+                .iter()
+                .map(|platform| platform.as_str().to_owned())
+                .collect(),
+            links: match widget.filter.links {
+                LinkFilter::Any => LinksV9::Any,
+                LinkFilter::OnlyLinks => LinksV9::OnlyLinks,
+                LinkFilter::NoLinks => LinksV9::NoLinks,
+            },
+        }
+    }
+}
+
+impl ChatWidgetV9 {
+    /// The widget; its ranges are checked with the rest of the
+    /// collection.
+    fn into_widget(self) -> Result<ChatWidget, DecodeError> {
+        Ok(ChatWidget {
+            size: Size::new(self.width, self.height),
+            font: match self.font {
+                ChatFontV9::Sans => ChatFont::Sans,
+                ChatFontV9::Serif => ChatFont::Serif,
+                ChatFontV9::Monospace => ChatFont::Monospace,
+            },
+            font_px: self.font_px,
+            text_rgba: parse_rgba(&self.text_rgba)?,
+            author_colors: self.author_colors,
+            background_rgba: parse_rgba(&self.background_rgba)?,
+            opacity_percent: self.opacity_percent,
+            spacing_px: self.spacing_px,
+            padding_px: self.padding_px,
+            badges: self.badges,
+            lifetime_secs: self.lifetime_secs,
+            max_messages: self.max_messages,
+            filter: ChatWidgetFilter {
+                platforms: self.platforms.into_iter().map(PlatformId::new).collect(),
+                links: match self.links {
+                    LinksV9::Any => LinkFilter::Any,
+                    LinksV9::OnlyLinks => LinkFilter::OnlyLinks,
+                    LinksV9::NoLinks => LinkFilter::NoLinks,
+                },
+            },
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -811,6 +941,7 @@ impl From<&SourceKind> for KindV1 {
                 restart_on_activate: video.restart_on_activate,
                 paused: video.paused,
             },
+            SourceKind::ChatWidget(widget) => Self::ChatWidget(ChatWidgetV9::from(widget)),
         }
     }
 }
@@ -1088,6 +1219,7 @@ impl SourceV1 {
                 restart_on_activate,
                 paused,
             }),
+            KindV1::ChatWidget(widget) => SourceKind::ChatWidget(widget.into_widget()?),
         };
         let mut source = Source::new(SourceId::from_raw(self.id), self.name, kind);
         source.region = self
@@ -1274,6 +1406,8 @@ fn parse_rgba(text: &str) -> Result<u32, DecodeError> {
         .ok_or(DecodeError::Invalid(None))
 }
 
+#[cfg(test)]
+mod chat_widget_tests;
 #[cfg(test)]
 mod effects_tests;
 #[cfg(test)]

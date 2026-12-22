@@ -138,8 +138,8 @@ mod tests {
             ),
             (
                 "newer",
-                small_file(|v| v["version"] = json!(9)),
-                "adapter failure: the scene file was written by a newer Open Record (format version 9; this build reads version 8)",
+                small_file(|v| v["version"] = json!(10)),
+                "adapter failure: the scene file was written by a newer Open Record (format version 10; this build reads version 9)",
             ),
             (
                 "a cycle",

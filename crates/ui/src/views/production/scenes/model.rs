@@ -13,7 +13,7 @@ use openrecord_domain::scene::limits::{MAX_NAME_CHARS, MAX_NESTING_DEPTH};
 use openrecord_domain::scene::{
     ItemContent, ItemLocation, NameProblem, Scene, SceneCollection, SceneError, SceneItem,
 };
-use openrecord_domain::source::{Slides, SourceKind, SourceKindTag};
+use openrecord_domain::source::{ChatWidget, Slides, SourceKind, SourceKindTag};
 
 use crate::locale::{current, fill, text, Key, Language};
 use crate::services::ScenePersistence;
@@ -38,6 +38,7 @@ pub fn kind_label(tag: SourceKindTag) -> &'static str {
         SourceKindTag::Text => Key::SourceKindText,
         SourceKindTag::Slideshow => Key::SourceKindSlideshow,
         SourceKindTag::VideoFile => Key::SourceKindVideoFile,
+        SourceKindTag::ChatWidget => Key::SourceKindChatWidget,
     };
     text(key, current())
 }
@@ -271,7 +272,9 @@ pub fn source_caption(kind: &SourceKind) -> String {
         SourceKind::Image { file } => file
             .as_deref()
             .map_or_else(not_chosen, |file| file_name(file).to_owned()),
-        SourceKind::Color { size, .. } => format!("{}×{}", size.width, size.height),
+        SourceKind::Color { size, .. } | SourceKind::ChatWidget(ChatWidget { size, .. }) => {
+            format!("{}×{}", size.width, size.height)
+        }
         SourceKind::Text { text, .. } => {
             let first = text.lines().next().unwrap_or_default().trim();
             if first.is_empty() {

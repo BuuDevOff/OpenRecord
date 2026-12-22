@@ -15,7 +15,8 @@ use crate::canvas::Size;
 use crate::errors::DomainError;
 use crate::ids::{SceneId, SceneItemId, SourceId};
 use crate::source::{
-    CaptureTarget, Slides, Slideshow, Source, SourceKind, SourceRegion, VideoModeChoice,
+    CaptureTarget, ChatWidgetProblem, Slides, Slideshow, Source, SourceKind, SourceRegion,
+    VideoModeChoice,
 };
 
 use super::effects::{BlendMode, ChromaKey, ColorCorrection, EffectProblem, SourceFilter};
@@ -127,6 +128,8 @@ pub enum SourceProblem {
     Region,
     /// A source other than a display has a region (ADR-0196).
     RegionNotDisplay,
+    /// A chat widget setting is out of range (ADR-0232).
+    ChatWidget(ChatWidgetProblem),
 }
 
 impl fmt::Display for SourceProblem {
@@ -157,6 +160,27 @@ impl fmt::Display for SourceProblem {
             }
             Self::Region => "the display region is empty, not on even pixels or past 16384 pixels",
             Self::RegionNotDisplay => "only a display source can keep a region",
+            Self::ChatWidget(problem) => match problem {
+                ChatWidgetProblem::Size => {
+                    "the chat widget is not between 1 and 4096 pixels on each side"
+                }
+                ChatWidgetProblem::FontSize => {
+                    "the chat widget's font size is not between 8 and 128 pixels"
+                }
+                ChatWidgetProblem::Opacity => "the chat widget's opacity is above 100 %",
+                ChatWidgetProblem::Spacing => {
+                    "the chat widget's spacing is above 128 pixels or its padding above 256"
+                }
+                ChatWidgetProblem::Lifetime => {
+                    "the chat widget's message lifetime is not between 1 second and an hour"
+                }
+                ChatWidgetProblem::MessageCount => {
+                    "the chat widget does not draw between 1 and 100 messages"
+                }
+                ChatWidgetProblem::Platforms => {
+                    "the chat widget's filter lists more than 64 platforms or a malformed one"
+                }
+            },
         })
     }
 }
@@ -439,6 +463,9 @@ pub(crate) fn source_kind(kind: &SourceKind) -> Result<(), SceneError> {
         SourceKind::Image { file } => file.as_deref().map_or(Ok(()), image_path),
         SourceKind::Slideshow(show) => slideshow(show),
         SourceKind::VideoFile(video) => video.file.as_deref().map_or(Ok(()), image_path),
+        SourceKind::ChatWidget(widget) => widget
+            .problem()
+            .map_or(Ok(()), |problem| Err(SourceProblem::ChatWidget(problem))),
         SourceKind::Color { size, .. } => {
             if size_in_range(*size) {
                 Ok(())
