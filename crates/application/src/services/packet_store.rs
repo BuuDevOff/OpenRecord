@@ -14,7 +14,10 @@
 //! **Epochs.** [`StoreWriter::begin_epoch`] opens an epoch: one encoder
 //! session and its tracks (codec configuration, frame rate). Every record
 //! carries the epoch it was written in; [`PacketStore::epoch_tracks`]
-//! gives an epoch's tracks while records of it may still be held.
+//! gives the tracks of the last [`StoreSettings::max_epochs`] epochs. An
+//! older epoch's tracks are forgotten even if records of it are still
+//! held: a reader that finds no tracks for an epoch treats its records
+//! as unusable.
 //!
 //! **Keyframe index.** Each video keyframe gets an entry (epoch, capture
 //! time, position, pts, dts) in a bounded index, so a cursor can seek the
@@ -352,6 +355,11 @@ pub struct StoreStats {
     pub keyframes: usize,
     /// Index entries let go because the index was full.
     pub index_overflows: u64,
+    /// Times the oldest record did not check out when it had to be
+    /// pushed out, so the store went on from the next indexed keyframe
+    /// (or let everything go); those bytes count as pushed out and
+    /// short.
+    pub damaged: u64,
     /// Cursors open.
     pub cursors: usize,
     /// Reads that found their cursor overrun, every cursor together.
@@ -397,6 +405,7 @@ struct Meta {
     pushed_out_bytes: u64,
     short_bytes: u64,
     index_overflows: u64,
+    damaged: u64,
     closed_overruns: u64,
 }
 
@@ -435,6 +444,24 @@ impl Shared {
             .unwrap_or(0)
             .min(StreamDelay::MAX_SECONDS);
         nanos(Duration::from_secs(u64::from(largest)) + self.settings.gop_margin)
+    }
+
+    fn status_of(&self, slot: &CursorSlot, position: u64) -> CursorStatus {
+        let tail = self.tail.load(Ordering::SeqCst);
+        let head = self.head.load(Ordering::Acquire);
+        let overrun = position < tail;
+        CursorStatus {
+            delay: StreamDelay::from_seconds(slot.delay.load(Ordering::Relaxed))
+                .unwrap_or(StreamDelay::MAX),
+            position,
+            behind_bytes: if overrun {
+                0
+            } else {
+                head.saturating_sub(position)
+            },
+            overrun,
+            overruns: slot.overruns.load(Ordering::Relaxed),
+        }
     }
 
     fn read_header(&self, position: u64) -> Result<([u8; HEADER_LEN], Header), StoreError> {
@@ -477,6 +504,7 @@ impl PacketStore {
             pushed_out_bytes: 0,
             short_bytes: 0,
             index_overflows: 0,
+            damaged: 0,
             closed_overruns: 0,
         };
         let shared = Arc::new(Shared {
@@ -566,6 +594,20 @@ impl PacketStore {
         Duration::from_nanos(u64::try_from(retention).unwrap_or(0))
     }
 
+    /// Where each open cursor stands, in the order they opened in their
+    /// slots.
+    pub fn cursors(&self) -> Vec<CursorStatus> {
+        let meta = self.shared.meta();
+        meta.cursors
+            .iter()
+            .flatten()
+            .map(|slot| {
+                self.shared
+                    .status_of(slot, slot.position.load(Ordering::Relaxed))
+            })
+            .collect()
+    }
+
     /// What the store holds and did.
     pub fn stats(&self) -> StoreStats {
         let meta = self.shared.meta();
@@ -591,6 +633,7 @@ impl PacketStore {
             short_bytes: meta.short_bytes,
             keyframes: meta.keyframes.len(),
             index_overflows: meta.index_overflows,
+            damaged: meta.damaged,
             cursors: cursors.clone().count(),
             overruns: meta.closed_overruns
                 + cursors
@@ -762,7 +805,7 @@ impl StoreWriter {
         header.checksum = checksum(&raw, parts);
         raw[16..20].copy_from_slice(&header.checksum.to_le_bytes());
         let head = self.shared.head.load(Ordering::Relaxed);
-        self.make_room(meta, head, size, header.capture)?;
+        self.make_room(meta, head, size, header.capture);
         self.shared.medium.write_at(head, &raw)?;
         let mut at = head + HEADER_LEN as u64;
         for part in parts {
@@ -784,13 +827,7 @@ impl StoreWriter {
     /// Let go of what retention no longer needs, then of the oldest
     /// records until `size` more bytes fit. Publishes the new oldest
     /// position before any byte is reused.
-    fn make_room(
-        &self,
-        meta: &mut Meta,
-        head: u64,
-        size: u64,
-        capture: i64,
-    ) -> Result<(), StoreError> {
+    fn make_room(&self, meta: &mut Meta, head: u64, size: u64, capture: i64) {
         let shared = &self.shared;
         let mut tail = shared.tail.load(Ordering::Relaxed);
         let newest = meta
@@ -812,17 +849,38 @@ impl StoreWriter {
         let capacity = shared.medium.capacity();
         let mut pushed = false;
         while head + size - tail > capacity {
-            let (_, oldest) = shared.read_header(tail)?;
-            meta.pushed_out_bytes += oldest.size();
-            if oldest.capture > cut {
-                meta.short_bytes += oldest.size();
+            match shared.read_header(tail) {
+                Ok((_, oldest)) if tail + oldest.size() <= head => {
+                    meta.pushed_out_bytes += oldest.size();
+                    if oldest.capture > cut {
+                        meta.short_bytes += oldest.size();
+                    }
+                    tail += oldest.size();
+                }
+                _ => {
+                    // The oldest record does not check out, so the next
+                    // one cannot be found from it: go on from the next
+                    // indexed keyframe, or let everything go.
+                    let next = meta
+                        .keyframes
+                        .iter()
+                        .map(|entry| entry.position)
+                        .find(|&position| position > tail)
+                        .unwrap_or(head);
+                    meta.pushed_out_bytes += next - tail;
+                    meta.short_bytes += next - tail;
+                    meta.damaged += 1;
+                    tail = next;
+                }
             }
-            tail += oldest.size();
             pushed = true;
         }
         if pushed {
             meta.oldest_capture = if tail < head {
-                Some(shared.read_header(tail)?.1.capture)
+                shared
+                    .read_header(tail)
+                    .ok()
+                    .map(|(_, header)| header.capture)
             } else {
                 None
             };
@@ -835,7 +893,6 @@ impl StoreWriter {
             meta.keyframes.pop_front();
         }
         shared.tail.store(tail, Ordering::SeqCst);
-        Ok(())
     }
 }
 
@@ -859,8 +916,7 @@ impl Cursor {
 
     /// The delay the cursor plays at.
     pub fn delay(&self) -> StreamDelay {
-        StreamDelay::from_seconds(self.slot.delay.load(Ordering::Relaxed))
-            .unwrap_or(StreamDelay::MAX)
+        self.status().delay
     }
 
     /// Play at `delay` from now on; the retention follows at once.
@@ -899,20 +955,7 @@ impl Cursor {
 
     /// Where the cursor stands.
     pub fn status(&self) -> CursorStatus {
-        let tail = self.shared.tail.load(Ordering::SeqCst);
-        let head = self.shared.head.load(Ordering::Acquire);
-        let overrun = self.position < tail;
-        CursorStatus {
-            delay: self.delay(),
-            position: self.position,
-            behind_bytes: if overrun {
-                0
-            } else {
-                head.saturating_sub(self.position)
-            },
-            overrun,
-            overruns: self.slot.overruns.load(Ordering::Relaxed),
-        }
+        self.shared.status_of(&self.slot, self.position)
     }
 
     fn held(&self, position: u64) -> Result<(), StoreError> {

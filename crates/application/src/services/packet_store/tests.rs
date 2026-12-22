@@ -543,6 +543,85 @@ fn a_damaged_record_is_refused_not_read() {
 }
 
 #[test]
+fn a_damaged_oldest_record_does_not_wedge_the_writer() {
+    let capacity = 8 * 1024;
+    let medium = Arc::new(MemoryMedium::with_segment(capacity, 512));
+    let (store, mut writer) = PacketStore::new(
+        Box::new(Damageable(Arc::clone(&medium))),
+        StoreSettings::default(),
+    );
+    let _keeper = store.open_cursor(delay(60)).expect("cursor");
+    writer.begin_epoch(vec![video_track()]).expect("epoch");
+    let mut reader = store.open_cursor(StreamDelay::OFF).expect("cursor");
+    let mut buf = Vec::new();
+    let size = 400;
+    let record = (HEADER_LEN + size) as u64;
+    // Fill the medium, then damage the oldest header in two ways: one
+    // that no longer decodes, then one whose length is a lie.
+    let mut index = 0;
+    while store.stats().held_bytes + record <= capacity {
+        writer
+            .append(0, &frame(index, size), captured(index))
+            .expect("append");
+        index += 1;
+    }
+    medium.write_at(0, b"XX").expect("damage");
+    for _ in 0..3 {
+        writer
+            .append(0, &frame(index, size), captured(index))
+            .expect("append");
+        index += 1;
+    }
+    let stats = store.stats();
+    assert_eq!(stats.damaged, 1);
+    assert!(stats.held_bytes <= capacity);
+    let oldest = stats.oldest;
+    let mut lie = [0_u8; HEADER_LEN];
+    medium.read_at(oldest, &mut lie).expect("read");
+    lie[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+    medium.write_at(oldest, &lie).expect("damage");
+    for _ in 0..40 {
+        writer
+            .append(0, &frame(index, size), captured(index))
+            .expect("append");
+        index += 1;
+        let stats = store.stats();
+        assert!(stats.held_bytes <= capacity, "{stats:?}");
+        assert!(stats.oldest <= stats.newest);
+    }
+    assert_eq!(store.stats().damaged, 2);
+    // A reader starting over reads whole records again.
+    reader.seek_oldest();
+    let Ok(Read::Packet(read)) = next_record(&mut reader, &mut buf) else {
+        panic!("a packet");
+    };
+    assert_eq!(read.length as usize, size);
+}
+
+#[test]
+fn the_store_reports_every_open_cursor() {
+    let (store, mut writer) = store(64 * 1024, 4096);
+    writer.begin_epoch(vec![video_track()]).expect("epoch");
+    let mut first = store.open_cursor(delay(15)).expect("cursor");
+    let second = store.open_cursor(delay(90)).expect("cursor");
+    let mut buf = Vec::new();
+    writer
+        .append(0, &frame(0, 100), captured(0))
+        .expect("append");
+    assert!(matches!(
+        next_record(&mut first, &mut buf),
+        Ok(Read::Packet(_))
+    ));
+    let statuses = store.cursors();
+    assert_eq!(statuses, [first.status(), second.status()]);
+    assert_eq!(statuses[0].behind_bytes, 0);
+    assert_eq!(statuses[1].behind_bytes, (HEADER_LEN + 100) as u64);
+    assert_eq!(statuses[1].delay, delay(90));
+    drop(first);
+    assert_eq!(store.cursors(), [second.status()]);
+}
+
+#[test]
 fn cursors_are_bounded_and_free_their_slot() {
     let medium = Box::new(MemoryMedium::new(4096));
     let settings = StoreSettings::new(Duration::ZERO, 8, 2, 1).expect("ok");
