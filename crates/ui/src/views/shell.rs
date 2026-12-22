@@ -70,6 +70,9 @@ impl Tab {
     }
 }
 
+/// The name a screen reader gives the tab bar.
+const TABS_NAME: &str = "Sections";
+
 /// The application shell. Owns the appearance settings and the active tab.
 pub struct Shell {
     settings: ThemeSettings,
@@ -449,7 +452,9 @@ impl Render for Shell {
             &on_tab,
             window,
             cx,
-        );
+        )
+        // What a screen reader says before the tab: the tab list's name.
+        .aria_label(TABS_NAME);
 
         let large = window.is_maximized() || window.is_fullscreen();
         // Nothing settles where the compositor animates the change itself:

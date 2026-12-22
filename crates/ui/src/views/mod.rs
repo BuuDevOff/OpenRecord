@@ -2,6 +2,8 @@
 
 #[cfg(test)]
 pub(crate) mod a11y_audit;
+#[cfg(test)]
+mod accessibility_tests;
 mod marketplace;
 mod production;
 mod projector;
