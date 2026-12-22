@@ -24,8 +24,7 @@ use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioFlow, AudioInputSink, DeviceRef, EndpointSelector, InputPacket,
     NoRealtimeThreads, PacketFlags, StreamEnd, StreamMode,
 };
-use openrecord_application::ports::audio_engine::AudioFileSource;
-use openrecord_application::ports::audio_engine::SourceKey;
+use openrecord_application::ports::audio_engine::{AudioEngineMetrics, AudioFileSource, SourceKey};
 use openrecord_audio::files::reader::{Reader, Shared};
 use openrecord_audio::files::stream::{Pacer, StreamCounters};
 use openrecord_audio::files::wav::{read_format, WavSample};
@@ -283,6 +282,32 @@ fn a_threaded_file_stream_delivers_on_the_media_clock() {
     }
 }
 
+/// The media time now, in the engine's 1/48000 time base.
+fn pts_now(clock: &dyn MediaClock) -> i64 {
+    let nanos = i128::from(clock.now().as_nanos().unwrap());
+    i64::try_from(nanos * 48_000 / 1_000_000_000).unwrap()
+}
+
+/// Every count of audio the engine had to replace with silence or skip,
+/// from the file's packets to the tap.
+fn disturbances(metrics: &AudioEngineMetrics) -> [u64; 7] {
+    let [source] = metrics.sources.as_slice() else {
+        panic!("one source: {metrics:?}");
+    };
+    let [tap] = metrics.taps.as_slice() else {
+        panic!("one tap: {metrics:?}");
+    };
+    [
+        source.device.silent_packets,
+        source.overrun_frames,
+        source.underrun_blocks,
+        source.gap_frames,
+        source.resyncs,
+        tap.overflow_blocks,
+        tap.filled_blocks,
+    ]
+}
+
 #[test]
 fn the_threaded_engine_plays_a_file_into_its_master_tap() {
     use openrecord_application::ports::audio_engine::{
@@ -332,11 +357,26 @@ fn the_threaded_engine_plays_a_file_into_its_master_tap() {
     let tap = engine
         .open_tap(TapId::Master, TapConfig::default())
         .unwrap();
+    // The tone is judged over half a second of the mix in which the engine
+    // counted no loss. A machine that keeps one of its threads from running
+    // for longer than its latency starves the mix: silence on the timeline,
+    // by design, and counted. Such a stretch is passed over; a loss that no
+    // counter tells is not, and fails the level below.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    // Past the first second and a half, once the clock's rate is estimated.
+    let mut from = pts_now(&*clock) + 72_000;
+    let mut before = disturbances(&engine.metrics());
     let mut left = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    // Two seconds of the tap, or give up after ten of wall time.
-    while left.len() < 96_000 && Instant::now() < deadline {
+    let metrics = loop {
+        assert!(
+            Instant::now() < deadline,
+            "no undisturbed half second: {:?}",
+            engine.metrics()
+        );
         for frame in tap.frames.try_iter() {
+            if frame.frame.pts.ticks < from {
+                continue;
+            }
             let bytes = &frame.frame.data;
             left.extend(
                 bytes
@@ -346,9 +386,19 @@ fn the_threaded_engine_plays_a_file_into_its_master_tap() {
                     .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
             );
         }
+        let metrics = engine.metrics();
+        let now = disturbances(&metrics);
+        if now != before {
+            // A block stamped after this moment is mixed after it, so what
+            // was counted up to here is in none of the samples kept.
+            from = from.max(pts_now(&*clock));
+            before = now;
+            left.clear();
+        } else if left.len() >= 24_000 {
+            break metrics;
+        }
         std::thread::sleep(Duration::from_millis(5));
-    }
-    let metrics = engine.metrics();
+    };
     engine.shutdown();
     let source = metrics
         .sources
@@ -357,11 +407,8 @@ fn the_threaded_engine_plays_a_file_into_its_master_tap() {
         .unwrap();
     assert_eq!(source.open_failures, 0);
     assert_eq!(source.format.unwrap().sample_rate, 44_100);
-    assert!(left.len() >= 48_000, "{} samples", left.len());
-    // The last half second holds the tone at its level: the file was
-    // read, paced, resampled and mixed by the engine's own threads. A
-    // busy machine may glitch it, so the bound is loose.
-    let window = &left[left.len() - 24_000..];
-    let level = goertzel_amplitude(window, 1_000.0, 48_000);
-    assert!((level - 0.5).abs() < 0.05, "1 kHz at {level}");
+    // The file was read, paced, resampled and mixed by the engine's own
+    // threads, at its level.
+    let level = goertzel_amplitude(&left[..24_000], 1_000.0, 48_000);
+    assert!((level - 0.5).abs() < 0.05, "1 kHz at {level}: {metrics:?}");
 }
