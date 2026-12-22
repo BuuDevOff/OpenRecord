@@ -7,8 +7,8 @@
 //! draw; [`shows`] names what each kind gives here and, for one that has
 //! no picture, why.
 //!
-//! The program and the camera compose on WARP and the previews on the
-//! CPU. No device is listed or opened (the cameras are a stand-in's), no
+//! The program and the camera compose on WARP, the previews and the camera
+//! of a computer without a graphics device on the CPU. No device is listed or opened (the cameras are a stand-in's), no
 //! plugin runs, no display or window is captured (those named are not
 //! there), and nothing is encoded.
 
@@ -51,7 +51,7 @@ use openrecord_media_core::{ColorSpace, FrameRate, MediaClock, PixelFormat, Syst
 use openrecord_ui::UiServices;
 
 use super::super::plan::VideoPath;
-use super::camera::format_canvas;
+use super::camera::canvas_on;
 use super::{assemble_scene, software_scene, DisplayBackend, SceneShape, SceneSource};
 use crate::preview_media::PreviewMedia;
 use crate::scene_inputs::stand_ins;
@@ -337,6 +337,7 @@ fn check_canvas(
         frame_rate: FrameRate::FPS_30,
         ..VideoCaptureConfig::default()
     };
+    let queued = config.frame_queue_capacity;
     let mut opened = block_on(port.open(source, config)).expect("it opens");
     opened.session.start().unwrap();
     let wanted = wanted(placed);
@@ -349,8 +350,14 @@ fn check_canvas(
             break now;
         }
     };
-    opened.session.stop().unwrap();
     assert_eq!(shown, wanted, "{name}: reasons and layers drawn");
+    // Laid out is not composed: pictures of these layers come too, past
+    // those that were waiting to be read.
+    for _ in 0..=queued {
+        let frame = opened.frames.recv_timeout(LONGEST);
+        assert!(frame.is_ok(), "{name}: no picture of what was laid out");
+    }
+    opened.session.stop().unwrap();
 }
 
 /// Run `preview` until it says what is wanted of `placed`, and draws a
@@ -493,9 +500,17 @@ fn the_virtual_camera_shows_every_kind_of_source_the_program_shows() {
     let (scenes, studio, placed) = scene_of(&SourceKindTag::ALL, &scratch);
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let program = FollowedProgram::new(studio, StudioCanvas::Pc);
-    for (name, program, (width, height)) in [
-        ("the camera, active scene", None, (320, 180)),
-        ("the camera, Mobile Program", Some(&program), (180, 320)),
+    let warp = D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
+    for (name, device, program, (width, height)) in [
+        ("the camera, active scene", Some(&warp), None, (320, 180)),
+        (
+            "the camera, Mobile Program",
+            Some(&warp),
+            Some(&program),
+            (180, 320),
+        ),
+        // A computer without a Direct3D 11 device.
+        ("the camera, on the CPU", None, None, (320, 180)),
     ] {
         let format = CameraFeedFormat {
             width,
@@ -504,7 +519,7 @@ fn the_virtual_camera_shows_every_kind_of_source_the_program_shows() {
         };
         let canvas = stand_ins::with_devices(no_devices(), || {
             let scene = scene_source(&scenes);
-            format_canvas(AdapterPreference::Warp, &scene, &clock, program, format)
+            canvas_on(device, &scene, &clock, program, format)
         });
         check_canvas(name, &canvas, &canvas.descriptor(), &canvas, &placed);
     }

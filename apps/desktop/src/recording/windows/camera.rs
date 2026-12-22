@@ -93,21 +93,33 @@ pub(super) fn format_canvas(
     program: Option<&FollowedProgram>,
     format: CameraFeedFormat,
 ) -> ProgramCanvas {
+    let device = D3d11Device::create(preference)
+        .inspect_err(|error| {
+            info!(%error, "no Direct3D 11 device: the camera's canvas composes on the CPU");
+        })
+        .ok();
+    canvas_on(device.as_ref(), scene, clock, program, format)
+}
+
+/// The camera's canvas for a picture of `format`, composed on `device`,
+/// or on the CPU without one.
+pub(super) fn canvas_on(
+    device: Option<&Arc<D3d11Device>>,
+    scene: &SceneSource,
+    clock: &Arc<dyn MediaClock>,
+    program: Option<&FollowedProgram>,
+    format: CameraFeedFormat,
+) -> ProgramCanvas {
     let canvas = CanvasFormat {
         width: format.width,
         height: format.height,
         pixel_format: PixelFormat::Nv12,
         color_space: ColorSpace::BT709_SDR,
     };
-    let device = D3d11Device::create(preference)
-        .inspect_err(|error| {
-            info!(%error, "no Direct3D 11 device: the camera's canvas composes on the CPU");
-        })
-        .ok();
     // Each layer passes through its item's filters on the composer's own
     // device or CPU before it is composed (ADR-0127), as on Record and Go
     // Live.
-    let (ports, transitions, filterer): (_, _, Arc<dyn SceneFilterer>) = match &device {
+    let (ports, transitions, filterer): (_, _, Arc<dyn SceneFilterer>) = match device {
         Some(device) => (
             gpu_ports(device, scene, clock),
             gpu_transitions(device),
@@ -140,13 +152,7 @@ pub(super) fn format_canvas(
     .with_filterer(filterer)
     // A recording or a stream of the same video is heard first (ADR-0333).
     .with_sound_rank(SoundRank::Camera);
-    with_scene_inputs(
-        canvas,
-        scene,
-        DisplayBackend::of_system(),
-        clock,
-        device.as_ref(),
-    )
+    with_scene_inputs(canvas, scene, DisplayBackend::of_system(), clock, device)
 }
 
 /// Captures and a compositor on `device`, read back after each frame.
