@@ -20,6 +20,7 @@ mod mailbox;
 mod property;
 mod sequences;
 mod stops;
+mod store;
 mod transitions;
 
 pub(super) const S: i64 = 1_000_000_000;

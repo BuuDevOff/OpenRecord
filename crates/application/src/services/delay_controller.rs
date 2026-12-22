@@ -54,6 +54,8 @@
 //!   filler. Never a skip to newer content than the delay allows, never
 //!   live.
 //!
+//! [`store_source`] reads the shared packet store of 17.2a.
+//!
 //! Not built here: the scheduler thread and the wiring of a real lane
 //! (17.4c), the leak guard and slate behind [`DelayLane`] (17.6), the
 //! clip writer that saves a reported span, several destinations on one
@@ -62,6 +64,7 @@
 pub mod catch_up;
 pub mod mailbox;
 pub mod source;
+pub mod store_source;
 
 use std::time::Duration;
 
