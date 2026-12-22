@@ -90,8 +90,7 @@ impl ProjectorService {
         let canvas = canvases
             .get(source.canvas())
             .ok_or(ProjectorError::UnknownCanvas)?
-            .settings()
-            .size;
+            .settings();
         let scene_exists = |scene| scenes.scene(scene).is_some();
         let opened = self
             .projectors
@@ -104,7 +103,8 @@ impl ProjectorService {
             id,
             source,
             screen: target,
-            canvas,
+            canvas: canvas.size,
+            mode: canvas.mode,
         };
         if let Err(reason) = windows.open(&window) {
             self.projectors.close(id);

@@ -5,7 +5,7 @@
 //! card's input; it never feeds a recording or a stream.
 //!
 //! - [`ProjectorSource`] says what a projector shows: what a canvas sends
-//!   out, or one scene drawn at a canvas's size.
+//!   out, the scene being prepared, or one scene drawn at a canvas's size.
 //! - [`Screen`] is a connected display as the window system reports it:
 //!   an opaque key, its place on the desktop and whether it is the
 //!   primary one. The key is never a device name shown to the user and
@@ -66,6 +66,9 @@ pub enum ProjectorSource {
     /// What the canvas sends out: its Program in studio mode, its active
     /// scene otherwise, as recordings and streams of that canvas get it.
     Canvas(CanvasId),
+    /// The scene the Preview stage shows, on air or not, drawn at the
+    /// size of this canvas (ADR-0334).
+    Preview(CanvasId),
     /// One scene, laid out and drawn at the size of `canvas`, whichever
     /// scene is on air.
     Scene {
@@ -81,7 +84,7 @@ impl ProjectorSource {
     #[must_use]
     pub const fn canvas(self) -> CanvasId {
         match self {
-            Self::Canvas(canvas) | Self::Scene { canvas, .. } => canvas,
+            Self::Canvas(canvas) | Self::Preview(canvas) | Self::Scene { canvas, .. } => canvas,
         }
     }
 
@@ -89,7 +92,7 @@ impl ProjectorSource {
     #[must_use]
     pub const fn scene(self) -> Option<SceneId> {
         match self {
-            Self::Canvas(_) => None,
+            Self::Canvas(_) | Self::Preview(_) => None,
             Self::Scene { scene, .. } => Some(scene),
         }
     }

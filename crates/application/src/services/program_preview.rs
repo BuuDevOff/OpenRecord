@@ -25,6 +25,7 @@
 
 mod effects;
 mod masks;
+mod only;
 mod program;
 #[cfg(test)]
 mod tests;
@@ -50,6 +51,7 @@ use tracing::warn;
 
 use self::effects::{effect_scene, EffectScene};
 use self::masks::Masks;
+use self::only::OnlyScene;
 use self::program::{Mix, ProgramSource, Shot};
 use self::timings::PreviewTimings;
 use crate::ports::alert::AlertWidgetRenderer;
@@ -168,6 +170,8 @@ struct Inner {
     reconnects: Option<Arc<SourceReconnects>>,
     /// The Program shown instead of the active scene, if any.
     program: Option<ProgramSource>,
+    /// The one scene shown instead of the active one, if any (ADR-0334).
+    only: Option<OnlyScene>,
     /// Where capture to preview is recorded (ADR-0240); nowhere by
     /// default.
     timings: PreviewTimings,
@@ -211,6 +215,7 @@ impl ProgramPreviewService {
                 devices: None,
                 reconnects: None,
                 program: None,
+                only: None,
                 timings: PreviewTimings::default(),
                 config,
                 shared: Mutex::new(Shared {
@@ -605,6 +610,10 @@ impl Inner {
                     };
                     (shot, collection)
                 };
+            let shot = match &self.only {
+                Some(only) if self.program.is_none() => only.shot(&collection),
+                _ => shot,
+            };
             let wanted = Drawn {
                 revision,
                 size: self.shared().size,

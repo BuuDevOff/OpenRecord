@@ -1,6 +1,6 @@
 //! Projectors driven through a fake window port: no window ever opens.
 
-use openrecord_domain::canvas::{CanvasSet, Size};
+use openrecord_domain::canvas::{CanvasMode, CanvasSet, Size};
 use openrecord_domain::ids::{CanvasId, SceneId};
 use openrecord_domain::projector::{Screen, ScreenBounds};
 use openrecord_domain::scene::{Scene, SceneCollection};
@@ -93,6 +93,7 @@ fn opening_a_projector_opens_its_window_on_the_screen_at_the_canvas_size() {
             source: ProjectorSource::Canvas(MOBILE),
             screen: screen("side", 2560),
             canvas: Size::new(1080, 1920),
+            mode: CanvasMode::Mobile,
         })]
     );
     assert_eq!(service.projected_canvases(), vec![MOBILE]);

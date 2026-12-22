@@ -6,9 +6,15 @@
 //! context the window system needs, so it is neither `Send` nor `Sync`:
 //! the service takes it by `&mut` for each call instead of owning it. The
 //! tests pass a fake that records the calls, so they never open a window.
+//!
+//! [`ProjectorFeeds`] makes what a projector window draws (ADR-0334).
 
-use openrecord_domain::canvas::Size;
+use std::sync::Arc;
+
+use openrecord_domain::canvas::{CanvasMode, Size};
 use openrecord_domain::projector::{ProjectorId, ProjectorSource, Screen};
+
+use super::program::ProgramPreview;
 
 /// A projector window to open.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +30,16 @@ pub struct ProjectorWindow {
     /// Size of the canvas it shows, so the picture keeps its aspect ratio
     /// on a screen of another shape (letterboxed on black).
     pub canvas: Size,
+    /// The mode of that canvas, which says whose Program it shows.
+    pub mode: CanvasMode,
+}
+
+/// Makes the pictures of projector windows.
+pub trait ProjectorFeeds: Send + Sync {
+    /// The pictures `window` shows, stopped: the window starts them at the
+    /// size it needs, stops them as it closes and then drops them. Nothing
+    /// is opened or drawn before that start.
+    fn feed(&self, window: &ProjectorWindow) -> Arc<dyn ProgramPreview>;
 }
 
 /// Opens and closes projector windows.
