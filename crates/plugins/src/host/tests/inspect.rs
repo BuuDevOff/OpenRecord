@@ -151,3 +151,33 @@ fn a_change_that_cannot_be_saved_leaves_the_plugin_on_and_installed() {
     assert!(!rig.host.is_idle());
     assert!(!rig.version_folder("1.2.0").exists());
 }
+
+#[cfg(windows)]
+#[test]
+fn files_an_uninstall_could_not_remove_are_told_and_the_data_still_goes() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let rig = Rig::new("inspect-held");
+    rig.install(0);
+    rig.host.set_enabled(&id(), true).unwrap();
+    let data = rig.data().join("plugin-data").join(id().as_str());
+    assert!(data.exists());
+    // Another program holds one of its files and shares it with nobody.
+    let held = fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(rig.version_folder("1.0.0").join("bin/notes"))
+        .unwrap();
+    assert_eq!(
+        rig.host.uninstall(&id(), true),
+        Err(PluginHostError::Storage)
+    );
+    assert_eq!(rig.host.installed().unwrap(), []);
+    assert!(!data.exists(), "its data goes all the same");
+    drop(held);
+    // What is left does not stand in the way of installing it again, and
+    // goes with the next uninstall.
+    assert_eq!(rig.install(0).status, PluginStatus::Disabled);
+    rig.host.uninstall(&id(), false).unwrap();
+    assert!(!rig.data().join("plugins").join(id().as_str()).exists());
+}

@@ -852,15 +852,17 @@ impl PluginHostPort for PackageHost {
             return Err(PluginHostError::Storage);
         }
         inner.state = next;
-        let _ = fs::remove_dir_all(self.plugin_folder(id));
+        let mut folders = vec![self.plugin_folder(id)];
         if delete_data {
-            let data = self.data_folder(id);
-            let _ = fs::remove_dir_all(&data);
-            if data.exists() {
-                // Uninstalled, but the user asked for its data to go too:
-                // never let them think it did when some is left.
-                return Err(PluginHostError::Storage);
-            }
+            folders.push(self.data_folder(id));
+        }
+        for folder in &folders {
+            let _ = fs::remove_dir_all(folder);
+        }
+        if folders.iter().any(|folder| folder.exists()) {
+            // Uninstalled, but some of what the user was told would go is
+            // left: never let them think it went.
+            return Err(PluginHostError::Storage);
         }
         Ok(())
     }
