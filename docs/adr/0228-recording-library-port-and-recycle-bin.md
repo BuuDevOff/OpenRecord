@@ -77,6 +77,9 @@ marker for good; ADR-0148 left "Move to the recycle bin" for later.
    no Recycle Bin, or it is larger than the bin may hold) is never
    destroyed silently: the shell asks first, as File Explorer does, and a
    "No" keeps the file and is reported as kept.
+   Revised by ADR-0241: the volume is checked before the shell is asked,
+   a progress sink stops any delete that would not recycle, and a delete
+   for good is refused rather than left to the shell's question.
 
 6. **Elsewhere: refused by name.** On macOS and Linux the port answers
    `Unsupported { system }` and the library's Delete is disabled with the
