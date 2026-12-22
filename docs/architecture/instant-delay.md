@@ -854,6 +854,33 @@ privacy warning and off in Competitive:
 | A delay per audio bus | buses encoded separately, mixed after the delay | more tracks, decode and encode |
 | A routing per destination | per-destination mixes (9.4b) | one encode per mix |
 
+### 10.1 Sources kept live as built (17.9b)
+
+Code: `crates/application/src/services/delay_live_audio` and the port
+`crates/application/src/ports/live_audio.rs` (ADR-0243, proposed).
+Nothing is wired: the audio engine makes neither mix, no adapter
+implements the port, and no lane is fed by a cursor in the app.
+
+- **Plan.** Inputs, or buses (every input reaching them), for every
+  delayed destination or some; refused in Competitive and without an
+  acknowledged warning listing exactly the inputs resolved now. A
+  destination keeps live only chosen inputs its own mix carries (muted
+  routes count), is not split at 0, and gets a `LivePermit`.
+- **Mixing lane** (`GuardedLane<LiveMixLane<L>>`): each cleared frame of
+  the delayed part (the mix without the kept inputs, stored) is decoded,
+  the live part (the kept inputs only) added from the live sample being
+  captured when the segment began to play minus a margin, and the sum
+  encoded on the stored timestamps; priming packets are dropped, each
+  splice flushes the segment and opens new codecs, an encoder fault
+  refuses the packet (fallback, never live).
+- **Cost** (`crates/audio-codecs/tests/bench_live_mix.rs`, Media
+  Foundation AAC, stereo, 160 kbit/s, one shared machine): 0.72 % to
+  1.08 % of one core per split destination over three runs.
+
+Verified by offline audio tests over fake codecs, sample by sample,
+including behind a real leak guard. Not verified: the engine's two
+mixes, Media Foundation codecs behind the lane, a loopback receiver.
+
 ## 11. Profiles
 
 | | Competitive | Balanced | Cinematic |
