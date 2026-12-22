@@ -71,8 +71,9 @@ pub const MAX_STREAM_KEY_BYTES: usize = 1024;
 /// Shortest accepted SRT passphrase, in bytes (libsrt's `SRTO_PASSPHRASE`).
 pub const MIN_SRT_PASSPHRASE_BYTES: usize = 10;
 
-/// Longest accepted SRT passphrase, in bytes (libsrt's `SRTO_PASSPHRASE`).
-pub const MAX_SRT_PASSPHRASE_BYTES: usize = 80;
+/// Longest accepted SRT passphrase, in bytes: 79, the most FFmpeg, OBS
+/// and the SRT library of this build take (`SRTO_PASSPHRASE`).
+pub const MAX_SRT_PASSPHRASE_BYTES: usize = 79;
 
 /// What the user entered for a destination, before it is checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,7 +300,7 @@ impl fmt::Display for PassphraseProblem {
         f.write_str(match self {
             Self::Empty => "the SRT passphrase is empty",
             Self::TooShort => "the SRT passphrase is shorter than 10 bytes",
-            Self::TooLong => "the SRT passphrase is longer than 80 bytes",
+            Self::TooLong => "the SRT passphrase is longer than 79 bytes",
             Self::ControlCharacter => "the SRT passphrase contains a control character",
         })
     }

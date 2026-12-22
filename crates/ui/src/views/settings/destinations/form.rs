@@ -1292,9 +1292,9 @@ mod tests {
             .validate_with_passphrase("mine", url, "", "", &[])
             .unwrap();
         assert!(!valid.passphrase_given);
-        let range = Some("Use 10 to 80 characters.");
-        let long = "x".repeat(81);
-        let longest = "x".repeat(80);
+        let range = Some("Use 10 to 79 characters.");
+        let long = "x".repeat(80);
+        let longest = "x".repeat(79);
         for (passphrase, expected) in [
             ("123456789", range),
             (long.as_str(), range),
