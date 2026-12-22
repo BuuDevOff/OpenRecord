@@ -712,10 +712,13 @@ fn return_to_live_and_emergency_name_the_keys_bound_now() {
     let labels = cx.update(|_, cx| {
         [DELAY_RETURN, DELAY_EMERGENCY].map(|shortcut| shown_shortcut(cx, shortcut).label)
     });
-    assert_eq!(
-        labels.map(|label| label.to_string()),
+    // macOS calls the Alt key Option.
+    let named = if cfg!(target_os = "macos") {
+        ["Ctrl+Option+L", "Ctrl+Option+E"]
+    } else {
         ["Ctrl+Alt+L", "Ctrl+Alt+E"]
-    );
+    };
+    assert_eq!(labels.map(|label| label.to_string()), named);
 }
 
 #[test]
