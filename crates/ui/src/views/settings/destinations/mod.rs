@@ -26,6 +26,7 @@ mod form_view;
 mod keyboard_tests;
 mod list;
 mod picker;
+mod stream_metadata;
 mod stream_profile;
 #[cfg(test)]
 mod tests_background;
@@ -39,6 +40,7 @@ use openrecord_application::services::destinations::{
 use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{PlatformCategory, PlatformInfo};
+use openrecord_domain::stream::metadata::StreamMetadata;
 use openrecord_domain::stream::profile::DestinationProfile;
 use openrecord_domain::stream::{Destination, Protocol};
 
@@ -171,6 +173,10 @@ struct Form {
     passphrase: Entity<TextInput>,
     /// The video bitrate of the Stream section, empty for automatic.
     video_kbps: Entity<TextInput>,
+    /// The stream title of the Title section (ADR-0190).
+    title: Entity<TextInput>,
+    /// The category of the Title section.
+    category: Entity<TextInput>,
     _events: Vec<Subscription>,
 }
 
@@ -417,19 +423,21 @@ impl SettingsView {
         self.destinations.awaited_edit = Some(number);
         let service = services.destination_service;
         cx.spawn(async move |view, cx| {
-            let (saved, profile) = cx
+            let (saved, profile, metadata) = cx
                 .background_executor()
                 .spawn(async move {
                     let saved = service
                         .has_stream_key(id)
                         .map(|key| (key, service.has_srt_passphrase(id).unwrap_or(true)));
                     // A profile that cannot be read shows as automatic;
-                    // saving the form then writes what it shows.
-                    (saved, service.profile(id).unwrap_or_default())
+                    // saving the form then writes what it shows. The same
+                    // for the title and category.
+                    let profile = service.profile(id).unwrap_or_default();
+                    (saved, profile, service.metadata(id).unwrap_or_default())
                 })
                 .await;
             view.update(cx, |view, cx| {
-                view.finish_open_edit(number, &destination, &saved, profile, cx);
+                view.finish_open_edit(number, &destination, &saved, (profile, metadata), cx);
             })
             .ok();
         })
@@ -441,7 +449,7 @@ impl SettingsView {
         number: u64,
         destination: &Destination,
         saved: &Result<(bool, bool), DestinationError>,
-        profile: DestinationProfile,
+        (profile, metadata): (DestinationProfile, StreamMetadata),
         cx: &mut Context<'_, Self>,
     ) {
         if self.destinations.awaited_edit != Some(number) {
@@ -468,6 +476,7 @@ impl SettingsView {
         let (mut model, url) = FormModel::edit(destination, &platform, key_saved);
         model.passphrase.saved = passphrase_saved;
         model.stream = stream_profile::StreamChoices::new(profile);
+        model.metadata = stream_metadata::MetadataChoices::new(metadata);
         self.open_form(model, &destination.channel, &url, cx);
     }
 
@@ -527,14 +536,23 @@ impl SettingsView {
             )
             .with_text(&saved_kbps)
         });
-        let events = [&channel, &url, &key, &passphrase, &video_kbps]
-            .into_iter()
-            .map(|input| {
-                cx.subscribe(input, |view, _, event: &TextInputEvent, cx| {
-                    view.on_form_event(*event, cx);
-                })
+        let (title, category) = stream_metadata::inputs(&model.metadata.saved, cx);
+        let events = [
+            &channel,
+            &url,
+            &key,
+            &passphrase,
+            &video_kbps,
+            &title,
+            &category,
+        ]
+        .into_iter()
+        .map(|input| {
+            cx.subscribe(input, |view, _, event: &TextInputEvent, cx| {
+                view.on_form_event(*event, cx);
             })
-            .collect();
+        })
+        .collect();
         self.pending_focus = Some(channel.read(cx).focus_handle(cx));
         self.destinations.forms += 1;
         self.destinations.flow = Flow::Form(Box::new(Form {
@@ -546,6 +564,8 @@ impl SettingsView {
             key,
             passphrase,
             video_kbps,
+            title,
+            category,
             _events: events,
         }));
         self.destinations.notice = None;
@@ -665,8 +685,12 @@ impl SettingsView {
     }
 
     /// Validate the open form, show the result on its fields, and return
-    /// what to save if it is valid, with the stream profile.
-    fn validate_form(&mut self, cx: &mut Context<'_, Self>) -> Option<(Valid, DestinationProfile)> {
+    /// what to save if it is valid, with the stream profile and the
+    /// title and category.
+    fn validate_form(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<(Valid, DestinationProfile, StreamMetadata)> {
         let page = &mut self.destinations;
         let existing = match &page.listing.read {
             Some(Ok(destinations)) => destinations.as_slice(),
@@ -696,7 +720,18 @@ impl SettingsView {
         };
         form.video_kbps
             .update(cx, |input, cx| input.set_state(state, cx));
-        Some((result.ok()?, stream.ok()?.0))
+        let title = form.title.read(cx).text().to_owned();
+        let category = form.category.read(cx).text().to_owned();
+        let metadata = form.model.metadata.check(&platform, &title, &category);
+        let state = if metadata.is_err() {
+            FieldState::Invalid
+        } else {
+            FieldState::Normal
+        };
+        for input in [&form.title, &form.category] {
+            input.update(cx, |input, cx| input.set_state(state, cx));
+        }
+        Some((result.ok()?, stream.ok()?.0, metadata.ok()?))
     }
 
     /// Validate the form and, if it is valid, save it on the background
@@ -712,7 +747,7 @@ impl SettingsView {
         }
         form.model.attempted = true;
         form.model.save_error = None;
-        let Some((valid, profile)) = self.validate_form(cx) else {
+        let Some((valid, profile, metadata)) = self.validate_form(cx) else {
             cx.notify();
             return;
         };
@@ -736,6 +771,7 @@ impl SettingsView {
         let passphrase_removed = valid.passphrase_removed;
         let mode = form.model.mode;
         let saved_profile = form.model.stream.saved;
+        let saved_metadata = form.model.metadata.saved.clone();
         let draft = valid.into_draft(form.model.platform_id.clone());
         let number = form.number;
         form.saving = true;
@@ -779,6 +815,10 @@ impl SettingsView {
                     // profile it opened with.
                     if profile != saved_profile {
                         service.set_profile(id, &profile, &canvases)?;
+                    }
+                    // The same for the title and category (ADR-0190).
+                    if metadata != saved_metadata {
+                        service.set_metadata(id, &metadata)?;
                     }
                     Ok(())
                 })
