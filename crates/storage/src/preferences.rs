@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 13:
+//! Format, version 14:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 13,
+//!   "version": 14,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -78,14 +78,22 @@
 //!   },
 //!   "hotkeys": {
 //!     "production::ToggleRecord": "ctrl-alt-r"
+//!   },
+//!   "file_splitting": {
+//!     "minutes": 60,
+//!     "max_mib": null
 //!   }
 //! }
 //! ```
 //!
+//! `file_splitting` says when recordings move on to a new file (ADR-0176):
+//! after so many minutes, after so many MiB, or whichever comes first; it
+//! is `null` while recordings are not split. Version 13 is the same
+//! without it, which then reads as `null`.
 //! `hotkeys` holds the shortcuts the user changed on the Hotkeys page
 //! (ADR-0160): each changed action's identifier with the keystroke chosen
 //! in place of its default, in GPUI syntax; an action the user did not
-//! change is absent. Version 12 is the same without `hotkeys`, which then
+//! change is absent. Version 12 is also without `hotkeys`, which then
 //! reads as `{}`: every action keeps its default.
 //! Version 11 is also without `display` (ADR-0161), which then reads
 //! as `null`: the interface at 100 %, motion as the system says and the
@@ -102,7 +110,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 13. Every field is read
+//! versions are read and rewritten as version 14. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -125,7 +133,9 @@
 //! unknown motion (`"system"`, `"full"`, `"reduced"`) or preview
 //! (`"full"`, `"balanced"`, `"low"`), or shortcuts that are not a valid
 //! `HotkeyOverrides` (more than 64, an identifier or keystroke that is
-//! not plain ASCII within its length, or one keystroke for two actions)
+//! not plain ASCII within its length, or one keystroke for two actions),
+//! or file splitting that is not valid (`FileSplitting::is_valid`: no
+//! limit, 0 or more than 1440 minutes, under 100 or over 1048576 MiB)
 //! make the file corrupt, like a percentage
 //! above 100 or a relative folder. Unknown fields are ignored
 //! when reading and lost when the file is written again: a change that
@@ -143,8 +153,8 @@ use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{
     is_valid_auto_remux, is_valid_recordings_folder, AppearancePreferences, AppearanceTheme,
-    AudioRoutingMode, BackdropMaterial, DiskSpaceLimits, DisplaySettings, HotkeyOverrides,
-    MotionChoice, PreferencesStore, PreviewDetail, ReplayPreferences,
+    AudioRoutingMode, BackdropMaterial, DiskSpaceLimits, DisplaySettings, FileSplitting,
+    HotkeyOverrides, MotionChoice, PreferencesStore, PreviewDetail, ReplayPreferences,
 };
 use openrecord_application::ports::recorder::RecordingContainer;
 use openrecord_application::ports::virtual_camera::CameraName;
@@ -164,7 +174,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 13;
+const VERSION: u64 = 14;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -237,6 +247,7 @@ struct Saved {
     auto_remux: AutoRemux,
     display: Option<DisplaySettings>,
     hotkeys: HotkeyOverrides,
+    file_splitting: Option<FileSplitting>,
 }
 
 impl Default for Saved {
@@ -255,6 +266,7 @@ impl Default for Saved {
             auto_remux: AutoRemux::Off,
             display: None,
             hotkeys: HotkeyOverrides::new(),
+            file_splitting: None,
         }
     }
 }
@@ -553,6 +565,27 @@ impl PreferencesStore for JsonPreferencesStore {
         };
         self.write(&mut current, next)
     }
+
+    fn file_splitting(&self) -> Result<Option<FileSplitting>, ApplicationError> {
+        Ok(self.lock().file_splitting)
+    }
+
+    fn save_file_splitting(
+        &self,
+        splitting: Option<FileSplitting>,
+    ) -> Result<(), ApplicationError> {
+        if splitting.is_some_and(|splitting| !splitting.is_valid()) {
+            return Err(ApplicationError::Adapter(
+                "the file splitting settings are not valid".to_owned(),
+            ));
+        }
+        let mut current = self.lock();
+        let next = Saved {
+            file_splitting: splitting,
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
 }
 
 /// Why a file could not be read.
@@ -577,8 +610,9 @@ struct Envelope {
 /// versions 1 to 6 no `file_name_template`, versions 1 to 7 no
 /// `disk_space`, versions 1 to 8 no `canvases`, versions 1 to 9 no
 /// `audio_routing_mode`, versions 1 to 10 no `recording_container`,
-/// `replay_buffer` or `auto_remux`, versions 1 to 11 no `display` and
-/// versions 1 to 12 no `hotkeys`.
+/// `replay_buffer` or `auto_remux`, versions 1 to 11 no `display`,
+/// versions 1 to 12 no `hotkeys` and versions 1 to 13 no
+/// `file_splitting`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -621,6 +655,16 @@ struct File {
     /// Missing before version 13: no shortcut changed.
     #[serde(default)]
     hotkeys: BTreeMap<String, String>,
+    /// Missing before version 14: not split.
+    #[serde(default, rename = "file_splitting")]
+    splitting: Option<StoredSplitting>,
+}
+
+/// When recordings move on to a new file (ADR-0176).
+#[derive(Serialize, Deserialize)]
+struct StoredSplitting {
+    minutes: Option<u32>,
+    max_mib: Option<u32>,
 }
 
 /// The display settings (ADR-0161).
@@ -816,6 +860,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         return Err(DecodeError::Corrupt);
     }
     Ok(Saved {
+        file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
         hotkeys: decode_hotkeys(&file.hotkeys)?,
         display: file.display.as_ref().map(decode_display).transpose()?,
         recording_container,
@@ -944,6 +989,20 @@ fn encode_canvases(set: &CanvasSet) -> StoredCanvases {
     }
 }
 
+/// When recordings move on to a new file (ADR-0176): valid, or the
+/// file is corrupt.
+fn decode_splitting(stored: &StoredSplitting) -> Result<FileSplitting, DecodeError> {
+    let splitting = FileSplitting {
+        minutes: stored.minutes,
+        max_mib: stored.max_mib,
+    };
+    if splitting.is_valid() {
+        Ok(splitting)
+    } else {
+        Err(DecodeError::Corrupt)
+    }
+}
+
 /// The shortcuts the user changed (ADR-0160): a valid set, or the file
 /// is corrupt.
 fn decode_hotkeys(stored: &BTreeMap<String, String>) -> Result<HotkeyOverrides, DecodeError> {
@@ -1044,6 +1103,10 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
             .iter()
             .map(|(action, keys)| (action.to_owned(), keys.to_owned()))
             .collect(),
+        splitting: saved.file_splitting.map(|splitting| StoredSplitting {
+            minutes: splitting.minutes,
+            max_mib: splitting.max_mib,
+        }),
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -1099,7 +1162,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 13";
+    const CURRENT_VERSION: &str = "\"version\": 14";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
@@ -1136,7 +1199,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_13() {
+    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_14() {
         let dir = TempDir::new("prefs-v1");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -1183,7 +1246,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_13() {
+    fn a_version_3_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_14() {
         let dir = TempDir::new("prefs-v3");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -1211,7 +1274,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_with_a_recordings_folder_keeps_it_and_is_rewritten_as_version_13() {
+    fn a_version_3_file_with_a_recordings_folder_keeps_it_and_is_rewritten_as_version_14() {
         // Builds of the recordings folder branch wrote the folder into
         // their version 3, before main's version 4 existed.
         let dir = TempDir::new("prefs-v3-folder");
@@ -1240,7 +1303,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_4_file_reads_with_the_default_folder_and_is_rewritten_as_version_13() {
+    fn a_version_4_file_reads_with_the_default_folder_and_is_rewritten_as_version_14() {
         let dir = TempDir::new("prefs-v4");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -1353,7 +1416,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_5_file_reads_without_a_camera_name_and_is_rewritten_as_version_13() {
+    fn a_version_5_file_reads_without_a_camera_name_and_is_rewritten_as_version_14() {
         let dir = TempDir::new("prefs-v5");
         let path = dir.path().join(PREFERENCES_FILE);
         let folder = dir.path().join("Recordings");
@@ -1383,7 +1446,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_with_a_camera_name_keeps_it_and_is_rewritten_as_version_13() {
+    fn a_version_3_file_with_a_camera_name_keeps_it_and_is_rewritten_as_version_14() {
         // Builds of the virtual camera self-install branch wrote the name
         // into their version 3, before main's versions 4 and 5 existed.
         let dir = TempDir::new("prefs-v3-camera");
@@ -1438,7 +1501,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_6_file_reads_with_the_default_names_and_is_rewritten_as_version_13() {
+    fn a_version_6_file_reads_with_the_default_names_and_is_rewritten_as_version_14() {
         let dir = TempDir::new("prefs-v6");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -1617,7 +1680,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_8_file_reads_with_the_standard_canvases_and_is_rewritten_as_version_13() {
+    fn a_version_8_file_reads_with_the_standard_canvases_and_is_rewritten_as_version_14() {
         let dir = TempDir::new("prefs-v8");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -1789,12 +1852,12 @@ mod tests {
     fn a_newer_file_is_refused_and_left_untouched() {
         let dir = TempDir::new("prefs-newer");
         let path = dir.path().join(PREFERENCES_FILE);
-        let bytes = br#"{"format":"openrecord.preferences","version":14,"language":"fr"}"#;
+        let bytes = br#"{"format":"openrecord.preferences","version":15,"language":"fr"}"#;
         fs::write(&path, bytes).unwrap();
         match JsonPreferencesStore::open(&path) {
             Err(PreferencesFileError::NewerSchema {
                 found, supported, ..
-            }) => assert_eq!((found, supported), (14, VERSION)),
+            }) => assert_eq!((found, supported), (15, VERSION)),
             other => panic!("{other:?}"),
         }
         assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -2260,6 +2323,80 @@ mod tests {
                 opened.store.hotkey_overrides().unwrap().is_empty(),
                 "{field}"
             );
+        }
+    }
+
+    #[test]
+    fn a_version_13_file_reads_as_not_split_and_keeps_the_rest() {
+        let dir = TempDir::new("prefs-v13");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":13,"check_for_updates":false,"hotkeys":{"production::ToggleRecord":"f9"}}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert_eq!(store.file_splitting().unwrap(), None);
+        let splitting = FileSplitting {
+            minutes: Some(60),
+            max_mib: None,
+        };
+        store.save_file_splitting(Some(splitting)).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.file_splitting().unwrap(), Some(splitting));
+        assert!(!store.checks_for_updates().unwrap());
+        assert_eq!(store.hotkey_overrides().unwrap().len(), 1);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(CURRENT_VERSION), "{text}");
+        assert!(text.contains("\"minutes\": 60"), "{text}");
+
+        // Not split any more: the field goes back to null.
+        store.save_file_splitting(None).unwrap();
+        drop(store);
+        assert_eq!(open(&path).file_splitting().unwrap(), None);
+    }
+
+    #[test]
+    fn splitting_that_is_not_valid_is_refused_and_changes_nothing() {
+        let dir = TempDir::new("prefs-split-refused");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let store = open(&path);
+        for invalid in [
+            FileSplitting {
+                minutes: None,
+                max_mib: None,
+            },
+            FileSplitting {
+                minutes: None,
+                max_mib: Some(FileSplitting::MIN_MIB - 1),
+            },
+        ] {
+            assert!(store.save_file_splitting(Some(invalid)).is_err());
+        }
+        assert_eq!(store.file_splitting().unwrap(), None);
+        assert!(!path.exists(), "nothing was written");
+    }
+
+    #[test]
+    fn splitting_that_is_not_valid_makes_the_file_corrupt() {
+        let cases = [
+            r#""file_splitting":{"minutes":null,"max_mib":null}"#,
+            r#""file_splitting":{"minutes":0,"max_mib":null}"#,
+            r#""file_splitting":{"minutes":1441,"max_mib":null}"#,
+            r#""file_splitting":{"minutes":null,"max_mib":99}"#,
+            r#""file_splitting":{"minutes":"60","max_mib":null}"#,
+            r#""file_splitting":60"#,
+        ];
+        for (n, field) in cases.into_iter().enumerate() {
+            let dir = TempDir::new(&format!("prefs-bad-split-{n}"));
+            let path = dir.path().join(PREFERENCES_FILE);
+            let bytes = format!(r#"{{"format":"openrecord.preferences","version":14,{field}}}"#);
+            fs::write(&path, &bytes).unwrap();
+            let opened = JsonPreferencesStore::open(&path).unwrap();
+            let aside = opened.set_aside.expect("set aside");
+            assert_eq!(fs::read(&aside).unwrap(), bytes.as_bytes(), "{field}");
+            assert_eq!(opened.store.file_splitting().unwrap(), None, "{field}");
         }
     }
 }
