@@ -19,7 +19,9 @@
 //! Keep first.
 //!
 //! Return to live and Emergency protection name, in the menu and to
-//! screen readers, the keys their shortcuts are bound to now (ADR-0248).
+//! screen readers, the keys their shortcuts are bound to now (ADR-0248),
+//! and so does each of the user's presets that has a shortcut of its own
+//! (TASK.md 17.10c, ADR-0302).
 //!
 //! The control is drawn only when the composition root gives the
 //! interface an Instant Delay ([`UiServices::instant_delay`]); without
@@ -44,10 +46,10 @@ use openrecord_domain::stream::delay::state::{OutputState, ProtectionState, Stor
 use openrecord_domain::stream::delay::{DelayPreset, DelayUnit, StreamDelay};
 
 use super::actions::{
-    DelayDecrease, DelayEmergency, DelayIncrease, DelayOff, DelayOn, DelayPresetNext,
-    DelayReturnToLive, Shortcut, DELAY_EMERGENCY, DELAY_RETURN,
+    ApplyDelayPreset, DelayDecrease, DelayEmergency, DelayIncrease, DelayOff, DelayOn,
+    DelayPresetNext, DelayReturnToLive, Shortcut, DELAY_EMERGENCY, DELAY_RETURN,
 };
-use super::hotkeys::shown_shortcut;
+use super::hotkeys::{shown_preset, shown_shortcut};
 use super::transport::reachable;
 use crate::components::{
     button, icon, menu_caption, menu_item, menu_panel, menu_section, menu_separator, tooltip,
@@ -491,6 +493,18 @@ impl QuickDelay {
         }
     }
 
+    /// Reach the delay of a preset whose own shortcut was pressed
+    /// (TASK.md 17.10c): as choosing it in the menu does, a large drop
+    /// asked first.
+    fn apply_preset(&mut self, seconds: u32, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.service.is_none() {
+            return;
+        }
+        if let Ok(delay) = StreamDelay::from_seconds(seconds) {
+            self.send(DelayCommand::Target(delay), false, window, cx);
+        }
+    }
+
     /// Run `shortcut`, pressed while Open Record is in the background
     /// (ADR-0248): the command goes to the delay as from the window, from
     /// the delay read now (a window behind others may not have read it
@@ -735,7 +749,10 @@ impl QuickDelay {
                 section = heading;
             }
             // The keys bound now, not the defaults.
-            let keys = entry_shortcut(entry).map(|shortcut| shown_shortcut(cx, shortcut));
+            let keys = match entry {
+                Entry::UserPreset(at) => shown_preset(cx, at),
+                _ => entry_shortcut(entry).map(|shortcut| shown_shortcut(cx, shortcut)),
+            };
             let look = MenuItemLook {
                 label: self.entry_label(entry, language).into(),
                 shortcut: keys.as_ref().map(|keys| keys.label.clone()),
@@ -928,6 +945,12 @@ fn handler<A: Action>(
 
 /// `root` with the handlers of the Instant Delay shortcuts.
 pub(super) fn on_actions(root: Div, delay: &Entity<QuickDelay>) -> Div {
+    let preset = delay.clone();
+    let root = root.on_action(move |action: &ApplyDelayPreset, window, cx| {
+        preset.update(cx, |control, cx| {
+            control.apply_preset(action.seconds, window, cx);
+        });
+    });
     root.on_action(handler::<DelayOn>(delay, DelayShortcut::On))
         .on_action(handler::<DelayOff>(delay, DelayShortcut::Off))
         .on_action(handler::<DelayIncrease>(delay, DelayShortcut::Increase))

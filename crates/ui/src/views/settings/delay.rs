@@ -25,6 +25,7 @@
 mod destinations;
 mod draft;
 mod folder;
+mod preset_keys;
 mod presets;
 mod slider;
 #[cfg(test)]
@@ -52,6 +53,7 @@ use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
+use crate::views::production::hotkeys::set_preset_shortcuts;
 
 /// Room in a delay field: more than any delay, so that a long paste is
 /// reported rather than cut to a number that passes.
@@ -108,6 +110,8 @@ enum Change {
     PresetRenamed,
     /// A preset was deleted.
     PresetDeleted,
+    /// The preset at this place got a shortcut, or lost the one it had.
+    PresetKeys(usize),
 }
 
 /// Why an edit of the saved settings was not made.
@@ -183,6 +187,9 @@ pub(super) struct DelayPage {
     renaming: Option<Rename>,
     /// Why the last preset could not be added.
     add_problem: Option<PresetError>,
+    /// The preset whose new shortcut is being recorded, and why the last
+    /// keys were refused.
+    keys: Option<preset_keys::Recording>,
     /// The line under the delay.
     notice: Option<DelayNotice>,
     /// The ring file's folder (ADR-0242).
@@ -212,6 +219,7 @@ impl DelayPage {
         self.stale = true;
         self.confirming = None;
         self.renaming = None;
+        self.keys = None;
         self.plan.leave();
     }
 }
@@ -546,6 +554,9 @@ impl SettingsView {
                         }
                         view.delay.notice = Some(DelayNotice::Saved);
                         view.after_delay_save(change, cx);
+                        if let Some(saved) = &view.delay.saved {
+                            set_preset_shortcuts(cx, &saved.presets);
+                        }
                         let saves = cx.default_global::<DelaySettingsSaved>().0;
                         cx.set_global(DelaySettingsSaved(saves.wrapping_add(1)));
                     }

@@ -114,6 +114,55 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Vous avez 16 préréglages, le maximum. Supprimez-en un pour en ajouter un autre.",
     ),
     (Key::DelayPresetMissing, "Ce préréglage n’existe plus."),
+    (Key::DelayPresetKeysSet, "Définir le raccourci"),
+    (
+        Key::DelayPresetKeysSetName,
+        "Définir le raccourci de {name}",
+    ),
+    (Key::DelayPresetKeysChange, "Modifier le raccourci"),
+    (
+        Key::DelayPresetKeysChangeName,
+        "Modifier le raccourci de {name}, actuellement {keys}",
+    ),
+    (Key::DelayPresetKeysCancel, "Annuler"),
+    (
+        Key::DelayPresetKeysCancelName,
+        "Arrêter l’enregistrement des touches de {name}",
+    ),
+    (Key::DelayPresetKeysRemove, "Retirer le raccourci"),
+    (
+        Key::DelayPresetKeysRemoveName,
+        "Retirer le raccourci de {name}",
+    ),
+    (Key::DelayPresetKeysPress, "Appuyez sur les touches"),
+    (
+        Key::DelayPresetKeysPressName,
+        "Appuyez sur les touches qui appliquent {name} dans l’onglet Production. Échap annule.",
+    ),
+    (
+        Key::DelayPresetKeysHeld,
+        "{keys} sert déjà à un autre raccourci de l’onglet Production\u{a0}: voyez la page Raccourcis.",
+    ),
+    (
+        Key::DelayPresetKeysHeldBy,
+        "{keys} applique déjà votre préréglage {name}.",
+    ),
+    (
+        Key::DelayPresetKeysRefused,
+        "{keys} ne peut pas être un raccourci\u{a0}: tenez une touche de modification avec une lettre ou un chiffre, ou prenez une touche de fonction.",
+    ),
+    (
+        Key::DelayPresetKeysIdle,
+        "Ce raccourci ne fait rien\u{a0}: un autre a pris ses touches. Choisissez d’autres touches.",
+    ),
+    (
+        Key::DelayPresetKeysInvalid,
+        "Ces touches ne peuvent pas être gardées comme raccourci.",
+    ),
+    (
+        Key::DelayPresetKeysTaken,
+        "Un autre préréglage a ce raccourci.",
+    ),
     // Le dossier du fichier du délai (ADR-0242).
     (Key::DelayFolderSection, "Dossier du fichier du délai"),
     (Key::DelayFolderHelp, "Pendant un délai, le flux attend dans un fichier de ce dossier. Le fichier est supprimé quand le délai s’arrête."),

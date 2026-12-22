@@ -1,5 +1,6 @@
 //! The user's presets on the Instant Delay page (`TASK.md` 17.10c): each
-//! row names a preset and its delay, with Use, Rename and Delete; under
+//! row names a preset and its delay, with Use, its shortcut
+//! ([`super::preset_keys`]), Rename and Delete; under
 //! them, a name field and Add preset keep the delay being edited under
 //! that name. A change is saved at once; a name that cannot be kept says
 //! why under its field and changes nothing.
@@ -41,7 +42,7 @@ pub(super) const RENAME_SAVE: &str = "delay-rename-save";
 pub(super) const RENAME_CANCEL: &str = "delay-rename-cancel";
 
 /// `index` as the number of a focus handle.
-fn number(index: usize) -> u64 {
+pub(super) fn number(index: usize) -> u64 {
     u64::try_from(index).unwrap_or(u64::MAX)
 }
 
@@ -61,6 +62,7 @@ impl SettingsView {
                 }
             }
             Change::PresetDeleted => self.focus_preset_name(cx),
+            Change::PresetKeys(index) => self.after_preset_keys(index, cx),
         }
     }
 
@@ -195,6 +197,7 @@ impl SettingsView {
         };
         if next.remove_preset(index).is_ok() {
             self.delay.renaming = None;
+            self.delay.keys = None;
             self.persist_delay(
                 move |saved| saved.remove_preset(index).map(drop).map_err(Unmade::Preset),
                 Change::PresetDeleted,
@@ -302,7 +305,8 @@ impl SettingsView {
         } else {
             delete
         };
-        div()
+        let shortcut = self.preset_shortcut(index, preset, language, palette, cx);
+        let row = div()
             .flex()
             .flex_wrap()
             .items_center()
@@ -320,15 +324,23 @@ impl SettingsView {
                     )
                     .child(div().text_color(palette.text_muted).child(delay)),
             )
+            .children(shortcut.keys)
             .child(use_button)
+            .children(shortcut.buttons)
             .child(rename)
-            .child(delete)
+            .child(delete);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(row)
+            .children(shortcut.said)
     }
 
     /// A button of a preset row, shown as `label` and named `name`; a
     /// disabled one takes no focus.
     #[allow(clippy::too_many_arguments)] // one button, each part named
-    fn preset_button(
+    pub(super) fn preset_button(
         &mut self,
         kind_id: &'static str,
         index: usize,

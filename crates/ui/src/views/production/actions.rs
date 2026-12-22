@@ -11,7 +11,7 @@
 //! out as constants too, so drawing a control formats nothing; a test
 //! checks each one against its keystroke.
 
-use gpui::{actions, App, KeyBinding};
+use gpui::{actions, Action, App, KeyBinding};
 
 actions!(
     production,
@@ -55,6 +55,16 @@ actions!(
         DelayReturnToLive,
     ]
 );
+
+/// Apply a delay: the shortcut the user gave one of their presets on the
+/// Instant Delay page (TASK.md 17.10c, ADR-0302). It has no default keys,
+/// so it is not one of [`bindings`]; `hotkeys` binds one per preset.
+#[derive(Debug, Clone, PartialEq, Eq, Action)]
+#[action(namespace = production, no_json)]
+pub struct ApplyDelayPreset {
+    /// The preset's delay, in whole seconds.
+    pub seconds: u32,
+}
 
 /// Key context set by the Production view's root element.
 pub const KEY_CONTEXT: &str = "Production";

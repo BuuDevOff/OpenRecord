@@ -7,13 +7,20 @@
 //! GPUI dispatches bindings before key-down listeners, so a shortcut of
 //! the tab would otherwise win over them wherever the tab has the focus.
 //!
+//! The user may also give a shortcut to each of their delay presets
+//! (`TASK.md` 17.10c, ADR-0302). Those keys meet the same rules, and
+//! neither a preset nor a shortcut of the tab may take the other's.
+//!
 //! Keys are kept in GPUI syntax, written the same way whatever the
 //! system: `fn-ctrl-alt-cmd-shift-<key>`, modifiers in that order, `cmd`
 //! for the platform key. The user reads them through
 //! [`shortcut_label`].
 
 use gpui::{Keystroke, OperatingSystem};
-use openrecord_application::ports::preferences::{is_valid_hotkey_keys, HotkeyOverrides};
+use openrecord_application::ports::preferences::{
+    is_valid_hotkey_keys, HotkeyOverrides, UserDelayPreset,
+};
+use openrecord_domain::stream::delay::StreamDelay;
 
 use super::groups;
 use crate::views::production::actions;
@@ -148,6 +155,8 @@ pub enum Refusal {
     TextEditing,
     /// Another shortcut, named here, has these keys.
     Taken(&'static str),
+    /// The user's delay preset named here has these keys.
+    TakenByPreset(String),
 }
 
 impl Refusal {
@@ -173,6 +182,9 @@ impl Refusal {
             }
             Self::Taken(action) => format!(
                 "{keys} is taken by \"{action}\". Choose other keys, or change that shortcut first."
+            ),
+            Self::TakenByPreset(name) => format!(
+                "{keys} applies your delay preset \"{name}\". Choose other keys, or change it on the Instant Delay page first."
             ),
         }
     }
@@ -237,12 +249,42 @@ fn rule(keystroke: &Keystroke) -> Option<Refusal> {
     None
 }
 
+/// Whether `keystroke`, kept as `keys`, meets the rules of a new shortcut
+/// and is not one of the scenes rail's or the preview's keys.
+fn free_of_the_other_parts(keystroke: &Keystroke, keys: &str) -> Result<(), Refusal> {
+    if let Some(refusal) = rule(keystroke) {
+        return Err(refusal);
+    }
+    let label = shortcut_label(keys);
+    let [_, rail, preview] = groups();
+    rail.hotkeys
+        .iter()
+        .chain(&preview.hotkeys)
+        .find(|row| row.keys.contains(&label))
+        .map_or(Ok(()), |row| Err(Refusal::Taken(row.action)))
+}
+
+/// The shortcut of one of the user's delay presets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetShortcut {
+    /// The preset's place in the user's list.
+    pub index: usize,
+    /// What the user called it.
+    pub name: String,
+    /// The delay it applies.
+    pub delay: StreamDelay,
+    /// Its keys, in GPUI syntax.
+    pub keys: String,
+}
+
 /// The shortcuts of the tab with the user's changes: what each action is
 /// bound to, and the checks a change goes through.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShortcutTable {
     rows: Vec<Changeable>,
     overrides: HotkeyOverrides,
+    /// The delay presets' shortcuts that work.
+    presets: Vec<PresetShortcut>,
 }
 
 impl ShortcutTable {
@@ -252,6 +294,7 @@ impl ShortcutTable {
         Self {
             rows: changeable(),
             overrides: HotkeyOverrides::new(),
+            presets: Vec::new(),
         }
     }
 
@@ -287,6 +330,77 @@ impl ShortcutTable {
             table.overrides.remove(failing);
         }
         table
+    }
+
+    /// The table with the shortcuts of the user's delay `presets` that
+    /// pass the checks, in the user's order, in place of those it had. One
+    /// whose keys a shortcut of the tab has now is left out: the tab wins.
+    #[must_use]
+    pub fn with_presets(mut self, presets: &[UserDelayPreset]) -> Self {
+        self.presets.clear();
+        for (index, preset) in presets.iter().enumerate() {
+            let Some(Ok(keys)) = preset
+                .keys
+                .as_deref()
+                .map(|keys| self.check_preset(index, keys))
+            else {
+                continue;
+            };
+            self.presets.push(PresetShortcut {
+                index,
+                name: preset.name.clone(),
+                delay: preset.delay,
+                keys,
+            });
+        }
+        self
+    }
+
+    /// The delay presets' shortcuts that work.
+    #[must_use]
+    pub fn presets(&self) -> &[PresetShortcut] {
+        &self.presets
+    }
+
+    /// The keys of the preset at `index`, while they work.
+    #[must_use]
+    pub fn preset_keys(&self, index: usize) -> Option<&str> {
+        self.presets
+            .iter()
+            .find(|preset| preset.index == index)
+            .map(|preset| preset.keys.as_str())
+    }
+
+    /// Whether `keys` may become the shortcut of the delay preset at
+    /// `index`, and how they are kept: they must meet the rules of every
+    /// new shortcut and be free.
+    ///
+    /// # Errors
+    ///
+    /// The reason they may not.
+    pub fn check_preset(&self, index: usize, keys: &str) -> Result<String, Refusal> {
+        let keystroke = parse(keys).ok_or(Refusal::Unreadable)?;
+        let keys = canonical(&keystroke);
+        if let Some(row) = self
+            .rows
+            .iter()
+            .find(|row| self.keys(row.id) == Some(keys.as_str()))
+        {
+            return Err(Refusal::Taken(row.action));
+        }
+        self.free_of_presets(&keys, Some(index))?;
+        free_of_the_other_parts(&keystroke, &keys)?;
+        Ok(keys)
+    }
+
+    /// Whether no delay preset but the one at `except` has `keys`.
+    fn free_of_presets(&self, keys: &str, except: Option<usize>) -> Result<(), Refusal> {
+        self.presets
+            .iter()
+            .find(|preset| Some(preset.index) != except && preset.keys == keys)
+            .map_or(Ok(()), |preset| {
+                Err(Refusal::TakenByPreset(preset.name.clone()))
+            })
     }
 
     /// The shortcuts, in the order of the tab's bindings.
@@ -342,22 +456,13 @@ impl ShortcutTable {
                 return Err(Refusal::Taken(other.action));
             }
         }
+        self.free_of_presets(&keys, None)?;
         if keys == row.default {
             // The defaults were chosen to live with the rail's and the
             // preview's keys, whose deeper key contexts win over the tab's.
             return Ok(());
         }
-        if let Some(refusal) = rule(&keystroke) {
-            return Err(refusal);
-        }
-        let label = shortcut_label(&keys);
-        let [_, rail, preview] = groups();
-        for row in rail.hotkeys.iter().chain(&preview.hotkeys) {
-            if row.keys.contains(&label) {
-                return Err(Refusal::Taken(row.action));
-            }
-        }
-        Ok(())
+        free_of_the_other_parts(&keystroke, &keys)
     }
 
     /// The changes once `id` is bound to `keys`: keys equal to its

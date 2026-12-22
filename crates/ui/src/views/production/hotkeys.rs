@@ -20,16 +20,19 @@ mod custom;
 mod custom_tests;
 mod keymap;
 #[cfg(test)]
+mod preset_tests;
+#[cfg(test)]
 mod shown_tests;
 
 pub use self::background::{
     attach as attach_background_shortcuts, offered as works_in_background, BackgroundShortcuts,
     Standing,
 };
-pub use self::custom::{captured, Captured, Changeable, ShortcutTable};
+pub use self::custom::{captured, Captured, Changeable, Refusal, ShortcutTable};
 pub use self::keymap::{
     bind as bind_shortcuts, observe as observe_shortcuts, set as set_shortcuts,
-    shown as shown_shortcut, table as shortcut_table,
+    set_presets as set_preset_shortcuts, shown as shown_shortcut, shown_preset,
+    table as shortcut_table,
 };
 pub use super::scenes::keys::shortcut_label;
 

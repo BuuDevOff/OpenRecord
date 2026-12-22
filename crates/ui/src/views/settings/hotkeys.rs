@@ -153,7 +153,7 @@ fn hotkey_row(row: usize, hotkey: &Hotkey, palette: &Palette) -> Stateful<Div> {
 }
 
 /// `keys` drawn as a key cap.
-fn key_cap(keys: &str, palette: &Palette) -> Div {
+pub(super) fn key_cap(keys: &str, palette: &Palette) -> Div {
     div()
         .px(px(spacing::S))
         .py(px(2.0))

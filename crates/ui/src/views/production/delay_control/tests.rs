@@ -776,3 +776,71 @@ fn the_menu_counts_public_channels_below_the_minimum_and_suspended_ones_in_words
         "Chaînes suspendues plutôt que de rien envoyer trop tôt\u{a0}: 1."
     );
 }
+
+#[test]
+fn the_shortcut_of_a_preset_applies_its_delay_until_it_is_taken_away() {
+    use crate::views::a11y_audit::tree;
+    use crate::views::production::hotkeys::set_preset_shortcuts;
+
+    let delay = FakeDelay::new(DelayReadout::OFF, false);
+    let Opened { mut cx, view } = open(Some(&delay), 1440.0);
+    let mut settings = DelayPreferences::default();
+    settings.add_preset("Ranked", seconds(100)).unwrap();
+    settings.add_preset("Casual", seconds(20)).unwrap();
+    settings.set_preset_keys(0, Some("ctrl-alt-1")).unwrap();
+    settings.set_preset_keys(1, Some("f9")).unwrap();
+    // What the Instant Delay page does after a save.
+    let save = |settings: &DelayPreferences, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let preferences = Arc::clone(&cx.global::<UiServices>().preferences);
+            preferences.save_delay_preferences(settings).unwrap();
+            set_preset_shortcuts(cx, &settings.presets);
+            cx.set_global(DelaySettingsSaved::default());
+        });
+        frames(cx, 2);
+    };
+    save(&settings, &mut cx);
+    cx.simulate_keystrokes("ctrl-alt-1");
+    cx.simulate_keystrokes("f9");
+    assert_eq!(
+        delay.sent(),
+        [
+            (DelayCommand::Target(seconds(100)), false),
+            (DelayCommand::Target(seconds(20)), false),
+        ]
+    );
+
+    // The menu names the keys beside each preset.
+    cx.simulate_accessibility_activation();
+    let quick = control(&view, &mut cx);
+    cx.update(|window, cx| quick.update(cx, |control, cx| control.toggle_menu(window, cx)));
+    frames(&mut cx, 3);
+    let named: Vec<String> = tree(&mut cx)
+        .nodes
+        .into_iter()
+        .filter(|node| node.role == "MenuItemRadio")
+        .filter_map(|node| node.shortcut)
+        .collect();
+    assert_eq!(named, ["Control+Alt+1", "F9"]);
+    cx.update(|window, cx| quick.update(cx, |control, cx| control.close_menu(window, cx)));
+    frames(&mut cx, 3);
+
+    // The first preset deleted, the second given its keys: they apply the
+    // second's delay, and the keys it had do nothing.
+    settings.remove_preset(0).unwrap();
+    settings.set_preset_keys(0, Some("ctrl-alt-1")).unwrap();
+    save(&settings, &mut cx);
+    let before = delay.sent().len();
+    cx.simulate_keystrokes("f9");
+    assert_eq!(delay.sent().len(), before);
+    cx.simulate_keystrokes("ctrl-alt-1");
+    assert_eq!(
+        delay.sent()[before..],
+        [(DelayCommand::Target(seconds(20)), false)]
+    );
+    settings.set_preset_keys(0, None).unwrap();
+    save(&settings, &mut cx);
+    let before = delay.sent().len();
+    cx.simulate_keystrokes("ctrl-alt-1");
+    assert_eq!(delay.sent().len(), before);
+}

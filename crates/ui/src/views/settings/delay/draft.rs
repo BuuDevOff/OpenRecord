@@ -134,6 +134,8 @@ pub(super) fn preset_error_key(error: PresetError) -> Key {
         PresetError::NameTaken => Key::DelayPresetNameTaken,
         PresetError::Full => Key::DelayPresetFull,
         PresetError::Missing => Key::DelayPresetMissing,
+        PresetError::KeysInvalid => Key::DelayPresetKeysInvalid,
+        PresetError::KeysTaken => Key::DelayPresetKeysTaken,
     }
 }
 

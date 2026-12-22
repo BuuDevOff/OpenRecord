@@ -1900,6 +1900,38 @@ keys! {
     DelayPresetFull = "settings.delay.presets.full",
     /// A preset gone from the list.
     DelayPresetMissing = "settings.delay.presets.missing",
+    /// Starts recording the shortcut of a preset without one (ADR-0302).
+    DelayPresetKeysSet = "settings.delay.presets.keys.set",
+    /// Its accessible name; `{name}` is the preset.
+    DelayPresetKeysSetName = "settings.delay.presets.keys.set_name",
+    /// Starts recording another shortcut.
+    DelayPresetKeysChange = "settings.delay.presets.keys.change",
+    /// Its accessible name; `{name}` is the preset, `{keys}` its shortcut.
+    DelayPresetKeysChangeName = "settings.delay.presets.keys.change_name",
+    /// Stops recording.
+    DelayPresetKeysCancel = "settings.delay.presets.keys.cancel",
+    /// Its accessible name; `{name}` is the preset.
+    DelayPresetKeysCancelName = "settings.delay.presets.keys.cancel_name",
+    /// Takes the shortcut away.
+    DelayPresetKeysRemove = "settings.delay.presets.keys.remove",
+    /// Its accessible name; `{name}` is the preset.
+    DelayPresetKeysRemoveName = "settings.delay.presets.keys.remove_name",
+    /// In the field that records the keys.
+    DelayPresetKeysPress = "settings.delay.presets.keys.press",
+    /// The field's accessible name; `{name}` is the preset.
+    DelayPresetKeysPressName = "settings.delay.presets.keys.press_name",
+    /// Keys a shortcut of the tab has; `{keys}`.
+    DelayPresetKeysHeld = "settings.delay.presets.keys.held",
+    /// Keys another preset has; `{keys}`, `{name}` is that preset.
+    DelayPresetKeysHeldBy = "settings.delay.presets.keys.held_by",
+    /// Keys no shortcut may have; `{keys}`.
+    DelayPresetKeysRefused = "settings.delay.presets.keys.refused",
+    /// A saved shortcut that does nothing since another took its keys.
+    DelayPresetKeysIdle = "settings.delay.presets.keys.idle",
+    /// Keys the preferences do not keep.
+    DelayPresetKeysInvalid = "settings.delay.presets.keys.invalid",
+    /// Another preset was given these keys meanwhile.
+    DelayPresetKeysTaken = "settings.delay.presets.keys.taken",
     /// The ring file folder section's header (ADR-0242).
     DelayFolderSection = "settings.delay.folder.section",
     /// What the ring file is.

@@ -110,6 +110,52 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "You have 16 presets, the most kept. Delete one to add another.",
     ),
     (Key::DelayPresetMissing, "That preset is no longer there."),
+    (Key::DelayPresetKeysSet, "Set shortcut"),
+    (Key::DelayPresetKeysSetName, "Set the shortcut of {name}"),
+    (Key::DelayPresetKeysChange, "Change shortcut"),
+    (
+        Key::DelayPresetKeysChangeName,
+        "Change the shortcut of {name}, now {keys}",
+    ),
+    (Key::DelayPresetKeysCancel, "Cancel"),
+    (
+        Key::DelayPresetKeysCancelName,
+        "Stop recording the keys of {name}",
+    ),
+    (Key::DelayPresetKeysRemove, "Remove shortcut"),
+    (
+        Key::DelayPresetKeysRemoveName,
+        "Remove the shortcut of {name}",
+    ),
+    (Key::DelayPresetKeysPress, "Press the keys"),
+    (
+        Key::DelayPresetKeysPressName,
+        "Press the keys that apply {name} in the Production tab. Escape cancels.",
+    ),
+    (
+        Key::DelayPresetKeysHeld,
+        "{keys} is taken by another shortcut of the Production tab: see the Hotkeys page.",
+    ),
+    (
+        Key::DelayPresetKeysHeldBy,
+        "{keys} already applies your preset {name}.",
+    ),
+    (
+        Key::DelayPresetKeysRefused,
+        "{keys} cannot be a shortcut: hold a modifier key with a letter or a digit, or use a function key.",
+    ),
+    (
+        Key::DelayPresetKeysIdle,
+        "This shortcut does nothing: another one has its keys now. Set other keys.",
+    ),
+    (
+        Key::DelayPresetKeysInvalid,
+        "These keys cannot be kept as a shortcut.",
+    ),
+    (
+        Key::DelayPresetKeysTaken,
+        "Another preset has this shortcut.",
+    ),
     // The ring file's folder (ADR-0242).
     (Key::DelayFolderSection, "Delay file folder"),
     (Key::DelayFolderHelp, "While a delay runs, the stream waits in a file in this folder. The file is deleted when the delay stops."),

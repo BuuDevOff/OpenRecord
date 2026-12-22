@@ -15,6 +15,7 @@ use openrecord_application::ports::preferences::{DelayPreferences, PreferencesSt
 use openrecord_domain::stream::delay::{DelayError, DelayUnit, StreamDelay};
 
 use super::draft::EntryField;
+use super::preset_keys::{CAPTURE, REMOVE, SHORTCUT};
 use super::presets::{DELETE, RENAME, USE};
 use super::{DelayNotice, ASK, LESS, LOWER, MORE, SLIDER, UNIT};
 use crate::components::TextInput;
@@ -614,4 +615,68 @@ fn a_large_drop_from_a_delay_saved_meanwhile_asks_first() {
         view.read_with(&cx, |view, _| view.delay.confirming()),
         Some(delay(10))
     );
+}
+
+#[test]
+fn a_shortcut_is_recorded_for_a_preset_and_removed_from_the_keyboard() {
+    let mut settings = DelayPreferences::default();
+    settings.add_preset("Ranked", delay(120)).unwrap();
+    settings.add_preset("Casual", delay(30)).unwrap();
+    settings.set_preset_keys(1, Some("f9")).unwrap();
+    let preferences = store_with(&settings);
+    let (mut cx, view) = open(&preferences);
+    let keys = |index: usize| {
+        let saved = preferences.delay_preferences().unwrap().unwrap();
+        saved.presets[index].keys.clone()
+    };
+    let refused = |cx: &VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            view.delay
+                .keys
+                .as_ref()
+                .and_then(|recording| recording.refused.clone())
+        })
+    };
+
+    let set = control(&view, &cx, SHORTCUT, 0);
+    tab_to(&mut cx, &set, "Set shortcut");
+    press(&mut cx, "enter");
+    frame(&mut cx);
+    let capture = control(&view, &cx, CAPTURE, 0);
+    assert_eq!(focused(&mut cx), Some(capture));
+    // Keys that would catch typing, then those of the other preset.
+    press(&mut cx, "g");
+    assert!(refused(&cx).is_some_and(|said| said.contains("cannot be a shortcut")));
+    press(&mut cx, "f9");
+    assert_eq!(
+        refused(&cx).as_deref(),
+        Some("F9 already applies your preset Casual.")
+    );
+    assert_eq!(keys(0), None, "nothing saved yet");
+    press(&mut cx, "ctrl-alt-1");
+    frame(&mut cx);
+    assert_eq!(keys(0).as_deref(), Some("ctrl-alt-1"));
+    assert_eq!(keys(1).as_deref(), Some("f9"));
+    assert_eq!(focused(&mut cx), Some(set.clone()), "back on its button");
+    let bound = cx.update(|_, cx| {
+        crate::views::production::hotkeys::shortcut_table(cx)
+            .preset_keys(0)
+            .map(str::to_owned)
+    });
+    assert_eq!(bound.as_deref(), Some("ctrl-alt-1"));
+
+    // Escape records nothing.
+    press(&mut cx, "enter");
+    frame(&mut cx);
+    press(&mut cx, "escape");
+    frame(&mut cx);
+    assert_eq!(keys(0).as_deref(), Some("ctrl-alt-1"));
+    assert!(!view.read_with(&cx, |view, _| view.delay.is_recording_keys()));
+
+    let remove = control(&view, &cx, REMOVE, 0);
+    tab_to(&mut cx, &remove, "Remove shortcut");
+    press(&mut cx, "enter");
+    frame(&mut cx);
+    assert_eq!(keys(0), None);
+    assert_eq!(focused(&mut cx), Some(set));
 }

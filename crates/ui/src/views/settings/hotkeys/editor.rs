@@ -404,7 +404,7 @@ impl SettingsView {
         window: Option<&mut Window>,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.hotkeys.recording.is_none() {
+        if self.hotkeys.recording.is_none() && !self.delay.is_recording_keys() {
             self.hotkeys.in_front = None;
             if std::mem::take(&mut self.hotkeys.holding) {
                 BackgroundShortcuts::get(cx)
@@ -418,11 +418,23 @@ impl SettingsView {
                     if !window.is_window_active() {
                         // The shortcuts work in the background again.
                         view.hotkeys.recording = None;
+                        view.delay.stop_recording_keys();
                         cx.notify();
                     }
                 })
             });
         }
+    }
+
+    /// Hold the background shortcuts back while the keys of a delay
+    /// preset are recorded on the Instant Delay page, so that keys that
+    /// work in the background reach the page.
+    pub(in crate::views::settings) fn hold_background_shortcuts(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.hotkeys.holding = true;
+        BackgroundShortcuts::get(cx).update(cx, |shortcuts, cx| shortcuts.hold_back(true, cx));
     }
 
     /// Stop recording, changing nothing, and give the focus back to
