@@ -38,6 +38,9 @@ openrecord-encoding.workspace = true
 async-trait.workspace = true
 crossbeam-channel.workspace = true
 futures.workspace = true
+# The soak tests: process memory and open handles from the resource
+# monitor (ADR-0216).
+openrecord-platform.workspace = true
 
 [lints]
 workspace = true

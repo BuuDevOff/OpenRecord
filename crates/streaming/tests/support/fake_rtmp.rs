@@ -64,6 +64,9 @@ pub struct Behavior {
     pub silent_after_handshake: bool,
     /// S0 version byte.
     pub version: u8,
+    /// Count audio and video messages instead of keeping them, so that a
+    /// long run does not grow the test process ([`Session::discarded`]).
+    pub discard_media: bool,
 }
 
 impl Default for Behavior {
@@ -86,6 +89,7 @@ impl Default for Behavior {
             resume_after_stall: false,
             silent_after_handshake: false,
             version: 3,
+            discard_media: false,
         }
     }
 }
@@ -143,6 +147,48 @@ pub struct Session {
     pub client_closed: bool,
     /// The server is done with this connection.
     pub ended: bool,
+    /// With [`Behavior::discard_media`]: what the media messages were.
+    pub discarded: DiscardedMedia,
+}
+
+/// Audio and video messages counted and dropped by a server that does not
+/// keep them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DiscardedMedia {
+    /// Audio messages.
+    pub audio: u64,
+    /// Video messages carrying a frame (AVC packet type 1), not the
+    /// sequence header.
+    pub video_frames: u64,
+    /// Of those, keyframes (FLV frame type 1).
+    pub keyframes: u64,
+    /// Timestamp of the last video frame.
+    pub last_video_timestamp: Option<u32>,
+    /// Video frames whose timestamp was below the previous one.
+    pub video_out_of_order: u64,
+}
+
+impl DiscardedMedia {
+    fn count(&mut self, message: &Message) {
+        if message.type_id == 8 {
+            self.audio += 1;
+            return;
+        }
+        if message.payload.get(1) != Some(&1) {
+            return;
+        }
+        self.video_frames += 1;
+        if message.payload.first().is_some_and(|byte| byte >> 4 == 1) {
+            self.keyframes += 1;
+        }
+        if self
+            .last_video_timestamp
+            .is_some_and(|last| message.timestamp < last)
+        {
+            self.video_out_of_order += 1;
+        }
+        self.last_video_timestamp = Some(message.timestamp);
+    }
 }
 
 impl Session {
@@ -224,6 +270,9 @@ impl FakeRtmp {
             std::thread::spawn(move || {
                 let mut handlers = Vec::new();
                 while !stop.load(Ordering::SeqCst) {
+                    // Drop the handlers that are done: each held its
+                    // thread's handle, one more per ended connection.
+                    handlers.retain(|handler: &JoinHandle<()>| !handler.is_finished());
                     match listener.accept() {
                         Ok((tcp, _)) => {
                             let index = {
@@ -710,7 +759,11 @@ fn run(conn: &mut Conn<'_>, behavior: &Behavior) -> Result<(), End> {
             stalled = true;
         }
         let message = conn.read_message()?;
-        conn.shared.update(|s| s.messages.push(message.clone()));
+        if behavior.discard_media && matches!(message.type_id, 8 | 9) {
+            conn.shared.update(|s| s.discarded.count(&message));
+        } else {
+            conn.shared.update(|s| s.messages.push(message.clone()));
+        }
         if behavior.silent_after_handshake {
             continue;
         }

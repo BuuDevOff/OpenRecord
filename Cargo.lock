@@ -4234,6 +4234,7 @@ dependencies = [
  "openrecord-domain",
  "openrecord-encoding",
  "openrecord-media-core",
+ "openrecord-platform",
  "rcgen",
  "rustls",
  "rustls-platform-verifier",
