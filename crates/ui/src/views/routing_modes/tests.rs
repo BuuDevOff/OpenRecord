@@ -545,6 +545,34 @@ fn a_store_that_cannot_keep_the_mode_still_switches_and_says_so() {
 }
 
 #[test]
+fn the_last_of_two_quick_switches_is_the_mode_kept() {
+    // The test executor picks the background task to run from its seed:
+    // over these, the older save comes last too.
+    for seed in 0..12 {
+        let preferences = Arc::new(InMemoryPreferencesStore::default());
+        let mut app = TestAppContext::build(gpui::TestDispatcher::new(seed), None);
+        app.set_global(UiServices {
+            preferences: Arc::clone(&preferences) as Arc<dyn PreferencesStore>,
+            ..UiServices::in_memory()
+        });
+        app.set_global(Appearance {
+            settings: ThemeSettings::default(),
+        });
+        let view = gpui::AppContext::new(&mut app, RoutingModesView::new);
+        view.update(&mut app, |view, cx| {
+            view.set_mode(AudioRoutingMode::Simple, cx);
+            view.set_mode(AudioRoutingMode::Advanced, cx);
+        });
+        app.run_until_parked();
+        assert_eq!(
+            preferences.audio_routing_mode().expect("readable"),
+            Some(AudioRoutingMode::Advanced),
+            "seed {seed}"
+        );
+    }
+}
+
+#[test]
 fn without_a_routing_both_modes_say_so() {
     let mut app = TestAppContext::single();
     app.set_global(UiServices {

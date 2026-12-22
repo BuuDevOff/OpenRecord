@@ -37,6 +37,54 @@ fn shown(cx: &App) -> TelemetryConsent {
 }
 
 impl SettingsView {
+    /// Show the answer `next` at once, and save it on the background
+    /// executor. When it is not saved the switch goes back to the consent
+    /// the store keeps.
+    pub(super) fn answer_telemetry(&mut self, next: TelemetryConsent, cx: &mut Context<'_, Self>) {
+        cx.set_global(Answered(next));
+        cx.notify();
+        let Some(store) = cx
+            .try_global::<UiServices>()
+            .map(|services| Arc::clone(&services.startup.consent_store))
+        else {
+            return;
+        };
+        let save = self.consent_saves.begin();
+        cx.spawn(async move |this, cx| {
+            let ordered = save.clone();
+            let saved = cx
+                .background_executor()
+                .spawn(async move {
+                    ordered.run(|| {
+                        store
+                            .save_consent(next)
+                            .map_err(|error| (error, store.consent().unwrap_or_default()))
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |_, cx| {
+                if !save.is_newest() {
+                    return;
+                }
+                if let Some(Err((error, kept))) = saved {
+                    cx.set_global(Answered(kept));
+                    let reason = error.to_string();
+                    let said = fill(
+                        Key::PrivacyTelemetryNotSaved,
+                        locale::language(cx),
+                        &[("reason", &reason)],
+                    );
+                    notifications::post(
+                        Notification::new(NotificationTone::Failure, said).with_details(reason),
+                        cx,
+                    );
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The Telemetry section: the consent switch and what it does.
     pub(super) fn telemetry_section(
         &mut self,
@@ -46,9 +94,6 @@ impl SettingsView {
         let language = locale::language(cx);
         let on = shown(cx) == TelemetryConsent::On;
         let focus = self.focus.get("telemetry-consent-switch", 0, cx);
-        let store = cx
-            .try_global::<UiServices>()
-            .map(|services| Arc::clone(&services.startup.consent_store));
         let switch = self
             .focusable(
                 toggle("telemetry-consent", on, palette)
@@ -59,42 +104,13 @@ impl SettingsView {
                 SWITCH_RADIUS,
                 palette,
             )
-            .on_click(cx.listener(move |_, _, _, cx| {
-                let before = shown(cx);
+            .on_click(cx.listener(move |view, _, _, cx| {
                 let next = if on {
                     TelemetryConsent::Off
                 } else {
                     TelemetryConsent::On
                 };
-                cx.set_global(Answered(next));
-                cx.notify();
-                let Some(store) = store.clone() else {
-                    return;
-                };
-                cx.spawn(async move |this, cx| {
-                    let saved = cx
-                        .background_executor()
-                        .spawn(async move { store.save_consent(next) })
-                        .await;
-                    let _ = this.update(cx, |_, cx| {
-                        if let Err(error) = saved {
-                            cx.set_global(Answered(before));
-                            let reason = error.to_string();
-                            let said = fill(
-                                Key::PrivacyTelemetryNotSaved,
-                                locale::language(cx),
-                                &[("reason", &reason)],
-                            );
-                            notifications::post(
-                                Notification::new(NotificationTone::Failure, said)
-                                    .with_details(reason),
-                                cx,
-                            );
-                        }
-                        cx.notify();
-                    });
-                })
-                .detach();
+                view.answer_telemetry(next, cx);
             }));
         glass_panel(palette)
             .child(section_header(

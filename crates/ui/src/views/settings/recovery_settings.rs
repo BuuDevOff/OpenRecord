@@ -31,6 +31,7 @@ use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
+use crate::views::save_order::SaveOrder;
 
 /// Corner radius of the switch, for its focus ring.
 const SWITCH_RADIUS: f32 = 11.0;
@@ -54,6 +55,8 @@ pub(super) enum ScanNow {
 pub(super) struct RecoveryPage {
     /// The switch as the user set it, until the store has saved it.
     pending: Option<bool>,
+    /// Saves the switch in the order it was pressed.
+    saves: SaveOrder,
     /// Why the switch could not be saved, in the store's words.
     pub(super) error: Option<String>,
     /// Where Scan now stands.
@@ -291,6 +294,38 @@ impl SettingsView {
         .detach();
     }
 
+    /// Show the switch at `on` at once, and save it on the background
+    /// executor.
+    pub(super) fn set_scan_at_start(&mut self, on: bool, cx: &mut Context<'_, Self>) {
+        let Some(services) = cx.try_global::<UiServices>() else {
+            return;
+        };
+        let store = Arc::clone(&services.preferences);
+        let save = self.recovery.saves.begin();
+        self.recovery.pending = Some(on);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let ordered = save.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    ordered.run(|| {
+                        store.save_recovery_preferences(RecoveryPreferences { scan_at_start: on })
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if save.is_newest() {
+                    view.recovery.pending = None;
+                    view.recovery.error =
+                        result.and_then(Result::err).map(|error| error.to_string());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// The switch that turns the look at startup on or off.
     fn recovery_switch(
         &mut self,
@@ -307,7 +342,6 @@ impl SettingsView {
             .unwrap_or_default();
         let on = self.recovery.pending.unwrap_or(saved.scan_at_start);
         let focus = self.focus.get("recovery-switch", 0, cx);
-        let store = Arc::clone(&services.preferences);
         let switch = self
             .focusable(
                 toggle("recovery-at-startup", on, palette)
@@ -318,25 +352,7 @@ impl SettingsView {
                 SWITCH_RADIUS,
                 palette,
             )
-            .on_click(cx.listener(move |view, _, _, cx| {
-                let mut next: RecoveryPreferences = saved;
-                next.scan_at_start = !on;
-                view.recovery.pending = Some(next.scan_at_start);
-                cx.notify();
-                let store = Arc::clone(&store);
-                cx.spawn(async move |this, cx| {
-                    let result = cx
-                        .background_executor()
-                        .spawn(async move { store.save_recovery_preferences(next) })
-                        .await;
-                    let _ = this.update(cx, |view, cx| {
-                        view.recovery.pending = None;
-                        view.recovery.error = result.err().map(|error| error.to_string());
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }));
+            .on_click(cx.listener(move |view, _, _, cx| view.set_scan_at_start(!on, cx)));
         div()
             .flex()
             .items_center()

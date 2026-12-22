@@ -43,6 +43,8 @@ mod recording_space;
 mod recovery_settings;
 #[cfg(test)]
 mod recovery_settings_tests;
+#[cfg(test)]
+mod save_order_tests;
 mod search;
 mod search_bar;
 #[cfg(test)]
@@ -76,6 +78,7 @@ pub(crate) use delay::DelaySettingsSaved;
 use self::destinations::DestinationsPage;
 use self::page::FocusPool;
 use self::recording::RecordingPage;
+use super::save_order::SaveOrder;
 use super::{RoutingModesView, Shell};
 use crate::components::{marking, motion, OnChange, RING_ROOM};
 use crate::theme::Appearance;
@@ -138,6 +141,10 @@ pub struct SettingsView {
     recovery: recovery_settings::RecoveryPage,
     /// The General page: the save of the language choice (ADR-0249).
     language_save: language::LanguageSave,
+    /// The General page: the saves of the system notifications' switch.
+    notice_saves: SaveOrder,
+    /// The Privacy page: the saves of the telemetry answer.
+    consent_saves: SaveOrder,
     /// The search field, its results and the mark it leaves (ADR-0208).
     search: search_bar::SearchState,
     /// Focus handles of the page controls.
@@ -185,6 +192,8 @@ impl SettingsView {
             plugins: plugins::PluginsPage::default(),
             recovery: recovery_settings::RecoveryPage::default(),
             language_save: language::LanguageSave::default(),
+            notice_saves: SaveOrder::default(),
+            consent_saves: SaveOrder::default(),
             search: search_bar::SearchState::new(cx),
             focus: FocusPool::default(),
             pending_focus: None,

@@ -421,6 +421,44 @@ impl SettingsView {
         page.into_any_element()
     }
 
+    /// Turn the system notifications on or off at once, and save the
+    /// switch on the background executor.
+    pub(super) fn set_system_notices(&mut self, next: bool, cx: &mut Context<'_, Self>) {
+        notifications::set_system_notices(next, cx);
+        cx.notify();
+        let Some(services) = cx.try_global::<UiServices>() else {
+            return;
+        };
+        let store = Arc::clone(&services.preferences);
+        let save = self.notice_saves.begin();
+        cx.spawn(async move |this, cx| {
+            let ordered = save.clone();
+            let saved = cx
+                .background_executor()
+                .spawn(async move { ordered.run(|| store.save_system_notifications(next)) })
+                .await;
+            let _ = this.update(cx, |_, cx| {
+                if !save.is_newest() {
+                    return;
+                }
+                if let Some(Err(error)) = saved {
+                    let reason = error.to_string();
+                    let said = fill(
+                        Key::GeneralSystemNoticesNotSaved,
+                        locale::language(cx),
+                        &[("reason", &reason)],
+                    );
+                    notifications::post(
+                        Notification::new(NotificationTone::Failure, said).with_details(reason),
+                        cx,
+                    );
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The Notifications section of the General page (ADR-0247): the
     /// switch that lets background events reach the system while the
     /// window is not in front. It acts at once on the window's
@@ -440,7 +478,6 @@ impl SettingsView {
             )
         });
         let focus = self.focus.get("system-notices-switch", 0, cx);
-        let store = Arc::clone(&services.preferences);
         let switch = self
             .focusable(
                 toggle("system-notices", on, palette)
@@ -451,35 +488,7 @@ impl SettingsView {
                 SWITCH_RADIUS,
                 palette,
             )
-            .on_click(cx.listener(move |_, _, _, cx| {
-                let next = !on;
-                notifications::set_system_notices(next, cx);
-                cx.notify();
-                let store = Arc::clone(&store);
-                cx.spawn(async move |this, cx| {
-                    let saved = cx
-                        .background_executor()
-                        .spawn(async move { store.save_system_notifications(next) })
-                        .await;
-                    let _ = this.update(cx, |_, cx| {
-                        if let Err(error) = saved {
-                            let reason = error.to_string();
-                            let said = fill(
-                                Key::GeneralSystemNoticesNotSaved,
-                                locale::language(cx),
-                                &[("reason", &reason)],
-                            );
-                            notifications::post(
-                                Notification::new(NotificationTone::Failure, said)
-                                    .with_details(reason),
-                                cx,
-                            );
-                        }
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }));
+            .on_click(cx.listener(move |view, _, _, cx| view.set_system_notices(!on, cx)));
         let help = if available {
             Key::GeneralSystemNoticesHelp
         } else {

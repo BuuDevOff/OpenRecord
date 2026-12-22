@@ -25,6 +25,7 @@ use crate::locale::{self, fill, text, Key};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
+use crate::views::save_order::SaveOrder;
 
 /// The lowest shares of the stream's bitrate offered, in percent: from
 /// the policy's own lowest to none taken away.
@@ -40,9 +41,9 @@ pub(super) const FLOORS: [u8; 4] = [
 pub(super) struct AdaptiveSection {
     /// The settings as the user set them, until the policy has them.
     pending: Option<AdaptivePolicyPreferences>,
-    /// Changes made, so that only the newest one's answer clears
-    /// `pending`.
-    edits: u64,
+    /// Puts the changes in force and saves them in the order they were
+    /// made; only the newest one's answer clears `pending`.
+    saves: SaveOrder,
     /// Why the last change was not saved, in the policy's words.
     pub(super) error: Option<String>,
 }
@@ -213,27 +214,28 @@ impl SettingsView {
 
     /// Show `next` at once, and put it in force and save it on the
     /// background executor.
-    fn change_adaptive(
+    pub(super) fn change_adaptive(
         &mut self,
         service: Arc<AdaptiveService>,
         next: AdaptivePolicyPreferences,
         cx: &mut Context<'_, Self>,
     ) {
-        self.adaptive.edits += 1;
-        let edit = self.adaptive.edits;
+        let save = self.adaptive.saves.begin();
         self.adaptive.pending = Some(next);
         cx.notify();
         cx.spawn(async move |this, cx| {
+            let ordered = save.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { service.set_preferences(next).map(|_| ()) })
+                .spawn(async move { ordered.run(|| service.set_preferences(next).map(|_| ())) })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.adaptive.edits == edit {
+                if save.is_newest() {
                     view.adaptive.pending = None;
+                    view.adaptive.error =
+                        result.and_then(Result::err).map(|error| error.to_string());
+                    cx.notify();
                 }
-                view.adaptive.error = result.err().map(|error| error.to_string());
-                cx.notify();
             });
         })
         .detach();

@@ -11,6 +11,7 @@ mod recovery;
 mod routing_matrix;
 mod routing_modes;
 mod safe_mode;
+mod save_order;
 mod screen_reader;
 mod settings;
 mod shell;

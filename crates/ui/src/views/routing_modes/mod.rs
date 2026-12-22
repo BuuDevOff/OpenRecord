@@ -40,6 +40,7 @@ use crate::locale::{self, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Appearance;
 use crate::tokens::{font_size, line_height, px, spacing};
+use crate::views::save_order::SaveOrder;
 use crate::views::RoutingMatrixView;
 
 /// Under the switch in Simple mode.
@@ -90,8 +91,8 @@ pub struct RoutingModesView {
     matrix: Option<Entity<RoutingMatrixView>>,
     /// The switch's focus.
     focus: FocusHandle,
-    /// Saves of the mode started so far; an older answer is dropped.
-    saves: u64,
+    /// Saves the modes in the order they were chosen.
+    saves: SaveOrder,
     /// Why the mode could not be saved, until the next save.
     problem: Option<SharedString>,
 }
@@ -119,7 +120,7 @@ impl RoutingModesView {
             simple: None,
             matrix: None,
             focus: cx.focus_handle().tab_stop(true),
-            saves: 0,
+            saves: SaveOrder::default(),
             problem: None,
         }
     }
@@ -180,19 +181,19 @@ impl RoutingModesView {
 
     /// Keep `mode`, on the background executor.
     fn save(&mut self, mode: AudioRoutingMode, cx: &mut Context<'_, Self>) {
-        self.saves += 1;
-        let save = self.saves;
+        let save = self.saves.begin();
         let preferences = Arc::clone(&self.preferences);
         cx.spawn(async move |this, cx| {
+            let ordered = save.clone();
             let saved = cx
                 .background_executor()
-                .spawn(async move { preferences.save_audio_routing_mode(mode) })
+                .spawn(async move { ordered.run(|| preferences.save_audio_routing_mode(mode)) })
                 .await;
             this.update(cx, |view, cx| {
-                if save == view.saves {
+                if save.is_newest() {
                     let language = locale::language(cx);
                     view.problem = saved
-                        .err()
+                        .and_then(Result::err)
                         .map(|_| SharedString::from(text(NOT_SAVED, language)));
                     cx.notify();
                 }

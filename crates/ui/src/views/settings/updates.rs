@@ -12,6 +12,7 @@ use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
+use crate::views::save_order::SaveOrder;
 use crate::views::update::{UpdateHandle, UpdateState, UpdateView};
 
 /// Corner radius of the switch, for its focus ring.
@@ -22,6 +23,8 @@ const SWITCH_RADIUS: f32 = 11.0;
 pub(super) struct UpdatesPage {
     /// The switch as the user set it, until the store has saved it.
     pending: Option<bool>,
+    /// Saves the switch in the order it was pressed.
+    saves: SaveOrder,
     /// Why the switch could not be saved: the store's reason, said in a
     /// sentence of the language of the frame ([`Self::error_text`]).
     pub(super) error: Option<String>,
@@ -146,7 +149,6 @@ impl SettingsView {
         let saved = services.preferences.checks_for_updates().unwrap_or(true);
         let on = self.updates.pending.unwrap_or(saved);
         let focus = self.focus.get("updates-switch", 0, cx);
-        let store = Arc::clone(&services.preferences);
         let switch = self
             .focusable(
                 toggle("updates-at-startup", on, palette)
@@ -157,24 +159,7 @@ impl SettingsView {
                 SWITCH_RADIUS,
                 palette,
             )
-            .on_click(cx.listener(move |view, _, _, cx| {
-                let next = !on;
-                view.updates.pending = Some(next);
-                cx.notify();
-                let store = Arc::clone(&store);
-                cx.spawn(async move |this, cx| {
-                    let result = cx
-                        .background_executor()
-                        .spawn(async move { store.save_checks_for_updates(next) })
-                        .await;
-                    let _ = this.update(cx, |view, cx| {
-                        view.updates.pending = None;
-                        view.updates.error = result.err().map(|error| error.to_string());
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }));
+            .on_click(cx.listener(move |view, _, _, cx| view.set_checks_for_updates(!on, cx)));
         div()
             .flex()
             .items_center()
@@ -201,6 +186,34 @@ impl SettingsView {
                     ),
             )
             .child(switch)
+    }
+
+    /// Show the switch at `next` at once, and save it on the background
+    /// executor.
+    pub(super) fn set_checks_for_updates(&mut self, next: bool, cx: &mut Context<'_, Self>) {
+        let Some(services) = cx.try_global::<UiServices>() else {
+            return;
+        };
+        let store = Arc::clone(&services.preferences);
+        let save = self.updates.saves.begin();
+        self.updates.pending = Some(next);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let ordered = save.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { ordered.run(|| store.save_checks_for_updates(next)) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if save.is_newest() {
+                    view.updates.pending = None;
+                    view.updates.error =
+                        result.and_then(Result::err).map(|error| error.to_string());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Check now, what the last check found, and Update when it found one.
