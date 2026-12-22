@@ -13,9 +13,10 @@ the project licence. Crate licences are in
   nothing: every choice is listed under
   [Owner decisions](#owner-decisions). Nothing here changes
   `LICENSE`.
-- **Read on:** 2026-12-13, at commit `7af8869` (branch
-  `wf/research-architecture`). Patent pools change their terms; every
-  figure below is as the cited page showed it that day.
+- **Read on:** the pages of the pools and vendors on 2026-12-13; what
+  Open Record produces, from the code, on 2026-12-22. Patent pools change
+  their terms; every figure below is as the cited page showed it on
+  2026-12-13, and none was read again since.
 - **One source per fact.** Licence texts and reviewed versions of OBS
   Studio, FFmpeg, openh264, wasmtime, sentry-rust, CPAL and wgpu are in
   [`docs/research/upstream-audit.md`](../research/upstream-audit.md).
@@ -26,10 +27,11 @@ the project licence. Crate licences are in
 
 ## Summary
 
-- **What ships today is video only:** H.264 from the NVIDIA encoder
-  when one is present, otherwise AV1 from rav1e, in fragmented MP4.
-  Audio, HEVC and streaming are implemented in crates but are not
-  reachable from the application yet.
+- **What the application produces today:** video in H.264 from the NVIDIA
+  encoder when one is present, otherwise in AV1 from rav1e; audio in
+  AAC-LC from Windows, or in FLAC or PCM from Open Record's own code. It
+  records to files and streams to destinations. HEVC is implemented and
+  not selectable; Opus, VP8 and VP9 have no encoder.
 - **H.264 and HEVC are covered by patent pools** (Via LA for AVC; Access
   Advance for HEVC, which also took over Via LA's HEVC programme). Their
   royalties attach to end products; Via LA's AVC terms also cover some
@@ -43,12 +45,13 @@ the project licence. Crate licences are in
   documentation or legal notices. Open Record does not do that yet.
   Sisvel also runs an AV1 pool; its page names consumer products, not
   software.
-- **AAC** through Media Foundation is implemented but not linked into
-  the application. Via LA's AAC programme charges for encoder products
+- **AAC** comes from the encoder that Windows provides, in recordings and
+  in every stream. Via LA's AAC programme charges for encoder products
   and nothing for content.
-- **Opus, FLAC, VP8 and VP9** are names in the port's enums only; MP3 is
-  absent. Lossy WebP images, which are VP8 key frames, are decoded when
-  a user adds a still image.
+- **FLAC and PCM** are written by Open Record's own encoder; the FLAC
+  project describes its format as unencumbered by patents. **Opus, VP8
+  and VP9** are names in the ports only; MP3 is absent. Lossy WebP images,
+  which are VP8 key frames, are decoded when a user adds a still image.
 - **Nothing is redistributed:** NVENC, AMF and Intel runtimes come with
   the drivers and Media Foundation with Windows (ADR-0062). Windows N
   editions lack Media Foundation until the user installs the Media
@@ -64,35 +67,31 @@ the project licence. Crate licences are in
 
 ## What Open Record produces today
 
-Three levels, from the code at `7af8869`:
+Three levels, from the code on 2026-12-22:
 
-1. **Shipped and reachable.** `apps/desktop/src/recording/plan.rs`:
-   `VideoPath::choose` picks `NvencH264` (primary display, 1920×1080 at
-   30 fps, NV12, NVENC) when the NVIDIA encoder is available, and
-   `SoftwareAv1` (640×360 at 30 fps, I420, rav1e) otherwise. The muxer
-   writes fragmented MP4 (`container: "fmp4"`,
-   `apps/desktop/src/recording/windows.rs`). There is no audio track.
-   Still images added as sources are decoded by the `image` crate with
-   the BMP, GIF, JPEG, PNG and WebP features (`ImageFileLoader` in
-   `crates/capture/src/still_image.rs`, wired in
-   `apps/desktop/src/main.rs`); lossy WebP is the VP8 key-frame format
-   (WebP container specification).
-2. **Implemented, not reachable from the application.**
-   - HEVC: `crates/nvenc` probes and encodes `Codec::Hevc`;
-     `VideoPath` never selects it.
-   - AAC-LC: `crates/audio-codecs` drives the Media Foundation AAC
-     encoder (`src/mf.rs`, ADR-0022). `openrecord-desktop` does not
-     depend on this crate.
-   - Streaming: `crates/streaming` packages H.264, HEVC or AV1 video
-     with AAC audio for RTMP and RTMPS (ADR-0023). The application builds
-     the service, but no UI control starts a stream yet
-     (`apps/desktop/src/main.rs`).
-3. **Named only.** `crates/application/src/ports/encoding.rs` lists
-   `VideoCodec::{H264, Hevc, Av1, Vp8, Vp9}` and
-   `AudioCodec::{Aac, Opus, Flac, Pcm}`. VP8, VP9, Opus and FLAC have no
-   encoder; the transports advertise them but produce none. PCM is
-   handled in `crates/audio-codecs/src/pcm.rs` (not linked into the
-   application). MP3 appears nowhere.
+1. **Reachable in the application (Windows).**
+   - Video: `VideoPath::choose` (`apps/desktop/src/recording/plan.rs`)
+     picks `NvencH264` when the NVIDIA encoder is available and
+     `SoftwareAv1` (rav1e) otherwise, for Record and for Go Live.
+   - Audio: AAC-LC through the Media Foundation encoder
+     (`crates/audio-codecs/src/mf.rs`), and FLAC and PCM from
+     `crates/audio-codecs/src/flac.rs` and `pcm.rs` for tracks recorded in
+     Matroska (ADR-0080, ADR-0226). A stream always carries AAC.
+   - Containers: fragmented and classic MP4, MOV and Matroska.
+   - Streaming over RTMP and RTMPS (`crates/streaming`).
+   - Decoding, through Windows: the video files a user adds as sources,
+     and AAC tracks for the stem export. Still images are decoded by the
+     `image` crate (BMP, GIF, JPEG, PNG and WebP); lossy WebP is the VP8
+     key-frame format (WebP container specification).
+2. **Implemented, not reachable from the application.** HEVC through
+   `crates/nvenc`, and H.264 and HEVC through a hardware encoder of the
+   system or Microsoft's own (`crates/encoding/src/media_foundation.rs`,
+   ADR-0237): the application selects none of them.
+3. **Named only.** VP8, VP9 and Opus are in the ports' enums and accepted
+   by the muxers; Open Record has no encoder for them. MP3 appears
+   nowhere.
+
+On Linux and macOS the application records nothing yet.
 
 `audio-codec-algorithms` 0.8.1 (G.711 A-law and μ-law, IMA ADPCM) is
 linked through `rubato`; no Open Record crate refers to it, and none of
@@ -103,13 +102,13 @@ these formats is produced.
 | Codec | Patent licensing found (as read) | Open Record today | Who holds a licence on that path |
 |---|---|---|---|
 | H.264/AVC | Via LA AVC pool, royalties per encoder or decoder unit and on some content; bilateral licences also possible | shipped: NVENC | not established; see [H.264](#h264avc) |
-| HEVC/H.265 | Access Advance (HEVC Advance), and the former Via LA HEVC/VVC programme now run by Access Advance | implemented in `crates/nvenc`, not selectable | not established; nothing ships |
+| HEVC/H.265 | Access Advance (HEVC Advance), and the former Via LA HEVC/VVC programme now run by Access Advance | implemented (NVENC, Media Foundation), not selectable | not established; the application produces none |
 | AV1 | AOMedia Patent License 1.0 (royalty-free, with conditions); Sisvel AV1 pool for consumer products | shipped: rav1e | AOMedia licensors to each licensee directly; Sisvel's scope for software not stated |
 | VP8 / VP9 | Google's additional IP rights grant for its own WebM code; Sisvel VP9 pool for consumer products | VP8 key frames decoded for lossy WebP stills; no VP8 or VP9 video | not established for `image-webp` |
-| AAC | Via LA AAC programme: encoder and decoder products; no fees on content | implemented through Media Foundation, not linked into the application | Media Foundation is part of Windows; Microsoft's terms not read |
+| AAC | Via LA AAC programme: encoder and decoder products; no fees on content | shipped: Media Foundation, recordings and streams | Media Foundation is part of Windows; Microsoft's terms not read |
 | Opus | royalty-free licences from Xiph.Org, Broadcom and Microsoft/Skype, with conditions | name only | nothing ships |
-| FLAC | the project describes the format as unencumbered by patents | name only | nothing ships |
-| PCM | none looked up | in `crates/audio-codecs`, not linked into the application | nothing ships |
+| FLAC | the project describes the format as unencumbered by patents | shipped: Open Record's own encoder, Matroska recordings | not applicable |
+| PCM | none looked up | shipped: Matroska recordings, stem export | not applicable |
 | MP3 | Fraunhofer ended its MP3 licensing programme on 23 April 2017 | absent | not applicable |
 
 ### H.264/AVC
@@ -144,8 +143,8 @@ these formats is produced.
   - No NVIDIA statement that a GPU carries an AVC patent licence for the
     applications that drive its encoder was found.
   - Microsoft's documentation of its own H.264 encoder (Media Foundation,
-    `Mfh264enc.dll`) has no licensing statement. Open Record does not use
-    it today.
+    `Mfh264enc.dll`) has no licensing statement. The backend that can
+    drive it (ADR-0237) is not selected by the application.
 - **Consequence for the owner:** who, if anyone, needs an AVC licence for
   Open Record's distribution is open. Users who sell content or run paid
   streams may fall under the pool's content terms whatever encoder
@@ -161,8 +160,8 @@ these formats is produced.
   15 December 2025. The page lists royalties on end products sold: no
   royalty for units 1 to 100,000, then USD 0.30 (Region 1) or USD 0.20
   (Region 2) per unit, with a cap of USD 30 million a year.
-- **Open Record's path:** none shipped. Exposing HEVC (NVENC today,
-  other backends under ADR-0062) brings the same questions as H.264,
+- **Open Record's path:** none reachable. Exposing HEVC (through NVENC or
+  Media Foundation, both implemented) brings the same questions as H.264,
   with two pools instead of one.
 
 ### AV1
@@ -183,8 +182,11 @@ these formats is produced.
   contains rav1e, an Encoder, on every target. Our reading of §1.2.1 is
   that a binary release must reproduce the AOMedia licence in its
   documentation or legal notices; counsel to confirm (see "Not legal
-  advice" above). `THIRD-PARTY-NOTICES.html`, in every package,
-  reproduces it (`tools/release/about.hbs`).
+  advice" above). `NOTICE` names the licence but does not reproduce it,
+  and the notices of a release (`THIRD-PARTY-NOTICES.html`, cargo-about)
+  are configured for the crates' licences only
+  (`tools/release/about.toml`), which says nothing of rav1e's `PATENTS`
+  file.
 - **Sisvel AV1 pool** ("Video Coding Platform: AV1"): royalty-bearing
   licences for "any consumer product" using the AV1 specification, per
   device: EUR 0.32 for display devices (0.24 when compliant) and EUR 0.11
@@ -234,9 +236,10 @@ these formats is produced.
   2012 has its own conditions. The page lists IPR disclosures from
   Qualcomm, Huawei, Orange and Ericsson and reports that external counsel
   advised Opus can be implemented without them. The `opusinfo` tool is
-  GPLv2. Opus is deferred (ADR-0022).
+  GPLv2. The owner allowed Opus as a dependency on 2026-12-22.
 - **FLAC** (xiph.org/flac): described as non-proprietary and
-  "unencumbered by patents"; the format is RFC 9639 (December 2024).
+  "unencumbered by patents"; the format is RFC 9639 (December 2024). Open
+  Record's encoder is its own code (ADR-0080, ADR-0226).
 - **PCM:** uncompressed; no pool was looked up.
 - **MP3:** Fraunhofer IIS states that its MP3 licensing programme was
   terminated on 23 April 2017. Open Record has no MP3 code.
@@ -254,7 +257,7 @@ encoder runtimes. This section records what the vendors' own pages say.
 | Intel runtime (oneVPL) | through Media Foundation first; oneVPL deferred (ADR-0062) | libvpl dispatcher: MIT. Runtimes: Intel VPL GPU Runtime for Iris Xe and newer, Media SDK for older graphics. The repository page does not say how runtimes ship or address patents. Not redistributed by Open Record. |
 | Cisco openh264 binaries | not a dependency | conditions in [the upstream audit](../research/upstream-audit.md#openh264): download to the user's device rather than bundling, a switch to turn it off, Cisco's attribution and licence text, patent coverage only for Cisco's own binary. |
 | FFmpeg builds | test tool in CI only | licence depends on configure flags ([the upstream audit](../research/upstream-audit.md#ffmpeg)). A dynamically linked LGPL-2.1 build would require, under LGPL-2.1 §6, terms that allow users to modify the work for their own use and to reverse engineer it to debug those modifications, plus the library's notices; whether `LICENSE` 0.2-DRAFT meets that was not analysed. |
-| wasmtime, sentry-rust | not dependencies | `Apache-2.0 WITH LLVM-exception` and MIT respectively, both in the `deny.toml` allow-list ([the upstream audit](../research/upstream-audit.md#wasmtime)); adoption would add their crates to the notices file. |
+| wasmtime, sentry-rust | wasmtime was allowed by the owner on 2026-12-22 (the [matrix](dependency-license-matrix.md) says whether it is linked); sentry-rust is not a dependency | `Apache-2.0 WITH LLVM-exception` and MIT respectively, both in the `deny.toml` allow-list ([the upstream audit](../research/upstream-audit.md#wasmtime)); adoption would add their crates to the notices file. |
 
 ### Media Foundation on Windows N editions
 
@@ -265,9 +268,10 @@ encoder runtimes. This section records what the vendors' own pages say.
   `mfplat.dll` at load time (its `Cargo.toml` says so). Without the Media
   Feature Pack it cannot load, so the virtual camera needs the pack.
 - `crates/audio-codecs` also imports `mfplat.dll` at load time
-  (ADR-0022). ADR-0022 notes that the application cannot link it until
-  Media Foundation is loaded lazily, otherwise the executable would not
-  start on an N edition.
+  (ADR-0022), and the application links it now. ADR-0022 says that such a
+  program does not start on an N edition without the Media Feature Pack:
+  Media Foundation would have to be loaded lazily first. This was not
+  tried on an N edition.
 
 ## GPL incompatibilities
 
@@ -324,42 +328,41 @@ GPL code:
 
 ## Owner decisions
 
-1. **Codec patent posture.**
-   - H.264 through NVENC ships today. Whether the project needs an AVC
-     licence (Via LA or bilateral), and on which reading, is open. NVIDIA
-     says its licence grants no patent rights. This contradicts
-     ADR-0018's compliance note, which needs the owner's view (and a
-     correction in a later ADR, not here).
-   - HEVC: decide before it is exposed; two pools apply.
-   - AV1: on our reading of the AOMedia licence (§1.2.1), its text must
-     ship with binaries; counsel to confirm. Sisvel's
-     pool targets consumer products; whether it reaches a free software
-     encoder was not answered by the page.
-   - AAC: decide whether calling the Windows encoder needs a Via LA
-     licence before the audio path is linked.
-   - Whether to tell users that encoded output may carry patent
-     obligations (AVC content and streaming terms), next to `LICENSE`
-     §3.5.
-2. **openh264:** the decision is recorded in the
-   [upstream audit](../research/upstream-audit.md#open-for-the-owner).
-3. **Notices:** where the AOMedia Patent License 1.0 is reproduced, as
-   part of the third-party notices and SBOM work (`TASK.md` 1.9).
-4. **Windows N editions:** whether the virtual camera and the AAC path
-   require the Media Feature Pack, and how the application says so.
-5. **GPL components:** keep the rule that no GPL code enters Open
-   Record. A licence revision that allowed GPL code would have to drop
-   §3.3 and §3.6, which `LICENSE` §4.3 leaves to the owner. No revision
-   is proposed here.
-6. **FFmpeg:** if an LGPL build is ever linked, counsel should check
-   LGPL-2.1 §6 against `LICENSE` §2 and §3.
-7. **Not read:** the Windows licence terms, the AVC Attachment 1, Access
-   Advance's rates, Microsoft's HEVC Video Extensions terms, the x265
-   licence pages and NVIDIA driver licence terms. Each may change the
-   analysis.
+Each is one question; the patent ones need counsel. Until they are
+answered, the application keeps doing what it does today.
+
+1. **H.264:** does Open Record need an AVC licence (Via LA or bilateral)
+   to distribute a program that drives the encoder of the user's NVIDIA
+   card, given that NVIDIA says its licence grants no patent rights?
+   (ADR-0018's compliance note says the encoder "is licensed with the
+   GPU"; the sources read do not support it.)
+2. **HEVC:** may it be offered at all, knowing that two pools apply? It
+   stays unselectable until then.
+3. **AAC:** does calling the encoder Windows provides need a Via LA
+   licence? The application does so in recordings and streams today.
+4. **AV1:** may the AOMedia Patent License 1.0 be reproduced in the
+   shipped notices, as we read its §1.2.1 to ask?
+5. **openh264:** is it to be offered, and how? (The options are in the
+   [upstream audit](../research/upstream-audit.md#open-for-the-owner);
+   nothing uses it today.)
+6. **Users:** should the application or its documentation say that H.264
+   and AAC content may carry patent obligations of its own, next to
+   `LICENSE` §3.5?
+7. **Windows N editions:** must Open Record run there without the Media
+   Feature Pack, or may it require the pack?
+8. **GPL components:** is the rule that no GPL code enters Open Record
+   confirmed? Allowing any would need a licence without §3.3 and §3.6,
+   which `LICENSE` §4.3 leaves to the owner.
+
+Not read, and each may change the analysis: the Windows licence terms,
+the AVC Attachment 1, Access Advance's rates, Microsoft's HEVC Video
+Extensions terms, the x265 licence pages and NVIDIA driver licence terms.
+If an LGPL build of FFmpeg is ever linked, counsel should check LGPL-2.1
+§6 against `LICENSE` §2 and §3.
 
 ## Sources
 
-Read on 2026-12-13.
+Read on 2026-12-13; the repository files on 2026-12-22.
 
 Patent pools and codec licences:
 
@@ -433,6 +436,7 @@ Repository files: `LICENSE` (0.2-DRAFT, §1 to §4), `NOTICE`,
 `apps/desktop/src/main.rs`, `apps/desktop/src/recording/plan.rs` and
 `windows.rs`, `crates/application/src/ports/encoding.rs`,
 `crates/nvenc/src/backend.rs`, `crates/audio-codecs/src/mf.rs`,
+`flac.rs` and `pcm.rs`, `crates/encoding/src/media_foundation.rs`,
 `crates/capture/Cargo.toml` and `src/still_image.rs`,
 `crates/virtual-camera/src/windows/system.rs`,
 `crates/virtual-camera-source/Cargo.toml`, and ADR-0004, ADR-0009,
