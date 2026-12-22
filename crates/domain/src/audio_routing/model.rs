@@ -203,8 +203,8 @@ pub struct Input {
     /// the input hears the delayed signal. A reserved kind keeps it
     /// without effect until its capture exists.
     pub sync_offset_ms: u32,
-    /// Colour in the mixer, the matrix and the editor, if the user chose
-    /// one (ADR-0182); `None` draws the neutral colour of an input.
+    /// Colour of its mixer strip and its box in the editor, if the user
+    /// chose one (ADR-0182); `None` draws the neutral colour of an input.
     pub color: Option<Rgb>,
 }
 

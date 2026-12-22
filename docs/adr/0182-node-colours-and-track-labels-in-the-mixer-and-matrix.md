@@ -78,7 +78,7 @@ also how the user names the tracks of a file.
 6. **The matrix renames a track from its header.** F2 on the grid
    renames the cursor's track, and a double click on a track's name
    along the top renames that track. The field opens under the grid
-   (a header cell is 64 pixels wide, too narrow for a name being
+   (a header cell is 60 pixels wide, too narrow for a name being
    typed), with the same checks; Enter or Escape gives the focus back to
    the grid. While it is open, the grid's own keys (Space, `+`, `-`,
    `0`) are typed into the field and change no crosspoint.
@@ -111,7 +111,7 @@ also how the user names the tracks of a file.
 ### The rename field inside the matrix's header cell (rejected)
 
 - Pros: the field where the name is.
-- Cons: 64 pixels show a few characters; the header pane scrolls with
+- Cons: 60 pixels show a few characters; the header pane scrolls with
   the grid and clips what overflows it.
 
 ## Consequences
