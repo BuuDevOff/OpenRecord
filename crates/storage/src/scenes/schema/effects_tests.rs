@@ -180,7 +180,7 @@ fn a_version_1_file_loads_with_normal_blend_and_no_filter() {
     // Written again, it is a current file that reads back the same.
     let bytes = encode(&document).unwrap();
     let value: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(value["version"], 3);
+    assert_eq!(value["version"], VERSION);
     let main = &value["collection"]["scenes"][0]["items"];
     for item in [
         &main[0],
@@ -395,7 +395,7 @@ fn a_version_1_file_on_disk_is_kept_beside_its_first_save() {
         V1_FILE
     );
     let value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(value["version"], 3);
+    assert_eq!(value["version"], VERSION);
     assert_eq!(repository.load().unwrap(), Some(effects_document()));
 }
 

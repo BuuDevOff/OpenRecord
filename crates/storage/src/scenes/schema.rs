@@ -1,10 +1,10 @@
-//! On-disk format of the scene collection, version 3 (ADR-0026,
-//! ADR-0127, ADR-0144).
+//! On-disk format of the scene collection, version 4 (ADR-0026,
+//! ADR-0127, ADR-0144, ADR-0139).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 3,
+//!   "version": 4,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -44,8 +44,10 @@
 //!
 //! - Source kinds are `display`, `window` (`target`, `cursor`),
 //!   `video_device` (`device`), `image` (`file`), `color` (`rgba`, `width`,
-//!   `height`) and `text` (`text`, `size_px`, `rgba`). A capture target is
-//!   `{ "key", "label" }`; colours are `"#rrggbbaa"`.
+//!   `height`) and `text` (`text`, `size_px`, `rgba`, `align` one of
+//!   `left`, `center` and `right`, `outline` `null` or `{ "width_px",
+//!   "rgba" }`). A capture target is `{ "key", "label" }`; colours are
+//!   `"#rrggbbaa"`.
 //! - Item contents are `source` (`source`), `scene` (`scene`) and `group`
 //!   (`items`, back to front, like a scene's `items`).
 //! - Alignments are `top_left`, `top`, `top_right`, `left`, `center`,
@@ -73,7 +75,9 @@
 //! versions are brought up to date by [`MIGRATIONS`], one step per
 //! version, over the JSON value: version 1 had no `blend` and `filters`,
 //! and its step gives every item `normal` and `[]`; version 2 filters had
-//! no `enabled`, and its step switches every filter on. The types keep the
+//! no `enabled`, and its step switches every filter on; version 3 text
+//! sources had no `align` and `outline`, and its step aligns them left
+//! without an outline. The types keep the
 //! suffix of the version that introduced them. They are private so that
 //! the domain stays free of serde.
 
@@ -85,14 +89,14 @@ use openrecord_domain::scene::{
     ImageMask, ItemContent, MaskChannel, Scene, SceneCollection, SceneError, SceneItem,
     SourceFilter, Transform, Vec2,
 };
-use openrecord_domain::source::{CaptureTarget, Source, SourceKind};
+use openrecord_domain::source::{CaptureTarget, Source, SourceKind, TextAlign, TextOutline};
 use serde::{Deserialize, Serialize};
 
 /// Value of the `format` field.
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 3;
+pub(super) const VERSION: u64 = 4;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -113,7 +117,7 @@ pub(super) struct Migration {
 
 /// Every migration step, oldest first. There is none from version 0: a
 /// version 0 file is not valid.
-pub(super) const MIGRATIONS: &[Migration] = &[V1_TO_V2, V2_TO_V3];
+pub(super) const MIGRATIONS: &[Migration] = &[V1_TO_V2, V2_TO_V3, V3_TO_V4];
 
 /// Version 1 to 2: every item, group members included, gets the blend
 /// mode `normal` and no filter (ADR-0127).
@@ -187,6 +191,32 @@ fn v2_to_v3(value: &mut serde_json::Value) -> Result<(), ()> {
         .ok_or(())?;
     for scene in scenes {
         items(scene.get_mut("items").ok_or(())?)?;
+    }
+    Ok(())
+}
+
+/// Version 3 to 4: every text source is aligned left, without an
+/// outline (ADR-0139).
+pub(super) const V3_TO_V4: Migration = Migration {
+    from: 3,
+    apply: v3_to_v4,
+};
+
+fn v3_to_v4(value: &mut serde_json::Value) -> Result<(), ()> {
+    let sources = value
+        .get_mut("collection")
+        .and_then(|collection| collection.get_mut("sources"))
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or(())?;
+    for source in sources {
+        let kind = source
+            .get_mut("kind")
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or(())?;
+        if kind.get("type").and_then(serde_json::Value::as_str) == Some("text") {
+            kind.insert("align".into(), "left".into());
+            kind.insert("outline".into(), serde_json::Value::Null);
+        }
     }
     Ok(())
 }
@@ -281,7 +311,23 @@ enum KindV1 {
         text: String,
         size_px: u32,
         rgba: String,
+        align: AlignV4,
+        outline: Option<OutlineV4>,
     },
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AlignV4 {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Serialize, Deserialize)]
+struct OutlineV4 {
+    width_px: u32,
+    rgba: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -544,10 +590,21 @@ impl From<&SourceKind> for KindV1 {
                 text,
                 size_px,
                 rgba,
+                align,
+                outline,
             } => Self::Text {
                 text: text.clone(),
                 size_px: *size_px,
                 rgba: format_rgba(*rgba),
+                align: match align {
+                    TextAlign::Left => AlignV4::Left,
+                    TextAlign::Center => AlignV4::Center,
+                    TextAlign::Right => AlignV4::Right,
+                },
+                outline: outline.map(|line| OutlineV4 {
+                    width_px: line.width_px,
+                    rgba: format_rgba(line.rgba),
+                }),
             },
         }
     }
@@ -772,10 +829,25 @@ impl SourceV1 {
                 text,
                 size_px,
                 rgba,
+                align,
+                outline,
             } => SourceKind::Text {
                 text,
                 size_px,
                 rgba: parse_rgba(&rgba)?,
+                align: match align {
+                    AlignV4::Left => TextAlign::Left,
+                    AlignV4::Center => TextAlign::Center,
+                    AlignV4::Right => TextAlign::Right,
+                },
+                outline: outline
+                    .map(|line| {
+                        Ok::<_, DecodeError>(TextOutline {
+                            width_px: line.width_px,
+                            rgba: parse_rgba(&line.rgba)?,
+                        })
+                    })
+                    .transpose()?,
             },
         };
         Ok(Source::new(SourceId::from_raw(self.id), self.name, kind))

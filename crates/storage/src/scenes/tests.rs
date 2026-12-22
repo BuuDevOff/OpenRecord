@@ -94,10 +94,10 @@ fn the_file_carries_its_format_and_version() {
     open(&path).save(&small_document()).unwrap();
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.ends_with("}\n"));
-    assert!(text.contains("\n  \"version\": 3,\n"), "pretty-printed");
+    assert!(text.contains("\n  \"version\": 4,\n"), "pretty-printed");
     let value: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(value["format"], "openrecord.scenes");
-    assert_eq!(value["version"], 3);
+    assert_eq!(value["version"], 4);
     assert_eq!(value["next_id"], 4);
     assert_eq!(value["active_scene"], 1);
     assert_eq!(value["collection"]["name"], "Small");
@@ -143,7 +143,7 @@ fn a_newer_format_is_refused_and_left_untouched() {
     let dir = TempDir::new("scenes-newer");
     let path = dir.path().join(SCENES_FILE);
     let newer = small_file(|v| {
-        v["version"] = json!(4);
+        v["version"] = json!(5);
         v["collection"]["layouts"] = json!([{ "canvas": "mobile" }]);
     });
     fs::write(&path, &newer).unwrap();
@@ -152,8 +152,8 @@ fn a_newer_format_is_refused_and_left_untouched() {
         matches!(
             error,
             SceneFileError::NewerSchema {
-                found: 4,
-                supported: 3
+                found: 5,
+                supported: 4
             }
         ),
         "{error:?}"
@@ -172,7 +172,7 @@ fn a_file_past_the_size_cap_is_refused_and_left_untouched() {
     let path = dir.path().join(SCENES_FILE);
     // Valid JSON of a newer version, padded past the cap: it may be a
     // newer build's file, so it is not set aside.
-    let mut bytes = small_file(|v| v["version"] = json!(4));
+    let mut bytes = small_file(|v| v["version"] = json!(5));
     bytes.resize(usize::try_from(MAX_SCENE_FILE_BYTES).unwrap() + 10, b' ');
     fs::write(&path, &bytes).unwrap();
     let error = JsonSceneRepository::open(&path).unwrap_err();
@@ -231,7 +231,7 @@ fn a_failed_save_keeps_the_file_and_memory_and_names_nothing_private() {
 fn a_collection_too_large_to_read_back_is_not_saved() {
     use openrecord_domain::ids::SourceId;
     use openrecord_domain::scene::SceneCollection;
-    use openrecord_domain::source::{Source, SourceKind};
+    use openrecord_domain::source::{Source, SourceKind, TextAlign};
 
     let dir = TempDir::new("scenes-write-too-large");
     let path = dir.path().join(SCENES_FILE);
@@ -249,6 +249,8 @@ fn a_collection_too_large_to_read_back_is_not_saved() {
                     text: text.clone(),
                     size_px: 64,
                     rgba: 0xFFFF_FFFF,
+                    align: TextAlign::Left,
+                    outline: None,
                 },
             )
         })
@@ -298,7 +300,7 @@ fn a_migrated_file_keeps_its_original_before_the_first_save() {
         original
     );
     let value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(value["version"], 3);
+    assert_eq!(value["version"], 4);
 
     // Later saves keep the one copy.
     repository.save(&rich_document()).unwrap();

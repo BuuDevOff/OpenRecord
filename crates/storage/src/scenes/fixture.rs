@@ -7,7 +7,7 @@ use openrecord_domain::scene::{
     Alignment, Bounds, BoundsFit, Crop, ItemContent, Scene, SceneCollection, SceneItem, Transform,
     Vec2,
 };
-use openrecord_domain::source::{CaptureTarget, Source, SourceKind};
+use openrecord_domain::source::{CaptureTarget, Source, SourceKind, TextAlign, TextOutline};
 use serde_json::{json, Value};
 
 use super::schema::{self, Migration};
@@ -110,6 +110,11 @@ pub(crate) fn rich_document() -> SceneDocument {
                 text: format!("Line one\nLine \"two\" é 😀 {MARKER}"),
                 size_px: 48,
                 rgba: 0xFFFF_FFFF,
+                align: TextAlign::Center,
+                outline: Some(TextOutline {
+                    width_px: 4,
+                    rgba: 0x0000_00C0,
+                }),
             },
         ),
     ];
@@ -247,6 +252,7 @@ pub(crate) const TEST_MIGRATIONS: &[Migration] = &[
     },
     schema::V1_TO_V2,
     schema::V2_TO_V3,
+    schema::V3_TO_V4,
 ];
 
 /// Every item transform of `document`, scene by scene, groups before

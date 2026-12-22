@@ -47,7 +47,7 @@ fn a_rich_document_round_trips_exactly() {
 fn the_file_spells_every_field_as_documented() {
     let value = to_value(&rich_document());
     assert_eq!(value["format"], "openrecord.scenes");
-    assert_eq!(value["version"], 3);
+    assert_eq!(value["version"], 4);
     assert_eq!(value["next_id"], 100);
     assert_eq!(value["active_scene"], 2);
     let collection = &value["collection"];
@@ -81,6 +81,8 @@ fn the_file_spells_every_field_as_documented() {
             "text": "Line one\nLine \"two\" é 😀 zq-marker",
             "size_px": 48,
             "rgba": "#ffffffff",
+            "align": "center",
+            "outline": { "width_px": 4, "rgba": "#000000c0" },
         })
     );
 
@@ -428,8 +430,8 @@ fn deeply_nested_groups_stop_at_the_parser_limit() {
 
 #[test]
 fn newer_versions_are_reported_with_their_number() {
-    let bytes = b"{\"format\":\"openrecord.scenes\",\"version\":4,\"collection\":7}";
-    assert_eq!(decode(bytes), Err(DecodeError::Newer(4)));
+    let bytes = b"{\"format\":\"openrecord.scenes\",\"version\":5,\"collection\":7}";
+    assert_eq!(decode(bytes), Err(DecodeError::Newer(5)));
     let bytes = changed(|v| v["version"] = json!(u64::MAX));
     assert_eq!(decode(&bytes), Err(DecodeError::Newer(u64::MAX)));
 }
@@ -484,6 +486,8 @@ fn a_collection_that_would_encode_past_the_cap_is_not_written() {
                     text: text.clone(),
                     size_px: 64,
                     rgba: 0xFFFF_FFFF,
+                    align: TextAlign::Left,
+                    outline: None,
                 },
             )
         })
@@ -506,6 +510,94 @@ fn older_versions_are_migrated_step_by_step() {
     // A current file does not migrate.
     let current = decode_with(&encode(&small_document()).unwrap(), TEST_MIGRATIONS).unwrap();
     assert_eq!(current.migrated_from, None);
+}
+
+/// The rich document as a version 3 file: text sources without `align`
+/// and `outline`.
+fn rich_v3_file() -> Value {
+    let mut value = to_value(&rich_document());
+    value["version"] = json!(3);
+    for source in value["collection"]["sources"].as_array_mut().unwrap() {
+        let kind = source["kind"].as_object_mut().unwrap();
+        if kind["type"] == "text" {
+            kind.remove("align").unwrap();
+            kind.remove("outline").unwrap();
+        }
+    }
+    value
+}
+
+#[test]
+fn version_3_text_is_aligned_left_without_an_outline() {
+    let bytes = serde_json::to_vec(&rich_v3_file()).unwrap();
+    let decoded = decode(&bytes).unwrap();
+    assert_eq!(decoded.migrated_from, Some(3));
+    let mut expected = rich_document();
+    let sources: Vec<Source> = expected
+        .collection
+        .sources()
+        .iter()
+        .cloned()
+        .map(|mut source| {
+            if let SourceKind::Text { align, outline, .. } = &mut source.kind {
+                *align = TextAlign::Left;
+                *outline = None;
+            }
+            source
+        })
+        .collect();
+    let scenes = expected
+        .collection
+        .scenes()
+        .iter()
+        .map(|scene| scene.as_ref().clone())
+        .collect();
+    expected.collection =
+        SceneCollection::from_parts(expected.collection.name().to_owned(), sources, scenes)
+            .unwrap();
+    assert_eq!(decoded.document, expected);
+    // Written again, the file has both fields.
+    let again = to_value(&decoded.document);
+    assert_eq!(again["collection"]["sources"][6]["kind"]["align"], "left");
+    assert_eq!(
+        again["collection"]["sources"][6]["kind"]["outline"],
+        Value::Null
+    );
+}
+
+#[test]
+fn text_alignment_and_outline_are_checked_when_read() {
+    let with_text = |change: &dyn Fn(&mut Value)| {
+        let mut value = to_value(&rich_document());
+        change(&mut value["collection"]["sources"][6]["kind"]);
+        decode(&serde_json::to_vec(&value).unwrap())
+    };
+    for align in ["justify", "Left", ""] {
+        assert_eq!(
+            with_text(&|kind| kind["align"] = json!(align)),
+            Err(DecodeError::Invalid(None)),
+            "{align}"
+        );
+    }
+    assert_eq!(
+        with_text(&|kind| kind["outline"]["rgba"] = json!("black")),
+        Err(DecodeError::Invalid(None))
+    );
+    assert_eq!(
+        with_text(&|kind| kind["outline"]["width_px"] = json!(65)),
+        Err(DecodeError::Invalid(Some(SceneError::InvalidSource(
+            SourceProblem::TextOutline
+        ))))
+    );
+    assert!(with_text(&|kind| kind["outline"] = Value::Null).is_ok());
+    assert!(with_text(&|kind| kind["align"] = json!("right")).is_ok());
+    // A version 4 file must carry both fields.
+    assert_eq!(
+        with_text(&|kind| {
+            kind.as_object_mut().unwrap().remove("align");
+        }),
+        Err(DecodeError::Invalid(None))
+    );
 }
 
 #[test]

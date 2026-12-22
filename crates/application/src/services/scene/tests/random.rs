@@ -27,7 +27,7 @@ use openrecord_domain::scene::{
     Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, ImageMask,
     ItemLocation, MaskChannel, SceneCollection, SceneItem, SourceFilter, Transform, Vec2,
 };
-use openrecord_domain::source::{CaptureTarget, SourceKind, SourceKindTag};
+use openrecord_domain::source::{CaptureTarget, SourceKind, SourceKindTag, TextAlign, TextOutline};
 
 use super::super::{GestureId, SceneService};
 use crate::in_memory::InMemorySceneRepository;
@@ -322,6 +322,11 @@ fn kind(rng: &mut Rng, current: Option<&SourceKind>) -> SourceKind {
             text: name(rng),
             size_px: u32::try_from(rng.below(1100)).unwrap(),
             rgba: 0xFFFF_FFFF,
+            align: TextAlign::ALL[rng.below(3)],
+            outline: rng.chance(50).then(|| TextOutline {
+                width_px: u32::try_from(rng.below(70)).unwrap(),
+                rgba: 0x0000_00FF,
+            }),
         },
         other => other.default_kind(),
     }

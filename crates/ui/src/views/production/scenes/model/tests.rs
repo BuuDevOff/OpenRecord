@@ -4,7 +4,7 @@ use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::scenes::{SceneCollectionRepository, SceneDocument};
 use openrecord_application::services::scene::SceneService;
 use openrecord_domain::canvas::Size;
-use openrecord_domain::source::CaptureTarget;
+use openrecord_domain::source::{CaptureTarget, TextAlign};
 
 use super::*;
 
@@ -211,7 +211,9 @@ fn captions_say_what_each_kind_is_set_to() {
         source_caption(&SourceKind::Text {
             text: "  Live now\nsecond line".into(),
             size_px: 64,
-            rgba: 0
+            rgba: 0,
+            align: TextAlign::Left,
+            outline: None,
         }),
         "Text · Live now"
     );
@@ -219,7 +221,9 @@ fn captions_say_what_each_kind_is_set_to() {
         source_caption(&SourceKind::Text {
             text: String::new(),
             size_px: 64,
-            rgba: 0
+            rgba: 0,
+            align: TextAlign::Left,
+            outline: None,
         }),
         "Text · empty"
     );

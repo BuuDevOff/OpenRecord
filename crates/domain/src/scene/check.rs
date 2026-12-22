@@ -21,7 +21,8 @@ use super::item::{ItemContent, Scene, SceneItem};
 use super::limits::{
     MAX_CAPTURE_KEY_BYTES, MAX_CAPTURE_LABEL_BYTES, MAX_EDGE, MAX_FILTERS, MAX_ITEMS,
     MAX_ITEMS_PER_SCENE, MAX_NAME_CHARS, MAX_NESTING_DEPTH, MAX_PATH_BYTES, MAX_POSITION,
-    MAX_ROTATION_DEG, MAX_SCALE, MAX_SCENES, MAX_SOURCES, MAX_TEXT_CHARS, MAX_TEXT_SIZE_PX,
+    MAX_ROTATION_DEG, MAX_SCALE, MAX_SCENES, MAX_SOURCES, MAX_TEXT_CHARS, MAX_TEXT_OUTLINE_PX,
+    MAX_TEXT_SIZE_PX,
 };
 use super::transform::{Alignment, Transform, Vec2};
 
@@ -91,6 +92,8 @@ pub enum SourceProblem {
     TextControlCharacter,
     /// The font size is not between 1 and 1024 pixels.
     TextSize,
+    /// The text outline is not between 1 and 64 pixels wide.
+    TextOutline,
     /// The image path is empty.
     PathEmpty,
     /// The image path is longer than 4096 bytes.
@@ -117,6 +120,7 @@ impl fmt::Display for SourceProblem {
                 "the text contains a control character other than a line break"
             }
             Self::TextSize => "the font size is not between 1 and 1024 pixels",
+            Self::TextOutline => "the text outline is not between 1 and 64 pixels wide",
             Self::PathEmpty => "the image path is empty",
             Self::PathTooLong => "the image path is longer than 4096 bytes",
             Self::PathControlCharacter => "the image path contains a control character",
@@ -382,13 +386,22 @@ pub(crate) fn source_kind(kind: &SourceKind) -> Result<(), SceneError> {
                 Err(SourceProblem::Size)
             }
         }
-        SourceKind::Text { text, size_px, .. } => {
+        SourceKind::Text {
+            text,
+            size_px,
+            outline,
+            ..
+        } => {
             if text.chars().count() > MAX_TEXT_CHARS {
                 Err(SourceProblem::TextTooLong)
             } else if text.chars().any(|c| c.is_control() && c != '\n') {
                 Err(SourceProblem::TextControlCharacter)
             } else if !(1..=MAX_TEXT_SIZE_PX).contains(size_px) {
                 Err(SourceProblem::TextSize)
+            } else if outline
+                .is_some_and(|line| !(1..=MAX_TEXT_OUTLINE_PX).contains(&line.width_px))
+            {
+                Err(SourceProblem::TextOutline)
             } else {
                 Ok(())
             }

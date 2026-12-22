@@ -5,7 +5,7 @@ use crate::canvas::Size;
 use crate::scene::check::{Limit, NameProblem, SourceProblem, TransformProblem};
 use crate::scene::limits::{MAX_ITEMS_PER_SCENE, MAX_NESTING_DEPTH, MAX_SCENES};
 use crate::scene::transform::{Alignment, Bounds, BoundsFit, Crop, Vec2};
-use crate::source::{CaptureTarget, SourceKindTag};
+use crate::source::{CaptureTarget, SourceKindTag, TextAlign, TextOutline};
 
 fn source(id: u64, name: &str, tag: SourceKindTag) -> Source {
     Source::new(SourceId::from_raw(id), name, tag.default_kind())
@@ -340,6 +340,18 @@ fn source_settings_are_checked() {
         text: text.to_owned(),
         size_px,
         rgba: 0,
+        align: TextAlign::Left,
+        outline: None,
+    };
+    let outlined = |width_px: u32| SourceKind::Text {
+        text: "ok".to_owned(),
+        size_px: 12,
+        rgba: 0,
+        align: TextAlign::Right,
+        outline: Some(TextOutline {
+            width_px,
+            rgba: 0x0000_00FF,
+        }),
     };
     assert_eq!(
         refused(text("a\rb", 12)),
@@ -351,6 +363,11 @@ fn source_settings_are_checked() {
     );
     assert_eq!(refused(text("ok", 0)), problem(SourceProblem::TextSize));
     assert_eq!(refused(text("ok", 1025)), problem(SourceProblem::TextSize));
+    assert_eq!(refused(outlined(0)), problem(SourceProblem::TextOutline));
+    assert_eq!(refused(outlined(65)), problem(SourceProblem::TextOutline));
+    for width_px in [1, 64] {
+        assert!(with(|sources, _| sources[0].kind = outlined(width_px)).is_ok());
+    }
     assert_eq!(
         refused(SourceKind::Image {
             file: Some(String::new())

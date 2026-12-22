@@ -22,7 +22,7 @@ use openrecord_application::services::scene::SceneService;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{ItemContent, Scene, SceneCollection, SceneItem};
-use openrecord_domain::source::{Source, SourceKind, SourceKindTag};
+use openrecord_domain::source::{Source, SourceKind, SourceKindTag, TextAlign};
 
 use super::menus::{MenuAnchor, MenuKind};
 use super::{Pane, RenameTarget, ScenesRail};
@@ -106,6 +106,8 @@ pub fn sample() -> SceneDocument {
                 text: "Live from the studio".to_owned(),
                 size_px: 48,
                 rgba: 0xffff_ffff,
+                align: TextAlign::Left,
+                outline: None,
             },
         ),
         source(6, "Browser window", SourceKindTag::Window.default_kind()),

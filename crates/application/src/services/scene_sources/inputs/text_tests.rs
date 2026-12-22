@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
-use openrecord_domain::source::{SourceKind, SourceKindTag, TextAlign};
+use openrecord_domain::source::{SourceKind, SourceKindTag, TextAlign, TextOutline};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp, VideoFrame};
 
 use super::{InputPorts, Inputs};
@@ -66,10 +66,17 @@ fn inputs(text: Option<Arc<FakeText>>) -> Inputs {
 
 fn text_kind(text: &str, size_px: u32) -> SourceKind {
     match SourceKindTag::Text.default_kind() {
-        SourceKind::Text { rgba, .. } => SourceKind::Text {
+        SourceKind::Text {
+            rgba,
+            align,
+            outline,
+            ..
+        } => SourceKind::Text {
             text: text.to_owned(),
             size_px,
             rgba,
+            align,
+            outline,
         },
         _ => unreachable!("a text kind"),
     }
@@ -115,10 +122,29 @@ fn a_text_source_is_drawn_once_and_again_when_its_settings_change() {
     inputs.poll();
     assert_eq!(fake.asked.lock().unwrap().len(), 1);
 
-    // New text: drawn again, at its new size.
-    service
-        .set_source_kind(source, text_kind("Live now", 50), None)
-        .unwrap();
+    // New text: drawn again, at its new size, with its alignment and
+    // outline.
+    let outline = TextOutline {
+        width_px: 3,
+        rgba: 0x0000_00FF,
+    };
+    let SourceKind::Text {
+        text,
+        size_px,
+        rgba,
+        ..
+    } = text_kind("Live now", 50)
+    else {
+        unreachable!("a text kind");
+    };
+    let changed = SourceKind::Text {
+        text,
+        size_px,
+        rgba,
+        align: TextAlign::Center,
+        outline: Some(outline),
+    };
+    service.set_source_kind(source, changed, None).unwrap();
     inputs.reconcile(&service.snapshot(), &needed);
     poll_until(&mut inputs, |inputs| inputs.size_of(source).is_some());
     assert_eq!(inputs.size_of(source), Some(Size::new(8, 50)));
@@ -126,8 +152,10 @@ fn a_text_source_is_drawn_once_and_again_when_its_settings_change() {
     assert_eq!(asked.len(), 2);
     assert_eq!(asked[1].text, "Live now");
     assert_eq!(asked[1].size_px, 50);
-    assert_eq!(asked[1].align, TextAlign::Left);
-    assert_eq!(asked[1].outline, None);
+    assert_eq!(asked[0].align, TextAlign::Left);
+    assert_eq!(asked[0].outline, None);
+    assert_eq!(asked[1].align, TextAlign::Center);
+    assert_eq!(asked[1].outline, Some(outline));
 }
 
 #[test]

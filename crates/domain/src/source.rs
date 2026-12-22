@@ -75,6 +75,10 @@ pub enum SourceKind {
         size_px: u32,
         /// Colour as `0xRRGGBBAA`.
         rgba: u32,
+        /// How the lines line up.
+        align: TextAlign,
+        /// The line around the glyphs, if any.
+        outline: Option<TextOutline>,
     },
 }
 
@@ -202,6 +206,8 @@ impl SourceKindTag {
                 text: DEFAULT_TEXT.to_owned(),
                 size_px: DEFAULT_TEXT_SIZE_PX,
                 rgba: DEFAULT_TEXT_RGBA,
+                align: TextAlign::Left,
+                outline: None,
             },
         }
     }

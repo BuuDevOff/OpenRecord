@@ -32,13 +32,14 @@ impl TextLayout {
                 text,
                 size_px,
                 rgba,
-                ..
+                align,
+                outline,
             } => Some(Self {
                 text: text.clone(),
                 size_px: *size_px,
                 rgba: *rgba,
-                align: TextAlign::Left,
-                outline: None,
+                align: *align,
+                outline: *outline,
             }),
             _ => None,
         }

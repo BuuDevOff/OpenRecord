@@ -138,8 +138,8 @@ mod tests {
             ),
             (
                 "newer",
-                small_file(|v| v["version"] = json!(4)),
-                "adapter failure: the scene file was written by a newer Open Record (format version 4; this build reads version 3)",
+                small_file(|v| v["version"] = json!(5)),
+                "adapter failure: the scene file was written by a newer Open Record (format version 5; this build reads version 4)",
             ),
             (
                 "a cycle",
@@ -204,7 +204,7 @@ mod tests {
     fn a_collection_too_large_to_read_back_is_not_exported() {
         use openrecord_domain::ids::SourceId;
         use openrecord_domain::scene::SceneCollection;
-        use openrecord_domain::source::{Source, SourceKind};
+        use openrecord_domain::source::{Source, SourceKind, TextAlign};
 
         let text: String = std::iter::repeat_n('😀', 4096).collect();
         let sources = (0..1100_u64)
@@ -216,6 +216,8 @@ mod tests {
                         text: text.clone(),
                         size_px: 64,
                         rgba: 0xFFFF_FFFF,
+                        align: TextAlign::Left,
+                        outline: None,
                     },
                 )
             })
