@@ -12,7 +12,13 @@
 //!   which the scan names without reading: the library reads its headers
 //!   the same way, for its size, duration and tracks;
 //! - not the files the scan does not take for recordings, nor journals
-//!   whose recording is gone.
+//!   whose recording is gone, nor the empty file that holds the name of a
+//!   conversion while it is written.
+//!
+//! Interrupted recordings are listed from their headers alone, like the
+//! others: the checksums of their journals, which take a read of the
+//! whole file, are left to the recovery report. One another program is
+//! still writing (a second Open Record) is listed as being recorded.
 //!
 //! The folders are the truth: nothing is cached. Paths reach the UI,
 //! never the logs.
@@ -30,13 +36,27 @@ use openrecord_application::ports::recovery::{
 };
 use tracing::{info, warn};
 
-use crate::adapter::FileRecovery;
+use crate::adapter::{FileRecovery, RecoveryConfig};
 use crate::scanner::probe_file;
 
+/// The extension a conversion adds to its file's name while it writes it
+/// (the remux of ADR-0122): the name itself is an empty file until then.
+const CONVERTING_EXTENSION: &str = "partial";
+
 /// Lists recordings folders with a [`FileRecovery`] scanner of its own.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct FileRecordingLibrary {
     recovery: FileRecovery,
+}
+
+impl Default for FileRecordingLibrary {
+    /// The default limits of a scan, reading headers only.
+    fn default() -> Self {
+        Self::new(FileRecovery::new(RecoveryConfig {
+            verify_checksums: false,
+            ..RecoveryConfig::default()
+        }))
+    }
 }
 
 impl FileRecordingLibrary {
@@ -87,12 +107,18 @@ impl RecordingLibrary for FileRecordingLibrary {
 
 /// The entry of a scanned recording, or `None` when it is not one to
 /// list: a file the scan does not take for a recording, a journal
-/// without its file.
+/// without its file, the name a conversion took.
 fn recording_entry(session: &SessionScan) -> Option<LibraryEntry> {
     let state = match session.status {
         SessionStatus::NotARecording
         | SessionStatus::Unrecoverable(UnrecoverableReason::MediaMissing) => return None,
+        SessionStatus::Unrecoverable(UnrecoverableReason::Empty) if is_being_converted(session) => {
+            return None;
+        }
         SessionStatus::Clean => LibraryState::Complete,
+        SessionStatus::Whole | SessionStatus::Recoverable if is_being_written(session) => {
+            LibraryState::Recording
+        }
         SessionStatus::Whole | SessionStatus::Recoverable => LibraryState::Interrupted,
         SessionStatus::Unrecoverable(reason) => LibraryState::Unreadable(reason),
         SessionStatus::InProgress => LibraryState::Recording,
@@ -117,6 +143,51 @@ fn recording_entry(session: &SessionScan) -> Option<LibraryEntry> {
         entry.container = Some(Container::Mp4);
     }
     Some(entry)
+}
+
+/// Whether the empty file of `session` only holds the name of a
+/// conversion: its data is, or was when the conversion was killed, in the
+/// unfinished file next to it.
+fn is_being_converted(session: &SessionScan) -> bool {
+    let mut unfinished = session.media.clone().into_os_string();
+    unfinished.push(".");
+    unfinished.push(CONVERTING_EXTENSION);
+    session.journal.is_none() && Path::new(&unfinished).is_file()
+}
+
+/// Whether a program still writes the recording of `session`, whose
+/// journal is not finished: opening it while refusing writers fails then.
+/// A finished journal is never asked about, since the file may be opened
+/// again to be finished in place (ADR-0264).
+#[cfg(windows)]
+fn is_being_written(session: &SessionScan) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use openrecord_application::ports::recovery::JournalFinding;
+
+    const FILE_SHARE_READ: u32 = 0x1;
+    const FILE_SHARE_DELETE: u32 = 0x4;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let unfinished = matches!(
+        session.journal_finding,
+        JournalFinding::Valid {
+            finalized: false,
+            ..
+        }
+    );
+    unfinished
+        && std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+            .open(&session.media)
+            .is_err_and(|error| error.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+}
+
+/// Other systems do not say who has a file open for writing, and the
+/// library does not delete there (ADR-0228).
+#[cfg(not(windows))]
+fn is_being_written(_session: &SessionScan) -> bool {
+    false
 }
 
 /// The entry of a repaired copy of `session`'s recording, with its

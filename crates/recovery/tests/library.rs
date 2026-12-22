@@ -136,6 +136,74 @@ fn a_folder_of_recordings_lists_each_with_its_duration_size_and_container() {
 }
 
 #[test]
+fn the_app_s_library_does_not_read_the_media_of_an_interrupted_recording() {
+    let dir = fresh_dir("library-headers");
+    // Interrupted after its last fragment, with one changed byte of
+    // sample data: only a read of the whole file would see it.
+    let mut whole = record("whole.mp4", 45, 15, End::Cancelled);
+    let inside = usize::try_from(whole.checkpoints[8].bytes_written).unwrap() - 1;
+    whole.media[inside] ^= 0x01;
+    whole.write(&dir, "whole.mp4");
+    let checked = library().list(&dir, &[]).unwrap();
+    assert!(
+        entry(&checked.entries, "whole.mp4").duration < Some(Duration::from_millis(1_500)),
+        "a scan that reads it whole leaves the changed fragment out"
+    );
+    let listed = FileRecordingLibrary::default().list(&dir, &[]).unwrap();
+    let whole = entry(&listed.entries, "whole.mp4");
+    assert_eq!(whole.state, LibraryState::Interrupted);
+    assert_eq!(whole.duration, Some(Duration::from_millis(1_500)));
+}
+
+#[test]
+fn the_name_a_conversion_took_is_not_listed_as_an_unreadable_file() {
+    let dir = fresh_dir("library-converting");
+    record("clip.mp4", 30, 15, End::Finalized).write(&dir, "clip.mp4");
+    // What a conversion holds while it writes (and leaves when it is
+    // killed): its name, empty, and its data under another one.
+    fs::write(dir.join("clip.remuxed.mp4"), b"").unwrap();
+    fs::write(dir.join("clip.remuxed.mp4.partial"), b"unfinished").unwrap();
+    // An empty file of no conversion is still said to be unreadable.
+    fs::write(dir.join("empty.mp4"), b"").unwrap();
+    let listed = library().list(&dir, &[]).unwrap();
+    let mut names: Vec<_> = listed
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["clip.mp4", "empty.mp4"]);
+    assert_eq!(
+        entry(&listed.entries, "empty.mp4").state,
+        LibraryState::Unreadable(UnrecoverableReason::Empty)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_recording_another_program_still_writes_is_listed_as_being_recorded() {
+    let dir = fresh_dir("library-elsewhere");
+    record("live.mp4", 30, 15, End::Cancelled).write(&dir, "live.mp4");
+    record("done.mp4", 30, 15, End::Finalized).write(&dir, "done.mp4");
+    let writing = |name: &str| {
+        fs::File::options()
+            .append(true)
+            .open(dir.join(name))
+            .unwrap()
+    };
+    let (live, done) = (writing("live.mp4"), writing("done.mp4"));
+    // Not in the list of files this process records.
+    let state = |name: &str| {
+        let listed = library().list(&dir, &[]).unwrap();
+        entry(&listed.entries, name).state
+    };
+    assert_eq!(state("live.mp4"), LibraryState::Recording);
+    assert_eq!(state("done.mp4"), LibraryState::Complete);
+    drop((live, done));
+    assert_eq!(state("live.mp4"), LibraryState::Interrupted);
+}
+
+#[test]
 fn recordings_in_subfolders_are_listed_and_a_missing_folder_is_an_error() {
     let dir = fresh_dir("library-nested");
     let nested = dir.join("2026").join("december");
