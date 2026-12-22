@@ -56,6 +56,8 @@ mod transport;
 mod transport_tests;
 mod workspace;
 
+pub(crate) use self::scenes::alert_phrases;
+
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;

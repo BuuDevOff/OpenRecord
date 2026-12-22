@@ -6,8 +6,12 @@
 use std::collections::BTreeSet;
 
 use openrecord_application::ports::chat::{ChatError, ChatStatus};
-use openrecord_application::services::chat::{ChatLine, ChatView, SendOutcome, TargetChoice};
-use openrecord_domain::chat::{ChatTitle, ImageRef, OutgoingError, Segment, UnixMillis};
+use openrecord_application::services::chat::{
+    ChannelState, ChatLine, ChatView, SendOutcome, TargetChoice,
+};
+use openrecord_domain::chat::{
+    AuthorBadge, ChatTitle, ImageRef, OutgoingError, Segment, UnixMillis,
+};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformId};
 
@@ -29,6 +33,8 @@ pub struct ChatRow {
     pub time: String,
     /// The author's name, sanitized.
     pub author: String,
+    /// The author's badges: broadcaster, moderator and so on.
+    pub badges: Vec<AuthorBadge>,
     /// The author's name colour, `0xRRGGBB`.
     pub author_rgb: Option<u32>,
     /// The author's avatar, drawn once avatars are on (ADR-0280).
@@ -92,11 +98,22 @@ pub fn row(line: &ChatLine, offset: Option<i32>, language: Language) -> ChatRow 
     } else {
         line.segments.iter().map(Segment::as_text).collect()
     };
+    // A screen reader says the badges with the name.
+    let badges: Vec<&str> = line
+        .badges
+        .iter()
+        .map(|&badge| badge_name(badge, language))
+        .collect();
+    let author = if badges.is_empty() {
+        line.author.clone()
+    } else {
+        format!("{} ({})", line.author, badges.join(", "))
+    };
     let label = fill(
         Key::ChatMessageLabel,
         language,
         &[
-            ("author", &line.author),
+            ("author", &author),
             ("platform", &platform_name),
             ("time", &time),
             ("text", &content),
@@ -107,6 +124,7 @@ pub fn row(line: &ChatLine, offset: Option<i32>, language: Language) -> ChatRow 
         platform_name,
         time,
         author: line.author.clone(),
+        badges: line.badges.clone(),
         author_rgb: line.author_color,
         avatar: line.avatar.clone(),
         segments: line.segments.clone(),
@@ -140,23 +158,72 @@ pub fn empty_state(
     })
 }
 
-/// One line for each joined chat whose adapter gave up, with why and what
-/// to do: opening the chat again joins it anew.
+/// What went wrong, one line each: a joined chat whose adapter gave up,
+/// with why and what to do, and a message that did not reach its chat.
 pub fn failures(view: &ChatView, language: Language) -> Vec<String> {
+    let gave_up = |channel: &ChannelState| {
+        let ChatStatus::Failed(error) = &channel.status else {
+            return None;
+        };
+        let slots = [
+            ("channel", channel.channel.as_str()),
+            ("reason", &reason(error, language)),
+        ];
+        // Joined again as it is opened, once signed in.
+        Some(if *error == ChatError::NotSignedIn {
+            fill(Key::ChatSignInToUse, language, &slots[..1])
+        } else {
+            fill(Key::ChatFailed, language, &slots)
+        })
+    };
+    let not_sent = |channel: &ChannelState| {
+        let error = channel.not_sent.as_ref()?;
+        // The one refused is the message, not the connection.
+        let why = match error {
+            ChatError::Refused => text(Key::ChatReasonMessageRefused, language).to_owned(),
+            other => reason(other, language),
+        };
+        Some(fill(
+            Key::ChatNotSent,
+            language,
+            &[("channel", &channel.channel), ("reason", &why)],
+        ))
+    };
     view.channels
         .iter()
-        .filter_map(|channel| match &channel.status {
-            ChatStatus::Failed(error) => Some(fill(
-                Key::ChatFailed,
-                language,
-                &[
-                    ("channel", &channel.channel),
-                    ("reason", &reason(error, language)),
-                ],
-            )),
-            ChatStatus::Connecting | ChatStatus::Joined | ChatStatus::Reconnecting { .. } => None,
+        .flat_map(|channel| [gave_up(channel), not_sent(channel)])
+        .flatten()
+        .collect()
+}
+
+/// What there is to know of the joined chats, one line each: a chat its
+/// platform lets apps write to but not read, and one that opens with the
+/// live stream.
+pub fn notes(view: &ChatView, language: Language) -> Vec<String> {
+    view.channels
+        .iter()
+        .filter_map(|channel| {
+            let key = match channel.status {
+                ChatStatus::Failed(_) => return None,
+                ChatStatus::NotLive => Key::ChatNotLive,
+                _ if !channel.readable => Key::ChatWriteOnly,
+                _ => return None,
+            };
+            Some(fill(key, language, &[("channel", &channel.channel)]))
         })
         .collect()
+}
+
+/// The name of an author's badge.
+pub fn badge_name(badge: AuthorBadge, language: Language) -> &'static str {
+    let key = match badge {
+        AuthorBadge::Broadcaster => Key::ChatBadgeBroadcaster,
+        AuthorBadge::Moderator => Key::ChatBadgeModerator,
+        AuthorBadge::Vip => Key::ChatBadgeVip,
+        AuthorBadge::Subscriber => Key::ChatBadgeSubscriber,
+        AuthorBadge::Verified => Key::ChatBadgeVerified,
+    };
+    text(key, language)
 }
 
 /// The platforms the filter offers: those of the joined chats, of the
@@ -248,6 +315,7 @@ pub fn reason(error: &ChatError, language: Language) -> String {
         ChatError::Refused => Key::ChatReasonRefused,
         ChatError::Protocol => Key::ChatReasonProtocol,
         ChatError::Closed => Key::ChatReasonClosed,
+        ChatError::QuotaUsed => Key::ChatReasonQuotaUsed,
     };
     text(key, language).to_owned()
 }
@@ -293,7 +361,7 @@ pub fn outcome(outcomes: &[SendOutcome], language: Language) -> (Vec<String>, bo
 mod tests {
     use std::time::Duration;
 
-    use openrecord_application::services::chat::{ChannelState, ChatService};
+    use openrecord_application::services::chat::ChatService;
     use openrecord_domain::chat::{ChatAuthor, ChatMessage, ChatTarget};
 
     use super::*;
@@ -383,6 +451,8 @@ mod tests {
             platform: PlatformId::new("twitch"),
             channel: "nova".into(),
             status: ChatStatus::Joined,
+            readable: true,
+            not_sent: None,
         });
         assert_eq!(
             empty_state(&joined, false, Language::English).map(|(title, _)| title),
@@ -413,6 +483,8 @@ mod tests {
                 platform: PlatformId::new("twitch"),
                 channel: channel.into(),
                 status,
+                readable: true,
+                not_sent: None,
             });
         }
         assert_eq!(
@@ -420,6 +492,71 @@ mod tests {
             ["nova: The chat server’s certificate is not trusted. Close the chat and open it again to retry."]
         );
         assert!(failures(&view, Language::French)[0].starts_with("nova\u{a0}:"));
+    }
+
+    #[test]
+    fn a_message_not_sent_and_a_chat_that_cannot_be_read_are_told() {
+        let mut view = ChatService::default().view(MAX_SHOWN);
+        let mut add = |channel: &str, status, readable, not_sent| {
+            view.channels.push(ChannelState {
+                platform: PlatformId::new("kick"),
+                channel: channel.into(),
+                status,
+                readable,
+                not_sent,
+            });
+        };
+        add("nova", ChatStatus::Joined, false, Some(ChatError::Refused));
+        add("orion", ChatStatus::NotLive, true, None);
+        add(
+            "vega",
+            ChatStatus::Failed(ChatError::NotSignedIn),
+            false,
+            None,
+        );
+        add("luna", ChatStatus::Joined, true, None);
+        assert_eq!(
+            failures(&view, Language::English),
+            [
+                "nova: your last message was not sent. The platform refused it.",
+                "vega: sign in under Settings > Accounts to use this chat.",
+            ]
+        );
+        assert_eq!(
+            notes(&view, Language::English),
+            [
+                "nova: Open Record can write in this chat, but the platform does not let it read it.",
+                "orion: this chat opens with the live stream.",
+            ]
+        );
+        for line in failures(&view, Language::French)
+            .iter()
+            .chain(&notes(&view, Language::French))
+        {
+            assert!(line.contains("\u{a0}:"), "{line}");
+        }
+    }
+
+    #[test]
+    fn an_authors_badges_are_drawn_and_said() {
+        let chat = ChatService::default();
+        chat.receive(ChatMessage::new(
+            PlatformId::new("twitch"),
+            UnixMillis::from_millis(0),
+            ChatAuthor::new("nova").with_badges([AuthorBadge::Moderator, AuthorBadge::Vip]),
+            [Segment::Text("hi".to_owned())],
+        ));
+        let line = chat.view(1).lines().remove(0);
+        let english = row(&line, Some(0), Language::English);
+        assert_eq!(english.badges, [AuthorBadge::Moderator, AuthorBadge::Vip]);
+        assert_eq!(
+            english.label,
+            "nova (Moderator, VIP) on Twitch at 00:00: hi"
+        );
+        assert_eq!(
+            row(&line, Some(0), Language::French).label,
+            "nova (Modérateur, VIP) sur Twitch à 00:00\u{a0}: hi"
+        );
     }
 
     #[test]
@@ -470,6 +607,7 @@ mod tests {
             ChatError::Refused,
             ChatError::Protocol,
             ChatError::Closed,
+            ChatError::QuotaUsed,
         ];
         let said: BTreeSet<String> = errors
             .iter()

@@ -8,8 +8,8 @@
 //! services: each row is a [`ChatLine`](openrecord_application::services::chat::ChatLine),
 //! already sanitized for drawing, so a message is drawn as plain text
 //! only. Emotes are drawn as their code, set apart in the accent colour,
-//! and avatars are not drawn, until emote pictures or avatars are turned
-//! on ([`pictures`], ADR-0280).
+//! and avatars are not drawn, until the user turns emote pictures or
+//! avatars on with the panel's switches ([`pictures`], ADR-0280).
 //!
 //! Opening the drawer joins the chat of each enabled destination whose
 //! platform has one of the services' chat providers, and leaves the chats
@@ -42,7 +42,7 @@ use gpui::{
 use openrecord_application::ports::chat::{LocalClock, UnknownLocalClock};
 use openrecord_application::services::chat::ChatService;
 use openrecord_domain::chat::limits::MAX_OUTGOING_CHARS;
-use openrecord_domain::chat::{ChatTitle, LinkFilter, Segment};
+use openrecord_domain::chat::{AuthorBadge, ChatTitle, LinkFilter, Segment};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformId};
 
@@ -83,6 +83,8 @@ pub struct ChatPanel {
     joined: (usize, usize),
     /// What is said of each joined chat that gave up.
     failures: Vec<String>,
+    /// What there is to know of the joined chats.
+    notes: Vec<String>,
     /// The joined chats as last seen, to list the targets again when
     /// they change.
     channels_seen: Vec<(PlatformId, String)>,
@@ -90,7 +92,7 @@ pub struct ChatPanel {
     targets: Vec<TargetRow>,
     /// What the last send said, and whether every channel took it.
     outcome: Option<(Vec<String>, bool)>,
-    /// The pictures of the rows listed.
+    /// The pictures of the rows listed, and the switches.
     pictures: PanelPictures,
     search: Entity<TextInput>,
     user: Entity<TextInput>,
@@ -163,6 +165,7 @@ impl ChatPanel {
             links: LinkFilter::Any,
             joined: (0, 0),
             failures: Vec::new(),
+            notes: Vec::new(),
             channels_seen: Vec::new(),
             targets: Vec::new(),
             outcome: None,
@@ -244,6 +247,7 @@ impl ChatPanel {
             view.channels.len(),
         );
         self.failures = model::failures(&view, language);
+        self.notes = model::notes(&view, language);
         let channels: Vec<(PlatformId, String)> = view
             .channels
             .iter()
@@ -261,6 +265,18 @@ impl ChatPanel {
         }
         self.pictures.read(&self.rows, &chat.pictures());
         cx.notify();
+    }
+
+    /// Turn emote pictures or avatars on or off.
+    fn set_pictures(
+        &mut self,
+        settings: openrecord_application::services::chat::pictures::PictureSettings,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(chat) = chat(cx) {
+            chat.pictures().set_settings(settings);
+        }
+        self.refresh(cx);
     }
 
     /// Whether the list shows its last row; a list not laid out yet, or
@@ -482,6 +498,17 @@ impl ChatPanel {
                     .child(div().flex_1().min_w(px(0.0)).child(self.user.clone())),
             )
             .child(links)
+            .child(pictures::switches(
+                self.pictures.settings(),
+                language,
+                palette,
+                |id, on| chip(id, on, palette),
+                |switch, next| {
+                    switch.on_click(cx.listener(move |panel, _, _, cx| {
+                        panel.set_pictures(next, cx);
+                    }))
+                },
+            ))
     }
 
     fn row(&self, index: usize, row: &ChatRow, palette: &Palette) -> Stateful<Div> {
@@ -500,6 +527,11 @@ impl ChatPanel {
                     .child(row.time.clone()),
             )
             .children(self.pictures.avatar(row))
+            .children(
+                row.badges
+                    .iter()
+                    .map(|&badge| author_badge(badge, self.language, palette)),
+            )
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -697,6 +729,7 @@ impl Render for ChatPanel {
                     .text_color(palette.error_text)
                     .child(failure.clone())
             }))
+            .children(self.notes.iter().cloned().map(caption))
             .children(showing.map(caption))
             .child(
                 div()
@@ -742,6 +775,30 @@ fn chip(id: impl Into<gpui::ElementId>, on: bool, palette: &Palette) -> Stateful
         .gap(px(spacing::XS))
         .px(px(spacing::S))
         .text_size(px(font_size::CAPTION))
+}
+
+/// An author's badge as a small tag. The row's label says it in words.
+fn author_badge(badge: AuthorBadge, language: Language, palette: &Palette) -> Div {
+    let own = badge == AuthorBadge::Broadcaster;
+    div()
+        .flex_none()
+        .self_center()
+        .px(px(spacing::XS))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(if own {
+            palette.accent_text
+        } else {
+            palette.text_faint
+        })
+        .text_size(px(font_size::CAPTION - 2.0))
+        .font_weight(FontWeight::BOLD)
+        .text_color(if own {
+            palette.accent_text
+        } else {
+            palette.text_muted
+        })
+        .child(model::badge_name(badge, language))
 }
 
 /// The badge of `platform`: the catalog's, or a grey tile with its

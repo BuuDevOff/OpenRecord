@@ -219,3 +219,41 @@ fn a_chat_whose_adapter_gave_up_is_joined_again_when_asked() {
     first.deliver(ChatEvent::Status(ChatStatus::Failed(ChatError::Refused)));
     assert_eq!(chat.channels()[0].status, ChatStatus::Connecting);
 }
+
+/// The stream keys the alert widgets hide are read when the chats are
+/// joined, never before, and again at each joining (ADR-0305).
+#[test]
+fn the_secrets_the_alerts_hide_are_read_as_the_chats_are_joined() {
+    use crate::services::alerts::AlertService;
+    use openrecord_domain::alert::{AlertEvent, AlertKind, MASK};
+    use openrecord_domain::chat::UnixMillis;
+    use openrecord_domain::ids::SourceId;
+    use openrecord_domain::source::AlertWidget;
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let alerts = Arc::new(AlertService::new());
+    let count = Arc::clone(&reads);
+    alerts.read_secrets_with(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        vec!["my-stream-key".to_owned()]
+    });
+    let chat = Arc::new(ChatService::default());
+    chat.send_alerts_to(Arc::clone(&alerts));
+    chat.join_destinations(&[], &[]);
+    assert_eq!(reads.load(Ordering::SeqCst), 0, "no channel, no alert");
+
+    chat.join_destinations(&[], &[destination(1, "twitch", "nova", false)]);
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    chat.join_destinations(&[], &[destination(1, "twitch", "nova", true)]);
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    let widget = alerts.watch(SourceId::from_raw(1), &AlertWidget::default());
+    let cheer = AlertEvent::new(
+        PlatformId::new("twitch"),
+        AlertKind::Cheer { bits: 1 },
+        "nova",
+        UnixMillis::from_millis(0),
+    );
+    alerts.receive(&cheer.with_message("it is my-stream-key"));
+    let (card, _) = widget.shown(std::time::Duration::ZERO).expect("the cheer");
+    assert_eq!(card.message, Some(format!("it is {MASK}")));
+}

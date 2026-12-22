@@ -1,12 +1,11 @@
 //! The chat panel's pictures (ADR-0280) in a headless window: nothing
-//! read while they are off, emote pictures and avatars read and drawn
-//! once each is turned on, each on its own, and emote codes back once
-//! emote pictures are off.
+//! read while the switches are off, emote pictures and avatars read and
+//! drawn once each is turned on, each on its own.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gpui::{size, Entity, ImageFormat, TestAppContext, VisualTestContext, Window};
+use gpui::{size, Entity, ImageFormat, Modifiers, TestAppContext, VisualTestContext, Window};
 use openrecord_application::ports::chat::{PictureFetchError, PictureFetcher};
 use openrecord_application::services::chat::pictures::{PictureKind, PictureSettings};
 use openrecord_application::services::chat::ChatService;
@@ -115,7 +114,6 @@ fn only_the_kinds_turned_on_are_wanted_each_once() {
 struct Rig {
     cx: VisualTestContext,
     view: Entity<ProductionView>,
-    chat: Arc<ChatService>,
     fetcher: Arc<Fetcher>,
 }
 
@@ -126,7 +124,7 @@ fn open() -> Rig {
     chat.read_pictures_through(fetcher.clone());
     let mut app = TestAppContext::single();
     app.set_global(UiServices {
-        chat: Arc::clone(&chat),
+        chat,
         ..UiServices::in_memory()
     });
     app.set_global(Appearance {
@@ -139,12 +137,7 @@ fn open() -> Rig {
     frames(&mut cx, 3);
     cx.simulate_keystrokes(CHAT.keys);
     frames(&mut cx, 3);
-    Rig {
-        cx,
-        view,
-        chat,
-        fetcher,
-    }
+    Rig { cx, view, fetcher }
 }
 
 fn frames(cx: &mut VisualTestContext, count: u32) {
@@ -168,11 +161,13 @@ fn drawn(rig: &Rig) -> Vec<String> {
     drawn
 }
 
-/// Turn the pictures on or off, as the panel's switches will.
-fn set(rig: &Rig, emotes: bool, avatars: bool) {
-    rig.chat
-        .pictures()
-        .set_settings(PictureSettings { emotes, avatars });
+fn click(rig: &mut Rig, selector: &'static str) {
+    let bounds = rig
+        .cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    rig.cx.simulate_click(bounds.center(), Modifiers::none());
+    frames(&mut rig.cx, 2);
 }
 
 /// Let polls go by until `done` holds. The pictures are read on helper
@@ -198,7 +193,9 @@ fn pictures_are_read_and_drawn_only_once_turned_on() {
     }
     assert_eq!(*rig.fetcher.asked.lock().unwrap(), Vec::<String>::new());
     assert_eq!(drawn(&rig), Vec::<String>::new());
-    set(&rig, true, false);
+    assert!(rig.cx.debug_bounds("chat-pictures-note").is_some());
+
+    click(&mut rig, "chat-pictures-emotes");
     poll_until(&mut rig, "the emote", |rig| drawn(rig) == [EMOTE]);
     assert_eq!(*rig.fetcher.asked.lock().unwrap(), [EMOTE]);
     let picture =
@@ -214,12 +211,12 @@ fn pictures_are_read_and_drawn_only_once_turned_on() {
     assert!(rig.cx.debug_bounds("chat-emote-0-1").is_some());
     assert!(rig.cx.debug_bounds("chat-emote-0-2").is_some());
 
-    set(&rig, true, true);
+    click(&mut rig, "chat-pictures-avatars");
     poll_until(&mut rig, "the avatar", |rig| drawn(rig).len() == 2);
     assert_eq!(drawn(&rig), [AVATAR, EMOTE]);
     assert_eq!(rig.fetcher.asked.lock().unwrap().len(), 2, "each read once");
 
-    set(&rig, false, true);
-    poll_until(&mut rig, "the codes", |rig| drawn(rig) == [AVATAR]);
+    click(&mut rig, "chat-pictures-emotes");
+    assert_eq!(drawn(&rig), [AVATAR], "emote codes come back");
     assert!(rig.cx.debug_bounds("chat-emote-0-1").is_none());
 }

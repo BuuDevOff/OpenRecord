@@ -254,7 +254,7 @@ fn the_cache_drops_the_least_recently_drawn_past_its_caps() {
         state.keep(format!("big{index}"), picture);
     }
     assert!(state.cached_bytes <= MAX_CACHED_BYTES);
-    let total: usize = state.cache.values().map(|c| c.picture.png().len()).sum();
+    let total: usize = state.cache.values().map(|c| c.picture.bytes().len()).sum();
     assert_eq!(total, state.cached_bytes);
 }
 

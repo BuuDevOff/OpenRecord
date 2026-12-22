@@ -1,6 +1,6 @@
 //! The chat panel's pictures (TASK.md 10.2, ADR-0280): emote pictures
 //! drawn in place of their codes and avatars before their authors, once
-//! the user turned them on (ADR-0280).
+//! the user turned them on with the panel's two switches.
 //!
 //! [`PanelPictures`] asks the chat's [`ChatPictures`] for the pictures of
 //! the rows listed whenever the panel reads the chat again, and keeps the
@@ -17,12 +17,14 @@ use gpui::{
     div, img, prelude::*, AnyElement, Div, FontWeight, Hsla, Image, ImageFormat, Role, SharedString,
 };
 use openrecord_application::services::chat::pictures::{
-    ChatPicture, ChatPictures, PictureKind, PictureSettings,
+    ChatPicture, ChatPictures, PictureFormat, PictureKind, PictureSettings,
 };
 use openrecord_domain::chat::{ImageRef, Segment};
 
 use super::model::ChatRow;
-use crate::tokens::px;
+use crate::locale::{text, Key, Language};
+use crate::theme::Palette;
+use crate::tokens::{font_size, px, spacing};
 
 /// Height of an emote picture and side of an avatar, about a line of
 /// body text.
@@ -41,8 +43,12 @@ impl Drawn {
     fn of(picture: &ChatPicture) -> Self {
         #[allow(clippy::cast_precision_loss)] // Sides of at most 256 pixels.
         let aspect = picture.width() as f32 / picture.height() as f32;
+        let format = match picture.format() {
+            PictureFormat::Png => ImageFormat::Png,
+            PictureFormat::Jpeg => ImageFormat::Jpeg,
+        };
         Self {
-            image: Arc::new(Image::from_bytes(ImageFormat::Png, picture.png().to_vec())),
+            image: Arc::new(Image::from_bytes(format, picture.bytes().to_vec())),
             aspect,
         }
     }
@@ -77,7 +83,7 @@ pub fn wanted(rows: &[ChatRow], settings: PictureSettings) -> Vec<(PictureKind, 
     wanted
 }
 
-/// What the panel knows of the pictures: which are on, the pictures of
+/// What the panel knows of the pictures: the switches, the pictures of
 /// the rows listed, and the revision they were read at.
 #[derive(Default)]
 pub struct PanelPictures {
@@ -112,6 +118,11 @@ impl PanelPictures {
     /// Whether `pictures` changed since they were read.
     pub fn changed(&self, pictures: &ChatPictures) -> bool {
         self.revision != Some(pictures.revision())
+    }
+
+    /// The switches as they were read.
+    pub fn settings(&self) -> PictureSettings {
+        self.settings
     }
 
     /// The pictures drawn, by reference.
@@ -169,4 +180,50 @@ impl PanelPictures {
                 .into_any_element(),
         )
     }
+}
+
+/// The two switches and the sentence under them. `toggle` is called with
+/// the switches as they would be after a press.
+pub fn switches(
+    settings: PictureSettings,
+    language: Language,
+    palette: &Palette,
+    chip: impl Fn(&'static str, bool) -> gpui::Stateful<Div>,
+    mut toggle: impl FnMut(gpui::Stateful<Div>, PictureSettings) -> gpui::Stateful<Div>,
+) -> Div {
+    let entries = [
+        (
+            PictureSettings {
+                emotes: !settings.emotes,
+                ..settings
+            },
+            settings.emotes,
+            Key::ChatEmotePictures,
+            "chat-pictures-emotes",
+        ),
+        (
+            PictureSettings {
+                avatars: !settings.avatars,
+                ..settings
+            },
+            settings.avatars,
+            Key::ChatAvatars,
+            "chat-pictures-avatars",
+        ),
+    ];
+    let mut row = div().flex().flex_wrap().items_center().gap(px(spacing::XS));
+    for (next, on, key, id) in entries {
+        let switch = chip(id, on)
+            .debug_selector(move || id.to_owned())
+            .aria_label(text(key, language))
+            .child(text(key, language));
+        row = row.child(toggle(switch, next));
+    }
+    row.child(
+        div()
+            .debug_selector(|| "chat-pictures-note".to_owned())
+            .text_size(px(font_size::CAPTION))
+            .text_color(palette.text_faint)
+            .child(text(Key::ChatPicturesNote, language)),
+    )
 }

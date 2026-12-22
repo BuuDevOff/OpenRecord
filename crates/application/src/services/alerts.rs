@@ -79,10 +79,15 @@ struct State {
     revision: u64,
 }
 
+/// Reads the secrets no alert may show.
+type SecretSource = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
 /// The alerts of every alert widget.
 pub struct AlertService {
     state: Mutex<State>,
     origin: Instant,
+    /// Where [`AlertService::refresh_secrets`] reads the secrets.
+    secrets: Mutex<Option<SecretSource>>,
 }
 
 impl fmt::Debug for AlertService {
@@ -134,6 +139,7 @@ impl AlertService {
                 revision: 0,
             }),
             origin: Instant::now(),
+            secrets: Mutex::new(None),
         }
     }
 
@@ -232,6 +238,26 @@ impl AlertService {
     /// memory and never printed.
     pub fn set_secrets(&self, secrets: impl IntoIterator<Item = String>) {
         self.lock().mask = SecretMask::new(secrets);
+    }
+
+    /// Read the secrets no alert may show with `source`, at each
+    /// [`AlertService::refresh_secrets`]. Nothing is read now.
+    pub fn read_secrets_with(&self, source: impl Fn() -> Vec<String> + Send + Sync + 'static) {
+        *self.secrets.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(source));
+    }
+
+    /// Read the secrets again. May block on the credential store: the chat
+    /// calls it off the UI thread, before it joins the chats whose alerts
+    /// could show one.
+    pub fn refresh_secrets(&self) {
+        let source = self
+            .secrets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(source) = source {
+            self.set_secrets(source());
+        }
     }
 
     /// A platform's alert, given to every widget drawn now

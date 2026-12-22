@@ -38,6 +38,28 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ChatFailed,
         "{channel}: {reason} Close the chat and open it again to retry.",
     ),
+    (
+        Key::ChatSignInToUse,
+        "{channel}: sign in under Settings > Accounts to use this chat.",
+    ),
+    (
+        Key::ChatNotSent,
+        "{channel}: your last message was not sent. {reason}",
+    ),
+    (
+        Key::ChatWriteOnly,
+        "{channel}: Open Record can write in this chat, but the platform does not let it read it.",
+    ),
+    (
+        Key::ChatNotLive,
+        "{channel}: this chat opens with the live stream.",
+    ),
+    // An author's badges.
+    (Key::ChatBadgeBroadcaster, "Broadcaster"),
+    (Key::ChatBadgeModerator, "Moderator"),
+    (Key::ChatBadgeVip, "VIP"),
+    (Key::ChatBadgeSubscriber, "Subscriber"),
+    (Key::ChatBadgeVerified, "Verified"),
     // The filters.
     (Key::ChatAllPlatforms, "All platforms"),
     (Key::ChatSearch, "Search messages"),
@@ -45,6 +67,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ChatLinksAny, "All messages"),
     (Key::ChatLinksOnly, "With links"),
     (Key::ChatLinksNone, "Without links"),
+    // The pictures' switches (ADR-0280).
+    (Key::ChatEmotePictures, "Emote pictures"),
+    (Key::ChatAvatars, "Avatars"),
+    (
+        Key::ChatPicturesNote,
+        "Turned on, pictures are loaded from the platform’s servers.",
+    ),
     // Writing.
     (Key::ChatSendTo, "Send to:"),
     (
@@ -105,6 +134,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ChatReasonInvalidChannel,
         "This channel name is not valid for this platform.",
     ),
+    (
+        Key::ChatReasonQuotaUsed,
+        "The platform’s daily limit for this chat is used up.",
+    ),
+    (Key::ChatReasonMessageRefused, "The platform refused it."),
     // A message's time and what a screen reader says of it.
     (Key::ChatTimeUtc, "{time} UTC"),
     (

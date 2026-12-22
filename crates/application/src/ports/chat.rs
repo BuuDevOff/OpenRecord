@@ -24,12 +24,14 @@
 //! identifier, and their errors never repeat one.
 
 mod pictures;
+mod sign_in;
 
 use std::fmt;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 
+use openrecord_domain::alert::AlertEvent;
 use openrecord_domain::chat::{ChatMessage, ProviderId, RateLimit, Segment, UnixMillis};
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::source::ChatWidget;
@@ -37,6 +39,7 @@ use openrecord_media_core::VideoFrame;
 use thiserror::Error;
 
 pub use pictures::{NoPictures, PictureFetchError, PictureFetcher};
+pub use sign_in::{ChatSignIn, ChatSignIns, NoSignIns};
 
 /// What a provider's chat allows Open Record to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -110,6 +113,9 @@ pub enum ChatError {
     /// The connection is closed.
     #[error("The chat connection is closed.")]
     Closed,
+    /// The platform's daily allowance for this app is used up.
+    #[error("The platform's daily limit for this chat is used up.")]
+    QuotaUsed,
 }
 
 /// The state of one chat connection.
@@ -119,6 +125,9 @@ pub enum ChatStatus {
     Connecting,
     /// Joined: messages arrive.
     Joined,
+    /// The platform opens this chat with the live stream, which has not
+    /// started: the adapter looks again now and then.
+    NotLive,
     /// The connection was lost or the server asked to reconnect; the
     /// adapter is trying again.
     Reconnecting {
@@ -143,6 +152,12 @@ pub enum ChatEvent {
     UserCleared(ProviderId),
     /// The whole chat was cleared.
     ChatCleared,
+    /// Something an alert widget shows happened: a subscription, a raid, a
+    /// cheer, a paid message (ADR-0305).
+    Alert(AlertEvent),
+    /// A message handed to [`ChatConnection::send`] did not reach the
+    /// chat after all, and why.
+    NotSent(ChatError),
     /// The connection changed state.
     Status(ChatStatus),
 }
@@ -156,6 +171,8 @@ impl fmt::Debug for ChatEvent {
             Self::MessageDeleted(id) => f.debug_tuple("MessageDeleted").field(id).finish(),
             Self::UserCleared(id) => f.debug_tuple("UserCleared").field(id).finish(),
             Self::ChatCleared => f.write_str("ChatCleared"),
+            Self::Alert(alert) => f.debug_tuple("Alert").field(alert).finish(),
+            Self::NotSent(error) => f.debug_tuple("NotSent").field(error).finish(),
             Self::Status(status) => f.debug_tuple("Status").field(status).finish(),
         }
     }
@@ -172,7 +189,8 @@ pub trait ChatSink: Send + Sync {
 pub trait ChatConnection: Send {
     /// Send `text` to the chat. The caller has checked it against
     /// [`ChatCapabilities`]; the adapter checks again and refuses what the
-    /// provider would refuse.
+    /// provider would refuse. Returns at once: a message taken here that
+    /// does not reach the chat is reported with [`ChatEvent::NotSent`].
     fn send(&mut self, text: &str) -> Result<(), ChatError>;
 }
 
@@ -181,8 +199,15 @@ pub trait ChatProvider: Send + Sync {
     /// The platform.
     fn platform(&self) -> PlatformId;
 
-    /// What the provider allows with the current sign-in.
+    /// What the provider allows without knowing the channel.
     fn capabilities(&self) -> ChatCapabilities;
+
+    /// What the provider allows in `channel`'s chat with the current
+    /// sign-in. May read the credential store, never the network.
+    fn capabilities_in(&self, channel: &str) -> ChatCapabilities {
+        let _ = channel;
+        self.capabilities()
+    }
 
     /// Start joining `channel`'s chat, delivering its events to `sink`.
     /// Returns at once; fails only when `channel` cannot be a channel of

@@ -19,6 +19,7 @@ use openrecord_domain::stream::Destination;
 
 use super::{LinkedAccount, OAuthService, PendingAuthorization, Revocation};
 use crate::cancellation::CancellationToken;
+use crate::ports::destinations::Secret;
 use crate::ports::oauth::{OAuthError, OAuthProviderConfig};
 
 /// How long a sign-in waits for the browser to come back.
@@ -71,6 +72,26 @@ impl AccountLinks {
     #[must_use]
     pub fn offers(&self, platform: &PlatformId) -> bool {
         self.providers.contains_key(platform)
+    }
+
+    /// Whether the sign-in of `platform` asks for every scope of
+    /// `scopes`. What the platform granted may be less.
+    #[must_use]
+    pub fn asks_for(&self, platform: &PlatformId, scopes: &[&str]) -> bool {
+        self.providers.get(platform).is_some_and(|provider| {
+            scopes
+                .iter()
+                .all(|scope| provider.scopes.iter().any(|asked| asked == scope))
+        })
+    }
+
+    /// A valid access token of the account linked to `destination`,
+    /// refreshed first when it is about to expire, and the app's client
+    /// identifier, for a call to the platform's own API.
+    pub fn access(&self, destination: &Destination) -> Result<(Secret, String), OAuthError> {
+        let provider = self.provider(&destination.platform)?;
+        let token = self.oauth.access_token(destination.id, provider)?;
+        Ok((token, provider.client_id.clone()))
     }
 
     /// Start linking `destination`: open the loopback listener and give

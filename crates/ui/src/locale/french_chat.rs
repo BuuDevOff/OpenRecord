@@ -5,7 +5,7 @@ use super::Key;
 /// The keys of the chat panel and the chat widget whose French text is
 /// the English one.
 #[cfg(test)]
-pub(super) const SAME_AS_ENGLISH: &[Key] = &[Key::ChatTimeUtc];
+pub(super) const SAME_AS_ENGLISH: &[Key] = &[Key::ChatTimeUtc, Key::ChatBadgeVip];
 
 /// The keys of the chat panel and the chat widget with their French
 /// text.
@@ -47,6 +47,28 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ChatFailed,
         "{channel}\u{a0}: {reason} Fermez le chat et rouvrez-le pour réessayer.",
     ),
+    (
+        Key::ChatSignInToUse,
+        "{channel}\u{a0}: connectez-vous dans Paramètres > Comptes pour utiliser ce chat.",
+    ),
+    (
+        Key::ChatNotSent,
+        "{channel}\u{a0}: votre dernier message n’a pas été envoyé. {reason}",
+    ),
+    (
+        Key::ChatWriteOnly,
+        "{channel}\u{a0}: Open Record peut écrire dans ce chat, mais la plateforme ne le laisse pas le lire.",
+    ),
+    (
+        Key::ChatNotLive,
+        "{channel}\u{a0}: ce chat s’ouvre avec le direct.",
+    ),
+    // An author's badges.
+    (Key::ChatBadgeBroadcaster, "Streamer"),
+    (Key::ChatBadgeModerator, "Modérateur"),
+    (Key::ChatBadgeVip, "VIP"),
+    (Key::ChatBadgeSubscriber, "Abonné"),
+    (Key::ChatBadgeVerified, "Vérifié"),
     // The filters.
     (Key::ChatAllPlatforms, "Toutes les plateformes"),
     (Key::ChatSearch, "Rechercher dans les messages"),
@@ -54,6 +76,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ChatLinksAny, "Tous les messages"),
     (Key::ChatLinksOnly, "Avec liens"),
     (Key::ChatLinksNone, "Sans liens"),
+    // The pictures' switches (ADR-0280).
+    (Key::ChatEmotePictures, "Images des emotes"),
+    (Key::ChatAvatars, "Photos de profil"),
+    (
+        Key::ChatPicturesNote,
+        "Une fois activées, les images sont chargées depuis les serveurs de la plateforme.",
+    ),
     // Writing.
     (Key::ChatSendTo, "Envoyer à\u{a0}:"),
     (
@@ -114,6 +143,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ChatReasonInvalidChannel,
         "Ce nom de chaîne ne convient pas à cette plateforme.",
     ),
+    (
+        Key::ChatReasonQuotaUsed,
+        "La limite quotidienne de la plateforme pour ce chat est atteinte.",
+    ),
+    (Key::ChatReasonMessageRefused, "La plateforme l’a refusé."),
     // A message's time and what a screen reader says of it.
     (Key::ChatTimeUtc, "{time} UTC"),
     (

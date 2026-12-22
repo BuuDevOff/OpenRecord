@@ -23,6 +23,7 @@ mod channels;
 mod joining;
 mod lines;
 pub mod pictures;
+mod sign_ins;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -42,13 +43,17 @@ use openrecord_domain::source::ChatWidget;
 use openrecord_domain::stream::Destination;
 
 use crate::ports::chat::{
-    ChatError, ChatEvent, ChatProvider, ChatStatus, NoPictures, PictureFetcher, WidgetLine,
+    ChatCapabilities, ChatError, ChatEvent, ChatProvider, ChatStatus, NoPictures, PictureFetcher,
+    WidgetLine,
 };
 pub use channels::ChannelState;
-use channels::{ChannelKey, ChannelSink, Joined};
+use channels::{ChannelKey, ChannelSink, ChannelStatus, Joined};
 pub use joining::JoinReport;
 pub use lines::{ChatLine, DISPLAY_AUTHOR_CHARS, DISPLAY_MESSAGE_CHARS};
 use pictures::ChatPictures;
+pub use sign_ins::DestinationSignIns;
+
+use crate::services::alerts::AlertService;
 
 /// Messages a history holds when the caller has no preference.
 pub const DEFAULT_CAPACITY: NonZeroUsize = match NonZeroUsize::new(1000) {
@@ -117,13 +122,23 @@ struct State {
     history: ChatHistory,
     filter: ChatFilter,
     outgoing: OutgoingSelector,
-    statuses: BTreeMap<ChannelKey, ChatStatus>,
+    statuses: BTreeMap<ChannelKey, ChannelStatus>,
     revision: u64,
 }
 
 impl State {
     fn changed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// What is known of `key`'s chat; an adapter may report a state before
+    /// the join that started it returned.
+    fn channel(&mut self, key: &ChannelKey) -> &mut ChannelStatus {
+        self.statuses.entry(key.clone()).or_insert(ChannelStatus {
+            status: ChatStatus::Connecting,
+            readable: true,
+            not_sent: None,
+        })
     }
 }
 
@@ -134,6 +149,9 @@ pub struct ChatService {
     joined: Mutex<BTreeMap<ChannelKey, Joined>>,
     origin: Instant,
     pictures: Mutex<Arc<ChatPictures>>,
+    /// Takes the alerts the providers report; without it they are
+    /// dropped.
+    alerts: Mutex<Option<Arc<AlertService>>>,
 }
 
 impl fmt::Debug for ChatService {
@@ -170,7 +188,23 @@ impl ChatService {
             joined: Mutex::new(BTreeMap::new()),
             origin: Instant::now(),
             pictures: Mutex::new(Arc::new(ChatPictures::new(Arc::new(NoPictures)))),
+            alerts: Mutex::new(None),
         }
+    }
+
+    /// Hand the alerts the providers report from now on (subscriptions,
+    /// raids, cheers, paid messages) to `alerts` (ADR-0305).
+    pub fn send_alerts_to(&self, alerts: Arc<AlertService>) {
+        *self.alerts.lock().unwrap_or_else(PoisonError::into_inner) = Some(alerts);
+    }
+
+    /// Where the providers' alerts go, once
+    /// [`ChatService::send_alerts_to`] said so.
+    fn alert_service(&self) -> Option<Arc<AlertService>> {
+        self.alerts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The chat's emote pictures and avatars (ADR-0280). They are read
@@ -198,7 +232,8 @@ impl ChatService {
 
     /// Join `channel`'s chat through `provider`; its events then reach the
     /// history. Joining a channel already joined does nothing, unless its
-    /// adapter gave up ([`ChatStatus::Failed`]): it is then joined anew.
+    /// adapter gave up ([`ChatStatus::Failed`]) or what the provider
+    /// allows there changed, as after a sign-in: it is then joined anew.
     /// Fails only when the provider refuses the channel name.
     pub fn join(
         self: &Arc<Self>,
@@ -206,7 +241,8 @@ impl ChatService {
         channel: &str,
     ) -> Result<(), ChatError> {
         let key = ChannelKey::new(provider.platform(), channel);
-        if let Some(ended) = self.take_failed(&key) {
+        let capabilities = provider.capabilities_in(channel);
+        if let Some(ended) = self.take_ended(&key, capabilities) {
             ended.close();
         }
         if self.lock_joined().contains_key(&key) {
@@ -218,7 +254,6 @@ impl ChatService {
             key: key.clone(),
             active: Arc::clone(&active),
         });
-        let capabilities = provider.capabilities();
         let connection = provider.join(channel, sink)?;
         let joined = Joined {
             connection,
@@ -237,18 +272,29 @@ impl ChatService {
         drop(map);
         let mut state = self.lock();
         // The adapter may already have reported a later state.
-        state.statuses.entry(key).or_insert(ChatStatus::Connecting);
+        state
+            .statuses
+            .entry(key)
+            .or_insert(ChannelStatus {
+                status: ChatStatus::Connecting,
+                readable: capabilities.read,
+                not_sent: None,
+            })
+            .readable = capabilities.read;
         state.changed();
         Ok(())
     }
 
-    /// Forget `key`'s chat if its adapter gave up, for it to be joined
-    /// anew.
-    fn take_failed(&self, key: &ChannelKey) -> Option<Joined> {
+    /// Forget `key`'s chat if its adapter gave up or was joined with other
+    /// capabilities than `now`, for it to be joined anew.
+    fn take_ended(&self, key: &ChannelKey, now: ChatCapabilities) -> Option<Joined> {
         let mut joined = self.lock_joined();
         let mut state = self.lock();
-        let failed = matches!(state.statuses.get(key), Some(ChatStatus::Failed(_)));
-        if !failed || !joined.contains_key(key) {
+        let failed = state
+            .statuses
+            .get(key)
+            .is_some_and(|known| matches!(known.status, ChatStatus::Failed(_)));
+        if !failed && joined.get(key)?.capabilities == now {
             return None;
         }
         state.statuses.remove(key);
@@ -289,6 +335,15 @@ impl ChatService {
 
     /// Apply what a joined channel's provider delivered.
     fn apply(&self, key: &ChannelKey, event: ChatEvent) {
+        if let ChatEvent::Alert(alert) = event {
+            // An adapter delivers only its own platform's alerts.
+            if *alert.platform() == key.platform {
+                if let Some(alerts) = self.alert_service() {
+                    alerts.receive(&alert);
+                }
+            }
+            return;
+        }
         let mut state = self.lock();
         let platform = &key.platform;
         let changed = match event {
@@ -303,7 +358,11 @@ impl ChatService {
             ChatEvent::MessageDeleted(id) => state.history.delete_message(platform, &id) > 0,
             ChatEvent::UserCleared(id) => state.history.delete_by_author(platform, &id) > 0,
             ChatEvent::ChatCleared => state.history.delete_platform(platform) > 0,
-            ChatEvent::Status(status) => state.statuses.insert(key.clone(), status) != Some(status),
+            ChatEvent::Alert(_) => false,
+            ChatEvent::NotSent(error) => state.channel(key).not_sent.replace(error) != Some(error),
+            ChatEvent::Status(status) => {
+                std::mem::replace(&mut state.channel(key).status, status) != status
+            }
         };
         if changed {
             state.changed();
@@ -527,6 +586,16 @@ impl ChatService {
         self.lock().outgoing.compose(text)
     }
 
+    /// A new message is on its way: what became of the one before is told
+    /// no more.
+    fn forget_not_sent(&self, key: &ChannelKey) {
+        let mut state = self.lock();
+        let known = state.statuses.get_mut(key);
+        if known.is_some_and(|known| known.not_sent.take().is_some()) {
+            state.changed();
+        }
+    }
+
     /// Send `text` to every selected target now, see
     /// [`ChatService::send_at`].
     pub fn send(&self, text: &str) -> Result<Vec<SendOutcome>, OutgoingError> {
@@ -552,6 +621,7 @@ impl ChatService {
             .iter()
             .map(|target| {
                 let key = ChannelKey::new(target.platform.clone(), &target.channel);
+                self.forget_not_sent(&key);
                 let result = match joined.get_mut(&key) {
                     None => Err(ChatError::NotJoined),
                     Some(chat) => send_to(chat, message.text(), chars, at),
@@ -602,10 +672,12 @@ fn channel_states(state: &State) -> Vec<ChannelState> {
     state
         .statuses
         .iter()
-        .map(|(key, status)| ChannelState {
+        .map(|(key, known)| ChannelState {
             platform: key.platform.clone(),
             channel: key.channel.clone(),
-            status: *status,
+            status: known.status,
+            readable: known.readable,
+            not_sent: known.not_sent,
         })
         .collect()
 }

@@ -18,6 +18,7 @@ mod shell;
 mod title_bar;
 mod update;
 
+pub(crate) use production::alert_phrases;
 pub use production::ProductionView;
 pub use projector::{CloseCause, FeedFactory, OnClose, ProjectorHost, ProjectorView};
 pub use routing_matrix::RoutingMatrixView;

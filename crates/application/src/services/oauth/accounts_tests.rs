@@ -231,3 +231,49 @@ fn a_cancelled_sign_in_links_nothing() {
     );
     assert_eq!(rig.is_linked(twitch.id), Ok(false));
 }
+
+/// The chat adapters' sign-ins (ADR-0305) come from the enabled
+/// destination of the channel whose account is linked, and only for the
+/// scopes the platform's sign-in asks for.
+#[test]
+fn a_chat_signs_in_with_the_account_of_its_destination() {
+    use crate::in_memory::InMemoryDestinationRepository;
+    use crate::ports::chat::ChatSignIns;
+    use crate::ports::destinations::DestinationRepository;
+    use crate::services::chat::DestinationSignIns;
+
+    let Rig {
+        transport, links, ..
+    } = rig();
+    let links = Arc::new(links);
+    let destinations = Arc::new(InMemoryDestinationRepository::default());
+    let sign_ins = DestinationSignIns::new(Arc::clone(&destinations) as _, Arc::clone(&links));
+    let platform = PlatformId::new("twitch");
+    let mut twitch = destination(1, "twitch");
+    twitch.channel = "Sample".into();
+    destinations.upsert(twitch.clone()).unwrap();
+    assert!(!sign_ins.linked(&platform, "sample", &["stream:read"]));
+    assert!(sign_ins.sign_in(&platform, "sample").is_none());
+
+    let pending = links.begin(&twitch).unwrap();
+    links.complete(pending, &platform, None).unwrap();
+    // The channel is named without case; the scopes are the configured
+    // ones; another platform and another channel have no account.
+    assert!(sign_ins.linked(&platform, "sample", &["stream:read"]));
+    assert!(!sign_ins.linked(&platform, "sample", &["stream:read", "chat:edit"]));
+    assert!(!sign_ins.linked(&platform, "other", &["stream:read"]));
+    assert!(!sign_ins.linked(&PlatformId::new("kick"), "sample", &[]));
+    let sign_in = sign_ins.sign_in(&platform, "SAMPLE").expect("linked");
+    assert_eq!(sign_in.token.expose(), "sample-access");
+    assert_eq!(sign_in.client_id, "sample-client");
+    assert_eq!(transport.refreshes.load(Ordering::SeqCst), 0);
+
+    // A token the platform refused is asked for afresh.
+    sign_ins.refused(&platform, "sample");
+    assert!(sign_ins.sign_in(&platform, "sample").is_some());
+    assert_eq!(transport.refreshes.load(Ordering::SeqCst), 1);
+
+    twitch.enabled = false;
+    destinations.upsert(twitch).unwrap();
+    assert!(!sign_ins.linked(&platform, "sample", &["stream:read"]));
+}

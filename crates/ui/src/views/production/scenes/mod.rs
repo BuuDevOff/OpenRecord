@@ -75,6 +75,7 @@ use self::keys::{
 use self::menus::{first_available, Command, MenuAnchor, MenuKind, OpenMenu};
 use self::model::{describe, item_drop, item_step, scene_step_index, Selection};
 use self::source_settings::{escape_text, unescape_text, CaptureLists};
+pub(crate) use self::widget_settings::alert_phrases;
 use super::light::PanelLight;
 use crate::components::{FieldState, TextInput, TextInputEvent};
 use crate::services::{SceneServices, UiServices};

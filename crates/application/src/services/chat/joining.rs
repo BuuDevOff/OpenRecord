@@ -34,6 +34,9 @@ impl ChatService {
     /// platforms that none of them names. A chat already joined stays
     /// joined; chats of platforms without a provider here are left alone.
     ///
+    /// The secrets the alert widgets hide are read again first: an alert
+    /// can come as soon as a chat is joined.
+    ///
     /// Leaving waits for an adapter's thread to stop, so call it off the
     /// UI thread. Never logs a channel name.
     pub fn join_destinations(
@@ -41,6 +44,10 @@ impl ChatService {
         providers: &[Arc<dyn ChatProvider>],
         destinations: &[Destination],
     ) -> JoinReport {
+        let alerts = self.alert_service();
+        if let Some(alerts) = alerts.filter(|_| destinations.iter().any(|d| d.enabled)) {
+            alerts.refresh_secrets();
+        }
         let mut report = JoinReport::default();
         let mut wanted = BTreeSet::new();
         for destination in destinations.iter().filter(|d| d.enabled) {

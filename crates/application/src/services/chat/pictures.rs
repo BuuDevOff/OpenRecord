@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use openrecord_domain::chat::ImageRef;
 
 use crate::ports::chat::{PictureFetchError, PictureFetcher};
-pub use header::{ChatPicture, PictureProblem, MAX_PICTURE_BYTES, MAX_PICTURE_SIDE};
+pub use header::{ChatPicture, PictureFormat, PictureProblem, MAX_PICTURE_BYTES, MAX_PICTURE_SIDE};
 
 /// Most pictures kept.
 pub const MAX_CACHED: usize = 512;
@@ -111,7 +111,7 @@ impl State {
 
     fn keep(&mut self, reference: String, picture: ChatPicture) {
         self.clock += 1;
-        self.cached_bytes += picture.png().len();
+        self.cached_bytes += picture.bytes().len();
         let used = self.clock;
         if let Some(old) = self.cache.insert(
             reference,
@@ -120,7 +120,7 @@ impl State {
                 used,
             },
         ) {
-            self.cached_bytes -= old.picture.png().len();
+            self.cached_bytes -= old.picture.bytes().len();
         }
         while self.cache.len() > MAX_CACHED || self.cached_bytes > MAX_CACHED_BYTES {
             let Some(oldest) = self
@@ -132,7 +132,7 @@ impl State {
                 break;
             };
             if let Some(dropped) = self.cache.remove(&oldest) {
-                self.cached_bytes -= dropped.picture.png().len();
+                self.cached_bytes -= dropped.picture.bytes().len();
             }
         }
     }

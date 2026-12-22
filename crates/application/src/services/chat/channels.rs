@@ -10,7 +10,9 @@ use openrecord_domain::chat::RateLimiter;
 use openrecord_domain::platform::PlatformId;
 
 use super::ChatService;
-use crate::ports::chat::{ChatCapabilities, ChatConnection, ChatEvent, ChatSink, ChatStatus};
+use crate::ports::chat::{
+    ChatCapabilities, ChatConnection, ChatError, ChatEvent, ChatSink, ChatStatus,
+};
 
 /// A channel's chat on a platform. Channel names are compared trimmed and
 /// in lower case: providers treat them without case.
@@ -36,6 +38,14 @@ impl fmt::Debug for ChannelKey {
             .field("platform", &self.platform)
             .finish_non_exhaustive()
     }
+}
+
+/// What the service knows of a joined chat's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ChannelStatus {
+    pub(super) status: ChatStatus,
+    pub(super) readable: bool,
+    pub(super) not_sent: Option<ChatError>,
 }
 
 /// A joined chat.
@@ -64,6 +74,11 @@ pub struct ChannelState {
     pub channel: String,
     /// The connection's state.
     pub status: ChatStatus,
+    /// Whether its messages can be read: some platforms let an app write
+    /// to a chat and not read it.
+    pub readable: bool,
+    /// Why the last message sent did not reach the chat, if it did not.
+    pub not_sent: Option<ChatError>,
 }
 
 impl fmt::Debug for ChannelState {
@@ -71,6 +86,8 @@ impl fmt::Debug for ChannelState {
         f.debug_struct("ChannelState")
             .field("platform", &self.platform)
             .field("status", &self.status)
+            .field("readable", &self.readable)
+            .field("not_sent", &self.not_sent)
             .finish_non_exhaustive()
     }
 }

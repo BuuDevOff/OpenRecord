@@ -693,3 +693,74 @@ fn a_widget_draws_the_newest_messages_it_accepts_whatever_the_panel_shows() {
     assert_eq!(later.lines.len(), 1);
     assert_eq!(later.redraw_at, Some(UnixMillis::from_millis(13_000)));
 }
+
+#[test]
+fn a_providers_alerts_reach_the_alert_widgets_and_not_the_history() {
+    use openrecord_domain::alert::{AlertEvent, AlertKind};
+    use openrecord_domain::ids::SourceId;
+    use openrecord_domain::source::AlertWidget;
+
+    let chat = Arc::new(ChatService::default());
+    let twitch = FakeProvider::writable("twitch");
+    chat.join(&twitch, "nova").expect("joined");
+    let raid = |platform: &str| {
+        ChatEvent::Alert(AlertEvent::new(
+            PlatformId::new(platform),
+            AlertKind::Raid { viewers: 3 },
+            "orion",
+            UnixMillis::from_millis(0),
+        ))
+    };
+    // Before any alert service: dropped.
+    twitch.channel.deliver(raid("twitch"));
+
+    let alerts = Arc::new(AlertService::new());
+    chat.send_alerts_to(Arc::clone(&alerts));
+    let widget = alerts.watch(SourceId::from_raw(1), &AlertWidget::default());
+    let revision = chat.revision();
+    twitch.channel.deliver(raid("kick"));
+    assert!(widget.shown(Duration::ZERO).is_none(), "another platform's");
+    twitch.channel.deliver(raid("twitch"));
+    let (card, _) = widget.shown(Duration::ZERO).expect("the raid");
+    assert!(card.headline.contains("orion"), "{}", card.headline);
+    assert_eq!(chat.view(usize::MAX).entries.len(), 0);
+    assert_eq!(chat.revision(), revision, "the panel has nothing to redraw");
+}
+
+#[test]
+fn a_message_that_did_not_reach_the_chat_is_told_until_the_next_one() {
+    let chat = Arc::new(ChatService::default());
+    let twitch = FakeProvider::writable("twitch");
+    chat.join(&twitch, "channel-1").expect("joined");
+    chat.sync_joined_destinations(&[destination(1, "twitch")]);
+    chat.select_all_targets();
+    chat.send_at("one", Instant::now()).expect("sent");
+    assert_eq!(chat.channels()[0].not_sent, None);
+    let revision = chat.revision();
+    twitch
+        .channel
+        .deliver(ChatEvent::NotSent(ChatError::Refused));
+    assert_eq!(chat.channels()[0].not_sent, Some(ChatError::Refused));
+    assert_ne!(chat.revision(), revision);
+    chat.send_at("two", Instant::now()).expect("sent");
+    assert_eq!(chat.channels()[0].not_sent, None);
+}
+
+#[test]
+fn a_chat_is_joined_anew_when_what_it_allows_changed() {
+    let chat = Arc::new(ChatService::default());
+    let reads = FakeProvider::new("twitch", ChatCapabilities::read_only());
+    chat.join(&reads, "nova").expect("joined");
+    chat.join(&reads, "nova").expect("joined already");
+    assert_eq!(*reads.joins.lock().unwrap(), 1);
+    // An account was linked meanwhile: the chat can be written to.
+    let writes = FakeProvider::writable("twitch");
+    chat.join(&writes, "nova").expect("joined anew");
+    assert_eq!(*writes.joins.lock().unwrap(), 1);
+    assert_eq!(chat.channels().len(), 1);
+    assert!(chat.channels()[0].readable);
+    let mut nova = destination(1, "twitch");
+    nova.channel = "nova".to_owned();
+    chat.sync_joined_destinations(&[nova]);
+    assert!(chat.targets()[0].target.can_send);
+}

@@ -246,6 +246,11 @@ pub fn current() -> Language {
 /// Set the [`Locale`] global and what [`current`] reads.
 fn set(locale: Locale, cx: &mut App) {
     CURRENT.with(|current| current.set(locale.language()));
+    // The sentences the alert widgets draw on the canvases (ADR-0305).
+    if let Some(services) = cx.try_global::<crate::services::UiServices>() {
+        let phrases = crate::views::alert_phrases(locale.language());
+        services.alerts.set_phrases(phrases);
+    }
     cx.set_global(locale);
 }
 
