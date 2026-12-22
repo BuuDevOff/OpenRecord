@@ -16,6 +16,12 @@
 //! container every finished recording is copied to.
 //!
 //! Blocking: call it from a background thread. Logs never carry a path.
+//! [`AutoRemuxRecorder`] runs the automatic remux on threads of its own
+//! after each recording stopped through it.
+
+mod auto;
+
+pub use auto::{AutoRemuxOutcome, AutoRemuxPolicy, AutoRemuxRecorder, AUTO_REMUX_THREAD};
 
 use std::path::Path;
 use std::sync::Arc;
