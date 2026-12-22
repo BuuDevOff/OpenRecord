@@ -53,6 +53,7 @@ pub mod preferences;
 pub mod scenes;
 pub mod screenshot;
 pub mod settings_archive;
+pub mod studio_state;
 pub mod upload_settings;
 pub mod volume_space;
 pub mod workspace;
@@ -71,6 +72,7 @@ pub use preferences::{JsonPreferencesStore, OpenedPreferences, PreferencesFileEr
 pub use scenes::{JsonSceneFiles, JsonSceneRepository, OpenedScenes, SceneFileError};
 pub use screenshot::FsScreenshotWriter;
 pub use settings_archive::{apply_pending, FsSettingsArchive, PENDING_SETTINGS_FILE};
+pub use studio_state::{JsonStudioStateStore, OpenedStudioState, STUDIO_STATE_FILE};
 pub use upload_settings::{JsonUploadSettingsStore, OpenedUploadSettings, UPLOAD_SETTINGS_FILE};
 pub use volume_space::FsVolumeSpace;
 
