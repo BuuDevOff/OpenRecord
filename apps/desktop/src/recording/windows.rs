@@ -51,6 +51,8 @@ use tracing::{info, warn};
 pub mod camera;
 pub mod canvases;
 #[cfg(test)]
+mod capability_plan_tests;
+#[cfg(test)]
 mod display_backend_tests;
 mod filterer;
 #[cfg(test)]
