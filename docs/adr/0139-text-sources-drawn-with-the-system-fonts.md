@@ -60,16 +60,18 @@ path is already compiled into the app.
    `xml:space="preserve"`), with the families `Segoe UI`, `Helvetica
    Neue`, `Arial`, `DejaVu Sans`, `Liberation Sans`, then `sans-serif`,
    and renders it with `resvg`. The system fonts are loaded once per
-   process. Layout runs twice: a first pass places every line at the left
-   edge and measures its advance box and its ink with the outline; a
-   second moves each line by its alignment inside the widest one. Lines
-   are 1.2 font sizes apart. The frame covers every advance box and every
-   ink box plus one pixel, so nothing is clipped and the frame keeps its
-   size whatever letters are typed. An outline is the glyphs' stroke,
-   twice its width with round joins, painted under the fill, so its whole
-   width shows outside the glyphs. `tiny-skia`'s premultiplied pixels are
-   turned back into straight alpha, as still images are. A frame past
-   16,384 pixels a side or 32 megapixels is refused.
+   process, on the first text drawn, so on the thread that draws rather
+   than the one that builds the app. Layout runs twice: a first pass
+   places every line at the left edge and measures its advance box and
+   its ink with the outline; a second moves each line by its alignment
+   inside the widest one. Lines are 1.2 font sizes apart. The frame covers
+   every advance box and every ink box plus one pixel, so nothing is
+   clipped and the frame keeps its size whatever letters are typed. An
+   outline is the glyphs' stroke, twice its width with round joins,
+   painted under the fill, so its whole width shows outside the glyphs.
+   `tiny-skia`'s premultiplied pixels are turned back into straight
+   alpha, as still images are. A frame past 16,384 pixels a side or 32
+   megapixels is refused.
 4. **Drawing.** The scene inputs shared by the preview and the program
    canvas draw a text source once on a helper thread, as an image is
    decoded, and again when its settings change; a refusal becomes the
@@ -77,10 +79,13 @@ path is already compiled into the app.
    drawn yet.", so the preview stays as it was until the app passes one.
    `ProgramCanvas::with_text` gives the program canvas one. The
    compositors then place the frame like any still image.
-5. **Menu and editing.** A text item's menu offers Edit text…, the three
-   alignments, four sizes (32, 64, 96 and 128 pixels; another size is
-   shown as "Now N px."), five colours and three outlines (none, thin 2
-   pixels, thick 6 pixels, in black), the ones in use marked. Edit text…
+5. **Menu and editing.** A text item's menu stays as short as a colour
+   source's: Edit text…; Alignment, Text color and Outline, each showing
+   the setting in use and moving to the next one on a click (left, center,
+   right; white, black, violet, yellow, grey; none, thin 2 pixels, thick 6
+   pixels in black; a colour or outline set elsewhere reads "Other" and
+   starts the list again); and the size, with Larger text and Smaller text
+   stepping through 16, 24, 32, 48, 64, 96, 128 and 192 pixels. Edit text…
    opens the one-line field Rename uses on the item's row; a line break is
    written `\n` and a backslash `\\`, so the field gives back exactly the
    text. Enter saves it as one undo step; a refused text keeps the field
