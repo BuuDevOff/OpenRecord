@@ -20,7 +20,9 @@
 //! stinger transition (ADR-0141), the studio's `StingerFrames`
 //! (ADR-0194), and [`ImageFolderLister`] lists the
 //! images of a slideshow folder (ADR-0165). [`region`] crops captured frames to a region of their
-//! source (ADR-0107).
+//! source (ADR-0107). On Windows, `video_file` reads the video files of
+//! video file sources with Media Foundation (ADR-0193); like `windows`,
+//! it may use `unsafe` for its COM calls.
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
@@ -39,6 +41,8 @@ pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 
+#[cfg(target_os = "windows")]
+pub mod video_file;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
