@@ -64,8 +64,10 @@ sentence without user content (not supported, not connected, privacy
 settings, busy, could not be read).
 
 The views reach the catalog through `UiServices::video_devices`, which
-defaults to `NoVideoDevices` (every call answers "not supported"); the
-composition root wires the Media Foundation catalog.
+defaults to `NoVideoDevices` (every call answers "not supported"). The
+composition root is to wire the Media Foundation catalog on Windows; that
+line in `apps/desktop/src/main.rs` is pending, so until then the menu
+says cameras are not supported.
 
 ### 3. Polled hotplug
 
@@ -98,8 +100,14 @@ counted. This closes ADR-0108's known limit.
 
 ## Consequences
 
-- A video device source can be given a device and a size and rate in the
-  app, and says when its device is gone.
+- Once the composition root wires the Media Foundation catalog (pending
+  in `main.rs`), a video device source can be given a device and a size
+  and rate in the app, and says when its device is gone. Until then its
+  menu says cameras and capture cards are not supported.
+- The menu compares device keys exactly, like the reconnect link, while
+  the Media Foundation catalog matches symbolic links without regard to
+  ASCII case: a replug that changed the link's case would read as another
+  device.
 - Not done: the camera capture session and its frames (so nothing is
   drawn yet), the session owner calling the link and the watch, a
   notification source, Motion JPEG decoding, V4L2 and AVFoundation.
@@ -107,6 +115,10 @@ counted. This closes ADR-0108's known limit.
   Foundation catalog behind the menu has still never run.
 
 ## Owner test plan
+
+Once `main.rs` wires the Media Foundation catalog (opening the menu of a
+source with a chosen device then activates the real camera for the first
+time):
 
 1. With a webcam plugged in, add a Video device source and open its
    menu: the webcam is listed; choose it, open the menu again: the Format
