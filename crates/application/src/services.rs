@@ -39,6 +39,7 @@ pub mod recordings_folder;
 pub mod recovery;
 pub mod remux;
 pub mod replay_buffer;
+pub mod safe_mode;
 pub mod scene;
 pub(crate) mod scene_sources;
 pub mod screenshot;
