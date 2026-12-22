@@ -7,8 +7,9 @@
 //! drawn by `super::drawers`. It reads the [`ChatService`] of the
 //! services: each row is a [`ChatLine`](openrecord_application::services::chat::ChatLine),
 //! already sanitized for drawing, so a message is drawn as plain text
-//! only. Emotes are drawn as their code, set apart in the accent colour:
-//! Open Record keeps no emote image yet and never fetches one here.
+//! only. Emotes are drawn as their code, set apart in the accent colour,
+//! and avatars are not drawn, until emote pictures or avatars are turned
+//! on ([`pictures`], ADR-0280).
 //!
 //! Opening the drawer joins the chat of each enabled destination whose
 //! platform has one of the services' chat providers, and leaves the chats
@@ -24,6 +25,9 @@
 //! identifiers carry indexes only.
 
 pub mod model;
+mod pictures;
+#[cfg(test)]
+mod pictures_tests;
 #[cfg(test)]
 mod tests;
 
@@ -43,6 +47,7 @@ use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformId};
 
 use self::model::{ChatRow, TargetRow, MAX_SHOWN};
+use self::pictures::PanelPictures;
 use crate::components::{
     button, empty_state, ghost_button, platform_badge, ButtonKind, TextInput, TextInputEvent,
 };
@@ -85,6 +90,8 @@ pub struct ChatPanel {
     targets: Vec<TargetRow>,
     /// What the last send said, and whether every channel took it.
     outcome: Option<(Vec<String>, bool)>,
+    /// The pictures of the rows listed.
+    pictures: PanelPictures,
     search: Entity<TextInput>,
     user: Entity<TextInput>,
     message: Entity<TextInput>,
@@ -159,6 +166,7 @@ impl ChatPanel {
             channels_seen: Vec::new(),
             targets: Vec::new(),
             outcome: None,
+            pictures: PanelPictures::default(),
             search,
             user,
             message,
@@ -194,6 +202,12 @@ impl ChatPanel {
     #[cfg(test)]
     pub fn outcome(&self) -> Option<&(Vec<String>, bool)> {
         self.outcome.as_ref()
+    }
+
+    /// The pictures of the rows listed.
+    #[cfg(test)]
+    pub fn pictures(&self) -> &PanelPictures {
+        &self.pictures
     }
 
     /// Read the chat's view again.
@@ -245,6 +259,7 @@ impl ChatPanel {
         if changed_channels {
             Self::reload_targets(false, cx);
         }
+        self.pictures.read(&self.rows, &chat.pictures());
         cx.notify();
     }
 
@@ -387,7 +402,7 @@ impl ChatPanel {
             self.polling = false;
             return false;
         };
-        if Some(chat.revision()) != self.revision {
+        if Some(chat.revision()) != self.revision || self.pictures.changed(&chat.pictures()) {
             self.refresh(cx);
             self.unseen = true;
         }
@@ -484,6 +499,7 @@ impl ChatPanel {
                     .text_color(palette.text_faint)
                     .child(row.time.clone()),
             )
+            .children(self.pictures.avatar(row))
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -498,15 +514,21 @@ impl ChatPanel {
                     .child(text(Key::ChatRemoved, self.language)),
             );
         } else {
-            content = content.child(row.segments.iter().fold(
+            content = content.child(row.segments.iter().enumerate().fold(
                 div().flex().flex_wrap().items_baseline(),
-                |line, segment| {
+                |line, (at, segment)| {
                     line.child(match segment {
-                        Segment::Text(text) => div().child(text.clone()),
-                        Segment::Emote { code, .. } => div()
-                            .text_color(palette.accent_text)
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(code.clone()),
+                        Segment::Text(text) => div().child(text.clone()).into_any_element(),
+                        Segment::Emote { code, image } => self
+                            .pictures
+                            .emote(index, at, code, image.as_ref(), palette.accent_text)
+                            .unwrap_or_else(|| {
+                                div()
+                                    .text_color(palette.accent_text)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(code.clone())
+                                    .into_any_element()
+                            }),
                     })
                 },
             ));

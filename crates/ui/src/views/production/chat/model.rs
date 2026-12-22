@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use openrecord_application::ports::chat::{ChatError, ChatStatus};
 use openrecord_application::services::chat::{ChatLine, ChatView, SendOutcome, TargetChoice};
-use openrecord_domain::chat::{ChatTitle, OutgoingError, Segment, UnixMillis};
+use openrecord_domain::chat::{ChatTitle, ImageRef, OutgoingError, Segment, UnixMillis};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformId};
 
@@ -31,6 +31,8 @@ pub struct ChatRow {
     pub author: String,
     /// The author's name colour, `0xRRGGBB`.
     pub author_rgb: Option<u32>,
+    /// The author's avatar, drawn once avatars are on (ADR-0280).
+    pub avatar: Option<ImageRef>,
     /// Text and emote codes, sanitized; empty when removed.
     pub segments: Vec<Segment>,
     /// Whether a moderator removed it.
@@ -106,6 +108,7 @@ pub fn row(line: &ChatLine, offset: Option<i32>, language: Language) -> ChatRow 
         time,
         author: line.author.clone(),
         author_rgb: line.author_color,
+        avatar: line.avatar.clone(),
         segments: line.segments.clone(),
         removed: line.deleted,
         label,
