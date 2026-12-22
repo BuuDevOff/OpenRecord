@@ -494,9 +494,15 @@ fn session(
         } else {
             (inner, None)
         };
-        let encoder =
-            MfVideoEncoder::open_transform("test", transform, asynchronously, config, runtime)
-                .expect("open the session");
+        let encoder = MfVideoEncoder::open_transform(
+            "test",
+            transform,
+            asynchronously,
+            config,
+            None,
+            runtime,
+        )
+        .expect("open the session");
         Some((encoder, shared))
     })
 }

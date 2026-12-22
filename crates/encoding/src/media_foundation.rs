@@ -4,7 +4,8 @@
 //! Encoder MFTs are listed with `MFTEnumEx`; hardware MFTs (AMD AMF,
 //! Intel Quick Sync, NVIDIA and other vendors' encoders, as their drivers
 //! register them) come first, and Microsoft's software encoders are the
-//! fallback. Settings go through `ICodecAPI`; frames go in as CPU NV12;
+//! fallback. Settings go through `ICodecAPI`; frames go in as CPU NV12,
+//! or as NV12 textures of the pipeline's device (ADR-0330);
 //! H.264 and HEVC packets come out as Annex B with keyframe flags and the
 //! `avcC`/`hvcC` record, VP8 and VP9 ones as the codec's own frames.
 //!
@@ -30,6 +31,8 @@ mod com;
 mod encoder;
 #[cfg(windows)]
 mod enumerate;
+#[cfg(windows)]
+mod textures;
 
 pub use choice::{
     hardware_choice, hardware_descriptor, hardware_kind, limits, parse_vendor_id, preferred_choice,
@@ -49,3 +52,5 @@ pub use timeline::{Timeline, TimelineError, HNS_PER_SECOND};
 pub use backend::MediaFoundationBackend;
 #[cfg(windows)]
 pub use encoder::MfVideoEncoder;
+#[cfg(windows)]
+pub use textures::{ComRef, TextureDevice, TextureFrames};

@@ -6,18 +6,19 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 use openrecord_application::ports::encoding::VideoCodec;
-use windows::core::{GUID, PWSTR};
+use windows::core::{GUID, HRESULT, PWSTR};
 use windows::Win32::Media::MediaFoundation::{
-    IMFActivate, MFMediaType_Video, MFTEnumEx, MFT_ENUM_HARDWARE_VENDOR_ID_Attribute,
-    MFT_FRIENDLY_NAME_Attribute, MFT_TRANSFORM_CLSID_Attribute, MFVideoFormat_H264,
-    MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoFormat_VP80, MFVideoFormat_VP90,
-    MF_TRANSFORM_FLAGS_Attribute, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_ASYNCMFT,
+    IMFActivate, IMFAttributes, MFCreateAttributes, MFMediaType_Video, MFTEnum2, MFTEnumEx,
+    MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, MFT_FRIENDLY_NAME_Attribute,
+    MFT_TRANSFORM_CLSID_Attribute, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12,
+    MFVideoFormat_VP80, MFVideoFormat_VP90, MF_TRANSFORM_FLAGS_Attribute,
+    MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_ADAPTER_LUID, MFT_ENUM_FLAG_ASYNCMFT,
     MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_LOCALMFT, MFT_ENUM_FLAG_SORTANDFILTER,
     MFT_ENUM_FLAG_SYNCMFT, MFT_REGISTER_TYPE_INFO,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 
-use super::choice::{parse_vendor_id, MftEntry, MF_CODECS};
+use super::choice::{parse_vendor_id, MftEntry};
 
 /// One listed MFT and the activation object that creates it.
 pub struct Listed {
@@ -51,6 +52,78 @@ pub fn subtype(codec: VideoCodec) -> Option<GUID> {
 /// Every encoder MFT, hardware and software, that turns NV12 into
 /// `codec`, by merit. Needs the MTA and a started Media Foundation.
 pub fn list(codec: VideoCodec) -> windows::core::Result<Vec<Listed>> {
+    let flags = MFT_ENUM_FLAG_SYNCMFT
+        | MFT_ENUM_FLAG_ASYNCMFT
+        | MFT_ENUM_FLAG_HARDWARE
+        | MFT_ENUM_FLAG_LOCALMFT
+        | MFT_ENUM_FLAG_SORTANDFILTER;
+    enumerate(codec, |input, output, array, count| {
+        // SAFETY: the type descriptions live across the call; the array
+        // and the count are out-parameters of [`enumerate`].
+        unsafe {
+            MFTEnumEx(
+                MFT_CATEGORY_VIDEO_ENCODER,
+                flags,
+                Some(input),
+                Some(output),
+                array,
+                count,
+            )
+        }
+    })
+}
+
+/// `DXGI_ERROR_NOT_FOUND`: no adapter has the identifier asked for.
+const NO_ADAPTER: HRESULT = HRESULT(0x887A_0002_u32.cast_signed());
+
+/// The hardware encoder MFTs of the adapter `luid` that turn NV12 into
+/// `codec`, by merit: two adapters of one vendor are told apart
+/// (`MFT_ENUM_ADAPTER_LUID`, Windows 10 1703). None when the adapter is
+/// gone. Needs the MTA and a started Media Foundation; activates nothing.
+pub fn list_on_adapter(codec: VideoCodec, luid: i64) -> windows::core::Result<Vec<Listed>> {
+    let mut adapter = None;
+    // SAFETY: a factory call with an out-parameter owned here, then a
+    // copy of the eight bytes of the identifier (a `LUID` is its low part
+    // then its high part, the bytes of a little-endian 64-bit number).
+    let adapter: IMFAttributes = unsafe {
+        MFCreateAttributes(&raw mut adapter, 1)?;
+        let adapter: IMFAttributes = adapter.ok_or_else(windows::core::Error::empty)?;
+        adapter.SetBlob(&MFT_ENUM_ADAPTER_LUID, &luid.to_le_bytes())?;
+        adapter
+    };
+    let listed = enumerate(codec, |input, output, array, count| {
+        // SAFETY: as in [`list`], with a live attribute store.
+        unsafe {
+            MFTEnum2(
+                MFT_CATEGORY_VIDEO_ENCODER,
+                MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+                Some(input),
+                Some(output),
+                &adapter,
+                array,
+                count,
+            )
+        }
+    });
+    let mut listed = match listed {
+        Err(error) if error.code() == NO_ADAPTER => return Ok(Vec::new()),
+        listed => listed?,
+    };
+    listed.retain(|item| item.entry.hardware);
+    Ok(listed)
+}
+
+/// What `call`, one of Media Foundation's enumerations, lists for NV12
+/// into `codec`.
+fn enumerate(
+    codec: VideoCodec,
+    call: impl FnOnce(
+        *const MFT_REGISTER_TYPE_INFO,
+        *const MFT_REGISTER_TYPE_INFO,
+        *mut *mut Option<IMFActivate>,
+        *mut u32,
+    ) -> windows::core::Result<()>,
+) -> windows::core::Result<Vec<Listed>> {
     let Some(output) = subtype(codec) else {
         return Ok(Vec::new());
     };
@@ -62,26 +135,16 @@ pub fn list(codec: VideoCodec) -> windows::core::Result<Vec<Listed>> {
         guidMajorType: MFMediaType_Video,
         guidSubtype: output,
     };
-    let flags = MFT_ENUM_FLAG_SYNCMFT
-        | MFT_ENUM_FLAG_ASYNCMFT
-        | MFT_ENUM_FLAG_HARDWARE
-        | MFT_ENUM_FLAG_LOCALMFT
-        | MFT_ENUM_FLAG_SORTANDFILTER;
     let mut array: *mut Option<IMFActivate> = std::ptr::null_mut();
     let mut count = 0_u32;
-    // SAFETY: the type descriptions live across the call; on success the
-    // function hands over an array of `count` activation objects that is
-    // taken apart and freed below.
-    unsafe {
-        MFTEnumEx(
-            MFT_CATEGORY_VIDEO_ENCODER,
-            flags,
-            Some(&raw const input_type),
-            Some(&raw const output_type),
-            &raw mut array,
-            &raw mut count,
-        )?;
-    }
+    // On success the function hands over an array of `count` activation
+    // objects, taken apart and freed below.
+    call(
+        &raw const input_type,
+        &raw const output_type,
+        &raw mut array,
+        &raw mut count,
+    )?;
     let mut listed = Vec::new();
     if array.is_null() {
         return Ok(listed);
@@ -101,15 +164,6 @@ pub fn list(codec: VideoCodec) -> windows::core::Result<Vec<Listed>> {
     // its elements already moved out.
     unsafe { CoTaskMemFree(Some(array.cast_const().cast())) };
     Ok(listed)
-}
-
-/// The entries of every codec, without their activation objects.
-pub fn entries() -> windows::core::Result<Vec<MftEntry>> {
-    let mut out = Vec::new();
-    for codec in MF_CODECS {
-        out.extend(list(codec)?.into_iter().map(|listed| listed.entry));
-    }
-    Ok(out)
 }
 
 fn describe(codec: VideoCodec, activate: &IMFActivate) -> MftEntry {

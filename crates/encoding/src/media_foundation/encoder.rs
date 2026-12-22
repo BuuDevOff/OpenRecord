@@ -2,7 +2,10 @@
 //! 7, ADR-0237, ADR-0324).
 //!
 //! - Input: CPU NV12 frames, copied into a tightly packed buffer (stride
-//!   equal to the width) per frame.
+//!   equal to the width) per frame; or, when opened with a
+//!   [`TextureDevice`], NV12 textures of that device, read by the MFT with
+//!   no copy to the CPU when it is Direct3D 11 aware ([`super::textures`],
+//!   ADR-0330).
 //! - Settings: the `ICodecAPI` values of [`plan`], set before the media
 //!   types; a required one the MFT does not support fails the open with
 //!   its name.
@@ -41,7 +44,7 @@ use openrecord_media_core::bitstream::{
     avc_decoder_configuration, h264_nal, h264_nal_type, hevc_decoder_configuration, hevc_nal,
     hevc_nal_type, split_annex_b,
 };
-use openrecord_media_core::{FrameStorage, PixelFormat, VideoFrame};
+use openrecord_media_core::{FrameStorage, GpuTextureHandle, PixelFormat, VideoFrame};
 use windows::core::{Interface, GUID};
 use windows::Win32::Foundation::{VARIANT_FALSE, VARIANT_TRUE};
 use windows::Win32::Media::MediaFoundation::{
@@ -69,6 +72,7 @@ use super::choice::limits;
 use super::com::{apartment_error, backend_error, ensure_mta, MfRuntime};
 use super::enumerate::{subtype, Listed};
 use super::mapping::{plan, CodecProperty, CodecValue, EncodePlan};
+use super::textures::{DeviceManager, TextureDevice, TexturesInFlight};
 use super::timeline::{Timeline, HNS_PER_SECOND};
 
 /// How long `flush` waits for an asynchronous MFT to finish draining.
@@ -243,6 +247,42 @@ impl std::fmt::Debug for RateSwitch {
     }
 }
 
+/// What a session reading textures holds besides the MFT.
+struct TextureInput {
+    device: TextureDevice,
+    /// The device as a Direct3D 11 aware MFT was given it.
+    manager: Option<DeviceManager>,
+    /// The frames the MFT has not let go of yet.
+    in_flight: TexturesInFlight,
+}
+
+impl TextureInput {
+    /// The textures of `device`, if any, given to `transform` when it is
+    /// Direct3D 11 aware.
+    fn given(
+        device: Option<TextureDevice>,
+        transform: &IMFTransform,
+    ) -> windows::core::Result<Option<Self>> {
+        let Some(device) = device else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            manager: DeviceManager::give(transform, &device)?,
+            device,
+            in_flight: TexturesInFlight::default(),
+        }))
+    }
+
+    /// How the MFT reads them, for logs.
+    const fn name(&self) -> &'static str {
+        if self.manager.is_some() {
+            "textures"
+        } else {
+            "textures through their buffers"
+        }
+    }
+}
+
 /// A Media Foundation encoder session behind the encoder port.
 pub struct MfVideoEncoder {
     backend: &'static str,
@@ -264,6 +304,9 @@ pub struct MfVideoEncoder {
     keyframe_requested: bool,
     pending: Vec<EncodedPacket>,
     flushed: bool,
+    /// The device whose textures it reads; CPU frames without it.
+    /// Released after the transform, which may still hold some.
+    textures: Option<TextureInput>,
     // Declared last: released after the transform.
     _runtime: MfRuntime,
 }
@@ -288,19 +331,27 @@ impl std::fmt::Debug for MfVideoEncoder {
 
 impl MfVideoEncoder {
     /// Open the MFT of `listed` for `config`, already checked against the
-    /// backend's descriptor. Runs in the MTA, with `runtime` started.
+    /// backend's descriptor. Runs in the MTA, with `runtime` started. With
+    /// `textures` the session takes frames of that device only.
     pub fn open(
         backend: &'static str,
         listed: Listed,
         config: VideoEncoderConfig,
+        textures: Option<TextureDevice>,
         runtime: MfRuntime,
     ) -> Result<Self, EncoderError> {
         let Listed { entry, activate } = listed;
         // SAFETY: creates the MFT the activation object describes.
         let transform: IMFTransform = unsafe { activate.ActivateObject() }
             .map_err(|e| backend_error(backend, "activate the encoder MFT", &e))?;
-        let mut encoder =
-            Self::open_transform(backend, transform, entry.asynchronous, config, runtime)?;
+        let mut encoder = Self::open_transform(
+            backend,
+            transform,
+            entry.asynchronous,
+            config,
+            textures,
+            runtime,
+        )?;
         encoder.activate = Some(activate);
         Ok(encoder)
     }
@@ -312,6 +363,7 @@ impl MfVideoEncoder {
         transform: IMFTransform,
         asynchronous: bool,
         config: VideoEncoderConfig,
+        textures: Option<TextureDevice>,
         runtime: MfRuntime,
     ) -> Result<Self, EncoderError> {
         let error = |context: &'static str| {
@@ -334,6 +386,9 @@ impl MfVideoEncoder {
         } else {
             None
         };
+        // Before the media types, as Direct3D 11 aware MFTs ask.
+        let textures = TextureInput::given(textures, &transform)
+            .map_err(error("give the MFT the Direct3D 11 device"))?;
         let codec_api: ICodecAPI = transform
             .cast()
             .map_err(error("read the MFT's ICodecAPI"))?;
@@ -390,6 +445,7 @@ impl MfVideoEncoder {
             backend,
             codec = ?config.codec,
             asynchronous,
+            input = textures.as_ref().map_or("frames", TextureInput::name),
             "Media Foundation encoder opened"
         );
         Ok(Self {
@@ -413,6 +469,7 @@ impl MfVideoEncoder {
             keyframe_requested: false,
             pending: Vec::with_capacity(8),
             flushed: false,
+            textures,
             _runtime: runtime,
         })
     }
@@ -439,19 +496,23 @@ impl MfVideoEncoder {
     /// for its first frame.
     pub fn feed_grey(&mut self, range: std::ops::Range<u32>) -> Result<(), EncoderError> {
         let (width, height) = (self.config.width, self.config.height);
-        let len = usize::try_from(u64::from(width) * u64::from(height) * 3 / 2).unwrap_or(0);
-        let data: std::sync::Arc<[u8]> = std::sync::Arc::from(vec![128_u8; len]);
-        for index in range {
-            let time = i64::from(index) * self.timeline.frame_hns();
-            let grey = VideoFrame::Cpu {
+        let grey = if let Some(input) = &self.textures {
+            input.device.grey(width, height)?
+        } else {
+            let len = usize::try_from(u64::from(width) * u64::from(height) * 3 / 2).unwrap_or(0);
+            VideoFrame::Cpu {
                 format: PixelFormat::Nv12,
                 width,
                 height,
                 stride: width,
-                data: std::sync::Arc::clone(&data),
+                data: std::sync::Arc::from(vec![128_u8; len]),
                 color_space: self.config.color_space,
-                pts: openrecord_media_core::Timestamp::new(time, HNS_PER_SECOND),
-            };
+                pts: openrecord_media_core::Timestamp::new(0, HNS_PER_SECOND),
+            }
+        };
+        for index in range {
+            let time = i64::from(index) * self.timeline.frame_hns();
+            let grey = grey.with_pts(openrecord_media_core::Timestamp::new(time, HNS_PER_SECOND));
             let deadline = Instant::now() + GREY_TIMEOUT;
             while let Err(error) = self.feed(&grey) {
                 if !matches!(error, EncoderError::EncoderBusy) || Instant::now() >= deadline {
@@ -778,6 +839,82 @@ impl MfVideoEncoder {
         Ok(())
     }
 
+    /// What `frame` hands this session, checked: a CPU picture, or a
+    /// texture of the session's device.
+    fn picture<'a>(&self, frame: &'a VideoFrame) -> Result<Picture<'a>, EncoderError> {
+        let (format, width, height) = match frame {
+            VideoFrame::Cpu {
+                format,
+                width,
+                height,
+                ..
+            }
+            | VideoFrame::Gpu {
+                format,
+                width,
+                height,
+                ..
+            } => (*format, *width, *height),
+        };
+        if format != PixelFormat::Nv12 {
+            return Err(EncoderError::InvalidFrame(format!(
+                "frame pixel format {format:?}, the session takes NV12"
+            )));
+        }
+        if (width, height) != (self.config.width, self.config.height) {
+            return Err(EncoderError::InvalidFrame(format!(
+                "frame {width}x{height} does not match session {}x{}",
+                self.config.width, self.config.height
+            )));
+        }
+        match (frame, &self.textures) {
+            (VideoFrame::Cpu { stride, data, .. }, None) => {
+                let (w, h, s) = (width as usize, height as usize, *stride as usize);
+                let needed = s * (h + h / 2);
+                if s < w || data.len() < needed {
+                    return Err(EncoderError::InvalidFrame(format!(
+                        "NV12 frame needs {needed} bytes with stride {s}, got {}",
+                        data.len()
+                    )));
+                }
+                Ok(Picture::Cpu(data, (w, h, s)))
+            }
+            (VideoFrame::Gpu { handle, .. }, Some(_)) => Ok(Picture::Texture(handle)),
+            (VideoFrame::Gpu { .. }, None) => Err(EncoderError::InvalidFrame(
+                "this session takes CPU frames, not textures".into(),
+            )),
+            (VideoFrame::Cpu { .. }, Some(_)) => Err(EncoderError::InvalidFrame(
+                "this session takes textures of its device, not CPU frames".into(),
+            )),
+        }
+    }
+
+    /// `picture` as an input sample at `time` for `duration` (100 ns).
+    fn sample(
+        &self,
+        picture: &Picture<'_>,
+        time: i64,
+        duration: i64,
+    ) -> Result<IMFSample, EncoderError> {
+        match (picture, &self.textures) {
+            (Picture::Texture(handle), Some(input)) => {
+                let texture = input
+                    .device
+                    .texture(handle)
+                    .map_err(EncoderError::InvalidFrame)?;
+                input
+                    .in_flight
+                    .sample(&texture, (*handle).clone(), time, duration)
+                    .map_err(|e| self.error("wrap the frame's texture", &e))
+            }
+            (Picture::Cpu(data, size), _) => nv12_sample(data, *size, time, duration)
+                .map_err(|e| self.error("copy the frame", &e)),
+            (Picture::Texture(_), None) => Err(EncoderError::InvalidFrame(
+                "this session takes CPU frames, not textures".into(),
+            )),
+        }
+    }
+
     fn force_keyframe(&mut self) -> Result<(), EncoderError> {
         let value = variant(CodecValue::U32(1));
         // SAFETY: a property GUID constant and a well-formed `VT_UI4`.
@@ -795,6 +932,14 @@ impl MfVideoEncoder {
 /// `ICodecAPI::IsModifiable` (`E_NOTIMPL`).
 const fn follows_new_bitrates(codec: VideoCodec) -> bool {
     matches!(codec, VideoCodec::H264)
+}
+
+/// A checked input picture.
+enum Picture<'a> {
+    /// NV12 bytes, with their width, height and stride.
+    Cpu(&'a [u8], (usize, usize, usize)),
+    /// An NV12 texture.
+    Texture(&'a GpuTextureHandle),
 }
 
 /// Unlock an asynchronous MFT and return its event generator.
@@ -945,39 +1090,7 @@ impl VideoEncoder for MfVideoEncoder {
                 "the encoder was flushed; open a new one".into(),
             ));
         }
-        let VideoFrame::Cpu {
-            format,
-            width,
-            height,
-            stride,
-            data,
-            pts,
-            ..
-        } = frame
-        else {
-            return Err(EncoderError::InvalidFrame(
-                "Media Foundation encodes CPU frames".into(),
-            ));
-        };
-        if *format != PixelFormat::Nv12 {
-            return Err(EncoderError::InvalidFrame(format!(
-                "frame pixel format {format:?}, the session takes NV12"
-            )));
-        }
-        if (*width, *height) != (self.config.width, self.config.height) {
-            return Err(EncoderError::InvalidFrame(format!(
-                "frame {width}x{height} does not match session {}x{}",
-                self.config.width, self.config.height
-            )));
-        }
-        let (w, h, s) = (*width as usize, *height as usize, *stride as usize);
-        let needed = s * (h + h / 2);
-        if s < w || data.len() < needed {
-            return Err(EncoderError::InvalidFrame(format!(
-                "NV12 frame needs {needed} bytes with stride {s}, got {}",
-                data.len()
-            )));
-        }
+        let picture = self.picture(frame)?;
         self.join()?;
         let needs_credit = self
             .events
@@ -992,13 +1105,13 @@ impl VideoEncoder for MfVideoEncoder {
         }
         let (time, duration) = self
             .timeline
-            .submit(*pts)
+            .submit(frame.pts())
             .map_err(|error| EncoderError::InvalidFrame(error.to_string()))?;
-        let sample = match nv12_sample(data, (w, h, s), time, duration) {
+        let sample = match self.sample(&picture, time, duration) {
             Ok(sample) => sample,
             Err(error) => {
                 self.timeline.cancel_last();
-                return Err(self.error("copy the frame", &error));
+                return Err(error);
             }
         };
         let mut attempts = 0;
@@ -1082,7 +1195,11 @@ impl VideoEncoder for MfVideoEncoder {
     }
 
     fn input_storage(&self) -> FrameStorage {
-        FrameStorage::Cpu
+        self.textures
+            .as_ref()
+            .map_or(FrameStorage::Cpu, |input| FrameStorage::Gpu {
+                backend: input.device.backend(),
+            })
     }
 }
 

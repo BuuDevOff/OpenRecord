@@ -13,7 +13,8 @@ use windows::Win32::Graphics::Direct3D::{
 };
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{
@@ -37,6 +38,11 @@ pub enum AdapterPreference {
     /// The first hardware adapter of this PCI vendor, such as
     /// [`NVIDIA_VENDOR_ID`]. Software adapters are skipped.
     Vendor(u32),
+    /// The adapter with this locally unique identifier
+    /// ([`AdapterInfo::luid`]), its device made with video support, which
+    /// the Media Foundation encoders of its driver ask of the device they
+    /// read textures of (ADR-0330).
+    Video(i64),
     /// The WARP software rasterizer. For tests: it runs everywhere, slowly.
     Warp,
 }
@@ -129,6 +135,7 @@ fn adapter_and_driver(
         AdapterPreference::Vendor(vendor) => {
             (Some(find_vendor_adapter(vendor)?), D3D_DRIVER_TYPE_UNKNOWN)
         }
+        AdapterPreference::Video(luid) => (Some(find_adapter(luid)?), D3D_DRIVER_TYPE_UNKNOWN),
     })
 }
 
@@ -224,6 +231,12 @@ impl D3d11Device {
     /// or 11_0, and has multithread protection on.
     pub fn create(preference: AdapterPreference) -> Result<Arc<Self>, GpuError> {
         let (adapter, driver) = adapter_and_driver(preference)?;
+        let flags = match preference {
+            AdapterPreference::Video(_) => {
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT
+            }
+            _ => D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        };
         let levels = DEVICE_LEVELS;
         let mut device = None;
         let mut context = None;
@@ -236,7 +249,7 @@ impl D3d11Device {
                 adapter.as_ref(),
                 driver,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                flags,
                 Some(&levels),
                 D3D11_SDK_VERSION,
                 Some(&raw mut device),
@@ -436,6 +449,20 @@ impl D3d11Device {
     }
 }
 
+/// The adapter with the locally unique identifier `luid`.
+fn find_adapter(luid: i64) -> Result<IDXGIAdapter, GpuError> {
+    for adapter in dxgi_adapters()? {
+        if AdapterInfo::from_adapter(&adapter)?.luid == luid {
+            return adapter
+                .cast()
+                .map_err(|e| api("QueryInterface(IDXGIAdapter)", &e));
+        }
+    }
+    Err(GpuError::NoAdapter(
+        "the graphics adapter asked for is gone".into(),
+    ))
+}
+
 /// The first hardware adapter of `vendor`.
 fn find_vendor_adapter(vendor: u32) -> Result<IDXGIAdapter, GpuError> {
     let mut seen = Vec::new();
@@ -475,6 +502,26 @@ mod tests {
     fn feature_levels_split_into_major_and_minor() {
         assert_eq!(split_level(D3D_FEATURE_LEVEL_11_1), (11, 1));
         assert_eq!(split_level(D3D_FEATURE_LEVEL_11_0), (11, 0));
+    }
+
+    /// The software adapter DXGI lists is WARP: no hardware is opened.
+    #[test]
+    fn an_adapter_is_opened_by_its_identifier_with_video_support() {
+        let adapters = enumerate_adapters().expect("DXGI lists the adapters");
+        let Some(warp) = adapters.iter().find(|adapter| adapter.software) else {
+            println!("SKIPPED: DXGI lists no software adapter");
+            return;
+        };
+        match D3d11Device::create(AdapterPreference::Video(warp.luid)) {
+            Ok(device) => {
+                assert_eq!(device.adapter().luid, warp.luid);
+                assert!(device.is_multithread_protected());
+            }
+            // WARP drives no video codec before Windows 11 24H2.
+            Err(error) => println!("WARP takes no video support here: {error}"),
+        }
+        let gone = D3d11Device::create(AdapterPreference::Video(i64::MAX));
+        assert!(matches!(gone, Err(GpuError::NoAdapter(_))), "{gone:?}");
     }
 
     /// WARP only: the probe must never open the hardware adapter in tests.
