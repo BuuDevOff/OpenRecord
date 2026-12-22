@@ -1,0 +1,411 @@
+//! A media playlist's input (ADR-0274): its video files played one after
+//! the other, the picture shown chosen by the clock the inputs were given,
+//! as a video file's is (ADR-0193).
+//!
+//! One helper thread walks the play order ([`MediaPlaylist::item_at`]):
+//! it opens each file through the [`VideoFileReader`], decodes ahead into a
+//! queue of [`QUEUED`] pictures and then waits, and goes on with the next
+//! position at the end of a file. Every picture is stamped with its
+//! playing time, continuous across files: a file starts where the one
+//! before it ended. The input shows the last picture whose playing time
+//! has come, and says which position and file it belongs to
+//! ([`NowPlaying`]).
+//!
+//! A file that cannot be played is skipped; when no file of a whole pass
+//! can be, the playlist says why. A playlist that does not loop keeps its
+//! last picture. Next and Previous open the playlist again at the cued
+//! position; pausing keeps the picture in place; one that does not restart
+//! when shown goes on from where it was ([`PlaylistResume`]).
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crossbeam_channel::{Receiver, SendTimeoutError, Sender, TryRecvError};
+use openrecord_domain::source::{MediaPlaylist, PlaylistChange};
+use openrecord_media_core::{Timestamp, VideoFrame};
+use tracing::warn;
+
+use super::video_file::{LARGEST, QUEUED};
+use super::Opening;
+use crate::ports::program::VideoFileReader;
+use crate::services::scene::playlists::NowPlaying;
+
+/// How long the helper waits on a full queue before it looks whether it
+/// should stop.
+const WAIT: Duration = Duration::from_millis(20);
+
+/// The shortest time a file takes in the playing time, so that a list of
+/// empty or zero-length files cannot spin.
+const SHORTEST_NS: u64 = 40_000_000;
+
+/// Where a playlist that does not restart goes on from, kept by the
+/// inputs while its scene is not shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PlaylistResume {
+    /// The files it was playing: another list starts from its beginning.
+    pub files: Vec<String>,
+    /// The position it was playing.
+    pub position: u64,
+    /// How far into that position's file, in nanoseconds.
+    pub into_ns: u64,
+}
+
+/// What the helper thread hands back.
+enum Delivery {
+    /// A picture, its playing time, and what it belongs to.
+    Picture {
+        played_ns: u64,
+        /// The playing time at which its file started.
+        started_ns: u64,
+        playing: NowPlaying,
+        frame: VideoFrame,
+    },
+    /// The playlist cannot be played, and why.
+    Failed(String),
+}
+
+/// A picture received before its time.
+struct Pending {
+    played_ns: u64,
+    started_ns: u64,
+    playing: NowPlaying,
+    frame: VideoFrame,
+}
+
+/// A running playlist.
+pub(super) struct PlaylistPlayer {
+    settings: MediaPlaylist,
+    /// Clock time, in nanoseconds, at which the playing time was 0.
+    origin_ns: i128,
+    /// The playing time while paused.
+    frozen_ns: Option<u64>,
+    deliveries: Receiver<Delivery>,
+    pending: Option<Pending>,
+    frame: Option<VideoFrame>,
+    /// What the frame shown belongs to, and the playing time its file
+    /// started at.
+    playing: Option<(NowPlaying, u64)>,
+    problem: Option<String>,
+    stop: Arc<AtomicBool>,
+}
+
+impl PlaylistPlayer {
+    /// Start `playlist` at clock time `now`, at `position` of its play
+    /// order, `into_ns` into that position's file. Without `reader`, the
+    /// playlist says it cannot be played in this build.
+    pub(super) fn open(
+        playlist: &MediaPlaylist,
+        now: Timestamp,
+        position: u64,
+        into_ns: u64,
+        reader: Option<&Arc<dyn VideoFileReader>>,
+    ) -> Self {
+        let (sender, deliveries) = crossbeam_channel::bounded(QUEUED);
+        let stop = Arc::new(AtomicBool::new(false));
+        let problem = match reader {
+            _ if playlist.is_empty() => Some("Add videos to the playlist.".to_owned()),
+            None => Some("Video files are not played in this build.".to_owned()),
+            Some(reader) => spawn(
+                Arc::clone(reader),
+                playlist.clone(),
+                position,
+                into_ns,
+                sender,
+                Arc::clone(&stop),
+            )
+            .err(),
+        };
+        Self {
+            settings: playlist.clone(),
+            origin_ns: nanos(now) - i128::from(into_ns),
+            frozen_ns: playlist.paused.then_some(into_ns),
+            deliveries,
+            pending: None,
+            frame: None,
+            playing: None,
+            problem,
+            stop,
+        }
+    }
+
+    /// Start `playlist` as `opening` says: where it was when it does not
+    /// restart and still lists the same files, at its first position
+    /// otherwise.
+    pub(super) fn start(playlist: &MediaPlaylist, opening: &Opening<'_>) -> Self {
+        let (position, into_ns) = opening
+            .playlist_resume
+            .filter(|place| !playlist.restart_on_activate && place.files == playlist.files)
+            .map_or((0, 0), |place| (place.position, place.into_ns));
+        Self::open(playlist, opening.now, position, into_ns, opening.videos)
+    }
+
+    /// The frame to draw, once a picture has come.
+    pub(super) fn frame(&self) -> Option<&VideoFrame> {
+        self.frame.as_ref()
+    }
+
+    /// Why nothing is drawn.
+    pub(super) fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
+    }
+
+    /// What the frame shown belongs to.
+    pub(super) fn now_playing(&self) -> Option<NowPlaying> {
+        self.playing.map(|(playing, _)| playing)
+    }
+
+    /// The playing time at clock time `now`, in nanoseconds.
+    fn played_ns(&self, now: Timestamp) -> u64 {
+        self.frozen_ns.unwrap_or_else(|| {
+            u64::try_from((nanos(now) - self.origin_ns).max(0)).unwrap_or(u64::MAX)
+        })
+    }
+
+    /// Where a playlist that does not restart goes on from when its input
+    /// opens again, or `None` for one that restarts or showed nothing yet.
+    pub(super) fn resume(&self, now: Timestamp) -> Option<PlaylistResume> {
+        if self.settings.restart_on_activate {
+            return None;
+        }
+        let (playing, started_ns) = self.playing?;
+        Some(PlaylistResume {
+            files: self.settings.files.clone(),
+            position: playing.position,
+            into_ns: self.played_ns(now).saturating_sub(started_ns),
+        })
+    }
+
+    /// Pause in place, or play on from there, at clock time `now`.
+    fn set_paused(&mut self, paused: bool, now: Timestamp) {
+        match (paused, self.frozen_ns) {
+            (true, None) => self.frozen_ns = Some(self.played_ns(now)),
+            (false, Some(frozen)) => {
+                self.origin_ns = nanos(now) - i128::from(frozen);
+                self.frozen_ns = None;
+            }
+            _ => {}
+        }
+        self.settings.paused = paused;
+    }
+
+    /// Follow `new` settings in place when they differ from these by the
+    /// pause switch or the cue alone, at clock time `now`: a pause keeps
+    /// the picture, a cue opens the playlist again at the cued position.
+    /// `false` when they differ otherwise, and the input must start again.
+    pub(super) fn follow(
+        &mut self,
+        new: &MediaPlaylist,
+        now: Timestamp,
+        reader: Option<&Arc<dyn VideoFileReader>>,
+    ) -> bool {
+        match self.settings.change_to(new) {
+            PlaylistChange::Other => false,
+            PlaylistChange::Pause(paused) => {
+                self.set_paused(paused, now);
+                true
+            }
+            PlaylistChange::Cue(cue) => {
+                *self = Self::open(new, now, cue.position, 0, reader);
+                true
+            }
+        }
+    }
+
+    /// Move to `now`; `true` when the frame or the problem changed.
+    pub(super) fn poll(&mut self, now: Timestamp) -> bool {
+        let played = self.played_ns(now);
+        let mut changed = false;
+        loop {
+            if self.pending.is_none() {
+                match self.deliveries.try_recv() {
+                    Ok(Delivery::Picture {
+                        played_ns,
+                        started_ns,
+                        playing,
+                        frame,
+                    }) => {
+                        self.pending = Some(Pending {
+                            played_ns,
+                            started_ns,
+                            playing,
+                            frame,
+                        });
+                    }
+                    Ok(Delivery::Failed(reason)) => {
+                        changed |= self.problem.as_deref() != Some(reason.as_str());
+                        self.problem = Some(reason);
+                        break;
+                    }
+                    Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+                }
+            }
+            match &self.pending {
+                Some(pending) if pending.played_ns <= played => {
+                    if let Some(pending) = self.pending.take() {
+                        self.frame = Some(pending.frame);
+                        self.playing = Some((pending.playing, pending.started_ns));
+                        changed = true;
+                    }
+                }
+                _ => break,
+            }
+        }
+        changed
+    }
+}
+
+impl Drop for PlaylistPlayer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+fn nanos(at: Timestamp) -> i128 {
+    i128::from(at.as_nanos().unwrap_or(0))
+}
+
+/// Start the helper thread that plays `playlist`.
+fn spawn(
+    reader: Arc<dyn VideoFileReader>,
+    playlist: MediaPlaylist,
+    position: u64,
+    into_ns: u64,
+    sender: Sender<Delivery>,
+    stop: Arc<AtomicBool>,
+) -> Result<(), String> {
+    std::thread::Builder::new()
+        .name("openrecord-media-playlist".to_owned())
+        .spawn(move || {
+            let walk = Walk {
+                reader: reader.as_ref(),
+                playlist: &playlist,
+                sender: &sender,
+                stop: &stop,
+            };
+            if let Err(reason) = walk.run(position, into_ns) {
+                let _ = deliver(&sender, &stop, Delivery::Failed(reason));
+            }
+        })
+        .map(drop)
+        .map_err(|error| {
+            warn!(%error, "could not start a media playlist thread");
+            "The playlist could not be opened.".to_owned()
+        })
+}
+
+/// Hand `delivery` over, waiting while the queue is full; `false` when
+/// the input went away meanwhile.
+fn deliver(sender: &Sender<Delivery>, stop: &AtomicBool, mut delivery: Delivery) -> bool {
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        match sender.send_timeout(delivery, WAIT) {
+            Ok(()) => return true,
+            Err(SendTimeoutError::Timeout(back)) => delivery = back,
+            Err(SendTimeoutError::Disconnected(_)) => return false,
+        }
+    }
+}
+
+/// How one file of the walk went.
+enum Played {
+    /// To its end; it took this much playing time.
+    Ended(u64),
+    /// The input went away.
+    Stopped,
+}
+
+/// The helper's walk through the play order.
+struct Walk<'a> {
+    reader: &'a dyn VideoFileReader,
+    playlist: &'a MediaPlaylist,
+    sender: &'a Sender<Delivery>,
+    stop: &'a AtomicBool,
+}
+
+impl Walk<'_> {
+    /// Play from `position`, `into_ns` into its file, until the input goes
+    /// away or a playlist that does not loop ends.
+    fn run(&self, mut position: u64, mut into_ns: u64) -> Result<(), String> {
+        let count = self.playlist.len();
+        // The playing time at which the file of `position` starts.
+        let mut started_ns = 0_u64;
+        // Files in a row that could not be played, and why the last one.
+        let mut failed = 0_usize;
+        loop {
+            if self.stop.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            let Some(item) = self.playlist.item_at(position) else {
+                // A playlist that does not loop keeps its last picture.
+                return Ok(());
+            };
+            let playing = NowPlaying { position, item };
+            match self.play(&self.playlist.files[item], playing, started_ns, into_ns) {
+                Ok(Played::Ended(length)) => {
+                    failed = 0;
+                    started_ns = started_ns.saturating_add(length);
+                }
+                Ok(Played::Stopped) => return Ok(()),
+                Err(reason) => {
+                    failed += 1;
+                    warn!(position, "a file of a media playlist was skipped");
+                    if failed >= count {
+                        return Err(if count == 1 {
+                            reason
+                        } else {
+                            format!("None of the playlist's videos can be played. {reason}")
+                        });
+                    }
+                }
+            }
+            into_ns = 0;
+            position = position.saturating_add(1);
+        }
+    }
+
+    /// Play the file at `path` as `playing`, from `into_ns` into it, its
+    /// start at playing time `started_ns`.
+    fn play(
+        &self,
+        path: &str,
+        playing: NowPlaying,
+        started_ns: u64,
+        into_ns: u64,
+    ) -> Result<Played, String> {
+        let mut stream = self.reader.open(Path::new(path))?;
+        let info = stream.info();
+        if info.width == 0 || info.height == 0 {
+            return Err("This video has no picture.".to_owned());
+        }
+        if info.width > LARGEST.0 || info.height > LARGEST.1 {
+            return Err("This video is larger than 3840 × 2160.".to_owned());
+        }
+        if into_ns > 0 {
+            stream.seek(into_ns)?;
+        }
+        let mut end_ns = 0_u64;
+        let mut pictures = 0_u64;
+        while let Some(picture) = stream.next_picture()? {
+            pictures += 1;
+            end_ns = end_ns.max(picture.at_ns + picture.duration_ns.unwrap_or(0));
+            let delivery = Delivery::Picture {
+                played_ns: started_ns.saturating_add(picture.at_ns),
+                started_ns,
+                playing,
+                frame: picture.frame,
+            };
+            if !deliver(self.sender, self.stop, delivery) {
+                return Ok(Played::Stopped);
+            }
+        }
+        if pictures == 0 && into_ns == 0 {
+            return Err("This video has no picture.".to_owned());
+        }
+        let length = info.duration_ns.unwrap_or(0).max(end_ns).max(SHORTEST_NS);
+        Ok(Played::Ended(length))
+    }
+}

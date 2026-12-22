@@ -20,6 +20,7 @@ use super::history::{
 use super::import;
 use super::items::{self, Ids};
 use super::notify::{Notifier, SceneSubscription};
+use super::playlists::PlaylistBoard;
 use crate::errors::ApplicationError;
 use crate::in_memory::InMemorySceneRepository;
 use crate::ports::scenes::{SceneCollectionRepository, SceneDocument};
@@ -83,6 +84,8 @@ pub struct SceneService {
     notifier: Notifier,
     repository: Arc<dyn SceneCollectionRepository>,
     gestures: AtomicU64,
+    /// What the media playlists of the collection play (ADR-0274).
+    playlists: Arc<PlaylistBoard>,
 }
 
 impl fmt::Debug for SceneService {
@@ -176,6 +179,7 @@ impl SceneService {
             }),
             repository,
             gestures: AtomicU64::new(1),
+            playlists: Arc::default(),
         }
     }
 
@@ -190,6 +194,13 @@ impl SceneService {
     // ----------------------------------------------------------------
     // Reading
     // ----------------------------------------------------------------
+
+    /// What the media playlists play, written by the inputs that play
+    /// them and read by the views (ADR-0274).
+    #[must_use]
+    pub fn playlists(&self) -> Arc<PlaylistBoard> {
+        Arc::clone(&self.playlists)
+    }
 
     /// The collection as it is now. Cheap: the scenes are shared.
     #[must_use]

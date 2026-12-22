@@ -542,6 +542,7 @@ impl Runner {
         .with_chat(self.chat.clone())
         .with_folders(self.folders.clone())
         .with_video_files(self.videos.clone())
+        .with_playlists(self.scenes.playlists())
         .with_regions(self.regions.clone())
         .with_video_devices(self.devices.clone())
         // Slideshows and videos run on the clock that stamps the frames.

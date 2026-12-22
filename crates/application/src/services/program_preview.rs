@@ -500,6 +500,7 @@ impl Inner {
         .with_text(self.text.clone())
         .with_folders(self.folders.clone())
         .with_video_files(self.videos.clone())
+        .with_playlists(self.scenes.playlists())
         .with_regions(self.regions.clone())
         .with_video_devices(self.devices.clone());
         let interval = frame_interval(self.config.frame_rate);

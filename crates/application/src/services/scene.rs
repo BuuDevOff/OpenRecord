@@ -19,6 +19,7 @@ mod history;
 mod import;
 mod items;
 mod notify;
+pub mod playlists;
 mod service;
 mod transforms;
 

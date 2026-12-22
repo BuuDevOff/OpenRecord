@@ -23,7 +23,11 @@
 //! by the video device feeds when the inputs were given them, and says
 //! in words why it has none (ADR-0271). A chat widget draws the messages
 //! of Chat Global, again as they change, when the inputs were given the
-//! chat (ADR-0255). The other kinds are reported as not drawn.
+//! chat (ADR-0255). A media playlist plays its video files one after
+//! the other through the video file reader, and says what plays on the
+//! playlist board when the inputs were given one (ADR-0274); an audio
+//! file is heard through the audio engine, never drawn. The other kinds
+//! are reported as not drawn.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -41,6 +45,7 @@ use tracing::warn;
 
 use self::chat_widget::{ChatFeed, ChatPorts};
 use self::device::{DeviceInput, CHOOSE_DEVICE, NO_DEVICES};
+use self::playlist::{PlaylistPlayer, PlaylistResume};
 use self::slideshow::Player;
 use self::video_file::{Resume, VideoPlayer};
 
@@ -53,6 +58,7 @@ use crate::ports::capture::{
 };
 use crate::ports::program::{ImageFolderReader, StillImageLoader, VideoFileReader};
 use crate::ports::text::{TextLayout, TextRasterizer};
+use crate::services::scene::playlists::PlaylistBoard;
 use crate::services::video_devices::VideoDeviceFeeds;
 use crate::services::window_keys;
 
@@ -117,6 +123,8 @@ enum State {
     Chat(Box<ChatFeed>),
     /// A video file playing.
     Video(Box<VideoPlayer>),
+    /// A media playlist playing.
+    Playlist(Box<PlaylistPlayer>),
     /// A camera or capture card, through its shared session.
     Device(Box<DeviceInput>),
     /// Not drawn, and why.
@@ -161,6 +169,11 @@ pub(crate) struct Inputs {
     /// Where each video that does not restart goes on from when its
     /// scene is shown again.
     resume: HashMap<SourceId, Resume>,
+    /// Where each playlist that does not restart goes on from.
+    playlist_resume: HashMap<SourceId, PlaylistResume>,
+    /// Where the playlists say what they play; without it they say it to
+    /// no one.
+    playlists: Option<Arc<PlaylistBoard>>,
     /// Times slideshows and videos.
     clock: Arc<dyn MediaClock>,
     entries: HashMap<SourceId, Input>,
@@ -179,6 +192,8 @@ impl Inputs {
             regions: None,
             devices: None,
             resume: HashMap::new(),
+            playlist_resume: HashMap::new(),
+            playlists: None,
             clock: Arc::new(SystemMediaClock::new()),
             entries: HashMap::new(),
             generation: 0,
@@ -190,6 +205,14 @@ impl Inputs {
     #[must_use]
     pub(crate) fn with_folders(mut self, folders: Option<Arc<dyn ImageFolderReader>>) -> Self {
         self.folders = folders;
+        self
+    }
+
+    /// The same inputs, saying on `playlists` what each media playlist
+    /// plays (ADR-0274).
+    #[must_use]
+    pub(crate) fn with_playlists(mut self, playlists: Arc<PlaylistBoard>) -> Self {
+        self.playlists = Some(playlists);
         self
     }
 
@@ -249,8 +272,13 @@ impl Inputs {
     pub(crate) fn poll(&mut self) {
         let now = self.clock.now();
         let mut changed = false;
-        for input in self.entries.values_mut() {
-            changed |= input.poll(now);
+        for (id, input) in &mut self.entries {
+            if input.poll(now) {
+                changed = true;
+                if let (State::Playlist(player), Some(board)) = (&input.state, &self.playlists) {
+                    board.set(*id, player.now_playing());
+                }
+            }
         }
         if changed {
             self.generation += 1;
@@ -264,6 +292,8 @@ impl Inputs {
         let now = self.clock.now();
         let mut changed = false;
         let resume = &mut self.resume;
+        let playlist_resume = &mut self.playlist_resume;
+        let (playlists, videos) = (self.playlists.as_ref(), self.videos.as_ref());
         self.entries.retain(|id, input| {
             let source = collection
                 .source(*id)
@@ -281,6 +311,25 @@ impl Inputs {
                     changed = true;
                     return true;
                 }
+                // A playlist paused, played or cued goes on in place.
+                if let (State::Playlist(player), SourceKind::MediaPlaylist(new)) =
+                    (&mut input.state, kind)
+                {
+                    if player.follow(new, now, videos) {
+                        input.kind = kind.clone();
+                        changed = true;
+                        return true;
+                    }
+                }
+            }
+            if let State::Playlist(player) = &input.state {
+                match player.resume(now) {
+                    Some(place) => playlist_resume.insert(*id, place),
+                    None => playlist_resume.remove(id),
+                };
+                if let Some(board) = playlists {
+                    board.set(*id, None);
+                }
             }
             if let State::Video(player) = &input.state {
                 match player.resume(now) {
@@ -295,6 +344,11 @@ impl Inputs {
             collection
                 .source(*id)
                 .is_some_and(|source| matches!(source.kind, SourceKind::VideoFile(_)))
+        });
+        self.playlist_resume.retain(|id, _| {
+            collection
+                .source(*id)
+                .is_some_and(|source| matches!(source.kind, SourceKind::MediaPlaylist(_)))
         });
         changed |= self.entries.len() != before;
         for id in needed {
@@ -314,6 +368,7 @@ impl Inputs {
                 regions: self.regions.as_ref(),
                 devices: self.devices.as_deref(),
                 resume: self.resume.get(id),
+                playlist_resume: self.playlist_resume.get(id),
                 now: self.clock.now(),
             };
             let input = Input::open(&source.kind, &self.ports, &opening);
@@ -376,6 +431,7 @@ impl Inputs {
                 State::Slideshow(player) => player.problem().map(|reason| (*id, reason)),
                 State::Chat(feed) => feed.problem().map(|reason| (*id, reason)),
                 State::Video(player) => player.problem().map(|reason| (*id, reason)),
+                State::Playlist(player) => player.problem().map(|reason| (*id, reason)),
                 State::Device(device) => device.problem().map(|reason| (*id, reason)),
                 _ => None,
             })
@@ -383,7 +439,10 @@ impl Inputs {
 
     /// Close every capture.
     pub(crate) fn close_all(&mut self) {
-        for input in self.entries.values_mut() {
+        for (id, input) in &mut self.entries {
+            if let (State::Playlist(_), Some(board)) = (&input.state, &self.playlists) {
+                board.set(*id, None);
+            }
             input.close();
         }
         self.entries.clear();
@@ -409,6 +468,8 @@ struct Opening<'a> {
     devices: Option<&'a VideoDeviceFeeds>,
     /// Where a video that does not restart goes on from.
     resume: Option<&'a Resume>,
+    /// Where a playlist that does not restart goes on from.
+    playlist_resume: Option<&'a PlaylistResume>,
     /// The clock's time: a slideshow or a video starts here.
     now: Timestamp,
 }
@@ -481,8 +542,8 @@ impl Input {
             SourceKind::AlertWidget(_) => {
                 State::Problem("The alert widget is not drawn on the canvas yet.".into())
             }
-            SourceKind::MediaPlaylist(_) => {
-                State::Problem("Media playlists are not played yet.".into())
+            SourceKind::MediaPlaylist(playlist) => {
+                State::Playlist(Box::new(PlaylistPlayer::start(playlist, opening)))
             }
             // Heard through the audio engine, never drawn: no frame and
             // nothing to report.
@@ -550,6 +611,13 @@ impl Input {
             State::Video(player) => {
                 let changed = player.poll(now);
                 if changed {
+                    self.frame = player.frame().cloned();
+                }
+                changed
+            }
+            State::Playlist(player) => {
+                let changed = player.poll(now);
+                if changed && player.frame().is_some() {
                     self.frame = player.frame().cloned();
                 }
                 changed
@@ -817,6 +885,7 @@ fn frame_size(frame: &VideoFrame) -> Size {
 
 pub(crate) mod chat_widget;
 mod device;
+mod playlist;
 mod slideshow;
 mod video_file;
 
@@ -829,6 +898,9 @@ mod consent_tests;
 #[cfg(test)]
 #[path = "inputs/device_tests.rs"]
 mod device_tests;
+#[cfg(test)]
+#[path = "inputs/playlist_tests.rs"]
+mod playlist_tests;
 #[cfg(test)]
 #[path = "inputs/region_tests.rs"]
 mod region_tests;
