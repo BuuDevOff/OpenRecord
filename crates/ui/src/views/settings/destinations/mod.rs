@@ -983,10 +983,20 @@ impl SettingsView {
         if let Some(Ok(destinations)) = &mut page.listing.read {
             destinations.retain(|destination| destination.id != id);
         }
+        // What the Accounts page holds for it goes too: the next
+        // destination may get this identifier again (ADR-0014).
+        self.accounts.links.remove(&id);
         let service = services.destination_service;
+        let accounts = services.accounts;
         self.write_from_list(
             id,
-            move || service.remove(id),
+            move || {
+                service.remove(id)?;
+                if let Some(accounts) = accounts {
+                    accounts.forget(id);
+                }
+                Ok(())
+            },
             "Could not remove this destination",
             cx,
         );

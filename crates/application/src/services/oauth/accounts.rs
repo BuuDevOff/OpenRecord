@@ -98,6 +98,13 @@ impl AccountLinks {
         self.oauth.is_linked(destination)
     }
 
+    /// Forget the access token held for `destination`, which was removed
+    /// with its stored secrets: its identifier may name another
+    /// destination next (ADR-0014).
+    pub fn forget(&self, destination: DestinationId) {
+        self.oauth.forget_access_token(destination);
+    }
+
     /// Unlink the account of `destination`: revoked at the platform when
     /// it can be, forgotten here in any case.
     pub fn unlink(&self, destination: &Destination) -> Result<Revocation, OAuthError> {

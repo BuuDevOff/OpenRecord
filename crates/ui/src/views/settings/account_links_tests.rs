@@ -19,6 +19,7 @@ use openrecord_application::ports::oauth::{
     OAuthEntropy, OAuthProviderConfig, OAuthTransport, PendingRedirect, ProviderErrorCode,
     RedirectConfig, RedirectListener, SystemOAuthClock, TokenGrant, TokenHint,
 };
+use openrecord_application::services::destinations::{DestinationDraft, DestinationService};
 use openrecord_application::services::oauth::OAuthService;
 use openrecord_domain::stream::Protocol;
 
@@ -176,6 +177,10 @@ fn services(platforms: &[&str], platform: &Arc<Platform>, listener: &Arc<Listene
         .map(|id| (PlatformId::new(*id), provider()))
         .collect();
     UiServices {
+        destination_service: Arc::new(DestinationService::new(
+            Arc::clone(&destinations) as _,
+            Arc::clone(&credentials) as _,
+        )),
         destinations: destinations as _,
         credentials: credentials as _,
         accounts: Some(Arc::new(AccountLinks::new(Arc::new(oauth), providers))),
@@ -369,6 +374,39 @@ fn refreshing_a_sign_in_nothing_can_renew_keeps_it_connected() {
     tab_to(&mut rig, REFRESH_FOCUS);
     press(&mut rig.cx, "enter");
     assert_eq!(link(&rig), (Some(true), None, Some(Outcome::NotRenewable)));
+}
+
+#[gpui::test]
+fn a_destination_added_under_a_freed_identifier_has_no_account() {
+    let mut rig = open(&["twitch"]);
+    tab_to(&mut rig, CONNECT_FOCUS);
+    press(&mut rig.cx, "enter");
+    assert_eq!(link(&rig), (Some(true), None, None));
+
+    let service = rig
+        .cx
+        .update(|_, cx| Arc::clone(&cx.global::<UiServices>().destination_service));
+    let removed = DestinationId::from_raw(DESTINATION);
+    rig.view.update(&mut rig.cx, |view, cx| {
+        view.select(SettingsCategory::Destinations, cx);
+        view.remove_destination(removed, cx);
+    });
+    frame(&mut rig.cx);
+    let draft = DestinationDraft {
+        platform: PlatformId::new("twitch"),
+        channel: "again".into(),
+        protocol: Protocol::Rtmps,
+        ingest_url: None,
+        enabled: true,
+    };
+    // Identifiers start again at 1 in the empty list.
+    while service.add(&draft, None).unwrap() != removed {}
+
+    rig.view.update(&mut rig.cx, |view, cx| {
+        view.select(SettingsCategory::Accounts, cx);
+    });
+    frame(&mut rig.cx);
+    assert_eq!(link(&rig), (Some(false), None, None));
 }
 
 #[gpui::test]
