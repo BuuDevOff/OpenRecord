@@ -1,19 +1,21 @@
-//! On-disk format of the scene collection, version 6 (ADR-0026,
-//! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164).
+//! On-disk format of the scene collection, version 7 (ADR-0026,
+//! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 6,
+//!   "version": 7,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
 //!     "name": "Untitled",
 //!     "sources": [
 //!       { "id": 2, "name": "Screen",
-//!         "kind": { "type": "display", "target": null, "cursor": true } },
+//!         "kind": { "type": "display", "target": null, "cursor": true },
+//!         "region": { "x": 0, "y": 0, "width": 1280, "height": 720 } },
 //!       { "id": 3, "name": "Color",
-//!         "kind": { "type": "color", "rgba": "#7c3aedff", "width": 1920, "height": 1080 } }
+//!         "kind": { "type": "color", "rgba": "#7c3aedff", "width": 1920, "height": 1080 },
+//!         "region": null }
 //!     ],
 //!     "scenes": [
 //!       { "id": 1, "name": "Main", "items": [
@@ -52,6 +54,9 @@
 //!   `slide_ms`, `transition` either `{ "type": "cut" }` or `{ "type":
 //!   "fade", "ms" }`, `end` one of `loop` and `stop`, `shuffle`). A
 //!   capture target is `{ "key", "label" }`; colours are `"#rrggbbaa"`.
+//!   Every source has a `region`: `null`, or for a display source the
+//!   part of the display it keeps, `{ "x", "y", "width", "height" }` in
+//!   the display's pixels, on even pixels (ADR-0196).
 //! - Item contents are `source` (`source`), `scene` (`scene`) and `group`
 //!   (`items`, back to front, like a scene's `items`).
 //! - Alignments are `top_left`, `top`, `top_right`, `left`, `center`,
@@ -84,7 +89,9 @@
 //! without an outline; version 4 had no slideshow kind, so its step
 //! changes nothing, and the new version only keeps an older build from
 //! reading a slideshow as a damaged file; version 5 video devices had no
-//! `mode`, and its step gives them `null`, Automatic. The types keep the
+//! `mode`, and its step gives them `null`, Automatic; version 6 sources
+//! had no `region`, and its step gives every source `null`, the whole
+//! display. The types keep the
 //! suffix of the version that introduced them. They are private so that
 //! the domain stays free of serde.
 
@@ -97,8 +104,8 @@ use openrecord_domain::scene::{
     SourceFilter, Transform, Vec2,
 };
 use openrecord_domain::source::{
-    CaptureTarget, SlideTransition, Slides, Slideshow, SlideshowEnd, Source, SourceKind, TextAlign,
-    TextOutline, VideoModeChoice,
+    CaptureTarget, SlideTransition, Slides, Slideshow, SlideshowEnd, Source, SourceKind,
+    SourceRegion, TextAlign, TextOutline, VideoModeChoice,
 };
 use serde::{Deserialize, Serialize};
 
@@ -106,7 +113,7 @@ use serde::{Deserialize, Serialize};
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 6;
+pub(super) const VERSION: u64 = 7;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -127,7 +134,8 @@ pub(super) struct Migration {
 
 /// Every migration step, oldest first. There is none from version 0: a
 /// version 0 file is not valid.
-pub(super) const MIGRATIONS: &[Migration] = &[V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6];
+pub(super) const MIGRATIONS: &[Migration] =
+    &[V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7];
 
 /// Version 1 to 2: every item, group members included, gets the blend
 /// mode `normal` and no filter (ADR-0127).
@@ -269,6 +277,29 @@ fn v5_to_v6(value: &mut serde_json::Value) -> Result<(), ()> {
     Ok(())
 }
 
+/// Version 6 to 7: every source keeps the whole display, `region`
+/// `null` (ADR-0196).
+pub(super) const V6_TO_V7: Migration = Migration {
+    from: 6,
+    apply: v6_to_v7,
+};
+
+fn v6_to_v7(value: &mut serde_json::Value) -> Result<(), ()> {
+    let sources = value
+        .get_mut("collection")
+        .and_then(|collection| collection.get_mut("sources"))
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or(())?;
+    for source in sources {
+        source
+            .as_object_mut()
+            .ok_or(())?
+            .entry("region")
+            .or_insert(serde_json::Value::Null);
+    }
+    Ok(())
+}
+
 /// A valid file.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Decoded {
@@ -331,6 +362,16 @@ struct SourceV1 {
     id: u64,
     name: String,
     kind: KindV1,
+    region: Option<RegionV7>,
+}
+
+/// The part of a display a display source keeps (ADR-0196).
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct RegionV7 {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -661,6 +702,12 @@ impl From<&Source> for SourceV1 {
             id: source.id.get(),
             name: source.name.clone(),
             kind: KindV1::from(&source.kind),
+            region: source.region.map(|region| RegionV7 {
+                x: region.x,
+                y: region.y,
+                width: region.width,
+                height: region.height,
+            }),
         }
     }
 }
@@ -1002,7 +1049,11 @@ impl SourceV1 {
                 shuffle,
             }),
         };
-        Ok(Source::new(SourceId::from_raw(self.id), self.name, kind))
+        let mut source = Source::new(SourceId::from_raw(self.id), self.name, kind);
+        source.region = self
+            .region
+            .map(|region| SourceRegion::new(region.x, region.y, region.width, region.height));
+        Ok(source)
     }
 }
 
@@ -1185,6 +1236,8 @@ fn parse_rgba(text: &str) -> Result<u32, DecodeError> {
 
 #[cfg(test)]
 mod effects_tests;
+#[cfg(test)]
+mod region_tests;
 #[cfg(test)]
 mod slideshow_tests;
 #[cfg(test)]

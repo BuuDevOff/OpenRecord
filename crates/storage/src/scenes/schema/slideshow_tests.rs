@@ -67,7 +67,7 @@ fn a_slideshow_round_trips_and_is_spelled_as_documented() {
     assert_eq!(back.migrated_from, None);
     assert_eq!(back.document, document);
     let value = to_value(&document);
-    assert_eq!(value["version"], 6);
+    assert_eq!(value["version"], VERSION);
     let sources = &value["collection"]["sources"];
     assert_eq!(
         sources[0]["kind"],
@@ -111,7 +111,7 @@ fn version_4_files_read_unchanged() {
         // Written again, the file is the current version and otherwise
         // the same.
         let mut again = to_value(&decoded.document);
-        assert_eq!(again["version"], 6);
+        assert_eq!(again["version"], VERSION);
         again["version"] = json!(4);
         assert_eq!(again, value);
     }
