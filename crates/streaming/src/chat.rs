@@ -10,6 +10,8 @@
 //! untrusted and personal: nothing here logs them or puts them in an
 //! error.
 
+#[cfg(test)]
+mod fuzz_tests;
 mod irc;
 mod twitch;
 mod twitch_events;
