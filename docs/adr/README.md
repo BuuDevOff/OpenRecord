@@ -107,6 +107,7 @@ supersede an earlier one; we never edit history.
 | [0137](0137-wasapi-endpoint-details-and-application-sessions.md) | WASAPI endpoint details and application audio sessions | proposed |
 | [0138](0138-track-layouts-in-recordings.md) | Track layouts in recordings | proposed |
 | [0140](0140-window-keys-across-restarts-and-the-pointer-in-duplication.md) | Window keys across restarts, and the pointer in duplication frames | proposed |
+| [0141](0141-stinger-transitions.md) | Stinger transitions | proposed |
 
 ## Writing a new ADR
 
