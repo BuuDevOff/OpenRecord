@@ -27,6 +27,10 @@ openrecord-encoding.workspace = true
 openrecord-muxing.workspace = true
 openrecord-nvenc.workspace = true
 openrecord-recovery.workspace = true
+# The benchmark harness (ADR-0221): process CPU, memory and working set,
+# and the media metrics of each scenario.
+openrecord-platform.workspace = true
+openrecord-telemetry.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 crossbeam-channel.workspace = true
@@ -42,10 +46,12 @@ gpui = { version = "0.3.0", default-features = false, features = [
 [target.'cfg(windows)'.dev-dependencies]
 # The NVENC live tests compose and encode on the shared Direct3D 11 device,
 # then decode the files with Media Foundation (ADR-0018); the live
-# benchmark reads process and system CPU times.
+# benchmark reads process and system CPU times; the benchmark harness
+# names the GPUs and their drivers through DXGI (ADR-0221).
 openrecord-gpu.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
     "Win32_System_Threading",
