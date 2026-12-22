@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 19:
+//! Format, version 20:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 19,
+//!   "version": 20,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -108,9 +108,21 @@
 //!       { "name": "Ranked", "seconds": 120 }
 //!     ]
 //!   },
-//!   "delay_folder": "E:\\Delay"
+//!   "delay_folder": "E:\\Delay",
+//!   "language": "fr",
+//!   "recovery": { "scan_at_start": false }
 //! }
 //! ```
+//!
+//! `language` is the language chosen for the interface (ADR-0249), a
+//! primary BCP 47 language subtag of 2 to 8 lowercase letters; it is
+//! `null` while the interface follows the computer's display languages.
+//! A tag that is not one makes the file corrupt; a valid tag of a
+//! language the interface does not have is kept as it is. `recovery` is
+//! what the startup recovery is told (ADR-0249): whether the recordings
+//! folder is scanned at start; it is `null` while the user has not
+//! changed it, which scans. Version 19 is the same without either,
+//! which then read as `null`.
 //!
 //! `delay_folder` is the folder chosen for the Instant Delay ring file
 //! (ADR-0242), an absolute path stored as text; it is `null` while the
@@ -175,7 +187,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 19. Every field is read
+//! versions are read and rewritten as version 20. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -219,10 +231,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{
-    is_valid_auto_remux, is_valid_recordings_folder, AdaptivePolicyPreferences,
-    AppearancePreferences, AppearanceTheme, AudioRoutingMode, BackdropMaterial, DelayPreferences,
-    DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides, MotionChoice,
-    PreferencesStore, PreviewDetail, ReplayPreferences, UserDelayPreset, WindowPlacement,
+    is_valid_auto_remux, is_valid_language_tag, is_valid_recordings_folder,
+    AdaptivePolicyPreferences, AppearancePreferences, AppearanceTheme, AudioRoutingMode,
+    BackdropMaterial, DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting,
+    HotkeyOverrides, MotionChoice, PreferencesStore, PreviewDetail, RecoveryPreferences,
+    ReplayPreferences, UserDelayPreset, WindowPlacement,
 };
 use openrecord_application::ports::recorder::{
     RecordedCanvases, RecordedTracks, RecordingContainer, RecordingSelection,
@@ -245,7 +258,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 19;
+const VERSION: u64 = 20;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -328,6 +341,8 @@ struct Saved {
     adaptive: Option<AdaptivePolicyPreferences>,
     delay: Option<DelayPreferences>,
     delay_folder: Option<PathBuf>,
+    language: Option<String>,
+    recovery: Option<RecoveryPreferences>,
 }
 
 impl Default for Saved {
@@ -352,6 +367,8 @@ impl Default for Saved {
             adaptive: None,
             delay: None,
             delay_folder: None,
+            language: None,
+            recovery: None,
         }
     }
 }
@@ -778,6 +795,40 @@ impl PreferencesStore for JsonPreferencesStore {
         };
         self.write(&mut current, next)
     }
+
+    fn interface_language(&self) -> Result<Option<String>, ApplicationError> {
+        Ok(self.lock().language.clone())
+    }
+
+    fn save_interface_language(&self, tag: Option<&str>) -> Result<(), ApplicationError> {
+        if tag.is_some_and(|tag| !is_valid_language_tag(tag)) {
+            return Err(ApplicationError::Adapter(
+                "the interface language is not a language subtag".to_owned(),
+            ));
+        }
+        let mut current = self.lock();
+        let next = Saved {
+            language: tag.map(str::to_owned),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
+
+    fn recovery_preferences(&self) -> Result<Option<RecoveryPreferences>, ApplicationError> {
+        Ok(self.lock().recovery)
+    }
+
+    fn save_recovery_preferences(
+        &self,
+        recovery: RecoveryPreferences,
+    ) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        let next = Saved {
+            recovery: Some(recovery),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
 }
 
 /// Why a file could not be read.
@@ -806,8 +857,9 @@ struct Envelope {
 /// versions 1 to 12 no `hotkeys`, versions 1 to 13 no
 /// `file_splitting`, versions 1 to 14 no `recording_selection`,
 /// versions 1 to 15 no `window`, versions 1 to 16 no
-/// `adaptive_policy`, versions 1 to 17 no `instant_delay` and versions 1
-/// to 18 no `delay_folder`.
+/// `adaptive_policy`, versions 1 to 17 no `instant_delay`, versions 1
+/// to 18 no `delay_folder` and versions 1 to 19 no `language` or
+/// `recovery`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -868,6 +920,18 @@ struct File {
     /// Missing before version 19: the default folder.
     #[serde(default)]
     delay_folder: Option<String>,
+    /// Missing before version 20: the system's languages.
+    #[serde(default)]
+    language: Option<String>,
+    /// Missing before version 20: a scan at start.
+    #[serde(default)]
+    recovery: Option<StoredRecovery>,
+}
+
+/// What the startup recovery is told (ADR-0249).
+#[derive(Serialize, Deserialize)]
+struct StoredRecovery {
+    scan_at_start: bool,
 }
 
 /// The Instant Delay settings (ADR-0225).
@@ -1046,6 +1110,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
     let file: File = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
     let recordings_folder = decode_folder(file.recordings_folder)?;
     let delay_folder = decode_folder(file.delay_folder)?;
+    let language = decode_language(file.language)?;
     let file_name_template = match file.name_template {
         // As typed in the app, trimming included, like the camera name.
         Some(text) => match FileNameTemplate::parse(&text) {
@@ -1111,6 +1176,10 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         adaptive: decode_adaptive(file.adaptive_policy.as_ref())?,
         delay: file.instant_delay.as_ref().map(decode_delay).transpose()?,
         delay_folder,
+        language,
+        recovery: file.recovery.map(|recovery| RecoveryPreferences {
+            scan_at_start: recovery.scan_at_start,
+        }),
         window: file.window.map(decode_window).transpose()?,
         recording_selection: file.selection.as_ref().map(decode_selection).transpose()?,
         file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
@@ -1424,6 +1493,15 @@ fn decode_appearance(stored: &StoredAppearance) -> Result<AppearancePreferences,
     Ok(appearance)
 }
 
+/// A stored interface language: a language subtag, or the file is
+/// corrupt.
+fn decode_language(tag: Option<String>) -> Result<Option<String>, DecodeError> {
+    match tag {
+        Some(tag) if !is_valid_language_tag(&tag) => Err(DecodeError::Corrupt),
+        tag => Ok(tag),
+    }
+}
+
 /// A stored folder: an absolute path, or the file is corrupt.
 fn decode_folder(folder: Option<String>) -> Result<Option<PathBuf>, DecodeError> {
     match folder {
@@ -1508,6 +1586,10 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
         adaptive_policy: saved.adaptive.map(encode_adaptive),
         instant_delay: saved.delay.as_ref().map(encode_delay),
         delay_folder: encode_folder(saved.delay_folder.as_ref())?,
+        language: saved.language.clone(),
+        recovery: saved.recovery.map(|recovery| StoredRecovery {
+            scan_at_start: recovery.scan_at_start,
+        }),
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -1563,7 +1645,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 19";
+    const CURRENT_VERSION: &str = "\"version\": 20";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
@@ -3148,6 +3230,80 @@ mod tests {
         assert!(fs::read_to_string(&path)
             .unwrap()
             .contains("\"delay_folder\": null"));
+    }
+
+    #[test]
+    fn a_version_19_file_reads_without_a_language_or_recovery_choice_and_keeps_them() {
+        let dir = TempDir::new("prefs-v19");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":19,"check_for_updates":false,"instant_delay":{"seconds":90,"unit":"seconds","confirm_large_drop":false,"presets":[]}}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert_eq!(store.interface_language().unwrap(), None);
+        assert_eq!(store.recovery_preferences().unwrap(), None);
+        store.save_interface_language(Some("fr")).unwrap();
+        let off = RecoveryPreferences {
+            scan_at_start: false,
+        };
+        store.save_recovery_preferences(off).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.interface_language().unwrap().as_deref(), Some("fr"));
+        assert_eq!(store.recovery_preferences().unwrap(), Some(off));
+        assert!(!store.checks_for_updates().unwrap());
+        assert_eq!(
+            store.delay_preferences().unwrap().map(|delay| delay.target),
+            Some(StreamDelay::from_seconds(90).unwrap())
+        );
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(CURRENT_VERSION), "{text}");
+        assert!(text.contains("\"language\": \"fr\""), "{text}");
+        assert!(text.contains("\"scan_at_start\": false"), "{text}");
+        // A tag that is not one is refused and changes nothing.
+        let before = fs::read(&path).unwrap();
+        assert!(store.save_interface_language(Some("fr-FR")).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        // System is kept as nothing; a valid tag of another language is
+        // kept as it is.
+        store.save_interface_language(None).unwrap();
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains("\"language\": null"));
+        store.save_interface_language(Some("de")).unwrap();
+        drop(store);
+        assert_eq!(
+            open(&path).interface_language().unwrap().as_deref(),
+            Some("de")
+        );
+    }
+
+    #[test]
+    fn a_language_that_is_not_a_subtag_makes_the_file_corrupt() {
+        for (n, tag) in ["\"fr-FR\"", "\"FR\"", "\"\"", "12", "\"français\""]
+            .into_iter()
+            .enumerate()
+        {
+            let dir = TempDir::new(&format!("prefs-bad-language-{n}"));
+            let path = dir.path().join(PREFERENCES_FILE);
+            let bytes =
+                format!(r#"{{"format":"openrecord.preferences","version":20,"language":{tag}}}"#);
+            fs::write(&path, &bytes).unwrap();
+            let opened = JsonPreferencesStore::open(&path).unwrap();
+            let aside = opened.set_aside.expect("set aside");
+            assert_eq!(fs::read(&aside).unwrap(), bytes.as_bytes(), "{tag}");
+            assert_eq!(opened.store.interface_language().unwrap(), None, "{tag}");
+        }
+        let dir = TempDir::new("prefs-bad-recovery");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let bytes =
+            r#"{"format":"openrecord.preferences","version":20,"recovery":{"scan_at_start":"no"}}"#;
+        fs::write(&path, bytes).unwrap();
+        let opened = JsonPreferencesStore::open(&path).unwrap();
+        assert!(opened.set_aside.is_some());
+        assert_eq!(opened.store.recovery_preferences().unwrap(), None);
     }
 
     #[test]

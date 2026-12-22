@@ -66,7 +66,7 @@ const PREFERENCES: &[Fixture] = fixtures!("preferences":
     "v1.json", "v2.json", "v3-recordings-folder.json", "v3-virtual-camera.json",
     "v3-update-check.json", "v3-pointer-light.json", "v4.json", "v5.json", "v6.json",
     "v7.json", "v8.json", "v9.json", "v10.json", "v11.json", "v12.json", "v13.json",
-    "v14.json", "v15.json", "v16.json", "v17.json", "v18.json",
+    "v14.json", "v15.json", "v16.json", "v17.json", "v18.json", "v19.json",
 );
 
 const AUDIO_ROUTING: &[Fixture] = fixtures!("audio-routing":
@@ -392,6 +392,10 @@ fn the_preferences_fields_of_each_version_read_into_the_model() {
         .adaptive_policy()
         .unwrap()
         .is_some_and(|policy| policy.enabled));
+    assert!(open("preferences/v19.json")
+        .delay_folder()
+        .unwrap()
+        .is_some());
 }
 
 // --- audio routing, its presets and effect presets ---------------------------
