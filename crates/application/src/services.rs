@@ -2,6 +2,7 @@
 //! domain rules. Each submodule owns one use-case family.
 
 pub mod adaptive_policy;
+pub mod alerts;
 pub mod audio_encode_hub;
 pub mod audio_plan;
 pub mod audio_routing;
@@ -10,7 +11,9 @@ pub mod canvas_previews;
 pub mod capabilities;
 pub mod chat;
 pub mod delay_controller;
+pub mod delay_flashback;
 pub mod delay_live_audio;
+pub mod delay_multistream;
 pub mod delay_protection;
 pub mod delay_timeline;
 pub mod destination_audio_sync;
