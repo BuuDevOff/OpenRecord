@@ -131,6 +131,10 @@ confirmed-only repair (every repair copies every complete fragment);
 progress for long repairs, which now also covers reading each earlier
 copy in full before a new one is written.
 
+**Added since (8.6g).** "Dismiss" for an unrecoverable recording, kept
+across restarts by a marker next to it, and a repair of the confirmed
+part only, both from the report: see ADR-0126.
+
 ## Options considered
 
 ### Option A: a floating popover anchored to the notice
