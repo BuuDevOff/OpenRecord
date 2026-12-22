@@ -4,18 +4,16 @@
 //! and a fake Instant Delay: offered, sent to the delay as from the
 //! window, and a large drop never confirmed for the user.
 
-// The presses need Ctrl, which macOS binds as Cmd, the key the system
-// keeps; only the offer is checked there.
-#![cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{px, size, Action, Entity, TestAppContext, VisualTestContext, Window};
+use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::global_hotkeys::{GlobalHotkeys, HotkeyId};
 use openrecord_application::ports::instant_delay::{
     DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl,
 };
+use openrecord_application::ports::preferences::{HotkeyOverrides, PreferencesStore};
 use openrecord_application::stand_ins::InMemoryGlobalHotkeys;
 use openrecord_domain::stream::delay::state::{
     DelayState, OutputState, ProtectionState, StorageHealth,
@@ -132,12 +130,28 @@ impl Opened {
     }
 }
 
+/// Production with the shortcuts pressed here on Ctrl+Shift: their
+/// defaults, except on macOS, where those hold Command, which ADR-0248
+/// does not register.
 fn open() -> Opened {
+    let mut overrides = HotkeyOverrides::new();
+    for (id, keys) in [
+        (DelayEmergency::name_for_type(), "ctrl-shift-e"),
+        (DelayIncrease::name_for_type(), "ctrl-shift-i"),
+        (DelayReturnToLive::name_for_type(), "ctrl-shift-g"),
+    ] {
+        assert!(overrides.set(id, keys), "{id}");
+    }
+    let preferences = InMemoryPreferencesStore::default();
+    preferences
+        .save_hotkey_overrides(&overrides)
+        .expect("the store keeps them");
     let hotkeys = Arc::new(InMemoryGlobalHotkeys::default());
     let delay = FakeDelay::new();
     let mut app = TestAppContext::single();
     app.set_global(UiServices {
         global_hotkeys: Arc::clone(&hotkeys) as Arc<dyn GlobalHotkeys>,
+        preferences: Arc::new(preferences) as Arc<dyn PreferencesStore>,
         instant_delay: Some(Arc::clone(&delay) as Arc<dyn InstantDelayControl>),
         ..UiServices::in_memory()
     });
@@ -172,7 +186,6 @@ fn every_instant_delay_shortcut_is_offered_in_the_background() {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
 fn emergency_protection_and_a_raise_reach_the_delay_from_the_background() {
     let mut opened = open();
@@ -201,7 +214,6 @@ fn emergency_protection_and_a_raise_reach_the_delay_from_the_background() {
     assert!(!open, "a command taken opens nothing");
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_large_drop_pressed_in_the_background_is_asked_never_confirmed() {
     let mut opened = open();

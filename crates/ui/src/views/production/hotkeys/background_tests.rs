@@ -3,9 +3,6 @@
 //! with the system: switched on, saved, registered on the keys bound now,
 //! pressed, and refused in words.
 
-// Some helpers serve only the tests that macOS leaves out (its keys differ).
-#![cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
-
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,7 +25,7 @@ use super::background::{chord, offered, BackgroundShortcuts, Standing, Unfit};
 use super::set_shortcuts;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
-use crate::views::production::actions::{ToggleChat, ToggleRecord};
+use crate::views::production::actions::{ToggleChat, ToggleRecord, RECORD};
 use crate::views::production::ProductionView;
 
 /// One display frame at 60 Hz.
@@ -130,12 +127,25 @@ impl Opened {
     }
 }
 
+/// Record moved to `keys` in `preferences`, as a user of the Hotkeys page
+/// does.
+fn move_record(preferences: &InMemoryPreferencesStore, keys: &str) {
+    let mut overrides = HotkeyOverrides::new();
+    assert!(overrides.set(record_id(), keys));
+    preferences
+        .save_hotkey_overrides(&overrides)
+        .expect("the store keeps them");
+}
+
 /// Production over the in-memory services with `hotkeys`, `preferences`
-/// and a counting recorder.
+/// and a counting recorder. Record is on Ctrl+Shift+R: its default,
+/// except on macOS, where the default holds Command, which ADR-0248 does
+/// not register (`the_default_keys_work_in_the_background_except_with_command`).
 fn open_with(
     hotkeys: Arc<InMemoryGlobalHotkeys>,
     preferences: Arc<InMemoryPreferencesStore>,
 ) -> Opened {
+    move_record(&preferences, "ctrl-shift-r");
     let recorder = Arc::new(CountingRecorder::default());
     let mut app = TestAppContext::single();
     app.set_global(UiServices {
@@ -202,6 +212,16 @@ fn keys_become_the_chords_the_system_registers_or_say_why_not() {
     ] {
         assert_eq!(chord(unfit), Err(Unfit::Keys), "{unfit}");
     }
+}
+
+#[test]
+fn the_default_keys_work_in_the_background_except_with_command() {
+    let expected = if cfg!(target_os = "macos") {
+        Err(Unfit::WindowsKey)
+    } else {
+        Ok(control_shift(ChordKey::Letter(b'R')))
+    };
+    assert_eq!(chord(RECORD.keys), expected);
 }
 
 #[test]
@@ -302,7 +322,6 @@ fn a_background_press_acts_on_the_recorder_as_it_is_now_without_a_frame() {
     assert_eq!(opened.starts(), 2, "started again, still undrawn");
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
 fn two_changes_of_keys_in_a_row_leave_the_last_keys_registered() {
     let mut opened = open();
@@ -323,7 +342,6 @@ fn two_changes_of_keys_in_a_row_leave_the_last_keys_registered() {
     assert_eq!(opened.starts(), 1, "the last keys work");
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
 fn keys_another_program_holds_are_said_in_words_and_never_fire() {
     let hotkeys = Arc::new(InMemoryGlobalHotkeys::default());
@@ -348,7 +366,6 @@ fn keys_another_program_holds_are_said_in_words_and_never_fire() {
     assert_eq!(opened.starts(), 0);
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_change_of_keys_registers_the_new_keys_and_unfit_keys_release_them() {
     let mut opened = open();
@@ -434,8 +451,13 @@ fn with_no_switch_on_the_start_asks_the_system_for_nothing() {
 
 #[test]
 fn without_a_system_adapter_the_switch_says_global_shortcuts_are_not_available() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    move_record(&preferences, "ctrl-shift-r");
     let mut app = TestAppContext::single();
-    app.set_global(UiServices::in_memory());
+    app.set_global(UiServices {
+        preferences: preferences as Arc<dyn PreferencesStore>,
+        ..UiServices::in_memory()
+    });
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });
