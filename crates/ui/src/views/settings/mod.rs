@@ -22,6 +22,7 @@ mod audio_settings;
 mod category;
 #[cfg(debug_assertions)]
 mod debug_start;
+mod delay;
 mod destinations;
 mod hotkeys;
 mod info_pages;
@@ -107,6 +108,8 @@ pub struct SettingsView {
     /// The Audio page: the devices of the inputs and the monitor
     /// (TASK.md 6.10b).
     audio_devices: audio_devices::DeviceSection,
+    /// The Instant Delay page (ADR-0225).
+    delay: delay::DelayPage,
     /// The search field, its results and the mark it leaves (ADR-0208).
     search: search_bar::SearchState,
     /// Focus handles of the page controls.
@@ -146,6 +149,7 @@ impl SettingsView {
             audio_edits: audio_settings::AudioEdits::default(),
             routing_modes: None,
             audio_devices: audio_devices::DeviceSection::default(),
+            delay: delay::DelayPage::default(),
             search: search_bar::SearchState::new(cx),
             focus: FocusPool::default(),
             pending_focus: None,
@@ -193,6 +197,9 @@ impl SettingsView {
         if self.category == SettingsCategory::Hotkeys {
             self.hotkeys.leave();
         }
+        if self.category == SettingsCategory::InstantDelay {
+            self.delay.leave();
+        }
         // The camera page reads its state again each time it is shown.
         if self.category == SettingsCategory::VirtualCamera {
             self.camera.leave();
@@ -207,6 +214,7 @@ impl SettingsView {
         self.destinations.close(cx);
         self.camera.leave();
         self.hotkeys.leave();
+        self.delay.leave();
         self.search.forget();
         // The device poll starts again when the page is next drawn.
         self.audio_devices.stop();
@@ -303,6 +311,7 @@ impl SettingsView {
             SettingsCategory::VirtualCamera => self.render_virtual_camera(palette, cx),
             SettingsCategory::Audio => self.render_audio(palette, cx),
             SettingsCategory::Video => self.render_video(palette, cx),
+            SettingsCategory::InstantDelay => self.render_instant_delay(palette, cx),
             category @ (SettingsCategory::Output | SettingsCategory::Recovery) => {
                 status_pages::render_status_page(category, palette, cx)
                     .unwrap_or_else(|| div().into_any_element())

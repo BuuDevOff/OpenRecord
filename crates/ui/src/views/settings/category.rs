@@ -21,6 +21,8 @@ pub enum SettingsCategory {
     Recording,
     /// Replay buffer, disk reserve and recovery journal.
     Recovery,
+    /// The broadcast delay, its presets and its confirmation (ADR-0225).
+    InstantDelay,
     /// Canvases, resolutions, frame rates and color.
     Video,
     /// Audio devices, tracks, routing and monitoring.
@@ -39,7 +41,7 @@ pub enum SettingsCategory {
 
 impl SettingsCategory {
     /// Every category, in rail order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::General,
         Self::Appearance,
         Self::Accounts,
@@ -47,6 +49,7 @@ impl SettingsCategory {
         Self::Output,
         Self::Recording,
         Self::Recovery,
+        Self::InstantDelay,
         Self::Video,
         Self::Audio,
         Self::VirtualCamera,
@@ -94,6 +97,7 @@ impl SettingsCategory {
             Self::Output => Key::CategoryOutput,
             Self::Recording => Key::RecordingTitle,
             Self::Recovery => Key::CategoryRecovery,
+            Self::InstantDelay => Key::CategoryInstantDelay,
             Self::Video => Key::CategoryVideo,
             Self::Audio => Key::CategoryAudio,
             Self::VirtualCamera => Key::CategoryVirtualCamera,
@@ -114,6 +118,7 @@ impl SettingsCategory {
             Self::Output => Key::CategoryOutputSummary,
             Self::Recording => Key::CategoryRecordingSummary,
             Self::Recovery => Key::CategoryRecoverySummary,
+            Self::InstantDelay => Key::CategoryInstantDelaySummary,
             Self::Video => Key::CategoryVideoSummary,
             Self::Audio => Key::CategoryAudioSummary,
             Self::VirtualCamera => Key::CategoryVirtualCameraSummary,
@@ -135,6 +140,7 @@ impl SettingsCategory {
             Self::Output => "output",
             Self::Recording => "recording",
             Self::Recovery => "recovery",
+            Self::InstantDelay => "delay",
             Self::Video => "video",
             Self::Audio => "audio",
             Self::VirtualCamera => "camera",
@@ -185,7 +191,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fourteen_categories_in_rail_order() {
+    fn fifteen_categories_in_rail_order() {
         let labels: Vec<&str> = SettingsCategory::ALL.iter().map(|c| c.label()).collect();
         assert_eq!(
             labels,
@@ -197,6 +203,7 @@ mod tests {
                 "Output",
                 "Recording",
                 "Recovery",
+                "Instant Delay",
                 "Video",
                 "Audio",
                 "Virtual camera",

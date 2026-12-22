@@ -150,6 +150,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     page(C::Output),
     page(C::Recording),
     page(C::Recovery),
+    page(C::InstantDelay),
     page(C::Video),
     page(C::Audio),
     page(C::VirtualCamera),
@@ -261,6 +262,14 @@ pub(super) const ENTRIES: &[Entry] = &[
     section(C::Recording, Text::Key(Key::OutputSection), None),
     section(C::Recording, Text::Key(Key::SplitSection), None),
     section(C::Recording, Text::Key(Key::SpaceSection), None),
+    // Instant Delay.
+    section(
+        C::InstantDelay,
+        Text::Key(Key::DelaySection),
+        Some(Key::SearchWordsInstantDelay),
+    ),
+    section(C::InstantDelay, Text::Key(Key::DelayPresetsSection), None),
+    section(C::InstantDelay, Text::Key(Key::DelayDropSection), None),
     // Video.
     section(C::Video, Text::Key(Key::VideoCanvases), None),
     // Audio.
