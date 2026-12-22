@@ -180,8 +180,8 @@ fn main() {
     // Recording page of Settings shows and changes it, and the startup
     // recovery scan reads the folder its `current()` names at startup.
     let recordings = recording::recordings_folder(Arc::clone(&services.preferences));
-    // Nothing is probed until the Production tab first asks for the
-    // status, on a background thread.
+    // The recording pipelines probe nothing until the Production tab
+    // first asks for the status, on a background thread.
     let outputs = Arc::new(recovery::OutputsInUse::default());
     // The capture, encoder and audio tracks Go Live streams from, on the
     // engine's clock (ADR-0075). Record runs on them too with NVENC

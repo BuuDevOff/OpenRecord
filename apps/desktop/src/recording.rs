@@ -1333,6 +1333,16 @@ mod tests {
             .expect("the encoders were handed over");
         assert_eq!(handed.len(), 1);
         assert!(handed[0].supports_video_codec(VideoCodec::Av1));
+        // Without NVENC, a profile left automatic on the default canvases
+        // still passes on every platform: the software encoder makes it.
+        for platform in ["twitch", "youtube", "custom"] {
+            let checked = destinations.check_new_profile(
+                &openrecord_domain::platform::PlatformId::new(platform),
+                &openrecord_domain::stream::profile::DestinationProfile::default(),
+                &openrecord_domain::canvas::CanvasSet::default(),
+            );
+            assert!(checked.is_ok(), "{platform}: {checked:?}");
+        }
         // One port that cannot say: nothing is handed, rather than a
         // list that would refuse every profile.
         let destinations = destination_service();
