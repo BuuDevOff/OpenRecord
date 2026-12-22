@@ -247,6 +247,7 @@ fn right_rail(
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     let drawer = view.surfaces.drawer();
+    let pinned = view.surfaces.is_chat_pinned();
     let rail = div()
         .flex()
         .flex_col()
@@ -255,10 +256,16 @@ fn right_rail(
         .child(channels::render(
             view,
             palette,
-            drawer.is_some(),
+            drawer.is_some() || pinned,
             window,
             cx,
         ));
+    // A pinned chat stays above the dock (ADR-0232).
+    let rail = if pinned {
+        rail.child(drawers::chat(view, palette, cx))
+    } else {
+        rail
+    };
     match drawer {
         Some(Drawer::Chat) => rail.child(drawers::chat(view, palette, cx)),
         Some(Drawer::Performance) => rail.child(drawers::performance(view, palette, cx)),

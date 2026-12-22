@@ -1,0 +1,420 @@
+//! The chat panel in a headless window (ADR-0232): messages of several
+//! platforms with their badges, a removed message, the platform filter
+//! and the title it gives, new messages read while open, the bounded
+//! list, the destination selector and the rate limit, and pin and hide.
+
+use std::num::{NonZeroU32, NonZeroUsize};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use gpui::{
+    size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
+    VisualTestContext, Window,
+};
+use openrecord_application::in_memory::InMemoryDestinationRepository;
+use openrecord_application::ports::chat::{
+    ChatCapabilities, ChatConnection, ChatError, ChatEvent, ChatProvider, ChatSink, LocalClock,
+};
+use openrecord_application::ports::destinations::DestinationRepository;
+use openrecord_application::services::chat::ChatService;
+use openrecord_domain::chat::{
+    ChatAuthor, ChatMessage, ProviderId, RateLimit, Segment, UnixMillis,
+};
+use openrecord_domain::ids::DestinationId;
+use openrecord_domain::platform::PlatformId;
+use openrecord_domain::stream::{Destination, Protocol};
+
+use super::model::MAX_SHOWN;
+use super::{ChatPanel, POLL};
+use crate::locale::Language;
+use crate::services::UiServices;
+use crate::theme::{Appearance, ThemeSettings};
+use crate::tokens::px;
+use crate::views::production::actions::{CHAT, PERFORMANCE};
+use crate::views::production::surfaces::Drawer;
+use crate::views::production::ProductionView;
+
+const FRAME: Duration = Duration::from_micros(16_667);
+
+/// Times are drawn in UTC, said as a known zone.
+struct UtcClock;
+
+impl LocalClock for UtcClock {
+    fn utc_offset_minutes(&self, _: UnixMillis) -> Option<i32> {
+        Some(0)
+    }
+}
+
+/// A chat that takes what is sent, one message every 30 seconds.
+#[derive(Default)]
+struct Channel {
+    sink: Mutex<Option<Arc<dyn ChatSink>>>,
+    sent: Mutex<Vec<String>>,
+}
+
+impl Channel {
+    fn deliver(&self, event: ChatEvent) {
+        let sink = self.sink.lock().unwrap().clone().expect("joined");
+        sink.deliver(event);
+    }
+}
+
+struct Connection(Arc<Channel>);
+
+impl ChatConnection for Connection {
+    fn send(&mut self, text: &str) -> Result<(), ChatError> {
+        self.0.sent.lock().unwrap().push(text.to_owned());
+        Ok(())
+    }
+}
+
+struct Provider(Arc<Channel>);
+
+impl ChatProvider for Provider {
+    fn platform(&self) -> PlatformId {
+        PlatformId::new("twitch")
+    }
+
+    fn capabilities(&self) -> ChatCapabilities {
+        ChatCapabilities {
+            read: true,
+            write: true,
+            max_outgoing_chars: 500,
+            rate_limit: RateLimit::new(NonZeroU32::MIN, Duration::from_secs(30)),
+        }
+    }
+
+    fn join(&self, _: &str, sink: Arc<dyn ChatSink>) -> Result<Box<dyn ChatConnection>, ChatError> {
+        *self.0.sink.lock().unwrap() = Some(sink);
+        Ok(Box::new(Connection(Arc::clone(&self.0))))
+    }
+}
+
+fn message(platform: &str, id: &str, body: &str) -> ChatMessage {
+    ChatMessage::new(
+        PlatformId::new(platform),
+        UnixMillis::from_millis(1_797_923_130_000),
+        ChatAuthor::new("nova"),
+        [Segment::Text(body.to_owned())],
+    )
+    .with_provider_id(ProviderId::new(id).expect("an identifier"))
+}
+
+struct Rig {
+    cx: VisualTestContext,
+    view: Entity<ProductionView>,
+    chat: Arc<ChatService>,
+    channel: Arc<Channel>,
+}
+
+/// Production over a chat that joined Twitch's `nova`, with `nova` as a
+/// destination.
+fn open() -> Rig {
+    let chat = Arc::new(ChatService::new(NonZeroUsize::new(1000).unwrap()));
+    let channel = Arc::new(Channel::default());
+    chat.join(&Provider(Arc::clone(&channel)), "nova")
+        .expect("joined");
+    let destinations = Arc::new(InMemoryDestinationRepository::default());
+    destinations
+        .upsert(Destination {
+            id: DestinationId::from_raw(1),
+            platform: PlatformId::new("twitch"),
+            channel: "nova".into(),
+            protocol: Protocol::Rtmps,
+            ingest_url: None,
+            enabled: true,
+        })
+        .unwrap();
+    let mut app = TestAppContext::single();
+    let base = UiServices::in_memory();
+    app.set_global(UiServices {
+        chat: Arc::clone(&chat),
+        local_clock: Arc::new(UtcClock),
+        destinations,
+        ..base
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| ProductionView::new(cx));
+    let view = window.root(&mut app).expect("the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    frames(&mut cx, 3);
+    Rig {
+        cx,
+        view,
+        chat,
+        channel,
+    }
+}
+
+fn frames(cx: &mut VisualTestContext, count: u32) {
+    for _ in 0..count {
+        cx.executor().advance_clock(FRAME);
+        cx.run_until_parked();
+        cx.update(Window::simulate_next_frame);
+        cx.run_until_parked();
+    }
+}
+
+/// Let one poll of the panel go by.
+fn poll(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(POLL);
+    cx.run_until_parked();
+    frames(cx, 2);
+}
+
+fn press(cx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = Keystroke::parse(key).expect("a keystroke");
+    cx.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(KeyUpEvent { keystroke });
+    frames(cx, 2);
+}
+
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    frames(cx, 2);
+}
+
+fn panel(rig: &mut Rig) -> Entity<ChatPanel> {
+    rig.view.read_with(&rig.cx, |view, _| view.chat.clone())
+}
+
+fn open_chat(rig: &mut Rig) {
+    rig.cx.simulate_keystrokes(CHAT.keys);
+    frames(&mut rig.cx, 3);
+    assert!(is_open(rig, Drawer::Chat), "the shortcut opens the chat");
+}
+
+fn is_open(rig: &Rig, drawer: Drawer) -> bool {
+    rig.view
+        .read_with(&rig.cx, |view, _| view.surfaces.is_open(drawer))
+}
+
+fn title(rig: &mut Rig) -> String {
+    let panel = panel(rig);
+    panel.read_with(&rig.cx, |panel, _| panel.title(Language::English))
+}
+
+#[test]
+fn messages_of_every_platform_are_listed_with_a_removed_one_said_removed() {
+    let mut rig = open();
+    rig.channel
+        .deliver(ChatEvent::Message(message("twitch", "a", "first")));
+    rig.chat.receive(message("youtube", "b", "second"));
+    rig.channel.deliver(ChatEvent::MessageDeleted(
+        ProviderId::new("a").expect("an identifier"),
+    ));
+    open_chat(&mut rig);
+    assert!(rig.cx.debug_bounds("chat-drawer").is_some());
+    let panel = panel(&mut rig);
+    let rows = panel.read_with(&rig.cx, |panel, _| panel.rows().to_vec());
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].removed);
+    assert!(rows[0].segments.is_empty(), "nothing of it is kept");
+    assert_eq!(rows[0].platform_name, "Twitch");
+    assert_eq!(rows[1].platform_name, "YouTube");
+    assert_eq!(rows[1].time, "07:05");
+    assert_eq!(rows[1].label, "nova on YouTube at 07:05: second");
+    assert!(rig.cx.debug_bounds("chat-row-0").is_some());
+    assert!(rig.cx.debug_bounds("chat-row-1").is_some());
+    assert_eq!(title(&mut rig), "Chat Global");
+}
+
+#[test]
+fn a_short_message_with_an_emote_stays_on_one_line() {
+    let mut rig = open();
+    rig.chat.receive(ChatMessage::new(
+        PlatformId::new("twitch"),
+        UnixMillis::from_millis(0),
+        ChatAuthor::new("nova"),
+        [
+            Segment::Text("gg ".into()),
+            Segment::Emote {
+                code: "Kappa".into(),
+                image: None,
+            },
+            Segment::Text(" well played".into()),
+        ],
+    ));
+    rig.chat.receive(message("twitch", "b", "gg"));
+    open_chat(&mut rig);
+    let with_emote = rig.cx.debug_bounds("chat-row-0").expect("drawn");
+    let plain = rig.cx.debug_bounds("chat-row-1").expect("drawn");
+    assert_eq!(
+        with_emote.size.height, plain.size.height,
+        "text and emote share one line"
+    );
+}
+
+#[test]
+fn new_messages_scroll_to_the_bottom_unless_the_list_was_scrolled_up() {
+    let mut rig = open();
+    for n in 0..80 {
+        rig.chat
+            .receive(message("twitch", &format!("m{n}"), &format!("message {n}")));
+    }
+    open_chat(&mut rig);
+    poll(&mut rig.cx);
+    let panel = panel(&mut rig);
+    let scroll = panel.read_with(&rig.cx, |panel, _| panel.scroll.clone());
+    let max = scroll.max_offset().y;
+    assert!(max > px(0.0), "the list scrolls");
+    assert_eq!(-scroll.offset().y, max, "opened at the bottom");
+    // Scrolled up, a new message leaves the list where it is.
+    scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+    rig.chat.receive(message("twitch", "late", "late"));
+    poll(&mut rig.cx);
+    assert_eq!(scroll.offset().y, px(0.0), "kept where the user scrolled");
+    // Back at the bottom, the next one scrolls it.
+    scroll.scroll_to_bottom();
+    frames(&mut rig.cx, 2);
+    rig.chat.receive(message("twitch", "later", "later"));
+    poll(&mut rig.cx);
+    assert_eq!(-scroll.offset().y, scroll.max_offset().y);
+}
+
+#[test]
+fn choosing_exactly_one_platform_names_the_chat_after_it() {
+    let mut rig = open();
+    rig.chat.receive(message("twitch", "a", "first"));
+    rig.chat.receive(message("youtube", "b", "second"));
+    open_chat(&mut rig);
+    // The chips list Twitch then YouTube, by name.
+    click(&mut rig.cx, "chat-platform-1");
+    assert_eq!(title(&mut rig), "YouTube Chat");
+    let panel = panel(&mut rig);
+    let rows = panel.read_with(&rig.cx, |panel, _| panel.rows().to_vec());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].platform_name, "YouTube");
+    // Two platforms: the global title again.
+    click(&mut rig.cx, "chat-platform-0");
+    assert_eq!(title(&mut rig), "Chat Global");
+    click(&mut rig.cx, "chat-platform-all");
+    assert_eq!(panel.read_with(&rig.cx, |panel, _| panel.rows().len()), 2);
+}
+
+#[test]
+fn messages_arriving_while_open_are_listed_and_the_list_is_bounded() {
+    let mut rig = open();
+    open_chat(&mut rig);
+    let panel = panel(&mut rig);
+    assert_eq!(panel.read_with(&rig.cx, |panel, _| panel.rows().len()), 0);
+    rig.channel
+        .deliver(ChatEvent::Message(message("twitch", "a", "hello")));
+    poll(&mut rig.cx);
+    assert_eq!(panel.read_with(&rig.cx, |panel, _| panel.rows().len()), 1);
+    for n in 0..MAX_SHOWN + 50 {
+        rig.chat
+            .receive(message("twitch", &format!("m{n}"), &format!("message {n}")));
+    }
+    poll(&mut rig.cx);
+    assert_eq!(
+        panel.read_with(&rig.cx, |panel, _| panel.rows().len()),
+        MAX_SHOWN
+    );
+}
+
+#[test]
+fn a_message_goes_to_the_chosen_channel_under_its_rate_limit() {
+    let mut rig = open();
+    open_chat(&mut rig);
+    let panel = panel(&mut rig);
+    let targets = panel.read_with(&rig.cx, |panel, _| panel.targets().to_vec());
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].label, "Twitch · nova");
+    assert!(targets[0].can_send && !targets[0].selected);
+    // Nothing chosen yet.
+    click(&mut rig.cx, "chat-send");
+    assert_eq!(
+        panel.read_with(&rig.cx, |panel, _| panel.outcome().cloned()),
+        Some((vec!["Write a message first.".to_owned()], false))
+    );
+    click(&mut rig.cx, "chat-target-0");
+    assert!(panel.read_with(&rig.cx, |panel, _| panel.targets()[0].selected));
+    let message = panel.read_with(&rig.cx, |panel, _| panel.message.clone());
+    rig.cx
+        .update(|_, cx| message.update(cx, |field, cx| field.set_text("hello", cx)));
+    click(&mut rig.cx, "chat-send");
+    assert_eq!(*rig.channel.sent.lock().unwrap(), ["hello"]);
+    assert_eq!(
+        panel.read_with(&rig.cx, |panel, _| panel.outcome().cloned()),
+        Some((vec!["Sent to every chosen channel.".to_owned()], true))
+    );
+    assert!(
+        rig.cx.read(|cx| message.read(cx).text().is_empty()),
+        "the field is emptied"
+    );
+    assert!(rig.cx.debug_bounds("chat-outcome").is_some());
+    // A second message within 30 seconds waits.
+    rig.cx
+        .update(|_, cx| message.update(cx, |field, cx| field.set_text("again", cx)));
+    click(&mut rig.cx, "chat-send");
+    assert_eq!(rig.channel.sent.lock().unwrap().len(), 1);
+    let (lines, ok) = panel
+        .read_with(&rig.cx, |panel, _| panel.outcome().cloned())
+        .expect("said");
+    assert!(!ok);
+    assert_eq!(lines.len(), 1);
+    assert!(
+        lines[0].starts_with("nova: Too many messages: wait "),
+        "{lines:?}"
+    );
+    assert!(
+        rig.cx.read(|cx| message.read(cx).text() == "again"),
+        "kept to send later"
+    );
+}
+
+#[test]
+fn a_pinned_chat_stays_open_beside_another_drawer_until_hidden() {
+    let mut rig = open();
+    open_chat(&mut rig);
+    click(&mut rig.cx, "chat-pin");
+    rig.cx.simulate_keystrokes(PERFORMANCE.keys);
+    frames(&mut rig.cx, 3);
+    assert!(is_open(&rig, Drawer::Chat) && is_open(&rig, Drawer::Performance));
+    let chat = rig.cx.debug_bounds("chat-drawer").expect("chat drawn");
+    let performance = rig
+        .cx
+        .debug_bounds("performance-drawer")
+        .expect("performance drawn");
+    assert!(
+        chat.bottom() <= performance.top(),
+        "{chat:?} over {performance:?}"
+    );
+    // Escape closes the other drawer, not the pinned chat.
+    press(&mut rig.cx, "escape");
+    assert!(!is_open(&rig, Drawer::Performance));
+    assert!(is_open(&rig, Drawer::Chat));
+    press(&mut rig.cx, "escape");
+    assert!(is_open(&rig, Drawer::Chat), "still pinned");
+    // Hiding it unpins it.
+    click(&mut rig.cx, "chat-hide");
+    assert!(!is_open(&rig, Drawer::Chat));
+    assert!(rig.cx.debug_bounds("chat-drawer").is_none());
+    open_chat(&mut rig);
+    assert!(!rig
+        .view
+        .read_with(&rig.cx, |view, _| view.surfaces.is_chat_pinned()));
+}
+
+#[test]
+fn the_empty_chat_says_whether_a_chat_is_connected() {
+    let mut rig = open();
+    rig.chat.leave_all();
+    open_chat(&mut rig);
+    let panel = panel(&mut rig);
+    assert_eq!(
+        panel.read_with(&rig.cx, |panel, _| panel.empty.map(|(title, _)| title)),
+        Some("No chat is connected")
+    );
+}

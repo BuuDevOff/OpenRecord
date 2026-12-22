@@ -21,6 +21,7 @@ use openrecord_application::ports::audio_engine::AudioMeterSource;
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, NoMeterLevels};
 use openrecord_application::ports::audio_routing::EffectPresetFiles;
 use openrecord_application::ports::capture::{DisplayPictures, NoDisplayPictures};
+use openrecord_application::ports::chat::{LocalClock, UnknownLocalClock};
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
 use openrecord_application::ports::live::GoLive;
@@ -47,6 +48,7 @@ use openrecord_application::ports::window_backdrop::{ToolkitBackdrop, WindowBack
 use openrecord_application::ports::workspace::WorkspaceStore;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::capabilities::CapabilityService;
+use openrecord_application::services::chat::ChatService;
 use openrecord_application::services::destinations::DestinationService;
 use openrecord_application::services::scene::{SceneCollections, SceneService};
 use openrecord_application::services::studio::stingers::StudioStingers;
@@ -422,6 +424,13 @@ pub struct UiServices {
     /// toasts and notification centre, such as the automatic remux's
     /// result (ADR-0206). `None`: only the views post.
     pub notifications: Option<Arc<NotificationInbox>>,
+    /// Chat Global (ADR-0232): the history, filters and outgoing targets
+    /// the chat panel shows, and the chats joined through providers. The
+    /// in-memory services join none.
+    pub chat: Arc<ChatService>,
+    /// The time zone the chat's timestamps are drawn in; one that knows
+    /// none draws them in UTC, said so.
+    pub local_clock: Arc<dyn LocalClock>,
 }
 
 impl UiServices {
@@ -486,6 +495,8 @@ impl UiServices {
             audio_devices: Arc::new(NoAudioDeviceSettings),
             media: MediaServices::none(),
             notifications: None,
+            chat: Arc::new(ChatService::default()),
+            local_clock: Arc::new(UnknownLocalClock),
         }
     }
 

@@ -20,6 +20,7 @@ mod capture;
 #[cfg(test)]
 mod capture_tests;
 mod channels;
+mod chat;
 mod controls;
 #[cfg(debug_assertions)]
 mod demo;
@@ -73,6 +74,7 @@ use self::actions::{
 use self::camera_setup::CameraSetup;
 use self::capture::CaptureState;
 use self::channels::ChannelList;
+use self::chat::ChatPanel;
 use self::controls::{CameraAction, Hint};
 use self::indicators::{IndicatorState, Sampling};
 use self::inspector::SourceInspector;
@@ -203,6 +205,9 @@ pub struct ProductionView {
     capture: CaptureState,
     /// The recordings library, in the right rail's dock when open.
     library: Entity<LibraryView>,
+    /// The chat panel, in the right rail's dock or pinned above it
+    /// (ADR-0232).
+    chat: Entity<ChatPanel>,
     /// The media figures of the Performance panel (ADR-0240).
     stats: Entity<StatsPanel>,
     /// The transport control under the pointer.
@@ -255,6 +260,7 @@ impl ProductionView {
         let inspector = cx.new(SourceInspector::new);
         let studio = cx.new(StudioBar::new);
         let library = cx.new(LibraryView::new);
+        let chat = cx.new(ChatPanel::new);
         let stats = cx.new(StatsPanel::new);
         let stage_host = cx.new(|_| StageHost::new(stage.clone(), studio.clone()));
         let workspace = Workspace::new(stage_host, cx);
@@ -295,6 +301,7 @@ impl ProductionView {
             live: LiveState::default(),
             capture: CaptureState::default(),
             library,
+            chat,
             stats,
             hint: None,
             transport: TransportFocus::new(cx),
@@ -719,6 +726,10 @@ impl ProductionView {
         // The library reads the folder each time it opens.
         if drawer == Drawer::Library && self.surfaces.is_open(Drawer::Library) {
             self.library.update(cx, LibraryView::reload);
+        }
+        // The chat reads its messages and destinations as it opens.
+        if drawer == Drawer::Chat && self.surfaces.is_open(Drawer::Chat) {
+            self.chat.update(cx, ChatPanel::opened);
         }
         self.request_redraw(cx);
     }

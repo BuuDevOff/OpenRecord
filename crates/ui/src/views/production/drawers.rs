@@ -1,42 +1,92 @@
 //! On-demand drawers of the right rail: chat, performance and the
 //! recordings library.
 
-use gpui::{div, prelude::*, Context, Div, FontWeight, Role, SharedString};
+use gpui::{div, prelude::*, Context, Div, FontWeight, Role, SharedString, Toggled};
 
-use super::actions::CLOSE;
+use super::actions::{CHAT, CLOSE};
 use super::layout::panel_header;
+use super::surfaces::Drawer;
 use super::ProductionView;
-use crate::components::{empty_state, ghost_button, glass_panel, stat_row, GHOST_HEIGHT};
+use crate::components::{ghost_button, glass_panel, icon_button, stat_row, IconName, GHOST_HEIGHT};
+use crate::locale::{language, text, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
 
 /// Height of a section title row in the performance panel.
 const SECTION_TITLE: f32 = 24.0;
 
-/// Render the chat drawer.
+/// Render the chat drawer (ADR-0232): its title, global or named after
+/// the one platform the filter selects, its pin and hide buttons, then
+/// the panel itself (`super::chat`).
 pub(super) fn chat(
     view: &ProductionView,
     palette: &Palette,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
+    let language = language(cx);
+    let pinned = view.surfaces.is_chat_pinned();
+    let title = view.chat.read(cx).title(language);
+    let pin = icon_button(
+        "chat-pin",
+        if pinned {
+            IconName::Lock
+        } else {
+            IconName::LockOpen
+        },
+        pinned,
+        palette,
+    )
+    .debug_selector(|| "chat-pin".to_owned())
+    .role(Role::Button)
+    .aria_label(text(
+        if pinned { Key::ChatUnpin } else { Key::ChatPin },
+        language,
+    ))
+    .aria_description(text(Key::ChatPinned, language))
+    .aria_toggled(if pinned {
+        Toggled::True
+    } else {
+        Toggled::False
+    })
+    .on_click(cx.listener(move |view, _, _, cx| {
+        view.surfaces.set_chat_pinned(!pinned);
+        view.request_redraw(cx);
+    }));
+    let hide = ghost_button("chat-hide", false, false, palette)
+        .debug_selector(|| "chat-hide".to_owned())
+        .w(px(GHOST_HEIGHT))
+        .text_size(px(font_size::BODY + 1.0))
+        .role(Role::Button)
+        .aria_label(text(Key::ChatHide, language))
+        .aria_keyshortcuts(CHAT.aria)
+        .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Chat, cx)))
+        .child("×");
     glass_panel(palette)
         .debug_selector(|| "chat-drawer".to_owned())
         .children(view.light.overlay(palette))
         .flex_1()
         .min_h(px(0.0))
-        .child(panel_header("Chat", palette).child(close_button(
-            "chat-close",
-            "Close chat",
-            palette,
-            cx,
-        )))
-        // Under the header, like every other empty panel.
-        .child(empty_state(
-            "No chat yet",
-            "Messages from your live channels will appear here. This build does not read \
-             chat yet.",
-            palette,
-        ))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(spacing::S))
+                .h(px(GHOST_HEIGHT))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.text_muted)
+                        .child(title),
+                )
+                .child(pin)
+                .child(hide),
+        )
+        .child(view.chat.clone())
 }
 
 /// Render the recordings library's dock: its header and close button,
