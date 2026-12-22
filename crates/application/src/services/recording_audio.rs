@@ -73,8 +73,8 @@ pub struct AudioTrackPlan {
 
 impl AudioTrackPlan {
     /// Whether a stream can carry this track's packets: AAC, mono or
-    /// stereo. A lossless track is recorded only; a stream that reads
-    /// its mix gets an AAC track of its own.
+    /// stereo. An Opus or lossless track is recorded only; a stream that
+    /// reads its mix gets an AAC track of its own.
     #[must_use]
     pub fn streamable(&self) -> bool {
         self.encoder.codec == AudioCodec::Aac && (1..=2).contains(&self.encoder.channels)
@@ -86,11 +86,11 @@ impl AudioTrackPlan {
 pub struct AudioRecordingPlan {
     /// Audio encoder backend of the AAC tracks.
     pub backend: BackendId,
-    /// Backends of the FLAC and PCM tracks, by the tap each reads: a
+    /// Backends of the Opus, FLAC and PCM tracks, by the tap each reads: a
     /// lossless backend names its sample format (ADR-0226). A routing
     /// records a track once and a stream's own tracks are AAC, so the tap
     /// names the track ([`backend_of`](Self::backend_of)).
-    pub lossless_backends: Vec<(TapId, BackendId)>,
+    pub track_backends: Vec<(TapId, BackendId)>,
     /// Tracks, in file order (after the video track).
     pub tracks: Vec<AudioTrackPlan>,
     /// Tap settings.
@@ -117,7 +117,7 @@ impl AudioRecordingPlan {
     pub fn new(backend: BackendId, tracks: Vec<AudioTrackPlan>) -> Self {
         Self {
             backend,
-            lossless_backends: Vec::new(),
+            track_backends: Vec::new(),
             tracks,
             tap: TapConfig::default(),
             encoder_queue_blocks: 50,
@@ -137,8 +137,8 @@ impl AudioRecordingPlan {
     /// changed while the recording runs reaches the next recording; until
     /// then the track's tap keeps the layout it opened with.
     ///
-    /// Fails on a codec this layer does not know, and on a FLAC or PCM
-    /// track: [`from_routing_with`](Self::from_routing_with) takes them. A
+    /// Fails on a codec this layer does not know, and on an Opus, FLAC or
+    /// PCM track: [`from_routing_with`](Self::from_routing_with) takes them. A
     /// track the encoder cannot take (a 7.1 track, a bitrate that does
     /// not suit its layout) is planned as it is and refused by
     /// [`validate`](Self::validate), so a plan that keeps only the
@@ -147,16 +147,16 @@ impl AudioRecordingPlan {
         Self::from_routing_with(routing, backend, &|_, _| None)
     }
 
-    /// [`from_routing`](Self::from_routing) with FLAC and PCM tracks
-    /// (ADR-0226): `lossless` gives the backend that encodes a lossless
-    /// codec in samples of the given bits (16, 24, or 32 for float PCM)
-    /// and the samples per channel of its packets, `None` when there is
-    /// none. Which container takes them is checked when the recording
-    /// starts (ADR-0070): Matroska only.
+    /// [`from_routing`](Self::from_routing) with Opus, FLAC and PCM tracks
+    /// (ADR-0226, ADR-0310): `backends` gives the backend that encodes a
+    /// codec in samples of the given bits (16, 24, or 32 for float PCM; 0
+    /// for Opus, which has none) and the samples per channel of its
+    /// packets, `None` when there is none. Which container takes them is
+    /// checked when the recording starts (ADR-0070).
     pub fn from_routing_with(
         routing: &ValidatedRouting,
         backend: BackendId,
-        lossless: &dyn Fn(AudioCodec, u32) -> Option<(BackendId, u32)>,
+        backends: &dyn Fn(AudioCodec, u32) -> Option<(BackendId, u32)>,
     ) -> Result<Self, String> {
         let document = routing.document();
         let routes = &document.routes;
@@ -164,7 +164,7 @@ impl AudioRecordingPlan {
             .default_playback
             .or_else(|| routes.recording.first().map(|route| route.track));
         let mut tracks = Vec::with_capacity(routes.recording.len());
-        let mut lossless_backends = Vec::new();
+        let mut track_backends = Vec::new();
         for route in &routes.recording {
             let Some(track) = document.track(route.track) else {
                 continue;
@@ -172,14 +172,13 @@ impl AudioRecordingPlan {
             let choice = route.encoding.codec;
             let missing = || format!("no audio encoder for {}", choice.name());
             let codec = port_codec(choice).ok_or_else(missing)?;
-            let frame_samples = match choice.sample_bits() {
-                None => AAC_FRAME_SAMPLES,
-                Some(bits) => {
-                    let (track_backend, frame_samples) =
-                        lossless(codec, bits).ok_or_else(missing)?;
-                    lossless_backends.push((TapId::Track(track.id), track_backend));
-                    frame_samples
-                }
+            let frame_samples = if codec == AudioCodec::Aac {
+                AAC_FRAME_SAMPLES
+            } else {
+                let bits = choice.sample_bits().unwrap_or(0);
+                let (track_backend, frame_samples) = backends(codec, bits).ok_or_else(missing)?;
+                track_backends.push((TapId::Track(track.id), track_backend));
+                frame_samples
             };
             let mut language = *b"und";
             if let Some(code) = track.language.as_str().as_bytes().get(..3) {
@@ -200,18 +199,18 @@ impl AudioRecordingPlan {
             });
         }
         Ok(Self {
-            lossless_backends,
+            track_backends,
             ..Self::new(backend, tracks)
         })
     }
 
     /// Add the mix the routing streams (ADR-0075) and return its index:
     /// a track recorded in AAC is streamed as it is, a bus, a track that
-    /// is not recorded or one recorded in FLAC or PCM gets a track of its
-    /// own after the recorded ones, AAC at [`STREAM_BITRATE_KBPS`].
+    /// is not recorded or one recorded in Opus, FLAC or PCM gets a track of
+    /// its own after the recorded ones, AAC at [`STREAM_BITRATE_KBPS`].
     /// Without a streaming mix, or when it has more than two channels or
     /// there is no room for it, the default track is streamed, through a
-    /// track of its own too when it is lossless; `None` when none of them
+    /// track of its own too when it is not AAC; `None` when none of them
     /// is mono or stereo.
     pub fn add_stream(&mut self, routing: &ValidatedRouting) -> Option<usize> {
         let document = routing.document();
@@ -269,14 +268,14 @@ impl AudioRecordingPlan {
         Some(self.tracks.len() - 1)
     }
 
-    /// The backend that encodes `track`: for a FLAC or PCM track the
-    /// one of its tap ([`lossless_backends`](Self::lossless_backends)),
+    /// The backend that encodes `track`: for an Opus, FLAC or PCM track the
+    /// one of its tap ([`track_backends`](Self::track_backends)),
     /// otherwise the plan's.
     #[must_use]
     pub fn backend_of(&self, track: &AudioTrackPlan) -> &BackendId {
         if track.encoder.codec != AudioCodec::Aac {
             if let Some((_, backend)) = self
-                .lossless_backends
+                .track_backends
                 .iter()
                 .find(|(tap, _)| *tap == track.tap)
             {
@@ -290,7 +289,7 @@ impl AudioRecordingPlan {
         self.tracks[index].streamable().then_some(index)
     }
 
-    /// Check the plan's own consistency and, for AAC tracks, that the
+    /// Check the plan's own consistency and, for AAC and Opus tracks, that the
     /// encoder takes each track's channel count and bitrate (ADR-0081,
     /// [`check_encodable`]), so a recording whose routing has a track the
     /// encoder refuses fails here, before any tap or encoder opens, and
@@ -374,8 +373,8 @@ fn layout_name(layout: ChannelLayout) -> &'static str {
     }
 }
 
-/// Whether the encoder of an AAC track takes its channel count and its
-/// bitrate: the limits the routing document checks
+/// Whether the encoder of an AAC or Opus track takes its channel count and
+/// its bitrate: the limits the routing document checks
 /// ([`encoding_issues`](openrecord_domain::audio_routing::encoding_issues),
 /// ADR-0081), checked again on the plan because a plan reaches the
 /// recording without its document. Tracks in other codecs are left to
@@ -385,10 +384,11 @@ fn layout_name(layout: ChannelLayout) -> &'static str {
 ///
 /// What the encoder would refuse, naming the track.
 pub fn check_encodable(track: &AudioTrackPlan) -> Result<(), String> {
-    if track.encoder.codec != AudioCodec::Aac {
-        return Ok(());
-    }
-    let codec = AudioCodecChoice::AacLc;
+    let codec = match track.encoder.codec {
+        AudioCodec::Aac => AudioCodecChoice::AacLc,
+        AudioCodec::Opus => AudioCodecChoice::Opus,
+        AudioCodec::Flac | AudioCodec::Pcm => return Ok(()),
+    };
     let channels = track.encoder.channels;
     let Some(layout) = layout_of(channels) else {
         return Err(format!(

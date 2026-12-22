@@ -205,9 +205,11 @@ impl fmt::Display for SelectionProblem {
             ),
             Self::Container(refused) => write!(
                 f,
-                "{} does not take {} sound: choose MP4 or MKV, or record no track.",
+                "{} does not take {} sound: choose {}, another codec in Settings > Audio, \
+                 or no track.",
                 short_name(refused),
-                refused.codec.name()
+                refused.codec.name(),
+                formats_for(refused.codec)
             ),
         }
     }
@@ -219,6 +221,15 @@ impl std::error::Error for SelectionProblem {}
 fn short_name(refused: &Incompatibility) -> &'static str {
     RecordingContainer::ending_in(refused.container)
         .map_or_else(|| refused.container.name(), RecordingContainer::short_name)
+}
+
+/// The formats that take sound in `codec`, as a sentence offers them.
+fn formats_for(codec: Codec) -> &'static str {
+    match codec {
+        Codec::Audio(AudioCodec::Flac | AudioCodec::Pcm) => "MKV",
+        Codec::Audio(AudioCodec::Opus) => "MP4, MKV or WebM",
+        _ => "MP4 or MKV",
+    }
 }
 
 /// The canvases of `set` that `choice` records, in file order: for each
@@ -257,7 +268,7 @@ pub fn default_canvases(set: &CanvasSet) -> Vec<RecordedCanvas> {
 }
 
 /// The codecs of the tracks of `document` that `tracks` keeps, in file
-/// order: AAC, FLAC or PCM ([`port_codec`]). A codec this layer does not
+/// order: AAC, Opus, FLAC or PCM ([`port_codec`]). A codec this layer does not
 /// know is left out: a start refuses such a routing before any container
 /// is asked.
 #[must_use]
@@ -272,7 +283,8 @@ pub fn kept_codecs(document: &RoutingDocument, tracks: &RecordedTracks) -> Vec<A
 }
 
 /// Whether `container` takes the tracks of `document` that `tracks`
-/// keeps. The video codec is the launcher's and is checked at the start.
+/// keeps, in the file the recording ends in and in the one it is written
+/// in, as [`RecordingContainer::check`] does. The video codec is the launcher's and is checked at the start.
 ///
 /// # Errors
 ///
@@ -282,11 +294,11 @@ pub fn check_tracks(
     document: &RoutingDocument,
     tracks: &RecordedTracks,
 ) -> Result<(), SelectionProblem> {
-    check_codecs(
-        container.container(),
-        kept_codecs(document, tracks).into_iter().map(Codec::Audio),
-    )
-    .map_err(SelectionProblem::Container)
+    let kept = kept_codecs(document, tracks);
+    let codecs = || kept.iter().copied().map(Codec::Audio);
+    check_codecs(container.journaled(), codecs())
+        .and_then(|()| check_codecs(container.container(), codecs()))
+        .map_err(SelectionProblem::Container)
 }
 
 #[cfg(test)]

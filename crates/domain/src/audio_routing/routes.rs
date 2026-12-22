@@ -7,7 +7,8 @@ use crate::ids::{AudioTrackId, DestinationId};
 
 /// Audio codec of a recorded track. The lossless codecs name their
 /// sample format, which the file keeps: Matroska is the one container
-/// that takes them (ADR-0070, ADR-0226).
+/// that takes them (ADR-0070, ADR-0226). MP4, Matroska and WebM take Opus
+/// (ADR-0310).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum AudioCodecChoice {
@@ -23,6 +24,8 @@ pub enum AudioCodecChoice {
     Pcm24,
     /// PCM, 32-bit floats.
     PcmF32,
+    /// Opus.
+    Opus,
 }
 
 /// Encoder settings of one recorded track (TASK.md 6.1l). The sample

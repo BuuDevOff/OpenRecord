@@ -594,7 +594,7 @@ impl AppAudio {
         let mut plan = AudioRecordingPlan::from_routing_with(
             &routing,
             backend,
-            &openrecord_audio_codecs::AudioCodecRegistry::lossless_backend,
+            &openrecord_audio_codecs::AudioCodecRegistry::track_backend,
         )
         .map_err(|_| NoSound::Routing)?;
         if let Some(blocks) = self.hold_blocks {

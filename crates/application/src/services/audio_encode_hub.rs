@@ -350,7 +350,10 @@ fn fan_out(
     let mut targets: Vec<(u64, Sender<EncodedPacket>, Delivery, Arc<AtomicU64>)> = Vec::new();
     let mut abandoned = false;
     for packet in packets {
-        state.packets.fetch_add(1, Ordering::Relaxed);
+        // An end mark (ADR-0310) goes to every subscriber and is no packet.
+        if packet.audio_end_at().is_none() {
+            state.packets.fetch_add(1, Ordering::Relaxed);
+        }
         targets.clear();
         targets.extend(
             state

@@ -21,7 +21,8 @@ What gets recorded:
   a 1920×1080 canvas) at 30 fps at most. A new installation with no scene, or a
   scene with no item, records the primary display. Sources that are not
   drawn are counted next to Record.
-- **Sound:** the tracks the audio routing records, in AAC; Desktop Audio
+- **Sound:** the tracks the audio routing records, in AAC unless another
+  codec is chosen for them in Settings > Audio; Desktop Audio
   by default. Without sound the recording still starts and says why.
 
 Every recording is written with a recovery journal next to it, so a
@@ -42,9 +43,9 @@ covered by tests.
     **WebM**. Every format keeps what was written before a crash: Classic
     MP4 and MOV are written like MP4 and finished when the recording
     stops. A format that cannot hold the picture or the sound is refused
-    by name before anything is written; as the page says, "WebM takes
-    neither H.264 picture nor AAC sound, so a recording that uses them is
-    refused before it starts."
+    by name before anything is written: MKV takes everything, MP4 the
+    sound in AAC or Opus, MOV in AAC only, and WebM an AV1 picture with
+    Opus sound.
   - **Replay buffer**: **Replay length, in seconds** (1 to 1200) and
     **Replay memory, in MB** (1 to 4096).
   - **Convert finished recordings**: **Off** or **Classic MP4**, which

@@ -15,6 +15,10 @@
 //! writer takes any of these channel counts; the track count is bounded
 //! by [`MAX_TRACKS`](super::limits::MAX_TRACKS).
 //!
+//! Opus (ADR-0310) takes every layout: its encoder is built into the
+//! application on every system. The bitrates offered are a choice of ours
+//! inside what it accepts, 6 to 255 kbit/s per channel.
+//!
 //! The lossless codecs, FLAC and PCM (ADR-0080, ADR-0226), take every
 //! layout. Their one bitrate is the PCM rate of the track at the engine's
 //! 48 kHz in their sample format (2304 kbit/s for 24-bit stereo): exact
@@ -47,7 +51,18 @@ const AAC_STEREO_BITRATES: [u32; 4] = [96, 128, 160, 192];
 /// AAC-LC bitrates for 5.1, in kbit/s.
 const AAC_SURROUND_BITRATES: [u32; 4] = [576, 768, 960, 1152];
 
-/// Every layout: what the lossless codecs accept.
+/// Opus bitrates for mono, stereo, 5.1 and 7.1, in kbit/s.
+const OPUS_BITRATES: [&[u32]; 4] = [
+    &[64, 96, 128, 160],
+    &[96, 128, 160, 192, 256],
+    &[256, 384, 512, 768],
+    &[384, 512, 768, 1024],
+];
+
+/// The Opus bitrate a track of each of those layouts starts with.
+const OPUS_DEFAULT_BITRATES: [u32; 4] = [96, 160, 384, 512];
+
+/// Every layout: what Opus and the lossless codecs accept.
 const ALL_LAYOUTS: [ChannelLayout; 4] = [
     ChannelLayout::Mono,
     ChannelLayout::Stereo,
@@ -61,7 +76,7 @@ const PCM_16_BITRATES: [[u32; 1]; 4] = [[768], [1536], [4608], [6144]];
 const PCM_24_BITRATES: [[u32; 1]; 4] = [[1152], [2304], [6912], [9216]];
 const PCM_32_BITRATES: [[u32; 1]; 4] = [[1536], [3072], [9216], [12_288]];
 
-/// The row of a lossless bitrate table for `layout`.
+/// The row of an Opus or lossless bitrate table for `layout`.
 const fn layout_row(layout: ChannelLayout) -> usize {
     match layout {
         ChannelLayout::Mono => 0,
@@ -72,6 +87,17 @@ const fn layout_row(layout: ChannelLayout) -> usize {
 }
 
 impl AudioCodecChoice {
+    /// Every codec, in the order they are offered.
+    pub const ALL: [Self; 7] = [
+        Self::AacLc,
+        Self::Opus,
+        Self::Flac16,
+        Self::Flac24,
+        Self::Pcm16,
+        Self::Pcm24,
+        Self::PcmF32,
+    ];
+
     /// Name shown to the user.
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -82,16 +108,17 @@ impl AudioCodecChoice {
             Self::Pcm16 => "PCM 16-bit",
             Self::Pcm24 => "PCM 24-bit",
             Self::PcmF32 => "PCM 32-bit float",
+            Self::Opus => "Opus",
         }
     }
 
     /// Bits of a sample of the lossless codecs, FLAC and PCM, which keep
     /// every sample as the engine delivered it within their format;
-    /// `None` for AAC-LC.
+    /// `None` for AAC-LC and Opus.
     #[must_use]
     pub const fn sample_bits(self) -> Option<u32> {
         match self {
-            Self::AacLc => None,
+            Self::AacLc | Self::Opus => None,
             Self::Flac16 | Self::Pcm16 => Some(16),
             Self::Flac24 | Self::Pcm24 => Some(24),
             Self::PcmF32 => Some(32),
@@ -103,7 +130,9 @@ impl AudioCodecChoice {
     pub const fn layouts(self) -> &'static [ChannelLayout] {
         match self {
             Self::AacLc => &AAC_LAYOUTS,
-            Self::Flac16 | Self::Flac24 | Self::Pcm16 | Self::Pcm24 | Self::PcmF32 => &ALL_LAYOUTS,
+            Self::Opus | Self::Flac16 | Self::Flac24 | Self::Pcm16 | Self::Pcm24 | Self::PcmF32 => {
+                &ALL_LAYOUTS
+            }
         }
     }
 
@@ -122,6 +151,7 @@ impl AudioCodecChoice {
             (Self::AacLc, ChannelLayout::Mono | ChannelLayout::Stereo) => &AAC_STEREO_BITRATES,
             (Self::AacLc, ChannelLayout::FivePointOne) => &AAC_SURROUND_BITRATES,
             (Self::AacLc, ChannelLayout::SevenPointOne) => &[],
+            (Self::Opus, layout) => OPUS_BITRATES[layout_row(layout)],
             (Self::Flac16 | Self::Pcm16, layout) => &PCM_16_BITRATES[layout_row(layout)],
             (Self::Flac24 | Self::Pcm24, layout) => &PCM_24_BITRATES[layout_row(layout)],
             (Self::PcmF32, layout) => &PCM_32_BITRATES[layout_row(layout)],
@@ -130,8 +160,8 @@ impl AudioCodecChoice {
 
     /// The bitrate a track of `layout` gets when its current one does
     /// not suit it: in AAC-LC 96 kbit/s for mono, 160 for stereo (the
-    /// default of a new track), 768 for 5.1; the one bitrate of a
-    /// lossless codec. `None` when the layout is not accepted.
+    /// default of a new track), 768 for 5.1; in Opus 96, 160, 384 for 5.1
+    /// and 512 for 7.1; the one bitrate of a lossless codec. `None` when the layout is not accepted.
     #[must_use]
     pub const fn default_bitrate_kbps(self, layout: ChannelLayout) -> Option<u32> {
         match (self, layout) {
@@ -139,6 +169,7 @@ impl AudioCodecChoice {
             (Self::AacLc, ChannelLayout::Stereo) => Some(160),
             (Self::AacLc, ChannelLayout::FivePointOne) => Some(768),
             (Self::AacLc, ChannelLayout::SevenPointOne) => None,
+            (Self::Opus, layout) => Some(OPUS_DEFAULT_BITRATES[layout_row(layout)]),
             (Self::Flac16 | Self::Pcm16, layout) => Some(PCM_16_BITRATES[layout_row(layout)][0]),
             (Self::Flac24 | Self::Pcm24, layout) => Some(PCM_24_BITRATES[layout_row(layout)][0]),
             (Self::PcmF32, layout) => Some(PCM_32_BITRATES[layout_row(layout)][0]),
@@ -147,6 +178,13 @@ impl AudioCodecChoice {
 }
 
 impl TrackEncoding {
+    /// These settings with `codec` instead, for a track of `layout`: the
+    /// bitrate is kept when the new codec takes it for that layout.
+    #[must_use]
+    pub fn with_codec(self, codec: AudioCodecChoice, layout: ChannelLayout) -> Self {
+        Self { codec, ..self }.for_layout(layout)
+    }
+
     /// Whether these settings can encode a track of `layout`.
     #[must_use]
     pub fn accepts(&self, layout: ChannelLayout) -> bool {
@@ -276,6 +314,45 @@ mod tests {
         }
         assert_eq!(AudioCodecChoice::Flac24.name(), "FLAC 24-bit");
         assert_eq!(AudioCodecChoice::PcmF32.name(), "PCM 32-bit float");
+    }
+
+    #[test]
+    fn opus_takes_every_layout_at_bitrates_its_encoder_accepts() {
+        let opus = AudioCodecChoice::Opus;
+        assert_eq!((opus.name(), opus.sample_bits()), ("Opus", None));
+        for layout in ALL {
+            assert!(opus.accepts_layout(layout));
+            let rates = opus.bitrates_kbps(layout);
+            assert!(rates.is_sorted(), "{rates:?}");
+            assert!(rates.contains(&opus.default_bitrate_kbps(layout).unwrap()));
+            // What the encoder takes: 6 to 255 kbit/s per channel.
+            let channels = u32::from(layout.channel_count());
+            for rate in rates {
+                assert!((6 * channels..=255 * channels).contains(rate), "{layout:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_codec_keeps_the_bitrate_it_takes() {
+        let stereo = ChannelLayout::Stereo;
+        let aac = TrackEncoding {
+            codec: AudioCodecChoice::AacLc,
+            bitrate_kbps: 192,
+        };
+        let opus = aac.with_codec(AudioCodecChoice::Opus, stereo);
+        assert_eq!(opus.codec, AudioCodecChoice::Opus);
+        assert_eq!(opus.bitrate_kbps, 192);
+        let flac = opus.with_codec(AudioCodecChoice::Flac24, stereo);
+        assert_eq!(flac.bitrate_kbps, 2304);
+        let back = flac.with_codec(AudioCodecChoice::AacLc, stereo);
+        assert_eq!(back, TrackEncoding::default());
+        // Every codec is offered once, AAC first.
+        assert_eq!(AudioCodecChoice::ALL[0], AudioCodecChoice::AacLc);
+        for (index, codec) in AudioCodecChoice::ALL.into_iter().enumerate() {
+            assert!(!AudioCodecChoice::ALL[..index].contains(&codec));
+            assert!(aac.with_codec(codec, stereo).accepts(stereo), "{codec:?}");
+        }
     }
 
     #[test]

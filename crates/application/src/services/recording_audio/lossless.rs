@@ -1,31 +1,34 @@
-//! FLAC and PCM tracks in a recording (TASK.md 7.4b, ADR-0226).
+//! Opus, FLAC and PCM tracks in a recording (TASK.md 7.4b, ADR-0226,
+//! ADR-0310).
 //!
 //! A recorded track's codec is the routing's choice
-//! ([`AudioCodecChoice`]): AAC-LC, or a lossless codec in a sample
+//! ([`AudioCodecChoice`]): AAC-LC, Opus, or a lossless codec in a sample
 //! format, FLAC of 16 or 24-bit samples and PCM of 16 or 24-bit integers
 //! or 32-bit floats. The encoding port knows the codec only
 //! ([`AudioCodec`]); the sample format is the backend's, so the plan
-//! keeps a backend for each lossless track
+//! keeps a backend for each Opus or lossless track
 //! ([`AudioRecordingPlan::backend_of`](super::AudioRecordingPlan::backend_of)),
 //! which the composition root resolves
 //! ([`AudioRecordingPlan::from_routing_with`](super::AudioRecordingPlan::from_routing_with)).
 //!
-//! Matroska is the one container that takes them (ADR-0070, ADR-0098):
-//! a recording in another container is refused before anything opens,
-//! with the sentence that names the codec and the container. A stream
-//! never carries a lossless track: a streamed mix that is recorded in
-//! FLAC or PCM gets an AAC track of its own.
+//! Matroska is the one container that takes the lossless ones (ADR-0070,
+//! ADR-0098); MP4, Matroska and WebM take Opus. A recording in another
+//! container is refused before anything opens, with the sentence that
+//! names the codec and the container. A stream carries neither: a
+//! streamed mix that is recorded in Opus, FLAC or PCM gets an AAC track of
+//! its own.
 
 use openrecord_domain::audio_routing::AudioCodecChoice;
 
 use crate::ports::encoding::AudioCodec;
 
 /// The encoding port's codec of a recorded track's codec choice: AAC,
-/// FLAC or PCM. `None` for a codec this layer does not know.
+/// Opus, FLAC or PCM. `None` for a codec this layer does not know.
 #[must_use]
 pub fn port_codec(choice: AudioCodecChoice) -> Option<AudioCodec> {
     match choice {
         AudioCodecChoice::AacLc => Some(AudioCodec::Aac),
+        AudioCodecChoice::Opus => Some(AudioCodec::Opus),
         AudioCodecChoice::Flac16 | AudioCodecChoice::Flac24 => Some(AudioCodec::Flac),
         AudioCodecChoice::Pcm16 | AudioCodecChoice::Pcm24 | AudioCodecChoice::PcmF32 => {
             Some(AudioCodec::Pcm)
@@ -55,6 +58,7 @@ mod tests {
         let (name, samples) = match (codec, bits) {
             (AudioCodec::Flac, 16 | 24) => ("flac", 4096),
             (AudioCodec::Pcm, 16 | 24 | 32) => ("pcm", 1024),
+            (AudioCodec::Opus, 0) => ("opus", 960),
             _ => return None,
         };
         Some((BackendId::new(format!("test.{name}.{bits}")), samples))
@@ -89,6 +93,7 @@ mod tests {
     fn every_codec_choice_has_a_port_codec() {
         for (choice, codec) in [
             (AudioCodecChoice::AacLc, AudioCodec::Aac),
+            (AudioCodecChoice::Opus, AudioCodec::Opus),
             (AudioCodecChoice::Flac16, AudioCodec::Flac),
             (AudioCodecChoice::Flac24, AudioCodec::Flac),
             (AudioCodecChoice::Pcm16, AudioCodec::Pcm),
@@ -130,7 +135,7 @@ mod tests {
         // A lossless track the plan has no backend for falls back on the
         // plan's, whose encoder refuses the codec when it opens.
         let mut orphan = planned.clone();
-        orphan.lossless_backends.clear();
+        orphan.track_backends.clear();
         assert_eq!(orphan.backend_of(first), &orphan.backend);
 
         // Without a lossless backend the plan names the codec it lacks.
@@ -149,6 +154,58 @@ mod tests {
             none.unwrap_err(),
             "no audio encoder for PCM 32-bit float".to_owned()
         );
+    }
+
+    #[test]
+    fn an_opus_track_names_its_backend_packets_and_bitrate() {
+        let document = document_with(&[AudioCodecChoice::Opus, AudioCodecChoice::AacLc]);
+        let planned = plan(&document);
+        planned.validate().unwrap();
+        let opus = &planned.tracks[0];
+        assert_eq!(opus.encoder.codec, AudioCodec::Opus);
+        assert_eq!(opus.encoder.bitrate_kbps, 160);
+        assert_eq!(opus.frame_samples, 960);
+        assert_eq!(planned.backend_of(opus), &BackendId::new("test.opus.0"));
+        assert_eq!(planned.backend_of(&planned.tracks[1]), &planned.backend);
+        // The record and the pre-skip its encoder gives reach the file.
+        let container = planned.container_track(0, Some(bytes::Bytes::from_static(b"x")), 312);
+        assert_eq!(container.codec, AudioCodec::Opus);
+        assert_eq!(
+            (container.frame_samples, container.priming_samples),
+            (960, 312)
+        );
+
+        // A bitrate the codec is not offered at is refused before any
+        // encoder opens, and the track is named.
+        let mut wrong = planned.clone();
+        wrong.tracks[0].encoder.bitrate_kbps = 1_000;
+        let refused = wrong.validate().unwrap_err();
+        assert!(
+            refused.contains("which Opus does not accept for stereo"),
+            "{refused}"
+        );
+
+        // Without a backend for it the plan names the codec it lacks.
+        let refused =
+            AudioRecordingPlan::from_routing(&validate(&document).unwrap(), BackendId::new("aac"));
+        assert_eq!(refused.unwrap_err(), "no audio encoder for Opus".to_owned());
+    }
+
+    #[test]
+    fn a_stream_never_carries_an_opus_track() {
+        // The transports take AAC: the streamed mix recorded in Opus gets
+        // an AAC track of its own on the same tap.
+        let mut document = document_with(&[AudioCodecChoice::Opus]);
+        let first = document.routes.recording[0].track;
+        document.routes.streaming = Some(MixRef::Track(first));
+        let mut planned = plan(&document);
+        let streamed = planned.add_stream(&validate(&document).unwrap()).unwrap();
+        let stream = &planned.tracks[streamed];
+        assert_eq!(stream.tap, TapId::Track(first));
+        assert_eq!(stream.encoder.codec, AudioCodec::Aac);
+        assert_eq!(planned.backend_of(stream), &planned.backend);
+        assert!(!planned.tracks[0].streamable());
+        planned.validate().unwrap();
     }
 
     #[test]

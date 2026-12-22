@@ -86,6 +86,8 @@ const RECORD_FOR: Duration = Duration::from_secs(3);
 
 /// Classic MP4 and MOV recordings finished in place (ADR-0264).
 mod finish;
+/// Tracks recorded in Opus (ADR-0310).
+mod opus;
 
 /// Go Live on the app's own pipelines to a server on loopback, with sound.
 mod live;

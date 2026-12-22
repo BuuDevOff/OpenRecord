@@ -227,6 +227,49 @@ fn the_container_is_checked_against_the_chosen_tracks_only() {
 }
 
 #[test]
+fn opus_tracks_record_in_every_format_but_mov() {
+    use openrecord_domain::audio_routing::AudioCodecChoice;
+    let mut document = default_document();
+    let ids = recorded_ids(&document);
+    for (index, id) in ids.iter().enumerate() {
+        let layout = document.track(*id).unwrap().layout;
+        let route = &mut document.routes.recording[index];
+        route.encoding = route.encoding.with_codec(AudioCodecChoice::Opus, layout);
+    }
+    for container in RecordingContainer::ALL {
+        let checked = check_tracks(container, &document, &RecordedTracks::All);
+        if container != RecordingContainer::Mov {
+            assert_eq!(checked, Ok(()), "{container}");
+            continue;
+        }
+        assert_eq!(
+            checked.unwrap_err().to_string(),
+            "MOV does not take Opus sound: choose MP4, MKV or WebM, another codec in \
+             Settings > Audio, or no track."
+        );
+    }
+}
+
+#[test]
+fn every_format_a_refusal_offers_takes_the_codec() {
+    for codec in [
+        AudioCodec::Aac,
+        AudioCodec::Opus,
+        AudioCodec::Flac,
+        AudioCodec::Pcm,
+    ] {
+        let offered = formats_for(Codec::Audio(codec));
+        for container in RecordingContainer::ALL {
+            // MOV takes AAC too; MP4 and MKV are what is offered first.
+            if offered.contains(container.short_name()) {
+                let fit = crate::ports::muxing::audio_fit(container.container(), codec);
+                assert!(fit.is_written(), "{codec:?} in {container}");
+            }
+        }
+    }
+}
+
+#[test]
 fn lossless_tracks_record_in_matroska_only_and_are_refused_by_name_elsewhere() {
     use openrecord_domain::audio_routing::{AudioCodecChoice, TrackEncoding};
     let mut document = default_document();
