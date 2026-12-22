@@ -34,6 +34,7 @@ use openrecord_domain::studio::{
 use crate::services::scene::SceneService;
 
 pub mod shared_capture;
+pub mod stingers;
 mod track;
 
 pub use self::track::{ProgramFrame, ProgramTrack};
