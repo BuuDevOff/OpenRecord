@@ -228,14 +228,7 @@ fn main() {
     let Some((run, alone)) = one_instance::begin(&first) else {
         return;
     };
-    // Adapters replace the remaining in-memory services as they are wired.
-    let (services, persistent) = with_persistent_destinations(UiServices::in_memory());
-    let (services, routing) = with_saved_routing(services, run.mode(), persistent);
-    let services = services.with_destination_service();
-    // Stream profiles are checked against this computer's encoders once
-    // a thread of its own has probed them (ADR-0178).
-    recording::hand_encoders(Arc::clone(&services.destination_service));
-    let services = with_what_was_kept(services, run.mode());
+    let (services, routing) = saved_services(run.mode());
     // One clock for the audio engine, the recordings and the previews: the
     // engine's blocks and the captured frames share one timeline
     // (ADR-0007, ADR-0022), and the sound of a video follows the picture
@@ -245,10 +238,7 @@ fn main() {
     let (services, studio) = studio_wiring::with_kept_studio(previewed);
     run.flush_at_exit("studio mode", studio);
     let mut services = with_video_devices(services);
-    let audio = start_audio(&media_clock, routing.clone());
-    // WHIP destinations stream their mix in Opus (ADR-0312).
-    let destinations = Arc::clone(&services.destination_service);
-    let audio = Arc::new(audio.with_opus(opus_outputs::OpusOutputs::new(destinations)));
+    let audio = audio_engine(&services, &media_clock, routing.clone());
     services.audio = mixer_services(&services, routing, &audio, run.mode());
     // The playback devices the Monitor bus may be given (ADR-0254), and
     // each input's device and buffer size in Settings > Audio (ADR-0285).
@@ -699,6 +689,30 @@ fn mixer_services(
         },
         None => AudioServices::unavailable(lifecycle::routing_unavailable(mode)),
     }
+}
+
+/// The services with the destinations, the audio routing and what else
+/// was saved, as `mode` lets it be read; the routing too. Adapters replace
+/// the remaining in-memory services as they are wired.
+fn saved_services(mode: StartupMode) -> (UiServices, Option<Arc<AudioRoutingService>>) {
+    let (services, persistent) = with_persistent_destinations(UiServices::in_memory());
+    let (services, routing) = with_saved_routing(services, mode, persistent);
+    let services = services.with_destination_service();
+    // Stream profiles are checked against this computer's encoders once
+    // a thread of its own has probed them (ADR-0178).
+    recording::hand_encoders(Arc::clone(&services.destination_service));
+    (with_what_was_kept(services, mode), routing)
+}
+
+/// The audio engine ([`start_audio`]), giving the WHIP destinations of
+/// `services` their mix in Opus (ADR-0312).
+fn audio_engine(
+    services: &UiServices,
+    clock: &Arc<dyn MediaClock>,
+    routing: Option<Arc<AudioRoutingService>>,
+) -> Arc<sound::AppAudio> {
+    let destinations = Arc::clone(&services.destination_service);
+    Arc::new(start_audio(clock, routing).with_opus(opus_outputs::OpusOutputs::new(destinations)))
 }
 
 /// Start the audio engine with `routing`, or the default routing when it

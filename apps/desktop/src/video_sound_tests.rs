@@ -140,7 +140,7 @@ fn a_video_shown_in_the_preview_is_heard_in_the_mixer() {
     assert_eq!(services.preview.status(), PreviewStatus::Stopped);
     services.preview.start(160, 90);
     wait_for("the video's sound", || heard(&audio, &routing, source));
-    assert!(routing.scene_sound_troubles().is_empty());
+    assert_eq!(routing.scene_sound_troubles(), []);
 
     // Paused, the strip goes still.
     scenes
