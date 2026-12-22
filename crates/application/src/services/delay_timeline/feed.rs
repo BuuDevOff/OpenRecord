@@ -28,7 +28,11 @@
 //! keyframe before, maps that audio through the timeline (which keeps
 //! the frame covering the splice and skips older ones) and sends it right
 //! after the keyframe: a lane's queue drops everything until its first
-//! keyframe, and each track keeps its order.
+//! keyframe, and each track keeps its order. Audio stored before the
+//! keyframe may be captured after it (the audio encoder hands frames over
+//! sooner than the video encoder): it waits after the keyframe until
+//! due, like every record, so no audio leaves before its capture time
+//! plus the effective delay.
 //!
 //! **What stops the feed.** A record of another epoch (a new encoder
 //! session behind the delay) holds the feed: the connection's sequence
@@ -181,8 +185,9 @@ pub struct CursorFeed<L> {
     lag: Option<i64>,
     /// The segment's keyframe while audio stored before it is read.
     pending: Option<Pending>,
-    /// Audio mapped before the segment's keyframe was sent.
-    preroll: Vec<StreamPacket>,
+    /// Audio mapped before the segment's keyframe was sent, with its
+    /// capture time (ns): it leaves after the keyframe, once due.
+    preroll: Vec<(i64, StreamPacket)>,
     /// A record read but not due yet; its payload is in `buffer`.
     held: Option<StoredPacket>,
     buffer: Vec<u8>,
@@ -405,6 +410,14 @@ impl<L: FedLane> CursorFeed<L> {
         };
         let due = now.saturating_sub(lag);
         loop {
+            // Audio read with the keyframe and not due yet goes first:
+            // what is read next on its track is newer still.
+            if self.pending.is_none() && !self.preroll.is_empty() {
+                pumped.sent += self.flush_preroll(due);
+                if !self.preroll.is_empty() {
+                    return Ok(());
+                }
+            }
             let record = match self.held.take() {
                 Some(record) => record,
                 None => match self.cursor.next(&mut self.buffer)? {
@@ -422,8 +435,9 @@ impl<L: FedLane> CursorFeed<L> {
                     Read::Packet(record) => record,
                 },
             };
-            // What is stored before the segment's keyframe goes with it:
-            // the audio that covers the splice may lead the video.
+            // What is stored before the segment's keyframe is read with
+            // it: the audio that covers the splice may lead the video. It
+            // waits in the preroll until due.
             let preroll = self
                 .pending
                 .is_some_and(|pending| record.position < pending.key.position);
@@ -431,7 +445,7 @@ impl<L: FedLane> CursorFeed<L> {
                 self.held = Some(record);
                 return Ok(());
             }
-            match self.forward(&record) {
+            match self.forward(&record, due) {
                 Ok(sent) => pumped.sent += sent,
                 // A packet the timeline refuses (a timestamp in another
                 // time base, or past 64 bits) is left out.
@@ -440,10 +454,25 @@ impl<L: FedLane> CursorFeed<L> {
         }
     }
 
+    /// Push the audio of the preroll captured at or before `due`, in the
+    /// order it was read; the rest waits. Returns the packets pushed.
+    fn flush_preroll(&mut self, due: i64) -> usize {
+        let ready = self
+            .preroll
+            .iter()
+            .take_while(|(capture, _)| *capture <= due)
+            .count();
+        for (_, audio) in self.preroll.drain(..ready) {
+            self.lane.push(audio);
+            self.stats.audio_sent += 1;
+        }
+        ready
+    }
+
     /// Map `record` (its payload in the buffer) and push it, holding
-    /// audio until the segment's keyframe went. Returns the packets
-    /// pushed.
-    fn forward(&mut self, record: &StoredPacket) -> Result<usize, TimelineError> {
+    /// audio until the segment's keyframe went and it is due at `due`.
+    /// Returns the packets pushed.
+    fn forward(&mut self, record: &StoredPacket, due: i64) -> Result<usize, TimelineError> {
         let Some(track) = self.tracks.get(record.track).copied().flatten() else {
             self.stats.untracked += 1;
             return Ok(0);
@@ -489,18 +518,14 @@ impl<L: FedLane> CursorFeed<L> {
                 self.stats.video_sent += 1;
                 let mut sent = 1;
                 if self.pending.take().is_some() {
-                    for audio in self.preroll.drain(..) {
-                        self.lane.push(audio);
-                        self.stats.audio_sent += 1;
-                        sent += 1;
-                    }
+                    sent += self.flush_preroll(due);
                 }
                 Ok(sent)
             }
             Track::Audio(index) => {
                 let audio = StreamPacket::audio(index, encoded);
                 if self.pending.is_some() {
-                    self.preroll.push(audio);
+                    self.preroll.push((packet.capture_ns, audio));
                     return Ok(0);
                 }
                 self.lane.push(audio);
