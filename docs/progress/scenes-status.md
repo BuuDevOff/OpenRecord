@@ -86,7 +86,7 @@ Every ADR named here is Proposed.
 | 5.6 shared captures, independent canvases | 4 | each destination sent to a canvas (9.4b); the canvas plan on the running pipeline |
 | 5.7 per-canvas preview switch | 4 | `CanvasPreviews` is not used by the app |
 | 5.7 fullscreen projector | 4 | the window and its host exist; the app does not open one yet (app wiring) |
-| 5.7a studio mode | 4 | the Mobile Program; the virtual camera and `{scene}` following the Program in the app; studio state saved; Preview edits kept off the Program; a transition picker |
+| 5.7a studio mode | 4 | a Mobile Program view; each canvas pipeline beyond the first following its own Program; `{scene}` of a Mobile-only recording; a transition picker; the studio row's strings localized |
 | 5.7b transitions | 4 | fades and wipes on Record and Go Live; a stinger setting; the preview's Direct3D 11 transitions in the app; then the idle-GPU timing |
 | 5.7c studio shortcuts and both canvases | 1 | |
 | 5.8 simultaneous and single canvases | 4 | the same checks on the running pipeline, then on hardware |
@@ -418,17 +418,32 @@ How each is opened is in
   desktop's `the_program_view_draws_the_program_of_the_shared_studio`;
   Record and Go Live compose the PC Program (e1c4c9bd).
 - Closed in part by this audit: `StudioService` now answers
-  `SceneOnAir` with the PC Program's scene (`cb7f1458`), so a
-  recording's `{scene}` can follow the Program; the app still hands the
-  scene service to the Record control (`apps/desktop/src/main.rs`,
-  app-wiring lane).
-- Gap (code): the Mobile Program (one program canvas, 5.5); the virtual
-  camera following the Program; studio mode and the chosen transition
-  are not saved; an edit made to the scene in the Preview also changes
-  the Program when both show that scene or the Program nests it; the studio row offers
-  no transition choice (no caller of `set_transition` in `crates/ui`);
-  the studio row's strings are English only (listed in the locale
-  coverage test's `NOT_COVERED`).
+  `SceneOnAir` with the PC Program's scene (`cb7f1458`).
+- Closed (ADR-0273): a recording's `{scene}` names the PC Program in the
+  app (8326cef0, `a_recording_names_the_scene_on_air_on_the_pc_canvas`);
+  each Program is composed from a copy of the scenes taken at its last
+  transition, so edits made in the Preview stay off recordings, streams
+  and the Program view until the next one (01523cc1, 54f819b8, 829c1f9c;
+  `frozen_tests`,
+  `an_edit_made_in_the_preview_reaches_the_program_with_the_transition_only`,
+  `an_edit_made_in_the_preview_shows_in_the_program_with_the_transition_only`);
+  studio mode, each canvas's Program, Preview and transition are kept in
+  `studio.json` and put back on the same collection (38eaf448,
+  b055c42d, dae7bd09; `saved_tests`, `studio_state` tests,
+  `studio_mode_comes_back_after_a_restart_and_opens_nothing_at_startup`,
+  `a_studio_put_back_in_studio_mode_shows_its_program_view_at_once`);
+  the program composing a Mobile canvas follows the Mobile Program
+  (42de89e3, `a_mobile_canvas_composes_the_mobile_program`); the
+  virtual camera shows the Program, the Mobile one for a portrait
+  picture (7380e553, on WARP:
+  `the_camera_shows_the_studio_program_rather_than_the_active_scene`).
+- Gap (code): no Mobile Program view beside the Preview; the canvas
+  pipelines beyond the first (ADR-0276) do not follow their own canvas's
+  Program yet; `{scene}` names the PC Program even when only the Mobile
+  canvas records; `studio.json` is not in the settings archive; the
+  studio row offers no transition choice (no caller of `set_transition`
+  in `crates/ui`); the studio row's strings are English only (listed in
+  the locale coverage test's `NOT_COVERED`).
 
 ### 5.7b Transitions (list 4)
 
