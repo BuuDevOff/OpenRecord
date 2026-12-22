@@ -314,7 +314,8 @@ const TABLE: &[(Key, &str)] = &[
         Key::SplitHelp,
         "Quand un fichier atteint une limite, l’enregistrement continue dans un nouveau \
          fichier dès l’image clé suivante, nommé d’après le premier avec un numéro de \
-         partie. Laissez les deux champs vides pour enregistrer un seul fichier.",
+         partie. Laissez les deux champs vides pour enregistrer un seul fichier. Cette \
+         version garde le réglage, mais Record ne découpe pas encore.",
     ),
     (Key::SplitMinutesLabel, "Nouveau fichier après, en minutes"),
     (
@@ -335,10 +336,7 @@ const TABLE: &[(Key, &str)] = &[
     (Key::SplitMinutesOutOfRange, "Utilisez de 1 à 1440 minutes."),
     (Key::SplitSizeOutOfRange, "Utilisez de 100 à 1048576 Mo."),
     (Key::SplitTurnOff, "Désactiver"),
-    (
-        Key::SplitSaved,
-        "Enregistré. Le prochain enregistrement l’utilise.",
-    ),
+    (Key::SplitSaved, "Enregistré."),
     (
         Key::SplitNotSaved,
         "Impossible d’enregistrer le découpage en fichiers\u{a0}: {reason}.",
