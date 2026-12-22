@@ -2077,6 +2077,40 @@ keys! {
     /// The monitoring device was not changed: `{error}`.
     MonitorDeviceNotChanged = "settings.audio.monitor_device.not_changed",
 
+    // The adaptive resource policy (ADR-0220, ADR-0266).
+    /// The section's title in Settings > Advanced.
+    AdaptiveSection = "settings.advanced.adaptive.section",
+    /// The switch that turns the policy on.
+    AdaptiveSwitch = "settings.advanced.adaptive.switch",
+    /// What the policy does, under the switch.
+    AdaptiveSwitchHelp = "settings.advanced.adaptive.switch_help",
+    /// The leave to lower a recording that shares the stream's encoder.
+    AdaptiveRecording = "settings.advanced.adaptive.recording",
+    /// What that leave means.
+    AdaptiveRecordingHelp = "settings.advanced.adaptive.recording_help",
+    /// The lowest share of the stream's bitrate.
+    AdaptiveFloor = "settings.advanced.adaptive.floor",
+    /// What the lowest share means.
+    AdaptiveFloorHelp = "settings.advanced.adaptive.floor_help",
+    /// One choice of the lowest share: `{percent}`.
+    AdaptiveFloorChoice = "settings.advanced.adaptive.floor_choice",
+    /// The build runs no policy.
+    AdaptiveUnavailable = "settings.advanced.adaptive.unavailable",
+    /// The setting was not saved: `{reason}`.
+    AdaptiveNotSaved = "settings.advanced.adaptive.not_saved",
+    /// The preview drawn at three quarters of its size.
+    AdaptivePreviewReduced = "notice.adaptive.preview_reduced",
+    /// The preview drawn at half its size.
+    AdaptivePreviewLowest = "notice.adaptive.preview_lowest",
+    /// The preview drawn as chosen again.
+    AdaptivePreviewFull = "notice.adaptive.preview_full",
+    /// The stream sent at `{percent}` of its bitrate.
+    AdaptiveStreamLowered = "notice.adaptive.stream_lowered",
+    /// The stream back at its full bitrate.
+    AdaptiveStreamFull = "notice.adaptive.stream_full",
+    /// The recording follows the stream's bitrate.
+    AdaptiveRecordingFollows = "notice.adaptive.recording_follows",
+
     // The window's tabs and the appearance's save.
     /// The Production tab.
     ShellTabProduction = "window.tab.production",

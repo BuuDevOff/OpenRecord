@@ -25,6 +25,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_notices::TABLE,
     super::english_output::TABLE,
     super::english_plugins::TABLE,
+    super::english_adaptive::TABLE,
 ];
 
 /// The clauses joined into a sentence of the areas with their own lists, beside

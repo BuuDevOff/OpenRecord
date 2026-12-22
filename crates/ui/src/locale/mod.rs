@@ -16,6 +16,7 @@ mod catalog;
 #[cfg(test)]
 mod coverage_tests;
 mod english;
+mod english_adaptive;
 mod english_audio;
 mod english_chat;
 mod english_delay;
@@ -35,6 +36,7 @@ mod english_shell;
 mod english_stats;
 mod english_widgets;
 mod french;
+mod french_adaptive;
 mod french_audio;
 mod french_chat;
 mod french_delay;
