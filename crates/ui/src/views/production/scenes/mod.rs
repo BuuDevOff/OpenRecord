@@ -40,6 +40,9 @@ mod source_status_tests;
 mod source_tree;
 #[cfg(all(test, debug_assertions))]
 mod text_edit_tests;
+mod video_file_settings;
+#[cfg(all(test, debug_assertions))]
+mod video_file_settings_tests;
 mod widgets;
 
 use std::collections::HashSet;
@@ -1061,6 +1064,8 @@ impl ScenesRail {
             Command::Text(source, edit) => self.edit_text(source, edit, cx),
             Command::ChooseSlides(source, folder) => self.choose_slides(source, folder, cx),
             Command::Slideshow(source, edit) => self.edit_slideshow(source, edit, cx),
+            Command::ChooseVideoFile(source) => self.choose_video_file(source, cx),
+            Command::VideoFile(source, edit) => self.edit_video_file(source, edit, cx),
             Command::EditText(item) => {
                 if let Some(scene) = self.active {
                     self.pane = Pane::Sources;

@@ -210,8 +210,9 @@ pub(super) fn settings_lines(
         SourceKind::Slideshow(show) => {
             lines.extend(super::slideshow_settings::slideshow_lines(id, show));
         }
-        // Its settings come with its menu (ADR-0193).
-        SourceKind::VideoFile(_) => {}
+        SourceKind::VideoFile(video) => {
+            lines.extend(super::video_file_settings::video_file_lines(id, video));
+        }
         SourceKind::VideoDevice { device, mode } => {
             lines.extend(device_lines(
                 id,

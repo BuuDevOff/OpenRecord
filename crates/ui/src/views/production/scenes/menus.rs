@@ -19,6 +19,7 @@ use super::keys;
 use super::model::{self, can_group, group_to_ungroup, item_step, nest_choices};
 use super::slideshow_settings::SlideshowEdit;
 use super::source_settings::{settings_lines, CaptureLists, TextEdit};
+use super::video_file_settings::VideoFileEdit;
 use super::{Pane, ScenesRail};
 use crate::components::{
     menu_caption, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook,
@@ -111,6 +112,10 @@ pub(super) enum Command {
     ChooseSlides(SourceId, bool),
     /// Change a setting of a slideshow source (ADR-0165).
     Slideshow(SourceId, SlideshowEdit),
+    /// Ask for the file of a video file source (ADR-0193).
+    ChooseVideoFile(SourceId),
+    /// Change a setting of a video file source (ADR-0193).
+    VideoFile(SourceId, VideoFileEdit),
     Arrange(SceneItemId, Arrangement),
     /// Open the collection listed at `usize`.
     SwitchCollection(usize),
