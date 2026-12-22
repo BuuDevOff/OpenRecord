@@ -1,0 +1,214 @@
+//! Background events told outside the window too (ADR-0247): a replay
+//! saved, a remux finished, a channel that dropped, a recording stopped
+//! for low disk space.
+//!
+//! A notification that carries a [`BackgroundEvent`] is shown in the
+//! window as always and, when the window is not in front and the user
+//! left system notifications on, posted to the [`SystemNotifier`] the
+//! composition root set (Windows toasts, `openrecord-platform`). What the
+//! system shows is the event's own text from the catalog, never the
+//! window's notification: that one may name a file, and a system notice
+//! can show on the lock screen. When the window comes back to the front,
+//! the notices posted while it was away are withdrawn: the window's
+//! notification centre holds them.
+//!
+//! Without a notifier (a build or install where Windows does not know the
+//! app's id), and while the window is in front, only the window's own
+//! notifications are shown.
+
+use std::sync::Arc;
+
+use openrecord_application::ports::notifications::{Notice, NoticeTopic, SystemNotifier};
+
+use super::notifications::{Notification, NotificationTone};
+use crate::locale::{text, Key, Language};
+
+/// A background event that is also told outside the window when the
+/// window is not in front.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BackgroundEvent {
+    /// A replay was saved.
+    ReplaySaved,
+    /// A recording was remuxed (converted) to its final container.
+    RemuxFinished,
+    /// A live channel dropped: it is reconnecting, or it stopped.
+    ChannelDropped,
+    /// A recording stopped because the disk was nearly full.
+    LowSpaceStop,
+}
+
+impl BackgroundEvent {
+    /// Every event.
+    pub const ALL: [Self; 4] = [
+        Self::ReplaySaved,
+        Self::RemuxFinished,
+        Self::ChannelDropped,
+        Self::LowSpaceStop,
+    ];
+
+    /// The topic its notice replaces on.
+    pub(crate) const fn topic(self) -> NoticeTopic {
+        match self {
+            Self::ReplaySaved => NoticeTopic::Replay,
+            Self::RemuxFinished => NoticeTopic::Recording,
+            Self::ChannelDropped => NoticeTopic::Stream,
+            Self::LowSpaceStop => NoticeTopic::Storage,
+        }
+    }
+
+    /// Its title and body keys.
+    const fn keys(self) -> (Key, Key) {
+        match self {
+            Self::ReplaySaved => (
+                Key::SystemNoticeReplaySaved,
+                Key::SystemNoticeReplaySavedBody,
+            ),
+            Self::RemuxFinished => (Key::SystemNoticeRemuxDone, Key::SystemNoticeRemuxDoneBody),
+            Self::ChannelDropped => (
+                Key::SystemNoticeChannelDropped,
+                Key::SystemNoticeChannelDroppedBody,
+            ),
+            Self::LowSpaceStop => (Key::SystemNoticeLowSpace, Key::SystemNoticeLowSpaceBody),
+        }
+    }
+
+    /// What the system shows of it, in `language`: fixed text that names
+    /// no file, folder, channel or window.
+    pub(crate) fn notice(self, language: Language) -> Notice {
+        let (title, body) = self.keys();
+        Notice {
+            topic: self.topic(),
+            title: text(title, language).to_owned(),
+            body: text(body, language).to_owned(),
+        }
+    }
+
+    /// The window's notification of it when only the event is known, as
+    /// when code off the UI thread posts it
+    /// ([`super::NotificationInbox::post_event`]): the same text, told
+    /// outside too.
+    pub(crate) fn notification(self, language: Language) -> Notification {
+        let (title, body) = self.keys();
+        let tone = match self {
+            Self::ReplaySaved | Self::RemuxFinished => NotificationTone::Done,
+            Self::ChannelDropped | Self::LowSpaceStop => NotificationTone::Warning,
+        };
+        Notification::new(tone, text(title, language))
+            .with_body(text(body, language))
+            .told_outside(self)
+    }
+}
+
+/// What became of an event offered to the system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Told {
+    /// Posted to the system.
+    Posted,
+    /// The window is in front: its own notification is enough.
+    InFront,
+    /// The user turned system notifications off.
+    TurnedOff,
+    /// There is no system notifier, or it refused.
+    Unavailable,
+}
+
+/// Whether an event goes to the system: only while the window is not in
+/// front, and the user left system notifications on.
+pub(crate) const fn tells_system(in_front: bool, enabled: bool) -> Told {
+    match (in_front, enabled) {
+        (true, _) => Told::InFront,
+        (false, false) => Told::TurnedOff,
+        (false, true) => Told::Posted,
+    }
+}
+
+/// The window's side of system notifications: the notifier, the user's
+/// switch, whether the window is in front, and the topics posted while it
+/// was not.
+pub(crate) struct Outside {
+    notifier: Option<Arc<dyn SystemNotifier>>,
+    enabled: bool,
+    in_front: bool,
+    posted: Vec<NoticeTopic>,
+}
+
+impl Default for Outside {
+    /// No notifier: nothing leaves the window.
+    fn default() -> Self {
+        Self::new(None, true)
+    }
+}
+
+impl Outside {
+    /// Over `notifier`, on when `enabled`; the window counts as in front
+    /// until told otherwise.
+    pub(crate) fn new(notifier: Option<Arc<dyn SystemNotifier>>, enabled: bool) -> Self {
+        Self {
+            notifier,
+            enabled,
+            in_front: true,
+            posted: Vec::new(),
+        }
+    }
+
+    /// Whether a notifier stands behind it.
+    pub(crate) fn available(&self) -> bool {
+        self.notifier.is_some()
+    }
+
+    /// Whether the user's switch is on.
+    pub(crate) fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Offer `event` to the system, in `language`.
+    pub(crate) fn tell(&mut self, event: BackgroundEvent, language: Language) -> Told {
+        let Some(notifier) = &self.notifier else {
+            return Told::Unavailable;
+        };
+        let told = tells_system(self.in_front, self.enabled);
+        if told != Told::Posted {
+            return told;
+        }
+        if notifier.post(&event.notice(language)).is_err() {
+            return Told::Unavailable;
+        }
+        let topic = event.topic();
+        if !self.posted.contains(&topic) {
+            self.posted.push(topic);
+        }
+        Told::Posted
+    }
+
+    /// The window came to the front or went from it. Coming back withdraws
+    /// what was posted while it was away.
+    pub(crate) fn set_in_front(&mut self, in_front: bool) {
+        self.in_front = in_front;
+        if in_front {
+            self.withdraw_posted();
+        }
+    }
+
+    /// The user turned system notifications on or off. Off withdraws what
+    /// is still shown.
+    pub(crate) fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        if !enabled {
+            self.withdraw_posted();
+        }
+    }
+
+    fn withdraw_posted(&mut self) {
+        let posted = std::mem::take(&mut self.posted);
+        if let Some(notifier) = &self.notifier {
+            for topic in posted {
+                // A notifier that went away has nothing left to withdraw.
+                let _ = notifier.withdraw(topic);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "system_notices_tests.rs"]
+mod tests;

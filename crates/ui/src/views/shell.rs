@@ -210,6 +210,11 @@ impl Shell {
         // What code off the UI thread posts, and the channels that drop,
         // as the composition root wired them (ADR-0206).
         let notifications = cx.new(Notifications::from_services);
+        // Background events are told to the system too while the window
+        // is not in front (ADR-0247).
+        notifications.update(cx, |notifications, cx| {
+            notifications.follow_window(window, cx);
+        });
         // The notifications' buttons sit outside Production, which would
         // otherwise take the focus back from them.
         let stops: Vec<_> = notifications.read(cx).focus_stops().collect();

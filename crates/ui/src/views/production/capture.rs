@@ -19,6 +19,7 @@ use gpui::{Context, SharedString};
 use super::controls::{Capture, OutputControls, RecordFollowUp, SAVED_MISSING};
 use super::ProductionView;
 use crate::native::notifications::{self, Notification, NotificationTone};
+use crate::native::BackgroundEvent;
 use crate::services::UiServices;
 
 /// How long the status line keeps what a save said.
@@ -131,7 +132,8 @@ pub(super) fn notification_of(
     }
     Some(match result {
         Ok(path) => Notification::new(NotificationTone::Done, capture.saved(path))
-            .with_body("It is in the recordings folder."),
+            .with_body("It is in the recordings folder.")
+            .told_outside(BackgroundEvent::ReplaySaved),
         Err(reason) => Notification::new(NotificationTone::Failure, capture.failed(reason))
             .with_details(reason.clone()),
     })
@@ -342,6 +344,9 @@ mod tests {
             "no folder path"
         );
         assert_eq!(saved.details, None);
+        // Told outside the window in the event's own words, which name no
+        // file (ADR-0247).
+        assert_eq!(saved.outside, Some(BackgroundEvent::ReplaySaved));
 
         let reason = "The replay buffer holds nothing to save yet.".to_owned();
         let failed = notification_of(Capture::Replay, &Err(reason.clone())).unwrap();
@@ -351,6 +356,7 @@ mod tests {
             "Could not save the replay: The replay buffer holds nothing to save yet."
         );
         assert_eq!(failed.details, Some(reason));
+        assert_eq!(failed.outside, None);
 
         assert_eq!(
             notification_of(Capture::Screenshot, &Ok(clip("Shot.png"))),

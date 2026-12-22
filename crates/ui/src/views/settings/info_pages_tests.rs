@@ -283,3 +283,40 @@ fn the_general_page_switch_saves_the_update_check_at_startup() {
         assert_eq!(view.category(), SettingsCategory::General);
     });
 }
+
+#[test]
+fn the_general_page_switch_turns_system_notifications_off_and_saves_it() {
+    use crate::native::notifications::Notifications;
+
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let services = UiServices {
+        preferences: Arc::clone(&preferences) as Arc<dyn PreferencesStore>,
+        ..UiServices::in_memory()
+    };
+    let (view, mut cx) = settings(services, SettingsCategory::General);
+    // The window's notifications, as the shell makes them.
+    let notifications = cx.update(|_, cx| cx.new(Notifications::from_services));
+    cx.update(Window::simulate_next_frame);
+    assert!(preferences.system_notifications().expect("readable"));
+    let switch = view.update(&mut cx, |view, cx| {
+        view.focus.get("system-notices-switch", 0, cx)
+    });
+    cx.update(|window, cx| window.focus(&switch, cx));
+    cx.run_until_parked();
+    let keystroke = gpui::Keystroke::parse("space").expect("a key name");
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    cx.run_until_parked();
+    assert!(!preferences.system_notifications().expect("readable"));
+    // The in-memory services have no notifier: off, and not available.
+    assert_eq!(
+        notifications.read_with(&cx, |n, _| n.system_notices()),
+        (false, false)
+    );
+    let unseen = notifications.read_with(&cx, |n, _| n.centre().unseen());
+    assert_eq!(unseen, 0, "saved: nothing to say");
+}

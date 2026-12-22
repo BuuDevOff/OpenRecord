@@ -25,6 +25,7 @@ use openrecord_application::ports::chat::{LocalClock, UnknownLocalClock};
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
 use openrecord_application::ports::live::GoLive;
+use openrecord_application::ports::notifications::SystemNotifier;
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::recorder::Recorder;
@@ -425,6 +426,12 @@ pub struct UiServices {
     /// toasts and notification centre, such as the automatic remux's
     /// result (ADR-0206). `None`: only the views post.
     pub notifications: Option<Arc<NotificationInbox>>,
+    /// Where background events (a replay saved, a remux finished, a
+    /// channel that dropped, a recording stopped for low disk space) are
+    /// told outside the window while it is not in front (ADR-0247), such
+    /// as `openrecord_platform::SystemToasts` when Windows knows the
+    /// app's id. `None`: they show in the window only.
+    pub system_notifier: Option<Arc<dyn SystemNotifier>>,
     /// Chat Global (ADR-0232): the history, filters and outgoing targets
     /// the chat panel shows, and the chats joined through providers. The
     /// in-memory services join none.
@@ -500,6 +507,7 @@ impl UiServices {
             audio_devices: Arc::new(NoAudioDeviceSettings),
             media: MediaServices::none(),
             notifications: None,
+            system_notifier: None,
             chat: Arc::new(ChatService::default()),
             local_clock: Arc::new(UnknownLocalClock),
             output_encoder: None,

@@ -113,14 +113,20 @@ fn the_inbox_hands_over_what_other_threads_posted_and_stays_bounded() {
     std::thread::spawn(move || poster.post(note("Remux finished")))
         .join()
         .unwrap();
-    assert_eq!(inbox.take(), [note("Remux finished")]);
+    assert_eq!(
+        inbox.take(),
+        [Waiting::Notification(note("Remux finished"))]
+    );
     assert_eq!(inbox.take(), []);
     for n in 0..CAPACITY + 3 {
         inbox.post(note(&format!("n{n}")));
     }
     let taken = inbox.take();
     assert_eq!(taken.len(), CAPACITY);
-    assert_eq!(taken[0].title, "n3", "the oldest went first");
+    assert!(
+        matches!(&taken[0], Waiting::Notification(first) if first.title == "n3"),
+        "the oldest went first"
+    );
 }
 
 /// A window holding the notifications layer alone, as the shell does.

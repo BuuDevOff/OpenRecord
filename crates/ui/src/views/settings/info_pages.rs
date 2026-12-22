@@ -1,8 +1,9 @@
 //! The General, Advanced and Privacy pages (TASK.md 11.7).
 //!
 //! General holds the one startup setting a port saves, the look for a
-//! newer version (the same preference as the Updates page), and says what
-//! else happens at startup. Advanced and Privacy show no control: no port
+//! newer version (the same preference as the Updates page), says what
+//! else happens at startup, and holds the switch of system notifications
+//! (ADR-0247). Advanced and Privacy show no control: no port
 //! saves a thread count, a GPU choice, a log level or a retention period,
 //! and Open Record has no telemetry to turn off. Each says what is true
 //! of this build, following the adapters the composition root wired
@@ -10,16 +11,23 @@
 //! them true when the features land. The statements are catalog keys
 //! (ADR-0118), said in the language of the frame that draws them.
 
-use gpui::{div, prelude::*, AnyElement, App, Context, FontWeight};
+use std::sync::Arc;
+
+use gpui::{div, prelude::*, AnyElement, App, Context, Div, FontWeight, Role, Toggled};
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::ports::startup_recovery::RecoveryStatus;
 
 use super::page::{column, fact_list, page_header, said};
 use super::{SettingsCategory, SettingsView};
-use crate::components::{glass_panel, section_header};
+use crate::components::{glass_panel, section_header, toggle};
 use crate::locale::{self, fill, text, Key};
+use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::services::{Persistence, ScenePersistence, UiServices};
 use crate::theme::Palette;
+use crate::tokens::{font_size, px, spacing};
+
+/// Corner radius of a switch, for its focus ring.
+const SWITCH_RADIUS: f32 = 11.0;
 
 /// What the pages are told about the adapters the composition root
 /// wired, so that they say only what is true of them.
@@ -290,6 +298,9 @@ impl SettingsView {
             ))
             .child(self.language_section(palette, cx))
             .child(startup);
+        if let Some(services) = &services {
+            page = page.child(self.notifications_section(services, palette, cx));
+        }
         if let Some(version) = version {
             page = page.child(
                 glass_panel(palette)
@@ -302,6 +313,107 @@ impl SettingsView {
             );
         }
         page.into_any_element()
+    }
+
+    /// The Notifications section of the General page (ADR-0247): the
+    /// switch that lets background events reach the system while the
+    /// window is not in front. It acts at once on the window's
+    /// notifications and is saved on the background executor; a save
+    /// that fails is said in a notification.
+    fn notifications_section(
+        &mut self,
+        services: &UiServices,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let language = locale::language(cx);
+        let (available, on) = notifications::system_notices(cx).unwrap_or_else(|| {
+            (
+                services.system_notifier.is_some(),
+                services.preferences.system_notifications().unwrap_or(true),
+            )
+        });
+        let focus = self.focus.get("system-notices-switch", 0, cx);
+        let store = Arc::clone(&services.preferences);
+        let switch = self
+            .focusable(
+                toggle("system-notices", on, palette)
+                    .role(Role::Switch)
+                    .aria_label(text(Key::GeneralSystemNoticesName, language))
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False }),
+                &focus,
+                SWITCH_RADIUS,
+                palette,
+            )
+            .on_click(cx.listener(move |_, _, _, cx| {
+                let next = !on;
+                notifications::set_system_notices(next, cx);
+                cx.notify();
+                let store = Arc::clone(&store);
+                cx.spawn(async move |this, cx| {
+                    let saved = cx
+                        .background_executor()
+                        .spawn(async move { store.save_system_notifications(next) })
+                        .await;
+                    let _ = this.update(cx, |_, cx| {
+                        if let Err(error) = saved {
+                            let reason = error.to_string();
+                            let said = fill(
+                                Key::GeneralSystemNoticesNotSaved,
+                                locale::language(cx),
+                                &[("reason", &reason)],
+                            );
+                            notifications::post(
+                                Notification::new(NotificationTone::Failure, said)
+                                    .with_details(reason),
+                                cx,
+                            );
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }));
+        let help = if available {
+            Key::GeneralSystemNoticesHelp
+        } else {
+            Key::GeneralSystemNoticesUnavailable
+        };
+        glass_panel(palette)
+            .child(section_header(
+                text(Key::GeneralNotifications, language),
+                None,
+                palette,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(spacing::L))
+                    .py(px(spacing::XS))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(text(Key::GeneralSystemNotices, language)),
+                            )
+                            .child(
+                                div()
+                                    .id("system-notices-help")
+                                    .text_size(px(font_size::CAPTION))
+                                    .text_color(palette.text_faint)
+                                    .child(text(help, language)),
+                            ),
+                    )
+                    .child(switch),
+            )
     }
 }
 

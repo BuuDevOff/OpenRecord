@@ -20,6 +20,7 @@ use openrecord_application::ports::streaming::{
 use openrecord_domain::ids::DestinationId;
 
 use super::notifications::{Notification, NotificationTone, Notifications};
+use super::system_notices::BackgroundEvent;
 use crate::locale::{self, fill, text, Key, Language};
 
 /// How often the statuses are read.
@@ -121,6 +122,7 @@ pub(crate) fn drop_notification(drop: Drop, count: usize, language: Language) ->
     Notification::new(tone, title)
         .with_body(text(body, language))
         .with_details(reason.message())
+        .told_outside(BackgroundEvent::ChannelDropped)
 }
 
 /// The notifications, in `language`, for the drops between `before` and
@@ -291,6 +293,7 @@ mod tests {
             "2 chaînes ont décroché\u{a0}: la connexion a été perdue."
         );
         assert_eq!(note.details.as_deref(), Some(lost.message()));
+        assert_eq!(note.outside, Some(BackgroundEvent::ChannelDropped));
     }
 
     #[test]

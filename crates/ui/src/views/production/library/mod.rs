@@ -60,6 +60,7 @@ use crate::components::{focus_ring, ghost_button, tooltip};
 use crate::locale::{fill, text, Key, Language};
 use crate::native::clipboard::copy_text;
 use crate::native::notifications::{self, Notification, NotificationTone};
+use crate::native::BackgroundEvent;
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, line_height, px, radius, spacing};
@@ -86,7 +87,8 @@ fn conversion_said(
                 name: name_of(&remuxed.output),
             };
             let notification = Notification::new(NotificationTone::Done, outcome.say(language))
-                .with_body(text(Key::LibraryConvertedBody, language));
+                .with_body(text(Key::LibraryConvertedBody, language))
+                .told_outside(BackgroundEvent::RemuxFinished);
             (outcome, Some(notification))
         }
         Err(RemuxFailure::Remux(RemuxError::Cancelled)) => (Outcome::Cancelled, None),

@@ -15,6 +15,10 @@
 //! [`NotificationInbox`], which the centre empties every
 //! [`INBOX_PERIOD`]. [`Centre`] is pure, so its rules are tested without
 //! a window. Nothing here logs what a notification says.
+//!
+//! A notification of a [`BackgroundEvent`] is told outside the window
+//! too while the window is not in front ([`super::system_notices`],
+//! ADR-0247).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -28,7 +32,9 @@ use gpui::{
 use openrecord_application::ports::streaming::StreamStatusPort;
 
 use super::clipboard::copy_text;
+use super::system_notices::{BackgroundEvent, Outside, Told};
 use crate::components::{button, focus_ring, glass_panel, icon, icon_button, ButtonKind, IconName};
+use crate::locale;
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px, radius, spacing};
@@ -88,6 +94,9 @@ pub struct Notification {
     /// Text Copy details puts on the clipboard, such as an error's whole
     /// message; no button without it.
     pub details: Option<String>,
+    /// The background event it tells, which the system is told of too
+    /// while the window is not in front; none for the others.
+    pub outside: Option<BackgroundEvent>,
 }
 
 impl Notification {
@@ -98,6 +107,7 @@ impl Notification {
             body: None,
             tone,
             details: None,
+            outside: None,
         }
     }
 
@@ -106,6 +116,17 @@ impl Notification {
     pub fn with_body(self, body: impl Into<SharedString>) -> Self {
         Self {
             body: Some(body.into()),
+            ..self
+        }
+    }
+
+    /// Telling `event`, so that the system is told of it too while the
+    /// window is not in front, in the event's own words
+    /// ([`BackgroundEvent::notice`]), never in this notification's.
+    #[must_use]
+    pub fn told_outside(self, event: BackgroundEvent) -> Self {
+        Self {
+            outside: Some(event),
             ..self
         }
     }
@@ -247,23 +268,44 @@ impl Centre {
 /// on the UI thread. Cheap to share.
 #[derive(Debug, Default)]
 pub struct NotificationInbox {
-    waiting: Mutex<Vec<Notification>>,
+    waiting: Mutex<Vec<Waiting>>,
+}
+
+/// What waits in the inbox.
+#[derive(Debug, PartialEq, Eq)]
+enum Waiting {
+    /// A notification, as posted.
+    Notification(Notification),
+    /// An event, said in the window's language when it is taken.
+    Event(BackgroundEvent),
 }
 
 impl NotificationInbox {
     /// Post `notification`; the window shows it within [`INBOX_PERIOD`].
     /// Never blocks on the UI.
     pub fn post(&self, notification: Notification) {
-        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        self.push(Waiting::Notification(notification));
+    }
+
+    /// Post `event`, such as a recording the disk space guard stopped:
+    /// the window shows it in its language within [`INBOX_PERIOD`], and
+    /// tells the system too while it is not in front (ADR-0247). Never
+    /// blocks on the UI.
+    pub fn post_event(&self, event: BackgroundEvent) {
+        self.push(Waiting::Event(event));
+    }
+
+    fn push(&self, waiting: Waiting) {
+        let mut queue = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         // Bounded like the centre: a flood never grows memory.
-        if waiting.len() >= CAPACITY {
-            waiting.remove(0);
+        if queue.len() >= CAPACITY {
+            queue.remove(0);
         }
-        waiting.push(notification);
+        queue.push(waiting);
     }
 
     /// Everything posted since the last call, oldest first.
-    fn take(&self) -> Vec<Notification> {
+    fn take(&self) -> Vec<Waiting> {
         std::mem::take(&mut *self.waiting.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
@@ -273,6 +315,8 @@ impl NotificationInbox {
 pub(crate) struct Notifications {
     centre: Centre,
     open: bool,
+    /// The system notifications of background events (ADR-0247).
+    outside: Outside,
     /// Redraws when the next toast goes.
     expiry: Option<Task<()>>,
     /// Empties the inbox now and then.
@@ -320,7 +364,12 @@ impl Notifications {
                     continue;
                 }
                 let alive = this.update(cx, |notifications, cx| {
-                    for notification in waiting {
+                    let language = locale::language(cx);
+                    for waiting in waiting {
+                        let notification = match waiting {
+                            Waiting::Notification(notification) => notification,
+                            Waiting::Event(event) => event.notification(language),
+                        };
                         notifications.add(notification, cx);
                     }
                 });
@@ -337,6 +386,7 @@ impl Notifications {
         Self {
             centre: Centre::default(),
             open: false,
+            outside: Outside::default(),
             expiry: None,
             _inbox: poll,
             stream_watch: None,
@@ -349,17 +399,62 @@ impl Notifications {
         }
     }
 
-    /// The window's notifications, over the inbox and the stream status
-    /// of the [`UiServices`] the composition root set, when it set them.
+    /// The window's notifications, over the inbox, the stream status and
+    /// the system notifier of the [`UiServices`] the composition root
+    /// set, when it set them, with the user's switch for system
+    /// notifications as saved.
     pub(crate) fn from_services(cx: &mut Context<'_, Self>) -> Self {
         let services = cx.try_global::<UiServices>();
         let inbox = services.and_then(|services| services.notifications.clone());
         let stream = services.map(|services| Arc::clone(&services.stream_status));
+        let outside = services.map(|services| {
+            // Read once, at the window's start; the switch keeps it since.
+            let enabled = services.preferences.system_notifications().unwrap_or(true);
+            Outside::new(services.system_notifier.clone(), enabled)
+        });
         let mut notifications = Self::new(inbox, cx);
+        if let Some(outside) = outside {
+            notifications.outside = outside;
+        }
         if let Some(stream) = stream {
             notifications.watch_stream(stream, cx);
         }
         notifications
+    }
+
+    /// Tell the system of background events through `outside` from now
+    /// on.
+    #[cfg(test)]
+    pub(crate) fn set_outside(&mut self, outside: Outside) {
+        self.outside = outside;
+    }
+
+    /// The window came to the front or went from it.
+    pub(crate) fn set_in_front(&mut self, in_front: bool) {
+        self.outside.set_in_front(in_front);
+    }
+
+    /// Follow whether `window` is in front: what is told to the system
+    /// while it is not is withdrawn from there when it comes back.
+    pub(crate) fn follow_window(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.set_in_front(window.is_window_active());
+        cx.observe_window_activation(window, |notifications, window, _| {
+            notifications.set_in_front(window.is_window_active());
+        })
+        .detach();
+    }
+
+    /// Whether a system notifier stands behind the window, then whether
+    /// the user's switch is on.
+    pub(crate) fn system_notices(&self) -> (bool, bool) {
+        (self.outside.available(), self.outside.enabled())
+    }
+
+    /// Turn system notifications on or off for the rest of the run; the
+    /// caller saves the choice.
+    pub(crate) fn set_system_notices(&mut self, on: bool, cx: &mut Context<'_, Self>) {
+        self.outside.set_enabled(on);
+        cx.notify();
     }
 
     /// Post a notification when a channel of `stream` drops, whichever
@@ -400,8 +495,15 @@ impl Notifications {
         self.open
     }
 
-    /// Show `notification`.
+    /// Show `notification`, and tell the system of its event while the
+    /// window is not in front.
     pub(crate) fn add(&mut self, notification: Notification, cx: &mut Context<'_, Self>) -> u64 {
+        if let Some(event) = notification.outside {
+            let told = self.outside.tell(event, locale::language(cx));
+            if told == Told::Posted {
+                tracing::debug!(topic = event.topic().tag(), "background event told outside");
+            }
+        }
         let id = self
             .centre
             .post(notification, cx.background_executor().now());
@@ -538,6 +640,25 @@ pub(crate) fn post(notification: Notification, cx: &mut App) {
     let entity = handle.0.clone();
     entity.update(cx, |notifications, cx| {
         notifications.add(notification, cx);
+    });
+}
+
+/// Whether the window's notifications can tell the system, then whether
+/// the user's switch is on; `None` before they exist.
+pub(crate) fn system_notices(cx: &App) -> Option<(bool, bool)> {
+    let handle = cx.try_global::<NotificationsHandle>()?;
+    Some(handle.0.read(cx).system_notices())
+}
+
+/// Turn the system notifications of the window's notifications on or
+/// off. Does nothing before they exist.
+pub(crate) fn set_system_notices(on: bool, cx: &mut App) {
+    let Some(handle) = cx.try_global::<NotificationsHandle>() else {
+        return;
+    };
+    let entity = handle.0.clone();
+    entity.update(cx, |notifications, cx| {
+        notifications.set_system_notices(on, cx);
     });
 }
 

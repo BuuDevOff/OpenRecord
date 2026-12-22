@@ -340,6 +340,18 @@ fn a_conversion_is_kept_in_the_notification_centre() {
             .collect()
     });
     assert_eq!(titles, ["Converted to Clip.remuxed.mp4."]);
+    // Told outside the window too, in words that name no file (ADR-0247).
+    let outside: Vec<_> = centre.read_with(&cx, |centre, _| {
+        centre
+            .centre()
+            .all()
+            .map(|posted| posted.notification.outside)
+            .collect()
+    });
+    assert_eq!(
+        outside,
+        [Some(crate::native::BackgroundEvent::RemuxFinished)]
+    );
 }
 
 #[test]
@@ -357,6 +369,7 @@ fn a_cancelled_conversion_is_not_notified_and_a_failed_one_is_with_its_reason() 
     );
     let notification = failed.1.expect("a notification");
     assert_eq!(notification.tone, NotificationTone::Failure);
+    assert_eq!(notification.outside, None, "only a finished remux");
     assert_eq!(notification.title.as_ref(), failed.0.say(Language::English));
     assert_eq!(
         notification.details.as_deref(),
