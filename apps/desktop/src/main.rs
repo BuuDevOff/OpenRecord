@@ -1060,7 +1060,8 @@ fn with_program_preview(mut services: UiServices) -> UiServices {
     // Reconnect in the source tree and the inspector opens the source
     // again in both previews and the program canvases (ADR-0197).
     let reconnects = Arc::new(SourceReconnects::new());
-    let media = preview_media::PreviewMedia::new(&clock, Arc::clone(&reconnects));
+    let media = preview_media::PreviewMedia::new(&clock, Arc::clone(&reconnects))
+        .with_widgets(widgets::Widgets::of(&services));
     services.source_reconnects = Some(reconnects);
     let capture =
         capture.map(|port| Arc::new(SharedCapturePort::new(port)) as Arc<dyn VideoCapturePort>);

@@ -283,6 +283,7 @@ fn a_camera_source_reaches_the_sessions_the_previews_are_given() {
         regions: None,
         reconnects: Arc::new(SourceReconnects::new()),
         devices,
+        widgets: None,
     };
     let preview = media(Some(Arc::clone(&feeds))).apply(cpu_preview(&scenes));
     preview.start(192, 108);

@@ -4,9 +4,9 @@
 //! Every canvas of the app draws the chat and alert widget sources of its
 //! scene from the same two services: the chat the Production panel shows
 //! and the alerts the widgets' menus test. [`Widgets`] carries both from
-//! the composition root to the program Record and Go Live encode, the
-//! canvases beside it and the virtual camera's, so a message or an alert
-//! seen on one is seen on all of them, as in the previews.
+//! the composition root to the two previews, the program Record and Go
+//! Live encode, the canvases beside it and the virtual camera's, so a
+//! message or an alert seen in one is seen in all of them.
 //!
 //! A widget joins no chat and asks a platform for nothing: it draws what
 //! reached those services. Nothing is drawn, and no font folder is read,
@@ -18,14 +18,12 @@ use openrecord_application::services::alerts::AlertService;
 use openrecord_application::services::chat::ChatService;
 #[cfg(windows)]
 use openrecord_application::services::program_canvas::ProgramCanvas;
-#[cfg(windows)]
+use openrecord_application::services::program_preview::ProgramPreviewService;
 use openrecord_compositor::{SystemFontAlertWidget, SystemFontChatWidget};
 use openrecord_ui::UiServices;
 
 /// What the widget sources of every canvas are drawn from.
 #[derive(Clone)]
-// Nothing composes a canvas outside Windows yet.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub struct Widgets {
     /// The chat of the Production panel.
     chat: Arc<ChatService>,
@@ -55,8 +53,21 @@ impl Widgets {
                 Arc::new(SystemFontAlertWidget::new()),
             )
     }
+
+    /// `preview` drawing both kinds of widget, as the canvases do.
+    pub fn on_preview(&self, preview: ProgramPreviewService) -> ProgramPreviewService {
+        preview
+            .with_chat(
+                Arc::clone(&self.chat),
+                Arc::new(SystemFontChatWidget::new()),
+            )
+            .with_alerts(
+                Arc::clone(&self.alerts),
+                Arc::new(SystemFontAlertWidget::new()),
+            )
+    }
 }
 
 #[cfg(test)]
 #[path = "widgets_tests.rs"]
-mod tests;
+pub(crate) mod tests;

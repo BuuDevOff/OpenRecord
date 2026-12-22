@@ -4,7 +4,8 @@
 //! region of a display source captured through the same backend as the
 //! display (ADR-0196), Reconnect on a lost source (ADR-0197), and cameras
 //! and capture cards through the app's shared video device sessions
-//! (ADR-0271).
+//! (ADR-0271). The chat and alert widgets draw the chat and the alerts of
+//! the views (ADR-0331).
 //!
 //! Nothing here opens a file, a device or a capture when built: the
 //! readers and the region port act only once a running preview shows
@@ -19,6 +20,8 @@ use openrecord_application::services::video_devices::VideoDeviceFeeds;
 use openrecord_capture::ImageFolderLister;
 use openrecord_media_core::MediaClock;
 
+use crate::widgets::Widgets;
+
 pub(crate) mod devices;
 
 /// What both previews are given besides their ports.
@@ -31,6 +34,9 @@ pub(crate) struct PreviewMedia {
     /// The app's camera and capture card sessions; `None` where this
     /// build has no camera capture.
     devices: Option<Arc<VideoDeviceFeeds>>,
+    /// What the chat and alert widgets draw; `None`: they are reported
+    /// as not drawn.
+    widgets: Option<Widgets>,
 }
 
 impl PreviewMedia {
@@ -48,13 +54,24 @@ impl PreviewMedia {
             regions,
             reconnects,
             devices: devices::video_device_feeds(),
+            widgets: None,
         }
+    }
+
+    /// The same media, drawing the chat and alert widgets of `widgets`.
+    pub(crate) fn with_widgets(mut self, widgets: Widgets) -> Self {
+        self.widgets = Some(widgets);
+        self
     }
 
     /// `preview` playing video files and slideshow folders, capturing
     /// display regions, showing cameras and capture cards, and reopening
     /// the sources asked for.
     pub(crate) fn apply(&self, preview: ProgramPreviewService) -> ProgramPreviewService {
+        let preview = match &self.widgets {
+            Some(widgets) => widgets.on_preview(preview),
+            None => preview,
+        };
         let preview = with_video_files(preview)
             .with_image_folders(Arc::new(ImageFolderLister::new()))
             .with_reconnects(Arc::clone(&self.reconnects));

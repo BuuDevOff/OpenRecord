@@ -6,22 +6,17 @@
 //! no chat is joined.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
 use openrecord_application::ports::capture::{VideoCaptureConfig, VideoCapturePort};
 use openrecord_application::ports::compositor::{CanvasFormat, SceneComposer};
 use openrecord_application::ports::virtual_camera::CameraFeedFormat;
 use openrecord_application::services::program_canvas::{CanvasConfig, CanvasPorts, ProgramCanvas};
-use openrecord_application::services::scene::SceneService;
 use openrecord_capture::ImageFileLoader;
 use openrecord_compositor::CpuSceneCompositor;
-use openrecord_domain::alert::AlertKindTag;
 use openrecord_domain::canvas::Size;
-use openrecord_domain::chat::{ChatAuthor, ChatMessage, Segment, UnixMillis};
-use openrecord_domain::ids::SourceId;
-use openrecord_domain::platform::PlatformId;
-use openrecord_domain::source::{AlertWidget, ChatWidget, SourceKind};
+use openrecord_domain::source::SourceKind;
 use openrecord_gpu::d3d11::AdapterPreference;
 use openrecord_media_core::{
     ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, VideoFrame,
@@ -30,80 +25,9 @@ use openrecord_ui::UiServices;
 
 use super::super::SceneLinks;
 use super::{camera, with_scene_inputs, DisplayBackend, SceneSource};
+use crate::widgets::tests::{arrive, showing, Shown};
 
 const SIZE: Size = Size::new(320, 180);
-
-/// Which widget the scene of a test shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shown {
-    /// A chat widget.
-    Chat,
-    /// An alert widget.
-    Alert,
-}
-
-impl Shown {
-    const BOTH: [Self; 2] = [Self::Chat, Self::Alert];
-}
-
-/// The platform the messages and test alerts of the tests name.
-const PLATFORM: &str = "twitch";
-
-/// Now, as chat messages and alerts are stamped.
-fn now() -> UnixMillis {
-    let since = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("after 1970");
-    UnixMillis::from_millis(i64::try_from(since.as_millis()).unwrap())
-}
-
-/// The services of the app with an active scene showing one widget of
-/// `size`, white text of `font_px` on black, and its source.
-fn showing(shown: Shown, size: Size, font_px: u32) -> (UiServices, SourceId) {
-    let scenes = Arc::new(SceneService::in_memory());
-    let scene = scenes.add_scene(Some("Widget")).unwrap();
-    scenes.set_active(scene).unwrap();
-    let kind = match shown {
-        Shown::Chat => SourceKind::ChatWidget(ChatWidget {
-            size,
-            font_px,
-            // A badge or a coloured name would light the picture too.
-            badges: false,
-            author_colors: false,
-            ..ChatWidget::default()
-        }),
-        Shown::Alert => SourceKind::AlertWidget(AlertWidget {
-            size,
-            font_px,
-            accent_rgba: 0,
-            ..AlertWidget::default()
-        }),
-    };
-    let (source, _) = scenes.add_source(scene, kind, None).unwrap();
-    let mut services = UiServices::in_memory();
-    services.scenes.service = scenes;
-    (services, source)
-}
-
-/// What the user sees arrive: a message in the chat of `services`, or a
-/// test alert queued from the alert widget's menu.
-fn arrive(services: &UiServices, shown: Shown, source: SourceId) {
-    let platform = PlatformId::new(PLATFORM);
-    match shown {
-        Shown::Chat => {
-            services.chat.receive(ChatMessage::new(
-                platform,
-                now(),
-                ChatAuthor::new("nova"),
-                [Segment::Text("Hello from the chat".to_owned())],
-            ));
-        }
-        Shown::Alert => services
-            .alerts
-            .test(source, AlertKindTag::Raid, platform, now())
-            .expect("a widget being drawn takes a test alert"),
-    }
-}
 
 /// The scenes of `services` as the app hands them to the program and to
 /// the camera.
