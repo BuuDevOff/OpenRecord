@@ -30,14 +30,13 @@ use openrecord_application::ports::preferences::{DiskSpaceLimits, PreferencesSto
 use openrecord_application::ports::program::ProgramPreview;
 use openrecord_application::ports::recorder::RecordingFolder;
 use openrecord_application::ports::startup_recovery::ActiveOutputs;
-use openrecord_application::services::recording_library::RecordingLibraryService;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_application::services::remux::stems::StemExportService;
 use openrecord_application::services::remux::RemuxService;
 use openrecord_application::services::screenshot::ScreenshotService;
 use openrecord_audio_codecs::stems::StemCodecs;
 use openrecord_muxing::{FileRemuxer, FileStemExporter};
-use openrecord_recovery::{journal_path_for, FileRecovery};
+use openrecord_recovery::{journal_path_for, FileRecordingLibrary};
 use openrecord_storage::{FsScreenshotWriter, FsVolumeSpace};
 use openrecord_ui::media::{RecordingFiles, ReplaySaver};
 use openrecord_ui::{MediaServices, UiServices};
@@ -127,10 +126,8 @@ pub fn screenshots(
 
 /// The recordings library, read by a recovery scanner of its own.
 #[must_use]
-pub fn library() -> Arc<RecordingLibraryService> {
-    Arc::new(RecordingLibraryService::new(Arc::new(
-        FileRecovery::default(),
-    )))
+pub fn library() -> Arc<FileRecordingLibrary> {
+    Arc::new(FileRecordingLibrary::default())
 }
 
 /// Remuxes the library asks for, leaving `headroom` bytes free.

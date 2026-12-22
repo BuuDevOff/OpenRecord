@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use openrecord_application::ports::recovery::{
-    display_name, FileFingerprint, Fingerprints, RecoveryError, RecoveryScan, SessionScan,
+    display_name, Content, FileFingerprint, Fingerprints, RecoveryError, RecoveryScan, SessionScan,
     SessionStatus,
 };
 
@@ -354,6 +354,25 @@ pub(crate) fn session_checksums(
         });
     }
     Ok(journal_checksums(limits, &read).to_vec())
+}
+
+/// The length, the modification time and what a finished file holds,
+/// read from its headers as a scan reads a recording, without a journal:
+/// for the repaired copies the scan names but does not read. Each is
+/// `None` when the file cannot be opened or its header read.
+pub(crate) fn probe_file(
+    limits: &WalkLimits,
+    path: &Path,
+) -> (Option<FileFingerprint>, Option<Content>) {
+    let (read, fingerprint) = read_media(path, limits, &[], &[]);
+    let content = match read {
+        MediaRead::Read {
+            walk: WalkOutcome::Walked(walk),
+            ..
+        } => Some(walk.recovered()),
+        _ => None,
+    };
+    (fingerprint, content)
 }
 
 /// Open and walk a recording, keeping the boundaries at `keep` and

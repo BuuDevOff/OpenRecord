@@ -9,7 +9,7 @@ use std::sync::Arc;
 use gpui::{AppContext as _, Entity, Modifiers, VisualTestContext};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::Recorder;
-use openrecord_application::services::recording_library::LibraryState;
+use openrecord_application::ports::recording_library::LibraryState;
 
 use super::model::{
     Allowed, Listing, CONVERT_UNAVAILABLE, DELETE_UNAVAILABLE, STEMS_UNAVAILABLE, UNAVAILABLE,

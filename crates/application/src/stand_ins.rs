@@ -1,4 +1,5 @@
-//! Stand-ins for the ports of ADR-0063 (free space, settings archive),
+//! Stand-ins for the ports of ADR-0063 (free space, settings archive,
+//! recording library), ADR-0228 (recycle bin),
 //! ADR-0064 (plugin host) and ADR-0065 (platform integration).
 //!
 //! The ADRs name them; they are kept apart from [`crate::in_memory`],
@@ -9,6 +10,7 @@
 mod emergency_reserve;
 mod platform;
 mod plugin_host;
+mod recording_library;
 mod settings_archive;
 mod volume_space;
 
@@ -17,5 +19,6 @@ pub use platform::{
     InMemoryGlobalHotkeys, InMemoryKeepAwake, InMemoryNotifier, InMemorySystemPermissions,
 };
 pub use plugin_host::{HostCalls, InMemoryPluginHost};
+pub use recording_library::{InMemoryRecordingLibrary, InMemoryRecycleBin};
 pub use settings_archive::UnavailableSettingsArchive;
 pub use volume_space::InMemoryVolumeSpace;

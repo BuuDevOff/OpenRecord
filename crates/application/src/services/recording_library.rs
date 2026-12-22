@@ -1,305 +1,279 @@
-//! The recording library (`TASK.md` 8.7, ADR-0063): what the recordings
-//! folder holds, with each recording's duration, size and container.
+//! The recording library's use cases (`TASK.md` 8.7, ADR-0063,
+//! ADR-0228): the order and the filter the list is shown in, and the
+//! move of a recording the user deletes to the recycle bin.
 //!
-//! [`RecordingLibraryService::list`] reads the folder through the
-//! recovery scanner ([`RecoveryPort::scan`], ADR-0025), which walks every
-//! recording's boxes or clusters without decoding and never writes, and
-//! turns its report into one [`LibraryEntry`] per file:
+//! The list itself comes from the [`RecordingLibrary`] port
+//! (`crate::ports::recording_library`), whose adapter reads the folder.
+//! [`arrange`] sorts and filters what it answered without reading the
+//! disk again. [`RecordingTrash`] refuses a file being recorded and hands
+//! the recording, with the files only it uses (its recovery journal, its
+//! dismissal marker), to the [`RecycleBin`] port in one operation. Paths
+//! reach the user's screen, never the logs.
 //!
-//! - every recording Open Record can read, finished or not, with what
-//!   the scan found in it;
-//! - each repaired copy next to a recording (`<stem>.recovered.<ext>`),
-//!   which the scan names but does not read: no duration;
-//! - not the files the scan does not take for recordings, nor journals
-//!   whose recording is gone.
+//! The library's types live with the port; they are named here too, where
+//! they were first defined.
 //!
-//! The folders are the truth: nothing is cached yet. The `library.json`
-//! index of ADR-0063, which keeps a large library from being read at
-//! every open, is not built. Paths reach the UI, never the logs.
+//! [`RecordingLibrary`]: crate::ports::recording_library::RecordingLibrary
 
-use std::cmp::Reverse;
+use std::cmp::Ordering;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
 
 use thiserror::Error;
 use tracing::{info, warn};
 
-use crate::ports::muxing::Container;
-use crate::ports::recovery::{
-    display_name, Content, RecoveryPort, SessionScan, SessionStatus, TrackKind, UnrecoverableReason,
-};
+pub use crate::ports::recording_library::{Library, LibraryEntry, LibraryError, LibraryState};
+use crate::ports::recycle_bin::{RecycleBin, RecycleError};
+use crate::ports::startup_recovery::ActiveOutputs;
 
-/// Where a file of the library stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LibraryState {
-    /// Finished and whole.
-    Complete,
-    /// Not finished cleanly (a crash, a power cut): a repair can copy
-    /// what it holds to a new file.
-    Interrupted,
-    /// Nothing in it can be read.
-    Unreadable(UnrecoverableReason),
-    /// Being recorded right now; not read.
-    Recording,
-    /// Its journal was written by a newer version of Open Record; left
-    /// alone.
-    NewerVersion,
-    /// A copy a repair made of another recording; not read.
-    RepairedCopy,
+/// The order the library lists its files in. Files whose value is not
+/// known come last; ties go by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LibraryOrder {
+    /// Most recently modified first.
+    #[default]
+    Newest,
+    /// Least recently modified first.
+    Oldest,
+    /// By name, ignoring case.
+    Name,
+    /// Largest file first.
+    Largest,
+    /// Longest recording first.
+    Longest,
 }
 
-/// One file of the library.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LibraryEntry {
-    /// The file. For the user's screen, never for the logs.
-    pub path: PathBuf,
-    /// Its name, as shown.
-    pub name: String,
-    /// The container, from the file's extension and, for MP4, whether
-    /// the scan found fragments; `None` for an extension Open Record
-    /// does not write.
-    pub container: Option<Container>,
-    /// Length in bytes, when the scan opened the file.
-    pub bytes: Option<u64>,
-    /// Last modification time, when the scan opened the file and the
-    /// system reports one.
-    pub modified: Option<SystemTime>,
-    /// Media time it holds: its longest track, less any gap a damaged
-    /// fragment left. `None` when the scan did not read its samples.
-    pub duration: Option<Duration>,
-    /// Video tracks found.
-    pub video_tracks: usize,
-    /// Audio tracks found.
-    pub audio_tracks: usize,
-    /// Codec labels of its tracks, in file order (`av01`, `Opus`…).
-    pub codecs: Vec<String>,
-    /// Where it stands.
-    pub state: LibraryState,
-    /// For a repaired copy, the recording it was made from.
-    pub copy_of: Option<PathBuf>,
-}
+impl LibraryOrder {
+    /// Every order, in the order a control cycles through them.
+    pub const ALL: [Self; 5] = [
+        Self::Newest,
+        Self::Oldest,
+        Self::Name,
+        Self::Largest,
+        Self::Longest,
+    ];
 
-/// The library of one folder.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Library {
-    /// The folder listed.
-    pub folder: PathBuf,
-    /// Newest first; files without a modification time last, by name.
-    pub entries: Vec<LibraryEntry>,
-    /// Subfolders the scan could not read.
-    pub unreadable_folders: usize,
-}
-
-impl Library {
-    /// Bytes of every file whose length is known.
+    /// The order after this one, back to the first after the last.
     #[must_use]
-    pub fn total_bytes(&self) -> u64 {
-        self.entries
+    pub fn next(self) -> Self {
+        let at = Self::ALL
             .iter()
-            .filter_map(|entry| entry.bytes)
-            .fold(0, u64::saturating_add)
+            .position(|order| *order == self)
+            .unwrap_or(0);
+        Self::ALL[(at + 1) % Self::ALL.len()]
+    }
+
+    /// How `a` and `b` compare in this order.
+    #[must_use]
+    pub fn compare(self, a: &LibraryEntry, b: &LibraryEntry) -> Ordering {
+        let first = match self {
+            Self::Newest => known_first(a.modified, b.modified, true),
+            Self::Oldest => known_first(a.modified, b.modified, false),
+            Self::Name => Ordering::Equal,
+            Self::Largest => known_first(a.bytes, b.bytes, true),
+            Self::Longest => known_first(a.duration, b.duration, true),
+        };
+        first
+            .then_with(|| by_name(&a.name, &b.name))
+            .then_with(|| a.path.cmp(&b.path))
     }
 }
 
-/// Why the library could not be listed. The sentence is for the user's
-/// screen; it may hold the folder's name, never for the logs.
+/// Which files the library shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LibraryFilter {
+    /// Every file.
+    #[default]
+    All,
+    /// Finished recordings.
+    Finished,
+    /// Copies a repair made.
+    RepairedCopies,
+    /// Recordings that need a look: interrupted, unreadable or written by
+    /// a newer version.
+    NeedsAttention,
+    /// Files being recorded now.
+    InProgress,
+}
+
+impl LibraryFilter {
+    /// Every filter, in the order a control cycles through them.
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Finished,
+        Self::RepairedCopies,
+        Self::NeedsAttention,
+        Self::InProgress,
+    ];
+
+    /// The filter after this one, back to the first after the last.
+    #[must_use]
+    pub fn next(self) -> Self {
+        let at = Self::ALL
+            .iter()
+            .position(|filter| *filter == self)
+            .unwrap_or(0);
+        Self::ALL[(at + 1) % Self::ALL.len()]
+    }
+
+    /// Whether a file in `state` is shown.
+    #[must_use]
+    pub fn admits(self, state: LibraryState) -> bool {
+        match self {
+            Self::All => true,
+            Self::Finished => state == LibraryState::Complete,
+            Self::RepairedCopies => state == LibraryState::RepairedCopy,
+            Self::NeedsAttention => matches!(
+                state,
+                LibraryState::Interrupted
+                    | LibraryState::Unreadable(_)
+                    | LibraryState::NewerVersion
+            ),
+            Self::InProgress => state == LibraryState::Recording,
+        }
+    }
+}
+
+/// The entries `filter` admits, in `order`. Reads nothing from the disk.
+#[must_use]
+pub fn arrange(
+    entries: &[LibraryEntry],
+    order: LibraryOrder,
+    filter: LibraryFilter,
+) -> Vec<&LibraryEntry> {
+    let mut shown: Vec<&LibraryEntry> = entries
+        .iter()
+        .filter(|entry| filter.admits(entry.state))
+        .collect();
+    shown.sort_by(|a, b| order.compare(a, b));
+    shown
+}
+
+/// `a` before `b` when it is known and `b` is not; both known, by value,
+/// largest first when `descending`.
+fn known_first<T: Ord>(a: Option<T>, b: Option<T>, descending: bool) -> Ordering {
+    match (a, b) {
+        (Some(a), Some(b)) if descending => b.cmp(&a),
+        (Some(a), Some(b)) => a.cmp(&b),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+/// Names compared without regard to case, then as written.
+fn by_name(a: &str, b: &str) -> Ordering {
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .cmp(b.chars().flat_map(char::to_lowercase))
+        .then_with(|| a.cmp(b))
+}
+
+/// Why a recording was not moved to the recycle bin. The sentences are
+/// for the user's screen and name no file.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum LibraryError {
-    /// The scan failed.
-    #[error("The recordings could not be listed: {0}.")]
-    Scan(String),
+pub enum TrashFailure {
+    /// The file is being recorded.
+    #[error("This recording is still being written.")]
+    StillRecording,
+    /// The recycle bin did not take it.
+    #[error(transparent)]
+    Bin(#[from] RecycleError),
 }
 
-/// Lists the recordings of a folder.
-pub struct RecordingLibraryService {
-    recovery: Arc<dyn RecoveryPort>,
+/// Moves a recording the user chose to delete from the library to the
+/// recycle bin, with the files only it uses.
+pub struct RecordingTrash {
+    bin: Arc<dyn RecycleBin>,
+    in_progress: Arc<dyn ActiveOutputs>,
+    companions: Vec<String>,
 }
 
-impl std::fmt::Debug for RecordingLibraryService {
+impl std::fmt::Debug for RecordingTrash {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RecordingLibraryService")
+        f.debug_struct("RecordingTrash")
+            .field("companions", &self.companions)
             .finish_non_exhaustive()
     }
 }
 
-impl RecordingLibraryService {
-    /// Lists folders with `recovery`'s scanner.
+impl RecordingTrash {
+    /// Moves recordings to `bin`, never one `in_progress` lists.
     #[must_use]
-    pub fn new(recovery: Arc<dyn RecoveryPort>) -> Self {
-        Self { recovery }
+    pub fn new(bin: Arc<dyn RecycleBin>, in_progress: Arc<dyn ActiveOutputs>) -> Self {
+        Self {
+            bin,
+            in_progress,
+            companions: Vec::new(),
+        }
     }
 
-    /// The recordings of `folder` and of its subfolders, down to the
-    /// scanner's depth limit. The files of `in_progress` are being
-    /// recorded: listed, not read. Reads the disk and never writes:
-    /// call it from a background executor.
+    /// Moves with each recording the files named after it with one of
+    /// `extensions` added (`orjournal` takes `clip.mp4.orjournal` with
+    /// `clip.mp4`).
+    #[must_use]
+    pub fn with_companions(mut self, extensions: &[&str]) -> Self {
+        self.companions = extensions
+            .iter()
+            .map(|extension| (*extension).to_owned())
+            .collect();
+        self
+    }
+
+    /// The system's name when it has no recycle bin Open Record can
+    /// reach: the library then offers no Delete.
+    #[must_use]
+    pub fn unsupported_on(&self) -> Option<&'static str> {
+        self.bin.unsupported_on()
+    }
+
+    /// The files moved with `recording`: itself first, then each
+    /// companion, whether it is there or not (the recycle bin skips the
+    /// missing ones).
+    #[must_use]
+    pub fn files_of(&self, recording: &Path) -> Vec<PathBuf> {
+        let name = recording
+            .file_name()
+            .map_or_else(OsString::new, OsString::from);
+        let mut files = vec![recording.to_path_buf()];
+        files.extend(self.companions.iter().map(|extension| {
+            let mut companion = name.clone();
+            companion.push(".");
+            companion.push(extension);
+            recording.with_file_name(companion)
+        }));
+        files
+    }
+
+    /// Move `recording` and its companions to the recycle bin in one
+    /// operation. Blocks until the system answers: call it from a
+    /// background thread.
     ///
     /// # Errors
     ///
-    /// When the folder cannot be read.
-    pub fn list(&self, folder: &Path, in_progress: &[PathBuf]) -> Result<Library, LibraryError> {
-        let scan = self.recovery.scan(folder, in_progress).map_err(|error| {
-            warn!("the recordings folder could not be listed");
-            LibraryError::Scan(error.to_string())
-        })?;
-        let mut entries = Vec::new();
-        for session in &scan.sessions {
-            if let Some(entry) = recording_entry(session) {
-                entries.push(entry);
-            }
-            entries.extend(session.outputs.iter().map(|copy| copy_entry(copy, session)));
+    /// [`TrashFailure::StillRecording`] for a file being written; the
+    /// recycle bin's refusal otherwise.
+    pub fn recycle(&self, recording: &Path) -> Result<(), TrashFailure> {
+        let files = self.files_of(recording);
+        let writing = self.in_progress.in_progress().files;
+        if files.iter().any(|file| writing.contains(file)) {
+            warn!("a recording being written was not moved to the recycle bin");
+            return Err(TrashFailure::StillRecording);
         }
-        entries.sort_by(|a, b| {
-            (Reverse(a.modified), &a.name, &a.path).cmp(&(Reverse(b.modified), &b.name, &b.path))
-        });
-        info!(
-            entries = entries.len(),
-            unreadable_folders = scan.unreadable_folders.len(),
-            "recordings listed"
-        );
-        Ok(Library {
-            folder: folder.to_path_buf(),
-            entries,
-            unreadable_folders: scan.unreadable_folders.len(),
-        })
+        match self.bin.recycle(&files) {
+            Ok(()) => {
+                info!("a recording was moved to the recycle bin");
+                Ok(())
+            }
+            Err(error) => {
+                warn!(?error, "a recording was not moved to the recycle bin");
+                Err(error.into())
+            }
+        }
     }
-}
-
-/// The entry of a scanned recording, or `None` when it is not one to
-/// list: a file the scan does not take for a recording, a journal
-/// without its file.
-fn recording_entry(session: &SessionScan) -> Option<LibraryEntry> {
-    let state = match session.status {
-        SessionStatus::NotARecording
-        | SessionStatus::Unrecoverable(UnrecoverableReason::MediaMissing) => return None,
-        SessionStatus::Clean => LibraryState::Complete,
-        SessionStatus::Whole | SessionStatus::Recoverable => LibraryState::Interrupted,
-        SessionStatus::Unrecoverable(reason) => LibraryState::Unreadable(reason),
-        SessionStatus::InProgress => LibraryState::Recording,
-        SessionStatus::NewerVersion { .. } => LibraryState::NewerVersion,
-    };
-    let content = session.recoverable.as_ref();
-    let media = session.fingerprints.media;
-    let count = |kind: TrackKind| {
-        content.map_or(0, |content| {
-            content
-                .tracks
-                .iter()
-                .filter(|track| track.kind == kind)
-                .count()
-        })
-    };
-    Some(LibraryEntry {
-        path: session.media.clone(),
-        name: session.media_name(),
-        container: container_of(&session.media, content),
-        bytes: media.map(|media| media.len),
-        modified: media.and_then(|media| media.modified),
-        duration: content.map(Content::held),
-        video_tracks: count(TrackKind::Video),
-        audio_tracks: count(TrackKind::Audio),
-        codecs: content.map_or_else(Vec::new, |content| {
-            content
-                .tracks
-                .iter()
-                .map(|track| track.codec.clone())
-                .collect()
-        }),
-        state,
-        copy_of: None,
-    })
-}
-
-/// The entry of a repaired copy: named by the scan, not read.
-fn copy_entry(copy: &Path, session: &SessionScan) -> LibraryEntry {
-    LibraryEntry {
-        path: copy.to_path_buf(),
-        name: display_name(copy),
-        container: container_of(copy, None),
-        bytes: None,
-        modified: None,
-        duration: None,
-        video_tracks: 0,
-        audio_tracks: 0,
-        codecs: Vec::new(),
-        state: LibraryState::RepairedCopy,
-        copy_of: Some(session.media.clone()),
-    }
-}
-
-/// The container of `path`: its extension, and for MP4 whether the scan
-/// found fragments (a copy, not read, counts as fragmented: repairs copy
-/// fragmented recordings).
-fn container_of(path: &Path, content: Option<&Content>) -> Option<Container> {
-    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    Some(match extension.as_str() {
-        "mp4" => match content {
-            Some(content) if content.fragments == 0 => Container::Mp4,
-            _ => Container::FMp4,
-        },
-        "mkv" => Container::Mkv,
-        "webm" => Container::WebM,
-        "mov" => Container::Mov,
-        _ => return None,
-    })
 }
 
 #[cfg(test)]
-mod tests {
-    //! The scan's report, turned into entries, is tested on real files
-    //! with the real scanner in `crates/recovery/tests/library.rs`.
-
-    use super::*;
-
-    #[test]
-    fn the_container_follows_the_extension_and_the_fragments() {
-        let fragments = |fragments| Content {
-            fragments,
-            ..Content::default()
-        };
-        assert_eq!(container_of(Path::new("x.avi"), None), None);
-        assert_eq!(container_of(Path::new("noext"), None), None);
-        assert_eq!(
-            container_of(Path::new("x.Mp4"), None),
-            Some(Container::FMp4)
-        );
-        assert_eq!(
-            container_of(Path::new("x.mp4"), Some(&fragments(3))),
-            Some(Container::FMp4)
-        );
-        assert_eq!(
-            container_of(Path::new("x.mp4"), Some(&fragments(0))),
-            Some(Container::Mp4)
-        );
-        assert_eq!(container_of(Path::new("x.MKV"), None), Some(Container::Mkv));
-        assert_eq!(
-            container_of(Path::new("x.webm"), None),
-            Some(Container::WebM)
-        );
-        assert_eq!(container_of(Path::new("x.mov"), None), Some(Container::Mov));
-    }
-
-    #[test]
-    fn the_total_counts_only_known_lengths() {
-        let entry = |bytes| LibraryEntry {
-            path: PathBuf::from("a.mp4"),
-            name: "a.mp4".into(),
-            container: None,
-            bytes,
-            modified: None,
-            duration: None,
-            video_tracks: 0,
-            audio_tracks: 0,
-            codecs: Vec::new(),
-            state: LibraryState::RepairedCopy,
-            copy_of: None,
-        };
-        let library = Library {
-            folder: PathBuf::new(),
-            entries: vec![entry(Some(5)), entry(None), entry(Some(u64::MAX))],
-            unreadable_folders: 0,
-        };
-        assert_eq!(library.total_bytes(), u64::MAX);
-    }
-}
+#[path = "recording_library/tests.rs"]
+mod tests;

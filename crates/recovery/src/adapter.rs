@@ -86,7 +86,7 @@ impl RecoveryConfig {
         }
     }
 
-    fn walk_limits(&self) -> WalkLimits {
+    pub(crate) fn walk_limits(&self) -> WalkLimits {
         WalkLimits {
             init_box: self.max_init_box,
             fragment_header: self.max_fragment_header,

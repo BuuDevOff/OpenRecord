@@ -37,6 +37,10 @@
 //!   small versioned marker, `<recording>.ordismissed`, binds the choice
 //!   to the recording and its journal as they were, and later scans report
 //!   the recording as dismissed while both stay so.
+//! - The recording library (ADR-0228): [`FileRecordingLibrary`] lists a
+//!   recordings folder through the scanner, with the size, duration,
+//!   tracks and state of each recording and of each repaired copy, whose
+//!   headers it reads the same way.
 //!
 //! The desktop app scans its recordings folder with one [`FileRecovery`]
 //! at startup and shows the report, with a confirmation before any
@@ -60,6 +64,7 @@ mod classify;
 mod dismissal;
 mod ebml;
 mod journal;
+mod library;
 mod matroska;
 mod naming;
 mod progress;
@@ -79,4 +84,5 @@ pub use journal::{
     JournalReadError, JournalState, JournalWriter, RecordingFile, JOURNAL_EXTENSION,
     JOURNAL_VERSION, OLDEST_JOURNAL_VERSION,
 };
+pub use library::FileRecordingLibrary;
 pub use space::{SpaceProbe, SystemSpace};

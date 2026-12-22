@@ -5,11 +5,11 @@
 //!
 //! The views reach them through `UiServices::media`. Each one is
 //! optional: without it the Production tab keeps its control disabled and
-//! says why. The composition root hands over the
-//! application services ([`ScreenshotService`],
-//! [`RecordingLibraryService`], [`RemuxService`], [`StemExportService`]),
-//! which implement the
-//! traits here, or adapters of its own. Every call but the folder opener's
+//! says why. The library lists through the application's
+//! [`RecordingLibrary`] port (ADR-0228). For the rest the composition root
+//! hands over the application services ([`ScreenshotService`],
+//! [`RemuxService`], [`StemExportService`]), which implement the traits
+//! here, or adapters of its own. Every call but the folder opener's
 //! blocks on the disk, so the views make them on the background executor.
 //! Paths reach the screen, never the logs.
 
@@ -19,12 +19,10 @@ use std::sync::Arc;
 use gpui::App;
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::recording_library::RecordingLibrary;
 use openrecord_application::ports::remux::stems::{StemProgress, StemsExported};
 use openrecord_application::ports::remux::Remuxed;
 use openrecord_application::ports::startup_recovery::ActiveOutputs;
-use openrecord_application::services::recording_library::{
-    Library, LibraryError, RecordingLibraryService,
-};
 use openrecord_application::services::remux::stems::{StemExportService, StemFailure};
 use openrecord_application::services::remux::{RemuxFailure, RemuxService};
 use openrecord_application::services::screenshot::{
@@ -58,23 +56,6 @@ pub trait ScreenshotTaker: Send + Sync {
 impl ScreenshotTaker for ScreenshotService {
     fn take(&self) -> Result<Screenshot, ScreenshotError> {
         ScreenshotService::take(self)
-    }
-}
-
-/// Lists the recordings of a folder (ADR-0122).
-pub trait RecordingLister: Send + Sync {
-    /// The recordings of `folder`; the files of `in_progress` are being
-    /// written and are listed without being read. Reads the disk.
-    ///
-    /// # Errors
-    ///
-    /// When the folder cannot be read.
-    fn list(&self, folder: &Path, in_progress: &[PathBuf]) -> Result<Library, LibraryError>;
-}
-
-impl RecordingLister for RecordingLibraryService {
-    fn list(&self, folder: &Path, in_progress: &[PathBuf]) -> Result<Library, LibraryError> {
-        RecordingLibraryService::list(self, folder, in_progress)
     }
 }
 
@@ -190,7 +171,7 @@ pub struct MediaServices {
     /// The Screenshot control's save.
     pub screenshot: Option<Arc<dyn ScreenshotTaker>>,
     /// The recordings library's list.
-    pub library: Option<Arc<dyn RecordingLister>>,
+    pub library: Option<Arc<dyn RecordingLibrary>>,
     /// The files being written, which the library lists without reading.
     /// Without it the library takes the recorder's running file alone.
     pub in_progress: Option<Arc<dyn ActiveOutputs>>,

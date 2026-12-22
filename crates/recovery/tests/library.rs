@@ -8,7 +8,6 @@ mod support;
 
 use std::fs;
 use std::process::Command;
-use std::sync::Arc;
 use std::time::Duration;
 
 use openrecord_application::cancellation::cancellation_pair;
@@ -16,18 +15,18 @@ use openrecord_application::ports::remux::Remuxer;
 use openrecord_muxing::FileRemuxer;
 
 use openrecord_application::ports::muxing::Container;
-use openrecord_application::ports::recovery::UnrecoverableReason;
-use openrecord_application::services::recording_library::{
-    LibraryEntry, LibraryState, RecordingLibraryService,
+use openrecord_application::ports::recording_library::{
+    LibraryEntry, LibraryState, RecordingLibrary,
 };
-use openrecord_recovery::{FileRecovery, RecoveryConfig};
+use openrecord_application::ports::recovery::UnrecoverableReason;
+use openrecord_recovery::{FileRecordingLibrary, FileRecovery, RecoveryConfig};
 use support::{assert_same, fresh_dir, record, record_multitrack, snapshot, End};
 
-fn library() -> RecordingLibraryService {
-    RecordingLibraryService::new(Arc::new(FileRecovery::new(RecoveryConfig {
+fn library() -> FileRecordingLibrary {
+    FileRecordingLibrary::new(FileRecovery::new(RecoveryConfig {
         recent_window: Duration::ZERO,
         ..RecoveryConfig::default()
-    })))
+    }))
 }
 
 fn entry<'a>(entries: &'a [LibraryEntry], name: &str) -> &'a LibraryEntry {
@@ -54,7 +53,8 @@ fn a_folder_of_recordings_lists_each_with_its_duration_size_and_container() {
         long.journal_at(u64::try_from(cut_at).unwrap()),
     )
     .unwrap();
-    // A copy an earlier repair made of it.
+    // A copy an earlier repair made of it, cut short: its length is
+    // listed, nothing else.
     fs::write(dir.join("cut.recovered.mp4"), &long.media[..100]).unwrap();
 
     // Being recorded now.
@@ -115,7 +115,8 @@ fn a_folder_of_recordings_lists_each_with_its_duration_size_and_container() {
     let copy = entry(&listed.entries, "cut.recovered.mp4");
     assert_eq!(copy.state, LibraryState::RepairedCopy);
     assert_eq!(copy.copy_of, Some(dir.join("cut.mp4")));
-    assert_eq!((copy.bytes, copy.duration), (None, None));
+    assert_eq!((copy.bytes, copy.duration), (Some(100), None));
+    assert!(copy.modified.is_some());
 
     let live = entry(&listed.entries, "live.mp4");
     assert_eq!(live.state, LibraryState::Recording);
@@ -130,7 +131,7 @@ fn a_folder_of_recordings_lists_each_with_its_duration_size_and_container() {
 
     assert_eq!(
         listed.total_bytes(),
-        (finished.media.len() + cut_at + 10) as u64
+        (finished.media.len() + cut_at + 10 + 100) as u64
     );
 }
 
@@ -149,6 +150,32 @@ fn recordings_in_subfolders_are_listed_and_a_missing_folder_is_an_error() {
     assert!(error
         .to_string()
         .starts_with("The recordings could not be listed"));
+}
+
+#[test]
+fn a_whole_repaired_copy_is_listed_with_its_duration_tracks_and_source() {
+    let dir = fresh_dir("library-copy");
+    // 60 frames at 30 fps with one audio track, and a whole copy of it a
+    // repair made, which has no journal of its own.
+    let recording = record_multitrack("take.mp4", 60, 15, 1, End::Finalized).recording;
+    recording.write(&dir, "take.mp4");
+    fs::write(dir.join("take.recovered.mp4"), &recording.media).unwrap();
+
+    let before = snapshot(&dir);
+    let listed = library().list(&dir, &[]).unwrap();
+    assert_same(&before, &snapshot(&dir));
+
+    let copy = entry(&listed.entries, "take.recovered.mp4");
+    assert_eq!(copy.state, LibraryState::RepairedCopy);
+    assert_eq!(copy.copy_of, Some(dir.join("take.mp4")));
+    assert_eq!(copy.bytes, Some(recording.media.len() as u64));
+    assert!(copy.modified.is_some());
+    assert_eq!(copy.duration, Some(Duration::from_secs(2)));
+    assert_eq!((copy.video_tracks, copy.audio_tracks), (1, 1));
+    assert_eq!(copy.container, Some(Container::FMp4));
+    let original = entry(&listed.entries, "take.mp4");
+    assert_eq!(original.duration, copy.duration);
+    assert_eq!(original.codecs, copy.codecs);
 }
 
 #[test]

@@ -17,6 +17,9 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus,
 };
+use openrecord_application::ports::recording_library::{
+    Library, LibraryEntry, LibraryError, LibraryState, RecordingLibrary,
+};
 use openrecord_application::ports::recordings_folder::{
     FolderSource, RecordingsFolderError, RecordingsFolderSettings, RecordingsFolderState,
 };
@@ -24,9 +27,6 @@ use openrecord_application::ports::remux::stems::{
     StemError, StemProgress, StemRefusal, StemsExported,
 };
 use openrecord_application::ports::remux::{RemuxError, Remuxed};
-use openrecord_application::services::recording_library::{
-    Library, LibraryEntry, LibraryError, LibraryState,
-};
 use openrecord_application::services::remux::stems::StemFailure;
 use openrecord_application::services::remux::RemuxFailure;
 use openrecord_application::services::screenshot::{Screenshot, ScreenshotError};
@@ -34,8 +34,8 @@ use openrecord_domain::naming::FileNameTemplate;
 
 use super::ProductionView;
 use crate::media::{
-    FolderOpener, MediaServices, RecordingFiles, RecordingLister, RecordingRemuxer,
-    RecordingStemExporter, ReplaySaver, ScreenshotTaker,
+    FolderOpener, MediaServices, RecordingFiles, RecordingRemuxer, RecordingStemExporter,
+    ReplaySaver, ScreenshotTaker,
 };
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
@@ -179,7 +179,7 @@ impl FakeLister {
     }
 }
 
-impl RecordingLister for FakeLister {
+impl RecordingLibrary for FakeLister {
     fn list(&self, folder: &Path, in_progress: &[PathBuf]) -> Result<Library, LibraryError> {
         self.lists
             .lock()
