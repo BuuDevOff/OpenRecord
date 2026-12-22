@@ -27,8 +27,11 @@
 //! tracks and the mix it started with.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
-use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString, Toggled};
+use gpui::{
+    div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString, Task, Toggled,
+};
 use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::services::audio_routing::{
@@ -452,6 +455,10 @@ pub(super) struct AudioEdits {
     saving: bool,
     /// Why the last edit was not applied.
     problem: Option<AudioProblem>,
+    /// Reads the applied routing again after each change of the routing,
+    /// made on this page (its matrix included) or elsewhere; dropping it
+    /// stops following.
+    following: Option<Task<()>>,
 }
 
 impl AudioEdits {
@@ -502,6 +509,37 @@ fn control_row(
 }
 
 impl SettingsView {
+    /// Follow the audio routing's changes for as long as the view lives:
+    /// after each one, read the applied routing again on the background
+    /// executor, so what the page says of its tracks (their layout, what
+    /// stops a recording, the monitoring buses that feed them) follows an
+    /// edit made in the matrix, the mixer or the patchbay, and an undo.
+    fn follow_audio_routing(&mut self, cx: &mut Context<'_, Self>) {
+        if self.audio_edits.following.is_some() {
+            return;
+        }
+        let services = cx.try_global::<UiServices>().cloned();
+        let Ok(routing) = routing_service(services.as_ref(), Language::English) else {
+            return;
+        };
+        let mut watch = routing.watch();
+        self.audio_edits.following = Some(cx.spawn(async move |this, cx| loop {
+            watch.changed().await;
+            let read = Arc::clone(&routing);
+            let document = cx
+                .background_executor()
+                .spawn(async move { read.document() })
+                .await;
+            let shown = this.update(cx, |view, cx| {
+                view.audio_summary.replace(document);
+                cx.notify();
+            });
+            if shown.is_err() {
+                break;
+            }
+        }));
+    }
+
     /// Make `edit` to the audio routing, on the background executor.
     /// Refused while a recording or a stream runs, and while another edit
     /// is being applied.
@@ -558,6 +596,7 @@ impl SettingsView {
             palette,
         );
         let document = routing_service(services.as_ref(), language).map(|_| {
+            self.follow_audio_routing(cx);
             if self.audio_summary.document().is_none() {
                 self.read_audio_routing(cx);
             }

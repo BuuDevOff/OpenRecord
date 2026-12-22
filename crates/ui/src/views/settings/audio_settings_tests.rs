@@ -754,3 +754,42 @@ fn the_layout_choice_edits_the_routing_from_the_keyboard() {
     });
     assert_eq!(routing.recording_issues().len(), 1);
 }
+
+#[test]
+fn the_page_follows_a_leak_and_an_undo_made_elsewhere() {
+    let (view, mut cx, routing, _) = audio_page_with(LiveStatus::Ready { problem: None });
+    let shown_rows = |view: &Entity<SettingsView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            track_rows(view.audio_summary.document().expect("the routing is shown"))
+        })
+    };
+
+    // A monitoring bus wired into Track 3, as the patchbay would.
+    let add = routing
+        .draft()
+        .add_bus_command("Cue", BusKind::Monitor, ChannelLayout::Stereo);
+    routing.edit(&add).expect("the bus is added");
+    let cue = NodeRef::Bus(routing.draft().buses.last().expect("the bus").id);
+    let third = routing.draft().tracks[2].id;
+    let leak = routing
+        .draft()
+        .connect_command(cue, NodeRef::Track(third), TapPoint::PostFader);
+    routing.edit(&leak).expect("the link is added");
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+    assert_eq!(shown_rows(&view, &mut cx)[2].monitors, ["Cue"]);
+
+    // Undone elsewhere, as Ctrl+Z in the matrix does: the page follows.
+    routing.undo().expect("the link is undone");
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+    assert_eq!(shown_rows(&view, &mut cx)[2].monitors, Vec::<String>::new());
+
+    // A layout chosen on the page, then undone elsewhere.
+    press_on(&view, &mut cx, "audio-layout", third.get(), "left");
+    assert_eq!(shown_rows(&view, &mut cx)[2].layout, ChannelLayout::Mono);
+    routing.undo().expect("the layout is undone");
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+    assert_eq!(shown_rows(&view, &mut cx)[2].layout, ChannelLayout::Stereo);
+}
