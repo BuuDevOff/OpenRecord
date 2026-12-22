@@ -271,15 +271,17 @@ fn engine_taps(per_pipeline: usize) -> usize {
     per_pipeline * (MAX_CANVASES + MAX_STREAMS_BESIDE) + 1
 }
 
-/// Encode every AAC mix of `audio` as `wanted` says: its channels, and the
-/// bitrate the encoder takes nearest to its own (ADR-0321). A mix already
-/// in mono stays in mono.
+/// Encode every streamed mix of `audio`, in AAC or in Opus for WHIP
+/// (ADR-0312), as `wanted` says: its channels, and the bitrate the encoder
+/// takes nearest to its own (ADR-0321). A mix already in mono stays in
+/// mono.
 fn encode_as(audio: &mut ProgramAudio, wanted: AudioProfile) {
-    let codec = AudioCodecChoice::AacLc;
     for track in &mut audio.audio.plan.tracks {
-        if !track.streamable() {
-            continue;
-        }
+        let codec = match (track.encoder.codec, track.encoder.channels) {
+            (AudioCodec::Aac, 1 | 2) => AudioCodecChoice::AacLc,
+            (AudioCodec::Opus, 1 | 2) => AudioCodecChoice::Opus,
+            _ => continue,
+        };
         let layout = match (wanted.channels, track.encoder.channels) {
             (AudioChannels::Stereo, 2) => ChannelLayout::Stereo,
             _ => ChannelLayout::Mono,
@@ -1414,6 +1416,12 @@ mod tests {
         };
         assert_eq!(encoders(Some(high)), [(2, 192); 5]);
         assert_eq!(encoders(None), own, "nothing asked for changes nothing");
+        // A mix encoded in Opus for a WHIP destination follows it too.
+        let mut program = audio.program_audio(wait).expect("the program's sound");
+        program.audio.plan.tracks[1].encoder.codec = AudioCodec::Opus;
+        encode_as(&mut program, mono);
+        let opus = program.audio.plan.tracks[1].encoder;
+        assert_eq!((opus.channels, opus.bitrate_kbps), (1, 96));
         assert!(audio.stop());
     }
 
