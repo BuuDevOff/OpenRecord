@@ -4,13 +4,15 @@
 //! whether Open Record looks for a newer version when it starts
 //! (ADR-0036), which the Updates page edits, the folder chosen for
 //! recordings and the pattern their files are named with, which the
-//! Recording page edits, and the virtual camera's
-//! name (ADR-0033), which the Virtual camera page edits. The types are
+//! Recording page edits, the virtual camera's
+//! name (ADR-0033), which the Virtual camera page edits, and the canvas
+//! set (ADR-0130), which the Video page edits. The types are
 //! plain data, so that the storage adapter can validate and version them
 //! without knowing the UI's theme types.
 
 use std::path::{Path, PathBuf};
 
+use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::naming::FileNameTemplate;
 
 use crate::errors::ApplicationError;
@@ -185,6 +187,27 @@ pub trait PreferencesStore: Send + Sync {
         &self,
         limits: Option<DiskSpaceLimits>,
     ) -> Result<(), ApplicationError>;
+
+    /// The canvases of the profile (ADR-0130), or `None` when the user
+    /// kept the standard set ([`CanvasSet::standard`]). A set is valid by
+    /// construction, so an adapter never returns an invalid one.
+    ///
+    /// Added after the other preferences: a store that does not keep
+    /// canvases reads as `None`.
+    fn canvas_set(&self) -> Result<Option<CanvasSet>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `set`, or go back to the standard set with `None`. Saving one
+    /// preference keeps the others.
+    ///
+    /// A store that does not keep canvases refuses, changing nothing.
+    fn save_canvas_set(&self, set: Option<&CanvasSet>) -> Result<(), ApplicationError> {
+        let _ = set;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep canvases",
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -243,6 +266,79 @@ mod tests {
         }
     }
 
+    /// A store written before canvases were kept: only the required
+    /// methods.
+    struct Older;
+
+    impl PreferencesStore for Older {
+        fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError> {
+            Ok(None)
+        }
+        fn save_appearance(&self, _: AppearancePreferences) -> Result<(), ApplicationError> {
+            Ok(())
+        }
+        fn checks_for_updates(&self) -> Result<bool, ApplicationError> {
+            Ok(true)
+        }
+        fn save_checks_for_updates(&self, _: bool) -> Result<(), ApplicationError> {
+            Ok(())
+        }
+        fn recordings_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
+            Ok(None)
+        }
+        fn save_recordings_folder(&self, _: Option<&Path>) -> Result<(), ApplicationError> {
+            Ok(())
+        }
+        fn file_name_template(&self) -> Result<Option<FileNameTemplate>, ApplicationError> {
+            Ok(None)
+        }
+        fn save_file_name_template(
+            &self,
+            _: Option<&FileNameTemplate>,
+        ) -> Result<(), ApplicationError> {
+            Ok(())
+        }
+        fn camera_name(&self) -> Result<Option<CameraName>, ApplicationError> {
+            Ok(None)
+        }
+        fn save_camera_name(&self, _: &CameraName) -> Result<(), ApplicationError> {
+            Ok(())
+        }
+        fn disk_space_limits(&self) -> Result<Option<DiskSpaceLimits>, ApplicationError> {
+            Ok(None)
+        }
+        fn save_disk_space_limits(
+            &self,
+            _: Option<DiskSpaceLimits>,
+        ) -> Result<(), ApplicationError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_store_that_keeps_no_canvases_reads_the_standard_set_and_refuses_a_save() {
+        assert_eq!(Older.canvas_set().unwrap(), None);
+        let refused = Older.save_canvas_set(Some(&CanvasSet::standard()));
+        assert!(
+            matches!(refused, Err(ApplicationError::NotImplemented(_))),
+            "{refused:?}"
+        );
+        assert_eq!(Older.canvas_set().unwrap(), None);
+    }
+
+    #[test]
+    fn the_in_memory_store_keeps_a_canvas_set_until_reset() {
+        use openrecord_domain::canvas::CanvasSetup;
+
+        let store = crate::in_memory::InMemoryPreferencesStore::default();
+        assert_eq!(store.canvas_set().unwrap(), None);
+        let mut set = CanvasSet::standard();
+        set.apply_setup(CanvasSetup::MobileOnly).unwrap();
+        store.save_canvas_set(Some(&set)).unwrap();
+        assert_eq!(store.canvas_set().unwrap(), Some(set));
+        store.save_canvas_set(None).unwrap();
+        assert_eq!(store.canvas_set().unwrap(), None);
+    }
     #[test]
     fn only_an_absolute_recordings_folder_is_kept() {
         let absolute = if cfg!(windows) {

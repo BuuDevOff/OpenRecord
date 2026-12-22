@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use openrecord_domain::audio_routing::{AudioRoutingState, RoutingPreset};
+use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::naming::FileNameTemplate;
 use openrecord_domain::source::CaptureTarget;
@@ -132,9 +133,19 @@ pub struct InMemoryPreferencesStore {
     file_name_template: Mutex<Option<FileNameTemplate>>,
     camera_name: Mutex<Option<CameraName>>,
     disk_space_limits: Mutex<Option<DiskSpaceLimits>>,
+    canvas_set: Mutex<Option<CanvasSet>>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
+    fn canvas_set(&self) -> Result<Option<CanvasSet>, ApplicationError> {
+        Ok(self.canvas_set.lock().map_err(|_| poisoned())?.clone())
+    }
+
+    fn save_canvas_set(&self, set: Option<&CanvasSet>) -> Result<(), ApplicationError> {
+        *self.canvas_set.lock().map_err(|_| poisoned())? = set.cloned();
+        Ok(())
+    }
+
     fn disk_space_limits(&self) -> Result<Option<DiskSpaceLimits>, ApplicationError> {
         Ok(*self.disk_space_limits.lock().map_err(|_| poisoned())?)
     }
