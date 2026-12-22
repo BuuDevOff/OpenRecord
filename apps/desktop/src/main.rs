@@ -866,6 +866,7 @@ fn with_scene_library(mut services: UiServices, dir: &Path) -> UiServices {
 fn with_program_preview(mut services: UiServices) -> UiServices {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let (capture, capture_unavailable) = display_capture(&clock);
+    services = with_display_pictures(services, &clock);
     let capture =
         capture.map(|port| Arc::new(SharedCapturePort::new(port)) as Arc<dyn VideoCapturePort>);
     let ports = |renderer| PreviewPorts {
@@ -915,6 +916,37 @@ fn with_studio(
         }
     }));
     services.with_studio(studio, program, stingers)
+}
+
+/// Where the displays sit and a still picture of each, for the region
+/// picker of a display source (ADR-0196): on Windows through
+/// Windows.Graphics.Capture, or DXGI Desktop Duplication where the system
+/// lacks it (ADR-0140), stamped on `clock`. Nothing is listed or
+/// captured until the picker asks. Elsewhere the picker says why it
+/// cannot place the displays.
+#[cfg(windows)]
+fn with_display_pictures(services: UiServices, clock: &Arc<dyn MediaClock>) -> UiServices {
+    use openrecord_application::services::display_pictures::CaptureDisplayPictures;
+    use openrecord_capture::windows::duplication::DxgiDuplicationPort;
+    use openrecord_capture::windows::WindowsCapturePort;
+    let pictures = if WindowsCapturePort::is_supported() {
+        let port = Arc::new(WindowsCapturePort::new(Arc::clone(clock)));
+        CaptureDisplayPictures::new(Arc::clone(&port) as _, port)
+    } else {
+        let port = Arc::new(DxgiDuplicationPort::new(Arc::clone(clock)));
+        CaptureDisplayPictures::new(Arc::clone(&port) as _, port)
+    };
+    UiServices {
+        display_pictures: Arc::new(pictures),
+        ..services
+    }
+}
+
+/// No display capture outside Windows yet: the picker keeps the reason
+/// of [`UiServices::in_memory`].
+#[cfg(not(windows))]
+fn with_display_pictures(services: UiServices, _clock: &Arc<dyn MediaClock>) -> UiServices {
+    services
 }
 
 /// The cameras and capture cards the source menu lists, with their modes

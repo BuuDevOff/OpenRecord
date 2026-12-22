@@ -104,6 +104,27 @@ fn the_preview_captures_through_the_port_with_the_duplication_fallback() {
     }
 }
 
+/// The region picker places the displays through the capture ports
+/// (ADR-0196) instead of saying it cannot. Placing them lists the
+/// displays; no picture is taken, so no capture is opened.
+#[test]
+fn the_region_picker_places_the_displays_through_the_capture_ports() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let unwired = UiServices::in_memory().display_pictures.arrangement();
+    assert!(unwired.is_err(), "{unwired:?}");
+    let services = with_display_pictures(UiServices::in_memory(), &clock);
+    let placed = services.display_pictures.arrangement();
+    if cfg!(windows) {
+        let placed = placed.expect("the displays are placed");
+        assert!(
+            placed.iter().filter(|display| display.primary).count() <= 1,
+            "at most one primary display"
+        );
+    } else {
+        assert_eq!(placed, unwired);
+    }
+}
+
 /// A folder under the system's temporary directory, removed on drop.
 struct Scratch(std::path::PathBuf);
 
