@@ -5,8 +5,7 @@ Written against `main` as of 2026-12-22. The design is in
 [`docs/architecture/plugins.md`](../architecture/plugins.md),
 [ADR-0064](../adr/0064-plugin-abi-manifest-capabilities-and-isolation.md),
 [ADR-0215](../adr/0215-plugin-host-interface-over-stdio.md) and
-[ADR-0233](../adr/0233-plugin-packages-trust-and-registry.md), all
-proposed.
+[ADR-0233](../adr/0233-plugin-packages-trust-and-registry.md).
 
 **What works and what does not.** A plugin is a separate program that
 speaks protocol 1 on its standard input and output. Open Record checks
@@ -20,6 +19,8 @@ Pictures and texts reach the user's scenes: Production > Add source >
 Plugin shows an installed plugin that holds `video-source`. Sound and
 streams do not yet: the mixer and Go Live offer no plugin, so an audio
 effect or a destination runs and is handed nothing outside the tests.
+The capabilities for scenes, outputs, chat, `audio-source` and
+`video-filter` can be granted, and no message uses them yet.
 How the host works inside the app is in the developer guide's
 [plugins page](../dev/plugins.md).
 

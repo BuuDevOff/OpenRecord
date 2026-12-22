@@ -19,8 +19,8 @@ the manifest file is read, the capability gate),
 [ADR-0215](../adr/0215-plugin-host-interface-over-stdio.md) (the host
 interface of this document) and
 [ADR-0233](../adr/0233-plugin-packages-trust-and-registry.md) (packages,
-the trust store, the registry index, the package host). All are
-proposed. How to write a plugin: [the plugin SDK guide](../guide/plugin-sdk.md).
+the trust store, the registry index, the package host). How to write a
+plugin: [the plugin SDK guide](../guide/plugin-sdk.md).
 
 **Status of this document.** What is built and tested is marked
 *(built)*; everything else is design. The application opens a package
@@ -111,6 +111,15 @@ asked for and nothing more, even when a grant is larger
 | `audio-effect` | elevated | process | `audio_effect` | Process the sound of an audio track |
 | `video-filter` | elevated | process | `video_filter` | Process the video of a source |
 | `stream-output` (manifest format 2) | elevated | process | `stream_output` | Receive your live stream, picture and sound, and send it elsewhere |
+
+Five of the thirteen have something to carry in host API 0.1.1:
+`notify`, `storage`, `video-source`, `audio-effect` and `stream-output`.
+The other eight (`read-scenes`, `switch-scenes`, `read-output-state`,
+`control-outputs`, `read-chat`, `send-chat`, `audio-source` and
+`video-filter`) can be asked for, shown to the user and granted, but
+protocol 1 has no message for them yet, and a component is not linked to
+an interface for them: a plugin that holds one can do nothing with it. A
+message for one is a new host API version (section 4).
 
 Network access is deliberately absent from host API 0.1 (ADR-0064) — for
 a component. A process plugin can open sockets whatever it is granted;
@@ -469,9 +478,10 @@ Built and tested for packages (ADR-0233, `TASK.md` 12.4 and 12.5):
   plugins, registry refresh with revocation, fetch, offline behaviour,
   all in temporary folders;
 - the plugin side of protocol 1 (`sdk.rs`) and four example plugins (a
-  source, an audio effect, a widget, a destination stub) packaged,
-  signed, installed and run by `tests/example_plugins.rs`. No frame,
-  sample or packet reaches the host: protocol 1 has no message for them.
+  source, an audio effect, a widget, a destination) packaged, signed,
+  installed and run by `tests/example_plugins.rs`, which asks the source
+  for pictures, reads the widget's text, has the effect process sound and
+  hands the destination a stream (ADR-0306).
 
 Not built: single-file packages (a zip or tar reader needs the owner's
 approval), a registry of Open Record's own, the shared memory rings, job objects on

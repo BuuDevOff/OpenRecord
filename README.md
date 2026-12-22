@@ -151,7 +151,8 @@ tried" means nobody has done it by hand in the app's window yet.
   application.
 - **Plugins.** Settings > Plugins installs a plugin from its files, signed
   by a publisher you trust, shows what it may do first, and updates, takes
-  back or uninstalls it; it runs as a process of its own.
+  back or uninstalls it; it runs as a process of its own. A plugin's
+  pictures or text can be shown in a scene.
 - **Notifications and shortcuts.** Background events reach Windows'
   notifications while the window is behind, and chosen shortcuts work in the
   background. Tests with fakes; no real notification or global shortcut has
@@ -171,8 +172,8 @@ Code with tests that the app does not use yet:
 
 - a plugin registry of Open Record's own: the Marketplace tab browses one
   the user names, and has nothing to browse without it;
-- pictures and sound from plugins: a plugin that runs can feed none to
-  Open Record.
+- audio effects and destinations made by plugins: the mixer and Go Live
+  offer none.
 
 ### Not there yet
 

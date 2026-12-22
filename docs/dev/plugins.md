@@ -4,8 +4,7 @@ Part of the [developer guide](README.md). How the plugin code is laid
 out and how the app runs plugins. Writing, packaging and signing a
 plugin, with templates, is in the
 [plugin SDK guide](../guide/plugin-sdk.md); the full design is in
-[`docs/architecture/plugins.md`](../architecture/plugins.md). The ADRs,
-all proposed:
+[`docs/architecture/plugins.md`](../architecture/plugins.md). The ADRs:
 [ADR-0064](../adr/0064-plugin-abi-manifest-capabilities-and-isolation.md)
 (capabilities, lifecycle, isolation),
 [ADR-0086](../adr/0086-plugin-manifest-file-and-capability-gate.md)
@@ -67,7 +66,7 @@ The modules of `openrecord-plugins`:
 | `package` | Reads a package folder and checks every file against the manifest; `write_package` makes one |
 | `signature`, `trust` | Ed25519 signatures of manifests and of the registry index; the user's `plugin-trust.json` |
 | `registry` | The registry index, the folder mirror (`FolderRegistry`) and the same folder read file by file (`WebRegistry`) |
-| `compatibility` | Whether a plugin runs on this host: its host API range (`HOST_API_VERSION` is 0.1.0), its entry for this system, its kind |
+| `compatibility` | Whether a plugin runs on this host: its host API range (`HOST_API_VERSION` is 0.1.1), its entry for this system, its kind |
 | `gate`, `quota` | What the host grants, and the limits it checks on a running plugin |
 | `protocol` | The messages of protocol 1 and their framing |
 | `process`, `supervisor`, `lifecycle` | One plugin process: handshake, heartbeats, gated requests, faults, restarts |
@@ -87,7 +86,7 @@ mark or anything after the object is refused, and the plugin is stopped.
 
 | Direction | Message | Fields |
 | --- | --- | --- |
-| host to plugin | `hello` | `protocol` (1), `host_api` (`"0.1.0"`), `plugin_id`, `granted` (capability names) |
+| host to plugin | `hello` | `protocol` (1), `host_api` (`"0.1.1"`), `plugin_id`, `granted` (capability names) |
 | plugin to host | `welcome` | `protocol`, `plugin_id`, `plugin_version` (the manifest's) |
 | host to plugin | `ping` | `seq` |
 | plugin to host | `pong` | `seq` |
