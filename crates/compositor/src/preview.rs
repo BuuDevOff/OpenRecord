@@ -14,14 +14,22 @@
 //! Screen layer over an Additive overflow reads white where the scene
 //! compositors read more. Source filters are not drawn here: the preview
 //! renderer port takes a scene without them (ADR-0127).
+//!
+//! A fade or a wipe (ADR-0195) draws both scenes so, then mixes the two
+//! 8-bit canvases with the weights of the compositor's transition
+//! ([`MixParams`], ADR-0079), rounding once more. A frame whose weight is
+//! 0 or 1 everywhere draws one scene only, byte for byte as `render`.
 
-use openrecord_application::ports::compositor::{CompositorError, Scene};
+use openrecord_application::ports::compositor::{
+    CompositorError, PreviewTransition, PreviewTransitionRenderer, Scene,
+};
 use openrecord_application::ports::program::PreviewRenderer;
 use openrecord_media_core::VideoFrame;
 
 use crate::blend::{blend, LayerBlend};
 use crate::cpu_scene::RgbaImage;
 use crate::scene::{layer_geometry, LayerGeometry};
+use crate::transition::{mix, MixParams, Transition};
 
 /// Source texels per preview pixel from which four taps replace bilinear.
 const SUPERSAMPLE_FROM: f32 = 1.5;
@@ -74,6 +82,62 @@ impl PreviewRenderer for CpuPreviewRenderer {
             }
         }
         Ok(canvas)
+    }
+}
+
+impl PreviewTransitionRenderer for CpuPreviewRenderer {
+    fn render_transition(
+        &self,
+        frame: &PreviewTransition<'_>,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, CompositorError> {
+        let params = preview_mix(frame)?;
+        match params.uniform() {
+            Some(weight) if weight <= 0.0 => {
+                return self.render(frame.from, sources, width, height)
+            }
+            Some(weight) if weight >= 1.0 => return self.render(frame.to, sources, width, height),
+            _ => {}
+        }
+        let mut canvas = self.render(frame.from, sources, width, height)?;
+        let incoming = self.render(frame.to, sources, width, height)?;
+        mix_rows(&mut canvas, &incoming, width, &params);
+        Ok(canvas)
+    }
+}
+
+/// The weights of the incoming scene at each pixel of a preview frame of
+/// a transition: its kind as the compositor draws a studio transition,
+/// its progress from media time, over the canvas as drawn on the preview.
+pub(crate) fn preview_mix(frame: &PreviewTransition<'_>) -> Result<MixParams, CompositorError> {
+    let transition = Transition::from(frame.transition);
+    let progress = transition.progress(frame.start, frame.now)?;
+    MixParams::new(transition.kind, progress, frame.canvas)
+}
+
+/// Mix the BGRA rows `incoming` into `canvas`, both `width` pixels a row,
+/// by the incoming weight of each pixel. Alpha stays opaque.
+fn mix_rows(canvas: &mut [u8], incoming: &[u8], width: u32, params: &MixParams) {
+    let row = width as usize * 4;
+    for (y, (rows, other)) in canvas
+        .chunks_exact_mut(row)
+        .zip(incoming.chunks_exact(row))
+        .enumerate()
+    {
+        let y = centre(u32::try_from(y).unwrap_or(u32::MAX));
+        let (pixels, _) = rows.as_chunks_mut::<4>();
+        let (others, _) = other.as_chunks::<4>();
+        for (x, (pixel, other)) in pixels.iter_mut().zip(others).enumerate() {
+            let weight = params.weight([centre(u32::try_from(x).unwrap_or(u32::MAX)), y]);
+            let a = [pixel[0], pixel[1], pixel[2], u8::MAX].map(f32::from);
+            let b = [other[0], other[1], other[2], u8::MAX].map(f32::from);
+            let mixed = mix(a, b, weight);
+            for channel in 0..3 {
+                pixel[channel] = byte(mixed[channel]);
+            }
+        }
     }
 }
 
@@ -445,5 +509,122 @@ mod tests {
         let renderer = CpuPreviewRenderer::new();
         assert!(renderer.render(&scene, &[], 0, 4).is_err());
         assert!(renderer.render(&scene, &[], 4, 4).is_err());
+    }
+
+    /// A scene of one colour over the whole `width` × `height` canvas.
+    #[allow(clippy::cast_precision_loss)]
+    fn plain(source: usize, width: u32, height: u32) -> Scene {
+        Scene {
+            background: [0, 0, 0],
+            layers: vec![Layer::new(
+                source,
+                Rect::new(0.0, 0.0, width as f32, height as f32),
+            )],
+        }
+    }
+
+    const RED: [u8; 4] = [220, 20, 20, 255];
+    const BLUE: [u8; 4] = [20, 20, 220, 255];
+
+    /// One frame, `now_ms` into `transition`, from red to blue on a
+    /// `width` × `height` preview whose canvas is `canvas`.
+    fn transition_frame(
+        transition: openrecord_domain::studio::Transition,
+        now_ms: i64,
+        (width, height): (u32, u32),
+        canvas: (u32, u32),
+    ) -> Result<Vec<u8>, CompositorError> {
+        let sources = [frame(2, 2, |_, _| RED), frame(2, 2, |_, _| BLUE)];
+        let from = plain(0, width, height);
+        let to = plain(1, width, height);
+        CpuPreviewRenderer::new().render_transition(
+            &PreviewTransition {
+                from: &from,
+                to: &to,
+                transition,
+                start: Timestamp::new(1_000, 1_000),
+                now: Timestamp::new(1_000 + now_ms, 1_000),
+                canvas,
+            },
+            &sources,
+            width,
+            height,
+        )
+    }
+
+    fn near(a: [u8; 4], b: [u8; 4]) -> bool {
+        a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 1)
+    }
+
+    #[test]
+    fn a_fade_mixes_the_two_scenes_by_its_progress() {
+        use openrecord_domain::studio::Transition;
+        let fade = Transition::fade(1_000).unwrap();
+        let size = (8, 4);
+        let sources = [frame(2, 2, |_, _| RED), frame(2, 2, |_, _| BLUE)];
+        // Its ends are each scene drawn alone, byte for byte.
+        let first = transition_frame(fade, 0, size, size).unwrap();
+        assert_eq!(first, render(&plain(0, 8, 4), &sources, 8, 4));
+        let last = transition_frame(fade, 1_000, size, size).unwrap();
+        assert_eq!(last, render(&plain(1, 8, 4), &sources, 8, 4));
+        assert_eq!(transition_frame(fade, 5_000, size, size).unwrap(), last);
+        // Midway: 220 · 0.5 + 20 · 0.5 = 120.
+        let half = transition_frame(fade, 500, size, size).unwrap();
+        for (x, y) in [(0, 0), (7, 3), (4, 2)] {
+            assert_eq!(at(&half, 8, x, y), [120, 20, 120, 255]);
+        }
+        let quarter = transition_frame(fade, 250, size, size).unwrap();
+        assert_eq!(at(&quarter, 8, 3, 1), [170, 20, 70, 255]);
+    }
+
+    #[test]
+    fn a_wipe_crosses_the_canvas_toward_the_left() {
+        use openrecord_domain::studio::Transition;
+        let wipe = Transition::wipe(1_000).unwrap();
+        // 100 wide, a soft band of 10: at 0.5 the front is at 55 from the
+        // right side, so the incoming scene shows on the right.
+        let half = transition_frame(wipe, 500, (100, 4), (100, 4)).unwrap();
+        assert_eq!(at(&half, 100, 99, 2), BLUE);
+        assert_eq!(at(&half, 100, 0, 2), RED);
+        // Column 50 is 49.5 from the right: weight (55 − 49.5) / 10.
+        assert!(near(at(&half, 100, 50, 2), [110, 20, 130, 255]));
+        // At its start the outgoing scene alone, at its end the incoming.
+        let start = transition_frame(wipe, 0, (100, 4), (100, 4)).unwrap();
+        assert!((0..100).all(|x| at(&start, 100, x, 0) == RED));
+        let end = transition_frame(wipe, 1_000, (100, 4), (100, 4)).unwrap();
+        assert!((0..100).all(|x| at(&end, 100, x, 0) == BLUE));
+    }
+
+    #[test]
+    fn a_wipe_crosses_the_canvas_and_not_the_whole_preview() {
+        use openrecord_domain::studio::Transition;
+        let wipe = Transition::wipe(1_000).unwrap();
+        // The canvas is the left half: its band is 5 and the front at
+        // 27.5 from its right side, column 50.
+        let half = transition_frame(wipe, 500, (100, 4), (50, 4)).unwrap();
+        assert_eq!(at(&half, 100, 49, 1), BLUE);
+        assert_eq!(at(&half, 100, 10, 1), RED);
+        let whole = transition_frame(wipe, 500, (100, 4), (100, 4)).unwrap();
+        assert_ne!(at(&whole, 100, 49, 1), BLUE);
+    }
+
+    #[test]
+    fn a_stinger_and_a_time_base_of_zero_are_not_mixed() {
+        use openrecord_domain::studio::Transition;
+        let stinger = Transition::stinger(1_000, 500).unwrap();
+        assert!(transition_frame(stinger, 500, (4, 4), (4, 4)).is_err());
+        let sources = [frame(2, 2, |_, _| RED), frame(2, 2, |_, _| BLUE)];
+        let scene = plain(0, 4, 4);
+        let frame = PreviewTransition {
+            from: &scene,
+            to: &scene,
+            transition: Transition::fade(1_000).unwrap(),
+            start: Timestamp::new(0, 0),
+            now: Timestamp::new(1, 1_000),
+            canvas: (4, 4),
+        };
+        assert!(CpuPreviewRenderer::new()
+            .render_transition(&frame, &sources, 4, 4)
+            .is_err());
     }
 }
