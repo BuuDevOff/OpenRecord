@@ -1,0 +1,191 @@
+//! Installing a plugin through what the composition root hands the
+//! interface (ADR-0290): the catalog of [`with_plugins`] over a
+//! temporary config directory, a trust file with a test key, and a
+//! package signed with it. The program in the package is never started:
+//! no plugin is turned on.
+
+use std::path::{Path, PathBuf};
+
+use openrecord_application::ports::plugin_host::{
+    PluginHostError, PluginStatus, PluginTrust, SignatureState,
+};
+use openrecord_application::services::plugin_catalog::{InstallChange, PlanError};
+use openrecord_domain::plugin::{
+    Capability, PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
+};
+use openrecord_plugins::manifest::{
+    encode, Entry, PackageFile, PackagePath, Target, MANIFEST_FILE_NAME,
+};
+use openrecord_plugins::package::{write_package, SIGNATURE_FILE_NAME};
+use openrecord_plugins::signature::SigningKey;
+use openrecord_plugins::trust::Publisher;
+
+use super::*;
+
+const PROGRAM: &str = "bin/notes";
+
+fn publisher() -> SigningKey {
+    SigningKey::from_seed(&[9; 32])
+}
+
+fn id() -> PluginId {
+    PluginId::parse("org.example.notes").unwrap()
+}
+
+fn v(minor: u32) -> PluginVersion {
+    PluginVersion::new(1, minor, 0)
+}
+
+/// A fresh folder for one test: `config`, the config directory, and the
+/// packages beside it.
+fn root(name: &str) -> PathBuf {
+    let root = std::env::temp_dir()
+        .join("openrecord-desktop-plugins-install")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("config")).unwrap();
+    root
+}
+
+/// Write a package of version 1.`minor` signed by the test publisher and
+/// give the manifest file the user would pick.
+fn package(root: &Path, minor: u32) -> PathBuf {
+    let manifest = PluginManifest {
+        id: id(),
+        name: "Notes".into(),
+        version: v(minor),
+        publisher: "Example".into(),
+        license: "MIT".into(),
+        kind: PluginKind::MediaProcess,
+        host_api: VersionRange::compatible_with(HOST_API_VERSION),
+        capabilities: vec![Capability::Notify],
+        limits: PluginLimits::DEFAULT,
+    };
+    let program = format!("not a program, version 1.{minor}").into_bytes();
+    let bytes = encode(
+        &manifest,
+        &Entry::PerTarget(vec![(
+            Target::current().unwrap(),
+            PackagePath::parse(PROGRAM).unwrap(),
+        )]),
+        &[PackageFile::of(PROGRAM, &program).unwrap()],
+    );
+    write_package(
+        &root.join(format!("package-{minor}")),
+        &bytes,
+        &[(PROGRAM, &program)],
+        Some(&publisher()),
+    )
+    .unwrap()
+    .join(MANIFEST_FILE_NAME)
+}
+
+/// Every file under `folder`, by its path from it.
+fn files(folder: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(at) = folders.pop() {
+        for entry in std::fs::read_dir(at).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                found.push(path.strip_prefix(folder).unwrap().to_path_buf());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn the_interface_installs_updates_goes_back_and_uninstalls_from_files() {
+    let root = root("whole");
+    let config = root.join("config");
+    let trust = TrustStore::new(
+        None,
+        vec![Publisher {
+            name: "Test key".into(),
+            key: publisher().public_key(),
+            id_prefix: Some("org.example.".into()),
+        }],
+    )
+    .unwrap();
+    std::fs::write(config.join(TRUST_FILE_NAME), trust.encode()).unwrap();
+    let (services, running) = with_plugins(UiServices::in_memory(), Some(&config), false);
+    let catalog = services.plugins.expect("the Plugins page gets a catalog");
+    assert_eq!(
+        catalog.trust(),
+        PluginTrust {
+            publishers: 1,
+            registry: false
+        }
+    );
+
+    // Shown first: the config directory holds what it held.
+    let before = files(&config);
+    let plan = catalog.plan_install(&package(&root, 0), None).unwrap();
+    assert_eq!(plan.change, InstallChange::New);
+    assert_eq!(plan.shown.signature, SignatureState::TrustedKey);
+    assert_eq!(plan.shown.signer.as_deref(), Some("Test key"));
+    assert_eq!(plan.shown.manifest.capabilities, [Capability::Notify]);
+    assert_eq!(files(&config), before, "nothing written before the answer");
+
+    let installed = catalog.install_planned(&plan).unwrap();
+    assert_eq!(installed.status, PluginStatus::Disabled);
+    let program = |version: &str| {
+        config
+            .join(DATA_DIR)
+            .join("plugins")
+            .join(id().as_str())
+            .join(version)
+            .join(PROGRAM)
+    };
+    assert!(program("1.0.0").exists());
+
+    let update = catalog
+        .plan_install(&package(&root, 1), Some(&id()))
+        .unwrap();
+    assert_eq!(update.change, InstallChange::Update { from: v(0) });
+    let updated = catalog.install_planned(&update).unwrap();
+    assert_eq!(
+        (updated.manifest.version, updated.previous),
+        (v(1), Some(v(0)))
+    );
+    let back = catalog.roll_back(&id()).unwrap();
+    assert_eq!((back.manifest.version, back.previous), (v(0), None));
+    assert!(!program("1.1.0").exists());
+    catalog.uninstall(&id(), true).unwrap();
+    assert_eq!(catalog.installed(), Ok(Vec::new()));
+    assert!(!program("1.0.0").exists());
+
+    // Nothing was turned on: no plugin process was started.
+    let runtime = running.runtime().unwrap();
+    assert!(runtime.host().is_idle() && !runtime.is_polling());
+    drop(running);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn without_a_trusted_publisher_every_package_is_refused() {
+    let root = root("no-trust");
+    let config = root.join("config");
+    let (services, running) = with_plugins(UiServices::in_memory(), Some(&config), false);
+    let catalog = services.plugins.unwrap();
+    // No key and no registry: what the page and the Marketplace tab say.
+    assert_eq!(catalog.trust(), PluginTrust::default());
+    let before = files(&config);
+    let signed = package(&root, 0);
+    assert_eq!(
+        catalog.plan_install(&signed, None),
+        Err(PlanError::Host(PluginHostError::Untrusted))
+    );
+    std::fs::remove_file(signed.with_file_name(SIGNATURE_FILE_NAME)).unwrap();
+    assert_eq!(
+        catalog.plan_install(&signed, None),
+        Err(PlanError::Host(PluginHostError::Unsigned))
+    );
+    assert_eq!(files(&config), before);
+    drop(running);
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -39,16 +39,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MarketplaceWidgets, "Widgets"),
     (Key::MarketplaceDestinations, "Destinations"),
     (Key::MarketplaceThemes, "Themes"),
-    (Key::MarketplaceNotYet, "Not available yet"),
-    (
-        Key::MarketplaceBody,
-        "Plugins for these categories will be listed here to browse, install and update. \
-         This build cannot browse or install them yet.",
-    ),
-    (
-        Key::MarketplaceSandbox,
-        "Plugins will run sandboxed, with declared permissions.",
-    ),
+    (Key::MarketplacePlanned, "The categories a registry will sort plugins into:"),
+    (Key::MarketplaceNoRegistry, "No plugin registry is set up"),
+    (Key::MarketplaceNoRegistryBody, "A registry is an online list of plugins. Open Record has none of its own yet and none is set up on this computer, so there is nothing to browse, search or update here."),
+    (Key::MarketplaceCannotBrowse, "This version cannot browse a registry"),
+    (Key::MarketplaceCannotBrowseBody, "Your plugin-trust.json names a registry, but this version connects to none. Nothing was sent to it."),
+    (Key::MarketplaceFromFile, "You can install a plugin you have as files, signed by a publisher you trust, from Settings > Plugins."),
+    (Key::MarketplaceRights, "A plugin runs as a program with your rights, not in a sandbox. Open Record checks its files and its publisher’s signature, and asks you before it runs."),
+    (Key::MarketplaceOpenPlugins, "Open Settings > Plugins"),
     // Settings > Advanced: the System section.
     (Key::SystemTitle, "System"),
     (

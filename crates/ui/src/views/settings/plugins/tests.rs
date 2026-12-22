@@ -18,7 +18,7 @@ use crate::theme::{Appearance, ThemeSettings};
 
 const HOST_API: PluginVersion = PluginVersion::new(0, 1, 0);
 
-fn plugin(
+pub(super) fn plugin(
     id: &str,
     status: PluginStatus,
     granted: &[Capability],
@@ -213,7 +213,7 @@ fn sizes_use_the_largest_whole_binary_unit() {
 }
 
 /// Click the element drawn under `selector`.
-fn click(cx: &mut VisualTestContext, selector: &'static str) {
+pub(super) fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.update(Window::simulate_next_frame);
     let bounds = cx
         .debug_bounds(selector)
@@ -224,7 +224,7 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
 }
 
 /// The page over a stand-in holding `installed`.
-fn page_with(
+pub(super) fn page_with(
     installed: &[InstalledPlugin],
 ) -> (
     Arc<InMemoryPluginHost>,

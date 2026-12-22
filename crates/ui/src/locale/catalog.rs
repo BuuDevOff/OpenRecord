@@ -1183,8 +1183,6 @@ keys! {
     PluginsStateFaulted = "settings.plugins.state.faulted",
     /// A plugin turned off after too many faults.
     PluginsStateQuarantined = "settings.plugins.state.quarantined",
-    /// Coming later: managing plugins from the page.
-    PluginsLaterInstall = "settings.plugins.later.install",
     /// Coming later: media from plugins.
     PluginsLaterMedia = "settings.plugins.later.media",
     /// A size of `{count}` bytes.
@@ -1281,6 +1279,103 @@ keys! {
     PluginsWhyRevoked = "settings.plugins.why.revoked",
     /// Why: the package's format is newer than this build.
     PluginsWhyNewerFormat = "settings.plugins.why.newer_format",
+    // Settings > Plugins: installing, updating and removing (ADR-0290).
+    /// The title of the panel that installs a plugin.
+    PluginsInstallTitle = "settings.plugins.install.title",
+    /// Which file to choose, and that nothing is installed before the user agrees.
+    PluginsInstallBody = "settings.plugins.install.body",
+    /// No publisher's key is trusted, so every package is refused.
+    PluginsInstallNoTrust = "settings.plugins.install.no_trust",
+    /// The button that opens the system's file dialog.
+    PluginsInstallButton = "settings.plugins.install.button",
+    /// The file dialog's confirm button.
+    PluginsInstallPick = "settings.plugins.install.pick",
+    /// A package being checked.
+    PluginsInstallChecking = "settings.plugins.install.checking",
+    /// A plugin being installed.
+    PluginsInstalling = "settings.plugins.install.installing",
+    /// The system's file dialog did not open.
+    PluginsInstallNoDialog = "settings.plugins.install.no_dialog",
+    /// The question before a new plugin is installed.
+    PluginsReviewNew = "settings.plugins.review.new",
+    /// The question before an update from version `{from}` to `{version}`.
+    PluginsReviewUpdate = "settings.plugins.review.update",
+    /// The question before the version installed is installed again.
+    PluginsReviewRepair = "settings.plugins.review.repair",
+    /// The question before an older version replaces version `{from}`.
+    PluginsReviewOlder = "settings.plugins.review.older",
+    /// The plugin's identifier.
+    PluginsReviewIdentifier = "settings.plugins.review.identifier",
+    /// Signed by a key of the user's trust file, under the name `{signer}`.
+    PluginsReviewSignedByPublisher = "settings.plugins.review.signed_key",
+    /// Listed by the registry the user trusts.
+    PluginsReviewSignedRegistry = "settings.plugins.review.signed_registry",
+    /// A sandboxed package accepted unsigned in developer mode.
+    PluginsReviewUnsigned = "settings.plugins.review.unsigned",
+    /// A permission the installed version did not ask for.
+    PluginsReviewAdded = "settings.plugins.review.added",
+    /// A new plugin is not started by its installation.
+    PluginsReviewStaysOff = "settings.plugins.review.stays_off",
+    /// A plugin that is on is stopped while its files change.
+    PluginsStoppedFirst = "settings.plugins.review.stopped_first",
+    /// The button that installs the plugin shown.
+    PluginsReviewAllow = "settings.plugins.review.allow",
+    /// A plugin installed and off.
+    PluginsDoneInstalled = "settings.plugins.done.installed",
+    /// A plugin that was on, replaced.
+    PluginsDoneInstalledOn = "settings.plugins.done.installed_on",
+    /// A package refused, `{reason}` why.
+    PluginsNotInstalled = "settings.plugins.not_installed",
+    /// The package picked to update `{name}` holds the plugin `{other}`.
+    PluginsNotInstalledOther = "settings.plugins.not_installed_other",
+    /// Why a package is refused: its key.
+    PluginsWhyPackageUntrusted = "settings.plugins.why.package_untrusted",
+    /// Why a package is refused: its files.
+    PluginsWhyPackageDamaged = "settings.plugins.why.package_damaged",
+    /// Why a package is refused: not one.
+    PluginsWhyPackageInvalid = "settings.plugins.why.package_invalid",
+    /// The button of a plugin's row that picks the package of another version.
+    PluginsUpdateButton = "settings.plugins.update",
+    /// The button of a plugin's row that asks to go back to `{version}`.
+    PluginsRollBackButton = "settings.plugins.roll_back",
+    /// The question before going back.
+    PluginsRollBackTitle = "settings.plugins.roll_back.title",
+    /// What going back to `{version}` removes, `{current}`, and when the plugin then stays off.
+    PluginsRollBackBody = "settings.plugins.roll_back.body",
+    /// The button that goes back.
+    PluginsRollBackConfirm = "settings.plugins.roll_back.confirm",
+    /// A plugin going back to its earlier version.
+    PluginsRollingBack = "settings.plugins.rolling_back",
+    /// A plugin back to its earlier version.
+    PluginsDoneRolledBack = "settings.plugins.done.rolled_back",
+    /// A plugin back to its earlier version, and off for want of a permission.
+    PluginsRolledBackOff = "settings.plugins.rolled_back_off",
+    /// A plugin that could not go back, `{reason}` why.
+    PluginsNotRolledBack = "settings.plugins.not_rolled_back",
+    /// The button of a plugin's row that asks to uninstall it.
+    PluginsUninstallButton = "settings.plugins.uninstall",
+    /// The question before a plugin is uninstalled.
+    PluginsUninstallTitle = "settings.plugins.uninstall.title",
+    /// What uninstalling removes.
+    PluginsUninstallBody = "settings.plugins.uninstall.body",
+    /// A plugin that is on is stopped before it is uninstalled.
+    PluginsUninstallStops = "settings.plugins.uninstall.stops",
+    /// The box that deletes the plugin's data too.
+    PluginsUninstallData = "settings.plugins.uninstall.data",
+    /// The button that uninstalls.
+    PluginsUninstallConfirm = "settings.plugins.uninstall.confirm",
+    /// A plugin being uninstalled.
+    PluginsUninstalling = "settings.plugins.uninstalling",
+    /// A plugin uninstalled, its data kept.
+    PluginsDoneUninstalled = "settings.plugins.done.uninstalled",
+    /// A plugin uninstalled with its data.
+    PluginsDoneUninstalledData = "settings.plugins.done.uninstalled_data",
+    /// A plugin not removed, or not entirely, `{reason}` why.
+    PluginsNotUninstalled = "settings.plugins.not_uninstalled",
+    /// Coming later: an online registry.
+    PluginsLaterRegistry = "settings.plugins.later.registry",
+    /// Coming later: packages in one file.
+    PluginsLaterArchive = "settings.plugins.later.archive",
     /// Search words for the Plugins page.
     SearchWordsPlugins = "settings.search.words.plugins",
     // Settings > General.
@@ -3635,12 +3730,22 @@ keys! {
     MarketplaceDestinations = "marketplace.category.destinations",
     /// A category of plugins: themes.
     MarketplaceThemes = "marketplace.category.themes",
-    /// The title of the panel saying nothing can be browsed yet.
-    MarketplaceNotYet = "marketplace.not_yet",
-    /// What the tab will do, and that this build cannot.
-    MarketplaceBody = "marketplace.body",
-    /// How plugins will run.
-    MarketplaceSandbox = "marketplace.sandbox",
+    /// The line over the categories, none of which can be browsed yet.
+    MarketplacePlanned = "marketplace.planned",
+    /// The title of the panel when no registry is set up.
+    MarketplaceNoRegistry = "marketplace.no_registry",
+    /// Why there is nothing to browse without a registry.
+    MarketplaceNoRegistryBody = "marketplace.no_registry_body",
+    /// The title of the panel when the trust file names a registry.
+    MarketplaceCannotBrowse = "marketplace.cannot_browse",
+    /// What becomes of the registry the trust file names.
+    MarketplaceCannotBrowseBody = "marketplace.cannot_browse_body",
+    /// How to install a plugin without a registry.
+    MarketplaceFromFile = "marketplace.from_file",
+    /// How plugins run.
+    MarketplaceRights = "marketplace.rights",
+    /// The button that opens Settings > Plugins.
+    MarketplaceOpenPlugins = "marketplace.open_plugins",
 
     // The fullscreen projectors (ADR-0166, ADR-0334).
     /// The button of the projector menu, and the menu's name.

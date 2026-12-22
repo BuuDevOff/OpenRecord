@@ -9,11 +9,11 @@
 
 use gpui::{
     div, prelude::*, AnyElement, Context, Div, FontWeight, KeyDownEvent, Role, SharedString,
-    Toggled,
 };
 use openrecord_application::ports::plugin_host::InstalledPlugin;
 use openrecord_domain::plugin::ConsentPrompt;
 
+use super::manage_panels::tick_box;
 use super::{permission_text, Asking, TURN_FOCUS};
 use crate::components::{button, ButtonKind};
 use crate::locale::{fill, text, Key, Language};
@@ -28,8 +28,6 @@ const CHECK_FOCUS: &str = "plugin-consent-check";
 const CANCEL_FOCUS: &str = "plugin-consent-cancel";
 /// The focus name of the prompt's Allow and turn on.
 const ALLOW_FOCUS: &str = "plugin-consent-allow";
-/// The side of the prompt's box.
-const BOX: f32 = 18.0;
 
 /// The prompt of `plugin`: every permission its manifest asks for, since
 /// turning a plugin on grants all of them or none.
@@ -56,7 +54,7 @@ impl SettingsView {
         } else {
             ALLOW_FOCUS
         };
-        self.plugins.refused = None;
+        self.plugins.clear_questions();
         self.plugins.asking = Some(Asking {
             plugin,
             ticked: false,
@@ -228,49 +226,14 @@ impl SettingsView {
     ) -> AnyElement {
         let label = text(Key::PluginsConsentCheckBox, language);
         let focus = self.focus.get(CHECK_FOCUS, index, cx);
-        let mark = div()
-            .flex_none()
-            .size(px(BOX))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(radius::SM))
-            .border_1()
-            .border_color(palette.control_border)
-            .when(ticked, |mark| {
-                mark.bg(palette.shared.accent)
-                    .text_color(palette.shared.on_accent)
-                    .child("✓")
-            });
-        let control = self
-            .focusable(
-                div()
-                    .id("plugin-consent-check")
-                    .role(Role::CheckBox)
-                    .aria_label(label)
-                    .aria_toggled(if ticked {
-                        Toggled::True
-                    } else {
-                        Toggled::False
-                    })
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::S))
-                    .cursor_pointer()
-                    .child(mark)
-                    .child(label),
-                &focus,
-                radius::SM,
-                palette,
-            )
+        let drawn = tick_box("plugin-consent-check", label, ticked, palette);
+        self.focusable(drawn, &focus, radius::SM, palette)
             .on_click(cx.listener(|view, _, _, cx| {
                 if let Some(asking) = &mut view.plugins.asking {
                     asking.ticked = !asking.ticked;
                     cx.notify();
                 }
-            }));
-        #[cfg(test)]
-        let control = control.debug_selector(|| "plugin-consent-check".to_owned());
-        control.into_any_element()
+            }))
+            .into_any_element()
     }
 }

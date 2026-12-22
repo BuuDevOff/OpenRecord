@@ -15,7 +15,8 @@ use super::recovery::RecoveryView;
 use super::settings::SettingsCategory;
 use super::title_bar::title_bar;
 use super::update::{UpdateHandle, UpdateView};
-use super::{marketplace, ProductionView, SettingsView};
+use super::marketplace::{MarketplaceEvent, MarketplaceView};
+use super::{ProductionView, SettingsView};
 use crate::backdrop;
 use crate::components::{motion, tab_bar, OnChange};
 use crate::locale::{self, fill, text, Key, Language, Reason};
@@ -100,6 +101,7 @@ pub struct Shell {
     logo: Arc<Image>,
     production: Entity<ProductionView>,
     settings_view: Entity<SettingsView>,
+    marketplace: Entity<MarketplaceView>,
     /// The notice of earlier recordings that need attention, above every
     /// tab (ADR-0025).
     recovery: Entity<RecoveryView>,
@@ -252,6 +254,7 @@ impl Shell {
             placement,
             notifications,
             production,
+            marketplace: marketplace_tab(cx),
             update,
             settings_view: cx.new(|cx| SettingsView::new(shell, cx)),
             recovery,
@@ -483,6 +486,8 @@ mod appearance_tests;
 mod display_tests;
 #[cfg(test)]
 mod keyboard_tests;
+#[cfg(test)]
+mod marketplace_tests;
 pub(crate) mod placement;
 #[cfg(test)]
 mod placement_tests;
@@ -529,7 +534,7 @@ impl Render for Shell {
                 .size_full()
                 .rounded(px(radius::LG))
                 .bg(palette.window_plate)
-                .child(marketplace::render(&palette))
+                .child(self.marketplace.clone())
                 .into_any_element(),
         };
         let language = locale::language(cx);
@@ -647,6 +652,21 @@ fn leave_focus_in_notices(
             recovery.read(cx).holds_focus(window) || update.read(cx).holds_focus(window)
         });
     });
+}
+
+/// The Marketplace tab, whose button opens Settings > Plugins (ADR-0290).
+fn marketplace_tab(cx: &mut Context<'_, Shell>) -> Entity<MarketplaceView> {
+    let marketplace = cx.new(MarketplaceView::new);
+    cx.subscribe(&marketplace, |shell, _, event, cx| match event {
+        MarketplaceEvent::OpenPlugins => {
+            shell.settings_view.update(cx, |settings, cx| {
+                settings.select(SettingsCategory::Plugins, cx);
+            });
+            shell.select_tab(Tab::Settings, cx);
+        }
+    })
+    .detach();
+    marketplace
 }
 
 /// `settings` in the contrast and the transparency the system asks for,

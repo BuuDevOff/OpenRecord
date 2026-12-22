@@ -14,10 +14,15 @@
 //! to do, and for a plugin that runs as a program or asks for an elevated
 //! permission, a box to tick before Allow and turn on. A plugin that is
 //! on has Turn off. Both act on the background executor, then the list
-//! is read again; a refusal is said in the page. The page installs
-//! nothing.
+//! is read again; a refusal is said in the page. The page also installs a
+//! plugin from its files, and updates, takes back and uninstalls one
+//! (`manage.rs`, ADR-0290).
 
 mod consent;
+mod manage;
+mod manage_panels;
+#[cfg(test)]
+mod manage_tests;
 #[cfg(test)]
 mod tests;
 
@@ -95,10 +100,16 @@ pub(super) struct PluginsPage {
     seen: u64,
     /// Whether the page checks for state changes.
     watching: bool,
+    /// Installing, updating, going back and uninstalling.
+    manage: manage::Manage,
 }
 
 /// What the page lists as coming later.
-const LATER: &[Key] = &[Key::PluginsLaterInstall, Key::PluginsLaterMedia];
+const LATER: &[Key] = &[
+    Key::PluginsLaterRegistry,
+    Key::PluginsLaterArchive,
+    Key::PluginsLaterMedia,
+];
 
 /// The catalog of the services, if the build has one.
 fn catalog(cx: &Context<'_, SettingsView>) -> Option<Arc<PluginCatalog>> {
@@ -176,11 +187,10 @@ impl SettingsView {
         let Some(catalog) = catalog(cx) else {
             return;
         };
-        if self.plugins.busy.is_some() {
+        if self.plugins.occupied() {
             return;
         }
-        self.plugins.asking = None;
-        self.plugins.refused = None;
+        self.plugins.clear_questions();
         self.plugins.busy = Some((id.clone(), on));
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -218,6 +228,7 @@ impl SettingsView {
         let language = locale::language(cx);
         let category = SettingsCategory::Plugins;
         let catalog = catalog(cx);
+        let trust = catalog.as_ref().map(|catalog| catalog.trust());
         let has_catalog = catalog.is_some();
         if let Some(catalog) = catalog {
             if self.plugins.listing == Listing::NotRead {
@@ -233,11 +244,16 @@ impl SettingsView {
         if !has_catalog {
             page = page.child(page_note(text(Key::PluginsUnavailable, language), palette));
         }
-        let mut installed = glass_panel(palette).child(section_header(
-            text(Key::PluginsInstalled, language),
-            None,
-            palette,
-        ));
+        if let Some(trust) = trust {
+            page = page.child(self.install_panel(trust, palette, language, cx));
+        }
+        let mut installed = glass_panel(palette)
+            .child(section_header(
+                text(Key::PluginsInstalled, language),
+                None,
+                palette,
+            ))
+            .children(self.outcome_note(true, language, palette));
         if let Some(refused) = &self.plugins.refused {
             let key = if refused.turning_on {
                 Key::PluginsNotTurnedOn
@@ -333,7 +349,7 @@ impl SettingsView {
                     },
                     language,
                 ),
-                busy.is_none(),
+                !self.plugins.occupied(),
             ),
         };
         let focus = self.focus.get(TURN_FOCUS, index, cx);
@@ -383,12 +399,18 @@ impl SettingsView {
             .asking
             .clone()
             .filter(|asking| asking.plugin.manifest.id == plugin.manifest.id);
-        let action = match asked {
-            Some(asking) => self.consent_panel(index, &asking, palette, language, cx),
-            None => div()
+        let action = if let Some(asking) = asked {
+            self.consent_panel(index, &asking, palette, language, cx)
+        } else if let Some(question) = self.row_question(plugin, palette, language, cx) {
+            question
+        } else {
+            div()
                 .flex()
+                .flex_wrap()
+                .gap(px(spacing::S))
                 .child(self.turn_button(index, plugin, language, palette, cx))
-                .into_any_element(),
+                .children(self.row_buttons(index, plugin, palette, language, cx))
+                .into_any_element()
         };
         row(plugin, palette, language).child(action)
     }

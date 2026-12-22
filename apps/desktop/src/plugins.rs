@@ -136,3 +136,6 @@ pub fn at_launch(services: UiServices, mode: StartupMode) -> (UiServices, Runnin
 #[cfg(test)]
 #[path = "plugins_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "plugins_install_tests.rs"]
+mod install_tests;
