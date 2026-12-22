@@ -256,14 +256,53 @@ fn opus_packet(k: i64) -> EncodedPacket {
 }
 
 #[test]
-fn codecs_classic_mp4_does_not_hold_cut_files_and_gaps_are_refused() {
-    // Opus next to AV1, in WebM.
+fn opus_in_webm_is_remuxed_with_its_packets_and_its_padding() {
     let mut packets: Vec<(usize, EncodedPacket)> =
         (0..30).map(|i| (0, packet(i, i == 0))).collect();
-    packets.extend((0..50).map(|k| (1, opus_packet(k))));
+    packets.extend((0..49).map(|k| (1, opus_packet(k))));
+    // The sound ends 100 samples into the last packet.
+    let last = opus_packet(49);
+    let end = Timestamp::new(last.dts.ticks + 100, 48_000);
+    packets.push((1, EncodedPacket::audio_end(last.dts, end)));
+    packets.push((1, last));
     let webm = matroska(MatroskaFlavor::WebM, &[av1(), opus()], &sorted(packets));
+    let plan = plan_matroska_remux(&mut Cursor::new(&webm)).unwrap();
+    assert_eq!(plan.samples(), 30 + 50);
+    let mut out = Vec::new();
+    write_defragmented(&plan, &mut Cursor::new(&webm), &mut out, &|| false).unwrap();
+    let count = |needle: &[u8]| out.windows(needle.len()).filter(|w| *w == needle).count();
+    assert_eq!(count(b"dOps"), 1);
+    let boxed = |kind: &[u8], values: &[i32]| {
+        let values = values.iter().flat_map(|value| value.to_be_bytes());
+        kind.iter().copied().chain(values).collect::<Vec<u8>>()
+    };
+    // 50 packets of 960 samples, and an edit in 48 kHz ticks that stops 100
+    // samples into the last. Matroska rounds the first block's time (6.5 ms)
+    // to 7 ms: the sound starts 24 samples after the picture.
+    assert_eq!(count(&boxed(b"stts", &[0, 1, 50, 960])), 1);
+    let edits = [0, 2, 24, -1, 0x1_0000, 49 * 960 + 100, 0, 0x1_0000];
+    assert_eq!(count(&boxed(b"elst", &edits)), 1);
+}
+
+#[test]
+fn codecs_classic_mp4_does_not_hold_cut_files_and_gaps_are_refused() {
+    // FLAC next to AV1.
+    let TrackConfig::Audio(audio_track) = audio(0) else {
+        unreachable!("an audio track");
+    };
+    let flac = TrackConfig::Audio(AudioTrackConfig {
+        codec: AudioCodec::Flac,
+        codec_config: Some(Bytes::from(crate::lossless::tests::flac_record(
+            48_000, 2, 16,
+        ))),
+        ..audio_track
+    });
+    let mut packets: Vec<(usize, EncodedPacket)> =
+        (0..30).map(|i| (0, packet(i, i == 0))).collect();
+    packets.extend((0..40).map(|k| (1, audio_packet(1, 0, 0, k))));
+    let lossless = matroska(MatroskaFlavor::Matroska, &[av1(), flac], &sorted(packets));
     assert!(matches!(
-        plan_matroska_remux(&mut Cursor::new(&webm)),
+        plan_matroska_remux(&mut Cursor::new(&lossless)),
         Err(DefragmentError::Unsupported(_))
     ));
 

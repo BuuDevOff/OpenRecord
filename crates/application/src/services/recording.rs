@@ -1266,12 +1266,12 @@ mod tests {
         assert_eq!(
             with(Container::FMp4, &[AudioCodec::Aac, AudioCodec::Flac]),
             Err("invalid recording plan: FLAC in fragmented MP4: \
-                 the MP4 and QuickTime writers write AAC audio only for now, \
-                 not FLAC: write Matroska (.mkv) instead"
+                 the MP4 and QuickTime writers do not write FLAC: write Matroska (.mkv) instead"
                 .into())
         );
-        let opus = with(Container::Mp4, &[AudioCodec::Opus]).unwrap_err();
-        assert!(opus.contains("Opus in MP4"), "{opus}");
+        assert!(with(Container::FMp4, &[AudioCodec::Aac, AudioCodec::Opus]).is_ok());
+        let opus = with(Container::Mov, &[AudioCodec::Opus]).unwrap_err();
+        assert!(opus.contains("Opus in QuickTime"), "{opus}");
 
         let mut av1 = plan();
         av1.container = Container::WebM;
@@ -1330,8 +1330,8 @@ mod tests {
         assert_eq!(refused.encoder_opened, 0, "encoder opened for a bad plan");
         assert_eq!(
             invalid_plan_message(refused),
-            "FLAC in fragmented MP4: the MP4 and QuickTime writers write AAC audio \
-             only for now, not FLAC: write Matroska (.mkv) instead"
+            "FLAC in fragmented MP4: the MP4 and QuickTime writers do not write FLAC: \
+             write Matroska (.mkv) instead"
         );
 
         // Control: codecs Matroska takes pass the check and fail later, on

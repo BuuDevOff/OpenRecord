@@ -15,7 +15,7 @@ the reason, before a single byte is written (ADR-0070, proposed).
 | VP8 | none yet | not written | not written | not written | yes | yes |
 | VP9 | none yet | not written | not written | not written | yes | yes |
 | AAC | Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
-| Opus | none yet | not written | not written | not written | yes | yes |
+| Opus | libopus (software, every platform) | yes | yes | not written | yes | yes |
 | FLAC | Open Record (software, every platform) | not written | not written | not written | yes | no (format) |
 | PCM | Open Record (software, every platform) | not written | not written | not written | yes | no (format) |
 
@@ -28,12 +28,13 @@ the reason, before a single byte is written (ADR-0070, proposed).
   (`.mkv`) for H.264, HEVC, AAC, FLAC or PCM.
 - **Encoder in Open Record**: which encoder makes the codec today. "None
   yet" means Open Record can put such packets in a file but cannot make
-  them itself: there is no VP8, VP9 or Opus encoder yet. An Opus encoder
-  needs libopus (native code) or a new crate, a dependency decision not
-  taken yet (ADR-0226). FLAC and PCM are encoded by Open Record itself on
+  them itself: there is no VP8 or VP9 encoder yet. Opus is encoded by
+  libopus, built into the program on every platform (ADR-0310, proposed).
+  FLAC and PCM are encoded by Open Record itself on
   every platform (ADR-0080; FLAC with fixed and linear predictors,
   ADR-0226). AAC is encoded by Windows (Media Foundation), so AAC audio is
-  recorded on Windows only for now.
+  recorded on Windows only; an AAC encoder for Linux and macOS is left for
+  after V1.
 
 A video codec and an audio codec go together in a format when both have
 "yes" in its column: H.264 with AAC in MP4, AV1 with Opus in WebM, HEVC
@@ -51,7 +52,8 @@ with AAC in MKV.
   as fragmented MP4 and finished in place when it stops, without copying
   a sample (ADR-0264, proposed); interrupted before then, it is recovered
   as the fragmented MP4 it is. They need a video track (audio alone is
-  refused) and take up to 32 AAC tracks next to it.
+  refused) and take up to 32 audio tracks next to it: AAC, and Opus in
+  Classic MP4. Some video editors and players do not read Opus in MP4.
 - **Matroska** (`.mkv`) keeps every complete cluster (about two seconds)
   if writing stops, takes the widest set of codecs, and up to 32 audio
   tracks. It is the one format that takes lossless audio: FLAC, and PCM
@@ -59,18 +61,27 @@ with AAC in MKV.
   An interrupted MKV recording is repaired by Open Record's recovery
   (ADR-0073).
 - **WebM** (`.webm`) is the Matroska subset that web browsers play: AV1,
-  VP8 or VP9 video and Opus audio.
+  VP8 or VP9 video and Opus audio. Record a WebM file with sound by
+  choosing Opus for the recorded tracks in Settings > Audio; the picture
+  must be AV1.
 
 A recording is written as fragmented MP4 unless Classic MP4, MOV,
 Matroska or WebM is chosen in Settings > Recording (ADR-0123, ADR-0149,
 ADR-0264, proposed). Each
-recorded track of the audio routing has its codec: AAC-LC, or FLAC (16 or
-24-bit) or PCM (16 or 24-bit integers, 32-bit floats), which only a
-Matroska recording takes; in another format the recording is refused with
-the sentence that names the codec, before anything is written (ADR-0226,
-proposed). A track recorded in FLAC or PCM is streamed through an AAC
-track of its own. The routing file keeps the choice; Settings does not
-offer it yet.
+recorded track of the audio routing has its codec, chosen in Settings >
+Audio: AAC; Opus, which MP4, Classic MP4, MKV and WebM take (ADR-0310,
+proposed); or FLAC or PCM, which only MKV takes (ADR-0226). In a format
+that does not take a track's codec the recording is refused with the
+sentence that names the codec, before anything is written. Settings offers
+FLAC and PCM in 24-bit samples; the routing file also holds their 16-bit
+forms and 32-bit float PCM. A track recorded in Opus, FLAC or PCM is
+streamed through an AAC track of its own.
+
+Opus tracks are 48 kHz in packets of 20 ms, in mono, stereo, 5.1 or 7.1,
+from 64 to 160 kbit/s (mono), 96 to 256 (stereo), 256 to 768 (5.1) and 384
+to 1024 (7.1). The file says how many samples the decoder has to leave out
+at the start (6.5 ms) and at the end, so the sound starts and ends with
+the picture.
 
 Classic MP4 and QuickTime recordings are finished in place at their stop
 (ADR-0264, proposed); a finished fragmented MP4, Matroska or WebM
@@ -95,7 +106,7 @@ clicks on each flash. Measured with ffmpeg 9.1 on Windows 11:
 | Duration within one frame of the video's (3 s at 30 fps) | yes (3.029 s with AAC: ffprobe counts the priming and padding, 29 ms, which is more than one frame above 34 fps) | yes (3.008 s) | yes (3.008 s) | yes (3.008 s; 3 s with FLAC and PCM) | yes (3 s) | yes (3.008 s) |
 | A fast seek shows the keyframe at or before the target | yes | yes | yes | yes | yes | yes |
 | An accurate seek shows the picture on screen at the target, or the next one | yes | yes | yes | yes | yes | yes |
-| Click within one AAC frame (21.3 ms) of its flash: Media Foundation AAC, ffmpeg AAC | yes (+0.10 ms) | yes (+0.10 ms) | yes (+0.10 ms) | yes (-0.23 ms) | not verified (no Opus encoder) | yes (+0.10 ms) |
+| Click within one AAC frame (21.3 ms) of its flash: Media Foundation AAC, ffmpeg AAC | yes (+0.10 ms) | yes (+0.10 ms) | yes (+0.10 ms) | yes (-0.23 ms) | yes (Opus, sample by sample) | yes (+0.10 ms) |
 | Click within 1 ms of its flash: FLAC, PCM | not written | not written | not written | yes (-0.25 ms) | not written | not written |
 | Audio starts with the first picture, the priming not played | yes | yes | yes | yes | yes (synthetic Opus silence) | not verified |
 | Track name, language and default flag read back | yes | yes | yes | yes | yes | yes |
@@ -108,13 +119,19 @@ clicks on each flash. Measured with ffmpeg 9.1 on Windows 11:
 - An accurate seek in ffmpeg starts at the picture on screen at the
   target or at the next one, depending on how the target rounds to the
   file's time base; the pictures then follow in order to the end.
+- **Opus** from the program's encoder is decoded by ffmpeg to exactly the
+  samples given, in their places and channels (mono, stereo and 5.1), in
+  Matroska, WebM and MP4, and in the MP4 made from a fragmented MP4 or a
+  Matroska file (`crates/muxing/tests/opus_containers.rs`, ADR-0310). Of a
+  fragmented MP4 itself ffmpeg also plays the encoder's padding, up to
+  20 ms of silence at the end.
 - The application does not pass a creation time yet: recordings say
   "unknown" until the app builds its muxers with
   `Muxer::default().with_clock(SystemTime::now)` (ADR-0227).
 - **Not verified:** the Linux CI runner (its ffmpeg is required there,
   but these checks have run on Windows with ffmpeg 9.1 only so far);
   H.264 and HEVC from NVENC (only rav1e AV1 here; B-frames are not
-  seeked or synced); the A/V sync of WebM, which needs an Opus encoder;
+  seeked or synced);
   files longer than three seconds; other players and editors.
 
 ### Decoding by other players

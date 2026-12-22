@@ -340,6 +340,9 @@ pub(super) fn quicktime_stsd(out: &mut Vec<u8>, stsd: &[u8], track: &Track) -> R
     let mut described = Vec::with_capacity(entry.whole.len() + 64);
     if &entry.kind == b"mp4a" {
         quicktime_sound(&mut described, entry.payload, track)?;
+    } else if &entry.kind == b"Opus" {
+        // A recording in MOV refuses Opus before it starts (ADR-0310).
+        return Err(DefragmentError::Unsupported("Opus sound in QuickTime"));
     } else {
         quicktime_picture(&mut described, entry.kind, entry.payload)?;
     }

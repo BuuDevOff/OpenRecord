@@ -20,18 +20,15 @@ use std::ops::Range;
 use std::time::SystemTime;
 
 use crate::ebml::{
-    time_of_date_utc, AUDIO, BIT_DEPTH, CHANNELS, CLUSTER, CODEC_DELAY, CODEC_ID, CODEC_PRIVATE,
-    COLOUR, CUES, DATE_UTC, DEFAULT_DURATION, DOC_TYPE, DURATION, EBML, FLAG_DEFAULT, INFO,
-    LANGUAGE, MATRIX_COEFFICIENTS, NAME, PIXEL_HEIGHT, PIXEL_WIDTH, PRIMARIES, RANGE,
-    SAMPLING_FREQUENCY, SEEK_HEAD, SEEK_PRE_ROLL, SEGMENT, SIMPLE_BLOCK, TIMESTAMP,
-    TIMESTAMP_SCALE, TRACKS, TRACK_ENTRY, TRACK_NUMBER, TRACK_TYPE, TRANSFER_CHARACTERISTICS,
-    VIDEO,
+    time_of_date_utc, AUDIO, BIT_DEPTH, BLOCK, BLOCK_GROUP, CHANNELS, CLUSTER, CODEC_DELAY,
+    CODEC_ID, CODEC_PRIVATE, COLOUR, CUES, DATE_UTC, DEFAULT_DURATION, DISCARD_PADDING, DOC_TYPE,
+    DURATION, EBML, FLAG_DEFAULT, INFO, LANGUAGE, MATRIX_COEFFICIENTS, NAME, PIXEL_HEIGHT,
+    PIXEL_WIDTH, PRIMARIES, RANGE, SAMPLING_FREQUENCY, SEEK_HEAD, SEEK_PRE_ROLL, SEGMENT,
+    SIMPLE_BLOCK, TIMESTAMP, TIMESTAMP_SCALE, TRACKS, TRACK_ENTRY, TRACK_NUMBER, TRACK_TYPE,
+    TRANSFER_CHARACTERISTICS, VIDEO,
 };
 use crate::scan::ScanError;
 
-/// `BlockGroup` and its `Block`.
-const BLOCK_GROUP: u32 = 0xA0;
-const BLOCK: u32 = 0xA1;
 /// Level 1 elements this reader does not read but that end a cluster of
 /// unknown size: `Tags`, `Chapters`, `Attachments`.
 const TAGS: u32 = 0x1254_C367;
@@ -137,6 +134,9 @@ pub struct MatroskaBlock {
     /// Whether a `SimpleBlock` is flagged as a keyframe; `false` for a
     /// `Block` in a `BlockGroup`.
     pub keyframe: bool,
+    /// `DiscardPadding` of its `BlockGroup`, in nanoseconds: how much of
+    /// what the block decodes to is left out at its end. 0 without one.
+    pub discard_padding_ns: i64,
     /// Where the payload is in the scanned data.
     pub payload: Range<usize>,
 }
@@ -335,7 +335,19 @@ fn block_head(
         track,
         time: cluster_time + i64::from(offset),
         keyframe: simple && flags & 0x80 != 0,
+        discard_padding_ns: 0,
         payload: base + number_len + 3..base + len,
+    })
+}
+
+/// A signed integer element's value.
+fn signed(data: &[u8]) -> Result<i64, ScanError> {
+    let value = unsigned(data)?;
+    // Extend the sign of the bytes given; an empty element is 0.
+    let unused = 64 - 8 * u32::try_from(data.len()).unwrap_or(8);
+    Ok(match unused {
+        64 => 0,
+        unused => (value << unused).cast_signed() >> unused,
     })
 }
 
@@ -554,6 +566,8 @@ fn read_cluster_child<R: Read + Seek>(
         }
         BLOCK_GROUP => {
             let mut at = element.data_at;
+            let blocks = scan.blocks.len();
+            let mut padding = 0;
             while at < end {
                 let child = read_header(input, at as u64, end as u64)?
                     .ok_or_else(|| malformed("block group child cut short"))?;
@@ -562,8 +576,13 @@ fn read_cluster_child<R: Read + Seek>(
                 if child.id == BLOCK {
                     let block = read_block(input, child.data_at, child_end, time, false)?;
                     scan.blocks.push(block);
+                } else if child.id == DISCARD_PADDING {
+                    padding = signed(&read_data(input, &child, child_end, max_element)?)?;
                 }
                 at = child_end;
+            }
+            for block in &mut scan.blocks[blocks..] {
+                block.discard_padding_ns = padding;
             }
             Ok(time)
         }
@@ -745,6 +764,8 @@ fn cluster_child(
         SIMPLE_BLOCK => scan.blocks.push(block(value, base, time, true)?),
         BLOCK_GROUP => {
             let mut child_at = 0;
+            let blocks = scan.blocks.len();
+            let mut padding = 0;
             while child_at < value.len() {
                 let child = header(value, child_at)?
                     .ok_or_else(|| malformed("block group child cut short"))?;
@@ -757,8 +778,13 @@ fn cluster_child(
                         time,
                         false,
                     )?);
+                } else if child.id == DISCARD_PADDING {
+                    padding = signed(&value[child.data_at..child_end])?;
                 }
                 child_at = child_end;
+            }
+            for block in &mut scan.blocks[blocks..] {
+                block.discard_padding_ns = padding;
             }
         }
         _ => {}
@@ -776,6 +802,15 @@ mod tests {
         assert_eq!(vint(&[0x40, 0x7F], 0).unwrap(), Some((2, 127)));
         assert_eq!(vint(&[0x40], 0).unwrap(), None, "cut short");
         assert!(vint(&[0x00], 0).is_err());
+    }
+
+    #[test]
+    fn signed_integers_keep_their_sign_in_any_length() {
+        assert_eq!(signed(&[]).unwrap(), 0);
+        assert_eq!(signed(&[0x05]).unwrap(), 5);
+        assert_eq!(signed(&[0xFF, 0x00]).unwrap(), -256);
+        assert_eq!(signed(&12_979_167_i64.to_be_bytes()).unwrap(), 12_979_167);
+        assert!(signed(&[0; 9]).is_err());
     }
 
     #[test]

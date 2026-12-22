@@ -913,9 +913,9 @@ mod tests {
                 refusals += 1;
             }
         }
-        // fMP4, classic MP4 and MOV: VP8, VP9, Opus, FLAC, PCM; MKV:
-        // none; WebM: H.264, HEVC, AAC, FLAC, PCM.
-        assert_eq!(refusals, 20);
+        // fMP4, classic MP4 and MOV: VP8, VP9, FLAC, PCM, and MOV: Opus;
+        // MKV: none; WebM: H.264, HEVC, AAC, FLAC, PCM.
+        assert_eq!(refusals, 18);
         let refused = RecordingContainer::WebM
             .check(VideoCodec::Av1, &[AudioCodec::Aac])
             .unwrap_err();

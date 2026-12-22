@@ -141,6 +141,9 @@ struct Track {
     /// Latest presentation time of a sample.
     max_pts: i64,
     samples: Vec<Sample>,
+    /// An Opus track, whose last sample may be shorter than its packet:
+    /// what the packet holds past it is not sound (ADR-0310).
+    opus: bool,
 }
 
 impl Track {
@@ -151,6 +154,17 @@ impl Track {
             .map(|sample| u64::from(sample.duration))
             .sum();
         i64::try_from(sum).unwrap_or(i64::MAX)
+    }
+
+    /// How much of an Opus track's last packet is not sound, in ticks: what
+    /// its sample lacks of the track's packet length. A classic file says
+    /// it in its edit list and gives the sample its whole length, as the
+    /// classic writer does.
+    fn padding(&self) -> u32 {
+        match self.samples.last() {
+            Some(last) if self.opus => self.defaults.duration.saturating_sub(last.duration),
+            _ => 0,
+        }
     }
 
     /// The edit list in track ticks, as the classic writer makes it:
@@ -167,6 +181,7 @@ impl Track {
         match first.cmp(&self.edit) {
             std::cmp::Ordering::Greater => vec![(first - self.edit, -1), (end - first, 0)],
             std::cmp::Ordering::Less => vec![(end - self.edit, self.edit - first)],
+            std::cmp::Ordering::Equal if self.padding() > 0 => vec![(end - first, 0)],
             std::cmp::Ordering::Equal => Vec::new(),
         }
     }
@@ -505,7 +520,9 @@ fn read_track(trak: &[u8], trex: &[(u32, Defaults)]) -> Result<Track> {
         .find(|(track, _)| *track == id)
         .map(|(_, defaults)| *defaults)
         .ok_or(DefragmentError::Malformed("a track without trex"))?;
+    let opus = stsd.payload.get(12..16) == Some(&b"Opus"[..]);
     Ok(Track {
+        opus,
         id,
         timescale: timescale(mdhd.payload)?,
         trak: trak.to_vec(),
@@ -873,9 +890,12 @@ fn movie_box(movie: &Movie, runs: &[Run], chunks: Chunks, quicktime: bool) -> Re
         .map(|_| SampleTable::default())
         .collect();
     for track in 0..movie.tracks.len() {
-        for sample in &movie.tracks[track].samples {
+        let padding = movie.tracks[track].padding();
+        let samples = &movie.tracks[track].samples;
+        for (index, sample) in samples.iter().enumerate() {
+            let last = index + 1 == samples.len();
             tables[track].push_sample(sample.size, sample.offset, sample.sync);
-            tables[track].push_duration(sample.duration);
+            tables[track].push_duration(sample.duration + if last { padding } else { 0 });
         }
     }
     let mut packed = match chunks {
@@ -934,7 +954,8 @@ fn movie_box(movie: &Movie, runs: &[Run], chunks: Chunks, quicktime: bool) -> Re
 }
 
 /// The track's edits in the movie timescale: entries that round to 0 are
-/// left out, and one edit from the first sample is no list.
+/// left out, and one edit from the first sample is no list, unless it
+/// leaves out padding.
 fn movie_edits(track: &Track, movie_timescale: u32) -> Vec<(u64, i64)> {
     let mut edits: Vec<(u64, i64)> = track
         .edits()
@@ -947,7 +968,7 @@ fn movie_edits(track: &Track, movie_timescale: u32) -> Vec<(u64, i64)> {
         })
         .filter(|(duration, _)| *duration > 0)
         .collect();
-    if matches!(edits[..], [(_, 0)]) {
+    if track.padding() == 0 && matches!(edits[..], [(_, 0)]) {
         edits.clear();
     }
     edits
@@ -993,7 +1014,7 @@ fn write_mdia(
     quicktime: bool,
 ) -> Result<()> {
     let boxes = children(mdia)?;
-    let stored = u64::try_from(track.stored()).unwrap_or(0);
+    let stored = u64::try_from(track.stored()).unwrap_or(0) + u64::from(track.padding());
     let mut failure = None;
     write_box(out, *b"mdia", |out| {
         for child in &boxes {
@@ -1044,6 +1065,12 @@ fn write_minf(
                         None => {}
                     }
                     table.write(out);
+                    // An Opus track's samples, all in its `roll` group
+                    // (ADR-0310): the fragments said so one by one.
+                    let rolls = |sgpd: &Child<'_>| sgpd.payload.get(4..8) == Some(&b"roll"[..]);
+                    if find(&stbl, *b"sgpd").is_some_and(rolls) {
+                        crate::opus::write_roll_group(out, table.samples());
+                    }
                     for other in &stbl {
                         let table_box = matches!(
                             &other.kind,

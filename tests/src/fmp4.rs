@@ -50,7 +50,8 @@ pub struct Track {
     pub channels: u16,
     /// Audio sample rate of the sample entry.
     pub sample_rate: u32,
-    /// `av1C` record or the AAC `AudioSpecificConfig` of the `esds`.
+    /// `av1C` record, the AAC `AudioSpecificConfig` of the `esds`, or the
+    /// `dOps` of Opus.
     pub codec_config: Vec<u8>,
     /// Every sample of every fragment, in order.
     pub samples: Vec<Sample>,
@@ -290,6 +291,11 @@ fn read_trak(file: &[u8], body: &[u8]) -> Result<Track> {
                 need(&entry_body[28..], *b"esds")?
             };
             found.codec_config = esds_config(esds)?;
+        }
+        b"Opus" => {
+            found.channels = be_u16(entry_body, 16)?;
+            found.sample_rate = be_u32(entry_body, 24)? >> 16;
+            found.codec_config = need(&entry_body[28..], *b"dOps")?.to_vec();
         }
         b"av01" => {
             found.codec_config = need(&entry_body[78..], *b"av1C")?.to_vec();

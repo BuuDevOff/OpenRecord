@@ -38,6 +38,9 @@ pub(crate) mod id {
     pub(crate) const CLUSTER: u32 = 0x1F43_B675;
     pub(crate) const TIMESTAMP: u32 = 0xE7;
     pub(crate) const SIMPLE_BLOCK: u32 = 0xA3;
+    /// The last packet of an Opus track, with its `DiscardPadding`.
+    pub(crate) const BLOCK_GROUP: u32 = 0xA0;
+    pub(crate) const BLOCK: u32 = 0xA1;
     pub(crate) const CUES: u32 = 0x1C53_BB6B;
     pub(crate) const CUE_POINT: u32 = 0xBB;
     pub(crate) const CUE_TIME: u32 = 0xB3;

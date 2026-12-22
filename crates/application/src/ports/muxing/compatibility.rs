@@ -117,7 +117,8 @@ impl Codec {
             Self::Audio(AudioCodec::Flac | AudioCodec::Pcm) => {
                 Some("Open Record (software, every platform)")
             }
-            Self::Video(VideoCodec::Vp8 | VideoCodec::Vp9) | Self::Audio(AudioCodec::Opus) => None,
+            Self::Audio(AudioCodec::Opus) => Some("libopus (software, every platform)"),
+            Self::Video(VideoCodec::Vp8 | VideoCodec::Vp9) => None,
         }
     }
 }
@@ -210,7 +211,9 @@ pub const fn audio_fit(container: Container, codec: AudioCodec) -> Fit {
     use AudioCodec::{Aac, Flac, Opus, Pcm};
     use Container::{FMp4, Mkv, Mov, Mp4, WebM};
     match (container, codec) {
-        (Mp4 | FMp4 | Mov | Mkv, Aac) | (Mkv | WebM, Opus) | (Mkv, Flac | Pcm) => Fit::Written,
+        (Mp4 | FMp4 | Mov | Mkv, Aac) | (Mp4 | FMp4 | Mkv | WebM, Opus) | (Mkv, Flac | Pcm) => {
+            Fit::Written
+        }
         (WebM, Aac) => Fit::Incompatible(
             "WebM holds Opus or Vorbis audio, not AAC: write Matroska (.mkv) instead",
         ),
@@ -220,16 +223,16 @@ pub const fn audio_fit(container: Container, codec: AudioCodec) -> Fit {
         (WebM, Pcm) => Fit::Incompatible(
             "WebM holds Opus or Vorbis audio, not PCM: write Matroska (.mkv) instead",
         ),
-        (Mp4 | FMp4 | Mov, Opus) => Fit::NotWritten(
-            "the MP4 and QuickTime writers write AAC audio only for now, not Opus: \
-             write Matroska (.mkv) or WebM instead",
+        (Mov, Opus) => Fit::NotWritten(
+            "the QuickTime writer writes AAC audio only, not Opus: \
+             write MP4, Matroska (.mkv) or WebM instead",
         ),
         (Mp4 | FMp4 | Mov, Flac) => Fit::NotWritten(
-            "the MP4 and QuickTime writers write AAC audio only for now, not FLAC: \
+            "the MP4 and QuickTime writers do not write FLAC: \
              write Matroska (.mkv) instead",
         ),
         (Mp4 | FMp4 | Mov, Pcm) => Fit::NotWritten(
-            "the MP4 and QuickTime writers write AAC audio only for now, not PCM: \
+            "the MP4 and QuickTime writers do not write PCM: \
              write Matroska (.mkv) instead",
         ),
     }
@@ -351,7 +354,7 @@ mod tests {
         (Codec::Video(VideoCodec::Vp8), "NNNWW"),
         (Codec::Video(VideoCodec::Vp9), "NNNWW"),
         (Codec::Audio(AudioCodec::Aac), "WWWWX"),
-        (Codec::Audio(AudioCodec::Opus), "NNNWW"),
+        (Codec::Audio(AudioCodec::Opus), "WWNWW"),
         (Codec::Audio(AudioCodec::Flac), "NNNWX"),
         (Codec::Audio(AudioCodec::Pcm), "NNNWX"),
     ];
@@ -401,7 +404,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(refusals, 45 - 25, "25 of the 45 cells are written");
+        assert_eq!(refusals, 45 - 27, "27 of the 45 cells are written");
     }
 
     #[test]
@@ -412,9 +415,10 @@ mod tests {
                 fit(Container::Mp4, codec),
                 "{codec}"
             );
+            // QuickTime too, but for Opus.
             assert_eq!(
                 fit(Container::Mp4, codec).is_written(),
-                fit(Container::Mov, codec).is_written(),
+                fit(Container::Mov, codec).is_written() || codec == AudioCodec::Opus.into(),
                 "{codec}"
             );
         }
@@ -494,8 +498,8 @@ mod tests {
             }
         }
         // Per container, (written video + none) x (written audio + none).
-        // MP4, fMP4, MOV: 4 x 2; MKV: 6 x 5; WebM: 4 x 2.
-        assert_eq!(written, 8 + 8 + 8 + 30 + 8);
+        // MP4, fMP4: 4 x 3; MOV: 4 x 2; MKV: 6 x 5; WebM: 4 x 2.
+        assert_eq!(written, 12 + 12 + 8 + 30 + 8);
     }
 
     #[test]
@@ -508,9 +512,14 @@ mod tests {
         for video in [VideoCodec::Av1, VideoCodec::H264, VideoCodec::Hevc] {
             for container in [Container::Mp4, Container::FMp4, Container::Mov] {
                 assert!(written(container, video, AudioCodec::Aac));
-                for audio in [AudioCodec::Opus, AudioCodec::Flac, AudioCodec::Pcm] {
+                for audio in [AudioCodec::Flac, AudioCodec::Pcm] {
                     assert!(!written(container, video, audio), "{video:?} {audio:?}");
                 }
+                assert_eq!(
+                    written(container, video, AudioCodec::Opus),
+                    container != Container::Mov,
+                    "{video:?} in {container}"
+                );
             }
             for audio in [
                 AudioCodec::Aac,
@@ -605,7 +614,10 @@ mod tests {
             .filter(|codec| codec.encoded_by().is_some())
             .map(Codec::name)
             .collect();
-        assert_eq!(encoded, ["AV1", "H.264", "HEVC", "AAC", "FLAC", "PCM"]);
+        assert_eq!(
+            encoded,
+            ["AV1", "H.264", "HEVC", "AAC", "Opus", "FLAC", "PCM"]
+        );
     }
 
     #[test]

@@ -23,7 +23,7 @@ decoding every channel with ffmpeg when they are installed).
 
 | | MP4 (classic) | Fragmented MP4 | QuickTime (MOV) | Matroska (MKV) | WebM |
 |---|---|---|---|---|---|
-| Audio codecs | AAC | AAC | AAC | AAC, FLAC, PCM, Opus | Opus |
+| Audio codecs | AAC, Opus | AAC, Opus | AAC | AAC, FLAC, PCM, Opus | Opus |
 | Audio tracks | 1 to 32, after one video track | 1 to 32, after one video track | 1 to 32, after one video track | 1 to 32 | 1 to 32 |
 | Track name | handler name (`hdlr`, C string) and user data `udta/name` | same as MP4 | handler name (`hdlr`, Pascal string, cut at 255 bytes on a character boundary) and `udta/name` | `Name` | `Name` |
 | Language | `mdhd` (ISO 639-2/T, `und` when unknown) | `mdhd` | `mdhd` | `Language` | `Language` |
@@ -251,7 +251,7 @@ and system; one cell per file family: "ok" or what went wrong.
   timecode.
 - No `kind` or `tagc` boxes, no Matroska `LanguageBCP47`, no
   `FlagCommentary` or `FlagOriginal`.
-- FLAC, PCM and Opus are written to Matroska and WebM only, so lossless
+- FLAC and PCM are written to Matroska only, so lossless
   multitrack audio cannot reach an editor that reads only MP4 and MOV.
 - No remux from Matroska to MP4 or MOV (section 2).
 - The checks of section 1 ran on Windows with ffprobe and ffmpeg 9.1;

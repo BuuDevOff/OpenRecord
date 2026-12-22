@@ -36,6 +36,10 @@
 //! single-track writer does for video alone: the first picture is
 //! presented at 0 and audio keeps its offset to the video.
 //!
+//! Opus tracks (ADR-0310) carry their pre-roll as a `roll` sample group,
+//! and their last sample ends where the encoder said the sound does
+//! ([`EncodedPacket::audio_end`]).
+//!
 //! [`Fmp4Writer`]: crate::Fmp4Writer
 
 use std::fmt;
@@ -57,6 +61,7 @@ use crate::boxes::{
     mp4_time_32, put_mdat_header, put_unity_matrix, write_box, write_fragment, write_full_box, Put,
 };
 use crate::fmp4::{write_edit_list, write_visual_entry, CodecTrack};
+use crate::opus;
 
 /// `trun` sample flags of a sync sample: depends on no other sample.
 const SYNC_SAMPLE_FLAGS: u32 = 0x0200_0000;
@@ -100,6 +105,9 @@ struct Track {
     /// priming, plus the first video picture's composition offset.
     edit: i64,
     last_dts: Option<i64>,
+    /// Media time where an audio track's sound ends, once its encoder
+    /// said it: what its last packet holds past it is padding.
+    audio_end: Option<i64>,
     pending: Vec<Sample>,
     /// Media time where the written samples end.
     end: i64,
@@ -117,6 +125,15 @@ impl Track {
 
     fn is_video(&self) -> bool {
         matches!(self.kind, Kind::Video { .. })
+    }
+
+    fn is_opus(&self) -> bool {
+        matches!(&self.kind, Kind::Audio(audio) if audio.codec == AudioCodec::Opus)
+    }
+
+    /// Where the sound ends, when `packet` is this Opus track's end mark.
+    fn end_mark(&self, packet: &EncodedPacket) -> Option<Timestamp> {
+        packet.audio_end_at().filter(|_| self.is_opus())
     }
 
     /// Presentation time the written samples cover, in track ticks:
@@ -206,9 +223,9 @@ pub(crate) fn check_video(video: &VideoTrackConfig) -> Result<CodecTrack, MuxErr
 }
 
 pub(crate) fn check_audio(audio: &AudioTrackConfig) -> Result<(), MuxError> {
-    if audio.codec != AudioCodec::Aac {
+    if !matches!(audio.codec, AudioCodec::Aac | AudioCodec::Opus) {
         return Err(unsupported(format!(
-            "the MP4 writers support AAC audio only for now, not {:?}",
+            "the MP4 writers support AAC and Opus audio only for now, not {:?}",
             audio.codec
         )));
     }
@@ -220,6 +237,13 @@ pub(crate) fn check_audio(audio: &AudioTrackConfig) -> Result<(), MuxError> {
     if audio.channels == 0 || audio.frame_samples == 0 {
         return Err(unsupported("audio track needs channels and a frame size"));
     }
+    if audio.codec == AudioCodec::Opus {
+        if audio.timescale != opus::CLOCK_HZ {
+            return Err(unsupported("an Opus track needs a timescale of 48000"));
+        }
+        let record = audio.codec_config.as_deref().unwrap_or_default();
+        return opus::check_record(record, audio.channels).map_err(unsupported);
+    }
     if audio.codec_config.as_ref().is_none_or(Bytes::is_empty) {
         return Err(unsupported(
             "AAC track needs the AudioSpecificConfig from the encoder",
@@ -230,7 +254,7 @@ pub(crate) fn check_audio(audio: &AudioTrackConfig) -> Result<(), MuxError> {
 
 impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
     /// Start a writer for `tracks`: at most one video track, which must
-    /// come first, and AAC audio tracks; at most [`MAX_TRACKS`] in all.
+    /// come first, and AAC or Opus audio tracks; at most [`MAX_TRACKS`] in all.
     /// Fragments last at most `max_fragment_duration` of the first track.
     pub fn new(
         sink: W,
@@ -278,6 +302,7 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
                 origin: None,
                 edit,
                 last_dts: None,
+                audio_end: None,
                 pending: Vec::new(),
                 end: 0,
                 samples: 0,
@@ -349,7 +374,8 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
         Ok(())
     }
 
-    /// Duration of the last sample of `track`, in its ticks.
+    /// Duration of the last sample of `track`, in its ticks: a picture, or
+    /// an audio packet up to where the sound ends.
     fn last_sample_ticks(&self, track: usize) -> Result<i64, MuxError> {
         let track = &self.tracks[track];
         match &track.kind {
@@ -361,7 +387,11 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
                 let nanos = i64::try_from(frame.as_nanos()).unwrap_or(i64::MAX);
                 Ok(ticks(Timestamp::from_nanos(nanos), track.timescale)?.max(1))
             }
-            Kind::Audio(audio) => Ok(i64::from(audio.frame_samples)),
+            Kind::Audio(audio) => Ok(opus::last_packet_ticks(
+                track.last_dts.unwrap_or(0),
+                i64::from(audio.frame_samples),
+                track.audio_end,
+            )),
         }
     }
 
@@ -423,7 +453,13 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
             write_full_box(out, *b"mvhd", 0, 0, |out| {
                 out.put_u32(created); // creation_time
                 out.put_u32(created); // modification_time
-                out.put_u32(MOVIE_TIMESCALE);
+                                      // What this file is finished as or remuxed to keeps it, and
+                                      // says in it where the sound of an Opus track ends.
+                out.put_u32(if tracks.iter().any(Track::is_opus) {
+                    opus::CLOCK_HZ
+                } else {
+                    MOVIE_TIMESCALE
+                });
                 out.put_u32(0); // duration: carried by the fragments
                 out.put_u32(0x0001_0000); // rate 1.0
                 out.put_u16(0x0100); // volume 1.0
@@ -624,6 +660,9 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
                             }
                         }
                     });
+                    if track.is_opus() {
+                        opus::write_roll_group(out, count);
+                    }
                 });
             }
         });
@@ -664,6 +703,10 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
             let track = &self.tracks[index];
             (track.origin.unwrap_or(0), track.timescale, track.last_dts)
         };
+        if let Some(end) = self.tracks[index].end_mark(packet) {
+            self.tracks[index].audio_end = Some(ticks(end, timescale)? - origin);
+            return Ok(());
+        }
         let dts = ticks(packet.dts, timescale)? - origin;
         let pts = ticks(packet.pts, timescale)? - origin;
         if let Some(last) = last_dts {
@@ -733,7 +776,8 @@ impl<W: SyncWrite> ContainerWriter for Fmp4MultitrackWriter<W> {
             )));
         }
         if self.tracks[0].origin.is_none() {
-            if track != 0 {
+            // An end mark says nothing of where the first track starts.
+            if track != 0 || self.tracks[0].end_mark(packet).is_some() {
                 if self.held.len() >= MAX_HELD_PACKETS {
                     self.held.remove(0);
                     self.dropped += 1;
@@ -901,7 +945,6 @@ fn write_audio_trak(
     edit: i32,
     created: u32,
 ) {
-    let asc = track.codec_config.clone().unwrap_or_default();
     let flags = TKHD_IN_MOVIE | TKHD_IN_PREVIEW | if track.default { TKHD_ENABLED } else { 0 };
     write_box(out, *b"trak", |out| {
         write_full_box(out, *b"tkhd", 0, flags, |out| {
@@ -945,14 +988,30 @@ fn write_audio_trak(
                 write_box(out, *b"stbl", |out| {
                     write_full_box(out, *b"stsd", 0, 0, |out| {
                         out.put_u32(1);
-                        write_mp4a_entry(out, track, &asc);
+                        write_audio_entry(out, track);
                     });
                     write_empty_sample_tables(out);
+                    if track.codec == AudioCodec::Opus {
+                        opus::write_roll_description(out, track.frame_samples);
+                    }
                 });
             });
         });
         write_track_user_data(out, &track.name);
     });
+}
+
+/// The sample entry of an audio `track` that [`check_audio`] took.
+pub(crate) fn write_audio_entry(out: &mut Vec<u8>, track: &AudioTrackConfig) {
+    if track.codec == AudioCodec::Opus {
+        opus::write_entry(out, track);
+    } else {
+        write_mp4a_entry(
+            out,
+            track,
+            track.codec_config.as_deref().unwrap_or_default(),
+        );
+    }
 }
 
 pub(crate) fn write_dinf(out: &mut Vec<u8>) {

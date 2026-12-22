@@ -517,6 +517,61 @@ fn replaced(file: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The last packet of an Opus track sits in a `BlockGroup`, which says how
+/// much of it is not sound (ADR-0310): it is read as any other block, not
+/// taken for damage.
+#[test]
+fn an_opus_track_is_read_to_its_last_packet() {
+    let sink = Shared {
+        bytes: Arc::default(),
+        rewrite: true,
+    };
+    let TrackConfig::Audio(track) = audio_track() else {
+        unreachable!("an audio track");
+    };
+    let mut head = b"OpusHead".to_vec();
+    head.extend_from_slice(&[1, 2, 0x38, 0x01, 0x80, 0xBB, 0, 0, 0, 0, 0]);
+    let opus = TrackConfig::Audio(AudioTrackConfig {
+        codec: AudioCodec::Opus,
+        codec_config: Some(Bytes::from(head)),
+        priming_samples: 312,
+        frame_samples: 960,
+        ..track
+    });
+    let mut writer = MatroskaWriter::new(
+        sink.clone(),
+        MatroskaFlavor::WebM,
+        vec![opus],
+        Duration::from_millis(250),
+    )
+    .unwrap();
+    let packet = |k: i64| {
+        let at = Timestamp::new(960 * k - 312, 48_000);
+        EncodedPacket {
+            video_codec: None,
+            framing: PacketFraming::Raw,
+            data: Bytes::from(vec![0xFC, 0x5A, 0x5A]),
+            pts: at,
+            dts: at,
+            is_keyframe: true,
+        }
+    };
+    for k in 0..49 {
+        writer.write_packet(0, &packet(k)).unwrap();
+    }
+    let last = packet(49);
+    let end = Timestamp::new(last.dts.ticks + 500, 48_000);
+    writer
+        .write_packet(0, &EncodedPacket::audio_end(last.dts, end))
+        .unwrap();
+    writer.write_packet(0, &last).unwrap();
+    let summary = writer.finish().unwrap();
+    assert_eq!(summary.samples, 50);
+    let walk = walked(&sink.snapshot(), &[]);
+    assert_eq!(walk.stop, Stop::EndOfFile);
+    assert_eq!(walk.recovered().samples, 50);
+}
+
 #[test]
 fn damage_stops_the_walk_at_its_cluster() {
     let written = record(MatroskaFlavor::Matroska, true);
@@ -552,8 +607,8 @@ fn damage_stops_the_walk_at_its_cluster() {
     );
     assert_eq!(
         damaged(&|bytes| bytes[block] = 0xA0),
-        at_third(Defect::UnexpectedBox),
-        "a BlockGroup"
+        at_third(Defect::BoxSize),
+        "a BlockGroup that holds no block"
     );
     assert_eq!(
         damaged(&|bytes| bytes[third_at] = 0),

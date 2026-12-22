@@ -2,8 +2,8 @@
 //!
 //! Implements the port of [`openrecord_application::ports::muxing`]. Today
 //! it writes fragmented MP4 with one video track: AV1 (ADR-0010), H.264
-//! or HEVC (ADR-0018). A second writer puts AAC audio tracks next to the
-//! video track or alone (ADR-0022, ADR-0053). A third writes classic MP4
+//! or HEVC (ADR-0018). A second writer puts AAC and Opus audio tracks next
+//! to the video track or alone (ADR-0022, ADR-0053, ADR-0310). A third writes classic MP4
 //! and QuickTime files, with the `moov` at the end, which are not
 //! crash-safe: recordings keep fragmented MP4 (ADR-0070). A fourth writes
 //! Matroska and WebM, whose complete clusters stay readable when writing
@@ -33,6 +33,7 @@ mod hevc;
 mod lossless;
 mod matroska;
 mod matroska_scan;
+mod opus;
 mod remux;
 mod remux_file;
 mod sample_table;
@@ -67,7 +68,8 @@ pub use stems::FileStemExporter;
 ///   crash keeps every fragment written before it (ADR-0010, ADR-0013).
 /// - [`Container::Mp4`] and [`Container::Mov`]: classic MP4 and
 ///   QuickTime with the `moov` at the end (ADR-0070), for one video track
-///   and up to 32 AAC tracks. **Not crash-safe**: a file whose writing
+///   and up to 32 audio tracks: AAC, and Opus in MP4 (ADR-0310). **Not
+///   crash-safe**: a file whose writing
 ///   stops before [`ContainerWriter::finish`] has no `moov`, and no
 ///   player can read it. The sink must be an empty file not opened for
 ///   appending, or another sink that can rewrite
@@ -485,9 +487,9 @@ mod tests {
                 }
             }
         }
-        // 5 containers x 29 layouts; 62 written combinations less the 5
-        // empty ones, 2 of them audio alone in MP4 and MOV.
-        assert_eq!((opened, refused, layouts), (55, 88, 2));
+        // 5 containers x 29 layouts; 70 written combinations less the 5
+        // empty ones, 3 of them audio alone in MP4 (AAC, Opus) and MOV.
+        assert_eq!((opened, refused, layouts), (62, 80, 3));
     }
 
     #[test]
@@ -514,8 +516,8 @@ mod tests {
         };
         assert_eq!(
             message,
-            "FLAC in MP4: the MP4 and QuickTime writers write AAC audio only for now, \
-             not FLAC: write Matroska (.mkv) instead"
+            "FLAC in MP4: the MP4 and QuickTime writers do not write FLAC: \
+             write Matroska (.mkv) instead"
         );
         assert!(sink.0.lock().unwrap().is_empty(), "bytes written");
 

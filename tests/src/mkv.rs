@@ -8,7 +8,8 @@
 //! unknown size (a cluster ends at the next top-level element) and files
 //! cut anywhere: a block or element cut short is left out and the file is
 //! marked truncated. It reads what `openrecord-muxing` writes, not every
-//! Matroska file (no lacing, no `BlockGroup`).
+//! Matroska file (no lacing; a `BlockGroup` for the last packet of an
+//! Opus track, ADR-0310).
 
 use std::fmt::Write as _;
 
@@ -55,6 +56,9 @@ mod id {
     pub const CLUSTER: u32 = 0x1F43_B675;
     pub const TIMESTAMP: u32 = 0xE7;
     pub const SIMPLE_BLOCK: u32 = 0xA3;
+    pub const BLOCK_GROUP: u32 = 0xA0;
+    pub const BLOCK: u32 = 0xA1;
+    pub const DISCARD_PADDING: u32 = 0x75A2;
     pub const CUES: u32 = 0x1C53_BB6B;
     pub const CUE_POINT: u32 = 0xBB;
     pub const CUE_TIME: u32 = 0xB3;
@@ -107,7 +111,7 @@ pub struct Track {
     pub channels: Option<u64>,
 }
 
-/// One `SimpleBlock`.
+/// One `SimpleBlock`, or the `Block` of a `BlockGroup`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
     /// Track number.
@@ -118,6 +122,8 @@ pub struct Block {
     pub offset: i16,
     /// Keyframe flag.
     pub keyframe: bool,
+    /// `DiscardPadding` of its `BlockGroup`, in nanoseconds; 0 without.
+    pub discard_padding: u64,
     /// The frame.
     pub data: Vec<u8>,
 }
@@ -353,7 +359,7 @@ fn read_track(data: &[u8]) -> Result<Track, String> {
     Ok(track)
 }
 
-/// A `SimpleBlock` without lacing.
+/// A `SimpleBlock` or a `Block` without lacing.
 fn read_block(data: &[u8], cluster_time: u64) -> Result<Block, String> {
     let (len, track) = vint(data).ok_or("block without a track number")?;
     let rest = &data[len..];
@@ -370,6 +376,7 @@ fn read_block(data: &[u8], cluster_time: u64) -> Result<Block, String> {
         time: i64::try_from(cluster_time).map_err(|_| "time")? + i64::from(offset),
         offset,
         keyframe: flags & 0x80 != 0,
+        discard_padding: 0,
         data: rest[3..].to_vec(),
     })
 }
@@ -429,6 +436,15 @@ fn read_cluster(
                     return Err("block before the cluster timestamp".into());
                 }
                 cluster.blocks.push(read_block(data, cluster.time)?);
+            }
+            id::BLOCK_GROUP => {
+                let parts = children(data)?;
+                let part = |id| parts.iter().find(|(child, _)| *child == id);
+                let (_, block) = part(id::BLOCK).ok_or("a BlockGroup without a Block")?;
+                let mut block = read_block(block, cluster.time)?;
+                block.discard_padding =
+                    part(id::DISCARD_PADDING).map_or(0, |(_, data)| unsigned(data));
+                cluster.blocks.push(block);
             }
             _ => {}
         }

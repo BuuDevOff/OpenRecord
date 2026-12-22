@@ -38,6 +38,10 @@
 //! and PCM (`A_PCM/INT/LIT` or `A_PCM/FLOAT/IEEE` with a `BitDepth`, laid
 //! out as the track's `WAVEFORMATEX` record says), ADR-0098.
 //!
+//! An Opus track's record says the track's own pre-skip, and its last
+//! packet goes in a `BlockGroup` whose `DiscardPadding` leaves out what is
+//! not sound, once the encoder said where that ends (ADR-0310).
+//!
 //! WebM takes AV1, VP8 and VP9 video and Opus audio only; anything else is
 //! refused with an error that names Matroska.
 
@@ -57,20 +61,21 @@ use tracing::warn;
 
 use crate::boxes::write_fragment;
 use crate::ebml::{
-    binary, date_utc, float, master, put_id, put_size, size_field_8, string, uint, uint8, void,
-    AUDIO, BIT_DEPTH, CHANNELS, CLUSTER, CODEC_DELAY, CODEC_ID, CODEC_PRIVATE, COLOUR, CUES,
-    CUE_CLUSTER_POSITION, CUE_POINT, CUE_TIME, CUE_TRACK, CUE_TRACK_POSITIONS, DATE_UTC,
-    DEFAULT_DURATION, DOC_TYPE, DOC_TYPE_READ_VERSION, DOC_TYPE_VERSION, DURATION, EBML,
-    EBML_MAX_ID_LENGTH, EBML_MAX_SIZE_LENGTH, EBML_READ_VERSION, EBML_VERSION, FLAG_DEFAULT,
-    FLAG_LACING, INFO, LANGUAGE, MATRIX_COEFFICIENTS, MAX_SIZE, MUXING_APP, NAME, PIXEL_HEIGHT,
-    PIXEL_WIDTH, PRIMARIES, RANGE, SAMPLING_FREQUENCY, SEEK, SEEK_HEAD, SEEK_ID, SEEK_POSITION,
-    SEEK_PRE_ROLL, SEGMENT, SIMPLE_BLOCK, TIMESTAMP, TIMESTAMP_SCALE, TRACKS, TRACK_ENTRY,
-    TRACK_NUMBER, TRACK_TYPE, TRACK_UID, TRANSFER_CHARACTERISTICS, UNKNOWN_SIZE, VIDEO,
-    WRITING_APP,
+    binary, date_utc, float, master, put_id, put_size, size_field_8, size_len, string, uint, uint8,
+    void, AUDIO, BIT_DEPTH, BLOCK, BLOCK_GROUP, CHANNELS, CLUSTER, CODEC_DELAY, CODEC_ID,
+    CODEC_PRIVATE, COLOUR, CUES, CUE_CLUSTER_POSITION, CUE_POINT, CUE_TIME, CUE_TRACK,
+    CUE_TRACK_POSITIONS, DATE_UTC, DEFAULT_DURATION, DISCARD_PADDING, DOC_TYPE,
+    DOC_TYPE_READ_VERSION, DOC_TYPE_VERSION, DURATION, EBML, EBML_MAX_ID_LENGTH,
+    EBML_MAX_SIZE_LENGTH, EBML_READ_VERSION, EBML_VERSION, FLAG_DEFAULT, FLAG_LACING, INFO,
+    LANGUAGE, MATRIX_COEFFICIENTS, MAX_SIZE, MUXING_APP, NAME, PIXEL_HEIGHT, PIXEL_WIDTH,
+    PRIMARIES, RANGE, SAMPLING_FREQUENCY, SEEK, SEEK_HEAD, SEEK_ID, SEEK_POSITION, SEEK_PRE_ROLL,
+    SEGMENT, SIMPLE_BLOCK, TIMESTAMP, TIMESTAMP_SCALE, TRACKS, TRACK_ENTRY, TRACK_NUMBER,
+    TRACK_TYPE, TRACK_UID, TRANSFER_CHARACTERISTICS, UNKNOWN_SIZE, VIDEO, WRITING_APP,
 };
 use crate::fmp4::CodecTrack;
 use crate::fmp4_multitrack::MAX_TRACKS;
 use crate::lossless::{matroska_lossless, MatroskaAudio};
+use crate::opus;
 
 /// Nanoseconds per tick of the segment's timestamps: milliseconds.
 const TIMESTAMP_SCALE_NS: i64 = 1_000_000;
@@ -139,11 +144,21 @@ struct Track {
     last_ns: i64,
     /// Decoding time of the latest packet, in nanoseconds.
     last_dts: Option<i64>,
+    /// Packet time (ns) where an audio track's sound ends, once its
+    /// encoder said it.
+    audio_end: Option<i64>,
 }
 
 impl Track {
     fn is_video(&self) -> bool {
         matches!(self.kind, Kind::Video { .. })
+    }
+
+    /// Where the sound ends, when `packet` is this Opus track's end mark.
+    fn end_mark(&self, packet: &EncodedPacket) -> Option<Timestamp> {
+        packet.audio_end_at().filter(|_| {
+            matches!(&self.kind, Kind::Audio { config, .. } if config.codec == AudioCodec::Opus)
+        })
     }
 }
 
@@ -269,11 +284,10 @@ fn check_audio(
         (MatroskaFlavor::Matroska, AudioCodec::Aac) if config.is_empty() => Err(unsupported(
             "AAC track needs the AudioSpecificConfig from the encoder",
         )),
-        (_, AudioCodec::Opus) if !config.starts_with(b"OpusHead") => Err(unsupported(
-            "Opus track needs the OpusHead identification header from the encoder",
-        )),
         (MatroskaFlavor::Matroska, AudioCodec::Aac) => Ok(record("A_AAC")),
-        (_, AudioCodec::Opus) => Ok(record("A_OPUS")),
+        (_, AudioCodec::Opus) => opus::check_record(config, audio.channels)
+            .map(|()| record("A_OPUS"))
+            .map_err(unsupported),
         (MatroskaFlavor::WebM, codec) => Err(unsupported(format!(
             "WebM holds Opus or Vorbis audio, not {codec:?}: write Matroska (.mkv) instead"
         ))),
@@ -354,6 +368,7 @@ impl<W: SyncWrite> MatroskaWriter<W> {
                             payload,
                         },
                         last_dts: None,
+                        audio_end: None,
                     }
                 }
                 TrackConfig::Audio(audio) => {
@@ -372,6 +387,7 @@ impl<W: SyncWrite> MatroskaWriter<W> {
                             mapping,
                         },
                         last_dts: None,
+                        audio_end: None,
                     }
                 }
                 TrackConfig::Video(_) => {
@@ -591,8 +607,13 @@ impl<W: SyncWrite> MatroskaWriter<W> {
         self.payload(0, packet)?;
         self.origin = Some(nanos(packet.pts)? + self.tracks[0].delay_ns);
         self.write_header()?;
+        let mut held = std::mem::take(&mut self.held);
+        // An end mark of this track announces this very packet.
+        for (_, mark) in held.extract_if(.., |(index, _)| *index == 0) {
+            self.push(0, &mark)?;
+        }
         self.push(0, packet)?;
-        for (index, held) in std::mem::take(&mut self.held) {
+        for (index, held) in held {
             self.push(index, &held)?;
         }
         Ok(())
@@ -601,6 +622,10 @@ impl<W: SyncWrite> MatroskaWriter<W> {
     /// Write one packet of track `index` as a block, once time 0 is known.
     fn push(&mut self, index: TrackIndex, packet: &EncodedPacket) -> Result<(), MuxError> {
         let origin = self.origin.unwrap_or(0);
+        if let Some(end) = self.tracks[index].end_mark(packet) {
+            self.tracks[index].audio_end = Some(nanos(end)?);
+            return Ok(());
+        }
         let track = &self.tracks[index];
         let dts = nanos(packet.dts)?;
         if let Some(last) = track.last_dts {
@@ -639,11 +664,32 @@ impl<W: SyncWrite> MatroskaWriter<W> {
         let cluster_time = self.cluster.map_or(ticks, |cluster| cluster.timestamp);
         let offset = i16::try_from(ticks - cluster_time).unwrap_or(0);
         let number = u8::try_from(index + 1).unwrap_or(u8::MAX);
+        let track = &self.tracks[index];
+        // What the packet holds past the end of the sound, when it does.
+        let padding = track
+            .audio_end
+            .map(|end| dts + track.last_ns - end)
+            .filter(|padding| (1..track.last_ns).contains(padding));
+        let block = 4 + payload.len() as u64;
         self.head.clear();
-        put_id(&mut self.head, SIMPLE_BLOCK);
-        put_size(&mut self.head, 4 + payload.len() as u64);
+        if let Some(padding) = padding {
+            // The last packet: a block in a group, which says how much of
+            // it is not sound.
+            let mut discard = Vec::with_capacity(11);
+            binary(&mut discard, DISCARD_PADDING, &padding.to_be_bytes());
+            put_id(&mut self.head, BLOCK_GROUP);
+            let block_header = 1 + size_len(block) as u64;
+            put_size(&mut self.head, discard.len() as u64 + block_header + block);
+            self.head.extend_from_slice(&discard);
+            put_id(&mut self.head, BLOCK);
+        } else {
+            put_id(&mut self.head, SIMPLE_BLOCK);
+        }
+        put_size(&mut self.head, block);
         self.head.push(0x80 | number);
         self.head.extend_from_slice(&offset.to_be_bytes());
+        // A `Block` has no keyframe flag: its group says what it needs.
+        let keyframe = keyframe && padding.is_none();
         self.head.push(if keyframe { 0x80 } else { 0 });
         write_fragment(
             &mut self.sink,
@@ -662,7 +708,7 @@ impl<W: SyncWrite> MatroskaWriter<W> {
                 .and_then(|samples| Timestamp::new(samples, config.sample_rate).as_nanos().ok())
                 .unwrap_or(track.last_ns),
             Kind::Video { .. } => track.last_ns,
-        };
+        } - padding.unwrap_or(0);
         self.end_ns = self.end_ns.max(time - track.delay_ns + span);
         self.samples += 1;
         Ok(())
@@ -797,11 +843,12 @@ fn write_track_entry(out: &mut Vec<u8>, index: usize, track: &Track) {
             }
             string(out, CODEC_ID, mapping.codec_id);
             if mapping.private {
-                binary(
-                    out,
-                    CODEC_PRIVATE,
-                    audio.codec_config.as_deref().unwrap_or_default(),
-                );
+                if audio.codec == AudioCodec::Opus {
+                    binary(out, CODEC_PRIVATE, &opus::record(audio));
+                } else {
+                    let record = audio.codec_config.as_deref().unwrap_or_default();
+                    binary(out, CODEC_PRIVATE, record);
+                }
             }
             if track.delay_ns > 0 {
                 uint(out, CODEC_DELAY, track.delay_ns.unsigned_abs());
@@ -831,7 +878,8 @@ impl<W: SyncWrite> ContainerWriter for MatroskaWriter<W> {
         if self.origin.is_some() {
             return self.push(track, packet);
         }
-        if track == 0 {
+        // An end mark says nothing of where the first track starts.
+        if track == 0 && self.tracks[0].end_mark(packet).is_none() {
             return self.start(packet);
         }
         if self.held.len() >= MAX_HELD_PACKETS {

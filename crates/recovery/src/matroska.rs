@@ -738,6 +738,11 @@ impl<R: Read + Seek> Clusters<'_, '_, '_, R> {
                         return Ok(ClusterEnd::Stop(self.damaged(defect)));
                     }
                 }
+                id::BLOCK_GROUP => {
+                    if let Err(defect) = self.block_group(&child, child_end, &mut pending)? {
+                        return Ok(ClusterEnd::Stop(self.damaged(defect)));
+                    }
+                }
                 id::VOID | id::CRC_32 => {}
                 _ => return Ok(ClusterEnd::Stop(self.damaged(Defect::UnexpectedBox))),
             }
@@ -745,7 +750,41 @@ impl<R: Read + Seek> Clusters<'_, '_, '_, R> {
         }
     }
 
-    /// Read the header of the `SimpleBlock` `block` into `pending`.
+    /// Read the block of the `BlockGroup` `group`, which ends at `end`,
+    /// into `pending`: the writer puts the last packet of an Opus track in
+    /// one (ADR-0310). Its other children are not read.
+    fn block_group(
+        &mut self,
+        group: &Element,
+        end: u64,
+        pending: &mut Pending,
+    ) -> io::Result<Result<(), Defect>> {
+        let mut at = group.data_start();
+        let mut blocks = 0;
+        while at < end {
+            let ElementRead::Element(child) = read_element(self.source, at, end)? else {
+                return Ok(Err(Defect::BoxSize));
+            };
+            let Some(child_end) = child.end().filter(|child_end| *child_end <= end) else {
+                return Ok(Err(Defect::BoxSize));
+            };
+            if child.id == id::BLOCK {
+                blocks += 1;
+                if let Err(defect) = self.block(&child, pending)? {
+                    return Ok(Err(defect));
+                }
+            }
+            at = child_end;
+        }
+        Ok(if blocks == 1 {
+            Ok(())
+        } else {
+            Err(Defect::MalformedHeader)
+        })
+    }
+
+    /// Read the header of the `SimpleBlock` or `Block` `block` into
+    /// `pending`.
     fn block(&mut self, block: &Element, pending: &mut Pending) -> io::Result<Result<(), Defect>> {
         let Some(timestamp) = pending.timestamp else {
             return Ok(Err(Defect::MalformedHeader));

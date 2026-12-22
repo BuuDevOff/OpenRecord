@@ -11,7 +11,7 @@
 //! sample descriptions come from the fragmented MP4 writer's init
 //! segment, so the classic file describes its tracks as a recording in
 //! MP4 would. Classic MP4 holds what the codec matrix lets it hold
-//! (AV1, H.264, HEVC and AAC): a track of another codec is refused.
+//! (AV1, H.264, HEVC, AAC and Opus): a track of another codec is refused.
 //!
 //! Timing: Matroska keeps presentation times only, in ticks of its
 //! `TimestampScale` (milliseconds in Open Record's files). Video times
@@ -21,7 +21,8 @@
 //! earlier by as much as B-frames need, and an edit starts the
 //! presentation at the first picture. The last picture lasts the
 //! `DefaultDuration` (or the picture before it). Audio samples last one
-//! AAC frame each from the first block's time, and the `CodecDelay` is
+//! AAC frame or Opus packet each from the first block's time, but for
+//! what a `DiscardPadding` leaves out of the last, and the `CodecDelay` is
 //! the priming the edit skips; a block more than a tick away from its
 //! place leaves time out, which a classic MP4 cannot say, and is refused
 //! as a gap. Time 0 of the segment is time 0 of the movie.
@@ -44,6 +45,7 @@ use crate::fmp4_multitrack::init_segment;
 use crate::matroska_scan::{
     scan_matroska_reader, MatroskaBlock, MatroskaReadError, MatroskaScan, MatroskaTrack,
 };
+use crate::opus;
 
 /// The first bytes of an EBML file: the ID of its header.
 pub(crate) const EBML_MAGIC: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
@@ -94,10 +96,17 @@ pub fn plan_matroska_remux<R: Read + Seek>(input: &mut R) -> Result<Defragmented
         return Err(DefragmentError::Malformed("no track"));
     }
     let mut default_taken = false;
-    let configs = order
+    let mut configs = order
         .iter()
         .map(|track| track_config(track, &mut default_taken))
         .collect::<Result<Vec<_>>>()?;
+    for (track, config) in order.iter().zip(&mut configs) {
+        if let TrackConfig::Audio(audio) = config {
+            if audio.codec == AudioCodec::Opus {
+                audio.frame_samples = opus_frame_samples(input, &scan, track.number)?;
+            }
+        }
+    }
     if check_tracks(Container::Mp4, &configs).is_err() {
         return Err(DefragmentError::Unsupported(
             "a codec classic MP4 does not hold",
@@ -236,13 +245,16 @@ fn audio_config(track: &MatroskaTrack, default_taken: &mut bool) -> Result<Audio
         .ok_or(DefragmentError::Malformed(
             "an audio track without channels",
         ))?;
-    let (codec_config, frame_samples) = if codec == AudioCodec::Aac {
-        let config = record(track)?;
-        let frame = aac_frame_samples(&config)?;
-        (Some(config), frame)
-    } else {
+    let (codec_config, frame_samples) = match codec {
+        AudioCodec::Aac => {
+            let config = record(track)?;
+            let frame = aac_frame_samples(&config)?;
+            (Some(config), frame)
+        }
+        // Its packets say how long they last: read after this.
+        AudioCodec::Opus => (Some(record(track)?), 960),
         // Refused by the codec matrix before it matters.
-        (None, 1_024)
+        AudioCodec::Flac | AudioCodec::Pcm => (None, 1_024),
     };
     let priming = to_ticks(i128::from(track.codec_delay_ns), sample_rate);
     let language = track
@@ -267,6 +279,25 @@ fn audio_config(track: &MatroskaTrack, default_taken: &mut bool) -> Result<Audio
         avg_bitrate: 0,
         max_bitrate: 0,
     })
+}
+
+/// Samples per packet of the Opus track `number`, from its first packet:
+/// the only bytes of a payload the plan reads. 960 without a packet.
+fn opus_frame_samples<R: Read + Seek>(
+    input: &mut R,
+    scan: &MatroskaScan,
+    number: u64,
+) -> Result<u32> {
+    let Some(first) = scan.blocks.iter().find(|block| block.track == number) else {
+        return Ok(960);
+    };
+    let mut head = [0; 2];
+    let len = first.payload.len().min(head.len());
+    input.seek(SeekFrom::Start(first.payload.start as u64))?;
+    input.read_exact(&mut head[..len])?;
+    opus::packet_samples(&head[..len])
+        .filter(|samples| *samples > 0)
+        .ok_or(DefragmentError::Malformed("an Opus packet"))
 }
 
 /// Samples per AAC frame from the `AudioSpecificConfig`: 1024, or 960
@@ -477,9 +508,18 @@ fn audio_samples(
             })
         })
         .collect::<Result<_>>()?;
+    // The last packet of an Opus track ends where its sound does.
+    let padding = blocks.last().map_or(0, |block| {
+        to_ticks(i128::from(block.discard_padding_ns), config.sample_rate)
+    });
+    if let Some(last) = out.samples.last_mut() {
+        if (1..frame).contains(&padding) {
+            last.duration = narrow(frame - padding)?;
+        }
+    }
     let count = blocks.len() as i128;
     out.max_pts = narrow(i128::from(first_dts) + (count - 1) * frame)?;
-    out.next_dts = narrow(i128::from(first_dts) + count * frame)?;
+    out.next_dts = u64::try_from(out.stored()).unwrap_or(0) + first_dts;
     Ok(())
 }
 

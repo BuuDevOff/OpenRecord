@@ -1,5 +1,6 @@
 //! Classic MP4 and QuickTime (MOV) writer (ADR-0070): one video track
-//! (AV1, H.264 or HEVC) and 0 to 32 AAC tracks in a file whose sample
+//! (AV1, H.264 or HEVC) and 0 to 32 AAC tracks (Opus too in MP4,
+//! ADR-0310) in a file whose sample
 //! tables sit in one `moov` box at the end.
 //!
 //! Layout: `ftyp`, one `mdat` holding every sample, then `moov`. The
@@ -42,7 +43,7 @@ use std::fmt;
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
-use openrecord_application::ports::encoding::{EncodedPacket, PacketFraming};
+use openrecord_application::ports::encoding::{AudioCodec, EncodedPacket, PacketFraming};
 use openrecord_application::ports::muxing::{
     AudioTrackConfig, Checkpoint, ContainerWriter, DataSync, MuxError, MuxSummary, SyncWrite,
     TrackConfig, TrackIndex, VideoTrackConfig,
@@ -50,12 +51,11 @@ use openrecord_application::ports::muxing::{
 use openrecord_media_core::{Timestamp, NANOSECOND_TIME_BASE};
 use tracing::warn;
 
-use crate::audio_entry::{
-    pack_language, write_mp4a_entry, write_quicktime_mp4a_entry, write_track_user_data,
-};
+use crate::audio_entry::{pack_language, write_quicktime_mp4a_entry, write_track_user_data};
 use crate::boxes::{mp4_time, put_unity_matrix, write_box, write_fragment, write_full_box, Put};
 use crate::fmp4::{write_visual_entry_with, CodecTrack, ColourBox};
-use crate::fmp4_multitrack::{check_audio, check_video, write_dinf, MAX_TRACKS};
+use crate::fmp4_multitrack::{check_audio, check_video, write_audio_entry, write_dinf, MAX_TRACKS};
+use crate::opus;
 use crate::sample_table::SampleTable;
 
 /// `tkhd` flags: track enabled, in movie, in preview.
@@ -100,6 +100,9 @@ struct Track {
     /// Media time of the first sample stored.
     first_dts: Option<i64>,
     last_dts: Option<i64>,
+    /// Media time where an audio track's sound ends, once its encoder
+    /// said it.
+    audio_end: Option<i64>,
     /// Latest presentation time of a stored sample (media ticks).
     max_pts: i64,
     /// Samples waiting for their chunk: media decoding time and payload.
@@ -131,6 +134,22 @@ impl Track {
         }
     }
 
+    fn is_opus(&self) -> bool {
+        matches!(&self.kind, Kind::Audio(audio) if audio.codec == AudioCodec::Opus)
+    }
+
+    /// How much of the last packet is not sound, in track ticks.
+    fn padding(&self) -> i64 {
+        match &self.kind {
+            Kind::Audio(audio) => {
+                let packet = i64::from(audio.frame_samples);
+                let last = self.last_dts.unwrap_or(0);
+                packet - opus::last_packet_ticks(last, packet, self.audio_end)
+            }
+            Kind::Video { .. } => 0,
+        }
+    }
+
     /// The edit list, in track ticks: `(duration, media time)` entries,
     /// media time -1 for an empty edit. Empty when presentation starts
     /// with the first stored sample.
@@ -141,11 +160,13 @@ impl Track {
         let stored = i64::try_from(self.table.media_duration()).unwrap_or(i64::MAX);
         // Where the last picture ends on the media timeline: B-frames
         // present the last decoded picture before others.
-        let end = (first + stored).max(self.max_pts + self.last_sample_ticks()?);
+        let end = (first + stored).max(self.max_pts + self.last_sample_ticks()?) - self.padding();
         Ok(match first.cmp(&self.edit) {
             // Starts later than the video: an empty edit until then.
             std::cmp::Ordering::Greater => vec![(first - self.edit, -1), (end - first, 0)],
             std::cmp::Ordering::Less => vec![(end - self.edit, self.edit - first)],
+            // All of it, but for the padding.
+            std::cmp::Ordering::Equal if self.padding() > 0 => vec![(end - first, 0)],
             std::cmp::Ordering::Equal => Vec::new(),
         })
     }
@@ -211,9 +232,15 @@ fn ticks(at: Timestamp, timescale: u32) -> Result<i64, MuxError> {
 }
 
 /// `value` track ticks in the movie timescale, rounded to the nearest.
+#[cfg(test)]
 fn movie_ticks(value: i64, timescale: u32) -> u64 {
+    movie_ticks_in(value, timescale, MOVIE_TIMESCALE)
+}
+
+/// [`movie_ticks`] in a movie of timescale `movie`.
+fn movie_ticks_in(value: i64, timescale: u32, movie: u32) -> u64 {
     let scaled = Timestamp::new(value.max(0), timescale)
-        .rescale(MOVIE_TIMESCALE)
+        .rescale(movie)
         .map_or(0, |at| at.ticks);
     u64::try_from(scaled).unwrap_or(0)
 }
@@ -259,6 +286,9 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
                 }
                 TrackConfig::Audio(audio) if index > 0 => {
                     check_audio(&audio)?;
+                    if flavor == ClassicFlavor::QuickTime && audio.codec != AudioCodec::Aac {
+                        return Err(unsupported("the QuickTime writer writes AAC audio only"));
+                    }
                     defaults += usize::from(audio.default);
                     Kind::Audio(audio)
                 }
@@ -279,6 +309,7 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
                 edit,
                 first_dts: None,
                 last_dts: None,
+                audio_end: None,
                 max_pts: 0,
                 pending: Vec::new(),
                 table: SampleTable::default(),
@@ -446,6 +477,13 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
             let track = &self.tracks[index];
             (track.origin.unwrap_or(0), track.timescale, track.last_dts)
         };
+        if let Some(end) = packet
+            .audio_end_at()
+            .filter(|_| self.tracks[index].is_opus())
+        {
+            self.tracks[index].audio_end = Some(ticks(end, timescale)? - origin);
+            return Ok(());
+        }
         let dts = ticks(packet.dts, timescale)? - origin;
         let pts = ticks(packet.pts, timescale)? - origin;
         if let Some(last) = last_dts {
@@ -530,12 +568,23 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
     fn movie_box(&self) -> Result<Vec<u8>, MuxError> {
         let mut traks = Vec::with_capacity(self.tracks.len());
         let mut movie_duration = 0;
+        // Milliseconds cannot say where the sound of an Opus track ends.
+        let movie_timescale = if self.tracks.iter().any(Track::is_opus) {
+            opus::CLOCK_HZ
+        } else {
+            MOVIE_TIMESCALE
+        };
         for (index, track) in self.tracks.iter().enumerate() {
-            let edits = movie_edits(track.edits()?, track.timescale);
+            let edits = movie_edits(
+                track.edits()?,
+                (track.timescale, movie_timescale),
+                track.padding() > 0,
+            );
             let duration = if edits.is_empty() {
-                movie_ticks(
+                movie_ticks_in(
                     i64::try_from(track.table.media_duration()).unwrap_or(i64::MAX),
                     track.timescale,
+                    movie_timescale,
                 )
             } else {
                 edits.iter().map(|(duration, _)| duration).sum()
@@ -548,7 +597,7 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
         write_box(&mut out, *b"moov", |out| {
             let long = self.needs_long(movie_duration);
             write_full_box(out, *b"mvhd", u8::from(long), 0, |out| {
-                put_times(out, long, self.created, MOVIE_TIMESCALE, movie_duration);
+                put_times(out, long, self.created, movie_timescale, movie_duration);
                 out.put_u32(0x0001_0000); // rate 1.0
                 out.put_u16(0x0100); // volume 1.0
                 out.extend_from_slice(&[0; 10]);
@@ -652,6 +701,12 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
                             self.write_sample_entry(out, track);
                         });
                         track.table.write(out);
+                        if let Kind::Audio(audio) = &track.kind {
+                            if audio.codec == AudioCodec::Opus {
+                                opus::write_roll_description(out, audio.frame_samples);
+                                opus::write_roll_group(out, track.table.samples());
+                            }
+                        }
                     });
                 });
             });
@@ -673,11 +728,11 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
                 write_visual_entry_with(out, config, &codec.sample_entry(config), colour);
             }
             Kind::Audio(audio) => {
-                let asc = audio.codec_config.clone().unwrap_or_default();
                 if quicktime {
-                    write_quicktime_mp4a_entry(out, audio, &asc);
+                    let asc = audio.codec_config.as_deref().unwrap_or_default();
+                    write_quicktime_mp4a_entry(out, audio, asc);
                 } else {
-                    write_mp4a_entry(out, audio, &asc);
+                    write_audio_entry(out, audio);
                 }
             }
         }
@@ -687,14 +742,19 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
 /// `edits` (track ticks) in the movie timescale. An entry that rounds to
 /// 0 is left out: in a file without fragments a duration of 0 has no
 /// agreed meaning (ADR-0070). A list left with one edit that presents the
-/// media from its first sample is no list at all.
-fn movie_edits(edits: Vec<(i64, i64)>, timescale: u32) -> Vec<(u64, i64)> {
+/// media from its first sample is no list at all, unless it stops before
+/// the media does (`cut`).
+fn movie_edits(
+    edits: Vec<(i64, i64)>,
+    (timescale, movie): (u32, u32),
+    cut: bool,
+) -> Vec<(u64, i64)> {
     let mut edits: Vec<(u64, i64)> = edits
         .into_iter()
-        .map(|(duration, media_time)| (movie_ticks(duration, timescale), media_time))
+        .map(|(duration, media_time)| (movie_ticks_in(duration, timescale, movie), media_time))
         .filter(|(duration, _)| *duration > 0)
         .collect();
-    if matches!(edits[..], [(_, 0)]) {
+    if !cut && matches!(edits[..], [(_, 0)]) {
         edits.clear();
     }
     edits
@@ -886,7 +946,7 @@ impl<W: SyncWrite> ContainerWriter for ClassicMp4Writer<W> {
 
 #[cfg(test)]
 mod tests {
-    use openrecord_application::ports::encoding::{AudioCodec, VideoCodec};
+    use openrecord_application::ports::encoding::VideoCodec;
     use openrecord_media_core::{ColorSpace, FrameRate};
 
     use super::*;
@@ -1474,9 +1534,12 @@ mod tests {
         let sound = &read(&out).traks[1];
         assert_eq!(sound.samples.len(), 1);
         assert_eq!(sound.edits, [], "not (0 ms, 2112)");
-        assert_eq!(movie_edits(vec![(10, -1), (100, 0)], 48_000), []);
         assert_eq!(
-            movie_edits(vec![(480, -1), (4800, 0)], 48_000),
+            movie_edits(vec![(10, -1), (100, 0)], (48_000, MOVIE_TIMESCALE), false),
+            []
+        );
+        assert_eq!(
+            movie_edits(vec![(480, -1), (4800, 0)], (48_000, MOVIE_TIMESCALE), false),
             [(10, -1), (100, 0)]
         );
     }
