@@ -187,6 +187,9 @@ GUIDs and entry points that the backend uses, for API 13.0.
   submitted frame minus the reorder delay (`max_b_frames` frame
   durations). For the canvas loop's constant-rate frames this keeps
   `dts` increasing and at most `pts`; without B-frames `dts == pts`.
+  Where the canvas left slots empty (a stall), `dts` is the
+  `pts` of the frame submitted `max_b_frames` places earlier, the same
+  value at a constant rate, so both properties hold there too.
 - `codec_config()` is ready as soon as the session opens, because
   `Recording::start` reads it before the first frame. It is built from
   `nvEncGetSequenceParams`:

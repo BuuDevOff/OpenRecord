@@ -9,9 +9,11 @@
 //! the frame in flight nearest its time minus the shift, less than half a
 //! frame away, and gets that frame's own [`Timestamp`], in any time base.
 //! With B-frames, packets come out in decode order; the decoding time of
-//! the i-th packet is the presentation time of the i-th frame fed minus
-//! the reorder delay, `b_frames` frame durations, as for NVENC
-//! (ADR-0018).
+//! the i-th packet is the presentation time of the frame fed `b_frames`
+//! places before the i-th, and the first packets, which have no such
+//! frame, count whole frame durations back from the first one, as for
+//! NVENC (ADR-0018). Decoding times so increase and never pass the
+//! presentation time, even where a stall left frames out.
 
 use std::collections::VecDeque;
 
@@ -55,8 +57,10 @@ pub struct Timeline {
     reorder_frames: u32,
     /// Frames fed and not yet out: their 100 ns time and own timestamp.
     in_flight: VecDeque<(i64, Timestamp)>,
-    /// Presentation times in the order fed, one per packet to come.
-    fed: VecDeque<Timestamp>,
+    /// Decoding times of the packets to come: one per B-frame counted back
+    /// from the first frame, then the presentation times in the order fed.
+    /// `None` is out of range.
+    decode_order: VecDeque<Option<Timestamp>>,
     /// What the MFT adds to every time, read from the first packet.
     shift: Option<i64>,
 }
@@ -70,7 +74,7 @@ impl Timeline {
             frame_rate,
             reorder_frames,
             in_flight: VecDeque::with_capacity(16),
-            fed: VecDeque::with_capacity(16),
+            decode_order: VecDeque::with_capacity(16),
             shift: None,
         }
     }
@@ -89,15 +93,24 @@ impl Timeline {
         if self.in_flight.iter().any(|&(at, _)| at == time) {
             return Err(TimelineError::SameTime(time));
         }
+        if self.decode_order.is_empty() && self.shift.is_none() {
+            for frames in (1..=self.reorder_frames).rev() {
+                let before = self.minus_frames(pts, frames);
+                self.decode_order.push_back(before);
+            }
+        }
         self.in_flight.push_back((time, pts));
-        self.fed.push_back(pts);
+        self.decode_order.push_back(Some(pts));
         Ok((time, self.frame_hns()))
     }
 
     /// Forget the newest frame, which the MFT did not take.
     pub fn cancel_last(&mut self) {
         self.in_flight.pop_back();
-        self.fed.pop_back();
+        self.decode_order.pop_back();
+        if self.in_flight.is_empty() && self.shift.is_none() {
+            self.decode_order.clear();
+        }
     }
 
     /// One frame's duration in 100 ns units, at least 1.
@@ -136,9 +149,8 @@ impl Timeline {
             .in_flight
             .remove(index)
             .ok_or(TimelineError::UnknownTime(time))?;
-        let fed = self.fed.pop_front().unwrap_or(pts);
-        let dts = self.reorder_delay(fed);
-        Ok((pts, dts.ok_or(TimelineError::OutOfRange(fed))?))
+        let dts = self.decode_order.pop_front().unwrap_or(Some(pts));
+        Ok((pts, dts.ok_or(TimelineError::OutOfRange(pts))?))
     }
 
     /// Frames fed whose packet has not come out.
@@ -147,16 +159,12 @@ impl Timeline {
         self.in_flight.len()
     }
 
-    /// `pts` minus the reorder delay, in `pts`'s time base, rounded to the
-    /// nearest tick.
-    fn reorder_delay(&self, pts: Timestamp) -> Option<Timestamp> {
-        if self.reorder_frames == 0 {
-            return Some(pts);
-        }
+    /// `pts` minus the duration of `frames` frames, in `pts`'s time base,
+    /// rounded to the nearest tick.
+    fn minus_frames(&self, pts: Timestamp, frames: u32) -> Option<Timestamp> {
         let num = i128::from(self.frame_rate.num.max(1));
         let den = i128::from(self.frame_rate.den.max(1));
-        let delay =
-            (i128::from(pts.time_base_hz) * den * i128::from(self.reorder_frames) + num / 2) / num;
+        let delay = (i128::from(pts.time_base_hz) * den * i128::from(frames) + num / 2) / num;
         let ticks = i64::try_from(i128::from(pts.ticks) - delay).ok()?;
         Some(Timestamp::new(ticks, pts.time_base_hz))
     }
@@ -197,9 +205,28 @@ mod tests {
             assert_eq!(pts, frame(i64::try_from(index).unwrap()));
             let fed = frame(i64::try_from(packet).unwrap());
             assert_eq!(dts.time_base_hz, NANOSECOND_TIME_BASE);
-            assert_eq!(dts.ticks, fed.ticks - 66_666_667);
+            // Two frames before it, to the nanosecond a frame rounds to.
+            assert!(dts.ticks.abs_diff(fed.ticks - 66_666_667) <= 1, "{dts}");
             assert!(dts.ticks <= pts.ticks, "decoded before shown");
             assert!(dts.ticks > previous_dts, "decoding times increase");
+            previous_dts = dts.ticks;
+        }
+    }
+
+    /// A stall left the frames 3 to 5 out: P6 is decoded before B1 and B2.
+    #[test]
+    fn frames_left_out_keep_decoding_times_increasing_and_before_shown() {
+        let mut timeline = Timeline::new(FrameRate::FPS_30, 2);
+        let slots = [0_i64, 1, 2, 6, 7, 8, 9];
+        let times = slots.map(|slot| {
+            let pts = Timestamp::from_nanos(slot * 33_333_333);
+            timeline.submit(pts).unwrap().0
+        });
+        let mut previous_dts = i64::MIN;
+        for index in [0_usize, 3, 1, 2, 6, 4, 5] {
+            let (pts, dts) = timeline.packet(times[index]).unwrap();
+            assert!(dts.ticks <= pts.ticks, "{dts} after {pts}");
+            assert!(dts.ticks > previous_dts, "{dts} does not increase");
             previous_dts = dts.ticks;
         }
     }

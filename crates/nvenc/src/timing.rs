@@ -4,11 +4,15 @@
 //! NVENC carries one 64-bit `inputTimeStamp` per picture through to the
 //! packet's `outputTimeStamp`. The session stores the submission index
 //! there and keeps the frames' own [`Timestamp`]s here, so any time base
-//! survives. With B-frames, packets come out in decode order; the decoding
-//! time of the i-th packet is the presentation time of the i-th submitted
-//! frame minus the reorder delay, `max_b_frames` frame durations. For
-//! frames at a constant rate this keeps decoding times increasing and
-//! never after the presentation time.
+//! survives. With B-frames, packets come out in decode order, each at most
+//! `max_b_frames` places before the frame it shows; the decoding time of
+//! the i-th packet is therefore the presentation time of the frame
+//! submitted `max_b_frames` places before the i-th, and the first packets,
+//! which have no such frame, count whole frame durations back from the
+//! first one. For frames at a constant rate that is the i-th frame's time
+//! minus the reorder delay, `max_b_frames` frame durations. Where frames
+//! are missing (a stall leaves canvas slots empty) decoding times still
+//! increase and never pass the presentation time.
 //!
 //! A handful of pictures are in flight at once (one per bitstream
 //! buffer), so both lists are small vectors sized up front: submitting a
@@ -61,9 +65,10 @@ pub struct Timeline {
     /// `(submission index, presentation time)` of each picture whose
     /// packet has not come out, in no particular order.
     presentation: Vec<(u64, Timestamp)>,
-    /// Presentation times in submission order, consumed one per packet to
-    /// give its decoding time.
-    decode_order: VecDeque<Timestamp>,
+    /// Decoding times of the packets to come: one per B-frame counted back
+    /// from the first picture, then the presentation times in submission
+    /// order. `None` does not fit in 64-bit ticks.
+    decode_order: VecDeque<Option<Timestamp>>,
 }
 
 impl Timeline {
@@ -77,7 +82,7 @@ impl Timeline {
             reorder_frames: u32::from(b_frames),
             next_index: 0,
             presentation: Vec::with_capacity(IN_FLIGHT_CAPACITY),
-            decode_order: VecDeque::with_capacity(IN_FLIGHT_CAPACITY),
+            decode_order: VecDeque::with_capacity(IN_FLIGHT_CAPACITY + usize::from(b_frames)),
         }
     }
 
@@ -92,10 +97,10 @@ impl Timeline {
 
     /// [`TimelineError::OutOfRange`] when a frame at `pts` would get a
     /// decoding time that cannot be represented. Check before
-    /// [`submit`](Self::submit): every decoding time is a submitted
-    /// presentation time minus the delay.
+    /// [`submit`](Self::submit): no decoding time is earlier than a
+    /// submitted presentation time minus the delay.
     pub fn check(&self, pts: Timestamp) -> Result<(), TimelineError> {
-        self.minus_reorder_delay(pts)
+        self.minus_frames(pts, self.reorder_frames)
             .map(|_| ())
             .ok_or(TimelineError::OutOfRange(pts))
     }
@@ -106,7 +111,13 @@ impl Timeline {
         let index = self.next_index;
         self.next_index += 1;
         self.presentation.push((index, pts));
-        self.decode_order.push_back(pts);
+        if index == 0 {
+            for frames in (1..=self.reorder_frames).rev() {
+                let before = self.minus_frames(pts, frames);
+                self.decode_order.push_back(before);
+            }
+        }
+        self.decode_order.push_back(Some(pts));
         index
     }
 
@@ -114,6 +125,9 @@ impl Timeline {
     pub fn cancel(&mut self, index: u64) {
         if index + 1 == self.next_index && self.take(index).is_some() {
             self.decode_order.pop_back();
+            if index == 0 {
+                self.decode_order.clear();
+            }
             self.next_index = index;
         }
     }
@@ -133,25 +147,23 @@ impl Timeline {
         let pts = self
             .take(output_timestamp)
             .ok_or(TimelineError::UnknownPicture(output_timestamp))?;
-        let Some(nth) = self.decode_order.pop_front() else {
+        let Some(dts) = self.decode_order.pop_front() else {
             // Keep the state consistent: the picture is gone either way.
             return Err(TimelineError::NoPendingPicture);
         };
-        let dts = self
-            .minus_reorder_delay(nth)
-            .ok_or(TimelineError::OutOfRange(nth))?;
+        let dts = dts.ok_or(TimelineError::OutOfRange(pts))?;
         Ok((pts, dts))
     }
 
-    /// `at` minus the reorder delay, in the time base of `at`, rounded to
-    /// the nearest tick; `None` when that leaves 64-bit ticks.
-    fn minus_reorder_delay(&self, at: Timestamp) -> Option<Timestamp> {
-        if self.reorder_frames == 0 || !self.frame_rate.is_valid() {
+    /// `at` minus the duration of `frames` frames, in the time base of
+    /// `at`, rounded to the nearest tick; `None` when that leaves 64-bit
+    /// ticks.
+    fn minus_frames(&self, at: Timestamp, frames: u32) -> Option<Timestamp> {
+        if frames == 0 || !self.frame_rate.is_valid() {
             return Some(at);
         }
-        let numerator = i128::from(self.reorder_frames)
-            * i128::from(self.frame_rate.den)
-            * i128::from(at.time_base_hz);
+        let numerator =
+            i128::from(frames) * i128::from(self.frame_rate.den) * i128::from(at.time_base_hz);
         let denominator = i128::from(self.frame_rate.num);
         let delay = (numerator + denominator / 2) / denominator;
         let ticks = i128::from(at.ticks) - delay;
@@ -228,6 +240,47 @@ mod tests {
         assert_eq!(seen, (-2..8).collect::<Vec<i64>>());
     }
 
+    /// A stall leaves canvas slots empty: the frames around the hole are
+    /// further apart than one frame.
+    #[test]
+    fn missing_frames_keep_dts_increasing_and_never_past_pts() {
+        let rate = FrameRate::FPS_30;
+        for b_frames in 1..=7_u8 {
+            let group = u64::from(b_frames) + 1;
+            for hole_before in 1..=2 * group {
+                let mut timeline = Timeline::new(rate, b_frames);
+                for index in 0..=3 * group {
+                    let lost = if index >= hole_before { 40 } else { 0 };
+                    timeline.submit(rate.pts(i64::try_from(index + lost).unwrap()));
+                }
+                // The first picture, then each P before its B pictures.
+                let mut order = vec![0];
+                for last in (1..=3).map(|nth| nth * group) {
+                    order.push(last);
+                    order.extend(last - group + 1..last);
+                }
+                let mut last_dts = i64::MIN;
+                for picture in order {
+                    let (pts, dts) = timeline.packet(picture).unwrap();
+                    let context = format!("{b_frames} B, hole before {hole_before}, {picture}");
+                    assert!(dts.ticks <= pts.ticks, "{dts} after {pts}: {context}");
+                    assert!(dts.ticks > last_dts, "{dts} does not increase: {context}");
+                    last_dts = dts.ticks;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_first_picture_refused_with_b_frames_leaves_no_decoding_time() {
+        let rate = FrameRate::FPS_30;
+        let mut timeline = Timeline::new(rate, 2);
+        let refused = timeline.submit(rate.pts(0));
+        timeline.cancel(refused);
+        let first = timeline.submit(rate.pts(50));
+        assert_eq!(timeline.packet(first), Ok((rate.pts(50), rate.pts(48))));
+    }
+
     #[test]
     fn the_delay_is_expressed_in_the_frames_own_time_base() {
         let rate = FrameRate::FILM;
@@ -238,8 +291,9 @@ mod tests {
         assert_eq!(pts, Timestamp::from_nanos(1_000_000_000));
         assert_eq!(dts, Timestamp::from_nanos(1_000_000_000 - 41_708_333));
         // In the rate's own time base the delay is exactly den ticks.
+        let mut timeline = Timeline::new(rate, 1);
         timeline.submit(rate.pts(10));
-        let (_, dts) = timeline.packet(1).unwrap();
+        let (_, dts) = timeline.packet(0).unwrap();
         assert_eq!(dts, rate.pts(9));
     }
 
