@@ -24,7 +24,7 @@ use openrecord_audio::effects::chain::{ChainSpec, EffectConfig};
 use openrecord_audio::effects::compressor::{CompressorParams, Detector};
 use openrecord_audio::effects::limiter::LimiterParams;
 use openrecord_domain::audio_routing::{BusId, BusKind, ChannelRoute, ProcessorId, TapPoint};
-use openrecord_domain::ids::AudioTrackId;
+use openrecord_domain::ids::{AudioTrackId, DestinationId};
 use openrecord_media_core::ChannelLayout;
 use support::rig::{source, Rig, Tone};
 
@@ -241,6 +241,37 @@ fn tracks_side_by_side_are_padded_to_the_slowest_one() {
         assert_eq!(best_lag(&limited[c], &padded[c], latency, 1.0), 0);
         let error = error_at(&limited[c], &padded[c], 0, 1.0);
         assert!(error < 1e-5, "channel {c}: {error}");
+    }
+}
+
+#[test]
+fn a_track_a_destination_follows_is_padded_for_its_taps_only() {
+    // A destination mix following track 2, as a routing document makes
+    // it: track 2 feeds it.
+    let destination = NodeKey::Destination(DestinationId::from_raw(7));
+    let mut graph = side_by_side();
+    graph.nodes.push(stereo(destination, NodeKind::Destination));
+    graph.connections.push(link(track(2), destination));
+    let mut rig = rig(&TONES, &graph, true);
+    let latency = rig.engine.effect_chain_latency(processor(1)).unwrap();
+    for output in [track(1), track(2), destination] {
+        assert_eq!(rig.engine.path_latency(output), Some(latency), "{output}");
+    }
+
+    let out = record(&mut rig, &[input(A), track(2), destination], 40);
+    for c in 0..2 {
+        for (k, name) in [(1, "track 2"), (2, "the destination")] {
+            // Each is the input one latency late, bit for bit: the
+            // destination was fed the track before its padding, then
+            // padded once itself.
+            let late = &out[k][c][latency..];
+            assert!(
+                late.iter()
+                    .zip(&out[0][c])
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "{name}, channel {c}"
+            );
+        }
     }
 }
 

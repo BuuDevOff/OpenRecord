@@ -8,13 +8,14 @@
 //! - each connection is delayed so that every path into a node arrives
 //!   with the same latency (a bus summing a voice through a lookahead
 //!   limiter and music without one does not comb-filter);
-//! - the **outputs**, every track and destination mix that feeds no other
-//!   node, are padded to the latency of the slowest of them, so tracks
-//!   recorded or streamed side by side stay aligned to the sample. A
-//!   track or destination that feeds another node is not padded (its
-//!   padding would move the paths it feeds); the Monitor bus and every
-//!   other bus are never padded: they should be heard as early as they
-//!   can.
+//! - the **outputs**, every track and destination mix, are padded to the
+//!   latency of the slowest of them, so tracks recorded or streamed side
+//!   by side stay aligned to the sample. The padding delays what the
+//!   output delivers to its taps only: a track that feeds a destination
+//!   mix (a destination following a track) feeds it unpadded, so the
+//!   padding moves no other path and the plan's figures hold. The Monitor
+//!   bus and every other bus are never padded: they should be heard as
+//!   early as they can.
 //!
 //! The compiler turns these figures into delay lines
 //! ([`crate::graph::compiled::DelayLine`]). What is not done: the
@@ -43,8 +44,8 @@ pub struct Compensation {
 }
 
 impl Compensation {
-    /// The latency of what node `key` sends, its padding included, in
-    /// samples at 48 kHz.
+    /// The latency of what node `key` delivers to its taps, its padding
+    /// included, in samples at 48 kHz.
     #[must_use]
     pub fn latency(&self, key: NodeKey) -> Option<usize> {
         let node = self.plan.node(key)?;
@@ -54,14 +55,13 @@ impl Compensation {
 }
 
 /// The outputs of `graph` lined up with one another: its tracks and
-/// destination mixes that feed no other node, in node order.
+/// destination mixes, in node order.
 #[must_use]
 pub fn aligned_outputs(graph: &GraphPlan) -> Vec<NodeKey> {
     graph
         .nodes
         .iter()
         .filter(|n| matches!(n.kind, NodeKind::Track | NodeKind::Destination))
-        .filter(|n| !graph.connections.iter().any(|c| c.from == n.key))
         .map(|n| n.key)
         .collect()
 }

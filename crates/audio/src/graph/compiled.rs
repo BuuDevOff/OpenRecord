@@ -21,8 +21,10 @@
 //!
 //! Latency compensation (ADR-0156, ADR-0200) runs as delay lines: a
 //! connection with a delay reads its source through its own line, and an
-//! output padded to line up with the others delays its post-fader signal
-//! through the node's line. Lines are sized on the control thread; at a
+//! output padded to line up with the others delivers a delayed copy of
+//! its post-fader signal to the taps ([`CompiledGraph::post`]), while its
+//! meter and the nodes it feeds read the signal as it is, so the padding
+//! moves no other path. Lines are sized on the control thread; at a
 //! swap the new graph takes over, without copying, the lines of the
 //! connections and nodes it keeps with the same delay
 //! ([`CompiledGraph::adopt_lines`]), so a kept path plays on without a
@@ -292,6 +294,10 @@ pub struct CompiledGraph {
     connection_lines: Box<[Option<DelayLine>]>,
     /// The delay line of each node whose output is padded.
     node_lines: Box<[Option<DelayLine>]>,
+    /// The padded copy of each such node's post-fader signal, at the
+    /// offset `padded_at` gives ([`NO_LINE`] for a node without one).
+    padded: Box<[f32]>,
+    padded_at: Box<[u32]>,
     adoption: Adoption,
 }
 
@@ -325,15 +331,14 @@ fn frame_peaks(signal: &[f32], channels: usize, peaks: &mut [f32; B]) {
     }
 }
 
-/// Delay every channel of `signal` through `line`, in place. Real time.
-fn delay_in_place(line: &mut DelayLine, signal: &mut [f32]) {
-    let mut out = [0.0_f32; B];
-    for (c, channel) in signal.as_chunks_mut::<B>().0.iter_mut().enumerate() {
+/// Delay every channel of `signal` through `line` into `out`. Real time.
+fn delay_into(line: &mut DelayLine, signal: &[f32], out: &mut [f32]) {
+    let channels = signal.as_chunks::<B>().0.iter();
+    for (c, (channel, out)) in channels.zip(out.as_chunks_mut::<B>().0).enumerate() {
         if c >= line.channels() {
             break;
         }
-        line.process_channel(c, channel, &mut out);
-        channel.copy_from_slice(&out);
+        line.process_channel(c, channel, out);
     }
     line.advance();
 }
@@ -510,6 +515,18 @@ impl CompiledGraph {
                 (n.delay > 0).then(|| DelayLine::new(usize::from(n.out_channels), n.delay as usize))
             })
             .collect();
+        let mut padded_len = 0_usize;
+        let padded_at = nodes
+            .iter()
+            .map(|n| {
+                if n.delay == 0 {
+                    return NO_LINE;
+                }
+                let at = u32::try_from(padded_len).unwrap_or(NO_LINE);
+                padded_len += usize::from(n.out_channels) * B;
+                at
+            })
+            .collect();
         Self {
             generation,
             nodes: nodes.into_boxed_slice(),
@@ -521,6 +538,8 @@ impl CompiledGraph {
             inserts,
             connection_lines,
             node_lines,
+            padded: vec![0.0; padded_len].into_boxed_slice(),
+            padded_at,
             adoption: Adoption::default(),
         }
     }
@@ -621,6 +640,8 @@ impl CompiledGraph {
             + std::mem::size_of_val(&*self.fresh)
             + std::mem::size_of_val(&*self.arena)
             + std::mem::size_of_val(&*self.inserts)
+            + std::mem::size_of_val(&*self.padded)
+            + std::mem::size_of_val(&*self.padded_at)
             + self
                 .connection_lines
                 .iter()
@@ -654,13 +675,17 @@ impl CompiledGraph {
         self.master
     }
 
-    /// Post-fader signal of node `index` in the last block: planar,
-    /// [`BLOCK_FRAMES`] samples per channel.
+    /// What node `index` delivered in the last block: its post-fader
+    /// signal, delayed by its padding when it is an output lined up with
+    /// the others. Planar, [`BLOCK_FRAMES`] samples per channel.
     #[must_use]
     pub fn post(&self, index: usize) -> &[f32] {
         let node = &self.nodes[index];
-        let start = node.post as usize;
-        &self.arena[start..start + usize::from(node.out_channels) * B]
+        let len = usize::from(node.out_channels) * B;
+        match self.padded_at.get(index) {
+            Some(&at) if at != NO_LINE => &self.padded[at as usize..at as usize + len],
+            _ => &self.arena[node.post as usize..node.post as usize + len],
+        }
     }
 
     /// Pre-fader signal of node `index` in the last block.
@@ -694,8 +719,10 @@ impl CompiledGraph {
         meters: &MeterBank,
         inserts: &mut [Option<Insert>],
     ) {
-        let lines = self.node_lines.iter_mut();
-        for ((node, &link), node_line) in self.nodes.iter().zip(self.inserts.iter()).zip(lines) {
+        let lines = self.node_lines.iter_mut().zip(self.padded_at.iter());
+        for ((node, &link), (node_line, &at)) in
+            self.nodes.iter().zip(self.inserts.iter()).zip(lines)
+        {
             let (before, rest) = self.arena.split_at_mut(node.pre as usize);
             let in_len = usize::from(node.in_channels) * B;
             let out_len = usize::from(node.out_channels) * B;
@@ -782,11 +809,12 @@ impl CompiledGraph {
                     gate_ramp(post, pre, (f0, f1), (a0, a1));
                 }
             }
-            if let Some(line) = node_line {
-                delay_in_place(line, post);
-            }
             if let Some(meter) = node.meter {
                 meters.write(meter as usize, post, usize::from(node.out_channels), B);
+            }
+            if let Some(line) = node_line {
+                let at = at as usize;
+                delay_into(line, post, &mut self.padded[at..at + out_len]);
             }
         }
     }
