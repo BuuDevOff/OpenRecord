@@ -29,8 +29,8 @@ use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepo
 use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
     is_valid_auto_remux, is_valid_recordings_folder, AdaptivePolicyPreferences,
-    AppearancePreferences, AudioRoutingMode, DiskSpaceLimits, DisplaySettings, FileSplitting,
-    HotkeyOverrides, PreferencesStore, ReplayPreferences, WindowPlacement,
+    AppearancePreferences, AudioRoutingMode, DelayPreferences, DiskSpaceLimits, DisplaySettings,
+    FileSplitting, HotkeyOverrides, PreferencesStore, ReplayPreferences, WindowPlacement,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -220,9 +220,24 @@ pub struct InMemoryPreferencesStore {
     hotkeys: Mutex<HotkeyOverrides>,
     window: Mutex<Option<WindowPlacement>>,
     adaptive: Mutex<Option<AdaptivePolicyPreferences>>,
+    delay: Mutex<Option<DelayPreferences>>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
+    fn delay_preferences(&self) -> Result<Option<DelayPreferences>, ApplicationError> {
+        Ok(self.delay.lock().map_err(|_| poisoned())?.clone())
+    }
+
+    fn save_delay_preferences(&self, settings: &DelayPreferences) -> Result<(), ApplicationError> {
+        if !settings.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the Instant Delay presets are not valid".into(),
+            ));
+        }
+        *self.delay.lock().map_err(|_| poisoned())? = Some(settings.clone());
+        Ok(())
+    }
+
     fn adaptive_policy(&self) -> Result<Option<AdaptivePolicyPreferences>, ApplicationError> {
         Ok(*self.adaptive.lock().map_err(|_| poisoned())?)
     }
@@ -1256,6 +1271,34 @@ mod tests {
         assert_eq!(
             store.window_placement().unwrap(),
             Some(placement),
+            "unchanged"
+        );
+    }
+
+    #[test]
+    fn the_preferences_keep_the_delay_settings_and_refuse_invalid_presets() {
+        use crate::ports::preferences::{DelayPreferences, UserDelayPreset};
+        use openrecord_domain::stream::delay::{DelayUnit, StreamDelay};
+
+        let store = InMemoryPreferencesStore::default();
+        assert_eq!(store.delay_preferences().unwrap(), None);
+        let mut settings = DelayPreferences {
+            target: StreamDelay::from_seconds(90).unwrap(),
+            unit: DelayUnit::MinutesSeconds,
+            ..DelayPreferences::DEFAULT
+        };
+        settings.add_preset("Ranked", StreamDelay::MAX).unwrap();
+        store.save_delay_preferences(&settings).unwrap();
+        assert_eq!(store.delay_preferences().unwrap(), Some(settings.clone()));
+        let mut twice = settings.clone();
+        twice.presets.push(UserDelayPreset {
+            name: "ranked".to_owned(),
+            delay: StreamDelay::OFF,
+        });
+        assert!(store.save_delay_preferences(&twice).is_err());
+        assert_eq!(
+            store.delay_preferences().unwrap(),
+            Some(settings),
             "unchanged"
         );
     }

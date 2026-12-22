@@ -12,8 +12,9 @@
 //! (ADR-0121) and the automatic remux (ADR-0122). So is the mode the
 //! audio routing is edited in, Simple or Advanced (ADR-0153), and the
 //! keyboard shortcuts the user changed on the Hotkeys page (ADR-0160),
-//! and the canvases and audio tracks recordings record (ADR-0191), and
-//! where the main window was (ADR-0206). The types are
+//! and the canvases and audio tracks recordings record (ADR-0191),
+//! where the main window was (ADR-0206), and the Instant Delay settings
+//! (`delay.rs`, ADR-0225). The types are
 //! plain data, so that the storage adapter can validate and version them
 //! without knowing the UI's theme types.
 
@@ -30,6 +31,13 @@ use crate::ports::virtual_camera::CameraName;
 use crate::services::recording::SplitLimits;
 use crate::services::remux::AutoRemux;
 use crate::services::replay_buffer::ReplaySettings;
+
+mod delay;
+
+pub use delay::{
+    check_preset_name, is_large_drop, DelayPreferences, PresetError, UserDelayPreset,
+    LARGE_DROP_MIN_SECONDS, LARGE_DROP_SECONDS, MAX_DELAY_PRESETS, MAX_PRESET_NAME_CHARS,
+};
 
 /// The two glass themes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -820,6 +828,24 @@ pub trait PreferencesStore: Send + Sync {
         let _ = policy;
         Err(ApplicationError::NotImplemented(
             "this preferences store does not keep the adaptive policy",
+        ))
+    }
+
+    /// The Instant Delay settings (ADR-0225), or `None` when the user has
+    /// not changed them: [`DelayPreferences::DEFAULT`]. Never invalid
+    /// settings: an adapter refuses to store or return them. A store that
+    /// does not keep them reads as `None`.
+    fn delay_preferences(&self) -> Result<Option<DelayPreferences>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `settings`. Fails without changing anything when they are not
+    /// [valid](DelayPreferences::is_valid), or when the store does not
+    /// keep them.
+    fn save_delay_preferences(&self, settings: &DelayPreferences) -> Result<(), ApplicationError> {
+        let _ = settings;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the Instant Delay settings",
         ))
     }
 }
