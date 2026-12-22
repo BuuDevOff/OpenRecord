@@ -103,7 +103,7 @@ mod tests {
     fn everything_is_listed_by_name_whatever_the_case() {
         assert_eq!(browse(&shelf(), "", None), [2, 1, 3, 0]);
         assert_eq!(browse(&shelf(), "  ", None), [2, 1, 3, 0]);
-        assert!(browse(&[], "", None).is_empty());
+        assert_eq!(browse(&[], "", None), [] as [usize; 0]);
     }
 
     #[test]
@@ -113,7 +113,7 @@ mod tests {
         assert_eq!(found("éditions clock"), [2], "publisher and name");
         assert_eq!(found("org.b"), [0], "identifier");
         assert_eq!(found("reverb does"), [0], "summary");
-        assert!(found("reverb clock").is_empty());
+        assert_eq!(found("reverb clock"), [] as [usize; 0]);
     }
 
     #[test]
@@ -121,7 +121,10 @@ mod tests {
         let widgets = Some(PluginCategory::Widget);
         assert_eq!(browse(&shelf(), "", widgets), [1, 3]);
         assert_eq!(browse(&shelf(), "reverb", widgets), [] as [usize; 0]);
-        assert!(browse(&shelf(), "", Some(PluginCategory::Theme)).is_empty());
+        assert_eq!(
+            browse(&shelf(), "", Some(PluginCategory::Theme)),
+            [] as [usize; 0]
+        );
     }
 
     #[test]

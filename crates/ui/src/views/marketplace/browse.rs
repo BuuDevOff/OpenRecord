@@ -295,23 +295,15 @@ impl MarketplaceView {
         control
     }
 
-    /// The registry's plugins; `None` without a registry to browse.
-    pub(super) fn browse_panel(
-        &mut self,
+    /// The title, the search field, the button that reads the list and
+    /// what is under way.
+    fn head(
+        browsing: &RegistryBrowser,
+        language: Language,
         palette: &Palette,
         window: &Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Option<AnyElement> {
-        let language = locale::language(cx);
-        let this = cx.entity().downgrade();
-        let browsing = self.browse.as_mut()?;
-        if browsing.language != language {
-            browsing.language = language;
-            let label = text(Key::MarketplaceSearch, language);
-            browsing
-                .field
-                .update(cx, |field, cx| field.set_labels(label, label, cx));
-        }
+        cx: &Context<'_, Self>,
+    ) -> Div {
         let say = |key| text(key, language);
         let busy = browsing.task.is_some();
         let refresh_label = say(if browsing.shelf.is_some() {
@@ -352,13 +344,19 @@ impl MarketplaceView {
         if let Some(said) = browsing.status(language) {
             panel = panel.child(said.draw(palette));
         }
-        let Some(shelf) = browsing.shelf.clone() else {
-            return Some(
-                panel
-                    .child(line(say(Key::MarketplaceNeverRead), palette.text_muted))
-                    .into_any_element(),
-            );
-        };
+        panel
+    }
+
+    /// The choice of a category, or of all of them.
+    fn category_bar(
+        browsing: &RegistryBrowser,
+        language: Language,
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<'_, Self>,
+    ) -> AnyElement {
+        let say = |key| text(key, language);
+        let this = cx.entity().downgrade();
         let options: Vec<SharedString> = std::iter::once(say(Key::MarketplaceAll))
             .chain(
                 PluginCategory::ALL
@@ -384,42 +382,33 @@ impl MarketplaceView {
             });
         });
         let ringed = window.last_input_was_keyboard() && browsing.category_focus.is_focused(window);
-        panel = panel.child(
-            segmented(
-                "marketplace-category",
-                &options,
-                selected,
-                &browsing.category_focus,
-                ringed,
-                palette,
-                &on_category,
-            )
-            .aria_label(say(Key::MarketplaceCategory))
-            .flex_wrap(),
-        );
-        if shelf.expired {
-            panel = panel.child(line(say(Key::MarketplaceExpired), palette.text_muted));
-        }
-        let query = browsing.field.read(cx).text().to_owned();
-        let found = browse(&shelf.listings, &query, browsing.category);
-        if found.is_empty() {
-            let key = if shelf.listings.is_empty() {
-                Key::MarketplaceEmpty
-            } else {
-                Key::MarketplaceNothingFound
-            };
-            return Some(
-                panel
-                    .child(line(say(key), palette.text_muted))
-                    .into_any_element(),
-            );
-        }
-        let shown = found.len().min(MOST_SHOWN);
-        while browsing.row_focus.len() < shown {
-            let focus = cx.focus_handle().tab_stop(true);
-            browsing.row_focus.push(focus);
-        }
-        let may_get = !busy && !shelf.expired;
+        segmented(
+            "marketplace-category",
+            &options,
+            selected,
+            &browsing.category_focus,
+            ringed,
+            palette,
+            &on_category,
+        )
+        .aria_label(say(Key::MarketplaceCategory))
+        .flex_wrap()
+        .into_any_element()
+    }
+
+    /// The plugins `found` on `shelf`, at most [`MOST_SHOWN`], each with
+    /// its button.
+    fn list(
+        browsing: &RegistryBrowser,
+        shelf: &RegistryShelf,
+        found: &[usize],
+        language: Language,
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let say = |key| text(key, language);
+        let may_get = browsing.task.is_none() && !shelf.expired;
         let mut list = div()
             .id("marketplace-list")
             .role(Role::List)
@@ -452,6 +441,58 @@ impl MarketplaceView {
             };
             list = list.child(row(listing, control, language, palette));
         }
+        list
+    }
+
+    /// The registry's plugins; `None` without a registry to browse.
+    pub(super) fn browse_panel(
+        &mut self,
+        palette: &Palette,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<AnyElement> {
+        let language = locale::language(cx);
+        let browsing = self.browse.as_mut()?;
+        if browsing.language != language {
+            browsing.language = language;
+            let label = text(Key::MarketplaceSearch, language);
+            browsing
+                .field
+                .update(cx, |field, cx| field.set_labels(label, label, cx));
+        }
+        let say = |key| text(key, language);
+        let mut panel = Self::head(browsing, language, palette, window, cx);
+        let Some(offered) = browsing.shelf.clone() else {
+            return Some(
+                panel
+                    .child(line(say(Key::MarketplaceNeverRead), palette.text_muted))
+                    .into_any_element(),
+            );
+        };
+        panel = panel.child(Self::category_bar(browsing, language, palette, window, cx));
+        if offered.expired {
+            panel = panel.child(line(say(Key::MarketplaceExpired), palette.text_muted));
+        }
+        let query = browsing.field.read(cx).text().to_owned();
+        let found = browse(&offered.listings, &query, browsing.category);
+        if found.is_empty() {
+            let key = if offered.listings.is_empty() {
+                Key::MarketplaceEmpty
+            } else {
+                Key::MarketplaceNothingFound
+            };
+            return Some(
+                panel
+                    .child(line(say(key), palette.text_muted))
+                    .into_any_element(),
+            );
+        }
+        let shown = found.len().min(MOST_SHOWN);
+        while browsing.row_focus.len() < shown {
+            let focus = cx.focus_handle().tab_stop(true);
+            browsing.row_focus.push(focus);
+        }
+        let list = Self::list(browsing, &offered, &found, language, palette, window, cx);
         panel = panel.child(list);
         if found.len() > shown {
             let more = (found.len() - shown).to_string();

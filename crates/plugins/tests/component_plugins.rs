@@ -208,6 +208,6 @@ fn a_package_whose_component_asks_for_more_than_its_manifest_is_refused() {
     }
     let staging = root.join("data").join("plugin-staging");
     assert_eq!(std::fs::read_dir(staging).unwrap().count(), 0);
-    assert!(host.installed().unwrap().is_empty());
+    assert_eq!(host.installed().unwrap(), []);
     let _ = std::fs::remove_dir_all(&root);
 }

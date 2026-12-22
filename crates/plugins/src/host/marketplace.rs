@@ -132,9 +132,7 @@ impl<S: RegistrySource + Send + Sync> PluginRegistryPort for HostRegistry<S> {
     }
 
     fn refresh(&self) -> Result<Vec<PluginId>, PluginRegistryError> {
-        self.host
-            .refresh_registry(&self.source)
-            .map_err(port_error)
+        self.host.refresh_registry(&self.source).map_err(port_error)
     }
 
     fn download(

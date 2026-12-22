@@ -36,9 +36,9 @@ impl InMemoryPluginRegistry {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Keep `shelf` as the last index accepted.
-    pub fn set_shelf(&self, shelf: RegistryShelf) {
-        self.state().shelf = Some(shelf);
+    /// Keep `accepted` as the last index accepted.
+    pub fn set_shelf(&self, accepted: RegistryShelf) {
+        self.state().shelf = Some(accepted);
     }
 
     /// Have every refresh answer `answer`; an accepted one is kept.
@@ -66,11 +66,11 @@ impl PluginRegistryPort for InMemoryPluginRegistry {
     fn refresh(&self) -> Result<Vec<PluginId>, PluginRegistryError> {
         let mut state = self.state();
         state.calls.refreshes += 1;
-        let shelf = state
+        let accepted = state
             .answer
             .clone()
             .unwrap_or(Err(PluginRegistryError::Offline))?;
-        state.shelf = Some(shelf);
+        state.shelf = Some(accepted);
         Ok(Vec::new())
     }
 

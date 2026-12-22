@@ -185,7 +185,7 @@ impl IndexListing {
     /// The listing of `plugin`, or `None` when a text is too long or
     /// holds a control character.
     fn of(plugin: &mut WirePlugin) -> Option<Self> {
-        let mut take = |text: &mut Option<String>, most: usize| {
+        let take = |text: &mut Option<String>, most: usize| {
             let text = text.take().unwrap_or_default();
             (text.chars().count() <= most && !text.chars().any(char::is_control)).then_some(text)
         };

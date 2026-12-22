@@ -107,7 +107,7 @@ impl Rig {
             cx,
         };
         rig.shell.update(&mut rig.cx, |shell, cx| {
-            shell.select_tab(Tab::Marketplace, cx)
+            shell.select_tab(Tab::Marketplace, cx);
         });
         rig.frame();
         rig
@@ -252,7 +252,7 @@ fn a_plugin_from_the_registry_is_asked_about_in_settings_before_it_is_installed(
 
     // Back in the Marketplace, it is said installed: nothing to press.
     rig.shell.update(&mut rig.cx, |shell, cx| {
-        shell.select_tab(Tab::Marketplace, cx)
+        shell.select_tab(Tab::Marketplace, cx);
     });
     rig.frame();
     assert!(rig.drawn("marketplace-row-org.a.notes"));

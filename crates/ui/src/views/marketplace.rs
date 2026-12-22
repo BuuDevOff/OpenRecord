@@ -13,13 +13,15 @@ mod browse;
 
 use std::path::PathBuf;
 
-use gpui::{div, prelude::*, Context, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, Window};
+use gpui::{
+    div, prelude::*, Context, Div, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, Window,
+};
 
 use self::browse::RegistryBrowser;
 use crate::components::{button, focus_ring, glass_panel, section_header, ButtonKind, RING_ROOM};
 use crate::locale::{self, text, Key, Language};
 use crate::services::UiServices;
-use crate::theme::Appearance;
+use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px, radius, spacing};
 
 /// The categories plugins will come in, in the order the tab shows them.
@@ -116,21 +118,6 @@ impl Render for MarketplaceView {
         } else {
             standing.lines()
         };
-        let mut chips = div().flex().flex_wrap().gap(px(spacing::S));
-        for name in categories(language) {
-            chips = chips.child(
-                div()
-                    .px(px(spacing::M))
-                    .h(px(28.0))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(palette.border)
-                    .text_color(palette.text_muted)
-                    .child(name),
-            );
-        }
         let mut panel = glass_panel(&palette).max_w(px(720.0)).child(section_header(
             text(title, language),
             None,
@@ -214,9 +201,29 @@ impl Render for MarketplaceView {
                         .text_color(palette.text_muted)
                         .child(text(Key::MarketplacePlanned, language)),
                 )
-                .child(chips)
+                .child(chips(language, &palette))
             })
     }
+}
+
+/// The categories plugins will come in, in `language`.
+fn chips(language: Language, palette: &Palette) -> Div {
+    let mut chips = div().flex().flex_wrap().gap(px(spacing::S));
+    for name in categories(language) {
+        chips = chips.child(
+            div()
+                .px(px(spacing::M))
+                .h(px(28.0))
+                .flex()
+                .items_center()
+                .rounded_full()
+                .border_1()
+                .border_color(palette.border)
+                .text_color(palette.text_muted)
+                .child(name),
+        );
+    }
+    chips
 }
 
 /// The names of the categories in `language`.
