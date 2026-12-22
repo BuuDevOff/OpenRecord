@@ -294,3 +294,52 @@ fn only_a_widget_being_drawn_takes_a_platforms_alert() {
     assert_eq!(service.backlog(LEFT), None);
     assert_eq!(service.receive(&follow("late")), 0);
 }
+
+/// In studio mode the Program keeps the widget of the last Transition
+/// while the user edits it in the Preview (ADR-0273).
+#[test]
+fn an_edit_in_the_preview_stays_off_the_program() {
+    let service = Arc::new(AlertService::new());
+    let on_air = AlertWidget {
+        kinds: [AlertKindTag::Cheer].into_iter().collect(),
+        show_message: false,
+        ..widget()
+    };
+    let program = service.watch(LEFT, &on_air);
+    let preview = service.watch(LEFT, &on_air);
+    preview.follow(&AlertWidget {
+        kinds: [AlertKindTag::Cheer, AlertKindTag::Follow]
+            .into_iter()
+            .collect(),
+        show_message: true,
+        animation: AlertAnimation::Fade,
+        ..widget()
+    });
+    let cheer = AlertEvent::new(
+        twitch(),
+        AlertKind::Cheer { bits: 5 },
+        "ada",
+        UnixMillis::from_millis(0),
+    )
+    .with_message("hello");
+    assert_eq!(service.receive(&cheer), 1);
+    let (card, look) = program.shown(secs(0)).expect("the cheer on air");
+    assert_eq!((card.message, look), (None, AlertLook::FULL));
+    let (card, look) = preview.shown(secs(0)).expect("the cheer in the preview");
+    assert_eq!(card.message.as_deref(), Some("hello"));
+    assert_eq!(look.opacity_permille, 0);
+
+    // A kind only the edited widget shows, then one only the Program does.
+    service.clear(LEFT);
+    assert_eq!(service.receive(&follow("ada")), 1);
+    assert!(preview.shown(secs(1)).is_some());
+    assert_eq!(program.shown(secs(1)), None);
+    service.clear(LEFT);
+    preview.follow(&AlertWidget {
+        kinds: [AlertKindTag::Follow].into_iter().collect(),
+        ..widget()
+    });
+    assert_eq!(service.receive(&cheer), 1);
+    assert!(program.shown(secs(2)).is_some());
+    assert_eq!(preview.shown(secs(2)), None);
+}
