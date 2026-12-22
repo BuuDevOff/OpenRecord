@@ -1,0 +1,261 @@
+# Threat model
+
+Status: working document, `TASK.md` section 13 ("Threat-model capture,
+credentials, browser sources, chat, plugins, updates and local IPC;
+minimize privileges"). Written on 2026-12-22 against `main`. It describes
+what the code does on that date; a line that names a mitigation names the
+file and the item that carry it, so it can be checked. Where nothing in
+the code backs a line, the line is listed as a gap.
+
+Related: [`privacy.md`](privacy.md) (what is stored and sent),
+[`../../SECURITY.md`](../../SECURITY.md) (how to report a vulnerability),
+[`../architecture/plugins.md`](../architecture/plugins.md) (the plugin
+threat model in detail), [`../architecture/crash-safety.md`](../architecture/crash-safety.md).
+
+## 1. What Open Record is, for this model
+
+A desktop program that captures the screen, windows, cameras and audio,
+composes them, encodes them, writes recordings and sends live streams to
+platforms. It runs as the signed-in user, with that user's rights, on
+Windows today (Linux and macOS compile on CI and are not used on a
+desktop). It has no server of its own and no account system of its own.
+
+Parts that exist in the code but that the desktop app does not start on
+the date above, so they are not yet exposed to a user:
+
+- the OAuth sign-in (ports and services in
+  `crates/application/src/services/oauth.rs`, adapters in
+  `crates/updates/src/oauth/`): `apps/desktop` does not build it;
+- the plugin host (`crates/plugins`): `apps/desktop` starts no plugin;
+- chat (`crates/domain/src/chat/`, ADR-0087, ADR-0214): the app opens no
+  chat connection;
+- the platform title and category requests
+  (`crates/streaming/src/provider_metadata.rs`): there is no HTTPS
+  exchange behind them;
+- browser sources: there is no browser source kind
+  (`crates/domain/src/source.rs` lists it as still to come) and no
+  embedded browser in the build.
+
+Their threats are still listed below, so that the design is checked
+before they are switched on.
+
+## 2. Assets
+
+| Asset | Where it lives | Why it matters |
+|---|---|---|
+| Stream keys, SRT passphrases, the relay's key | OS credential store (ADR-0014, ADR-0085) | Anyone holding one can broadcast as the user. |
+| OAuth refresh tokens; access tokens | Refresh: OS credential store. Access: memory only (ADR-0189) | Control of the user's channel through the platform's API. |
+| The screen, windows, camera, microphone and application audio | Captured on demand | Private content of the user and of people on calls. |
+| Recordings and screenshots | The recordings folder the user chose | The user's content. |
+| Settings: scenes, audio routing, destinations, preferences | Per-user settings folder ([`privacy.md`](privacy.md)) | Hold window titles, file paths, device identifiers, channel names and server URLs. |
+| What is on screen in Open Record | The app's own window | A streamer's screen is often broadcast: any secret or path drawn there can be seen by viewers. |
+| The program the user runs, and its updates | Install folder; `%TEMP%\OpenRecord-update` | Code that runs as the user, and once as administrator (section 5.8). |
+| The virtual camera's frames | A shared memory section read by Windows Frame Server | Other apps show these frames as a camera. |
+
+## 3. Who might attack
+
+- **A viewer or chat participant**: sends text (chat) and watches the
+  stream. Wants to read a secret off the screen, or to disrupt or
+  deface the stream.
+- **A network attacker** between the user and a platform, GitHub or a
+  relay: reads or changes traffic.
+- **A hostile or compromised server**: an ingest server, a relay, a
+  platform API, the GitHub release feed.
+- **A hostile file**: a scene or settings archive from someone else, an
+  image, a video or audio file, a plugin package or manifest.
+- **A plugin author**: code the user chose to install.
+- **Another local process of the same user**: already has the user's
+  rights. Open Record does not try to protect the user's data from it,
+  but must not let it gain more than it has (administrator rights, other
+  accounts' data).
+- **Another account on the same computer**: must not read this user's
+  secrets, settings or camera frames.
+
+Out of scope, as in [`SECURITY.md`](../../SECURITY.md): physical access,
+a compromised operating system or administrator account, and flaws in
+the operating system, drivers or upstream libraries that Open Record
+only uses.
+
+## 4. Trust boundaries
+
+1. **The user's screen and the stream.** Everything Open Record draws can
+   be captured by Open Record itself and sent to viewers.
+2. **Open Record and the OS credential store.** Secrets cross it through
+   the `CredentialStore` port only.
+3. **Open Record and the disk.** The settings folder (private to the
+   user), the recordings folder (the user's choice), the system temporary
+   folder (updates).
+4. **Open Record and the network.** Ingest servers and the relay (RTMP,
+   RTMPS, SRT, WHIP), GitHub (update check and installer), platform OAuth
+   and API endpoints, chat servers.
+5. **Open Record and other local processes.** The OAuth loopback
+   listener, plugin processes over standard input and output, the virtual
+   camera's shared memory and its writer mutex, the elevated camera setup
+   step.
+6. **Open Record and the files it reads.** Settings archives, scene and
+   routing files, oauth-providers.json, images, video and audio files,
+   recovery journals, plugin manifests.
+
+## 5. Threats per area
+
+Each entry gives the STRIDE class (**S**poofing, **T**ampering,
+**R**epudiation, **I**nformation disclosure, **D**enial of service,
+**E**levation of privilege), the mitigation in the code, and what is
+missing.
+
+### 5.1 Capture
+
+| Threat | STRIDE | In the code | Gap |
+|---|---|---|---|
+| A capture starts without the user knowing, or works around a permission the system denied. | I | Recordings, the program output and the display pictures open their capture through `open_with_consent` and `permission_for` (`crates/application/src/ports/capture/consent.rs`, ADR-0132; callers in `services/recording.rs`, `services/program_output.rs`, `services/display_pictures.rs`): a denied permission opens nothing and is not retried another way. | The program preview's captures do not call `open_with_consent` (ADR-0132 says they should). The system's own check when a capture opens stays the gate for them. |
+| Recording a window the system protects (`WDA_MONITOR`, `WDA_EXCLUDEFROMCAPTURE`, hardware DRM). | I | Open Record records what the capture API delivers (black or nothing) and never works around it; `crates/capture/tests/protected_content_policy.rs` fails the build on any name of a known way around it. The Windows 11 capture border is left on. | None known. |
+| Window titles and file paths are user content and leak through logs. | I | Capture, image and video errors do not repeat a path or a title (`crates/capture/src/still_image.rs`, `image_folder.rs` module comments); window keys hold the executable and class, never the title (ADR-0140). | Window titles are saved as source labels in the scene files ([`privacy.md`](privacy.md)). |
+| A hostile image, video or stinger file crashes or takes over the process. | T, D, E | Images: the `image` crate with five formats only, size and pixel limits before decoding (`crates/capture/src/still_image.rs`: `MAX_FILE_BYTES`, `MAX_SIDE`, `MAX_PIXELS`). Video files: Media Foundation (`crates/capture/src/video_file.rs`). | Media Foundation decodes in Open Record's process with the system's codecs. Fuzzing of parsers is a separate open item of section 13. |
+
+### 5.2 Credentials (stream keys, passphrases, tokens)
+
+| Threat | STRIDE | In the code | Gap |
+|---|---|---|---|
+| A secret is written to a settings file or an export. | I | Secrets go only to the OS credential store: `OsCredentialStore` (`crates/storage/src/credentials.rs`), Windows Credential Manager with local persistence (no roaming), macOS keychain, Secret Service; no plaintext fallback on other systems. `destinations.json` and `upload.json` hold no key (`crates/storage/src/upload_settings.rs`). Settings archives never contain a secret (`crates/storage/src/settings_archive.rs`). An SRT URL carrying `passphrase` or `streamid` is refused (`validate_ingest_url`, `crates/application/src/services/destinations.rs`). | A key the user pastes into a server URL path (`rtmp://host/app/KEY`) is saved in `destinations.json` and travels in an archive (ADR-0159 says so). The file is private to the user. |
+| A secret reaches a log, an error or `Debug` output. | I | `Secret` (`crates/application/src/ports/destinations.rs`) prints `Secret(<redacted>)` and zeroes its bytes on drop. Store errors are mapped to fixed messages and never formatted, because some carry the secret's bytes (`map_error` in `credentials.rs`). The RTMP endpoint's `Debug` hides the path (`crates/streaming/src/endpoint.rs`). `crates/streaming/tests/secrets.rs` records every log event at TRACE while a server echoes the stream name and checks that neither the key nor the private path appears. OAuth errors carry only a fixed set of codes (`ProviderErrorCode`, `crates/application/src/ports/oauth.rs`). | No workspace-wide check: a new log line with a secret would be caught only where a test covers it. Secret scanning is a separate open item of section 13. |
+| A secret is read off the screen during a stream. | I | Key fields are hidden until Show is pressed and are never copied (`crates/ui/src/components/text_input/buffer.rs`, secret buffers). Since 2026-12-22, update and settings-file errors name the file, not the folder, which names the user's account (`crates/updates/src/installer.rs`, `crates/storage/src/paths.rs` `shown_name`). | Show reveals the key in the window like any field: a streamer who presses it on air shows it. |
+| A stream key is read on the network. | I | RTMPS verifies servers with the system's trust store (`crates/streaming/src/tls.rs`, `TlsTrust::Platform`). SRT and WHIP have no transport yet (`crates/streaming/src/transport.rs`). | Plain `rtmp://` is accepted for any host: the key then crosses the network in clear. Some services offer only RTMP. |
+| Another account reads the secrets. | I | Each OS store is per-user. | None known. |
+| Secrets outlive their use. | I | Deleting a destination deletes its secrets first (`delete_secrets`, `crates/application/src/services/destinations.rs`); a settings reset deletes them (ADR-0159). | Uninstalling Open Record leaves the credential store entries and the settings folder (`tools/release/windows/openrecord.iss` has no step for them). |
+
+### 5.3 Streaming and the relay
+
+| Threat | STRIDE | In the code | Gap |
+|---|---|---|---|
+| A man in the middle reads or changes the stream. | I, T | RTMPS through rustls and the platform verifier with revocation checks (`crates/streaming/src/tls.rs`). | Plain RTMP is not protected. |
+| A server's status text injects lines into logs or the UI. | T | Server descriptions are not logged with the stream name (`crates/streaming/tests/secrets.rs`). | Remote text logged through `%` formatting is not escaped for control characters; see 5.9. |
+| One failing destination stops the others. | D | Destinations are isolated (ADR-0023). | None known for this model. |
+
+### 5.4 Platform sign-in (OAuth), not yet in the app
+
+| Threat | STRIDE | In the code | Gap |
+|---|---|---|---|
+| Another local process steals the authorization code from the redirect. | S, I | PKCE `S256` (`crates/application/src/services/oauth/pkce.rs`): a code is useless without the verifier, which never leaves the process. The listener binds `127.0.0.1` only (`LoopbackRedirectListener`, `crates/updates/src/oauth/listener.rs`), on a port the system picks unless the owner's file fixes one. The `state` is compared in constant time (`constant_time_eq`). | None known. |
+| A local process sends a fake callback or holds the connection. | D | A wrong `state` ends the attempt with `StateMismatch`; the request head is capped at 8 KiB and each connection has a 5 s read budget. | A local process can make a sign-in fail. It gains nothing else. |
+| Endpoints in `oauth-providers.json` point to plain HTTP. | I, S | Only `https`, or `http` to a loopback host, is accepted (`endpoint` in `crates/application/src/ports/oauth.rs`); the file is only read, and its errors never repeat a value (`crates/storage/src/oauth_providers.rs`). | The file may hold a client secret; it is the owner's file, written by hand, outside the settings archive. |
+
+### 5.5 Browser sources
+
+No browser source exists. When one is added (`TASK.md` section 5 and
+12), it must: run in its own process with no access to Open Record's
+credentials; load only the URL or file the user named; have no access to
+the local file system beyond that file; get no microphone, camera or
+screen permission; be listed in this document with its process rights.
+Until then there is nothing to mitigate.
+
+### 5.6 Chat, not yet in the app
+
+| Threat | STRIDE | In the code | Gap |
+|---|---|---|---|
+| A chat message spoofs the interface, hides text with bidirectional or control characters, or floods the screen. | S, T, D | `display_text` (`crates/domain/src/chat/sanitize.rs`) drops controls, bidirectional overrides and invisible formatting, caps combining marks and length; no surface interprets markup. The history is bounded (`MAX_HISTORY_CAPACITY`, `crates/domain/src/chat/limits.rs`). | Not used by any drawing surface of the app yet. |
+| A link in chat leads viewers to a hostile site. | T | The link filter (`crates/domain/src/chat/links.rs`, `filter.rs`, ADR-0214). | Same as above. |
+| Open Record sends too fast and gets the account locked. | D | `RateLimiter` (`crates/domain/src/chat/rate_limit.rs`) keeps outgoing messages under each provider's cap. | Caps follow ADR-0214; they must be checked against each platform's page. |
+| Chat text, user names and the channel reach logs. | I | The chat adapters are written not to log them (ADR-0214). | To check again when the adapters are merged. |
+
+### 5.7 Plugins, not yet in the app
+
+The full plugin threat model is in
+[`../architecture/plugins.md`](../architecture/plugins.md) and ADR-0064.
+What the code does today:
+
+| Threat | STRIDE | In the code | Gap |
+|---|---|---|---|
+| A plugin reads Open Record's memory or secrets. | I, E | No plugin code is loaded into Open Record's process: plugins are separate processes speaking a versioned protocol on standard input and output (`crates/plugins/src/process.rs`, ADR-0215). The process starts with a cleared environment, in its own data folder, with standard error dropped. | A plugin process has the user's full rights: it can read the user's files and the credential store like any program the user runs. There is no job object, AppContainer or WebAssembly sandbox yet (ADR-0064 plans them). |
+| A plugin floods or hangs the host. | D | Frames are capped at `MAX_FRAME_BYTES` (64 KiB) and text fields at fixed sizes (`crates/plugins/src/protocol.rs`); bounded queues, quotas (`quota.rs`) and a supervisor with restarts and back-off (`supervisor.rs`, `lifecycle.rs`). | Memory and CPU limits of the process itself need a job object (not built). |
+| A plugin asks for more than the user allowed. | E | The capability gate is checked before each link and call (`crates/plugins/src/gate.rs`); manifests are decoded strictly (`crates/plugins/src/manifest.rs`). | The gate binds the plugin only through the protocol; it does not stop what the process does with its own rights (see the first row). |
+| A tampered or unsigned package is installed. | T, S | None. | Ed25519 package signatures, the trust store and the registry (ADR-0064) are not implemented. No plugin may be offered to users before they are. |
+
+### 5.8 Updates and installation
+
+| Threat | STRIDE | In the code | Gap |
+|---|---|---|---|
+| The update check tracks the user. | I | The request carries no token, cookie, version or identifier, and a fixed user agent (`crates/updates/src/lib.rs`, `http.rs`). The check can be turned off, and debug builds never check. | GitHub sees the user's IP address and the time of the check. |
+| A network attacker serves a different installer. | T | HTTPS only for both requests, verified with the system's trust store (`crates/updates/src/http.rs`). The installer's SHA-256 must match the line of the same release's `SHA256SUMS.txt`; a mismatch deletes the file and starts nothing (`crates/updates/src/installer.rs`, tests `an_installer_that_does_not_match_its_checksum_is_deleted_and_not_started`). File names that could leave the download folder are refused (`is_plain_file_name`). | Anyone who can publish a release on the repository can ship an update: nothing is signed (ADR-0035, ADR-0036). Code signing and a signature check are `TASK.md` section 14. |
+| The checked installer is swapped before it starts. | T, E | The installer is written to the user's own temporary folder. | It is not checked again just before it starts. Only a process of the same user can write there, so this gives that process nothing it did not have, unless the installer is then elevated (next row). |
+| The elevated camera setup step runs or installs code chosen by a same-user process. | E | The step is Open Record's own executable relaunched with `runas` and one of two fixed command lines; it takes the camera DLL only from next to the running executable, checks it is a PE file for the right machine with the two expected exports, and installs the bytes it checked (ADR-0033, `crates/virtual-camera/src/setup`). It refuses group SIDs and logs no path or SID. | The release installer defaults to a per-user install (`PrivilegesRequired=lowest`, `tools/release/windows/openrecord.iss`), in `%LOCALAPPDATA%\Programs`, a folder the user's processes can write. A same-user process can replace the executable or the DLL there before the user accepts the prompt, and its code then runs as administrator or is loaded by Frame Server. The DLL is not signed or authenticated. Proposed fixes, for the owner: install the camera component only from an all-users install in `Program Files`, or check a signature on the DLL in the elevated step. |
+| Open Record runs with more rights than it needs. | E | It asks for administrator rights only for the camera setup step. | The executable carries no application manifest with `requestedExecutionLevel asInvoker` (`apps/desktop/build.rs` embeds the icon and version only). A 64-bit program without one runs as the invoker, so this is hardening, not a hole. |
+
+### 5.9 Local IPC
+
+| Channel | Threat | STRIDE | In the code | Gap |
+|---|---|---|---|---|
+| OAuth loopback listener | See 5.4. | S, D | See 5.4. | See 5.4. |
+| Plugin standard input and output | A plugin sends malformed or oversized frames. | T, D | Strict decoding, size caps, arrays refused (`crates/plugins/src/protocol.rs`). | None known. |
+| Virtual camera frame ring (`Global\OpenRecord.VirtualCamera.v1`) | Another account or a low-integrity process reads or writes the frames. | I, T | The section is created with an SDDL descriptor: SYSTEM and LOCAL SERVICE full access, each allowed user read and write, a protected DACL and a medium mandatory label against low-integrity and AppContainer processes (`ring_sddl`, `crates/virtual-camera/src/shared/security.rs`). SIDs from the registry are parsed strictly so a value cannot add an entry (test `malformed_and_injected_sids_are_rejected`). | Every allowed user can write frames that every other allowed user's apps show as the camera: by design, between accounts the administrator allowed. |
+| Virtual camera writer mutex (`Global\OpenRecord.VirtualCamera.v1.Writer`) | Another account creates the mutex first and holds it. | D | The app reports "already used by another Open Record instance or Windows account" (`WriterLock::claim`, `crates/virtual-camera/src/windows/session.rs`). | The mutex is created with default security, so any process of any account can take the name and keep the camera from starting. |
+| Logs (standard output) | Remote text (server messages, release tags) with control characters rewrites the terminal. | T | Logs go to standard output only; a Windows release build has no console. | `tracing`'s `%` formatting does not escape control characters. Not a risk in a release build; noted for anyone running from a terminal. |
+
+### 5.10 Files at rest and files read
+
+| Threat | STRIDE | In the code | Gap |
+|---|---|---|---|
+| Another account reads the settings. | I | On Unix the settings folder is created `0700` and files `0600` (`create_private_dir_all`, `create_temp`, `write_new` in `crates/storage/src/atomic.rs`). On Windows `%LOCALAPPDATA%` is private to the user by its default permissions. | The Unix modes are compiled on CI and not tested on a desktop. |
+| A crash leaves a half-written settings file. | T, D | Every settings write is atomic: temporary file, sync, rename (`crates/storage/src/atomic.rs`); a corrupt file is moved aside, never overwritten (`crates/storage/src/claim.rs`). | None known. |
+| A hostile settings archive or scene file. | T, D | An import is read as untrusted: at most 64 MiB, format and version checked, each file through its own reader in a scratch folder, as a dry run (`crates/storage/src/settings_archive.rs`). Scene, routing and provider files refuse unknown formats and versions. | A scene file can name any file path for an image or video source; opening the scene then reads that file. That is the feature, but an archive from someone else should be treated like any document from them. |
+| A damaged recording or journal crashes the recovery scan. | D | Journals are CRC-checked line by line and the longest valid run is kept (`crates/recovery/src/journal.rs`); a scan never writes or removes anything (`crates/recovery/src/dismissal.rs`). | Fuzzing of the BMFF and EBML readers (`crates/recovery/src/bmff.rs`, `ebml.rs`) is a separate open item. |
+
+### 5.11 Logs, crash reports, telemetry
+
+| Threat | STRIDE | In the code | Gap |
+|---|---|---|---|
+| Logs leak secrets, paths or personal data. | I | Logs go to standard output only; there is no log file (`apps/desktop/src/main.rs` installs a `fmt` subscriber; Settings > Privacy and Advanced say so). Secrets: see 5.2. Settings-file errors name the file only. The desktop logs only the file name of a settings file moved aside. | No redaction layer filters every event. Logs can hold names the user typed (audio input names, recording titles) and hardware names (graphics adapters). A crash log with redaction is being built in `crates/telemetry` under another item of section 13; check it against this section when it lands. |
+| Data leaves the computer without consent. | I | There is no telemetry and no crash upload. | When opt-in crash reports are added, they must be off by default, ask first, and be listed in [`privacy.md`](privacy.md). |
+
+## 6. Privileges
+
+What each part runs with, on Windows:
+
+| Part | Rights | Why |
+|---|---|---|
+| `openrecord.exe` | The signed-in user, medium integrity | Capture, audio, files, network. |
+| Camera setup step (`openrecord.exe --vcam-install` / `--vcam-uninstall`) | Administrator, once per change, after the system prompt | Writes `HKLM` and `Program Files` (ADR-0033). |
+| Camera media source DLL | Loaded by Frame Server (LOCAL SERVICE) | Windows' virtual camera design. |
+| Plugin processes (not started yet) | The signed-in user | ADR-0064; no sandbox yet. |
+| The release installer | The user, or administrator when an all-users install is chosen | `tools/release/windows/openrecord.iss`. |
+
+Rules for new code (from the mitigations above):
+
+1. No new elevated step. The camera setup is the only one.
+2. Secrets only through the `CredentialStore` port, inside `Secret`, and
+   never in a format string; a new path that carries one gets a capture
+   test like `crates/streaming/tests/secrets.rs`.
+3. No path, window title, device name or chat text in a log line or an
+   error message that is logged or drawn; name the file or the kind of
+   thing instead.
+4. Settings go through `crates/storage/src/atomic.rs`, so they stay
+   private and atomic.
+5. A new listening socket binds the loopback interface only and is
+   added to section 5.9.
+6. A new process gets a cleared environment and only the handles it
+   needs, as `crates/plugins/src/process.rs` does.
+
+## 7. Gaps, most serious first
+
+1. Updates and plugins are not signed (5.7, 5.8). Owner decision and
+   `TASK.md` section 14.
+2. The elevated camera setup trusts files in a per-user, user-writable
+   install folder (5.8). Owner decision.
+3. Plugin processes have the user's full rights (5.7). ADR-0064's job
+   object and sandbox are not built.
+4. Plain RTMP sends the stream key in clear (5.2, 5.3). Consider a
+   warning in the destination form.
+5. A stream key pasted into a server URL is saved in the settings and in
+   archives (5.2).
+6. The virtual camera's writer mutex can be taken by another account
+   (5.9).
+7. Uninstalling leaves secrets and settings behind (5.2).
+8. No redaction layer for logs; control characters are not escaped
+   (5.9, 5.11).
+9. No `asInvoker` manifest (5.8).
+
+## 8. Keeping this current
+
+Change this document in the same commit as code that adds a network
+connection, a listening socket, a process, an elevated step, a file
+outside the settings folder, or a new place a secret goes. Each mitigation
+here names a file and an item: if one is renamed, update the line.
