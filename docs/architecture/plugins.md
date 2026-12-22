@@ -379,6 +379,12 @@ component's imports before instantiating it (ADR-0064).
 
 ## 10. Threat model (`TASK.md` 12.6)
 
+How a plugin gets from its author to a running program, marketplace
+included, every way its code can start, and what a registry has to do
+before Open Record connects to one:
+[`../security/plugin-supply-chain.md`](../security/plugin-supply-chain.md).
+This section is about a plugin that runs.
+
 **Assets.** The user's files, credentials (the OS credential store,
 ADR-0014; stream keys), chat and its users' messages, the recording and
 the live stream, the machine's resources, and Open Record's reputation.
@@ -390,34 +396,37 @@ plugin.
 
 **Trust boundaries.** The package (untrusted bytes until verified); the
 manifest (signed third-party text); the pipe between host and plugin
-(untrusted messages); the plugin process itself (the user's rights, not
-sandboxed); a future component (sandboxed).
+(untrusted messages); the plugin process itself (what the user can read,
+with a lowered token on Windows; not a sandbox); a future component (sandboxed).
 
 | Threat | Mitigation | State |
 |---|---|---|
-| Arbitrary silent code execution: a plugin runs without the user knowing | Nothing installs, updates or enables itself; a supervisor starts a process only after `enable`, which follows a user action; a new plugin installs disabled; at start only plugins the user enabled start again, after their files are hashed; no install from web links (ADR-0064, ADR-0233) | built in `crates/plugins` (`host.rs`); the desktop does not create a host yet |
+| Arbitrary silent code execution: a plugin runs without the user knowing | Nothing installs, updates or enables itself; a supervisor starts a process only after `enable`, which follows a user action; a new plugin installs disabled; at start only plugins the user enabled start again, after their files are hashed; no install from web links (ADR-0064, ADR-0233) | built, in the app (ADR-0256); each path that starts a plugin and its test are in the supply chain document |
 | A plugin does more than it was allowed through Open Record | Capability gate checked on every request; grants all or nothing; held capabilities limited to what the manifest asked | built |
-| A process plugin reads files, opens sockets, starts programs on its own | **Not prevented**: a process is not a sandbox. Process plugins need a trusted signature, an explicit check box and the "runs with your rights" warning; control-plane work should move to sandboxed components when a runtime is accepted | prompt model and signatures built (an unsigned process plugin is refused, developer mode included); the prompt's screen not built |
+| A process plugin reads files, opens sockets, starts programs on its own | **Not prevented**: a process is not a sandbox. On Windows the process holds a lowered token: no privilege, no administrator, low integrity, so it writes in its own data folder only and cannot reach the user's other programs (ADR-0269). It still reads what the user can read and uses the network. Process plugins need a trusted signature, an explicit check box and the "runs with your rights" warning; control-plane work should move to sandboxed components | built; an unsigned process plugin is refused, developer mode included |
 | A malicious or compromised publisher, a tampered or replayed package or index | Ed25519 signatures over the manifest with a context prefix, SHA-256 of every file, nothing unlisted and no link in a package, a signed registry index with growing sequence numbers and an expiry whose revocations win, files hashed before every start (ADR-0064, ADR-0233) | built for folder packages and a mirror folder; no network registry, no single-file archive, no key shipped (owner decisions) |
-| An update quietly adds powers | `added_since`: an update's new capabilities need consent again; the prompt shows only those | built (model) |
+| An update quietly adds powers | `added_since`: an update's new capabilities need consent again | built |
 | A look-alike name or publisher | Format characters refused in names; identifier, publisher and signature state shown; registry admission is the owner's | partly built |
-| Malformed or hostile frames (huge lengths, deep JSON, duplicate fields to confuse two readers) | Length checked before reading, 64 KiB cap, serde_json's depth limit of 128, strict decoding, errors without content | built; fuzzing not done (`TASK.md` 13.6) |
+| Malformed or hostile frames (huge lengths, deep JSON, duplicate fields to confuse two readers) | Length checked before reading, 64 KiB cap, serde_json's depth limit of 128, strict decoding, errors without content | built, and read with mutated frames and manifests in `crates/plugins/tests/fuzz_plugin_input.rs` |
+| Media used against the host: a picture or a block nobody asked for, of another size, or endless | Every answer must match one request in kind, number and size before a byte of it is read; one picture and eight blocks are asked at most, 16 MiB of a stream wait at most; samples that are not finite numbers become silence (ADR-0306) | built |
 | A plugin floods, hangs or stops reading | Bounded queues, message rate quota, handshake and heartbeat deadlines, kill and back-off, disabled after 4 faults in 10 minutes | built |
 | A crash takes Open Record down | No plugin code in Open Record's process; a fault reaches only the plugin | built |
 | Memory or processor exhaustion by a process | A job object per plugin with a memory limit and a processor cap; a memory limit hit stops the plugin as a *limit* fault (ADR-0269, `crates/platform/src/plugin_launcher.rs`) | built on Windows, where the app gives the host the system's launcher (`apps/desktop/src/plugins.rs`); not on Linux or macOS |
 | A plugin outlives Open Record | Dropping a supervisor kills its process; the job's kill-on-close ends the plugin and its children when Open Record's process ends, crash included (ADR-0269) | built on Windows |
 | Secrets leak to a plugin through its environment | Environment cleared at start; no credential is ever passed | built |
 | Inherited handles give a plugin access to Open Record's files or pipes | The system's launcher names the plugin's two pipes in an explicit handle list; nothing else is inherited, tested with a handle marked inheritable (ADR-0269) | built on Windows; the standard library's launcher, used elsewhere, hands over any handle marked inheritable |
-| A plugin escapes its storage with a crafted key | Keys refuse `/`, `\`, `..`, a leading or trailing `.` and Windows device names | key rules built; no storage is written to disk yet |
+| A plugin escapes its storage with a crafted key | Keys refuse `/`, `\`, `..`, a leading or trailing `.` and Windows device names | built; each value is a file of the plugin's `store` folder (ADR-0256) |
 | A plugin pollutes logs with user content or floods them | Log lines kept only in developer mode, 60 per minute, the rest counted | rate built; developer mode not built |
 | A console window or a window spoofing Open Record | `CREATE_NO_WINDOW` for the process; a process plugin can still open windows on its own | partly built |
 | A sandbox escape through a runtime bug (components) | LTS line, advisories watched, no ambient authority, plugin thread apart from real-time work (ADR-0064) | no runtime yet |
 
 **Residual risks the owner should know.** A process plugin is trusted
 code. The defences above make it visible (prompt), accountable
-(signature, not built) and contained when it fails (supervisor), not
-confined when it misbehaves on purpose. Confinement on Windows would need
-an AppContainer or a restricted token, not evaluated.
+(signature) and contained when it fails (supervisor). When it misbehaves
+on purpose, Windows keeps it from changing the user's files and settings
+and from reaching other programs, not from reading the user's files or
+using the network: that needs an AppContainer, which is not built. On
+Linux and macOS it has the user's rights.
 
 ## 11. What is built, what is not
 

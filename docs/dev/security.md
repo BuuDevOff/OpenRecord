@@ -6,6 +6,9 @@ The full analysis is in [`docs/security/`](../security/):
 - [`threat-model.md`](../security/threat-model.md): assets, attackers,
   trust boundaries, threats per area with what the code does and the
   gaps left, the privileges the app uses, and the gaps ranked;
+- [`plugin-supply-chain.md`](../security/plugin-supply-chain.md): how a
+  plugin gets from its author to a running program, and what a registry
+  has to do;
 - [`privacy.md`](../security/privacy.md): what is sent, to whom and
   when, what is kept on the computer, and how to remove it all;
 - [`fuzzing.md`](../security/fuzzing.md): the malformed-input tests of

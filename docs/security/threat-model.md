@@ -26,7 +26,6 @@ the date above, so they are not yet exposed to a user:
 - the OAuth sign-in (ports and services in
   `crates/application/src/services/oauth.rs`, adapters in
   `crates/updates/src/oauth/`): `apps/desktop` does not build it;
-- the plugin host (`crates/plugins`): `apps/desktop` starts no plugin;
 - chat (`crates/domain/src/chat/`, ADR-0087, ADR-0214): the app opens no
   chat connection;
 - the platform title and category requests
@@ -185,7 +184,9 @@ they ask for and grants all or none, and none in safe mode. The build ships no p
 key, and no registry is online.
 
 The full plugin threat model is in
-[`../architecture/plugins.md`](../architecture/plugins.md) and ADR-0064.
+[`../architecture/plugins.md`](../architecture/plugins.md) and ADR-0064;
+the way from an author to a running plugin, a registry included, is in
+[`plugin-supply-chain.md`](plugin-supply-chain.md).
 What the code does today:
 
 | Threat | STRIDE | In the code | Gap |
