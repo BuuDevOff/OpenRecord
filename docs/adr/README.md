@@ -111,6 +111,7 @@ supersede an earlier one; we never edit history.
 | [0141](0141-stinger-transitions.md) | Stinger transitions | proposed |
 | [0146](0146-stream-timestamp-guard-and-live-health.md) | Guard the stream's timestamps and report the live stream's health | proposed |
 | [0149](0149-output-choices-in-the-preferences.md) | Output choices in the preferences | proposed |
+| [0152](0152-destination-mixes-on-the-program-pipeline.md) | Destination mixes on the program pipeline | proposed |
 | [0153](0153-simple-and-advanced-routing-modes.md) | Simple and Advanced modes over one audio routing | proposed |
 | [0154](0154-per-source-monitoring.md) | Per-source monitoring | proposed |
 | [0155](0155-per-source-sync-offset.md) | Per-source sync offset | proposed |
