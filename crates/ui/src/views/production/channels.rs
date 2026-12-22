@@ -19,6 +19,7 @@ use gpui::{
     div, prelude::*, Context, Div, FocusHandle, FontWeight, Hsla, Role, SharedString, Stateful,
     Toggled, Window,
 };
+use openrecord_application::ports::live::upload::RELAY_DESTINATION;
 use openrecord_application::ports::panel_windows::PanelKind;
 use openrecord_application::ports::streaming::{DestinationStatus, LinkStatus};
 use openrecord_domain::ids::DestinationId;
@@ -442,13 +443,25 @@ impl ChannelList {
     /// The destinations among `ids` whose Retry is shown and not already
     /// in flight, now marked in flight.
     pub fn begin_retry(&mut self, ids: &[DestinationId]) -> Vec<DestinationId> {
-        let ready: Vec<DestinationId> = self
+        let mut ready: Vec<DestinationId> = self
             .shown
             .iter()
             .filter(|row| ids.contains(&row.id))
             .filter(|row| row.retry.as_ref().is_some_and(|retry| !retry.pending))
             .map(|row| row.id)
             .collect();
+        // The relay has no row of its own: its failure is retried from the
+        // summary beside Go Live alone (ADR-0179).
+        if ids.contains(&RELAY_DESTINATION)
+            && self.retry_offered
+            && !self.retrying.contains(&RELAY_DESTINATION)
+            && self.live.iter().any(|status| {
+                status.destination == RELAY_DESTINATION
+                    && matches!(status.status, LinkStatus::Failed { .. })
+            })
+        {
+            ready.push(RELAY_DESTINATION);
+        }
         if !ready.is_empty() {
             self.retrying.extend_from_slice(&ready);
             self.reshow();
@@ -1129,6 +1142,29 @@ mod tests {
                 (SharedString::from("spare"), 900)
             ]
         );
+    }
+
+    #[test]
+    fn a_failed_relay_is_retried_from_the_summary_without_a_row() {
+        use openrecord_application::ports::streaming::StreamFailure;
+        let relay = RELAY_DESTINATION;
+        let failed = || DestinationStatus {
+            status: LinkStatus::Failed {
+                reason: StreamFailure::ConnectionRefused,
+            },
+            live_for: None,
+            ..live_status(relay.get(), 0, false, 0)
+        };
+        let mut list = loaded(vec![destination(1, PlatformId::custom(), "main", true)]);
+        list.apply_live(vec![live_status(relay.get(), 0, false, 1)], true);
+        assert!(list.begin_retry(&[relay]).is_empty(), "it is live");
+        list.apply_live(vec![failed()], true);
+        assert_eq!(list.begin_retry(&[relay]), [relay]);
+        assert!(list.begin_retry(&[relay]).is_empty(), "one at a time");
+        list.finish_retry(&[relay], vec![failed()], false);
+        assert!(list.begin_retry(&[relay]).is_empty(), "the stream ends");
+        list.set_retry_offered(true);
+        assert_eq!(list.begin_retry(&[relay]), [relay]);
     }
 
     #[test]
