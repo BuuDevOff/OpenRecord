@@ -84,4 +84,14 @@ pub trait VideoFileStream {
     /// Why the file cannot be read from there, in one sentence for the
     /// user that does not repeat the path.
     fn seek(&mut self, at_ns: u64) -> Result<(), String>;
+
+    /// The pictures before the one showing at `at_ns` are no longer wanted:
+    /// the reader fell behind the clock. The next picture may be that one
+    /// (the last one when `at_ns` is past the end) instead of the next in
+    /// order, without what an unwanted picture costs beyond decoding it.
+    /// Never goes back. A stream that gains nothing by it does nothing,
+    /// which is the default.
+    fn skip_to(&mut self, at_ns: u64) {
+        let _ = at_ns;
+    }
 }

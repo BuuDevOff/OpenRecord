@@ -28,7 +28,7 @@ use openrecord_domain::source::{MediaPlaylist, PlaylistChange};
 use openrecord_media_core::{Timestamp, VideoFrame};
 use tracing::warn;
 
-use super::video_file::{LARGEST, QUEUED};
+use super::video_file::{Behind, LARGEST, QUEUED};
 use super::Opening;
 use crate::ports::program::VideoFileReader;
 use crate::services::scene::playlists::NowPlaying;
@@ -89,6 +89,8 @@ pub(super) struct PlaylistPlayer {
     /// started at.
     playing: Option<(NowPlaying, u64)>,
     problem: Option<String>,
+    /// Told the playing time, so the helper skips what it is late for.
+    behind: Behind,
     stop: Arc<AtomicBool>,
 }
 
@@ -105,6 +107,7 @@ impl PlaylistPlayer {
     ) -> Self {
         let (sender, deliveries) = crossbeam_channel::bounded(QUEUED);
         let stop = Arc::new(AtomicBool::new(false));
+        let behind = Behind::default();
         let problem = match reader {
             _ if playlist.is_empty() => Some("Add videos to the playlist.".to_owned()),
             None => Some("Video files are not played in this build.".to_owned()),
@@ -114,7 +117,7 @@ impl PlaylistPlayer {
                 position,
                 into_ns,
                 sender,
-                Arc::clone(&stop),
+                (behind.clone(), Arc::clone(&stop)),
             )
             .err(),
         };
@@ -127,6 +130,7 @@ impl PlaylistPlayer {
             frame: None,
             playing: None,
             problem,
+            behind,
             stop,
         }
     }
@@ -217,6 +221,7 @@ impl PlaylistPlayer {
     /// Move to `now`; `true` when the frame or the problem changed.
     pub(super) fn poll(&mut self, now: Timestamp) -> bool {
         let played = self.played_ns(now);
+        self.behind.tell(played);
         let mut changed = false;
         loop {
             if self.pending.is_none() {
@@ -274,7 +279,7 @@ fn spawn(
     position: u64,
     into_ns: u64,
     sender: Sender<Delivery>,
-    stop: Arc<AtomicBool>,
+    (behind, stop): (Behind, Arc<AtomicBool>),
 ) -> Result<(), String> {
     std::thread::Builder::new()
         .name("openrecord-media-playlist".to_owned())
@@ -283,6 +288,7 @@ fn spawn(
                 reader: reader.as_ref(),
                 playlist: &playlist,
                 sender: &sender,
+                behind: &behind,
                 stop: &stop,
             };
             if let Err(reason) = walk.run(position, into_ns) {
@@ -324,6 +330,7 @@ struct Walk<'a> {
     reader: &'a dyn VideoFileReader,
     playlist: &'a MediaPlaylist,
     sender: &'a Sender<Delivery>,
+    behind: &'a Behind,
     stop: &'a AtomicBool,
 }
 
@@ -408,6 +415,7 @@ impl Walk<'_> {
                 }
             };
             pictures += 1;
+            self.behind.catch_up(stream.as_mut(), &picture, started_ns);
             end_ns = end_ns.max(picture.at_ns + picture.duration_ns.unwrap_or(0));
             let delivery = Delivery::Picture {
                 played_ns: started_ns.saturating_add(picture.at_ns),

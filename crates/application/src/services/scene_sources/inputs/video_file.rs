@@ -9,7 +9,10 @@
 //! pictures do. Each picture is stamped with its *playing time*, the time
 //! the video has played when it is due: its time in the file plus the
 //! length of every loop before it. The input shows the last picture whose
-//! playing time has come, and keeps it until the next one is due.
+//! playing time has come, and keeps it until the next one is due. A helper
+//! that falls behind the clock skips pictures already overdue
+//! ([`Behind`]), so a video its computer cannot decode and convert at its
+//! full rate drops pictures instead of playing in slow motion.
 //!
 //! A looping video starts again at its end, a video that does not loop
 //! keeps its last picture. A paused video keeps the picture it showed and
@@ -19,7 +22,7 @@
 //! playing time it had when its input closed ([`Resume`]).
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,7 +31,7 @@ use openrecord_domain::source::VideoFile;
 use openrecord_media_core::{Timestamp, VideoFrame};
 use tracing::warn;
 
-use crate::ports::program::VideoFileReader;
+use crate::ports::program::{VideoFilePicture, VideoFileReader, VideoFileStream};
 
 /// Pictures decoded ahead of the one shown.
 pub(super) const QUEUED: usize = 3;
@@ -36,6 +39,38 @@ pub(super) const QUEUED: usize = 3;
 /// Largest picture played, in pixels: a larger video is refused, since
 /// every picture is a CPU frame of four bytes per pixel.
 pub(super) const LARGEST: (u32, u32) = (3840, 2160);
+
+/// The most a helper that is behind skips at once: however slow the
+/// decoder, a picture is shown for each of these.
+const LARGEST_SKIP_NS: u64 = 250_000_000;
+
+/// The playing time the clock has reached, told to the helper thread by
+/// the input, so that it skips the pictures it is late for.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Behind(Arc<AtomicU64>);
+
+impl Behind {
+    /// The clock is at playing time `played_ns`.
+    pub(super) fn tell(&self, played_ns: u64) {
+        self.0.store(played_ns, Ordering::Relaxed);
+    }
+
+    /// After `stream` gave `picture` of a file that starts at playing time
+    /// `base_ns`: skip to the picture due now when the next one is already
+    /// overdue, though never far at once.
+    pub(super) fn catch_up(
+        &self,
+        stream: &mut dyn VideoFileStream,
+        picture: &VideoFilePicture,
+        base_ns: u64,
+    ) {
+        let due = self.0.load(Ordering::Relaxed).saturating_sub(base_ns);
+        let next = picture.at_ns + picture.duration_ns.unwrap_or(0);
+        if due > next {
+            stream.skip_to(due.min(picture.at_ns.saturating_add(LARGEST_SKIP_NS)));
+        }
+    }
+}
 
 /// How long the helper waits on a full queue before it looks whether it
 /// should stop.
@@ -71,6 +106,7 @@ pub(super) struct VideoPlayer {
     pending: Option<(u64, VideoFrame)>,
     frame: Option<VideoFrame>,
     problem: Option<String>,
+    behind: Behind,
     stop: Arc<AtomicBool>,
 }
 
@@ -85,6 +121,7 @@ impl VideoPlayer {
     ) -> Self {
         let (sender, deliveries) = crossbeam_channel::bounded(QUEUED);
         let stop = Arc::new(AtomicBool::new(false));
+        let behind = Behind::default();
         let problem = match (&video.file, reader) {
             (None, _) => Some("Choose a video file.".to_owned()),
             (Some(_), None) => Some("Video files are not played in this build.".to_owned()),
@@ -94,7 +131,7 @@ impl VideoPlayer {
                 video.clone(),
                 from_ns,
                 sender,
-                Arc::clone(&stop),
+                (behind.clone(), Arc::clone(&stop)),
             )
             .err(),
         };
@@ -106,6 +143,7 @@ impl VideoPlayer {
             pending: None,
             frame: None,
             problem,
+            behind,
             stop,
         };
         if video.paused {
@@ -160,6 +198,7 @@ impl VideoPlayer {
     /// Move to `now`; `true` when the frame or the problem changed.
     pub(super) fn poll(&mut self, now: Timestamp) -> bool {
         let played = self.played_ns(now);
+        self.behind.tell(played);
         let mut changed = false;
         loop {
             if self.pending.is_none() {
@@ -206,12 +245,19 @@ fn spawn(
     video: VideoFile,
     from_ns: u64,
     sender: Sender<Delivery>,
-    stop: Arc<AtomicBool>,
+    (behind, stop): (Behind, Arc<AtomicBool>),
 ) -> Result<(), String> {
     std::thread::Builder::new()
         .name("openrecord-video-file".to_owned())
         .spawn(move || {
-            let reason = match play(reader.as_ref(), &file, &video, from_ns, &sender, &stop) {
+            let reason = match play(
+                reader.as_ref(),
+                &file,
+                &video,
+                from_ns,
+                &sender,
+                (&behind, &stop),
+            ) {
                 Ok(()) => return,
                 Err(reason) => reason,
             };
@@ -246,7 +292,7 @@ fn play(
     video: &VideoFile,
     from_ns: u64,
     sender: &Sender<Delivery>,
-    stop: &AtomicBool,
+    (behind, stop): (&Behind, &AtomicBool),
 ) -> Result<(), String> {
     let mut stream = reader.open(file)?;
     let info = stream.info();
@@ -270,6 +316,7 @@ fn play(
         let mut pictures = 0_u64;
         while let Some(picture) = stream.next_picture()? {
             pictures += 1;
+            behind.catch_up(stream.as_mut(), &picture, loop_base);
             end_ns = end_ns.max(picture.at_ns + picture.duration_ns.unwrap_or(0));
             let delivery = Delivery::Picture {
                 played_ns: loop_base + picture.at_ns,

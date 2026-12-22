@@ -58,7 +58,10 @@ stamps its frames with.
    pictures do. A video larger than 3840 x 2160 is refused, since every
    picture is a CPU BGRA frame. A looping video's helper seeks back to
    0 at the end; the next loop starts at the longer of the container's
-   length and the last picture's end.
+   length and the last picture's end. A helper behind the clock skips to
+   the picture due, 250 ms further at most each time
+   (`VideoFileStream::skip_to`): the skipped pictures are decoded, not
+   converted.
 4. **Pause in place, restart by activation.** The pause switch is part
    of the settings, so the preview and the program canvas follow the
    same switch and it is one undo step; an input whose settings change

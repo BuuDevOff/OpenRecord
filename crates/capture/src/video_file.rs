@@ -422,6 +422,12 @@ impl VideoFileStream for MfVideoStream {
         self.seek_to = Some(at_ns);
         Ok(())
     }
+
+    /// The samples before `at_ns` are decoded, for the ones after them,
+    /// but not converted.
+    fn skip_to(&mut self, at_ns: u64) {
+        self.seek_to = Some(self.seek_to.map_or(at_ns, |wanted| wanted.max(at_ns)));
+    }
 }
 
 fn ns(units: i64) -> u64 {

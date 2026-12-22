@@ -368,6 +368,36 @@ fn seek_through(stream: &mut dyn VideoFileStream, name: &str) {
 }
 
 #[test]
+fn a_reader_behind_the_clock_skips_to_the_picture_due() {
+    let scratch = Scratch::new("skip");
+    for (container, name) in [
+        (Container::Mp4, "clip.mp4"),
+        // Media Foundation cannot seek in this one; skipping never does.
+        (Container::Mkv, "clip.mkv"),
+    ] {
+        let path = scratch.path(name);
+        write_clip(container, true, &path);
+        let Some(mut stream) = open_or_skip(&path) else {
+            return;
+        };
+        let mut next = || stream.next_picture().unwrap().expect("a picture");
+        assert!(shows_frame(&next().frame, 0), "{name}");
+        stream.skip_to(20 * FRAME_NS + FRAME_NS / 2);
+        let mut next = || stream.next_picture().unwrap().expect("a picture");
+        assert!(shows_frame(&next().frame, 20), "{name}: the one due");
+        assert!(shows_frame(&next().frame, 21), "{name}: then in order");
+        // Never back, and past the end the last picture is still shown.
+        stream.skip_to(0);
+        let mut next = || stream.next_picture().unwrap().expect("a picture");
+        assert!(shows_frame(&next().frame, 22), "{name}");
+        stream.skip_to(3_600_000_000_000);
+        let last = stream.next_picture().unwrap().expect("a picture");
+        assert!(shows_frame(&last.frame, 59), "{name}: the last one");
+        assert!(stream.next_picture().unwrap().is_none(), "{name}");
+    }
+}
+
+#[test]
 fn what_cannot_be_played_is_refused_in_words() {
     let scratch = Scratch::new("refuse");
     let reader = MediaFoundationVideoFiles::new();

@@ -417,6 +417,62 @@ fn refusals_are_said_in_words() {
 }
 
 #[test]
+fn a_helper_behind_the_clock_skips_pictures_instead_of_slowing_down() {
+    use super::video_file::Behind;
+
+    /// 100 pictures 100 ms apart, noting which are converted.
+    struct Slow {
+        next: u8,
+    }
+    impl VideoFileStream for Slow {
+        fn info(&self) -> VideoFileInfo {
+            FakeReader::new(100).info
+        }
+        fn next_picture(&mut self) -> Result<Option<VideoFilePicture>, String> {
+            let index = self.next;
+            self.next += 1;
+            Ok((index < 100).then(|| VideoFilePicture {
+                at_ns: u64::from(index) * 100 * MS,
+                duration_ns: Some(100 * MS),
+                frame: shaded(index),
+            }))
+        }
+        fn seek(&mut self, _: u64) -> Result<(), String> {
+            Err("Not sought here.".to_owned())
+        }
+        fn skip_to(&mut self, at_ns: u64) {
+            let index = u8::try_from(at_ns / (100 * MS)).unwrap_or(u8::MAX);
+            self.next = self.next.max(index.min(99));
+        }
+    }
+    // Each picture takes 150 ms to hand over, longer than the 100 ms it
+    // shows, in a file whose start is at 1 s of playing time.
+    let behind = Behind::default();
+    let mut stream = Slow { next: 0 };
+    let mut elapsed = 0;
+    let mut worst = 0;
+    while let Some(picture) = stream.next_picture().unwrap() {
+        elapsed += 150 * MS;
+        behind.tell(1_000 * MS + elapsed);
+        worst = worst.max(elapsed.saturating_sub(picture.at_ns));
+        behind.catch_up(&mut stream, &picture, 1_000 * MS);
+    }
+    // Reading every picture ends 5 s late; skipping stays within the time
+    // of two pictures and one hand-over.
+    assert!(worst <= 350 * MS, "{} ms behind", worst / MS);
+
+    // On time, nothing is skipped, and far behind, not all at once.
+    let mut stream = Slow { next: 0 };
+    let first = stream.next_picture().unwrap().unwrap();
+    behind.tell(1_000 * MS);
+    behind.catch_up(&mut stream, &first, 1_000 * MS);
+    assert_eq!(stream.next, 1);
+    behind.tell(60_000 * MS);
+    behind.catch_up(&mut stream, &first, 1_000 * MS);
+    assert_eq!(stream.next, 2, "at most 250 ms further");
+}
+
+#[test]
 fn the_helper_reads_only_a_few_pictures_ahead() {
     // A long file, never moved past its start: the helper waits on its
     // queue instead of decoding the whole file.
