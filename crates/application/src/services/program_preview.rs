@@ -566,6 +566,12 @@ impl Inner {
     /// of the frame rate or a change of the scenes, until told to stop.
     /// While a stinger plays, every tick draws.
     fn run(&self, stop: &crossbeam_channel::Receiver<()>) {
+        // The studio's Program view shows what is on air: its formats win
+        // over a preview's (ADR-0314).
+        let devices = self.devices.as_ref().map(|devices| match self.program {
+            Some(_) => Arc::new(devices.on_air()),
+            None => Arc::clone(devices),
+        });
         let mut inputs = Inputs::new(InputPorts {
             capture: self.capture.clone(),
             capture_unavailable: self.capture_unavailable.clone(),
@@ -579,7 +585,7 @@ impl Inner {
         .with_video_files(self.videos.clone())
         .with_playlists(self.scenes.playlists())
         .with_regions(self.regions.clone())
-        .with_video_devices(self.devices.clone())
+        .with_video_devices(devices)
         .with_plugins(self.plugins.clone());
         let interval = frame_interval(self.config.frame_rate);
         // Requests made while the preview was stopped are not looked at:

@@ -13,7 +13,9 @@
 //! sessions, but only one of them holds the device ([`Holders`],
 //! ADR-0296): the other never opens it beside the first, and its views
 //! are lent the pictures of the first, with the format they come in,
-//! until the device is free.
+//! until the device is free. The format on air wins (ADR-0314): what is
+//! on air subscribes through [`VideoDeviceFeeds::on_air`], and a session
+//! only previews show passes the device to it.
 //!
 //! A session follows its device with a [`VideoDeviceLink`] fed by a
 //! [`VideoDeviceWatch`] (ADR-0108, ADR-0164): it negotiates the mode from
@@ -44,7 +46,7 @@ use crate::ports::video_devices::{
 };
 
 use super::feed::{lock, DeviceFeed, Published, RunningFormat, Session};
-use super::holders::{Claim, Holder, Holders};
+use super::holders::{Claim, Holder, Holders, OnAir};
 use super::link::{LinkAction, LinkProblem, LinkState, VideoDeviceLink};
 use super::picker::{request_for, ModeChoice};
 use super::watch::{follow_poll, DevicePoll, VideoDeviceWatch};
@@ -159,9 +161,11 @@ pub struct VideoDeviceFeeds {
     capture: Arc<dyn VideoDeviceCapture>,
     poll_interval: Duration,
     silence: Duration,
-    sessions: Mutex<HashMap<FeedKey, Entry>>,
+    sessions: Arc<Mutex<HashMap<FeedKey, Entry>>>,
     /// Which session holds each device.
     holders: Arc<Holders>,
+    /// Whether the views that subscribe here are on air.
+    on_air: bool,
 }
 
 impl std::fmt::Debug for VideoDeviceFeeds {
@@ -184,8 +188,26 @@ impl VideoDeviceFeeds {
             capture,
             poll_interval: DEFAULT_POLL_INTERVAL,
             silence: DEFAULT_SILENCE,
-            sessions: Mutex::new(HashMap::new()),
+            sessions: Arc::default(),
             holders: Arc::default(),
+            on_air: false,
+        }
+    }
+
+    /// The same sessions, for what is on air: the recorded and streamed
+    /// program, the virtual camera, the studio's Program view. When one
+    /// device is asked for in two formats, theirs wins, and a preview shows
+    /// their picture (ADR-0314).
+    #[must_use]
+    pub fn on_air(&self) -> Self {
+        Self {
+            catalog: Arc::clone(&self.catalog),
+            capture: Arc::clone(&self.capture),
+            poll_interval: self.poll_interval,
+            silence: self.silence,
+            sessions: Arc::clone(&self.sessions),
+            holders: Arc::clone(&self.holders),
+            on_air: true,
         }
     }
 
@@ -238,13 +260,21 @@ impl VideoDeviceFeeds {
         });
         if let Some(session) = table.get(&key).and_then(|entry| entry.session.upgrade()) {
             session.retry.store(true, Ordering::Release);
-            return DeviceFeed::new(session, choice);
+            let on_air = self.on_air.then(|| session.on_air.mark());
+            // It may take the device now, or ask for it.
+            let _ = session.wake.try_send(());
+            return DeviceFeed::new(session, choice).marked(on_air);
         }
         let (stop_tx, stop) = crossbeam_channel::bounded(0);
         let (finished_tx, finished) = crossbeam_channel::bounded(0);
+        let (wake, woken) = crossbeam_channel::bounded(1);
+        let on_air = OnAir::default();
+        let mark = self.on_air.then(|| on_air.mark());
         let session = Arc::new(Session {
             published: Arc::new(Mutex::new(Published::default())),
             retry: Arc::new(AtomicBool::new(false)),
+            on_air: on_air.clone(),
+            wake: wake.clone(),
             _stop: stop_tx,
         });
         let me = Holder {
@@ -252,6 +282,8 @@ impl VideoDeviceFeeds {
             published: Arc::clone(&session.published),
             finished: finished.clone(),
             gave_up: false,
+            on_air,
+            wake,
         };
         // Asked for here rather than on the thread: a source that
         // reconnects holds its device again before a view that waits in
@@ -271,6 +303,7 @@ impl VideoDeviceFeeds {
             catalog: Arc::clone(&self.catalog),
             capture: Arc::clone(&self.capture),
             device: key.device.clone(),
+            choice: key.choice,
             holders: Arc::clone(&self.holders),
             me,
             lender,
@@ -290,6 +323,7 @@ impl VideoDeviceFeeds {
             published: Arc::clone(&session.published),
             retry: Arc::clone(&session.retry),
             stop,
+            woken,
             _finished: finished_tx,
         };
         let spawned = std::thread::Builder::new()
@@ -308,7 +342,7 @@ impl VideoDeviceFeeds {
                 finished,
             },
         );
-        DeviceFeed::new(session, choice)
+        DeviceFeed::new(session, choice).marked(mark)
     }
 }
 
@@ -338,6 +372,8 @@ struct Runner {
     catalog: Arc<dyn VideoDeviceCatalog>,
     capture: Arc<dyn VideoDeviceCapture>,
     device: VideoDeviceId,
+    /// The mode this session was asked for.
+    choice: Option<ModeChoice>,
     holders: Arc<Holders>,
     /// This session, as the holder of the device.
     me: Holder,
@@ -371,6 +407,8 @@ struct Runner {
     published: Arc<Mutex<Published>>,
     retry: Arc<AtomicBool>,
     stop: Receiver<()>,
+    /// Woken while it waits for the device.
+    woken: Receiver<()>,
     /// Dropped as the thread ends: the next session may open the device.
     _finished: Sender<()>,
 }
@@ -388,6 +426,9 @@ impl Runner {
             }
             if self.retry.swap(false, Ordering::AcqRel) {
                 self.retry_link();
+            }
+            if let Some(on_air) = self.holders.wanted_from(&self.device, &self.me) {
+                self.pass_on(&on_air);
             }
             if self.stream.is_some() {
                 self.read();
@@ -412,6 +453,27 @@ impl Runner {
         debug!("a video device session ended");
     }
 
+    /// Close the device for `on_air`, a session shown on air in another
+    /// format, and give it the device. This one's views are lent its
+    /// picture from then on; the link is told the device went, so the
+    /// first poll after it comes back opens it again.
+    fn pass_on(&mut self, on_air: &Holder) {
+        debug!("a video device goes to the format on air");
+        let gone = VideoDeviceEvent::Removed(self.device.clone());
+        let action = self.link.on_device_event(&gone);
+        self.act(action);
+        self.stream = None;
+        self.pictured = false;
+        self.holders.pass_on(&self.device, &self.me, on_air);
+    }
+
+    /// Whether `holder` runs the device in a format this session would not
+    /// run it in; not before it opened it.
+    fn differs_from(&self, holder: &Holder) -> bool {
+        let format = lock(&holder.published).format.clone();
+        format.is_some_and(|format| format.other_than(self.choice).is_some())
+    }
+
     /// The session that holds the device, whose pictures this one's views
     /// are lent; `None` once this one holds it.
     fn borrow_from(&mut self) -> Option<Holder> {
@@ -425,6 +487,9 @@ impl Runner {
                 if !self.lender.as_ref().is_some_and(|known| known.is(&holder)) {
                     self.set_lender(Some(&holder));
                     self.lender = Some(holder.clone());
+                }
+                if self.me.is_on_air() && self.differs_from(&holder) {
+                    self.holders.want(&self.device, &self.me);
                 }
                 Some(holder)
             }
@@ -457,6 +522,7 @@ impl Runner {
         };
         select! {
             recv(self.stop) -> _ => true,
+            recv(self.woken) -> _ => false,
             recv(holder.finished) -> _ => {
                 self.waited = true;
                 self.wait(HANDOVER_GRACE)
@@ -751,3 +817,7 @@ mod tests;
 #[cfg(test)]
 #[path = "one_device_tests.rs"]
 mod one_device_tests;
+
+#[cfg(test)]
+#[path = "on_air_tests.rs"]
+mod on_air_tests;

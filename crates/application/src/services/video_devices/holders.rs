@@ -7,17 +7,48 @@
 //! until it stops trying to open it; the others are lent its pictures
 //! meanwhile, and never open the device beside it.
 //!
-//! Which format should win when two are asked for is not decided here:
-//! the session that runs keeps the device, as before.
+//! **The format on air wins** (ADR-0314). A session shown on air, by the
+//! program or the studio's Program view, that is lent a picture in another
+//! format says it wants the device ([`Holders::want`]). A holder no view on
+//! air shows then closes it and passes it on ([`Holders::pass_on`]), and is
+//! lent the picture on air in turn. Between two sessions on air, and between
+//! two that are not, the one that runs keeps the device.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, Sender};
 
 use crate::ports::video_devices::{VideoDeviceId, VideoDeviceMode};
 
 use super::feed::{Published, Session};
+
+/// How many views on air show a session.
+#[derive(Debug, Clone, Default)]
+pub(super) struct OnAir(Arc<AtomicUsize>);
+
+impl OnAir {
+    /// One more view on air, until the mark is dropped.
+    pub(super) fn mark(&self) -> OnAirMark {
+        self.0.fetch_add(1, Ordering::AcqRel);
+        OnAirMark(Arc::clone(&self.0))
+    }
+
+    fn is_shown(&self) -> bool {
+        self.0.load(Ordering::Acquire) > 0
+    }
+}
+
+/// A view on air that shows a session.
+#[derive(Debug)]
+pub(super) struct OnAirMark(Arc<AtomicUsize>);
+
+impl Drop for OnAirMark {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 /// A session as the holder of its device.
 #[derive(Debug, Clone)]
@@ -30,12 +61,21 @@ pub(super) struct Holder {
     pub(super) finished: Receiver<()>,
     /// The session stopped trying to open the device.
     pub(super) gave_up: bool,
+    /// The views on air that show the session.
+    pub(super) on_air: OnAir,
+    /// Wakes the session's thread while it waits for its device.
+    pub(super) wake: Sender<()>,
 }
 
 impl Holder {
     /// Whether a view still shows the session.
     pub(super) fn has_views(&self) -> bool {
         self.session.strong_count() > 0
+    }
+
+    /// Whether a view on air shows the session.
+    pub(super) fn is_on_air(&self) -> bool {
+        self.has_views() && self.on_air.is_shown()
     }
 
     /// Whether `other` is the same session.
@@ -63,6 +103,9 @@ pub(super) enum Claim {
 #[derive(Debug, Default)]
 pub(super) struct Holders {
     by_device: Mutex<HashMap<VideoDeviceId, Holder>>,
+    /// The session on air that wants a device another one holds in another
+    /// format. Never locked together with `by_device`.
+    wanted: Mutex<HashMap<VideoDeviceId, Holder>>,
 }
 
 impl Holders {
@@ -96,6 +139,44 @@ impl Holders {
         };
         table.insert(device.clone(), me.clone());
         Claim::Held { previous }
+    }
+
+    fn wants(&self) -> MutexGuard<'_, HashMap<VideoDeviceId, Holder>> {
+        self.wanted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Say that `me`, on air, wants `device` in its own format: its holder
+    /// passes it on unless it is on air itself.
+    pub(super) fn want(&self, device: &VideoDeviceId, me: &Holder) {
+        self.wants().insert(device.clone(), me.clone());
+    }
+
+    /// The session on air that `me`, which holds `device` for no view on
+    /// air, is to pass the device to.
+    pub(super) fn wanted_from(&self, device: &VideoDeviceId, me: &Holder) -> Option<Holder> {
+        // Nearly always none: asked at every picture.
+        let by = self.wants().get(device).cloned()?;
+        if by.is(me) || !by.is_on_air() {
+            self.wants().remove(device);
+            return None;
+        }
+        let holds = self.table().get(device).is_some_and(|holder| holder.is(me));
+        // While it is on air itself the wish stays, for when it is not.
+        (holds && !me.is_on_air()).then_some(by)
+    }
+
+    /// `me` closed `device`: it is held by `to` from now on, which is
+    /// woken to open it.
+    pub(super) fn pass_on(&self, device: &VideoDeviceId, me: &Holder, to: &Holder) {
+        {
+            let mut table = self.table();
+            if table.get(device).is_some_and(|holder| holder.is(me)) {
+                table.insert(device.clone(), to.clone());
+            }
+        }
+        self.wants().remove(device);
+        // A full channel woke it already.
+        let _ = to.wake.try_send(());
     }
 
     /// Say whether the session `me` stopped trying to open `device`.

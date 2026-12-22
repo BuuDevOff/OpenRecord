@@ -13,6 +13,7 @@ use tracing::debug;
 use crate::ports::video_devices::VideoDeviceMode;
 
 use super::feeds::DeviceProblem;
+use super::holders::{OnAir, OnAirMark};
 use super::picker::{resolve_mode, ModeChoice};
 
 /// How long the last picture stays while the device goes from one session
@@ -30,7 +31,7 @@ pub(super) struct RunningFormat {
 impl RunningFormat {
     /// The format the device runs in, when a source asking for `choice`
     /// would run it in another.
-    fn other_than(&self, choice: Option<ModeChoice>) -> Option<ModeChoice> {
+    pub(super) fn other_than(&self, choice: Option<ModeChoice>) -> Option<ModeChoice> {
         let running = ModeChoice::of(&self.mode);
         let wanted = resolve_mode(&self.modes, choice)
             .map(|resolved| ModeChoice::of(&resolved.mode()))
@@ -62,6 +63,10 @@ pub(super) struct Session {
     pub(super) published: Arc<Mutex<Published>>,
     /// Set by a new subscriber: a session that stopped trying tries again.
     pub(super) retry: Arc<AtomicBool>,
+    /// The views on air that show it.
+    pub(super) on_air: OnAir,
+    /// Wakes its thread while it waits for the device.
+    pub(super) wake: Sender<()>,
     /// Dropped with the last subscriber, which stops the thread.
     pub(super) _stop: Sender<()>,
 }
@@ -74,6 +79,9 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// none.
 #[derive(Debug)]
 pub struct DeviceFeed {
+    /// Kept while the view is on air: before `session`, so that a session
+    /// never outlives the count of its views.
+    _on_air: Option<OnAirMark>,
     session: Arc<Session>,
     /// The mode the view asked for.
     choice: Option<ModeChoice>,
@@ -95,6 +103,7 @@ pub struct DeviceFeed {
 impl DeviceFeed {
     pub(super) fn new(session: Arc<Session>, choice: Option<ModeChoice>) -> Self {
         let mut feed = Self {
+            _on_air: None,
             session,
             choice,
             seen: 0,
@@ -108,6 +117,14 @@ impl DeviceFeed {
         };
         feed.poll();
         feed
+    }
+
+    /// The same view, counted on air as long as it lives.
+    pub(super) fn marked(self, on_air: Option<OnAirMark>) -> Self {
+        Self {
+            _on_air: on_air,
+            ..self
+        }
     }
 
     /// Take what the session published since the last call; `true` when

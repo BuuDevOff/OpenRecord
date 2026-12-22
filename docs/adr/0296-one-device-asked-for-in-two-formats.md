@@ -26,7 +26,8 @@ driver may also give the device to the last one that opens it: a preview
 could then take the camera from the recorded program.
 
 Which format should win when two are asked for is the owner's decision. It
-is not taken here, and nothing below depends on it.
+is not taken here, and nothing below depends on it. The owner took it on
+2026-12-22: the format on air wins (ADR-0314, decision 4).
 
 ## Decision
 
@@ -40,7 +41,9 @@ So a running session never loses its device to another view, the program's
 to a preview included. This is what happened before for a device that
 refuses a second open; it is now so for every device.
 
-Two exceptions keep a device usable:
+A holder that no view on air shows also passes its device to a session on
+air that wants another format (ADR-0314). Two more exceptions keep a device
+usable:
 
 - a session that stopped trying (five failed opens, a privacy refusal)
   yields to one in another format that has not tried yet;
@@ -98,9 +101,9 @@ application uses it.
 - The camera of the program cannot be taken by a preview, and a preview
   shows it instead of nothing.
 - A view in another format keeps the first format for as long as the first
-  view stays, the program included when a preview came first. That is the
-  open question for the owner: the program, the largest format, or the
-  first one.
+  view stays. That was the open question for the owner: the program, the
+  largest format, or the first one. The program's wins since ADR-0314, also
+  over a preview that came first.
 - `ProgramPreview` gains `other_formats`, with an empty default.
 
 ## Evidence
@@ -127,7 +130,7 @@ Nothing was run on a real camera, capture card or audio device.
 ## Options considered
 
 - **Open the device in the format of the program when it starts.** That is
-  the rule the owner has not chosen.
+  the rule the owner chose afterwards (ADR-0314).
 - **Two opens where the driver allows it.** Windows does not say in advance
   whether the second open is refused, shared or takes the device.
 - **Convert the running picture to the size asked for.** It would hide which

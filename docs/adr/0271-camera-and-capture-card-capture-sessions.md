@@ -49,6 +49,10 @@ existing catalog port is unchanged.
 
 ### 2. One session per device and mode, shared by every view
 
+(Amended by ADR-0296 and ADR-0314: one session has the device at a time.
+When two views ask for it in two formats, the format on air wins and the
+other view shows that picture until a transition changes what is on air.)
+
 `VideoDeviceFeeds` keeps a table of sessions keyed by device id and mode
 choice. A view subscribes and gets a `DeviceFeed` that hands the latest
 frame, or the problem in words; the first subscriber starts the session

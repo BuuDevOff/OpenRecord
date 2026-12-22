@@ -77,5 +77,9 @@ fn system_feeds() -> VideoDeviceFeeds {
 mod tests;
 
 #[cfg(all(test, windows))]
+#[path = "on_air_camera_tests.rs"]
+mod on_air_camera_tests;
+
+#[cfg(all(test, windows))]
 #[path = "one_camera_tests.rs"]
 mod one_camera_tests;

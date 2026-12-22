@@ -13,6 +13,8 @@ fn session() -> (Arc<Session>, crossbeam_channel::Receiver<()>) {
     let session = Session {
         published: Arc::default(),
         retry: Arc::default(),
+        on_air: OnAir::default(),
+        wake: crossbeam_channel::bounded(1).0,
         _stop: stop,
     };
     (Arc::new(session), stopped)
