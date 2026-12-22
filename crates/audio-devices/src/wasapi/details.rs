@@ -91,6 +91,12 @@ fn engine_range(
     mix: &MixFormat,
     sample_rate: u32,
 ) -> Option<BufferSizeRange> {
+    shared_mode_range(sample_rate, engine_periods(client, mix)?)
+}
+
+/// The engine periods `IAudioClient3` reports at `mix`, when the client
+/// has it. Reads only; allowed before `Initialize`.
+pub(super) fn engine_periods(client: &IAudioClient, mix: &MixFormat) -> Option<EnginePeriods> {
     let client3: IAudioClient3 = client.cast().ok()?;
     let mut periods = EnginePeriods::default();
     // SAFETY: `mix.0` is the format the engine proposed, alive for the
@@ -105,5 +111,5 @@ fn engine_range(
         )
     }
     .ok()?;
-    shared_mode_range(sample_rate, periods)
+    Some(periods)
 }

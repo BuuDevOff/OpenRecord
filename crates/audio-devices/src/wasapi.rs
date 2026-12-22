@@ -8,6 +8,12 @@
 //!   `IAudioClient` (loopback on render endpoints, capture on capture
 //!   endpoints) in the endpoint's mix format, reports the format, then
 //!   waits for the engine's sink before starting.
+//! - A capture stream may ask for a device period
+//!   ([`WasapiBackend::open_with_period`]): it gets the closest one the
+//!   engine takes through `IAudioClient3`, or the engine's own (ADR-0201).
+//! - Per-application audio is a process loopback, activated with
+//!   `ActivateAudioInterfaceAsync` ([`WasapiBackend::open_application`]),
+//!   offered only on a Windows build that documents it (ADR-0201).
 //! - The device thread joins MMCSS "Pro Audio" through
 //!   [`RealtimeThreads`](openrecord_application::ports::audio::RealtimeThreads)
 //!   and maps WASAPI's QPC capture times to the media clock.
@@ -32,6 +38,8 @@ mod details;
 mod enumerate;
 mod mmcss;
 mod notify;
+mod os_build;
+mod process_loopback;
 mod sessions;
 mod stream;
 
@@ -40,12 +48,17 @@ use std::sync::Arc;
 use crossbeam_channel::Sender;
 use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
-    AudioEndpointId, AudioEndpointInfo, EndpointDetails, PendingAudioStream, RealtimeThreads,
-    StreamMode,
+    AudioEndpointId, AudioEndpointInfo, BufferSize, EndpointDetails, PendingAudioStream,
+    RealtimeThreads, StreamMode,
 };
+use openrecord_application::ports::capture::{AudioCaptureSourceDescriptor, CaptureSourceId};
 use openrecord_media_core::MediaClock;
 
-use crate::app_audio::{group_sessions, ApplicationAudio};
+use crate::app_audio::{
+    group_sessions, offerable_application_sources, process_loopback_gate, ApplicationAudio,
+    ApplicationSourceId,
+};
+use stream::StreamTarget;
 
 pub use mmcss::MmcssThreads;
 
@@ -57,24 +70,98 @@ pub const BACKEND_ID: &str = "wasapi";
 pub struct WasapiBackend {
     clock: Arc<dyn MediaClock>,
     realtime: Arc<dyn RealtimeThreads>,
+    windows_build: Option<u32>,
 }
 
 impl WasapiBackend {
     /// A backend stamping packets on `clock` and promoting device threads
-    /// with `realtime`.
+    /// with `realtime`. It reads the Windows build once, to know whether
+    /// per-application audio may be offered.
     #[must_use]
     pub fn new(clock: Arc<dyn MediaClock>, realtime: Arc<dyn RealtimeThreads>) -> Self {
-        Self { clock, realtime }
+        Self {
+            clock,
+            realtime,
+            windows_build: os_build::windows_build(),
+        }
     }
 
-    fn open(
+    /// The Windows build the backend checks per-application audio
+    /// against, `None` when it could not be read.
+    #[must_use]
+    pub fn windows_build(&self) -> Option<u32> {
+        self.windows_build
+    }
+
+    /// Open a `mode` stream on endpoint `id` at the device period closest
+    /// to `period` that the engine takes (`None` for the engine's own,
+    /// ADR-0201). Only a capture stream on an endpoint with
+    /// `IAudioClient3` can ask for a period; a loopback stream, or one
+    /// whose period the engine refuses, runs at the engine's period. The
+    /// format's `device_period` is the period the stream got.
+    ///
+    /// # Errors
+    ///
+    /// As [`AudioDeviceBackend::open_capture`] and
+    /// [`AudioDeviceBackend::open_loopback`].
+    pub fn open_with_period(
         &self,
         id: &AudioEndpointId,
         mode: StreamMode,
+        period: Option<BufferSize>,
     ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
         let pending = stream::open(
             id.clone(),
-            mode,
+            StreamTarget::Endpoint { mode, period },
+            Arc::clone(&self.clock),
+            Arc::clone(&self.realtime),
+        )?;
+        Ok(Box::new(pending))
+    }
+
+    /// The applications that may be offered as capture sources on this
+    /// Windows build (ADR-0137, ADR-0201): [`applications`](Self::applications),
+    /// each described as a source, once the build check lets them
+    /// through. Reads the audio policy only: no stream is opened.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioDeviceError::Unsupported`] on a build before process
+    /// loopback is documented, or one that could not be read (checked
+    /// before any session is listed); the backend's error when the
+    /// sessions cannot be listed.
+    pub fn application_sources(
+        &self,
+    ) -> Result<Vec<AudioCaptureSourceDescriptor>, AudioDeviceError> {
+        process_loopback_gate(self.windows_build)?;
+        offerable_application_sources(self.windows_build, &self.applications()?)
+    }
+
+    /// Negotiate a process loopback stream for the application capture
+    /// source `source` (an id [`application_sources`](Self::application_sources)
+    /// gave, ADR-0201): its process, found again by executable after a
+    /// restart, and its children, mixed on every endpoint, as 48 kHz
+    /// stereo. The stream is reported under the source id.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioDeviceError::Unsupported`] on a Windows build the check
+    /// refuses (before anything is listed or activated);
+    /// [`AudioDeviceError::NotFound`] for an id that is not an
+    /// application's or whose application no longer has audio sessions;
+    /// the backend's error when activation or initialisation fails.
+    pub fn open_application(
+        &self,
+        source: &CaptureSourceId,
+    ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+        process_loopback_gate(self.windows_build)?;
+        let id = ApplicationSourceId::parse(source).ok_or(AudioDeviceError::NotFound)?;
+        let target = id
+            .resolve(&self.applications()?)
+            .ok_or(AudioDeviceError::NotFound)?;
+        let pending = stream::open(
+            AudioEndpointId::new(source.as_str()),
+            StreamTarget::Process(target),
             Arc::clone(&self.clock),
             Arc::clone(&self.realtime),
         )?;
@@ -109,14 +196,14 @@ impl AudioDeviceBackend for WasapiBackend {
         &self,
         render: &AudioEndpointId,
     ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
-        self.open(render, StreamMode::Loopback)
+        self.open_with_period(render, StreamMode::Loopback, None)
     }
 
     fn open_capture(
         &self,
         capture: &AudioEndpointId,
     ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
-        self.open(capture, StreamMode::Capture)
+        self.open_with_period(capture, StreamMode::Capture, None)
     }
 
     fn subscribe(

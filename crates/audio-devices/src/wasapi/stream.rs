@@ -8,6 +8,13 @@
 //! starts it with a sink, it joins MMCSS, starts the client and, on every
 //! buffer event, drains all available packets into the sink.
 //!
+//! A capture stream asked for a device period is initialised with
+//! `IAudioClient3::InitializeSharedAudioStream` at the closest period the
+//! engine takes, and with the classic `Initialize` on a fresh client when
+//! that fails ([`crate::period`], ADR-0201). A process loopback stream
+//! gets its client from [`super::process_loopback`]; everything after
+//! the client is the same code.
+//!
 //! The drain loop runs in real time: it converts samples into a scratch
 //! buffer sized from `GetBufferSize` once, and does not allocate, lock or
 //! log. A `GetBuffer` success code may mean "empty", so the loop ends
@@ -18,35 +25,68 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use ::windows::core::Interface;
 use ::windows::Win32::Foundation::{WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use ::windows::Win32::Media::Audio::{
-    IAudioCaptureClient, IAudioClient, AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY,
-    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_E_DEVICE_INVALIDATED,
-    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
-    AUDCLNT_STREAMFLAGS_NOPERSIST, WAVEFORMATEX,
+    IAudioCaptureClient, IAudioClient, IAudioClient3, IMMDevice,
+    AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT,
+    AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_SHAREMODE_SHARED,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_NOPERSIST,
+    WAVEFORMATEX,
 };
 use ::windows::Win32::System::Com::{CoTaskMemFree, CLSCTX_ALL};
 use ::windows::Win32::System::Threading::WaitForMultipleObjects;
 use crossbeam_channel::{Receiver, Sender};
+use openrecord_application::ports::audio::endpoint_details::frames_to_duration;
 use openrecord_application::ports::audio::{
     AudioDeviceError, AudioEndpointId, AudioInputSink, AudioStreamHandle, AudioStreamMetrics,
-    InputPacket, PacketFlags, PendingAudioStream, RealtimeClass, RealtimeThreads, StreamEnd,
-    StreamFormat, StreamMode,
+    BufferSize, InputPacket, PacketFlags, PendingAudioStream, RealtimeClass, RealtimeThreads,
+    StreamEnd, StreamFormat, StreamMode,
 };
 use openrecord_media_core::MediaClock;
 
 use super::backend_error;
 use super::clock::ClockMap;
 use super::com::{ComScope, OwnedEvent};
+use super::details::engine_periods;
 use super::enumerate::{create_enumerator, open_device};
+use super::process_loopback;
+use crate::app_audio::ProcessLoopbackTarget;
 use crate::format::{
     convert_to_f32, parse_wave_format, WaveFormat, WAVEFORMATEX_SIZE, WAVE_FORMAT_PCM,
 };
+use crate::period::{falls_back, plan_shared_init, SharedInit, CLASSIC_BUFFER_HNS};
 
-/// Requested buffer duration, in 100 ns units (100 ms). In event-driven
-/// shared mode packets still arrive every device period; a larger buffer
-/// only gives the device thread more room before data is lost.
-const BUFFER_DURATION_HNS: i64 = 1_000_000;
+/// What a stream reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StreamTarget {
+    /// An endpoint, in loopback or capture, at the device period asked
+    /// for (`None` for the engine's own).
+    Endpoint {
+        /// Loopback of a render endpoint or capture of a capture one.
+        mode: StreamMode,
+        /// The device period asked for.
+        period: Option<BufferSize>,
+    },
+    /// The render streams of a process tree.
+    Process(ProcessLoopbackTarget),
+}
+
+impl StreamTarget {
+    fn thread_name(self) -> &'static str {
+        match self {
+            Self::Endpoint {
+                mode: StreamMode::Loopback,
+                ..
+            } => "openrecord-wasapi-loopback",
+            Self::Endpoint {
+                mode: StreamMode::Capture,
+                ..
+            } => "openrecord-wasapi-capture",
+            Self::Process(_) => "openrecord-wasapi-process",
+        }
+    }
+}
 
 /// Longest wait for a buffer event. A loopback endpoint that renders
 /// nothing signals no event at all; the timeout lets the thread notice an
@@ -112,9 +152,11 @@ pub(crate) struct WasapiPending {
 }
 
 /// Spawn the device thread of a stream and wait for its format.
+/// `endpoint` is the endpoint read, or the name a process loopback
+/// stream is reported under.
 pub(crate) fn open(
     endpoint: AudioEndpointId,
-    mode: StreamMode,
+    target: StreamTarget,
     clock: Arc<dyn MediaClock>,
     realtime: Arc<dyn RealtimeThreads>,
 ) -> Result<WasapiPending, AudioDeviceError> {
@@ -123,16 +165,12 @@ pub(crate) fn open(
     let (start_tx, start_rx) = crossbeam_channel::bounded(1);
     let thread_shared = Arc::clone(&shared);
     let thread_endpoint = endpoint.clone();
-    let name = match mode {
-        StreamMode::Loopback => "openrecord-wasapi-loopback",
-        StreamMode::Capture => "openrecord-wasapi-capture",
-    };
     let thread = std::thread::Builder::new()
-        .name(name.into())
+        .name(target.thread_name().into())
         .spawn(move || {
             device_thread(
                 &thread_endpoint,
-                mode,
+                target,
                 &DeviceContext {
                     clock,
                     realtime,
@@ -263,7 +301,7 @@ struct DeviceContext {
 /// Body of the device thread.
 fn device_thread(
     endpoint: &AudioEndpointId,
-    mode: StreamMode,
+    target: StreamTarget,
     context: &DeviceContext,
     reply: &Sender<Result<StreamFormat, AudioDeviceError>>,
     start: &Receiver<Box<dyn AudioInputSink>>,
@@ -279,7 +317,7 @@ fn device_thread(
             return None;
         }
     };
-    let mut stream = match DeviceStream::open(endpoint, mode) {
+    let mut stream = match DeviceStream::open(endpoint, target) {
         Ok(stream) => stream,
         Err(error) => {
             let _ = reply.send(Err(error));
@@ -374,6 +412,132 @@ impl Drop for MixFormat {
     }
 }
 
+/// An initialised audio client, its format and the device period it
+/// runs at (zero when unknown).
+pub(super) struct Initialised {
+    pub(super) client: IAudioClient,
+    pub(super) wave: WaveFormat,
+    pub(super) period: Duration,
+}
+
+/// The classic initialisation of `client` in its mix format `mix`.
+fn initialise_classic(
+    client: IAudioClient,
+    mix: &MixFormat,
+    wave: WaveFormat,
+    mode: StreamMode,
+    buffer_hns: i64,
+) -> Result<Initialised, AudioDeviceError> {
+    let mut flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_NOPERSIST;
+    if mode == StreamMode::Loopback {
+        flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
+    }
+    // SAFETY: `mix.0` is the format the engine itself proposed, alive
+    // for the call; shared mode requires a periodicity of 0.
+    unsafe { client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, buffer_hns, 0, mix.0, None) }
+        .map_err(|e| backend_error("initialise the audio client", &e))?;
+    let mut period_hns = 0_i64;
+    // SAFETY: valid out pointer.
+    unsafe { client.GetDevicePeriod(Some(&raw mut period_hns), None) }
+        .map_err(|e| backend_error("read the device period", &e))?;
+    Ok(Initialised {
+        client,
+        wave,
+        period: Duration::from_nanos(u64::try_from(period_hns).unwrap_or(0) * 100),
+    })
+}
+
+/// `client` initialised at the engine period `frames` (only
+/// `EVENTCALLBACK` is documented for this call). Returns the period the
+/// engine runs at afterwards, which another stream may have set.
+fn initialise_engine_period(
+    client: &IAudioClient,
+    mix: &MixFormat,
+    sample_rate: u32,
+    frames: u32,
+) -> ::windows::core::Result<Duration> {
+    let client3: IAudioClient3 = client.cast()?;
+    // SAFETY: `mix.0` is the format the engine proposed, alive for the
+    // call; no session GUID.
+    unsafe {
+        client3.InitializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, frames, mix.0, None)
+    }?;
+    let mut format: *mut WAVEFORMATEX = std::ptr::null_mut();
+    let mut current = 0_u32;
+    // SAFETY: initialised client, valid out pointers; the format COM
+    // returns is freed below.
+    let read =
+        unsafe { client3.GetCurrentSharedModeEnginePeriod(&raw mut format, &raw mut current) };
+    if !format.is_null() {
+        // Taking ownership frees it on drop.
+        drop(MixFormat(format));
+    }
+    let applied = if read.is_ok() && current > 0 {
+        current
+    } else {
+        frames
+    };
+    Ok(frames_to_duration(applied, sample_rate))
+}
+
+/// The audio client of `device`, activated and not initialised.
+fn activate(device: &IMMDevice) -> Result<IAudioClient, AudioDeviceError> {
+    // SAFETY: valid device, no activation parameters.
+    unsafe { device.Activate(CLSCTX_ALL, None) }
+        .map_err(|e| backend_error("activate the audio client", &e))
+}
+
+/// The mix format of `client`, raw and parsed.
+fn mix_format(client: &IAudioClient) -> Result<(MixFormat, WaveFormat), AudioDeviceError> {
+    let mix = MixFormat::get(client)?;
+    let wave = parse_wave_format(&mix.bytes()).map_err(AudioDeviceError::UnsupportedFormat)?;
+    Ok((mix, wave))
+}
+
+/// An endpoint's client, initialised for `mode` at the period closest to
+/// `period` the engine takes when it can ask for one ([`plan_shared_init`]),
+/// with the classic initialisation otherwise or when that fails.
+fn initialise_endpoint(
+    endpoint: &AudioEndpointId,
+    mode: StreamMode,
+    period: Option<BufferSize>,
+) -> Result<Initialised, AudioDeviceError> {
+    let enumerator = create_enumerator()?;
+    // Direction and state are checked here, before activation: a
+    // loopback request never activates a capture endpoint.
+    let device = open_device(&enumerator, endpoint, mode)?;
+    let client = activate(&device)?;
+    let (mix, wave) = mix_format(&client)?;
+    let engine = period.and_then(|_| engine_periods(&client, &mix));
+    let frames = match plan_shared_init(mode, period, wave.sample_rate, engine) {
+        SharedInit::Classic { buffer_hns } => {
+            return initialise_classic(client, &mix, wave, mode, buffer_hns);
+        }
+        SharedInit::EnginePeriod { frames } => frames,
+    };
+    match initialise_engine_period(&client, &mix, wave.sample_rate, frames) {
+        Ok(applied) => Ok(Initialised {
+            client,
+            wave,
+            period: applied,
+        }),
+        Err(error) if falls_back(u32::from_ne_bytes(error.code().0.to_ne_bytes())) => {
+            tracing::debug!(
+                code = error.code().0,
+                frames,
+                "engine period refused; the stream keeps the engine's period"
+            );
+            // A client whose initialisation failed is not used again.
+            drop(client);
+            drop(mix);
+            let client = activate(&device)?;
+            let (mix, wave) = mix_format(&client)?;
+            initialise_classic(client, &mix, wave, mode, CLASSIC_BUFFER_HNS)
+        }
+        Err(error) => Err(backend_error("initialise the audio client", &error)),
+    }
+}
+
 /// The COM objects of one stream, owned by its device thread.
 struct DeviceStream {
     client: IAudioClient,
@@ -385,40 +549,18 @@ struct DeviceStream {
 }
 
 impl DeviceStream {
-    fn open(endpoint: &AudioEndpointId, mode: StreamMode) -> Result<Self, AudioDeviceError> {
-        let enumerator = create_enumerator()?;
-        // Direction and state are checked here, before activation: a
-        // loopback request never activates a capture endpoint.
-        let device = open_device(&enumerator, endpoint, mode)?;
-        // SAFETY: valid device, no activation parameters.
-        let client: IAudioClient = unsafe { device.Activate(CLSCTX_ALL, None) }
-            .map_err(|e| backend_error("activate the audio client", &e))?;
-        let mix = MixFormat::get(&client)?;
-        let wave = parse_wave_format(&mix.bytes()).map_err(AudioDeviceError::UnsupportedFormat)?;
-        let mut flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_NOPERSIST;
-        if mode == StreamMode::Loopback {
-            flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
-        }
-        // SAFETY: `mix.0` is the format the engine itself proposed, alive
-        // for the call; shared mode requires a periodicity of 0.
-        unsafe {
-            client.Initialize(
-                AUDCLNT_SHAREMODE_SHARED,
-                flags,
-                BUFFER_DURATION_HNS,
-                0,
-                mix.0,
-                None,
-            )
-        }
-        .map_err(|e| backend_error("initialise the audio client", &e))?;
+    fn open(endpoint: &AudioEndpointId, target: StreamTarget) -> Result<Self, AudioDeviceError> {
+        let Initialised {
+            client,
+            wave,
+            period,
+        } = match target {
+            StreamTarget::Endpoint { mode, period } => initialise_endpoint(endpoint, mode, period)?,
+            StreamTarget::Process(process) => process_loopback::initialise(process)?,
+        };
         // SAFETY: initialised client.
         let buffer_frames = unsafe { client.GetBufferSize() }
             .map_err(|e| backend_error("read the buffer size", &e))?;
-        let mut period_hns = 0_i64;
-        // SAFETY: valid out pointer.
-        unsafe { client.GetDevicePeriod(Some(&raw mut period_hns), None) }
-            .map_err(|e| backend_error("read the device period", &e))?;
         let event = OwnedEvent::new().map_err(|e| backend_error("create the buffer event", &e))?;
         // SAFETY: initialised for event callbacks; the event outlives the
         // client (fields drop in declaration order: client first).
@@ -433,7 +575,7 @@ impl DeviceStream {
             channel_mask: wave.channel_mask,
             encoding: wave.encoding,
             buffer_frames,
-            device_period: Duration::from_nanos(u64::try_from(period_hns).unwrap_or(0) * 100),
+            device_period: period,
         };
         let scratch = vec![0.0; buffer_frames.max(1) as usize * usize::from(wave.channels)];
         Ok(Self {
