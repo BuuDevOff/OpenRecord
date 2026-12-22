@@ -10,9 +10,13 @@
 //!
 //! The choice lives in a GPUI global that the display settings set
 //! (`views::shell::display_settings`, ADR-0161), which keep it in the
-//! preferences.
+//! preferences. The opt-in adaptive policy (ADR-0220) may cap it while
+//! the machine is loaded: the cap lives in a global of its own, so the
+//! user's choice, shown and kept by the display settings, never changes.
+//! Views draw at [`PreviewQuality::drawn`].
 
 use gpui::{App, Global};
+use openrecord_application::services::adaptive_policy::PreviewLevel;
 
 /// How finely the preview stage draws the program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -28,6 +32,12 @@ pub enum PreviewQuality {
 }
 
 impl Global for PreviewQuality {}
+
+/// The adaptive policy's cap on the preview quality; Full is no cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct PreviewCap(PreviewQuality);
+
+impl Global for PreviewCap {}
 
 impl PreviewQuality {
     /// Every choice, finest first, in the order the Appearance page shows
@@ -66,6 +76,42 @@ impl PreviewQuality {
     #[must_use]
     pub fn current(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+
+    /// The quality the preview is drawn at: the user's choice, or the
+    /// adaptive policy's cap when that is coarser.
+    #[must_use]
+    pub fn drawn(cx: &App) -> Self {
+        let chosen = Self::current(cx);
+        let cap = cx.try_global::<PreviewCap>().copied().unwrap_or_default().0;
+        if cap.factor() < chosen.factor() {
+            cap
+        } else {
+            chosen
+        }
+    }
+
+    /// The cap the adaptive policy's `level` stands for.
+    #[must_use]
+    pub const fn for_level(level: PreviewLevel) -> Self {
+        match level {
+            PreviewLevel::Full => Self::Full,
+            PreviewLevel::Reduced => Self::Balanced,
+            PreviewLevel::Lowest => Self::Low,
+        }
+    }
+
+    /// Cap the drawn quality at `cap` for the adaptive policy; Full lifts
+    /// the cap. The user's choice stays as it is. The observers of the
+    /// quality are told, so the preview asks for frames of the new size
+    /// at its next poll.
+    pub fn cap(cap: Self, cx: &mut App) {
+        if cx.try_global::<PreviewCap>().copied().unwrap_or_default() == PreviewCap(cap) {
+            return;
+        }
+        cx.set_global(PreviewCap(cap));
+        let chosen = Self::current(cx);
+        cx.set_global(chosen);
     }
 
     /// Put `quality` in force. The preview stage observes the global and
@@ -115,6 +161,57 @@ mod tests {
         assert!(close(PreviewQuality::Full.frame_scale(1.5), 1.5));
         assert!(close(PreviewQuality::Balanced.frame_scale(2.0), 1.5));
         assert!(close(PreviewQuality::Low.frame_scale(1.25), 0.625));
+    }
+
+    #[test]
+    fn a_cap_lowers_what_is_drawn_and_never_the_choice() {
+        let app = gpui::TestAppContext::single();
+        let told = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+        let counter = std::rc::Rc::clone(&told);
+        let _watch = app.update(|cx| {
+            cx.observe_global::<PreviewQuality>(move |_| counter.set(counter.get() + 1))
+        });
+        app.update(|cx| PreviewQuality::choose(PreviewQuality::Balanced, cx));
+        let before = told.get();
+
+        app.update(|cx| PreviewQuality::cap(PreviewQuality::Low, cx));
+        assert!(told.get() > before, "the observers are told");
+        app.update(|cx| {
+            assert_eq!(PreviewQuality::current(cx), PreviewQuality::Balanced);
+            assert_eq!(PreviewQuality::drawn(cx), PreviewQuality::Low);
+            // A cap finer than the choice draws the choice.
+            PreviewQuality::choose(PreviewQuality::Low, cx);
+            PreviewQuality::cap(PreviewQuality::Balanced, cx);
+            assert_eq!(PreviewQuality::drawn(cx), PreviewQuality::Low);
+        });
+
+        // The same cap again tells nobody.
+        let settled = told.get();
+        app.update(|cx| PreviewQuality::cap(PreviewQuality::Balanced, cx));
+        assert_eq!(told.get(), settled);
+
+        app.update(|cx| {
+            PreviewQuality::choose(PreviewQuality::Full, cx);
+            PreviewQuality::cap(PreviewQuality::Full, cx);
+            assert_eq!(PreviewQuality::drawn(cx), PreviewQuality::Full);
+            assert_eq!(PreviewQuality::current(cx), PreviewQuality::Full);
+        });
+    }
+
+    #[test]
+    fn each_policy_level_caps_at_its_quality() {
+        assert_eq!(
+            PreviewQuality::for_level(PreviewLevel::Full),
+            PreviewQuality::Full
+        );
+        assert_eq!(
+            PreviewQuality::for_level(PreviewLevel::Reduced),
+            PreviewQuality::Balanced
+        );
+        assert_eq!(
+            PreviewQuality::for_level(PreviewLevel::Lowest),
+            PreviewQuality::Low
+        );
     }
 
     #[test]

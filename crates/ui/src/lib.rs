@@ -32,6 +32,7 @@ mod views;
 pub use app::run;
 pub use media::MediaServices;
 pub use native::{Notification, NotificationInbox, NotificationTone};
+pub use preview_quality::PreviewQuality;
 pub use services::{
     AudioServices, Persistence, ScenePersistence, SceneServices, UiServices, UpdateServices,
 };

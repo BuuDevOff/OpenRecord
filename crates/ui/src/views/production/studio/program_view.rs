@@ -317,7 +317,7 @@ impl Render for ProgramView {
         }
         let well = Rc::clone(&self.well);
         let image = self.shown.as_ref().map(|shown| Arc::clone(&shown.image));
-        let quality = PreviewQuality::current(cx);
+        let quality = PreviewQuality::drawn(cx);
         glass_panel(&palette)
             .debug_selector(|| "program-view".to_owned())
             .flex_1()
