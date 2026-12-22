@@ -386,7 +386,9 @@ impl SimpleRoutingView {
         let Some(row) = self.list.row_mut(input) else {
             return;
         };
-        if row.gain.to_bits() == gain.to_bits() {
+        // The volume shown again, such as a press on the thumb: a gain
+        // between two steps or above 0 dB stays as it is.
+        if volume == volume_of(row.gain) || row.gain.to_bits() == gain.to_bits() {
             return;
         }
         row.gain = gain;

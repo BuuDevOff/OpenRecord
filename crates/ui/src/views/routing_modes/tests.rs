@@ -622,3 +622,65 @@ fn the_audio_settings_page_shows_the_saved_mode() {
         assert!(!routing.can_undo(), "{saved:?}");
     }
 }
+
+#[test]
+fn the_volume_shown_again_rewrites_nothing_and_an_undone_change_starts_a_new_step() {
+    let mut rig = open(rich());
+    let game = rig.routing.document().inputs[2].id;
+    set_mode(&mut rig, AudioRoutingMode::Simple);
+    let simple = simple(&rig);
+
+    // The game's fader sits between two steps: the volume it shows, set
+    // again, sends nothing.
+    let shown = volume_of(0.123);
+    simple.update(&mut rig.cx, |view, cx| view.set_volume(game, shown, cx));
+    frames(&mut rig.cx, 2);
+    assert!(!rig.routing.can_undo());
+    assert_eq!(
+        rig.routing.document().inputs[2].strip.gain.to_bits(),
+        0.123_f32.to_bits()
+    );
+
+    // A change, undone, then another: the second is a step of its own.
+    let louder = shown.stepped(10);
+    simple.update(&mut rig.cx, |view, cx| view.set_volume(game, louder, cx));
+    frames(&mut rig.cx, 2);
+    rig.routing.undo().expect("the change undoes");
+    simple.update(&mut rig.cx, SimpleRoutingView::reload);
+    frames(&mut rig.cx, 2);
+    simple.update(&mut rig.cx, |view, cx| view.set_volume(game, louder, cx));
+    frames(&mut rig.cx, 2);
+    assert_eq!(
+        rig.routing.document().inputs[2].strip.gain.to_bits(),
+        gain_of(louder).to_bits()
+    );
+    rig.routing.undo().expect("the second change undoes");
+    assert_eq!(
+        rig.routing.document().inputs[2].strip.gain.to_bits(),
+        0.123_f32.to_bits()
+    );
+}
+
+#[test]
+fn a_change_on_its_way_when_the_mode_switches_is_still_made() {
+    let mut rig = open(rich());
+    let document = rig.routing.document();
+    let mic = document.inputs[1].id;
+    let fifth = document.tracks[4].id;
+    set_mode(&mut rig, AudioRoutingMode::Simple);
+    let simple = simple(&rig);
+    let view = rig.view.clone();
+    rig.cx.update(|_, cx| {
+        simple.update(cx, |simple, cx| simple.toggle_track(mic, fifth, cx));
+        view.update(cx, |view, cx| {
+            view.set_mode(AudioRoutingMode::Advanced, cx);
+        });
+    });
+    frames(&mut rig.cx, 3);
+    assert!(rig.cx.debug_bounds("matrix-grid").is_some());
+    assert!(connected(
+        &rig.routing,
+        NodeRef::Input(mic),
+        NodeRef::Track(fifth)
+    ));
+}
