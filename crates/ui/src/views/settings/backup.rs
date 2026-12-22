@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, AnyElement, Context, KeyDownEvent, PathPromptOptions, Role};
+use gpui::{div, prelude::*, AnyElement, Context, KeyDownEvent, Role};
 use openrecord_application::ports::settings_archive::{
     ExportReport, ImportPreview, PendingSettings, Scheduled, SettingsArchive, SettingsArchiveError,
     SettingsFile, NOT_INCLUDED,
@@ -22,6 +22,7 @@ use openrecord_application::ports::settings_archive::{
 use super::page::{error_note, note};
 use super::SettingsView;
 use crate::components::{button, glass_panel, section_header, ButtonKind};
+use crate::native::file_dialog::{pick_new_path, pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
@@ -299,15 +300,15 @@ impl SettingsView {
         self.backup.notice = None;
         cx.notify();
         // An empty folder lets the system dialog pick its own.
-        let picked = cx.prompt_for_new_path(Path::new(""), Some(EXPORT_NAME));
+        let picked = pick_new_path(Path::new(""), Some(EXPORT_NAME), cx);
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
-                Ok(Ok(Some(path))) => path,
-                Ok(Ok(None)) | Err(_) => {
+                Picked::Chosen(path) => path,
+                Picked::Cancelled => {
                     this.update(cx, |view, cx| view.finish(None, cx)).ok();
                     return;
                 }
-                Ok(Err(_)) => {
+                Picked::Failed => {
                     this.update(cx, |view, cx| {
                         view.finish(Some(Notice::NoDialog(Action::Export)), cx);
                     })
@@ -343,27 +344,21 @@ impl SettingsView {
         self.backup.question = None;
         self.backup.notice = None;
         cx.notify();
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import".into()),
-        });
+        let picked = pick_path(OpenRequest::file("Import"), cx);
         cx.spawn(async move |this, cx| {
             let from = match picked.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(_)) => {
+                Picked::Chosen(from) => from,
+                Picked::Cancelled => {
+                    this.update(cx, |view, cx| view.finish(None, cx)).ok();
+                    return;
+                }
+                Picked::Failed => {
                     this.update(cx, |view, cx| {
                         view.finish(Some(Notice::NoDialog(Action::Import)), cx);
                     })
                     .ok();
                     return;
                 }
-            };
-            let Some(from) = from else {
-                this.update(cx, |view, cx| view.finish(None, cx)).ok();
-                return;
             };
             let checked = {
                 let from = from.clone();

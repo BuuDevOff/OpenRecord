@@ -7,10 +7,11 @@
 
 use std::sync::Arc;
 
-use gpui::{Context, PathPromptOptions};
+use gpui::Context;
 
 use super::scene_list::plain_error;
 use super::{Pane, ScenesRail};
+use crate::native::file_dialog::{pick_new_path, pick_path, OpenRequest, Picked};
 
 /// Name offered for an export.
 const EXPORT_NAME: &str = "scenes.json";
@@ -24,25 +25,16 @@ impl ScenesRail {
             cx.notify();
             return;
         }
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import".into()),
-        });
+        let picked = pick_path(OpenRequest::file("Import"), cx);
         cx.spawn(async move |this, cx| {
-            let paths = match picked.await {
-                Ok(Ok(Some(paths))) => paths,
-                // Cancelled, or the dialog went away with the window.
-                Ok(Ok(None)) | Err(_) => return,
-                Ok(Err(_)) => {
+            let path = match picked.await {
+                Picked::Chosen(path) => path,
+                Picked::Cancelled => return,
+                Picked::Failed => {
                     this.update(cx, |rail, cx| rail.dialog_failed("import", cx))
                         .ok();
                     return;
                 }
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
             };
             let read = cx
                 .background_executor()
@@ -86,13 +78,13 @@ impl ScenesRail {
         }
         // An empty folder lets the system dialog pick its own.
         let directory = files.suggested_directory().unwrap_or_default();
-        let picked = cx.prompt_for_new_path(&directory, Some(EXPORT_NAME));
+        let picked = pick_new_path(&directory, Some(EXPORT_NAME), cx);
         let document = self.service().document();
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
-                Ok(Ok(Some(path))) => path,
-                Ok(Ok(None)) | Err(_) => return,
-                Ok(Err(_)) => {
+                Picked::Chosen(path) => path,
+                Picked::Cancelled => return,
+                Picked::Failed => {
                     this.update(cx, |rail, cx| rail.dialog_failed("export", cx))
                         .ok();
                     return;

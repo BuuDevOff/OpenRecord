@@ -21,8 +21,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, Anchor, AnyElement, ClickEvent, Context, Div, FocusHandle, PathPromptOptions,
-    Role, SharedString, Task,
+    div, prelude::*, Anchor, AnyElement, ClickEvent, Context, Div, FocusHandle, Role, SharedString,
+    Task,
 };
 use openrecord_application::ports::scenes::{CollectionKey, CollectionSummary};
 use openrecord_application::services::scene::{CollectionError, SceneCollections};
@@ -32,6 +32,7 @@ use super::model::describe;
 use super::scene_list::{count_label, plain_error};
 use super::{Pane, Removal, RenameTarget, ScenesRail};
 use crate::components::{chevron, focus_ring, ghost_button, FieldState};
+use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
 
@@ -508,18 +509,12 @@ impl ScenesRail {
             cx.notify();
             return;
         }
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import".into()),
-        });
+        let picked = pick_path(OpenRequest::file("Import"), cx);
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                // Cancelled, or the dialog went away with the window.
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(_)) => {
+                Picked::Chosen(path) => path,
+                Picked::Cancelled => return,
+                Picked::Failed => {
                     // Its error is not repeated: it may hold a path.
                     this.update(cx, |rail, cx| {
                         rail.notice = Some((
@@ -531,9 +526,6 @@ impl ScenesRail {
                     .ok();
                     return;
                 }
-            };
-            let Some(path) = path else {
-                return;
             };
             this.update(cx, |rail, cx| {
                 rail.run_collection(

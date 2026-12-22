@@ -9,11 +9,12 @@
 
 use std::sync::Arc;
 
-use gpui::{Context, PathPromptOptions};
+use gpui::Context;
 use openrecord_domain::audio_routing::EffectPreset;
 
 use super::effects::Job;
 use super::panel::MixerPanel;
+use crate::native::file_dialog::{pick_new_path, pick_path, OpenRequest, Picked};
 
 /// Characters a file name may not hold on the systems Open Record runs
 /// on, replaced in the name a dialog offers.
@@ -48,21 +49,12 @@ impl MixerPanel {
             return;
         }
         let files = Arc::clone(&self.preset_files);
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import".into()),
-        });
+        let picked = pick_path(OpenRequest::file("Import"), cx);
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
-                Ok(Ok(Some(paths))) => match paths.into_iter().next() {
-                    Some(path) => path,
-                    None => return,
-                },
-                // Cancelled, or the dialog went away with the window.
-                Ok(Ok(None)) | Err(_) => return,
-                Ok(Err(_)) => {
+                Picked::Chosen(path) => path,
+                Picked::Cancelled => return,
+                Picked::Failed => {
                     this.update(cx, |panel, cx| {
                         panel.error = Some("The file dialog could not be opened.".into());
                         cx.notify();
@@ -112,12 +104,12 @@ impl MixerPanel {
         };
         // An empty folder lets the system dialog pick its own.
         let directory = files.suggested_directory().unwrap_or_default();
-        let picked = cx.prompt_for_new_path(&directory, Some(&file_name(&preset.name)));
+        let picked = pick_new_path(&directory, Some(&file_name(&preset.name)), cx);
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
-                Ok(Ok(Some(path))) => path,
-                Ok(Ok(None)) | Err(_) => return,
-                Ok(Err(_)) => {
+                Picked::Chosen(path) => path,
+                Picked::Cancelled => return,
+                Picked::Failed => {
                     this.update(cx, |panel, cx| {
                         panel.error = Some("The file dialog could not be opened.".into());
                         cx.notify();

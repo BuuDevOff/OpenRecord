@@ -1,0 +1,257 @@
+//! The notification centre's rules (ADR-0206), and its toasts, panel and
+//! Copy details in GPUI's test window. Nothing on screen.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    div, px, size, Context, Entity, IntoElement, Render, TestAppContext, VisualTestContext, Window,
+};
+
+use super::*;
+
+fn note(title: &str) -> Notification {
+    Notification::new(NotificationTone::Done, title.to_owned())
+}
+
+#[test]
+fn the_centre_keeps_the_newest_first_and_counts_what_was_not_seen() {
+    let mut centre = Centre::default();
+    let t0 = Instant::now();
+    let first = centre.post(note("Replay saved"), t0);
+    let second = centre.post(note("Remux finished"), t0);
+    assert_ne!(first, second);
+    let titles: Vec<_> = centre.all().map(|p| p.notification.title.clone()).collect();
+    assert_eq!(titles, ["Remux finished", "Replay saved"]);
+    assert_eq!(centre.unseen(), 2);
+    centre.see_all();
+    assert_eq!(centre.unseen(), 0);
+    centre.post(note("Channel dropped"), t0);
+    assert_eq!(centre.unseen(), 1);
+    centre.dismiss(first);
+    assert_eq!(centre.all().count(), 2);
+    centre.clear();
+    assert_eq!(centre.all().count(), 0);
+    assert_eq!(centre.unseen(), 0);
+}
+
+#[test]
+fn the_centre_keeps_at_most_its_capacity() {
+    let mut centre = Centre::default();
+    let t0 = Instant::now();
+    for n in 0..CAPACITY + 7 {
+        centre.post(note(&format!("Saved {n}")), t0);
+    }
+    assert_eq!(centre.all().count(), CAPACITY);
+    assert_eq!(centre.unseen(), CAPACITY);
+    let newest = centre.all().next().unwrap();
+    assert_eq!(newest.notification.title, format!("Saved {}", CAPACITY + 6));
+}
+
+#[test]
+fn toasts_show_the_newest_three_for_a_while_and_failures_longer() {
+    let mut centre = Centre::default();
+    let t0 = Instant::now();
+    let failure = centre.post(
+        Notification::new(NotificationTone::Failure, "Could not save the replay."),
+        t0,
+    );
+    for n in 0..3 {
+        centre.post(note(&format!("Saved {n}")), t0);
+    }
+    let shown: Vec<_> = centre
+        .toasts(t0)
+        .iter()
+        .map(|p| p.notification.title.to_string())
+        .collect();
+    assert_eq!(shown, ["Saved 0", "Saved 1", "Saved 2"], "oldest first");
+    assert_eq!(centre.next_expiry(t0), Some(t0 + TOAST_FOR));
+
+    // After the ordinary ones went, the failure is still shown.
+    let later = t0 + TOAST_FOR + Duration::from_millis(1);
+    let shown: Vec<_> = centre.toasts(later).iter().map(|p| p.id).collect();
+    assert_eq!(shown, [failure]);
+    assert_eq!(centre.next_expiry(later), Some(t0 + FAILURE_TOAST_FOR));
+    assert!(centre.toasts(t0 + FAILURE_TOAST_FOR).is_empty());
+    assert_eq!(centre.next_expiry(t0 + FAILURE_TOAST_FOR), None);
+
+    // A closed toast leaves the corner but stays in the centre.
+    centre.close_toast(failure);
+    assert!(centre.toasts(later).is_empty());
+    assert!(centre.all().any(|p| p.id == failure));
+}
+
+#[test]
+fn details_are_copied_once_marked_and_cut_to_their_limit() {
+    let mut centre = Centre::default();
+    let t0 = Instant::now();
+    let plain = centre.post(note("Replay saved"), t0);
+    let failed = centre.post(
+        Notification::new(NotificationTone::Failure, "The remux did not finish.")
+            .with_details("muxer: the disk is full"),
+        t0,
+    );
+    assert_eq!(centre.take_details(plain), None);
+    assert_eq!(
+        centre.take_details(failed).as_deref(),
+        Some("muxer: the disk is full")
+    );
+    assert!(centre.all().find(|p| p.id == failed).unwrap().copied);
+
+    // Cut on a character boundary.
+    let long = "é".repeat(MAX_DETAILS);
+    let cut = Notification::new(NotificationTone::Failure, "x").with_details(long);
+    let details = cut.details.unwrap();
+    assert!(details.len() <= MAX_DETAILS);
+    assert!(details.chars().all(|c| c == 'é'));
+}
+
+#[test]
+fn the_inbox_hands_over_what_other_threads_posted_and_stays_bounded() {
+    let inbox = Arc::new(NotificationInbox::default());
+    let poster = Arc::clone(&inbox);
+    std::thread::spawn(move || poster.post(note("Remux finished")))
+        .join()
+        .unwrap();
+    assert_eq!(inbox.take(), [note("Remux finished")]);
+    assert!(inbox.take().is_empty());
+    for n in 0..CAPACITY + 3 {
+        inbox.post(note(&format!("n{n}")));
+    }
+    let taken = inbox.take();
+    assert_eq!(taken.len(), CAPACITY);
+    assert_eq!(taken[0].title, "n3", "the oldest went first");
+}
+
+/// A window holding the notifications layer alone, as the shell does.
+struct Host {
+    notifications: Entity<Notifications>,
+}
+
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let palette = crate::theme::ThemeSettings::default().palette();
+        div()
+            .relative()
+            .size_full()
+            .child(centre_button(&self.notifications, &palette, cx))
+            .child(self.notifications.clone())
+    }
+}
+
+fn open(inbox: Option<Arc<NotificationInbox>>) -> (VisualTestContext, Entity<Notifications>) {
+    let mut app = TestAppContext::single();
+    let window = app.open_window(size(px(1280.0), px(800.0)), move |_, cx| {
+        let notifications = cx.new(|cx| Notifications::new(inbox, cx));
+        Host { notifications }
+    });
+    let host = window.root(&mut app).unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    let notifications = host.read_with(&cx, |host, _| host.notifications.clone());
+    frame(&mut cx);
+    (cx, notifications)
+}
+
+fn frame(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+    cx.run_until_parked();
+}
+
+#[test]
+fn a_post_shows_a_toast_and_the_centre_lists_it_with_copy_details() {
+    let (mut cx, notifications) = open(None);
+    cx.update(|_, cx| {
+        post(
+            Notification::new(NotificationTone::Failure, "Could not save the replay.")
+                .with_body("Free some space on the disk, then save again.")
+                .with_details("the disk is full (os error 112)"),
+            cx,
+        );
+    });
+    frame(&mut cx);
+    let now = cx.executor().now();
+    let (toasts, unseen) = notifications.read_with(&cx, |n, _| {
+        (n.centre().toasts(now).len(), n.centre().unseen())
+    });
+    assert_eq!((toasts, unseen), (1, 1));
+    assert!(cx.debug_bounds("toasts").is_some(), "the toast is drawn");
+
+    // The bell opens the centre: the toast gives way to the list.
+    let bell = cx.debug_bounds("notifications").expect("the bell");
+    cx.simulate_click(bell.center(), gpui::Modifiers::none());
+    frame(&mut cx);
+    assert!(notifications.read_with(&cx, |n, _| n.is_open()));
+    assert_eq!(notifications.read_with(&cx, |n, _| n.centre().unseen()), 0);
+    assert!(cx.debug_bounds("notification-centre").is_some());
+    assert!(cx.debug_bounds("toasts").is_none());
+
+    let copy = cx.debug_bounds("note-copy").expect("Copy details");
+    cx.simulate_click(copy.center(), gpui::Modifiers::none());
+    frame(&mut cx);
+    let held = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(held.as_deref(), Some("the disk is full (os error 112)"));
+
+    let dismiss = cx.debug_bounds("note-dismiss").expect("Dismiss");
+    cx.simulate_click(dismiss.center(), gpui::Modifiers::none());
+    frame(&mut cx);
+    assert_eq!(
+        notifications.read_with(&cx, |n, _| n.centre().all().count()),
+        0
+    );
+}
+
+#[test]
+fn a_toast_leaves_on_its_own_after_its_time() {
+    let (mut cx, notifications) = open(None);
+    cx.update(|_, cx| post(note("Replay saved"), cx));
+    frame(&mut cx);
+    assert!(cx.debug_bounds("toasts").is_some());
+    cx.executor()
+        .advance_clock(TOAST_FOR - Duration::from_millis(500));
+    frame(&mut cx);
+    assert!(cx.debug_bounds("toasts").is_some(), "still there");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    frame(&mut cx);
+    assert!(cx.debug_bounds("toasts").is_none(), "gone on its own");
+    assert_eq!(
+        notifications.read_with(&cx, |n, _| n.centre().all().count()),
+        1,
+        "kept in the centre"
+    );
+}
+
+#[test]
+fn what_another_thread_posts_reaches_the_window() {
+    let inbox = Arc::new(NotificationInbox::default());
+    let (mut cx, notifications) = open(Some(Arc::clone(&inbox)));
+    let poster = Arc::clone(&inbox);
+    std::thread::spawn(move || {
+        poster.post(Notification::new(
+            NotificationTone::Done,
+            "The recording was converted to MP4.",
+        ));
+    })
+    .join()
+    .unwrap();
+    assert_eq!(
+        notifications.read_with(&cx, |n, _| n.centre().all().count()),
+        0
+    );
+    cx.executor()
+        .advance_clock(INBOX_PERIOD + Duration::from_millis(50));
+    frame(&mut cx);
+    let titles: Vec<_> = notifications.read_with(&cx, |n, _| {
+        n.centre()
+            .all()
+            .map(|p| p.notification.title.to_string())
+            .collect()
+    });
+    assert_eq!(titles, ["The recording was converted to MP4."]);
+}
+
+#[test]
+fn without_the_window_s_notifications_a_post_does_nothing() {
+    let app = TestAppContext::single();
+    app.update(|cx| post(note("Replay saved"), cx));
+}

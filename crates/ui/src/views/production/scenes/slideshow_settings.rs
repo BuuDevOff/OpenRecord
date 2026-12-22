@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{Context, PathPromptOptions};
+use gpui::Context;
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::limits::MAX_SLIDES;
 use openrecord_domain::source::{
@@ -15,6 +15,7 @@ use openrecord_domain::source::{
 
 use super::menus::{entry, hinted, Command, MenuLine};
 use super::{Pane, ScenesRail};
+use crate::native::file_dialog::{pick_paths, OpenRequest, Picked};
 
 /// Durations the Duration entry steps through, in milliseconds.
 pub(super) const SLIDE_DURATIONS: [(&str, u32); 6] = [
@@ -199,17 +200,17 @@ impl ScenesRail {
         cx: &mut Context<'_, Self>,
     ) {
         self.pane = Pane::Sources;
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: !folder,
-            directories: folder,
-            multiple: !folder,
-            prompt: Some("Choose".into()),
-        });
+        let request = if folder {
+            OpenRequest::folder("Choose")
+        } else {
+            OpenRequest::files("Choose")
+        };
+        let picked = pick_paths(request, cx);
         cx.spawn(async move |this, cx| {
             let paths = match picked.await {
-                Ok(Ok(Some(paths))) => paths,
-                Ok(Ok(None)) | Err(_) => return,
-                Ok(Err(_)) => {
+                Picked::Chosen(paths) => paths,
+                Picked::Cancelled => return,
+                Picked::Failed => {
                     this.update(cx, |rail, cx| {
                         rail.notice =
                             Some((Pane::Sources, "The system file dialog did not open.".into()));

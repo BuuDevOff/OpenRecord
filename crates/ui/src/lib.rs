@@ -21,6 +21,7 @@ mod components;
 mod exposure;
 mod locale;
 pub mod media;
+mod native;
 mod preview_quality;
 pub mod probe;
 mod services;
@@ -30,6 +31,7 @@ mod views;
 
 pub use app::run;
 pub use media::MediaServices;
+pub use native::{Notification, NotificationInbox, NotificationTone};
 pub use services::{
     AudioServices, Persistence, ScenePersistence, SceneServices, UiServices, UpdateServices,
 };
