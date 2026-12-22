@@ -389,7 +389,6 @@ GPU is idle (ADR-0326).
 | `live-rav1e-720p30-1` | Go Live through `ProgramOutputs`, `StreamingService` and `RtmpTransport`: a synthetic 1280×720 I420 source at 30 fps (no conversion), rav1e AV1 (speed 10, CBR 2500 kb/s with a 2 s buffer, 60-frame GOP), Enhanced RTMP over loopback to one in-process ingest server that counts and discards the media. `bench_live`. |
 | `multistream-rav1e-720p30-3` | The same to three loopback ingest servers: one encoder, three destinations. S-07 with the CPU encoder. `bench_live`. |
 | `record-and-live-rav1e-720p30` | `live-rav1e-720p30-1` while recording from the same encoder (ADR-0072); the recording's packets are written as they come to a file in a temporary folder, not muxed (the MP4 muxer is not a dependency of the streaming crate). S-03 with the CPU encoder. `bench_live`. |
-
 | `preview-d3d11` | As `preview-cpu`, drawn by the Direct3D 11 preview renderer on the default hardware adapter. S-01. `--hardware`. |
 | `record-nvenc-1080p60`, `-1440p60`, `-2160p60` | As the rav1e recordings, through the Direct3D 11 compositor and NVENC H.264: preset P4, low latency, CBR 12000, 24000 and 40000 kb/s with a 1 s buffer, 2 s GOP, no B-frames. The synthetic frames are uploaded from system memory (33 MB each at 2160p), which a screen capture does not need. `canvas_convert` is then the upload and the submission, not the GPU's own time. S-02, S-05, S-06. `--hardware`. |
 | `record-nvenc-mobile` | The Mobile canvas alone on that path. S-10. `--hardware`. |
@@ -471,6 +470,7 @@ was 0 MiB in every scenario, WARP included):
 | `record-rav1e-720p30` | 87.36 / 104.71 / 107.80 | 83.75–95.71 (41.63) | 69.31–98.53 | 200.02 | 191.23 | 0.92 to 4.55 | 0.00 / 0.00 |
 | `record-rav1e-1080p60` | 84.35 / 95.35 / 106.24 | 73.63–90.20 (69.82) | 88.23–99.98 | 365.59 | 356.82 | 81.79 to 84.46 | 0.00 / 0.00 |
 | `record-rav1e-1440p60` | 87.25 / 101.68 / 109.40 | 79.63–95.80 (79.18) | 79.23–99.46 | 507.25 | 498.22 | 131.32 to 137.01 | 0.00 / 0.00 |
+| `record-rav1e-2160p60` | 93.53 / 100.28 / 106.30 | 78.23–94.51 (78.35) | 86.48–91.67 | 1014.69 | 1006.75 | 63.28 to 111.61 | 0.00 / 0.00 |
 | `record-rav1e-mobile` | 96.96 / 104.66 / 107.83 | 89.75–96.96 (15.78) | 78.61–86.84 | 370.83 | 362.37 | -2.06 to 64.52 | 0.00 / 0.00 |
 | `dual-canvas-rav1e` | 196.86 / 206.25 / 206.38 | 183.97–198.75 (59.89) | 70.59–88.14 | 696.89 | 688.38 | 76.91 to 169.64 | 0.00 / 0.00 |
 | `audio-engine-8-tracks` | 3.13 / 9.43 / 15.62 | 3.81–5.39 (0.78) | 87.73–97.50 | 31.63 | 21.55 | 0.15 to 0.27 | 0.00 / 0.00 |
