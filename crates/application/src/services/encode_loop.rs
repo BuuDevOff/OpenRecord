@@ -616,7 +616,7 @@ mod tests {
     #[test]
     fn cancellation_wakes_a_loop_blocked_on_a_full_consumer() {
         let (input_tx, input_rx) = unbounded();
-        let (output_tx, _output_rx) = bounded(1);
+        let (output_tx, output_rx) = bounded(1);
         let (canceller, token) = cancellation_pair();
         for index in 0..3 {
             input_tx.send(index).unwrap();
@@ -624,7 +624,13 @@ mod tests {
         let done = run_with_timeout(ScriptedSession::default(), input_rx, output_tx, token);
 
         // The consumer never reads: the loop forwards one packet, then
-        // blocks on the second until it is cancelled.
+        // blocks on the second until it is cancelled. Wait for the first
+        // packet, so a busy machine cannot cancel before the loop ran.
+        let deadline = std::time::Instant::now() + TIMEOUT;
+        while output_rx.is_empty() {
+            assert!(std::time::Instant::now() < deadline, "no packet forwarded");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         assert!(done.recv_timeout(Duration::from_millis(100)).is_err());
         canceller.cancel();
         let report = done.recv_timeout(TIMEOUT).unwrap();
@@ -652,7 +658,7 @@ mod tests {
         let session = ScriptedSession {
             drain_delays: VecDeque::from([
                 Duration::ZERO,
-                Duration::from_millis(40),
+                Duration::from_millis(400),
                 Duration::ZERO,
             ]),
             ..ScriptedSession::default()
@@ -671,7 +677,9 @@ mod tests {
             &output_tx,
             &token,
             EncodeLoopOptions {
-                frame_budget: Some(Duration::from_millis(20)),
+                // Wide margins: a loaded machine can run a thread
+                // late by tens of milliseconds.
+                frame_budget: Some(Duration::from_millis(200)),
             },
         );
         assert!(matches!(report.exit, EncodeLoopExit::InputClosed));
@@ -680,8 +688,8 @@ mod tests {
         // Three inputs timed; the flush trailer belongs to none of them.
         let latency = report.feed_to_packet;
         assert_eq!(latency.count(), 3);
-        assert!(latency.max().unwrap() >= Duration::from_millis(40));
-        assert!(latency.quantile(500).unwrap() < Duration::from_millis(20));
+        assert!(latency.max().unwrap() >= Duration::from_millis(400));
+        assert!(latency.quantile(500).unwrap() < Duration::from_millis(200));
         assert_eq!(report.frames_over_budget, 1);
     }
 
