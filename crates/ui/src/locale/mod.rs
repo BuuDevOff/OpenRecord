@@ -23,6 +23,7 @@ mod english_indicators;
 mod english_inspector;
 mod english_library;
 mod english_notices;
+mod english_output;
 mod english_production;
 mod english_recovery;
 mod english_scenes;
@@ -39,6 +40,7 @@ mod french_indicators;
 mod french_inspector;
 mod french_library;
 mod french_notices;
+mod french_output;
 mod french_production;
 mod french_recovery;
 mod french_scenes;
@@ -53,6 +55,7 @@ mod wording_tests;
 use std::cell::Cell;
 
 use gpui::{App, Global};
+use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::system_languages::SystemLanguages;
 
 pub(crate) use catalog::{fill, text, Key};
@@ -241,18 +244,41 @@ pub fn language(cx: &App) -> Language {
         .map_or_else(Language::default, |locale| locale.language())
 }
 
-/// Set the [`Locale`] from the system's languages, read through the
-/// services, unless one is set already. The shell calls it once, as the
-/// window opens.
+/// How `choice` is kept with the preferences (ADR-0249): a language by
+/// its code, System as nothing.
+pub fn stored_tag(choice: LanguageChoice) -> Option<&'static str> {
+    match choice {
+        LanguageChoice::System => None,
+        LanguageChoice::Fixed(language) => Some(language.code()),
+    }
+}
+
+/// The choice `preferences` keep. System when none was kept, when they
+/// cannot be read, and for a language this build does not have, so a
+/// newer build's choice never leaves the interface without words.
+pub fn saved_choice(preferences: &dyn PreferencesStore) -> LanguageChoice {
+    preferences
+        .interface_language()
+        .ok()
+        .flatten()
+        .and_then(|tag| Language::from_tag(&tag))
+        .map_or(LanguageChoice::System, LanguageChoice::Fixed)
+}
+
+/// Set the [`Locale`] from the system's languages and the choice kept
+/// with the preferences, both read through the services, unless one is
+/// set already. The shell calls it once, as the window opens. Reading
+/// the kept choice is a read of what the store holds in memory.
 pub fn init(cx: &mut App) {
     if cx.has_global::<Locale>() {
         return;
     }
-    let locale = cx
-        .try_global::<crate::services::UiServices>()
-        .map_or_else(Locale::default, |services| {
-            Locale::from_system(&*services.system_languages)
-        });
+    let locale =
+        cx.try_global::<crate::services::UiServices>()
+            .map_or_else(Locale::default, |services| {
+                Locale::from_system(&*services.system_languages)
+                    .with_choice(saved_choice(&*services.preferences))
+            });
     set(locale, cx);
 }
 
@@ -350,6 +376,27 @@ mod tests {
                 .language(),
             Language::French
         );
+    }
+
+    #[test]
+    fn a_choice_is_kept_by_its_code_and_an_unknown_one_follows_the_system() {
+        use openrecord_application::in_memory::InMemoryPreferencesStore;
+
+        let store = InMemoryPreferencesStore::default();
+        assert_eq!(saved_choice(&store), LanguageChoice::System);
+        for choice in LanguageChoice::ALL {
+            store
+                .save_interface_language(stored_tag(choice))
+                .expect("a valid tag");
+            assert_eq!(saved_choice(&store), choice);
+        }
+        assert_eq!(stored_tag(LanguageChoice::System), None);
+        assert_eq!(
+            stored_tag(LanguageChoice::Fixed(Language::French)),
+            Some("fr")
+        );
+        store.save_interface_language(Some("de")).expect("valid");
+        assert_eq!(saved_choice(&store), LanguageChoice::System);
     }
 
     #[test]

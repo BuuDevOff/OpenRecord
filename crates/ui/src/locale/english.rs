@@ -22,6 +22,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_stats::TABLE,
     super::english_widgets::TABLE,
     super::english_notices::TABLE,
+    super::english_output::TABLE,
 ];
 
 /// The clauses joined into a sentence of the areas with their own lists, beside
@@ -68,8 +69,12 @@ const TABLE: &[(Key, &str)] = &[
          slideshow settings, and the source inspector's filters. The rest is in English.",
     ),
     (
-        Key::LanguageMemory,
-        "Your choice resets when Open Record closes.",
+        Key::LanguageSaved,
+        "Your choice is saved and used again at the next start.",
+    ),
+    (
+        Key::LanguageNotSaved,
+        "Could not save the language: {reason}.",
     ),
     // Settings > Recording.
     (Key::RecordingTitle, "Recording"),

@@ -24,6 +24,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_stats::TABLE,
     super::french_widgets::TABLE,
     super::french_notices::TABLE,
+    super::french_output::TABLE,
 ];
 
 /// The keys spelled as in English of the areas with their own lists, beside
@@ -38,6 +39,7 @@ pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
     super::french_stats::SAME_AS_ENGLISH,
     super::french_widgets::SAME_AS_ENGLISH,
     super::french_notices::SAME_AS_ENGLISH,
+    super::french_output::SAME_AS_ENGLISH,
 ];
 
 /// The keys whose French text is the English one: names and words French
@@ -92,8 +94,12 @@ const TABLE: &[(Key, &str)] = &[
          sources. Le reste est en anglais.",
     ),
     (
-        Key::LanguageMemory,
-        "Votre choix est oublié à la fermeture d’Open Record.",
+        Key::LanguageSaved,
+        "Votre choix est enregistré et repris au prochain démarrage.",
+    ),
+    (
+        Key::LanguageNotSaved,
+        "Impossible d’enregistrer la langue\u{a0}: {reason}.",
     ),
     // Paramètres > Enregistrement.
     (Key::RecordingTitle, "Enregistrement"),

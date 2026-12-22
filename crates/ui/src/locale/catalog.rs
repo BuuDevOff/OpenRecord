@@ -63,8 +63,10 @@ keys! {
     LanguageSystemUnread = "settings.language.system_unread",
     /// What is translated so far.
     LanguageScope = "settings.language.scope",
-    /// The choice is kept in memory only.
-    LanguageMemory = "settings.language.memory",
+    /// The choice is saved and used again at the next start.
+    LanguageSaved = "settings.language.saved",
+    /// The choice could not be saved, for `{reason}`.
+    LanguageNotSaved = "settings.language.not_saved",
 
     /// The Recording page's title.
     RecordingTitle = "settings.recording.title",
@@ -395,10 +397,33 @@ keys! {
     StatusNoneFound = "settings.status.none_found",
     StatusOneFound = "settings.status.one_found",
     StatusManyFound = "settings.status.many_found",
-    StatusRepairAtStartup = "settings.status.repair_at_startup",
     StatusRepairCopy = "settings.status.repair_copy",
     StatusReserve = "settings.status.reserve",
     StatusRecoveryLater = "settings.status.recovery_later",
+    /// The Recovery page's section of the last look and Scan now.
+    RecoverySettingsScanSection = "settings.recovery.scan_section",
+    /// The button that looks for unfinished recordings now.
+    RecoverySettingsScanNow = "settings.recovery.scan_now",
+    /// Its accessible name.
+    RecoverySettingsScanNowName = "settings.recovery.scan_now_name",
+    /// Said before what Scan now found.
+    RecoverySettingsLookedNow = "settings.recovery.looked_now",
+    /// Scan now was refused, for `{reason}`.
+    RecoverySettingsScanRefused = "settings.recovery.scan_refused",
+    /// The switch of the look at startup.
+    RecoverySettingsAtStartup = "settings.recovery.at_startup",
+    /// Under the switch.
+    RecoverySettingsAtStartupHelp = "settings.recovery.at_startup_help",
+    /// The switch could not be saved, for `{reason}`.
+    RecoverySettingsNotSaved = "settings.recovery.not_saved",
+    /// The section of how recordings are kept safe.
+    RecoverySettingsKeptSafe = "settings.recovery.kept_safe",
+    /// A fact: where a repaired copy is written.
+    RecoverySettingsCopyPlace = "settings.recovery.copy_place",
+    /// A fact: nothing is removed on its own.
+    RecoverySettingsNothingRemoved = "settings.recovery.nothing_removed",
+    /// A fact: what happens to a dismissed recording.
+    RecoverySettingsDismissed = "settings.recovery.dismissed",
     // Settings > Audio.
     AudioOutputsRun = "settings.audio.outputs_run",
     AudioTracksCaption = "settings.audio.tracks_caption",
@@ -1619,6 +1644,82 @@ keys! {
     SystemNoticeSoftwareEncoding = "settings.system.notice.software_encoding",
     /// Notice: no translucent windows.
     SystemNoticeOpaqueWindows = "settings.system.notice.opaque_windows",
+    /// The Output page's video encoder section title (ADR-0245).
+    OutputEncoderSection = "settings.output.encoder.section",
+    /// Said when the build does not say which encoder records.
+    OutputEncoderUnknown = "settings.output.encoder.unknown",
+    /// Before the saved settings are read.
+    OutputEncoderReading = "settings.output.encoder.reading",
+    /// The encoder the settings are for, `{name}`.
+    OutputEncoderBackend = "settings.output.encoder.backend",
+    /// The rate control choice's title.
+    OutputEncoderRate = "settings.output.encoder.rate",
+    /// A constant bitrate.
+    OutputEncoderRateCbr = "settings.output.encoder.rate_cbr",
+    /// A variable bitrate.
+    OutputEncoderRateVbr = "settings.output.encoder.rate_vbr",
+    /// A constant quality.
+    OutputEncoderRateCq = "settings.output.encoder.rate_cq",
+    /// A constant quantization parameter.
+    OutputEncoderRateCqp = "settings.output.encoder.rate_cqp",
+    /// Under the rate control choice.
+    OutputEncoderRateHelp = "settings.output.encoder.rate_help",
+    /// The bitrate field.
+    OutputEncoderBitrate = "settings.output.encoder.bitrate",
+    /// Under the bitrate field.
+    OutputEncoderBitrateHelp = "settings.output.encoder.bitrate_help",
+    /// The peak field of a variable bitrate.
+    OutputEncoderPeak = "settings.output.encoder.peak",
+    /// Under the peak field.
+    OutputEncoderPeakHelp = "settings.output.encoder.peak_help",
+    /// Under the peak field when the encoder follows only the average.
+    OutputEncoderPeakNotHeld = "settings.output.encoder.peak_not_held",
+    /// The quality field.
+    OutputEncoderQuality = "settings.output.encoder.quality",
+    /// Under the quality field.
+    OutputEncoderQualityHelp = "settings.output.encoder.quality_help",
+    /// The keyframe interval field, in seconds.
+    OutputEncoderKeyframe = "settings.output.encoder.keyframe",
+    /// Under the keyframe interval field.
+    OutputEncoderKeyframeHelp = "settings.output.encoder.keyframe_help",
+    /// The B-frames field.
+    OutputEncoderBFrames = "settings.output.encoder.b_frames",
+    /// Under the B-frames field, `{max}`.
+    OutputEncoderBFramesHelp = "settings.output.encoder.b_frames_help",
+    /// Said when the encoder makes no B-frames.
+    OutputEncoderNoBFrames = "settings.output.encoder.no_b_frames",
+    /// The preset choice's title.
+    OutputEncoderPreset = "settings.output.encoder.preset",
+    /// The fastest preset.
+    OutputEncoderPresetFastest = "settings.output.encoder.preset_fastest",
+    /// A fast preset.
+    OutputEncoderPresetFast = "settings.output.encoder.preset_fast",
+    /// The balanced preset.
+    OutputEncoderPresetBalanced = "settings.output.encoder.preset_balanced",
+    /// A slower, better preset.
+    OutputEncoderPresetQuality = "settings.output.encoder.preset_quality",
+    /// The slowest, best preset.
+    OutputEncoderPresetBest = "settings.output.encoder.preset_best",
+    /// What the preset is on this encoder, `{parameters}`.
+    OutputEncoderPresetHelp = "settings.output.encoder.preset_help",
+    /// The low-latency switch.
+    OutputEncoderLowLatency = "settings.output.encoder.low_latency",
+    /// Under the low-latency switch.
+    OutputEncoderLowLatencyHelp = "settings.output.encoder.low_latency_help",
+    /// A field left empty.
+    OutputEncoderEmpty = "settings.output.encoder.empty",
+    /// A field that holds no whole number.
+    OutputEncoderNotANumber = "settings.output.encoder.not_a_number",
+    /// A number outside `{min}` to `{max}`.
+    OutputEncoderRange = "settings.output.encoder.range",
+    /// A rate control the encoder does not offer.
+    OutputEncoderNotOffered = "settings.output.encoder.not_offered",
+    /// A peak below the average.
+    OutputEncoderPeakBelow = "settings.output.encoder.peak_below",
+    /// After a save.
+    OutputEncoderSaved = "settings.output.encoder.saved",
+    /// A save that failed, `{reason}`.
+    OutputEncoderNotSaved = "settings.output.encoder.not_saved",
 }
 
 impl Key {
