@@ -11,8 +11,8 @@
 //! path.
 //!
 //! A split recording (ADR-0176) is handed to the inner launcher with its
-//! split; only its first file is remuxed, since the later parts' names
-//! are not known here.
+//! split, whose hook tells the wrapper of each later part: its first file,
+//! then each part it created, are remuxed in order by one job ([`parts`]).
 //!
 //! A recording chosen as classic MP4 or MOV is classic once stopped
 //! (ADR-0264) and is not remuxed.
@@ -40,9 +40,12 @@ use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedFile, RecordingChoice, RecordingContainer,
     RecordingLauncher, SplitRequest,
 };
-use openrecord_application::ports::remux::RemuxError;
-use openrecord_application::services::remux::{AutoRemux, RemuxFailure, RemuxService};
+use openrecord_application::services::remux::{AutoRemux, RemuxService};
 use tracing::{info, warn};
+
+use self::parts::{remux_each, Outcome, Parts};
+
+mod parts;
 
 /// Name of the thread of an automatic remux.
 pub const REMUX_THREAD: &str = "openrecord-auto-remux";
@@ -295,15 +298,17 @@ impl AutoRemuxLauncher {
     }
 
     /// `inner`, remuxed after its stop unless it is `finished` in place
-    /// as classic MP4 or MOV.
+    /// as classic MP4 or MOV, with the later `parts` of its split.
     fn wrap(
         &self,
         inner: Box<dyn LaunchedRecording>,
         finished: bool,
+        parts: Option<Parts>,
     ) -> Box<dyn LaunchedRecording> {
         Box::new(Remuxed {
             inner,
             finished,
+            parts,
             service: Arc::clone(&self.service),
             policy: Arc::clone(&self.policy),
             jobs: Arc::clone(&self.jobs),
@@ -319,7 +324,9 @@ impl RecordingLauncher for AutoRemuxLauncher {
     }
 
     fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        self.inner.launch(path).map(|run| self.wrap(run, false))
+        self.inner
+            .launch(path)
+            .map(|run| self.wrap(run, false, None))
     }
 
     fn launch_in(
@@ -329,7 +336,7 @@ impl RecordingLauncher for AutoRemuxLauncher {
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
         self.inner
             .launch_in(path, container)
-            .map(|run| self.wrap(run, container.finished_as().is_some()))
+            .map(|run| self.wrap(run, container.finished_as().is_some(), None))
     }
 
     fn splits(&self) -> bool {
@@ -342,9 +349,10 @@ impl RecordingLauncher for AutoRemuxLauncher {
         container: RecordingContainer,
         split: SplitRequest,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        let parts = Parts::default();
         self.inner
-            .launch_split(path, container, split)
-            .map(|run| self.wrap(run, container.finished_as().is_some()))
+            .launch_split(path, container, parts.watch(split))
+            .map(|run| self.wrap(run, container.finished_as().is_some(), Some(parts)))
     }
 
     fn launch_selected(
@@ -354,9 +362,15 @@ impl RecordingLauncher for AutoRemuxLauncher {
         split: Option<SplitRequest>,
         choice: &RecordingChoice,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        let parts = split.as_ref().map(|_| Parts::default());
+        let split = split.map(|split| {
+            parts
+                .as_ref()
+                .map_or(split.clone(), |parts| parts.watch(split))
+        });
         self.inner
             .launch_selected(path, container, split, choice)
-            .map(|run| self.wrap(run, container.finished_as().is_some()))
+            .map(|run| self.wrap(run, container.finished_as().is_some(), parts))
     }
 }
 
@@ -365,6 +379,8 @@ struct Remuxed {
     inner: Box<dyn LaunchedRecording>,
     /// Finished in place as classic MP4 or MOV at its stop.
     finished: bool,
+    /// The later parts of its split, if it splits.
+    parts: Option<Parts>,
     service: Arc<RemuxService>,
     policy: RemuxPolicy,
     jobs: Arc<RemuxJobs>,
@@ -401,6 +417,7 @@ impl LaunchedRecording for Remuxed {
         let Self {
             inner,
             finished,
+            parts,
             service,
             policy,
             jobs,
@@ -424,24 +441,16 @@ impl LaunchedRecording for Remuxed {
             info!("the app is closing: the recording is not remuxed");
             return Ok(file);
         };
-        let source = file.path.clone();
+        let mut files = vec![file.path.clone()];
+        files.extend(parts.map_or_default(|parts| parts.created()));
         let running = Arc::clone(&jobs);
         let spawned = std::thread::Builder::new()
             .name(REMUX_THREAD.into())
             .spawn(move || {
-                match service.after_recording(policy, &source, &cancel) {
-                    Ok(Some(remuxed)) => {
-                        info!(bytes = remuxed.bytes, "recording remuxed");
-                        running.remuxed.tell();
-                    }
-                    Ok(None) => {}
-                    Err(RemuxFailure::Remux(RemuxError::Cancelled)) => {
-                        info!("the remux was cancelled; nothing was left behind");
-                    }
-                    Err(error) => {
-                        warn!(%error, "the recording was not remuxed");
-                        running.failed.tell();
-                    }
+                match remux_each(&service, policy, &files, &cancel) {
+                    Outcome::Written => running.remuxed.tell(),
+                    Outcome::Failed => running.failed.tell(),
+                    Outcome::Nothing => {}
                 }
                 running.end(job);
             });
@@ -472,7 +481,7 @@ mod tests {
     use std::thread::JoinHandle;
 
     use openrecord_application::ports::muxing::Container;
-    use openrecord_application::ports::remux::{RemuxPlan, Remuxed as Done, Remuxer};
+    use openrecord_application::ports::remux::{RemuxError, RemuxPlan, Remuxed as Done, Remuxer};
     use openrecord_application::ports::volume_space::VolumeSpace;
     use openrecord_application::stand_ins::InMemoryVolumeSpace;
 

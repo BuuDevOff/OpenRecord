@@ -114,7 +114,15 @@ muxers only.
 - The Recording page says that Record does not split yet; that sentence
   goes once the launchers split.
 - The automatic conversion (ADR-0122), Show in folder and the library
-  see the first file only until they learn of the parts.
+  see the first file only until they learn of the parts. The automatic
+  conversion learns of them since cross-section round 12: its launcher
+  wrapper chains its own `before_part`, keeps each name no file had
+  when it was told (a name found taken is another file's), and after a
+  clean stop converts the first file, then each part the recording
+  created, in order, as one job that the exit cancels; one notice for
+  the recording (`recording::auto_remux::parts` tests in
+  `openrecord-desktop`, over a fake remuxer and real files). Not run on
+  real split recordings in the app.
 - Not run with NVENC, a real stream or in the app.
 
 ## Alternatives considered
