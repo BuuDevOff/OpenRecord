@@ -32,6 +32,9 @@ mod sampling;
 mod scenes;
 mod stage;
 mod stream_status;
+mod studio;
+#[cfg(test)]
+mod studio_tests;
 mod surfaces;
 mod transport;
 #[cfg(test)]
@@ -54,8 +57,8 @@ use openrecord_application::services::destinations::DestinationError;
 use openrecord_domain::ids::DestinationId;
 
 use self::actions::{
-    CloseDrawer, ToggleChat, ToggleMixer, TogglePerformance, TogglePreviewOnly, ToggleRecord,
-    KEY_CONTEXT,
+    CloseDrawer, StudioCanvas, StudioSwap, StudioTransition, ToggleChat, ToggleMixer,
+    TogglePerformance, TogglePreviewOnly, ToggleRecord, ToggleStudioMode, KEY_CONTEXT,
 };
 use self::camera_setup::CameraSetup;
 use self::channels::ChannelList;
@@ -68,6 +71,7 @@ use self::record::RecordState;
 use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
 use self::scenes::ScenesRail;
 use self::stage::PreviewStage;
+use self::studio::StudioBar;
 use self::surfaces::{Drawer, Surfaces};
 use self::transport::TransportFocus;
 use self::workspace::{StageHost, Workspace};
@@ -144,6 +148,8 @@ pub struct ProductionView {
     scenes: Entity<ScenesRail>,
     /// The preview stage in the centre.
     stage: Entity<PreviewStage>,
+    /// The studio mode row above the stage (TASK.md 5.7a).
+    studio: Entity<StudioBar>,
     /// The strips of the audio mixer (ADR-0074).
     mixer: Entity<MixerPanel>,
     /// The layout of the tab: splits, folded panels, the mixer's dock,
@@ -218,7 +224,8 @@ impl ProductionView {
         let scenes = cx.new(ScenesRail::new);
         let stage = cx.new(|cx| PreviewStage::new(scenes.clone(), cx));
         let mixer = cx.new(MixerPanel::new);
-        let stage_host = cx.new(|_| StageHost::new(stage.clone()));
+        let studio = cx.new(StudioBar::new);
+        let stage_host = cx.new(|_| StageHost::new(stage.clone(), studio.clone()));
         let workspace = Workspace::new(stage_host, cx);
         // A change that has not been saved yet is saved as the view goes
         // away and as the application quits.
@@ -237,6 +244,7 @@ impl ProductionView {
             surfaces: Surfaces::default(),
             scenes,
             stage,
+            studio,
             mixer,
             workspace,
             channels: ChannelList::default(),
@@ -699,6 +707,18 @@ impl Render for ProductionView {
                 if let Some(action) = view.record.shortcut_action() {
                     view.run_record(action, cx);
                 }
+            }))
+            .on_action(cx.listener(|view, _: &ToggleStudioMode, _, cx| {
+                view.studio.update(cx, StudioBar::toggle_mode);
+            }))
+            .on_action(cx.listener(|view, _: &StudioTransition, _, cx| {
+                view.studio.update(cx, StudioBar::transition);
+            }))
+            .on_action(cx.listener(|view, _: &StudioSwap, _, cx| {
+                view.studio.update(cx, StudioBar::swap);
+            }))
+            .on_action(cx.listener(|view, _: &StudioCanvas, _, cx| {
+                view.studio.update(cx, StudioBar::cycle_target);
             }))
             .on_action(cx.listener(Self::on_close_drawer))
             .on_mouse_down(
