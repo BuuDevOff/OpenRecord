@@ -304,8 +304,9 @@ fn redact_url(word: &str) -> Option<String> {
     let (scheme, rest) = word.split_once("://")?;
     // The scheme may be preceded by text such as `url=`.
     let scheme_start = scheme
-        .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')))
-        .map_or(0, |index| index + 1);
+        .char_indices()
+        .rfind(|(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')))
+        .map_or(0, |(index, c)| index + c.len_utf8());
     let (prefix, scheme) = scheme.split_at(scheme_start);
     if scheme.is_empty() || !scheme.starts_with(|c: char| c.is_ascii_alphabetic()) {
         return None;

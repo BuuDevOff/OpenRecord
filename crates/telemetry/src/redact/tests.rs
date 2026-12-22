@@ -132,3 +132,58 @@ fn text_without_anything_to_remove_is_unchanged() {
     assert_eq!(redact(""), "");
     assert_eq!(redact("é ü 日本"), "é ü 日本");
 }
+
+#[test]
+fn multibyte_text_around_every_separator_never_panics() {
+    // A panic inside the panic hook would abort the process: redaction
+    // must hold for any text.
+    let redactor = Redactor::new().with_value("Jäne").with_value("日本語");
+    let wide = ["é", "«", "日", "😀", "\u{301}"];
+    let separators = [
+        "://", "=", ":", "\"", "/", "\\", "@", "&", " ", "~/", "C:\\", "\\\\",
+    ];
+    for a in wide {
+        for b in wide {
+            for separator in separators {
+                for text in [
+                    format!("{a}{separator}{b}"),
+                    format!("{a}{a}{separator}"),
+                    format!("{separator}{b}{b}"),
+                    format!("x{a}{separator}{b}y{separator}{a}"),
+                    format!("key{separator}{a}{b} Bearer {b}"),
+                    format!("{a}https{separator}h{b}/p?q={a}"),
+                    format!("Jäne{separator}{a} 日本語{separator}{b}"),
+                ] {
+                    let _ = redactor.redact(&text);
+                }
+            }
+        }
+    }
+    assert_eq!(redact("«https://h/p»"), "«https://h/<redacted>");
+}
+
+#[test]
+fn random_text_of_tricky_characters_never_panics() {
+    let alphabet: Vec<char> = "aZ09_-.:/\\\"'=&@?#~ \n\t<>()[]{},;éß日😀\u{301}«»Cc"
+        .chars()
+        .collect();
+    let redactor = Redactor::new()
+        .with_value("C:\\Users\\Zé")
+        .with_value("aZé");
+    // A fixed linear congruential sequence: the same texts on every run.
+    let mut state: u64 = 0x2545_F491_4F6C_DD1D;
+    for _ in 0..20_000 {
+        let mut text = String::new();
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        let len = (state >> 58) as usize;
+        for _ in 0..len {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            text.push(alphabet[(state >> 33) as usize % alphabet.len()]);
+        }
+        let _ = redactor.redact(&text);
+    }
+}
