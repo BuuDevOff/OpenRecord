@@ -9,6 +9,8 @@
     build      Builds the app, the harness and its streaming part (release).
     harness    Runs every harness scenario, those on the hardware GPU and
                NVENC included, three times, and checks the budgets.
+    clip       Makes the clip both applications capture: 30 s of motion at
+               1080p60, made by ffmpeg from a formula.
     obs-setup  Unpacks the pinned OBS Studio beside the results, portable,
                with one profile per scenario. Your installed OBS and its
                settings are not touched.
@@ -27,6 +29,7 @@
 .EXAMPLE
   tools\bench\owner-run.ps1 build
   tools\bench\owner-run.ps1 harness
+  tools\bench\owner-run.ps1 clip
   tools\bench\owner-run.ps1 obs-setup -ObsZip $HOME\Downloads\OBS-Studio-33.0.3-Windows-x64.zip
   tools\bench\owner-run.ps1 app -Scenario S-02 -Run 1
   tools\bench\owner-run.ps1 obs -Scenario S-02 -Run 1
@@ -35,7 +38,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('build', 'harness', 'obs-setup', 'app', 'obs', 'report', 'quality')]
+    [ValidateSet('build', 'harness', 'clip', 'obs-setup', 'app', 'obs', 'report', 'quality')]
     [string]$Step,
 
     [ValidateSet('S-00', 'S-01', 'S-02', 'S-03', 'S-04', 'S-05', 'S-06', 'S-07', 'S-10')]
@@ -114,7 +117,7 @@ function Measure-Application([string]$Application, [scriptblock]$Start, [scriptb
     New-Item -ItemType Directory -Force $runs | Out-Null
     Write-Host "$Scenario, $Application, run $Run"
     Write-Host "  Canvas and output $($settings.Size), 60 fps, NVENC H.264 P4, low latency, CBR $($settings.Kbps) kb/s, 2 s keyframes, no B-frames, fragmented MP4."
-    Write-Host '  Source: display capture of the 60 fps clip, full screen, looping.'
+    Write-Host '  Source: display capture of the clip of the step ''clip'', full screen, looping.'
     $receivers = @()
     if ($settings.Streams) { $receivers = @(Start-Receivers $settings.Streams) }
     $process = & $Start
@@ -158,6 +161,19 @@ switch ($Step) {
             Invoke-Bench @('check', $results)
         }
         finally { Pop-Location }
+    }
+
+    'clip' {
+        New-Item -ItemType Directory -Force $Out | Out-Null
+        $file = Join-Path $Out 'motion-1080p60.mkv'
+        # A zoom into the Mandelbrot set and back out, so that it loops
+        # without a cut; close to lossless, and light enough to play.
+        Invoke-Checked ffmpeg @('-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
+            'mandelbrot=size=1920x1080:rate=60:start_scale=0.3:end_scale=0.0008:end_pts=900:inner=mincol',
+            '-vf', 'trim=end_frame=900,format=yuv420p,split[a][b];[b]reverse[c];[a][c]concat',
+            '-c:v', 'libx264', '-preset', 'fast', '-crf', '12', $file)
+        Write-Host "SHA-256 $((Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant()): keep it with the results."
+        Write-Host "Play it on the display you capture:  ffplay -hide_banner -an -fs -loop 0 `"$file`""
     }
 
     'obs-setup' {
@@ -208,7 +224,7 @@ switch ($Step) {
             '-vf', 'scale=1920:1080:flags=lanczos,fps=60,format=yuv420p', '-f', 'yuv4mpegpipe', $raw)
         Invoke-Bench @('quality-matrix', '--reference', $raw, '--kbps', '6000,12000', '--out', $folder,
             '--encoders', 'nvenc-h264,nvenc-hevc,rav1e,x264')
-        # Three gigabytes of raw frames.
+        # Two gigabytes of raw frames.
         Remove-Item -LiteralPath $raw
     }
 }

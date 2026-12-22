@@ -55,14 +55,15 @@ power.
 |---|---|---|---|
 | 1. Build | `tools\bench\owner-run.ps1 build` | – | 10 to 30 min |
 | 2. Every harness scenario, NVENC included, and the budgets | `tools\bench\owner-run.ps1 harness` | – | about 80 min |
-| 3. Unpack OBS, once | download the archive named above, then `tools\bench\owner-run.ps1 obs-setup -ObsZip <the archive>`; open it once, cancel its assistant, add a Display Capture | 3 min | – |
-| 4. One run of Open Record | `tools\bench\owner-run.ps1 app -Scenario S-02 -Run 1` | 1 min | 5.5 min |
-| 5. The same run of OBS | `tools\bench\owner-run.ps1 obs -Scenario S-02 -Run 1` | 1 min | 5.5 min |
-| 6. Runs 2 and 3 of each, alternated | the same with `-Run 2`, then `-Run 3` | 4 min | 22 min |
-| 7. The table | `tools\bench\owner-run.ps1 report` | – | seconds |
-| 8. Quality of NVENC on your own clip | `tools\bench\owner-run.ps1 quality -Clip <a video>` | – | about 20 min |
+| 3. Make the clip both applications capture, once | `tools\bench\owner-run.ps1 clip`; it prints how to play it, looping, on the display you capture | 1 min | 1 to 3 min |
+| 4. Unpack OBS, once | download the archive named above, then `tools\bench\owner-run.ps1 obs-setup -ObsZip <the archive>`; open it once, cancel its assistant, add a Display Capture | 3 min | – |
+| 5. One run of Open Record | `tools\bench\owner-run.ps1 app -Scenario S-02 -Run 1` | 1 min | 5.5 min |
+| 6. The same run of OBS | `tools\bench\owner-run.ps1 obs -Scenario S-02 -Run 1` | 1 min | 5.5 min |
+| 7. Runs 2 and 3 of each, alternated | the same with `-Run 2`, then `-Run 3` | 4 min | 22 min |
+| 8. The table | `tools\bench\owner-run.ps1 report` | – | seconds |
+| 9. Quality of NVENC on your own clip | `tools\bench\owner-run.ps1 quality -Clip <a video>` | – | about 20 min |
 
-Steps 4 to 7 for `S-02` are the first useful comparison: about 40
+Steps 5 to 8 for `S-02` are the first useful comparison: about 40
 minutes. The other scenarios are `S-00`, `S-01`, `S-03` to `S-07` and
 `S-10`; the script says what to set and what to press for each, and opens
 the loopback receivers of the streaming ones. Open Record starts with
@@ -100,8 +101,12 @@ recording scenarios: 12000 kb/s at 1920×1080, 24000 kb/s at 2560×1440,
 `OPENRECORD_BENCH_KBPS` for Open Record's own tests); 6000 kb/s per
 destination for streaming.
 
-**The source.** A 60 fps clip of real content playing full screen,
-looping, on a 60 Hz display, captured by display capture in both. The
+**The source.** The clip of the step `clip`, playing full screen and
+looping on a 60 Hz display, captured by display capture in both: 30 s of a
+zoom into the Mandelbrot set and back, 1920×1080 at 60 fps, close to
+lossless, made by ffmpeg from a formula, so it can be made again anywhere;
+its SHA-256 is noted with the results. A clip of real content
+may be measured beside it, never instead. The
 synthetic sources of the harness are Open Record's regression measure
 only: OBS cannot play them.
 
@@ -650,7 +655,7 @@ What this says and does not: at this speed setting rav1e is worth
 its place for screens and low bitrates, and a little behind x264 on hard
 motion from 3 Mb/s up. rav1e missed the bitrate by up to 24 % on these
 3 s clips. Two synthetic clips are not a verdict: real footage, NVENC
-against OBS's NVENC, and the owner's eye come with step 8 of
+against OBS's NVENC, and the owner's eye come with step 9 of
 [the owner's runs](#the-owners-runs-adr-0326). How many frames a second
 either encoder manages is not measured here.
 
