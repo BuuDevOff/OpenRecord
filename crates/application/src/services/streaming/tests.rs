@@ -1462,3 +1462,188 @@ fn retries_never_pile_up_worker_handles() {
         }
     );
 }
+
+// ----- audio per destination ----------------------------------------------------
+
+/// The mock, with transports that carry two audio tracks; it keeps the
+/// layout of every connection.
+#[derive(Debug, Default)]
+struct TwoTracks {
+    mock: Arc<Mock>,
+    layouts: Mutex<HashMap<u64, Vec<StreamLayout>>>,
+}
+
+impl PublishTransport for TwoTracks {
+    fn capabilities(&self, protocol: Protocol) -> Option<TransportCaps> {
+        self.mock.capabilities(protocol).map(|caps| TransportCaps {
+            max_audio_tracks: 2,
+            ..caps
+        })
+    }
+
+    fn connect(
+        &self,
+        target: &PublishTarget,
+        layout: &StreamLayout,
+        abort: &AbortSignal,
+    ) -> Result<Box<dyn PublishConnection>, PublishError> {
+        self.layouts
+            .lock()
+            .unwrap()
+            .entry(target.destination.get())
+            .or_default()
+            .push(layout.clone());
+        self.mock.connect(target, layout, abort)
+    }
+}
+
+/// Three stream audio tracks told apart by their bitrates: 160 the
+/// streaming mix, 96 destination 1's own mix, 128 the VOD track.
+fn three_tracks() -> StreamLayout {
+    let mut stream = layout(VideoCodec::H264);
+    for bitrate in [96, 128] {
+        let mut track = stream.audio[0].clone();
+        track.bitrate_kbps = bitrate;
+        stream.audio.push(track);
+    }
+    stream
+}
+
+/// Destination 1 publishes its own mix and the VOD track; the others the
+/// streaming mix and the VOD track.
+fn per_destination() -> AudioSelection {
+    AudioSelection {
+        default: Some(vec![0, 2]),
+        destinations: vec![(DestinationId::from_raw(1), vec![1, 2])],
+    }
+}
+
+/// A keyframe, then one packet of each stream audio track `k` at `k` ms,
+/// so what a destination sent tells which track it was.
+fn push_every_track(session: &StreamSession) {
+    session.push(frame(0, true));
+    for track in 0..3_u8 {
+        let mut packet = sound(i64::from(track));
+        packet.track = Track::Audio(track);
+        session.push(packet);
+    }
+}
+
+#[test]
+fn each_destination_publishes_its_own_audio_tracks() {
+    let transport = Arc::new(TwoTracks::default());
+    let service = StreamingService::new(
+        Arc::clone(&transport) as Arc<dyn PublishTransport>,
+        config(),
+    )
+    .with_jitter(Arc::new(FixedJitter(0)));
+    let updates = service.subscribe();
+    let session = service
+        .start_routed(
+            vec![rtmp(1), rtmp(2)],
+            three_tracks(),
+            &per_destination(),
+            ACCEPT_ALL,
+        )
+        .unwrap();
+    all_until(&updates, &[1, 2], is_live);
+    push_every_track(&session);
+    let report = session.stop();
+
+    let bitrates = |destination: u64| -> Vec<Vec<u32>> {
+        transport.layouts.lock().unwrap()[&destination]
+            .iter()
+            .map(|layout| layout.audio.iter().map(|t| t.bitrate_kbps).collect())
+            .collect()
+    };
+    assert_eq!(bitrates(1), [vec![96, 128]]);
+    assert_eq!(bitrates(2), [vec![160, 128]]);
+    // (connection, track, dts in ms, keyframe): each destination's own
+    // mix is its audio track 0 and the VOD track its track 1.
+    assert_eq!(
+        transport.mock.sent(1),
+        [
+            (1, Track::Video, 0, true),
+            (1, Track::Audio(0), 1, true),
+            (1, Track::Audio(1), 2, true),
+        ]
+    );
+    assert_eq!(
+        transport.mock.sent(2),
+        [
+            (1, Track::Video, 0, true),
+            (1, Track::Audio(0), 0, true),
+            (1, Track::Audio(1), 2, true),
+        ]
+    );
+    for destination in [1, 2] {
+        let counters = status_of(&report, destination).counters;
+        assert_eq!(counters.audio_packets_sent, 2);
+        assert_eq!(counters.rejected, 0);
+    }
+}
+
+#[test]
+fn a_transport_with_one_audio_track_publishes_only_the_destination_mix() {
+    let mock = Arc::new(Mock::default());
+    let service = service(&mock, config(), 0);
+    let updates = service.subscribe();
+    let session = service
+        .start_routed(
+            vec![rtmp(1), rtmp(2)],
+            three_tracks(),
+            &per_destination(),
+            ACCEPT_ALL,
+        )
+        .unwrap();
+    all_until(&updates, &[1, 2], is_live);
+    push_every_track(&session);
+    session.stop();
+    // No VOD track over a transport that carries one audio track.
+    assert_eq!(
+        mock.sent(1),
+        [(1, Track::Video, 0, true), (1, Track::Audio(0), 1, true)]
+    );
+    assert_eq!(
+        mock.sent(2),
+        [(1, Track::Video, 0, true), (1, Track::Audio(0), 0, true)]
+    );
+}
+
+#[test]
+fn a_selection_of_a_missing_track_is_refused_before_anything_runs() {
+    let mock = Arc::new(Mock::default());
+    let service = service(&mock, config(), 0);
+    let selection = AudioSelection {
+        default: None,
+        destinations: vec![(DestinationId::from_raw(2), vec![0, 3])],
+    };
+    assert!(matches!(
+        service.start_routed(vec![rtmp(1), rtmp(2)], three_tracks(), &selection, ACCEPT_ALL),
+        Err(StreamingError::InvalidAudioSelection(SelectionProblem {
+            destination: Some(id),
+            track: 3,
+        })) if id.get() == 2
+    ));
+    assert!(!service.is_streaming());
+    assert_eq!(mock.connects(1) + mock.connects(2), 0);
+
+    // Without a selection every destination publishes the whole layout,
+    // as `start` does.
+    let updates = service.subscribe();
+    let session = service
+        .start_routed(
+            vec![rtmp(1)],
+            three_tracks(),
+            &AudioSelection::all(),
+            ACCEPT_ALL,
+        )
+        .unwrap();
+    statuses_until(&updates, 1, is_live);
+    push_every_track(&session);
+    session.stop();
+    assert_eq!(
+        mock.sent(1),
+        [(1, Track::Video, 0, true), (1, Track::Audio(0), 0, true)]
+    );
+}

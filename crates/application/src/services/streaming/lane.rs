@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use openrecord_domain::ids::DestinationId;
 
+use super::audio::route;
 use super::queue::{PacketQueue, Pushed};
 use crate::ports::streaming::{DestinationStatus, LinkStatus, OutputCounters, StreamPacket};
 
@@ -65,6 +66,9 @@ pub(crate) enum Next {
 /// variable the worker waits on.
 pub(crate) struct Lane {
     destination: DestinationId,
+    /// Where each of the stream's audio tracks goes in this lane's layout
+    /// (see [`route`]); empty when every track keeps its index.
+    audio_map: Box<[Option<u8>]>,
     queue: Mutex<PacketQueue>,
     ready: Condvar,
     link: Mutex<LinkInfo>,
@@ -82,6 +86,7 @@ impl Lane {
     pub(crate) fn new(destination: DestinationId, queue: PacketQueue, status: LinkStatus) -> Self {
         Self {
             destination,
+            audio_map: Box::new([]),
             queue: Mutex::new(queue),
             ready: Condvar::new(),
             link: Mutex::new(LinkInfo {
@@ -95,12 +100,23 @@ impl Lane {
         }
     }
 
+    /// The lane, publishing the stream's audio track `i` as its own
+    /// track `map[i]` and leaving out a track mapped to `None`.
+    pub(crate) fn with_audio_map(mut self, map: Box<[Option<u8>]>) -> Self {
+        self.audio_map = map;
+        self
+    }
+
     pub(crate) fn destination(&self) -> DestinationId {
         self.destination
     }
 
-    /// Offer a packet to the queue. Never waits on the worker.
+    /// Offer a packet to the queue, renumbered for this lane's audio
+    /// tracks. Never waits on the worker.
     pub(crate) fn push(&self, packet: StreamPacket) -> Pushed {
+        let Some(packet) = route(&self.audio_map, packet) else {
+            return Pushed::Ignored;
+        };
         let outcome = lock(&self.queue).push(packet);
         if outcome == Pushed::Queued {
             self.ready.notify_one();
