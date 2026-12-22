@@ -14,10 +14,12 @@
 //!   R'G'B' at the same luma. A pixel tinted away from the key is left
 //!   alone.
 
+use std::sync::Arc;
+
 use openrecord_application::ports::compositor::CompositorError;
 use openrecord_media_core::VideoFrame;
 
-use super::{check_range, map_frame, quantize, unit, LUMA_WEIGHTS};
+use super::{check_range, quantize, unit, Work, LUMA_WEIGHTS};
 
 /// User parameters of a chroma key.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -161,8 +163,17 @@ pub fn key_pixel(rgba: [f32; 4], k: &ChromaKeyConstants) -> [f32; 4] {
 
 /// `source` (a CPU BGRA8 or RGBA8 frame) keyed on the CPU.
 pub fn chroma_key(key: &ChromaKey, source: &VideoFrame) -> Result<VideoFrame, CompositorError> {
+    key_pass(key, Work::Source(source), None)
+}
+
+/// `work` keyed, written as [`Work::map`] writes.
+pub(crate) fn key_pass(
+    key: &ChromaKey,
+    work: Work<'_>,
+    spare: Option<Arc<[u8]>>,
+) -> Result<VideoFrame, CompositorError> {
     let constants = key.constants()?;
-    map_frame(source, |_, _, [r, g, b, a]| {
+    work.map(spare, |_, _, [r, g, b, a]| {
         key_pixel([unit(r), unit(g), unit(b), unit(a)], &constants).map(quantize)
     })
 }

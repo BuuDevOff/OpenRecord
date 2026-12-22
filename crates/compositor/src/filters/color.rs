@@ -13,10 +13,12 @@
 //! once in `f64` and rounded to `f32`. The identity correction gives the
 //! identity matrix exactly, so it returns the source codes unchanged.
 
+use std::sync::Arc;
+
 use openrecord_application::ports::compositor::CompositorError;
 use openrecord_media_core::VideoFrame;
 
-use super::{check_range, map_frame, quantize, unit, LUMA_WEIGHTS};
+use super::{check_range, quantize, unit, Work, LUMA_WEIGHTS};
 
 /// User parameters of a color correction. [`Default`] changes nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -128,17 +130,25 @@ fn color_matrix(saturation: f32, degrees: f32) -> [[f32; 3]; 3] {
 /// quantization: as `channel` and `main` in filter_color.hlsl.
 #[must_use]
 pub fn correct_color(color: [f32; 3], constants: &ColorConstants) -> [f32; 3] {
-    let c = color.map(|mut v| {
-        if constants.apply_gamma {
-            v = if v > 0.0 {
-                (v.log2() * constants.inverse_gamma).exp2()
-            } else {
-                0.0
-            };
-        }
-        v = (v - 0.5) * constants.contrast + 0.5;
-        v + constants.brightness
-    });
+    mix(color.map(|v| tone(v, constants)), constants)
+}
+
+/// One channel through gamma, contrast and brightness: `channel` in
+/// filter_color.hlsl.
+fn tone(mut v: f32, constants: &ColorConstants) -> f32 {
+    if constants.apply_gamma {
+        v = if v > 0.0 {
+            (v.log2() * constants.inverse_gamma).exp2()
+        } else {
+            0.0
+        };
+    }
+    v = (v - 0.5) * constants.contrast + 0.5;
+    v + constants.brightness
+}
+
+/// Toned channels through the saturation and hue matrix.
+fn mix(c: [f32; 3], constants: &ColorConstants) -> [f32; 3] {
     let m = &constants.matrix;
     std::array::from_fn(|row| m[row][0] * c[0] + m[row][1] * c[1] + m[row][2] * c[2])
 }
@@ -148,9 +158,30 @@ pub fn color_correct(
     correction: &ColorCorrection,
     source: &VideoFrame,
 ) -> Result<VideoFrame, CompositorError> {
+    color_pass(correction, Work::Source(source), None)
+}
+
+/// `work` color-corrected, written as [`Work::map`] writes. A channel's
+/// tone depends on its code alone, so the 256 tones are computed once,
+/// with the same operations as [`correct_color`], and looked up: the
+/// same bytes without a power curve per pixel.
+pub(crate) fn color_pass(
+    correction: &ColorCorrection,
+    work: Work<'_>,
+    spare: Option<Arc<[u8]>>,
+) -> Result<VideoFrame, CompositorError> {
     let constants = correction.constants()?;
-    map_frame(source, |_, _, [r, g, b, a]| {
-        let [r, g, b] = correct_color([unit(r), unit(g), unit(b)], &constants).map(quantize);
+    let mut tones = [0.0_f32; 256];
+    for (code, value) in (0..=u8::MAX).zip(&mut tones) {
+        *value = tone(unit(code), &constants);
+    }
+    work.map(spare, |_, _, [r, g, b, a]| {
+        let channels = [
+            tones[usize::from(r)],
+            tones[usize::from(g)],
+            tones[usize::from(b)],
+        ];
+        let [r, g, b] = mix(channels, &constants).map(quantize);
         [r, g, b, a]
     })
 }

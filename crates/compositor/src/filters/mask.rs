@@ -8,10 +8,12 @@
 //! times its alpha; inverted, it is `1 − m`. The source's alpha is
 //! multiplied by `m`; its color codes are kept exactly.
 
+use std::sync::Arc;
+
 use openrecord_application::ports::compositor::CompositorError;
 use openrecord_media_core::VideoFrame;
 
-use super::{map_frame, quantize, straight, unit, LUMA_WEIGHTS};
+use super::{quantize, straight, unit, Work, LUMA_WEIGHTS};
 use crate::cpu_scene::RgbaImage;
 
 /// Which part of the mask image is the mask.
@@ -112,16 +114,54 @@ pub fn image_mask(
     source: &VideoFrame,
     mask: &VideoFrame,
 ) -> Result<VideoFrame, CompositorError> {
+    mask_pass(*params, Work::Source(source), mask, None)
+}
+
+/// `work` masked by `mask`, written as [`Work::map`] writes. The mask
+/// column of every source column is found once per frame and the mask
+/// values once per mask row, as [`mask_texel`] and [`mask_value`] give
+/// them.
+pub(crate) fn mask_pass(
+    params: ImageMask,
+    work: Work<'_>,
+    mask: &VideoFrame,
+    spare: Option<Arc<[u8]>>,
+) -> Result<VideoFrame, CompositorError> {
     let mask = RgbaImage::of(mask)?;
-    let source_image = RgbaImage::of(source)?;
+    let source_image = RgbaImage::of(work.frame())?;
     let constants = params.constants(
         (source_image.width, source_image.height),
         (mask.width, mask.height),
     )?;
-    map_frame(source, |x, y, [r, g, b, a]| {
-        let (mx, my) = mask_texel(x, y, &constants);
-        let m = mask_value(straight(&mask, mx, my).map(unit), &constants);
-        [r, g, b, quantize(unit(a) * m)]
+    // The mask column under each source column, in order, so the same
+    // column comes in a run; each distinct one is read once per mask row.
+    let columns: Vec<u32> = (0..source_image.width)
+        .map(|x| mask_texel(x, 0, &constants).0)
+        .collect();
+    let mut distinct = columns.clone();
+    distinct.dedup();
+    let mut read = vec![0.0_f32; distinct.len()];
+    let mut values = vec![0.0_f32; columns.len()];
+    // The source row and the mask row the values are for.
+    let mut rows: Option<(u32, u32)> = None;
+    work.map(spare, |x, y, [r, g, b, a]| {
+        if rows.is_none_or(|(row, _)| row != y) {
+            let (_, my) = mask_texel(0, y, &constants);
+            if rows.is_none_or(|(_, mask_row)| mask_row != my) {
+                for (value, mx) in read.iter_mut().zip(&distinct) {
+                    *value = mask_value(straight(&mask, *mx, my).map(unit), &constants);
+                }
+                let mut next = read.iter().zip(&distinct).peekable();
+                for (value, column) in values.iter_mut().zip(&columns) {
+                    while next.peek().is_some_and(|(_, mx)| *mx != column) {
+                        next.next();
+                    }
+                    *value = *next.peek().expect("every column is among the distinct").0;
+                }
+            }
+            rows = Some((y, my));
+        }
+        [r, g, b, quantize(unit(a) * values[x as usize])]
     })
 }
 

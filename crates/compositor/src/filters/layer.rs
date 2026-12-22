@@ -10,12 +10,15 @@
 //! so blend modes, transforms and transitions apply to filtered sources
 //! unchanged.
 
+use std::sync::Arc;
+
 use openrecord_application::ports::compositor::{CompositorError, LayerFilter, Scene};
 use openrecord_media_core::VideoFrame;
 
-use super::{
-    chroma_key, color_correct, image_mask, ChromaKey, ColorCorrection, ImageMask, MaskChannel,
-};
+use super::chroma_key::key_pass;
+use super::color::color_pass;
+use super::mask::mask_pass;
+use super::{ChromaKey, ColorCorrection, ImageMask, MaskChannel, Work};
 
 impl From<openrecord_domain::scene::ColorCorrection> for ColorCorrection {
     fn from(value: openrecord_domain::scene::ColorCorrection) -> Self {
@@ -69,19 +72,52 @@ pub fn apply_layer_filter(
     source: &VideoFrame,
     sources: &[VideoFrame],
 ) -> Result<VideoFrame, CompositorError> {
+    apply_work(filter, Work::Source(source), sources, None)
+}
+
+/// `work` through `filter`, written as [`Work::map`] writes.
+fn apply_work(
+    filter: &LayerFilter,
+    work: Work<'_>,
+    sources: &[VideoFrame],
+    spare: Option<Arc<[u8]>>,
+) -> Result<VideoFrame, CompositorError> {
     match *filter {
-        LayerFilter::ColorCorrection(correction) => color_correct(&correction.into(), source),
-        LayerFilter::ChromaKey(key) => chroma_key(&key.into(), source),
+        LayerFilter::ColorCorrection(correction) => color_pass(&correction.into(), work, spare),
+        LayerFilter::ChromaKey(key) => key_pass(&key.into(), work, spare),
         LayerFilter::ImageMask {
             mask,
             channel,
             invert,
-        } => image_mask(
-            &image_mask_params(channel, invert),
-            source,
+        } => mask_pass(
+            image_mask_params(channel, invert),
+            work,
             mask_image(sources, mask)?,
+            spare,
         ),
     }
+}
+
+/// `source` through every filter of `chain` in turn, the bytes
+/// [`apply_layer_filter`] gives filter after filter; image masks read
+/// `sources`. The first filter writes into `spare` when it fits and
+/// nothing else holds it, else into a new buffer; the others overwrite
+/// that buffer, which nothing else holds yet. An empty chain returns
+/// `source`.
+pub(crate) fn apply_chain(
+    chain: &[LayerFilter],
+    source: &VideoFrame,
+    sources: &[VideoFrame],
+    mut spare: Option<Arc<[u8]>>,
+) -> Result<VideoFrame, CompositorError> {
+    let mut work = Work::Source(source);
+    for filter in chain {
+        work = Work::Owned(apply_work(filter, work, sources, spare.take())?);
+    }
+    Ok(match work {
+        Work::Source(frame) => frame.clone(),
+        Work::Owned(frame) => frame,
+    })
 }
 
 /// Source `index` of `sources`, as the image of a mask.
@@ -110,19 +146,44 @@ pub fn filter_scene(
     sources: &[VideoFrame],
 ) -> Result<(Scene, Vec<VideoFrame>), CompositorError> {
     let mut sources = sources.to_vec();
-    let scene = filter_scene_with(scene, filters, &mut sources, apply_layer_filter)?;
+    let scene = filter_scene_chains(scene, filters, &mut sources, |chain, frame, originals| {
+        apply_chain(chain, frame, originals, None)
+    })?;
     Ok((scene, sources))
 }
 
 /// [`filter_scene`] with `apply` running each filter, given the frame so
 /// far and the sources the call started with; filtered copies are pushed
 /// onto `sources`.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn filter_scene_with(
     scene: &Scene,
     filters: &[Vec<LayerFilter>],
     sources: &mut Vec<VideoFrame>,
     mut apply: impl FnMut(
         &LayerFilter,
+        &VideoFrame,
+        &[VideoFrame],
+    ) -> Result<VideoFrame, CompositorError>,
+) -> Result<Scene, CompositorError> {
+    filter_scene_chains(scene, filters, sources, |chain, source, originals| {
+        let mut frame = source.clone();
+        for filter in chain {
+            frame = apply(filter, &frame, originals)?;
+        }
+        Ok(frame)
+    })
+}
+
+/// [`filter_scene`] with `apply` running each non-empty chain on a
+/// layer's source, given the sources the call started with; filtered
+/// copies are pushed onto `sources`. Errors are given their layer.
+pub(crate) fn filter_scene_chains(
+    scene: &Scene,
+    filters: &[Vec<LayerFilter>],
+    sources: &mut Vec<VideoFrame>,
+    mut apply: impl FnMut(
+        &[LayerFilter],
         &VideoFrame,
         &[VideoFrame],
     ) -> Result<VideoFrame, CompositorError>,
@@ -153,15 +214,12 @@ pub(crate) fn filter_scene_with(
         }
         let invalid =
             |reason: String| CompositorError::Unsupported(format!("layer {index}: {reason}"));
-        let mut frame = sources
+        let source = sources
             .get(layer.source)
             .filter(|_| layer.source < originals)
-            .ok_or_else(|| invalid(format!("source {} of {originals}", layer.source)))?
-            .clone();
-        for filter in chain {
-            frame = apply(filter, &frame, &sources[..originals])
-                .map_err(|error| prefixed(index, error))?;
-        }
+            .ok_or_else(|| invalid(format!("source {} of {originals}", layer.source)))?;
+        let frame =
+            apply(chain, source, &sources[..originals]).map_err(|error| prefixed(index, error))?;
         done.push((layer.source, index, sources.len()));
         layer.source = sources.len();
         sources.push(frame);
@@ -192,6 +250,7 @@ mod tests {
     use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
 
     use super::super::test_support::{frame, hash};
+    use super::super::{chroma_key, color_correct, image_mask};
     use super::*;
     use crate::{CpuSceneCompositor, LayerBlend, TransitionKind};
 
