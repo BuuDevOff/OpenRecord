@@ -246,3 +246,25 @@ fn fuzz_the_scan_repair_and_validation_of_multitrack_mp4() {
 fn fuzz_the_scan_repair_and_validation_of_matroska() {
     check_files("matroska files", "r.mkv", matroska());
 }
+
+/// The first track run of a recording set to announce 2^32 - 1 samples
+/// without per-sample fields (the input that made the muxing crate's
+/// remux planner allocate gigabytes): the scan, repair and validation
+/// must refuse or read it without holding more than 16 MiB.
+#[test]
+fn a_track_run_announcing_2_32_samples_is_bounded_in_recovery() {
+    let recording = record("r.mp4", 45, 15, End::Cancelled);
+    let mut media = recording.media;
+    let trun = media
+        .windows(4)
+        .position(|window| window == b"trun")
+        .unwrap();
+    media[trun + 4..trun + 8].fill(0);
+    media[trun + 8..trun + 12].copy_from_slice(&u32::MAX.to_be_bytes());
+    let dir = fresh_dir("lying-track-run");
+    fs::write(dir.join("r.mp4"), &media).unwrap();
+    fs::write(dir.join("r.mp4.orjournal"), &recording.journal).unwrap();
+    alloc::bounded("recovery of a lying track run", 16 << 20, || {
+        scan_repair_validate(&dir);
+    });
+}

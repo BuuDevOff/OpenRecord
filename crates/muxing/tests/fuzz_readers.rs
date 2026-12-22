@@ -274,3 +274,23 @@ fn a_lying_mp4_box_size_is_refused_without_allocating_it() {
         assert!(plan_defragment(&mut Cursor::new(&input)).is_err());
     });
 }
+
+/// The first track run of a recording set to announce 2^32 - 1 samples
+/// without per-sample fields (the input that made the remux planner
+/// allocate gigabytes): every fragmented MP4 reader must refuse it or
+/// read it without holding more than for the file itself.
+#[test]
+fn a_track_run_announcing_2_32_samples_is_bounded_in_every_reader() {
+    for mut file in fragmented() {
+        let trun = file
+            .windows(4)
+            .position(|window| window == b"trun")
+            .unwrap();
+        file[trun + 4..trun + 8].fill(0);
+        file[trun + 8..trun + 12].copy_from_slice(&u32::MAX.to_be_bytes());
+        alloc::bounded("lying track run", cap(file.len()), || {
+            let _ = scan_fragmented_mp4(&file);
+            assert!(plan_defragment(&mut Cursor::new(&file)).is_err());
+        });
+    }
+}
