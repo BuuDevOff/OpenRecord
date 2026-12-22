@@ -386,6 +386,117 @@ Rules:
   and HEVC through NVENC, AV1 through rav1e (custom servers only over
   RTMP today).
 
+### 5.1 Output timeline and splice rules as built (17.4a, 17.4b)
+
+Code: `crates/application/src/services/delay_timeline` (ADR-0213,
+proposed). Pure application code over an abstract packet description,
+so it does not depend on how the store lays out its records. Nothing
+here is wired to the store, the scheduler or a lane yet (17.4c).
+
+**The timeline.** `OutputTimeline` serves one cursor and one
+connection. It is made from a `TimelineLayout`: the epoch whose
+sequence headers the connection sent, the video track's time base and
+frame rate, and each audio track's time base and sample rate. The
+cursor starts each segment with `splice(keyframe)` and feeds the
+segment's packets to `map(packet)`, which answers `Send` with the
+output PTS and DTS, `Skip` (`BeforeSplice` or `Overlap`), or an error.
+
+- Every packet of a segment moves by one exact shift, on every track,
+  so PTS − DTS and the stored A/V alignment are kept.
+- The shift is a whole number of video frames, recomputed at each
+  splice from exact values in one common unit (the least common
+  multiple of the time bases and frame durations). The keyframe's
+  output time is the nearest whole frame to one frame after the last
+  video packet sent, and after every presentation time sent. A stored
+  grid of frames therefore stays on one output grid, even in a time
+  base where a frame is not a whole number of ticks (nanoseconds at
+  60 fps), and rounding of stored ticks never adds up.
+- The first segment has a shift of zero: a cursor at the head of the
+  store sends the encoder's own timestamps.
+- Audio of a new segment starts at the AAC frame that covers the video
+  splice. Frames that end at or before the splice are skipped
+  (`BeforeSplice`). Frames that would overlap audio already sent are
+  skipped too (`Overlap`). The audio splice thus leaves a gap shorter
+  than one AAC frame and never an overlap. The audio content switches
+  within one AAC frame after the video splice.
+- Refused, with the timeline left as it was: a splice at a packet that
+  is not a video keyframe, a packet or keyframe of another epoch
+  (`EpochMismatch`: new sequence headers or the slate, § 8.2), a
+  segment whose first video packet is not its keyframe, a packet out of
+  order within its track, an unknown track, and a timestamp past 64
+  bits.
+
+**Splice rules** (`delay_timeline::splice`):
+
+- `latest_keyframe_not_newer(keys, epoch, release_bound_ns(now, delay))`
+  gives the resume point after filler, the target of an Instant Skip
+  and the seek of a lane that reconnects. It picks the latest keyframe
+  of the connection's epoch captured at or before `now − delay`, so the
+  effective delay lies between the target and the target plus one GOP.
+  It answers `OtherEpochOnly` when only another epoch qualifies and
+  `NotFound` when nothing does, never a silent fallback.
+- `first_keyframe_not_older` gives the keyframe where a cursor holds
+  when the delay grows.
+- `audio_splice_frame` gives the AAC frame that covers a video splice:
+  the nearest frame start not newer than it, within one frame. It is
+  compared exactly across time bases.
+
+**Where the store plugs in.** The store of 17.2a
+(`services/packet_store`) holds everything the timeline reads:
+
+| Timeline input | From the store |
+|---|---|
+| `TimelinePacket` | `TimelinePacket::from_timestamps(layout, epoch.get(), track, is_keyframe, pts, dts, capture)` for each `StoredPacket` read. It refuses a timestamp in another time base than its track's, because rescaling would round. |
+| `Track` | `Track::Video` for the epoch's video track, `Track::Audio(i)` for its audio tracks in order (`PacketStore::epoch_tracks`). |
+| `TimelineLayout` | The connection's epoch and its tracks: the video time base and frame rate, and each audio time base and sample rate. |
+| `KeyframeKey` | `KeyframeEntry::epoch` and `KeyframeEntry::capture` from the keyframe index. `PacketStore::keyframe_at_or_before(at, Some(epoch))` finds the same keyframe; the splice functions also say why there is none. |
+
+The cursor has three duties the timeline cannot check:
+
+1. **Feed each track in stored order.** Per track, the store's order is
+   the encoder's order, which is all `map` needs. Store order across
+   tracks is arrival order, and the timeline does not depend on it.
+2. **Read the covering audio frame.** That frame starts before the
+   keyframe, so its record may be stored before the keyframe's record.
+   The cursor must read from up to one AAC frame of audio records
+   before the keyframe's position, or the keyframe index must also keep
+   that frame's position (to settle in 17.4c). If the cursor starts
+   exactly at the keyframe's position, the segment's audio starts at
+   the first frame stored after it, and the gap may reach about two
+   frames (an estimate, not tested).
+3. **End the old segment's audio at the cut.** After the last video
+   frame it sends, the cursor sends the old segment's audio frames that
+   start before that frame's presentation end, and no later ones. Those
+   frames may be stored after the cut, so the cursor reads on for them
+   and drops the later video.
+
+**Verified, on a model only.** Unit tests, plus long random sessions
+over a synthetic store with replays, skips, resumes at the held point,
+missing frames, B-frames in closed GOPs, other time bases and origins,
+and refused keyframes of an older epoch. A simulated 24 h runs at each
+frame rate (23.976, 24, 25, 29.97, 30, 50, 59.94, 60 and 120 fps) with
+44.1 and 48 kHz audio, about 19,500 splices each. An independent checker
+asserts, for every packet sent:
+
+- strictly increasing DTS per track;
+- PTS − DTS as stored, and presentation never going back across a
+  splice;
+- each timestamp within 1.5 ticks of the ideal grid of whole frames:
+  no drift;
+- an A/V offset under one AAC frame;
+- at each splice, an audio gap under one frame and no overlap.
+
+The effective delay stays between the target and one GOP more for
+random GOPs and delays from 0 to 1200 s.
+
+Not verified:
+
+- packets from the real encoders and the real store;
+- audible clicks at splices;
+- how platforms take a timestamp gap of up to one AAC frame in the
+  audio;
+- the lanes fed by a cursor (17.4c).
+
 ## 6. Changing the delay
 
 ### 6.1 Activation
