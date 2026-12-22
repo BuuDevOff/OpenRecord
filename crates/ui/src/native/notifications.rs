@@ -279,12 +279,16 @@ pub(crate) struct Notifications {
     _inbox: Option<Task<()>>,
     /// Reads the stream's statuses for channels that drop.
     stream_watch: Option<Task<()>>,
-    /// The Tab stops: the centre's button, the panel's Close and Clear
-    /// all, and each card's Copy details and Dismiss or Hide, by the
-    /// card's place (toasts, then the panel's list). Made once, so that
-    /// the views that keep the focus to themselves can be told about
-    /// every one ([`Notifications::tab_stops`]).
+    /// Where the focus was when the panel opened, given back as it
+    /// closes; none when it was on the notifications themselves.
+    return_focus: Option<FocusHandle>,
+    /// The centre's button, which takes the focus only from a click.
     pub(crate) bell: FocusHandle,
+    /// The Tab stops: the panel's Close and Clear all, and each card's
+    /// Copy details and Dismiss or Hide, by the card's place (toasts,
+    /// then the panel's list). Made once, so that the views that keep
+    /// the focus to themselves can be told about every one
+    /// ([`Notifications::focus_stops`]).
     pub(crate) close_stop: FocusHandle,
     clear_stop: FocusHandle,
     toast_stops: Vec<CardStops>,
@@ -336,6 +340,7 @@ impl Notifications {
             expiry: None,
             _inbox: poll,
             stream_watch: None,
+            return_focus: None,
             bell: cx.focus_handle(),
             close_stop: stop(),
             clear_stop: stop(),
@@ -367,11 +372,12 @@ impl Notifications {
         self.stream_watch = Some(super::stream_watch::watch(stream, cx));
     }
 
-    /// Every handle the notifications move the focus to (the button and
-    /// the Tab stops of the panel and the toasts), for a view that takes
-    /// the focus back when it is elsewhere.
+    /// The Tab stops of the panel and the toasts, for a view that takes
+    /// the focus back when it is elsewhere. A stop that is no longer
+    /// drawn lets the focus go ([`Notifications::release_hidden_focus`]),
+    /// so that such a view takes it back.
     pub(crate) fn focus_stops(&self) -> impl Iterator<Item = FocusHandle> + '_ {
-        [&self.bell, &self.close_stop, &self.clear_stop]
+        [&self.close_stop, &self.clear_stop]
             .into_iter()
             .chain(
                 self.toast_stops
@@ -416,16 +422,64 @@ impl Notifications {
         }
         self.open = true;
         self.centre.see_all();
+        self.return_focus = window
+            .focused(cx)
+            .filter(|focus| *focus != self.bell && !self.focus_stops().any(|own| own == *focus));
         self.close_stop.focus(window, cx);
         cx.notify();
     }
 
-    /// Close the centre's panel and give the focus back to its button.
+    /// Close the centre's panel and give the focus back to where it was
+    /// when it opened; let it go when that was the notifications.
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.open {
             self.open = false;
-            self.bell.focus(window, cx);
+            match self.return_focus.take() {
+                Some(focus) => focus.focus(window, cx),
+                None => window.blur(cx),
+            }
             cx.notify();
+        }
+    }
+
+    /// Let the focus go when it is on a stop this draw leaves out (a
+    /// toast that went or was hidden, a card that was dismissed): a view
+    /// that keeps the focus to itself, told about every stop, would not
+    /// take it back from one, and its shortcuts would stop. `toasts` is
+    /// the number of toasts drawn.
+    fn release_hidden_focus(
+        &mut self,
+        toasts: usize,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let cards = self.centre.all().count();
+        let shown = |at: usize, of: usize, stops: &CardStops| {
+            at < of || !(stops.copy.is_focused(window) || stops.close.is_focused(window))
+        };
+        let toasts_shown = self
+            .toast_stops
+            .iter()
+            .enumerate()
+            .all(|(at, stops)| shown(at, toasts, stops));
+        let panel = if self.open { cards } else { 0 };
+        let cards_shown = self
+            .card_stops
+            .iter()
+            .enumerate()
+            .all(|(at, stops)| shown(at, panel, stops));
+        let header_shown = self.open
+            || !(self.close_stop.is_focused(window) || self.clear_stop.is_focused(window));
+        let clear_shown = cards > 0 || !self.clear_stop.is_focused(window);
+        if toasts_shown && cards_shown && header_shown && clear_shown {
+            return;
+        }
+        if self.open {
+            // A card went from the open panel: its Close keeps the focus.
+            let close = self.close_stop.clone();
+            window.defer(cx, move |window, cx| close.focus(window, cx));
+        } else {
+            window.defer(cx, Window::blur);
         }
     }
 
@@ -809,6 +863,7 @@ impl Render for Notifications {
         } else {
             self.centre.toasts(now).into_iter().cloned().collect()
         };
+        self.release_hidden_focus(toasts.len(), window, cx);
         let mut toast_cards = Vec::with_capacity(toasts.len());
         for (posted, stops) in toasts.iter().zip(self.toast_stops.clone()) {
             let card = card(posted, true, &stops, &palette, window, cx);

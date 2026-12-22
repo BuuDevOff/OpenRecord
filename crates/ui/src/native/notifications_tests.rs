@@ -126,6 +126,8 @@ fn the_inbox_hands_over_what_other_threads_posted_and_stays_bounded() {
 /// A window holding the notifications layer alone, as the shell does.
 struct Host {
     notifications: Entity<Notifications>,
+    /// A stop of the window outside the notifications, as a view's.
+    focus: gpui::FocusHandle,
 }
 
 impl Render for Host {
@@ -135,6 +137,7 @@ impl Render for Host {
         div()
             .relative()
             .size_full()
+            .track_focus(&self.focus)
             .on_key_down(move |event, window, cx| {
                 if on_shortcut(&notifications, event, window, cx) {
                     cx.stop_propagation();
@@ -146,16 +149,35 @@ impl Render for Host {
 }
 
 fn open(inbox: Option<Arc<NotificationInbox>>) -> (VisualTestContext, Entity<Notifications>) {
+    let (cx, notifications, _) = open_host(inbox);
+    (cx, notifications)
+}
+
+/// [`open`], with the window's own stop.
+fn open_host(
+    inbox: Option<Arc<NotificationInbox>>,
+) -> (VisualTestContext, Entity<Notifications>, gpui::FocusHandle) {
     let mut app = TestAppContext::single();
     let window = app.open_window(size(px(1280.0), px(800.0)), move |_, cx| {
         let notifications = cx.new(|cx| Notifications::new(inbox, cx));
-        Host { notifications }
+        Host {
+            notifications,
+            focus: cx.focus_handle(),
+        }
     });
     let host = window.root(&mut app).unwrap();
     let mut cx = VisualTestContext::from_window(window.into(), &app);
-    let notifications = host.read_with(&cx, |host, _| host.notifications.clone());
+    let (notifications, focus) = host.read_with(&cx, |host, _| {
+        (host.notifications.clone(), host.focus.clone())
+    });
     frame(&mut cx);
-    (cx, notifications)
+    (cx, notifications, focus)
+}
+
+/// Whether any stop of the notifications has the focus.
+fn on_a_stop(cx: &mut VisualTestContext, notifications: &Entity<Notifications>) -> bool {
+    let stops: Vec<_> = notifications.read_with(cx, |n, _| n.focus_stops().collect());
+    cx.update(|window, _| stops.iter().any(|stop| stop.is_focused(window)))
 }
 
 fn frame(cx: &mut VisualTestContext) {
@@ -277,7 +299,7 @@ fn press(cx: &mut VisualTestContext, key: &'static str) {
 
 #[test]
 fn the_shortcut_opens_the_centre_and_escape_closes_it() {
-    let (mut cx, notifications) = open(None);
+    let (mut cx, notifications, host) = open_host(None);
     cx.update(|_, cx| {
         post(
             Notification::new(NotificationTone::Failure, "Could not save the replay.")
@@ -289,8 +311,8 @@ fn the_shortcut_opens_the_centre_and_escape_closes_it() {
     let focused = |cx: &mut VisualTestContext, handle: &gpui::FocusHandle| {
         cx.update(|window, _| handle.is_focused(window))
     };
-    // Somewhere in the window: the toast's first button.
-    cx.update(Window::focus_next);
+    // On a view of the window.
+    cx.update(|window, cx| host.focus(window, cx));
     frame(&mut cx);
     press(&mut cx, SHORTCUT);
     assert!(notifications.read_with(&cx, |n, _| n.is_open()));
@@ -311,11 +333,10 @@ fn the_shortcut_opens_the_centre_and_escape_closes_it() {
     let held = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(held.as_deref(), Some("the disk is full"));
 
-    // Escape closes the panel and gives the focus to the centre's button.
+    // Escape closes the panel and gives the focus back to the view.
     press(&mut cx, "escape");
     assert!(!notifications.read_with(&cx, |n, _| n.is_open()));
-    let bell = notifications.read_with(&cx, |n, _| n.bell.clone());
-    assert!(focused(&mut cx, &bell), "on the button");
+    assert!(focused(&mut cx, &host), "back on the view");
     // The shortcut again opens it; once more closes it.
     press(&mut cx, SHORTCUT);
     assert!(notifications.read_with(&cx, |n, _| n.is_open()));
@@ -327,5 +348,64 @@ fn the_shortcut_opens_the_centre_and_escape_closes_it() {
 fn every_stop_of_the_notifications_is_offered_to_the_views() {
     let (cx, notifications) = open(None);
     let stops = notifications.read_with(&cx, |n, _| n.focus_stops().count());
-    assert_eq!(stops, 3 + 2 * (MAX_TOASTS + CAPACITY));
+    assert_eq!(stops, 2 + 2 * (MAX_TOASTS + CAPACITY));
+}
+
+#[test]
+fn hiding_the_focused_toast_lets_the_focus_go() {
+    let (mut cx, notifications) = open(None);
+    cx.update(|_, cx| post(note("Replay saved"), cx));
+    frame(&mut cx);
+    // Tab to the toast's Hide, then Enter.
+    let hide = notifications.read_with(&cx, |n, _| n.toast_stops[0].close.clone());
+    cx.update(|window, cx| hide.focus(window, cx));
+    frame(&mut cx);
+    press(&mut cx, "enter");
+    frame(&mut cx);
+    assert_eq!(
+        notifications.read_with(&cx, |n, cx| n
+            .centre
+            .toasts(cx.background_executor().now())
+            .len()),
+        0
+    );
+    assert!(
+        !on_a_stop(&mut cx, &notifications),
+        "no hidden stop keeps it"
+    );
+}
+
+#[test]
+fn a_toast_that_goes_while_focused_lets_the_focus_go() {
+    let (mut cx, notifications) = open(None);
+    cx.update(|_, cx| post(note("Replay saved"), cx));
+    frame(&mut cx);
+    let copy = notifications.read_with(&cx, |n, _| n.toast_stops[0].close.clone());
+    cx.update(|window, cx| copy.focus(window, cx));
+    frame(&mut cx);
+    cx.executor()
+        .advance_clock(TOAST_FOR + Duration::from_millis(100));
+    frame(&mut cx);
+    frame(&mut cx);
+    assert!(
+        !on_a_stop(&mut cx, &notifications),
+        "no hidden stop keeps it"
+    );
+}
+
+#[test]
+fn a_click_on_the_button_opens_and_closes_without_keeping_the_focus() {
+    let (mut cx, notifications) = open(None);
+    cx.update(|window, cx| {
+        notifications.update(cx, |n, cx| n.toggle(window, cx));
+    });
+    frame(&mut cx);
+    assert!(on_a_stop(&mut cx, &notifications), "on Close");
+    cx.update(|window, cx| {
+        notifications.update(cx, |n, cx| n.toggle(window, cx));
+    });
+    frame(&mut cx);
+    assert!(!on_a_stop(&mut cx, &notifications));
+    let bell = notifications.read_with(&cx, |n, _| n.bell.clone());
+    assert!(!cx.update(|window, _| bell.is_focused(window)));
 }
