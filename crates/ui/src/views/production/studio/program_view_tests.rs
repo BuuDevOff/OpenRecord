@@ -14,6 +14,9 @@ use gpui::{
     px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
     Window,
 };
+use openrecord_application::ports::exposure::{
+    Exposure, ExposureTracker, ManualExposureTracker, NativeWindow,
+};
 use openrecord_application::ports::live::{GoLive, LiveError, LiveStatus};
 use openrecord_application::ports::program::{
     CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview,
@@ -29,6 +32,7 @@ use openrecord_domain::studio::StudioCanvas;
 
 use super::super::actions::{STUDIO_MODE, TRANSITION};
 use super::super::ProductionView;
+use crate::exposure::TestNativeWindow;
 use crate::services::{StudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
 
@@ -169,6 +173,8 @@ struct Opened {
     stage: Arc<CountingPreview>,
     program: Arc<CountingPreview>,
     outputs: Arc<Outputs>,
+    /// What the window's regions answer; Visible until a test changes it.
+    tracker: Arc<ManualExposureTracker>,
     studio: Option<Arc<StudioService>>,
     live: SceneId,
     next: SceneId,
@@ -184,7 +190,9 @@ fn open(
     let stage = Arc::new(CountingPreview::default());
     let program = Arc::new(CountingPreview::default());
     let outputs = Arc::new(Outputs::default());
+    let tracker = Arc::new(ManualExposureTracker::new(Exposure::Visible));
     let mut services = UiServices {
+        exposure: Arc::clone(&tracker) as Arc<dyn ExposureTracker>,
         preview: Arc::clone(&stage) as Arc<dyn ProgramPreview>,
         capture_targets: Arc::clone(&stage) as Arc<dyn CaptureTargets>,
         recorder: Arc::clone(&outputs) as Arc<dyn Recorder>,
@@ -205,6 +213,7 @@ fn open(
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });
+    app.set_global(TestNativeWindow(NativeWindow::from_raw(0x5a)));
     let window = app.open_window(size(px(width), px(height)), |_, cx| ProductionView::new(cx));
     let view = window
         .root(&mut app)
@@ -218,6 +227,7 @@ fn open(
         stage,
         program,
         outputs,
+        tracker,
         studio: shared,
         live,
         next,
@@ -336,4 +346,51 @@ fn without_a_shared_studio_over_its_scenes_the_row_keeps_its_own_and_no_program_
         assert!(o.cx.debug_bounds("stage-host").is_some(), "{case}");
         assert_eq!(o.program.counts(), [0, 0], "{case}");
     }
+}
+
+#[test]
+fn the_program_view_stops_its_preview_while_its_well_cannot_be_seen() {
+    let mut o = open(SIZES[1].0, SIZES[1].1, |scenes| {
+        Some(Arc::new(StudioService::new(Arc::clone(scenes))))
+    });
+    press(&mut o.cx, STUDIO_MODE.keys);
+    assert_eq!(o.program.counts(), [1, 0]);
+    let watched = o.tracker.watched().len();
+    assert!(
+        watched >= 2,
+        "the stage and the Program well are watched: {watched}"
+    );
+
+    // Minimised, a display turned off, a locked session: the Program's
+    // preview stops, which closes the captures only it read, and stays
+    // stopped; seen again, it starts again.
+    for (round, hidden) in (1..).zip([
+        Exposure::Minimized,
+        Exposure::DisplayOff,
+        Exposure::SessionLocked,
+        Exposure::Covered,
+    ]) {
+        o.tracker.set(hidden);
+        frames(&mut o.cx, 40);
+        assert_eq!(o.program.counts(), [round, round], "{hidden:?} stopped it");
+        assert!(!o.program.running(), "{hidden:?}");
+        frames(&mut o.cx, 60);
+        assert_eq!(
+            o.program.counts(),
+            [round, round],
+            "{hidden:?}: stayed stopped"
+        );
+
+        o.tracker.set(Exposure::Visible);
+        frames(&mut o.cx, 40);
+        assert_eq!(
+            o.program.counts(),
+            [round + 1, round],
+            "seen again after {hidden:?}"
+        );
+        assert!(o.program.running());
+    }
+    // Nothing recorded or streamed meanwhile.
+    assert_eq!(o.outputs.record_starts.load(Ordering::SeqCst), 0);
+    assert_eq!(o.outputs.live_starts.load(Ordering::SeqCst), 0);
 }

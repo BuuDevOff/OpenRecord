@@ -9,8 +9,13 @@
 //! the view is on screen: from its first render in a visible window until
 //! studio mode turns off, the window is hidden, or a redraw it was asked
 //! for goes unanswered for [`HIDDEN_AFTER`], which is how a view learns
-//! that the Production tab left the screen. Starting and stopping the
-//! preview wait for its thread, so they run on the background executor.
+//! that the Production tab left the screen. Like the stage (ADR-0034), it
+//! also stops while its well cannot be seen: covered by other windows,
+//! minimised, on a display turned off or in a locked session, as the
+//! exposure tracker of [`UiServices`](crate::services::UiServices) says;
+//! stopping it releases the captures only it read. Starting and stopping
+//! the preview wait for its thread, so they run on the background
+//! executor.
 //!
 //! The view takes no input and no Tab stop: its frames are read through
 //! the status line of the studio row by assistive technology, and the
@@ -22,13 +27,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    container_query, div, img, linear_color_stop, linear_gradient, prelude::*, Context, Div,
-    FutureExt as _, ImageSource, RenderImage, Role, SharedString, Subscription, Task, Window,
+    container_query, div, img, linear_color_stop, linear_gradient, prelude::*, App, Context, Div,
+    Entity, FutureExt as _, ImageSource, RenderImage, Role, SharedString, Subscription, Task,
+    Window,
 };
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
 
 use super::super::layout::{header_meta, panel_header};
 use crate::components::glass_panel;
+use crate::exposure::Exposed;
 use crate::preview_quality::PreviewQuality;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{design, font_size, px, radius, spacing, ui_scale};
@@ -75,6 +82,8 @@ pub(in crate::views::production) struct ProgramView {
     shown: Option<Shown>,
     status: Option<PreviewStatus>,
     window_wired: bool,
+    /// Whether the well can be seen, made with the window's observers.
+    exposed: Option<Entity<Exposed>>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -93,6 +102,7 @@ impl ProgramView {
             shown: None,
             status: None,
             window_wired: false,
+            exposed: None,
             subscriptions: Vec::new(),
         }
     }
@@ -138,14 +148,31 @@ impl ProgramView {
             view.request_redraw(cx);
         });
         self.subscriptions.push(visibility);
+        // A change redraws the view, which starts the preview again if the
+        // well can be seen; the poller stops it otherwise.
+        let exposed = cx.new(Exposed::new);
+        let exposure = cx.observe(&exposed, |view: &mut Self, _, cx| {
+            view.request_redraw(cx);
+        });
+        self.subscriptions.push(exposure);
+        self.exposed = Some(exposed);
+    }
+
+    /// Whether the well can be seen in `window`: the window is shown and
+    /// the exposure tracker says the well can be seen or cannot tell.
+    fn shows(&self, window: &Window, cx: &App) -> bool {
+        self.exposed.as_ref().map_or_else(
+            || window.is_visible(),
+            |exposed| exposed.read(cx).shows(window),
+        )
     }
 
     /// Whether the polling loop goes on at `now`.
-    fn keeps_running(&self, now: Instant, window: &Window) -> bool {
+    fn keeps_running(&self, now: Instant, window: &Window, cx: &App) -> bool {
         let hidden = self
             .unanswered_since
             .is_some_and(|since| now.saturating_duration_since(since) >= HIDDEN_AFTER);
-        self.on && self.running && window.is_visible() && !hidden
+        self.on && self.running && self.shows(window, cx) && !hidden
     }
 
     fn spawn_poller(&mut self, window: &Window, cx: &mut Context<'_, Self>) -> Task<()> {
@@ -160,7 +187,7 @@ impl ProgramView {
             loop {
                 let goes_on = cx.update(|window, cx| {
                     this.update(cx, |view, cx| {
-                        let goes_on = view.keeps_running(Instant::now(), window);
+                        let goes_on = view.keeps_running(Instant::now(), window, cx);
                         if !goes_on {
                             view.stop(window, cx);
                         }
@@ -302,7 +329,7 @@ impl Render for ProgramView {
             return div().debug_selector(|| "program-view-off".to_owned());
         }
         self.wire_window(window, cx);
-        if !self.running && window.is_visible() {
+        if !self.running && self.shows(window, cx) {
             self.running = true;
             self.poller = Some(self.spawn_poller(window, cx));
         }
@@ -318,6 +345,7 @@ impl Render for ProgramView {
         let well = Rc::clone(&self.well);
         let image = self.shown.as_ref().map(|shown| Arc::clone(&shown.image));
         let quality = PreviewQuality::drawn(cx);
+        let exposed = self.exposed.clone();
         glass_panel(&palette)
             .debug_selector(|| "program-view".to_owned())
             .flex_1()
@@ -342,7 +370,9 @@ impl Render for ProgramView {
                     .absolute()
                     .top_0()
                     .left_0(),
-                ),
+                )
+                // Last, over the well's room: whether it can be seen.
+                .children(exposed.as_ref().map(Exposed::probe)),
             )
     }
 }
