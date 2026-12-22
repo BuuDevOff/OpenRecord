@@ -10,7 +10,7 @@ use openrecord_application::ports::compositor::{Layer, Rect, Scene};
 use openrecord_application::ports::program::PreviewRenderer;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::chat::Segment;
-use openrecord_domain::platform::PlatformId;
+use openrecord_domain::platform::{self, PlatformId};
 use openrecord_domain::source::ChatWidget;
 use openrecord_media_core::{PixelFormat, VideoFrame};
 
@@ -142,7 +142,11 @@ fn messages_are_drawn_inside_the_padding_newest_at_the_bottom() {
         "nothing in the bottom padding"
     );
     // The badge is a tile in the catalog's colour for the platform.
-    assert_eq!(pixels.at(11, 180), [0x64, 0x6A, 0x73, 0xFF]);
+    let rgb = platform::find(&PlatformId::new("twitch"))
+        .expect("in the catalog")
+        .brand_rgb;
+    let [_, r, g, b] = rgb.to_be_bytes();
+    assert_eq!(pixels.at(11, 180), [r, g, b, 0xFF]);
 }
 
 #[test]
