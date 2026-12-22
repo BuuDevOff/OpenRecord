@@ -18,6 +18,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_indicators::TABLE,
     super::french_scenes::TABLE,
     super::french_inspector::TABLE,
+    super::french_chat::TABLE,
     super::french_delay::TABLE,
 ];
 
@@ -28,6 +29,7 @@ pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
     super::french_indicators::SAME_AS_ENGLISH,
     super::french_scenes::SAME_AS_ENGLISH,
     super::french_inspector::SAME_AS_ENGLISH,
+    super::french_chat::SAME_AS_ENGLISH,
 ];
 
 /// The keys whose French text is the English one: names and words French

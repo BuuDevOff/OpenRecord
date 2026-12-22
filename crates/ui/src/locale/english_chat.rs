@@ -1,0 +1,117 @@
+//! The English table of the chat panel and the chat widget (ADR-0232).
+
+use super::Key;
+
+/// The keys of the chat panel and the chat widget with their English
+/// text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    // The panel's title: every provider, or exactly one.
+    (Key::ChatTitleGlobal, "Chat Global"),
+    (Key::ChatTitleProvider, "{provider} Chat"),
+    // The header's buttons.
+    (Key::ChatHide, "Hide the chat"),
+    (Key::ChatPin, "Pin the chat"),
+    (Key::ChatUnpin, "Unpin the chat"),
+    (
+        Key::ChatPinned,
+        "Pinned: the chat stays open when another panel opens.",
+    ),
+    // What the list says when it has nothing to show.
+    (Key::ChatNotConnected, "No chat is connected"),
+    (
+        Key::ChatNotConnectedBody,
+        "Messages from your channels’ chats appear here once Open Record joins them.",
+    ),
+    (Key::ChatNoMessages, "No messages yet"),
+    (
+        Key::ChatNoMessagesBody,
+        "New messages appear at the bottom.",
+    ),
+    (Key::ChatNoMatch, "No message matches the filters."),
+    (Key::ChatRemoved, "Message removed."),
+    (Key::ChatShowingLast, "Showing the last {count} messages."),
+    (
+        Key::ChatChannelsJoined,
+        "{joined} of {total} chats connected.",
+    ),
+    // The filters.
+    (Key::ChatAllPlatforms, "All platforms"),
+    (Key::ChatSearch, "Search messages"),
+    (Key::ChatUser, "Filter by user"),
+    (Key::ChatLinksAny, "All messages"),
+    (Key::ChatLinksOnly, "With links"),
+    (Key::ChatLinksNone, "Without links"),
+    // Writing.
+    (Key::ChatSendTo, "Send to:"),
+    (
+        Key::ChatNoTargets,
+        "Add a destination in Settings to write in its chat.",
+    ),
+    (Key::ChatReadOnly, "Read only"),
+    (Key::ChatMessage, "Write a message"),
+    (Key::ChatSend, "Send"),
+    (Key::ChatSent, "Sent to every chosen channel."),
+    (Key::ChatWriteFirst, "Write a message first."),
+    (
+        Key::ChatTooLong,
+        "The message is longer than {max} characters.",
+    ),
+    (Key::ChatChooseTarget, "Choose a channel to send to."),
+    (Key::ChatOutcome, "{channel}: {reason}"),
+    // Why one channel did not take a message.
+    (Key::ChatReasonNotJoined, "This chat is not connected."),
+    (
+        Key::ChatReasonReadOnly,
+        "This chat can be read but not written to.",
+    ),
+    (
+        Key::ChatReasonNotSignedIn,
+        "Sign in to this platform to write in its chat.",
+    ),
+    (
+        Key::ChatReasonTooLong,
+        "This platform takes at most {max} characters.",
+    ),
+    (
+        Key::ChatReasonRateLimited,
+        "Too many messages: wait {seconds} s.",
+    ),
+    (
+        Key::ChatReasonNetwork,
+        "The chat server could not be reached.",
+    ),
+    (
+        Key::ChatReasonTls,
+        "The secure connection to the chat server could not be set up.",
+    ),
+    (
+        Key::ChatReasonCertificate,
+        "The chat server’s certificate is not trusted.",
+    ),
+    (
+        Key::ChatReasonRefused,
+        "The chat server refused the connection.",
+    ),
+    (
+        Key::ChatReasonProtocol,
+        "The chat server answered in an unexpected way.",
+    ),
+    (Key::ChatReasonClosed, "The chat connection is closed."),
+    (
+        Key::ChatReasonInvalidChannel,
+        "This channel name is not valid for this platform.",
+    ),
+    // A message's time and what a screen reader says of it.
+    (Key::ChatTimeUtc, "{time} UTC"),
+    (
+        Key::ChatMessageLabel,
+        "{author} on {platform} at {time}: {text}",
+    ),
+    // The chat widget source.
+    (Key::SourceKindChatWidget, "Chat widget"),
+    (
+        Key::ChatWidgetSettingsSaved,
+        "Its font, colours, opacity, spacing, badges, message lifetime and filters are \
+         saved with the scene. Editing them comes in a later version.",
+    ),
+];
