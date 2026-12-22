@@ -1,0 +1,11 @@
+{"type":"header","version":2,"session":41,"media":"interrupted.mp4","container":"fmp4"} 4f172df2
+{"type":"checkpoint","bytes":652,"fragments":0,"samples":0,"duration_ns":0,"keyframe_aligned":true,"durable":true} cfbf2537
+{"type":"checkpoint","bytes":819,"fragments":1,"samples":3,"duration_ns":100000000,"keyframe_aligned":true,"durable":true,"checksums":[{"fragment":1,"start":652,"end":819,"crc32":1660365275}]} f8a01ca2
+{"type":"checkpoint","bytes":1008,"fragments":2,"samples":6,"duration_ns":200000000,"keyframe_aligned":true,"durable":true,"checksums":[{"fragment":2,"start":819,"end":1008,"crc32":1353140381}]} 772545eb
+{"type":"checkpoint","bytes":1182,"fragments":3,"samples":9,"duration_ns":300000000,"keyframe_aligned":true,"durable":true,"checksums":[{"fragment":3,"start":1008,"end":1182,"crc32":4034816202}]} 11f75668
+{"type":"checkpoint","bytes":1362,"fragments":4,"samples":12,"duration_ns":400000000,"keyframe_aligned":true,"durable":true,"checksums":[{"fragment":4,"start":1182,"end":1362,"crc32":3338938852}]} 71d7a375
+{"type":"checkpoint","bytes":1548,"fragments":5,"samples":15,"duration_ns":500000000,"keyframe_aligned":true,"durable":true,"checksums":[{"fragment":5,"start":1362,"end":1548,"crc32":2825151251}]} c44d4e6b
+{"type":"checkpoint","bytes":1724,"fragments":6,"samples":18,"duration_ns":600000000,"keyframe_aligned":true,"durable":true,"checksums":[{"fragment":6,"start":1548,"end":1724,"crc32":2234859463}]} 796b7c0c
+{"type":"checkpoint","bytes":1922,"fragments":7,"samples":21,"duration_ns":700000000,"keyframe_aligned":true,"durable":true,"checksums":[{"fragment":7,"start":1724,"end":1922,"crc32":375638655}]} 012e291a
+{"type":"checkpoint","bytes":2084,"fragments":8,"samples":24,"duration_ns":800000000,"keyframe_aligned":true,"durable":true,"checksums":[{"fragment":8,"start":1922,"end":2084,"crc32":3578889976}]} 4161fb68
+{"type":"checkpoint","bytes":2273,"fragments":9,"samples":27,"duration_ns":900000000,"keyframe_aligned":true,"durable":true,"checksums":[{"fragment":9,"start":2084,"end":2273,"crc32":2120705701}]} 6f2ca1fa

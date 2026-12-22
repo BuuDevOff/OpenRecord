@@ -1,0 +1,5 @@
+{"type":"header","version":1,"session":7,"media":"clip one.mp4","container":"fmp4"} c01d3ec5
+{"type":"checkpoint","bytes":1500,"fragments":1,"samples":30,"duration_ns":1000000000,"keyframe_aligned":false,"durable":true} f747b7fa
+{"type":"checkpoint","bytes":2000,"fragments":2,"samples":60,"duration_ns":2000000000,"keyframe_aligned":true,"durable":false} c8cb3002
+{"type":"checkpoint","bytes":2500,"fragments":3,"samples":90,"duration_ns":3000000000,"keyframe_aligned":false,"durable":true} 4baf7452
+{"type":"finalized","bytes":2500,"fragments":3,"samples":90,"duration_ns":3000000000,"durable":true} f9d7b5c2

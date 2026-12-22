@@ -1,0 +1,11 @@
+{"type":"header","version":1,"session":41,"media":"interrupted.mp4","container":"fmp4"} cb12b822
+{"type":"checkpoint","bytes":652,"fragments":0,"samples":0,"duration_ns":0,"keyframe_aligned":true,"durable":true} cfbf2537
+{"type":"checkpoint","bytes":819,"fragments":1,"samples":3,"duration_ns":100000000,"keyframe_aligned":true,"durable":true} 7d0e33ad
+{"type":"checkpoint","bytes":1008,"fragments":2,"samples":6,"duration_ns":200000000,"keyframe_aligned":true,"durable":true} 07a95834
+{"type":"checkpoint","bytes":1182,"fragments":3,"samples":9,"duration_ns":300000000,"keyframe_aligned":true,"durable":true} 9fbd8bca
+{"type":"checkpoint","bytes":1362,"fragments":4,"samples":12,"duration_ns":400000000,"keyframe_aligned":true,"durable":true} 4796c5b7
+{"type":"checkpoint","bytes":1548,"fragments":5,"samples":15,"duration_ns":500000000,"keyframe_aligned":true,"durable":true} 818d77f4
+{"type":"checkpoint","bytes":1724,"fragments":6,"samples":18,"duration_ns":600000000,"keyframe_aligned":true,"durable":true} 133caf4a
+{"type":"checkpoint","bytes":1922,"fragments":7,"samples":21,"duration_ns":700000000,"keyframe_aligned":true,"durable":true} 93e21164
+{"type":"checkpoint","bytes":2084,"fragments":8,"samples":24,"duration_ns":800000000,"keyframe_aligned":true,"durable":true} a21714cb
+{"type":"checkpoint","bytes":2273,"fragments":9,"samples":27,"duration_ns":900000000,"keyframe_aligned":true,"durable":true} bf6962b0
