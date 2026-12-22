@@ -481,3 +481,39 @@ fn without_devices_the_panel_says_why() {
         );
     });
 }
+
+#[test]
+fn the_poll_stops_when_the_settings_tab_is_hidden_and_starts_when_drawn_again() {
+    let devices = FakeDevices::new();
+    let (view, mut cx) = audio_page(Arc::clone(&devices) as _);
+    cx.executor().advance_clock(DEVICE_POLL);
+    settle(&mut cx);
+    let polled = devices.state().reads;
+    assert!(polled >= 2, "{polled} reads");
+
+    // Hiding the tab stops the poll. In this window the view is the
+    // root and is drawn again at once, so the stop is made here without
+    // the redraw `leave` asks for, as when the shell no longer draws the
+    // tab.
+    let before = view.read_with(&cx, |view, _| view.audio_devices.generation());
+    view.update(&mut cx, SettingsView::leave);
+    let after = view.read_with(&cx, |view, _| view.audio_devices.generation());
+    assert_ne!(before, after, "leave stops the poll");
+    view.update(&mut cx, |view, _| view.audio_devices.stop());
+    cx.run_until_parked();
+    let reads = devices.state().reads;
+    for _ in 0..3 {
+        cx.executor().advance_clock(DEVICE_POLL);
+        cx.run_until_parked();
+    }
+    assert_eq!(devices.state().reads, reads);
+
+    // Drawn again: a read at once, then one every second.
+    view.update(&mut cx, |_, cx| cx.notify());
+    cx.update(Window::simulate_next_frame);
+    cx.run_until_parked();
+    assert_eq!(devices.state().reads, reads + 1);
+    cx.executor().advance_clock(DEVICE_POLL);
+    cx.run_until_parked();
+    assert_eq!(devices.state().reads, reads + 2);
+}

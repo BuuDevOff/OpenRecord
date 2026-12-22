@@ -8,9 +8,11 @@
 //! choice from the range the device reports (refused with the reason
 //! when it reports none), the latency from the latency planner and the
 //! refusals from the feedback guard. The report is read on the
-//! background executor when the page is shown and once a second while
+//! background executor when the page is drawn and once a second while
 //! it stays shown, so a device that goes and comes back is seen; the
-//! page is drawn again only when the report changed.
+//! poll stops when another page is chosen or the Settings tab is hidden
+//! ([`DeviceSection::stop`]), and the page is drawn again only when the
+//! report changed.
 //!
 //! The words are English until this panel moves onto the catalog
 //! (ADR-0118).
@@ -56,6 +58,9 @@ pub(super) struct DeviceSection {
     report: Option<Result<AudioDeviceReport, String>>,
     /// A read runs, or is due: the poll is alive.
     polling: bool,
+    /// Which poll is the live one: a poll whose number is no longer this
+    /// one stops at its next tick.
+    generation: u64,
     /// A buffer size is being set.
     saving: bool,
     /// Why the last buffer size was not set.
@@ -63,6 +68,19 @@ pub(super) struct DeviceSection {
 }
 
 impl DeviceSection {
+    /// Stop the poll at its next tick: the page is no longer shown. The
+    /// next draw of the page starts it again.
+    pub(super) fn stop(&mut self) {
+        self.polling = false;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Which poll is the live one.
+    #[cfg(test)]
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// The last report read.
     #[cfg(test)]
     pub(super) fn report(&self) -> Option<&AudioDeviceReport> {
@@ -277,6 +295,7 @@ impl SettingsView {
             return;
         };
         self.audio_devices.polling = true;
+        let generation = self.audio_devices.generation;
         cx.spawn(async move |this, cx| loop {
             let source = std::sync::Arc::clone(&devices);
             let report = cx
@@ -285,19 +304,32 @@ impl SettingsView {
                 .await;
             let shown = this
                 .update(cx, |view, cx| {
+                    if view.audio_devices.generation != generation {
+                        // A newer poll, or none, was asked for.
+                        return false;
+                    }
                     if view.audio_devices.report.as_ref() != Some(&report) {
                         view.audio_devices.report = Some(report);
                         cx.notify();
                     }
-                    let shown = view.category == SettingsCategory::Audio;
-                    view.audio_devices.polling = shown;
-                    shown
+                    if view.category != SettingsCategory::Audio {
+                        view.audio_devices.stop();
+                        return false;
+                    }
+                    true
                 })
                 .unwrap_or(false);
             if !shown {
                 break;
             }
             cx.background_executor().timer(DEVICE_POLL).await;
+            // Stopped while waiting: no read is made.
+            let live = this
+                .update(cx, |view, _| view.audio_devices.generation == generation)
+                .unwrap_or(false);
+            if !live {
+                break;
+            }
         })
         .detach();
     }

@@ -164,6 +164,9 @@ impl SettingsView {
         if category == SettingsCategory::Recording {
             self.read_recording_folder(cx);
         }
+        if self.category == SettingsCategory::Audio {
+            self.audio_devices.stop();
+        }
         if category == SettingsCategory::Audio {
             self.read_audio_routing(cx);
             // The mixer may have changed the routing since.
@@ -184,6 +187,8 @@ impl SettingsView {
     pub fn leave(&mut self, cx: &mut Context<'_, Self>) {
         self.destinations.close(cx);
         self.camera.leave();
+        // The device poll starts again when the page is next drawn.
+        self.audio_devices.stop();
         cx.notify();
     }
 }
