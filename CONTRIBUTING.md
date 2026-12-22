@@ -11,6 +11,9 @@ Before contributing please read:
 - [LICENSE](LICENSE) — the draft Source Available license
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - [SECURITY.md](SECURITY.md)
+- [The developer guide](docs/dev/README.md) — building and testing on
+  Windows, the architecture, ADRs, plugins, troubleshooting and the
+  security model
 
 ## Ground rules
 

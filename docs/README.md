@@ -4,9 +4,12 @@ This directory contains all non-code project documentation.
 
 - [`guide/user-guide.md`](guide/user-guide.md) — what the app does today
   and how to use it, with what is not there yet.
-- [`guide/developer-guide.md`](guide/developer-guide.md) — crates and
-  layers, ports and adapters, adding a source kind, an output or a
-  setting, tests and the gate, ADRs, security model and troubleshooting.
+- [`dev/`](dev/README.md) — the developer guide: building and testing
+  on Windows (toolchain, gate, GPU and WARP rules), the architecture
+  (crates and layers, ports and adapters, the composition root, adding a
+  source kind, an output or a setting), ADRs, the plugin host and
+  protocol, troubleshooting (logs, crash logs, safe mode) and the
+  security model.
 - [`guide/instant-delay.md`](guide/instant-delay.md) — what Instant
   Delay protects and what it cannot, and which parts are not in the app
   yet.
@@ -40,4 +43,7 @@ This directory contains all non-code project documentation.
 - [`assets/`](assets/) — logos, banners and other long-lived visual
   assets referenced from `README.md`.
 
-SDK and API references are not written yet (`TASK.md` section 16).
+No API reference is published: each crate's is built from its doc
+comments with `cargo doc`, as the
+[developer guide](dev/README.md#api-documentation) says. The plugin SDK
+is described in [`guide/plugin-sdk.md`](guide/plugin-sdk.md).

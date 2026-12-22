@@ -49,7 +49,7 @@ still change. There is no published release yet (the workspace version is
 
 How to use what exists today: the [user guide](docs/guide/user-guide.md).
 How the code is organised and how to change it: the
-[developer guide](docs/guide/developer-guide.md).
+[developer guide](docs/dev/README.md).
 
 ## What the app does today
 
@@ -244,7 +244,7 @@ cargo test --workspace --no-fail-fast
 
 and `cargo deny check` in its own workflow
 ([cargo-deny](https://github.com/EmbarkStudios/cargo-deny)). The
-[developer guide](docs/guide/developer-guide.md) explains the tests that need
+[developer guide](docs/dev/building-and-testing.md) explains the tests that need
 hardware and are left out of CI.
 
 ## Measured so far
@@ -278,7 +278,7 @@ Hexagonal (ports and adapters), in one Cargo workspace:
 [ADR-0002](docs/adr/0002-hexagonal-architecture.md),
 [ADR-0003](docs/adr/0003-cargo-workspace-layout.md),
 [`docs/architecture/threading.md`](docs/architecture/threading.md), the
-[developer guide](docs/guide/developer-guide.md) and the
+[developer guide](docs/dev/README.md) and the
 [ADR index](docs/adr/README.md), which gives each decision's status (many
 are still proposed).
 
