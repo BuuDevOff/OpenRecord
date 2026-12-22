@@ -25,7 +25,9 @@
 //! running and waits a bounded time for their threads: a cancelled remux
 //! removes what it began to write (the name it took and its `.partial`
 //! file, ADR-0122) before its thread ends, so the wait is what keeps the
-//! folder clean. No remux starts once the exit has begun.
+//! folder clean. No remux starts once the exit has begun. The library's
+//! conversions and stem exports run through [`RemuxJobs::run`], so the
+//! exit cancels and waits for them the same way.
 
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
@@ -43,6 +45,9 @@ use tracing::{info, warn};
 /// Name of the thread of an automatic remux.
 pub const REMUX_THREAD: &str = "openrecord-auto-remux";
 
+/// Name of the thread that passes the user's Cancel on to a job.
+const CANCEL_THREAD: &str = "openrecord-job-cancel";
+
 /// What decides, at each stop, whether the recording is remuxed.
 pub type RemuxPolicy = Arc<dyn Fn() -> AutoRemux + Send + Sync>;
 
@@ -50,8 +55,8 @@ pub type RemuxPolicy = Arc<dyn Fn() -> AutoRemux + Send + Sync>;
 /// must only queue, as posting a notification does.
 pub type RemuxedHook = Arc<dyn Fn() + Send + Sync>;
 
-/// The automatic remuxes still running, shared by the launcher and the
-/// app's exit.
+/// The automatic remuxes, library conversions and stem exports still
+/// running, shared by the launcher, the library and the app's exit.
 #[derive(Debug, Default)]
 pub struct RemuxJobs {
     state: Mutex<Jobs>,
@@ -121,6 +126,43 @@ impl RemuxJobs {
         self.ended.notify_all();
     }
 
+    /// Run `work` as one of these jobs: the token it gets is cancelled by
+    /// `cancel`, the user's, and by the exit, which then waits for `work`
+    /// to return. `None`, `work` left alone, once the exit has begun.
+    pub fn run<T>(
+        &self,
+        cancel: &CancellationToken,
+        work: impl FnOnce(&CancellationToken) -> T,
+    ) -> Option<T> {
+        let (id, token) = self.begin()?;
+        let _ending = Ending { jobs: self, id };
+        Some(std::thread::scope(|scope| {
+            // Dropped when `work` ends, whatever its end: the forwarding
+            // thread ends with it.
+            let (_working, worked) = cancellation_pair();
+            let forwarding = std::thread::Builder::new()
+                .name(CANCEL_THREAD.into())
+                .spawn_scoped(scope, move || {
+                    cancel.wait_either(&worked);
+                    if cancel.is_cancelled() {
+                        self.cancel(id);
+                    }
+                });
+            if let Err(error) = forwarding {
+                warn!(%error, "no thread to pass a cancellation on");
+            }
+            work(&token)
+        }))
+    }
+
+    /// Cancel the job `id`; it stays listed until it ends.
+    fn cancel(&self, id: u64) {
+        let mut jobs = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, canceller)) = jobs.running.iter_mut().find(|(job, _)| *job == id) {
+            *canceller = None;
+        }
+    }
+
     /// How many remuxes run now.
     // Read by the tests only.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -164,9 +206,21 @@ impl RemuxJobs {
                 .0;
         }
         if cancelled > 0 {
-            info!(cancelled, "the automatic remux was cancelled at exit");
+            info!(cancelled, "the running remuxes were cancelled at exit");
         }
         true
+    }
+}
+
+/// Lists its job as ended when dropped.
+struct Ending<'a> {
+    jobs: &'a RemuxJobs,
+    id: u64,
+}
+
+impl Drop for Ending<'_> {
+    fn drop(&mut self) {
+        self.jobs.end(self.id);
     }
 }
 

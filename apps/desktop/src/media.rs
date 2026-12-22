@@ -24,31 +24,41 @@
 //! the replay holds an emergency reserve and gets it back to finish, a
 //! remux or an export stops under the stop level and removes what it
 //! began, and each one says why. Nothing here logs a path.
+//!
+//! The library's conversions and stem exports run as [`RemuxJobs`]
+//! ([`LibraryJob`]): the app's exit cancels them and waits until they
+//! have removed what they began.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::emergency_reserve::EmergencyReserve;
+use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{DiskSpaceLimits, PreferencesStore};
 use openrecord_application::ports::program::ProgramPreview;
 use openrecord_application::ports::recorder::RecordingFolder;
 use openrecord_application::ports::recycle_bin::RecycleBin;
+use openrecord_application::ports::remux::stems::{StemError, StemProgress, StemsExported};
+use openrecord_application::ports::remux::{RemuxError, Remuxed};
 use openrecord_application::ports::startup_recovery::ActiveOutputs;
 use openrecord_application::ports::volume_space::VolumeSpaceProbe;
 use openrecord_application::services::recorder_space::OutputSpaceWatch;
 use openrecord_application::services::recording_library::RecordingTrash;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
-use openrecord_application::services::remux::stems::StemExportService;
-use openrecord_application::services::remux::RemuxService;
+use openrecord_application::services::remux::stems::{StemExportService, StemFailure};
+use openrecord_application::services::remux::{RemuxFailure, RemuxService};
 use openrecord_application::services::screenshot::ScreenshotService;
 use openrecord_audio_codecs::stems::StemCodecs;
 use openrecord_muxing::{FileRemuxer, FileStemExporter};
 use openrecord_platform::SystemRecycleBin;
 use openrecord_recovery::{FileRecordingLibrary, JOURNAL_EXTENSION};
 use openrecord_storage::{FsEmergencyReserve, FsScreenshotWriter, FsVolumeSpace};
-use openrecord_ui::media::ReplaySaver;
+use openrecord_ui::media::{RecordingRemuxer, RecordingStemExporter, ReplaySaver};
 use openrecord_ui::{MediaServices, UiServices};
 use tracing::warn;
+
+use crate::recording::RemuxJobs;
 
 /// The extension of the marker a dismissal writes next to a recording
 /// (ADR-0126): `clip.mp4.ordismissed`.
@@ -59,8 +69,9 @@ const DISMISSAL_EXTENSION: &str = "ordismissed";
 /// program preview of `services`, saved into `folder`, and the recordings
 /// library of `folder`, which lists the files `outputs` names as being
 /// written without reading them, converts a recording to classic MP4,
-/// exports its audio tracks as WAV files and moves one to the recycle bin. Each leaves the critical level of the disk space settings
-/// free. The replay buffer takes the length and cap kept in the
+/// exports its audio tracks as WAV files, both as `jobs` the exit cancels,
+/// and moves one to the recycle bin. Each leaves the critical level of the
+/// disk space settings free. The replay buffer takes the length and cap kept in the
 /// preferences now; the composition root has it follow a change
 /// (`Program::follow_replay_settings`).
 #[must_use]
@@ -69,6 +80,7 @@ pub fn services(
     folder: &Arc<RecordingsFolderService>,
     outputs: &Arc<crate::recovery::OutputsInUse>,
     program: &crate::recording::Program,
+    jobs: &Arc<RemuxJobs>,
 ) -> MediaServices {
     let headroom = headroom(services.preferences.as_ref());
     let watch = output_space_watch(Arc::clone(&services.preferences));
@@ -89,8 +101,14 @@ pub fn services(
         ) as _),
         library: Some(library() as _),
         in_progress: Some(Arc::clone(outputs) as _),
-        remux: Some(remux(headroom, Some(Arc::clone(&watch))) as _),
-        stems: Some(stems(headroom, Some(watch)) as _),
+        remux: Some(Arc::new(LibraryJob {
+            inner: remux(headroom, Some(Arc::clone(&watch))),
+            jobs: Arc::clone(jobs),
+        }) as _),
+        stems: Some(Arc::new(LibraryJob {
+            inner: stems(headroom, Some(watch)),
+            jobs: Arc::clone(jobs),
+        }) as _),
         files: Some(Arc::new(trash(Arc::new(SystemRecycleBin), Arc::clone(outputs) as _)) as _),
         ..MediaServices::none()
     }
@@ -188,6 +206,43 @@ pub fn stems(headroom: u64, watch: Option<Arc<OutputSpaceWatch>>) -> Arc<StemExp
         Some(watch) => service.with_space_watch(watch),
         None => service,
     })
+}
+
+/// `inner`, run as one of `jobs`: the exit cancels it and waits for it,
+/// and nothing starts once the exit has begun.
+struct LibraryJob<T> {
+    inner: Arc<T>,
+    jobs: Arc<RemuxJobs>,
+}
+
+impl<T: RecordingRemuxer> RecordingRemuxer for LibraryJob<T> {
+    fn targets(&self) -> Vec<Container> {
+        self.inner.targets()
+    }
+
+    fn remux(
+        &self,
+        source: &Path,
+        target: Container,
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        self.jobs
+            .run(cancel, |cancel| self.inner.remux(source, target, cancel))
+            .unwrap_or(Err(RemuxFailure::Remux(RemuxError::Cancelled)))
+    }
+}
+
+impl<T: RecordingStemExporter> RecordingStemExporter for LibraryJob<T> {
+    fn export(
+        &self,
+        source: &Path,
+        progress: &mut dyn FnMut(StemProgress),
+        cancel: &CancellationToken,
+    ) -> Result<StemsExported, StemFailure> {
+        self.jobs
+            .run(cancel, |cancel| self.inner.export(source, progress, cancel))
+            .unwrap_or(Err(StemFailure::Stems(StemError::Cancelled)))
+    }
 }
 
 /// The Replay control's save: `save` writes the replay and returns its

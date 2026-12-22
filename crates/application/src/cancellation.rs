@@ -43,6 +43,14 @@ impl CancellationToken {
     pub fn receiver(&self) -> &Receiver<()> {
         &self.receiver
     }
+
+    /// Block until this pair or the one of `other` is cancelled.
+    pub fn wait_either(&self, other: &Self) {
+        crossbeam_channel::select! {
+            recv(self.receiver) -> _ => {}
+            recv(other.receiver) -> _ => {}
+        }
+    }
 }
 
 /// Create a linked [`Canceller`] and [`CancellationToken`].
@@ -70,6 +78,21 @@ mod tests {
         let (dropped, token) = cancellation_pair();
         drop(dropped);
         assert!(token.is_cancelled());
+    }
+
+    #[test]
+    fn a_wait_on_two_pairs_ends_with_either() {
+        let (first, waits) = cancellation_pair();
+        let (second, other) = cancellation_pair();
+        let (one, also) = (waits.clone(), other.clone());
+        let waiter = std::thread::spawn(move || one.wait_either(&also));
+        second.cancel();
+        waiter.join().unwrap();
+        assert!(!waits.is_cancelled());
+        // Cancelled already: it returns at once, whichever asks.
+        waits.wait_either(&other);
+        other.wait_either(&waits);
+        drop(first);
     }
 
     #[test]

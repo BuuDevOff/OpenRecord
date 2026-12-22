@@ -87,7 +87,7 @@ one after another without a budget, and showed no consent.
 | Phase | Step | What it does |
 | --- | --- | --- |
 | Stop outputs | live | The stream ends on every destination |
-| Stop outputs | remux | No automatic remux starts any more; running ones are cancelled and remove their files |
+| Stop outputs | remux | No automatic remux, library conversion or stem export starts any more; running ones are cancelled and remove their files |
 | Stop outputs | virtual camera | The camera stops with its feed |
 | Stop outputs | plugins | Every running plugin stops; those turned on stay so for the next start |
 | Finish files | recording | The recording stops and its file is finished |

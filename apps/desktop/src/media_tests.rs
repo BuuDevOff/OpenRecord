@@ -463,7 +463,7 @@ fn the_production_tab_gets_every_output_beside_a_recording() {
     ));
     let outputs = Arc::new(crate::recovery::OutputsInUse::default());
     let program = test_program();
-    let media = services(&ui, &folder, &outputs, &program);
+    let media = services(&ui, &folder, &outputs, &program, &Arc::default());
 
     // Nothing recorded or streamed yet: the replay holds nothing.
     let replay = media.replay.expect("a replay save");
@@ -490,4 +490,114 @@ fn the_production_tab_gets_every_output_beside_a_recording() {
     assert!(media.stems.is_some());
     assert!(media.files.is_some());
     assert!(scratch.names().is_empty(), "nothing written");
+}
+
+/// Works until its token is cancelled, then removes what it began; says
+/// when it started.
+struct UntilCancelled {
+    started: std::sync::mpsc::SyncSender<()>,
+    removed: std::sync::atomic::AtomicBool,
+}
+
+impl UntilCancelled {
+    /// As a job of `jobs`, with what hears it start.
+    fn job(jobs: &Arc<RemuxJobs>) -> (Arc<Self>, LibraryJob<Self>, std::sync::mpsc::Receiver<()>) {
+        let (started, hears) = std::sync::mpsc::sync_channel(1);
+        let work = Arc::new(Self {
+            started,
+            removed: std::sync::atomic::AtomicBool::new(false),
+        });
+        let job = LibraryJob {
+            inner: Arc::clone(&work),
+            jobs: Arc::clone(jobs),
+        };
+        (work, job, hears)
+    }
+
+    fn work(&self, cancel: &CancellationToken) {
+        self.started.send(()).unwrap();
+        assert!(
+            cancel.receiver().recv_timeout(WAIT)
+                == Err(crossbeam_channel::RecvTimeoutError::Disconnected),
+            "never cancelled"
+        );
+        self.removed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn removed(&self) -> bool {
+        self.removed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// How long these tests wait for another thread at most.
+const WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+impl RecordingRemuxer for UntilCancelled {
+    fn targets(&self) -> Vec<Container> {
+        vec![Container::Mp4]
+    }
+
+    fn remux(
+        &self,
+        _: &Path,
+        _: Container,
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        self.work(cancel);
+        Err(RemuxFailure::Remux(RemuxError::Cancelled))
+    }
+}
+
+impl RecordingStemExporter for UntilCancelled {
+    fn export(
+        &self,
+        _: &Path,
+        _: &mut dyn FnMut(StemProgress),
+        cancel: &CancellationToken,
+    ) -> Result<StemsExported, StemFailure> {
+        self.work(cancel);
+        Err(StemFailure::Stems(StemError::Cancelled))
+    }
+}
+
+#[test]
+fn the_exit_cancels_a_library_conversion_and_a_stem_export_and_waits_for_them() {
+    let jobs = Arc::new(RemuxJobs::default());
+    let (conversion, remux, converting) = UntilCancelled::job(&jobs);
+    let (export, stems, exporting) = UntilCancelled::job(&jobs);
+    let (_user, cancel) = cancellation_pair();
+    std::thread::scope(|scope| {
+        let conversion_ends =
+            scope.spawn(|| remux.remux(Path::new("clip.mp4"), Container::Mp4, &cancel));
+        let export_ends = scope.spawn(|| stems.export(Path::new("clip.mp4"), &mut |_| {}, &cancel));
+        converting.recv_timeout(WAIT).unwrap();
+        exporting.recv_timeout(WAIT).unwrap();
+        assert!(jobs.cancel_on_exit(WAIT), "the exit waited for both");
+        // Each had removed what it began when the exit went on.
+        assert!(conversion.removed() && export.removed());
+        assert!(conversion_ends.join().unwrap().is_err());
+        assert!(export_ends.join().unwrap().is_err());
+    });
+    // Nothing starts once the exit has begun.
+    assert_eq!(
+        remux.remux(Path::new("clip.mp4"), Container::Mp4, &cancel),
+        Err(RemuxFailure::Remux(RemuxError::Cancelled))
+    );
+    assert!(converting.try_recv().is_err());
+}
+
+#[test]
+fn the_users_cancel_reaches_a_library_conversion() {
+    let jobs = Arc::new(RemuxJobs::default());
+    let (conversion, remux, converting) = UntilCancelled::job(&jobs);
+    let (user, cancel) = cancellation_pair();
+    std::thread::scope(|scope| {
+        let ends = scope.spawn(|| remux.remux(Path::new("clip.mp4"), Container::Mp4, &cancel));
+        converting.recv_timeout(WAIT).unwrap();
+        user.cancel();
+        assert!(ends.join().unwrap().is_err());
+    });
+    assert!(conversion.removed());
+    assert_eq!(jobs.running(), 0);
 }
