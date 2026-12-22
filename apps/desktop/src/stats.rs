@@ -13,8 +13,9 @@
 //! - At each sample, about once a second and only while the panel is
 //!   drawn, the reader reads the audio engine's underruns, the stream
 //!   destinations' bytes sent and frames dropped, and the frames the
-//!   running pipeline has lost so far. None of these reads waits for an
-//!   engine or a pipeline starting or stopping, and none starts anything.
+//!   running pipeline has lost so far and its encode latency so far
+//!   (ADR-0263). None of these reads waits for an engine or a pipeline
+//!   starting or stopping, and none starts anything.
 //!
 //! Nothing here samples at launch: wiring only hands closures over.
 //! Process CPU, memory and GPU stay with the resource monitor (ADR-0015),
@@ -74,7 +75,8 @@ fn feed_stopped_pipelines(outputs: &ProgramOutputs, metrics: &Arc<MediaMetrics>)
 /// The reader of `metrics` that first reads, at each sample, the
 /// underruns of `audio`'s engine (nothing while it starts, never
 /// waiting), what the destinations `streams` reports sent and dropped,
-/// and the frames lost so far by the pipeline `outputs` runs.
+/// and the frames lost and the encode latency so far of the pipeline
+/// `outputs` runs.
 fn meter_reader(
     metrics: Arc<MediaMetrics>,
     audio: &Arc<AppAudio>,
@@ -82,6 +84,7 @@ fn meter_reader(
     outputs: &Arc<ProgramOutputs>,
 ) -> MediaMeterReader {
     let audio = Arc::clone(audio);
+    let encoding = Arc::clone(outputs);
     let outputs = Arc::clone(outputs);
     MediaMeterReader::new(metrics)
         .with_audio(Arc::new(move || {
@@ -94,6 +97,7 @@ fn meter_reader(
             // Inputs a busy encoder skipped are counted at the stop.
             Some(video_drops(&capture, &pacing, 0))
         }))
+        .with_live_encode(Arc::new(move || encoding.pipeline_encode_latency()))
 }
 
 #[cfg(test)]

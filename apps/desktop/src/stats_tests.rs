@@ -136,8 +136,10 @@ fn a_sample_reads_what_the_destinations_dropped_and_no_running_pipeline() {
         ),
         (0, 0, 0)
     );
-    // No render producer ran: those figures are dashes in the panel.
+    // No render producer ran and nothing was encoded: those figures are
+    // dashes in the panel.
     assert_eq!(second.frame_time.count, 0);
+    assert_eq!(second.encode.count, 0);
     assert_eq!(second.capture_to_preview.count, 0);
     assert_eq!(launcher.launches.load(Ordering::SeqCst), 0);
 }
@@ -145,4 +147,271 @@ fn a_sample_reads_what_the_destinations_dropped_and_no_running_pipeline() {
 #[test]
 fn every_producer_records_into_one_set_of_figures() {
     assert!(Arc::ptr_eq(media_metrics(), media_metrics()));
+}
+
+/// One recording on a running program pipeline, rav1e at 160×90 on the
+/// CPU from a pattern stamped on the system clock: the panel reads its
+/// encode latency while it runs, and once it stops its report reaches the
+/// run's figures through the outputs' hook. No display, GPU or device.
+mod pipeline {
+    use std::sync::atomic::AtomicBool;
+    use std::thread::JoinHandle;
+    use std::time::Instant;
+
+    use async_trait::async_trait;
+    use crossbeam_channel::Sender;
+    use openrecord_application::ports::capture::{
+        CaptureError, CaptureEvent, CaptureSourceId, CapturedVideoFrame, PermissionKind,
+        PermissionState, VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult,
+        VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
+    };
+    use openrecord_application::ports::compositor::CanvasFormat;
+    use openrecord_application::ports::encoding::{
+        BackendId, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
+        VideoEncoderConfig,
+    };
+    use openrecord_application::ports::muxing::Container;
+    use openrecord_application::ports::streaming::NalFraming;
+    use openrecord_application::services::mux_loop::SyncPolicy;
+    use openrecord_application::services::program_output::{ProgramPlan, RecordingTarget};
+    use openrecord_application::services::recording::RecordingOutput;
+    use openrecord_application::ApplicationError;
+    use openrecord_compositor::CpuConverter;
+    use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
+    use openrecord_media_core::{
+        ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, VideoFrame,
+    };
+
+    use super::*;
+
+    const SIZE: (u32, u32) = (160, 90);
+
+    fn descriptor() -> VideoCaptureSourceDescriptor {
+        VideoCaptureSourceDescriptor {
+            id: CaptureSourceId::new("test.stats-pattern"),
+            kind: VideoSourceKind::SyntheticTest,
+            display_name: "Pattern".into(),
+            native_resolution: Some(SIZE),
+            max_frame_rate: Some(FrameRate::FPS_30),
+            supports_hdr: false,
+            has_audio: false,
+        }
+    }
+
+    /// Sends a grey frame about every 20 ms until stopped, stamped on the
+    /// clock as it is sent.
+    struct Pattern {
+        clock: Arc<dyn MediaClock>,
+    }
+
+    struct PatternSession {
+        clock: Arc<dyn MediaClock>,
+        descriptor: VideoCaptureSourceDescriptor,
+        sender: Option<Sender<CapturedVideoFrame>>,
+        stop: Arc<AtomicBool>,
+        producer: Option<JoinHandle<()>>,
+    }
+
+    impl std::fmt::Debug for PatternSession {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("PatternSession").finish_non_exhaustive()
+        }
+    }
+
+    impl VideoCaptureSession for PatternSession {
+        fn start(&mut self) -> Result<(), CaptureError> {
+            let sender = self.sender.take().ok_or(CaptureError::SourceClosed)?;
+            let (clock, stop) = (Arc::clone(&self.clock), Arc::clone(&self.stop));
+            let source = self.descriptor.id.clone();
+            let pixels: Arc<[u8]> =
+                Arc::from(vec![128_u8; (SIZE.0 * SIZE.1 * 4) as usize].into_boxed_slice());
+            self.producer = Some(std::thread::spawn(move || {
+                while !stop.load(Ordering::Acquire) {
+                    let pts = clock.now();
+                    let frame = VideoFrame::Cpu {
+                        format: PixelFormat::Bgra8,
+                        width: SIZE.0,
+                        height: SIZE.1,
+                        stride: SIZE.0 * 4,
+                        data: Arc::clone(&pixels),
+                        color_space: ColorSpace::SRGB,
+                        pts,
+                    };
+                    let captured = CapturedVideoFrame {
+                        frame,
+                        source: source.clone(),
+                        capture_pts: pts,
+                        dropped_since_last: 0,
+                    };
+                    if sender.try_send(captured).is_err() && stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }));
+            Ok(())
+        }
+
+        fn stop(&mut self) -> Result<(), CaptureError> {
+            self.stop.store(true, Ordering::Release);
+            if let Some(producer) = self.producer.take() {
+                let _ = producer.join();
+            }
+            Ok(())
+        }
+
+        fn descriptor(&self) -> &VideoCaptureSourceDescriptor {
+            &self.descriptor
+        }
+
+        fn metrics(&self) -> VideoCaptureMetricsSnapshot {
+            VideoCaptureMetricsSnapshot::default()
+        }
+    }
+
+    #[async_trait]
+    impl VideoCapturePort for Pattern {
+        async fn enumerate(&self) -> Result<Vec<VideoCaptureSourceDescriptor>, ApplicationError> {
+            Ok(vec![descriptor()])
+        }
+
+        async fn permission_state(
+            &self,
+            _kind: PermissionKind,
+        ) -> Result<PermissionState, ApplicationError> {
+            Ok(PermissionState::Granted)
+        }
+
+        async fn open(
+            &self,
+            source: &VideoCaptureSourceDescriptor,
+            config: VideoCaptureConfig,
+        ) -> Result<VideoCaptureOpenResult, CaptureError> {
+            let (frames_tx, frames) = crossbeam_channel::bounded(config.frame_queue_capacity);
+            let (_events_tx, events) = crossbeam_channel::bounded::<CaptureEvent>(1);
+            Ok(VideoCaptureOpenResult {
+                session: Box::new(PatternSession {
+                    clock: Arc::clone(&self.clock),
+                    descriptor: source.clone(),
+                    sender: Some(frames_tx),
+                    stop: Arc::new(AtomicBool::new(false)),
+                    producer: None,
+                }),
+                frames,
+                events,
+            })
+        }
+    }
+
+    /// The pattern encoded by rav1e on the CPU.
+    struct Rav1eProgram {
+        clock: Arc<dyn MediaClock>,
+    }
+
+    impl ProgramLauncher for Rav1eProgram {
+        fn setup(&self) -> Result<String, String> {
+            Ok("Pattern, AV1 (software).".into())
+        }
+
+        fn launch(&self, _rate: ProgramRate) -> Result<ProgramPipeline, String> {
+            let canvas = CanvasFormat {
+                width: SIZE.0,
+                height: SIZE.1,
+                pixel_format: PixelFormat::I420,
+                color_space: ColorSpace::BT709_SDR,
+            };
+            let plan = ProgramPlan {
+                source: descriptor(),
+                capture: VideoCaptureConfig {
+                    frame_rate: FrameRate::FPS_30,
+                    frame_queue_capacity: 8,
+                    ..VideoCaptureConfig::default()
+                },
+                encoder_backend: BackendId::new(RAV1E_BACKEND_ID),
+                encoder: VideoEncoderConfig {
+                    codec: VideoCodec::Av1,
+                    input_pixel_format: PixelFormat::I420,
+                    width: SIZE.0,
+                    height: SIZE.1,
+                    frame_rate: FrameRate::FPS_30,
+                    color_space: ColorSpace::BT709_SDR,
+                    rate_control: RateControlMode::ConstantQuality { quality: 40 },
+                    gop: GopConfig {
+                        keyframe_interval_frames: 15,
+                        max_b_frames: 0,
+                        scene_cut_detection: false,
+                    },
+                    preset: QualityPreset::UltraFast,
+                    latency: LatencyMode::ZeroLatency,
+                },
+                repeat_after: None,
+                nal_framing: NalFraming::AnnexB,
+                packet_queue_capacity: 64,
+                drain_timeout: Duration::from_secs(300),
+            };
+            let converter = CpuConverter::new(canvas).map_err(|error| error.to_string())?;
+            let capture = Pattern {
+                clock: Arc::clone(&self.clock),
+            };
+            futures::executor::block_on(ProgramPipeline::start(
+                plan,
+                Arc::clone(&self.clock),
+                &capture,
+                &Rav1eBackend,
+                Box::new(converter),
+            ))
+            .map_err(|error| error.to_string())
+        }
+    }
+
+    #[test]
+    fn a_running_pipeline_reads_its_encode_latency_and_its_stop_adds_its_report() {
+        let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+        let outputs = Arc::new(ProgramOutputs::new(
+            Arc::new(Rav1eProgram { clock }),
+            Arc::new(Muxer::default()),
+        ));
+        let metrics = Arc::new(MediaMetrics::new());
+        feed_stopped_pipelines(&outputs, &metrics);
+        let reader = meter_reader(
+            Arc::clone(&metrics),
+            &starting_audio(),
+            Arc::new(Statuses::default()),
+            &outputs,
+        );
+        outputs
+            .start_recording(RecordingTarget {
+                container: Container::FMp4,
+                sync_policy: SyncPolicy::Never,
+                output: RecordingOutput {
+                    sink: Box::new(Vec::<u8>::new()),
+                    journal: None,
+                },
+            })
+            .expect("the recording starts on the program");
+        // While it runs, the panel reads the encoder's latency so far;
+        // nothing has reached the run's figures yet.
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let live = loop {
+            let encode = reader.sample().encode;
+            if encode.count >= 3 {
+                break encode.count;
+            }
+            assert!(Instant::now() < deadline, "no encode latency read live");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(metrics.snapshot().frames_encoded, 0, "not stopped yet");
+        let report = outputs.stop_recording().expect("the recording stops");
+        let pipeline = report.pipeline.expect("the pipeline stopped with it");
+        // Its report reached the figures once, through the hook.
+        let figures = metrics.snapshot();
+        assert_eq!(figures.frames_encoded, pipeline.encode.frames_encoded);
+        assert_eq!(
+            figures.encode_latency.count,
+            pipeline.encode.feed_to_packet.count()
+        );
+        assert!(figures.encode_latency.count >= live);
+        // Stopped, the panel reads the report alone: nothing counted twice.
+        assert_eq!(reader.sample().encode.count, figures.encode_latency.count);
+    }
 }
