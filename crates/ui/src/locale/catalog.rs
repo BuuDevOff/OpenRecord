@@ -1110,6 +1110,11 @@ keys! {
     SearchWordsDevices = "settings.search.words.devices",
     /// Keywords of the Advanced page's System section.
     SearchWordsSystem = "settings.search.words.system",
+    /// Keywords of the General page's Notifications section.
+    SearchWordsNotifications = "settings.search.words.notifications",
+    /// Keywords of the Hotkeys page's switches that let a shortcut work
+    /// while Open Record is in the background.
+    SearchWordsBackground = "settings.search.words.background",
     // The recovery notice and report (ADR-0207).
     RecoveryRefused = "recovery.refused",
     RecoveryScanFailed = "recovery.scan_failed",

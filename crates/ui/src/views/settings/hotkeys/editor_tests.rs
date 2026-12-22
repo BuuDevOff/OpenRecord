@@ -472,3 +472,19 @@ fn a_background_switch_that_cannot_be_saved_changes_nothing_and_says_why() {
     assert!(error.starts_with("Could not save the switch:"), "{error}");
     assert!(error.ends_with("Nothing changed."), "{error}");
 }
+
+#[test]
+fn settings_search_opens_the_first_row_with_a_background_switch() {
+    use crate::views::production::hotkeys::{works_in_background, ShortcutTable};
+
+    let table = ShortcutTable::defaults();
+    let first = table
+        .rows()
+        .iter()
+        .position(|row| works_in_background(row.id))
+        .expect("a row with the switch");
+    assert_eq!(
+        u64::try_from(first).expect("a small index"),
+        super::FIRST_BACKGROUND_ROW
+    );
+}

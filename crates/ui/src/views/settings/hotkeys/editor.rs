@@ -24,7 +24,9 @@ use openrecord_application::ports::preferences::HotkeyOverrides;
 use super::super::page::{error_note, header_with_action, note};
 use super::super::SettingsView;
 use super::{key_cap, ROW_HEIGHT};
-use crate::components::{button, glass_panel, section_header, toggle, ButtonKind, SWITCH_RADIUS};
+use crate::components::{
+    button, glass_panel, mark, section_header, toggle, ButtonKind, SWITCH_RADIUS,
+};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -32,6 +34,14 @@ use crate::views::production::hotkeys::{
     captured, set_shortcuts, shortcut_label, shortcut_table, works_in_background,
     BackgroundShortcuts, Captured, Changeable, HotkeyGroup, ShortcutTable, Standing,
 };
+
+/// The label beside each switch that lets a shortcut work in the
+/// background; Settings search finds the first one.
+pub(in crate::views::settings) const IN_BACKGROUND: &str = "In background";
+
+/// The row of the Production table that has the first of those switches
+/// (Record), whose focus slot Settings search moves to.
+pub(in crate::views::settings) const FIRST_BACKGROUND_ROW: u64 = 5;
 
 /// What the page says after a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,12 +307,13 @@ impl SettingsView {
             .items_center()
             .gap(px(spacing::XS))
             .child(switch)
-            .child(
+            .child(mark(
+                IN_BACKGROUND,
                 div()
                     .text_size(px(font_size::CAPTION))
                     .text_color(palette.text_muted)
-                    .child("In background"),
-            );
+                    .child(IN_BACKGROUND),
+            ));
         let said = standing.and_then(|standing| {
             let sentence = standing.sentence(keys)?;
             let element = if standing == Standing::Waiting {

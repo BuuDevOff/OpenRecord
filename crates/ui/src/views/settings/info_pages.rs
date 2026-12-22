@@ -20,7 +20,7 @@ use openrecord_application::ports::startup_recovery::RecoveryStatus;
 
 use super::page::{column, fact_list, page_header, said};
 use super::{SettingsCategory, SettingsView};
-use crate::components::{glass_panel, section_header, toggle};
+use crate::components::{glass_panel, mark, section_header, toggle};
 use crate::locale::{self, fill, text, Key};
 use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::services::{Persistence, ScenePersistence, UiServices};
@@ -424,11 +424,11 @@ impl SettingsView {
                             .flex()
                             .flex_col()
                             .gap(px(2.0))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(text(Key::GeneralSystemNotices, language)),
-                            )
+                            .child({
+                                let label = text(Key::GeneralSystemNotices, language);
+                                // Settings search marks it (ADR-0208).
+                                mark(label, div().font_weight(FontWeight::MEDIUM).child(label))
+                            })
                             .child(
                                 div()
                                     .id("system-notices-help")

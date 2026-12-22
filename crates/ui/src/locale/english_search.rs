@@ -54,4 +54,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SearchWordsSystem,
         "Computer, GPU, capabilities, drivers",
     ),
+    (
+        Key::SearchWordsNotifications,
+        "Toasts, alerts, system, Windows, background",
+    ),
+    (
+        Key::SearchWordsBackground,
+        "Global, shortcuts, hotkeys, game, behind",
+    ),
 ];

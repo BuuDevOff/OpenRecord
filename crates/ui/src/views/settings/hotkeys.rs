@@ -10,7 +10,7 @@ mod editor_tests;
 
 use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString, Stateful};
 
-pub(super) use self::editor::HotkeysPage;
+pub(super) use self::editor::{HotkeysPage, FIRST_BACKGROUND_ROW, IN_BACKGROUND};
 use super::page::{column, fact_list, page_header};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{glass_panel, section_header};

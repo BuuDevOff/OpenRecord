@@ -32,6 +32,8 @@ pub(super) enum Text {
     Page(SettingsCategory),
     /// A catalog key.
     Key(Key),
+    /// Text a page draws in English only, in every language.
+    Fixed(&'static str),
 }
 
 impl Text {
@@ -40,6 +42,7 @@ impl Text {
         match self {
             Self::Page(category) => category.label_in(language),
             Self::Key(key) => text(key, language),
+            Self::Fixed(fixed) => fixed,
         }
     }
 }
@@ -117,16 +120,34 @@ const fn section(category: SettingsCategory, label: Text, words: Option<Key>) ->
     }
 }
 
-/// A setting of the Appearance page, in its section `section`, whose
-/// control has the focus handle `focus`.
-const fn appearance(section: Key, label: Key, words: Key, focus: (&'static str, u64)) -> Entry {
+/// A setting of `category` named `label`, in its section `section`,
+/// whose control has the focus handle `focus`.
+const fn setting(
+    category: SettingsCategory,
+    section: Text,
+    label: Text,
+    words: Key,
+    focus: (&'static str, u64),
+) -> Entry {
     Entry {
-        category: SettingsCategory::Appearance,
-        label: Text::Key(label),
-        section: Some(Text::Key(section)),
+        category,
+        label,
+        section: Some(section),
         words: Some(words),
         focus: Some(focus),
     }
+}
+
+/// A setting of the Appearance page, in its section `section`, whose
+/// control has the focus handle `focus`.
+const fn appearance(section: Key, label: Key, words: Key, focus: (&'static str, u64)) -> Entry {
+    setting(
+        SettingsCategory::Appearance,
+        Text::Key(section),
+        Text::Key(label),
+        words,
+        focus,
+    )
 }
 
 use SettingsCategory as C;
@@ -153,6 +174,18 @@ pub(super) const ENTRIES: &[Entry] = &[
     // General.
     section(C::General, Text::Key(Key::LanguageSection), None),
     section(C::General, Text::Key(Key::GeneralAtStartup), None),
+    section(
+        C::General,
+        Text::Key(Key::GeneralNotifications),
+        Some(Key::SearchWordsNotifications),
+    ),
+    setting(
+        C::General,
+        Text::Key(Key::GeneralNotifications),
+        Text::Key(Key::GeneralSystemNotices),
+        Key::SearchWordsNotifications,
+        ("system-notices-switch", 0),
+    ),
     // Appearance.
     section(
         C::Appearance,
@@ -276,6 +309,15 @@ pub(super) const ENTRIES: &[Entry] = &[
     // Virtual camera.
     section(C::VirtualCamera, Text::Key(Key::CameraNameSection), None),
     section(C::VirtualCamera, Text::Key(Key::CameraComponent), None),
+    // Hotkeys: the first switch that lets a shortcut work in the
+    // background (ADR-0248).
+    setting(
+        C::Hotkeys,
+        Text::Key(Key::ShellTabProduction),
+        Text::Fixed(super::hotkeys::IN_BACKGROUND),
+        Key::SearchWordsBackground,
+        ("hotkey-background", super::hotkeys::FIRST_BACKGROUND_ROW),
+    ),
     // Plugins.
     section(
         C::Plugins,
@@ -543,6 +585,30 @@ mod tests {
         for category in SettingsCategory::ALL {
             assert!(ENTRIES.contains(&page(category)), "{category:?}");
         }
+    }
+
+    #[test]
+    fn the_system_notifications_and_background_switches_are_found() {
+        let notices = Text::Key(Key::GeneralSystemNotices);
+        let background = Text::Fixed(super::super::hotkeys::IN_BACKGROUND);
+        for (query, language, label) in [
+            ("system notif", Language::English, notices),
+            ("toasts", Language::English, notices),
+            ("notifications syst", Language::French, notices),
+            ("global", Language::English, background),
+            ("in background", Language::English, background),
+            ("arriere-plan", Language::French, background),
+            ("raccourcis globaux", Language::French, background),
+        ] {
+            let found = find(query, language);
+            let entry = found
+                .iter()
+                .find(|entry| entry.label == label)
+                .unwrap_or_else(|| panic!("{query}: {:?}", names(query, language)));
+            assert_eq!(entry.kind(), Kind::Setting, "{query}");
+        }
+        // The Hotkeys page draws its switch in English in every language.
+        assert_eq!(background.said(Language::French), "In background");
     }
 
     #[test]
