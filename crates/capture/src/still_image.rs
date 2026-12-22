@@ -4,14 +4,16 @@
 //! `image` crate, already in the build through GPUI. GPUI enables more
 //! formats in the same crate (EXR, DDS, TIFF and others); they are
 //! refused, so no other decoder sees a user's file. Oversized files and
-//! images are refused before they are decoded. Errors never repeat the
-//! path: it is the user's content.
+//! images are refused before they are decoded. A photo is turned as its
+//! EXIF orientation says. Errors never repeat the path: it is the user's
+//! content.
 
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use image::{ImageError, ImageFormat, ImageReader, Limits};
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits};
 use openrecord_application::ports::program::StillImageLoader;
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
 
@@ -96,10 +98,7 @@ impl StillImageLoader for ImageFileLoader {
         limits.max_image_width = Some(self.largest_side);
         limits.max_image_height = Some(self.largest_side);
         limits.max_alloc = Some(self.most_pixels.saturating_mul(4).saturating_add(1 << 20));
-        let mut reader = reader(path)?;
-        reader.limits(limits);
-        let rgba = reader
-            .decode()
+        let rgba = decode(reader(path)?, limits)
             .map_err(|error| match error {
                 ImageError::Limits(_) => self.too_large(),
                 other => describe(&other),
@@ -116,6 +115,23 @@ impl StillImageLoader for ImageFileLoader {
             pts: Timestamp::from_nanos(0),
         })
     }
+}
+
+/// Decode `reader` within `limits`, upright: a photo taken with the camera
+/// turned is stored as the sensor read it, and its EXIF orientation says
+/// how to turn it.
+fn decode(
+    mut reader: ImageReader<std::io::BufReader<fs::File>>,
+    mut limits: Limits,
+) -> Result<DynamicImage, ImageError> {
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder()?;
+    limits.reserve(decoder.total_bytes())?;
+    // A damaged EXIF block does not refuse the picture.
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    Ok(image)
 }
 
 /// The formats image sources accept.
@@ -221,6 +237,58 @@ mod tests {
         // Pixel (2, 1), the last one: straight alpha, unchanged.
         assert_eq!(data.len(), 3 * 2 * 4);
         assert_eq!(&data[(3 + 2) * 4..], [2, 1, 200, 128]);
+    }
+
+    /// A JPEG of 32 × 16 pixels, red on the left and blue on the right,
+    /// whose EXIF block gives `orientation`.
+    fn turned_jpeg(scratch: &Scratch, orientation: u8) -> PathBuf {
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_fn(32, 16, |x, _| {
+            image::Rgb(if x < 16 { [255, 0, 0] } else { [0, 0, 255] })
+        })
+        .write_to(&mut encoded, ImageFormat::Jpeg)
+        .unwrap();
+        let encoded = encoded.into_inner();
+        // APP1: "Exif", a big-endian TIFF header and one entry, tag 0x0112
+        // (Orientation), a SHORT.
+        let mut exif = b"Exif\0\0MM\0\x2A\0\0\0\x08\0\x01".to_vec();
+        exif.extend_from_slice(&[0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0]);
+        exif.extend_from_slice(&[0; 4]);
+        let mut file = vec![0xFF, 0xD8, 0xFF, 0xE1];
+        file.extend_from_slice(&u16::try_from(exif.len() + 2).unwrap().to_be_bytes());
+        file.extend_from_slice(&exif);
+        file.extend_from_slice(&encoded[2..]);
+        let path = scratch.path(&format!("photo-{orientation}.jpg"));
+        fs::write(&path, file).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_photo_is_turned_as_its_exif_orientation_says() {
+        let scratch = Scratch::new("orientation");
+        // Whether the pixel (x, y) is the red of the stored left half.
+        let red = |frame: &VideoFrame, x: usize, y: usize| match frame {
+            VideoFrame::Cpu { stride, data, .. } => {
+                let at = y * *stride as usize + x * 4;
+                data[at] > 128 && data[at + 2] < 128
+            }
+            VideoFrame::Gpu { .. } => panic!("a CPU frame"),
+        };
+        let load = |orientation| {
+            ImageFileLoader::new()
+                .load(&turned_jpeg(&scratch, orientation))
+                .unwrap()
+        };
+        let upright = load(1);
+        assert_eq!(upright.size(), (32, 16));
+        assert!(red(&upright, 2, 8) && !red(&upright, 29, 8));
+        // Turned a quarter clockwise: the stored left side is on top.
+        let portrait = load(6);
+        assert_eq!(portrait.size(), (16, 32));
+        assert!(red(&portrait, 8, 2) && !red(&portrait, 8, 29));
+        let upside_down = load(3);
+        assert_eq!(upside_down.size(), (32, 16));
+        assert!(!red(&upside_down, 2, 8) && red(&upside_down, 29, 8));
     }
 
     #[test]
