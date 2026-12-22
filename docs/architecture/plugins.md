@@ -474,7 +474,7 @@ Built and tested for packages (ADR-0233, `TASK.md` 12.4 and 12.5):
   sample or packet reaches the host: protocol 1 has no message for them.
 
 Not built: single-file packages (a zip or tar reader needs the owner's
-approval), a network registry, the shared memory rings, job objects on
+approval), a registry of Open Record's own, the shared memory rings, job objects on
 Linux and macOS, a WebAssembly runtime, a page to trust a publisher's
 key, a plugin crate apart from the host, and fuzzing of the package
 reader (13.6).

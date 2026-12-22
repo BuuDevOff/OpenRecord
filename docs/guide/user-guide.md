@@ -101,9 +101,10 @@ Updates. Ctrl+F moves to the **Search settings** field above the rail:
 it finds pages, their sections and the settings of several pages, and
 Enter opens the result.
 
-**Marketplace** has nothing to browse, for want of an online plugin
-registry, and leads to Settings > Plugins, where a plugin is installed
-from its files
+**Marketplace** browses the plugin registry you name in your settings
+folder, with a search and categories; Open Record has no registry of its
+own, and the tab says so when none is named. It leads to Settings >
+Plugins, where a plugin is installed from its files
 ([Plugins and the marketplace](user/plugins-and-marketplace.md)).
 
 Every control of the Production tab can be reached with Tab and

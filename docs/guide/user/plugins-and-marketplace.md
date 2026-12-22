@@ -4,8 +4,8 @@ Part of the [Open Record user guide](../user-guide.md).
 
 **In short: Settings > Plugins installs a plugin you already have as
 files, signed by a publisher you trust, and updates, takes back or
-uninstalls it. There is no online plugin registry, so the Marketplace tab
-has nothing to browse.**
+uninstalls it. The Marketplace tab browses a plugin registry you name
+yourself; Open Record has none of its own.**
 
 ## What a plugin is
 
@@ -95,10 +95,31 @@ folder.
 
 ## The Marketplace tab
 
-Browsing plugins needs a registry, an online list of them. Open Record
-has none yet, and the tab says so: there is nothing to browse, search or
-update there. If your `plugin-trust.json` names a registry, the tab says
-that this version connects to none. **Open Settings > Plugins** leads to
-the page above. The categories a registry will use, **Sources**, **Audio
-effects**, **Widgets**, **Destinations** and **Themes**, are listed for
-information.
+Browsing plugins needs a registry, an online list of them signed by who
+runs it. Open Record has none of its own. A company, a community or you
+can run one; it is named, with its address and key, in
+`plugin-trust.json` ([the format](../plugin-sdk.md#signing-and-trust)).
+Without one the tab says so.
+
+With a registry named, the tab shows the plugins of the last list it
+read:
+
+- **Read the list**, then **Refresh the list**, connects to the registry.
+  Nothing connects before you press it, at the start or when you open the
+  tab.
+- **Search plugins** looks in names, publishers, descriptions and
+  identifiers. The categories, **All**, **Sources**, **Audio effects**,
+  **Widgets**, **Destinations** and **Themes**, narrow the list.
+- **Install…** and **Update to…** download the plugin, then open Settings
+  > Plugins with the same question as for a file: what it is, who signed
+  it and what it may do. Nothing is installed before you allow it.
+
+A list that is not signed with the key you gave, is older than the last
+one or has expired is refused, and the tab says why. A plugin the registry
+withdraws is turned off at the next refresh.
+
+**Open Settings > Plugins** leads to the installed plugins: their
+permissions, updates from a file, going back and uninstalling.
+
+Not checked by hand for this guide: a real registry over the Internet,
+and the tab on screen.

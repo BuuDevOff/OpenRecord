@@ -269,6 +269,10 @@ text `openrecord-plugin-index-v1`, in `index.sig`:
     {
       "id": "org.example.notes",
       "publisher_key": "<64 hex>",
+      "name": "Notes",
+      "publisher": "Example",
+      "summary": "Notes beside the preview.",
+      "category": "widget",
       "versions": [
         {"version": "1.0.0", "manifest_sha256": "<64 hex>", "revoked": false}
       ]
@@ -281,8 +285,16 @@ text `openrecord-plugin-index-v1`, in `index.sig`:
 replayed or expired index is refused. A version the index lists with
 its manifest's SHA-256, signed by the publisher key it names, installs
 as "from the registry"; a revoked version is refused and, at the next
-refresh, disabled where installed. Only a mirror folder
-(`FolderRegistry`) is built; there is no network registry yet.
+refresh, disabled where installed.
+
+`name`, `publisher`, `summary` and `category` (`source`, `audio-effect`,
+`widget`, `destination` or `theme`) are what the Marketplace shows and
+searches; each is optional, and they grant nothing.
+
+A registry is a plain folder served over HTTPS at the address the trust
+file gives (ADR-0320): `index.json` and `index.sig` at its root, and each
+package folder at `packages/<id>/<version>/`. No redirect is followed.
+The same folder on a disk is a mirror (`FolderRegistry`).
 
 ## Install, update, roll back, uninstall
 

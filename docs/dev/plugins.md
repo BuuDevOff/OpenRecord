@@ -41,9 +41,10 @@ object) and
   are on the Plugins page (`manage.rs` there, over
   `PluginCatalog::plan_install` and `install_planned`): a package is
   inspected and shown before anything is written. The Marketplace tab
-  only says that there is no registry. Only a folder mirror of the
-  registry is built, no network registry; the user lists the keys they
-  trust in `plugin-trust.json` by hand.
+  (`crates/ui/src/views/marketplace/browse.rs`, ADR-0320) browses the
+  registry the trust file names, over `PluginRegistryPort`, and hands a
+  package it downloads to that same question; the user lists the registry
+  and the keys they trust in `plugin-trust.json` by hand.
 
 ## Where the code is
 
@@ -65,7 +66,7 @@ The modules of `openrecord-plugins`:
 | `manifest` | Reads and writes `openrecord-plugin.json` |
 | `package` | Reads a package folder and checks every file against the manifest; `write_package` makes one |
 | `signature`, `trust` | Ed25519 signatures of manifests and of the registry index; the user's `plugin-trust.json` |
-| `registry` | The registry index and the folder mirror (`FolderRegistry`) |
+| `registry` | The registry index, the folder mirror (`FolderRegistry`) and the same folder read file by file (`WebRegistry`) |
 | `compatibility` | Whether a plugin runs on this host: its host API range (`HOST_API_VERSION` is 0.1.0), its entry for this system, its kind |
 | `gate`, `quota` | What the host grants, and the limits it checks on a running plugin |
 | `protocol` | The messages of protocol 1 and their framing |

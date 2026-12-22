@@ -169,8 +169,8 @@ tried" means nobody has done it by hand in the app's window yet.
 
 Code with tests that the app does not use yet:
 
-- the signed plugin registry: none exists, so the Marketplace tab has
-  nothing to browse;
+- a plugin registry of Open Record's own: the Marketplace tab browses one
+  the user names, and has nothing to browse without it;
 - pictures and sound from plugins: a plugin that runs can feed none to
   Open Record.
 
