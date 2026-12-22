@@ -224,9 +224,10 @@ fn press_shortcut(cx: &mut VisualTestContext, shortcut: Shortcut) {
     press(cx, shortcut.keys);
 }
 
-/// A scene picked in the scenes rail: the rail makes it the active scene.
-fn pick(cx: &mut VisualTestContext, scenes: &Scenes, scene: SceneId) {
-    scenes.service.set_active(scene).expect("a known scene");
+/// A scene picked in the scenes rail, the active one included.
+fn pick(cx: &mut VisualTestContext, view: &Entity<ProductionView>, scene: SceneId) {
+    let rail = view.read_with(cx, |view, _| view.scenes.clone());
+    rail.update(cx, |rail, cx| rail.select_scene(scene, cx));
     frames(cx, 2);
 }
 
@@ -271,7 +272,7 @@ fn the_shortcuts_run_studio_mode_on_both_canvases_and_open_nothing() {
         assert!(cx.debug_bounds("studio-transition").is_some(), "{case}");
 
         // A pick prepares both Previews; the Programs stay on air.
-        pick(&mut cx, &scenes, scenes.next);
+        pick(&mut cx, &view, scenes.next);
         let state = studio(&view, &cx);
         assert_eq!(state.previews, [next; 2], "{case}");
         assert_eq!(state.programs, [live; 2], "{case}");
@@ -283,7 +284,7 @@ fn the_shortcuts_run_studio_mode_on_both_canvases_and_open_nothing() {
         // The PC canvas alone: a pick and a Transition leave Mobile be.
         press_shortcut(&mut cx, CANVAS);
         assert_eq!(studio(&view, &cx).target, CanvasTarget::One(PC), "{case}");
-        pick(&mut cx, &scenes, scenes.other);
+        pick(&mut cx, &view, scenes.other);
         press_shortcut(&mut cx, TRANSITION);
         let state = studio(&view, &cx);
         assert_eq!(state.previews, [other, next], "{case}");
@@ -297,7 +298,7 @@ fn the_shortcuts_run_studio_mode_on_both_canvases_and_open_nothing() {
             CanvasTarget::One(MOBILE),
             "{case}"
         );
-        pick(&mut cx, &scenes, scenes.live);
+        pick(&mut cx, &view, scenes.live);
         press_shortcut(&mut cx, SWAP);
         let state = studio(&view, &cx);
         assert_eq!(state.programs, [other, live], "{case}");
@@ -317,7 +318,7 @@ fn the_shortcuts_run_studio_mode_on_both_canvases_and_open_nothing() {
 
         // Out of studio mode a pick goes on air on the chosen canvases,
         // and Transition and Swap do nothing.
-        pick(&mut cx, &scenes, scenes.other);
+        pick(&mut cx, &view, scenes.other);
         assert_eq!(studio(&view, &cx).programs, [other; 2], "{case}");
         press_shortcut(&mut cx, TRANSITION);
         press_shortcut(&mut cx, SWAP);
@@ -327,6 +328,70 @@ fn the_shortcuts_run_studio_mode_on_both_canvases_and_open_nothing() {
         // went live.
         assert_eq!(ports.counts(), before, "{case}");
     }
+}
+
+/// Leaving studio mode keeps the Program on air and shows it on the
+/// stage, so the active scene is what Record and Go Live show; the scene
+/// that was in the Preview is one pick away.
+#[test]
+fn leaving_studio_mode_shows_the_scene_on_air_and_the_prepared_one_can_be_picked() {
+    let ports = Arc::new(Counting::default());
+    let (mut cx, view, scenes) = open(&ports, SIZES[1].0, SIZES[1].1);
+    press_shortcut(&mut cx, STUDIO_MODE);
+    pick(&mut cx, &view, scenes.next);
+    press_shortcut(&mut cx, STUDIO_MODE);
+    assert_eq!(studio(&view, &cx).programs, [Some(scenes.live); 2]);
+    assert_eq!(scenes.service.active(), Some(scenes.live));
+    pick(&mut cx, &view, scenes.next);
+    assert_eq!(studio(&view, &cx).programs, [Some(scenes.next); 2]);
+    assert_eq!(scenes.service.active(), Some(scenes.next));
+}
+
+/// The active scene picked again goes where a pick goes: the Preview of
+/// the canvas chosen since, or on air on a canvas left on another scene.
+#[test]
+fn the_active_scene_can_be_picked_again_for_another_canvas() {
+    let ports = Arc::new(Counting::default());
+    let (mut cx, view, scenes) = open(&ports, SIZES[1].0, SIZES[1].1);
+    press_shortcut(&mut cx, STUDIO_MODE);
+    press_shortcut(&mut cx, CANVAS);
+    press_shortcut(&mut cx, CANVAS);
+    assert_eq!(studio(&view, &cx).target, CanvasTarget::One(MOBILE));
+    pick(&mut cx, &view, scenes.next);
+    let state = studio(&view, &cx);
+    assert_eq!(state.previews, [Some(scenes.live), Some(scenes.next)]);
+    press_shortcut(&mut cx, CANVAS);
+    press_shortcut(&mut cx, CANVAS);
+    assert_eq!(studio(&view, &cx).target, CanvasTarget::One(PC));
+    pick(&mut cx, &view, scenes.next);
+    assert_eq!(studio(&view, &cx).previews, [Some(scenes.next); 2]);
+
+    // PC alone goes on air, then studio mode is left: Mobile keeps its
+    // Program until the scene is picked for both.
+    press_shortcut(&mut cx, TRANSITION);
+    press_shortcut(&mut cx, STUDIO_MODE);
+    let state = studio(&view, &cx);
+    assert_eq!(state.programs, [Some(scenes.next), Some(scenes.live)]);
+    pick(&mut cx, &view, scenes.next);
+    assert_eq!(studio(&view, &cx).programs, [Some(scenes.next); 2]);
+}
+
+/// The canvas choice is shown in studio mode only, so it holds there
+/// only: out of it a pick goes on air on both canvases.
+#[test]
+fn the_canvas_choice_ends_with_studio_mode() {
+    let ports = Arc::new(Counting::default());
+    let (mut cx, view, scenes) = open(&ports, SIZES[1].0, SIZES[1].1);
+    press_shortcut(&mut cx, STUDIO_MODE);
+    press_shortcut(&mut cx, CANVAS);
+    press_shortcut(&mut cx, CANVAS);
+    assert_eq!(studio(&view, &cx).target, CanvasTarget::One(MOBILE));
+    press_shortcut(&mut cx, STUDIO_MODE);
+    pick(&mut cx, &view, scenes.next);
+    assert_eq!(studio(&view, &cx).programs, [Some(scenes.next); 2]);
+    // The shortcut does nothing while the choice is hidden.
+    press_shortcut(&mut cx, CANVAS);
+    assert_eq!(studio(&view, &cx).target, CanvasTarget::Both);
 }
 
 fn focused(cx: &mut VisualTestContext) -> Option<FocusHandle> {
@@ -362,7 +427,7 @@ fn tab_and_enter_reach_the_studio_switch_and_transition() {
         press(&mut cx, "space");
         assert!(studio(&view, &cx).enabled, "{case}: Space turns it on");
 
-        pick(&mut cx, &scenes, scenes.next);
+        pick(&mut cx, &view, scenes.next);
         tab_to(
             &view,
             &mut cx,

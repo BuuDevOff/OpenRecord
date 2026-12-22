@@ -88,7 +88,7 @@ use self::mixer::MixerPanel;
 use self::readout::ResourceReadout;
 use self::record::RecordState;
 use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
-use self::scenes::ScenesRail;
+use self::scenes::{ScenePicked, ScenesRail};
 use self::stage::PreviewStage;
 use self::stats::StatsPanel;
 use self::studio::StudioBar;
@@ -277,6 +277,9 @@ impl ProductionView {
         let inspector = cx.new(SourceInspector::new);
         let transform = cx.new(|cx| TransformEditor::new(scenes.clone(), cx));
         let studio = cx.new(StudioBar::new);
+        let picks = cx.subscribe(&scenes, |view: &mut Self, _, picked: &ScenePicked, cx| {
+            view.studio.update(cx, |bar, cx| bar.picked(picked.0, cx));
+        });
         let library = cx.new(LibraryView::new);
         let delay = cx.new(QuickDelay::new);
         let chat = cx.new(ChatPanel::new);
@@ -328,7 +331,7 @@ impl ProductionView {
             transport: TransportFocus::new(cx),
             light: PointerLight::default(),
             window_wired: false,
-            subscriptions: vec![appearance, exposure],
+            subscriptions: vec![appearance, exposure, picks],
             outside_stops: Vec::new(),
             outside_views: Vec::new(),
             #[cfg(debug_assertions)]

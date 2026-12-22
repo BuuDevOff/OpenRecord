@@ -57,8 +57,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, ClickEvent, Context, Entity, FocusHandle, Focusable, MouseButton, Pixels,
-    Point, SharedString, Subscription, Task, Window,
+    div, prelude::*, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    MouseButton, Pixels, Point, SharedString, Subscription, Task, Window,
 };
 use openrecord_application::ports::scenes::CollectionKey;
 use openrecord_application::services::scene::{EditLabel, SaveState};
@@ -89,6 +89,10 @@ const NAME_FIELD_BYTES: usize = 1024;
 /// Bytes the text field of a text source accepts: its longest text, each
 /// character four bytes, every one a written line break (ADR-0139).
 const TEXT_FIELD_BYTES: usize = openrecord_domain::scene::limits::MAX_TEXT_CHARS * 8;
+
+/// The user picked a scene in the list, the active one included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScenePicked(pub SceneId);
 
 /// Which panel the keyboard works in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +232,8 @@ impl fmt::Debug for ScenesRail {
             .finish_non_exhaustive()
     }
 }
+
+impl EventEmitter<ScenePicked> for ScenesRail {}
 
 impl ScenesRail {
     /// The rail of the scene collection in [`UiServices`].
@@ -460,7 +466,10 @@ impl ScenesRail {
 
     // ----- Scenes -----
 
-    fn select_scene(&mut self, scene: SceneId, cx: &mut Context<'_, Self>) {
+    /// The user picked `scene`: it becomes the active scene. The pick is
+    /// told even when it was active already, for the studio may hold
+    /// another scene on air or in the Preview.
+    pub(super) fn select_scene(&mut self, scene: SceneId, cx: &mut Context<'_, Self>) {
         self.pane = Pane::Scenes;
         // Choosing a scene changes no scene. A notice about the scenes
         // stays: the click that picks a scene is often the one that
@@ -469,6 +478,7 @@ impl ScenesRail {
         let result = self.service().set_active(scene);
         if self.apply(result, cx).is_some() {
             self.notice = kept;
+            cx.emit(ScenePicked(scene));
         }
     }
 

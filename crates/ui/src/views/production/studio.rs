@@ -8,13 +8,17 @@
 //! [`UiServices::studio`], when it is over the scene service of
 //! [`UiServices`]; otherwise it keeps one of its own (ADR-0194). With the
 //! shared one it also owns the [`ProgramView`], which the stage host
-//! shows beside the Preview while studio mode is on. Picking a scene in the scenes rail makes it the active
-//! scene, which the stage draws and the user edits; the bar follows it:
-//! in studio mode it becomes the Preview of the chosen canvases, out of
-//! it it goes on air on them with the current transition. Transition
-//! sends each chosen canvas's Preview to its Program; Swap does too and
-//! puts the former Program in the Preview, which then becomes the active
-//! scene so the stage shows what the Preview holds.
+//! shows beside the Preview while studio mode is on. Picking a scene in
+//! the scenes rail makes it the active scene, which the stage draws and
+//! the user edits; the bar follows it: in studio mode it becomes the
+//! Preview of the chosen canvases, out of it it goes on air on both with
+//! the current transition. Transition sends each chosen canvas's Preview
+//! to its Program; Swap does too and puts the former Program in the
+//! Preview, which then becomes the active scene so the stage shows what
+//! the Preview holds. Turning studio mode off keeps every Program on air
+//! and makes the PC canvas's the active scene, so the stage shows what is
+//! on air; the canvas choice, shown in studio mode only, goes back to
+//! both canvases.
 //!
 //! Studio mode is state only: no command here starts a capture, a
 //! recording, a stream or the preview (the headless tests count them);
@@ -196,17 +200,42 @@ impl StudioBar {
         cx.notify();
     }
 
+    /// The user picked `scene` in the rail. It can be the active scene
+    /// already while the chosen canvases hold another one: picking it
+    /// again puts it in their Previews, or on air out of studio mode.
+    pub(super) fn picked(&mut self, scene: SceneId, cx: &mut Context<'_, Self>) {
+        self.followed = Some(scene);
+        let result = self.service.pick_scene(self.target, scene);
+        self.show(result.map(drop));
+        cx.notify();
+    }
+
+    /// Make `scene` the active scene, so the stage shows it, without
+    /// picking it for the canvases.
+    fn show_on_stage(&mut self, scene: Option<SceneId>) {
+        if let Some(scene) = scene.filter(|scene| Some(*scene) != self.scenes.active()) {
+            self.followed = Some(scene);
+            if let Err(error) = self.scenes.set_active(scene) {
+                self.error = Some(error.to_string().into());
+            }
+        }
+    }
+
     fn show(&mut self, result: Result<(), StudioError>) {
         self.error = result.err().map(|error| error.to_string().into());
     }
 
-    /// Turn studio mode on, or off keeping every Program on air.
+    /// Turn studio mode on, or off keeping every Program on air. The
+    /// stage then shows the PC canvas's Preview, or its Program.
     pub(super) fn toggle_mode(&mut self, cx: &mut Context<'_, Self>) {
         self.error = None;
         if self.service.is_enabled() {
             self.service.leave();
+            self.target = CanvasTarget::Both;
+            self.show_on_stage(self.service.program(StudioCanvas::Pc));
         } else {
             self.service.enter();
+            self.show_on_stage(self.service.preview(StudioCanvas::Pc));
         }
         self.show_program(cx);
         cx.notify();
@@ -239,12 +268,7 @@ impl StudioBar {
                 .canvases()
                 .next()
                 .and_then(|canvas| self.service.preview(canvas));
-            if let Some(scene) = shown.filter(|scene| Some(*scene) != self.scenes.active()) {
-                self.followed = Some(scene);
-                if let Err(error) = self.scenes.set_active(scene) {
-                    self.error = Some(error.to_string().into());
-                }
-            }
+            self.show_on_stage(shown);
         }
         cx.notify();
     }
@@ -258,8 +282,11 @@ impl StudioBar {
     }
 
     /// Choose the next canvas choice: both, PC, Mobile, both again.
+    /// Nothing outside studio mode, where the choice is not shown.
     pub(super) fn cycle_target(&mut self, cx: &mut Context<'_, Self>) {
-        self.set_target(next_target(self.target), cx);
+        if self.service.is_enabled() {
+            self.set_target(next_target(self.target), cx);
+        }
     }
 
     /// The name of `scene`, or a dash.

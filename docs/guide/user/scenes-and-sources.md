@@ -142,6 +142,9 @@ Studio mode lets you prepare the next scene while another one is on air.
    Program, or **Swap** (Ctrl+Shift+X) to exchange them.
 5. The canvas choice beside them (Ctrl+Shift+K) sets which canvases a
    Transition acts on: **Both canvases**, **PC** or **Mobile**.
+6. Turn **Studio mode** off when you are done. What is on air stays on
+   air, and the stage shows the PC canvas's Program again. From then on
+   a picked scene goes on air on both canvases.
 
 Record, Go Live and the virtual camera show the Program, so what studio
 mode puts on air is what gets recorded and streamed: the PC canvas's
