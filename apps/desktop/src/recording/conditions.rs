@@ -11,6 +11,9 @@
 //! [`CONDITIONS_POLL`], telling the engine what changed, until neither
 //! runs. An engine that starts after a recording did is told both
 //! conditions once it runs, as every condition starts false.
+//!
+//! The same watch keeps the system out of idle sleep while either runs
+//! (ADR-0065, [`awake`]).
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -19,6 +22,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use openrecord_application::ports::audio_engine::{AudioEnginePort, RoutingCondition};
+use openrecord_application::ports::keep_awake::KeepAwake;
 use openrecord_application::ports::live::upload::UploadCheck;
 use openrecord_application::ports::live::{GoLive, LiveError, LiveHealth, LiveStatus};
 use openrecord_application::ports::recorder::{
@@ -26,6 +30,10 @@ use openrecord_application::ports::recorder::{
 };
 use openrecord_domain::ids::DestinationId;
 use tracing::warn;
+
+use awake::AwakeConditions;
+
+mod awake;
 
 /// How often the statuses are read while something runs: a conditional
 /// route opens at most this late after a recording or a stream starts.
@@ -134,10 +142,10 @@ impl Drop for ConditionWatch {
 
 /// Tell the engine `engine` gives whether `recorder` records and whether
 /// `live` streams, on a thread of its own, until the returned watch is
-/// dropped. The thread reads nothing until its [`ConditionWatch::arm`]
-/// wakes it, then reads both statuses every `every` until neither runs.
-/// When the thread cannot start, a warning is logged and the conditions
-/// stay off.
+/// dropped, and keep the system out of idle sleep meanwhile (ADR-0065).
+/// The thread reads nothing until its [`ConditionWatch::arm`] wakes it,
+/// then reads both statuses every `every` until neither runs. When the
+/// thread cannot start, a warning is logged and the conditions stay off.
 #[must_use]
 pub fn follow_conditions(
     recorder: Arc<dyn Recorder>,
@@ -145,10 +153,35 @@ pub fn follow_conditions(
     engine: EngineOf,
     every: Duration,
 ) -> ConditionWatch {
+    follow_conditions_awake(
+        recorder,
+        live,
+        engine,
+        Arc::new(openrecord_platform::SystemKeepAwake),
+        every,
+    )
+}
+
+/// [`follow_conditions`], the system kept awake through `keep_awake`.
+fn follow_conditions_awake(
+    recorder: Arc<dyn Recorder>,
+    live: Arc<dyn GoLive>,
+    engine: EngineOf,
+    keep_awake: Arc<dyn KeepAwake>,
+    every: Duration,
+) -> ConditionWatch {
     let (wake, woken) = mpsc::channel::<Wake>();
     let spawned = std::thread::Builder::new()
         .name("routing-conditions".into())
-        .spawn(move || follow(&woken, recorder.as_ref(), live.as_ref(), &engine, every));
+        .spawn(move || {
+            let mut awake = AwakeConditions::new(keep_awake);
+            let followed = Followed {
+                recorder: recorder.as_ref(),
+                live: live.as_ref(),
+                engine: &engine,
+            };
+            follow(&woken, &followed, &mut awake, every);
+        });
     let thread = match spawned {
         Ok(thread) => Some(thread),
         Err(error) => {
@@ -159,13 +192,19 @@ pub fn follow_conditions(
     ConditionWatch { wake, thread }
 }
 
+/// What the watch's thread reads and tells.
+struct Followed<'a> {
+    recorder: &'a dyn Recorder,
+    live: &'a dyn GoLive,
+    engine: &'a EngineOf,
+}
+
 /// The watch's thread: idle until armed, then reading the statuses every
-/// `every` until neither runs.
+/// `every` until neither runs, telling the engine and `awake`.
 fn follow(
     woken: &Receiver<Wake>,
-    recorder: &dyn Recorder,
-    live: &dyn GoLive,
-    engine: &EngineOf,
+    followed: &Followed<'_>,
+    awake: &mut AwakeConditions,
     every: Duration,
 ) {
     let mut conditions = Conditions::default();
@@ -175,9 +214,10 @@ fn follow(
             Ok(Wake::Stop) | Err(_) => return,
         }
         loop {
-            let recording = recording_runs(&recorder.status());
-            let streaming = live_runs(&live.status());
-            conditions.step(engine(), recording, streaming);
+            let recording = recording_runs(&followed.recorder.status());
+            let streaming = live_runs(&followed.live.status());
+            conditions.step((followed.engine)(), recording, streaming);
+            awake.step(recording, streaming);
             if !recording && !streaming {
                 break;
             }
