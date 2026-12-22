@@ -10,6 +10,7 @@ pub mod audio_routing;
 pub mod capture;
 pub mod chat;
 pub mod compositor;
+pub mod delay_folder;
 pub mod destinations;
 pub mod emergency_reserve;
 pub mod encoding;
