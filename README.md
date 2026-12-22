@@ -90,15 +90,18 @@ tried" means nobody has done it by hand in the app's window yet.
 - **Studio mode.** A Preview and a Program side by side, with Swap and
   Transition (a 300 ms fade). With an NVIDIA GPU, Record and Go Live take
   the PC canvas's Program.
+- **Projectors.** The Preview, the Program of a canvas or one scene
+  fullscreen on a display you pick, closed with Escape. No real display
+  has been tried.
 - **Recording.** Record writes MP4, classic MP4, MOV, MKV or WebM (a format
   that does not hold the picture's or the sound's codec is refused) with the
   recovery journal, pause and resume, file splitting by time or size, file
   names from a pattern, chosen audio tracks in AAC, a disk space watch with
   an emergency reserve, and an optional copy to classic MP4 after a clean
-  stop. With NVENC (NVIDIA GPU) it records the active scene, or studio
-  mode's Program, on the canvases of Settings > Video, one file per canvas
-  chosen; without NVENC it records the primary display in software AV1 at
-  640×360. Settings > Output sets the encoder's rate, bitrate and keyframes.
+  stop. It records the active scene, or studio mode's Program, on the
+  canvases of Settings > Video, one file per canvas chosen: with NVENC
+  (NVIDIA GPU) at each canvas's size, without it in software AV1, a
+  1920×1080 canvas made 640×360. Settings > Output sets the encoder's rate, bitrate and keyframes.
   A 5 s live test of the recorder passed with NVENC; the scene path and a
   second canvas have not been run on hardware.
 - **Replay, screenshots and library.** Replay saves the last seconds while
@@ -134,10 +137,12 @@ tried" means nobody has done it by hand in the app's window yet.
 - **Accounts.** Settings > Accounts connects a platform account to a
   destination once `oauth-providers.json` names an application for that
   platform. No real platform has been tried.
-- **Destinations.** A catalog of 23 platforms plus a custom server, a
-  stream profile and a stream title per destination, and stream keys kept
-  in the operating system's credential store (a write to the real Windows
-  store has not been tested).
+- **Destinations.** A catalog of 23 platforms plus a custom server, and a
+  stream profile per destination: its canvas, codec, bitrate, frame rate
+  and audio, with an encoder of its own when its canvas's does not make
+  them. A stream title and category are set on Twitch, YouTube and Kick at
+  Go Live once an account is connected (tested on loopback only). Stream
+  keys are kept in the operating system's credential store.
 - **Virtual camera.** The Virtual camera control of the Production tab
   installs the Windows camera component (one permission prompt); Settings >
   Virtual camera names it and removes it. The camera is fed with
@@ -163,9 +168,6 @@ tried" means nobody has done it by hand in the app's window yet.
 
 Code with tests that the app does not use yet:
 
-- projector windows on another display;
-- sending the stream title and category to the platforms: they are saved
-  with the destination only;
 - the signed plugin registry: the Marketplace tab is a placeholder;
 - pictures and sound from plugins: a plugin that runs can feed none to
   Open Record.
@@ -177,8 +179,6 @@ Code with tests that the app does not use yet:
   them), the Mobile 9:16 canvas in the preview, a choice of transition in
   studio mode, adding a microphone or another audio input from the app,
   sending chat messages.
-- Scenes on the software encoder: without NVENC, Record and Go Live
-  capture the primary display.
 - Installers published as releases.
 
 ## Screenshots
@@ -229,8 +229,8 @@ Where Open Record is heading; these are aims, not features of today's build:
   pkg-config`. CI also installs `ffmpeg`, used by tests that decode the
   files Open Record writes.
 - On Windows, for hardware encoding: an NVIDIA GPU with driver 570 or newer.
-  Without one, Record and Go Live fall back to software AV1 at 640×360 of
-  the primary display.
+  Without one, Record and Go Live fall back to software AV1, your canvases
+  made smaller (1920×1080 becomes 640×360).
 
 **Build the app**
 
@@ -280,9 +280,10 @@ NVIDIA RTX 3090 Ti, release builds:
   screen capture at 59.1 to 60.0 fps, 0 frames dropped, encode latency under
   10 ms at p95. The screen was nearly static in the HEVC runs, so HEVC under
   motion is not measured.
-- **Software encoder (not the app):** rav1e against x264 at equal bitrates,
-  every frame encoded offline: the table is in
-  [`docs/benchmarks.md`](docs/benchmarks.md#quality-at-equal-bitrates-adr-0326).
+- **Quality of the software encoder (not the app):** against x264 as OBS
+  sets it, at equal bitrates on two synthetic clips, rav1e scores higher on
+  scrolling text, and 1 to 2 VMAF points lower on hard motion from 3 Mb/s up
+  ([table](docs/benchmarks.md#quality-at-equal-bitrates-adr-0326)).
 
 No comparison with OBS Studio itself has been run. The version, its
 settings and the commands are ready
