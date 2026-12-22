@@ -17,6 +17,8 @@
 //!   `scenes.json` of an older version copied in once (ADR-0129), the
 //!   import and export of scene files (ADR-0026), and save the open
 //!   collection once more when the window closes.
+//! - List the cameras and capture cards for the source menu through Media
+//!   Foundation on Windows (ADR-0164).
 //! - Draw the active scene for the preview stage, with display capture on
 //!   Windows (Windows.Graphics.Capture, or DXGI Desktop Duplication where
 //!   the system lacks it, ADR-0140), still images, text drawn with the
@@ -163,7 +165,8 @@ fn main() {
     let services = with_persistent_preferences(services);
     let services = with_persistent_workspace(services);
     let services = with_persistent_scenes(services);
-    let mut services = with_program_preview(services);
+    let services = with_program_preview(services);
+    let mut services = with_video_devices(services);
     // One clock for the audio engine and the recordings: the engine's
     // blocks and the captured frames share one timeline (ADR-0007,
     // ADR-0022).
@@ -797,6 +800,26 @@ fn with_program_preview(mut services: UiServices) -> UiServices {
     ));
     services.capture_targets = Arc::clone(&preview) as _;
     services.preview = preview;
+    services
+}
+
+/// The cameras and capture cards the source menu lists, with their modes
+/// (ADR-0164): Media Foundation on Windows, read from the devices'
+/// attributes, no stream started. Elsewhere the menu says they are not
+/// supported on this system yet.
+#[cfg(windows)]
+fn with_video_devices(services: UiServices) -> UiServices {
+    UiServices {
+        video_devices: Arc::new(
+            openrecord_capture::windows::video_devices::MediaFoundationVideoDevices::new(),
+        ),
+        ..services
+    }
+}
+
+/// No video device backend outside Windows yet.
+#[cfg(not(windows))]
+fn with_video_devices(services: UiServices) -> UiServices {
     services
 }
 

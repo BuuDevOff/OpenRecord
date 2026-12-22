@@ -63,6 +63,21 @@ fn the_advanced_page_reports_the_capabilities_of_this_computer() {
     assert_eq!(services.persistence, Persistence::Memory);
 }
 
+/// The source menu lists cameras and capture cards through Media
+/// Foundation on Windows (ADR-0164). Only the backend is asked here: no
+/// device is listed or opened.
+#[test]
+fn the_source_menu_lists_video_devices_through_the_backend_of_the_system() {
+    assert_eq!(UiServices::in_memory().video_devices.backend_id(), "none");
+    let services = with_video_devices(UiServices::in_memory());
+    let expected = if cfg!(windows) {
+        "media-foundation"
+    } else {
+        "none"
+    };
+    assert_eq!(services.video_devices.backend_id(), expected);
+}
+
 /// The preview's capture comes from the port that falls back to DXGI
 /// Desktop Duplication (ADR-0140). Building it and listing its sources
 /// opens no capture.
