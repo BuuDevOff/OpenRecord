@@ -116,15 +116,7 @@ impl ImageSequenceLoader {
         for entry in fs::read_dir(folder).map_err(|_| unreadable())? {
             let entry = entry.map_err(|_| unreadable())?;
             let path = entry.path();
-            let is_image = path
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| {
-                    EXTENSIONS
-                        .iter()
-                        .any(|known| extension.eq_ignore_ascii_case(known))
-                });
-            if is_image && entry.file_type().is_ok_and(|kind| !kind.is_dir()) {
+            if is_image_file(&path) && entry.file_type().is_ok_and(|kind| !kind.is_dir()) {
                 files.push(path);
             }
         }
@@ -161,6 +153,17 @@ impl ImageSequenceLoader {
     }
 }
 
+/// Whether `path` names an image file by its extension.
+pub(crate) fn is_image_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            EXTENSIONS
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+}
+
 /// The file name of `path`, lossily, for sorting only.
 fn file_name(path: &Path) -> String {
     path.file_name()
@@ -170,7 +173,7 @@ fn file_name(path: &Path) -> String {
 /// Natural order: runs of digits compare as numbers (`2` before `10`,
 /// leading zeros ignored), other characters case-insensitively; ties
 /// fall back to the plain names, so the order is total.
-fn natural_order(a: &str, b: &str) -> Ordering {
+pub(crate) fn natural_order(a: &str, b: &str) -> Ordering {
     let (mut left, mut right) = (a.chars().peekable(), b.chars().peekable());
     loop {
         match (left.peek().copied(), right.peek().copied()) {
