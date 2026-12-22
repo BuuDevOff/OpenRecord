@@ -80,8 +80,11 @@ impl DownloadingInstaller {
             .map_err(|error| format!("cannot download {}: {error}", package.checksums.name))?;
         let expected = sha256_of(&sums, name)?;
 
+        // The folder's path names the user's account and the reason is
+        // shown on screen, which may be streamed: say which folder, not
+        // where it is.
         fs::create_dir_all(&self.folder)
-            .map_err(|error| format!("cannot create {}: {error}", self.folder.display()))?;
+            .map_err(|error| format!("cannot create the download folder: {error}"))?;
         let part = self.folder.join(format!("{name}.part"));
         let checked = self.folder.join(name);
         let digest = self
@@ -96,8 +99,7 @@ impl DownloadingInstaller {
                 package.checksums.name
             ));
         }
-        fs::rename(&part, &checked)
-            .map_err(|error| format!("cannot keep {}: {error}", checked.display()))?;
+        fs::rename(&part, &checked).map_err(|error| format!("cannot keep {name}: {error}"))?;
         Ok(checked)
     }
 
@@ -327,6 +329,54 @@ mod tests {
         assert!(f.started.lock().unwrap().is_empty());
         assert!(!f.folder.join(format!("{NAME}.part")).exists());
         assert!(!f.folder.join(NAME).exists());
+    }
+
+    /// The reasons are shown on the Updates page, which may be on a
+    /// stream: they never hold the folder's path, which names the user's
+    /// account.
+    #[test]
+    fn failures_on_disk_do_not_show_where_the_folder_is() {
+        let setup = b"setup";
+        let sums = format!("{}  {NAME}\n", sha256_hex(setup));
+        let replies = || {
+            vec![
+                Reply::ok("/SHA256SUMS.txt", sums.as_bytes()),
+                Reply::ok("/setup.exe", setup),
+            ]
+        };
+
+        // A file where the folder should be.
+        let f = fixture("folder-is-a-file", replies());
+        fs::write(&f.folder, b"not a folder").unwrap();
+        let error = f
+            .installer
+            .prepare(&package(&f.server, "/setup.exe"))
+            .unwrap_err()
+            .to_string();
+        let _ = fs::remove_file(&f.folder);
+        assert!(error.contains("download folder"), "{error}");
+        assert_no_path(&error, &f.folder);
+
+        // A folder where the checked installer should go.
+        let f = fixture("installer-is-a-folder", replies());
+        fs::create_dir_all(f.folder.join(NAME)).unwrap();
+        let error = f
+            .installer
+            .prepare(&package(&f.server, "/setup.exe"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&format!("cannot keep {NAME}")), "{error}");
+        assert_no_path(&error, &f.folder);
+        assert!(f.started.lock().unwrap().is_empty());
+    }
+
+    fn assert_no_path(error: &str, folder: &Path) {
+        let temp = std::env::temp_dir();
+        for path in [folder, temp.as_path()] {
+            let shown = path.display().to_string();
+            let trimmed = shown.trim_end_matches(['/', '\\']);
+            assert!(!error.contains(trimmed), "{error}");
+        }
     }
 
     #[test]
