@@ -67,7 +67,7 @@ fn studio(transition: Transition) -> Studio {
     let preview = ProgramPreviewService::new(
         Arc::clone(&f.scenes),
         PreviewPorts {
-            capture: None,
+            capture: Some(Arc::clone(&f.capture) as Arc<dyn VideoCapturePort>),
             capture_unavailable: "No capture here.".into(),
             images: Arc::clone(&f.images) as Arc<dyn StillImageLoader>,
             renderer: Arc::clone(&f.renderer) as Arc<dyn PreviewRenderer>,
@@ -338,5 +338,38 @@ fn a_transition_that_cannot_be_drawn_shows_as_a_cut_and_says_why() {
             PreviewStatus::Running { problem: None, .. }
         )
     });
+    s.preview.stop();
+}
+
+#[test]
+fn the_outgoing_scenes_capture_stays_open_while_it_is_mixed() {
+    let mixer = Arc::new(Mixer::default());
+    let s = mixing(Transition::fade(1_000).unwrap(), &mixer);
+    let display = SourceKind::Display {
+        target: Some(CaptureTarget {
+            key: DISPLAY_KEY.into(),
+            label: "Display one".into(),
+        }),
+        cursor: false,
+    };
+    s.f.scenes.add_source(s.f.scene, display, None).unwrap();
+    s.preview.start(192, 108);
+    wait_for("the capture", || s.f.capture.opened() == 1);
+    s.f.capture.push(1920, 1080);
+    drawn_from(&s, s.f.scene, 2);
+
+    // Only the outgoing scene shows the display: mixing it keeps it open
+    // and drawn.
+    s.clock.set_ms(10);
+    s.service.pick_scene(CanvasTarget::Both, s.second).unwrap();
+    wait_for("mixed frames", || mixer.count() >= 3);
+    let (from, to, ..) = mixer.last().unwrap();
+    assert_eq!((from, to), (2, 3));
+    assert!(!s.f.capture.stopped());
+
+    // Once the fade ends, nothing shows it any more.
+    s.clock.set_ms(1_010);
+    wait_for("the capture to close", || s.f.capture.stopped());
+    assert_eq!(s.f.capture.opened(), 1);
     s.preview.stop();
 }

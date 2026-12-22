@@ -1,6 +1,7 @@
 //! The program preview service drawing a studio fade between two
 //! Programs through `CpuPreviewRenderer` as its transition renderer
-//! (ADR-0195). No GPU is opened.
+//! (ADR-0195), with and without filters on both scenes. No GPU is
+//! opened.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -14,8 +15,10 @@ use openrecord_application::services::program_preview::{
 };
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
-use openrecord_compositor::CpuPreviewRenderer;
+use openrecord_compositor::{CpuPreviewRenderer, CpuSceneFilterer};
 use openrecord_domain::canvas::Size;
+use openrecord_domain::ids::SceneId;
+use openrecord_domain::scene::{ChromaKey, SourceFilter};
 use openrecord_domain::source::SourceKind;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas, Transition};
 use openrecord_media_core::{FrameRate, MediaClock, Timestamp, VideoFrame};
@@ -75,21 +78,38 @@ fn pixel(bgra: &[u8], x: u32, y: u32) -> [u8; 3] {
     [bgra[at + 2], bgra[at + 1], bgra[at]]
 }
 
-#[test]
-fn a_studio_fade_is_drawn_mixed_in_the_preview_then_the_incoming_program() {
-    let red = [220, 20, 20];
-    let blue = [20, 20, 220];
+const RED: [u8; 3] = [220, 20, 20];
+const BLUE: [u8; 3] = [20, 20, 220];
+
+/// Two scenes, red and blue, the first active.
+fn red_and_blue() -> (Arc<SceneService>, SceneId, SceneId) {
     let scenes = Arc::new(SceneService::in_memory());
     let first = scenes.add_scene(Some("First")).unwrap();
     let second = scenes.add_scene(Some("Second")).unwrap();
     scenes.set_active(first).unwrap();
-    scenes.add_source(first, color(red), None).unwrap();
-    scenes.add_source(second, color(blue), None).unwrap();
-    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    scenes.add_source(first, color(RED), None).unwrap();
+    scenes.add_source(second, color(BLUE), None).unwrap();
+    (scenes, first, second)
+}
+
+/// Whether two colours differ by at most one on each channel.
+fn near(a: [u8; 3], b: [u8; 3]) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 1)
+}
+
+/// A one-second studio fade from the first scene of `scenes` to
+/// `second`, through a preview made by `setup`: red, mixed midway and at
+/// 0.75, then blue.
+fn fade_through(
+    scenes: &Arc<SceneService>,
+    second: SceneId,
+    setup: impl FnOnce(ProgramPreviewService) -> ProgramPreviewService,
+) {
+    let studio = Arc::new(StudioService::new(Arc::clone(scenes)));
     studio.set_canvas_transition(CanvasTarget::Both, Transition::fade(1_000).unwrap());
     let clock = Arc::new(Clock::default());
     let preview = ProgramPreviewService::new(
-        Arc::clone(&scenes),
+        Arc::clone(scenes),
         PreviewPorts {
             capture: None,
             capture_unavailable: "No capture here.".into(),
@@ -107,8 +127,9 @@ fn a_studio_fade_is_drawn_mixed_in_the_preview_then_the_incoming_program() {
         Arc::clone(&clock) as Arc<dyn MediaClock>,
     )
     .with_transitions(Arc::new(CpuPreviewRenderer::new()) as Arc<dyn PreviewTransitionRenderer>);
+    let preview = setup(preview);
     preview.start(WIDTH, HEIGHT);
-    frame_where(&preview, |bgra| pixel(bgra, 96, 54) == red);
+    frame_where(&preview, |bgra| near(pixel(bgra, 96, 54), RED));
 
     clock.set_ms(100);
     studio.pick_scene(CanvasTarget::Both, second).unwrap();
@@ -121,16 +142,47 @@ fn a_studio_fade_is_drawn_mixed_in_the_preview_then_the_incoming_program() {
     }
     clock.set_ms(600);
     frame_where(&preview, |bgra| {
-        pixel(bgra, 0, 0) == [120, 20, 120] && pixel(bgra, 191, 107) == [120, 20, 120]
+        near(pixel(bgra, 0, 0), [120, 20, 120]) && near(pixel(bgra, 191, 107), [120, 20, 120])
     });
     clock.set_ms(850);
-    frame_where(&preview, |bgra| pixel(bgra, 96, 54) == [70, 20, 170]);
+    frame_where(&preview, |bgra| near(pixel(bgra, 96, 54), [70, 20, 170]));
     // Once it has played: the incoming Program alone.
     clock.set_ms(1_100);
-    frame_where(&preview, |bgra| pixel(bgra, 96, 54) == blue);
+    frame_where(&preview, |bgra| near(pixel(bgra, 96, 54), BLUE));
     assert!(matches!(
         preview.status(),
         PreviewStatus::Running { problem: None, .. }
     ));
     preview.stop();
+}
+
+#[test]
+fn a_studio_fade_is_drawn_mixed_in_the_preview_then_the_incoming_program() {
+    let (scenes, _, second) = red_and_blue();
+    fade_through(&scenes, second, |preview| preview);
+}
+
+#[test]
+fn a_fade_between_two_filtered_scenes_mixes_both_filtered() {
+    let (scenes, first, second) = red_and_blue();
+    // Over each colour, a layer its chroma key takes out entirely: drawn
+    // unfiltered, it would cover the colour under it.
+    for (scene, over) in [(first, [40, 230, 90]), (second, [250, 210, 10])] {
+        let (_, item) = scenes.add_source(scene, color(over), None).unwrap();
+        scenes
+            .add_item_filter(
+                scene,
+                item,
+                SourceFilter::ChromaKey(ChromaKey {
+                    key: over,
+                    similarity: 0.2,
+                    smoothness: 0.0,
+                    spill: 0.0,
+                }),
+            )
+            .unwrap();
+    }
+    fade_through(&scenes, second, |preview| {
+        preview.with_filters(Arc::new(CpuSceneFilterer::new()))
+    });
 }

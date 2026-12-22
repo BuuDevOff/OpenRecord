@@ -59,8 +59,10 @@ fn layer(source: usize, [x, y, width, height]: [u32; 4], opacity: f32) -> Layer 
 }
 
 /// The outgoing and incoming scenes on a `width` × `height` canvas: each
-/// a full layer with a smaller one over it, half transparent in the
-/// first.
+/// a layer with a smaller one over it, half transparent in the first.
+/// Both have the one background the preview gives every scene, so the
+/// weights outside the canvas, which the wipe extends past it, do not
+/// show.
 fn scenes(width: u32, height: u32) -> (Scene, Scene) {
     let from = Scene {
         background: [10, 30, 50],
@@ -70,7 +72,7 @@ fn scenes(width: u32, height: u32) -> (Scene, Scene) {
         ],
     };
     let to = Scene {
-        background: [200, 200, 200],
+        background: [10, 30, 50],
         layers: vec![
             layer(2, [0, 0, width, height / 2], 1.0),
             layer(3, [width / 8, height / 3, width / 3, height / 2], 0.75),
@@ -110,11 +112,13 @@ fn fades_and_wipes_draw_on_warp_as_on_the_cpu() {
     let sources = sources();
     let start = Timestamp::new(2_000, 1_000);
     // A 16:9 and a 9:16 canvas filling the preview, and a 16:9 canvas
-    // drawn at the top of a taller preview.
+    // drawn at the top of a taller preview and at the left of a wider
+    // one, which the leftward wipe crosses up to the canvas's edge only.
     let cases = [
         ((192, 108), (192, 108)),
         ((108, 192), (108, 192)),
         ((192, 150), (192, 108)),
+        ((240, 108), (192, 108)),
     ];
     let transitions = [
         Transition::fade(1_000).unwrap(),

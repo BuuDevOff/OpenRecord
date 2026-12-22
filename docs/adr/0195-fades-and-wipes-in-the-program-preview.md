@@ -115,6 +115,9 @@ Constraints:
   preview's size (16 bytes a pixel) and one more pass. Not measured.
 - The CPU preview rounds each scene to 8 bits before mixing; the GPU
   mixes the float canvases and rounds once, so they may differ by one.
+- A wipe's weights run on past the canvas into a preview of another
+  aspect, but both scenes show the preview's one background there, so
+  the strip outside the canvas never changes during the transition.
 
 ## Verification
 
@@ -125,8 +128,10 @@ Constraints:
   and draws on every tick while the frozen renderer draws nothing; once
   it ends, the incoming scene is drawn once through the frozen renderer.
   A wipe reaches it; a stinger never does; a failing renderer gives a
-  cut and the problem, which goes once the transition ends. The earlier
-  test of a fade without a transition renderer still shows a cut.
+  cut and the problem, which goes once the transition ends. A display
+  shown only by the outgoing scene stays open while it is mixed and
+  closes once the fade ends. The earlier test of a fade without a
+  transition renderer still shows a cut.
 - `cargo test -p openrecord-compositor --lib preview::`: the CPU fade at
   0, 0.25, 0.5 and 1 (the ends equal to `render` byte for byte), the
   studio wipe at 0.5 on a 100-pixel canvas (incoming on the right,
@@ -136,16 +141,18 @@ Constraints:
 - `cargo test -p openrecord-compositor --test preview_transitions`: the
   real service with `CpuPreviewRenderer` as both renderers draws a red to
   blue fade as `[120, 20, 120]` midway and `[70, 20, 170]` at 0.75, then
-  blue.
+  blue (each within 1); and the same with `CpuSceneFilterer`, when each
+  scene has a layer over its colour that a chroma key takes out, so
+  both scenes are filtered into one source list.
 - `cargo test -p openrecord-compositor --test d3d11_preview_transitions`
   (WARP only; tolerance stated before measuring: |Δ| ≤ 1 on every
   R', G', B' sample, the `d3d11_preview_parity` tolerance against the CPU
-  preview for layers drawn 1:1 or enlarged; alpha 255): 30 frames, fades
-  and wipes at 0, 200, 500, 800 and 1000 ms on 192 × 108, 108 × 192 and
-  a 192 × 108 canvas on a 192 × 150 preview, with half-transparent
-  layers. Measured 2026-12-22: max |Δ| 1 (fades midway and wipes at
-  800 ms), 0 elsewhere; the ends equal to one scene drawn alone byte for
-  byte; the middle frames differ from both; four uploads for two frames
-  of the same sources.
+  preview for layers drawn 1:1 or enlarged; alpha 255): fades and wipes
+  at 0, 200, 500, 800 and 1000 ms on 192 × 108, 108 × 192, and a
+  192 × 108 canvas on 192 × 150 and 240 × 108 previews, with
+  half-transparent layers. Measured 2026-12-22: 40 frames, max |Δ| 1
+  (fades at 500 and 800 ms, wipes at 800 ms), 0 elsewhere; the ends
+  equal to one scene drawn alone byte for byte; the middle frames
+  differ from both; four uploads for two frames of the same sources.
 - Not verified: a hardware GPU, the cost of a transition frame, anything
   on screen, and the app wiring (see Consequences).
