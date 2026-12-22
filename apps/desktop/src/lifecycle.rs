@@ -395,6 +395,13 @@ impl Run {
         self.hold(Held::new(ShutdownPhase::StopOutputs, name, guard));
     }
 
+    /// Hold `guard`, such as a thread that can wait on an output stuck in
+    /// its start or stop, until the exit, and drop it there last, so that
+    /// it keeps nothing from being stopped, finished or saved.
+    pub fn end_at_exit(&self, name: &'static str, guard: impl Send + 'static) {
+        self.hold(Held::new(ShutdownPhase::ReleaseDevices, name, guard));
+    }
+
     /// Hold `guard`, such as a state written once more when dropped, until
     /// the exit, and drop it there with the journals.
     pub fn flush_at_exit(&self, name: &'static str, guard: impl Send + 'static) {

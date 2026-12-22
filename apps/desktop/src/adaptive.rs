@@ -12,7 +12,7 @@
 //! Settings > Advanced, and while it is off its thread makes, samples and
 //! asks nothing: starting it probes no GPU and opens no device.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use openrecord_application::ports::program::{PreviewStatus, ProgramPreview};
 use openrecord_application::ports::resources::ResourceMonitor;
@@ -20,7 +20,7 @@ use openrecord_application::services::adaptive_policy::{
     AdaptiveLoop, AdaptiveService, AdaptiveSources, MonitorFactory, OutputsNow, RunningOutputs,
     StreamRateControl, READING_PERIOD,
 };
-use openrecord_application::services::program_output::ProgramOutputs;
+use openrecord_application::services::program_output::{AttachedNow, ProgramOutputs};
 use openrecord_platform::SystemResourceMonitor;
 use openrecord_ui::UiServices;
 use tracing::warn;
@@ -31,17 +31,33 @@ struct AppOutputs {
     outputs: Arc<ProgramOutputs>,
     /// The stage's preview and the studio's Program view.
     previews: [Arc<dyn ProgramPreview>; 2],
+    /// What was attached when last read, for a reading made while a start
+    /// or a stop holds the outputs.
+    last: Mutex<AttachedNow>,
+}
+
+impl AppOutputs {
+    /// The outputs attached now, or as last read while a start, a stop or
+    /// a rate switch holds them: never waits for it.
+    fn attached(&self) -> AttachedNow {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(now) = self.outputs.attached_now() {
+            *last = now;
+        }
+        *last
+    }
 }
 
 impl RunningOutputs for AppOutputs {
     fn now(&self) -> OutputsNow {
+        let attached = self.attached();
         OutputsNow {
             previewing: self
                 .previews
                 .iter()
                 .any(|preview| matches!(preview.status(), PreviewStatus::Running { .. })),
-            streaming: self.outputs.is_streaming(),
-            recording: self.outputs.is_recording(),
+            streaming: attached.streaming,
+            recording: attached.recording,
         }
     }
 
@@ -66,6 +82,7 @@ pub(crate) fn wire(
             Arc::clone(&services.preview),
             Arc::clone(&services.studio.program),
         ],
+        last: Mutex::default(),
     };
     let sources = AdaptiveSources {
         monitor,

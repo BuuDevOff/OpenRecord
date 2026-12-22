@@ -242,3 +242,72 @@ fn the_loop_reads_the_load_once_turned_on_and_stops_when_dropped() {
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(rig.monitor.samples.load(Ordering::SeqCst), stopped);
 }
+
+/// A program pipeline whose start waits until the test lets it go.
+struct SlowProgram {
+    starting: std::sync::mpsc::Sender<()>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl ProgramLauncher for SlowProgram {
+    fn setup(&self) -> Result<String, String> {
+        let _ = self.starting.send(());
+        let _ = self
+            .release
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recv();
+        Err("no program in this test".into())
+    }
+
+    fn launch(&self, _rate: ProgramRate) -> Result<ProgramPipeline, String> {
+        Err("no program in this test".into())
+    }
+}
+
+#[test]
+fn what_runs_now_is_read_while_a_start_holds_the_outputs() {
+    const LONG: Duration = Duration::from_secs(60);
+    let (starting, on_start) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let outputs = Arc::new(ProgramOutputs::new(
+        Arc::new(SlowProgram {
+            starting,
+            release: Mutex::new(released),
+        }),
+        Arc::new(openrecord_muxing::Muxer::default()),
+    ));
+    let start = std::thread::spawn({
+        let outputs = Arc::clone(&outputs);
+        move || {
+            outputs
+                .start_stream(None, |_| unreachable!("no pipeline"))
+                .is_err()
+        }
+    });
+    on_start.recv_timeout(LONG).expect("the start runs");
+
+    let running = AppOutputs {
+        outputs,
+        previews: [
+            Arc::new(FakePreview::default()),
+            Arc::new(FakePreview::default()),
+        ],
+        last: Mutex::new(AttachedNow {
+            streaming: false,
+            recording: true,
+        }),
+    };
+    let (answer, answered) = std::sync::mpsc::channel();
+    let asking = std::thread::spawn(move || {
+        let _ = answer.send(running.now());
+        running
+    });
+    let read = answered.recv_timeout(LONG);
+    drop(release);
+    assert!(start.join().unwrap(), "nothing starts here");
+    let running = asking.join().unwrap();
+    // As last read while the start held the outputs, then as they are.
+    assert!(read.expect("answered during the start").recording);
+    assert_eq!(running.now(), OutputsNow::default());
+}

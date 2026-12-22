@@ -1818,6 +1818,16 @@ struct Outputs {
     stream_rate: Option<RateControlMode>,
 }
 
+/// The outputs attached to the program pipeline, as
+/// [`ProgramOutputs::attached_now`] reads them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AttachedNow {
+    /// A stream is attached.
+    pub streaming: bool,
+    /// A recording is attached.
+    pub recording: bool,
+}
+
 /// One program pipeline shared by a recording and a stream; see the
 /// module documentation. One start or stop runs at a time: each holds the
 /// service's lock while the pipeline opens or drains, so call them off the
@@ -1891,6 +1901,21 @@ impl ProgramOutputs {
     #[must_use]
     pub fn is_recording(&self) -> bool {
         lock(&self.outputs).recording.is_some()
+    }
+
+    /// What is attached now, without waiting: `None` while a start, a
+    /// stop or a rate switch holds the outputs.
+    #[must_use]
+    pub fn attached_now(&self) -> Option<AttachedNow> {
+        let outputs = match self.outputs.try_lock() {
+            Ok(outputs) => outputs,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        Some(AttachedNow {
+            streaming: outputs.stream.is_some(),
+            recording: outputs.recording.is_some(),
+        })
     }
 
     /// Whether the recording is paused.

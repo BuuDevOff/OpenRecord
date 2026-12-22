@@ -346,6 +346,11 @@ fn the_exit_runs_its_four_phases_in_order_past_a_stream_that_hangs() {
         audio: Arc::new(Audio(Arc::clone(&log))),
         held: vec![
             Held::new(
+                ShutdownPhase::ReleaseDevices,
+                "adaptive policy",
+                Dropped(Arc::clone(&log), "adaptive"),
+            ),
+            Held::new(
                 ShutdownPhase::FlushJournals,
                 "studio mode",
                 Dropped(Arc::clone(&log), "studio"),
@@ -376,6 +381,7 @@ fn the_exit_runs_its_four_phases_in_order_past_a_stream_that_hangs() {
             ("scenes", ShutdownPhase::FlushJournals),
             ("studio mode", ShutdownPhase::FlushJournals),
             ("audio engine", ShutdownPhase::ReleaseDevices),
+            ("adaptive policy", ShutdownPhase::ReleaseDevices),
         ]
     );
     assert_eq!(report.outcome("live"), Some(&StepOutcome::TimedOut));
@@ -401,7 +407,8 @@ fn the_exit_runs_its_four_phases_in_order_past_a_stream_that_hangs() {
             "plugins",
             "recording",
             "studio",
-            "audio"
+            "audio",
+            "adaptive"
         ]
     );
     drop(release);

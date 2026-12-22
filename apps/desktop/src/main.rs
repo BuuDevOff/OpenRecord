@@ -315,8 +315,14 @@ fn main() {
         .then(|| Arc::clone(&services.scenes.service));
     services.startup = run.window_opens();
     openrecord_ui::run(services);
-    // The adaptive policy's thread first, then the followers, in order.
-    drop((adaptive, replay_settings, conditions));
+    // The adaptive policy's thread takes no more readings, but the one in
+    // progress can wait on an output stuck in its start or stop: the exit
+    // joins it last, within its budget. Then the followers, in order.
+    if let Some(mut adaptive) = adaptive {
+        adaptive.ask_stop();
+        run.end_at_exit("adaptive policy", adaptive);
+    }
+    drop((replay_settings, conditions));
     // Skipped when the operating system ends the process instead; in four
     // phases within one budget (ADR-0265).
     run.exit(live, remux_jobs, camera, recorder, saved_scenes, audio);

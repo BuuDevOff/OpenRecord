@@ -160,6 +160,10 @@ pub struct AdaptiveService {
     store: Arc<dyn PreferencesStore>,
     sources: AdaptiveSources,
     board: Arc<AdaptiveBoard>,
+    /// The preferences in force, apart from the state: a reading holds
+    /// that one while the encoder switches its rate, and the interface
+    /// draws the preferences meanwhile.
+    in_force: Mutex<AdaptivePolicyPreferences>,
     state: Mutex<State>,
 }
 
@@ -187,8 +191,10 @@ impl AdaptiveService {
             None
         });
         let board = Arc::new(AdaptiveBoard::default());
+        let policy = AdaptivePolicy::new(saved.unwrap_or_default(), AdaptiveThresholds::DEFAULT);
+        let in_force = Mutex::new(policy.preferences());
         let runner = AdaptiveRunner::new(
-            AdaptivePolicy::new(saved.unwrap_or_default(), AdaptiveThresholds::DEFAULT),
+            policy,
             Arc::clone(&board) as Arc<dyn PreviewLoadControl>,
             stream,
             Arc::clone(&board) as Arc<dyn AdaptiveAnnouncer>,
@@ -197,6 +203,7 @@ impl AdaptiveService {
             store,
             sources,
             board,
+            in_force,
             state: Mutex::new(State {
                 runner,
                 monitor: None,
@@ -204,10 +211,11 @@ impl AdaptiveService {
         }
     }
 
-    /// The preferences in force.
+    /// The preferences in force. Never waits on a reading or on a change
+    /// in progress, so the interface can draw them.
     #[must_use]
     pub fn preferences(&self) -> AdaptivePolicyPreferences {
-        lock(&self.state).runner.policy().preferences()
+        *lock(&self.in_force)
     }
 
     /// The board the interface reads.
@@ -237,6 +245,7 @@ impl AdaptiveService {
             let mut state = lock(&self.state);
             let now = self.sources.outputs.now();
             let changes = state.runner.set_preferences(preferences, now);
+            *lock(&self.in_force) = state.runner.policy().preferences();
             if !preferences.enabled {
                 state.monitor = None;
             }
@@ -331,11 +340,21 @@ fn media_lost(media: &MediaSnapshot) -> Option<u64> {
 }
 
 /// The thread of [`AdaptiveService::start`]; dropping it stops the
-/// thread and waits for the reading in progress.
+/// thread and waits for the reading in progress, which can wait on a
+/// start or a stop of the outputs.
 #[derive(Debug)]
 pub struct AdaptiveLoop {
     stop: Option<Sender<()>>,
     thread: Option<JoinHandle<()>>,
+}
+
+impl AdaptiveLoop {
+    /// Tell the thread to take no more readings, without waiting for the
+    /// one in progress: dropping the loop waits for it.
+    pub fn ask_stop(&mut self) {
+        // The thread ends when its sender is gone.
+        self.stop = None;
+    }
 }
 
 impl Drop for AdaptiveLoop {

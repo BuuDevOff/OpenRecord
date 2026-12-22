@@ -91,6 +91,7 @@ one after another without a budget, and showed no consent.
 | Flush journals | scenes | The open scene collection is saved, when it is the saved one |
 | Flush journals | studio mode | Studio mode is written once more, when it is kept |
 | Release devices | audio engine | The engine and its device streams stop, after the recording that reads it |
+| Release devices | adaptive policy | The policy's thread, told to stop when the window closed, is joined; last, as its reading can wait on an output that hangs |
 
 The plugins and studio mode do their exit work when their guards are
 dropped; `Run::stop_at_exit` and `Run::flush_at_exit` hold the guards

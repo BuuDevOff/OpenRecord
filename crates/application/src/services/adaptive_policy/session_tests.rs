@@ -415,3 +415,64 @@ fn congested(dropped: u64) -> DestinationStatus {
         live_for: Some(Duration::from_secs(5)),
     }
 }
+
+/// A stream whose encoder takes until the test lets it go to switch.
+struct SlowStream {
+    switching: std::sync::mpsc::Sender<()>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl StreamRateControl for SlowStream {
+    fn set_stream_percent(&self, _: u8, _: bool) -> Result<(), String> {
+        let _ = self.switching.send(());
+        let _ = lock(&self.release).recv();
+        Ok(())
+    }
+}
+
+#[test]
+fn the_preferences_and_a_stop_never_wait_on_a_bitrate_switch() {
+    const LONG: Duration = Duration::from_secs(60);
+    let store = Arc::new(InMemoryPreferencesStore::default());
+    store.save_adaptive_policy(ON).unwrap();
+    let outputs = Arc::new(FakeOutputs::default());
+    *lock(&outputs.now) = OutputsNow {
+        previewing: false,
+        ..STREAMING
+    };
+    let monitor = Arc::new(FakeMonitor::default());
+    lock(&monitor.now).system_cpu_percent = Some(100.0);
+    let (switching, on_switch) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let service = Arc::new(AdaptiveService::new(
+        store,
+        AdaptiveSources {
+            monitor: Box::new(move || Arc::clone(&monitor) as Arc<dyn ResourceMonitor>),
+            meters: Arc::clone(&outputs) as _,
+            media: Arc::clone(&outputs) as _,
+            streams: Arc::clone(&outputs) as _,
+            outputs: outputs as _,
+        },
+        Arc::new(SlowStream {
+            switching,
+            release: Mutex::new(released),
+        }),
+    ));
+    let mut running = service.start(Duration::from_millis(1)).unwrap();
+    on_switch.recv_timeout(LONG).expect("the policy switches");
+
+    // The encoder is still switching: the page draws the preferences and
+    // the exit asks the thread to stop all the same.
+    let (answer, answered) = std::sync::mpsc::channel();
+    let asked = Arc::clone(&service);
+    let asking = std::thread::spawn(move || {
+        let preferences = asked.preferences();
+        running.ask_stop();
+        let _ = answer.send(preferences);
+        running
+    });
+    let drawn = answered.recv_timeout(LONG);
+    drop(release);
+    assert_eq!(drawn, Ok(ON), "answered while the encoder switched");
+    drop(asking.join().unwrap());
+}
