@@ -13,6 +13,10 @@
 //! Opening the host reads `plugins.json` and creates the host's folders:
 //! no process, no network. Dropping the [`RunningPlugins`] at exit stops
 //! every plugin and keeps what the user turned on for the next launch.
+//!
+//! On Windows the host starts each plugin process through the system's
+//! launcher, in a job object with its memory limit and processor share,
+//! ended with Open Record, inheriting only its pipes (ADR-0269).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -75,7 +79,7 @@ pub fn with_plugins(
             TrustStore::default()
         }
     };
-    let host = match PackageHost::open(HostConfig::new(config_dir.join(DATA_DIR), trust)) {
+    let host = match PackageHost::open(host_config(config_dir.join(DATA_DIR), trust)) {
         Ok(host) => Arc::new(host),
         Err(error) => {
             warn!(%error, "plugin host not opened");
@@ -101,6 +105,16 @@ pub fn with_plugins(
             runtime: Some(runtime),
         },
     )
+}
+
+/// The host's configuration on `data_dir`: on Windows, plugin processes
+/// start through the system's launcher, which confines them (ADR-0269).
+/// Builds no job and starts nothing.
+fn host_config(data_dir: std::path::PathBuf, trust: TrustStore) -> HostConfig {
+    let config = HostConfig::new(data_dir, trust);
+    #[cfg(windows)]
+    let config = config.with_launcher(Arc::new(openrecord_platform::SystemPluginLauncher));
+    config
 }
 
 /// [`with_plugins`] on the per-user config directory, in safe mode when

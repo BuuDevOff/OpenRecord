@@ -114,3 +114,14 @@ fn a_plugin_turned_on_before_is_started_at_launch_and_a_failure_is_told() {
     drop(running);
     let _ = std::fs::remove_dir_all(&config);
 }
+
+#[test]
+fn plugin_processes_start_through_the_system_launcher() {
+    let config = host_config(std::env::temp_dir(), TrustStore::default());
+    let launcher = format!("{:?}", config.launcher);
+    if cfg!(windows) {
+        assert_eq!(launcher, "SystemPluginLauncher");
+    } else {
+        assert_eq!(launcher, "UnconfinedLauncher");
+    }
+}
