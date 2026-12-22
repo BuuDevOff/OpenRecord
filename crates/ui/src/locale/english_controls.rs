@@ -4,38 +4,81 @@ use super::Key;
 
 /// The keys that are clauses joined into a sentence.
 #[cfg(test)]
-pub(super) const FRAGMENTS: &[Key] = &[
-    Key::PanelNoScene,
-];
+pub(super) const FRAGMENTS: &[Key] = &[Key::PanelNoScene];
 
 /// The keys of Production's panels, transport bar, studio mode and layouts with their English text.
 pub(super) const TABLE: &[(Key, &str)] = &[
     // The transport bar's status line.
-    (Key::PanelIdleNone, "Replay and screenshots are not available yet."),
-    (Key::PanelIdleBoth, "Replays and screenshots go to the recordings folder."),
+    (
+        Key::PanelIdleNone,
+        "Replay and screenshots are not available yet.",
+    ),
+    (
+        Key::PanelIdleBoth,
+        "Replays and screenshots go to the recordings folder.",
+    ),
     (Key::PanelIdleReplay, "Replays go to the recordings folder."),
-    (Key::PanelIdleScreenshot, "Screenshots go to the recordings folder."),
-    (Key::PanelReadoutHint, "Resource use. Click for details ({shortcut})."),
+    (
+        Key::PanelIdleScreenshot,
+        "Screenshots go to the recordings folder.",
+    ),
+    (
+        Key::PanelReadoutHint,
+        "Resource use. Click for details ({shortcut}).",
+    ),
     (Key::PanelChatHint, "Show or hide chat ({shortcut})."),
-    (Key::PanelLibraryHint, "Show or hide the recordings ({shortcut})."),
-    (Key::PanelReplayUnwired, "Replay needs the replay buffer, which is not built yet."),
-    (Key::PanelScreenshotUnwired, "Saving a screenshot of the program is not built yet."),
-    (Key::PanelReplayReady, "Save the replay buffer to the recordings folder."),
-    (Key::PanelScreenshotReady, "Save the program picture to the recordings folder."),
+    (
+        Key::PanelLibraryHint,
+        "Show or hide the recordings ({shortcut}).",
+    ),
+    (
+        Key::PanelReplayUnwired,
+        "Replay needs the replay buffer, which is not built yet.",
+    ),
+    (
+        Key::PanelScreenshotUnwired,
+        "Saving a screenshot of the program is not built yet.",
+    ),
+    (
+        Key::PanelReplayReady,
+        "Save the replay buffer to the recordings folder.",
+    ),
+    (
+        Key::PanelScreenshotReady,
+        "Save the program picture to the recordings folder.",
+    ),
     (Key::PanelReplaySaving, "Saving the replay…"),
     (Key::PanelScreenshotSaving, "Saving the screenshot…"),
     (Key::PanelCameraStart, "Start a webcam other apps can use."),
     (Key::PanelCameraInstalling, "Installing the virtual camera…"),
     (Key::PanelShowInFolder, "Show in folder"),
     (Key::PanelSettings, "Settings"),
-    (Key::PanelShowRecording, "Opens the recording's folder with the file selected."),
-    (Key::PanelShowSaved, "Opens the saved file's folder with the file selected."),
-    (Key::PanelOpenSettings, "Opens the Recording settings to choose another folder."),
-    (Key::PanelSavedMissing, "The saved file was moved or deleted."),
+    (
+        Key::PanelShowRecording,
+        "Opens the recording's folder with the file selected.",
+    ),
+    (
+        Key::PanelShowSaved,
+        "Opens the saved file's folder with the file selected.",
+    ),
+    (
+        Key::PanelOpenSettings,
+        "Opens the Recording settings to choose another folder.",
+    ),
+    (
+        Key::PanelSavedMissing,
+        "The saved file was moved or deleted.",
+    ),
     (Key::PanelReplaySaved, "Replay saved as {file}."),
     (Key::PanelScreenshotSaved, "Screenshot saved as {file}."),
-    (Key::PanelReplayFailed, "Could not save the replay: {reason}."),
-    (Key::PanelScreenshotFailed, "Could not save the screenshot: {reason}."),
+    (
+        Key::PanelReplayFailed,
+        "Could not save the replay: {reason}.",
+    ),
+    (
+        Key::PanelScreenshotFailed,
+        "Could not save the screenshot: {reason}.",
+    ),
     (Key::PanelStarting, "Starting…"),
     (Key::PanelCameraStarting, "Starting the virtual camera…"),
     (Key::PanelStopping, "Stopping…"),
@@ -46,8 +89,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelCameraOn, "Virtual camera on"),
     (Key::PanelCameraStop, "Stop the virtual camera."),
     (Key::PanelReplayBody, "It is in the recordings folder."),
-    (Key::PanelCameraNotStarted, "Could not start the virtual camera: {error}"),
-    (Key::PanelCameraNotStopped, "Could not stop the virtual camera: {error}"),
+    (
+        Key::PanelCameraNotStarted,
+        "Could not start the virtual camera: {error}",
+    ),
+    (
+        Key::PanelCameraNotStopped,
+        "Could not stop the virtual camera: {error}",
+    ),
     (Key::PanelRetryAll, "Retry the channels that failed"),
     (Key::PanelReplay, "Replay"),
     (Key::PanelScreenshot, "Screenshot"),
@@ -56,9 +105,18 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelChat, "Chat"),
     // The virtual camera's setup dialog.
     (Key::PanelSetupTitle, "Set up the virtual camera"),
-    (Key::PanelSetupPermission, "Windows will ask for permission once."),
-    (Key::PanelSetupNoComponent, "This build of Open Record has no camera component."),
-    (Key::PanelSetupNameHelp, "Other apps list the camera under this name."),
+    (
+        Key::PanelSetupPermission,
+        "Windows will ask for permission once.",
+    ),
+    (
+        Key::PanelSetupNoComponent,
+        "This build of Open Record has no camera component.",
+    ),
+    (
+        Key::PanelSetupNameHelp,
+        "Other apps list the camera under this name.",
+    ),
     (Key::PanelSetupName, "Camera name"),
     (Key::PanelInstall, "Install"),
     (Key::PanelCancel, "Cancel"),
@@ -75,9 +133,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelManageName, "Manage channels in Settings"),
     (Key::PanelManage, "Manage"),
     (Key::PanelLoadingChannels, "Loading channels…"),
-    (Key::PanelChannelsNote, "Channels switched on go live with the stream."),
+    (
+        Key::PanelChannelsNote,
+        "Channels switched on go live with the stream.",
+    ),
     (Key::PanelNoChannels, "No channels yet"),
-    (Key::PanelNoChannelsBody, "Each destination you add in Settings is listed here as a channel."),
+    (
+        Key::PanelNoChannelsBody,
+        "Each destination you add in Settings is listed here as a channel.",
+    ),
     (Key::PanelAddDestination, "Add a destination in Settings"),
     (Key::PanelSaving, "Saving…"),
     // The Performance and Recordings panels.
@@ -88,7 +152,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelVideoMemory, "Video memory"),
     (Key::PanelSystem, "System"),
     (Key::PanelMemoryInUse, "Memory in use"),
-    (Key::PanelUpdated, "Updated every second. A dash means not measured."),
+    (
+        Key::PanelUpdated,
+        "Updated every second. A dash means not measured.",
+    ),
     (Key::PanelPerformance, "Performance"),
     (Key::PanelClosePerformance, "Close performance"),
     (Key::PanelUnderMib, "< 1 MiB"),
@@ -109,7 +176,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelMobileCanvas, "Mobile · 9:16"),
     (Key::PanelBothCanvases, "Both canvases"),
     (Key::PanelNoScene, "none"),
-    (Key::PanelCanvasLine, "{canvas}: Preview {preview}, Program {program}"),
+    (
+        Key::PanelCanvasLine,
+        "{canvas}: Preview {preview}, Program {program}",
+    ),
     (Key::PanelStudioMode, "Studio mode"),
     (Key::PanelStudioCanvases, "Canvases a Transition acts on"),
     (Key::PanelSwap, "Swap"),

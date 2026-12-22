@@ -161,7 +161,7 @@ fn serve(
         }
         let mut result = listen.handle_packet(now, Ok((packet, from)));
         if let ConnectionResult::RequestAccess(request) = &result {
-            stream_id = request.stream_id.as_ref().map(|id| id.to_string());
+            stream_id = request.stream_id.as_ref().map(ToString::to_string);
             let answer = admit(behavior, request);
             result = listen.handle_access_control_response(now, answer);
         }
@@ -235,7 +235,10 @@ fn watch(
                     session(&|session| session.goodbye = true);
                 }
             }
-            if behavior.lose_one_in.is_some_and(|n| datagrams % n == 0) {
+            if behavior
+                .lose_one_in
+                .is_some_and(|n| datagrams.is_multiple_of(n))
+            {
                 session(&|session| session.lost += 1);
             } else {
                 connection.handle_packet_input(now, Ok(packet));

@@ -32,15 +32,18 @@ fn name() -> String {
     )
 }
 
+/// What a test has a running start do, on that start's thread.
+type Order = Box<dyn FnOnce(&Instance) + Send>;
+
 /// A start of Open Record on a thread of its own, kept until told to end.
 struct Running {
-    orders: Sender<Box<dyn FnOnce(&Instance) + Send>>,
+    orders: Sender<Order>,
     thread: JoinHandle<()>,
 }
 
 impl Running {
     fn start(name: &str, waits: Waits) -> Self {
-        let (orders, received) = channel::<Box<dyn FnOnce(&Instance) + Send>>();
+        let (orders, received) = channel::<Order>();
         let (claimed, ready) = channel();
         let name = name.to_owned();
         let thread = std::thread::spawn(move || {

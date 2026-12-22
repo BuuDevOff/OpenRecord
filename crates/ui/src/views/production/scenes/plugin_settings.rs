@@ -31,12 +31,7 @@ pub(super) fn plugin_lines(
         Key::PluginSourceNone,
         Key::PluginSourceMissing,
     ];
-    target_lines(
-        source,
-        plugin,
-        plugins,
-        captions.map(|key| text(key, current())),
-    )
+    target_lines(source, plugin, plugins, captions)
 }
 
 /// The sentence of a plugin source's problem in the language of the

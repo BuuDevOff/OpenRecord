@@ -127,7 +127,7 @@ fn nothing_is_written_before_the_first_keyframe() {
     let mut out = Vec::new();
     muxer.write(&audio(0, 0, 10), &mut out).unwrap();
     muxer.write(&video(0, 0, false, 10), &mut out).unwrap();
-    assert!(out.is_empty());
+    assert_eq!(out, []);
     muxer.write(&video(33, 33, true, 10), &mut out).unwrap();
     let packets = parse(&out);
     let pids: Vec<u16> = packets.iter().map(|packet| packet.pid).collect();

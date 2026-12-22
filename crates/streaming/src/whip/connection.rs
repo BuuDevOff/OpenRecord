@@ -661,7 +661,7 @@ mod tests {
             now += wait;
         }
         let whole = Duration::from_nanos(333 * 1_200 * 99);
-        assert!(waited <= whole && waited >= whole - 2 * PACE_SLACK);
+        assert!(waited <= whole && waited + 2 * PACE_SLACK >= whole);
         // Without a target there is no pace.
         let mut free = Pace::new(None);
         assert_eq!(free.after(1 << 20, start), Duration::ZERO);

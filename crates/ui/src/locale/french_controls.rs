@@ -15,18 +15,42 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[
 /// The keys of Production's panels, transport bar, studio mode and layouts with their French text.
 pub(super) const TABLE: &[(Key, &str)] = &[
     // The transport bar's status line.
-    (Key::PanelIdleNone, "Le replay et les captures d’écran ne sont pas encore disponibles."),
+    (
+        Key::PanelIdleNone,
+        "Le replay et les captures d’écran ne sont pas encore disponibles.",
+    ),
     (
         Key::PanelIdleBoth,
         "Les replays et les captures d’écran vont dans le dossier des enregistrements.",
     ),
-    (Key::PanelIdleReplay, "Les replays vont dans le dossier des enregistrements."),
-    (Key::PanelIdleScreenshot, "Les captures d’écran vont dans le dossier des enregistrements."),
-    (Key::PanelReadoutHint, "Ressources utilisées. Cliquez pour les détails ({shortcut})."),
-    (Key::PanelChatHint, "Afficher ou masquer le chat ({shortcut})."),
-    (Key::PanelLibraryHint, "Afficher ou masquer les enregistrements ({shortcut})."),
-    (Key::PanelReplayUnwired, "Le replay demande la mémoire de replay, qui n’existe pas encore."),
-    (Key::PanelScreenshotUnwired, "La capture d’écran du programme n’existe pas encore."),
+    (
+        Key::PanelIdleReplay,
+        "Les replays vont dans le dossier des enregistrements.",
+    ),
+    (
+        Key::PanelIdleScreenshot,
+        "Les captures d’écran vont dans le dossier des enregistrements.",
+    ),
+    (
+        Key::PanelReadoutHint,
+        "Ressources utilisées. Cliquez pour les détails ({shortcut}).",
+    ),
+    (
+        Key::PanelChatHint,
+        "Afficher ou masquer le chat ({shortcut}).",
+    ),
+    (
+        Key::PanelLibraryHint,
+        "Afficher ou masquer les enregistrements ({shortcut}).",
+    ),
+    (
+        Key::PanelReplayUnwired,
+        "Le replay demande la mémoire de replay, qui n’existe pas encore.",
+    ),
+    (
+        Key::PanelScreenshotUnwired,
+        "La capture d’écran du programme n’existe pas encore.",
+    ),
     (
         Key::PanelReplayReady,
         "Enregistrer la mémoire de replay dans le dossier des enregistrements.",
@@ -36,34 +60,76 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Enregistrer l’image du programme dans le dossier des enregistrements.",
     ),
     (Key::PanelReplaySaving, "Enregistrement du replay…"),
-    (Key::PanelScreenshotSaving, "Enregistrement de la capture d’écran…"),
-    (Key::PanelCameraStart, "Démarrer une webcam que d’autres applications peuvent utiliser."),
-    (Key::PanelCameraInstalling, "Installation de la caméra virtuelle…"),
+    (
+        Key::PanelScreenshotSaving,
+        "Enregistrement de la capture d’écran…",
+    ),
+    (
+        Key::PanelCameraStart,
+        "Démarrer une webcam que d’autres applications peuvent utiliser.",
+    ),
+    (
+        Key::PanelCameraInstalling,
+        "Installation de la caméra virtuelle…",
+    ),
     (Key::PanelShowInFolder, "Afficher dans le dossier"),
     (Key::PanelSettings, "Paramètres"),
-    (Key::PanelShowRecording, "Ouvre le dossier de l’enregistrement avec le fichier sélectionné."),
-    (Key::PanelShowSaved, "Ouvre le dossier du fichier enregistré avec le fichier sélectionné."),
+    (
+        Key::PanelShowRecording,
+        "Ouvre le dossier de l’enregistrement avec le fichier sélectionné.",
+    ),
+    (
+        Key::PanelShowSaved,
+        "Ouvre le dossier du fichier enregistré avec le fichier sélectionné.",
+    ),
     (
         Key::PanelOpenSettings,
         "Ouvre les paramètres d’enregistrement pour choisir un autre dossier.",
     ),
-    (Key::PanelSavedMissing, "Le fichier enregistré a été déplacé ou supprimé."),
+    (
+        Key::PanelSavedMissing,
+        "Le fichier enregistré a été déplacé ou supprimé.",
+    ),
     (Key::PanelReplaySaved, "Replay enregistré sous {file}."),
-    (Key::PanelScreenshotSaved, "Capture d’écran enregistrée sous {file}."),
-    (Key::PanelReplayFailed, "Impossible d’enregistrer le replay\u{a0}: {reason}."),
-    (Key::PanelScreenshotFailed, "Impossible d’enregistrer la capture d’écran\u{a0}: {reason}."),
+    (
+        Key::PanelScreenshotSaved,
+        "Capture d’écran enregistrée sous {file}.",
+    ),
+    (
+        Key::PanelReplayFailed,
+        "Impossible d’enregistrer le replay\u{a0}: {reason}.",
+    ),
+    (
+        Key::PanelScreenshotFailed,
+        "Impossible d’enregistrer la capture d’écran\u{a0}: {reason}.",
+    ),
     (Key::PanelStarting, "Démarrage…"),
-    (Key::PanelCameraStarting, "Démarrage de la caméra virtuelle…"),
+    (
+        Key::PanelCameraStarting,
+        "Démarrage de la caméra virtuelle…",
+    ),
     (Key::PanelStopping, "Arrêt…"),
     (Key::PanelCameraStopping, "Arrêt de la caméra virtuelle…"),
     (Key::PanelInstalling, "Installation…"),
     (Key::PanelCamera, "Caméra virtuelle"),
-    (Key::PanelCameraChecking, "Vérification de la caméra virtuelle…"),
+    (
+        Key::PanelCameraChecking,
+        "Vérification de la caméra virtuelle…",
+    ),
     (Key::PanelCameraOn, "Caméra virtuelle active"),
     (Key::PanelCameraStop, "Arrêter la caméra virtuelle."),
-    (Key::PanelReplayBody, "Il est dans le dossier des enregistrements."),
-    (Key::PanelCameraNotStarted, "Impossible de démarrer la caméra virtuelle\u{a0}: {error}"),
-    (Key::PanelCameraNotStopped, "Impossible d’arrêter la caméra virtuelle\u{a0}: {error}"),
+    (
+        Key::PanelReplayBody,
+        "Il est dans le dossier des enregistrements.",
+    ),
+    (
+        Key::PanelCameraNotStarted,
+        "Impossible de démarrer la caméra virtuelle\u{a0}: {error}",
+    ),
+    (
+        Key::PanelCameraNotStopped,
+        "Impossible d’arrêter la caméra virtuelle\u{a0}: {error}",
+    ),
     (Key::PanelRetryAll, "Réessayer les chaînes en échec"),
     (Key::PanelReplay, "Replay"),
     (Key::PanelScreenshot, "Capture d’écran"),
@@ -72,32 +138,53 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelChat, "Chat"),
     // The virtual camera's setup dialog.
     (Key::PanelSetupTitle, "Installer la caméra virtuelle"),
-    (Key::PanelSetupPermission, "Windows demandera l’autorisation une fois."),
-    (Key::PanelSetupNoComponent, "Cette version n’a pas de composant caméra."),
-    (Key::PanelSetupNameHelp, "Les autres applications la listent sous ce nom."),
+    (
+        Key::PanelSetupPermission,
+        "Windows demandera l’autorisation une fois.",
+    ),
+    (
+        Key::PanelSetupNoComponent,
+        "Cette version n’a pas de composant caméra.",
+    ),
+    (
+        Key::PanelSetupNameHelp,
+        "Les autres applications la listent sous ce nom.",
+    ),
     (Key::PanelSetupName, "Nom de la caméra"),
     (Key::PanelInstall, "Installer"),
     (Key::PanelCancel, "Annuler"),
     // The Channels panel.
     (Key::PanelRetry, "Réessayer"),
     (Key::PanelRetrying, "Reconnexion…"),
-    (Key::PanelChannelsUnread, "Impossible de lire les chaînes\u{a0}: {error}"),
+    (
+        Key::PanelChannelsUnread,
+        "Impossible de lire les chaînes\u{a0}: {error}",
+    ),
     (
         Key::PanelSwitchNotSaved,
         "L’état de la chaîne n’a pas été enregistré\u{a0}: {error}. Il est revenu comme avant.",
     ),
     (Key::PanelChannelsOn, "{on} sur {count} allumées"),
     (Key::PanelChannels, "Chaînes"),
-    (Key::PanelManageName, "Gérer les chaînes dans les paramètres"),
+    (
+        Key::PanelManageName,
+        "Gérer les chaînes dans les paramètres",
+    ),
     (Key::PanelManage, "Gérer"),
     (Key::PanelLoadingChannels, "Lecture des chaînes…"),
-    (Key::PanelChannelsNote, "Les chaînes allumées passent en direct avec le stream."),
+    (
+        Key::PanelChannelsNote,
+        "Les chaînes allumées passent en direct avec le stream.",
+    ),
     (Key::PanelNoChannels, "Aucune chaîne pour l’instant"),
     (
         Key::PanelNoChannelsBody,
         "Chaque destination ajoutée dans les paramètres est listée ici comme chaîne.",
     ),
-    (Key::PanelAddDestination, "Ajouter une destination dans les paramètres"),
+    (
+        Key::PanelAddDestination,
+        "Ajouter une destination dans les paramètres",
+    ),
     (Key::PanelSaving, "Enregistrement…"),
     // The Performance and Recordings panels.
     (Key::PanelRecordings, "Enregistrements"),
@@ -107,7 +194,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelVideoMemory, "Mémoire vidéo"),
     (Key::PanelSystem, "Système"),
     (Key::PanelMemoryInUse, "Mémoire utilisée"),
-    (Key::PanelUpdated, "Mis à jour chaque seconde. Un tiret signifie non mesuré."),
+    (
+        Key::PanelUpdated,
+        "Mis à jour chaque seconde. Un tiret signifie non mesuré.",
+    ),
     (Key::PanelPerformance, "Performances"),
     (Key::PanelClosePerformance, "Fermer les performances"),
     (Key::PanelUnderMib, "< 1\u{a0}Mio"),
@@ -123,14 +213,23 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     // The preview, studio mode and the Program view.
     (Key::PanelPreview, "Aperçu"),
     (Key::PanelNotDrawnOne, "{source}\u{a0}: {reason}"),
-    (Key::PanelNotDrawnMany, "{count}\u{a0}sources ne sont pas affichées"),
+    (
+        Key::PanelNotDrawnMany,
+        "{count}\u{a0}sources ne sont pas affichées",
+    ),
     (Key::PanelPcCanvas, "PC · 16:9"),
     (Key::PanelMobileCanvas, "Mobile · 9:16"),
     (Key::PanelBothCanvases, "Les deux canevas"),
     (Key::PanelNoScene, "aucune"),
-    (Key::PanelCanvasLine, "{canvas}\u{a0}: aperçu {preview}, programme {program}"),
+    (
+        Key::PanelCanvasLine,
+        "{canvas}\u{a0}: aperçu {preview}, programme {program}",
+    ),
     (Key::PanelStudioMode, "Mode studio"),
-    (Key::PanelStudioCanvases, "Canevas sur lesquels agit une transition"),
+    (
+        Key::PanelStudioCanvases,
+        "Canevas sur lesquels agit une transition",
+    ),
     (Key::PanelSwap, "Échanger"),
     (Key::PanelTransition, "Transition"),
     (Key::PanelNotDrawn, "1\u{a0}source n’est pas affichée"),
@@ -143,7 +242,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelPreviewOnly, "Aperçu seul"),
     (Key::PanelLayout, "Disposition"),
     (Key::PanelLayoutsSaved, "Dispositions enregistrées"),
-    (Key::PanelLayoutDeleteAsk, "Supprimer «\u{a0}{name}\u{a0}»\u{a0}?"),
+    (
+        Key::PanelLayoutDeleteAsk,
+        "Supprimer «\u{a0}{name}\u{a0}»\u{a0}?",
+    ),
     (Key::PanelLayoutReset, "Réinitialiser la disposition"),
     (Key::PanelLayoutSave, "Enregistrer la disposition"),
     (Key::PanelLayoutReplaces, "Remplace la plus ancienne"),
@@ -152,7 +254,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelHideChannels, "Masquer le panneau des chaînes"),
     (Key::PanelShowChannels, "Afficher le panneau des chaînes"),
     (Key::PanelDockRight, "Ancrer la table de mixage à droite"),
-    (Key::PanelDockBottom, "Ancrer la table de mixage sous l’aperçu"),
+    (
+        Key::PanelDockBottom,
+        "Ancrer la table de mixage sous l’aperçu",
+    ),
     (Key::PanelDelete, "Supprimer"),
     (Key::PanelDeleteName, "Supprimer {name}"),
     (Key::PanelKeep, "Garder"),
@@ -161,13 +266,31 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PanelRenameName, "Renommer {name}"),
     (Key::PanelName, "Nom"),
     (Key::PanelLayoutName, "Nom de la disposition"),
-    (Key::PanelResizeLeft, "Redimensionner le panneau des scènes et des sources"),
-    (Key::PanelResizeRight, "Redimensionner le panneau des chaînes"),
+    (
+        Key::PanelResizeLeft,
+        "Redimensionner le panneau des scènes et des sources",
+    ),
+    (
+        Key::PanelResizeRight,
+        "Redimensionner le panneau des chaînes",
+    ),
     (Key::PanelResizeMixer, "Redimensionner la table de mixage"),
     (Key::PanelNameBlank, "Saisissez un nom."),
-    (Key::PanelNameTooLong, "Utilisez au plus 64\u{a0}caractères."),
-    (Key::PanelNameControl, "Retirez la tabulation ou le retour à la ligne."),
-    (Key::PanelNameTaken, "Une autre disposition enregistrée porte ce nom."),
-    (Key::PanelNameGone, "Cette disposition n’est plus enregistrée."),
+    (
+        Key::PanelNameTooLong,
+        "Utilisez au plus 64\u{a0}caractères.",
+    ),
+    (
+        Key::PanelNameControl,
+        "Retirez la tabulation ou le retour à la ligne.",
+    ),
+    (
+        Key::PanelNameTaken,
+        "Une autre disposition enregistrée porte ce nom.",
+    ),
+    (
+        Key::PanelNameGone,
+        "Cette disposition n’est plus enregistrée.",
+    ),
     (Key::PanelLayoutNumber, "Disposition {number}"),
 ];

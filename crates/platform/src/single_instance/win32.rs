@@ -279,6 +279,7 @@ impl Drop for Held {
 }
 
 /// Who resets an event once it is set.
+#[derive(Clone, Copy)]
 enum Resets {
     /// The one waiter it releases.
     ByTheWaiter,

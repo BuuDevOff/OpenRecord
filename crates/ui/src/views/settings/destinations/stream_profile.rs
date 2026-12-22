@@ -362,29 +362,7 @@ impl SettingsView {
             palette,
             cx,
         );
-        let bitrates = stream.audio_bitrate_options();
-        let labels = bitrates.iter().map(ToString::to_string).collect();
-        let audio = self.choice_field(
-            ("stream-audio-bitrate", say(Key::DestAudioBitrate)),
-            bitrates,
-            labels,
-            profile.audio.bitrate_kbps,
-            |profile, kbps| profile.audio.bitrate_kbps = kbps,
-            palette,
-            cx,
-        );
-        let channels = self.choice_field(
-            ("stream-audio-channels", say(Key::DestAudioChannels)),
-            AudioChannels::ALL.to_vec(),
-            AudioChannels::ALL
-                .iter()
-                .map(|channels| words::channels(*channels).to_owned())
-                .collect(),
-            profile.audio.channels,
-            |profile, channels| profile.audio.channels = channels,
-            palette,
-            cx,
-        );
+        let [audio, channels] = self.audio_choices(&stream, palette, cx);
         let section = div()
             .id("stream-profile")
             .flex()
@@ -411,6 +389,40 @@ impl SettingsView {
         div().child(section.child(outcome(
             &stream, &platform, &text, attempted, facts, palette,
         )))
+    }
+
+    /// The bitrate and the channels of the stream's sound.
+    fn audio_choices(
+        &mut self,
+        stream: &StreamChoices,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> [Div; 2] {
+        let profile = stream.profile;
+        let bitrates = stream.audio_bitrate_options();
+        let labels = bitrates.iter().map(ToString::to_string).collect();
+        let audio = self.choice_field(
+            ("stream-audio-bitrate", say(Key::DestAudioBitrate)),
+            bitrates,
+            labels,
+            profile.audio.bitrate_kbps,
+            |profile, kbps| profile.audio.bitrate_kbps = kbps,
+            palette,
+            cx,
+        );
+        let channels = self.choice_field(
+            ("stream-audio-channels", say(Key::DestAudioChannels)),
+            AudioChannels::ALL.to_vec(),
+            AudioChannels::ALL
+                .iter()
+                .map(|channels| words::channels(*channels).to_owned())
+                .collect(),
+            profile.audio.channels,
+            |profile, channels| profile.audio.channels = channels,
+            palette,
+            cx,
+        );
+        [audio, channels]
     }
 
     /// A labelled segmented choice of the section among `options`, which
