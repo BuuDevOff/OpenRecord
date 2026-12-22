@@ -183,12 +183,26 @@ them off the UI thread. They run one at a time.
   UI wiring must drop such intents, for example by checking that the
   revision it read before the switch is still current or by ending
   gestures and closing menus on a switch. Nothing guards against it in
-  the service yet.
+  the service yet. The scenes rail does the latter: when the open key
+  changes it closes its menu, rename field and removal question,
+  forgets its selection and folded groups, and drops scene and source
+  drags begun before the switch (they carry the rail's switch count).
 - Follow-up: the desktop wiring (open `JsonSceneLibrary` in the
   configuration directory, `adopt` the old `scenes.json`, hand
   `SceneCollections::service` to the UI) lives in
-  `apps/desktop/src/main.rs`, reserved for another branch; a collection
-  menu in the scenes rail then calls these methods.
+  `apps/desktop/src/main.rs`, reserved for another branch. The
+  collection menu of the scenes rail (below) is built and shows once
+  `SceneServices::collections` is set.
+- The collection menu (`crates/ui/src/views/production/scenes/collections.rs`):
+  a button under the Scenes header names the open collection; its menu
+  lists the readable collections (the open one marked) and opens
+  another, makes a new one and asks for its name, duplicates and opens
+  the copy, renames, removes the open one after a question (opening the
+  first other readable one), removes an unreadable one, imports a file
+  as a new collection and opens it, and exports the open one. Merging a
+  file into the open collection stays in the More menu. The rail calls
+  the library on the background executor, one intent at a time, and
+  addresses collections by their place in its last listing.
 
 ## Verification
 
@@ -224,13 +238,23 @@ them off the UI thread. They run one at a time.
   `SceneCollections` over the real adapter across two restarts, with a
   collection corrupted on disk refused on switch and skipped at the next
   start.
+- `crates/ui/src/views/production/scenes/collections_tests.rs` (12
+  headless GPUI tests, Production at 926 x 540 and 1440 x 900): each
+  action by pointer and from the keyboard alone; a taken and a blank
+  name kept in the field with the reason; the last readable collection
+  not removable; a collection that became unreadable not opened; a file
+  that is not a collection refused, a cancelled dialog doing nothing;
+  undo and redo of a rename by their keys, no undo after a switch; the
+  selection, folded groups and open menus dropped by a switch, also one
+  made outside the rail. The file dialogs are GPUI's test platform's.
 
 ## Not verified
 
-- Nothing is wired into the app: no menu lists or switches collections
-  yet, and `apps/desktop` still opens the single `scenes.json`.
-- Stale intents across a switch (see Consequences) are not tested or
-  guarded.
+- `apps/desktop` still opens the single `scenes.json`, so the
+  collection menu does not show in the app yet; it was not looked at
+  on screen.
+- Stale intents across a switch are guarded in the scenes rail only:
+  the PC canvas's arrange gestures and the stage are not checked.
 - Linux and macOS were not run; the adapter uses only portable standard
   library calls.
 - Two processes sharing one library directory are not coordinated (as
