@@ -10,10 +10,12 @@
 //! Recording page are kept here too (ADR-0149): the container recordings
 //! are written in (ADR-0123), the replay buffer's length and memory cap
 //! (ADR-0121) and the automatic remux (ADR-0122). So is the mode the
-//! audio routing is edited in, Simple or Advanced (ADR-0153). The types are
+//! audio routing is edited in, Simple or Advanced (ADR-0153), and the
+//! keyboard shortcuts the user changed on the Hotkeys page (ADR-0160). The types are
 //! plain data, so that the storage adapter can validate and version them
 //! without knowing the UI's theme types.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use openrecord_domain::canvas::CanvasSet;
@@ -297,6 +299,111 @@ impl Default for DisplaySettings {
     }
 }
 
+/// The most shortcuts the user may change; more cannot be kept.
+pub const MAX_HOTKEY_OVERRIDES: usize = 64;
+/// The longest identifier of an action whose shortcut is kept, in bytes.
+pub const MAX_HOTKEY_ACTION_LEN: usize = 96;
+/// The longest keystroke kept, in bytes.
+pub const MAX_HOTKEY_KEYS_LEN: usize = 48;
+
+/// Whether `action` may name an action whose shortcut is kept: 1 to
+/// [`MAX_HOTKEY_ACTION_LEN`] ASCII letters, digits, `:`, `_` or `.`, such
+/// as `production::ToggleRecord`.
+#[must_use]
+pub fn is_valid_hotkey_action(action: &str) -> bool {
+    (1..=MAX_HOTKEY_ACTION_LEN).contains(&action.len())
+        && action
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'_' | b'.'))
+}
+
+/// Whether `keys` may be kept as a shortcut: one keystroke of 1 to
+/// [`MAX_HOTKEY_KEYS_LEN`] visible ASCII characters, such as
+/// `ctrl-alt-r`. Whether the interface can bind it is its own check.
+#[must_use]
+pub fn is_valid_hotkey_keys(keys: &str) -> bool {
+    (1..=MAX_HOTKEY_KEYS_LEN).contains(&keys.len())
+        && keys.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+/// The keyboard shortcuts the user changed (`TASK.md` 11.7, ADR-0160):
+/// for each changed action, by its stable identifier, the keystroke
+/// chosen in place of its default, in GPUI syntax (`ctrl-alt-r`). An
+/// action the user did not change, or reset, is absent. Plain text, so
+/// that the storage adapter needs no interface type; the interface
+/// decides which keys it binds and refuses conflicts.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HotkeyOverrides {
+    keys: BTreeMap<String, String>,
+}
+
+impl HotkeyOverrides {
+    /// No shortcut changed.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The keys chosen for `action`, or `None` when it keeps its default.
+    #[must_use]
+    pub fn get(&self, action: &str) -> Option<&str> {
+        self.keys.get(action).map(String::as_str)
+    }
+
+    /// Choose `keys` for `action`. Returns `false`, changing nothing,
+    /// when either is not valid ([`is_valid_hotkey_action`],
+    /// [`is_valid_hotkey_keys`]) or when [`MAX_HOTKEY_OVERRIDES`] actions
+    /// are changed already and `action` is not one of them.
+    pub fn set(&mut self, action: &str, keys: &str) -> bool {
+        if !is_valid_hotkey_action(action) || !is_valid_hotkey_keys(keys) {
+            return false;
+        }
+        if !self.keys.contains_key(action) && self.keys.len() >= MAX_HOTKEY_OVERRIDES {
+            return false;
+        }
+        self.keys.insert(action.to_owned(), keys.to_owned());
+        true
+    }
+
+    /// Give `action` its default back. Returns the keys it had.
+    pub fn remove(&mut self, action: &str) -> Option<String> {
+        self.keys.remove(action)
+    }
+
+    /// Every changed action with its keys, by identifier.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.keys
+            .iter()
+            .map(|(action, keys)| (action.as_str(), keys.as_str()))
+    }
+
+    /// How many actions are changed.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Whether every action keeps its default.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// Whether the set may be kept: at most [`MAX_HOTKEY_OVERRIDES`]
+    /// actions, each identifier and keystroke valid, and no keystroke
+    /// given to two actions.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        let mut seen = std::collections::BTreeSet::new();
+        self.keys.len() <= MAX_HOTKEY_OVERRIDES
+            && self.keys.iter().all(|(action, keys)| {
+                is_valid_hotkey_action(action)
+                    && is_valid_hotkey_keys(keys)
+                    && seen.insert(keys.as_str())
+            })
+    }
+}
+
 /// The sentence of a store that cannot keep an output choice.
 const NOT_KEPT: &str = "this preferences store does not keep the output choices";
 
@@ -470,6 +577,25 @@ pub trait PreferencesStore: Send + Sync {
         let _ = display;
         Err(ApplicationError::NotImplemented(
             "this preferences store does not keep the display settings",
+        ))
+    }
+
+    /// The keyboard shortcuts the user changed (ADR-0160), empty when
+    /// every action keeps its default. Never an invalid set: an adapter
+    /// refuses to store or return one. A store that does not keep them
+    /// reads as empty.
+    fn hotkey_overrides(&self) -> Result<HotkeyOverrides, ApplicationError> {
+        Ok(HotkeyOverrides::new())
+    }
+
+    /// Keep `overrides` in place of the saved ones. Fails without
+    /// changing anything when the set is not
+    /// [valid](HotkeyOverrides::is_valid), or when the store does not
+    /// keep shortcuts.
+    fn save_hotkey_overrides(&self, overrides: &HotkeyOverrides) -> Result<(), ApplicationError> {
+        let _ = overrides;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep shortcuts",
         ))
     }
 }
@@ -802,5 +928,120 @@ mod tests {
         assert!(is_valid_recordings_folder(absolute));
         assert!(!is_valid_recordings_folder(Path::new("Recordings")));
         assert!(!is_valid_recordings_folder(Path::new("")));
+    }
+
+    #[test]
+    fn hotkey_overrides_keep_valid_actions_and_keys_only() {
+        let mut overrides = HotkeyOverrides::new();
+        assert!(overrides.is_empty());
+        assert!(overrides.set("production::ToggleRecord", "ctrl-alt-r"));
+        assert_eq!(
+            overrides.get("production::ToggleRecord"),
+            Some("ctrl-alt-r")
+        );
+        assert!(!overrides.set("", "f5"), "an empty identifier");
+        assert!(!overrides.set("production toggle", "f5"), "a space");
+        assert!(
+            !overrides.set("production::ToggleChat", "ctrl-a b"),
+            "two keystrokes"
+        );
+        assert!(!overrides.set("production::ToggleChat", ""), "no keys");
+        assert!(!overrides.set("production::ToggleChat", &"f".repeat(49)));
+        assert!(!overrides.set(&"a".repeat(97), "f5"));
+        assert_eq!(overrides.len(), 1);
+        assert!(overrides.is_valid());
+        assert_eq!(
+            overrides.remove("production::ToggleRecord").as_deref(),
+            Some("ctrl-alt-r")
+        );
+        assert!(overrides.is_empty());
+    }
+
+    #[test]
+    fn hotkey_overrides_never_give_one_keystroke_to_two_actions() {
+        let mut overrides = HotkeyOverrides::new();
+        assert!(overrides.set("production::ToggleRecord", "f9"));
+        assert!(overrides.set("production::ToggleChat", "f9"));
+        assert!(!overrides.is_valid());
+        assert!(overrides.set("production::ToggleChat", "f10"));
+        assert!(overrides.is_valid());
+        let pairs: Vec<(&str, &str)> = overrides.iter().collect();
+        assert_eq!(
+            pairs,
+            [
+                ("production::ToggleChat", "f10"),
+                ("production::ToggleRecord", "f9")
+            ]
+        );
+    }
+
+    #[test]
+    fn at_most_sixty_four_shortcuts_are_changed() {
+        let mut overrides = HotkeyOverrides::new();
+        for index in 0..MAX_HOTKEY_OVERRIDES {
+            assert!(overrides.set(&format!("action.{index}"), &format!("ctrl-f{index}")));
+        }
+        assert!(!overrides.set("action.extra", "ctrl-alt-x"));
+        assert!(
+            overrides.set("action.0", "ctrl-alt-x"),
+            "a changed action may change again"
+        );
+        assert!(overrides.is_valid());
+    }
+
+    #[test]
+    fn a_store_without_shortcuts_reads_none_and_refuses_to_save() {
+        struct Bare;
+        impl PreferencesStore for Bare {
+            fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_appearance(&self, _: AppearancePreferences) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn checks_for_updates(&self) -> Result<bool, ApplicationError> {
+                Ok(true)
+            }
+            fn save_checks_for_updates(&self, _: bool) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn recordings_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_recordings_folder(&self, _: Option<&Path>) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn file_name_template(&self) -> Result<Option<FileNameTemplate>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_file_name_template(
+                &self,
+                _: Option<&FileNameTemplate>,
+            ) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn camera_name(&self) -> Result<Option<CameraName>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_camera_name(&self, _: &CameraName) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+            fn disk_space_limits(&self) -> Result<Option<DiskSpaceLimits>, ApplicationError> {
+                Ok(None)
+            }
+            fn save_disk_space_limits(
+                &self,
+                _: Option<DiskSpaceLimits>,
+            ) -> Result<(), ApplicationError> {
+                Ok(())
+            }
+        }
+        assert!(Bare.hotkey_overrides().unwrap().is_empty());
+        let mut overrides = HotkeyOverrides::new();
+        assert!(overrides.set("production::ToggleRecord", "f9"));
+        assert!(matches!(
+            Bare.save_hotkey_overrides(&overrides),
+            Err(ApplicationError::NotImplemented(_))
+        ));
     }
 }

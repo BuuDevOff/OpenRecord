@@ -27,7 +27,7 @@ use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepo
 use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
     is_valid_auto_remux, is_valid_recordings_folder, AppearancePreferences, AudioRoutingMode,
-    DiskSpaceLimits, DisplaySettings, PreferencesStore, ReplayPreferences,
+    DiskSpaceLimits, DisplaySettings, HotkeyOverrides, PreferencesStore, ReplayPreferences,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -143,9 +143,24 @@ pub struct InMemoryPreferencesStore {
     auto_remux: Mutex<AutoRemux>,
     audio_routing_mode: Mutex<Option<AudioRoutingMode>>,
     display: Mutex<Option<DisplaySettings>>,
+    hotkeys: Mutex<HotkeyOverrides>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
+    fn hotkey_overrides(&self) -> Result<HotkeyOverrides, ApplicationError> {
+        Ok(self.hotkeys.lock().map_err(|_| poisoned())?.clone())
+    }
+
+    fn save_hotkey_overrides(&self, overrides: &HotkeyOverrides) -> Result<(), ApplicationError> {
+        if !overrides.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "these shortcuts give one keystroke to two actions, or are not valid".into(),
+            ));
+        }
+        *self.hotkeys.lock().map_err(|_| poisoned())? = overrides.clone();
+        Ok(())
+    }
+
     fn display_settings(&self) -> Result<Option<DisplaySettings>, ApplicationError> {
         Ok(*self.display.lock().map_err(|_| poisoned())?)
     }
@@ -1070,6 +1085,23 @@ mod tests {
             }),
             refused
         );
+    }
+
+    #[test]
+    fn the_preferences_keep_changed_shortcuts_and_refuse_a_keystroke_twice() {
+        use crate::ports::preferences::HotkeyOverrides;
+
+        let store = InMemoryPreferencesStore::default();
+        assert!(store.hotkey_overrides().unwrap().is_empty());
+        let mut overrides = HotkeyOverrides::new();
+        assert!(overrides.set("production::ToggleRecord", "f9"));
+        store.save_hotkey_overrides(&overrides).unwrap();
+        assert_eq!(store.hotkey_overrides().unwrap(), overrides);
+        let mut twice = overrides.clone();
+        assert!(twice.set("production::ToggleChat", "f9"));
+        assert!(store.save_hotkey_overrides(&twice).is_err());
+        assert_eq!(store.hotkey_overrides().unwrap(), overrides, "unchanged");
+        assert_eq!(store.appearance().unwrap(), None);
     }
 
     #[test]
