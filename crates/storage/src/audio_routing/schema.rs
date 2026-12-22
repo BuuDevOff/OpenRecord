@@ -1,5 +1,6 @@
-//! On-disk format of the audio routing, version 8 (ADR-0021, ADR-0071,
-//! ADR-0074, ADR-0110, ADR-0154, ADR-0155, ADR-0173, ADR-0182).
+//! On-disk format of the audio routing, version 9 (ADR-0021, ADR-0071,
+//! ADR-0074, ADR-0110, ADR-0154, ADR-0155, ADR-0173, ADR-0182,
+//! ADR-0226).
 //!
 //! The routing file holds the current document, the user's presets and
 //! their effect presets:
@@ -7,7 +8,7 @@
 //! ```json
 //! {
 //!   "format": "openrecord.audio-routing",
-//!   "version": 8,
+//!   "version": 9,
 //!   "document": {
 //!     "next_id": 10,
 //!     "inputs": [
@@ -46,7 +47,7 @@
 //! ```
 //!
 //! An exported preset is one file of its own:
-//! `{"format": "openrecord.audio-routing-preset", "version": 8, "preset":
+//! `{"format": "openrecord.audio-routing-preset", "version": 9, "preset":
 //! {"id": 1, "name": "Podcast", "document": {...}}}`.
 //!
 //! # Versions
@@ -78,8 +79,11 @@
 //! - **8** adds `color` to every input and every processor: `"#rrggbb"`,
 //!   or `null` for none chosen, drawn in the neutral colour of its kind
 //!   (ADR-0182). A file or preset of an earlier version is still read,
-//!   with no input or processor coloured; writing always produces
-//!   version 8.
+//!   with no input or processor coloured.
+//! - **9** adds the lossless codecs of a recorded track (ADR-0226):
+//!   `"flac_s16"`, `"flac_s24"`, `"pcm_s16"`, `"pcm_s24"` and
+//!   `"pcm_f32"` next to `"aac_lc"`. Earlier files only hold `"aac_lc"`
+//!   and read as they are; writing always produces version 9.
 //!
 //! The types named `...V1` are unchanged since version 1, but for the
 //! fields their comments date.
@@ -119,7 +123,7 @@ pub(super) const PRESET_FORMAT: &str = "openrecord.audio-routing-preset";
 pub(super) const EFFECT_PRESET_FORMAT: &str = "openrecord.effect-preset";
 
 /// The version this build writes, for every format.
-pub(super) const VERSION: u64 = 8;
+pub(super) const VERSION: u64 = 9;
 
 /// The oldest version this build reads.
 const FIRST_VERSION: u64 = 1;
@@ -948,16 +952,39 @@ fn mix_to(mix: MixRef) -> MixV1 {
     }
 }
 
+/// Every codec of a recorded track and its name in the file: AAC-LC
+/// since version 1, the lossless codecs since version 9.
+const CODEC_NAMES: [(AudioCodecChoice, &str); 6] = [
+    (AudioCodecChoice::AacLc, "aac_lc"),
+    (AudioCodecChoice::Flac16, "flac_s16"),
+    (AudioCodecChoice::Flac24, "flac_s24"),
+    (AudioCodecChoice::Pcm16, "pcm_s16"),
+    (AudioCodecChoice::Pcm24, "pcm_s24"),
+    (AudioCodecChoice::PcmF32, "pcm_f32"),
+];
+
+fn codec_name(codec: AudioCodecChoice) -> Option<&'static str> {
+    CODEC_NAMES
+        .iter()
+        .find(|(known, _)| *known == codec)
+        .map(|(_, name)| *name)
+}
+
+fn codec_from_name(name: &str) -> Option<AudioCodecChoice> {
+    CODEC_NAMES
+        .iter()
+        .find(|(_, known)| *known == name)
+        .map(|(codec, _)| *codec)
+}
+
 fn routes_to(routes: &Routes) -> Result<RoutesV1, EncodeError> {
     Ok(RoutesV1 {
         recording: routes
             .recording
             .iter()
             .map(|r| {
-                let codec = match r.encoding.codec {
-                    AudioCodecChoice::AacLc => "aac_lc",
-                    _ => return Err(unrepresentable("a codec added after format version 1")),
-                };
+                let codec = codec_name(r.encoding.codec)
+                    .ok_or_else(|| unrepresentable("a codec added after format version 9"))?;
                 Ok(RecordingV1 {
                     track: r.track.get(),
                     codec: codec.to_owned(),
@@ -1222,10 +1249,7 @@ fn routes_from(routes: RoutesV1) -> Option<Routes> {
             .recording
             .into_iter()
             .map(|r| {
-                let codec = match r.codec.as_str() {
-                    "aac_lc" => AudioCodecChoice::AacLc,
-                    _ => return None,
-                };
+                let codec = codec_from_name(&r.codec)?;
                 Some(RecordingTrack {
                     track: AudioTrackId::from_raw(r.track),
                     encoding: TrackEncoding {
@@ -1609,7 +1633,7 @@ mod tests {
             "\"tap\": \"pre_fader\"",
             "\"follow\": {",
             "\"color\": \"#12abff\"",
-            "\"version\": 8",
+            "\"version\": 9",
             "\"looping\": true",
             "\"trim\": 1.995262",
             "\"sync_offset_ms\": 120",
@@ -1734,13 +1758,39 @@ mod tests {
 
     #[test]
     fn newer_versions_are_reported_with_their_number() {
-        let newer = edit(&state(), |v| v["version"] = 9.into());
-        assert_eq!(decode(&newer), Err(DecodeError::Newer(9)));
-        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":10}}");
+        let newer = edit(&state(), |v| v["version"] = 10.into());
+        assert_eq!(decode(&newer), Err(DecodeError::Newer(10)));
+        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":11}}");
         assert_eq!(
             decode_preset(preset.as_bytes()),
-            Err(DecodeError::Newer(10))
+            Err(DecodeError::Newer(11))
         );
+    }
+
+    #[test]
+    fn lossless_codecs_round_trip_by_name() {
+        for (codec, name) in CODEC_NAMES {
+            let mut state = state();
+            let layout = state
+                .document
+                .track(state.document.routes.recording[0].track)
+                .unwrap()
+                .layout;
+            state.document.routes.recording[0].encoding = TrackEncoding {
+                codec,
+                bitrate_kbps: codec.default_bitrate_kbps(layout).unwrap_or(160),
+            };
+            let bytes = encode(&state).unwrap();
+            let text = String::from_utf8(bytes.clone()).unwrap();
+            assert!(
+                text.contains(&format!("\"codec\": \"{name}\"")),
+                "{name} missing from\n{text}"
+            );
+            assert_eq!(decode(&bytes).unwrap(), state, "{name}");
+        }
+        // A version 8 file holds AAC-LC only and reads as it is.
+        let older = edit(&state(), |v| v["version"] = 8.into());
+        assert_eq!(decode(&older).unwrap(), state());
     }
 
     /// A routing file in version 1, written by hand from the version 1
@@ -1801,7 +1851,7 @@ mod tests {
         // Written back, the file is version 8 and reads the same.
         let bytes = encode(&old).unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"version\": 8"), "{text}");
+        assert!(text.contains("\"version\": 9"), "{text}");
         assert!(text.contains("\"sync_offset_ms\": 0"), "{text}");
         assert!(text.contains("\"color\": null"), "{text}");
         assert!(text.contains("\"monitor\": \"off\""), "{text}");
@@ -1855,7 +1905,7 @@ mod tests {
         assert_eq!(preset.name, "Saved");
         assert!(preset.document.effects.is_empty());
         let bytes = encode_preset(&preset).unwrap();
-        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 8"));
+        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 9"));
         assert_eq!(decode_preset(&bytes).unwrap(), preset);
     }
 
