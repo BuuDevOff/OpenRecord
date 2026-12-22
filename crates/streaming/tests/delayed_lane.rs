@@ -29,7 +29,9 @@ use openrecord_application::services::destinations::{PublishTarget, ResolvedTarg
 use openrecord_application::services::packet_store::{
     MemoryMedium, PacketStore, StoreSettings, StoreWriter,
 };
-use openrecord_application::services::streaming::{FixedJitter, StreamingConfig, StreamingService};
+use openrecord_application::services::streaming::{
+    AudioSelection, FixedJitter, StreamingConfig, StreamingService,
+};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::delay::StreamDelay;
@@ -222,21 +224,16 @@ fn a_delayed_destination_starts_and_reconnects_at_stored_keyframes() {
     }
 
     let service = service();
-    let session = service
-        .start(
+    let (session, mut lanes) = service
+        .start_fed(
             vec![resolved(server.url("rtmp", "127.0.0.1", "live"))],
             h264_layout(true),
+            &AudioSelection::all(),
+            &|_, _| Ok(()),
+            &[DestinationId::from_raw(DESTINATION)],
         )
         .expect("the stream starts");
-    let lane = session
-        .cursor_lane(DestinationId::from_raw(DESTINATION))
-        .expect("a lane fed by a cursor");
-    assert!(
-        session
-            .cursor_lane(DestinationId::from_raw(DESTINATION))
-            .is_none(),
-        "one cursor per lane"
-    );
+    let lane = lanes.pop().expect("a lane fed by a cursor");
     let layout = TimelineLayout {
         epoch: epoch.get(),
         video: TrackTiming::video(90_000, FrameRate::FPS_30).expect("timing"),

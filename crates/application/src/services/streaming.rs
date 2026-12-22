@@ -279,6 +279,21 @@ impl StreamingService {
         audio: &AudioSelection,
         gate: &TargetGate<'_>,
     ) -> Result<StreamSession, StreamingError> {
+        self.start_handing(resolved, layout, audio, gate, &[])
+            .map(|(session, _)| session)
+    }
+
+    /// [`Self::start_routed`], with the lanes of `fed` handed over to
+    /// cursors of the packet store before any worker starts
+    /// ([`cursor_lane`]).
+    fn start_handing(
+        &self,
+        resolved: Vec<ResolvedTarget>,
+        layout: StreamLayout,
+        audio: &AudioSelection,
+        gate: &TargetGate<'_>,
+        fed: &[DestinationId],
+    ) -> Result<(StreamSession, Vec<CursorLane>), StreamingError> {
         layout.validate().map_err(StreamingError::InvalidLayout)?;
         audio
             .check(&layout)
@@ -307,6 +322,8 @@ impl StreamingService {
             lanes.push(lane);
             layouts.push(own.layout);
         }
+        // Before any worker can go live and ask the encoder.
+        let handed = cursor_lane::hand_over(&lanes, fed);
         self.hub.replace(lanes.clone());
         for lane in &lanes {
             self.hub.broadcast(lane.status());
@@ -314,6 +331,7 @@ impl StreamingService {
         info!(
             destinations = lanes.len(),
             connecting = pending.len(),
+            fed = handed.len(),
             "stream starting"
         );
 
@@ -353,7 +371,7 @@ impl StreamingService {
                 return Err(StreamingError::Spawn(error));
             }
         }
-        Ok(session)
+        Ok((session, handed))
     }
 }
 

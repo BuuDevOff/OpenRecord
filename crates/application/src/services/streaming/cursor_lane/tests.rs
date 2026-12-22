@@ -1,7 +1,7 @@
-//! A lane handed over to a cursor: the producers' packets leave it out,
-//! going live and a resync ask the feed for a seek and never the
-//! encoder, and a lane is handed over once, before any producer's
-//! packet.
+//! A lane handed over to a cursor before its worker starts: the
+//! producers' packets leave it out, going live, reconnecting and a resync
+//! ask the feed for a seek and never the encoder, and a lane is handed
+//! over once.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -12,9 +12,7 @@ use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::Protocol;
 use openrecord_media_core::{FrameRate, Timestamp};
 
-use super::super::{
-    CongestionPolicy, FixedJitter, StreamSession, StreamingConfig, StreamingService,
-};
+use super::super::{CongestionPolicy, FixedJitter, StreamingConfig};
 use super::*;
 use crate::ports::destinations::Secret;
 use crate::ports::encoding::{AudioCodec, EncodedPacket, PacketFraming, VideoCodec};
@@ -182,7 +180,13 @@ fn frame(ms: i64, keyframe: bool, size: usize) -> StreamPacket {
     })
 }
 
-fn start(recorder: &std::sync::Arc<Recorder>, destinations: &[u64]) -> StreamSession {
+/// Start a stream to `destinations`, those of `fed` fed by cursors.
+fn start(
+    recorder: &std::sync::Arc<Recorder>,
+    destinations: &[u64],
+    fed: &[u64],
+) -> (StreamSession, Vec<CursorLane>) {
+    let fed: Vec<DestinationId> = fed.iter().map(|&id| DestinationId::from_raw(id)).collect();
     StreamingService::new(
         std::sync::Arc::clone(recorder) as std::sync::Arc<dyn PublishTransport>,
         StreamingConfig {
@@ -202,9 +206,12 @@ fn start(recorder: &std::sync::Arc<Recorder>, destinations: &[u64]) -> StreamSes
         },
     )
     .with_jitter(std::sync::Arc::new(FixedJitter(u16::MAX)))
-    .start(
+    .start_fed(
         destinations.iter().map(|&id| target(id)).collect(),
         layout(),
+        &AudioSelection::all(),
+        &|_, _| Ok(()),
+        &fed,
     )
     .expect("the stream starts")
 }
@@ -227,10 +234,8 @@ fn live(session: &StreamSession, destination: u64) -> bool {
 #[test]
 fn the_producers_leave_a_lane_fed_by_a_cursor_out() {
     let recorder = std::sync::Arc::new(Recorder::default());
-    let session = start(&recorder, &[FED, LIVE]);
-    let lane = session
-        .cursor_lane(DestinationId::from_raw(FED))
-        .expect("handed over");
+    let (session, mut lanes) = start(&recorder, &[FED, LIVE], &[FED]);
+    let lane = lanes.pop().expect("handed over");
     assert_eq!(lane.destination(), DestinationId::from_raw(FED));
     wait_for("both live", || live(&session, FED) && live(&session, LIVE));
     // The producers' stream and the cursor's, with other timestamps.
@@ -260,10 +265,8 @@ fn going_live_and_reconnecting_ask_the_feed_not_the_encoder() {
         drop_first: vec![FED],
         ..Recorder::default()
     });
-    let session = start(&recorder, &[FED]);
-    let lane = session
-        .cursor_lane(DestinationId::from_raw(FED))
-        .expect("handed over");
+    let (session, mut lanes) = start(&recorder, &[FED], &[FED]);
+    let lane = lanes.pop().expect("handed over");
     wait_for("live", || live(&session, FED));
     assert!(lane.wants_seek(), "going live asks the feed");
     assert!(!lane.wants_seek(), "reading clears it");
@@ -290,10 +293,8 @@ fn a_resync_asks_the_feed_for_a_seek() {
         block: vec![FED],
         ..Recorder::default()
     });
-    let session = start(&recorder, &[FED]);
-    let lane = session
-        .cursor_lane(DestinationId::from_raw(FED))
-        .expect("handed over");
+    let (session, mut lanes) = start(&recorder, &[FED], &[FED]);
+    let lane = lanes.pop().expect("handed over");
     wait_for("live", || live(&session, FED));
     assert!(lane.wants_seek());
     // The connection holds its first packet; the queue passes its 5 kB
@@ -314,18 +315,13 @@ fn a_resync_asks_the_feed_for_a_seek() {
 }
 
 #[test]
-fn a_lane_is_handed_over_once_and_before_any_producer_packet() {
+fn a_lane_is_handed_over_once_and_only_if_part_of_the_stream() {
     let recorder = std::sync::Arc::new(Recorder::default());
-    let session = start(&recorder, &[FED, LIVE]);
-    assert!(session.cursor_lane(DestinationId::from_raw(9)).is_none());
-    assert!(session.cursor_lane(DestinationId::from_raw(FED)).is_some());
-    assert!(
-        session.cursor_lane(DestinationId::from_raw(FED)).is_none(),
-        "one cursor per lane"
-    );
-    // A producer's packet reached the other lane's queue, even offline:
-    // its decode times would have to be followed.
-    session.push(frame(0, true, 100));
-    assert!(session.cursor_lane(DestinationId::from_raw(LIVE)).is_none());
+    let (session, lanes) = start(&recorder, &[FED, LIVE], &[9, FED, FED]);
+    let handed: Vec<u64> = lanes.iter().map(|lane| lane.destination().get()).collect();
+    assert_eq!(handed, [FED], "once, and not a destination of no stream");
+    wait_for("both live", || live(&session, FED) && live(&session, LIVE));
+    // The other lane went live too: that one asks the encoder.
+    assert!(session.wants_keyframe());
     session.abort();
 }

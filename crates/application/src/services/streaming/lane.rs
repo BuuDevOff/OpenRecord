@@ -74,11 +74,9 @@ pub(crate) struct Lane {
     ready: Condvar,
     link: Mutex<LinkInfo>,
     /// Whether a cursor of the packet store feeds the lane instead of the
-    /// producers (TASK.md 17.4c, ADR-0231). Changed under the queue lock.
+    /// producers (TASK.md 17.4c, ADR-0231). Set before the lane's first
+    /// worker starts.
     fed: AtomicBool,
-    /// Whether a producer's packet reached the queue. Set under the queue
-    /// lock.
-    taken: AtomicBool,
     /// Whether the lane went live or was resynced since its feed last
     /// looked, so the feed must seek a stored keyframe.
     seek: AtomicBool,
@@ -108,7 +106,6 @@ impl Lane {
                 live_since: None,
             }),
             fed: AtomicBool::new(false),
-            taken: AtomicBool::new(false),
             seek: AtomicBool::new(false),
         }
     }
@@ -141,41 +138,28 @@ impl Lane {
         let Some(packet) = route(&self.audio_map, packet) else {
             return Pushed::Ignored;
         };
-        let outcome = {
-            let mut queue = lock(&self.queue);
-            if self.fed.load(Ordering::Relaxed) != fed {
-                return Pushed::Ignored;
-            }
-            if !fed {
-                self.taken.store(true, Ordering::Relaxed);
-            }
-            queue.push(packet)
-        };
+        if self.fed.load(Ordering::SeqCst) != fed {
+            return Pushed::Ignored;
+        }
+        let outcome = lock(&self.queue).push(packet);
         if outcome == Pushed::Queued {
             self.ready.notify_one();
         }
         outcome
     }
 
-    /// Let a cursor feed the lane from now on: the producers' packets are
-    /// ignored and going live asks the feed for a seek
-    /// ([`Self::wants_seek`]) instead of asking the encoder for a
-    /// keyframe. Refused (`false`) once a producer's packet reached the
-    /// queue, whose decode times the feed's would have to follow, and when
-    /// a cursor already feeds the lane.
+    /// Let a cursor feed the lane: the producers' packets are ignored and
+    /// going live asks the feed for a seek ([`Self::wants_seek`]) instead
+    /// of asking the encoder for a keyframe. Only before the lane's first
+    /// worker starts and the producers get the session. `false` when a
+    /// cursor already feeds the lane.
     pub(crate) fn hand_to_cursor(&self) -> bool {
-        let _queue = lock(&self.queue);
-        if self.taken.load(Ordering::Relaxed) || self.fed.load(Ordering::Relaxed) {
-            return false;
-        }
-        self.fed.store(true, Ordering::Relaxed);
-        true
+        !self.fed.swap(true, Ordering::SeqCst)
     }
 
     /// Whether a cursor feeds the lane.
     pub(crate) fn is_fed(&self) -> bool {
-        let _queue = lock(&self.queue);
-        self.fed.load(Ordering::Relaxed)
+        self.fed.load(Ordering::SeqCst)
     }
 
     /// Ask the lane's feed to seek a stored keyframe.

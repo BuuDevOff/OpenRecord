@@ -1,15 +1,16 @@
-//! A destination fed by a cursor of the packet store instead of the
+//! Destinations fed by a cursor of the packet store instead of the
 //! producers (TASK.md 17.4c, ADR-0231).
 //!
-//! [`StreamSession::cursor_lane`] hands one destination's lane over to a
-//! [`CursorFeed`]: from then on [`StreamSink::push`] leaves the lane out,
-//! and when the lane goes live, reconnects or clears its queue it raises
-//! its own seek flag, which the feed reads through [`FedLane::wants_seek`]
-//! and answers by seeking a stored keyframe. The session's keyframe flag,
-//! which the producers turn into a keyframe request to the live encoder,
-//! is never raised for it. The lane keeps its queue, its congestion
-//! policy and its worker: its decode-time check and its drop levels apply
-//! to what the feed pushes as to the producers' packets.
+//! [`StreamingService::start_fed`] starts a stream whose lanes of the
+//! given destinations are handed over to a [`CursorFeed`] before any
+//! worker starts: [`StreamSink::push`] leaves those lanes out, and when
+//! one goes live, reconnects or clears its queue it raises its own seek
+//! flag, which the feed reads through [`FedLane::wants_seek`] and answers
+//! by seeking a stored keyframe. The session's keyframe flag, which the
+//! producers turn into a keyframe request to the live encoder, is never
+//! raised for it. The lane keeps its queue, its congestion policy and its
+//! worker: its decode-time check and its drop levels apply to what the
+//! feed pushes as to the producers' packets.
 //!
 //! [`CursorFeed`]: crate::services::delay_timeline::feed::CursorFeed
 //! [`StreamSink::push`]: super::StreamSink::push
@@ -24,9 +25,10 @@ use openrecord_domain::ids::DestinationId;
 
 use super::lane::Lane;
 use super::queue::Pushed;
-use super::StreamSession;
-use crate::ports::streaming::StreamPacket;
+use super::{AudioSelection, StreamSession, StreamingError, StreamingService, TargetGate};
+use crate::ports::streaming::{StreamLayout, StreamPacket};
 use crate::services::delay_timeline::feed::FedLane;
+use crate::services::destinations::ResolvedTarget;
 
 /// One destination's lane, fed by a cursor; see the module
 /// documentation.
@@ -63,22 +65,36 @@ impl FedLane for CursorLane {
     }
 }
 
-impl StreamSession {
-    /// Hand `destination`'s lane over to a cursor of the packet store:
-    /// see the module documentation. `None` when the destination is not
-    /// part of the stream, when a producer's packet already reached its
-    /// queue (the feed's decode times could not follow those), and when
-    /// it was already handed over.
-    #[must_use]
-    pub fn cursor_lane(&self, destination: DestinationId) -> Option<CursorLane> {
-        let lane = self
-            .sink
-            .shared
-            .lanes
-            .iter()
-            .find(|lane| lane.destination() == destination)?;
-        lane.hand_to_cursor().then(|| CursorLane {
+impl StreamingService {
+    /// [`Self::start_routed`], with the lanes of the destinations in
+    /// `fed` handed over to cursors of the packet store before any worker
+    /// starts; see the module documentation. Returns the session and one
+    /// [`CursorLane`] for each destination of `fed` that is part of the
+    /// stream, in `fed`'s order, once even when named twice. Give the
+    /// session's sink to the producers only after this returns.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_routed`].
+    pub fn start_fed(
+        &self,
+        resolved: Vec<ResolvedTarget>,
+        layout: StreamLayout,
+        audio: &AudioSelection,
+        gate: &TargetGate<'_>,
+        fed: &[DestinationId],
+    ) -> Result<(StreamSession, Vec<CursorLane>), StreamingError> {
+        self.start_handing(resolved, layout, audio, gate, fed)
+    }
+}
+
+/// Hand the lanes of `fed` over to cursors, before their workers start.
+pub(super) fn hand_over(lanes: &[Arc<Lane>], fed: &[DestinationId]) -> Vec<CursorLane> {
+    fed.iter()
+        .filter_map(|destination| lanes.iter().find(|lane| lane.destination() == *destination))
+        .filter(|lane| lane.hand_to_cursor())
+        .map(|lane| CursorLane {
             lane: Arc::clone(lane),
         })
-    }
+        .collect()
 }
