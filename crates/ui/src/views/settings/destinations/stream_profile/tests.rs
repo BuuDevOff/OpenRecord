@@ -67,11 +67,11 @@ fn the_canvas_choices_name_the_canvas_automatic_takes() {
 fn only_the_codecs_the_platform_takes_are_offered() {
     let choices = loaded();
     assert_eq!(
-        choices.codec_options(platform("twitch")),
+        choices.codec_options(platform("twitch"), Protocol::Rtmps),
         [None, Some(StreamCodec::H264)]
     );
     assert_eq!(
-        choices.codec_options(&CUSTOM),
+        choices.codec_options(&CUSTOM, Protocol::Rtmps),
         [
             None,
             Some(StreamCodec::H264),
@@ -84,8 +84,35 @@ fn only_the_codecs_the_platform_takes_are_offered() {
     let mut saved = loaded();
     saved.profile.codec = Some(StreamCodec::Av1);
     assert!(saved
-        .codec_options(platform("twitch"))
+        .codec_options(platform("twitch"), Protocol::Rtmps)
         .contains(&Some(StreamCodec::Av1)));
+}
+
+#[test]
+fn a_codec_the_protocol_does_not_carry_is_not_offered_nor_saved() {
+    let mut choices = loaded();
+    let offered = |choices: &StreamChoices, protocol| choices.codec_options(&CUSTOM, protocol);
+    assert_eq!(
+        offered(&choices, Protocol::Srt),
+        [None, Some(StreamCodec::H264), Some(StreamCodec::Hevc)]
+    );
+    assert_eq!(
+        offered(&choices, Protocol::Whip),
+        [None, Some(StreamCodec::H264)]
+    );
+    // Chosen for RTMP, then the protocol changed: said, not saved to fail
+    // at every Go Live.
+    choices.profile.codec = Some(StreamCodec::Hevc);
+    assert!(choices.check(&CUSTOM, Protocol::Srt, "").is_ok());
+    let error = choices.check(&CUSTOM, Protocol::Whip, "").unwrap_err();
+    assert_eq!(
+        error,
+        "WHIP does not carry HEVC video. Choose another video codec."
+    );
+    assert_eq!(choices.error.as_ref(), Some(&error));
+    assert!(offered(&choices, Protocol::Whip).contains(&Some(StreamCodec::Hevc)));
+    choices.profile.codec = None;
+    assert!(choices.check(&CUSTOM, Protocol::Whip, "").is_ok());
 }
 
 #[test]
@@ -136,13 +163,17 @@ fn the_bitrate_is_empty_for_automatic_or_whole_kbits() {
 #[test]
 fn a_check_refuses_as_the_service_does_and_says_it_as_a_sentence() {
     let mut choices = loaded();
-    let (profile, resolved) = choices.check(platform("twitch"), "4500").unwrap();
+    let (profile, resolved) = choices
+        .check(platform("twitch"), Protocol::Rtmps, "4500")
+        .unwrap();
     assert_eq!(profile.video_kbps, Some(4500));
     assert_eq!(resolved.unwrap().video_kbps, Some(4500));
     assert_eq!(choices.error, None);
 
     assert_eq!(
-        choices.check(platform("twitch"), "7000").unwrap_err(),
+        choices
+            .check(platform("twitch"), Protocol::Rtmps, "7000")
+            .unwrap_err(),
         "Twitch takes at most 6000 kbit/s of video."
     );
     assert_eq!(
@@ -150,7 +181,9 @@ fn a_check_refuses_as_the_service_does_and_says_it_as_a_sentence() {
         Some("Twitch takes at most 6000 kbit/s of video.")
     );
     assert_eq!(
-        choices.check(platform("twitch"), "12").unwrap_err(),
+        choices
+            .check(platform("twitch"), Protocol::Rtmps, "12")
+            .unwrap_err(),
         "The video bitrate must be from 250 to 200000 kbit/s."
     );
 
@@ -162,7 +195,9 @@ fn a_check_refuses_as_the_service_does_and_says_it_as_a_sentence() {
         .apply_setup(CanvasSetup::PcOnly)
         .unwrap();
     assert_eq!(
-        choices.check(platform("twitch"), "").unwrap_err(),
+        choices
+            .check(platform("twitch"), Protocol::Rtmps, "")
+            .unwrap_err(),
         "The canvas Mobile is turned off; turn it on in Settings > Video or pick another one."
     );
 
@@ -172,12 +207,14 @@ fn a_check_refuses_as_the_service_does_and_says_it_as_a_sentence() {
         ..DestinationProfile::default()
     });
     assert_eq!(
-        unread.check(platform("youtube"), "").unwrap_err(),
+        unread
+            .check(platform("youtube"), Protocol::Rtmps, "")
+            .unwrap_err(),
         "YouTube takes H.264 only; HEVC goes to a custom server only."
     );
     unread.profile.codec = None;
     assert_eq!(
-        unread.check(platform("youtube"), ""),
+        unread.check(platform("youtube"), Protocol::Rtmps, ""),
         Ok((unread.profile, None))
     );
 }
@@ -185,7 +222,9 @@ fn a_check_refuses_as_the_service_does_and_says_it_as_a_sentence() {
 #[test]
 fn the_summary_says_what_is_streamed_and_what_the_catalog_does_not_document() {
     let mut choices = loaded();
-    let (_, resolved) = choices.check(platform("linkedin"), "").unwrap();
+    let (_, resolved) = choices
+        .check(platform("linkedin"), Protocol::Rtmps, "")
+        .unwrap();
     let resolved = resolved.unwrap();
     assert_eq!(
         summary(&resolved, "PC", None),
@@ -223,7 +262,7 @@ fn the_summary_says_what_is_streamed_and_what_the_catalog_does_not_document() {
     choices.profile.codec = Some(StreamCodec::H264);
     choices.profile.frame_rate = Some(24);
     choices.profile.audio.channels = AudioChannels::Mono;
-    let (_, resolved) = choices.check(&CUSTOM, "3000").unwrap();
+    let (_, resolved) = choices.check(&CUSTOM, Protocol::Rtmps, "3000").unwrap();
     assert_eq!(
         summary(&resolved.unwrap(), "Mobile", None),
         "Streams Mobile at 1080x1920, 24 fps, at most 3000 kbit/s in H.264, sound at 160 kbit/s \

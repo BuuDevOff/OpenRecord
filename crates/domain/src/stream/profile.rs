@@ -25,6 +25,7 @@ use thiserror::Error;
 use crate::canvas::{CanvasMode, CanvasSet, CanvasSettings, ConfiguredCanvas, Size};
 use crate::ids::CanvasId;
 use crate::platform::{Orientation, PlatformInfo};
+use crate::stream::Protocol;
 
 /// Lowest video bitrate a destination may ask for, in kbit/s.
 pub const MIN_VIDEO_KBPS: u32 = 250;
@@ -93,6 +94,18 @@ impl fmt::Display for StreamCodec {
 #[must_use]
 pub fn platform_takes_codec(platform: &PlatformInfo, codec: StreamCodec) -> bool {
     codec == StreamCodec::H264 || platform.is_custom()
+}
+
+/// Whether a stream over `protocol` carries video in `codec`, as the
+/// streaming adapters do (ADR-0312): RTMP and RTMPS every one, SRT no AV1,
+/// and WHIP H.264 only.
+#[must_use]
+pub const fn protocol_carries_codec(protocol: Protocol, codec: StreamCodec) -> bool {
+    match protocol {
+        Protocol::Rtmp | Protocol::Rtmps => true,
+        Protocol::Srt => !matches!(codec, StreamCodec::Av1),
+        Protocol::Whip => matches!(codec, StreamCodec::H264),
+    }
 }
 
 /// Channels of a destination's audio.

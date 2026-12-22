@@ -6,11 +6,11 @@
 //!
 //! Every choice starts automatic. The choices offered are the ones the
 //! platform catalog allows (H.264 only outside a custom server, frame
-//! rates up to the platform's documented maximum) and the audio encoder
-//! makes, and the form checks the whole profile against the canvas set as the destination service
-//! does before saving, so a refusal is said under the section. The
-//! service checks it again, with the encoders of this computer, when the
-//! form is saved.
+//! rates up to the platform's documented maximum), the protocol carries
+//! and the audio encoder makes, and the form checks the whole profile
+//! against the canvas set as the destination service does before saving,
+//! so a refusal is said under the section. The service checks it again,
+//! with the encoders of this computer, when the form is saved.
 
 use std::rc::Rc;
 
@@ -20,9 +20,10 @@ use openrecord_domain::audio_routing::{AudioCodecChoice, ChannelLayout};
 use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::platform::PlatformInfo;
 use openrecord_domain::stream::profile::{
-    automatic_canvas, platform_takes_codec, AudioChannels, AudioProfile, CanvasChoice,
-    DestinationProfile, ResolvedProfile, StreamCodec,
+    automatic_canvas, platform_takes_codec, protocol_carries_codec, AudioChannels, AudioProfile,
+    CanvasChoice, DestinationProfile, ResolvedProfile, StreamCodec,
 };
+use openrecord_domain::stream::Protocol;
 
 use crate::components::{field, segmented, FieldMessage, OnChange, TextInput};
 use crate::locale::{say, say_with, Key};
@@ -31,6 +32,7 @@ use crate::tokens::{font_size, px, spacing};
 use crate::views::settings::page::{error_note, note};
 use crate::views::settings::{program_facts, SettingsView};
 
+use super::form::protocol_label;
 use super::{words, Flow};
 
 /// Whole frame rates offered, before the platform's maximum cuts them.
@@ -109,14 +111,21 @@ impl StreamChoices {
         }
     }
 
-    /// The codec choices on `platform`: automatic, then the codecs it
-    /// takes, and a saved codec it no longer takes.
-    pub fn codec_options(&self, platform: &PlatformInfo) -> Vec<Option<StreamCodec>> {
+    /// The codec choices on `platform` over `protocol`: automatic, then
+    /// the codecs both take, and a chosen codec one of them does not.
+    pub fn codec_options(
+        &self,
+        platform: &PlatformInfo,
+        protocol: Protocol,
+    ) -> Vec<Option<StreamCodec>> {
         let mut options: Vec<Option<StreamCodec>> = vec![None];
         options.extend(
             StreamCodec::ALL
                 .into_iter()
-                .filter(|codec| platform_takes_codec(platform, *codec))
+                .filter(|codec| {
+                    platform_takes_codec(platform, *codec)
+                        && protocol_carries_codec(protocol, *codec)
+                })
                 .map(Some),
         );
         if !options.contains(&self.profile.codec) {
@@ -165,14 +174,26 @@ impl StreamChoices {
     }
 
     /// Check the section with `video_kbps` as typed, against `platform`
-    /// and, once read, the canvases, as the destination service does.
-    /// Records the refusal and returns the profile to save.
+    /// and, once read, the canvases, as the destination service does, and
+    /// the codec against `protocol`. Records the refusal and returns the
+    /// profile to save.
     pub fn check(
         &mut self,
         platform: &PlatformInfo,
+        protocol: Protocol,
         video_kbps: &str,
     ) -> Result<(DestinationProfile, Option<ResolvedProfile>), String> {
         let result = parse_video_kbps(video_kbps).and_then(|video_kbps| {
+            let refused = |codec: &StreamCodec| !protocol_carries_codec(protocol, *codec);
+            if let Some(codec) = self.profile.codec.filter(refused) {
+                return Err(say_with(
+                    Key::TransportCodec,
+                    &[
+                        ("protocol", protocol_label(protocol)),
+                        ("codec", codec.name()),
+                    ],
+                ));
+            }
             let profile = DestinationProfile {
                 video_kbps,
                 ..self.profile
@@ -309,6 +330,7 @@ impl SettingsView {
             return div();
         };
         let platform = form.model.platform;
+        let protocol = form.model.protocol;
         let attempted = form.model.attempted;
         let stream = form.model.stream.clone();
         let text = video_kbps.read(cx).text().to_owned();
@@ -328,7 +350,7 @@ impl SettingsView {
             palette,
             cx,
         );
-        let codecs = stream.codec_options(&platform);
+        let codecs = stream.codec_options(&platform, protocol);
         let labels = codecs
             .iter()
             .map(|codec| {
@@ -387,7 +409,12 @@ impl SettingsView {
             .child(channels);
         let facts = program_facts::current(cx);
         div().child(section.child(outcome(
-            &stream, &platform, &text, attempted, facts, palette,
+            &stream,
+            (&platform, protocol),
+            &text,
+            attempted,
+            facts,
+            palette,
         )))
     }
 
@@ -464,7 +491,7 @@ impl SettingsView {
 /// other fields' errors show, or else what will be streamed.
 fn outcome(
     stream: &StreamChoices,
-    platform: &PlatformInfo,
+    (platform, protocol): (&PlatformInfo, Protocol),
     video_kbps: &str,
     attempted: bool,
     facts: Option<ProgramFacts>,
@@ -474,7 +501,7 @@ fn outcome(
         return div().child(error_note("stream-profile-error", error.clone(), palette));
     }
     let mut checked = stream.clone();
-    match checked.check(platform, video_kbps) {
+    match checked.check(platform, protocol, video_kbps) {
         Ok((_, Some(resolved))) => {
             let name = checked.canvas_label(CanvasChoice::Canvas(resolved.canvas), platform);
             note(summary(&resolved, &name, facts), palette)

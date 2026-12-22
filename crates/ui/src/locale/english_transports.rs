@@ -37,6 +37,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "SRT carries H.264 or HEVC video and AAC audio. AV1 does not go through.",
     ),
     (
+        Key::TransportCodec,
+        "{protocol} does not carry {codec} video. Choose another video codec.",
+    ),
+    (
         Key::TransportWhipCarries,
         "WHIP carries H.264 video and Opus audio. Keep B-frames at 0 in Settings > Output, \
          and turn this destination on before you start a recording: its sound is encoded \

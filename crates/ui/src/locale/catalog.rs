@@ -4405,6 +4405,8 @@ keys! {
     TransportSrtCarries = "settings.destinations.transport.srt_carries",
     /// What WHIP carries.
     TransportWhipCarries = "settings.destinations.transport.whip_carries",
+    /// `{protocol}` does not carry the video codec chosen, `{codec}`.
+    TransportCodec = "settings.destinations.transport.codec",
 
     // The upload and the relay on the Destinations page (ADR-0179).
     /// The section's title.

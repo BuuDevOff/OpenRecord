@@ -741,7 +741,7 @@ impl SettingsView {
         let latency = form.latency.validate(model, &url, cx);
         let video_kbps = form.video_kbps.read(cx).text().to_owned();
         let platform = model.platform;
-        let stream = model.stream.check(&platform, &video_kbps);
+        let stream = model.stream.check(&platform, model.protocol, &video_kbps);
         form.show_field_states(cx);
         let state = if stream.is_err() {
             FieldState::Invalid

@@ -276,7 +276,10 @@ fn a_vertical_platform_shows_the_mobile_canvas_as_automatic() {
     let codecs = rig
         .view
         .read_with(&rig.cx, |view, _| match &view.destinations.flow {
-            Flow::Form(form) => form.model.stream.codec_options(&instagram),
+            Flow::Form(form) => form
+                .model
+                .stream
+                .codec_options(&instagram, form.model.protocol),
             _ => Vec::new(),
         });
     assert_eq!(codecs, [None, Some(StreamCodec::H264)]);

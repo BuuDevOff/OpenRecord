@@ -39,6 +39,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "SRT transporte la vidéo H.264 ou HEVC et le son AAC. L’AV1 ne passe pas.",
     ),
     (
+        Key::TransportCodec,
+        "{protocol} ne transporte pas la vidéo {codec}. Choisissez un autre codec vidéo.",
+    ),
+    (
         Key::TransportWhipCarries,
         "WHIP transporte la vidéo H.264 et le son Opus. Laissez les images B à 0 dans \
          Paramètres > Sortie, et activez cette destination avant de lancer un \

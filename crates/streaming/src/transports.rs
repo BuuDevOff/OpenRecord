@@ -54,6 +54,7 @@ mod tests {
     use openrecord_application::ports::encoding::{AudioCodec, VideoCodec};
     use openrecord_domain::ids::DestinationId;
     use openrecord_domain::platform::PlatformId;
+    use openrecord_domain::stream::profile::{protocol_carries_codec, StreamCodec};
 
     use super::*;
 
@@ -69,6 +70,27 @@ mod tests {
         assert!(caps(Protocol::Srt).supports_audio(AudioCodec::Aac));
         assert!(!caps(Protocol::Whip).supports_audio(AudioCodec::Aac));
         assert!(caps(Protocol::Whip).supports_audio(AudioCodec::Opus));
+    }
+
+    /// The destination form offers the codecs the domain says each protocol
+    /// carries: the same ones the transports take.
+    #[test]
+    fn the_codecs_offered_for_a_protocol_are_those_its_transport_carries() {
+        let transports = StreamTransports::default();
+        for protocol in Protocol::ALL {
+            let caps = transports.capabilities(protocol).unwrap();
+            for (offered, codec) in [
+                (StreamCodec::H264, VideoCodec::H264),
+                (StreamCodec::Hevc, VideoCodec::Hevc),
+                (StreamCodec::Av1, VideoCodec::Av1),
+            ] {
+                assert_eq!(
+                    protocol_carries_codec(protocol, offered),
+                    caps.supports_video(codec),
+                    "{offered} over {protocol:?}"
+                );
+            }
+        }
     }
 
     #[test]
