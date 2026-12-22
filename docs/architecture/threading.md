@@ -49,8 +49,8 @@ latency figures; proposed),
 | Audio control | `openrecord-audio` (`openrecord-audio-control`): device events, (re)opening streams, plans, routing graph compilation, retired objects, logs | 1 per engine | implemented |
 | Audio tap pump | `openrecord-audio` (`openrecord-audio-taps`): tap rings → `CapturedAudioFrame` channels | 1 per engine | implemented |
 | Background I/O | storage and recovery adapters | small pool | planned |
-| Delay store writer | packet store adapter for Instant Delay and the replay buffer ([ADR-0089](../adr/0089-dynamic-stream-delay-and-shared-encoded-packet-storage.md), [specification](instant-delay.md)): appends encoded packets handed over by the fan-out without blocking it | 1, only while a delay or the replay buffer is active | planned |
-| Delay scheduler | Instant Delay service: releases each delayed destination's cursor to its lane at wall-clock pace, through the leak guard | 1 for all cursors, only while a delay is active | planned |
+| Delay store writer | packet store adapter for Instant Delay and the replay buffer ([ADR-0089](../adr/0089-dynamic-stream-delay-and-shared-encoded-packet-storage.md), [specification](instant-delay.md)): appends encoded packets handed over by the fan-out without blocking it (`openrecord-store-writer`) | 1, only while a stream is delayed ([ADR-0258](../adr/0258-instant-delay-wired-into-go-live.md)) | implemented |
+| Delay scheduler | Instant Delay service (`openrecord-delay-scheduler`): pumps one cursor feed per delayed destination every 5 ms on the capture's media clock, so each releases at its effective delay ([ADR-0258](../adr/0258-instant-delay-wired-into-go-live.md)); the leak guard is not in front of the lanes yet | 1 for all cursors, only while a stream is delayed | implemented |
 
 ## Channels between stages
 

@@ -525,8 +525,8 @@ Code: `crates/application/src/services/delay_timeline/feed.rs`
 - **One feed per destination.** A `CursorFeed` owns a cursor of the
   store, the connection's `OutputTimeline` and one lane. `pump(now)`
   does the work due at `now` on the caller's thread and never waits;
-  the delay scheduler of 17.5 is to drive it. Nothing in the app drives
-  it yet.
+  the delay scheduler drives it in the app (ADR-0258): one thread for
+  every feed of a delayed stream, made at Go Live when a delay is set.
 - **Seek instead of asking the encoder.** `StreamingService::start_fed`
   hands the delayed destinations' lanes over before any worker starts.
   The producers' pushes leave them out, and a lane's go-live,
@@ -563,9 +563,13 @@ loopback that drops the first connection mid-stream
 stored keyframes at least the delay old, timestamps only grow, nothing
 is rejected or dropped, no congestion, no encoder keyframe request.
 
-Not verified: real ingest servers and platforms, the scheduler, a
-feed under real time on a loaded machine (the tests use a simulated
-media clock), several delayed destinations on one store (17.8a).
+The scheduler thread over the same RTMP server, with the store written
+by the program pipeline's tap, is checked in
+`crates/streaming/tests/instant_delay_go_live.rs` (ADR-0258).
+
+Not verified: real ingest servers and platforms, a feed under real time
+on a loaded machine (the tests use a simulated media clock), several
+delayed destinations on one store (17.8a).
 
 ## 6. Changing the delay
 

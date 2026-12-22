@@ -190,6 +190,7 @@ supersede an earlier one; we never edit history.
 | [0247](0247-system-notifications-as-windows-toasts.md) | System notifications as Windows toasts | proposed |
 | [0248](0248-shortcut-hints-and-background-shortcuts.md) | Shortcut hints that follow the user's keys, and shortcuts that work in the background | proposed |
 | [0249](0249-kept-language-and-recovery-page-controls.md) | The kept language choice and the Recovery page's controls | proposed |
+| [0258](0258-instant-delay-wired-into-go-live.md) | Instant Delay wired into Go Live | proposed |
 | [0260](0260-fades-and-wipes-on-the-program-canvas.md) | Fades and wipes on the program canvas, for Record and Go Live | proposed |
 | [0261](0261-free-space-watch-of-the-outputs-beside-a-recording.md) | A free-space watch for each output written beside a recording | proposed |
 | [0262](0262-record-placed-by-the-sharing-check-and-told-while-live.md) | Record placed by the sharing check, and told which while live | proposed |
