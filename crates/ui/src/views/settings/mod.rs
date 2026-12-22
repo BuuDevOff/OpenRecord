@@ -84,7 +84,7 @@ use super::save_order::SaveOrder;
 use super::{RoutingModesView, Shell};
 use crate::components::{marking, motion, OnChange, RING_ROOM};
 use crate::theme::Appearance;
-use crate::tokens::{px, spacing};
+use crate::tokens::{px, radius, spacing};
 
 /// The Settings tab.
 #[derive(Debug)]
@@ -332,6 +332,9 @@ impl Render for SettingsView {
             .min_w_0()
             .m(px(-RING_ROOM))
             .p(px(RING_ROOM))
+            .rounded(px(radius::LG))
+            // Page headers and notes sit straight on it.
+            .bg(palette.window_plate)
             .overflow_y_scroll()
             .track_scroll(&self.search.scroll);
         #[cfg(debug_assertions)]

@@ -22,7 +22,7 @@ use crate::locale::{self, fill, text, Key, Language};
 use crate::native::notifications::{centre_button, on_shortcut, Notifications};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Contrast, ThemeSettings};
-use crate::tokens::{font_size, px, spacing};
+use crate::tokens::{font_size, px, radius, spacing};
 
 const LOGO_PNG: &[u8] = include_bytes!("../../assets/logo-96.png");
 
@@ -501,7 +501,13 @@ impl Render for Shell {
         let content = match self.tab {
             Tab::Production => self.production.clone().into_any_element(),
             Tab::Settings => self.settings_view.clone().into_any_element(),
-            Tab::Marketplace => marketplace::render(&palette),
+            // Its title and its categories sit straight on it.
+            Tab::Marketplace => div()
+                .size_full()
+                .rounded(px(radius::LG))
+                .bg(palette.window_plate)
+                .child(marketplace::render(&palette))
+                .into_any_element(),
         };
         let language = locale::language(cx);
         let tabs = tab_bar(

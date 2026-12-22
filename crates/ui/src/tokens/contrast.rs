@@ -1,7 +1,7 @@
 //! WCAG 2.2 contrast of every text colour and every identifying control
 //! colour of the palette on every surface it is drawn on, in both themes:
-//! opaque and as glass at the default settings over 27 backdrops, and on
-//! every panel over 517 backdrops at every window opacity and blur.
+//! opaque and as glass at the default settings over 27 backdrops, and
+//! over 517 backdrops at every window opacity and blur.
 //!
 //! Text needs 4.5:1 (success criterion 1.4.3; the type scale has no text
 //! large enough for 3:1, so every text colour is held to 4.5:1); control
@@ -86,7 +86,8 @@ fn backdrops() -> Vec<Hsla> {
 /// Where a colour is drawn.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Surface {
-    /// The bare window: the title bar and page headers.
+    /// The bare window: the title bar, page headers and splitters, on
+    /// their plate where the tint is thin.
     Window,
     /// A glass panel.
     Panel,
@@ -136,10 +137,12 @@ impl Surface {
     /// The opaque colour of this surface over `backdrop`.
     fn over(self, palette: &Palette, backdrop: Hsla) -> Hsla {
         let window = over(palette.window, backdrop);
+        // What the views put between the tint and bare-window text.
+        let plate = over(palette.window_plate, window);
         let panel = over(palette.panel, window);
         let strong = over(palette.panel_strong, window);
         match self {
-            Self::Window => window,
+            Self::Window => plate,
             Self::Panel => panel,
             Self::PanelStrong => strong,
             Self::Raised => over(palette.raised, panel),
@@ -179,10 +182,10 @@ const PANELS: &[Surface] = &[
 /// The wells a switch track is drawn as.
 const WELLS: &[Surface] = &[Surface::Well, Surface::WellStrong];
 
-/// Every pair the views draw. Captions (faint text), accent text and lit
-/// controls sit on panels; the bare window carries the title bar, page
-/// headers and notes in primary and muted text, and the errors of a
-/// Settings page.
+/// Every pair the views draw. Captions (faint text) sit on panels; the
+/// bare window carries the title bar with its badges, page headers and
+/// notes in primary and muted text, the errors of a Settings page and the
+/// splitters' grips.
 const PAIRS: &[Pair] = &[
     Pair {
         name: "text",
@@ -205,7 +208,8 @@ const PAIRS: &[Pair] = &[
     Pair {
         name: "accent_text",
         color: |p| p.accent_text,
-        on: PANELS,
+        // The title bar's badges sit on the bare window.
+        on: &Surface::ALL,
         minimum: TEXT,
     },
     Pair {
@@ -236,7 +240,8 @@ const PAIRS: &[Pair] = &[
     Pair {
         name: "lit_edge",
         color: |p| p.lit_edge,
-        on: PANELS,
+        // The grip of a splitter being dragged is on the bare window.
+        on: &Surface::ALL,
         minimum: CONTROL,
     },
 ];
@@ -423,36 +428,15 @@ fn lowest_on(
     lowest
 }
 
-/// Every pair on its surfaces but the bare window: at 0 % opacity the
-/// window tint is clear and nothing lies between that text and the
-/// backdrop.
-fn panel_pairs() -> Vec<(PaletteColor, Vec<Surface>)> {
-    PAIRS
-        .iter()
-        .map(|pair| {
-            let on = pair
-                .on
-                .iter()
-                .copied()
-                .filter(|surface| *surface != Surface::Window)
-                .collect();
-            (pair.color, on)
-        })
-        .collect()
-}
-
-/// Checks every pair on its panel surfaces over `backdrops` at
+/// Checks every pair on its surfaces over `backdrops` at
 /// `settings` of each theme, printing the lowest ratios under `title`.
-fn check_panels(
+fn check_surfaces(
     title: &str,
     settings: impl Fn(ThemeKind) -> Vec<ThemeSettings>,
     backdrops: &[Hsla],
 ) {
-    let pairs = panel_pairs();
-    let colors: Vec<(PaletteColor, &[Surface])> = pairs
-        .iter()
-        .map(|(color, on)| (*color, on.as_slice()))
-        .collect();
+    let colors: Vec<(PaletteColor, &[Surface])> =
+        PAIRS.iter().map(|pair| (pair.color, pair.on)).collect();
     let mut failures = Vec::new();
     for theme in ThemeKind::ALL {
         println!("{theme:?}, {title}, lowest ratios:");
@@ -471,9 +455,9 @@ fn check_panels(
 }
 
 #[test]
-fn every_panel_colour_meets_wcag_aa_over_busy_backdrops() {
+fn every_colour_meets_wcag_aa_over_busy_backdrops() {
     // 517 backdrops, window opacity every 5 points and blur every 10.
-    check_panels(
+    check_surfaces(
         "517 backdrops, opacity every 5 and blur every 10",
         |theme| glass_settings(theme, 5, 10),
         &busy_backdrops(),
@@ -481,15 +465,42 @@ fn every_panel_colour_meets_wcag_aa_over_busy_backdrops() {
 }
 
 #[test]
-fn every_panel_colour_meets_wcag_aa_at_every_whole_opacity_and_blur() {
+fn every_colour_meets_wcag_aa_at_every_whole_opacity_and_blur() {
     // Every setting the sliders can take (whole percents), over the 27
     // backdrops: the lowest ratios of the sweep above all fall on black
     // or white, which these hold.
-    check_panels(
+    check_surfaces(
         "27 backdrops, every opacity and blur",
         |theme| glass_settings(theme, 1, 1),
         &backdrops(),
     );
+}
+
+#[test]
+fn the_plate_is_faint_at_the_default_settings_and_clear_where_nothing_shows_through() {
+    for (theme, at_default, at_clear) in [
+        (ThemeKind::DarkGlass, 0.0, 0.76),
+        (ThemeKind::LightGlass, 0.135, 0.795),
+    ] {
+        let default = ThemeSettings {
+            theme,
+            ..ThemeSettings::default()
+        };
+        let plate = default.palette().window_plate.a;
+        assert!((plate - at_default).abs() < 1e-3, "{theme:?}: {plate}");
+        let opaque = ThemeSettings {
+            opaque: true,
+            ..default
+        };
+        assert!(opaque.palette().window_plate.a.abs() < f32::EPSILON);
+        let clear = ThemeSettings {
+            window_opacity: Percent::new(0),
+            blur: Percent::new(0),
+            ..default
+        };
+        let plate = clear.palette().window_plate.a;
+        assert!((plate - at_clear).abs() < 1e-3, "{theme:?}: {plate}");
+    }
 }
 
 #[test]

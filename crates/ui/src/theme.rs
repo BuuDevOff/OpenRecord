@@ -261,6 +261,20 @@ const SELECTED_ALPHA: f32 = 0.22;
 /// selected row over black let accent text fall to 4.25:1 on Light Glass.
 pub const MAX_BACKDROP_SHARE: f32 = 0.13;
 
+/// The most of the backdrop that may show under text on the bare window
+/// (the title bar, page headers, page notes) and under a splitter's grip.
+/// Where the window tint is thinner, those places are drawn on a plate
+/// that makes up the difference ([`Palette::window_plate`]). Dark Glass
+/// holds at what the default settings leave (70 % opacity, 60 % blur:
+/// 23.7 %); in Light Glass the title bar's badges and, at little blur,
+/// muted text fell to 4.11:1 there over black.
+pub const fn max_window_share(theme: ThemeKind) -> f32 {
+    match theme {
+        ThemeKind::DarkGlass => 0.24,
+        ThemeKind::LightGlass => 0.205,
+    }
+}
+
 /// The share of the backdrop up to which Dark Glass faint text
 /// (`INK_400`) keeps 4.5:1 in its own colour: about 6 % of a white
 /// backdrop on a hovered raised panel.
@@ -419,6 +433,18 @@ impl ThemeSettings {
             .min(1.0)
     }
 
+    /// Density of the plate under text on the bare window, 0 while the
+    /// window tint alone lets at most [`max_window_share`] through.
+    fn plate_alpha(&self) -> f32 {
+        let clear = 1.0 - self.window_alpha();
+        let most = max_window_share(self.theme);
+        if clear > most {
+            1.0 - most / clear
+        } else {
+            0.0
+        }
+    }
+
     /// The backdrop the window asks the OS for.
     pub fn background_appearance(&self) -> WindowBackgroundAppearance {
         if self.draws_opaque() {
@@ -448,6 +474,7 @@ impl ThemeSettings {
         let panel = self.panel_alpha();
         let (text, text_muted, text_faint) = text_colors(self.theme, self.backdrop_share());
         let panel_strong = (panel + 0.15).min(1.0);
+        let plate = self.plate_alpha();
         let glow = self.glow.fraction();
         let light = self.light.fraction();
         let accent = with_alpha(tokens::VIOLET_600, 1.0);
@@ -479,6 +506,7 @@ impl ThemeSettings {
                     // The veil is the tint itself: more blur makes the glass
                     // denser, never greyer.
                     window: over(tokens::TINT_950, frost, tokens::TINT_950, opacity),
+                    window_plate: with_alpha(tokens::TINT_950, plate),
                     panel: with_alpha(tokens::GRAPHITE_800, panel),
                     panel_strong: with_alpha(tokens::GRAPHITE_700, panel_strong),
                     border: with_alpha(tokens::WHITE, 0.10),
@@ -514,6 +542,7 @@ impl ThemeSettings {
                 let (canvas, canvas_deep) = canvas_stops(self.opaque_canvases, well);
                 Palette {
                     window: over(tokens::WHITE, frost, tokens::MIST_100, opacity),
+                    window_plate: with_alpha(tokens::WHITE, plate),
                     panel: with_alpha(tokens::WHITE, panel),
                     panel_strong: with_alpha(tokens::SNOW_100, panel_strong),
                     // A slate hairline: white edges vanish on white panels.
@@ -591,6 +620,7 @@ fn high_contrast_palette(theme: ThemeKind, opaque_canvases: bool) -> Palette {
             let (canvas, canvas_deep) = canvas_stops(opaque_canvases, well);
             Palette {
                 window: solid(tokens::BLACK),
+                window_plate: none(tokens::BLACK),
                 panel: solid(tokens::TINT_950),
                 panel_strong: solid(tokens::GRAPHITE_800),
                 border: with_alpha(tokens::WHITE, 0.55),
@@ -623,6 +653,7 @@ fn high_contrast_palette(theme: ThemeKind, opaque_canvases: bool) -> Palette {
             let (canvas, canvas_deep) = canvas_stops(opaque_canvases, well);
             Palette {
                 window: solid(tokens::WHITE),
+                window_plate: none(tokens::WHITE),
                 panel: solid(tokens::WHITE),
                 // Menus and tooltips stay white: their outline sets them
                 // apart, and a tint would take muted text under 7:1 on a
@@ -725,6 +756,11 @@ pub struct Shared {
 pub struct Palette {
     /// Window background tint.
     pub window: Hsla,
+    /// Plate under what is drawn on the bare window: the title bar, the
+    /// pages of Settings and the Marketplace, and the splitters. Clear, or
+    /// nearly, at the default settings and denser as the window tint thins, so text
+    /// there keeps 4.5:1 at any window opacity and blur.
+    pub window_plate: Hsla,
     /// Glass panel.
     pub panel: Hsla,
     /// Denser glass for raised elements and secondary buttons.

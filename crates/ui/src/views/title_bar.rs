@@ -99,6 +99,7 @@ pub fn title_bar(
         .id("title-bar")
         .flex_none()
         .h(px(HEIGHT))
+        .bg(palette.window_plate)
         .flex()
         .items_center()
         .child(

@@ -173,15 +173,13 @@ pub fn splitter(
         ringed,
     } = *splitter;
     let lit = dragging || ringed;
-    let grip_color = if lit {
-        palette.shared.accent
+    // The grip alone says the gap can be dragged: at least 3:1 on the
+    // window at rest and lit (`tokens/contrast.rs`).
+    let grip = div().rounded_full().bg(if lit {
+        palette.lit_edge
     } else {
-        palette.text_faint
-    };
-    let grip = div()
-        .rounded_full()
-        .bg(grip_color)
-        .opacity(if lit { 1.0 } else { 0.55 });
+        palette.control_border
+    });
     let grip = match axis {
         SplitterAxis::Vertical => grip.w(px(GRIP_THICKNESS)).h(px(GRIP_LENGTH)),
         SplitterAxis::Horizontal => grip.w(px(GRIP_LENGTH)).h(px(GRIP_THICKNESS)),
@@ -207,6 +205,7 @@ pub fn splitter(
         .items_center()
         .justify_center()
         .rounded(px(radius::SM))
+        .bg(palette.window_plate)
         .child(grip)
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
             let keystroke = &event.keystroke;

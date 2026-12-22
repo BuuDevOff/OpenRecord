@@ -214,8 +214,7 @@ sliders, switches and buttons.
   was lightened in Dark (#B3B0C2) and darkened in Light (#57516D) to get
   there, and the off knob of a Light switch is slate (#6E6884): a white
   knob vanished on its light well (1.15:1). Text on the bare window is
-  not held over every backdrop: with the window at 0 % opacity nothing
-  lies between it and the backdrop.
+  held over every backdrop by its plate (Accessibility, below).
 - **Type.** Panel titles are in sentence case, not capitals.
 
 ## Production workspace
@@ -242,7 +241,8 @@ The layout is the user's (ADR-0041, `TASK.md` 11.5):
 - **Splitters.** The 12 px gaps beside the rails and above the mixer are
   splitters: drag them, or Tab to one and use the arrows (8 px), Shift
   and an arrow (32 px), Home (the default size). The grip is a 2×32 px
-  line, faint at rest and accent while dragged or focused by keyboard;
+  line, in the outline colour at rest and in the lit outline while
+  dragged or focused by keyboard, at least 3:1 either way;
   the pointer shows the resize cursor.
 - **The preview keeps the most room.** From 1280 px of room up, the
   rails and their gaps take at most 40 % of the width; under it at most
@@ -596,6 +596,13 @@ lists it. Other scales, macOS and Linux are not checked.
   with an opaque backdrop and draws the opaque fallback, whatever the
   opacity and blur, until they are turned on again (ADR-0157). It is
   never saved. Not checked in a real window; macOS is not read yet.
+- Text on the bare window (the title bar, the pages of Settings, the
+  Marketplace) and the splitters' grips sit on a plate of the window's
+  own colour where the tint lets more than 24 % (Light Glass: 20.5 %) of
+  the backdrop through. At the default settings (23.7 %) the plate is
+  clear in Dark Glass and 14 % in Light Glass; on a clear window it
+  reaches 76 % and 80 %, so that text keeps 4.5:1 and the grips 3:1 at any
+  opacity and blur (`tokens::contrast`).
 
 ## Mockups
 
