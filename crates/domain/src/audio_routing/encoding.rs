@@ -85,14 +85,9 @@ impl AudioCodecChoice {
         }
     }
 
-    /// Whether the codec keeps every sample as the engine delivered it,
-    /// within its sample format: FLAC and PCM.
-    #[must_use]
-    pub const fn is_lossless(self) -> bool {
-        !matches!(self, Self::AacLc)
-    }
-
-    /// Bits of a sample of the lossless codecs; `None` for AAC-LC.
+    /// Bits of a sample of the lossless codecs, FLAC and PCM, which keep
+    /// every sample as the engine delivered it within their format;
+    /// `None` for AAC-LC.
     #[must_use]
     pub const fn sample_bits(self) -> Option<u32> {
         match self {
@@ -263,10 +258,8 @@ mod tests {
             AudioCodecChoice::Pcm24,
             AudioCodecChoice::PcmF32,
         ];
-        assert!(!AudioCodecChoice::AacLc.is_lossless());
         assert_eq!(AudioCodecChoice::AacLc.sample_bits(), None);
         for codec in lossless {
-            assert!(codec.is_lossless(), "{codec:?}");
             let bits = codec.sample_bits().unwrap();
             for layout in ALL {
                 assert!(codec.accepts_layout(layout), "{codec:?} {layout:?}");
