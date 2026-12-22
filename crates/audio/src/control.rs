@@ -22,7 +22,7 @@ use crossbeam_channel::{Receiver, Sender};
 use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
     AudioEndpointId, AudioFlow, AudioStreamHandle, AudioStreamMetrics, EndpointSelector, StreamEnd,
-    StreamMode,
+    StreamRequest,
 };
 use openrecord_application::ports::audio_engine::{
     AudioEngineError, AudioEngineMetrics, AudioTapStream, ChainPlan, GraphMetrics, GraphPlan,
@@ -109,6 +109,10 @@ pub struct ControlCore {
     backlog: VecDeque<Command>,
     garbage: Consumer<Garbage>,
     sources: BTreeMap<SourceKey, SourceEntry>,
+    /// What each source's stream asks of its device (ADR-0285), kept
+    /// across plans: a source that leaves the plan and comes back opens
+    /// with it again.
+    requests: BTreeMap<SourceKey, StreamRequest>,
     free_slots: Vec<usize>,
     taps: Vec<Option<TapEntry>>,
     chains: BTreeMap<NodeKey, ChainEntry>,
@@ -172,6 +176,7 @@ impl ControlCore {
             backlog: VecDeque::new(),
             garbage: links.garbage,
             sources: BTreeMap::new(),
+            requests: BTreeMap::new(),
             chains: BTreeMap::new(),
             free_chain_slots: (0..EFFECT_CHAIN_SLOTS).rev().collect(),
             pump: links.pump,
@@ -296,6 +301,34 @@ impl ControlCore {
             info!(%condition, active, "routing condition changed");
         }
         self.compiler.set_condition(condition, active);
+    }
+
+    /// Ask the device of source `key` for `request` (ADR-0285). A source
+    /// that streams now opens a new stream with it and switches to it
+    /// once it runs, as on a format change; any other source gets it at
+    /// its next open. The same request again changes nothing.
+    pub(crate) fn set_stream_request(&mut self, key: SourceKey, request: StreamRequest) {
+        let previous = if request == StreamRequest::DEFAULT {
+            self.requests.remove(&key)
+        } else {
+            self.requests.insert(key, request)
+        };
+        if previous.unwrap_or_default() == request || self.shut_down {
+            return;
+        }
+        let streaming = self
+            .sources
+            .get(&key)
+            .is_some_and(|entry| entry.stream.is_some());
+        info!(
+            source = key.0,
+            frames = request.period.map_or(0, |period| period.frames),
+            reopen = streaming,
+            "audio source buffer size changed"
+        );
+        if streaming {
+            self.run(vec![Action::Open(key)]);
+        }
     }
 
     /// Rebuild, for `graph`, every chain whose node's channel count
@@ -625,10 +658,8 @@ impl ControlCore {
             });
         }
         let endpoint = resolved.info.id.clone();
-        let pending = match mode {
-            StreamMode::Loopback => self.backend.open_loopback(&endpoint)?,
-            StreamMode::Capture => self.backend.open_capture(&endpoint)?,
-        };
+        let request = self.requests.get(&key).copied().unwrap_or_default();
+        let pending = self.backend.open_stream(&endpoint, mode, request)?;
         let format = *pending.format();
         let entry = self.sources.get(&key).ok_or(AudioDeviceError::NotFound)?;
         let end = Arc::new(StreamEndFlag::default());
@@ -672,13 +703,11 @@ impl ControlCore {
         if resolved.matched_by_name {
             warn!(
                 source = key.0,
-                endpoint = %resolved.info.name,
                 "remembered endpoint id not found: matched by its unique name"
             );
         }
         info!(
             source = key.0,
-            endpoint = %resolved.info.name,
             rate = format.sample_rate,
             channels = format.channels,
             buffer_frames = format.buffer_frames,

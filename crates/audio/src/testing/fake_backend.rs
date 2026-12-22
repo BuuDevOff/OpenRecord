@@ -18,7 +18,7 @@ use openrecord_application::ports::audio::{
     AudioRenderHandle, AudioRenderMetrics, AudioStreamHandle, AudioStreamMetrics, DeviceFormat,
     DeviceRole, EndpointDetails, EndpointState, InputPacket, PendingAudioRender,
     PendingAudioStream, RenderBuffer, RenderFormat, SampleEncoding, StreamEnd, StreamFormat,
-    StreamMode,
+    StreamMode, StreamRequest,
 };
 
 /// The default shared-mode format of fake endpoints: 48 kHz stereo float.
@@ -242,6 +242,19 @@ impl FakeDeviceBackend {
         id: &AudioEndpointId,
         mode: StreamMode,
     ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+        self.open_with(id, mode, StreamRequest::DEFAULT)
+    }
+
+    /// Open as a device that takes the period asked would (ADR-0201): a
+    /// capture stream asked for a period gets the closest one its
+    /// endpoint's buffer range accepts as its `device_period`; a loopback
+    /// stream, or an endpoint that reports no range, keeps its own.
+    fn open_with(
+        &self,
+        id: &AudioEndpointId,
+        mode: StreamMode,
+        request: StreamRequest,
+    ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
         let mut state = self.lock();
         let endpoint = state
             .endpoints
@@ -254,7 +267,15 @@ impl FakeDeviceBackend {
                 actual: endpoint.info.flow,
             });
         }
-        let format = endpoint.format;
+        let mut format = endpoint.format;
+        let asked = request.period.filter(|_| mode == StreamMode::Capture);
+        if let (Some(asked), Some(range)) = (asked, endpoint.details.buffer) {
+            let frames = u64::from(asked.frames) * u64::from(range.sample_rate)
+                / u64::from(asked.sample_rate.max(1));
+            if let Some(size) = range.nearest(u32::try_from(frames).unwrap_or(u32::MAX)) {
+                format.device_period = size.duration();
+            }
+        }
         if state.fail_opens > 0 {
             state.fail_opens -= 1;
             return Err(AudioDeviceError::Backend {
@@ -297,6 +318,15 @@ impl AudioDeviceBackend for FakeDeviceBackend {
         capture: &AudioEndpointId,
     ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
         self.open(capture, StreamMode::Capture)
+    }
+
+    fn open_stream(
+        &self,
+        endpoint: &AudioEndpointId,
+        mode: StreamMode,
+        request: StreamRequest,
+    ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+        self.open_with(endpoint, mode, request)
     }
 
     /// A render stream in exactly `format`, as a platform that converts

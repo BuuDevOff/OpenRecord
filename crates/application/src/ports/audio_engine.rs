@@ -32,7 +32,7 @@ use thiserror::Error;
 
 use crate::ports::audio::{
     AudioDeviceError, AudioEndpointId, AudioEndpointInfo, AudioFlow, AudioStreamMetrics,
-    EndpointSelector, StreamFormat, StreamMode,
+    EndpointSelector, StreamFormat, StreamMode, StreamRequest,
 };
 use crate::ports::capture::AudioFrameReceiver;
 
@@ -1073,6 +1073,17 @@ pub trait AudioEnginePort: Send + Sync {
     /// default, for an engine without conditional nodes, ignores it.
     fn set_condition(&self, condition: RoutingCondition, active: bool) {
         let _ = (condition, active);
+    }
+
+    /// Ask the device of source `key` for `request` (ADR-0285): a stream
+    /// of that source already open is opened again with it and the mix
+    /// switches to the new one once it runs, as on a format change; a
+    /// source not open yet, or not in the plan yet, gets it at its next
+    /// open. [`StreamRequest::DEFAULT`] goes back to the device's own
+    /// period. The default, for an engine that opens no device stream,
+    /// ignores it.
+    fn set_stream_request(&self, key: SourceKey, request: StreamRequest) {
+        let _ = (key, request);
     }
 
     /// Play the Monitor bus `request.bus` on a render device until the

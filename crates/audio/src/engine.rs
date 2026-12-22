@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioEndpointInfo, AudioFlow, AudioPort, RealtimeClass,
-    RealtimeThreads,
+    RealtimeThreads, StreamRequest,
 };
 use openrecord_application::ports::audio_engine::AudioFileSource;
 use openrecord_application::ports::audio_engine::RoutingCondition;
@@ -594,6 +594,10 @@ impl AudioEnginePort for AudioEngine {
 
     fn set_condition(&self, condition: RoutingCondition, active: bool) {
         self.inner.core().set_condition(condition, active);
+    }
+
+    fn set_stream_request(&self, key: SourceKey, request: StreamRequest) {
+        self.inner.core().set_stream_request(key, request);
     }
 
     fn open_monitor_output(
