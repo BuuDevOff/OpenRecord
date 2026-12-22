@@ -17,7 +17,6 @@ pub mod exposure;
 pub mod global_hotkeys;
 pub mod instant_delay;
 pub mod keep_awake;
-pub mod live_audio;
 pub mod live;
 pub mod muxing;
 pub mod notifications;
