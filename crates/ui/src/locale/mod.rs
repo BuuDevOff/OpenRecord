@@ -354,6 +354,9 @@ mod tests {
             choose(LanguageChoice::System, cx);
             assert_eq!(language(cx), Language::French);
             assert_eq!(current(), Language::French);
+            // Leave the thread in English for whatever runs on it next.
+            choose(LanguageChoice::Fixed(Language::English), cx);
+            assert_eq!(current(), Language::English);
         });
         // Another thread, such as another test's, is not touched.
         let other = std::thread::spawn(current).join().expect("the thread ends");

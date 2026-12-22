@@ -80,18 +80,24 @@ questions the first area did not:
 
 - The Settings rail and the General, Accounts, Output, Recording,
   Recovery, Video, Audio, Virtual camera, Advanced, Privacy and Updates
-  pages,
-  the update notice, and the stream's status (the summary beside Go
+  pages, the update notice, the stream's status (the summary beside Go
   Live, its accessible name, the time on air, and the status words of a
-  channel's row) speak French. The Language section says which pages
-  are.
+  channel's row), and the Go Live and Record controls (labels, accessible
+  names, and what the status line says over them) speak French. The
+  Language section says which parts are. The Go Live and Record
+  controls follow `current()` at each sample, as the stream's status
+  does.
 - Still English, and not covered by the check: the Appearance,
-  Destinations and Hotkeys pages, the names of the canvas shapes on the
-  Video page (the domain's `AspectPreset` names, such as Square), the routing view on the Audio
-  page, the rest of the Channels panel, the Go Live, Record, Replay and
-  Screenshot controls and the transport bar's status line
-  (`transport.rs`, `controls.rs`), which other work was changing at the
-  same time.
+  Destinations and Hotkeys pages; panels other work added to translated
+  pages while this was done (the backup panel on Advanced, the routing
+  view on Audio); the names of the canvas shapes on the Video page (the
+  domain's `AspectPreset` names, such as Square); the rest of the
+  Channels panel; the Replay, Screenshot and Virtual camera controls,
+  the readout, chat and library hints, and the transport bar's own
+  labels (`controls.rs` in part, `transport.rs`, `capture.rs`), which
+  other work was changing at the same time. Sentences a port gives (the
+  recorder's setup line, a reason a stream cannot start) stay in the
+  port's words.
 - `current()` is state beside the `Locale` global. A test thread starts
   in English, whatever another test chose (libtest runs each test on its
   own thread); a test that sets the `Locale` global directly does not

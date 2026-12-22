@@ -218,6 +218,7 @@ impl LiveState {
         if let Some(on_air) = &mut self.on_air {
             on_air.relabel(language);
         }
+        self.reshow();
         self.resummarize();
         true
     }
@@ -305,8 +306,9 @@ impl LiveState {
     }
 
     fn reshow(&mut self) {
-        self.shown_on = GoLiveControl::from_status(self.status.as_ref(), self.pending, 1);
-        self.shown_off = GoLiveControl::from_status(self.status.as_ref(), self.pending, 0);
+        let (status, pending) = (self.status.as_ref(), self.pending);
+        self.shown_on = GoLiveControl::from_status_in(status, pending, 1, self.language);
+        self.shown_off = GoLiveControl::from_status_in(status, pending, 0, self.language);
     }
 }
 
@@ -402,15 +404,16 @@ impl ProductionView {
         language || summary || rows
     }
 
-    /// Say the stream's status in the language the interface speaks now
-    /// ([`locale::current`]): every sample comes through here, so a
-    /// change of language shows at the next one. Returns whether
-    /// anything shown changed.
+    /// Say the stream's status, and the Go Live and Record controls, in
+    /// the language the interface speaks now ([`locale::current`]): every
+    /// sample comes through here, so a change of language shows at the
+    /// next one. Returns whether anything shown changed.
     fn follow_language(&mut self) -> bool {
         let language = locale::current();
         let summary = self.live.set_language(language);
         let rows = self.channels.set_language(language);
-        summary || rows
+        let record = self.record.set_language(language);
+        summary || rows || record
     }
 }
 
@@ -543,6 +546,11 @@ mod tests {
             live.summary().map(|summary| summary.text.as_ref()),
             Some("En direct · 6,0 Mbit/s")
         );
+        // Leave the thread in English for whatever runs on it next.
+        app.update(|cx| {
+            locale::choose(locale::LanguageChoice::Fixed(Language::English), cx);
+        });
+        assert_eq!(locale::current(), Language::English);
     }
 
     #[test]

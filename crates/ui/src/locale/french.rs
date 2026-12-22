@@ -25,6 +25,7 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[
     Key::AudioMono,
     Key::AudioKbps,
     Key::ChannelDetail,
+    Key::RecordPauseLabel,
 ];
 
 /// The keys of the first areas with their French text: the Language section
@@ -54,10 +55,10 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::LanguageScope,
-        "Traduit pour l’instant\u{a0}: les catégories des paramètres, les pages Général, \
-         Comptes, Sortie, Enregistrement, Récupération, Vidéo, Audio, Caméra virtuelle, \
-         Avancé, Confidentialité et Mises à jour, et l’état de la diffusion. Le reste est en \
-         anglais.",
+        "Traduit pour l’instant\u{a0}: les catégories des paramètres, l’essentiel des pages \
+         Général, Comptes, Sortie, Enregistrement, Récupération, Vidéo, Audio, Caméra \
+         virtuelle, Avancé, Confidentialité et Mises à jour, l’état de la diffusion, et les \
+         boutons de direct et d’enregistrement. Le reste est en anglais.",
     ),
     (
         Key::LanguageMemory,

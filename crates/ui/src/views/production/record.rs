@@ -26,6 +26,7 @@ use openrecord_application::ports::recorder::{RecorderError, RecorderStatus};
 
 use super::controls::{RecordAction, RecordControl, RecordFollowUp, RECORDING_MISSING};
 use super::{ProductionEvent, ProductionView};
+use crate::locale::{text, Language};
 use crate::services::UiServices;
 
 /// The recorder as the view knows it.
@@ -53,6 +54,8 @@ pub(super) struct RecordState {
     /// What the status line says in place of the recorder's sentence,
     /// kept up to date with the state above.
     shown_note: Option<SharedString>,
+    /// The language the control and the note are said in.
+    language: Language,
 }
 
 impl Default for RecordState {
@@ -67,6 +70,7 @@ impl Default for RecordState {
             shown: RecordControl::from_status(None, None),
             shown_follow_up: None,
             shown_note: None,
+            language: Language::English,
         }
     }
 }
@@ -141,10 +145,22 @@ impl RecordState {
         true
     }
 
+    /// Say the control and the note in `language` from now on. Returns
+    /// whether it changed.
+    pub fn set_language(&mut self, language: Language) -> bool {
+        if language == self.language {
+            return false;
+        }
+        self.language = language;
+        self.reshow();
+        true
+    }
+
     /// Work the control, the follow-up and the note out again from the
     /// state above.
     fn reshow(&mut self) {
-        self.shown = RecordControl::from_status(self.status.as_ref(), self.pending);
+        let language = self.language;
+        self.shown = RecordControl::from_status_in(self.status.as_ref(), self.pending, language);
         self.shown_follow_up =
             RecordFollowUp::from_status(self.status.as_ref(), self.pending, self.folder_problem);
         self.shown_note = self
@@ -153,7 +169,9 @@ impl RecordState {
             .and_then(|missing| match &self.status {
                 Some(RecorderStatus::Ready {
                     last: Some(last), ..
-                }) if &last.path == missing => Some(SharedString::new_static(RECORDING_MISSING)),
+                }) if &last.path == missing => {
+                    Some(SharedString::new_static(text(RECORDING_MISSING, language)))
+                }
                 _ => None,
             })
             .or_else(|| {
@@ -386,6 +404,23 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_language_says_the_control_and_the_note_again() {
+        let mut record = RecordState::default();
+        record.finish(saved("Clip.mp4", None), None);
+        record.looked_for(PathBuf::from("Clip.mp4"), false);
+        assert_eq!(record.shown.label.as_ref(), "Record");
+        assert!(!record.set_language(Language::English), "already English");
+        assert!(record.set_language(Language::French));
+        assert_eq!(record.shown.label.as_ref(), "Enregistrer");
+        assert_eq!(
+            record.note().map(SharedString::as_ref),
+            Some("Le dernier enregistrement a été déplacé ou supprimé.")
+        );
+        // What a press does does not change with the words.
+        assert_eq!(record.shortcut_action(), Some(RecordAction::Start));
+    }
+
+    #[test]
     fn a_start_that_failed_on_the_folder_offers_the_settings_until_the_next_one() {
         let mut record = RecordState::default();
         record.begin(RecordAction::Start);
@@ -412,7 +447,7 @@ mod tests {
         assert!(record.looked_for(PathBuf::from("Clip.mp4"), false));
         assert_eq!(
             record.note().map(SharedString::as_ref),
-            Some(RECORDING_MISSING)
+            Some(text(RECORDING_MISSING, Language::English))
         );
         assert!(!record.looked_for(PathBuf::from("Clip.mp4"), false));
         // Put back, and found.

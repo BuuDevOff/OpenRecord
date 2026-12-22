@@ -12,7 +12,9 @@ use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
 
+use super::actions::RECORD;
 use crate::components::ButtonKind;
+use crate::locale::{fill, text, Key, Language};
 
 /// What the status line shows when nothing is hovered and the recorder
 /// has nothing to say, while neither Replay nor Screenshot can be used.
@@ -24,32 +26,6 @@ const IDLE_REPLAY: &str = "Replays go to the recordings folder.";
 /// The same, when only Screenshot can be used.
 const IDLE_SCREENSHOT: &str = "Screenshots go to the recordings folder.";
 
-/// Why Go Live waits, before the first status of the stream.
-pub const GO_LIVE_CHECKING: &str = "Checking the stream…";
-/// Why Go Live is unavailable with every channel switched off.
-pub const GO_LIVE_NO_CHANNEL: &str = "Turn on a channel first.";
-/// What Go Live does when pressed.
-const GO_LIVE_START: &str = "Go live on the channels that are on.";
-/// What Go Live does while live.
-const GO_LIVE_STOP: &str = "End the stream on every channel.";
-/// While the stream starts.
-const GO_LIVE_STARTING: &str = "Going live…";
-/// While the stream ends.
-const GO_LIVE_STOPPING: &str = "Ending the stream…";
-/// Why Record waits, before the recorder's first status.
-pub const RECORD_CHECKING: &str = "Checking the recorder…";
-/// What Record does when pressed, and its shortcut.
-const RECORD_START: &str = if cfg!(target_os = "macos") {
-    "Start recording (Cmd+Shift+R)."
-} else {
-    "Start recording (Ctrl+Shift+R)."
-};
-/// What Record does while a recording runs, and its shortcut.
-const RECORD_STOP: &str = if cfg!(target_os = "macos") {
-    "Stop recording (Cmd+Shift+R)."
-} else {
-    "Stop recording (Ctrl+Shift+R)."
-};
 /// What the readout says under the pointer, with the panel's shortcut.
 const READOUT_HINT: &str = if cfg!(target_os = "macos") {
     "Resource use. Click for details (Cmd+Shift+P)."
@@ -68,14 +44,6 @@ const LIBRARY_HINT: &str = if cfg!(target_os = "macos") {
 } else {
     "Show or hide the recordings (Ctrl+Shift+L)."
 };
-/// While a recording starts.
-const RECORD_STARTING: &str = "Starting the recording…";
-/// What Pause does (TASK.md 8.1b).
-pub const RECORD_PAUSE: &str = "Pause the recording; it goes on in the same file.";
-/// What Resume does.
-pub const RECORD_RESUME: &str = "Resume the recording in the same file.";
-/// While a recording stops.
-const RECORD_STOPPING: &str = "Stopping the recording…";
 /// Why Replay is unavailable: the replay buffer it saves from is not
 /// built (TASK.md section 8).
 pub const REPLAY_UNWIRED: &str = "Replay needs the replay buffer, which is not built yet.";
@@ -131,6 +99,8 @@ pub struct GoLiveControl {
     /// Button label: "Go Live", "End Live" while live, or what is in
     /// progress.
     pub label: &'static str,
+    /// The language the control speaks.
+    pub language: Language,
     /// What a press does; `None` when the control is disabled.
     pub action: Option<LiveAction>,
     /// Why it is disabled, or what it is doing.
@@ -150,37 +120,59 @@ impl GoLiveControl {
         pending: Option<LiveAction>,
         channels_on: usize,
     ) -> Self {
+        Self::from_status_in(status, pending, channels_on, Language::English)
+    }
+
+    /// [`Self::from_status`], in `language`. The stream's own reasons
+    /// and problems stay in the words the port gave.
+    pub fn from_status_in(
+        status: Option<&LiveStatus>,
+        pending: Option<LiveAction>,
+        channels_on: usize,
+        language: Language,
+    ) -> Self {
+        let said = |key| text(key, language);
         let control = |label, action: Option<LiveAction>, availability| Self {
-            label,
+            label: said(label),
+            language,
             action,
             availability,
             problem: None,
         };
+        let blocked = |key| Availability::blocked(said(key));
         match (status, pending) {
             (_, Some(LiveAction::Start)) | (Some(LiveStatus::Starting), _) => {
-                control("Starting…", None, Availability::blocked(GO_LIVE_STARTING))
+                control(Key::GoLiveStartingLabel, None, blocked(Key::GoLiveStarting))
             }
             (_, Some(LiveAction::Stop)) | (Some(LiveStatus::Stopping), _) => {
-                control("Ending…", None, Availability::blocked(GO_LIVE_STOPPING))
+                control(Key::GoLiveEndingLabel, None, blocked(Key::GoLiveStopping))
             }
-            (Some(LiveStatus::Live { .. }), None) => {
-                control("End Live", Some(LiveAction::Stop), Availability::ready())
-            }
+            (Some(LiveStatus::Live { .. }), None) => control(
+                Key::GoLiveEnd,
+                Some(LiveAction::Stop),
+                Availability::ready(),
+            ),
             // With every channel off, that is the reason, whatever else
             // stands in the way: it is the one the user can act on here.
             (status, None) if channels_on == 0 => {
-                let mut off = control("Go Live", None, Availability::blocked(GO_LIVE_NO_CHANNEL));
+                let mut off = control(Key::GoLiveLabel, None, blocked(Key::GoLiveNoChannel));
                 if let Some(LiveStatus::Ready { problem }) = status {
                     off.problem = problem.clone().map(SharedString::from);
                 }
                 off
             }
-            (None, None) => control("Go Live", None, Availability::blocked(GO_LIVE_CHECKING)),
-            (Some(LiveStatus::Unavailable { reason }), None) => {
-                control("Go Live", None, Availability::blocked(reason.clone()))
-            }
+            (None, None) => control(Key::GoLiveLabel, None, blocked(Key::GoLiveChecking)),
+            (Some(LiveStatus::Unavailable { reason }), None) => control(
+                Key::GoLiveLabel,
+                None,
+                Availability::blocked(reason.clone()),
+            ),
             (Some(LiveStatus::Ready { problem }), None) => {
-                let mut ready = control("Go Live", Some(LiveAction::Start), Availability::ready());
+                let mut ready = control(
+                    Key::GoLiveLabel,
+                    Some(LiveAction::Start),
+                    Availability::ready(),
+                );
                 ready.problem = problem.clone().map(SharedString::from);
                 ready
             }
@@ -197,8 +189,8 @@ impl GoLiveControl {
     pub fn hint(&self) -> SharedString {
         match (&self.availability.reason, self.action) {
             (Some(reason), _) => reason.clone(),
-            (None, Some(LiveAction::Stop)) => GO_LIVE_STOP.into(),
-            (None, _) => GO_LIVE_START.into(),
+            (None, Some(LiveAction::Stop)) => text(Key::GoLiveStop, self.language).into(),
+            (None, _) => text(Key::GoLiveStart, self.language).into(),
         }
     }
 }
@@ -228,30 +220,42 @@ pub struct PauseToggle {
     pub name: &'static str,
     /// What a press does; `None` while a pause or a resume is in flight.
     pub action: Option<RecordAction>,
+    /// The language the toggle speaks.
+    pub language: Language,
 }
 
 impl PauseToggle {
-    fn new(paused: bool, in_flight: bool) -> Self {
+    fn new(paused: bool, in_flight: bool, language: Language) -> Self {
         let (label, name, action) = if paused {
-            ("Resume", "Resume recording", RecordAction::Resume)
+            (
+                Key::RecordResumeLabel,
+                Key::RecordResumeName,
+                RecordAction::Resume,
+            )
         } else {
-            ("Pause", "Pause recording", RecordAction::Pause)
+            (
+                Key::RecordPauseLabel,
+                Key::RecordPauseName,
+                RecordAction::Pause,
+            )
         };
         Self {
             paused,
-            label,
-            name,
+            label: text(label, language),
+            name: text(name, language),
             action: (!in_flight).then_some(action),
+            language,
         }
     }
 
     /// What the status line says while the pointer is over it.
     pub fn hint(&self) -> SharedString {
-        if self.paused {
-            RECORD_RESUME.into()
+        let key = if self.paused {
+            Key::RecordResumeHint
         } else {
-            RECORD_PAUSE.into()
-        }
+            Key::RecordPauseHint
+        };
+        text(key, self.language).into()
     }
 }
 
@@ -276,29 +280,47 @@ pub struct RecordControl {
     /// recording captures, the file being or last written, or why the
     /// last start or stop failed. `None` leaves the line to the others.
     pub idle: Option<SharedString>,
+    /// The language the control speaks.
+    pub language: Language,
 }
 
 impl RecordControl {
     /// The control for `status` (`None` until the first status arrives)
     /// while `pending` is in flight.
     pub fn from_status(status: Option<&RecorderStatus>, pending: Option<RecordAction>) -> Self {
-        let busy = |label: &'static str, reason: &'static str| Self {
-            label: label.into(),
+        Self::from_status_in(status, pending, Language::English)
+    }
+
+    /// [`Self::from_status`], in `language`. The recorder's own
+    /// sentences (what a recording captures, why it cannot start, a
+    /// note) stay in the words the port gave.
+    pub fn from_status_in(
+        status: Option<&RecorderStatus>,
+        pending: Option<RecordAction>,
+        language: Language,
+    ) -> Self {
+        let said = |key| text(key, language);
+        let file = |key, path: &Path| fill(key, language, &[("file", &file_name(path))]);
+        let record = said(Key::RecordLabel);
+        let busy = |label, reason| Self {
+            label: said(label).into(),
             elapsed: None,
-            name: "Record",
+            name: record,
             action: None,
             pause: None,
-            reason: Some(reason.into()),
-            idle: Some(reason.into()),
+            reason: Some(said(reason).into()),
+            idle: Some(said(reason).into()),
+            language,
         };
         let disabled = |reason: SharedString| Self {
-            label: "Record".into(),
+            label: record.into(),
             elapsed: None,
-            name: "Record",
+            name: record,
             action: None,
             pause: None,
             reason: Some(reason),
             idle: None,
+            language,
         };
         // A pause or a resume in flight only holds the toggle back: it
         // returns at once.
@@ -306,14 +328,14 @@ impl RecordControl {
         let pending = pending.filter(|_| !toggling);
         match (pending, status) {
             (Some(RecordAction::Start), _) | (None, Some(RecorderStatus::Starting)) => {
-                busy("Starting…", RECORD_STARTING)
+                busy(Key::RecordStartingLabel, Key::RecordStarting)
             }
-            (Some(RecordAction::Stop), _) => busy("Stopping…", RECORD_STOPPING),
+            (Some(RecordAction::Stop), _) => busy(Key::RecordStoppingLabel, Key::RecordStopping),
             // Filtered out above.
             (Some(RecordAction::Pause | RecordAction::Resume), status) => {
-                Self::from_status(status, None)
+                Self::from_status_in(status, None, language)
             }
-            (None, None) => disabled(RECORD_CHECKING.into()),
+            (None, None) => disabled(said(Key::RecordChecking).into()),
             (None, Some(RecorderStatus::Unavailable { reason })) => disabled(reason.clone().into()),
             (
                 None,
@@ -323,17 +345,18 @@ impl RecordControl {
                     problem,
                 }),
             ) => Self {
-                label: "Record".into(),
+                label: record.into(),
                 elapsed: None,
-                name: "Record",
+                name: record,
                 action: Some(RecordAction::Start),
                 pause: None,
                 reason: None,
                 idle: Some(match (problem, last) {
                     (Some(problem), _) => problem.clone().into(),
-                    (None, Some(last)) => format!("Saved {}", file_name(&last.path)).into(),
+                    (None, Some(last)) => file(Key::RecordSaved, &last.path).into(),
                     (None, None) => setup.clone().into(),
                 }),
+                language,
             },
             (
                 None,
@@ -344,23 +367,24 @@ impl RecordControl {
                     paused,
                 }),
             ) => Self {
-                label: "Stop".into(),
+                label: said(Key::RecordStopLabel).into(),
                 elapsed: Some(elapsed(*recorded).into()),
-                name: "Stop recording",
+                name: said(Key::RecordStopName),
                 action: Some(RecordAction::Stop),
-                pause: Some(PauseToggle::new(*paused, toggling)),
+                pause: Some(PauseToggle::new(*paused, toggling, language)),
                 reason: None,
                 // A note, such as why there is no sound, matters more
                 // than the file's name (ADR-0074).
                 idle: Some(match (note, paused) {
                     (Some(note), _) => note.clone().into(),
-                    (None, true) => format!("Paused: {}", file_name(path)).into(),
-                    (None, false) => format!("Recording to {}", file_name(path)).into(),
+                    (None, true) => file(Key::RecordPaused, path).into(),
+                    (None, false) => file(Key::RecordRecordingTo, path).into(),
                 }),
+                language,
             },
             (None, Some(RecorderStatus::Stopping { path })) => Self {
-                idle: Some(format!("Saving {}…", file_name(path)).into()),
-                ..busy("Stopping…", RECORD_STOPPING)
+                idle: Some(file(Key::RecordSaving, path).into()),
+                ..busy(Key::RecordStoppingLabel, Key::RecordStopping)
             },
         }
     }
@@ -370,10 +394,11 @@ impl RecordControl {
         if let Some(reason) = &self.reason {
             return reason.clone();
         }
-        match self.action {
-            Some(RecordAction::Stop) => RECORD_STOP.into(),
-            _ => RECORD_START.into(),
-        }
+        let key = match self.action {
+            Some(RecordAction::Stop) => Key::RecordStopHint,
+            _ => Key::RecordStartHint,
+        };
+        fill(key, self.language, &[("shortcut", RECORD.label)]).into()
     }
 
     /// Whether the control is disabled.
@@ -437,7 +462,7 @@ impl RecordFollowUp {
 }
 
 /// What the status line says when "Show in folder" finds the file gone.
-pub const RECORDING_MISSING: &str = "The last recording was moved or deleted.";
+pub const RECORDING_MISSING: Key = Key::RecordMissing;
 /// The same, for the last replay or screenshot.
 pub const SAVED_MISSING: &str = "The saved file was moved or deleted.";
 
@@ -806,8 +831,18 @@ mod tests {
 
     use openrecord_application::ports::recorder::RecordedFile;
 
-    use super::super::actions::{CHAT, LIBRARY, PERFORMANCE, RECORD};
+    use super::super::actions::{CHAT, LIBRARY, PERFORMANCE};
     use super::*;
+
+    /// The English text of `key`.
+    fn en(key: Key) -> &'static str {
+        text(key, Language::English)
+    }
+
+    /// The English hint of Record for `key`, with its shortcut.
+    fn record_hint(key: Key) -> String {
+        fill(key, Language::English, &[("shortcut", RECORD.label)])
+    }
 
     /// Longest fixed text the status line may show, in characters, a proxy
     /// for its width. In the smallest window checked, 1280×720, the status
@@ -820,8 +855,14 @@ mod tests {
 
     #[test]
     fn written_out_hints_name_their_shortcuts() {
-        assert_eq!(RECORD_START, format!("Start recording ({}).", RECORD.label));
-        assert_eq!(RECORD_STOP, format!("Stop recording ({}).", RECORD.label));
+        assert_eq!(
+            record_hint(Key::RecordStartHint),
+            format!("Start recording ({}).", RECORD.label)
+        );
+        assert_eq!(
+            record_hint(Key::RecordStopHint),
+            format!("Stop recording ({}).", RECORD.label)
+        );
         assert_eq!(
             READOUT_HINT,
             format!("Resource use. Click for details ({}).", PERFORMANCE.label)
@@ -845,7 +886,7 @@ mod tests {
         let reason = |control: GoLiveControl| control.availability.reason;
         assert_eq!(
             reason(control(None, None, 3)).as_deref(),
-            Some(GO_LIVE_CHECKING)
+            Some(en(Key::GoLiveChecking))
         );
         let unavailable = LiveStatus::Unavailable {
             reason: "Streaming is not available in this build.".into(),
@@ -857,18 +898,21 @@ mod tests {
         // Every channel off: that is what Go Live says, before the rest.
         for status in [None, Some(&unavailable)] {
             let off = control(status, None, 0);
-            assert_eq!(reason(off.clone()).as_deref(), Some(GO_LIVE_NO_CHANNEL));
+            assert_eq!(
+                reason(off.clone()).as_deref(),
+                Some(en(Key::GoLiveNoChannel))
+            );
             assert!(off.is_blocked());
         }
         let ready = live_ready(None);
         assert_eq!(
             reason(control(Some(&ready), None, 0)).as_deref(),
-            Some(GO_LIVE_NO_CHANNEL)
+            Some(en(Key::GoLiveNoChannel))
         );
         let start = control(Some(&ready), None, 2);
         assert_eq!(start.action, Some(LiveAction::Start));
         assert_eq!(start.label, "Go Live");
-        assert_eq!(start.hint(), GO_LIVE_START);
+        assert_eq!(start.hint(), en(Key::GoLiveStart));
         assert!(!start.is_blocked());
     }
 
@@ -881,7 +925,7 @@ mod tests {
             (end.label, end.action),
             ("End Live", Some(LiveAction::Stop))
         );
-        assert_eq!(end.hint(), GO_LIVE_STOP);
+        assert_eq!(end.hint(), en(Key::GoLiveStop));
         // Channels switched off while live do not block ending it.
         assert_eq!(control(Some(&live), None, 0).action, Some(LiveAction::Stop));
         let ready = live_ready(None);
@@ -955,12 +999,41 @@ mod tests {
     }
 
     #[test]
+    fn go_live_and_record_speak_french_around_the_ports_own_words() {
+        let fr = Language::French;
+        let go_live = GoLiveControl::from_status_in(Some(&live_ready(None)), None, 2, fr);
+        assert_eq!(go_live.label, "Lancer le direct");
+        assert_eq!(go_live.hint(), "Passer en direct sur les chaînes allumées.");
+        let off = GoLiveControl::from_status_in(Some(&live_ready(None)), None, 0, fr);
+        assert_eq!(off.hint(), "Allumez d’abord une chaîne.");
+        let unavailable = LiveStatus::Unavailable {
+            reason: "No encoder.".into(),
+        };
+        let blocked = GoLiveControl::from_status_in(Some(&unavailable), None, 2, fr);
+        assert_eq!(blocked.hint(), "No encoder.", "the port's words stay");
+        let record = RecordControl::from_status_in(Some(&recording(3)), None, fr);
+        assert_eq!(record.label, "Arrêter");
+        assert_eq!(record.name, "Arrêter l’enregistrement");
+        assert_eq!(
+            record.hint(),
+            format!("Arrêter l’enregistrement ({}).", RECORD.label)
+        );
+        assert_eq!(record.idle.as_deref(), Some("En cours\u{a0}: Clip.mp4"));
+        let pause = record.pause.expect("a recording offers Pause");
+        assert_eq!(pause.label, "Pause");
+        assert_eq!(pause.name, "Mettre l’enregistrement en pause");
+        let saved = RecordControl::from_status_in(Some(&ready(Some("Clip.mp4"), None)), None, fr);
+        assert_eq!(saved.label, "Enregistrer");
+        assert_eq!(saved.idle.as_deref(), Some("Enregistré\u{a0}: Clip.mp4"));
+    }
+
+    #[test]
     fn a_recording_offers_pause_then_resume_held_back_while_in_flight() {
         let control = RecordControl::from_status(Some(&recording(3)), None);
         let toggle = control.pause.expect("Pause while recording");
         assert_eq!(
             (toggle.label, toggle.action, toggle.hint().as_ref()),
-            ("Pause", Some(RecordAction::Pause), RECORD_PAUSE)
+            ("Pause", Some(RecordAction::Pause), en(Key::RecordPauseHint))
         );
         assert_eq!(control.action, Some(RecordAction::Stop));
 
@@ -983,7 +1056,11 @@ mod tests {
         let toggle = control.pause.expect("Resume while paused");
         assert_eq!(
             (toggle.label, toggle.action, toggle.hint().as_ref()),
-            ("Resume", Some(RecordAction::Resume), RECORD_RESUME)
+            (
+                "Resume",
+                Some(RecordAction::Resume),
+                en(Key::RecordResumeHint)
+            )
         );
         assert_eq!(control.idle.as_deref(), Some("Paused: Clip.mp4"));
         assert_eq!(control.elapsed.as_deref(), Some("0:03"));
@@ -1003,7 +1080,7 @@ mod tests {
     fn record_waits_for_the_first_status_and_shows_an_unavailable_reason() {
         let checking = RecordControl::from_status(None, None);
         assert!(checking.is_blocked());
-        assert_eq!(checking.reason.as_deref(), Some(RECORD_CHECKING));
+        assert_eq!(checking.reason.as_deref(), Some(en(Key::RecordChecking)));
         assert_eq!(checking.idle, None);
 
         let unavailable = RecorderStatus::Unavailable {
@@ -1023,7 +1100,7 @@ mod tests {
         let control = RecordControl::from_status(Some(&ready(None, None)), None);
         assert_eq!(control.action, Some(RecordAction::Start));
         assert_eq!(control.label, "Record");
-        assert_eq!(control.hint(), RECORD_START);
+        assert_eq!(control.hint(), record_hint(Key::RecordStartHint));
         assert_eq!(control.idle.as_deref(), Some(SETUP));
 
         let saved = RecordControl::from_status(Some(&ready(Some("Clip.mp4"), None)), None);
@@ -1076,7 +1153,7 @@ mod tests {
         assert_eq!(control.label, "Stop");
         assert_eq!(control.elapsed.as_deref(), Some("1:05"));
         assert_eq!(control.name, "Stop recording");
-        assert_eq!(control.hint(), RECORD_STOP);
+        assert_eq!(control.hint(), record_hint(Key::RecordStopHint));
         assert_eq!(control.idle.as_deref(), Some("Recording to Clip.mp4"));
     }
 
@@ -1237,8 +1314,14 @@ mod tests {
             outputs: &unwired,
         };
         assert_eq!(line(None, None).text(), IDLE_STATUS);
-        assert_eq!(line(Some(Hint::GoLive), None).text(), GO_LIVE_CHECKING);
-        assert_eq!(line(Some(Hint::Record), None).text(), RECORD_CHECKING);
+        assert_eq!(
+            line(Some(Hint::GoLive), None).text(),
+            en(Key::GoLiveChecking)
+        );
+        assert_eq!(
+            line(Some(Hint::Record), None).text(),
+            en(Key::RecordChecking)
+        );
         assert_eq!(line(Some(Hint::Replay), None).text(), REPLAY_UNWIRED);
         assert_eq!(
             line(Some(Hint::Screenshot), None).text(),
@@ -1256,7 +1339,7 @@ mod tests {
         // Hovering a control still explains that control.
         assert_eq!(
             line(Some(Hint::Record), Some(&error)).text(),
-            RECORD_CHECKING
+            en(Key::RecordChecking)
         );
     }
 
@@ -1407,7 +1490,7 @@ mod tests {
             VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None, true);
         let record = RecordControl::from_status(Some(&ready(Some("Clip.mp4"), None)), None);
         let show = RecordFollowUp::ShowInFolder(clip());
-        let missing: SharedString = RECORDING_MISSING.into();
+        let missing: SharedString = en(RECORDING_MISSING).into();
         let error: SharedString = "Could not start the virtual camera.".into();
         let line = |hovered, camera_error, record_note| StatusLine {
             hovered,
@@ -1423,7 +1506,10 @@ mod tests {
         assert_eq!(line(None, None, None).shown_follow_up(), Some(&show));
         // A file found gone is said in place of "Saved …"; the action stays
         // so it can be tried again.
-        assert_eq!(line(None, None, Some(&missing)).text(), RECORDING_MISSING);
+        assert_eq!(
+            line(None, None, Some(&missing)).text(),
+            en(RECORDING_MISSING)
+        );
         assert_eq!(
             line(None, None, Some(&missing)).shown_follow_up(),
             Some(&show)
@@ -1444,8 +1530,11 @@ mod tests {
             assert!(description.ends_with('.'), "{description}");
             assert!(description.chars().count() <= STATUS_BUDGET);
         }
-        assert!(RECORDING_MISSING.chars().count() <= STATUS_BUDGET);
-        assert!(RECORDING_MISSING.ends_with('.'));
+        for language in Language::ALL {
+            let missing = text(RECORDING_MISSING, language);
+            assert!(missing.chars().count() <= STATUS_BUDGET, "{missing}");
+            assert!(missing.ends_with('.'), "{missing}");
+        }
     }
 
     #[test]
@@ -1509,13 +1598,20 @@ mod tests {
                 every_output.push(OutputControls::new(wired, pending, None, None));
             }
         }
-        for outputs in &every_output {
+        for (outputs, language) in every_output
+            .iter()
+            .flat_map(|outputs| Language::ALL.map(|language| (outputs, language)))
+        {
             for live in &lives {
                 for channels_on in [0, 2] {
-                    let go_live = GoLiveControl::from_status(live.as_ref(), None, channels_on);
+                    let go_live =
+                        GoLiveControl::from_status_in(live.as_ref(), None, channels_on, language);
                     for (record_status, record_pending) in &records {
-                        let record =
-                            RecordControl::from_status(record_status.as_ref(), *record_pending);
+                        let record = RecordControl::from_status_in(
+                            record_status.as_ref(),
+                            *record_pending,
+                            language,
+                        );
                         for (status, pending) in &cameras {
                             let camera =
                                 VirtualCameraControl::from_status(status.as_ref(), *pending, true);
