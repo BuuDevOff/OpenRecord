@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{bounded, Receiver, Sender};
 use thiserror::Error;
 
 /// Identifies one binding in a registration.
@@ -137,6 +137,30 @@ impl fmt::Debug for HotkeyRegistration {
     }
 }
 
+/// The sending end of a registration's presses, kept by the adapter
+/// while [`HotkeyRegistration::pressed`] holds the other end.
+#[derive(Debug, Clone)]
+pub struct HotkeyPresses {
+    sender: Sender<HotkeyId>,
+}
+
+impl HotkeyPresses {
+    /// Queue a press of `id`. `false` when the queue is full, the press
+    /// then being dropped, or when the registration is gone.
+    pub fn press(&self, id: HotkeyId) -> bool {
+        self.sender.try_send(id).is_ok()
+    }
+}
+
+/// A queue of at most `bound` presses: the adapter keeps the sending end,
+/// a [`HotkeyRegistration`] the receiving end. An adapter outside this
+/// crate makes its channel here.
+#[must_use]
+pub fn press_channel(bound: usize) -> (HotkeyPresses, Receiver<HotkeyId>) {
+    let (sender, pressed) = bounded(bound);
+    (HotkeyPresses { sender }, pressed)
+}
+
 /// Why hotkeys could not be registered at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
 pub enum HotkeyError {
@@ -215,6 +239,19 @@ mod tests {
         assert!(chord(control, ChordKey::Letter(b'A')).is_allowed());
         assert!(chord(control, ChordKey::Letter(b'Z')).is_allowed());
         assert!(chord(control, ChordKey::Function(1)).is_allowed());
+    }
+
+    #[test]
+    fn presses_queue_up_to_the_bound_then_drop() {
+        let (sender, queue) = press_channel(2);
+        assert!(sender.press(HotkeyId(1)));
+        assert!(sender.press(HotkeyId(2)));
+        assert!(!sender.press(HotkeyId(3)), "past the bound");
+        assert_eq!(queue.try_recv(), Ok(HotkeyId(1)));
+        assert_eq!(queue.try_recv(), Ok(HotkeyId(2)));
+        assert!(queue.try_recv().is_err());
+        drop(queue);
+        assert!(!sender.press(HotkeyId(1)), "no one listens any more");
     }
 
     #[test]

@@ -13,8 +13,9 @@
 //! ([`SystemAnimations`]), the system's version and window
 //! transparency for the capability report ([`SystemPlatformCapabilities`]),
 //! the recycle bin the recordings library deletes to
-//! ([`SystemRecycleBin`]) and system notifications as Windows toasts
-//! ([`SystemToasts`]).
+//! ([`SystemRecycleBin`]), system notifications as Windows toasts
+//! ([`SystemToasts`]) and the shortcuts that work while the app is in the
+//! background ([`SystemGlobalHotkeys`]).
 //!
 //! See `TASK.md` sections 3 and 13.
 //!
@@ -25,11 +26,13 @@
 //! languages (`languages/win32.rs`), of the high-contrast setting
 //! (`contrast/win32.rs`), of the animation setting (`motion/win32.rs`),
 //! of the capability probe (`capabilities/win32.rs`) and of the recycle
-//! bin (`recycle_bin/win32.rs` with its `volume.rs` and `sink.rs`) and
-//! of the toasts' app id (`toast/win32.rs`) allow it, with
+//! bin (`recycle_bin/win32.rs` with its `volume.rs` and `sink.rs`), of
+//! the toasts' app id (`toast/win32.rs`) and of the global hotkeys
+//! (`hotkeys/win32.rs`) allow it, with
 //! `clippy::undocumented_unsafe_blocks` enabled (ADR-0015, ADR-0027,
 //! ADR-0032, ADR-0034, ADR-0118, ADR-0157, ADR-0161, ADR-0167, ADR-0228,
-//! ADR-0241, ADR-0247, same policy as ADR-0008 for the capture crate).
+//! ADR-0241, ADR-0247, ADR-0248, same policy as ADR-0008 for the capture
+//! crate).
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
@@ -39,6 +42,7 @@ pub mod capabilities;
 pub mod clock;
 pub mod contrast;
 pub mod exposure;
+pub mod hotkeys;
 pub mod languages;
 pub mod motion;
 pub mod recycle_bin;
@@ -49,6 +53,7 @@ pub use backdrop::SystemWindowBackdrop;
 pub use capabilities::SystemPlatformCapabilities;
 pub use contrast::SystemHighContrast;
 pub use exposure::SystemExposureTracker;
+pub use hotkeys::SystemGlobalHotkeys;
 pub use languages::SystemDisplayLanguages;
 pub use motion::SystemAnimations;
 pub use recycle_bin::SystemRecycleBin;

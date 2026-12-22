@@ -1,7 +1,7 @@
 //! Platform integration stand-ins (ADR-0065): they notify, keep awake,
 //! register and prompt nothing.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crossbeam_channel::{bounded, Sender};
@@ -158,14 +158,34 @@ struct LiveHotkeys {
 
 /// Follows the Windows adapter of ADR-0065: marks active every allowed
 /// chord without the Windows key and other than F12, both reserved by the
-/// system, and refused every other one; lets a test press them. It
-/// registers nothing with the system.
+/// system, and refused every other one; lets a test press them, and
+/// pretend another program holds a chord. It registers nothing with the
+/// system.
 #[derive(Debug, Default)]
 pub struct InMemoryGlobalHotkeys {
     live: Arc<Mutex<Option<LiveHotkeys>>>,
+    /// Chords another program holds: they read as taken.
+    elsewhere: Mutex<Vec<Chord>>,
+    /// Registrations made, alive or not.
+    registrations: AtomicUsize,
 }
 
 impl InMemoryGlobalHotkeys {
+    /// From the next registration on, `chord` reads as held by another
+    /// program, as when `RegisterHotKey` fails.
+    pub fn hold_elsewhere(&self, chord: Chord) {
+        self.elsewhere
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(chord);
+    }
+
+    /// How many registrations were made, alive or not.
+    #[must_use]
+    pub fn registrations(&self) -> usize {
+        self.registrations.load(Ordering::SeqCst)
+    }
+
     /// Press the hotkey `id`. Returns whether a registration is alive, `id`
     /// is active in it and the press was queued.
     pub fn press(&self, id: HotkeyId) -> bool {
@@ -190,15 +210,23 @@ impl GlobalHotkeys for InMemoryGlobalHotkeys {
         if live.is_some() {
             return Err(HotkeyError::Busy);
         }
+        self.registrations.fetch_add(1, Ordering::SeqCst);
+        let elsewhere = self
+            .elsewhere
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let states: Vec<(HotkeyId, HotkeyState)> = bindings
             .iter()
             .map(|binding| {
-                let state = if windows_accepts(binding.chord) {
+                let state = if !windows_accepts(binding.chord) {
+                    HotkeyState::Refused
+                } else if elsewhere.contains(&binding.chord) {
+                    HotkeyState::Taken
+                } else {
                     HotkeyState::Active {
                         trigger: trigger(binding.chord),
                     }
-                } else {
-                    HotkeyState::Refused
                 };
                 (binding.id, state)
             })
@@ -452,6 +480,35 @@ mod tests {
                 }
             )]
         );
+    }
+
+    #[test]
+    fn a_chord_another_program_holds_reads_as_taken_and_never_fires() {
+        let hotkeys = InMemoryGlobalHotkeys::default();
+        let control_alt = Modifiers {
+            control: true,
+            alt: true,
+            ..Modifiers::default()
+        };
+        let held = Chord {
+            modifiers: control_alt,
+            key: ChordKey::Letter(b'R'),
+        };
+        hotkeys.hold_elsewhere(held);
+        let registration = hotkeys
+            .register(&[
+                binding(1, control_alt, ChordKey::Letter(b'R')),
+                binding(2, control_alt, ChordKey::Letter(b'S')),
+            ])
+            .unwrap();
+        assert_eq!(registration.states[0], (HotkeyId(1), HotkeyState::Taken));
+        assert!(matches!(
+            registration.states[1],
+            (HotkeyId(2), HotkeyState::Active { .. })
+        ));
+        assert!(!hotkeys.press(HotkeyId(1)));
+        assert!(hotkeys.press(HotkeyId(2)));
+        assert_eq!(hotkeys.registrations(), 1);
     }
 
     #[test]
