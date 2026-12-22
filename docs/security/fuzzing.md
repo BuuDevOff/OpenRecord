@@ -215,5 +215,5 @@ still in the history.
 ## Dependency audit and licences
 
 `cargo deny check` runs in CI (`.github/workflows/deny.yml`, `deny.toml`)
-and checks RustSec advisories, licences, bans and sources. cargo-audit is
-not run separately (`TASK.md` 14.1b).
+and checks RustSec advisories, licences, bans and sources. `cargo audit`
+runs beside it over the whole `Cargo.lock` (ADR-0325).

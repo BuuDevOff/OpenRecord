@@ -14,7 +14,7 @@
 
 ## Context
 
-`TASK.md` section 14 names two tools CI does not run, cargo-audit and
+`TASK.md` section 14 names two tools CI did not run, cargo-audit and
 cargo-nextest, and asks a release for a bill of materials, signatures
 where credentials exist, checked permissions and dependencies, and an
 upgrade and a rollback that were tried. The release workflow made and
@@ -26,13 +26,15 @@ Windows does not have, and nothing read the rights its manifest asks for.
 
 ## Decision
 
-1. **cargo-deny replaces cargo-audit.** `cargo deny check` runs on every
-   push to `main` and every pull request (`deny.yml`), reads the same RustSec advisory database, fails
-   on any advisory not listed with its reason in `deny.toml`, and checks
-   licences, bans and sources too. cargo-audit would read the same
-   database a second time and need the same list of exceptions kept twice.
-   What it has and cargo-deny does not, auditing a built program that
-   embeds its dependency list, is answered by the bill of materials below.
+1. **cargo-audit runs beside cargo-deny**, on every push to `main` and
+   every pull request (`deny.yml`). `cargo deny check` stays the strict
+   one: it reads the crates of the targets we ship, fails on any advisory
+   not listed with its reason in `deny.toml`, unmaintained crates
+   included, and checks licences, bans and sources. `cargo audit` reads
+   the whole `Cargo.lock` against the same RustSec database and fails on
+   a vulnerability; an unmaintained crate is only a warning there, so it
+   needs no list of exceptions of its own. An earlier draft of this
+   record left it out for that list.
 2. **`cargo test` stays the test runner.** In the last green CI run before
    this decision (`dc825184`), the 2 661 tests of the Windows job ran in 367 s
    of an 8 min 38 s step, and one test target took 135 s of them.
