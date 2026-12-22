@@ -40,7 +40,10 @@ use crate::services::encode_loop::{EncodeLoopExit, EncodeLoopReport, EncodeSessi
 use crate::services::pause::PauseTimeline;
 use crate::services::recording::RecordingError;
 
+mod lossless;
 mod track_layouts;
+
+pub use lossless::port_codec;
 
 /// Samples per channel of an AAC-LC packet.
 pub const AAC_FRAME_SAMPLES: u32 = 1024;
@@ -68,11 +71,26 @@ pub struct AudioTrackPlan {
     pub frame_samples: u32,
 }
 
+impl AudioTrackPlan {
+    /// Whether a stream can carry this track's packets: AAC, mono or
+    /// stereo. A lossless track is recorded only; a stream that reads
+    /// its mix gets an AAC track of its own.
+    #[must_use]
+    pub fn streamable(&self) -> bool {
+        self.encoder.codec == AudioCodec::Aac && (1..=2).contains(&self.encoder.channels)
+    }
+}
+
 /// The audio side of a recording.
 #[derive(Debug, Clone)]
 pub struct AudioRecordingPlan {
-    /// Audio encoder backend.
+    /// Audio encoder backend of the AAC tracks.
     pub backend: BackendId,
+    /// Backends of the FLAC and PCM tracks, by the tap each reads: a
+    /// lossless backend names its sample format (ADR-0226). A routing
+    /// records a track once and a stream's own tracks are AAC, so the tap
+    /// names the track ([`backend_of`](Self::backend_of)).
+    pub lossless_backends: Vec<(TapId, BackendId)>,
     /// Tracks, in file order (after the video track).
     pub tracks: Vec<AudioTrackPlan>,
     /// Tap settings.
@@ -99,6 +117,7 @@ impl AudioRecordingPlan {
     pub fn new(backend: BackendId, tracks: Vec<AudioTrackPlan>) -> Self {
         Self {
             backend,
+            lossless_backends: Vec::new(),
             tracks,
             tap: TapConfig::default(),
             encoder_queue_blocks: 50,
@@ -118,24 +137,49 @@ impl AudioRecordingPlan {
     /// changed while the recording runs reaches the next recording; until
     /// then the track's tap keeps the layout it opened with.
     ///
-    /// Fails on a codec this layer does not know. A track the encoder
-    /// cannot take (a 7.1 track, a bitrate that does not suit its layout)
-    /// is planned as it is and refused by [`validate`](Self::validate),
-    /// so a plan that keeps only the streamed mix still starts.
+    /// Fails on a codec this layer does not know, and on a FLAC or PCM
+    /// track: [`from_routing_with`](Self::from_routing_with) takes them. A
+    /// track the encoder cannot take (a 7.1 track, a bitrate that does
+    /// not suit its layout) is planned as it is and refused by
+    /// [`validate`](Self::validate), so a plan that keeps only the
+    /// streamed mix still starts.
     pub fn from_routing(routing: &ValidatedRouting, backend: BackendId) -> Result<Self, String> {
+        Self::from_routing_with(routing, backend, &|_, _| None)
+    }
+
+    /// [`from_routing`](Self::from_routing) with FLAC and PCM tracks
+    /// (ADR-0226): `lossless` gives the backend that encodes a lossless
+    /// codec in samples of the given bits (16, 24, or 32 for float PCM)
+    /// and the samples per channel of its packets, `None` when there is
+    /// none. Which container takes them is checked when the recording
+    /// starts (ADR-0070): Matroska only.
+    pub fn from_routing_with(
+        routing: &ValidatedRouting,
+        backend: BackendId,
+        lossless: &dyn Fn(AudioCodec, u32) -> Option<(BackendId, u32)>,
+    ) -> Result<Self, String> {
         let document = routing.document();
         let routes = &document.routes;
         let default = routes
             .default_playback
             .or_else(|| routes.recording.first().map(|route| route.track));
         let mut tracks = Vec::with_capacity(routes.recording.len());
+        let mut lossless_backends = Vec::new();
         for route in &routes.recording {
             let Some(track) = document.track(route.track) else {
                 continue;
             };
-            let codec = match route.encoding.codec {
-                AudioCodecChoice::AacLc => AudioCodec::Aac,
-                other => return Err(format!("no audio encoder for {other:?}")),
+            let choice = route.encoding.codec;
+            let missing = || format!("no audio encoder for {}", choice.name());
+            let codec = port_codec(choice).ok_or_else(missing)?;
+            let frame_samples = match choice.sample_bits() {
+                None => AAC_FRAME_SAMPLES,
+                Some(bits) => {
+                    let (track_backend, frame_samples) =
+                        lossless(codec, bits).ok_or_else(missing)?;
+                    lossless_backends.push((TapId::Track(track.id), track_backend));
+                    frame_samples
+                }
             };
             let mut language = *b"und";
             if let Some(code) = track.language.as_str().as_bytes().get(..3) {
@@ -152,22 +196,30 @@ impl AudioRecordingPlan {
                     channels: track.layout.channel_count(),
                     bitrate_kbps: route.encoding.bitrate_kbps,
                 },
-                frame_samples: AAC_FRAME_SAMPLES,
+                frame_samples,
             });
         }
-        Ok(Self::new(backend, tracks))
+        Ok(Self {
+            lossless_backends,
+            ..Self::new(backend, tracks)
+        })
     }
 
     /// Add the mix the routing streams (ADR-0075) and return its index:
-    /// a recorded track is streamed as it is, a bus or a track that is
-    /// not recorded gets a track of its own after the recorded ones,
-    /// AAC at [`STREAM_BITRATE_KBPS`]. Without a streaming mix, or when
-    /// it has more than two channels or there is no room for it, the
-    /// default track is streamed; `None` when none of them is mono or
-    /// stereo.
+    /// a track recorded in AAC is streamed as it is, a bus, a track that
+    /// is not recorded or one recorded in FLAC or PCM gets a track of its
+    /// own after the recorded ones, AAC at [`STREAM_BITRATE_KBPS`].
+    /// Without a streaming mix, or when it has more than two channels or
+    /// there is no room for it, the default track is streamed, through a
+    /// track of its own too when it is lossless; `None` when none of them
+    /// is mono or stereo.
     pub fn add_stream(&mut self, routing: &ValidatedRouting) -> Option<usize> {
         let document = routing.document();
-        let recorded = |tap: TapId| self.tracks.iter().position(|track| track.tap == tap);
+        let recorded = |tap: TapId| {
+            self.tracks
+                .iter()
+                .position(|track| track.tap == tap && track.encoder.codec == AudioCodec::Aac)
+        };
         let extra = match document.routes.streaming {
             Some(MixRef::Track(id)) => match recorded(TapId::Track(id)) {
                 Some(index) => return self.stereo(index),
@@ -180,34 +232,62 @@ impl AudioRecordingPlan {
                 .map(|bus| (TapId::Bus(id), bus.name.clone(), bus.layout)),
             None => None,
         };
-        let room = self.tracks.len() < MAX_RECORDED_AUDIO_TRACKS;
-        if let Some((tap, name, layout)) = extra.filter(|_| room) {
-            let channels = layout.channel_count();
-            if (1..=2).contains(&channels) {
-                self.tracks.push(AudioTrackPlan {
-                    tap,
-                    name,
-                    language: *b"und",
-                    default: false,
-                    encoder: AudioEncoderConfig {
-                        codec: AudioCodec::Aac,
-                        sample_rate: ENGINE_SAMPLE_RATE,
-                        channels,
-                        bitrate_kbps: STREAM_BITRATE_KBPS,
-                    },
-                    frame_samples: AAC_FRAME_SAMPLES,
-                });
-                return Some(self.tracks.len() - 1);
+        if let Some((tap, name, layout)) = extra {
+            if let Some(index) = self.push_stream(tap, name, layout.channel_count()) {
+                return Some(index);
             }
         }
         let default = self.tracks.iter().position(|track| track.default)?;
+        if self.tracks[default].encoder.codec != AudioCodec::Aac {
+            let track = &self.tracks[default];
+            let (tap, name, channels) = (track.tap, track.name.clone(), track.encoder.channels);
+            return self.push_stream(tap, name, channels);
+        }
         self.stereo(default)
     }
 
+    /// Add an AAC track of `channels` channels at [`STREAM_BITRATE_KBPS`]
+    /// that reads `tap`, for a stream. `None` when it is not mono or
+    /// stereo or the plan is full.
+    fn push_stream(&mut self, tap: TapId, name: String, channels: u8) -> Option<usize> {
+        if !(1..=2).contains(&channels) || self.tracks.len() >= MAX_RECORDED_AUDIO_TRACKS {
+            return None;
+        }
+        self.tracks.push(AudioTrackPlan {
+            tap,
+            name,
+            language: *b"und",
+            default: false,
+            encoder: AudioEncoderConfig {
+                codec: AudioCodec::Aac,
+                sample_rate: ENGINE_SAMPLE_RATE,
+                channels,
+                bitrate_kbps: STREAM_BITRATE_KBPS,
+            },
+            frame_samples: AAC_FRAME_SAMPLES,
+        });
+        Some(self.tracks.len() - 1)
+    }
+
+    /// The backend that encodes `track`: for a FLAC or PCM track the
+    /// one of its tap ([`lossless_backends`](Self::lossless_backends)),
+    /// otherwise the plan's.
+    #[must_use]
+    pub fn backend_of(&self, track: &AudioTrackPlan) -> &BackendId {
+        if track.encoder.codec != AudioCodec::Aac {
+            if let Some((_, backend)) = self
+                .lossless_backends
+                .iter()
+                .find(|(tap, _)| *tap == track.tap)
+            {
+                return backend;
+            }
+        }
+        &self.backend
+    }
+
     fn stereo(&self, index: usize) -> Option<usize> {
-        (1..=2)
-            .contains(&self.tracks[index].encoder.channels)
-            .then_some(index)
+        self.tracks[index].streamable().then_some(index)
     }
 
     /// Check the plan's own consistency and, for AAC tracks, that the
@@ -632,6 +712,7 @@ impl OpenedAudio {
             end_grace: audio.plan.end_grace,
         };
         for (index, track) in audio.plan.tracks.iter().enumerate() {
+            let backend = audio.plan.backend_of(track).clone();
             let stream = audio
                 .engine
                 .open_tap(track.tap, audio.plan.tap)
@@ -652,7 +733,7 @@ impl OpenedAudio {
             let (input, frames) = crossbeam_channel::bounded(audio.plan.encoder_queue_blocks);
             let key = AudioStreamKey::new(
                 format!("{owner}-track-{}", index + 1),
-                audio.plan.backend.clone(),
+                backend,
                 &track.encoder,
             );
             let subscription = audio

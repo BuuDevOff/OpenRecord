@@ -18,7 +18,7 @@
 use std::fmt;
 
 use openrecord_domain::audio_routing::limits::MAX_TRACKS;
-use openrecord_domain::audio_routing::{AudioCodecChoice, RoutingDocument};
+use openrecord_domain::audio_routing::RoutingDocument;
 use openrecord_domain::canvas::{CanvasMode, CanvasSet};
 use openrecord_domain::ids::{AudioTrackId, CanvasId};
 
@@ -26,7 +26,7 @@ use crate::ports::audio_engine::TapId;
 use crate::ports::encoding::AudioCodec;
 use crate::ports::muxing::{check_codecs, Codec, Incompatibility};
 use crate::ports::recorder::RecordingContainer;
-use crate::services::recording_audio::AudioRecordingPlan;
+use crate::services::recording_audio::{port_codec, AudioRecordingPlan};
 
 /// Which canvases a recording records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -257,8 +257,9 @@ pub fn default_canvases(set: &CanvasSet) -> Vec<RecordedCanvas> {
 }
 
 /// The codecs of the tracks of `document` that `tracks` keeps, in file
-/// order. A codec this layer has no encoder for is left out: a start
-/// refuses such a routing before any container is asked.
+/// order: AAC, FLAC or PCM ([`port_codec`]). A codec this layer does not
+/// know is left out: a start refuses such a routing before any container
+/// is asked.
 #[must_use]
 pub fn kept_codecs(document: &RoutingDocument, tracks: &RecordedTracks) -> Vec<AudioCodec> {
     document
@@ -266,11 +267,7 @@ pub fn kept_codecs(document: &RoutingDocument, tracks: &RecordedTracks) -> Vec<A
         .recording
         .iter()
         .filter(|route| tracks.keeps(route.track))
-        .filter_map(|route| match route.encoding.codec {
-            AudioCodecChoice::AacLc => Some(AudioCodec::Aac),
-            // No encoder for it: the start refuses the routing anyway.
-            _ => None,
-        })
+        .filter_map(|route| port_codec(route.encoding.codec))
         .collect()
 }
 

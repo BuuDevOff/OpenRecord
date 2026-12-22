@@ -100,8 +100,9 @@ impl StreamAudio {
     }
 }
 
-/// The plan track that reads `tap`, added as a streamed track when no
-/// track reads it yet. `None` when the mix is not mono or stereo or the
+/// The AAC plan track that reads `tap`, added as a streamed track when
+/// no AAC track reads it yet (a track recorded in FLAC or PCM is never
+/// streamed, ADR-0226). `None` when the mix is not mono or stereo or the
 /// plan is full.
 fn track_for(
     plan: &mut AudioRecordingPlan,
@@ -109,10 +110,12 @@ fn track_for(
     name: String,
     layout: ChannelLayout,
 ) -> Option<usize> {
-    if let Some(index) = plan.tracks.iter().position(|track| track.tap == tap) {
-        return (1..=2)
-            .contains(&plan.tracks[index].encoder.channels)
-            .then_some(index);
+    if let Some(index) = plan
+        .tracks
+        .iter()
+        .position(|track| track.tap == tap && track.encoder.codec == AudioCodec::Aac)
+    {
+        return plan.tracks[index].streamable().then_some(index);
     }
     let channels = layout.channel_count();
     if !(1..=2).contains(&channels) || plan.tracks.len() >= MAX_RECORDED_AUDIO_TRACKS {

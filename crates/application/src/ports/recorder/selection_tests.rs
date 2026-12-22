@@ -225,3 +225,65 @@ fn the_container_is_checked_against_the_chosen_tracks_only() {
     )
     .is_ok());
 }
+
+#[test]
+fn lossless_tracks_record_in_matroska_only_and_are_refused_by_name_elsewhere() {
+    use openrecord_domain::audio_routing::{AudioCodecChoice, TrackEncoding};
+    let mut document = default_document();
+    let ids = recorded_ids(&document);
+    for (index, codec) in [AudioCodecChoice::Flac24, AudioCodecChoice::PcmF32]
+        .into_iter()
+        .enumerate()
+    {
+        let layout = document.track(ids[index]).unwrap().layout;
+        document.routes.recording[index].encoding = TrackEncoding {
+            codec,
+            bitrate_kbps: codec.default_bitrate_kbps(layout).unwrap(),
+        };
+    }
+    assert_eq!(
+        kept_codecs(&document, &RecordedTracks::only([ids[0], ids[1]])),
+        [AudioCodec::Flac, AudioCodec::Pcm]
+    );
+    assert!(check_tracks(
+        RecordingContainer::Matroska,
+        &document,
+        &RecordedTracks::All
+    )
+    .is_ok());
+    for (container, codec, start) in [
+        (
+            RecordingContainer::FragmentedMp4,
+            AudioCodec::Flac,
+            "MP4 does not take FLAC sound",
+        ),
+        (
+            RecordingContainer::WebM,
+            AudioCodec::Flac,
+            "WebM does not take FLAC sound",
+        ),
+    ] {
+        let problem = check_tracks(container, &document, &RecordedTracks::All).unwrap_err();
+        let SelectionProblem::Container(refused) = &problem else {
+            panic!("{problem:?}");
+        };
+        assert_eq!(refused.codec, Codec::Audio(codec));
+        let sentence = problem.to_string();
+        println!("{sentence}");
+        assert!(sentence.starts_with(start), "{sentence}");
+        assert!(sentence.contains("MKV"), "{sentence}");
+    }
+    // Only the PCM track kept: MP4 names PCM.
+    let problem = check_tracks(
+        RecordingContainer::FragmentedMp4,
+        &document,
+        &RecordedTracks::only([ids[1]]),
+    )
+    .unwrap_err();
+    assert!(
+        problem
+            .to_string()
+            .starts_with("MP4 does not take PCM sound"),
+        "{problem}"
+    );
+}
