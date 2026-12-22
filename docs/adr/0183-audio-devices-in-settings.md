@@ -37,6 +37,14 @@ A buffer size set here is a setting; applying it to a running stream is
 the adapter's business, as is reading the report from the running
 engine.
 
+The latency is `monitor_path_latencies` (ADR-0113), what is heard on the
+monitor now; the latency compensation planner of ADR-0156 aligns paths
+and says nothing about the monitor. The refusals are the guard's
+`MutedMonitorFeed`s: per-source monitor sends (ADR-0154) are ordinary
+connections into the Monitor bus that the guard mutes like any other,
+and the modes refused from the document alone are refused in the
+mixer when they are chosen, so the report needs no other kind.
+
 ### 2. Present, reconnecting, gone
 
 The engine says only that a source is reconnecting. Whether its device
@@ -70,8 +78,10 @@ refused and one naming the sources that shared a mixed bus with it.
 
 The report is read when the page is drawn and again every second while
 the Audio page stays shown, so a device that goes and comes back is
-seen; the poll stops on the next tick once another page is shown, and
-the view is notified only when the report changed.
+seen. Choosing another page or hiding the Settings tab stops the poll
+before its next read (a poll carries a number that `stop` moves on);
+the next draw of the page starts it again. The view is notified only
+when the report changed.
 
 The panel's words are English literals in a file outside the catalog's
 coverage until the localization lane moves them onto keys (ADR-0118).
@@ -96,8 +106,9 @@ coverage until the localization lane moves them onto keys (ADR-0118).
   every line, and the page in a headless GPUI window over a fake: the
   report shown, a size chosen with the keyboard and read back, a
   refused size said with the reason, a device gone, reconnecting and
-  back seen by the poll, the poll stopped on another page and started
-  again, and the panel without devices.
+  back seen by the poll, the poll stopped on another page and when the
+  tab is hidden and started again when drawn, and the panel without
+  devices. The tests read the view's state, not the drawn text.
 - Not looked at on screen; no real device opened.
 
 ## Alternatives considered
