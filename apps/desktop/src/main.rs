@@ -35,7 +35,9 @@
 //!   failed destination can be retried alone. Before a start the upload is
 //!   checked against the upload the user entered, and Go Live sends to the
 //!   user's relay instead when one is on (ADR-0179); both are kept in
-//!   `upload.json` beside the saved destination list.
+//!   `upload.json` beside the saved destination list. Each destination's
+//!   stream profile is checked against the video encoders of this
+//!   computer, probed at startup on a thread of its own (ADR-0178).
 //! - Wrap the Record launcher with the automatic remux, which copies each
 //!   recording that stopped cleanly into classic MP4 when the preferences
 //!   ask for it (ADR-0122). At exit no remux starts from the exit's own
@@ -148,6 +150,9 @@ fn main() {
         (services, None)
     };
     let services = services.with_destination_service();
+    // Stream profiles are checked against this computer's encoders once
+    // a thread of its own has probed them (ADR-0178).
+    recording::hand_encoders(Arc::clone(&services.destination_service));
     let services = with_persistent_preferences(services);
     let services = with_persistent_workspace(services);
     let services = with_persistent_scenes(services);

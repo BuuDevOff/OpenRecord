@@ -27,6 +27,10 @@
 //! application watches it (ADR-0180), and [`stop_camera_on_exit`] stops
 //! it, with its feed, when the window closes.
 //!
+//! [`hand_encoders`] tells the destination service which video encoders
+//! this computer has, so stream profiles are checked against them
+//! (ADR-0178).
+//!
 //! [`recordings_folder`] builds the one recordings folder the recorder,
 //! the Recording page of Settings and the startup recovery scanner share
 //! (the rule is the application's `RecordingsFolderService`). Nothing here
@@ -281,6 +285,78 @@ pub fn fed_camera(
     _clock: Arc<dyn MediaClock>,
 ) -> Arc<dyn VirtualCameraPort> {
     camera
+}
+
+/// Hand `destinations` the video encoders of this computer (ADR-0178), on
+/// a thread of its own so the window never waits for the probe: NVENC on
+/// the first NVIDIA adapter when it offers it, and the software AV1
+/// encoder. Until then, and when the probe fails, profiles are checked
+/// against the catalog and the canvas set only.
+#[cfg(windows)]
+pub fn hand_encoders(
+    destinations: Arc<openrecord_application::services::destinations::DestinationService>,
+) {
+    let spawned = std::thread::Builder::new()
+        .name("openrecord-encoder-probe".to_owned())
+        .spawn(move || hand_over_encoders(&destinations, &windows_encoders()));
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "the encoders were not probed; stream profiles are not checked against them");
+    }
+}
+
+/// No encoder of this system is known yet: profiles are checked against
+/// the catalog and the canvas set only.
+#[cfg(not(windows))]
+pub fn hand_encoders(
+    _destinations: Arc<openrecord_application::services::destinations::DestinationService>,
+) {
+}
+
+/// The video encoder ports of this computer: NVENC on the first NVIDIA
+/// adapter, when there is one, and the software AV1 encoder.
+#[cfg(windows)]
+fn windows_encoders() -> Vec<Box<dyn openrecord_application::ports::encoding::EncodingPort>> {
+    use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
+    let mut ports: Vec<Box<dyn openrecord_application::ports::encoding::EncodingPort>> = Vec::new();
+    match D3d11Device::create(AdapterPreference::Vendor(NVIDIA_VENDOR_ID)) {
+        Ok(device) => ports.push(Box::new(openrecord_nvenc::NvencBackend::new(device))),
+        Err(error) => tracing::info!(%error, "no NVIDIA device: NVENC is not offered for streams"),
+    }
+    ports.push(Box::new(openrecord_encoding::Rav1eBackend));
+    ports
+}
+
+/// Give `destinations` what `ports` describe. A port that cannot say, or
+/// ports that describe nothing, hand nothing: an empty list would refuse
+/// every profile. Returns how many encoders were handed over.
+#[cfg(windows)]
+fn hand_over_encoders(
+    destinations: &openrecord_application::services::destinations::DestinationService,
+    ports: &[Box<dyn openrecord_application::ports::encoding::EncodingPort>],
+) -> usize {
+    let mut encoders = Vec::new();
+    for port in ports {
+        match futures::executor::block_on(port.describe_backends()) {
+            Ok(found) => encoders.extend(found),
+            Err(error) => {
+                tracing::warn!(%error, "an encoder could not be described; stream profiles are not checked against the encoders");
+                return 0;
+            }
+        }
+    }
+    if encoders.is_empty() {
+        tracing::warn!(
+            "no video encoder found; stream profiles are not checked against the encoders"
+        );
+        return 0;
+    }
+    let count = encoders.len();
+    tracing::info!(
+        count,
+        "stream profiles are checked against this computer's encoders"
+    );
+    destinations.set_encoders(encoders);
+    count
 }
 
 /// Stop the virtual camera still running after the window closed, with
@@ -1156,5 +1232,89 @@ mod tests {
         assert!(stop_camera_on_exit(fed.as_ref()));
         assert_eq!(camera.status(), VirtualCameraStatus::Ready);
         assert!(!stop_camera_on_exit(fed.as_ref()));
+    }
+
+    /// An encoder port that cannot say what it has.
+    #[cfg(windows)]
+    struct Unanswering;
+
+    #[cfg(windows)]
+    #[async_trait::async_trait]
+    impl openrecord_application::ports::encoding::EncodingPort for Unanswering {
+        async fn describe_backends(
+            &self,
+        ) -> Result<
+            Vec<openrecord_application::ports::encoding::BackendDescriptor>,
+            openrecord_application::ApplicationError,
+        > {
+            Err(openrecord_application::ApplicationError::NotImplemented(
+                "describe",
+            ))
+        }
+
+        async fn open_video_encoder(
+            &self,
+            _backend: &openrecord_application::ports::encoding::BackendId,
+            _config: openrecord_application::ports::encoding::VideoEncoderConfig,
+        ) -> Result<
+            Box<dyn openrecord_application::ports::encoding::VideoEncoder + Send>,
+            openrecord_application::ports::encoding::EncoderError,
+        > {
+            Err(
+                openrecord_application::ports::encoding::EncoderError::UnsupportedConfig(
+                    "none".into(),
+                ),
+            )
+        }
+
+        async fn open_audio_encoder(
+            &self,
+            _backend: &openrecord_application::ports::encoding::BackendId,
+            _config: openrecord_application::ports::encoding::AudioEncoderConfig,
+        ) -> Result<
+            Box<dyn openrecord_application::ports::encoding::AudioEncoder + Send>,
+            openrecord_application::ports::encoding::EncoderError,
+        > {
+            Err(
+                openrecord_application::ports::encoding::EncoderError::UnsupportedConfig(
+                    "none".into(),
+                ),
+            )
+        }
+    }
+
+    #[cfg(windows)]
+    fn destination_service() -> openrecord_application::services::destinations::DestinationService {
+        openrecord_application::services::destinations::DestinationService::new(
+            Arc::new(openrecord_application::in_memory::InMemoryDestinationRepository::default()),
+            Arc::new(openrecord_application::in_memory::InMemoryCredentialStore::default()),
+        )
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_encoders_described_are_handed_to_the_destinations_and_a_failed_probe_hands_none() {
+        use openrecord_application::ports::encoding::{EncodingPort, VideoCodec};
+        // The software encoder, as on a computer without NVENC.
+        let destinations = destination_service();
+        let ports: Vec<Box<dyn EncodingPort>> = vec![Box::new(openrecord_encoding::Rav1eBackend)];
+        assert_eq!(hand_over_encoders(&destinations, &ports), 1);
+        let handed = destinations
+            .encoders()
+            .expect("the encoders were handed over");
+        assert_eq!(handed.len(), 1);
+        assert!(handed[0].supports_video_codec(VideoCodec::Av1));
+        // One port that cannot say: nothing is handed, rather than a
+        // list that would refuse every profile.
+        let destinations = destination_service();
+        let ports: Vec<Box<dyn EncodingPort>> = vec![
+            Box::new(openrecord_encoding::Rav1eBackend),
+            Box::new(Unanswering),
+        ];
+        assert_eq!(hand_over_encoders(&destinations, &ports), 0);
+        assert!(destinations.encoders().is_none(), "nothing was handed");
+        // No port at all: nothing either.
+        assert_eq!(hand_over_encoders(&destinations, &[]), 0);
+        assert!(destinations.encoders().is_none(), "nothing was handed");
     }
 }
