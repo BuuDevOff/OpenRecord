@@ -147,7 +147,33 @@ When `ci` passes on that commit, the workflow builds the Windows, Linux and
 macOS programs, packs them with the license files and checksums, and
 publishes `v<version>` with the changelog section as its notes. A `0.x`
 version is a pre-release. Do not call a release alpha, beta or stable
-before its `TASK.md` section 16 gate passes.
+before its gate in
+[`docs/progress/release-review.md`](docs/progress/release-review.md#release-gates-and-the-shortest-path-to-each)
+passes.
+
+**Which number to raise.** Versions follow
+[Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). What a
+version promises is what a user or a plugin author has: the settings and
+recording files, the plugin protocol, and the command line. No crate is
+published, so no Rust interface is promised.
+
+| Change | `0.x` | From `1.0.0` |
+|---|---|---|
+| Something above stops working, or an older file is no longer read | `0.(x+1).0` | the major number |
+| A feature; a new file format version that still reads the older ones | `0.(x+1).0` | the minor number |
+| Fixes only | `0.x.(y+1)` | the patch number |
+| A build for testers before a version | `-alpha.1`, `-beta.1`, `-rc.1` after it | the same |
+
+The tag is `v<version>`; the workflow makes it, nobody pushes one by hand,
+and a published tag never moves.
+
+**What each release carries:** the changelog section, `SHA256SUMS.txt`, a
+bill of materials per platform (CycloneDX, ADR-0325), the third-party
+notices in every package, and an attestation that the files were built by
+this repository's workflow from the tagged commit, checked with
+`gh attestation verify <file> --repo BuuDevOff/OpenRecord`. The Windows
+files are code-signed once the repository holds a certificate (ADR-0325);
+the release notes say whether they are.
 
 To check the build and the archives without publishing, run the workflow
 by hand (Actions > release > Run workflow); the files are kept as the

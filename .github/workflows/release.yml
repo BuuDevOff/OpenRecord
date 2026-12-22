@@ -517,12 +517,28 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # For the attestation: an identity for this run, and where it is kept.
+      id-token: write
+      attestations: write
     steps:
       - name: Download the archives
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: OpenRecord-${{ needs.plan.outputs.label }}
           path: release
+
+      # Only complete files, under the names the update check looks for.
+      - name: Check the files
+        run: cd release/dist && sha256sum --check --strict SHA256SUMS.txt
+
+      # A signed statement that this workflow built these files from this
+      # commit. It needs no certificate of ours, and it is not a code
+      # signature: Windows and macOS do not read it. Checked with
+      # `gh attestation verify <file> --repo BuuDevOff/OpenRecord`.
+      - name: Attest where the files come from
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: release/dist/SHA256SUMS.txt
 
       - name: Create the release
         env:
@@ -533,8 +549,6 @@ jobs:
           PRERELEASE: ${{ needs.plan.outputs.prerelease }}
         run: |
           set -euo pipefail
-          # Only complete files, under the names the update check looks for.
-          (cd release/dist && sha256sum --check --strict SHA256SUMS.txt)
           # A draft left by a failed run is replaced; a published release
           # is never touched.
           if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then

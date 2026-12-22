@@ -182,6 +182,9 @@ AppImage also holds the license of the AppImage runtime.
 - This is a pre-alpha build: settings files and interfaces can still change.
   Do not rely on it for recordings you cannot afford to lose.
 {signatures}
+- Every file above carries an attestation that this repository's workflow
+  built it from the tagged commit:
+  `gh attestation verify <file> --repo BuuDevOff/OpenRecord`.
 - The license is a draft (`LICENSE`): source available, not open source.
 """
 
