@@ -9,8 +9,10 @@
 //!   settings, decoding timestamps and status codes.
 //! - The driver interface (loaded from `nvEncodeAPI64.dll` at run time)
 //!   is Windows-only: [`library`], the FFI declarations, the session, the
-//!   encoder and the backend. Only the loader, the FFI, the session and
-//!   the encoder may use `unsafe`, and every block states why it is sound.
+//!   encoder, the backend and the driver probe of the capability report
+//!   ([`NvencDriverProbe`], ADR-0167). Only the loader, the FFI, the
+//!   session and the encoder may use `unsafe`, and every block states why
+//!   it is sound.
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
@@ -25,6 +27,8 @@ pub mod error;
 #[cfg(windows)]
 pub mod library;
 #[cfg(windows)]
+mod presence;
+#[cfg(windows)]
 mod session;
 #[cfg(windows)]
 mod sys;
@@ -34,6 +38,8 @@ pub mod timing;
 pub use backend::{descriptor, probe, CodecProbe, NvencBackend, PresetSummary, Probe};
 #[cfg(windows)]
 pub use encoder::NvencEncoder;
+#[cfg(windows)]
+pub use presence::NvencDriverProbe;
 
 /// Identifier of this backend.
 pub const NVENC_BACKEND_ID: &str = "hardware.nvenc";

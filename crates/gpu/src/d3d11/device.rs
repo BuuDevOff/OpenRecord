@@ -114,6 +114,59 @@ pub fn enumerate_adapters() -> Result<Vec<AdapterInfo>, GpuError> {
         .collect()
 }
 
+/// The feature levels a device is created at, best first.
+const DEVICE_LEVELS: [D3D_FEATURE_LEVEL; 2] = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
+
+/// The adapter and driver type `preference` names.
+fn adapter_and_driver(
+    preference: AdapterPreference,
+) -> Result<(Option<IDXGIAdapter>, D3D_DRIVER_TYPE), GpuError> {
+    Ok(match preference {
+        AdapterPreference::Default => (None, D3D_DRIVER_TYPE_HARDWARE),
+        AdapterPreference::Warp => (None, D3D_DRIVER_TYPE_WARP),
+        // An explicit adapter requires D3D_DRIVER_TYPE_UNKNOWN; HARDWARE
+        // fails with E_INVALIDARG (D3D11CreateDevice remarks).
+        AdapterPreference::Vendor(vendor) => {
+            (Some(find_vendor_adapter(vendor)?), D3D_DRIVER_TYPE_UNKNOWN)
+        }
+    })
+}
+
+/// The `(major, minor)` feature level a [`D3d11Device::create`] on
+/// `preference` would get, found without creating the device: with no
+/// device out-parameter `D3D11CreateDevice` only reports the level
+/// (ADR-0167). An error means `create` would fail too.
+pub fn probe_feature_level(preference: AdapterPreference) -> Result<(u32, u32), GpuError> {
+    let (adapter, driver) = adapter_and_driver(preference)?;
+    let levels = DEVICE_LEVELS;
+    let mut feature_level = D3D_FEATURE_LEVEL::default();
+    // SAFETY: the only out-parameter is a local that outlives the call;
+    // `levels` is a valid array; without device and context out-parameters
+    // nothing is created. The adapter, when given, is a live DXGI adapter
+    // and the driver type is UNKNOWN as required.
+    unsafe {
+        D3D11CreateDevice(
+            adapter.as_ref(),
+            driver,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            Some(&levels),
+            D3D11_SDK_VERSION,
+            None,
+            Some(&raw mut feature_level),
+            None,
+        )
+    }
+    .map_err(|e| api("D3D11CreateDevice", &e))?;
+    Ok(split_level(feature_level))
+}
+
+/// `(major, minor)` of a Direct3D feature level.
+fn split_level(level: D3D_FEATURE_LEVEL) -> (u32, u32) {
+    let level = level.0.cast_unsigned();
+    ((level >> 12) & 0xF, (level >> 8) & 0xF)
+}
+
 fn dxgi_adapters() -> Result<Vec<IDXGIAdapter1>, GpuError> {
     // SAFETY: CreateDXGIFactory1 has no preconditions.
     let factory: IDXGIFactory1 =
@@ -170,16 +223,8 @@ impl D3d11Device {
     /// The device supports BGRA (WGC needs it), runs at feature level 11_1
     /// or 11_0, and has multithread protection on.
     pub fn create(preference: AdapterPreference) -> Result<Arc<Self>, GpuError> {
-        let (adapter, driver): (Option<IDXGIAdapter>, D3D_DRIVER_TYPE) = match preference {
-            AdapterPreference::Default => (None, D3D_DRIVER_TYPE_HARDWARE),
-            AdapterPreference::Warp => (None, D3D_DRIVER_TYPE_WARP),
-            // An explicit adapter requires D3D_DRIVER_TYPE_UNKNOWN; HARDWARE
-            // fails with E_INVALIDARG (D3D11CreateDevice remarks).
-            AdapterPreference::Vendor(vendor) => {
-                (Some(find_vendor_adapter(vendor)?), D3D_DRIVER_TYPE_UNKNOWN)
-            }
-        };
-        let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
+        let (adapter, driver) = adapter_and_driver(preference)?;
+        let levels = DEVICE_LEVELS;
         let mut device = None;
         let mut context = None;
         let mut feature_level = D3D_FEATURE_LEVEL::default();
@@ -251,8 +296,7 @@ impl D3d11Device {
     /// `(major, minor)` feature level, `(11, 1)` or `(11, 0)`.
     #[must_use]
     pub fn feature_level(&self) -> (u32, u32) {
-        let level = self.feature_level.0.cast_unsigned();
-        ((level >> 12) & 0xF, (level >> 8) & 0xF)
+        split_level(self.feature_level)
     }
 
     /// Copies, uploads and readbacks this device has run so far through
@@ -421,4 +465,24 @@ pub(crate) fn api(call: &'static str, error: &windows::core::Error) -> GpuError 
 
 fn missing(what: &str) -> GpuError {
     GpuError::Invalid(format!("{what} was not returned"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn feature_levels_split_into_major_and_minor() {
+        assert_eq!(split_level(D3D_FEATURE_LEVEL_11_1), (11, 1));
+        assert_eq!(split_level(D3D_FEATURE_LEVEL_11_0), (11, 0));
+    }
+
+    /// WARP only: the probe must never open the hardware adapter in tests.
+    #[test]
+    fn probing_warp_reports_the_level_a_warp_device_gets() {
+        let probed = probe_feature_level(AdapterPreference::Warp).expect("WARP ships with Windows");
+        let device = D3d11Device::create(AdapterPreference::Warp).expect("WARP device");
+        assert_eq!(probed, device.feature_level());
+        assert!(probed >= (11, 0), "{probed:?}");
+    }
 }

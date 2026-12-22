@@ -29,6 +29,7 @@
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
+mod capabilities;
 mod d3d;
 mod displays;
 pub mod duplication;
@@ -65,6 +66,7 @@ use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerforma
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
+pub use capabilities::WindowsCaptureCapabilities;
 pub use session::{TimingSummary, WgcCaptureSession, WgcStats};
 
 use crate::region::RegionTracker;
