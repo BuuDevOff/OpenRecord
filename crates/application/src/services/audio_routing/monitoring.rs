@@ -1,7 +1,8 @@
 //! Per-input monitoring (ADR-0154): the mode of each input, set as one
-//! undoable edit.
+//! undoable edit, and the monitoring buses that feed an output which
+//! leaves the program (ADR-0136).
 
-use openrecord_domain::audio_routing::{InputId, MonitorMode};
+use openrecord_domain::audio_routing::{separation_issues, InputId, MonitorMode, RoutingIssue};
 
 use super::{AudioRoutingError, AudioRoutingService, EditOutcome};
 
@@ -37,12 +38,26 @@ impl AudioRoutingService {
             None => Ok(outcome),
         }
     }
+
+    /// Every monitoring bus of the applied routing that feeds an output
+    /// other than monitoring (a recorded track, the streaming mix, the
+    /// VOD track or a destination), as
+    /// [`RoutingIssue::MonitorFeedsOutput`], in the order of the outputs
+    /// ([`separation_issues`], TASK.md 6.1i, ADR-0136). Such a routing is
+    /// valid, so it loads and runs, but solo and the monitor's fader
+    /// would change what leaves the program; the plan therefore sends no
+    /// monitored-only input into that bus (ADR-0154). An editor shows
+    /// these next to the bus. Empty when monitoring stays apart.
+    #[must_use]
+    pub fn separation_issues(&self) -> Vec<RoutingIssue> {
+        separation_issues(&self.document())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use openrecord_domain::audio_routing::{
-        BusKind, InputKind, MonitorError, MonitorFeedback, NodeRef,
+        BusKind, ChannelLayout, InputKind, MonitorError, MonitorFeedback, NodeRef, Output, TapPoint,
     };
 
     use super::super::tests::rig;
@@ -130,5 +145,52 @@ mod tests {
             service.set_input_monitoring(unknown, MonitorMode::MonitorOnly),
             Err(AudioRoutingError::Monitor(MonitorError::UnknownInput(id))) if id == unknown
         ));
+    }
+
+    #[test]
+    fn a_monitoring_bus_feeding_a_recorded_track_is_reported_apart_from_validation() {
+        let rig = rig();
+        let service = &rig.service;
+        assert_eq!(service.separation_issues(), Vec::<RoutingIssue>::new());
+
+        let add =
+            service
+                .draft()
+                .add_bus_command("Monitor", BusKind::Monitor, ChannelLayout::Stereo);
+        service.edit(&add).unwrap();
+        let monitor = service.document().buses.last().unwrap().id;
+        let third = service.document().tracks[2].id;
+        // Monitoring that feeds nothing else is apart.
+        assert_eq!(service.separation_issues(), Vec::<RoutingIssue>::new());
+
+        // Connected into a recorded track, the bus is reported, and the
+        // edit still applies: the routing is valid.
+        let plans = rig.engine.count();
+        let leak = service.draft().connect_command(
+            NodeRef::Bus(monitor),
+            NodeRef::Track(third),
+            TapPoint::PostFader,
+        );
+        assert_eq!(service.edit(&leak).unwrap(), EditOutcome::Applied);
+        assert_eq!(service.issues(), Vec::<RoutingIssue>::new());
+        assert_eq!(rig.engine.count(), plans + 1);
+        let issues = service.separation_issues();
+        assert_eq!(
+            issues,
+            vec![RoutingIssue::MonitorFeedsOutput {
+                bus: monitor,
+                output: Output::Recording(third),
+            }]
+        );
+        let message = issues[0].to_string();
+        assert!(message.contains("monitoring bus"), "{message}");
+        assert!(
+            message.contains(&format!("recorded track {}", third.get())),
+            "{message}"
+        );
+
+        // Undone, monitoring is apart again.
+        service.undo().unwrap();
+        assert_eq!(service.separation_issues(), Vec::<RoutingIssue>::new());
     }
 }
