@@ -75,6 +75,10 @@ impl ScenesRail {
             .flex_1()
             .min_h(px(0.0))
             .child(header);
+        #[cfg(test)]
+        {
+            panel = panel.debug_selector(|| "sources-panel".to_owned());
+        }
         if let Some((Pane::Sources, notice)) = &self.notice {
             panel = panel.child(super::widgets::error_line(notice.clone(), palette));
         }
@@ -223,6 +227,10 @@ impl ScenesRail {
             .rounded(px(radius::MD))
             .border_1()
             .border_color(gpui::transparent_black());
+        #[cfg(test)]
+        {
+            base = base.debug_selector(move || format!("source-row-{raw}"));
+        }
         if let RowKind::Group { expanded, .. } = row.kind {
             base = base
                 .aria_expanded(expanded)

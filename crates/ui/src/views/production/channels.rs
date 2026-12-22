@@ -445,6 +445,10 @@ pub(super) fn render(
         .children(view.light.overlay(palette))
         .min_h(px(0.0))
         .child(header);
+    #[cfg(test)]
+    {
+        panel = panel.debug_selector(|| "channels-panel".to_owned());
+    }
     panel = if shares_rail {
         panel
             .flex_shrink(1.0)
@@ -574,6 +578,11 @@ fn channel_row(
                 .map(|(retry, focus)| retry_button(row.id, retry, focus, palette, window, cx)),
         )
         .child(switch(row, palette, cx));
+    #[cfg(test)]
+    let base = {
+        let id = row.id.get();
+        base.debug_selector(move || format!("channel-row-{id}"))
+    };
     let base = if row.enabled {
         base.bg(palette.raised)
     } else {

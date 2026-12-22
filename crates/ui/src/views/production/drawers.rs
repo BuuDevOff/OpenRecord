@@ -22,6 +22,7 @@ pub(super) fn chat(
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     glass_panel(palette)
+        .debug_selector(|| "chat-drawer".to_owned())
         .children(view.light.overlay(palette))
         .flex_1()
         .min_h(px(0.0))
@@ -86,6 +87,7 @@ pub(super) fn performance(
         ));
 
     glass_panel(palette)
+        .debug_selector(|| "performance-drawer".to_owned())
         .children(view.light.overlay(palette))
         .flex_1()
         .min_h(px(0.0))
