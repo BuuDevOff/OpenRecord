@@ -2535,6 +2535,8 @@ keys! {
     ShellTabs = "window.tabs",
     /// The appearance settings could not be saved: `{error}`.
     ShellAppearanceNotSaved = "window.appearance_not_saved",
+    /// The Production tab's layout could not be saved: `{reason}`.
+    WorkspaceNotSaved = "production.workspace.not_saved",
     /// The Output page's video encoder section title (ADR-0245).
     OutputEncoderSection = "settings.output.encoder.section",
     /// Said when the build does not say which encoder records.

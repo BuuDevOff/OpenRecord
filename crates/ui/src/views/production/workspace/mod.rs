@@ -6,7 +6,8 @@
 //! to the room the window gives each time the tab is drawn, so a narrow
 //! window never changes what is saved. Every change is saved once the
 //! layout stays unchanged for [`SAVE_DELAY`], on the background executor:
-//! a drag writes the file once, after the pointer stops.
+//! a drag writes the file once, after the pointer stops. A save that
+//! fails is said in a notification, once until a save succeeds.
 
 mod buttons;
 mod menu;
@@ -37,6 +38,8 @@ use super::ProductionView;
 use crate::components::{
     splitter_drag_value, Grows, OnChange, SplitterAxis, SplitterInput, SplitterValue,
 };
+use crate::locale::{self, fill, Key};
+use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::services::UiServices;
 
 /// How long the layout must stay unchanged before it is saved.
@@ -206,6 +209,8 @@ pub(super) struct Workspace {
     saved_edits: u64,
     /// The delayed save of the latest change; a new change replaces it.
     save_task: Option<Task<()>>,
+    /// The last save failed, and the user was told.
+    save_failed: bool,
 }
 
 impl Workspace {
@@ -233,6 +238,7 @@ impl Workspace {
             edits: 0,
             saved_edits: 0,
             save_task: None,
+            save_failed: false,
         }
     }
 
@@ -466,7 +472,8 @@ impl ProductionView {
     }
 
     /// Save on this thread a change whose delayed save has not finished,
-    /// as the view goes away. A failure has nowhere left to be shown.
+    /// as the view goes away. A failure has nowhere left to be shown but
+    /// the log.
     pub(super) fn save_workspace_now(&mut self, cx: &App) {
         let workspace = &mut self.workspace;
         if workspace.saved_edits == workspace.edits {
@@ -474,7 +481,9 @@ impl ProductionView {
         }
         workspace.save_task = None;
         if let Some(services) = cx.try_global::<UiServices>() {
-            let _ = services.workspace.save(&workspace.state);
+            if let Err(error) = services.workspace.save(&workspace.state) {
+                tracing::warn!(%error, "the workspace layout was not saved");
+            }
         }
         workspace.saved_edits = workspace.edits;
     }
@@ -499,13 +508,35 @@ impl ProductionView {
                 .background_executor()
                 .spawn(async move { store.save(&state) })
                 .await;
-            if saved.is_ok() {
-                let _ = this.update(cx, |view, _| {
+            let _ = this.update(cx, |view, cx| match saved {
+                Ok(()) => {
                     let workspace = &mut view.workspace;
                     workspace.saved_edits = workspace.saved_edits.max(edit);
-                });
-            }
+                    workspace.save_failed = false;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "the workspace layout was not saved");
+                    view.say_workspace_not_saved(error.to_string(), cx);
+                }
+            });
         }));
+    }
+
+    /// Tell the user that the layout was not saved, for `reason`: once,
+    /// until a save succeeds, for every change tries again.
+    fn say_workspace_not_saved(&mut self, reason: String, cx: &mut Context<'_, Self>) {
+        if std::mem::replace(&mut self.workspace.save_failed, true) {
+            return;
+        }
+        let said = fill(
+            Key::WorkspaceNotSaved,
+            locale::language(cx),
+            &[("reason", &reason)],
+        );
+        notifications::post(
+            Notification::new(NotificationTone::Failure, said).with_details(reason),
+            cx,
+        );
     }
 }
 

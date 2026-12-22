@@ -3,6 +3,7 @@
 //! screen. Each test reads where the parts were laid out (GPUI debug
 //! bounds) and what reached the workspace store.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,13 +11,15 @@ use gpui::{
     point, px, size, AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels,
     TestAppContext, VisualTestContext, Window,
 };
+use openrecord_application::errors::ApplicationError;
 use openrecord_application::in_memory::InMemoryWorkspaceStore;
 use openrecord_application::ports::workspace::{
-    MixerDock, Motion, WorkspaceLayout, WorkspaceStore, LAYOUT_PRESETS,
+    MixerDock, Motion, WorkspaceLayout, WorkspaceState, WorkspaceStore, LAYOUT_PRESETS,
 };
 
 use super::super::ProductionView;
 use super::{Handle, SAVE_DELAY};
+use crate::native::notifications::Notifications;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 
@@ -753,6 +756,63 @@ fn a_press_outside_or_elsewhere_in_the_menu_keeps_an_accepted_name() {
     assert_eq!(saved_names(&view, &mut cx), ["Gaming", "Studio"]);
     cx.simulate_keystrokes("escape");
     assert!(!menu_open(&view, &mut cx));
+}
+
+/// A store whose saves fail while told to.
+#[derive(Default)]
+struct Refusing {
+    kept: InMemoryWorkspaceStore,
+    refuses: AtomicBool,
+}
+
+impl WorkspaceStore for Refusing {
+    fn load(&self) -> Result<WorkspaceState, ApplicationError> {
+        self.kept.load()
+    }
+
+    fn save(&self, state: &WorkspaceState) -> Result<(), ApplicationError> {
+        if self.refuses.load(Ordering::SeqCst) {
+            return Err(ApplicationError::Adapter("the disk is full".into()));
+        }
+        self.kept.save(state)
+    }
+}
+
+#[test]
+fn a_layout_that_cannot_be_saved_is_said_once_until_a_save_succeeds() {
+    let Opened { mut cx, view, .. } = open();
+    let store = Arc::new(Refusing::default());
+    let centre = cx.update(|_, cx| {
+        cx.global_mut::<UiServices>().workspace = Arc::clone(&store) as Arc<dyn WorkspaceStore>;
+        cx.new(|cx| Notifications::new(None, cx))
+    });
+    // Saves the current layout under a new name, and what was said so far.
+    let save_one = |cx: &mut VisualTestContext, refuses: bool| -> Vec<String> {
+        store.refuses.store(refuses, Ordering::SeqCst);
+        view.update(cx, |view, cx| {
+            view.workspace.save_current();
+            view.workspace_changed(cx);
+        });
+        cx.executor().advance_clock(SAVE_DELAY * 2);
+        cx.run_until_parked();
+        centre.read_with(cx, |centre, _| {
+            centre
+                .centre()
+                .all()
+                .map(|posted| posted.notification.title.to_string())
+                .collect()
+        })
+    };
+    assert_eq!(save_one(&mut cx, false), Vec::<String>::new());
+    let said = save_one(&mut cx, true);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("the disk is full"), "{said:?}");
+    // Every change fails: said already.
+    assert_eq!(save_one(&mut cx, true).len(), 1);
+    // Saved again, with all that was kept in the window; then a new failure.
+    assert_eq!(save_one(&mut cx, false).len(), 1);
+    assert_eq!(store.load().expect("the kept state").saved.len(), 4);
+    assert_eq!(save_one(&mut cx, true).len(), 2);
 }
 
 #[test]
