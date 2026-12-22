@@ -21,6 +21,7 @@ mod debug_start;
 mod destinations;
 mod hotkeys;
 mod info_pages;
+mod language;
 mod page;
 mod rail;
 mod recording;

@@ -111,6 +111,8 @@ impl Shell {
     /// A shell showing the Production tab with `settings`, in `window`.
     pub fn new(settings: ThemeSettings, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         cx.set_global(Appearance { settings });
+        // The language: the system's, read once through the services.
+        crate::locale::init(cx);
         let resize_animation = backdrop::sync(
             backdrop::native_window(window),
             &*backdrop::port(cx),

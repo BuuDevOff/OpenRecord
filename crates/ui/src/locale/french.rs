@@ -1,0 +1,242 @@
+//! The French table of the catalog. French typography: a no-break space
+//! (`\u{a0}`) before `:`, `;`, `?` and `!`, typographic apostrophes, and
+//! "Go" for gigabytes. The names of controls that are not translated yet
+//! (Record, in the transport bar) are not quoted here: the sentences say
+//! what happens instead.
+
+use super::Key;
+
+/// Every key with its French text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    (Key::CommonSave, "Enregistrer"),
+    (Key::CommonUseDefault, "Par défaut"),
+    (Key::PageInThisBuild, "Dans cette version"),
+    (Key::PageComingLater, "À venir"),
+    // Paramètres > Général > Langue.
+    (Key::LanguageSection, "Langue"),
+    (Key::LanguageTitle, "Langue de l’interface"),
+    (Key::LanguageSystem, "Système"),
+    (
+        Key::LanguageFollowsSystem,
+        "Système suit la langue d’affichage de cet ordinateur\u{a0}: {language}.",
+    ),
+    (
+        Key::LanguageSystemUnsupported,
+        "La langue d’affichage de cet ordinateur n’est pas encore proposée\u{a0}; Système \
+         utilise donc l’anglais.",
+    ),
+    (
+        Key::LanguageSystemUnread,
+        "Open Record n’a pas pu lire la langue d’affichage de cet ordinateur\u{a0}; Système \
+         utilise donc l’anglais.",
+    ),
+    (
+        Key::LanguageScope,
+        "Traduit pour l’instant\u{a0}: cette section et la page Enregistrement. Les autres pages \
+         sont en anglais.",
+    ),
+    (
+        Key::LanguageMemory,
+        "Votre choix est oublié à la fermeture d’Open Record.",
+    ),
+    // Paramètres > Enregistrement.
+    (Key::RecordingTitle, "Enregistrement"),
+    (
+        Key::RecordingNoteSaved,
+        "Où vont les enregistrements. Votre choix est conservé.",
+    ),
+    (
+        Key::RecordingNoteMemory,
+        "Où vont les enregistrements. Votre choix est oublié à la fermeture d’Open Record.",
+    ),
+    (
+        Key::RecordingFactCapture,
+        "L’enregistrement capture l’écran principal, en vidéo seule, sous Windows.",
+    ),
+    (
+        Key::RecordingFactNames,
+        "Les enregistrements sont des fichiers MP4 nommés selon le modèle de Noms de \
+         fichiers, par défaut d’après la date et l’heure de leur début.",
+    ),
+    (
+        Key::RecordingFactCanvas,
+        "L’enregistrement ne capture encore ni canevas ni scène\u{a0}: {canvas} et {scene} \
+         restent donc vides.",
+    ),
+    (
+        Key::RecordingFactUnreachable,
+        "Si le dossier choisi est inaccessible, l’enregistrement ne démarre pas\u{a0}; rien \
+         n’est écrit ailleurs.",
+    ),
+    (Key::RecordingLater, "Conteneurs et découpage."),
+    (Key::FolderSection, "Dossier"),
+    (Key::FolderLabel, "Dossier des enregistrements"),
+    (Key::FolderReading, "Lecture du réglage du dossier…"),
+    (Key::FolderNone, "Aucun dossier"),
+    (
+        Key::FolderDialogFailed,
+        "Impossible de choisir un dossier\u{a0}: la fenêtre de choix ne s’est pas ouverte.",
+    ),
+    (
+        Key::FolderDefaultNotMade,
+        "Ce dossier sera créé à votre premier enregistrement.",
+    ),
+    (
+        Key::FolderChosenMissing,
+        "Ce dossier est introuvable. S’il est sur un autre disque, branchez-le.",
+    ),
+    (Key::FolderChoose, "Choisir…"),
+    (
+        Key::FolderChooseDescription,
+        "Choisir le dossier des enregistrements.",
+    ),
+    (
+        Key::FolderResetDescription,
+        "Enregistrer de nouveau dans Open Record, dans votre dossier Vidéos.",
+    ),
+    (Key::FolderOpen, "Ouvrir le dossier"),
+    (
+        Key::FolderOpenDescription,
+        "Ouvrir le dossier des enregistrements.",
+    ),
+    (Key::FolderPrompt, "Choisir"),
+    (
+        Key::FolderOriginOverride,
+        "Défini pour cette session par OPENRECORD_RECORDINGS_DIR (version de débogage)\u{a0}; \
+         votre choix s’applique une fois la variable retirée.",
+    ),
+    (Key::FolderOriginChosen, "Choisi par vous."),
+    (
+        Key::FolderOriginDefault,
+        "Par défaut\u{a0}: Open Record dans votre dossier Vidéos.",
+    ),
+    (
+        Key::FolderOriginNoVideos,
+        "Ce système n’indique aucun dossier Vidéos. Choisissez-en un.",
+    ),
+    (
+        Key::FolderOriginUnreadable,
+        "Choisissez un dossier, ou celui par défaut, pour enregistrer de nouveau le réglage.",
+    ),
+    (
+        Key::FolderRefused,
+        "Impossible d’utiliser ce dossier. {problem}",
+    ),
+    (
+        Key::FolderNotSavedDefault,
+        "Impossible d’enregistrer le dossier par défaut\u{a0}: {reason}.",
+    ),
+    (
+        Key::FolderNotSavedChosen,
+        "Impossible d’enregistrer ce dossier\u{a0}: {reason}.",
+    ),
+    (
+        Key::FolderUnavailable,
+        "Le choix du dossier des enregistrements n’est pas disponible dans cette version.",
+    ),
+    (
+        Key::FolderProblemNoFolder,
+        "Il n’y a pas de dossier Vidéos.",
+    ),
+    (
+        Key::FolderProblemSettingUnreadable,
+        "Impossible de lire le réglage du dossier.",
+    ),
+    (
+        Key::FolderProblemUnavailable,
+        "Le dossier n’est pas disponible.",
+    ),
+    (
+        Key::FolderProblemNotAFolder,
+        "Un fichier porte le nom du dossier.",
+    ),
+    (
+        Key::FolderProblemDenied,
+        "Pas d’autorisation pour ce dossier.",
+    ),
+    (
+        Key::FolderProblemReadOnly,
+        "Le dossier est en lecture seule.",
+    ),
+    (Key::FolderProblemFull, "Le disque est plein."),
+    (
+        Key::FolderProblemNotMade,
+        "Le dossier n’a pas pu être créé.",
+    ),
+    (
+        Key::FolderProblemNotWritable,
+        "Impossible d’écrire dans le dossier.",
+    ),
+    (Key::NamesSection, "Noms de fichiers"),
+    (Key::NamesField, "Modèle de nom de fichier"),
+    (
+        Key::NamesHelp,
+        "Utilisez {date}, {time}, {canvas}, {scene} et {counter}. Un nom déjà pris reçoit \
+         un numéro\u{a0}; aucun fichier n’est écrasé.",
+    ),
+    (Key::NamesReading, "Lecture du modèle de nom de fichier…"),
+    (
+        Key::NamesSaved,
+        "Enregistré. Le prochain enregistrement est nommé avec ce modèle.",
+    ),
+    (Key::NamesExample, "Par exemple\u{a0}: {name}"),
+    (
+        Key::NamesNotSaved,
+        "Impossible d’enregistrer le modèle\u{a0}: {reason}.",
+    ),
+    (
+        Key::NamesUnavailable,
+        "Les modèles de nom de fichier ne peuvent pas être enregistrés dans cette version.",
+    ),
+    (Key::TemplateEmpty, "Saisissez un modèle de nom de fichier."),
+    (Key::TemplateTooLong, "Utilisez 100 caractères au plus."),
+    (
+        Key::TemplateForbiddenCharacter,
+        "Retirez les caractères /, \\, :, *, ?, \", <, > et |.",
+    ),
+    (
+        Key::TemplateControlCharacter,
+        "Retirez les caractères de contrôle.",
+    ),
+    (
+        Key::TemplateUnmatchedBrace,
+        "Fermez chaque accolade, ou écrivez {{ ou }}.",
+    ),
+    (
+        Key::TemplateUnknownToken,
+        "Utilisez seulement {date}, {time}, {canvas}, {scene} et {counter}.",
+    ),
+    (Key::SpaceSection, "Espace disque"),
+    (Key::SpaceWarnLabel, "Signaler l’espace faible sous"),
+    (Key::SpaceStopLabel, "Arrêter sous"),
+    (
+        Key::SpaceWarnHelp,
+        "L’enregistrement signale un espace faible sous cet espace libre, en Go.",
+    ),
+    (
+        Key::SpaceStopHelp,
+        "L’enregistrement s’arrête, et ne démarre pas, sous cet espace libre, en Go. Il \
+         peut s’arrêter plus tôt s’il écrit vite.",
+    ),
+    (Key::SpaceReading, "Lecture des seuils d’espace disque…"),
+    (
+        Key::SpaceSaved,
+        "Enregistré. Le prochain enregistrement utilise ces seuils.",
+    ),
+    (Key::SpaceNotANumber, "Saisissez un nombre entier de Go."),
+    (Key::SpaceStopTooLow, "Arrêtez à 1 Go ou plus."),
+    (
+        Key::SpaceWarnNotAbove,
+        "Avertissez au-dessus du seuil d’arrêt, pour que l’avertissement vienne d’abord.",
+    ),
+    (Key::SpaceTooHigh, "Utilisez 1024 Go ou moins."),
+    (
+        Key::SpaceStopTooHigh,
+        "Arrêtez sous 1024 Go, pour que l’avertissement puisse venir d’abord.",
+    ),
+    (Key::SpaceUseDefaults, "Valeurs par défaut"),
+    (
+        Key::SpaceNotSaved,
+        "Impossible d’enregistrer les seuils\u{a0}: {reason}.",
+    ),
+];

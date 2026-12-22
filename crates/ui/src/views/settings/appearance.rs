@@ -176,6 +176,7 @@ impl SettingsView {
             .child(self.theme_section(settings, palette, cx))
             .child(self.glass_section(settings, palette, cx))
             .child(self.display_section(palette, cx))
+            .child(self.language_section(palette, cx))
             .into_any_element()
     }
 

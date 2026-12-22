@@ -28,6 +28,7 @@ use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::ports::scenes::SceneCollectionFiles;
 use openrecord_application::ports::startup_recovery::StartupRecovery;
 use openrecord_application::ports::streaming::StreamStatusPort;
+use openrecord_application::ports::system_languages::{FixedLanguages, SystemLanguages};
 use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraSetup};
 use openrecord_application::ports::window_backdrop::{ToolkitBackdrop, WindowBackdrop};
@@ -242,6 +243,9 @@ pub struct UiServices {
     /// Whether parts of the window can be seen (ADR-0034), through
     /// `crate::exposure::Exposed`.
     pub exposure: Arc<dyn ExposureTracker>,
+    /// The display languages the system prefers, which the interface
+    /// follows unless the user picks one in Settings (ADR-0118).
+    pub system_languages: Arc<dyn SystemLanguages>,
     /// The audio routing and meters of the mixer (ADR-0074).
     pub audio: AudioServices,
 }
@@ -292,6 +296,7 @@ impl UiServices {
             workspace: Arc::new(InMemoryWorkspaceStore::default()),
             recordings_folder: Arc::new(UnavailableRecordingsFolder),
             exposure: Arc::new(UnknownExposure),
+            system_languages: Arc::new(FixedLanguages::none()),
             audio: AudioServices::unavailable("Audio is not available in this build."),
         }
     }

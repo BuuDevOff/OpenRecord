@@ -1,0 +1,326 @@
+//! Localization (ADR-0118): the languages the interface speaks, which one
+//! it speaks now, and the catalog of its translated strings.
+//!
+//! The language in use is a GPUI global, [`Locale`]. It follows the
+//! system's preferred display languages ([`SystemLanguages`]) unless the
+//! user picked one in Settings > General. Without the global, as in most
+//! headless tests, the interface speaks English, so no test depends on
+//! the language of the machine it runs on.
+//!
+//! Strings are looked up by [`Key`] with [`text`], which returns a
+//! `&'static str` and allocates nothing, so drawing a translated string
+//! costs what drawing a literal did. Only the areas moved onto the
+//! catalog are translated; the rest of the interface is still English.
+
+mod catalog;
+mod english;
+mod french;
+
+use gpui::{App, Global};
+use openrecord_application::ports::system_languages::SystemLanguages;
+
+pub(crate) use catalog::{fill, text, Key};
+
+/// A language the interface is translated into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Language {
+    /// English, the language the interface is written in and falls back
+    /// to.
+    #[default]
+    English,
+    /// French.
+    French,
+}
+
+impl Language {
+    /// Every language, in the order Settings offers them.
+    pub const ALL: [Self; 2] = [Self::English, Self::French];
+
+    /// The language's name in itself, as a language menu shows it.
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Self::English => "English",
+            Self::French => "Français",
+        }
+    }
+
+    /// The language's primary BCP 47 subtag.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::French => "fr",
+        }
+    }
+
+    /// The language a locale `tag` asks for, if the interface has it.
+    /// Reads BCP 47 tags (`fr-FR`, `fr-Latn-CA`) and POSIX locale names
+    /// (`fr_FR.UTF-8`, `fr_BE@euro`) by their language subtag, in any
+    /// case. `C` and `POSIX` name no language.
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        let primary = tag
+            .trim()
+            .split(['-', '_', '.', '@'])
+            .next()
+            .unwrap_or_default();
+        Self::ALL
+            .into_iter()
+            .find(|language| primary.eq_ignore_ascii_case(language.code()))
+    }
+
+    /// The first language of `tags`, most preferred first, that the
+    /// interface has.
+    pub fn first_supported<I, S>(tags: I) -> Option<Self>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        tags.into_iter()
+            .find_map(|tag| Self::from_tag(tag.as_ref()))
+    }
+}
+
+/// The user's choice of language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LanguageChoice {
+    /// Follow the system's preferred display languages.
+    #[default]
+    System,
+    /// This language, whatever the system prefers.
+    Fixed(Language),
+}
+
+impl LanguageChoice {
+    /// Every choice, in the order Settings offers them.
+    pub const ALL: [Self; 3] = [
+        Self::System,
+        Self::Fixed(Language::English),
+        Self::Fixed(Language::French),
+    ];
+}
+
+/// What the system said about its display languages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum SystemLanguage {
+    /// It named none, or could not be asked.
+    #[default]
+    Unread,
+    /// It named only languages the interface does not have.
+    Unsupported,
+    /// The first of its languages the interface has.
+    Supported(Language),
+}
+
+/// The language the interface speaks, as a GPUI global.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Locale {
+    /// What the user chose.
+    choice: LanguageChoice,
+    /// What the system said.
+    system: SystemLanguage,
+}
+
+impl Global for Locale {}
+
+impl Locale {
+    /// Following the system, which prefers `tags`, most preferred first.
+    pub fn from_system_tags<I, S>(tags: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut named = false;
+        let found = Language::first_supported(tags.into_iter().inspect(|_| named = true));
+        let system = match (found, named) {
+            (Some(language), _) => SystemLanguage::Supported(language),
+            (None, true) => SystemLanguage::Unsupported,
+            (None, false) => SystemLanguage::Unread,
+        };
+        Self {
+            choice: LanguageChoice::System,
+            system,
+        }
+    }
+
+    /// Following the languages `system` reports.
+    pub fn from_system(system: &dyn SystemLanguages) -> Self {
+        Self::from_system_tags(system.preferred())
+    }
+
+    /// The language the interface speaks: the user's choice, or else the
+    /// system's, or else English.
+    pub fn language(self) -> Language {
+        match self.choice {
+            LanguageChoice::Fixed(language) => language,
+            LanguageChoice::System => match self.system {
+                SystemLanguage::Supported(language) => language,
+                SystemLanguage::Unread | SystemLanguage::Unsupported => Language::English,
+            },
+        }
+    }
+
+    /// What the user chose.
+    pub fn choice(self) -> LanguageChoice {
+        self.choice
+    }
+
+    /// What the system said about its languages.
+    pub fn system(self) -> SystemLanguage {
+        self.system
+    }
+
+    /// The same, with `choice` made.
+    #[must_use]
+    pub fn with_choice(self, choice: LanguageChoice) -> Self {
+        Self { choice, ..self }
+    }
+}
+
+/// The language the interface speaks now: English until a [`Locale`] is
+/// set.
+pub fn language(cx: &App) -> Language {
+    cx.try_global::<Locale>()
+        .map_or_else(Language::default, |locale| locale.language())
+}
+
+/// Set the [`Locale`] from the system's languages, read through the
+/// services, unless one is set already. The shell calls it once, as the
+/// window opens.
+pub fn init(cx: &mut App) {
+    if cx.has_global::<Locale>() {
+        return;
+    }
+    let locale = cx
+        .try_global::<crate::services::UiServices>()
+        .map_or_else(Locale::default, |services| {
+            Locale::from_system(&*services.system_languages)
+        });
+    cx.set_global(locale);
+}
+
+/// Make `choice` and redraw every window in the language it gives.
+pub fn choose(choice: LanguageChoice, cx: &mut App) {
+    let locale = cx
+        .try_global::<Locale>()
+        .copied()
+        .unwrap_or_default()
+        .with_choice(choice);
+    cx.set_global(locale);
+    cx.refresh_windows();
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_application::ports::system_languages::FixedLanguages;
+
+    use super::*;
+
+    #[test]
+    fn a_tag_names_its_language_by_its_first_subtag() {
+        for tag in [
+            "fr",
+            "fr-FR",
+            "fr-CA",
+            "FR-be",
+            "fr-Latn-CH",
+            "fr_FR.UTF-8",
+            "fr_BE@euro",
+            " fr_CA ",
+        ] {
+            assert_eq!(Language::from_tag(tag), Some(Language::French), "{tag}");
+        }
+        for tag in ["en", "en-US", "en_GB.UTF-8", "EN"] {
+            assert_eq!(Language::from_tag(tag), Some(Language::English), "{tag}");
+        }
+        for tag in [
+            "",
+            "C",
+            "POSIX",
+            "de-DE",
+            "fra",
+            "frisian",
+            "es_ES.UTF-8",
+            "-fr",
+        ] {
+            assert_eq!(Language::from_tag(tag), None, "{tag}");
+        }
+    }
+
+    #[test]
+    fn the_first_language_the_interface_has_wins() {
+        assert_eq!(
+            Language::first_supported(["de-DE", "fr-CH", "en-US"]),
+            Some(Language::French)
+        );
+        assert_eq!(
+            Language::first_supported(["en-GB", "fr-FR"]),
+            Some(Language::English)
+        );
+        assert_eq!(Language::first_supported(["de", "ja-JP"]), None);
+        assert_eq!(Language::first_supported(Vec::<String>::new()), None);
+    }
+
+    #[test]
+    fn the_choice_wins_over_the_system_and_english_is_the_fallback() {
+        let french_system = Locale::from_system(&FixedLanguages::new(["fr-FR"]));
+        assert_eq!(french_system.choice(), LanguageChoice::System);
+        assert_eq!(
+            french_system.system(),
+            SystemLanguage::Supported(Language::French)
+        );
+        assert_eq!(french_system.language(), Language::French);
+        let english = french_system.with_choice(LanguageChoice::Fixed(Language::English));
+        assert_eq!(english.language(), Language::English);
+        assert_eq!(
+            english.system(),
+            SystemLanguage::Supported(Language::French)
+        );
+        assert_eq!(
+            english.with_choice(LanguageChoice::System).language(),
+            Language::French
+        );
+
+        let unknown = Locale::from_system(&FixedLanguages::new(["de-DE"]));
+        assert_eq!(unknown.system(), SystemLanguage::Unsupported);
+        assert_eq!(unknown.language(), Language::English);
+        let unread = Locale::from_system(&FixedLanguages::none());
+        assert_eq!(unread.system(), SystemLanguage::Unread);
+        assert_eq!(unread.language(), Language::English);
+        assert_eq!(
+            unknown
+                .with_choice(LanguageChoice::Fixed(Language::French))
+                .language(),
+            Language::French
+        );
+    }
+
+    #[test]
+    fn every_language_is_offered_once_with_its_own_name() {
+        assert_eq!(LanguageChoice::ALL.len(), Language::ALL.len() + 1);
+        for language in Language::ALL {
+            assert_eq!(Language::from_tag(language.code()), Some(language));
+            assert!(LanguageChoice::ALL.contains(&LanguageChoice::Fixed(language)));
+        }
+        assert_eq!(Language::French.native_name(), "Français");
+    }
+
+    #[test]
+    fn the_interface_speaks_english_until_a_locale_is_set() {
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            assert_eq!(language(cx), Language::English);
+            cx.set_global(crate::services::UiServices {
+                system_languages: std::sync::Arc::new(FixedLanguages::new(["fr-FR"])),
+                ..crate::services::UiServices::in_memory()
+            });
+            init(cx);
+            assert_eq!(language(cx), Language::French);
+            choose(LanguageChoice::Fixed(Language::English), cx);
+            assert_eq!(language(cx), Language::English);
+            // A second init keeps the choice.
+            init(cx);
+            assert_eq!(language(cx), Language::English);
+            choose(LanguageChoice::System, cx);
+            assert_eq!(language(cx), Language::French);
+        });
+    }
+}
