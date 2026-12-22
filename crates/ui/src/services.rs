@@ -24,7 +24,7 @@ use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
-use openrecord_application::ports::resources::ResourceMonitor;
+use openrecord_application::ports::resources::{NoOutputMeters, OutputMeters, ResourceMonitor};
 use openrecord_application::ports::scenes::SceneCollectionFiles;
 use openrecord_application::ports::startup_recovery::StartupRecovery;
 use openrecord_application::ports::streaming::StreamStatusPort;
@@ -239,6 +239,10 @@ pub struct UiServices {
     pub preferences_persistence: Persistence,
     /// CPU, memory and GPU measurements.
     pub resources: Arc<dyn ResourceMonitor>,
+    /// What the outputs report while they run, for the transport bar's
+    /// indicators: the encoder's load, the frames dropped and the disk
+    /// space left (ADR-0162). Sampled with [`UiServices::resources`].
+    pub output_meters: Arc<dyn OutputMeters>,
     /// The virtual camera. The views reach it through
     /// [`UiServices::camera`], which also knows its name.
     pub virtual_camera: Arc<dyn VirtualCameraPort>,
@@ -326,6 +330,7 @@ impl UiServices {
             preferences: Arc::new(InMemoryPreferencesStore::default()),
             preferences_persistence: Persistence::Memory,
             resources: Arc::new(UnavailableResourceMonitor),
+            output_meters: Arc::new(NoOutputMeters),
             virtual_camera: Arc::new(UnavailableVirtualCamera::new(
                 "The virtual camera is not available in this build yet.",
             )),

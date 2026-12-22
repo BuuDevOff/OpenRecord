@@ -25,6 +25,7 @@ mod controls;
 mod demo;
 mod drawers;
 pub(super) mod hotkeys;
+mod indicators;
 #[cfg(test)]
 mod keyboard_flow_tests;
 mod layout;
@@ -58,7 +59,7 @@ use gpui::{
     div, prelude::*, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Pixels,
     Point, Render, SharedString, Subscription, Task, Window,
 };
-use openrecord_application::ports::resources::ResourceSnapshot;
+use openrecord_application::ports::resources::{OutputSnapshot, ResourceSnapshot};
 use openrecord_application::ports::virtual_camera::{SetupAvailability, VirtualCameraStatus};
 use openrecord_application::services::destinations::DestinationError;
 use openrecord_domain::ids::DestinationId;
@@ -71,6 +72,7 @@ use self::camera_setup::CameraSetup;
 use self::capture::CaptureState;
 use self::channels::ChannelList;
 use self::controls::{CameraAction, Hint};
+use self::indicators::{IndicatorState, Sampling};
 use self::library::LibraryView;
 use self::light::PointerLight;
 use self::live::LiveState;
@@ -170,6 +172,9 @@ pub struct ProductionView {
     /// The Tab stop of each channel's Retry, made as the list loads.
     channel_focus: HashMap<DestinationId, FocusHandle>,
     readout: ResourceReadout,
+    /// The transport bar's indicators, with their levels and tooltips
+    /// (ADR-0162).
+    indicators: IndicatorState,
     gate: SamplerGate,
     /// The sampling loop; dropping it cancels the loop.
     sampler: Option<Task<()>>,
@@ -267,6 +272,7 @@ impl ProductionView {
             channels: ChannelList::default(),
             channel_focus: HashMap::new(),
             readout: ResourceReadout::default(),
+            indicators: IndicatorState::default(),
             gate: SamplerGate::default(),
             sampler: None,
             exposed,
@@ -428,6 +434,7 @@ impl ProductionView {
     fn spawn_sampler(window: &Window, cx: &mut Context<'_, Self>) -> Task<()> {
         let services = cx.global::<UiServices>();
         let monitor = Arc::clone(&services.resources);
+        let meters = Arc::clone(&services.output_meters);
         let recorder = Arc::clone(&services.recorder);
         let live = Arc::clone(&services.live);
         let stream = Arc::clone(&services.stream_status);
@@ -449,6 +456,7 @@ impl ProductionView {
                     break;
                 };
                 let monitor = Arc::clone(&monitor);
+                let meters = Arc::clone(&meters);
                 let recorder = Arc::clone(&recorder);
                 let live = Arc::clone(&live);
                 let stream = Arc::clone(&stream);
@@ -456,7 +464,7 @@ impl ProductionView {
                     .background_executor()
                     .spawn(async move {
                         (
-                            monitor.sample(),
+                            (monitor.sample(), meters.sample()),
                             recorder.status(),
                             live.status(),
                             stream.statuses(),
@@ -465,7 +473,7 @@ impl ProductionView {
                     })
                     .await;
                 let applied = this.update(cx, |view, cx| {
-                    view.apply_snapshot(&snapshot, priming, cx);
+                    view.apply_snapshot(&snapshot.0, priming, cx);
                     let record = view.record.apply_refresh(actions, record);
                     // Read before a start, stop or retry returned: the
                     // read made after it is newer.
@@ -476,7 +484,8 @@ impl ProductionView {
                     }
                     let destinations = current && view.show_destinations(statuses);
                     let on_air = view.live.count_on_air(cx.background_executor().now());
-                    if record || stream || destinations || on_air {
+                    let indicators = view.apply_outputs(&snapshot, priming);
+                    if record || stream || destinations || on_air || indicators {
                         view.request_redraw(cx);
                     }
                 });
@@ -494,11 +503,29 @@ impl ProductionView {
         if tick == Tick::Stop {
             self.sync_metering(cx);
             self.readout = self.readout.without_rates();
+            self.indicators.stop();
             // Redraws only if the view is still shown, which restarts
             // sampling; a hidden view ignores it.
             cx.notify();
         }
         tick
+    }
+
+    /// Take the indicators of `snapshot`, the resources and what the
+    /// outputs report, once the recording's and the stream's state are
+    /// read. Returns whether they changed.
+    fn apply_outputs(
+        &mut self,
+        (resources, outputs): &(ResourceSnapshot, OutputSnapshot),
+        priming: bool,
+    ) -> bool {
+        let sampling = if priming {
+            Sampling::Priming
+        } else {
+            Sampling::Running
+        };
+        let running = self.record.shown.elapsed.is_some() || self.live.on_air().is_some();
+        self.indicators.apply(resources, outputs, sampling, running)
     }
 
     fn apply_snapshot(

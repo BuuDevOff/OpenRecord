@@ -1,12 +1,13 @@
-//! Labelled figures: a caption and a value in tabular digits, so changing
-//! digits never shift what surrounds them.
+//! Rows of labelled figures: a caption and a value in tabular digits, so
+//! changing digits never shift what surrounds them. The transport bar's
+//! readout draws its own figures, with their levels (ADR-0162).
 
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, Div, FontFeatures, SharedString};
 
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, spacing};
+use crate::tokens::{px, spacing};
 
 /// Height of a [`stat_row`], in logical pixels.
 const ROW_HEIGHT: f32 = 22.0;
@@ -14,35 +15,6 @@ const ROW_HEIGHT: f32 = 22.0;
 /// Font features for figures: tabular (fixed-width) digits.
 pub fn tabular_digits() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
-}
-
-/// An inline figure: a caption `label` followed by `value` in a slot
-/// `value_width` logical pixels wide, so the figures after it never move.
-/// The value starts the slot, next to its own label: right-aligned, a
-/// short value such as a dash sat closer to the next figure's label than
-/// to its own.
-pub fn stat(
-    label: impl Into<SharedString>,
-    value: impl Into<SharedString>,
-    value_width: f32,
-    palette: &Palette,
-) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(spacing::XS))
-        .text_size(px(font_size::CAPTION))
-        .child(div().text_color(palette.text_faint).child(label.into()))
-        .child(
-            div()
-                .w(px(value_width))
-                .flex()
-                .whitespace_nowrap()
-                .text_color(palette.text_muted)
-                .font_features(tabular_digits())
-                .child(value.into()),
-        )
 }
 
 /// A row of a figures panel: `label` on the left, `value` on the right.

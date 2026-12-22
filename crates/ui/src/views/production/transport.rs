@@ -30,7 +30,7 @@ use gpui::{
     SharedString, Stateful, Window,
 };
 
-use super::actions::{CHAT, LIBRARY, PERFORMANCE, RECORD};
+use super::actions::{CHAT, LIBRARY, RECORD};
 use super::capture;
 use super::channels::{RETRY, RETRYING};
 use super::controls::{
@@ -41,22 +41,15 @@ use super::live::OnAir;
 use super::stream_status::LiveSummary;
 use super::surfaces::Drawer;
 use super::workspace::LayoutBar;
-use super::{camera_setup, ProductionView};
+use super::{camera_setup, indicators, ProductionView};
 use crate::components::{
-    button, content_color, focus_ring, ghost_button, glass_panel, icon, icon_only_button, stat,
+    button, content_color, focus_ring, ghost_button, glass_panel, icon, icon_only_button,
     status_dot, tooltip, ButtonKind, IconName, StatusTone,
 };
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{control, font_size, icon_size, line_height, px, radius, spacing};
 
-/// Width of a percentage figure in the compact readout. The widest one,
-/// "100 %", measured 29 px in Segoe UI at 11 px; the rest is room for
-/// wider system fonts.
-const PERCENT_SLOT: f32 = 36.0;
-/// Width of a byte figure in the compact readout. The widest one,
-/// "1023 MiB", measured 46 px in Segoe UI at 11 px.
-const BYTES_SLOT: f32 = 56.0;
 /// The accessible name of the summary's Retry.
 const RETRY_ALL: &str = "Retry the channels that failed";
 
@@ -227,7 +220,9 @@ pub(super) fn render(
         .child(hairline(palette))
         .child(status_line(status, palette))
         .children(follow_up)
-        .child(readout_button(view, palette, compact, window, cx))
+        .child(indicators::readout_button(
+            view, palette, compact, window, cx,
+        ))
         .children(
             has_room_for_library(window.viewport_size().width)
                 .then(|| library_button(view, palette, window, cx)),
@@ -749,52 +744,6 @@ fn camera_button(
             .on_click(cx.listener(move |view, _, window, cx| view.run_camera(action, window, cx))),
         None => element,
     }
-}
-
-/// The compact process readout. It opens the performance panel. A
-/// `compact` bar shows CPU and RAM only; the label still reads all four.
-fn readout_button(
-    view: &ProductionView,
-    palette: &Palette,
-    compact: bool,
-    window: &Window,
-    cx: &mut Context<'_, ProductionView>,
-) -> Stateful<Div> {
-    let open = view.surfaces.is_open(Drawer::Performance);
-    let readout = &view.readout;
-    let gpu = (!compact).then(|| stat("GPU", readout.process_gpu.clone(), PERCENT_SLOT, palette));
-    let vram = (!compact).then(|| stat("VRAM", readout.process_vram.clone(), BYTES_SLOT, palette));
-    let element = ghost_button("readout", open, false, palette)
-        .gap(px(spacing::M))
-        .role(Role::Button)
-        .aria_label(readout.label.clone())
-        .aria_expanded(open)
-        .aria_keyshortcuts(PERFORMANCE.aria)
-        .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Performance, cx)))
-        .on_hover(
-            cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Readout, *hovered, cx)),
-        )
-        .child(stat(
-            "CPU",
-            readout.process_cpu.clone(),
-            PERCENT_SLOT,
-            palette,
-        ))
-        .children(gpu)
-        .child(stat(
-            "RAM",
-            readout.process_memory.clone(),
-            BYTES_SLOT,
-            palette,
-        ))
-        .children(vram);
-    reachable(
-        element,
-        &view.transport.readout,
-        radius::SM,
-        palette,
-        window,
-    )
 }
 
 /// Whether a window `width` wide has room for the library's toggle in

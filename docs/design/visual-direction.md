@@ -284,7 +284,7 @@ drawer included.
 | Preview stage | Chat drawer |
 | Scenes and sources | Performance panel (detailed figures) |
 | Channels with a go-live switch and status per channel | Mixer body (the dock collapses to a 54 px bar holding its header) |
-| Mixer dock, expanded or collapsed (hidden in preview only, and with the right rail when docked there) | Live and recording timers, and a Dropped chip in the readout, while live or recording (designed, not built: no such state exists yet) |
+| Mixer dock, expanded or collapsed (hidden in preview only, and with the right rail when docked there) | Live and recording timers, and the Drop and Disk figures in the readout, while live or recording and the outputs report them (ADR-0162) |
 | Transport bar | Source properties in the right dock (designed, not built: there is no source inspector yet) |
 
 One drawer is open at a time: opening the chat replaces the performance
@@ -432,10 +432,27 @@ Red stays a signal for failures, as everywhere else.
 - Anything not measured is a dash. Nothing is estimated.
 - The compact readout (CPU, GPU, RAM, VRAM of Open Record) gives each
   value a fixed-width slot in tabular digits, so changing digits never
-  move the bar: 36 px for a percentage and 56 px for memory (the widest
-  strings, "100 %" and "1023 MiB", measure 29 and 46 px in Segoe UI). The
+  move the bar: 36 px for a percentage and 56 px for memory and disk
+  space (the widest strings, "100 %" and "1023 MiB", measure 29 and 46
+  px in Segoe UI), 32 px for a count of dropped frames, four characters
+  at most ("9999", then "10k"; not measured in Segoe UI yet). The
   value starts its slot, next to its own label; right-aligned, a dash sat
   closer to the next label than to its own.
+- It keeps four figures at most (ADR-0162): CPU, GPU, RAM and VRAM; while
+  the outputs report, Drop (frames the program lost since the outputs
+  started) and Disk (free space where the recording is written) take the
+  places of VRAM and GPU, and Enc (the encoder's load, when a port gives
+  it) comes before GPU where a place is left. Under 1200 px of window it
+  keeps CPU and RAM.
+- A figure that is high is in full text over a 2 px amber line; very
+  high, in error text over a red line. CPU and GPU follow how busy the
+  whole computer is (85 % and 95 %), RAM the share of its memory in use
+  (90 % and 95 %), Enc its load (85 % and 95 %), Drop whether it rose
+  since the last second (more than 1 % of that second's frames is very
+  high), Disk the recorder's low and stop levels. Each figure explains
+  itself in a tooltip; a figure left out that is high is marked by a dot
+  on the readout's top right corner, whose tooltip names it with its
+  figure ("Also high: GPU 100 %.").
 - In the performance panel, the Output section carries a "Not available
   yet" pill until the stream and recording pipeline reports figures.
 
