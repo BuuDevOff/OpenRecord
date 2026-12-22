@@ -3,6 +3,9 @@
 //! Responsibilities:
 //!
 //! - Initialize telemetry (tracing subscribers, structured logs).
+//! - Apply the settings import or reset scheduled in Settings > Advanced
+//!   before any store opens, and hand the Settings backup section the
+//!   archive over the settings folder (ADR-0159, [`settings_backup`]).
 //! - Wire the persistent destination list and the operating system's
 //!   credential store (ADR-0014), the preferences file and the workspace
 //!   layout file (ADR-0041).
@@ -93,6 +96,7 @@ mod media;
 mod preview;
 mod recording;
 mod recovery;
+mod settings_backup;
 mod sound;
 
 use std::path::Path;
@@ -671,7 +675,12 @@ fn init_tracing() {
 /// cannot be used, a warning is logged and this session keeps both in
 /// memory. Nothing is read from or written to the credential store here.
 /// Returns whether the list is the saved one.
+///
+/// First of all, before any store opens a file there, the import or
+/// reset scheduled in Settings > Advanced is applied to the directory,
+/// and the Settings backup section is handed its archive (ADR-0159).
 fn with_persistent_destinations(services: UiServices) -> (UiServices, bool) {
+    let services = settings_backup::applied(services);
     // The debug-only Production demo switch seeds sample channels through
     // the wired repository; it must never write into the user's list.
     if cfg!(debug_assertions) && debug_variable_set("OPENRECORD_UI_DEMO") {

@@ -1,0 +1,79 @@
+//! The settings backup at startup (ADR-0159): the import or reset the
+//! user scheduled in Settings > Advanced is applied before any store
+//! opens a file in the settings folder, and the Settings backup section
+//! is handed the archive over that folder.
+//!
+//! Nothing here opens the credential store unless a reset of the
+//! destinations is waiting: the store is asked for only to delete the
+//! stream keys of the destinations being reset. Log lines name the kind
+//! of outcome, never a path.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use openrecord_application::ports::destinations::CredentialStore;
+use openrecord_application::stand_ins::UnavailableSettingsArchive;
+use openrecord_storage::settings_archive::{PendingSettingsError, SecretsOf};
+use openrecord_storage::{FsSettingsArchive, OsCredentialStore};
+use openrecord_ui::UiServices;
+use tracing::warn;
+
+/// `services` with the change waiting in the per-user settings folder
+/// applied and the settings archive over that folder. Without a folder,
+/// or in a debug session that keeps its settings in memory, nothing is
+/// applied and the archive refuses every call, saying why.
+pub(crate) fn applied(services: UiServices) -> UiServices {
+    let in_memory = cfg!(debug_assertions)
+        && super::DEBUG_UI_VARIABLES
+            .iter()
+            .any(|name| super::debug_variable_set(name));
+    let dir = (!in_memory).then(openrecord_storage::config_dir).flatten();
+    let system_store =
+        |profile: &str| -> Arc<dyn CredentialStore> { Arc::new(OsCredentialStore::new(profile)) };
+    applied_in(services, dir.as_deref(), &system_store)
+}
+
+/// `services` with the change waiting in `dir` applied, the stream keys
+/// of reset destinations deleted from the store `secrets` gives, and the
+/// archive over `dir`; with no folder, the unavailable archive.
+pub(crate) fn applied_in(
+    services: UiServices,
+    dir: Option<&Path>,
+    secrets: SecretsOf<'_>,
+) -> UiServices {
+    let Some(dir) = dir else {
+        return UiServices {
+            settings_archive: Arc::new(UnavailableSettingsArchive),
+            ..services
+        };
+    };
+    apply_pending(dir, secrets);
+    UiServices {
+        settings_archive: Arc::new(FsSettingsArchive::new(dir)),
+        ..services
+    }
+}
+
+/// Apply the change waiting in `dir`, if any. Startup goes on whatever
+/// happens; the storage logs what was applied.
+fn apply_pending(dir: &Path, secrets: SecretsOf<'_>) {
+    match openrecord_storage::apply_pending(dir, secrets) {
+        Ok(_) => {}
+        Err(PendingSettingsError::Corrupt { .. }) => {
+            warn!("the settings change waiting for this start was damaged and was set aside; nothing was applied");
+        }
+        Err(PendingSettingsError::Newer { found }) => {
+            warn!(
+                found,
+                "the settings change waiting for this start was made by a newer Open Record; nothing was applied"
+            );
+        }
+        Err(PendingSettingsError::Io(_)) => {
+            warn!("the settings change waiting for this start could not be applied; it is tried again at the next start");
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "settings_backup_tests.rs"]
+mod tests;
