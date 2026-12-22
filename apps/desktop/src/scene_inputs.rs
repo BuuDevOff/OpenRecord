@@ -208,16 +208,16 @@ pub(crate) mod stand_ins {
     /// What `build` builds, showing cameras through `feeds`.
     pub(crate) fn with_devices<T>(feeds: Arc<VideoDeviceFeeds>, build: impl FnOnce() -> T) -> T {
         DEVICES.set(Some(feeds));
-        let made = build();
+        let canvas = build();
         DEVICES.set(None);
-        made
+        canvas
     }
 
     /// What `build` builds, reading video files through `reader`.
     pub(crate) fn with_videos<T>(reader: Arc<dyn VideoFileReader>, build: impl FnOnce() -> T) -> T {
         VIDEOS.set(Some(reader));
-        let made = build();
+        let canvas = build();
         VIDEOS.set(None);
-        made
+        canvas
     }
 }
