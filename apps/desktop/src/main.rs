@@ -187,11 +187,13 @@ fn main() {
     // engine's clock (ADR-0075). Record runs on them too with NVENC
     // (ADR-0090), on a pipeline of its own with rav1e.
     let images: Arc<dyn StillImageLoader> = Arc::new(ImageFileLoader::new());
-    let program = recording::program(
+    let program = recording::program_on_canvases(
         Arc::clone(&media_clock),
         Arc::clone(&audio),
         Arc::clone(&services.scenes.service),
         Arc::clone(&images),
+        // The canvases of Settings > Video (ADR-0130), read at each start.
+        Arc::clone(&services.preferences),
     );
     // One valve between the recordings' writes and the space watch: a
     // write that finds the volume full gets the emergency reserve back
