@@ -27,7 +27,7 @@
 mod model;
 mod report;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -270,6 +270,29 @@ impl RecoveryView {
             .iter()
             .position(|item| item.key == key)?;
         self.stops.rows.get(place).cloned()
+    }
+
+    /// Whether a control of the notice or the report holds the focus.
+    pub(crate) fn holds_focus(&self, window: &Window) -> bool {
+        let stops = &self.stops;
+        [
+            &stops.review,
+            &stops.rescan,
+            &stops.hide,
+            &stops.keep,
+            &stops.remove,
+        ]
+        .into_iter()
+        .chain(&stops.rows)
+        .chain(&stops.alternatives)
+        .chain(&stops.extras)
+        .any(|stop| stop.is_focused(window))
+    }
+
+    /// Whether the question's Keep holds the focus.
+    #[cfg(test)]
+    pub(super) fn keep_has_focus(&self, window: &Window) -> bool {
+        self.stops.keep.is_focused(window)
     }
 
     /// Move the focus to the button of the row of `key`.

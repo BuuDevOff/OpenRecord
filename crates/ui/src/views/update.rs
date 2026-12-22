@@ -13,13 +13,16 @@
 
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, App, Context, Entity, Global, Render, Role, Task, Window};
+use gpui::{
+    div, prelude::*, App, Context, Entity, FocusHandle, Global, Render, Role, Task, Window,
+};
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::updates::AvailableUpdate;
 use openrecord_application::services::updates::{install_update, InstallError, UpdateCheck};
 
 use crate::components::{ghost_button, rim, status_dot, StatusTone};
 use crate::locale::{self, fill, text, Key, Language};
+use crate::native::notifications::reachable;
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{px, radius, spacing};
@@ -154,6 +157,8 @@ pub struct UpdateView {
     hidden: bool,
     /// The check or the download in flight.
     task: Option<Task<()>>,
+    /// The Tab stops of What's new, Update and Hide.
+    stops: [FocusHandle; 3],
 }
 
 impl std::fmt::Debug for UpdateView {
@@ -179,6 +184,7 @@ impl UpdateView {
             state: UpdateState::Unchecked,
             hidden: false,
             task: None,
+            stops: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         };
         let enabled = update_check(cx).is_some()
             && cx
@@ -188,6 +194,11 @@ impl UpdateView {
             view.check_now(cx);
         }
         view
+    }
+
+    /// Whether a button of the notice holds the focus.
+    pub(crate) fn holds_focus(&self, window: &Window) -> bool {
+        self.stops.iter().any(|stop| stop.is_focused(window))
     }
 
     /// Where the check and the update stand.
@@ -287,6 +298,7 @@ impl UpdateView {
         tone: StatusTone,
         text: String,
         palette: &Palette,
+        window: &Window,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
         let language = locale::language(cx);
@@ -326,33 +338,49 @@ impl UpdateView {
             (Key::UpdatesDownload, Key::UpdatePageName)
         };
         let (label, aria) = (locale::text(label, language), locale::text(aria, language));
+        let [notes, now, hide] = &self.stops;
         strip
             .child(
-                ghost_button("update-notes", false, false, palette)
-                    .role(Role::Link)
-                    .aria_label(locale::text(Key::UpdateNotesName, language))
-                    .child(locale::text(Key::UpdateWhatsNew, language))
-                    .on_click(cx.listener(|view, _, _, cx| view.open_page(cx))),
+                reachable(
+                    ghost_button("update-notes", false, false, palette),
+                    notes,
+                    palette,
+                    window,
+                )
+                .role(Role::Link)
+                .aria_label(locale::text(Key::UpdateNotesName, language))
+                .child(locale::text(Key::UpdateWhatsNew, language))
+                .on_click(cx.listener(|view, _, _, cx| view.open_page(cx))),
             )
             .child(
-                ghost_button("update-now", false, false, palette)
-                    .role(Role::Button)
-                    .aria_label(aria)
-                    .child(label)
-                    .on_click(cx.listener(|view, _, _, cx| view.update_now(cx))),
+                reachable(
+                    ghost_button("update-now", false, false, palette),
+                    now,
+                    palette,
+                    window,
+                )
+                .role(Role::Button)
+                .aria_label(aria)
+                .child(label)
+                .on_click(cx.listener(|view, _, _, cx| view.update_now(cx))),
             )
             .child(
-                ghost_button("update-hide", false, false, palette)
-                    .role(Role::Button)
-                    .aria_label(locale::text(Key::UpdateHideName, language))
-                    .child(locale::text(Key::UpdateHide, language))
-                    .on_click(cx.listener(|view, _, _, cx| view.hide(cx))),
+                reachable(
+                    ghost_button("update-hide", false, false, palette),
+                    hide,
+                    palette,
+                    window,
+                )
+                .role(Role::Button)
+                .aria_label(locale::text(Key::UpdateHideName, language))
+                .child(locale::text(Key::UpdateHide, language))
+                .on_click(cx.listener(|view, _, _, cx| view.hide(cx))),
             )
     }
 }
 
 impl Render for UpdateView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let language = locale::language(cx);
         let notice = (!self.hidden)
             .then(|| self.state.notice(language))
@@ -364,7 +392,7 @@ impl Render for UpdateView {
         div()
             .w_full()
             .pb(px(spacing::S))
-            .child(self.notice_strip(tone, text, &palette, cx))
+            .child(self.notice_strip(tone, text, &palette, window, cx))
             .into_any_element()
     }
 }

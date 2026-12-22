@@ -765,7 +765,7 @@ fn tab_moves(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
 
 /// `element` as a Tab stop on `focus`, ringed while the keyboard is on
 /// it.
-fn reachable(
+pub(crate) fn reachable(
     element: Stateful<gpui::Div>,
     focus: &FocusHandle,
     palette: &Palette,

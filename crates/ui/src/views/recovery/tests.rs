@@ -30,7 +30,7 @@ const CUT: RecordingKey = RecordingKey { scan: 1, index: 0 };
 const EMPTY: RecordingKey = RecordingKey { scan: 1, index: 1 };
 
 /// A recovery port that answers from memory.
-struct FakeRecovery {
+pub(in crate::views) struct FakeRecovery {
     status: Mutex<RecoveryStatus>,
     scans: AtomicUsize,
     repairs: AtomicUsize,
@@ -41,7 +41,7 @@ struct FakeRecovery {
 }
 
 impl FakeRecovery {
-    fn new() -> Self {
+    pub(in crate::views) fn new() -> Self {
         let item = |index, name: &str, status: SessionStatus| RecoveryItem {
             key: RecordingKey { scan: 1, index },
             name: name.into(),
@@ -72,7 +72,7 @@ impl FakeRecovery {
         }
     }
 
-    fn set_step(&self, key: RecordingKey, step: RecoveryStep) {
+    pub(in crate::views) fn set_step(&self, key: RecordingKey, step: RecoveryStep) {
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         if let RecoveryStatus::Scanned(list) = &mut *status {
             if let Some(item) = list.recordings.iter_mut().find(|item| item.key == key) {

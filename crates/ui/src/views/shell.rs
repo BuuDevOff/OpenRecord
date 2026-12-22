@@ -242,6 +242,8 @@ impl Shell {
                 production.keep_focus_on(stop);
             }
         });
+        let recovery = cx.new(RecoveryView::new);
+        leave_focus_in_notices(&production, &recovery, &update, cx);
         let placement = placement::Keeper::new(cx);
         let shell = cx.weak_entity();
         Self {
@@ -250,7 +252,7 @@ impl Shell {
             production,
             update,
             settings_view: cx.new(|cx| SettingsView::new(shell, cx)),
-            recovery: cx.new(RecoveryView::new),
+            recovery,
             settings,
             tab,
             tabs_focus,
@@ -603,6 +605,23 @@ impl Render for Shell {
             .child(surface.opacity(opacity))
     }
 }
+
+/// Let the notices above the tab keep the focus that `production` would
+/// otherwise take back: every control of theirs is a Tab stop (ADR-0031).
+fn leave_focus_in_notices(
+    production: &Entity<ProductionView>,
+    recovery: &Entity<RecoveryView>,
+    update: &Entity<UpdateView>,
+    cx: &mut App,
+) {
+    let (recovery, update) = (recovery.clone(), update.clone());
+    production.update(cx, |production, _| {
+        production.leave_focus_while(move |window, cx| {
+            recovery.read(cx).holds_focus(window) || update.read(cx).holds_focus(window)
+        });
+    });
+}
+
 /// The contrast the system asks for, through the services; standard
 /// without them.
 fn system_contrast(cx: &App) -> Contrast {

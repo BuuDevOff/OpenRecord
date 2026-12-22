@@ -156,6 +156,130 @@ fn the_tab_bar_opens_settings_whose_stops_tab_walks_both_ways() {
     assert_eq!(shell.read_with(&cx, |shell, _| shell.tab), Tab::Production);
 }
 
+/// Press Tab from the tab bar until `reached` holds; fails if it never
+/// does.
+fn tab_until(
+    cx: &mut VisualTestContext,
+    shell: &Entity<Shell>,
+    what: &str,
+    reached: impl Fn(&Shell, &Window, &gpui::App) -> bool,
+) {
+    let bar = tab_bar(shell, cx);
+    cx.update(|window, cx| window.focus(&bar, cx));
+    frame(cx);
+    for _ in 0..MOST_STOPS {
+        press(cx, "tab");
+        if cx.update(|window, cx| reached(shell.read(cx), window, cx)) {
+            return;
+        }
+    }
+    panic!("Tab never reaches {what}");
+}
+
+/// The Production view holds the focus, so its shortcuts work.
+fn production_has_the_focus(cx: &mut VisualTestContext, shell: &Entity<Shell>) -> bool {
+    let holds = |shell: &Shell, window: &Window, cx: &gpui::App| {
+        shell.recovery.read(cx).holds_focus(window) || shell.update.read(cx).holds_focus(window)
+    };
+    cx.update(|window, cx| window.focused(cx).is_some() && !holds(shell.read(cx), window, cx))
+}
+
+#[test]
+fn the_recovery_notice_above_production_works_from_the_keyboard() {
+    use std::sync::Arc;
+
+    use openrecord_application::ports::startup_recovery::{
+        RecordingKey, RecoveryStep, RepairedCopy,
+    };
+
+    use crate::views::recovery::tests::FakeRecovery;
+
+    let recovery = Arc::new(FakeRecovery::new());
+    recovery.set_step(
+        RecordingKey { scan: 1, index: 0 },
+        RecoveryStep::Repaired(RepairedCopy {
+            name: "cut.recovered.mp4".into(),
+            kept: std::time::Duration::from_secs(4),
+            missing: None,
+        }),
+    );
+    let (mut cx, shell) = open_with(UiServices {
+        recovery,
+        ..UiServices::in_memory()
+    });
+    assert_eq!(shell.read_with(&cx, |shell, _| shell.tab), Tab::Production);
+
+    // Review, the first stop of the notice, opens the report.
+    tab_until(&mut cx, &shell, "the notice", |shell, window, cx| {
+        shell.recovery.read(cx).holds_focus(window)
+    });
+    press(&mut cx, "enter");
+    let report = |cx: &VisualTestContext| {
+        shell.read_with(cx, |shell, cx| format!("{:?}", shell.recovery.read(cx)))
+    };
+    assert!(report(&cx).contains("open: true"), "{}", report(&cx));
+
+    // The row's button asks first: the question holds the focus on Keep.
+    for _ in 0..3 {
+        press(&mut cx, "tab");
+    }
+    press(&mut cx, "enter");
+    let on_keep = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| shell.read(cx).recovery.read(cx).keep_has_focus(window))
+    };
+    assert!(on_keep(&mut cx), "Keep holds the focus");
+    frame(&mut cx);
+    assert!(on_keep(&mut cx), "and keeps it");
+
+    // Hide takes the notice away: Production has its shortcuts back.
+    press(&mut cx, "escape");
+    press(&mut cx, "shift-tab");
+    press(&mut cx, "enter");
+    frame(&mut cx);
+    assert!(report(&cx).contains("hidden: true"), "{}", report(&cx));
+    assert!(production_has_the_focus(&mut cx, &shell));
+}
+
+#[test]
+fn the_update_notice_above_production_works_from_the_keyboard() {
+    use std::sync::Arc;
+
+    use openrecord_application::errors::ApplicationError;
+    use openrecord_application::ports::updates::{PublishedRelease, ReleaseFeed};
+    use openrecord_application::services::updates::{UpdateCheck, UpdatePlatform};
+    use openrecord_domain::version::Version;
+
+    struct Newer;
+    impl ReleaseFeed for Newer {
+        fn published(&self) -> Result<Vec<PublishedRelease>, ApplicationError> {
+            Ok(vec![PublishedRelease {
+                version: Version::new(1, 1, 0),
+                page: "https://example.test/v1.1.0".to_owned(),
+                assets: Vec::new(),
+            }])
+        }
+    }
+    let mut services = UiServices::in_memory();
+    services.updates.check = Some(Arc::new(UpdateCheck::new(
+        Arc::new(Newer),
+        Version::new(1, 0, 0),
+        UpdatePlatform::DownloadPage,
+    )));
+    let (mut cx, shell) = open_with(services);
+    assert!(cx.debug_bounds("update-notice").is_some());
+
+    // What's new, Update, then Hide.
+    tab_until(&mut cx, &shell, "the notice", |shell, window, cx| {
+        shell.update.read(cx).holds_focus(window)
+    });
+    press(&mut cx, "tab");
+    press(&mut cx, "tab");
+    press(&mut cx, "enter");
+    frame(&mut cx);
+    assert!(cx.debug_bounds("update-notice").is_none(), "hidden");
+    assert!(production_has_the_focus(&mut cx, &shell));
+}
+
 #[test]
 fn a_quick_trip_to_settings_reads_the_channels_again() {
     use openrecord_application::services::destinations::DestinationDraft;

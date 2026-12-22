@@ -61,8 +61,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Pixels,
-    Point, Render, SharedString, Subscription, Task, Window,
+    div, prelude::*, App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton,
+    Pixels, Point, Render, SharedString, Subscription, Task, Window,
 };
 use openrecord_application::ports::resources::{OutputSnapshot, ResourceSnapshot};
 use openrecord_application::ports::virtual_camera::{SetupAvailability, VirtualCameraStatus};
@@ -161,6 +161,9 @@ impl CameraState {
     }
 }
 
+/// Whether a view outside the tab holds the focus.
+type HoldsFocus = Box<dyn Fn(&Window, &App) -> bool>;
+
 /// The Production tab.
 pub struct ProductionView {
     focus: FocusHandle,
@@ -230,6 +233,9 @@ pub struct ProductionView {
     /// Tab stops outside the view (the shell's tab bar): when Tab moves
     /// the focus to one, the view leaves it there.
     outside_stops: Vec<FocusHandle>,
+    /// Whether a view above the tab (a notice) holds the focus: the view
+    /// leaves it there too.
+    outside_views: Vec<HoldsFocus>,
     /// Debug builds: seed the demo channels with the first reload.
     #[cfg(debug_assertions)]
     seed_demo_channels: bool,
@@ -324,6 +330,7 @@ impl ProductionView {
             window_wired: false,
             subscriptions: vec![appearance, exposure],
             outside_stops: Vec::new(),
+            outside_views: Vec::new(),
             #[cfg(debug_assertions)]
             seed_demo_channels: false,
         }
@@ -395,6 +402,14 @@ impl ProductionView {
             }
         });
         self.subscriptions.push(visibility);
+        // What held the focus is gone (a notice hidden, a question
+        // answered): the shortcuts follow the focus, so the view takes it.
+        let lost = cx.on_focus_lost(window, |view, window, cx| {
+            if view.gate.is_running() {
+                window.focus(&view.focus, cx);
+            }
+        });
+        self.subscriptions.push(lost);
     }
 
     /// The view became active: start sampling and refresh what the ports
@@ -451,6 +466,12 @@ impl ProductionView {
         self.channels.enabled_count()
     }
 
+    /// Leave the focus where it is while `holds` says that a view above
+    /// the tab has it.
+    pub(crate) fn leave_focus_while(&mut self, holds: impl Fn(&Window, &App) -> bool + 'static) {
+        self.outside_views.push(Box::new(holds));
+    }
+
     /// Keyboard shortcuts follow the focus path, so the view takes focus
     /// whenever it is shown without holding it (on first show, and back
     /// from a tab where a control took it). A dialog that just opened
@@ -480,6 +501,7 @@ impl ProductionView {
                 .outside_stops
                 .iter()
                 .any(|stop| stop.is_focused(window))
+            && !self.outside_views.iter().any(|holds| holds(window, cx))
         {
             let focus = self.focus.clone();
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
