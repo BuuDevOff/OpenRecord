@@ -187,6 +187,13 @@ them off the UI thread. They run one at a time.
   changes it closes its menu, rename field and removal question,
   forgets its selection and folded groups, and drops scene and source
   drags begun before the switch (they carry the rail's switch count).
+  Amended in scenes round 5 (2026-12-22): `SceneService::opened`
+  counts the collections opened, so a holder of identifiers without
+  the collection key can tell. The studio treats a switch as the
+  removal of every scene (both canvases cut to the new active scene,
+  `e51bbd31`), the PC canvas ends a drag or a held arrow key begun
+  before it without another edit (`9415ff0e`), and the source inspector
+  closes (`785c7f14`).
 - Follow-up: the desktop wiring (open `JsonSceneLibrary` in the
   configuration directory, `adopt` the old `scenes.json`, hand
   `SceneCollections::service` to the UI) lives in
@@ -257,8 +264,11 @@ them off the UI thread. They run one at a time.
 - `apps/desktop` still opens the single `scenes.json`, so the
   collection menu does not show in the app yet; it was not looked at
   on screen.
-- Stale intents across a switch are guarded in the scenes rail only:
-  the PC canvas's arrange gestures and the stage are not checked.
+- Stale intents across a switch are guarded in the scenes rail, the
+  studio, the PC canvas and the source inspector (headless tests); the
+  service itself still takes raw identifiers, and an inspector edit
+  made in the same frame as a switch, before its notice arrives, is
+  not guarded.
 - Linux and macOS were not run; the adapter uses only portable standard
   library calls.
 - Two processes sharing one library directory are not coordinated (as
