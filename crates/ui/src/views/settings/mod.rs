@@ -19,6 +19,7 @@ mod accounts;
 mod appearance;
 mod audio_devices;
 mod audio_settings;
+mod backup;
 mod category;
 #[cfg(debug_assertions)]
 mod debug_start;
@@ -104,6 +105,8 @@ pub struct SettingsView {
     camera: virtual_camera::CameraPage,
     /// The Advanced page: the capability report (ADR-0167).
     system: system_report::SystemSection,
+    /// The Advanced page: the settings backup (ADR-0159).
+    backup: backup::BackupSection,
     /// The Audio page: the applied audio routing, once read.
     audio_summary: status_pages::AudioSummary,
     /// The Audio page: the edit being applied and why the last one was
@@ -160,6 +163,7 @@ impl SettingsView {
             canvases: video::CanvasSection::default(),
             camera: virtual_camera::CameraPage::default(),
             system: system_report::SystemSection::default(),
+            backup: backup::BackupSection::default(),
             audio_summary: status_pages::AudioSummary::default(),
             audio_edits: audio_settings::AudioEdits::default(),
             routing_modes: None,

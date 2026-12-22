@@ -195,7 +195,7 @@ fn open(archive: Arc<FakeArchive>) -> (VisualTestContext, Entity<SettingsView>) 
     let mut cx = VisualTestContext::from_window(window.into(), &app);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     view.update(&mut cx, |view, cx| {
-        view.select(SettingsCategory::Advanced, cx)
+        view.select(SettingsCategory::Advanced, cx);
     });
     frame(&mut cx);
     let rail = view.read_with(&cx, |view, _| view.rail_focus.clone());
@@ -257,7 +257,7 @@ fn an_import_is_checked_asked_about_scheduled_and_can_be_cancelled() {
     cx.simulate_path_prompt_response(move |_| Some(vec![answer]));
     frame(&mut cx);
 
-    assert_eq!(archive.state().checked, [picked.clone()]);
+    assert_eq!(archive.state().checked, std::slice::from_ref(&picked));
     assert_eq!(
         question(&view, &cx),
         Some(Question::Import {
@@ -309,7 +309,7 @@ fn a_refused_archive_is_said_and_nothing_is_asked() {
             SettingsArchiveError::DamagedFile(SettingsFile::Scenes)
         ))
     );
-    assert!(archive.state().requests.is_empty());
+    assert_eq!(archive.state().requests, Vec::<PendingSettings>::new());
 }
 
 #[gpui::test]
@@ -322,7 +322,7 @@ fn a_reset_is_asked_first_and_escape_keeps_the_settings() {
     assert_eq!(question(&view, &cx), Some(Question::Reset));
     press(&mut cx, "escape");
     assert_eq!(question(&view, &cx), None);
-    assert!(archive.state().requests.is_empty());
+    assert_eq!(archive.state().requests, Vec::<PendingSettings>::new());
     assert!(has_focus(&mut cx, &view, RESET_FOCUS), "focus goes back");
 
     press(&mut cx, "enter");

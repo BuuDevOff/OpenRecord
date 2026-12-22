@@ -38,6 +38,7 @@ use openrecord_application::ports::resources::{
     MediaMeters, NoMediaMeters, NoOutputMeters, OutputMeters, ResourceMonitor,
 };
 use openrecord_application::ports::scenes::SceneCollectionFiles;
+use openrecord_application::ports::settings_archive::SettingsArchive;
 use openrecord_application::ports::source_status::{
     ContentProtectionProbe, NoContentProtectionProbe,
 };
@@ -63,6 +64,7 @@ use openrecord_application::services::studio::stingers::StudioStingers;
 use openrecord_application::services::studio::StudioService;
 use openrecord_application::services::updates::UpdateCheck;
 use openrecord_application::services::virtual_camera::VirtualCameraService;
+use openrecord_application::stand_ins::UnavailableSettingsArchive;
 
 use crate::media::MediaServices;
 use crate::native::NotificationInbox;
@@ -468,6 +470,11 @@ pub struct UiServices {
     /// encoder the recorder and Go Live open offers, at the frame rate it
     /// is fed. `None`: the page says the build does not name it.
     pub output_encoder: Option<OutputEncoder>,
+    /// The export, import and reset of the settings, for the Settings
+    /// backup section of Settings > Advanced (ADR-0159), such as
+    /// `openrecord_storage::FsSettingsArchive` over the settings folder.
+    /// The in-memory services refuse every call and say why.
+    pub settings_archive: Arc<dyn SettingsArchive>,
 }
 
 impl UiServices {
@@ -540,6 +547,7 @@ impl UiServices {
             local_clock: Arc::new(UnknownLocalClock),
             alerts: Arc::new(AlertService::new()),
             output_encoder: None,
+            settings_archive: Arc::new(UnavailableSettingsArchive),
         }
     }
 
