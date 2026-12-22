@@ -306,3 +306,105 @@ fn timings_and_overflow_are_checked() {
         Err(TimelineError::Overflow)
     );
 }
+
+#[test]
+fn a_cut_inside_a_b_frame_gop_keeps_presentation_monotonic() {
+    let packet = |decode: i64, present: i64, keyframe: bool| TimelinePacket {
+        epoch: EPOCH,
+        track: Track::Video,
+        keyframe,
+        pts: present,
+        dts: decode - 1,
+        capture_ns: 0,
+    };
+    let mut timeline = OutputTimeline::new(layout()).unwrap();
+    timeline.splice(&packet(100, 100, true)).unwrap();
+    sent(timeline.map(&packet(100, 100, true)));
+    // The P-frame shown at 102 leaves; the B-frame shown at 101 does not.
+    let cut = sent(timeline.map(&packet(101, 102, false)));
+    assert_eq!((cut.dts.ticks, cut.pts.ticks), (100, 102));
+    // The next keyframe shows after 102, so its DTS skips one frame.
+    let splice = timeline.splice(&packet(20, 20, true)).unwrap();
+    assert_eq!(splice.shift.video_frames, 83);
+    assert_eq!(splice.first_dts, Timestamp::new(102, 30));
+    assert_eq!(splice.first_pts, Timestamp::new(103, 30));
+    let mut last_dts = cut.dts.ticks;
+    for (decode, present) in [(20, 20), (21, 22), (22, 21), (23, 24), (24, 23)] {
+        let out = sent(timeline.map(&packet(decode, present, decode == 20)));
+        assert!(out.dts.ticks > last_dts);
+        assert!(out.pts.ticks > cut.pts.ticks);
+        assert_eq!(out.pts.ticks - out.dts.ticks, present - (decode - 1));
+        last_dts = out.dts.ticks;
+    }
+}
+
+#[test]
+fn packets_from_timestamps_keep_their_ticks_or_are_refused() {
+    let layout = layout();
+    let video = TimelinePacket::from_timestamps(
+        &layout,
+        EPOCH,
+        Track::Video,
+        true,
+        Timestamp::new(31, 30),
+        Timestamp::new(30, 30),
+        Timestamp::from_nanos(5),
+    );
+    assert_eq!(
+        video,
+        Ok(TimelinePacket {
+            epoch: EPOCH,
+            track: Track::Video,
+            keyframe: true,
+            pts: 31,
+            dts: 30,
+            capture_ns: 5,
+        })
+    );
+    let at = Timestamp::new(1_024, 48_000);
+    let audio = TimelinePacket::from_timestamps(
+        &layout,
+        EPOCH,
+        Track::Audio(0),
+        true,
+        at,
+        at,
+        Timestamp::new(3, 1_000),
+    )
+    .unwrap();
+    assert_eq!(
+        (audio.pts, audio.dts, audio.capture_ns),
+        (1_024, 1_024, 3_000_000)
+    );
+    // Another time base would need rounding: refused, PTS or DTS.
+    let refuse = |pts: Timestamp, dts: Timestamp, track: Track, capture: Timestamp| {
+        TimelinePacket::from_timestamps(&layout, EPOCH, track, false, pts, dts, capture)
+    };
+    let zero = Timestamp::from_nanos(0);
+    assert_eq!(
+        refuse(
+            Timestamp::new(31, 1_000),
+            Timestamp::new(30, 30),
+            Track::Video,
+            zero
+        ),
+        Err(TimelineError::TimeBase)
+    );
+    assert_eq!(
+        refuse(
+            Timestamp::new(31, 30),
+            Timestamp::new(30, 90_000),
+            Track::Video,
+            zero
+        ),
+        Err(TimelineError::TimeBase)
+    );
+    assert_eq!(
+        refuse(at, at, Track::Audio(1), zero),
+        Err(TimelineError::UnknownTrack)
+    );
+    assert_eq!(
+        refuse(at, at, Track::Audio(0), Timestamp::new(i64::MAX, 1)),
+        Err(TimelineError::Overflow)
+    );
+}
