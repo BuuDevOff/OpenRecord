@@ -22,6 +22,7 @@ use openrecord_application::ports::audio_meters::{AudioMeterLevels, NoMeterLevel
 use openrecord_application::ports::audio_routing::EffectPresetFiles;
 use openrecord_application::ports::capture::{DisplayPictures, NoDisplayPictures};
 use openrecord_application::ports::chat::{LocalClock, UnknownLocalClock};
+use openrecord_application::ports::delay_folder::{DelayFolderSettings, UnavailableDelayFolder};
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
 use openrecord_application::ports::global_hotkeys::{
@@ -397,6 +398,11 @@ pub struct UiServices {
     /// shows and changes it. Choosing and resetting block on the disk, so
     /// the page calls them on the background executor.
     pub recordings_folder: Arc<dyn RecordingsFolderSettings>,
+    /// The folder of the Instant Delay ring file and the free space on its
+    /// volume, as the Instant Delay page of Settings shows and changes it
+    /// (ADR-0242). Every call reads the disk, so the page makes them on
+    /// the background executor.
+    pub delay_folder: Arc<dyn DelayFolderSettings>,
     /// Whether parts of the window can be seen (ADR-0034), through
     /// `crate::exposure::Exposed`.
     pub exposure: Arc<dyn ExposureTracker>,
@@ -517,6 +523,7 @@ impl UiServices {
             updates: UpdateServices::none("0.0.0"),
             workspace: Arc::new(InMemoryWorkspaceStore::default()),
             recordings_folder: Arc::new(UnavailableRecordingsFolder),
+            delay_folder: Arc::new(UnavailableDelayFolder),
             exposure: Arc::new(UnknownExposure),
             capabilities: None,
             system_languages: Arc::new(FixedLanguages::none()),
