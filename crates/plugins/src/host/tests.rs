@@ -1,3 +1,5 @@
+mod inspect;
+
 use std::sync::Arc;
 
 use openrecord_application::ports::plugin_host::SignatureState;
@@ -530,7 +532,7 @@ fn a_refresh_that_revokes_disables_the_plugin_and_an_old_index_is_refused() {
     // Revoked: it cannot be enabled again, even signed by a trusted key.
     assert_eq!(
         rig.host.set_enabled(&id(), true),
-        Err(PluginHostError::Untrusted)
+        Err(PluginHostError::Revoked)
     );
     let before = rig.state_bytes();
     let old = mirror(&rig, 1, &publisher(), false);
@@ -552,11 +554,11 @@ fn an_unsigned_package_never_installs_a_process_plugin() {
     let rig = Rig::new("host-unsigned");
     let package = rig.package(0, vec![Capability::Notify], &publisher());
     fs::remove_file(package.join(SIGNATURE_FILE_NAME)).unwrap();
-    assert_eq!(rig.host.review(&package), Err(PluginHostError::Untrusted));
+    assert_eq!(rig.host.review(&package), Err(PluginHostError::Unsigned));
     let developer = PackageHost::open(HostConfig {
         developer_mode: true,
         ..config(rig.data(), trust())
     })
     .unwrap();
-    assert_eq!(developer.review(&package), Err(PluginHostError::Untrusted));
+    assert_eq!(developer.review(&package), Err(PluginHostError::Unsigned));
 }

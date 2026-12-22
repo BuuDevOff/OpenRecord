@@ -9,8 +9,8 @@ use std::sync::{Mutex, PoisonError};
 use openrecord_domain::plugin::{Capability, PluginId, PluginManifest};
 
 use crate::ports::plugin_host::{
-    InstalledPlugin, PackageReview, PluginHostError, PluginHostPort, PluginStatus, SignatureState,
-    StagedPackage,
+    InstalledPlugin, PackageInspection, PackageReview, PluginHostError, PluginHostPort,
+    PluginStatus, PluginTrust, SignatureState, StagedPackage,
 };
 
 /// Faults within the window that quarantine a plugin (ADR-0064: the
@@ -41,6 +41,8 @@ struct Entry {
 #[derive(Debug, Default)]
 struct HostState {
     packages: Vec<(PathBuf, PluginManifest, SignatureState)>,
+    refused: Vec<(PathBuf, PluginHostError)>,
+    trust: PluginTrust,
     staged: Vec<(StagedPackage, PluginManifest)>,
     next_staged: u64,
     entries: Vec<Entry>,
@@ -55,6 +57,17 @@ impl HostState {
             .iter_mut()
             .find(|entry| entry.plugin.manifest.id == *id)
             .ok_or(PluginHostError::NotInstalled)
+    }
+
+    fn package(&self, package: &Path) -> Result<(PluginManifest, SignatureState), PluginHostError> {
+        if let Some((_, error)) = self.refused.iter().rev().find(|(path, _)| path == package) {
+            return Err(*error);
+        }
+        self.packages
+            .iter()
+            .find(|(path, _, _)| path == package)
+            .map(|(_, manifest, signature)| (manifest.clone(), *signature))
+            .ok_or(PluginHostError::Invalid)
     }
 }
 
@@ -80,6 +93,33 @@ impl InMemoryPluginHost {
         self.state()
             .packages
             .push((package.into(), manifest, signature));
+    }
+
+    /// Replace the manifest `package` shows from now on, as if its files
+    /// were changed on disk.
+    pub fn replace_package(&self, package: impl Into<PathBuf>, manifest: &PluginManifest) {
+        let package = package.into();
+        for (path, shown, _) in &mut self.state().packages {
+            if *path == package {
+                *shown = manifest.clone();
+            }
+        }
+    }
+
+    /// Refuse `package` with `error` from now on.
+    pub fn refuse_package(&self, package: impl Into<PathBuf>, error: PluginHostError) {
+        self.state().refused.push((package.into(), error));
+    }
+
+    /// Say `trust` is whom the user trusts.
+    pub fn set_trust(&self, trust: PluginTrust) {
+        self.state().trust = trust;
+    }
+
+    /// Packages staged and neither installed nor discarded.
+    #[must_use]
+    pub fn staged(&self) -> usize {
+        self.state().staged.len()
     }
 
     /// Put `plugin` in the installed list as it is, as if an earlier run
@@ -143,15 +183,28 @@ impl PluginHostPort for InMemoryPluginHost {
             .collect())
     }
 
+    fn trust(&self) -> PluginTrust {
+        self.state().trust
+    }
+
+    fn inspect(&self, package: &Path) -> Result<PackageInspection, PluginHostError> {
+        let (manifest, signature) = self.state().package(package)?;
+        let signer = (signature == SignatureState::TrustedKey).then(|| manifest.publisher.clone());
+        Ok(PackageInspection {
+            manifest,
+            signature,
+            signer,
+        })
+    }
+
+    fn discard(&self, staged: StagedPackage) {
+        self.state().staged.retain(|(kept, _)| *kept != staged);
+    }
+
     fn review(&self, package: &Path) -> Result<PackageReview, PluginHostError> {
         let mut state = self.state();
         state.calls.reviews += 1;
-        let (manifest, signature) = state
-            .packages
-            .iter()
-            .find(|(path, _, _)| path == package)
-            .map(|(_, manifest, signature)| (manifest.clone(), *signature))
-            .ok_or(PluginHostError::Invalid)?;
+        let (manifest, signature) = state.package(package)?;
         state.next_staged += 1;
         let staged = StagedPackage::from_raw(state.next_staged);
         state.staged.push((staged, manifest.clone()));

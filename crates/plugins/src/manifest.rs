@@ -409,11 +409,14 @@ pub enum ManifestFileError {
 }
 
 impl ManifestFileError {
-    /// What the plugin host port reports: the package is not a valid
-    /// plugin.
+    /// What the plugin host port reports: a format this build is too old
+    /// to read, or a package that is not a valid plugin.
     #[must_use]
     pub const fn host_error(self) -> PluginHostError {
-        PluginHostError::Invalid
+        match self {
+            Self::Newer { .. } => PluginHostError::NewerFormat,
+            _ => PluginHostError::Invalid,
+        }
     }
 }
 

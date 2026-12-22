@@ -112,8 +112,11 @@ impl PackageError {
     #[must_use]
     pub const fn host_error(self) -> PluginHostError {
         match self {
-            Self::Unreadable | Self::TooLarge | Self::Manifest(_) => PluginHostError::Invalid,
-            Self::Unsigned | Self::Untrusted | Self::Revoked => PluginHostError::Untrusted,
+            Self::Manifest(error) => error.host_error(),
+            Self::Unreadable | Self::TooLarge => PluginHostError::Invalid,
+            Self::Unsigned => PluginHostError::Unsigned,
+            Self::Untrusted => PluginHostError::Untrusted,
+            Self::Revoked => PluginHostError::Revoked,
             Self::Incompatible(error) => error.host_error(),
             Self::Unlisted | Self::Changed => PluginHostError::Damaged,
             Self::Staging => PluginHostError::Storage,
@@ -145,8 +148,28 @@ pub struct CheckedPackage {
     pub manifest_sha256: [u8; 32],
     /// Who vouches for it.
     pub signature: SignatureState,
+    /// The name the trust store gives the key that signed it, when that
+    /// key is what vouches for it.
+    pub signer: Option<String>,
     /// The file to start, relative to the package folder.
     pub entry: PackagePath,
+}
+
+/// The folder of the package the user picked: `picked` itself when it is
+/// a folder, or the folder that holds it when it is a package's manifest
+/// or signature file. Any other file is no package
+/// ([`PackageError::Unreadable`]).
+pub fn folder_of(picked: &Path) -> Result<&Path, PackageError> {
+    if picked.is_dir() {
+        return Ok(picked);
+    }
+    let named = picked
+        .file_name()
+        .is_some_and(|name| name == MANIFEST_FILE_NAME || name == SIGNATURE_FILE_NAME);
+    match picked.parent() {
+        Some(folder) if named => Ok(folder),
+        _ => Err(PackageError::Unreadable),
+    }
 }
 
 /// Check the package in `folder` and, when `stage_into` is given, copy
@@ -188,10 +211,18 @@ pub fn check(
         .map_err(PackageError::Incompatible)?
         .clone();
     check_listing(folder, &file)?;
+    let signer = match (state, &signature) {
+        (SignatureState::TrustedKey, Some(signature)) => checks
+            .trust
+            .publisher_for(signature.key(), &file.manifest().id)
+            .map(|publisher| publisher.name.clone()),
+        _ => None,
+    };
     let checked = CheckedPackage {
         file,
         manifest_sha256,
         signature: state,
+        signer,
         entry,
     };
     match stage_into {

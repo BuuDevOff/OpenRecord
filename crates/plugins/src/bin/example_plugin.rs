@@ -25,6 +25,7 @@
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
+use openrecord_plugins::manifest::{decode, MANIFEST_FILE_NAME};
 use openrecord_plugins::protocol::{
     read_frame, write_frame, write_frame_with, Call, HostMessage, PluginMessage, PROTOCOL_VERSION,
 };
@@ -32,12 +33,27 @@ use openrecord_plugins::protocol::{
 /// The identifier in the example's manifest.
 const PLUGIN_ID: &str = "org.openrecord.example";
 
-/// The version in the example's manifest.
+/// The version in the example's manifest, when it is not started from an
+/// installed package.
 const PLUGIN_VERSION: &str = "1.0.0";
 
 /// The file in the working folder that names the mode when no argument
 /// does.
 const MODE_FILE: &str = "example-mode";
+
+/// The version of the package this program was installed from, read in
+/// the manifest beside its `bin` folder, so one program serves the tests
+/// that update it.
+fn version() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|program| {
+            let manifest = program.parent()?.parent()?.join(MANIFEST_FILE_NAME);
+            let file = decode(&std::fs::read(manifest).ok()?).ok()?;
+            Some(file.manifest().version.to_string())
+        })
+        .unwrap_or_else(|| PLUGIN_VERSION.to_owned())
+}
 
 fn main() -> ExitCode {
     let mode = std::env::args()
@@ -65,7 +81,7 @@ fn main() -> ExitCode {
     let welcome = PluginMessage::Welcome {
         protocol,
         plugin_id: plugin_id.to_owned(),
-        plugin_version: PLUGIN_VERSION.to_owned(),
+        plugin_version: version(),
     };
     if write_frame(&mut output, &welcome).is_err() {
         return ExitCode::FAILURE;

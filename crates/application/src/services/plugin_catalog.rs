@@ -16,8 +16,10 @@
 //! adapter.
 
 mod events;
+mod install;
 
 pub use events::{PluginEvent, PluginEventKind, PluginEvents, EVENTS_KEPT};
+pub use install::{is_on, InstallChange, PlanError, PlannedInstall};
 
 use std::fmt;
 use std::path::Path;
@@ -97,7 +99,10 @@ impl PluginCatalog {
     /// Installs nothing.
     pub fn review(&self, package: &Path) -> Result<PackageReview, PluginHostError> {
         let review = self.host.review(package)?;
-        self.check(&review.manifest)?;
+        if let Err(error) = self.check(&review.manifest) {
+            self.host.discard(review.staged);
+            return Err(error);
+        }
         Ok(review)
     }
 

@@ -16,6 +16,9 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::PluginsWhyNotGranted,
     Key::PluginsWhyNotInstalled,
     Key::PluginsWhyStorage,
+    Key::PluginsWhyUnsigned,
+    Key::PluginsWhyRevoked,
+    Key::PluginsWhyNewerFormat,
 ];
 
 /// The keys of the Plugins page with their English text.
@@ -151,6 +154,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::PluginsNoticeNotStarted, "{name} could not be started"),
     (Key::PluginsNoticeNotStartedBody, "It was turned off: {reason}"),
+    (Key::PluginsWhyUnsigned, "it is not signed, so nobody vouches for its files."),
+    (Key::PluginsWhyRevoked, "the registry withdrew this version."),
+    (Key::PluginsWhyNewerFormat, "its package is in a newer format, which needs a newer version of Open Record."),
     (
         Key::SearchWordsPlugins,
         "Extensions, add-ons, permissions, publisher",

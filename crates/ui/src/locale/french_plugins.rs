@@ -139,6 +139,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::PluginsNoticeNotStarted, "{name} n’a pas pu démarrer"),
     (Key::PluginsNoticeNotStartedBody, "Elle a été désactivée\u{a0}: {reason}"),
+    (Key::PluginsWhyUnsigned, "elle n’est pas signée\u{a0}: personne ne se porte garant de ses fichiers."),
+    (Key::PluginsWhyRevoked, "le registre a retiré cette version."),
+    (Key::PluginsWhyNewerFormat, "son paquet est dans un format plus récent, qui demande une version plus récente d’Open Record."),
     (
         Key::SearchWordsPlugins,
         "Extensions, plugins, modules, autorisations, éditeur",

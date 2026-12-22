@@ -883,15 +883,19 @@ fn fields_are_named_by_their_place() {
 }
 
 #[test]
-fn every_error_is_an_invalid_package_for_the_port() {
+fn every_error_but_a_newer_format_is_an_invalid_package_for_the_port() {
     for error in [
         ManifestFileError::TooLarge,
         ManifestFileError::NotAManifest,
-        ManifestFileError::Newer { version: 2 },
+        ManifestFileError::UnsupportedVersion { version: 0 },
         ManifestFileError::UnknownTarget,
     ] {
         assert_eq!(error.host_error(), PluginHostError::Invalid);
     }
+    assert_eq!(
+        ManifestFileError::Newer { version: 2 }.host_error(),
+        PluginHostError::NewerFormat
+    );
 }
 
 #[test]

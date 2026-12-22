@@ -25,6 +25,9 @@ use crate::locale::{self, fill, text, Key, Language};
 /// ending with a full stop.
 pub(crate) fn why_text(error: PluginHostError, language: Language) -> &'static str {
     let key = match error {
+        PluginHostError::Unsigned => Key::PluginsWhyUnsigned,
+        PluginHostError::Revoked => Key::PluginsWhyRevoked,
+        PluginHostError::NewerFormat => Key::PluginsWhyNewerFormat,
         PluginHostError::Untrusted => Key::PluginsWhyUntrusted,
         PluginHostError::Damaged => Key::PluginsWhyDamaged,
         PluginHostError::Invalid => Key::PluginsWhyInvalid,
@@ -189,6 +192,9 @@ mod tests {
     #[test]
     fn every_refusal_has_its_reason() {
         let every = [
+            PluginHostError::Unsigned,
+            PluginHostError::Revoked,
+            PluginHostError::NewerFormat,
             PluginHostError::Untrusted,
             PluginHostError::Damaged,
             PluginHostError::Invalid,

@@ -13,6 +13,9 @@
 //! <data>/plugin-registry/index.sig     and its signature
 //! ```
 //!
+//! - **Inspect** checks a package folder where it is, every file
+//!   included, and writes nothing: what the user is shown first
+//!   (ADR-0290).
 //! - **Review** checks a package folder ([`crate::package::check`]) and
 //!   copies it into staging, hashing each file as it is copied. Nothing
 //!   is installed.
@@ -52,7 +55,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use openrecord_application::ports::plugin_host::{
-    InstalledPlugin, PackageReview, PluginHostError, PluginHostPort, PluginStatus, StagedPackage,
+    InstalledPlugin, PackageInspection, PackageReview, PluginHostError, PluginHostPort,
+    PluginStatus, PluginTrust, StagedPackage,
 };
 use openrecord_application::ports::plugin_process::PluginLauncher;
 use openrecord_domain::plugin::{Capability, PluginId, PluginManifest, PluginVersion};
@@ -64,7 +68,7 @@ use crate::durable;
 use crate::lifecycle::{DisabledBy, PluginState, RestartPolicy};
 use crate::manifest::{decode, Target, MANIFEST_FILE_NAME};
 use crate::media::PluginMedia;
-use crate::package::{check, CheckedPackage, Checks};
+use crate::package::{check, folder_of, CheckedPackage, Checks, PackageError};
 use crate::process::{Launch, UnconfinedLauncher};
 use crate::registry::{
     RegistryError, RegistryIndex, RegistrySource, INDEX_FILE_NAME, INDEX_SIGNATURE_FILE_NAME,
@@ -451,12 +455,25 @@ impl PackageHost {
     /// an index that has not expired vouches.
     fn checks<'a>(&'a self, inner: &'a Inner, installed: bool) -> Checks<'a> {
         let now = (self.config.clock)();
-        Checks {
-            trust: &self.config.trust,
-            index: inner
+        self.checks_with(
+            inner
                 .index
                 .as_ref()
                 .filter(|index| installed || index.expires() > now),
+        )
+    }
+
+    /// A copy of the index that vouches for new packages, so one is
+    /// checked without the lock: hashing a large package from a slow disk
+    /// must not hold back the plugins that run.
+    fn index_for_new(&self) -> Option<RegistryIndex> {
+        self.checks(&self.lock(), false).index.cloned()
+    }
+
+    fn checks_with<'a>(&'a self, index: Option<&'a RegistryIndex>) -> Checks<'a> {
+        Checks {
+            trust: &self.config.trust,
+            index,
             developer_mode: self.config.developer_mode,
             host_api: self.config.host_api,
             target: self.config.target,
@@ -489,7 +506,7 @@ impl PackageHost {
         )
         .map_err(|error| match error {
             // A version folder that cannot be read was changed.
-            crate::package::PackageError::Unreadable => PluginHostError::Damaged,
+            PackageError::Unreadable => PluginHostError::Damaged,
             other => other.host_error(),
         })?;
         let manifest = checked.file.manifest();
@@ -559,11 +576,22 @@ impl PackageHost {
         name
     }
 
-    /// Stop `id`'s running plugin, if any.
-    fn stop(inner: &mut Inner, id: &PluginId) {
-        if let Some(mut supervisor) = inner.supervisors.remove(id) {
-            // Only an installed supervisor refuses, and that has no process.
-            let _ = supervisor.disable();
+    /// Stop `id`'s running plugin, if any, and say whether there was one.
+    fn stop(inner: &mut Inner, id: &PluginId) -> bool {
+        let Some(mut supervisor) = inner.supervisors.remove(id) else {
+            return false;
+        };
+        // Only an installed supervisor refuses, and that has no process.
+        let _ = supervisor.disable();
+        true
+    }
+
+    /// Start `id` again after its files were changed, if it was running
+    /// before (`was_running`): one the user turned on that a safe start
+    /// did not start stays stopped.
+    fn resume(&self, inner: &mut Inner, id: &PluginId, was_running: bool) {
+        if was_running {
+            self.restart(inner, id);
         }
     }
 
@@ -619,23 +647,51 @@ impl PluginHostPort for PackageHost {
             .collect())
     }
 
+    fn trust(&self) -> PluginTrust {
+        PluginTrust {
+            publishers: self.config.trust.publishers().len(),
+            registry: self.config.trust.registry().is_some(),
+        }
+    }
+
+    fn inspect(&self, package: &Path) -> Result<PackageInspection, PluginHostError> {
+        let index = self.index_for_new();
+        let checked = folder_of(package)
+            .and_then(|folder| check(folder, &self.checks_with(index.as_ref()), None))
+            .map_err(PackageError::host_error)?;
+        Ok(PackageInspection {
+            signature: checked.signature,
+            signer: checked.signer,
+            manifest: checked.file.into_manifest(),
+        })
+    }
+
+    fn discard(&self, staged: StagedPackage) {
+        self.lock().discard(staged);
+    }
+
     fn review(&self, package: &Path) -> Result<PackageReview, PluginHostError> {
-        let mut inner = self.lock();
-        let n = inner.next_staged;
-        inner.next_staged += 1;
+        let index = self.index_for_new();
+        let n = {
+            let mut inner = self.lock();
+            let n = inner.next_staged;
+            inner.next_staged += 1;
+            n
+        };
         let folder = self
             .config
             .data_dir
             .join("plugin-staging")
             .join(n.to_string());
-        let checked = check(package, &self.checks(&inner, false), Some(&folder))
-            .map_err(crate::package::PackageError::host_error)?;
+        let checked = folder_of(package)
+            .and_then(|package| check(package, &self.checks_with(index.as_ref()), Some(&folder)))
+            .map_err(PackageError::host_error)?;
         let review = PackageReview {
             manifest: checked.file.manifest().clone(),
             signature: checked.signature,
             staged: StagedPackage::from_raw(n),
         };
-        inner.staged.insert(n, Staged { folder, checked });
+        self.lock().staged.insert(n, Staged { folder, checked });
         Ok(review)
     }
 
@@ -662,6 +718,15 @@ impl PluginHostPort for PackageHost {
             return Err(PluginHostError::NotGranted);
         }
         let id = manifest.id.clone();
+        let revoked = inner
+            .index
+            .as_ref()
+            .is_some_and(|index| index.is_revoked(&id, manifest.version));
+        if revoked {
+            // Withdrawn since it was reviewed.
+            inner.discard(review.staged);
+            return Err(PluginHostError::Revoked);
+        }
         let folder_name = self.free_folder(&id, manifest.version);
         let target = self.plugin_folder(&id).join(&folder_name);
         let moved = fs::create_dir_all(self.plugin_folder(&id))
@@ -696,18 +761,19 @@ impl PluginHostPort for PackageHost {
                 enabled: false,
             }),
         }
+        // Stopped before the switch, and before its folder goes: a running
+        // program's file cannot be removed on Windows.
+        let was_running = Self::stop(&mut inner, &id);
         if self.save(&next).is_err() {
             let _ = fs::remove_dir_all(&target);
+            self.resume(&mut inner, &id, was_running);
             return Err(PluginHostError::Storage);
         }
         inner.state = next;
-        // Stopped before its folder goes: a running program's file cannot
-        // be removed on Windows.
-        Self::stop(&mut inner, &id);
         for old in removed {
             let _ = fs::remove_dir_all(self.version_folder(&id, &old));
         }
-        self.restart(&mut inner, &id);
+        self.resume(&mut inner, &id, was_running);
         let entry = inner
             .state
             .entry(&id)
@@ -761,11 +827,14 @@ impl PluginHostPort for PackageHost {
             entry.active = previous;
             entry.previous = None;
         }
-        self.save(&next).map_err(|_| PluginHostError::Storage)?;
+        let was_running = Self::stop(&mut inner, id);
+        if self.save(&next).is_err() {
+            self.resume(&mut inner, id, was_running);
+            return Err(PluginHostError::Storage);
+        }
         inner.state = next;
-        Self::stop(&mut inner, id);
         let _ = fs::remove_dir_all(self.version_folder(id, &entry.active));
-        self.restart(&mut inner, id);
+        self.resume(&mut inner, id, was_running);
         let entry = inner
             .state
             .entry(id)
@@ -780,14 +849,23 @@ impl PluginHostPort for PackageHost {
         if inner.state.entry(id).is_none() {
             return Err(PluginHostError::NotInstalled);
         }
-        Self::stop(&mut inner, id);
+        let was_running = Self::stop(&mut inner, id);
         let mut next = inner.state.clone();
         next.plugins.retain(|entry| entry.id != *id);
-        self.save(&next).map_err(|_| PluginHostError::Storage)?;
+        if self.save(&next).is_err() {
+            self.resume(&mut inner, id, was_running);
+            return Err(PluginHostError::Storage);
+        }
         inner.state = next;
         let _ = fs::remove_dir_all(self.plugin_folder(id));
         if delete_data {
-            let _ = fs::remove_dir_all(self.data_folder(id));
+            let data = self.data_folder(id);
+            let _ = fs::remove_dir_all(&data);
+            if data.exists() {
+                // Uninstalled, but the user asked for its data to go too:
+                // never let them think it did when some is left.
+                return Err(PluginHostError::Storage);
+            }
         }
         Ok(())
     }

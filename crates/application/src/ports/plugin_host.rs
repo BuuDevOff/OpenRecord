@@ -59,6 +59,28 @@ pub struct PackageReview {
     pub staged: StagedPackage,
 }
 
+/// A package verified where it is, before anything is written: what the
+/// user is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageInspection {
+    /// The package's manifest.
+    pub manifest: PluginManifest,
+    /// Who vouches for it.
+    pub signature: SignatureState,
+    /// The name the user's trust store gives the key that signed it, for
+    /// [`SignatureState::TrustedKey`].
+    pub signer: Option<String>,
+}
+
+/// Whom the user trusts to sign plugins.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct PluginTrust {
+    /// How many publishers' keys are trusted.
+    pub publishers: usize,
+    /// Whether a registry is set up.
+    pub registry: bool,
+}
+
 /// Where an installed plugin stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PluginStatus {
@@ -96,7 +118,17 @@ pub struct InstalledPlugin {
 /// Why the host refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
 pub enum PluginHostError {
-    /// No accepted signature.
+    /// The package holds no signature.
+    #[error("The package is not signed.")]
+    Unsigned,
+    /// The registry withdrew this version, or its publisher's key.
+    #[error("The registry withdrew this version of the plugin.")]
+    Revoked,
+    /// The package is in a newer format than this build reads.
+    #[error("The package needs a newer version of Open Record.")]
+    NewerFormat,
+    /// Signed, but not by a key accepted for this plugin, or the
+    /// signature does not match.
     #[error("The package is not signed by a trusted key.")]
     Untrusted,
     /// A size, hash or file list does not match.
@@ -128,11 +160,24 @@ pub trait PluginHostPort: Send + Sync {
     /// Every installed plugin, enabled or not. Loads nothing.
     fn installed(&self) -> Result<Vec<InstalledPlugin>, PluginHostError>;
 
-    /// Verify `package` and stage it; installs nothing.
+    /// Whom the user trusts. Reads nothing from the disk.
+    fn trust(&self) -> PluginTrust;
+
+    /// Verify `package`, a package's folder or its manifest file, with
+    /// every check of [`PluginHostPort::review`], and write nothing.
+    fn inspect(&self, package: &Path) -> Result<PackageInspection, PluginHostError>;
+
+    /// Verify `package`, a package's folder or its manifest file, and
+    /// stage a copy of it; installs nothing.
     fn review(&self, package: &Path) -> Result<PackageReview, PluginHostError>;
 
+    /// Remove a staged package that will not be installed. Does nothing
+    /// for one already installed or removed.
+    fn discard(&self, staged: StagedPackage);
+
     /// Install or update from a review, with the user's grants. A new
-    /// plugin is installed disabled; an update keeps its status.
+    /// plugin is installed disabled; an update keeps its status, a
+    /// running plugin being stopped first and started again after.
     fn install(
         &self,
         review: PackageReview,
@@ -143,9 +188,11 @@ pub trait PluginHostPort: Send + Sync {
     /// it was granted.
     fn set_enabled(&self, id: &PluginId, enabled: bool) -> Result<(), PluginHostError>;
 
-    /// Switch back to the previous version.
+    /// Switch back to the previous version. A running plugin is stopped
+    /// first and started again after.
     fn roll_back(&self, id: &PluginId) -> Result<InstalledPlugin, PluginHostError>;
 
-    /// Remove the plugin's versions, and its data folder if `delete_data`.
+    /// Stop the plugin, then remove its versions, and its data folder if
+    /// `delete_data`.
     fn uninstall(&self, id: &PluginId, delete_data: bool) -> Result<(), PluginHostError>;
 }

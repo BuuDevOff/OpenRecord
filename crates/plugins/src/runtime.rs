@@ -33,7 +33,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use openrecord_application::ports::plugin_host::{
-    InstalledPlugin, PackageReview, PluginHostError, PluginHostPort,
+    InstalledPlugin, PackageInspection, PackageReview, PluginHostError, PluginHostPort,
+    PluginTrust, StagedPackage,
 };
 use openrecord_application::services::plugin_catalog::{
     PluginEvent, PluginEventKind, PluginEvents,
@@ -339,6 +340,18 @@ fn store(folder: &Path, key: &str, bytes: &[u8]) -> std::io::Result<()> {
 impl PluginHostPort for PluginRuntime {
     fn installed(&self) -> Result<Vec<InstalledPlugin>, PluginHostError> {
         self.host.installed()
+    }
+
+    fn trust(&self) -> PluginTrust {
+        self.host.trust()
+    }
+
+    fn inspect(&self, package: &Path) -> Result<PackageInspection, PluginHostError> {
+        self.host.inspect(package)
+    }
+
+    fn discard(&self, staged: StagedPackage) {
+        self.host.discard(staged);
     }
 
     fn review(&self, package: &Path) -> Result<PackageReview, PluginHostError> {

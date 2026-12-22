@@ -438,6 +438,12 @@ keys! {
     PluginsNoticeNotStarted = "plugins.notice.not_started",
     /// Why a plugin did not start, `{reason}` the reason; it was turned off.
     PluginsNoticeNotStartedBody = "plugins.notice.not_started_body",
+    /// Why: the package holds no signature.
+    PluginsWhyUnsigned = "settings.plugins.why.unsigned",
+    /// Why: the registry withdrew the version.
+    PluginsWhyRevoked = "settings.plugins.why.revoked",
+    /// Why: the package's format is newer than this build.
+    PluginsWhyNewerFormat = "settings.plugins.why.newer_format",
     /// Search words for the Plugins page.
     SearchWordsPlugins = "settings.search.words.plugins",
     // Settings > General.
