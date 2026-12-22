@@ -10,10 +10,11 @@
 //! or the source says why there is none.
 //!
 //! A capture pointed at something else, or at another part of a display,
-//! shows its last picture for [`HOLD_LIMIT`] at most: that picture is not
-//! of what the source names any more. A camera opened in another format is
-//! often refused first, by its own former session closing in another
-//! view: its problem is believed only after that same time.
+//! and a browser source given another page, show their last picture for
+//! [`HOLD_LIMIT`] at most: that picture is not of what the source names any
+//! more. A camera opened in another format is often refused first, by its
+//! own former session closing in another view: its problem is believed only
+//! after that same time.
 
 use std::mem::discriminant;
 use std::sync::Arc;
@@ -23,6 +24,7 @@ use openrecord_domain::source::{CaptureTarget, Source, SourceKind};
 use openrecord_media_core::{Timestamp, VideoFrame};
 
 use super::{Input, State};
+use crate::ports::browser_page::PageProblem;
 use crate::ports::program::VideoFileReader;
 
 /// Longest a picture of something the source no longer names is shown,
@@ -53,6 +55,14 @@ fn nanos(at: Timestamp) -> i128 {
 /// Whether two targets are one and the same, whatever their labels.
 fn same_target(one: Option<&CaptureTarget>, other: Option<&CaptureTarget>) -> bool {
     one.map(|target| &target.key) == other.map(|target| &target.key)
+}
+
+/// Whether two kinds do not show different web pages.
+fn same_page(one: &SourceKind, other: &SourceKind) -> bool {
+    match (one, other) {
+        (SourceKind::Browser(one), SourceKind::Browser(other)) => one.page == other.page,
+        _ => true,
+    }
 }
 
 /// Whether two capture kinds differ by the label of their target alone.
@@ -121,6 +131,7 @@ impl Input {
         let frame = self.frame.take()?;
         let limit = nanos(now) + i128::try_from(HOLD_LIMIT.as_nanos()).unwrap_or(0);
         let same_subject = source.region == self.region
+            && same_page(&source.kind, &self.kind)
             && same_target(source.kind.capture_target(), self.kind.capture_target());
         let until_ns = if same_subject {
             // Still that of an earlier edit, if one did not end yet.
@@ -186,6 +197,7 @@ impl Input {
             State::Playlist(player) => player.problem(),
             State::Device(device) => device.problem(),
             State::Plugin(feed) => feed.problem(),
+            State::Browser(feed) => feed.problem().map(PageProblem::reason),
             State::Ready | State::Waiting(_) | State::Live(_) => None,
         }
     }

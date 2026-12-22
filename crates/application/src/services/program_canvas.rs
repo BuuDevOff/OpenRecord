@@ -40,6 +40,10 @@
 //! a camera or capture card source is drawn from its session, shared with
 //! the previews (ADR-0271); without them it is not drawn.
 //!
+//! Given the browser pages ([`ProgramCanvas::with_browser_pages`]), a
+//! browser source is drawn from its page's process, shared with the
+//! previews (ADR-0313); without them it is not drawn.
+//!
 //! Given a [`RenderMetrics`] ([`ProgramCanvas::with_render_metrics`]),
 //! the canvas records each frame's frame time, and, once per captured
 //! display or window frame, the time from its capture to the first
@@ -97,6 +101,7 @@ use crate::ports::program::{ImageFolderReader, NotDrawn, StillImageLoader, Video
 use crate::ports::resources::{NoRenderMetrics, RenderMetrics};
 use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
+use crate::services::browser_pages::BrowserPages;
 use crate::services::chat::ChatService;
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
@@ -208,6 +213,9 @@ pub struct ProgramCanvas {
     /// What the plugins show (ADR-0306); without them plugin sources are
     /// reported as not drawn.
     plugins: Option<Arc<dyn PluginPictures>>,
+    /// The pages of browser sources (ADR-0313); without them they are not
+    /// drawn.
+    browsers: Option<Arc<BrowserPages>>,
     /// The Program composed instead of the active scene.
     program: Option<FollowedProgram>,
     /// Makes a composer that mixes fades and wipes (ADR-0260); without
@@ -257,6 +265,7 @@ impl ProgramCanvas {
             regions: None,
             devices: None,
             plugins: None,
+            browsers: None,
             metrics: Arc::new(NoRenderMetrics),
             shown: Arc::default(),
         }
@@ -359,6 +368,14 @@ impl ProgramCanvas {
         self
     }
 
+    /// The same canvas, drawing browser sources from the pages of
+    /// `browsers`, shared with the other views (ADR-0313).
+    #[must_use]
+    pub fn with_browser_pages(mut self, browsers: Arc<BrowserPages>) -> Self {
+        self.browsers = Some(browsers);
+        self
+    }
+
     /// The same canvas, composing the Program of `program` instead of the
     /// active scene, with its stinger played over its stinger transitions
     /// (TASK.md 5.7b, ADR-0141).
@@ -458,6 +475,7 @@ impl VideoCapturePort for ProgramCanvas {
             regions: self.regions.clone(),
             devices: self.devices.clone(),
             plugins: self.plugins.clone(),
+            browsers: self.browsers.clone(),
             metrics: Arc::clone(&self.metrics),
             composer,
             frames: frames_tx,
@@ -497,6 +515,7 @@ struct Runner {
     alerts: Option<AlertPorts>,
     folders: Option<Arc<dyn ImageFolderReader>>,
     videos: Option<Arc<dyn VideoFileReader>>,
+    browsers: Option<Arc<BrowserPages>>,
     filterer: Option<Arc<dyn SceneFilterer>>,
     /// The Reconnect requests this canvas has seen.
     reconnects: Option<Mutex<ReconnectCursor>>,
@@ -592,6 +611,7 @@ impl Runner {
         .with_regions(self.regions.clone())
         .with_video_devices(self.devices.clone())
         .with_plugins(self.plugins.clone())
+        .with_browser_pages(self.browsers.clone())
         .with_gpu_frames()
         // Slideshows and videos run on the clock that stamps the frames.
         .with_clock(Arc::clone(&self.clock))

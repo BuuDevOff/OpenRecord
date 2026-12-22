@@ -15,8 +15,8 @@ use crate::canvas::Size;
 use crate::errors::DomainError;
 use crate::ids::{SceneId, SceneItemId, SourceId};
 use crate::source::{
-    AlertWidgetProblem, CaptureTarget, ChatWidgetProblem, Slides, Slideshow, Source, SourceKind,
-    SourceRegion, VideoModeChoice,
+    AlertWidgetProblem, BrowserProblem, CaptureTarget, ChatWidgetProblem, Slides, Slideshow,
+    Source, SourceKind, SourceRegion, VideoModeChoice,
 };
 
 use super::effects::{BlendMode, ChromaKey, ColorCorrection, EffectProblem, SourceFilter};
@@ -136,6 +136,8 @@ pub enum SourceProblem {
     ChatWidget(ChatWidgetProblem),
     /// The settings of an alert widget are out of range (ADR-0239).
     AlertWidget(AlertWidgetProblem),
+    /// The settings of a browser source are out of range (ADR-0313).
+    Browser(BrowserProblem),
 }
 
 impl fmt::Display for SourceProblem {
@@ -203,6 +205,23 @@ impl fmt::Display for SourceProblem {
                 }
                 AlertWidgetProblem::Platforms => {
                     "the alert widget's filter lists more than 64 platforms or a malformed one"
+                }
+            },
+            Self::Browser(problem) => match problem {
+                BrowserProblem::Scheme => "only http and https addresses can be opened",
+                BrowserProblem::Address => {
+                    "the address names no site, or holds a space, a backslash or a user name"
+                }
+                BrowserProblem::AddressTooLong => "the address is longer than 2048 bytes",
+                BrowserProblem::File => "the page's file path cannot be used",
+                BrowserProblem::Size => {
+                    "the browser source is not between 16 and 4096 pixels on each side"
+                }
+                BrowserProblem::FrameRate => {
+                    "the browser source's frame rate is not between 1 and 60"
+                }
+                BrowserProblem::Css => {
+                    "the style sheet is longer than 8192 bytes or holds a control character"
                 }
             },
         })
@@ -502,6 +521,9 @@ pub(crate) fn source_kind(kind: &SourceKind) -> Result<(), SceneError> {
         SourceKind::AlertWidget(widget) => widget
             .problem()
             .map_or(Ok(()), |problem| Err(SourceProblem::AlertWidget(problem))),
+        SourceKind::Browser(browser) => browser
+            .problem()
+            .map_or(Ok(()), |problem| Err(SourceProblem::Browser(problem))),
         SourceKind::Color { size, .. } => {
             if size_in_range(*size) {
                 Ok(())

@@ -1,11 +1,12 @@
-//! On-disk format of the scene collection, version 15 (ADR-0026,
+//! On-disk format of the scene collection, version 16 (ADR-0026,
 //! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193,
-//! ADR-0232, ADR-0239, ADR-0274, ADR-0306, ADR-0293).
+//! ADR-0232, ADR-0239, ADR-0274, ADR-0306, ADR-0293,
+//! ADR-0313).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 15,
+//!   "version": 16,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -69,7 +70,9 @@
 //!   "type": "shuffled", "seed" }`, `restart_on_activate`, `paused`,
 //!   `cue` `{ "position", "serial" }`), and `audio_file` (`file`,
 //!   `looping`, `restart_on_activate`), and `plugin` (`plugin`, a target
-//!   whose key is the plugin's identifier). A target is `{ "key", "label"
+//!   whose key is the plugin's identifier), and `browser` (`page` `null`,
+//!   `{ "type": "address", "address" }` or `{ "type": "file", "file"
+//!   }`, `width`, `height`, `fps`, `css`). A target is `{ "key", "label"
 //!   }`; colours are `"#rrggbbaa"`.
 //!   Every source has a `region`: `null`, or for a display source the
 //!   part of the display it keeps, `{ "x", "y", "width", "height" }` in
@@ -118,7 +121,9 @@
 //! version 13 items had no `scale_filter`, and its step gives them
 //! `automatic` (ADR-0293); version 14
 //! chat widgets had no `animation` and no `portrait`, and its step gives
-//! them `none` and `null` (ADR-0305). The types keep the suffix of the version that
+//! them `none` and `null` (ADR-0305). Version 15 had no browser
+//! kind, so its step changes nothing (ADR-0313). The types keep the suffix
+//! of the version that
 //! introduced them. They are private so that the domain stays free of
 //! serde.
 
@@ -134,10 +139,10 @@ use openrecord_domain::scene::{
     SourceFilter, Transform, Vec2,
 };
 use openrecord_domain::source::{
-    AlertAnimation, AlertWidget, AudioFile, CaptureTarget, ChatAnimation, ChatFont, ChatWidget,
-    ChatWidgetFilter, MediaPlaylist, PlaylistCue, PlaylistOrder, PortraitPlace, SlideTransition,
-    Slides, Slideshow, SlideshowEnd, Source, SourceKind, SourceRegion, TextAlign, TextOutline,
-    VideoFile, VideoModeChoice,
+    AlertAnimation, AlertWidget, AudioFile, BrowserPage, BrowserSource, CaptureTarget,
+    ChatAnimation, ChatFont, ChatWidget, ChatWidgetFilter, MediaPlaylist, PlaylistCue,
+    PlaylistOrder, PortraitPlace, SlideTransition, Slides, Slideshow, SlideshowEnd, Source,
+    SourceKind, SourceRegion, TextAlign, TextOutline, VideoFile, VideoModeChoice,
 };
 use serde::{Deserialize, Serialize};
 
@@ -150,7 +155,7 @@ mod scale_filter;
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 15;
+pub(super) const VERSION: u64 = 16;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -173,7 +178,7 @@ pub(super) struct Migration {
 /// version 0 file is not valid.
 pub(super) const MIGRATIONS: &[Migration] = &[
     V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8, V8_TO_V9, V9_TO_V10,
-    V10_TO_V11, V11_TO_V12, V12_TO_V13, V13_TO_V14, V14_TO_V15,
+    V10_TO_V11, V11_TO_V12, V12_TO_V13, V13_TO_V14, V14_TO_V15, V15_TO_V16,
 ];
 
 /// Version 1 to 2: every item, group members included, gets the blend
@@ -454,6 +459,19 @@ fn v14_to_v15(value: &mut serde_json::Value) -> Result<(), ()> {
     Ok(())
 }
 
+/// Version 15 to 16: nothing to change, since version 15 had no browser
+/// source (ADR-0313).
+pub(super) const V15_TO_V16: Migration = Migration {
+    from: 15,
+    apply: v15_to_v16,
+};
+
+// The signature every step shares.
+#[allow(clippy::unnecessary_wraps)]
+fn v15_to_v16(_: &mut serde_json::Value) -> Result<(), ()> {
+    Ok(())
+}
+
 /// A valid file.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Decoded {
@@ -588,6 +606,56 @@ enum KindV1 {
     Plugin {
         plugin: Option<TargetV1>,
     },
+    /// Since version 16.
+    Browser(BrowserV16),
+}
+
+/// The settings of a browser source (ADR-0313).
+#[derive(Serialize, Deserialize)]
+struct BrowserV16 {
+    page: Option<BrowserPageV16>,
+    width: u32,
+    height: u32,
+    fps: u32,
+    css: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum BrowserPageV16 {
+    Address { address: String },
+    File { file: String },
+}
+
+impl From<&BrowserSource> for BrowserV16 {
+    fn from(browser: &BrowserSource) -> Self {
+        Self {
+            page: browser.page.as_ref().map(|page| match page {
+                BrowserPage::Address(address) => BrowserPageV16::Address {
+                    address: address.clone(),
+                },
+                BrowserPage::File(file) => BrowserPageV16::File { file: file.clone() },
+            }),
+            width: browser.size.width,
+            height: browser.size.height,
+            fps: browser.fps,
+            css: browser.css.clone(),
+        }
+    }
+}
+
+impl From<BrowserV16> for BrowserSource {
+    fn from(browser: BrowserV16) -> Self {
+        Self {
+            page: browser.page.map(|page| match page {
+                BrowserPageV16::Address { address } => BrowserPage::Address(address),
+                BrowserPageV16::File { file } => BrowserPage::File(file),
+            }),
+            size: Size::new(browser.width, browser.height),
+            fps: browser.fps,
+            css: browser.css,
+        }
+    }
 }
 
 /// The settings of a media playlist (ADR-0274).
@@ -1324,6 +1392,7 @@ impl From<&SourceKind> for KindV1 {
             SourceKind::Plugin { plugin } => Self::Plugin {
                 plugin: plugin.as_ref().map(TargetV1::from),
             },
+            SourceKind::Browser(browser) => Self::Browser(BrowserV16::from(browser)),
         }
     }
 }
@@ -1540,6 +1609,7 @@ impl SourceV1 {
             KindV1::Plugin { plugin } => SourceKind::Plugin {
                 plugin: plugin.map(TargetV1::into_target),
             },
+            KindV1::Browser(browser) => SourceKind::Browser(browser.into()),
             KindV1::Image { file } => SourceKind::Image { file },
             KindV1::Color {
                 rgba,
@@ -1809,6 +1879,8 @@ fn parse_rgba(text: &str) -> Result<u32, DecodeError> {
 
 #[cfg(test)]
 mod alert_widget_tests;
+#[cfg(test)]
+mod browser_tests;
 #[cfg(test)]
 mod chat_widget_tests;
 #[cfg(test)]

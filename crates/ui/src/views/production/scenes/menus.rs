@@ -16,6 +16,7 @@ use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{ItemContent, ScaleFilter, Scene, SceneCollection, SceneItem};
 use openrecord_domain::source::{SourceKindTag, VideoModeChoice};
 
+use super::browser_settings::PageField;
 use super::keys;
 use super::media_settings::{AudioFileEdit, PlaylistEdit};
 use super::model::{self, can_group, group_to_ungroup, item_step, nest_choices};
@@ -145,6 +146,17 @@ pub(super) enum Command {
     SkipAlert(SourceId),
     /// Forget the alerts an alert widget shows and keeps waiting.
     ClearAlerts(SourceId),
+    /// Edit a setting of the browser source the item shows, in a field on
+    /// its row (ADR-0313).
+    EditPageField(SceneItemId, PageField),
+    /// Ask for the local page of a browser source.
+    ChoosePageFile(SourceId),
+    /// Take at most this many pictures of a browser source's page a second.
+    PageRate(SourceId, u32),
+    /// Load the page of a browser source again.
+    ReloadPage(SourceId),
+    /// Turn every browser source on or off.
+    TurnBrowserSources(bool),
     Arrange(SceneItemId, Arrangement),
     /// Sample an item's source with this filter at another size
     /// (ADR-0293).
@@ -561,6 +573,7 @@ impl ScenesRail {
             }
             MenuKind::Item(item) => self.active_scene().map_or_default(|scene| {
                 let mut lines = self.status_lines(item);
+                lines.extend(self.page_lines(item));
                 lines.extend(self.playing_lines(item));
                 lines.extend(item_menu(
                     &self.snapshot,

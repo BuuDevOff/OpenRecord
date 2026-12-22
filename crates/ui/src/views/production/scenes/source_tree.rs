@@ -12,6 +12,7 @@ use gpui::{
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::Scene;
 
+use super::browser_settings::PageField;
 use super::menus::MenuKind;
 use super::model::{can_drop_item, removal_question_after, source_rows, step, RowKind, SourceRow};
 use super::scene_list::count_label;
@@ -310,7 +311,12 @@ impl ScenesRail {
         let scene = self.active?;
         let field = self
             .rename_field(RenameTarget::Item(scene, row.item), palette)
-            .or_else(|| self.rename_field(RenameTarget::Text(scene, row.item), palette))?;
+            .or_else(|| self.rename_field(RenameTarget::Text(scene, row.item), palette))
+            .or_else(|| {
+                PageField::ALL.into_iter().find_map(|field| {
+                    self.rename_field(RenameTarget::Page(scene, row.item, field), palette)
+                })
+            })?;
         let inset = if row.group.is_some() {
             MEMBER_INSET
         } else {

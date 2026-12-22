@@ -29,8 +29,10 @@
 //! inputs were given the plugins (ADR-0306). A media playlist plays its video files one after
 //! the other through the video file reader, and says what plays on the
 //! playlist board when the inputs were given one (ADR-0274); an audio
-//! file is heard through the audio engine, never drawn. The other kinds
-//! are reported as not drawn. A source edited while it is shown stays on
+//! file is heard through the audio engine, never drawn. A browser
+//! source shows the latest picture of its page, opened by the shared
+//! browser pages when the inputs were given them (ADR-0313). The other
+//! kinds are reported as not drawn. A source edited while it is shown stays on
 //! air, and what plays goes on ([`edits`], ADR-0295). A display or window
 //! whose graphics device was lost opens again by itself ([`recovery`],
 //! ADR-0106).
@@ -43,7 +45,9 @@ use crossbeam_channel::{Receiver, TryRecvError};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::SceneCollection;
-use openrecord_domain::source::{CaptureTarget, SourceKind, SourceRegion, VideoModeChoice};
+use openrecord_domain::source::{
+    BrowserSource, CaptureTarget, SourceKind, SourceRegion, VideoModeChoice,
+};
 use openrecord_media_core::{
     ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, Timestamp, VideoFrame,
 };
@@ -61,6 +65,7 @@ use self::slideshow::Player;
 use self::video_file::{Resume, VideoPlayer};
 
 use super::layers::FrameInfo;
+use crate::ports::browser_page::PageProblem;
 use crate::ports::capture::{
     open_with_consent, permission_for, CaptureError, CaptureEvent, CaptureEventReceiver,
     CaptureRegion, PermissionState, RegionCapturePort, VideoCaptureConfig, VideoCaptureOpenResult,
@@ -69,6 +74,7 @@ use crate::ports::capture::{
 use crate::ports::plugin_pictures::{PluginPictures, PluginSourceProblem};
 use crate::ports::program::{ImageFolderReader, StillImageLoader, VideoFileReader};
 use crate::ports::text::{TextLayout, TextRasterizer};
+use crate::services::browser_pages::{BrowserPages, PageFeed};
 use crate::services::scene::playlists::{PlaylistBoard, PlaylistPen};
 use crate::services::video_devices::VideoDeviceFeeds;
 use crate::services::window_keys;
@@ -142,6 +148,8 @@ enum State {
     Device(Box<DeviceInput>),
     /// What a plugin shows.
     Plugin(Box<PluginFeed>),
+    /// A web page, through its shared process.
+    Browser(Box<PageFeed>),
     /// Not drawn, and why.
     Problem(String),
 }
@@ -190,6 +198,9 @@ pub(crate) struct Inputs {
     devices: Option<Arc<VideoDeviceFeeds>>,
     /// What the plugins show, if this view has them.
     plugins: Option<Arc<dyn PluginPictures>>,
+    /// Opens the pages of browser sources; without them they are reported
+    /// as not drawn.
+    browsers: Option<Arc<BrowserPages>>,
     /// Where each video that does not restart goes on from when its
     /// scene is shown again.
     resume: HashMap<SourceId, Resume>,
@@ -224,6 +235,7 @@ impl Inputs {
             regions: None,
             devices: None,
             plugins: None,
+            browsers: None,
             resume: HashMap::new(),
             playlist_resume: HashMap::new(),
             playlists: None,
@@ -280,6 +292,14 @@ impl Inputs {
     #[must_use]
     pub(crate) fn with_plugins(mut self, plugins: Option<Arc<dyn PluginPictures>>) -> Self {
         self.plugins = plugins;
+        self
+    }
+
+    /// The same inputs, showing browser sources through the pages of
+    /// `browsers` (ADR-0313).
+    #[must_use]
+    pub(crate) fn with_browser_pages(mut self, browsers: Option<Arc<BrowserPages>>) -> Self {
+        self.browsers = browsers;
         self
     }
 
@@ -361,6 +381,7 @@ impl Inputs {
                     regions: self.regions.as_ref(),
                     devices: None,
                     plugins: None,
+                    browsers: None,
                     resume: None,
                     playlist_resume: None,
                     now,
@@ -468,6 +489,7 @@ impl Inputs {
                 regions: self.regions.as_ref(),
                 devices: self.devices.as_deref(),
                 plugins: self.plugins.as_ref(),
+                browsers: self.browsers.as_deref(),
                 resume: self.resume.get(id),
                 playlist_resume: self.playlist_resume.get(id),
                 now: self.clock.now(),
@@ -576,6 +598,7 @@ struct Opening<'a> {
     regions: Option<&'a Arc<dyn RegionCapturePort>>,
     devices: Option<&'a VideoDeviceFeeds>,
     plugins: Option<&'a Arc<dyn PluginPictures>>,
+    browsers: Option<&'a BrowserPages>,
     /// Where a video that does not restart goes on from.
     resume: Option<&'a Resume>,
     /// Where a playlist that does not restart goes on from.
@@ -663,6 +686,7 @@ impl Input {
                 }
                 None => State::Problem("The alert widget is not drawn on the canvas yet.".into()),
             },
+            SourceKind::Browser(browser) => open_page(browser, opening, &mut input.frame),
             SourceKind::MediaPlaylist(playlist) => {
                 State::Playlist(Box::new(PlaylistPlayer::start(playlist, opening)))
             }
@@ -729,6 +753,13 @@ impl Input {
                 let changed = device.poll();
                 if changed {
                     self.frame = drawable(device);
+                }
+                changed
+            }
+            State::Browser(feed) => {
+                let changed = feed.poll();
+                if changed {
+                    self.frame = feed.frame().cloned();
                 }
                 changed
             }
@@ -833,6 +864,22 @@ fn open_plugin(target: Option<&CaptureTarget>, opening: &Opening<'_>) -> State {
         Ok(feed) => State::Plugin(Box::new(feed)),
         Err(problem) => State::Problem(problem.reason().into()),
     }
+}
+
+/// The page of `browser` through the shared pages, its picture put in
+/// `frame` when it is already open.
+fn open_page(
+    browser: &BrowserSource,
+    opening: &Opening<'_>,
+    frame: &mut Option<VideoFrame>,
+) -> State {
+    let Some(pages) = opening.browsers else {
+        let reason = PageProblem::NotInThisBuild.reason();
+        return State::Problem(reason.into());
+    };
+    let feed = pages.subscribe(browser);
+    *frame = feed.frame().cloned();
+    State::Browser(Box::new(feed))
 }
 
 /// Run `work` on a named thread; its result arrives on the returned state.
@@ -1058,6 +1105,9 @@ mod video_file;
 #[cfg(test)]
 #[path = "inputs/alert_widget_tests.rs"]
 mod alert_widget_tests;
+#[cfg(test)]
+#[path = "inputs/browser_tests.rs"]
+mod browser_tests;
 #[cfg(test)]
 #[path = "inputs/chat_widget_tests.rs"]
 mod chat_widget_tests;

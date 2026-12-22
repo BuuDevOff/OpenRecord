@@ -228,6 +228,9 @@ pub(super) fn settings_lines(
         SourceKind::VideoFile(video) => {
             lines.extend(super::video_file_settings::video_file_lines(id, video));
         }
+        SourceKind::Browser(browser) => {
+            lines.extend(super::browser_settings::browser_lines(id, item.id, browser));
+        }
         SourceKind::ChatWidget(widget) => {
             lines.extend(super::widget_settings::chat_widget_lines(id, widget));
         }

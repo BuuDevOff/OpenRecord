@@ -20,6 +20,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_scenes::TABLE,
     super::english_inspector::TABLE,
     super::english_transform::TABLE,
+    super::english_browser::TABLE,
     super::english_chat::TABLE,
     super::english_delay::TABLE,
     super::english_delay_control::TABLE,

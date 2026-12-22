@@ -68,6 +68,7 @@ use crate::ports::program::{
 use crate::ports::resources::RenderMetrics;
 use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
+use crate::services::browser_pages::BrowserPages;
 use crate::services::chat::ChatService;
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
@@ -171,6 +172,9 @@ struct Inner {
     /// What the plugins show (ADR-0306); without them plugin sources are
     /// reported as not drawn.
     plugins: Option<Arc<dyn PluginPictures>>,
+    /// The pages of browser sources (ADR-0313); without them they are not
+    /// drawn.
+    browsers: Option<Arc<BrowserPages>>,
     /// Reconnect asked from the views (ADR-0197); without it a lost
     /// source stays lost until the scene stops and starts showing it.
     reconnects: Option<Arc<SourceReconnects>>,
@@ -220,6 +224,7 @@ impl ProgramPreviewService {
                 regions: None,
                 devices: None,
                 plugins: None,
+                browsers: None,
                 reconnects: None,
                 program: None,
                 only: None,
@@ -359,6 +364,15 @@ impl ProgramPreviewService {
     #[must_use]
     pub fn with_plugins(mut self, plugins: Arc<dyn PluginPictures>) -> Self {
         self.inner_mut().plugins = Some(plugins);
+        self
+    }
+
+    /// The same preview, showing browser sources through the pages of
+    /// `browsers`, shared with the other views (ADR-0313). A running
+    /// preview is stopped first.
+    #[must_use]
+    pub fn with_browser_pages(mut self, browsers: Arc<BrowserPages>) -> Self {
+        self.inner_mut().browsers = Some(browsers);
         self
     }
 
@@ -586,7 +600,8 @@ impl Inner {
         .with_playlists(self.scenes.playlists())
         .with_regions(self.regions.clone())
         .with_video_devices(devices)
-        .with_plugins(self.plugins.clone());
+        .with_plugins(self.plugins.clone())
+        .with_browser_pages(self.browsers.clone());
         let interval = frame_interval(self.config.frame_rate);
         // Requests made while the preview was stopped are not looked at:
         // its inputs open afresh when it starts.

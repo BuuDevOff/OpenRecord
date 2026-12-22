@@ -21,6 +21,7 @@ use openrecord_application::ports::audio_engine::AudioMeterSource;
 use openrecord_application::ports::audio_inputs::{AudioInputOffers, NoAudioInputOffers};
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, NoMeterLevels};
 use openrecord_application::ports::audio_routing::EffectPresetFiles;
+use openrecord_application::ports::browser_page::BrowserPageControl;
 use openrecord_application::ports::capture::{DisplayPictures, NoDisplayPictures};
 use openrecord_application::ports::chat::{ChatProvider, LocalClock, UnknownLocalClock};
 use openrecord_application::ports::delay_folder::{DelayFolderSettings, UnavailableDelayFolder};
@@ -397,6 +398,9 @@ pub struct UiServices {
     /// their modes (ADR-0164). Its calls block, so the source menu makes
     /// them on the background executor.
     pub video_devices: Arc<dyn VideoDeviceCatalog>,
+    /// Turns browser sources on and off and loads their pages again
+    /// (ADR-0313); `None` where this build has no browser sources.
+    pub browser_pages: Option<Arc<dyn BrowserPageControl>>,
     /// The Record control (ADR-0027). Its start and stop block, so the
     /// views call them on the background executor.
     pub recorder: Arc<dyn Recorder>,
@@ -585,6 +589,7 @@ impl UiServices {
             content_protection: Arc::new(NoContentProtectionProbe),
             source_reconnects: None,
             video_devices: Arc::new(NoVideoDevices),
+            browser_pages: None,
             recorder: Arc::new(UnavailableRecorder::new(
                 "Recording is not available in this build.",
             )),

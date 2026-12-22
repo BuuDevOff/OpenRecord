@@ -23,6 +23,7 @@ use openrecord_application::services::video_devices::ModeChoice;
 use openrecord_domain::ids::{SceneItemId, SourceId};
 use openrecord_domain::scene::ItemContent;
 
+use super::browser_settings::page_reason;
 use super::menus::{entry_unless, Command, MenuLine};
 use super::model::SourceRow;
 use super::plugin_settings::plugin_reason;
@@ -129,7 +130,9 @@ pub(in crate::views::production) fn words(status: &SourceStatus) -> StatusWords 
         SourceStatus::Lost { reason } => (Key::RailStatusLost, service_words(reason).into()),
         SourceStatus::NotDrawn { reason } => (
             Key::RailStatusNotShown,
-            plugin_reason(reason).map_or_else(|| service_words(reason).into(), Into::into),
+            plugin_reason(reason)
+                .or_else(|| page_reason(reason))
+                .map_or_else(|| service_words(reason).into(), Into::into),
         ),
     };
     StatusWords {

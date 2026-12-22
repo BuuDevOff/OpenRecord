@@ -15,6 +15,9 @@
 
 #[cfg(all(test, debug_assertions))]
 mod accessible_names_tests;
+mod browser_settings;
+#[cfg(all(test, debug_assertions))]
+mod browser_settings_tests;
 mod collections;
 #[cfg(all(test, debug_assertions))]
 mod collections_tests;
@@ -64,12 +67,14 @@ use gpui::{
     div, prelude::*, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
     MouseButton, Pixels, Point, SharedString, Subscription, Task, Window,
 };
+use openrecord_application::ports::browser_page::BrowserPageControl;
 use openrecord_application::ports::scenes::CollectionKey;
 use openrecord_application::services::scene::{EditLabel, SaveState};
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::{Scene, SceneCollection, SceneError};
 use openrecord_domain::source::SourceKindTag;
 
+use self::browser_settings::PageField;
 use self::display_picker::DisplayPicker;
 pub use self::item_keys::ItemShortcut;
 use self::keys::{
@@ -117,6 +122,8 @@ enum RenameTarget {
     Collection,
     /// The text of the text source an item shows (ADR-0139).
     Text(SceneId, SceneItemId),
+    /// A setting of the browser source an item shows (ADR-0313).
+    Page(SceneId, SceneItemId, PageField),
 }
 
 impl RenameTarget {
@@ -124,7 +131,7 @@ impl RenameTarget {
     const fn pane(self) -> Pane {
         match self {
             Self::Scene(_) | Self::Collection => Pane::Scenes,
-            Self::Item(..) | Self::Text(..) => Pane::Sources,
+            Self::Item(..) | Self::Text(..) | Self::Page(..) => Pane::Sources,
         }
     }
 }
@@ -180,6 +187,9 @@ impl RailFocus {
 /// The scenes rail.
 pub struct ScenesRail {
     scenes: SceneServices,
+    /// Turns the browser sources on and off, and loads their pages again
+    /// (ADR-0313).
+    browser_pages: Option<Arc<dyn BrowserPageControl>>,
     snapshot: Arc<SceneCollection>,
     /// Revision of `snapshot`; `None` before the first sync.
     revision: Option<u64>,
@@ -278,6 +288,7 @@ impl ScenesRail {
         let mut rail = Self {
             snapshot: scenes.service.snapshot(),
             scenes,
+            browser_pages: cx.global::<UiServices>().browser_pages.clone(),
             revision: None,
             active: None,
             undo: None,
@@ -386,7 +397,9 @@ impl ScenesRail {
             let alive = match rename.target {
                 RenameTarget::Scene(id) => scene_exists(id),
                 RenameTarget::Collection => true,
-                RenameTarget::Item(scene, item) | RenameTarget::Text(scene, item) => {
+                RenameTarget::Item(scene, item)
+                | RenameTarget::Text(scene, item)
+                | RenameTarget::Page(scene, item, _) => {
                     Some(scene) == self.active && item_exists(scene, item)
                 }
             };
@@ -764,6 +777,7 @@ impl ScenesRail {
                 source_settings::item_text(&self.snapshot, scene, item)
                     .map(|text| escape_text(&text))
             }
+            RenameTarget::Page(scene, item, field) => self.page_field_text(scene, item, field),
         };
         let Some(current) = current else {
             return;
@@ -775,9 +789,11 @@ impl ScenesRail {
             RenameTarget::Item(..) => Key::RailSourceName,
             RenameTarget::Collection => Key::RailCollectionName,
             RenameTarget::Text(..) => Key::RailSourceText,
+            RenameTarget::Page(_, _, field) => field.label(),
         };
         let (placeholder, limit) = match target {
             RenameTarget::Text(..) => (Key::RailText, TEXT_FIELD_BYTES),
+            RenameTarget::Page(_, _, field) => (field.label(), field.bytes()),
             _ => (Key::RailName, NAME_FIELD_BYTES),
         };
         let input = cx.new(|cx| {
@@ -843,6 +859,8 @@ impl ScenesRail {
                 source_settings::item_text(&self.snapshot, scene, item)
                     .is_some_and(|now| now == unescape_text(&text))
             }
+            // Told apart once it is read.
+            RenameTarget::Page(..) => false,
         };
         let result = if unchanged {
             Ok(())
@@ -855,6 +873,9 @@ impl ScenesRail {
                 RenameTarget::Collection => Ok(()),
                 RenameTarget::Text(scene, item) => {
                     self.set_item_text(scene, item, unescape_text(&text))
+                }
+                RenameTarget::Page(scene, item, field) => {
+                    self.set_page_field(scene, item, field, &text)
                 }
             }
         };
@@ -883,10 +904,10 @@ impl ScenesRail {
                 self.notice = Some((
                     target.pane(),
                     say_with(
-                        if matches!(target, RenameTarget::Text(..)) {
-                            Key::RailTextNotChanged
-                        } else {
-                            Key::RailNameNotChanged
+                        match target {
+                            RenameTarget::Text(..) => Key::RailTextNotChanged,
+                            RenameTarget::Page(..) => Key::BrowserNotChanged,
+                            _ => Key::RailNameNotChanged,
                         },
                         &[("reason", &describe(&error))],
                     )
@@ -1140,6 +1161,16 @@ impl ScenesRail {
                     self.start_rename(RenameTarget::Text(scene, item), window, cx);
                 }
             }
+            Command::EditPageField(item, field) => {
+                if let Some(scene) = self.active {
+                    self.pane = Pane::Sources;
+                    self.start_rename(RenameTarget::Page(scene, item, field), window, cx);
+                }
+            }
+            Command::ChoosePageFile(source) => self.choose_page_file(source, cx),
+            Command::PageRate(source, fps) => self.set_page_rate(source, fps, cx),
+            Command::ReloadPage(source) => self.reload_page(source),
+            Command::TurnBrowserSources(on) => self.turn_browser_sources(on, cx),
             Command::Arrange(item, how) => self.arrange_item(item, how, cx),
             Command::ScaleFilter(item, filter) => self.set_scale_filter(item, filter, cx),
             Command::SwitchCollection(index) => self.switch_collection(index, cx),

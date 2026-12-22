@@ -12,9 +12,10 @@ use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::limits::{MAX_NAME_CHARS, MAX_NESTING_DEPTH};
 use openrecord_domain::scene::{
     ItemContent, ItemLocation, NameProblem, Scene, SceneCollection, SceneError, SceneItem,
+    SourceProblem,
 };
 use openrecord_domain::source::{
-    AlertWidget, AudioFile, ChatWidget, Slides, SourceKind, SourceKindTag, VideoFile,
+    AlertWidget, AudioFile, BrowserSource, ChatWidget, Slides, SourceKind, SourceKindTag, VideoFile,
 };
 
 use crate::locale::{current, fill, text, Key, Language};
@@ -45,6 +46,7 @@ pub fn kind_label(tag: SourceKindTag) -> &'static str {
         SourceKindTag::MediaPlaylist => Key::SourceKindMediaPlaylist,
         SourceKindTag::AudioFile => Key::SourceKindAudioFile,
         SourceKindTag::Plugin => Key::SourceKindPlugin,
+        SourceKindTag::Browser => Key::SourceKindBrowser,
     };
     text(key, current())
 }
@@ -313,6 +315,9 @@ pub fn source_caption(kind: &SourceKind) -> String {
         | SourceKind::AudioFile(AudioFile { file, .. }) => file
             .as_deref()
             .map_or_else(not_chosen, |file| file_name(file).to_owned()),
+        SourceKind::Browser(BrowserSource { page, .. }) => page
+            .as_ref()
+            .map_or_else(not_chosen, |page| page.short_name().to_owned()),
         SourceKind::MediaPlaylist(playlist) => match playlist.len() {
             0 => not_chosen(),
             count => fill(
@@ -689,6 +694,9 @@ pub fn describe_in(error: &SceneError, language: Language) -> String {
         SceneError::GroupInGroup => say(Key::ScenesGroupInGroup),
         SceneError::GroupNotUniform => say(Key::ScenesGroupNotUniform),
         SceneError::Locked => say(Key::ScenesLocked),
+        SceneError::InvalidSource(SourceProblem::Browser(problem)) => {
+            super::browser_settings::refusal(*problem, language).to_owned()
+        }
         // English says the domain's own words, which name the limit.
         other if language == Language::English => {
             let text = other.to_string();

@@ -10,8 +10,8 @@
 //! render path and a schema version bump: the slideshow (ADR-0165) and
 //! the video file (ADR-0193), the chat widget (ADR-0232) and the alert
 //! widget (ADR-0239), the media playlist and the audio file (ADR-0274)
-//! came that way, and game, browser, network and plugin are still to
-//! come.
+//! and the browser source (ADR-0313) came that way, and game, network
+//! and plugin are still to come.
 //! Kinds that capture something only name their target: the domain never
 //! opens a display, window, device or file.
 
@@ -133,6 +133,8 @@ pub enum SourceKind {
         /// the key, its name as the label.
         plugin: Option<CaptureTarget>,
     },
+    /// A web page, drawn by a process of its own (ADR-0313).
+    Browser(BrowserSource),
 }
 
 /// The size and frame rate chosen for a video device source (ADR-0164).
@@ -179,6 +181,8 @@ pub enum SourceKindTag {
     AudioFile,
     /// [`SourceKind::Plugin`].
     Plugin,
+    /// [`SourceKind::Browser`].
+    Browser,
 }
 
 /// How the lines of a text source line up with each other.
@@ -235,7 +239,7 @@ pub const DEFAULT_TEXT_RGBA: u32 = 0xFF_FF_FF_FF;
 
 impl SourceKindTag {
     /// Every kind, in the order menus list them.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Display,
         Self::Window,
         Self::VideoDevice,
@@ -246,6 +250,7 @@ impl SourceKindTag {
         Self::AudioFile,
         Self::Color,
         Self::Text,
+        Self::Browser,
         Self::ChatWidget,
         Self::AlertWidget,
         Self::Plugin,
@@ -269,6 +274,7 @@ impl SourceKindTag {
             Self::MediaPlaylist => "Media playlist",
             Self::AudioFile => "Audio file",
             Self::Plugin => "Plugin",
+            Self::Browser => "Browser",
         }
     }
 
@@ -315,6 +321,7 @@ impl SourceKindTag {
             Self::MediaPlaylist => SourceKind::MediaPlaylist(MediaPlaylist::default()),
             Self::AudioFile => SourceKind::AudioFile(AudioFile::default()),
             Self::Plugin => SourceKind::Plugin { plugin: None },
+            Self::Browser => SourceKind::Browser(BrowserSource::default()),
         }
     }
 }
@@ -337,6 +344,7 @@ impl SourceKind {
             Self::MediaPlaylist(_) => SourceKindTag::MediaPlaylist,
             Self::AudioFile(_) => SourceKindTag::AudioFile,
             Self::Plugin { .. } => SourceKindTag::Plugin,
+            Self::Browser(_) => SourceKindTag::Browser,
         }
     }
 
@@ -356,12 +364,14 @@ impl SourceKind {
             | Self::ChatWidget(_)
             | Self::AlertWidget(_)
             | Self::MediaPlaylist(_)
-            | Self::AudioFile(_) => None,
+            | Self::AudioFile(_)
+            | Self::Browser(_) => None,
         }
     }
 
-    /// Size the source has without asking an adapter: only a colour source
-    /// and the chat and alert widgets know their own size. Captures,
+    /// Size the source has without asking an adapter: only a colour
+    /// source, a browser source and the chat and alert widgets know their
+    /// own size. Captures,
     /// images and text are sized by the adapter that produces their
     /// pixels.
     #[must_use]
@@ -370,6 +380,7 @@ impl SourceKind {
             Self::Color { size, .. } => Some(*size),
             Self::ChatWidget(widget) => Some(widget.size),
             Self::AlertWidget(widget) => Some(widget.size),
+            Self::Browser(browser) => Some(browser.size),
             _ => None,
         }
     }
@@ -425,6 +436,7 @@ mod tests {
                 "Audio file",
                 "Color",
                 "Text",
+                "Browser",
                 "Chat widget",
                 "Alert widget",
                 "Plugin"

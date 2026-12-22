@@ -69,8 +69,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailScene, "Scene"),
     (
         Key::RailShowInPreview,
-        "Display, Window, Video device, Image, Color, Text, Slideshow and Video file show in \
-         the preview.",
+        "Display, Window, Video device, Image, Color, Text, Slideshow, Video file and Browser \
+         show in the preview.",
     ),
     (Key::RailImport, "Import scenes…"),
     (Key::RailExport, "Export scenes…"),
