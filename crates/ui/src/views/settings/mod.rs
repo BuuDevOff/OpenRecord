@@ -31,6 +31,7 @@ mod rail;
 mod recording;
 mod recording_names;
 mod recording_space;
+mod service_notice;
 mod status_pages;
 mod system_report;
 #[cfg(any(test, debug_assertions))]
@@ -46,7 +47,8 @@ mod virtual_camera;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, Context, Entity, FocusHandle, KeyDownEvent, Render, WeakEntity, Window,
+    div, prelude::*, Context, Entity, FocusHandle, KeyDownEvent, Render, SharedString, WeakEntity,
+    Window,
 };
 use openrecord_domain::platform::{PlatformInfo, PLATFORMS};
 
@@ -218,24 +220,8 @@ impl Render for SettingsView {
             // The view only goes away with its window; nothing to do then.
             let _ = this.update(cx, |view, cx| view.select(category, cx));
         });
-        let page = match self.category {
-            SettingsCategory::Hotkeys => self.render_hotkeys(&palette, cx),
-            SettingsCategory::Destinations => self.render_destinations(&palette, cx),
-            SettingsCategory::Accounts => self.render_accounts(&palette, cx),
-            SettingsCategory::Appearance => self.render_appearance(&palette, cx),
-            SettingsCategory::Updates => self.render_updates(&palette, cx),
-            SettingsCategory::Recording => self.render_recording(&palette, cx),
-            SettingsCategory::VirtualCamera => self.render_virtual_camera(&palette, cx),
-            SettingsCategory::Audio => self.render_audio(&palette, cx),
-            SettingsCategory::Video => self.render_video(&palette, cx),
-            category @ (SettingsCategory::Output | SettingsCategory::Recovery) => {
-                status_pages::render_status_page(category, &palette, cx)
-                    .unwrap_or_else(|| div().into_any_element())
-            }
-            category @ (SettingsCategory::General
-            | SettingsCategory::Advanced
-            | SettingsCategory::Privacy) => self.render_info_page(category, &palette, cx),
-        };
+        let notice = service_notice::current(self.category, cx).map(SharedString::from);
+        let page = page::with_notice(notice, || self.render_page(&palette, cx));
         // The scroller clips, so it reaches out by the room a focus ring
         // takes and pads its content back into place: a control at its
         // edge keeps a whole ring. Its height comes from stretching.
@@ -281,5 +267,33 @@ impl Render for SettingsView {
                 div().w_full().child(page),
                 ("settings-page", self.category.index()),
             )))
+    }
+}
+
+impl SettingsView {
+    /// The page of the selected category.
+    fn render_page(
+        &mut self,
+        palette: &crate::theme::Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::AnyElement {
+        match self.category {
+            SettingsCategory::Hotkeys => self.render_hotkeys(palette, cx),
+            SettingsCategory::Destinations => self.render_destinations(palette, cx),
+            SettingsCategory::Accounts => self.render_accounts(palette, cx),
+            SettingsCategory::Appearance => self.render_appearance(palette, cx),
+            SettingsCategory::Updates => self.render_updates(palette, cx),
+            SettingsCategory::Recording => self.render_recording(palette, cx),
+            SettingsCategory::VirtualCamera => self.render_virtual_camera(palette, cx),
+            SettingsCategory::Audio => self.render_audio(palette, cx),
+            SettingsCategory::Video => self.render_video(palette, cx),
+            category @ (SettingsCategory::Output | SettingsCategory::Recovery) => {
+                status_pages::render_status_page(category, palette, cx)
+                    .unwrap_or_else(|| div().into_any_element())
+            }
+            category @ (SettingsCategory::General
+            | SettingsCategory::Advanced
+            | SettingsCategory::Privacy) => self.render_info_page(category, palette, cx),
+        }
     }
 }

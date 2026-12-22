@@ -319,7 +319,14 @@ pub(super) fn render_status_page(
 ) -> Option<AnyElement> {
     let page = status_page(category, cx)?;
     let language = locale::language(cx);
-    let now: Vec<SharedString> = page.now.into_iter().map(SharedString::from).collect();
+    // What the line under the title says already is not said again.
+    let notice = super::service_notice::current(category, cx);
+    let now: Vec<SharedString> = page
+        .now
+        .into_iter()
+        .filter(|fact| notice.as_ref() != Some(fact))
+        .map(SharedString::from)
+        .collect();
     let later: Vec<SharedString> = page.later.into_iter().map(SharedString::from).collect();
     Some(
         column()

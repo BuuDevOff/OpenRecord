@@ -1,15 +1,16 @@
 //! Building blocks of the Settings pages: the page column, its header,
 //! notes, lists of facts, and keyboard focus for their controls.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use gpui::{div, prelude::*, App, Div, FocusHandle, FontWeight, Role, SharedString, Stateful};
 
 use super::SettingsView;
-use crate::components::{focus_ring, glass_panel, section_header};
+use crate::components::{focus_ring, glass_panel, icon, section_header, IconName};
 use crate::locale::{text, Key, Language};
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, spacing};
+use crate::tokens::{font_size, icon_size, line_height, px, spacing};
 
 /// Widest a page grows, so lines stay readable on wide windows.
 pub(super) const MAX_WIDTH: f32 = 720.0;
@@ -26,12 +27,39 @@ pub(super) fn column() -> Div {
         .max_w(px(MAX_WIDTH))
 }
 
-/// The title of a page and the line that says what it covers.
+thread_local! {
+    /// The line the page being built says under its title about a
+    /// service this build lacks (`service_notice.rs`), taken by the first
+    /// [`page_header`] of the build.
+    static NOTICE: RefCell<Option<SharedString>> = const { RefCell::new(None) };
+}
+
+/// Run `build`, a page build, with `notice` to say under the page's
+/// title. The pages build their headers with [`page_header`], which
+/// knows nothing of the services, so the view hands the line over for
+/// the time of the build; a page that draws no header says nothing.
+pub(super) fn with_notice<R>(notice: Option<SharedString>, build: impl FnOnce() -> R) -> R {
+    /// Puts the line set before back, even if the build panics.
+    struct Restore(Option<SharedString>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            NOTICE.with(|cell| *cell.borrow_mut() = previous);
+        }
+    }
+    let previous = NOTICE.with(|cell| cell.replace(notice));
+    let _restore = Restore(previous);
+    build()
+}
+
+/// The title of a page and the line that says what it covers, then the
+/// line about a missing service if the build has one ([`with_notice`]).
 pub(super) fn page_header(
     title: impl Into<SharedString>,
     summary: impl Into<SharedString>,
     palette: &Palette,
 ) -> Div {
+    let notice = NOTICE.with(|cell| cell.borrow_mut().take());
     div()
         .flex()
         .flex_col()
@@ -48,6 +76,36 @@ pub(super) fn page_header(
                 .text_color(palette.text_muted)
                 .child(summary.into()),
         )
+        .children(notice.map(|notice| notice_line(notice, palette)))
+}
+
+/// The line about a missing service: an information mark and one
+/// sentence, on the bare window, so in muted text (see [`page_note`]),
+/// announced to screen readers as a status.
+fn notice_line(notice: SharedString, palette: &Palette) -> Stateful<Div> {
+    let line = div()
+        .id("service-notice")
+        .role(Role::Status)
+        .aria_label(notice.clone())
+        .flex()
+        .items_start()
+        .gap(px(spacing::S))
+        .text_size(px(font_size::BODY))
+        .line_height(px(line_height::BODY))
+        .text_color(palette.text_muted)
+        .child(
+            // The mark sits on the first line of text.
+            div()
+                .flex_none()
+                .h(px(line_height::BODY))
+                .flex()
+                .items_center()
+                .child(icon(IconName::Info, icon_size::MD, palette.text_muted)),
+        )
+        .child(div().flex_1().min_w_0().child(notice));
+    #[cfg(test)]
+    let line = line.debug_selector(|| "service-notice".to_owned());
+    line
 }
 
 /// A page header with the page's main action on its right.

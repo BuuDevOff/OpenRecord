@@ -14,7 +14,7 @@ use gpui::{div, prelude::*, AnyElement, App, Context, FontWeight};
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::ports::startup_recovery::RecoveryStatus;
 
-use super::page::{column, fact_list, note, page_header, said};
+use super::page::{column, fact_list, page_header, said};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{glass_panel, section_header};
 use crate::locale::{self, fill, text, Key};
@@ -192,17 +192,21 @@ impl SettingsView {
     ) -> AnyElement {
         let wiring = Wiring::of(cx);
         let language = locale::language(cx);
-        let header = page_header(
-            category.label_in(language),
-            category.summary_in(language),
-            palette,
-        );
+        // Made where it is drawn: the first header of a page build takes
+        // the line about a missing service (`page::with_notice`).
+        let header = || {
+            page_header(
+                category.label_in(language),
+                category.summary_in(language),
+                palette,
+            )
+        };
         let in_this_build = text(Key::PageInThisBuild, language);
         let coming_later = text(Key::PageComingLater, language);
         let page = match category {
             SettingsCategory::General => return self.render_general(wiring, palette, cx),
             SettingsCategory::Advanced => column()
-                .child(header)
+                .child(header())
                 .child(fact_list(
                     in_this_build,
                     &said(ADVANCED_FACTS, language),
@@ -215,7 +219,7 @@ impl SettingsView {
                     palette,
                 )),
             SettingsCategory::Privacy => column()
-                .child(header)
+                .child(header())
                 .child(fact_list(
                     text(Key::PrivacySent, language),
                     &said(&network_facts(wiring), language),
@@ -252,13 +256,13 @@ impl SettingsView {
             None,
             palette,
         ));
-        match &services {
-            Some(services) if wiring.updates != UpdateChecks::Never => {
-                startup = startup.child(self.startup_switch(services, palette, cx));
-            }
-            _ => {
-                startup = startup.child(note(text(Key::UpdatesNeverChecks, language), palette));
-            }
+        // A build that never checks says so under the page title
+        // (`service_notice.rs`).
+        if let Some(services) = services
+            .as_ref()
+            .filter(|_| wiring.updates != UpdateChecks::Never)
+        {
+            startup = startup.child(self.startup_switch(services, palette, cx));
         }
         if let Some(error) = &self.updates.error {
             let error = fill(Key::UpdatesNotSaved, language, &[("reason", error)]);

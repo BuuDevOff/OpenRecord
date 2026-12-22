@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, Subscription, Toggled};
 
-use super::page::{column, error_note, fact_list, note, page_header, said};
+use super::page::{column, error_note, fact_list, page_header, said};
 use super::SettingsView;
 use crate::components::{button, glass_panel, section_header, toggle, ButtonKind};
 use crate::locale::{self, fill, text, Key, Language};
@@ -100,12 +100,12 @@ impl SettingsView {
                 language,
                 &[("version", &services.updates.version)],
             )));
+        // A build that never checks says so under the page title
+        // (`service_notice.rs`).
         if checks {
             build = build
                 .child(self.startup_switch(&services, palette, cx))
                 .child(self.check_row(&state, handle.as_ref(), installs, palette, cx));
-        } else {
-            build = build.child(note(text(NEVER_CHECKS, language), palette));
         }
         if let Some(error) = self.updates.error_text(language) {
             build = build.child(error_note("updates-error", error, palette));
