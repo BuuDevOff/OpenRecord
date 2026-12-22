@@ -21,7 +21,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::recorder::{
-    LaunchError, LaunchedRecording, RecordedFile, RecordingContainer, RecordingLauncher,
+    BeforePart, LaunchError, LaunchedRecording, RecordedFile, RecordingContainer,
+    RecordingLauncher, SplitRequest,
 };
 use openrecord_application::ports::recordings_folder::FolderProblem;
 use openrecord_application::ports::recovery::RecoveryPort;
@@ -131,7 +132,9 @@ impl Drop for InUse {
 }
 
 /// `launcher`, with each file it records to listed in `outputs` from
-/// before the file is created until it is closed.
+/// before the file is created until it is closed: the later parts of a
+/// split recording (ADR-0176) from before each is created until the
+/// recording stops.
 pub fn track(
     launcher: Arc<dyn RecordingLauncher>,
     outputs: &Arc<OutputsInUse>,
@@ -157,7 +160,11 @@ impl RecordingLauncher for Tracked {
         // On failure the guard goes with the error: the launcher removed
         // what it created.
         let run = self.inner.launch(path)?;
-        Ok(Box::new(TrackedRun { run, in_use }))
+        Ok(Box::new(TrackedRun {
+            run,
+            in_use,
+            parts: Arc::default(),
+        }))
     }
 
     fn launch_in(
@@ -167,7 +174,51 @@ impl RecordingLauncher for Tracked {
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
         let in_use = self.outputs.begin(path);
         let run = self.inner.launch_in(path, container)?;
-        Ok(Box::new(TrackedRun { run, in_use }))
+        Ok(Box::new(TrackedRun {
+            run,
+            in_use,
+            parts: Arc::default(),
+        }))
+    }
+
+    fn splits(&self) -> bool {
+        self.inner.splits()
+    }
+
+    fn launch_split(
+        &self,
+        path: &Path,
+        container: RecordingContainer,
+        split: SplitRequest,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        let in_use = self.outputs.begin(path);
+        let parts: Arc<Mutex<Vec<InUse>>> = Arc::default();
+        let (listed, outputs, earlier) = (
+            Arc::clone(&parts),
+            Arc::clone(&self.outputs),
+            split.before_part.clone(),
+        );
+        // Each name is listed before the file is tried, after the hook a
+        // wrapper outside this one chained.
+        let before_part: BeforePart = Arc::new(move |part: &Path| {
+            if let Some(earlier) = &earlier {
+                earlier(part);
+            }
+            let guard = outputs.begin(part);
+            listed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(guard);
+        });
+        let run = self.inner.launch_split(
+            path,
+            container,
+            SplitRequest {
+                before_part: Some(before_part),
+                ..split
+            },
+        )?;
+        Ok(Box::new(TrackedRun { run, in_use, parts }))
     }
 }
 
@@ -175,6 +226,8 @@ impl RecordingLauncher for Tracked {
 struct TrackedRun {
     run: Box<dyn LaunchedRecording>,
     in_use: InUse,
+    /// The later parts of a split recording, listed until it stops.
+    parts: Arc<Mutex<Vec<InUse>>>,
 }
 
 impl LaunchedRecording for TrackedRun {
@@ -203,10 +256,11 @@ impl LaunchedRecording for TrackedRun {
     }
 
     fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
-        let Self { run, in_use } = *self;
+        let Self { run, in_use, parts } = *self;
         // Closed (or given up) once `stop` returns.
         let stopped = run.stop();
         drop(in_use);
+        parts.lock().unwrap_or_else(PoisonError::into_inner).clear();
         stopped
     }
 }
@@ -572,6 +626,7 @@ mod tests {
         let mut run: Box<dyn LaunchedRecording> = Box::new(TrackedRun {
             run: Box::new(Ending { paused: false }),
             in_use: outputs.begin(Path::new("clip.mp4")),
+            parts: Arc::default(),
         });
         assert!(!run.is_paused());
         run.pause().unwrap();
@@ -579,6 +634,92 @@ mod tests {
         run.resume().unwrap();
         assert!(!run.is_paused());
         assert_eq!(run.ended().as_deref(), Some(ENDED));
+        run.stop().unwrap();
+        assert_eq!(outputs.in_progress().files, Vec::<PathBuf>::new());
+    }
+
+    /// A launcher that splits: each launch makes two later parts, telling
+    /// the hook first and noting whether each name was listed then.
+    struct Splitting {
+        outputs: Arc<OutputsInUse>,
+        listed: Mutex<Vec<(PathBuf, bool)>>,
+    }
+
+    impl RecordingLauncher for Splitting {
+        fn setup(&self) -> Result<String, String> {
+            Ok("Primary display.".into())
+        }
+
+        fn launch(&self, _path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            Err(LaunchError::Failed("not split".into()))
+        }
+
+        fn splits(&self) -> bool {
+            true
+        }
+
+        fn launch_split(
+            &self,
+            path: &Path,
+            _container: RecordingContainer,
+            split: SplitRequest,
+        ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            let before = split.before_part.expect("the tracker's hook");
+            for number in [2, 3] {
+                let part = path.with_file_name(format!("clip part 00{number}.mp4"));
+                before(&part);
+                let listed = self.outputs.in_progress().files.contains(&part);
+                self.listed.lock().unwrap().push((part, listed));
+            }
+            Ok(Box::new(Run))
+        }
+    }
+
+    #[test]
+    fn the_parts_of_a_split_recording_stay_listed_until_it_stops() {
+        use openrecord_application::services::recording::SplitLimits;
+        let outputs = Arc::new(OutputsInUse::default());
+        let inner = Arc::new(Splitting {
+            outputs: Arc::clone(&outputs),
+            listed: Mutex::new(Vec::new()),
+        });
+        let launcher = track(Arc::clone(&inner) as _, &outputs);
+        assert!(launcher.splits());
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let earlier: BeforePart = {
+            let told = Arc::clone(&told);
+            Arc::new(move |part: &Path| told.lock().unwrap().push(part.to_owned()))
+        };
+        let path = Path::new(FOLDER).join("clip.mp4");
+        let split = SplitRequest {
+            limits: SplitLimits {
+                max_bytes: Some(1 << 20),
+                max_duration: None,
+            },
+            before_part: Some(earlier),
+        };
+        let run = launcher
+            .launch_split(&path, RecordingContainer::FragmentedMp4, split)
+            .unwrap();
+        let parts: Vec<PathBuf> = ["clip part 002.mp4", "clip part 003.mp4"]
+            .iter()
+            .map(|name| Path::new(FOLDER).join(name))
+            .collect();
+        // Each part was listed before its file was made, and the hook
+        // given from outside was told too.
+        assert_eq!(
+            *inner.listed.lock().unwrap(),
+            parts
+                .iter()
+                .map(|part| (part.clone(), true))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(*told.lock().unwrap(), parts);
+        let mut listed = outputs.in_progress().files;
+        listed.sort();
+        let mut expected = vec![path, parts[0].clone(), parts[1].clone()];
+        expected.sort();
+        assert_eq!(listed, expected);
         run.stop().unwrap();
         assert_eq!(outputs.in_progress().files, Vec::<PathBuf>::new());
     }

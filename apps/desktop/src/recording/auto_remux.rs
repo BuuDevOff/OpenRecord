@@ -10,6 +10,10 @@
 //! stop, so a change in Settings applies to the next one. Logs never carry a
 //! path.
 //!
+//! A split recording (ADR-0176) is handed to the inner launcher with its
+//! split; only its first file is remuxed, since the later parts' names
+//! are not known here.
+//!
 //! At exit, [`RemuxJobs::cancel_on_exit`] cancels every remux still
 //! running and waits a bounded time for their threads: a cancelled remux
 //! removes what it began to write (the name it took and its `.partial`
@@ -23,6 +27,7 @@ use std::time::{Duration, Instant};
 use openrecord_application::cancellation::{cancellation_pair, CancellationToken, Canceller};
 use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedFile, RecordingContainer, RecordingLauncher,
+    SplitRequest,
 };
 use openrecord_application::ports::remux::RemuxError;
 use openrecord_application::services::remux::{AutoRemux, RemuxFailure, RemuxService};
@@ -208,6 +213,21 @@ impl RecordingLauncher for AutoRemuxLauncher {
             .launch_in(path, container)
             .map(|run| self.wrap(run))
     }
+
+    fn splits(&self) -> bool {
+        self.inner.splits()
+    }
+
+    fn launch_split(
+        &self,
+        path: &Path,
+        container: RecordingContainer,
+        split: SplitRequest,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        self.inner
+            .launch_split(path, container, split)
+            .map(|run| self.wrap(run))
+    }
 }
 
 /// A recording remuxed after its stop when the policy says so.
@@ -355,6 +375,8 @@ mod tests {
     struct Launcher {
         complete: bool,
         asked: Mutex<Vec<RecordingContainer>>,
+        /// The limits of each split launch.
+        split: Mutex<Vec<openrecord_application::services::recording::SplitLimits>>,
     }
 
     impl RecordingLauncher for Launcher {
@@ -376,6 +398,24 @@ mod tests {
                 path: path.to_owned(),
                 complete: self.complete,
             }))
+        }
+
+        fn splits(&self) -> bool {
+            true
+        }
+
+        /// Tells the hook of a second part, then records as `launch_in`.
+        fn launch_split(
+            &self,
+            path: &Path,
+            container: RecordingContainer,
+            split: SplitRequest,
+        ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            if let Some(before) = &split.before_part {
+                before(&path.with_file_name("clip part 002.mp4"));
+            }
+            self.split.lock().unwrap().push(split.limits);
+            self.launch_in(path, container)
         }
     }
 
@@ -436,6 +476,7 @@ mod tests {
         let inner = Arc::new(Launcher {
             complete,
             asked: Mutex::new(Vec::new()),
+            split: Mutex::new(Vec::new()),
         });
         let space = Arc::new(InMemoryVolumeSpace::new(Ok(VolumeSpace {
             available: 1 << 40,
@@ -596,6 +637,41 @@ mod tests {
             RecordingContainer::ALL.to_vec()
         );
         assert_eq!(rig.launcher.setup(), Ok("fake".into()));
+    }
+
+    #[test]
+    fn a_split_reaches_the_inner_launcher_and_its_first_file_is_remuxed() {
+        use openrecord_application::services::recording::SplitLimits;
+        let rig = rig(true, AutoRemux::To(Container::Mp4));
+        assert!(rig.launcher.splits());
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let limits = SplitLimits {
+            max_bytes: None,
+            max_duration: Some(Duration::from_secs(600)),
+        };
+        let split = SplitRequest {
+            limits,
+            before_part: Some({
+                let told = Arc::clone(&told);
+                Arc::new(move |part: &Path| told.lock().unwrap().push(part.to_owned()))
+            }),
+        };
+        let run = rig
+            .launcher
+            .launch_split(&clip(), RecordingContainer::FragmentedMp4, split)
+            .unwrap();
+        assert_eq!(*rig.inner.split.lock().unwrap(), [limits]);
+        assert_eq!(
+            *told.lock().unwrap(),
+            [clip().with_file_name("clip part 002.mp4")]
+        );
+        assert_eq!(run.stop().unwrap().path, clip());
+        let thread = rig.threads.recv_timeout(Duration::from_secs(5)).unwrap();
+        thread.join().unwrap();
+        assert_eq!(
+            *rig.remuxer.remuxed.lock().unwrap(),
+            vec![(clip(), Container::Mp4)]
+        );
     }
 
     #[test]
