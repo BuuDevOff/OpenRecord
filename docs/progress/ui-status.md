@@ -97,7 +97,7 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
 | 11.5 parent | 4 | 11.5e |
 | 11.5a to 11.5d | 2 | a real window |
 | 11.5e detachable windows | 4 | not started |
-| 11.6 parent | 2 | a look on screen; replay and screenshot are in code |
+| 11.6 parent | 4 | the output indicators (below); replay and screenshot are in code |
 | 11.6 output indicators | 4 | the app passes no output meters adapter |
 | 11.6a | 1 | superseded by 11.6b |
 | 11.6b, 11.6c | 2 | a look on screen; Linux and macOS |
@@ -217,12 +217,15 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
   (re-run). Left: whether GPUI 0.3.0 hands these to UI Automation was not
   checked; no screen reader was used.
 - **3.3 window lifecycle.** Own title bar with the system's hit-test codes,
-  the window settles after maximise and restore (ADR-0032), and a
-  pending save of the settings is made when the window closes or the
-  app quits (3.4b). Seen on Windows as 11.1a says. Left: dragging, snapping and edge
-  resize by hand; Linux and macOS.
+  the window settles after maximise and restore (ADR-0032), and an
+  appearance edit still waiting for its delayed save is saved when the
+  window closes or the app quits (3.4b). Seen on Windows as 11.1a and
+  3.4b say. Evidence for the save at quit:
+  `shell::appearance_tests::an_edit_still_waiting_for_its_save_is_saved_when_the_app_quits`
+  (added by this audit; the close path has no headless test). Left:
+  dragging, snapping and edge resize by hand; Linux and macOS.
 - **3.4 OS credential store.** `OsCredentialStore` (ADR-0014) is the store
-  the app uses (`main.rs`, `with_saved_destinations`). Evidence:
+  the app uses (`main.rs`, `with_persistent_destinations`). Evidence:
   `credentials::tests::an_unavailable_store_fails_cleanly_and_is_retried`,
   `credentials::tests::kinds_destinations_and_profiles_never_collide`
   (re-run). Left: a write to the real Windows store; the Linux and macOS
@@ -263,10 +266,12 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
     `theme::tests::faint_text_moves_to_the_muted_colour_as_the_panels_thin`,
     `tokens::contrast::every_panel_colour_meets_wcag_aa_at_every_whole_opacity_and_blur`,
     `tokens::contrast::every_panel_colour_meets_wcag_aa_over_busy_backdrops`
-    (re-run). The bare window (title bar, page headers) is one of the
-    surfaces of `tokens::contrast::every_text_and_control_colour_meets_wcag_aa_on_its_surfaces`
-    (re-run), so 11.3b.5's "text drawn on the bare window is not swept"
-    no longer holds for that check.
+    (re-run). Text on the bare window (title bar, page headers) is
+    checked by `tokens::contrast::every_text_and_control_colour_meets_wcag_aa_on_its_surfaces`
+    (re-run) only opaque and at the default opacity and blur; the two
+    sweeps above leave the bare window out, as at 0 % opacity nothing
+    lies between that text and the desktop. 11.3b.5's "text drawn on the
+    bare window is not swept" still holds.
   - Replay and Screenshot keep a tooltip once usable (`5be694e`).
     Evidence:
     `production::transport::tests::an_icon_only_output_that_can_be_used_is_named_by_its_tooltip`
@@ -293,7 +298,7 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
   `production::workspace::window_tests::the_layout_menu_saves_and_resets_by_keyboard`,
   `production::workspace::window_tests::preview_only_gives_the_stage_the_tab_and_escape_brings_the_layout_back`
   (re-run). Left: a real window.
-- **11.6 parent, 11.6b, 11.6c transport.** The parent's "left: the replay
+- **11.6b, 11.6c transport.** The parent's "left: the replay
   buffer and screenshot saving (section 8)" is out of date: Replay saves
   the buffer and Screenshot saves the program preview (ADR-0148,
   `8132326`), and `main.rs` hands the Production tab the real media
@@ -304,7 +309,8 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
   `production::capture_tests::a_failed_screenshot_says_why_and_offers_nothing`,
   `production::transport_tests::a_tooltip_in_the_bar_opens_above_its_control`,
   `crates/ui/tests/transport_fit.rs` (re-run). Left: a look on screen; a
-  replay saved on real hardware; Linux and macOS.
+  replay saved on real hardware; Linux and macOS. The 11.6 parent is in
+  list 4 because of its output indicators.
 - **11.7b to 11.7e, 11.7g.** Evidence:
   `settings::rail::tests::arrow_keys_move_through_the_rail_and_stop_at_its_ends`,
   75 `settings::destinations` tests,
@@ -316,11 +322,10 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
 - **Settings > Audio, General, Advanced and Privacy (proposed 11.7h and
   11.7i).** Evidence: the 15 `settings::audio_settings::tests`, among them
   `every_control_of_the_page_edits_the_routing_from_the_keyboard` and
-  `nothing_changes_while_a_recording_or_a_stream_runs`; the 10
-  `settings::audio_devices::tests`; the 9 `settings::info_pages::tests`;
-  `settings::system_report::tests::the_advanced_page_probes_once_and_shows_the_report`
-  (re-run). Left: a look on screen; one recording after an Audio change;
-  the System section only shows in the app once 3.2's wiring lands.
+  `nothing_changes_while_a_recording_or_a_stream_runs`; the 9
+  `settings::info_pages::tests` (re-run). Left: a look on screen; one
+  recording after an Audio change. The Audio page's device section and
+  the Advanced page's System section are not reached by the app (4.1).
 - **Settings > Video and Recording.** Editable canvases (`784def3`) and
   recording choices (format, replay buffer, conversion, file splitting,
   folder, file names, disk levels, canvases and tracks). Evidence:
@@ -378,22 +383,31 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
 
 `apps/desktop/src/main.rs` (owned by a media lane) leaves these
 `UiServices` fields on the stand-ins of `UiServices::in_memory`
-(`crates/ui/src/services.rs`), checked with `git grep` on `3ffb66e`:
+(`crates/ui/src/services.rs`), checked with `git grep` on `55105e8`:
 
 | Field | Stand-in the app runs | Adapter that exists | Item |
 | --- | --- | --- | --- |
 | `system_contrast` | `FixedContrast::standard()` | `openrecord_platform::SystemHighContrast` (`0344e82`) | 3.5, 11.2c |
 | `system_motion` | `FixedMotion::unknown()` | `openrecord_platform::SystemAnimations` (`0ab793a`) | 3.5, 11.8e |
 | `capabilities` | `None` | `CapabilityService::new` over `SystemPlatformCapabilities`, `WindowsCaptureCapabilities` and `NvencDriverProbe` (the last two Windows only; `3d74ad6`, `684017a`) | 3.2 |
-| `output_meters` | `NoOutputMeters` | none in `apps/desktop` (ADR-0162, Not done) | 11.6 |
+| `output_meters` | `NoOutputMeters` | `SpaceWatchedRecorder` (`services/recorder_space.rs`) gives the disk part; no dropped frames or encoder load (ADR-0162, Not done) | 11.6 |
+| `audio_devices` | `NoAudioDeviceSettings` | none: no adapter implements `AudioDeviceSettings` | Settings > Audio (6.10b) |
+
+Also left on their stand-ins, for sections 4 and 5 rather than 3 and
+11: `video_devices` (`MediaFoundationVideoDevices` exists in
+`openrecord-capture`), `display_pictures` (`CaptureDisplayPictures`),
+`content_protection` and `source_reconnects`.
 
 So in the running app the palette never follows the system's high
 contrast, Motion's System choice reads as "not read here" and is Full,
-and Settings > Advanced has no System section. The UI side of each is
-tested with fakes:
+Settings > Advanced has no System section, and Settings > Audio's
+device section says there are no devices to show. The UI side of each
+is tested with fakes:
 `shell::appearance_tests::the_palette_follows_the_system_high_contrast_and_saves_nothing`,
 `shell::display_settings::tests::the_system_motion_is_followed_when_asked_again_and_only_under_system`,
-`settings::system_report::tests::the_advanced_page_probes_once_and_shows_the_report`
+`settings::system_report::tests::the_advanced_page_probes_once_and_shows_the_report`,
+the 10 `settings::audio_devices::tests`, among them
+`settings::audio_devices::tests::a_device_that_goes_and_comes_back_is_seen_while_the_page_is_shown`
 (re-run). The platform adapters' own tests:
 `contrast::tests::the_setting_reads_without_failing_and_holds_still`,
 `motion::tests::the_setting_reads_without_failing_and_holds_still`,
@@ -499,7 +513,12 @@ tested with fakes:
   turned off. Test:
   `settings::appearance::tests::the_glass_section_says_when_the_system_high_contrast_is_on`
   (it fails with the note removed). In the app this shows once
-  `system_contrast` is wired (4.1).
+  `system_contrast` is wired (4.1). ADR-0157's "Not done" bullet on the
+  Appearance page is now out of date; the ADR is left as it was.
+- **3.3 and 3.4b, the save at quit had no test** (`4b3d5f6`). Test:
+  `shell::appearance_tests::an_edit_still_waiting_for_its_save_is_saved_when_the_app_quits`:
+  an edit made halfway through the save delay is not in the store before
+  the quit and is after it.
 
 ## Re-run for this audit
 
@@ -516,3 +535,9 @@ On a copy of `3ffb66e` (`git archive`), Windows 11, debug build:
   openrecord-ui appearance` 10 passed; `cargo clippy -p openrecord-ui
   --all-targets -- -D warnings -A dead_code` clean (the `dead_code`
   allowance only for the `set_text` warning above).
+
+Again on a copy of `502e79e` (which holds `d5fc07f`) with `4b3d5f6`'s
+test file: `cargo test -p openrecord-ui` 1081 unit tests passed, 0
+failed, the four integration files 1 passed each; `cargo clippy -p
+openrecord-ui --all-targets -- -D warnings` still fails only on
+`set_text`, and is clean with `-A dead_code`.
