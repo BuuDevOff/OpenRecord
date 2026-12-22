@@ -207,12 +207,9 @@ impl Shell {
         // Before the Settings view, whose Updates page reads it.
         let update = cx.new(UpdateView::new);
         cx.set_global(UpdateHandle(update.clone()));
-        // What code off the UI thread posts, as the composition root wired
-        // it (ADR-0206).
-        let inbox = cx
-            .try_global::<UiServices>()
-            .and_then(|services| services.notifications.clone());
-        let notifications = cx.new(|cx| Notifications::new(inbox, cx));
+        // What code off the UI thread posts, and the channels that drop,
+        // as the composition root wired them (ADR-0206).
+        let notifications = cx.new(Notifications::from_services);
         // The notifications' buttons sit outside Production, which would
         // otherwise take the focus back from them.
         let stops: Vec<_> = notifications.read(cx).focus_stops().collect();

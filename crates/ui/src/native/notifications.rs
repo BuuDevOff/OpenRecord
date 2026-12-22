@@ -1,6 +1,8 @@
 //! In-app notifications for what happens in the background (`TASK.md`
 //! 3.3, ADR-0206): a remux finished, a replay saved, a channel dropped.
 //!
+//! A channel that drops is noticed by [`super::stream_watch`].
+//!
 //! A notification shows for a while as a toast in the window's lower
 //! right corner, and stays in the notification centre, which the bell of
 //! the title bar opens, until the user dismisses it or clears the list.
@@ -23,8 +25,11 @@ use gpui::{
     SharedString, Stateful, Task, Window,
 };
 
+use openrecord_application::ports::streaming::StreamStatusPort;
+
 use super::clipboard::copy_text;
 use crate::components::{button, focus_ring, glass_panel, icon, icon_button, ButtonKind, IconName};
+use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -272,6 +277,8 @@ pub(crate) struct Notifications {
     expiry: Option<Task<()>>,
     /// Empties the inbox now and then.
     _inbox: Option<Task<()>>,
+    /// Reads the stream's statuses for channels that drop.
+    stream_watch: Option<Task<()>>,
     /// The Tab stops: the centre's button, the panel's Close and Clear
     /// all, and each card's Copy details and Dismiss or Hide, by the
     /// card's place (toasts, then the panel's list). Made once, so that
@@ -328,12 +335,36 @@ impl Notifications {
             open: false,
             expiry: None,
             _inbox: poll,
+            stream_watch: None,
             bell: cx.focus_handle(),
             close_stop: stop(),
             clear_stop: stop(),
             toast_stops: (0..MAX_TOASTS).map(|_| card()).collect(),
             card_stops: (0..CAPACITY).map(|_| card()).collect(),
         }
+    }
+
+    /// The window's notifications, over the inbox and the stream status
+    /// of the [`UiServices`] the composition root set, when it set them.
+    pub(crate) fn from_services(cx: &mut Context<'_, Self>) -> Self {
+        let services = cx.try_global::<UiServices>();
+        let inbox = services.and_then(|services| services.notifications.clone());
+        let stream = services.map(|services| Arc::clone(&services.stream_status));
+        let mut notifications = Self::new(inbox, cx);
+        if let Some(stream) = stream {
+            notifications.watch_stream(stream, cx);
+        }
+        notifications
+    }
+
+    /// Post a notification when a channel of `stream` drops, whichever
+    /// tab is shown (ADR-0206).
+    pub(crate) fn watch_stream(
+        &mut self,
+        stream: Arc<dyn StreamStatusPort>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.stream_watch = Some(super::stream_watch::watch(stream, cx));
     }
 
     /// Every handle the notifications move the focus to (the button and

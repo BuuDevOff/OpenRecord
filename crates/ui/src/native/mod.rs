@@ -6,5 +6,6 @@
 pub(crate) mod clipboard;
 pub(crate) mod file_dialog;
 pub(crate) mod notifications;
+pub(crate) mod stream_watch;
 
 pub use notifications::{Notification, NotificationInbox, NotificationTone};
