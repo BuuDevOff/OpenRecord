@@ -14,6 +14,7 @@
 //! showing them.
 
 mod effects;
+mod masks;
 mod program;
 #[cfg(test)]
 mod tests;
@@ -36,6 +37,7 @@ use openrecord_media_core::{FrameRate, MediaClock, VideoFrame};
 use tracing::warn;
 
 use self::effects::{effect_scene, EffectScene};
+use self::masks::Masks;
 use self::program::{ProgramSource, Shot};
 use crate::ports::capture::{VideoCapturePort, VideoSourceKind};
 use crate::ports::compositor::{Layer, Rect, Scene, SceneFilterer, StingerOverlay};
@@ -356,6 +358,8 @@ struct Drawn {
     revision: u64,
     size: Size,
     generation: u64,
+    /// The generation of the mask images.
+    masks: u64,
     /// The scene shown.
     scene: Option<openrecord_domain::ids::SceneId>,
     /// Whether a transition was drawing: its last frame is drawn again
@@ -383,6 +387,7 @@ impl Inner {
         let (wake, woken) = crossbeam_channel::bounded(1);
         let waker = Waker::from(Arc::new(ChannelWaker(wake)));
         let mut context = Context::from_waker(&waker);
+        let mut masks = Masks::new(Arc::clone(&self.images), waker.clone());
         let mut changes = scene_changes(&self.scenes);
         let mut studio_changes = self
             .program
@@ -401,6 +406,7 @@ impl Inner {
                 while let Poll::Ready(Some(())) = studio_changes.poll_next_unpin(&mut context) {}
             }
             inputs.poll();
+            masks.poll();
             let shot = match (&self.program, &mut track) {
                 (Some(program), Some(track)) => program.shot(track),
                 _ => Shot {
@@ -412,13 +418,15 @@ impl Inner {
                 revision: self.scenes.revision(),
                 size: self.shared().size,
                 generation: inputs.generation(),
+                masks: masks.generation(),
                 scene: shot.scene,
                 moving: shot.moving,
             };
             if shot.moving || drawn != Some(wanted) {
-                self.draw(&mut inputs, wanted.size, wanted.revision, shot);
+                self.draw(&mut inputs, &mut masks, wanted.size, wanted.revision, shot);
                 drawn = Some(Drawn {
                     generation: inputs.generation(),
+                    masks: masks.generation(),
                     ..wanted
                 });
             }
@@ -440,7 +448,7 @@ impl Inner {
 
     /// Draw what `shot` shows at `size` and publish it. `revision` is the
     /// revision of the scenes read before this call.
-    fn draw(&self, inputs: &mut Inputs, size: Size, revision: u64, shot: Shot) {
+    fn draw(&self, inputs: &mut Inputs, masks: &mut Masks, size: Size, revision: u64, shot: Shot) {
         let collection = self.scenes.snapshot();
         let mut not_drawn = Vec::new();
         let mut problem = None;
@@ -453,7 +461,10 @@ impl Inner {
         let mut sizes = HashMap::new();
         let active = shot.scene;
         match active {
-            None => inputs.reconcile(&collection, &HashSet::new()),
+            None => {
+                inputs.reconcile(&collection, &HashSet::new());
+                masks.want(&[]);
+            }
             Some(active) => {
                 let list = openrecord_domain::scene::render_list_with_effects(
                     &collection,
@@ -479,13 +490,16 @@ impl Inner {
                             .chain(list.unsized_sources.iter().copied())
                             .collect();
                         inputs.reconcile(&collection, &needed);
-                        let (sources, infos) = inputs.frames();
+                        masks.want(&effects);
+                        let (mut sources, infos) = inputs.frames();
+                        let mask_indices = masks.append(&mut sources);
                         let built = effect_scene(
                             &list,
                             &effects,
                             scale,
                             self.config.background,
                             &|source| infos.get(&source).copied(),
+                            &|path| mask_indices.get(path).copied(),
                         );
                         not_drawn = reasons(inputs, &built.skipped);
                         (scene, frames) = self.filtered(built, sources, &mut problem);

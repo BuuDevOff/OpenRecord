@@ -7,7 +7,7 @@
 //! never the effects at the same index of the port scene.
 
 use openrecord_domain::ids::SourceId;
-use openrecord_domain::scene::{LayerEffects, RenderList};
+use openrecord_domain::scene::{LayerEffects, RenderList, SourceFilter};
 
 use crate::ports::compositor::{LayerFilter, Scene};
 use crate::services::scene_sources::layers::{preview_scene, FrameInfo, Skipped};
@@ -27,14 +27,16 @@ pub(super) struct EffectScene {
 /// The layers of `list` drawn on a preview `scale` times the size of the
 /// canvas, over `background`, each with the blend mode and filter chain of
 /// `effects`, one per render layer of `list` in order. `frame_of` finds a
-/// source's frame. An image mask's image is not loaded here: the mask is
-/// left out and the layer drawn unmasked, as when its file is missing.
+/// source's frame, and `mask_of` the index among the sources of a mask
+/// image by its path; a mask without one is left out and the layer drawn
+/// unmasked, as when its file is missing.
 pub(super) fn effect_scene(
     list: &RenderList,
     effects: &[LayerEffects],
     scale: f64,
     background: [u8; 3],
     frame_of: &dyn Fn(SourceId) -> Option<FrameInfo>,
+    mask_of: &dyn Fn(&str) -> Option<usize>,
 ) -> EffectScene {
     let mut scene = Scene {
         background,
@@ -62,7 +64,9 @@ pub(super) fn effect_scene(
                 effects
                     .filters
                     .iter()
-                    .filter_map(|filter| LayerFilter::from_scene(filter, None))
+                    .filter_map(|filter| {
+                        LayerFilter::from_scene(filter, mask_index(filter, mask_of))
+                    })
                     .collect::<Vec<_>>(),
             );
         }
@@ -74,6 +78,15 @@ pub(super) fn effect_scene(
         scene,
         chains,
         skipped,
+    }
+}
+
+/// The index of `filter`'s mask image, if it is an image mask whose image
+/// is among the sources.
+fn mask_index(filter: &SourceFilter, mask_of: &dyn Fn(&str) -> Option<usize>) -> Option<usize> {
+    match filter {
+        SourceFilter::ImageMask(mask) => mask.file.as_deref().and_then(mask_of),
+        _ => None,
     }
 }
 
@@ -119,6 +132,10 @@ mod tests {
         })
     }
 
+    fn no_mask(_: &str) -> Option<usize> {
+        None
+    }
+
     fn warm() -> ColorCorrection {
         ColorCorrection {
             brightness: 0.1,
@@ -148,6 +165,7 @@ mod tests {
             1.0,
             [0, 0, 0],
             &frame,
+            &no_mask,
         );
         assert_eq!(built.skipped, [(SourceId::from_raw(2), Skipped::NoFrame)]);
         let sources: Vec<usize> = built.scene.layers.iter().map(|l| l.source).collect();
@@ -179,6 +197,7 @@ mod tests {
             0.5,
             [1, 2, 3],
             &frame,
+            &no_mask,
         );
         assert_eq!(built.scene.background, [1, 2, 3]);
         assert_eq!(built.scene.layers.len(), 2);
@@ -191,9 +210,40 @@ mod tests {
 
     #[test]
     fn missing_effects_draw_the_layer_plain() {
-        let built = effect_scene(&list(vec![layer(1)]), &[], 1.0, [0, 0, 0], &frame);
+        let built = effect_scene(&list(vec![layer(1)]), &[], 1.0, [0, 0, 0], &frame, &no_mask);
         assert_eq!(built.scene.layers.len(), 1);
         assert_eq!(built.scene.layers[0].blend, BlendMode::Normal);
         assert_eq!(built.chains, Vec::<Vec<LayerFilter>>::new());
+    }
+
+    #[test]
+    fn a_mask_whose_image_is_among_the_sources_is_kept() {
+        let mask = |file: Option<&str>| {
+            SourceFilter::ImageMask(ImageMask {
+                file: file.map(str::to_owned),
+                channel: MaskChannel::Luma,
+                invert: true,
+            })
+        };
+        let effects = [LayerEffects {
+            blend: SceneBlend::Normal,
+            filters: vec![mask(Some("other.png")), mask(Some("mask.png")), mask(None)],
+        }];
+        let built = effect_scene(
+            &list(vec![layer(1)]),
+            &effects,
+            1.0,
+            [0, 0, 0],
+            &frame,
+            &|path| (path == "mask.png").then_some(9),
+        );
+        assert_eq!(
+            built.chains,
+            [vec![LayerFilter::ImageMask {
+                mask: 9,
+                channel: MaskChannel::Luma,
+                invert: true,
+            }]]
+        );
     }
 }

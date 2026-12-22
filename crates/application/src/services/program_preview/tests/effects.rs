@@ -1,6 +1,8 @@
 //! Blend modes and filter chains reach the preview renderer (ADR-0127).
 
-use openrecord_domain::scene::{BlendMode as SceneBlend, ColorCorrection, SourceFilter};
+use openrecord_domain::scene::{
+    BlendMode as SceneBlend, ColorCorrection, ImageMask, MaskChannel, SourceFilter,
+};
 
 use super::*;
 use crate::ports::compositor::{BlendMode, LayerFilter, SceneFilterer};
@@ -164,4 +166,76 @@ fn without_a_filterer_the_filters_are_left_out() {
     let (_, sources, ..) = f.renderer.last().unwrap();
     assert_eq!(sources, 1);
     f.preview.stop();
+}
+
+fn mask(file: &str) -> SourceFilter {
+    SourceFilter::ImageMask(ImageMask {
+        file: Some(file.to_owned()),
+        channel: MaskChannel::Alpha,
+        invert: false,
+    })
+}
+
+#[test]
+fn a_mask_image_is_loaded_once_and_given_to_the_filters() {
+    let f = fixture();
+    let filterer = Arc::new(Filterer::default());
+    let preview = f
+        .preview
+        .with_filters(Arc::clone(&filterer) as Arc<dyn SceneFilterer>);
+    let (_, item) = f
+        .scenes
+        .add_source(f.scene, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+    f.scenes
+        .add_item_filter(f.scene, item, mask("ok.png"))
+        .unwrap();
+    preview.start(192, 108);
+    // The layer is drawn unmasked until the image is decoded, then with
+    // it: the colour frame, the mask image, the filtered copy.
+    wait_for("the masked layer", || {
+        f.renderer
+            .last()
+            .is_some_and(|(scene, sources, ..)| scene.layers.len() == 1 && sources == 3)
+    });
+    let chains = filterer.chains.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(
+        chains,
+        [vec![LayerFilter::ImageMask {
+            mask: 1,
+            channel: MaskChannel::Alpha,
+            invert: false,
+        }]]
+    );
+    // A still scene does not load it again.
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(f.images.loads.load(Ordering::SeqCst), 1);
+    preview.stop();
+}
+
+#[test]
+fn a_mask_image_that_cannot_be_read_leaves_the_layer_unmasked() {
+    let f = fixture();
+    let filterer = Arc::new(Filterer::default());
+    let preview = f
+        .preview
+        .with_filters(Arc::clone(&filterer) as Arc<dyn SceneFilterer>);
+    let (_, item) = f
+        .scenes
+        .add_source(f.scene, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+    f.scenes
+        .add_item_filter(f.scene, item, mask("broken.png"))
+        .unwrap();
+    preview.start(192, 108);
+    wait_for("the refusal", || f.images.loads.load(Ordering::SeqCst) == 1);
+    std::thread::sleep(Duration::from_millis(30));
+    let (scene, sources, ..) = f.renderer.last().unwrap();
+    assert_eq!((scene.layers.len(), sources), (1, 1));
+    assert_eq!(
+        *filterer.chains.lock().unwrap(),
+        Vec::<Vec<Vec<LayerFilter>>>::new()
+    );
+    assert_eq!(f.images.loads.load(Ordering::SeqCst), 1);
+    preview.stop();
 }
