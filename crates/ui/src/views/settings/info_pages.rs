@@ -287,6 +287,7 @@ impl SettingsView {
             .map(|services| format!("Open Record {}", services.updates.version));
         let mut page = column()
             .child(page_header(category.label(), category.summary(), palette))
+            .child(self.language_section(palette, cx))
             .child(startup);
         if let Some(version) = version {
             page = page.child(
