@@ -295,15 +295,20 @@ fn ms(duration: Duration) -> f64 {
 }
 
 /// A Markdown row: what, size, reference and now (minimum / median ms),
-/// and the ratio of the medians.
+/// and the ratio of the medians, or "no filtering" when now is under a
+/// microsecond.
 fn row(what: &str, size: &str, reference: (Duration, Duration), now: (Duration, Duration)) {
+    let ratio = if now.1 < Duration::from_micros(1) {
+        "no filtering".to_owned()
+    } else {
+        format!("{:.1}x", reference.1.as_secs_f64() / now.1.as_secs_f64())
+    };
     println!(
-        "| {what} | {size} | {:.2} / {:.2} | {:.2} / {:.2} | {:.1}x |",
+        "| {what} | {size} | {:.2} / {:.2} | {:.4} / {:.4} | {ratio} |",
         ms(reference.0),
         ms(reference.1),
         ms(now.0),
         ms(now.1),
-        reference.1.as_secs_f64() / now.1.as_secs_f64().max(1e-9)
     );
 }
 
