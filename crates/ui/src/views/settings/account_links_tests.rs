@@ -480,6 +480,6 @@ fn the_page_names_the_browser_only_where_a_connect_opens_it() {
     };
     assert_eq!(key(&["twitch"]), Key::AccountsBrowserNote);
     // Set up for no platform, as when no provider file ships.
-    assert_eq!(key(&[]), Key::AccountsUnavailable);
+    assert_eq!(key(&[]), Key::AccountsNoneSetUp);
     assert_eq!(page_note_key(None, &listed), Key::AccountsUnavailable);
 }

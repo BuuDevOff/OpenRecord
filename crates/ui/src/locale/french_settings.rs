@@ -11,7 +11,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     // Settings: the rail and the categories.
     (Key::SettingsRail, "Catégories des paramètres"),
     (Key::CategoryGeneral, "Général"),
-    (Key::CategoryGeneralSummary, "Langue et démarrage."),
+    (Key::CategoryGeneralSummary, "Langue, démarrage et notifications."),
     (Key::CategoryAppearance, "Apparence"),
     (
         Key::CategoryAppearanceSummary,
@@ -37,15 +37,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Conteneurs, noms de fichiers, dossiers et découpage.",
     ),
     (Key::CategoryRecovery, "Récupération"),
-    (
-        Key::CategoryRecoverySummary,
-        "Tampon de relecture, réserve disque et journal de récupération.",
-    ),
+    (Key::CategoryRecoverySummary, "Enregistrements inachevés et protection des enregistrements."),
     (Key::CategoryVideo, "Vidéo"),
-    (
-        Key::CategoryVideoSummary,
-        "Canevas, résolutions, fréquences d’images et couleur.",
-    ),
+    (Key::CategoryVideoSummary, "Canevas, résolutions et fréquences d’images."),
     (Key::CategoryAudio, "Audio"),
     (
         Key::CategoryAudioSummary,
@@ -62,12 +56,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Raccourcis globaux et dans l’application.",
     ),
     (Key::CategoryAdvanced, "Avancé"),
-    (Key::CategoryAdvancedSummary, "Threads, GPU et diagnostics."),
-    (Key::CategoryPrivacy, "Confidentialité"),
     (
-        Key::CategoryPrivacySummary,
-        "Télémétrie et conservation des données.",
+        Key::CategoryAdvancedSummary,
+        "Cet ordinateur, sauvegarde des paramètres et ressources adaptatives.",
     ),
+    (Key::CategoryPrivacy, "Confidentialité"),
+    (Key::CategoryPrivacySummary, "Ce qui est envoyé, ce qui est conservé et la télémétrie."),
     (Key::CategoryUpdates, "Mises à jour"),
     (
         Key::CategoryUpdatesSummary,
@@ -81,6 +75,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::GeneralRecovery,
         "Open Record cherche les enregistrements interrompus et propose de les \
          réparer\u{a0}; la page Récupération indique ce qu’il a trouvé.",
+    ),
+    (
+        Key::GeneralRecoveryOff,
+        "Open Record ne cherche pas les enregistrements interrompus\u{a0}: cette \
+         recherche est désactivée sur la page Récupération, qui permet de la lancer.",
     ),
     (
         Key::GeneralPrefsSaved,
@@ -122,14 +121,50 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PrivacyStreams,
-        "Les diffusions ne partent que vers les chaînes que vous activez, et seulement une \
-         fois le direct lancé\u{a0}; une clé de stream n’est envoyée qu’à son propre \
-         serveur.",
+        "Les diffusions ne partent que vers les chaînes que vous activez, ou vers votre \
+         seul relais tant qu’il est activé, et seulement une fois le direct \
+         lancé\u{a0}; une clé de stream n’est envoyée qu’à son propre serveur.",
+    ),
+    (
+        Key::PrivacyChat,
+        "L’ouverture du chat établit une connexion aux serveurs de chat des chaînes que \
+         vous avez activées, sans votre compte\u{a0}; les images des emotes ne sont lues \
+         auprès de la plateforme qu’une fois que vous les activez.",
+    ),
+    (
+        Key::PrivacySignIn,
+        "Connecter, sur la page Comptes, ouvre la page de connexion de la plateforme \
+         dans votre navigateur\u{a0}; Open Record demande ensuite son accès à cette \
+         plateforme.",
+    ),
+    (
+        Key::PrivacyPlugins,
+        "Un plugin que vous activez s’exécute comme un programme, avec vos \
+         droits\u{a0}: il peut utiliser le réseau, et Open Record ne contrôle pas ce \
+         qu’il envoie.",
     ),
     (
         Key::PrivacyDestinationsSaved,
-        "Les destinations sont enregistrées dans destinations.json, dans votre dossier de \
-         paramètres, et les clés de stream dans le gestionnaire d’identifiants du système.",
+        "Les destinations sont enregistrées dans destinations.json, dans votre dossier \
+         de paramètres, et les clés de stream dans le gestionnaire d’identifiants du \
+         système.",
+    ),
+    (
+        Key::PrivacySignInsSaved,
+        "Les connexions de vos comptes sont conservées dans le gestionnaire \
+         d’identifiants du système.",
+    ),
+    (
+        Key::PrivacyUploadSaved,
+        "Le débit montant et le relais sont enregistrés dans upload.json, dans votre \
+         dossier de paramètres, et la clé du relais dans le gestionnaire d’identifiants \
+         du système.",
+    ),
+    (
+        Key::PrivacyDelayFile,
+        "Tant que le délai instantané est actif, la diffusion retardée attend dans un \
+         fichier, dans le dossier indiqué sur sa page\u{a0}; ce fichier est supprimé à \
+         l’arrêt du délai.",
     ),
     (
         Key::PrivacyDestinationsMemory,
@@ -210,13 +245,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::AdvancedChosen,
-        "La capture, l’encodeur et la taille d’image sont choisis pour cet \
-         ordinateur\u{a0}; les pages Sortie et Vidéo indiquent lesquels.",
+        "La capture et l’encodeur sont choisis pour cet ordinateur\u{a0}; la page \
+         Sortie indique lesquels et contient les réglages de l’encodeur.",
     ),
-    (
-        Key::AdvancedLater,
-        "Les threads, le choix du GPU et des diagnostics.",
-    ),
+    (Key::AdvancedLater, "Le nombre de threads et le choix du GPU."),
     // Settings > Updates.
     (Key::UpdatesHow, "Comment arrivent les mises à jour"),
     (
@@ -292,9 +324,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::AccountsNone,
         "Aucune plateforme ne propose encore de connexion.",
     ),
+    (Key::AccountsUnavailable, "La connexion n’est pas encore disponible."),
     (
-        Key::AccountsUnavailable,
-        "La connexion n’est pas encore disponible.",
+        Key::AccountsNoneSetUp,
+        "Aucune plateforme n’est configurée pour la connexion\u{a0}: il faut une \
+         application à vous sur la plateforme, indiquée dans oauth-providers.json, dans \
+         votre dossier de paramètres.",
     ),
     (Key::AccountsConnect, "Connecter"),
     (Key::AccountsConnectName, "Connecter {platform}"),

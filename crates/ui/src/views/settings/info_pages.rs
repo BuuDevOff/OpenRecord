@@ -19,7 +19,11 @@ use std::sync::Arc;
 use gpui::{div, prelude::*, AnyElement, App, Context, Div, FontWeight, Role, Toggled};
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::ports::startup_recovery::RecoveryStatus;
+use openrecord_application::services::startup_recovery::scans_at_start;
+use openrecord_domain::platform::PLATFORMS;
 
+use super::account_links::offers;
+use super::accounts::sign_in_platforms;
 use super::page::{column, fact_list, page_header, said};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{glass_panel, mark, section_header, toggle};
@@ -55,11 +59,53 @@ pub(super) struct Wiring {
     pub updates: UpdateChecks,
     /// It installs updates from the app, where it can.
     pub installs_updates: bool,
-    /// The recovery report of interrupted recordings is wired.
-    pub recovery: bool,
+    /// The recovery report of interrupted recordings is wired, and
+    /// whether it is made at startup.
+    pub recovery: RecoveryLook,
+    /// Services that send or keep something of their own.
+    pub also: Also,
     /// Whether a redacted crash log is written for each panic
     /// (ADR-0265).
     pub crash_logs: CrashLogs,
+}
+
+/// When Open Record looks for recordings cut short (ADR-0249).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RecoveryLook {
+    /// Never: nothing can be checked.
+    Never,
+    /// Only when the user presses Scan now.
+    OnRequest,
+    /// At startup too.
+    AtStartup,
+}
+
+/// The wired services that contact a server or keep a file of their own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub(super) struct Also {
+    /// The chat has a platform to join (ADR-0255).
+    pub chat: bool,
+    /// A platform is set up for sign-in (ADR-0253).
+    pub sign_in: bool,
+    /// Plugins can be turned on (ADR-0256).
+    pub plugins: bool,
+    /// Instant Delay runs (ADR-0258).
+    pub delay: bool,
+}
+
+impl Also {
+    /// What `services` hold of these.
+    fn of(services: &UiServices) -> Self {
+        Self {
+            chat: !services.chat_providers.is_empty(),
+            sign_in: sign_in_platforms(PLATFORMS)
+                .iter()
+                .any(|platform| offers(services.accounts.as_ref(), platform)),
+            plugins: services.plugins.is_some(),
+            delay: services.instant_delay.is_some(),
+        }
+    }
 }
 
 /// Whether a build writes crash logs (ADR-0265).
@@ -96,7 +142,8 @@ impl Wiring {
                 records: false,
                 updates: UpdateChecks::Never,
                 installs_updates: false,
-                recovery: false,
+                recovery: RecoveryLook::Never,
+                also: Also::default(),
                 crash_logs: CrashLogs::NotWritten,
             };
         };
@@ -125,10 +172,12 @@ impl Wiring {
                 .is_some_and(|status| !matches!(status, RecorderStatus::Unavailable { .. })),
             updates,
             installs_updates: checks && services.updates.installer.is_some(),
-            recovery: !matches!(
-                services.recovery.status(),
-                RecoveryStatus::Unavailable { .. }
-            ),
+            recovery: match services.recovery.status() {
+                RecoveryStatus::Unavailable { .. } => RecoveryLook::Never,
+                _ if scans_at_start(services.preferences.as_ref()) => RecoveryLook::AtStartup,
+                _ => RecoveryLook::OnRequest,
+            },
+            also: Also::of(services),
             crash_logs: if services.startup.crash_logs {
                 CrashLogs::Written
             } else {
@@ -141,8 +190,10 @@ impl Wiring {
 /// What the General page says about startup, after its switch.
 pub(super) fn startup_facts(wiring: Wiring) -> Vec<Key> {
     let mut facts = Vec::new();
-    if wiring.recovery {
-        facts.push(Key::GeneralRecovery);
+    match wiring.recovery {
+        RecoveryLook::Never => {}
+        RecoveryLook::OnRequest => facts.push(Key::GeneralRecoveryOff),
+        RecoveryLook::AtStartup => facts.push(Key::GeneralRecovery),
     }
     facts.push(match wiring.preferences {
         Persistence::Saved => Key::GeneralPrefsSaved,
@@ -163,6 +214,15 @@ pub(super) fn network_facts(wiring: Wiring) -> Vec<Key> {
         facts.push(Key::PrivacyInstaller);
     }
     facts.push(Key::PrivacyStreams);
+    for (wired, fact) in [
+        (wiring.also.chat, Key::PrivacyChat),
+        (wiring.also.sign_in, Key::PrivacySignIn),
+        (wiring.also.plugins, Key::PrivacyPlugins),
+    ] {
+        if wired {
+            facts.push(fact);
+        }
+    }
     facts
 }
 
@@ -172,6 +232,13 @@ pub(super) fn storage_facts(wiring: Wiring) -> Vec<Key> {
         Persistence::Saved => Key::PrivacyDestinationsSaved,
         Persistence::Memory => Key::PrivacyDestinationsMemory,
     }];
+    // The sign-ins, the upload and the relay are kept beside them.
+    if wiring.destinations == Persistence::Saved {
+        if wiring.also.sign_in {
+            facts.push(Key::PrivacySignInsSaved);
+        }
+        facts.push(Key::PrivacyUploadSaved);
+    }
     facts.push(match wiring.preferences {
         Persistence::Saved => Key::PrivacyPrefsSaved,
         Persistence::Memory => Key::PrivacyPrefsMemory,
@@ -191,6 +258,9 @@ pub(super) fn storage_facts(wiring: Wiring) -> Vec<Key> {
     }
     if wiring.records {
         facts.push(Key::PrivacyRecordings);
+    }
+    if wiring.also.delay {
+        facts.push(Key::PrivacyDelayFile);
     }
     facts.push(Key::PrivacyKeysHidden);
     facts.push(match wiring.crash_logs {

@@ -74,11 +74,14 @@ fn why_no_connect(
 }
 
 /// What the page says under its title: how Connect signs in when a listed
-/// platform offers a sign-in, else that sign-in is not available. The
-/// browser is named only where a Connect can open it.
+/// platform offers a sign-in, else that none is set up, or that this
+/// build has no sign-in. The browser is named only where a Connect can
+/// open it.
 pub(super) fn page_note_key(links: Option<&Arc<AccountLinks>>, platforms: &[&PlatformInfo]) -> Key {
     if platforms.iter().any(|platform| offers(links, platform)) {
         Key::AccountsBrowserNote
+    } else if links.is_some() {
+        Key::AccountsNoneSetUp
     } else {
         Key::AccountsUnavailable
     }

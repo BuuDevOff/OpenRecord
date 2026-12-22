@@ -91,14 +91,12 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::LanguageScope,
-        "Traduit pour l’instant\u{a0}: les catégories des paramètres, l’essentiel des pages \
-         Général, Comptes, Sortie, Enregistrement, Récupération, Vidéo, Audio, Caméra \
-         virtuelle, Avancé, Confidentialité et Mises à jour, le routage audio, les tranches \
-         et la baie de brassage de la table de mixage, l’état de la diffusion, les boutons de \
-         direct et d’enregistrement, le rapport de récupération, la bibliothèque des \
-         enregistrements, les indicateurs de ressources, le menu des collections de scènes, \
-         les réglages des périphériques et des diaporamas, et les filtres de l’inspecteur de \
-         sources. Le reste est en anglais.",
+        "Encore en anglais\u{a0}: les pages Destinations et Raccourcis, la sauvegarde \
+         des paramètres, le centre de notifications, les fenêtres de projection et, \
+         dans Production, les scènes et les sources, l’inspecteur de source, le mode \
+         studio, les chaînes, le menu de l’espace de travail, les effets de la table de \
+         mixage, quelques commandes, ainsi que les motifs et les erreurs qu’Open Record \
+         transmet. Le reste est traduit.",
     ),
     (
         Key::LanguageSaved,

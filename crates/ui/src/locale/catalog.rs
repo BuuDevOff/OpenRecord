@@ -441,6 +441,8 @@ keys! {
     PageVersion = "settings.page.version",
     GeneralAtStartup = "settings.general.at_startup",
     GeneralRecovery = "settings.general.recovery",
+    /// The look at startup is turned off (ADR-0249).
+    GeneralRecoveryOff = "settings.general.recovery_off",
     GeneralPrefsSaved = "settings.general.prefs_saved",
     GeneralPrefsMemory = "settings.general.prefs_memory",
     // Settings > Privacy.
@@ -452,7 +454,19 @@ keys! {
     PrivacyUpdatesOnRequest = "settings.privacy.updates_on_request",
     PrivacyInstaller = "settings.privacy.installer",
     PrivacyStreams = "settings.privacy.streams",
+    /// The chat is joined when it is opened (ADR-0255).
+    PrivacyChat = "settings.privacy.chat",
+    /// A sign-in contacts its platform (ADR-0253).
+    PrivacySignIn = "settings.privacy.sign_in",
+    /// A plugin's network use is its own (ADR-0256).
+    PrivacyPlugins = "settings.privacy.plugins",
     PrivacyDestinationsSaved = "settings.privacy.destinations_saved",
+    /// The refresh tokens of the sign-ins (ADR-0253).
+    PrivacySignInsSaved = "settings.privacy.sign_ins_saved",
+    /// The upload speed and the relay (ADR-0179).
+    PrivacyUploadSaved = "settings.privacy.upload_saved",
+    /// The ring file of Instant Delay (ADR-0242).
+    PrivacyDelayFile = "settings.privacy.delay_file",
     PrivacyDestinationsMemory = "settings.privacy.destinations_memory",
     PrivacyPrefsSaved = "settings.privacy.prefs_saved",
     PrivacyPrefsMemory = "settings.privacy.prefs_memory",
@@ -518,6 +532,8 @@ keys! {
     AccountsPlatforms = "settings.accounts.platforms",
     AccountsNone = "settings.accounts.none",
     AccountsUnavailable = "settings.accounts.unavailable",
+    /// Sign-in works, but the user set no platform up for it (ADR-0253).
+    AccountsNoneSetUp = "settings.accounts.none_set_up",
     AccountsConnect = "settings.accounts.connect",
     AccountsConnectName = "settings.accounts.connect_name",
     AccountsNotYet = "settings.accounts.not_yet",

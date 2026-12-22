@@ -9,7 +9,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     // Settings: the rail and the categories.
     (Key::SettingsRail, "Settings categories"),
     (Key::CategoryGeneral, "General"),
-    (Key::CategoryGeneralSummary, "Language and startup."),
+    (Key::CategoryGeneralSummary, "Language, startup and notifications."),
     (Key::CategoryAppearance, "Appearance"),
     (
         Key::CategoryAppearanceSummary,
@@ -35,15 +35,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Containers, file names, folders and splitting.",
     ),
     (Key::CategoryRecovery, "Recovery"),
-    (
-        Key::CategoryRecoverySummary,
-        "Replay buffer, disk reserve and recovery journal.",
-    ),
+    (Key::CategoryRecoverySummary, "Unfinished recordings and how recordings are kept safe."),
     (Key::CategoryVideo, "Video"),
-    (
-        Key::CategoryVideoSummary,
-        "Canvases, resolutions, frame rates and color.",
-    ),
+    (Key::CategoryVideoSummary, "Canvases, resolutions and frame rates."),
     (Key::CategoryAudio, "Audio"),
     (
         Key::CategoryAudioSummary,
@@ -57,12 +51,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::CategoryHotkeys, "Hotkeys"),
     (Key::CategoryHotkeysSummary, "Global and in-app shortcuts."),
     (Key::CategoryAdvanced, "Advanced"),
-    (
-        Key::CategoryAdvancedSummary,
-        "Threads, GPU and diagnostics.",
-    ),
+    (Key::CategoryAdvancedSummary, "This computer, settings backup and adaptive resources."),
     (Key::CategoryPrivacy, "Privacy"),
-    (Key::CategoryPrivacySummary, "Telemetry and data retention."),
+    (Key::CategoryPrivacySummary, "What is sent, what is kept, and telemetry."),
     (Key::CategoryUpdates, "Updates"),
     (
         Key::CategoryUpdatesSummary,
@@ -74,8 +65,13 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::GeneralAtStartup, "At startup"),
     (
         Key::GeneralRecovery,
-        "Open Record looks for recordings cut short and offers to repair them; the Recovery \
-         page says what it found.",
+        "Open Record looks for recordings cut short and offers to repair them; the \
+         Recovery page says what it found.",
+    ),
+    (
+        Key::GeneralRecoveryOff,
+        "Open Record does not look for recordings cut short: that is turned off on the \
+         Recovery page, where Scan now looks for them.",
     ),
     (
         Key::GeneralPrefsSaved,
@@ -114,13 +110,41 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PrivacyStreams,
-        "Streams go only to the channels you turn on, and only once you press Go Live; a \
-         stream key is sent only to its own server.",
+        "Streams go only to the channels you turn on, or only to your relay while it is \
+         on, and only once you press Go Live; a stream key is sent only to its own \
+         server.",
+    ),
+    (
+        Key::PrivacyChat,
+        "Opening the chat connects to the chat servers of the channels you turned on, \
+         without your account; emote pictures are read from the platform only once you turn \
+         them on.",
+    ),
+    (
+        Key::PrivacySignIn,
+        "Connect on the Accounts page opens the platform's sign-in in your browser; \
+         Open Record then asks that platform for its access.",
+    ),
+    (
+        Key::PrivacyPlugins,
+        "A plugin you turn on runs as a program with your rights: it can use the \
+         network, and Open Record does not control what it sends.",
     ),
     (
         Key::PrivacyDestinationsSaved,
-        "Destinations are saved in destinations.json in your settings folder, stream keys \
-         in the system credential store.",
+        "Destinations are saved in destinations.json in your settings folder, stream \
+         keys in the system credential store.",
+    ),
+    (Key::PrivacySignInsSaved, "Account sign-ins are kept in the system credential store."),
+    (
+        Key::PrivacyUploadSaved,
+        "The upload speed and the relay are saved in upload.json in your settings \
+         folder, the relay's key in the system credential store.",
+    ),
+    (
+        Key::PrivacyDelayFile,
+        "While Instant Delay runs, the delayed stream waits in a file in the folder of \
+         the Instant Delay page; the file is deleted when the delay stops.",
     ),
     (
         Key::PrivacyDestinationsMemory,
@@ -196,13 +220,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::AdvancedChosen,
-        "The capture, the encoder and the frame size are chosen for this computer; the \
-         Output and Video pages say which.",
+        "The capture and the encoder are chosen for this computer; the Output page says \
+         which and holds the encoder's settings.",
     ),
-    (
-        Key::AdvancedLater,
-        "Threads, a choice of GPU and diagnostics.",
-    ),
+    (Key::AdvancedLater, "The number of threads and a choice of GPU."),
     // Settings > Updates.
     (Key::UpdatesHow, "How updates come"),
     (
@@ -264,6 +285,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AccountsPlatforms, "Platforms with sign-in"),
     (Key::AccountsNone, "No platform offers sign-in yet."),
     (Key::AccountsUnavailable, "Sign-in is not available yet."),
+    (
+        Key::AccountsNoneSetUp,
+        "No platform is set up for sign-in: it needs an application of yours on the \
+         platform, named in oauth-providers.json in your settings folder.",
+    ),
     (Key::AccountsConnect, "Connect"),
     (Key::AccountsConnectName, "Connect {platform}"),
     (Key::AccountsNotYet, "Sign-in not available yet"),

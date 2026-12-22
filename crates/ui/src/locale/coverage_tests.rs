@@ -277,6 +277,78 @@ const NOT_COVERED: &[(&str, &str)] = &[
     ),
 ];
 
+/// What Settings > General names as still in English (`LanguageScope`),
+/// in English and in French, with the files each stands for.
+const STILL_ENGLISH: &[(&str, &str, &str)] = &[
+    (
+        "views/settings/destinations/",
+        "Destinations",
+        "Destinations",
+    ),
+    ("views/settings/hotkeys", "Hotkeys", "Raccourcis"),
+    ("views/settings/backup.rs", "settings backup", "sauvegarde"),
+    (
+        "native/notifications.rs",
+        "notification centre",
+        "centre de notifications",
+    ),
+    ("views/projector", "projector windows", "projection"),
+    (
+        "views/production/scenes/",
+        "scenes and sources",
+        "les scènes et les sources",
+    ),
+    (
+        "views/production/inspector/",
+        "source inspector",
+        "inspecteur de source",
+    ),
+    ("views/production/studio", "studio mode", "mode studio"),
+    ("views/production/channels.rs", "channels", "chaînes"),
+    (
+        "views/production/workspace/",
+        "workspace menu",
+        "menu de l’espace de travail",
+    ),
+    (
+        "views/production/mixer/",
+        "mixer's effects",
+        "effets de la table de mixage",
+    ),
+];
+
+/// The sentence on the General page follows [`NOT_COVERED`]: an area is
+/// named while one of its files is still English, and no longer.
+#[test]
+fn the_general_page_names_what_is_still_in_english() {
+    use super::{text, Key, Language};
+
+    let english = text(Key::LanguageScope, Language::English);
+    let french = text(Key::LanguageScope, Language::French);
+    for (area, in_english, in_french) in STILL_ENGLISH {
+        let left = NOT_COVERED
+            .iter()
+            .any(|(file, reason)| file.starts_with(area) && reason.starts_with("still English"));
+        assert_eq!(english.contains(in_english), left, "{area}: {english}");
+        assert_eq!(french.contains(in_french), left, "{area}: {french}");
+    }
+    // A page of Settings is always named by itself, not by "some
+    // controls". The debug build's captures name no page.
+    for (file, reason) in NOT_COVERED {
+        if file.starts_with("views/settings/")
+            && reason.starts_with("still English")
+            && *file != "views/settings/debug_start.rs"
+        {
+            assert!(
+                STILL_ENGLISH
+                    .iter()
+                    .any(|(area, ..)| file.starts_with(area)),
+                "{file} is still English: name its page in LanguageScope"
+            );
+        }
+    }
+}
+
 /// Literals that look like words but are not shown as text, with the
 /// file they are in and the reason.
 const ALLOWED: &[(&str, &str, &str)] = &[

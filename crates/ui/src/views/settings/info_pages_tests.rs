@@ -11,6 +11,16 @@ use super::*;
 use crate::locale::Language;
 use crate::theme::{Appearance, ThemeSettings};
 
+/// Every service that sends or keeps something of its own, or none.
+fn also(wired: bool) -> Also {
+    Also {
+        chat: wired,
+        sign_in: wired,
+        plugins: wired,
+        delay: wired,
+    }
+}
+
 /// Every wiring the composition root can hand over.
 fn wirings() -> Vec<Wiring> {
     let mut all = Vec::new();
@@ -23,7 +33,11 @@ fn wirings() -> Vec<Wiring> {
                     (UpdateChecks::AtStartup, false),
                     (UpdateChecks::AtStartup, true),
                 ] {
-                    for (recovery, records) in [(false, false), (true, true), (true, false)] {
+                    for (recovery, records) in [
+                        (RecoveryLook::Never, false),
+                        (RecoveryLook::AtStartup, true),
+                        (RecoveryLook::OnRequest, false),
+                    ] {
                         for audio_routing in [Persistence::Memory, Persistence::Saved] {
                             for crash_logs in [CrashLogs::NotWritten, CrashLogs::Written] {
                                 all.push(Wiring {
@@ -36,6 +50,8 @@ fn wirings() -> Vec<Wiring> {
                                     updates,
                                     installs_updates,
                                     recovery,
+                                    // Every one of them, or none.
+                                    also: also(records),
                                     crash_logs,
                                 });
                             }
@@ -160,10 +176,19 @@ fn the_privacy_page_says_where_each_store_keeps_its_data() {
 }
 
 #[test]
-fn the_general_page_mentions_recovery_only_when_it_is_wired() {
+fn the_general_page_says_when_it_looks_for_recordings_cut_short() {
     for wiring in wirings() {
         let facts = said(&startup_facts(wiring), Language::English).join(" ");
-        assert_eq!(facts.contains("repair"), wiring.recovery, "{facts}");
+        assert_eq!(
+            facts.contains("looks for recordings"),
+            wiring.recovery == RecoveryLook::AtStartup,
+            "{facts}"
+        );
+        assert_eq!(
+            facts.contains("turned off on the Recovery page"),
+            wiring.recovery == RecoveryLook::OnRequest,
+            "{facts}"
+        );
         assert_eq!(
             facts.contains("settings folder"),
             wiring.preferences == Persistence::Saved
@@ -207,12 +232,87 @@ fn the_in_memory_services_are_described_as_such() {
             records: false,
             updates: UpdateChecks::Never,
             installs_updates: false,
-            recovery: false,
+            recovery: RecoveryLook::Never,
+            also: Also::default(),
             crash_logs: CrashLogs::NotWritten,
         }
     );
     let without = TestAppContext::single().update(|cx| Wiring::of(cx));
     assert_eq!(without, wiring);
+}
+
+#[test]
+fn the_privacy_page_names_each_service_that_sends_or_keeps_something() {
+    for wiring in wirings() {
+        let also = wiring.also;
+        let network = network_facts(wiring);
+        for (wired, fact) in [
+            (true, Key::PrivacyStreams),
+            (also.chat, Key::PrivacyChat),
+            (also.sign_in, Key::PrivacySignIn),
+            (also.plugins, Key::PrivacyPlugins),
+        ] {
+            assert_eq!(network.contains(&fact), wired, "{fact:?}");
+        }
+        let storage = storage_facts(wiring);
+        let saved = wiring.destinations == Persistence::Saved;
+        for (kept, fact) in [
+            (saved, Key::PrivacyUploadSaved),
+            (also.sign_in && saved, Key::PrivacySignInsSaved),
+            (also.delay, Key::PrivacyDelayFile),
+        ] {
+            assert_eq!(storage.contains(&fact), kept, "{fact:?}");
+        }
+    }
+}
+
+#[test]
+fn a_look_at_startup_turned_off_is_said_on_the_general_page() {
+    use openrecord_application::ports::preferences::RecoveryPreferences;
+    use openrecord_application::ports::startup_recovery::{
+        ConfirmedRemoval, RecordingKey, RecoveryActionError, StartupRecovery,
+    };
+
+    /// A recovery report nothing made yet.
+    struct Wired;
+
+    impl StartupRecovery for Wired {
+        fn status(&self) -> RecoveryStatus {
+            RecoveryStatus::NotScanned
+        }
+
+        fn scan(&self) -> Result<(), RecoveryActionError> {
+            Ok(())
+        }
+
+        fn repair(&self, _: RecordingKey) -> Result<(), RecoveryActionError> {
+            Ok(())
+        }
+
+        fn remove_original(&self, _: &ConfirmedRemoval) -> Result<(), RecoveryActionError> {
+            Ok(())
+        }
+
+        fn keep_as_is(&self, _: RecordingKey) -> Result<(), RecoveryActionError> {
+            Ok(())
+        }
+    }
+
+    let services = UiServices {
+        recovery: Arc::new(Wired),
+        ..UiServices::in_memory()
+    };
+    let preferences = Arc::clone(&services.preferences);
+    let app = TestAppContext::single();
+    app.update(|cx| cx.set_global(services));
+    let look = || app.update(|cx| Wiring::of(cx).recovery);
+    assert_eq!(look(), RecoveryLook::AtStartup);
+    preferences
+        .save_recovery_preferences(RecoveryPreferences {
+            scan_at_start: false,
+        })
+        .expect("kept in memory");
+    assert_eq!(look(), RecoveryLook::OnRequest);
 }
 
 #[test]

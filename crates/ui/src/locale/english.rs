@@ -67,12 +67,11 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::LanguageScope,
-        "Translated so far: the Settings categories, most of the General, Accounts, Output, \
-         Recording, Recovery, Video, Audio, Virtual camera, Advanced, Privacy and Updates \
-         pages, the audio routing and the audio mixer's strips and patchbay, the stream's \
-         status, the Go Live and Record buttons, the recovery report, the recordings \
-         library, the resource indicators, the scene collection menu, the device and \
-         slideshow settings, and the source inspector's filters. The rest is in English.",
+        "Still in English: the Destinations and Hotkeys pages, the settings backup, the \
+         notification centre, the projector windows and, in Production, the scenes and \
+         sources, the source inspector, studio mode, the channels, the workspace menu, \
+         the mixer's effects, some controls, and the reasons and errors Open Record passes \
+         on. The rest is translated.",
     ),
     (
         Key::LanguageSaved,
