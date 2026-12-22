@@ -51,14 +51,20 @@ muxers only.
    limit. The file then ends at the keyframe after the request: a
    duration split lands a few frames after the limit, the frames in
    flight in the encoder (one with the fakes). While live, the stream
-   gets that keyframe too: one more keyframe per file.
+   gets that keyframe too: one more keyframe per file. When the next
+   file cannot be opened, nothing more is asked: the retry waits for the
+   encoder's own next keyframe, rather than asking for one at every frame
+   of a stream.
 
 3. **Names after the first file.** The first file keeps the name the
    pattern gives, so a recording that is not split is named as before.
    Part `n` (2, 3, ...) is `<first stem> part 00n.<ext>`, three digits at
    least so parts sort in order, then ` (2)` up to ` (99)` when that name
    is taken (`naming::part_file_name`). `PartFiles` tries those names
-   through a creator the composition root gives, which refuses a taken
+   through a creator the composition root gives, telling the
+   `before_part` hook of `SplitRequest` of each name first (so the
+   recovery tracking can list it as being written before it exists),
+   and the creator refuses a taken
    name (the file or its journal) with `AlreadyExists`; nothing is ever
    overwritten, and a part with no free name fails like any open failure
    (ADR-0083: the recording goes on in the current file and asks again
@@ -79,8 +85,8 @@ muxers only.
    every start; a setting that cannot be read records one file.
 
 6. **The launcher says whether it splits.** `RecordingLauncher::splits`
-   (false by default) and `launch_split` (one file by default) are new
-   provided methods. The recorder asks for a split recording only from a
+   (false by default) and `launch_split(path, container, SplitRequest)`
+   (one file by default) are new provided methods. The recorder asks for a split recording only from a
    launcher that splits, and logs that one file is written otherwise, so
    a wrapper that does not forward them never fails a start.
 
@@ -101,8 +107,12 @@ muxers only.
   wrappers (automatic conversion, recovery tracking); until then the
   recorder writes one file and logs it.
 - The startup recovery scan lists the files being written; parts made
-  during a recording must be listed too, or a scan run during a
-  recording could see a part as abandoned.
+  during a recording must be listed too, through `before_part`, or a
+  scan run during a recording could see a part as abandoned. Splitting
+  must not be turned on in a launcher before its recovery wrapper lists
+  the parts.
+- The Recording page says that Record does not split yet; that sentence
+  goes once the launchers split.
 - The automatic conversion (ADR-0122), Show in folder and the library
   see the first file only until they learn of the parts.
 - Not run with NVENC, a real stream or in the app.
