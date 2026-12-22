@@ -56,7 +56,9 @@ use thiserror::Error;
 use tracing::{info, warn};
 
 use crate::errors::ApplicationError;
-use crate::ports::audio_engine::{AudioEngineError, AudioEnginePort, MixPlan, TapId};
+use crate::ports::audio_engine::{
+    AudioEngineError, AudioEnginePort, AudioFileSource, MixPlan, TapId,
+};
 use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
 use crate::services::audio_plan::{audio_files, build_plan, destination_tap};
 
@@ -66,6 +68,7 @@ mod effect_presets;
 mod heard;
 mod monitoring;
 mod plan_guard;
+mod scene_files;
 mod sync_offset;
 
 pub use changes::{Changed, RoutingWatch};
@@ -189,6 +192,8 @@ struct Inner {
     engine: Option<Arc<dyn AudioEnginePort>>,
     /// Runs on every plan before the engine gets it (`plan_guard.rs`).
     guard: Option<Arc<dyn PlanGuard>>,
+    /// The audio file sources of the scenes (`scene_files.rs`).
+    scene_files: scene_files::SceneFiles,
 }
 
 /// The audio routing of one profile.
@@ -235,6 +240,7 @@ impl AudioRoutingService {
                 gesture: None,
                 engine: None,
                 guard: None,
+                scene_files: scene_files::SceneFiles::default(),
             }),
             changes: Arc::default(),
         })
@@ -253,7 +259,7 @@ impl AudioRoutingService {
     pub fn attach_engine(&self, engine: Arc<dyn AudioEnginePort>) -> Result<(), AudioRoutingError> {
         let mut inner = self.lock();
         let valid = applied(&inner);
-        engine.set_audio_files(audio_files(valid.document()));
+        engine.set_audio_files(files_of(&inner, &valid));
         engine.apply(guarded_plan(&inner, &valid))?;
         inner.engine = Some(engine);
         Ok(())
@@ -881,15 +887,25 @@ fn applied(inner: &Inner) -> ValidatedRouting {
 fn send(inner: &Inner, valid: &ValidatedRouting) -> Result<(), AudioRoutingError> {
     if let Some(engine) = &inner.engine {
         // The files first: the plan's file sources resolve to them.
-        engine.set_audio_files(audio_files(valid.document()));
+        engine.set_audio_files(files_of(inner, valid));
         engine.apply(guarded_plan(inner, valid))?;
     }
     Ok(())
 }
 
-/// The plan of `valid`, through the plan guard when one is set.
+/// The files of `valid`'s media file inputs and of its inputs linked to
+/// the scenes' audio file sources.
+fn files_of(inner: &Inner, valid: &ValidatedRouting) -> Vec<AudioFileSource> {
+    let mut files = audio_files(valid.document());
+    files.extend(inner.scene_files.audio_files(valid.document()));
+    files
+}
+
+/// The plan of `valid`, with the sources of the scenes' audio files,
+/// through the plan guard when one is set.
 fn guarded_plan(inner: &Inner, valid: &ValidatedRouting) -> MixPlan {
     let mut plan = build_plan(valid);
+    inner.scene_files.add_sources(valid.document(), &mut plan);
     if let Some(guard) = &inner.guard {
         guard.guard(valid.document(), &mut plan);
     }

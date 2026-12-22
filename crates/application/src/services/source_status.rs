@@ -219,7 +219,16 @@ fn statuses_of(
         statuses.insert(layer.source, SourceStatus::Open);
     }
     for source in &list.unsized_sources {
-        statuses.insert(*source, SourceStatus::Waiting);
+        // An audio file is heard, never drawn: it waits for no picture.
+        let heard_only = collection
+            .source(*source)
+            .is_some_and(|found| matches!(found.kind, SourceKind::AudioFile(_)));
+        let status = if heard_only {
+            SourceStatus::Open
+        } else {
+            SourceStatus::Waiting
+        };
+        statuses.insert(*source, status);
     }
     for entry in not_drawn {
         if !statuses.contains_key(&entry.source) {

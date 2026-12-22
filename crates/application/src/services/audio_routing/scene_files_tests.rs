@@ -1,0 +1,318 @@
+//! Audio file sources of the scenes heard through the routing
+//! (ADR-0274), with an engine that records what it is told: no device is
+//! opened.
+
+use std::sync::{Arc, Mutex};
+
+use openrecord_domain::audio_routing::{InputKind, NodeRef, RoutingCommand};
+use openrecord_domain::ids::{SceneId, SourceId};
+use openrecord_domain::source::{AudioFile, SourceKind};
+
+use super::AudioRoutingService;
+use crate::in_memory::InMemoryAudioRoutingRepository;
+use crate::ports::audio::{AudioDeviceError, AudioEndpointInfo, EndpointSelector};
+use crate::ports::audio_engine::{
+    audio_file_endpoint, AudioEngineError, AudioEngineMetrics, AudioEnginePort, AudioFileSource,
+    AudioMeterSource, AudioTapStream, MeterReading, MixPlan, SourceKey, TapConfig, TapId,
+};
+use crate::services::audio_routing::tests::MemoryCodec;
+use crate::services::scene::SceneService;
+
+#[derive(Debug, Clone, PartialEq)]
+enum Call {
+    Files(Vec<AudioFileSource>),
+    Plan(MixPlan),
+    Restart(SourceKey),
+}
+
+/// An engine that records what it is told, in order.
+#[derive(Debug, Default)]
+struct FileEngine {
+    calls: Mutex<Vec<Call>>,
+}
+
+#[derive(Debug)]
+struct NoMeters;
+
+impl AudioMeterSource for NoMeters {
+    fn read(&self, out: &mut Vec<MeterReading>) {
+        out.clear();
+    }
+}
+
+impl AudioEnginePort for FileEngine {
+    fn apply(&self, plan: MixPlan) -> Result<(), AudioEngineError> {
+        plan.validate()?;
+        self.calls.lock().unwrap().push(Call::Plan(plan));
+        Ok(())
+    }
+
+    fn open_tap(
+        &self,
+        _tap: TapId,
+        _config: TapConfig,
+    ) -> Result<AudioTapStream, AudioEngineError> {
+        Err(AudioEngineError::Stopped)
+    }
+
+    fn meters(&self) -> Arc<dyn AudioMeterSource> {
+        Arc::new(NoMeters)
+    }
+
+    fn metrics(&self) -> AudioEngineMetrics {
+        AudioEngineMetrics::default()
+    }
+
+    fn endpoints(&self) -> Result<Vec<AudioEndpointInfo>, AudioDeviceError> {
+        Ok(Vec::new())
+    }
+
+    fn set_audio_files(&self, files: Vec<AudioFileSource>) {
+        self.calls.lock().unwrap().push(Call::Files(files));
+    }
+
+    fn restart_audio_file(&self, key: SourceKey) -> bool {
+        self.calls.lock().unwrap().push(Call::Restart(key));
+        true
+    }
+}
+
+impl FileEngine {
+    fn take(&self) -> Vec<Call> {
+        std::mem::take(&mut *self.calls.lock().unwrap())
+    }
+}
+
+struct Rig {
+    scenes: SceneService,
+    routing: AudioRoutingService,
+    engine: Arc<FileEngine>,
+    main: SceneId,
+    other: SceneId,
+    source: SourceId,
+}
+
+impl Rig {
+    fn new(audio: AudioFile) -> Self {
+        let scenes = SceneService::in_memory();
+        let main = scenes.add_scene(Some("Main")).unwrap();
+        let other = scenes.add_scene(Some("Other")).unwrap();
+        let (source, _) = scenes
+            .add_source(main, SourceKind::AudioFile(audio), Some("Music bed"))
+            .unwrap();
+        scenes.set_active(main).unwrap();
+        let routing = AudioRoutingService::open(
+            Arc::new(InMemoryAudioRoutingRepository::default()),
+            Arc::new(MemoryCodec::default()),
+        )
+        .unwrap();
+        let engine = Arc::new(FileEngine::default());
+        routing.attach_engine(engine.clone()).unwrap();
+        engine.take();
+        Self {
+            scenes,
+            routing,
+            engine,
+            main,
+            other,
+            source,
+        }
+    }
+
+    fn follow(&self) -> Vec<Call> {
+        self.routing
+            .follow_scene_audio(&self.scenes.snapshot(), self.scenes.active())
+            .unwrap();
+        self.engine.take()
+    }
+
+    /// The key of the input linked to the source.
+    fn key(&self) -> SourceKey {
+        let document = self.routing.document();
+        let input = document
+            .inputs
+            .iter()
+            .find(|input| input.kind == InputKind::SceneSource(self.source))
+            .expect("a linked input");
+        SourceKey(input.id.get())
+    }
+}
+
+fn last_plan(calls: &[Call]) -> &MixPlan {
+    calls
+        .iter()
+        .rev()
+        .find_map(|call| match call {
+            Call::Plan(plan) => Some(plan),
+            _ => None,
+        })
+        .expect("a plan")
+}
+
+fn bed() -> AudioFile {
+    AudioFile {
+        file: Some("music/bed.wav".into()),
+        ..AudioFile::default()
+    }
+}
+
+#[test]
+fn an_audio_file_source_gets_an_input_sent_to_the_master_bus() {
+    let rig = Rig::new(bed());
+    rig.follow();
+    let document = rig.routing.document();
+    let input = document
+        .inputs
+        .iter()
+        .find(|input| input.kind == InputKind::SceneSource(rig.source))
+        .expect("a linked input");
+    assert_eq!(input.name, "Music bed");
+    let master = document.master().unwrap().id;
+    assert!(document
+        .connections
+        .iter()
+        .any(|c| c.from == NodeRef::Input(input.id) && c.to == NodeRef::Bus(master)));
+    // Once: following again adds nothing.
+    let before = document.inputs.len();
+    rig.follow();
+    assert_eq!(rig.routing.document().inputs.len(), before);
+}
+
+#[test]
+fn the_engine_plays_the_file_heard_while_its_scene_is_active() {
+    let rig = Rig::new(bed());
+    let calls = rig.follow();
+    let key = rig.key();
+    let files_at = calls
+        .iter()
+        .rposition(|call| matches!(call, Call::Files(files) if !files.is_empty()))
+        .expect("the files");
+    let Call::Files(files) = &calls[files_at] else {
+        unreachable!();
+    };
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].key, key);
+    assert_eq!(files[0].path, "music/bed.wav");
+    assert!(files[0].looping);
+    let plan_at = calls
+        .iter()
+        .rposition(|call| matches!(call, Call::Plan(_)))
+        .unwrap();
+    assert!(files_at < plan_at, "the files before the plan");
+    let source = last_plan(&calls)
+        .sources
+        .iter()
+        .find(|source| source.key == key)
+        .expect("a source for the file");
+    assert!(!source.muted, "heard in the active scene");
+    let EndpointSelector::Device(device) = &source.endpoint else {
+        panic!("a file endpoint");
+    };
+    assert_eq!(device.id, audio_file_endpoint(key, "music/bed.wav"));
+    assert_eq!(
+        calls.last(),
+        Some(&Call::Restart(key)),
+        "it starts from the beginning when it becomes heard"
+    );
+}
+
+#[test]
+fn another_scene_mutes_it_and_coming_back_restarts_it() {
+    let rig = Rig::new(bed());
+    rig.follow();
+    let key = rig.key();
+    rig.scenes.set_active(rig.other).unwrap();
+    let calls = rig.follow();
+    let source = last_plan(&calls)
+        .sources
+        .iter()
+        .find(|source| source.key == key)
+        .unwrap();
+    assert!(source.muted, "silent while another scene shows");
+    assert!(!calls.contains(&Call::Restart(key)));
+    rig.scenes.set_active(rig.main).unwrap();
+    let calls = rig.follow();
+    assert!(
+        !last_plan(&calls)
+            .sources
+            .iter()
+            .find(|source| source.key == key)
+            .unwrap()
+            .muted
+    );
+    assert_eq!(calls.last(), Some(&Call::Restart(key)));
+    assert!(rig.follow().is_empty(), "nothing changed, nothing sent");
+}
+
+#[test]
+fn a_hidden_item_is_not_heard() {
+    let rig = Rig::new(bed());
+    rig.follow();
+    let key = rig.key();
+    let item = rig.scenes.snapshot().scene(rig.main).unwrap().items[0].id;
+    rig.scenes.set_item_visible(rig.main, item, false).unwrap();
+    let calls = rig.follow();
+    assert!(
+        last_plan(&calls)
+            .sources
+            .iter()
+            .find(|source| source.key == key)
+            .unwrap()
+            .muted
+    );
+}
+
+#[test]
+fn a_source_that_does_not_restart_plays_on() {
+    let rig = Rig::new(AudioFile {
+        restart_on_activate: false,
+        ..bed()
+    });
+    let calls = rig.follow();
+    assert!(!calls.iter().any(|call| matches!(call, Call::Restart(_))));
+}
+
+#[test]
+fn a_source_without_a_file_is_linked_but_silent() {
+    let rig = Rig::new(AudioFile::default());
+    let calls = rig.follow();
+    let key = rig.key();
+    assert!(calls.iter().all(|call| match call {
+        Call::Files(files) => files.is_empty(),
+        Call::Plan(plan) => plan.sources.iter().all(|source| source.key != key),
+        Call::Restart(_) => false,
+    }));
+}
+
+#[test]
+fn an_input_the_user_removed_is_not_added_back() {
+    let rig = Rig::new(bed());
+    rig.follow();
+    let key = rig.key();
+    let input = rig
+        .routing
+        .document()
+        .inputs
+        .iter()
+        .find(|input| input.kind == InputKind::SceneSource(rig.source))
+        .unwrap()
+        .id;
+    rig.routing
+        .edit(&RoutingCommand::Remove {
+            node: NodeRef::Input(input),
+        })
+        .unwrap();
+    rig.engine.take();
+    rig.scenes.set_active(rig.other).unwrap();
+    let calls = rig.follow();
+    assert!(rig
+        .routing
+        .document()
+        .inputs
+        .iter()
+        .all(|input| input.kind != InputKind::SceneSource(rig.source)));
+    assert!(last_plan(&calls)
+        .sources
+        .iter()
+        .all(|source| source.key != key));
+}

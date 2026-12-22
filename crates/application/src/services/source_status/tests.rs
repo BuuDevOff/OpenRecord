@@ -186,6 +186,16 @@ fn a_drawn_capture_is_open_and_one_without_a_picture_waits() {
 }
 
 #[test]
+fn an_audio_file_is_open_without_a_picture() {
+    let f = Fixture::new();
+    let (audio, _) = f.add(SourceKind::AudioFile(
+        openrecord_domain::source::AudioFile::default(),
+    ));
+    f.preview.running(Vec::new());
+    assert_eq!(f.reader().statuses().get(&audio), Some(&SourceStatus::Open));
+}
+
+#[test]
 fn a_capture_with_a_target_that_is_not_drawn_is_lost_and_can_be_reconnected() {
     let f = Fixture::new();
     let (closed, _) = f.add(window("w:1"));
