@@ -54,6 +54,7 @@ mod d3d11_preview;
 pub mod filters;
 pub mod hdr;
 mod preview;
+mod preview_effects;
 mod preview_throttle;
 mod preview_timing;
 mod recovering_preview;
@@ -76,6 +77,7 @@ pub use d3d11_preview::{D3d11PreviewRenderer, D3d11PreviewStats};
 #[cfg(windows)]
 pub use openrecord_gpu::d3d11::{GpuPassTimes, PreviewStats, PreviewTicket, ReadWait};
 pub use preview::CpuPreviewRenderer;
+pub use preview_effects::CpuSceneFilterer;
 pub use preview_throttle::{
     GaugeConfig, PressureGauge, PreviewPressure, PreviewPressureSignal, PreviewThrottle,
     ThrottleConfig, ThrottleStats, ThrottledPreviewRenderer,
