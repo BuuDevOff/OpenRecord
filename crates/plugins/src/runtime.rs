@@ -316,7 +316,7 @@ fn kept(folder: &Path) -> BTreeMap<String, u64> {
         .filter_map(|entry| {
             let key = entry.file_name().into_string().ok()?;
             let file = entry.metadata().ok()?;
-            (file.is_file() && is_key(&key)).then(|| (key, file.len()))
+            (file.is_file() && is_key(&key)).then_some((key, file.len()))
         })
         .collect()
 }
