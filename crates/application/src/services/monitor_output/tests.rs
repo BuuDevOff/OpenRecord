@@ -611,3 +611,38 @@ fn the_playback_devices_are_the_active_render_endpoints() {
     };
     assert_eq!(listed, [device("speakers", false), device("headset", true)]);
 }
+
+#[test]
+fn an_input_heard_through_another_bus_turns_monitoring_on() {
+    use openrecord_domain::audio_routing::{BusKind, ChannelLayout, TapPoint};
+
+    let rig = Rig::new();
+    // Monitoring an input names the monitoring bus; turned off again,
+    // the bus hears nothing and nothing plays.
+    let first = rig.monitor("Microphone", capture("headset-mic"));
+    rig.routing
+        .set_input_monitoring(first, MonitorMode::Off)
+        .unwrap();
+    rig.routing_changed();
+    assert_eq!(rig.engine.playing(), Vec::<String>::new());
+    let monitor = rig.routing.document().monitoring_bus().unwrap().id;
+
+    // The microphone reaches the monitoring bus through an Aux bus.
+    let mut draft = rig.routing.draft();
+    rig.routing
+        .edit(&draft.add_bus_command("Aux", BusKind::Aux, ChannelLayout::Stereo))
+        .unwrap();
+    let aux = rig.routing.document().buses.last().unwrap().id;
+    for (from, to) in [
+        (NodeRef::Input(first), NodeRef::Bus(aux)),
+        (NodeRef::Bus(aux), NodeRef::Bus(monitor)),
+    ] {
+        let connect = rig
+            .routing
+            .draft()
+            .connect_command(from, to, TapPoint::PostFader);
+        rig.routing.edit(&connect).unwrap();
+    }
+    rig.routing_changed();
+    assert_eq!(rig.engine.playing(), ["speakers"]);
+}
