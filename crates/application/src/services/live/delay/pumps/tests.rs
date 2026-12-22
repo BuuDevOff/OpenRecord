@@ -930,7 +930,10 @@ fn a_stop_asked_before_a_lane_is_taken_in_ends_it_and_sends_nothing_early() {
                 delay: delay(),
                 lane: Arc::clone(&lanes[0]),
             },
-            Start::TakenOver(boundary),
+            Start::TakenOver {
+                since_ns: 0,
+                until_ns: boundary,
+            },
             mailbox,
         );
         rig.seconds(&lanes, i64::from(DELAY_SECONDS) + 3);
