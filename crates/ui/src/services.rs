@@ -55,6 +55,7 @@ use openrecord_application::services::capabilities::CapabilityService;
 use openrecord_application::services::chat::ChatService;
 use openrecord_application::services::destinations::DestinationService;
 use openrecord_application::services::encoder_settings::output::OutputEncoder;
+use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::services::scene::{SceneCollections, SceneService};
 use openrecord_application::services::studio::stingers::StudioStingers;
 use openrecord_application::services::studio::StudioService;
@@ -429,6 +430,12 @@ pub struct UiServices {
     /// toasts and notification centre, such as the automatic remux's
     /// result (ADR-0206). `None`: only the views post.
     pub notifications: Option<Arc<NotificationInbox>>,
+    /// The installed plugins, their permissions and state, for the
+    /// Plugins page of Settings (ADR-0233). `None` until the composition
+    /// root creates a plugin host: the page then says plugins are not
+    /// available. Its calls touch the disk, so the page makes them on
+    /// the background executor.
+    pub plugins: Option<Arc<PluginCatalog>>,
     /// Where background events (a replay saved, a remux finished, a
     /// channel that dropped, a recording stopped for low disk space) are
     /// told outside the window while it is not in front (ADR-0247), such
@@ -515,6 +522,7 @@ impl UiServices {
             audio_devices: Arc::new(NoAudioDeviceSettings),
             media: MediaServices::none(),
             notifications: None,
+            plugins: None,
             system_notifier: None,
             global_hotkeys: Arc::new(NoGlobalHotkeys),
             chat: Arc::new(ChatService::default()),
