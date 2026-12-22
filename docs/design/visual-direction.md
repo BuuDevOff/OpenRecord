@@ -567,7 +567,15 @@ lists it. Other scales, macOS and Linux are not checked.
   automatically.
 - The system "transparency effects off" (Windows) and "reduce
   transparency" (macOS) settings switch to the opaque fallback.
-- High-contrast mode uses opaque surfaces only.
+- High-contrast mode uses opaque surfaces only. When the system's high
+  contrast is on (read on Windows; macOS and Linux not read yet), the
+  palette switches to the high-contrast variant of the theme: opaque
+  window, panels and menus whatever the opacity and blur, no lights,
+  sheen or glow, text at 7:1 or more and outlines and the focus ring at
+  4.5:1 or more on every surface (`tokens::contrast`, ADR-0157). It is
+  never saved. Not checked in a real window or with a real contrast
+  theme. Following the reduce-transparency setting changes the backdrop
+  and is not done.
 
 ## Mockups
 

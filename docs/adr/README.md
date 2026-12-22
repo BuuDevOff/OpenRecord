@@ -119,6 +119,7 @@ supersede an earlier one; we never edit history.
 | [0154](0154-per-source-monitoring.md) | Per-source monitoring | proposed |
 | [0155](0155-per-source-sync-offset.md) | Per-source sync offset | proposed |
 | [0156](0156-third-party-audio-plugins-out-of-process.md) | Third-party audio plugins out of process, and latency compensation | proposed |
+| [0157](0157-high-contrast-palette-following-the-system.md) | High-contrast palette following the system | proposed |
 
 ## Writing a new ADR
 
