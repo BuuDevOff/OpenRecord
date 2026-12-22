@@ -11,16 +11,19 @@
 //! chunk streams, 1 MiB per message) bound what it holds.
 
 #[path = "../../../../tests/fuzz/harness.rs"]
-mod harness;
+pub(crate) mod harness;
 
 use crate::amf0::{self, Decoder};
 use crate::av1;
 use crate::chunk::{ChunkReader, ChunkWriter, Header};
+use crate::endpoint::Endpoint;
 use crate::message::{
     parse, Inbound, ABORT, COMMAND_AMF0, CSID_COMMAND, CSID_CONTROL, SET_CHUNK_SIZE,
     SET_PEER_BANDWIDTH, USER_CONTROL, WINDOW_ACK_SIZE,
 };
 use crate::nal::{self, NalCodec};
+use openrecord_application::ports::destinations::Secret;
+use openrecord_domain::stream::Protocol;
 
 const ITERATIONS: usize = 4000;
 
@@ -274,6 +277,27 @@ fn fuzz_av1_packets_and_records() {
         if let Some((&split, rest)) = input.split_first() {
             let (record, packet) = rest.split_at(usize::from(split).min(rest.len()));
             let _ = av1::config_with_sequence_header(record, packet);
+        }
+    });
+}
+
+#[test]
+fn fuzz_server_urls() {
+    let seeds = [
+        "rtmp://live.example.test/app",
+        "rtmps://live.example.test:443/app/sub?x=1",
+        "rtmp://[::1]:1935/live",
+        "rtmp://127.0.0.1/live/",
+    ]
+    .iter()
+    .map(|url| url.as_bytes().to_vec())
+    .collect();
+    let key = Secret::new("not-a-real-key".to_owned());
+    harness::check("server url", seeds, ITERATIONS, move |input| {
+        let url = String::from_utf8_lossy(input);
+        for protocol in [Protocol::Rtmp, Protocol::Rtmps] {
+            let _ = Endpoint::parse(protocol, &url, Some(&key));
+            let _ = Endpoint::parse(protocol, &url, None);
         }
     });
 }

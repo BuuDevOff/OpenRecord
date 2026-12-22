@@ -373,8 +373,10 @@ fn parse_command(payload: &[u8]) -> Result<Command, MalformedMessage> {
     })
 }
 
+// The harness it loads is also used by `provider_metadata/json`: a file
+// may be loaded as one module only.
 #[cfg(test)]
-mod fuzz_tests;
+pub(crate) mod fuzz_tests;
 
 #[cfg(test)]
 mod tests {
