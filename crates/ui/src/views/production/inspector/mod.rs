@@ -1,0 +1,672 @@
+//! The source inspector (TASK.md 5.4, ADR-0144): the blend mode and the
+//! filter chain of one scene item.
+//!
+//! It shows the item's blend mode as four choices, then its filters in
+//! the order they apply: each with a switch, buttons that move it up or
+//! down and take it out, and its parameters as sliders over the ranges
+//! the scene model accepts; a chroma key adds colour swatches, an image
+//! mask its image, channel and invert switch. Buttons add a color
+//! correction, a chroma key or an image mask at the end of the chain.
+//!
+//! Every edit goes through the [`SceneService`] of [`UiServices`], so it
+//! lands in the scene's undo history: one step per press, and one per
+//! slider drag or held key, whose values share one gesture. The
+//! inspector redraws from the service whenever the scene changes,
+//! whoever changed it, and closes when its item is gone. Every control
+//! is a Tab stop; the arrow, Page, Home and End keys move a slider,
+//! Escape closes the inspector, and the undo keys step the scene's
+//! history from anywhere in it.
+//!
+//! [`SceneService`]: openrecord_application::services::scene::SceneService
+
+mod draw;
+mod model;
+#[cfg(test)]
+mod tests;
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::fmt;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{
+    actions, div, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    KeyBinding, Keystroke, ParentElement as _, PathPromptOptions, Pixels, ScrollHandle,
+    SharedString, Styled as _, Task, Window,
+};
+use openrecord_application::services::scene::{GestureId, SceneService};
+use openrecord_domain::ids::{SceneId, SceneItemId};
+use openrecord_domain::scene::{
+    BlendMode, ChromaKey, ImageMask, MaskChannel, SceneError, SourceFilter,
+};
+
+use self::model::{FilterKind, Knob, Shown};
+use super::scenes::keys::{REDO_KEYS, UNDO_KEYS};
+use super::scenes::ScenesRail;
+use crate::services::UiServices;
+use crate::tokens::px;
+
+/// The keys that open the inspector on the item selected in the scenes
+/// rail: Cmd+I (Get Info) on macOS.
+#[cfg(target_os = "macos")]
+pub(super) const INSPECT_KEYS: &[&str] = &["cmd-i"];
+/// The keys that open the inspector on the item selected in the scenes
+/// rail: Alt+Enter (Properties).
+#[cfg(not(target_os = "macos"))]
+pub(super) const INSPECT_KEYS: &[&str] = &["alt-enter"];
+
+actions!(
+    source_inspector,
+    [
+        /// Close the source inspector.
+        CloseInspector,
+        /// Undo the last scene edit.
+        UndoSceneEdit,
+        /// Redo the last undone scene edit.
+        RedoSceneEdit,
+    ]
+);
+
+/// Key context set by the inspector's panel. Bindings are dispatched
+/// before key-down listeners, and a deeper context sorts first, so
+/// Escape closes the inspector before Production's `CloseDrawer` sees it.
+pub(super) const KEY_CONTEXT: &str = "SourceInspector";
+
+/// Bind Escape and the scene's undo and redo keys in the inspector.
+fn bind_keys(cx: &mut App) {
+    let mut bindings = vec![KeyBinding::new("escape", CloseInspector, Some(KEY_CONTEXT))];
+    bindings.extend(
+        UNDO_KEYS
+            .iter()
+            .map(|keys| KeyBinding::new(keys, UndoSceneEdit, Some(KEY_CONTEXT))),
+    );
+    bindings.extend(
+        REDO_KEYS
+            .iter()
+            .map(|keys| KeyBinding::new(keys, RedoSceneEdit, Some(KEY_CONTEXT))),
+    );
+    cx.bind_keys(bindings);
+}
+
+/// How far the inspector floats from the window's top edge.
+const OVERLAY_TOP: f32 = 72.0;
+/// How far it floats from the window's right edge.
+const OVERLAY_RIGHT: f32 = 24.0;
+
+/// Whether `keystroke` opens the inspector.
+pub(super) fn is_inspect_key(keystroke: &Keystroke) -> bool {
+    draw::is_one_of(keystroke, INSPECT_KEYS)
+}
+
+/// The inspector floating over the tab near the window's top right
+/// corner, when it is open. It is an absolutely placed child of the
+/// tab, not a deferred one, so that its controls stay inside the tab's
+/// focus and keys.
+pub(super) fn overlay(inspector: &Entity<SourceInspector>, cx: &App) -> Option<impl IntoElement> {
+    inspector.read(cx).target()?;
+    Some(
+        div()
+            .absolute()
+            .top(px(OVERLAY_TOP))
+            .right(px(OVERLAY_RIGHT))
+            .child(inspector.clone()),
+    )
+}
+
+/// Open `inspector` on the one item selected in `rail`, in the active
+/// scene. Returns whether it opened: not when nothing is selected or
+/// several items are.
+pub(super) fn inspect_selection(
+    inspector: &Entity<SourceInspector>,
+    rail: &Entity<ScenesRail>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let [item] = rail.read(cx).selected() else {
+        return false;
+    };
+    let item = *item;
+    let Some(scene) = cx.global::<UiServices>().scenes.service.active() else {
+        return false;
+    };
+    inspector.update(cx, |inspector, cx| inspector.open(scene, item, window, cx));
+    true
+}
+
+/// One slider: the filter it belongs to, by index, and its knob.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct Control {
+    slot: usize,
+    knob: Knob,
+}
+
+/// A Tab stop of the inspector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Stop {
+    Close,
+    Blend(BlendMode),
+    Add(FilterKind),
+    Switch(usize),
+    Up(usize),
+    Down(usize),
+    Remove(usize),
+    Knob(Control),
+    Swatch(usize, usize),
+    Channel(usize, MaskChannel),
+    Invert(usize),
+    Choose(usize),
+    Clear(usize),
+}
+
+impl Stop {
+    /// The filter the stop belongs to, if any.
+    const fn slot(self) -> Option<usize> {
+        match self {
+            Self::Close | Self::Blend(_) | Self::Add(_) => None,
+            Self::Switch(slot)
+            | Self::Up(slot)
+            | Self::Down(slot)
+            | Self::Remove(slot)
+            | Self::Swatch(slot, _)
+            | Self::Channel(slot, _)
+            | Self::Invert(slot)
+            | Self::Choose(slot)
+            | Self::Clear(slot) => Some(slot),
+            Self::Knob(control) => Some(control.slot),
+        }
+    }
+}
+
+/// Where a slider was laid out in the last frame, for a press to find
+/// the value under the pointer.
+type Track = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+/// What the inspector tells the view that hosts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InspectorEvent {
+    /// The inspector closed: by its Close button, by Escape, or because
+    /// its item is gone.
+    Closed,
+}
+
+/// The source inspector.
+pub struct SourceInspector {
+    service: Arc<SceneService>,
+    /// The item inspected.
+    target: Option<(SceneId, SceneItemId)>,
+    /// What is shown of it.
+    shown: Option<Shown>,
+    /// The panel, which takes the keys no control takes.
+    focus: FocusHandle,
+    stops: HashMap<Stop, FocusHandle>,
+    /// Whether the keyboard moved the focus last, for the focus ring.
+    keyboard: bool,
+    /// The slider drag or held key in progress, and its gesture.
+    gesture: Option<(Control, GestureId)>,
+    tracks: HashMap<Control, Track>,
+    /// Why the last edit was refused.
+    notice: Option<SharedString>,
+    /// A stop to focus once it is drawn.
+    pending_focus: Option<Stop>,
+    /// The stops drawn in the last frame, in the order Tab visits them.
+    order: Vec<Stop>,
+    /// The panel's scrolling, so that the control the keyboard reaches
+    /// is brought into view.
+    scroll: ScrollHandle,
+    /// Where the first filter's card is among the panel's children.
+    first_card: usize,
+    /// The stop that had the focus when the panel was last drawn.
+    focused: Option<Stop>,
+    /// The stop the focus moves to once this frame is drawn.
+    moving_focus: Option<Stop>,
+    _watch: Task<()>,
+}
+
+impl fmt::Debug for SourceInspector {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Names and mask paths are the user's content: ids and counts only.
+        f.debug_struct("SourceInspector")
+            .field("target", &self.target)
+            .field(
+                "filters",
+                &self.shown.as_ref().map(|shown| shown.filters.len()),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+impl EventEmitter<InspectorEvent> for SourceInspector {}
+
+impl Focusable for SourceInspector {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl SourceInspector {
+    /// A closed inspector over the scene collection in [`UiServices`].
+    pub fn new(cx: &mut Context<'_, Self>) -> Self {
+        bind_keys(cx);
+        let service = Arc::clone(&cx.global::<UiServices>().scenes.service);
+        let mut subscription = service.subscribe();
+        let watch = cx.spawn(async move |this, cx| {
+            while subscription.changed().await.is_some() {
+                if this.update(cx, Self::sync).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            service,
+            target: None,
+            shown: None,
+            focus: cx.focus_handle(),
+            stops: HashMap::new(),
+            keyboard: false,
+            gesture: None,
+            tracks: HashMap::new(),
+            notice: None,
+            pending_focus: None,
+            order: Vec::new(),
+            scroll: ScrollHandle::new(),
+            first_card: 0,
+            focused: None,
+            moving_focus: None,
+            _watch: watch,
+        }
+    }
+
+    /// The item inspected, if the inspector is open.
+    #[must_use]
+    pub fn target(&self) -> Option<(SceneId, SceneItemId)> {
+        self.target
+    }
+
+    /// Inspect `item` of `scene`, and move the focus to its blend mode.
+    pub fn open(
+        &mut self,
+        scene: SceneId,
+        item: SceneItemId,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.end_gesture();
+        self.target = Some((scene, item));
+        self.notice = None;
+        self.sync(cx);
+        let Some(shown) = &self.shown else {
+            return;
+        };
+        let first = if shown.source {
+            Stop::Blend(shown.blend)
+        } else {
+            Stop::Close
+        };
+        self.pending_focus = Some(first);
+        window.refresh();
+        cx.notify();
+    }
+
+    /// Close the inspector.
+    pub fn close(&mut self, cx: &mut Context<'_, Self>) {
+        self.end_gesture();
+        if self.target.take().is_some() {
+            self.shown = None;
+            self.stops.clear();
+            self.tracks.clear();
+            self.notice = None;
+            cx.emit(InspectorEvent::Closed);
+            cx.notify();
+        }
+    }
+
+    /// Show the item as the service holds it; close when it is gone.
+    fn sync(&mut self, cx: &mut Context<'_, Self>) {
+        let Some((scene, item)) = self.target else {
+            return;
+        };
+        let snapshot = self.service.snapshot();
+        let Some(found) = snapshot.item(scene, item) else {
+            self.close(cx);
+            return;
+        };
+        let shown = model::shown(&snapshot, found);
+        let count = shown.filters.len();
+        self.stops
+            .retain(|stop, _| stop.slot().is_none_or(|slot| slot < count));
+        self.tracks.retain(|control, _| control.slot < count);
+        if self.shown.as_ref() != Some(&shown) {
+            self.shown = Some(shown);
+            cx.notify();
+        }
+    }
+
+    /// The focus handle of `stop`, made the first time it is drawn.
+    fn stop(&mut self, stop: Stop, cx: &mut Context<'_, Self>) -> FocusHandle {
+        self.stops
+            .entry(stop)
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    /// Scroll the panel so that the card holding `stop` shows, or to the
+    /// top for a stop outside the cards.
+    fn reveal(&self, stop: Stop) {
+        self.scroll
+            .scroll_to_item(stop.slot().map_or(0, |slot| self.first_card + slot));
+    }
+
+    /// Where the slider of `control` is laid out.
+    fn track(&mut self, control: Control) -> Track {
+        Rc::clone(self.tracks.entry(control).or_default())
+    }
+
+    /// Report how `result` went, a refused edit saying why, and show the
+    /// item as it is now, so a key pressed again before the service's
+    /// notice arrives starts from the new value.
+    fn report(&mut self, result: Result<(), SceneError>, cx: &mut Context<'_, Self>) {
+        self.notice = result
+            .err()
+            .map(|error| format!("The change was not applied: {error}.").into());
+        self.sync(cx);
+        cx.notify();
+    }
+
+    fn end_gesture(&mut self) {
+        if let Some((_, gesture)) = self.gesture.take() {
+            self.service.end_gesture(gesture);
+        }
+    }
+
+    // ----------------------------------------------------------------
+    // Edits
+    // ----------------------------------------------------------------
+
+    fn set_blend(&mut self, blend: BlendMode, cx: &mut Context<'_, Self>) {
+        let Some((scene, item)) = self.target else {
+            return;
+        };
+        let result = self.service.set_item_blend(scene, item, blend);
+        self.report(result, cx);
+    }
+
+    fn add_filter(&mut self, kind: FilterKind, cx: &mut Context<'_, Self>) {
+        let Some((scene, item)) = self.target else {
+            return;
+        };
+        match self.service.add_item_filter(scene, item, kind.new_filter()) {
+            Ok(index) => {
+                self.pending_focus = Some(Stop::Switch(index));
+                self.report(Ok(()), cx);
+            }
+            Err(error) => self.report(Err(error), cx),
+        }
+    }
+
+    fn switch_filter(&mut self, slot: usize, cx: &mut Context<'_, Self>) {
+        let Some((scene, item)) = self.target else {
+            return;
+        };
+        let enabled = self
+            .shown
+            .as_ref()
+            .and_then(|shown| shown.filters.get(slot))
+            .is_some_and(|row| row.enabled);
+        let result = self
+            .service
+            .set_item_filter_enabled(scene, item, slot, !enabled);
+        self.report(result, cx);
+    }
+
+    /// Move the filter at `slot` one place towards the front (`up`) or
+    /// the back; the focus follows it.
+    fn move_filter(&mut self, slot: usize, up: bool, cx: &mut Context<'_, Self>) {
+        let Some((scene, item)) = self.target else {
+            return;
+        };
+        let to = if up {
+            slot.checked_sub(1)
+        } else {
+            slot.checked_add(1)
+        };
+        let Some(to) = to else {
+            return;
+        };
+        let result = self.service.move_item_filter(scene, item, slot, to);
+        if result.is_ok() {
+            let count = self.shown.as_ref().map_or(0, |shown| shown.filters.len());
+            // At an end, the button that still moves it takes the focus.
+            self.pending_focus = Some(match (up, to) {
+                (true, 0) => Stop::Down(0),
+                (true, _) => Stop::Up(to),
+                (false, last) if last + 1 >= count => Stop::Up(last),
+                (false, _) => Stop::Down(to),
+            });
+        }
+        self.report(result, cx);
+    }
+
+    fn remove_filter(&mut self, slot: usize, cx: &mut Context<'_, Self>) {
+        let Some((scene, item)) = self.target else {
+            return;
+        };
+        let result = self.service.remove_item_filter(scene, item, slot);
+        if result.is_ok() {
+            let left = self
+                .shown
+                .as_ref()
+                .map_or(0, |shown| shown.filters.len())
+                .saturating_sub(1);
+            // The next filter's Remove, or the last one's, or the first
+            // Add button when none is left.
+            self.pending_focus = Some(if left == 0 {
+                Stop::Add(FilterKind::ColorCorrection)
+            } else {
+                Stop::Remove(slot.min(left - 1))
+            });
+        }
+        self.report(result, cx);
+    }
+
+    /// Replace the filter at `slot` with what `change` makes of it, in
+    /// `gesture` if any.
+    fn edit_filter(
+        &mut self,
+        slot: usize,
+        gesture: Option<GestureId>,
+        change: impl FnOnce(&SourceFilter) -> Option<SourceFilter>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some((scene, item)) = self.target else {
+            return;
+        };
+        let Some(current) = self.shown.as_ref().and_then(|shown| shown.chain.get(slot)) else {
+            return;
+        };
+        let Some(filter) = change(current) else {
+            return;
+        };
+        let result = self
+            .service
+            .set_item_filter(scene, item, slot, filter, gesture);
+        self.report(result, cx);
+    }
+
+    /// The gesture of `control`, begun if another control or none had
+    /// one.
+    fn gesture_of(&mut self, control: Control) -> GestureId {
+        match self.gesture {
+            Some((current, gesture)) if current == control => gesture,
+            _ => {
+                self.end_gesture();
+                let gesture = self.service.begin_gesture();
+                self.gesture = Some((control, gesture));
+                gesture
+            }
+        }
+    }
+
+    /// Set the slider of `control` to the value at `position`, as part of
+    /// a drag. `start` begins a new drag.
+    fn drag_to(
+        &mut self,
+        control: Control,
+        position: f32,
+        start: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if start {
+            self.end_gesture();
+        }
+        let gesture = self.gesture_of(control);
+        let value = control.knob.value_at(position);
+        self.edit_filter(
+            control.slot,
+            Some(gesture),
+            |filter| control.knob.set(filter, value),
+            cx,
+        );
+    }
+
+    /// The drag or the held key is over.
+    fn release(&mut self, cx: &mut Context<'_, Self>) {
+        if self.gesture.is_some() {
+            self.end_gesture();
+            cx.notify();
+        }
+    }
+
+    /// Move the slider of `control` for `key`. Returns whether the key
+    /// was taken. A held key continues the press's gesture.
+    fn knob_key(
+        &mut self,
+        control: Control,
+        key: &str,
+        held: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let Some(value) = self
+            .shown
+            .as_ref()
+            .and_then(|shown| shown.chain.get(control.slot))
+            .and_then(|filter| control.knob.get(filter))
+        else {
+            return false;
+        };
+        let Some(next) = control.knob.value_for_key(value, key) else {
+            return false;
+        };
+        if !held {
+            self.end_gesture();
+        }
+        let gesture = self.gesture_of(control);
+        self.edit_filter(
+            control.slot,
+            Some(gesture),
+            |filter| control.knob.set(filter, next),
+            cx,
+        );
+        true
+    }
+
+    /// Put the slider of `control` back to a new filter's value.
+    fn reset_knob(&mut self, control: Control, cx: &mut Context<'_, Self>) {
+        self.end_gesture();
+        let value = control.knob.default_value();
+        self.edit_filter(
+            control.slot,
+            None,
+            |filter| control.knob.set(filter, value),
+            cx,
+        );
+    }
+
+    fn set_key_colour(&mut self, slot: usize, key: [u8; 3], cx: &mut Context<'_, Self>) {
+        self.edit_filter(
+            slot,
+            None,
+            |filter| match filter {
+                SourceFilter::ChromaKey(current) => {
+                    Some(SourceFilter::ChromaKey(ChromaKey { key, ..*current }))
+                }
+                _ => None,
+            },
+            cx,
+        );
+    }
+
+    fn change_mask(
+        &mut self,
+        slot: usize,
+        change: impl FnOnce(&mut ImageMask),
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.edit_filter(
+            slot,
+            None,
+            |filter| match filter {
+                SourceFilter::ImageMask(current) => {
+                    let mut mask = current.clone();
+                    change(&mut mask);
+                    Some(SourceFilter::ImageMask(mask))
+                }
+                _ => None,
+            },
+            cx,
+        );
+    }
+
+    /// Ask for a mask image for the filter at `slot`.
+    fn choose_mask(slot: usize, cx: &mut Context<'_, Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let path = match picked.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) | Err(_) => None,
+                Ok(Err(_)) => {
+                    this.update(cx, |inspector, cx| {
+                        inspector.notice = Some("The system file dialog did not open.".into());
+                        cx.notify();
+                    })
+                    .ok();
+                    None
+                }
+            };
+            let Some(path) = path else {
+                return;
+            };
+            this.update(cx, |inspector, cx| {
+                let Some(file) = path.to_str() else {
+                    inspector.notice = Some("This file's path cannot be used.".into());
+                    cx.notify();
+                    return;
+                };
+                inspector.set_mask_file(slot, Some(file.to_owned()), cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Give the mask at `slot` the image `file`, or none.
+    fn set_mask_file(&mut self, slot: usize, file: Option<String>, cx: &mut Context<'_, Self>) {
+        self.change_mask(slot, |mask| mask.file = file, cx);
+    }
+
+    /// Step the scene's history back (`undo`) or forward.
+    fn step_history(&mut self, undo: bool, cx: &mut Context<'_, Self>) {
+        self.end_gesture();
+        let result = if undo {
+            self.service.undo()
+        } else {
+            self.service.redo()
+        };
+        self.report(result.map(|_| ()), cx);
+    }
+}
