@@ -4,6 +4,19 @@
 
 use super::Key;
 
+/// The reasons a plugin was refused: clauses said after a colon, so they
+/// start small.
+pub(super) const FRAGMENTS: &[Key] = &[
+    Key::PluginsWhyUntrusted,
+    Key::PluginsWhyDamaged,
+    Key::PluginsWhyInvalid,
+    Key::PluginsWhyIncompatible,
+    Key::PluginsWhyWrongSystem,
+    Key::PluginsWhyNotGranted,
+    Key::PluginsWhyNotInstalled,
+    Key::PluginsWhyStorage,
+];
+
 /// The keys of the Plugins page with their English text.
 pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::CategoryPlugins, "Plugins"),
@@ -96,6 +109,39 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PluginsConsentVideoFilter,
         "Process the video of a source",
     ),
+    (
+        Key::PluginsConsentRunsAsProgram,
+        "This plugin runs as a program on this computer with your rights. It can read and change your files and use the network. Install it only if you trust its publisher.",
+    ),
+    (Key::PluginsConsentCheckBox, "I understand and want to allow this"),
+    (Key::PluginsTurnOn, "Turn on…"),
+    (Key::PluginsTurnOff, "Turn off"),
+    (Key::PluginsTurningOn, "Turning on…"),
+    (Key::PluginsTurningOff, "Turning off…"),
+    (Key::PluginsConsentTitle, "Allow {name} to run?"),
+    (Key::PluginsConsentIntro, "{name}, by {publisher}, will be able to:"),
+    (Key::PluginsConsentNothing, "It asks for no permission."),
+    (Key::PluginsConsentAllow, "Allow and turn on"),
+    (Key::PluginsConsentCancel, "Cancel"),
+    (Key::PluginsNotTurnedOn, "{name} could not be turned on: {reason}"),
+    (Key::PluginsNotTurnedOff, "{name} could not be turned off: {reason}"),
+    (Key::PluginsWhyUntrusted, "its package is not signed by a key you trust."),
+    (Key::PluginsWhyDamaged, "its files were changed since it was installed."),
+    (Key::PluginsWhyInvalid, "it is not a valid Open Record plugin."),
+    (Key::PluginsWhyIncompatible, "it needs a different version of Open Record."),
+    (Key::PluginsWhyWrongSystem, "it does not run on this system."),
+    (Key::PluginsWhyNotGranted, "it needs permissions that were not granted."),
+    (Key::PluginsWhyNotInstalled, "it is no longer installed."),
+    (Key::PluginsWhyStorage, "the plugins folder could not be read or written."),
+    (Key::PluginsNoticeStopped, "{name} stopped unexpectedly"),
+    (Key::PluginsNoticeStoppedBody, "Open Record starts it again in a moment."),
+    (Key::PluginsNoticeTurnedOff, "{name} was turned off"),
+    (
+        Key::PluginsNoticeTurnedOffBody,
+        "It stopped 4 times in 10 minutes. Turn it on again in Settings > Plugins.",
+    ),
+    (Key::PluginsNoticeNotStarted, "{name} could not be started"),
+    (Key::PluginsNoticeNotStartedBody, "It was turned off: {reason}"),
     (
         Key::SearchWordsPlugins,
         "Extensions, add-ons, permissions, publisher",

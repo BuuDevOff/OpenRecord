@@ -372,6 +372,60 @@ keys! {
     PluginsConsentAudioEffect = "plugins.consent.audio_effect",
     /// Permission `video-filter`.
     PluginsConsentVideoFilter = "plugins.consent.video_filter",
+    /// The warning of the permission prompt of a plugin that runs as a program.
+    PluginsConsentRunsAsProgram = "plugins.consent.runs_as_program",
+    /// The check box of the permission prompt.
+    PluginsConsentCheckBox = "plugins.consent.check_box",
+    /// The button that asks to turn a plugin on.
+    PluginsTurnOn = "settings.plugins.turn_on",
+    /// The button that turns a plugin off.
+    PluginsTurnOff = "settings.plugins.turn_off",
+    /// A plugin being turned on.
+    PluginsTurningOn = "settings.plugins.turning_on",
+    /// A plugin being turned off.
+    PluginsTurningOff = "settings.plugins.turning_off",
+    /// The permission prompt's question, `{name}` the plugin.
+    PluginsConsentTitle = "settings.plugins.consent.title",
+    /// What the permission prompt's list says, `{name}` and `{publisher}` the plugin's.
+    PluginsConsentIntro = "settings.plugins.consent.intro",
+    /// A permission prompt of a plugin that asks for no permission.
+    PluginsConsentNothing = "settings.plugins.consent.nothing",
+    /// The permission prompt's button that allows the plugin and turns it on.
+    PluginsConsentAllow = "settings.plugins.consent.allow",
+    /// The permission prompt's button that closes it and turns nothing on.
+    PluginsConsentCancel = "settings.plugins.consent.cancel",
+    /// A plugin that could not be turned on, `{name}` it and `{reason}` why.
+    PluginsNotTurnedOn = "settings.plugins.not_turned_on",
+    /// A plugin that could not be turned off, `{name}` it and `{reason}` why.
+    PluginsNotTurnedOff = "settings.plugins.not_turned_off",
+    /// Why: the package is not signed by a trusted key.
+    PluginsWhyUntrusted = "settings.plugins.why.untrusted",
+    /// Why: the plugin's files changed.
+    PluginsWhyDamaged = "settings.plugins.why.damaged",
+    /// Why: not a valid plugin.
+    PluginsWhyInvalid = "settings.plugins.why.invalid",
+    /// Why: it needs another version of Open Record.
+    PluginsWhyIncompatible = "settings.plugins.why.incompatible",
+    /// Why: it does not run on this system.
+    PluginsWhyWrongSystem = "settings.plugins.why.wrong_system",
+    /// Why: permissions were not granted.
+    PluginsWhyNotGranted = "settings.plugins.why.not_granted",
+    /// Why: it is no longer installed.
+    PluginsWhyNotInstalled = "settings.plugins.why.not_installed",
+    /// Why: the plugins folder could not be used.
+    PluginsWhyStorage = "settings.plugins.why.storage",
+    /// The notification of a plugin that stopped unexpectedly, `{name}` it.
+    PluginsNoticeStopped = "plugins.notice.stopped",
+    /// What happens to a plugin that stopped.
+    PluginsNoticeStoppedBody = "plugins.notice.stopped_body",
+    /// The notification of a plugin turned off after too many stops, `{name}` it.
+    PluginsNoticeTurnedOff = "plugins.notice.turned_off",
+    /// Why a plugin was turned off, and how to turn it on again.
+    PluginsNoticeTurnedOffBody = "plugins.notice.turned_off_body",
+    /// The notification of a plugin that could not start at launch, `{name}` it.
+    PluginsNoticeNotStarted = "plugins.notice.not_started",
+    /// Why a plugin did not start, `{reason}` the reason; it was turned off.
+    PluginsNoticeNotStartedBody = "plugins.notice.not_started_body",
     /// Search words for the Plugins page.
     SearchWordsPlugins = "settings.search.words.plugins",
     // Settings > General.

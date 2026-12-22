@@ -35,6 +35,7 @@ pub(super) const MORE_FRAGMENTS: &[&[Key]] = &[
     super::english_shell::FRAGMENTS,
     super::english_indicators::FRAGMENTS,
     super::english_scenes::FRAGMENTS,
+    super::english_plugins::FRAGMENTS,
 ];
 
 /// The keys of the first areas with their English text: the Language section
