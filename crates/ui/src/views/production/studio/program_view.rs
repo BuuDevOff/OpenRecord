@@ -1,0 +1,410 @@
+//! The Program view of studio mode (TASK.md 5.7a, ADR-0194): the PC
+//! canvas's Program, the scene on air, drawn beside the Preview stage.
+//!
+//! It draws the frames of the Program preview of
+//! [`StudioServices`](crate::services::StudioServices), a program preview
+//! that follows the shared studio's Program and whose captures are shared
+//! with the stage's (ADR-0194), so it opens no capture the stage holds
+//! already. The view runs that preview only while studio mode is on and
+//! the view is on screen: from its first render in a visible window until
+//! studio mode turns off, the window is hidden, or a redraw it was asked
+//! for goes unanswered for [`HIDDEN_AFTER`], which is how a view learns
+//! that the Production tab left the screen. Starting and stopping the
+//! preview wait for its thread, so they run on the background executor.
+//!
+//! The view takes no input and no Tab stop: its frames are read through
+//! the status line of the studio row by assistive technology, and the
+//! well is labelled.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    container_query, div, img, linear_color_stop, linear_gradient, prelude::*, Context, Div,
+    FutureExt as _, ImageSource, RenderImage, Role, SharedString, Subscription, Task, Window,
+};
+use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
+
+use super::super::layout::{header_meta, panel_header};
+use crate::components::glass_panel;
+use crate::preview_quality::PreviewQuality;
+use crate::theme::{Appearance, Palette};
+use crate::tokens::{design, font_size, px, radius, spacing, ui_scale};
+use crate::views::shell::Shell;
+
+/// Width over height of the PC canvas.
+const PC_ASPECT: f32 = 16.0 / 9.0;
+/// Longest time between two polls of the preview. A new frame wakes the
+/// view sooner.
+const POLL_PERIOD: Duration = Duration::from_millis(33);
+/// How long a redraw request may go unanswered before the view counts as
+/// off screen.
+pub(in crate::views::production) const HIDDEN_AFTER: Duration = Duration::from_millis(500);
+
+/// A Program frame on screen.
+struct Shown {
+    sequence: u64,
+    image: Arc<RenderImage>,
+}
+
+/// What one poll read.
+struct Polled {
+    started: Option<(u32, u32)>,
+    status: PreviewStatus,
+    frame: Option<Shown>,
+}
+
+/// The Program view. See the module documentation.
+pub(in crate::views::production) struct ProgramView {
+    preview: Arc<dyn ProgramPreview>,
+    /// Whether studio mode is on.
+    on: bool,
+    /// Whether the polling loop runs.
+    running: bool,
+    /// When the oldest redraw request no render answered was made.
+    unanswered_since: Option<Instant>,
+    poller: Option<Task<()>>,
+    /// The stop of the preview, which the next start waits for.
+    stopping: Option<Task<()>>,
+    /// The well's inside in frame pixels, as last laid out.
+    well: Rc<Cell<Option<(u32, u32)>>>,
+    /// The size the preview was started at.
+    started: Option<(u32, u32)>,
+    shown: Option<Shown>,
+    status: Option<PreviewStatus>,
+    window_wired: bool,
+    subscriptions: Vec<Subscription>,
+}
+
+impl ProgramView {
+    /// A view of `preview`'s frames, off until studio mode turns on.
+    pub(in crate::views::production) fn new(preview: Arc<dyn ProgramPreview>) -> Self {
+        Self {
+            preview,
+            on: false,
+            running: false,
+            unanswered_since: None,
+            poller: None,
+            stopping: None,
+            well: Rc::new(Cell::new(None)),
+            started: None,
+            shown: None,
+            status: None,
+            window_wired: false,
+            subscriptions: Vec::new(),
+        }
+    }
+
+    /// Whether studio mode is on, so the view is shown.
+    pub(in crate::views::production) fn is_on(&self) -> bool {
+        self.on
+    }
+
+    /// Studio mode turned on or off. Off, the polling loop stops the
+    /// preview at its next tick, after any start it made, closing the
+    /// captures only it read.
+    pub(in crate::views::production) fn set_on(&mut self, on: bool, cx: &mut Context<'_, Self>) {
+        if self.on == on {
+            return;
+        }
+        self.on = on;
+        cx.notify();
+    }
+
+    /// Ask for a redraw; a view off screen never answers it.
+    fn request_redraw(&mut self, cx: &mut Context<'_, Self>) {
+        if self.running && self.unanswered_since.is_none() {
+            self.unanswered_since = Some(Instant::now());
+        }
+        cx.notify();
+    }
+
+    /// Observe the shell, whose every change may hide the view, and the
+    /// window's visibility.
+    fn wire_window(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.window_wired {
+            return;
+        }
+        self.window_wired = true;
+        if let Some(Some(shell)) = window.root::<Shell>() {
+            let shell = cx.observe_in(&shell, window, |view, _, _, cx| {
+                view.request_redraw(cx);
+            });
+            self.subscriptions.push(shell);
+        }
+        let visibility = cx.observe_window_visibility(window, |view, _, _, cx| {
+            view.request_redraw(cx);
+        });
+        self.subscriptions.push(visibility);
+    }
+
+    /// Whether the polling loop goes on at `now`.
+    fn keeps_running(&self, now: Instant, window: &Window) -> bool {
+        let hidden = self
+            .unanswered_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= HIDDEN_AFTER);
+        self.on && self.running && window.is_visible() && !hidden
+    }
+
+    fn spawn_poller(&mut self, window: &Window, cx: &mut Context<'_, Self>) -> Task<()> {
+        let preview = Arc::clone(&self.preview);
+        let mut frames = preview.subscribe();
+        let well = Rc::clone(&self.well);
+        let stopping = self.stopping.take();
+        cx.spawn_in(window, async move |this, cx| {
+            if let Some(stopping) = stopping {
+                stopping.await;
+            }
+            loop {
+                let goes_on = cx.update(|window, cx| {
+                    this.update(cx, |view, cx| {
+                        let goes_on = view.keeps_running(Instant::now(), window);
+                        if !goes_on {
+                            view.stop(window, cx);
+                        }
+                        goes_on
+                    })
+                });
+                if !matches!(goes_on, Ok(Ok(true))) {
+                    break;
+                }
+                let Ok((started, shown)) = this.read_with(cx, |view, _| {
+                    (
+                        view.started,
+                        view.shown.as_ref().map(|shown| shown.sequence),
+                    )
+                }) else {
+                    break;
+                };
+                let wanted = well.get();
+                let preview = Arc::clone(&preview);
+                let polled = cx
+                    .background_executor()
+                    .spawn(async move { poll(&*preview, wanted, started, shown) })
+                    .await;
+                let applied = cx.update(|window, cx| {
+                    this.update(cx, |view, cx| view.apply(polled, window, cx))
+                });
+                if !matches!(applied, Ok(Ok(()))) {
+                    break;
+                }
+                let executor = cx.background_executor().clone();
+                if let Ok(false) = frames.next().with_timeout(POLL_PERIOD, &executor).await {
+                    executor.timer(POLL_PERIOD).await;
+                }
+            }
+        })
+    }
+
+    fn apply(&mut self, polled: Polled, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.started = polled.started;
+        let mut changed = false;
+        if let Some(frame) = polled.frame {
+            if let Some(old) = self.shown.replace(frame) {
+                let _ = window.drop_image(old.image);
+            }
+            changed = true;
+        }
+        if self.status.as_ref() != Some(&polled.status) {
+            self.status = Some(polled.status);
+            changed = true;
+        }
+        if changed {
+            self.request_redraw(cx);
+        }
+    }
+
+    /// Stop the preview on the background executor, after the poll that
+    /// may have started it, and let the frame go.
+    fn stop(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.running = false;
+        self.unanswered_since = None;
+        self.started = None;
+        let preview = Arc::clone(&self.preview);
+        self.stopping = Some(
+            cx.background_executor()
+                .spawn(async move { preview.stop() }),
+        );
+        self.status = None;
+        if let Some(old) = self.shown.take() {
+            let _ = window.drop_image(old.image);
+        }
+        // Redraws only if the view is still shown, which starts it again.
+        cx.notify();
+    }
+}
+
+/// One poll, on the background executor: start or resize the preview
+/// when the well's size changed, then read its status and any newer
+/// frame.
+fn poll(
+    preview: &dyn ProgramPreview,
+    wanted: Option<(u32, u32)>,
+    started: Option<(u32, u32)>,
+    shown: Option<u64>,
+) -> Polled {
+    let mut started = started;
+    if let Some((width, height)) = wanted.filter(|size| Some(*size) != started) {
+        preview.start(width, height);
+        started = Some((width, height));
+    }
+    let status = preview.status();
+    if status == PreviewStatus::Stopped {
+        started = None;
+    }
+    let frame = preview
+        .latest()
+        .filter(|frame| Some(frame.sequence) != shown)
+        .and_then(|frame| {
+            Some(Shown {
+                sequence: frame.sequence,
+                image: render_image(&frame)?,
+            })
+        });
+    Polled {
+        started,
+        status,
+        frame,
+    }
+}
+
+/// `frame` as a GPUI image, its BGRA rows copied as they are.
+fn render_image(frame: &PreviewFrame) -> Option<Arc<RenderImage>> {
+    let buffer = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra.to_vec())?;
+    Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
+}
+
+/// Why nothing or not everything is drawn, briefly.
+fn note(status: Option<&PreviewStatus>) -> Option<SharedString> {
+    match status? {
+        PreviewStatus::Unavailable { reason } => Some(reason.clone().into()),
+        PreviewStatus::Running {
+            problem: Some(problem),
+            ..
+        } => Some(problem.clone().into()),
+        PreviewStatus::Running { not_drawn, .. } if !not_drawn.is_empty() => {
+            Some(match not_drawn.len() {
+                1 => "1 source is not shown".into(),
+                count => format!("{count} sources are not shown").into(),
+            })
+        }
+        PreviewStatus::Running { .. } | PreviewStatus::Stopped => None,
+    }
+}
+
+impl Render for ProgramView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.unanswered_since = None;
+        let palette = cx.global::<Appearance>().settings.palette();
+        if !self.on {
+            return div().debug_selector(|| "program-view-off".to_owned());
+        }
+        self.wire_window(window, cx);
+        if !self.running && window.is_visible() {
+            self.running = true;
+            self.poller = Some(self.spawn_poller(window, cx));
+        }
+        let mut header = panel_header("Program", &palette);
+        if let Some(note) = note(self.status.as_ref()) {
+            header = header.child(
+                header_meta(note, &palette)
+                    .flex_shrink(1.0)
+                    .min_w(px(0.0))
+                    .truncate(),
+            );
+        }
+        let well = Rc::clone(&self.well);
+        let image = self.shown.as_ref().map(|shown| Arc::clone(&shown.image));
+        let quality = PreviewQuality::current(cx);
+        glass_panel(&palette)
+            .debug_selector(|| "program-view".to_owned())
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .child(header)
+            .child(
+                div().flex_1().min_h(px(0.0)).relative().child(
+                    container_query(move |size, window, _| {
+                        let height = design(size.height)
+                            .min(design(size.width) / PC_ASPECT)
+                            .floor()
+                            .max(0.0);
+                        let scale = quality.frame_scale(window.scale_factor()) * ui_scale();
+                        well.set(physical(
+                            (height * PC_ASPECT).floor() - 2.0,
+                            height - 2.0,
+                            scale,
+                        ));
+                        program_well(height, image.clone(), &palette)
+                    })
+                    .absolute()
+                    .top_0()
+                    .left_0(),
+                ),
+            )
+    }
+}
+
+/// `width` × `height` logical pixels in physical pixels, or `None` when
+/// the well is too small to draw in.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn physical(width: f32, height: f32, scale: f32) -> Option<(u32, u32)> {
+    let width = (width * scale).round();
+    let height = (height * scale).round();
+    (width >= 2.0 && height >= 2.0).then_some((width as u32, height as u32))
+}
+
+/// The PC Program well, `height` pixels tall and centred, showing `image`
+/// when there is one.
+fn program_well(height: f32, image: Option<Arc<RenderImage>>, palette: &Palette) -> Div {
+    let mut well = div()
+        .id("program-well")
+        .relative()
+        .flex_none()
+        .overflow_hidden()
+        .w(px((height * PC_ASPECT).floor()))
+        .h(px(height))
+        .rounded(px(radius::MD))
+        .border_1()
+        .border_color(palette.border)
+        .bg(linear_gradient(
+            135.0,
+            linear_color_stop(palette.canvas, 0.0),
+            linear_color_stop(palette.canvas_deep, 1.0),
+        ))
+        .role(Role::Image)
+        .aria_label("Program, PC canvas")
+        .debug_selector(|| "program-well".to_owned());
+    if let Some(image) = image {
+        well = well.child(
+            img(ImageSource::Render(image))
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .rounded(px(radius::MD - 1.0)),
+        );
+    }
+    let well = well.child(
+        div()
+            .absolute()
+            .top(px(spacing::S))
+            .left(px(spacing::S))
+            .px(px(spacing::S))
+            .rounded(px(radius::SM))
+            .bg(palette.panel_strong)
+            .border_1()
+            .border_color(palette.border)
+            .text_size(px(font_size::CAPTION))
+            .text_color(palette.text_muted)
+            .child("PC · Program"),
+    );
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(well)
+}

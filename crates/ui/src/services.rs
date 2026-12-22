@@ -43,6 +43,8 @@ use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::capabilities::CapabilityService;
 use openrecord_application::services::destinations::DestinationService;
 use openrecord_application::services::scene::{SceneCollections, SceneService};
+use openrecord_application::services::studio::stingers::StudioStingers;
+use openrecord_application::services::studio::StudioService;
 use openrecord_application::services::updates::UpdateCheck;
 use openrecord_application::services::virtual_camera::VirtualCameraService;
 
@@ -126,6 +128,81 @@ impl SceneServices {
         self.collections
             .as_ref()
             .filter(|collections| Arc::ptr_eq(collections.service(), &self.service))
+    }
+}
+
+/// Studio mode's shared state and its Program view (TASK.md 5.7a,
+/// ADR-0194).
+#[derive(Clone)]
+pub struct StudioServices {
+    /// The one studio of the run, which the studio row of the Production
+    /// tab drives and the Program view and the outputs follow. It must be
+    /// over [`SceneServices::service`]: otherwise the row keeps a studio
+    /// of its own and no Program view is shown (see
+    /// [`StudioServices::shared`]).
+    pub service: Option<Arc<StudioService>>,
+    /// The PC canvas's Program drawn for the Program view: a program
+    /// preview following [`StudioServices::service`], whose captures are
+    /// shared with [`UiServices::preview`]'s. The view starts it only
+    /// while studio mode is on and it is on screen.
+    pub program: Arc<dyn ProgramPreview>,
+    /// The canvases' stingers, read from their folders, which the
+    /// Program view plays over a Program change. Setting one blocks on
+    /// the disk, so the views call it on the background executor.
+    pub stingers: Option<Arc<StudioStingers>>,
+}
+
+impl StudioServices {
+    /// No shared studio: the studio row keeps its own and no Program view
+    /// is shown.
+    #[must_use]
+    pub fn none() -> Self {
+        Self {
+            service: None,
+            program: Arc::new(UnavailableProgramPreview::new(
+                "The Program view is not available in this build.",
+            )),
+            stingers: None,
+        }
+    }
+
+    /// The shared studio, when it puts the scenes of `scenes` on air.
+    #[must_use]
+    pub fn shared(&self, scenes: &Arc<SceneService>) -> Option<&Arc<StudioService>> {
+        self.service
+            .as_ref()
+            .filter(|studio| Arc::ptr_eq(studio.scenes(), scenes))
+    }
+}
+
+impl UiServices {
+    /// These services with `studio` shared by the studio row, the
+    /// Program view drawing `program` and the stingers (ADR-0194).
+    /// `studio` must be over [`SceneServices::service`] as it is now.
+    #[must_use]
+    pub fn with_studio(
+        self,
+        studio: Arc<StudioService>,
+        program: Arc<dyn ProgramPreview>,
+        stingers: Arc<StudioStingers>,
+    ) -> Self {
+        Self {
+            studio: StudioServices {
+                service: Some(studio),
+                program,
+                stingers: Some(stingers),
+            },
+            ..self
+        }
+    }
+}
+
+impl std::fmt::Debug for StudioServices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StudioServices")
+            .field("service", &self.service.is_some())
+            .field("stingers", &self.stingers.is_some())
+            .finish_non_exhaustive()
     }
 }
 
@@ -256,6 +333,9 @@ pub struct UiServices {
     pub scenes: SceneServices,
     /// The active scene drawn for the preview stage (ADR-0028).
     pub preview: Arc<dyn ProgramPreview>,
+    /// Studio mode: the shared studio, its Program view and its stingers
+    /// (ADR-0194).
+    pub studio: StudioServices,
     /// What capture sources can point at, for the source menu.
     pub capture_targets: Arc<dyn CaptureTargets>,
     /// The cameras and capture cards a video device source can use, and
@@ -352,6 +432,7 @@ impl UiServices {
             )),
             scenes: SceneServices::in_memory(),
             preview: Arc::clone(&preview) as Arc<dyn ProgramPreview>,
+            studio: StudioServices::none(),
             capture_targets: preview,
             video_devices: Arc::new(NoVideoDevices),
             recorder: Arc::new(UnavailableRecorder::new(

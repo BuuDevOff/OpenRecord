@@ -4,8 +4,11 @@
 //! default, or PC 16:9 or Mobile 9:16 alone), the Preview and the Program
 //! of each canvas, Swap and Transition.
 //!
-//! [`StudioBar`] owns a [`StudioService`] over the scene service of
-//! [`UiServices`]. Picking a scene in the scenes rail makes it the active
+//! [`StudioBar`] drives the one [`StudioService`] of the run, from
+//! [`UiServices::studio`], when it is over the scene service of
+//! [`UiServices`]; otherwise it keeps one of its own (ADR-0194). With the
+//! shared one it also owns the [`ProgramView`], which the stage host
+//! shows beside the Preview while studio mode is on. Picking a scene in the scenes rail makes it the active
 //! scene, which the stage draws and the user edits; the bar follows it:
 //! in studio mode it becomes the Preview of the chosen canvases, out of
 //! it it goes on air on them with the current transition. Transition
@@ -14,22 +17,29 @@
 //! scene so the stage shows what the Preview holds.
 //!
 //! Studio mode is state only: no command here starts a capture, a
-//! recording, a stream or the preview (the headless tests count them).
+//! recording, a stream or the preview (the headless tests count them);
+//! the Program view starts its own preview, whose captures are shared
+//! with the stage's.
 //! The bar's commands lock the studio service briefly and never wait on a
 //! port, so they run on the UI thread.
+
+pub(super) mod program_view;
+#[cfg(test)]
+mod program_view_tests;
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, App, Context, Div, FocusHandle, FontWeight, Render, Role, SharedString,
-    Stateful, Task, Toggled, Window,
+    div, prelude::*, App, Context, Div, Entity, FocusHandle, FontWeight, Render, Role,
+    SharedString, Stateful, Task, Toggled, Window,
 };
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
 use openrecord_domain::ids::SceneId;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas, StudioError};
 
+use self::program_view::ProgramView;
 use super::actions::{CANVAS, STUDIO_MODE, SWAP, TRANSITION};
 use super::transport::reachable;
 use crate::components::{button, segmented, toggle, ButtonKind, OnChange, SWITCH_RADIUS};
@@ -96,15 +106,25 @@ pub(super) struct StudioBar {
     /// Why the last command was refused, until the next one.
     error: Option<SharedString>,
     pub(super) focus: StudioFocus,
+    /// The Program view, with the shared studio only.
+    pub(super) program: Option<Entity<ProgramView>>,
     _watch: [Task<()>; 2],
 }
 
 impl StudioBar {
-    /// A bar over the scene service of [`UiServices`], with studio mode
-    /// off and both canvases on its active scene.
+    /// A bar over the scene service of [`UiServices`]: the shared studio
+    /// and its Program view when [`UiServices::studio`] has one over it,
+    /// otherwise a studio of its own with studio mode off and both
+    /// canvases on its active scene.
     pub(super) fn new(cx: &mut Context<'_, Self>) -> Self {
-        let scenes = Arc::clone(&cx.global::<UiServices>().scenes.service);
-        let service = Arc::new(StudioService::new(Arc::clone(&scenes)));
+        let services = cx.global::<UiServices>();
+        let scenes = Arc::clone(&services.scenes.service);
+        let shared = services.studio.shared(&scenes).cloned();
+        let program_preview = Arc::clone(&services.studio.program);
+        let program = shared
+            .is_some()
+            .then(|| cx.new(|_| ProgramView::new(program_preview)));
+        let service = shared.unwrap_or_else(|| Arc::new(StudioService::new(Arc::clone(&scenes))));
         let mut scene_changes = scenes.subscribe();
         let scenes_watch = cx.spawn(async move |this, cx| {
             while scene_changes.changed().await.is_some() {
@@ -116,20 +136,46 @@ impl StudioBar {
         let mut studio_changes = service.subscribe();
         let studio_watch = cx.spawn(async move |this, cx| {
             while studio_changes.changed().await.is_some() {
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                if this.update(cx, Self::studio_changed).is_err() {
                     break;
                 }
             }
         });
-        Self {
+        let bar = Self {
             followed: scenes.active(),
             service,
             scenes,
             target: CanvasTarget::Both,
             error: None,
             focus: StudioFocus::new(cx),
+            program,
             _watch: [scenes_watch, studio_watch],
+        };
+        bar.show_program(cx);
+        bar
+    }
+
+    /// The studio changed, here or through another holder of the shared
+    /// studio.
+    fn studio_changed(&mut self, cx: &mut Context<'_, Self>) {
+        self.show_program(cx);
+        cx.notify();
+    }
+
+    /// Show the Program view while studio mode is on; off, it stops.
+    fn show_program(&self, cx: &mut App) {
+        let on = self.service.is_enabled();
+        if let Some(program) = &self.program {
+            program.update(cx, |view, cx| view.set_on(on, cx));
         }
+    }
+
+    /// The Program view, while it is shown beside the Preview.
+    pub(super) fn program_shown(&self, cx: &App) -> Option<Entity<ProgramView>> {
+        self.program
+            .as_ref()
+            .filter(|program| program.read(cx).is_on())
+            .cloned()
     }
 
     /// The scene collection changed: drop references to removed scenes,
@@ -159,6 +205,7 @@ impl StudioBar {
         } else {
             self.service.enter();
         }
+        self.show_program(cx);
         cx.notify();
     }
 
