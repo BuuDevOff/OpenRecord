@@ -38,6 +38,12 @@ keep up; they are not a baseline, say nothing about an idle machine or
 a hardware encoder, and must not be compared with any other
 application.
 
+In `run-2/dual-canvas-rav1e.json`, each canvas's own
+`capture_frames_delivered` and `capture_frames_dropped` read 0: the
+shared capture session does not report counters to its readers. They
+are not measured there; the top-level `capture_frames_delivered` and
+`capture_frames_dropped`, read from the source itself, are the figures.
+
 What these runs do not contain: any hardware GPU or NVENC figure, the
 app with its window, real capture, real audio devices, and any OBS run.
 

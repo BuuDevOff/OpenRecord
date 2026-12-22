@@ -29,10 +29,13 @@ published, so that comparisons are reproducible and honest.
 
 ## Reference application
 
-- OBS Studio version: pinned by the owner at the first baseline run,
-  following [the OBS baseline protocol](#obs-baseline-protocol-adr-0281)
-  below, and written next to its results. None is pinned yet: no OBS
-  run has been made.
+- OBS Studio version: the latest stable release of the official
+  Windows installer on the day of the first baseline run, installed
+  with a fresh profile and scene collection, its exact version written
+  next to the results and kept for every later comparison until the
+  owner moves the baseline on purpose
+  ([protocol](#obs-baseline-protocol-adr-0281)). None is pinned yet: no
+  OBS run has been made.
 - Open Record version: pinned per release tag, or by commit for runs
   between releases.
 
@@ -75,10 +78,10 @@ ffmpeg -hide_banner -listen 1 -i rtmp://127.0.0.1:19352/live/bench -c copy -f nu
 ffmpeg -hide_banner -listen 1 -i rtmp://127.0.0.1:19353/live/bench -c copy -f null -
 ```
 
-OBS streams to one destination without plugins: S-07 (three
-destinations) and S-04 (a vertical canvas) need a plugin in OBS. The
-owner names it and its version with the results, or leaves those
-scenarios without an OBS figure.
+If the pinned OBS version cannot stream to three destinations at once
+(S-07) or draw a second, vertical canvas (S-04) by itself, the plugin
+used for it is named with its version beside the results, or those
+scenarios are left without an OBS figure.
 
 **Process counters, from outside both processes.** The same Windows
 performance counters for both, sampled once a second by `typeperf`
@@ -239,9 +242,8 @@ that the OS can run (`preview-warp` is Windows only).
 - On Windows each sample also keeps the busiest GPU engine of the
   process and of the machine (PDH `GPU Engine`, Task Manager's
   definition) and the process's dedicated video memory (DXGI), as
-  ADR-0015's monitor reads them; WARP draws on the CPU but Windows
-  counts its work as a GPU engine of the Basic Render Driver. They are
-  `null` on Linux and macOS.
+  ADR-0015's monitor reads them. The sample does not say which adapter
+  the busiest engine belongs to. They are `null` on Linux and macOS.
 - Frame times are exact and per frame, inside the measured window
   (`FrameTimes`, ADR-0281): for each stage, frames counted, frames a
   second, and p50/p95/p99, mean and maximum of how long each frame
@@ -426,9 +428,11 @@ What the figures show, and what they do not:
 - `dual-canvas-rav1e` opened its capture once (`capture_sessions_opened`
   1 in every trial); the source delivered 2,354 to 2,814 frames and
   dropped 0 to 2. Each canvas's own losses are its skipped slots.
-- `preview-warp`: Windows counts WARP's drawing as a GPU engine of the
-  process (busiest engine p50 27 %), and WARP holds no dedicated video
-  memory.
+- `preview-warp` is the only scenario whose process showed a busy GPU
+  engine (p50 27 %, p95 49 %) while no hardware GPU was asked for; that
+  this is WARP's drawing, counted by Windows, is an attribution, not
+  verified (the sample does not record the adapter). Its process held
+  no dedicated video memory.
 - The Live scenarios: every destination was live when the window
   started and none reconnected; each dropped 10 to 13 frames over the
   whole run (cause not determined). The three destinations of
@@ -443,7 +447,8 @@ What the figures show, and what they do not:
 - `audio-engine-8-tracks`: 2,051 to 2,054 blocks in about 20.5 s, 66 to
   85 of them late, 11 to 13 source underrun blocks and no tap overflow,
   with the mixer at normal priority (`NoRealtimeThreads`, not MMCSS) on
-  the saturated machine.
+  the saturated machine. Whether the underruns come from the engine or
+  from the harness's own feeder thread running late is not determined.
 
 ### Quality: PSNR and SSIM
 

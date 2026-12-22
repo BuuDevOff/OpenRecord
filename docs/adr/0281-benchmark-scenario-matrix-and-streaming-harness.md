@@ -77,11 +77,12 @@ dependency line for it.
    scenarios have no audio; with real devices the figures come from
    the app (the hardware protocol of `docs/benchmarks.md`).
 5. **The OBS baseline protocol** is written in `docs/benchmarks.md`: the
-   OBS version is pinned by the owner at the run and recorded with the
-   results, with the same machine, driver, source, canvas, codec,
-   encoder preset, rate control and bitrate, keyframe interval and
-   output, OBS's figures read from its log and from the same process
-   counters. No comparison is written before both runs exist.
+   OBS version is the latest stable release of the official installer
+   on the day of the first baseline run, with a fresh profile, recorded
+   with the results and kept until the owner moves the baseline; the
+   same machine, driver, source, canvas, codec, encoder preset, rate
+   control and bitrate, keyframe interval and output; OBS's figures
+   read from its log and from the same process counters. No comparison is written before both runs exist.
 
 ## Options considered
 
