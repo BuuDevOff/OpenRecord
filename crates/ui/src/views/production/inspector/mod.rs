@@ -21,6 +21,9 @@
 
 mod draw;
 mod model;
+mod status;
+#[cfg(test)]
+mod status_tests;
 #[cfg(test)]
 mod tests;
 
@@ -157,13 +160,15 @@ enum Stop {
     Invert(usize),
     Choose(usize),
     Clear(usize),
+    /// Reconnect a lost source (ADR-0197).
+    Reconnect,
 }
 
 impl Stop {
     /// The filter the stop belongs to, if any.
     const fn slot(self) -> Option<usize> {
         match self {
-            Self::Close | Self::Blend(_) | Self::Add(_) => None,
+            Self::Close | Self::Blend(_) | Self::Add(_) | Self::Reconnect => None,
             Self::Switch(slot)
             | Self::Up(slot)
             | Self::Down(slot)
@@ -220,7 +225,11 @@ pub struct SourceInspector {
     focused: Option<Stop>,
     /// The stop the focus moves to once this frame is drawn.
     moving_focus: Option<Stop>,
+    /// What the inspected source is doing, as last read (ADR-0197).
+    status: Option<status::Inspected>,
     _watch: Task<()>,
+    /// Reads the status again about once a second.
+    _status: Task<()>,
 }
 
 impl fmt::Debug for SourceInspector {
@@ -273,7 +282,12 @@ impl SourceInspector {
             first_card: 0,
             focused: None,
             moving_focus: None,
+            status: None,
             _watch: watch,
+            _status: crate::views::production::scenes::source_status::poll(
+                cx,
+                Self::refresh_status,
+            ),
         }
     }
 
@@ -295,6 +309,7 @@ impl SourceInspector {
         self.target = Some((scene, item));
         self.notice = None;
         self.sync(cx);
+        self.refresh_status(cx);
         let Some(shown) = &self.shown else {
             return;
         };
@@ -316,6 +331,7 @@ impl SourceInspector {
             self.stops.clear();
             self.tracks.clear();
             self.notice = None;
+            self.status = None;
             cx.emit(InspectorEvent::Closed);
             cx.notify();
         }

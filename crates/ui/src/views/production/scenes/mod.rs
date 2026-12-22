@@ -33,6 +33,9 @@ mod slideshow_settings;
 #[cfg(all(test, debug_assertions))]
 mod slideshow_settings_tests;
 mod source_settings;
+pub(super) mod source_status;
+#[cfg(test)]
+mod source_status_tests;
 mod source_tree;
 #[cfg(all(test, debug_assertions))]
 mod text_edit_tests;
@@ -190,7 +193,11 @@ pub struct ScenesRail {
     save_task: Option<Task<()>>,
     /// The pointer light on the scene list and on the sources.
     lights: [Entity<PanelLight>; 2],
+    /// What each source is doing, as last read (ADR-0197).
+    statuses: source_status::Statuses,
     _watch: Task<()>,
+    /// Reads the statuses again about once a second.
+    _statuses: Task<()>,
     /// Debug builds: a state to open with the first render.
     #[cfg(debug_assertions)]
     demo_start: Option<demo::Start>,
@@ -260,11 +267,14 @@ impl ScenesRail {
                 cx.new(|_| PanelLight::default()),
                 cx.new(|_| PanelLight::default()),
             ],
+            statuses: source_status::Statuses::default(),
             _watch: watch,
+            _statuses: source_status::poll(cx, Self::refresh_statuses),
             #[cfg(debug_assertions)]
             demo_start: demo.start,
         };
         rail.sync(cx);
+        rail.refresh_statuses(cx);
         rail
     }
 
@@ -1062,6 +1072,7 @@ impl ScenesRail {
             Command::RemoveCollection(index) => self.ask_remove_collection(index, cx),
             Command::ImportCollection => self.import_collection(cx),
             Command::ShowSafeAreas(show) => self.safe_areas = show,
+            Command::Reconnect(source) => self.reconnect_source(source, cx),
         }
         cx.notify();
     }

@@ -119,6 +119,8 @@ pub(super) enum Command {
     ImportCollection,
     /// Show the safe areas on the PC canvas, or hide them.
     ShowSafeAreas(bool),
+    /// Open a lost source again (ADR-0197).
+    Reconnect(SourceId),
 }
 
 /// How the Transform section places an item on the canvas (ADR-0029).
@@ -467,13 +469,15 @@ impl ScenesRail {
         match kind {
             MenuKind::Scene(scene) => scene_menu(&self.snapshot, scene),
             MenuKind::Item(item) => self.active_scene().map_or_default(|scene| {
-                item_menu(
+                let mut lines = self.status_lines(item);
+                lines.extend(item_menu(
                     &self.snapshot,
                     scene,
                     item,
                     self.selection.items(),
                     &self.captures,
-                )
+                ));
+                lines
             }),
             MenuKind::AddSource => self
                 .active

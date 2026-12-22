@@ -199,7 +199,7 @@ impl SourceInspector {
     /// `element` as the Tab stop `stop`: it tracks the stop's focus, is
     /// listed in the Tab order, and shows the ring while the keyboard
     /// moved the focus there.
-    fn reach(
+    pub(super) fn reach(
         &mut self,
         element: Stateful<Div>,
         stop: Stop,
@@ -897,6 +897,10 @@ impl Render for SourceInspector {
             }))
             .on_key_down(cx.listener(Self::on_key))
             .child(header);
+        // What the source is doing, under the heading (ADR-0197).
+        let status = self.status_line(&mut order, &palette, window, cx);
+        let status_rows = usize::from(status.is_some());
+        panel = panel.children(status);
         if shown.source {
             let full = shown.filters.len() >= openrecord_domain::scene::limits::MAX_FILTERS;
             panel = panel
@@ -906,8 +910,9 @@ impl Render for SourceInspector {
                     palette.text_muted,
                 ))
                 .child(self.add_row(full, &mut order, &palette, window, cx));
-            // Heading, blend mode, caption and Add buttons come first.
-            self.first_card = 4;
+            // Heading, status, blend mode, caption and Add buttons come
+            // first.
+            self.first_card = 4 + status_rows;
             if shown.filters.is_empty() {
                 panel = panel.child(caption("No filter yet.", palette.text_muted));
             }

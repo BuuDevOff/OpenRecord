@@ -216,7 +216,7 @@ impl ScenesRail {
             .id(("source-row", raw))
             .role(Role::TreeItem)
             .aria_label(row.name.clone())
-            .aria_description(row.caption.clone())
+            .aria_description(self.row_description(row))
             .aria_selected(row.selected)
             .aria_level(if in_group { 2 } else { 1 })
             .relative()
@@ -244,6 +244,7 @@ impl ScenesRail {
         }
         let mut base = base
             .child(text)
+            .children(self.status_badge(row, palette, window, cx))
             .child(Self::eye(row, palette, window, cx))
             .child(Self::lock(row, palette, window, cx))
             .on_click(cx.listener(move |rail, event: &ClickEvent, window, cx| {
