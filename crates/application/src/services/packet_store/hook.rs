@@ -25,12 +25,14 @@
 //! store holds a decodable start soon after it wakes. A new pipeline
 //! begins a new epoch too: its encoder is a new session.
 //!
-//! **Capture time.** The capture stamps each frame on the media clock and
-//! the encoder keeps that stamp as the packet's presentation time; the
-//! audio gate keeps the audio on the same clock. A video packet is
-//! stored at the later of its presentation and decoding times, an audio
-//! packet at its presentation time: never earlier than it was captured,
-//! so a delay measured from that time never lets it out early.
+//! **Capture time.** A packet is stored at the later of its own time (the
+//! presentation time, and for video the decoding time too) and the media
+//! clock's time when the fan-out hands it over. The capture stamps each
+//! frame on that clock before it is encoded, so the hand-over time is
+//! never earlier than the capture, even when a recording's pause moved
+//! the packet times back: a delay counted from the stored time never lets
+//! a packet out early. It may be later than the capture by the encoder's
+//! latency, which only lengthens the delay by as much.
 //!
 //! **Tracks.** The store keeps what a delayed stream sends: the video as
 //! track 0, then the stream's audio tracks in the stream's order, as a
@@ -49,7 +51,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use openrecord_media_core::Timestamp;
+use openrecord_media_core::{MediaClock, Timestamp};
 use thiserror::Error;
 
 use super::hand_off::{hand_off, HandOffSettings, Offer, StoreFeed};
@@ -323,10 +325,17 @@ impl StoreHook {
         }
     }
 
-    /// Offer `packet` of `track` in activation `session`. Never waits
-    /// longer than a copy into the hand-off's pool.
-    fn offer(&self, session: u64, track: TrackIndex, packet: &EncodedPacket, video: bool) {
-        let Some(capture) = capture_time(packet, video) else {
+    /// Offer `packet` of `track` in activation `session`, handed over at
+    /// `now`. Never waits longer than a copy into the hand-off's pool.
+    fn offer(
+        &self,
+        session: u64,
+        track: TrackIndex,
+        packet: &EncodedPacket,
+        video: bool,
+        now: Timestamp,
+    ) {
+        let Some(capture) = capture_time(packet, video, now) else {
             self.unstamped.fetch_add(1, Ordering::Relaxed);
             return;
         };
@@ -337,15 +346,16 @@ impl StoreHook {
     }
 }
 
-/// The capture time of `packet`: see the module documentation.
-fn capture_time(packet: &EncodedPacket, video: bool) -> Option<Timestamp> {
+/// The capture time of `packet` handed over at `now`: see the module
+/// documentation.
+fn capture_time(packet: &EncodedPacket, video: bool, now: Timestamp) -> Option<Timestamp> {
     let presented = packet.pts.as_nanos().ok()?;
     let at = if video {
         presented.max(packet.dts.as_nanos().ok()?)
     } else {
         presented
     };
-    Some(Timestamp::from_nanos(at))
+    Some(Timestamp::from_nanos(at.max(now.as_nanos().ok()?)))
 }
 
 /// One holder's claim on the store; dropping it lets go.
@@ -381,19 +391,22 @@ impl Drop for StoreHold {
 pub struct StoreTap {
     hook: Arc<StoreHook>,
     tracks: Vec<TrackConfig>,
+    /// The media clock the pipeline's capture stamps frames on.
+    clock: Arc<dyn MediaClock>,
     session: u64,
     /// An epoch began and no video packet said so yet.
     keyframe: bool,
 }
 
 impl StoreTap {
-    /// A tap of `hook` storing `tracks`: the video, then the stream's
-    /// audio tracks in the stream's order.
+    /// A tap of `hook` storing `tracks` (the video, then the stream's
+    /// audio tracks in the stream's order) of a pipeline on `clock`.
     #[must_use]
-    pub fn new(hook: Arc<StoreHook>, tracks: Vec<TrackConfig>) -> Self {
+    pub fn new(hook: Arc<StoreHook>, tracks: Vec<TrackConfig>, clock: Arc<dyn MediaClock>) -> Self {
         Self {
             hook,
             tracks,
+            clock,
             session: 0,
             keyframe: false,
         }
@@ -406,7 +419,7 @@ impl StoreTap {
         let Some(session) = self.sync() else {
             return false;
         };
-        self.hook.offer(session, 0, packet, true);
+        self.hook.offer(session, 0, packet, true, self.clock.now());
         std::mem::take(&mut self.keyframe)
     }
 
@@ -414,8 +427,9 @@ impl StoreTap {
     /// store is awake.
     pub fn offer_audio(&mut self, index: u8, packet: &EncodedPacket) {
         if let Some(session) = self.sync() {
+            let now = self.clock.now();
             self.hook
-                .offer(session, usize::from(index) + 1, packet, false);
+                .offer(session, usize::from(index) + 1, packet, false, now);
         }
     }
 

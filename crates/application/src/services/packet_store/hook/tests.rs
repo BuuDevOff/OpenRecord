@@ -5,6 +5,8 @@
 
 use std::time::Instant;
 
+use openrecord_media_core::ManualMediaClock;
+
 use super::fakes::{CountingMedia, CountingThreads};
 use super::*;
 use crate::services::packet_store::tests::{audio_track, frame, video_track};
@@ -42,8 +44,14 @@ impl Fixture {
     }
 }
 
+/// A tap on a clock at media time zero: packets are stored at their own
+/// times.
 fn tap(hook: &Arc<StoreHook>) -> StoreTap {
-    StoreTap::new(Arc::clone(hook), vec![video_track(), audio_track()])
+    StoreTap::new(
+        Arc::clone(hook),
+        vec![video_track(), audio_track()],
+        Arc::new(ManualMediaClock::new()),
+    )
 }
 
 fn audio(index: i64) -> EncodedPacket {
@@ -222,20 +230,45 @@ fn a_packet_whose_time_does_not_convert_is_counted_not_stored() {
 }
 
 #[test]
-fn capture_time_is_never_before_the_presentation_time() {
+fn capture_time_is_never_before_the_packet_time_nor_the_hand_over() {
+    let zero = Timestamp::from_nanos(0);
     let mut packet = frame(3, 10);
     // pts ahead of dts, as with B-frames.
-    let video = capture_time(&packet, true).expect("converts");
+    let video = capture_time(&packet, true, zero).expect("converts");
     assert_eq!(video, Timestamp::from_nanos(packet.pts.as_nanos().unwrap()));
     // dts ahead of pts would be a broken encoder: the later one wins.
     packet.dts = Timestamp::new(packet.pts.ticks + 900, 90_000);
-    let late = capture_time(&packet, true).expect("converts");
+    let late = capture_time(&packet, true, zero).expect("converts");
     assert_eq!(late, Timestamp::from_nanos(packet.dts.as_nanos().unwrap()));
     let sound = audio(48);
     assert_eq!(
-        capture_time(&sound, false),
+        capture_time(&sound, false, zero),
         Some(Timestamp::from_nanos(1_024_000_000))
     );
+    // A pause moved the packet's time back: the clock's time at the
+    // hand-over is later, and wins.
+    let now = Timestamp::from_nanos(9_000_000_000);
+    assert_eq!(capture_time(&packet, true, now), Some(now));
+    assert_eq!(capture_time(&sound, false, now), Some(now));
+}
+
+#[test]
+fn a_packet_behind_the_clock_is_stored_at_the_hand_over() {
+    let fixture = fixture();
+    let clock = Arc::new(ManualMediaClock::new());
+    let mut tap = StoreTap::new(
+        Arc::clone(&fixture.hook),
+        vec![video_track(), audio_track()],
+        Arc::clone(&clock) as Arc<dyn MediaClock>,
+    );
+    let _hold = fixture.hook.hold(Holder::Delay).expect("wakes");
+    // A recording paused for a minute: its packets are a minute behind.
+    clock.advance(Duration::from_secs(60));
+    tap.offer_video(&frame(0, 100));
+    wait_until("one packet", || stored(&fixture.hook) == 1);
+    let store = fixture.hook.store().expect("awake");
+    let keyframe = store.keyframe_from(0, None).expect("the keyframe");
+    assert_eq!(keyframe.capture, Timestamp::from_nanos(60_000_000_000));
 }
 
 #[test]

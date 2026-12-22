@@ -1295,7 +1295,11 @@ impl ProgramPipeline {
         if branches.closed {
             return false;
         }
-        branches.store = Some(StoreTap::new(Arc::clone(hook), tracks));
+        branches.store = Some(StoreTap::new(
+            Arc::clone(hook),
+            tracks,
+            Arc::clone(&self.clock),
+        ));
         true
     }
 
