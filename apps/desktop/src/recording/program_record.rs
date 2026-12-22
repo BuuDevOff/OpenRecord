@@ -155,9 +155,10 @@ pub struct ProgramRecorder {
     /// (ADR-0084). `None`: a full write ends the recording.
     valve: Option<SpaceValve>,
     /// Tests: the volume each recording's file and journal are written
-    /// on, around the files the launch created.
+    /// on, around the files the launch created, the later parts of a
+    /// split recording's included.
     #[cfg(test)]
-    volume: Option<super::launch::TestVolume>,
+    volume: Option<Arc<super::launch::TestVolume>>,
 }
 
 impl std::fmt::Debug for ProgramRecorder {
@@ -200,7 +201,7 @@ impl ProgramRecorder {
     #[cfg(test)]
     #[must_use]
     pub fn with_volume(mut self, volume: super::launch::TestVolume) -> Self {
-        self.volume = Some(volume);
+        self.volume = Some(Arc::new(volume));
         self
     }
 }
@@ -220,15 +221,9 @@ fn launch_failure(error: &OutputError) -> LaunchError {
 }
 
 /// Create part `path` of a split recording (ADR-0176) with its journal,
-/// for `PartFiles`, through `valve` when there is one: a taken name is
-/// `AlreadyExists`, so the next name is tried; a part whose journal
-/// cannot be made is removed again.
-fn create_part(
-    path: &Path,
-    session: u64,
-    container: Container,
-    valve: Option<&SpaceValve>,
-) -> io::Result<RecordingOutput> {
+/// for `PartFiles`: a taken name is `AlreadyExists`, so the next name is
+/// tried; a part whose journal cannot be made is removed again.
+fn create_part(path: &Path, session: u64, container: Container) -> io::Result<RecordingOutput> {
     if name_taken(path) {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
@@ -239,10 +234,7 @@ fn create_part(
             LaunchError::Failed(reason) => io::Error::other(reason),
         })?;
     created.keep();
-    Ok(match valve {
-        Some(valve) => valve.back(output),
-        None => output,
-    })
+    Ok(output)
 }
 
 /// Whether `path` ends in the extension of `container`, case aside.
@@ -380,8 +372,20 @@ impl ProgramRecorder {
              }| {
                 let parts_in = container.container();
                 let valve = self.valve.clone();
+                #[cfg(test)]
+                let volume = self.volume.clone();
                 let parts = PartFiles::new(path, move |part: &Path| {
-                    create_part(part, session, parts_in, valve.as_ref())
+                    let output = create_part(part, session, parts_in)?;
+                    #[cfg(test)]
+                    let output = match &volume {
+                        Some(volume) => volume(output),
+                        None => output,
+                    };
+                    // Through the space valve, as the first file.
+                    Ok(match &valve {
+                        Some(valve) => valve.back(output),
+                        None => output,
+                    })
                 })
                 .before_each(before_part);
                 RecordingSplit {

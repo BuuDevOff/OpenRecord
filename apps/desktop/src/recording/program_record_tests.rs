@@ -70,6 +70,7 @@ use crate::sound::NoSound;
 const SIZE: (u32, u32) = (160, 90);
 
 mod encoder_place;
+mod split_space;
 
 // ---------------------------------------------------------------------------
 // The picture: a moving pattern paced by the media clock
