@@ -11,6 +11,7 @@ use gpui::Context;
 
 use super::scene_list::plain_error;
 use super::{Pane, ScenesRail};
+use crate::locale::{current, fill, text, Key, Language};
 use crate::native::file_dialog::{pick_new_path, pick_path, OpenRequest, Picked};
 
 /// Name offered for an export.
@@ -25,14 +26,19 @@ impl ScenesRail {
             cx.notify();
             return;
         }
-        let picked = pick_path(OpenRequest::file("Import"), cx);
+        let picked = pick_path(
+            OpenRequest::file(text(Key::CollectionImportPrompt, current())),
+            cx,
+        );
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
                 Picked::Chosen(path) => path,
                 Picked::Cancelled => return,
                 Picked::Failed => {
-                    this.update(cx, |rail, cx| rail.dialog_failed("import", cx))
-                        .ok();
+                    this.update(cx, |rail, cx| {
+                        rail.dialog_failed(Key::ScenesImportNoDialog, cx);
+                    })
+                    .ok();
                     return;
                 }
             };
@@ -54,9 +60,10 @@ impl ScenesRail {
                 Err(error) => {
                     rail.notice = Some((
                         Pane::Scenes,
-                        format!(
-                            "Could not import scenes: {}.",
-                            plain_error(&error.to_string())
+                        fill(
+                            Key::ScenesImportFailed,
+                            current(),
+                            &[("reason", plain_error(&error.to_string()))],
                         )
                         .into(),
                     ));
@@ -85,8 +92,10 @@ impl ScenesRail {
                 Picked::Chosen(path) => path,
                 Picked::Cancelled => return,
                 Picked::Failed => {
-                    this.update(cx, |rail, cx| rail.dialog_failed("export", cx))
-                        .ok();
+                    this.update(cx, |rail, cx| {
+                        rail.dialog_failed(Key::ScenesExportNoDialog, cx);
+                    })
+                    .ok();
                     return;
                 }
             };
@@ -98,9 +107,10 @@ impl ScenesRail {
                 rail.notice = written.err().map(|error| {
                     (
                         Pane::Scenes,
-                        format!(
-                            "Could not export scenes: {}.",
-                            plain_error(&error.to_string())
+                        fill(
+                            Key::ScenesExportFailed,
+                            current(),
+                            &[("reason", plain_error(&error.to_string()))],
                         )
                         .into(),
                     )
@@ -115,15 +125,16 @@ impl ScenesRail {
     /// The system file dialog could not be shown (on Linux, a missing
     /// desktop portal, say). Its error is not repeated: it may hold a
     /// path.
-    fn dialog_failed(&mut self, verb: &str, cx: &mut Context<'_, Self>) {
-        self.notice = Some((Pane::Scenes, dialog_failure(verb).into()));
+    fn dialog_failed(&mut self, failure: Key, cx: &mut Context<'_, Self>) {
+        self.notice = Some((Pane::Scenes, dialog_failure(failure, current()).into()));
         cx.notify();
     }
 }
 
-/// What the rail says when the file dialog for `verb` could not be shown.
-fn dialog_failure(verb: &str) -> String {
-    format!("Could not {verb} scenes: the file dialog did not open.")
+/// What the rail says, in `language`, when a file dialog could not be
+/// shown: `failure` names which.
+fn dialog_failure(failure: Key, language: Language) -> &'static str {
+    text(failure, language)
 }
 
 #[cfg(test)]
@@ -142,8 +153,13 @@ mod tests {
     #[test]
     fn a_dialog_that_did_not_open_is_said_plainly() {
         assert_eq!(
-            dialog_failure("import"),
+            dialog_failure(Key::ScenesImportNoDialog, Language::English),
             "Could not import scenes: the file dialog did not open."
+        );
+        assert_eq!(
+            dialog_failure(Key::ScenesExportNoDialog, Language::French),
+            "Impossible d’exporter les scènes\u{a0}: la boîte de dialogue des fichiers ne s’est \
+             pas ouverte."
         );
     }
 }

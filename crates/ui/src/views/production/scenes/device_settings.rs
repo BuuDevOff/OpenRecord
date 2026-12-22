@@ -25,15 +25,19 @@ use openrecord_domain::source::{CaptureTarget, SourceKind, VideoModeChoice};
 use super::menus::{entry, first_available, hinted, Command, MenuLine};
 use super::source_settings::{target_lines, Targets, IN_USE, MOST_LISTED};
 use super::ScenesRail;
+use crate::locale::{current, fill, text, Key, Language};
 use crate::services::UiServices;
 
 /// What the device list says while listing, when it is empty, and when
-/// the chosen device is not in it.
-const CAPTIONS: [&str; 3] = [
-    "Looking for cameras and capture cards…",
-    "No camera or capture card found.",
-    "The chosen device is not connected.",
-];
+/// the chosen device is not in it, in `language`.
+fn captions(language: Language) -> [&'static str; 3] {
+    [
+        Key::DeviceLooking,
+        Key::DeviceNoneFound,
+        Key::DeviceChosenMissing,
+    ]
+    .map(|key| text(key, language))
+}
 
 /// The modes of the chosen device, as the rail knows them. Keys are the
 /// devices' capture keys.
@@ -63,20 +67,17 @@ impl DeviceModes {
     }
 }
 
-/// The line a failed listing or reading shows, without user content.
+/// The line a failed listing or reading shows, without user content, in
+/// the language of the moment.
 pub(super) fn error_text(error: &VideoDeviceError) -> String {
-    match error {
-        VideoDeviceError::Unsupported => {
-            "Cameras and capture cards are not supported on this system yet."
-        }
-        VideoDeviceError::NotFound => "The device is not connected.",
-        VideoDeviceError::AccessDenied => {
-            "Camera access is turned off in the system's privacy settings."
-        }
-        VideoDeviceError::Busy => "Another application is using the device.",
-        VideoDeviceError::Backend { .. } => "The device could not be read.",
-    }
-    .to_owned()
+    let key = match error {
+        VideoDeviceError::Unsupported => Key::DeviceUnsupported,
+        VideoDeviceError::NotFound => Key::DeviceNotConnected,
+        VideoDeviceError::AccessDenied => Key::DeviceAccessDenied,
+        VideoDeviceError::Busy => Key::DeviceBusy,
+        VideoDeviceError::Backend { .. } => Key::DeviceUnreadable,
+    };
+    text(key, current()).to_owned()
 }
 
 /// A listed device as the menu's capture target: its stable id as the
@@ -97,7 +98,7 @@ pub(super) fn device_lines(
     devices: &Targets,
     modes: &DeviceModes,
 ) -> Vec<MenuLine> {
-    let mut lines = target_lines(source, device, devices, CAPTIONS);
+    let mut lines = target_lines(source, device, devices, captions(current()));
     let Some(device) = device else {
         return lines;
     };
@@ -106,7 +107,7 @@ pub(super) fn device_lines(
     };
     // A device that is gone already has its caption.
     if list.iter().any(|listed| listed.key == device.key) {
-        lines.push(MenuLine::Section("Format"));
+        lines.push(MenuLine::Section(text(Key::DeviceFormat, current())));
         lines.extend(format_lines(source, &device.key, mode, modes));
     }
     lines
@@ -120,12 +121,17 @@ fn format_lines(
     mode: Option<VideoModeChoice>,
     modes: &DeviceModes,
 ) -> Vec<MenuLine> {
+    let language = current();
     let listed = match modes {
         DeviceModes::Listed { key: read, modes } if read == key => modes,
         DeviceModes::Failed { key: read, reason } if read == key => {
             return vec![MenuLine::Caption(reason.clone())];
         }
-        _ => return vec![MenuLine::Caption("Reading the device's formats…".into())],
+        _ => {
+            return vec![MenuLine::Caption(
+                text(Key::DeviceReadingFormats, language).into(),
+            )]
+        }
     };
     let chosen = mode.map(ModeChoice::from);
     let resolved = match resolve_mode(listed, chosen) {
@@ -135,7 +141,11 @@ fn format_lines(
     let choices = mode_choices(listed);
     let in_use = |choice: &ModeChoice| chosen.is_some_and(|wanted| wanted.same_as(*choice));
     let mut lines = vec![hinted(
-        entry("Automatic", &[], Command::VideoMode(source, None)),
+        entry(
+            text(Key::DeviceAutomatic, language),
+            &[],
+            Command::VideoMode(source, None),
+        ),
         chosen.is_none().then_some(IN_USE),
     )];
     lines.extend(
@@ -160,18 +170,25 @@ fn format_lines(
         .filter(|choice| !in_use(choice))
         .count();
     if hidden > 0 {
-        lines.push(MenuLine::Caption(format!("{hidden} more not listed.")));
+        lines.push(MenuLine::Caption(fill(
+            Key::DeviceMoreNotListed,
+            language,
+            &[("count", &hidden.to_string())],
+        )));
     }
     if !resolved.choice_offered {
         lines.push(MenuLine::Caption(
-            "The chosen format is not offered: the closest one is used.".into(),
+            text(Key::DeviceClosestFormat, language).into(),
         ));
     }
     let runs = resolved.mode();
-    lines.push(MenuLine::Caption(format!(
-        "Runs in {}, {}.",
-        ModeChoice::of(&runs).label(),
-        runs.format
+    lines.push(MenuLine::Caption(fill(
+        Key::DeviceRunsIn,
+        language,
+        &[
+            ("mode", &ModeChoice::of(&runs).label()),
+            ("format", &runs.format.to_string()),
+        ],
     )));
     lines
 }

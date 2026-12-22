@@ -15,11 +15,32 @@ use openrecord_domain::scene::{
 };
 use openrecord_domain::source::{Slides, SourceKind, SourceKindTag};
 
+use crate::locale::{current, fill, text, Key, Language};
 use crate::services::ScenePersistence;
 
 /// Shown for an item whose source or scene is missing. A valid collection
 /// has none; this only guards the display.
-const MISSING: &str = "Missing";
+const MISSING: Key = Key::ScenesMissing;
+
+/// The text of `key` in the language of the moment, owned.
+fn say(key: Key) -> String {
+    text(key, current()).to_owned()
+}
+
+/// The name of a kind of source, in the language of the moment.
+pub fn kind_label(tag: SourceKindTag) -> &'static str {
+    let key = match tag {
+        SourceKindTag::Display => Key::SourceKindDisplay,
+        SourceKindTag::Window => Key::SourceKindWindow,
+        SourceKindTag::VideoDevice => Key::SourceKindVideoDevice,
+        SourceKindTag::Image => Key::SourceKindImage,
+        SourceKindTag::Color => Key::SourceKindColor,
+        SourceKindTag::Text => Key::SourceKindText,
+        SourceKindTag::Slideshow => Key::SourceKindSlideshow,
+        SourceKindTag::VideoFile => Key::SourceKindVideoFile,
+    };
+    text(key, current())
+}
 
 /// One row of the scene list, in the user's order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,11 +227,11 @@ pub fn item_name(collection: &SceneCollection, item: &SceneItem) -> String {
     match &item.content {
         ItemContent::Source(id) => collection
             .source(*id)
-            .map_or_else(|| MISSING.to_owned(), |source| source.name.clone()),
+            .map_or_else(|| say(MISSING), |source| source.name.clone()),
         ItemContent::Scene(id) => collection
             .scene(*id)
-            .map_or_else(|| MISSING.to_owned(), |scene| scene.name.clone()),
-        ItemContent::Group(_) => "Group".to_owned(),
+            .map_or_else(|| say(MISSING), |scene| scene.name.clone()),
+        ItemContent::Group(_) => say(Key::ScenesGroup),
     }
 }
 
@@ -219,51 +240,65 @@ pub fn item_caption(collection: &SceneCollection, item: &SceneItem) -> String {
     match &item.content {
         ItemContent::Source(id) => collection
             .source(*id)
-            .map_or_else(|| MISSING.to_owned(), |source| source_caption(&source.kind)),
-        ItemContent::Scene(_) => "Nested scene".to_owned(),
+            .map_or_else(|| say(MISSING), |source| source_caption(&source.kind)),
+        ItemContent::Scene(_) => say(Key::ScenesNestedScene),
         ItemContent::Group(members) => match members.len() {
-            0 => "Group · empty".to_owned(),
-            1 => "Group · 1 item".to_owned(),
-            count => format!("Group · {count} items"),
+            0 => say(Key::ScenesGroupEmpty),
+            count => fill(
+                if count == 1 {
+                    Key::ScenesGroupOne
+                } else {
+                    Key::ScenesGroupMany
+                },
+                current(),
+                &[("count", &count.to_string())],
+            ),
         },
     }
 }
 
 /// `Display · not chosen`, `Color · 1920×1080`…
 pub fn source_caption(kind: &SourceKind) -> String {
-    let label = kind.tag().label();
+    let label = kind_label(kind.tag());
+    let not_chosen = || say(Key::ScenesNotChosen);
     let detail = match kind {
         SourceKind::Display { target, .. } | SourceKind::Window { target, .. } => target
             .as_ref()
-            .map_or_else(|| "not chosen".to_owned(), |target| target.label.clone()),
+            .map_or_else(not_chosen, |target| target.label.clone()),
         SourceKind::VideoDevice { device, .. } => device
             .as_ref()
-            .map_or_else(|| "not chosen".to_owned(), |device| device.label.clone()),
-        SourceKind::Image { file } => file.as_deref().map_or_else(
-            || "not chosen".to_owned(),
-            |file| file_name(file).to_owned(),
-        ),
+            .map_or_else(not_chosen, |device| device.label.clone()),
+        SourceKind::Image { file } => file
+            .as_deref()
+            .map_or_else(not_chosen, |file| file_name(file).to_owned()),
         SourceKind::Color { size, .. } => format!("{}×{}", size.width, size.height),
         SourceKind::Text { text, .. } => {
             let first = text.lines().next().unwrap_or_default().trim();
             if first.is_empty() {
-                "empty".to_owned()
+                say(Key::ScenesTextEmpty)
             } else {
                 first.to_owned()
             }
         }
         SourceKind::Slideshow(show) => match &show.slides {
             Slides::Files(files) => match files.len() {
-                0 => "not chosen".to_owned(),
-                1 => "1 image".to_owned(),
-                count => format!("{count} images"),
+                0 => not_chosen(),
+                count => fill(
+                    if count == 1 {
+                        Key::SlideshowOneImage
+                    } else {
+                        Key::SlideshowImages
+                    },
+                    current(),
+                    &[("count", &count.to_string())],
+                ),
             },
             Slides::Folder(folder) => file_name(folder).to_owned(),
         },
-        SourceKind::VideoFile(video) => video.file.as_deref().map_or_else(
-            || "not chosen".to_owned(),
-            |file| file_name(file).to_owned(),
-        ),
+        SourceKind::VideoFile(video) => video
+            .file
+            .as_deref()
+            .map_or_else(not_chosen, |file| file_name(file).to_owned()),
     };
     format!("{label} · {detail}")
 }
@@ -521,9 +556,9 @@ pub fn nest_choices(collection: &SceneCollection, host: SceneId) -> Vec<NestChoi
             name: scene.name.clone(),
             blocked: match collection.can_nest(host, scene.id) {
                 Ok(()) => None,
-                Err(SceneError::Cycle) => Some("Contains this scene"),
-                Err(SceneError::NestingTooDeep) => Some("Would nest too deep"),
-                Err(_) => Some("Cannot be placed here"),
+                Err(SceneError::Cycle) => Some(text(Key::ScenesContainsThis, current())),
+                Err(SceneError::NestingTooDeep) => Some(text(Key::ScenesTooDeep, current())),
+                Err(_) => Some(text(Key::ScenesCannotPlace, current())),
             },
         })
         .collect()
@@ -532,12 +567,16 @@ pub fn nest_choices(collection: &SceneCollection, host: SceneId) -> Vec<NestChoi
 /// The question asked before a scene is removed. `hosts` is the number of
 /// other scenes that place it.
 pub fn scene_removal_question(name: &str, hosts: usize) -> String {
-    let placed = match hosts {
-        0 => String::new(),
-        1 => " Also removed from 1 other scene.".to_owned(),
-        count => format!(" Also removed from {count} other scenes."),
+    let key = match hosts {
+        0 => Key::ScenesRemoveScene,
+        1 => Key::ScenesRemoveSceneHostedOne,
+        _ => Key::ScenesRemoveSceneHostedMany,
     };
-    format!("Remove “{name}”?{placed} You can undo.")
+    fill(
+        key,
+        current(),
+        &[("name", name), ("count", &hosts.to_string())],
+    )
 }
 
 /// The question asked before items are removed.
@@ -557,18 +596,34 @@ pub fn item_removal_question(
                 .count()
         })
         .sum();
-    let what = match found.as_slice() {
-        [one] => format!("“{}”", item_name(collection, one)),
-        many => format!("{} items", many.len()),
+    let language = current();
+    let (key, name) = match found.as_slice() {
+        [one] => (
+            match inside {
+                0 => Key::ScenesRemoveItem,
+                1 => Key::ScenesRemoveGroupOne,
+                _ => Key::ScenesRemoveGroupMany,
+            },
+            item_name(collection, one),
+        ),
+        _ => (
+            match inside {
+                0 => Key::ScenesRemoveItems,
+                1 => Key::ScenesRemoveItemsGroupedOne,
+                _ => Key::ScenesRemoveItemsGroupedMany,
+            },
+            String::new(),
+        ),
     };
-    let with = match (found.len(), inside) {
-        (_, 0) => String::new(),
-        (1, 1) => " and the item in it".to_owned(),
-        (1, count) => format!(" and the {count} items in it"),
-        (_, 1) => " and 1 grouped item".to_owned(),
-        (_, count) => format!(" and {count} grouped items"),
-    };
-    format!("Remove {what}{with}? Sources used nowhere else go too. You can undo.")
+    fill(
+        key,
+        language,
+        &[
+            ("name", &name),
+            ("count", &found.len().to_string()),
+            ("inside", &inside.to_string()),
+        ],
+    )
 }
 
 /// Whether the rail schedules a save after the service reported a
@@ -580,27 +635,36 @@ pub fn save_due(changed: bool, persistence: ScenePersistence, save: &SaveState) 
     changed && persistence == ScenePersistence::Saved && *save != SaveState::Saved
 }
 
-/// A refused edit, as the rail says it. Scene errors never carry user
-/// content, so the fallback can repeat them.
+/// A refused edit, as the rail says it in the language of the moment.
 pub fn describe(error: &SceneError) -> String {
+    describe_in(error, current())
+}
+
+/// A refused edit, as the rail says it in `language`. Scene errors never
+/// carry user content, so the fallback can repeat them, in the domain's
+/// words.
+pub fn describe_in(error: &SceneError, language: Language) -> String {
+    let say = |key| text(key, language).to_owned();
     match error {
-        SceneError::DuplicateSceneName => "Another scene has this name.".to_owned(),
-        SceneError::InvalidName(NameProblem::Empty) => "Enter a name.".to_owned(),
-        SceneError::InvalidName(NameProblem::TooLong) => {
-            format!("Use at most {MAX_NAME_CHARS} characters.")
-        }
+        SceneError::DuplicateSceneName => say(Key::ScenesNameTaken),
+        SceneError::InvalidName(NameProblem::Empty) => say(Key::ScenesNameEmpty),
+        SceneError::InvalidName(NameProblem::TooLong) => fill(
+            Key::ScenesNameTooLong,
+            language,
+            &[("max", &MAX_NAME_CHARS.to_string())],
+        ),
         SceneError::InvalidName(NameProblem::ControlCharacter | NameProblem::Untrimmed) => {
-            "Remove control characters.".to_owned()
+            say(Key::ScenesNameControl)
         }
-        SceneError::Cycle => "A scene cannot contain itself.".to_owned(),
-        SceneError::NestingTooDeep => {
-            format!("Scenes nest at most {MAX_NESTING_DEPTH} deep.")
-        }
-        SceneError::GroupInGroup => "Groups cannot go in groups.".to_owned(),
-        SceneError::GroupNotUniform => {
-            "Items cannot move in or out of an unevenly stretched group.".to_owned()
-        }
-        SceneError::Locked => "The item is locked.".to_owned(),
+        SceneError::Cycle => say(Key::ScenesCycle),
+        SceneError::NestingTooDeep => fill(
+            Key::ScenesNestTooDeep,
+            language,
+            &[("max", &MAX_NESTING_DEPTH.to_string())],
+        ),
+        SceneError::GroupInGroup => say(Key::ScenesGroupInGroup),
+        SceneError::GroupNotUniform => say(Key::ScenesGroupNotUniform),
+        SceneError::Locked => say(Key::ScenesLocked),
         other => {
             let text = other.to_string();
             let mut chars = text.chars();

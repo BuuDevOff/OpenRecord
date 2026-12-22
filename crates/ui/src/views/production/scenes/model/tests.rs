@@ -595,3 +595,49 @@ fn a_change_after_a_failed_save_schedules_another_save() {
     service.flush().unwrap();
     assert!(!save_due(true, Saved, &service.save_state()));
 }
+
+#[test]
+fn captions_questions_and_refusals_speak_french() {
+    let app = gpui::TestAppContext::single();
+    let speak = |language| {
+        app.update(|cx| {
+            crate::locale::choose(crate::locale::LanguageChoice::Fixed(language), cx);
+        });
+    };
+    let (service, main, items) = scene_with(&["Logo", "Titre"]);
+    let snapshot = service.snapshot();
+    let scene = scene_of(&service, main);
+    speak(Language::French);
+    let caption = source_caption(&SourceKindTag::Display.default_kind());
+    let slides = source_caption(&SourceKindTag::Slideshow.default_kind());
+    let scene_question = scene_removal_question("Intro", 2);
+    let one = item_removal_question(&snapshot, &scene, &items[..1]);
+    let both = item_removal_question(&snapshot, &scene, &items);
+    let refusal = describe(&SceneError::InvalidName(NameProblem::Empty));
+    speak(Language::English);
+    assert_eq!(caption, "Écran · non choisi");
+    assert_eq!(slides, "Diaporama · non choisi");
+    assert_eq!(
+        scene_question,
+        "Supprimer «\u{a0}Intro\u{a0}»\u{a0}? Elle sera aussi retirée de 2\u{a0}autres scènes. \
+         Vous pourrez annuler."
+    );
+    assert!(
+        one.starts_with("Supprimer «\u{a0}Logo\u{a0}»\u{a0}? Les sources"),
+        "{one}"
+    );
+    assert!(
+        both.starts_with("Supprimer 2\u{a0}éléments\u{a0}? "),
+        "{both}"
+    );
+    assert_eq!(refusal, "Saisissez un nom.");
+    assert_eq!(
+        describe_in(&SceneError::Cycle, Language::French),
+        "Une scène ne peut pas se contenir elle-même."
+    );
+    assert_eq!(
+        describe(&SceneError::Cycle),
+        "A scene cannot contain itself.",
+        "the thread speaks English again"
+    );
+}

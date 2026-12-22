@@ -28,10 +28,11 @@ use openrecord_application::ports::scenes::{CollectionKey, CollectionSummary};
 use openrecord_application::services::scene::{CollectionError, SceneCollections};
 
 use super::menus::{entry_unless, hinted, Command, MenuKind, MenuLine};
-use super::model::describe;
-use super::scene_list::{count_label, plain_error};
+use super::model::describe_in;
+use super::scene_list::plain_error;
 use super::{Pane, Removal, RenameTarget, ScenesRail};
 use crate::components::{chevron, focus_ring, ghost_button, FieldState};
+use crate::locale::{current, fill, text, Key, Language};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
@@ -41,7 +42,7 @@ const CHEVRON: f32 = 12.0;
 /// Border of the collection button, for its focus ring.
 const BUTTON_BORDER: f32 = 1.0;
 /// Why every entry waits while a collection intent runs.
-const BUSY: &str = "Wait for the last change to finish";
+const BUSY: Key = Key::CollectionBusy;
 
 /// What the rail knows of the user's collections.
 pub(super) struct CollectionMenu {
@@ -81,25 +82,30 @@ impl CollectionMenu {
     }
 }
 
-/// A refused collection intent, as the rail says it. Library errors never
-/// carry a path or a name (ADR-0129).
-pub(super) fn describe_collection(error: &CollectionError) -> String {
+/// A refused collection intent, as the rail says it in `language`.
+/// Library errors never carry a path or a name (ADR-0129).
+pub(super) fn describe_collection(error: &CollectionError, language: Language) -> String {
     match error {
-        CollectionError::Scene(error) => describe(error),
-        CollectionError::NameTaken => "Another collection has this name.".to_owned(),
-        CollectionError::DeleteOpen => {
-            "Open another collection before removing this one.".to_owned()
-        }
-        CollectionError::Unknown => {
-            "That collection is gone. The list is up to date now.".to_owned()
-        }
-        CollectionError::Library(error) => {
-            format!(
-                "The collections could not be changed: {}.",
-                plain_error(&error.to_string())
-            )
-        }
+        CollectionError::Scene(error) => describe_in(error, language),
+        CollectionError::NameTaken => text(Key::CollectionNameTaken, language).to_owned(),
+        CollectionError::DeleteOpen => text(Key::CollectionDeleteOpen, language).to_owned(),
+        CollectionError::Unknown => text(Key::CollectionUnknown, language).to_owned(),
+        CollectionError::Library(error) => fill(
+            Key::CollectionNotChanged,
+            language,
+            &[("reason", plain_error(&error.to_string()))],
+        ),
     }
+}
+
+/// `key`'s sentence in `language` followed by why: "Collection not
+/// opened. Another collection has this name."
+fn failed(key: Key, error: &CollectionError, language: Language) -> String {
+    fill(
+        key,
+        language,
+        &[("reason", &describe_collection(error, language))],
+    )
 }
 
 /// The collection menu's lines.
@@ -117,11 +123,15 @@ pub(super) fn collection_menu(
     export: Option<String>,
     busy: bool,
 ) -> Vec<MenuLine> {
-    let wait = || busy.then(|| BUSY.to_owned());
-    let mut lines = vec![MenuLine::Section("Collections")];
+    let language = current();
+    let say = |key| text(key, language);
+    let wait = || busy.then(|| say(BUSY).to_owned());
+    let mut lines = vec![MenuLine::Section(say(Key::CollectionSection))];
     if listed.is_empty() {
-        lines.push(MenuLine::Caption(format!(
-            "{open_name} (listing the others…)"
+        lines.push(MenuLine::Caption(fill(
+            Key::CollectionListingOthers,
+            language,
+            &[("name", open_name)],
         )));
     }
     for (index, summary) in listed.iter().enumerate() {
@@ -132,7 +142,10 @@ pub(super) fn collection_menu(
         // The open collection shows its name as it is now, saved or not.
         let label = if is_open { open_name } else { name };
         let line = entry_unless(label, &[], Command::SwitchCollection(index), wait());
-        lines.push(hinted(line, is_open.then_some("Open")));
+        lines.push(hinted(
+            line,
+            is_open.then_some(say(Key::CollectionOpenHint)),
+        ));
     }
     let open_index = listed.iter().position(|summary| Some(&summary.key) == open);
     let others = listed
@@ -141,43 +154,43 @@ pub(super) fn collection_menu(
         .count();
     lines.push(MenuLine::Separator);
     lines.push(entry_unless(
-        "New collection",
+        say(Key::CollectionNew),
         &[],
         Command::NewCollection,
         wait(),
     ));
     lines.push(entry_unless(
-        "Duplicate collection",
+        say(Key::CollectionDuplicate),
         &[],
         Command::DuplicateCollection,
         wait(),
     ));
     lines.push(entry_unless(
-        "Rename collection…",
+        say(Key::CollectionRename),
         &[],
         Command::RenameCollection,
         wait(),
     ));
     let remove_blocked = wait().or_else(|| match open_index {
-        None => Some("Listing the collections".to_owned()),
-        Some(_) if others == 0 => Some("Add another collection first".to_owned()),
+        None => Some(say(Key::CollectionListing).to_owned()),
+        Some(_) if others == 0 => Some(say(Key::CollectionAddAnother).to_owned()),
         Some(_) => None,
     });
     lines.push(entry_unless(
-        "Remove collection…",
+        say(Key::CollectionRemove),
         &[],
         Command::RemoveCollection(open_index.unwrap_or(usize::MAX)),
         remove_blocked,
     ));
     lines.push(MenuLine::Separator);
     lines.push(entry_unless(
-        "Import collection…",
+        say(Key::CollectionImport),
         &[],
         Command::ImportCollection,
         wait().or_else(|| files.clone()),
     ));
     lines.push(entry_unless(
-        "Export collection…",
+        say(Key::CollectionExport),
         &[],
         Command::Export,
         files.or(export),
@@ -190,10 +203,14 @@ pub(super) fn collection_menu(
         .collect();
     if !unreadable.is_empty() {
         lines.push(MenuLine::Separator);
-        lines.push(MenuLine::Section("Cannot be opened"));
+        lines.push(MenuLine::Section(say(Key::CollectionUnreadable)));
         for (number, index) in unreadable.into_iter().enumerate() {
             lines.push(entry_unless(
-                format!("Remove unreadable collection {}…", number + 1),
+                fill(
+                    Key::CollectionRemoveUnreadable,
+                    language,
+                    &[("number", &(number + 1).to_string())],
+                ),
                 &[],
                 Command::RemoveCollection(index),
                 wait(),
@@ -212,16 +229,25 @@ pub(super) fn collection_removal_question(
     scenes: usize,
     next: Option<&str>,
 ) -> String {
+    let language = current();
     let Some(name) = summary.name.as_deref() else {
-        return "Remove this collection? It cannot be opened, and leaves the list. Its file is kept aside."
-            .to_owned();
+        return text(Key::CollectionRemoveUnreadableQuestion, language).to_owned();
     };
-    let held = count_label(scenes, "scene", "scenes");
     match (open, next) {
-        (true, Some(next)) => format!(
-            "Remove the collection “{name}” and its {held}? “{next}” opens in its place. Its file is kept aside."
+        (true, Some(next)) => fill(
+            if scenes == 1 {
+                Key::CollectionRemoveOpenQuestionOne
+            } else {
+                Key::CollectionRemoveOpenQuestionMany
+            },
+            language,
+            &[
+                ("name", name),
+                ("count", &scenes.to_string()),
+                ("next", next),
+            ],
         ),
-        _ => format!("Remove the collection “{name}”? Its file is kept aside."),
+        _ => fill(Key::CollectionRemoveQuestion, language, &[("name", name)]),
     }
 }
 
@@ -273,9 +299,10 @@ impl ScenesRail {
                     Err(error) => {
                         rail.notice = Some((
                             Pane::Scenes,
-                            format!(
-                                "The collections could not be listed: {}.",
-                                plain_error(&error.to_string())
+                            fill(
+                                Key::CollectionNotListed,
+                                current(),
+                                &[("reason", plain_error(&error.to_string()))],
                             )
                             .into(),
                         ));
@@ -305,7 +332,7 @@ impl ScenesRail {
             .snapshot
             .scenes()
             .is_empty()
-            .then(|| "No scenes to export".to_owned());
+            .then(|| text(Key::CollectionNoScenes, current()).to_owned());
         collection_menu(
             &self.collection.listed,
             self.collection.open.as_ref(),
@@ -374,11 +401,12 @@ impl ScenesRail {
         if self.collection.open.as_ref() == Some(&key) {
             return;
         }
+        let language = current();
         self.run_collection(
             move |library| {
-                library.switch(&key).map_err(|error| {
-                    format!("Collection not opened. {}", describe_collection(&error))
-                })
+                library
+                    .switch(&key)
+                    .map_err(|error| failed(Key::CollectionNotOpened, &error, language))
             },
             |_, (), _| {},
             cx,
@@ -387,17 +415,15 @@ impl ScenesRail {
 
     /// Make an empty collection, open it and ask for its name.
     pub(super) fn new_collection(&mut self, cx: &mut Context<'_, Self>) {
+        let language = current();
         self.run_collection(
-            |library| {
+            move |library| {
                 let key = library
                     .create(None)
-                    .map_err(|error| describe_collection(&error))?;
-                library.switch(&key).map_err(|error| {
-                    format!(
-                        "Collection made but not opened. {}",
-                        describe_collection(&error)
-                    )
-                })
+                    .map_err(|error| describe_collection(&error, language))?;
+                library
+                    .switch(&key)
+                    .map_err(|error| failed(Key::CollectionMadeNotOpened, &error, language))
             },
             |rail, (), cx| {
                 rail.collection.rename_next = true;
@@ -409,14 +435,15 @@ impl ScenesRail {
 
     /// Copy the open collection as it is now, and open the copy.
     pub(super) fn duplicate_collection(&mut self, cx: &mut Context<'_, Self>) {
+        let language = current();
         self.run_collection(
-            |library| {
+            move |library| {
                 let key = library
                     .duplicate(None)
-                    .map_err(|error| describe_collection(&error))?;
-                library.switch(&key).map_err(|error| {
-                    format!("Copy made but not opened. {}", describe_collection(&error))
-                })
+                    .map_err(|error| describe_collection(&error, language))?;
+                library
+                    .switch(&key)
+                    .map_err(|error| failed(Key::CollectionCopyNotOpened, &error, language))
             },
             |_, (), _| {},
             cx,
@@ -471,11 +498,11 @@ impl ScenesRail {
             .map(|summary| summary.key.clone())
             .collect();
         self.pending_focus = Some(self.collection.focus.clone());
+        let language = current();
         self.run_collection(
             move |library| {
-                let failed = |error: CollectionError| {
-                    format!("Collection not removed. {}", describe_collection(&error))
-                };
+                let failed =
+                    |error: CollectionError| failed(Key::CollectionNotRemoved, &error, language);
                 if library.open_key() == key {
                     let mut last = CollectionError::DeleteOpen;
                     let mut left = false;
@@ -509,7 +536,11 @@ impl ScenesRail {
             cx.notify();
             return;
         }
-        let picked = pick_path(OpenRequest::file("Import"), cx);
+        let picked = pick_path(
+            OpenRequest::file(text(Key::CollectionImportPrompt, current())),
+            cx,
+        );
+        let language = current();
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
                 Picked::Chosen(path) => path,
@@ -519,7 +550,7 @@ impl ScenesRail {
                     this.update(cx, |rail, cx| {
                         rail.notice = Some((
                             Pane::Scenes,
-                            "Could not import the collection: the file dialog did not open.".into(),
+                            text(Key::CollectionImportNoDialog, language).into(),
                         ));
                         cx.notify();
                     })
@@ -531,19 +562,17 @@ impl ScenesRail {
                 rail.run_collection(
                     move |library| {
                         let document = files.read(&path).map_err(|error| {
-                            format!(
-                                "Could not import the collection: {}.",
-                                plain_error(&error.to_string())
+                            fill(
+                                Key::CollectionImportFailed,
+                                language,
+                                &[("reason", plain_error(&error.to_string()))],
                             )
                         })?;
                         let key = library.add(document).map_err(|error| {
-                            format!("Collection not imported. {}", describe_collection(&error))
+                            failed(Key::CollectionNotImported, &error, language)
                         })?;
                         library.switch(&key).map_err(|error| {
-                            format!(
-                                "Collection imported but not opened. {}",
-                                describe_collection(&error)
-                            )
+                            failed(Key::CollectionImportedNotOpened, &error, language)
                         })
                     },
                     |_, (), _| {},
@@ -616,7 +645,7 @@ impl ScenesRail {
                         rail.refresh_collections(cx);
                     }
                     Err(error) if from_key && still_open => {
-                        let message: SharedString = describe_collection(&error).into();
+                        let message: SharedString = describe_collection(&error, current()).into();
                         if let Some(rename) = rail.rename.as_mut() {
                             rename.error = Some(message);
                             rename
@@ -627,7 +656,7 @@ impl ScenesRail {
                     Err(error) => {
                         rail.notice = Some((
                             Pane::Scenes,
-                            format!("Name not changed. {}", describe_collection(&error)).into(),
+                            failed(Key::CollectionNameNotChanged, &error, current()).into(),
                         ));
                     }
                 }
@@ -672,7 +701,11 @@ impl ScenesRail {
             .min_w(px(0.0))
             .track_focus(&self.collection.focus)
             .role(Role::Button)
-            .aria_label(SharedString::from(format!("Scene collection: {name}")))
+            .aria_label(SharedString::from(fill(
+                Key::CollectionButtonName,
+                current(),
+                &[("name", &name)],
+            )))
             .aria_expanded(open)
             .on_click(cx.listener(move |rail, event: &ClickEvent, _, cx| {
                 rail.refresh_collections(cx);
@@ -766,7 +799,7 @@ mod tests {
             if label == "Export collection…" {
                 assert_eq!(reason, "Not in this build");
             } else {
-                assert_eq!(reason, BUSY, "{label}");
+                assert_eq!(reason, text(BUSY, Language::English), "{label}");
             }
         }
         // Before the first listing, the open collection is named.
@@ -785,5 +818,42 @@ mod tests {
             collection_removal_question(&summary("b", None), false, 0, None),
             "Remove this collection? It cannot be opened, and leaves the list. Its file is kept aside."
         );
+    }
+
+    #[test]
+    fn the_menu_and_the_questions_speak_french() {
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            crate::locale::choose(crate::locale::LanguageChoice::Fixed(Language::French), cx);
+        });
+        let listed = [summary("a", Some("Talk-show")), summary("b", None)];
+        let open = CollectionKey::new("a");
+        let lines = collection_menu(&listed, Some(&open), "Talk-show", None, None, true);
+        assert!(matches!(lines[0], MenuLine::Section("Collections")));
+        let labels = entries(&lines);
+        assert_eq!(
+            labels[0],
+            (
+                "Talk-show".to_owned(),
+                Some("Attendez la fin de la dernière modification".to_owned()),
+                Some("Ouverte")
+            )
+        );
+        assert!(labels
+            .iter()
+            .any(|(label, _, _)| label == "Supprimer la collection illisible 1…"));
+        assert_eq!(
+            collection_removal_question(&listed[0], true, 1, Some("Jeu")),
+            "Supprimer la collection «\u{a0}Talk-show\u{a0}» et sa scène\u{a0}? «\u{a0}Jeu\u{a0}» \
+             s’ouvre à sa place. Son fichier est mis de côté."
+        );
+        assert_eq!(
+            describe_collection(&CollectionError::NameTaken, Language::French),
+            "Une autre collection porte ce nom."
+        );
+        // Leave the thread in English for whatever runs on it next.
+        app.update(|cx| {
+            crate::locale::choose(crate::locale::LanguageChoice::Fixed(Language::English), cx);
+        });
     }
 }

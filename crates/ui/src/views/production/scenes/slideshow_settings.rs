@@ -15,6 +15,7 @@ use openrecord_domain::source::{
 
 use super::menus::{entry, hinted, Command, MenuLine};
 use super::{Pane, ScenesRail};
+use crate::locale::{current, fill, text, Key};
 use crate::native::file_dialog::{pick_paths, OpenRequest, Picked};
 
 /// Durations the Duration entry steps through, in milliseconds.
@@ -36,26 +37,42 @@ pub(super) enum SlideshowEdit {
     Shuffle(bool),
 }
 
-/// The settings lines of the slideshow `source`.
+/// The settings lines of the slideshow `source`, in the language of the
+/// moment.
 pub(super) fn slideshow_lines(source: SourceId, show: &Slideshow) -> Vec<MenuLine> {
+    let language = current();
+    let say = |key| text(key, language);
     let command = |edit| Command::Slideshow(source, edit);
     let mut lines = Vec::new();
     lines.push(MenuLine::Caption(match &show.slides {
-        Slides::Files(files) if files.is_empty() => "No image chosen.".to_owned(),
-        Slides::Files(files) if files.len() == 1 => "1 image".to_owned(),
-        Slides::Files(files) => format!("{} images", files.len()),
+        Slides::Files(files) if files.is_empty() => say(Key::SlideshowNoImage).to_owned(),
+        Slides::Files(files) => fill(
+            if files.len() == 1 {
+                Key::SlideshowOneImage
+            } else {
+                Key::SlideshowImages
+            },
+            language,
+            &[("count", &files.len().to_string())],
+        ),
         Slides::Folder(folder) => Path::new(folder).file_name().map_or_else(
-            || "A folder".to_owned(),
-            |name| format!("Folder: {}", name.to_string_lossy()),
+            || say(Key::SlideshowAFolder).to_owned(),
+            |name| {
+                fill(
+                    Key::SlideshowFolder,
+                    language,
+                    &[("name", &name.to_string_lossy())],
+                )
+            },
         ),
     }));
     lines.push(entry(
-        "Choose images…",
+        say(Key::SlideshowChooseImages),
         &[],
         Command::ChooseSlides(source, false),
     ));
     lines.push(entry(
-        "Choose folder…",
+        say(Key::SlideshowChooseFolder),
         &[],
         Command::ChooseSlides(source, true),
     ));
@@ -80,37 +97,45 @@ pub(super) fn slideshow_lines(source: SourceId, show: &Slideshow) -> Vec<MenuLin
     lines.extend([
         hinted(
             entry(
-                "Duration",
+                say(Key::SlideshowDuration),
                 &[],
                 command(SlideshowEdit::Duration(next_duration)),
             ),
-            Some(duration.map_or("Other", |at| SLIDE_DURATIONS[at].0)),
+            Some(duration.map_or(say(Key::SlideshowOther), |at| SLIDE_DURATIONS[at].0)),
         ),
         hinted(
             entry(
-                "Transition",
+                say(Key::SlideshowTransition),
                 &[],
                 command(SlideshowEdit::Transition(next_transition)),
             ),
-            Some(match show.transition {
-                SlideTransition::Cut => "Cut",
-                SlideTransition::Fade { .. } => "Fade",
-            }),
-        ),
-        hinted(
-            entry("At the end", &[], command(SlideshowEdit::End(next_end))),
-            Some(match show.end {
-                SlideshowEnd::Loop => "Loop",
-                SlideshowEnd::Stop => "Stop",
-            }),
+            Some(say(match show.transition {
+                SlideTransition::Cut => Key::SlideshowCut,
+                SlideTransition::Fade { .. } => Key::SlideshowFade,
+            })),
         ),
         hinted(
             entry(
-                "Shuffle",
+                say(Key::SlideshowAtTheEnd),
+                &[],
+                command(SlideshowEdit::End(next_end)),
+            ),
+            Some(say(match show.end {
+                SlideshowEnd::Loop => Key::SlideshowLoop,
+                SlideshowEnd::Stop => Key::SlideshowStop,
+            })),
+        ),
+        hinted(
+            entry(
+                say(Key::SlideshowShuffle),
                 &[],
                 command(SlideshowEdit::Shuffle(!show.shuffle)),
             ),
-            Some(if show.shuffle { "On" } else { "Off" }),
+            Some(say(if show.shuffle {
+                Key::SlideshowOn
+            } else {
+                Key::SlideshowOff
+            })),
         ),
     ]);
     lines
@@ -153,9 +178,12 @@ pub(super) fn chosen_slides(paths: Vec<PathBuf>, folder: bool) -> Result<Option<
     if paths.is_empty() {
         return Ok(None);
     }
+    let language = current();
     if paths.len() > MAX_SLIDES {
-        return Err(format!(
-            "A slideshow shows at most {MAX_SLIDES} images: choose fewer, or their folder."
+        return Err(fill(
+            Key::SlideshowTooMany,
+            language,
+            &[("max", &MAX_SLIDES.to_string())],
         ));
     }
     let mut texts = Vec::with_capacity(paths.len());
@@ -163,7 +191,7 @@ pub(super) fn chosen_slides(paths: Vec<PathBuf>, folder: bool) -> Result<Option<
         let text = path
             .into_os_string()
             .into_string()
-            .map_err(|_| "This file's path cannot be used.".to_owned())?;
+            .map_err(|_| text(Key::SlideshowBadPath, language).to_owned())?;
         texts.push(text);
     }
     Ok(Some(if folder {
@@ -201,9 +229,9 @@ impl ScenesRail {
     ) {
         self.pane = Pane::Sources;
         let request = if folder {
-            OpenRequest::folder("Choose")
+            OpenRequest::folder(text(Key::SlideshowChoosePrompt, current()))
         } else {
-            OpenRequest::files("Choose")
+            OpenRequest::files(text(Key::SlideshowChoosePrompt, current()))
         };
         let picked = pick_paths(request, cx);
         cx.spawn(async move |this, cx| {
@@ -212,8 +240,10 @@ impl ScenesRail {
                 Picked::Cancelled => return,
                 Picked::Failed => {
                     this.update(cx, |rail, cx| {
-                        rail.notice =
-                            Some((Pane::Sources, "The system file dialog did not open.".into()));
+                        rail.notice = Some((
+                            Pane::Sources,
+                            text(Key::SlideshowNoDialog, current()).into(),
+                        ));
                         cx.notify();
                     })
                     .ok();
@@ -439,5 +469,33 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn the_settings_speak_french() {
+        let app = gpui::TestAppContext::single();
+        let speak = |language| {
+            app.update(|cx| {
+                crate::locale::choose(crate::locale::LanguageChoice::Fixed(language), cx);
+            });
+        };
+        speak(crate::locale::Language::French);
+        let lines = slideshow_lines(SourceId::from_raw(7), &show());
+        let french = labels(&lines);
+        let too_many = chosen_slides(vec![PathBuf::from("a"); MAX_SLIDES + 1], false);
+        speak(crate::locale::Language::English);
+        assert_eq!(
+            french,
+            [
+                "(Aucune image choisie.)",
+                "Choisir des images…",
+                "Choisir un dossier…",
+                "Durée [5 s]",
+                "Transition [Fondu]",
+                "À la fin [Boucler]",
+                "Ordre aléatoire [Non]",
+            ]
+        );
+        assert!(too_many.is_err_and(|reason| reason.starts_with("Un diaporama affiche au plus ")));
     }
 }
