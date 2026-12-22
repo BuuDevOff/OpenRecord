@@ -40,23 +40,29 @@ pub enum BackgroundEvent {
     ChannelDropped,
     /// A recording stopped because the disk was nearly full.
     LowSpaceStop,
+    /// What the viewers of a delayed stream did not see was saved.
+    DelayClipSaved,
+    /// It could not be saved.
+    DelayClipFailed,
 }
 
 impl BackgroundEvent {
     /// Every event.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::ReplaySaved,
         Self::RemuxFinished,
         Self::RemuxFailed,
         Self::TitleNotSet,
         Self::ChannelDropped,
         Self::LowSpaceStop,
+        Self::DelayClipSaved,
+        Self::DelayClipFailed,
     ];
 
     /// The topic its notice replaces on.
     pub(crate) const fn topic(self) -> NoticeTopic {
         match self {
-            Self::ReplaySaved => NoticeTopic::Replay,
+            Self::ReplaySaved | Self::DelayClipSaved | Self::DelayClipFailed => NoticeTopic::Replay,
             Self::RemuxFinished | Self::RemuxFailed => NoticeTopic::Recording,
             Self::TitleNotSet | Self::ChannelDropped => NoticeTopic::Stream,
             Self::LowSpaceStop => NoticeTopic::Storage,
@@ -84,6 +90,11 @@ impl BackgroundEvent {
                 Key::SystemNoticeChannelDroppedBody,
             ),
             Self::LowSpaceStop => (Key::SystemNoticeLowSpace, Key::SystemNoticeLowSpaceBody),
+            Self::DelayClipSaved => (Key::SystemNoticeDelayClip, Key::SystemNoticeDelayClipBody),
+            Self::DelayClipFailed => (
+                Key::SystemNoticeDelayClipFailed,
+                Key::SystemNoticeDelayClipFailedBody,
+            ),
         }
     }
 
@@ -105,8 +116,10 @@ impl BackgroundEvent {
     pub(crate) fn notification(self, language: Language) -> Notification {
         let (title, body) = self.keys();
         let tone = match self {
-            Self::ReplaySaved | Self::RemuxFinished => NotificationTone::Done,
-            Self::RemuxFailed => NotificationTone::Failure,
+            Self::ReplaySaved | Self::RemuxFinished | Self::DelayClipSaved => {
+                NotificationTone::Done
+            }
+            Self::RemuxFailed | Self::DelayClipFailed => NotificationTone::Failure,
             Self::TitleNotSet | Self::ChannelDropped | Self::LowSpaceStop => {
                 NotificationTone::Warning
             }

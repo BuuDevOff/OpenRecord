@@ -73,7 +73,9 @@ const DISMISSAL_EXTENSION: &str = "ordismissed";
 /// and moves one to the recycle bin. Each leaves the critical level of the
 /// disk space settings free. The replay buffer takes the length and cap kept in the
 /// preferences now; the composition root has it follow a change
-/// (`Program::follow_replay_settings`).
+/// (`Program::follow_replay_settings`). The replay's saver comes with
+/// them: it also saves what the viewers of a delayed stream did not see
+/// (ADR-0300).
 #[must_use]
 pub fn services(
     services: &UiServices,
@@ -81,14 +83,17 @@ pub fn services(
     outputs: &Arc<crate::recovery::OutputsInUse>,
     program: &crate::recording::Program,
     jobs: &Arc<RemuxJobs>,
-) -> MediaServices {
+) -> (MediaServices, Arc<crate::recording::ReplaySaver>) {
     let headroom = headroom(services.preferences.as_ref());
     let watch = output_space_watch(Arc::clone(&services.preferences));
-    let replay = program
-        .replay_saver(Arc::clone(folder) as _, services.preferences.as_ref())
-        .with_space_watch(Arc::clone(&watch))
-        .with_outputs_in_use(Arc::clone(outputs));
-    MediaServices {
+    let saver = Arc::new(
+        program
+            .replay_saver(Arc::clone(folder) as _, services.preferences.as_ref())
+            .with_space_watch(Arc::clone(&watch))
+            .with_outputs_in_use(Arc::clone(outputs)),
+    );
+    let replay = Arc::clone(&saver);
+    let media = MediaServices {
         replay: Some(Arc::new(ReplayControl::new(move || {
             replay
                 .save()
@@ -112,7 +117,8 @@ pub fn services(
         }) as _),
         files: Some(Arc::new(trash(Arc::new(SystemRecycleBin), Arc::clone(outputs) as _)) as _),
         ..MediaServices::none()
-    }
+    };
+    (media, saver)
 }
 
 /// The critical level of the disk space settings in `preferences`, the

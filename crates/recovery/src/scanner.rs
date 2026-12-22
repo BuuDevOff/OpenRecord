@@ -622,6 +622,15 @@ mod tests {
     }
 
     #[test]
+    fn a_delay_s_ring_file_left_by_a_crash_is_not_a_recording() {
+        // ADR-0223: it may lie in the recordings folder when the user chose
+        // it for the delay; the next start removes it.
+        let found = listing(&["take.mp4", ".openrecord-delay-4242-17.tmp"]);
+        assert_eq!(sessions(&found), vec![("take.mp4", false)]);
+        assert_eq!((found.linked.len(), found.orphans.len()), (0, 0));
+    }
+
+    #[test]
     fn copies_and_unfinished_repairs_are_linked_to_their_recording() {
         let found = listing(&[
             "a.mp4",

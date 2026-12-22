@@ -5,6 +5,7 @@
 //! joins: a window closed during a save would end the process in the
 //! middle of the write. A replay is only in memory until its file is
 //! complete, so that would lose it and leave a file cut short.
+//! So would the content a delayed stream leaves unseen (ADR-0300).
 //! [`counted`] counts each one in [`SavesInFlight`] while it is written,
 //! and [`FinishSaves`], held until the exit, waits for them there.
 
@@ -33,8 +34,16 @@ impl SavesInFlight {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Count a save made on a thread of its own until what is returned is
+    /// dropped.
+    #[must_use]
+    pub fn hold(self: &Arc<Self>) -> SaveHeld {
+        *self.lock() += 1;
+        SaveHeld(Arc::clone(self))
+    }
+
     /// Wait until nothing is being saved.
-    fn wait(&self) {
+    pub(crate) fn wait(&self) {
         let mut running = self.lock();
         while *running > 0 {
             running = self
@@ -55,10 +64,28 @@ impl Drop for Saving<'_> {
     }
 }
 
+/// A save counted by [`SavesInFlight::hold`].
+#[derive(Debug)]
+pub struct SaveHeld(Arc<SavesInFlight>);
+
+impl Drop for SaveHeld {
+    fn drop(&mut self) {
+        drop(Saving(&self.0));
+    }
+}
+
 /// Waits, when dropped, for the saves in flight. Held until the exit,
 /// whose step limit bounds the wait.
 #[derive(Debug)]
 pub struct FinishSaves(Arc<SavesInFlight>);
+
+impl FinishSaves {
+    /// The count it waits for, for saves made elsewhere.
+    #[must_use]
+    pub fn in_flight(&self) -> Arc<SavesInFlight> {
+        Arc::clone(&self.0)
+    }
+}
 
 impl Drop for FinishSaves {
     fn drop(&mut self) {

@@ -57,6 +57,19 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::HotkeyOpensNotifications,
         "{keys} ouvre et ferme les notifications. Choisissez d’autres touches.",
     ),
+    (Key::SystemNoticeDelayClip, "Contenu non vu enregistré"),
+    (
+        Key::SystemNoticeDelayClipBody,
+        "Ce que les spectateurs n’ont pas vu du direct est dans le dossier des enregistrements.",
+    ),
+    (
+        Key::SystemNoticeDelayClipFailed,
+        "Contenu non vu non enregistré",
+    ),
+    (
+        Key::SystemNoticeDelayClipFailedBody,
+        "Il n’a pas pu être écrit. Vérifiez le dossier des enregistrements et l’espace disque.",
+    ),
     (Key::GeneralNotifications, "Notifications"),
     (
         Key::GeneralSystemNotices,

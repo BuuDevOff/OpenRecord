@@ -16,6 +16,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayQuickReturning, "Retour au direct"),
     (Key::DelayQuickReconnecting, "Reconnexion"),
     (Key::DelayQuickStopping, "Arrêt en cours"),
+    (
+        Key::DelayQuickCatchingUp,
+        "Baisse à {delay}, encore {left} environ",
+    ),
+    (Key::DelayQuickFinishing, "Fin du direct, {left} restantes"),
     (Key::DelayQuickDegraded, "Dégradé"),
     (Key::DelayQuickSuspended, "Suspendu\u{a0}: plus aucun repli"),
     (Key::DelayQuickStorageLost, "Dégradé\u{a0}: sans stockage"),
@@ -46,6 +51,23 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::DelayQuickPresets, "Préréglages"),
     (Key::DelayQuickPresetOff, "Désactivé"),
+    (Key::DelayQuickLowerSection, "Quand le délai baisse"),
+    (Key::DelayQuickGradual, "Petit à petit"),
+    (Key::DelayQuickSaveSkipped, "Garder ce qui est sauté"),
+    (Key::DelayQuickStopSection, "Arrêter le direct"),
+    (Key::DelayQuickFinish, "Finir ce qui attend, puis arrêter"),
+    (
+        Key::DelayQuickSaveAndStop,
+        "Arrêter et garder ce qui attend",
+    ),
+    (
+        Key::DelayQuickFinishChannel,
+        "{name}\u{a0}: finir ce qui attend, puis arrêter",
+    ),
+    (
+        Key::DelayQuickSaveChannel,
+        "{name}\u{a0}: arrêter et garder ce qui attend",
+    ),
     (Key::DelayQuickReturnToLive, "Revenir au direct"),
     (Key::DelayQuickEmergency, "Protection d’urgence"),
     (

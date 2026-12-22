@@ -10,14 +10,17 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
 use openrecord_application::ports::instant_delay::{
     DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl,
 };
+use openrecord_application::ports::muxing::{TrackConfig, VideoTrackConfig};
 use openrecord_application::ports::packet_store::{DelaySizing, DelayStorage};
 use openrecord_application::ports::preferences::{
     DelayPlanPreferences, DelayPolicyPreferences, DelayProfile, DelayStorageMode,
     DestinationDelaySetting, PreferencesStore,
 };
+use openrecord_application::ports::recording_library::RecordingLibrary;
 use openrecord_application::ports::streaming::StreamPacket;
 use openrecord_application::ports::volume_space::{
     VolumeSpace, VolumeSpaceError, VolumeSpaceProbe,
@@ -25,17 +28,22 @@ use openrecord_application::ports::volume_space::{
 use openrecord_application::services::delay_folder::DelayFolderService;
 use openrecord_application::services::delay_multistream::Exposure;
 use openrecord_application::services::delay_timeline::feed::FedLane;
+use openrecord_application::services::live::delay::clip::{ClipSaver, ClipSpan};
 use openrecord_application::services::live::delay::plan::StreamedDestination;
 use openrecord_application::services::live::delay::pumps::PlannedLane;
-use openrecord_application::services::live::delay::{InstantDelay, SchedulerThreads};
-use openrecord_application::services::packet_store::hook::WriterThreads;
+use openrecord_application::services::live::delay::{InstantDelay, SchedulerThreads, StreamShape};
+use openrecord_application::services::packet_store::hook::{StoreTap, WriterThreads};
 use openrecord_application::services::program_output::{
     ProgramLauncher, ProgramOutputs, ProgramPipeline, ProgramRate,
 };
 use openrecord_domain::stream::delay::state::OutputState;
 use openrecord_domain::stream::delay::StreamDelay;
-use openrecord_media_core::SystemMediaClock;
+use openrecord_media_core::{
+    ColorSpace, FrameRate, ManualMediaClock, MediaClock, SystemMediaClock,
+};
+use openrecord_recovery::FileRecordingLibrary;
 use openrecord_storage::{FsFolderCheck, JsonPreferencesStore};
+use openrecord_telemetry::{CrashReport, Redactor};
 use openrecord_ui::UiServices;
 
 use super::{compose_with, RingStorage};
@@ -137,6 +145,14 @@ impl VolumeSpaceProbe for Space {
     }
 }
 
+/// Saves nothing.
+#[derive(Debug)]
+struct NoClips;
+
+impl ClipSaver for NoClips {
+    fn save(&self, _clip: ClipSpan) {}
+}
+
 /// A lane that drops what it gets.
 struct NoLane;
 
@@ -197,10 +213,10 @@ fn the_composition_uses_no_thread_file_or_store_at_start_up_and_clears_a_crash_r
     fs::write(folder.0.join("notes.txt"), b"mine").expect("user file");
     let mut services = UiServices::in_memory();
     services.preferences = preferences_in(&folder.0);
-    let outputs = ProgramOutputs::new(
+    let outputs = Arc::new(ProgramOutputs::new(
         Arc::new(NoProgram),
         Arc::new(openrecord_muxing::Muxer::default()),
-    );
+    ));
     let writers = Arc::new(Counted::default());
     let schedulers = Arc::new(Counted::default());
 
@@ -208,6 +224,7 @@ fn the_composition_uses_no_thread_file_or_store_at_start_up_and_clears_a_crash_r
         &mut services,
         &outputs,
         Arc::new(SystemMediaClock::new()),
+        Arc::new(NoClips),
         Arc::clone(&writers) as _,
         Arc::clone(&schedulers) as _,
     );
@@ -257,6 +274,142 @@ fn the_ring_file_is_made_in_the_chosen_folder_while_delayed_and_deleted_at_the_e
 
     delay.end();
     assert_eq!(folder.files(), Vec::<String>::new(), "the ring file stayed");
+}
+
+/// Wait for `what`, up to a minute.
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !done() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// A lane that keeps the frame number each video packet starts with.
+struct KeepingLane(Arc<std::sync::Mutex<Vec<i64>>>);
+
+impl FedLane for KeepingLane {
+    fn push(&self, packet: StreamPacket) {
+        let mut frame = [0_u8; 8];
+        frame.copy_from_slice(&packet.packet.data[..8]);
+        self.0.lock().unwrap().push(i64::from_le_bytes(frame));
+    }
+
+    fn wants_seek(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_delay_raised_while_live_moves_to_a_larger_ring_file_and_loses_nothing() {
+    let folder = Scratch::new("raise");
+    let preferences = preferences_in(&folder.0);
+    let clock = Arc::new(ManualMediaClock::new());
+    let delay = InstantDelay::new(
+        storage(&preferences, 500 * GIB),
+        Arc::clone(&preferences) as _,
+        Arc::clone(&clock) as Arc<dyn MediaClock>,
+    );
+    let channel = openrecord_domain::ids::DestinationId::from_raw(1);
+    delay.streams_to(&[StreamedDestination {
+        destination: channel,
+        exposure: Exposure::Public,
+        relay: false,
+    }]);
+    let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let lanes = vec![PlannedLane {
+        destination: channel,
+        delay: StreamDelay::from_seconds(2).unwrap(),
+        lane: KeepingLane(Arc::clone(&sent)),
+    }];
+    delay
+        .start_delayed_with(
+            StreamShape {
+                // At a rate where two more seconds take more blocks.
+                sizing: DelaySizing {
+                    video_kbps: 20_000,
+                    ..sizing(2)
+                },
+                audio: 0,
+            },
+            lanes,
+            Vec::new(),
+        )
+        .expect("the delay starts");
+    let first_ring = folder.files();
+    assert_eq!(first_ring.len(), 1, "{first_ring:?}");
+    let capacity = || delay.hook().status().store.expect("awake").capacity;
+    let small = capacity();
+
+    let mut tap = StoreTap::new(
+        delay.hook(),
+        vec![TrackConfig::Video(VideoTrackConfig {
+            codec: VideoCodec::H264,
+            width: 16,
+            height: 16,
+            frame_rate: FrameRate::FPS_30,
+            timescale: 90_000,
+            codec_config: None,
+            color_space: ColorSpace::BT709_SDR,
+        })],
+        Arc::clone(&clock) as Arc<dyn MediaClock>,
+    );
+    let mut store = |frames: std::ops::Range<i64>| {
+        for frame in frames {
+            let at = FrameRate::FPS_30.pts(frame);
+            clock.set(at).unwrap();
+            let mut data = frame.to_le_bytes().to_vec();
+            data.resize(20_000, 7);
+            tap.offer_video(&EncodedPacket {
+                video_codec: Some(VideoCodec::H264),
+                framing: PacketFraming::AnnexB,
+                data: data.into(),
+                pts: at,
+                dts: at,
+                is_keyframe: frame % 30 == 0,
+            });
+            wait_until("the store to take the frame", || {
+                delay
+                    .hook()
+                    .status()
+                    .store
+                    .is_some_and(|stats| stats.packets > frame.unsigned_abs())
+            });
+        }
+    };
+    store(0..90);
+    let command = |seconds| {
+        let target = StreamDelay::from_seconds(seconds).unwrap();
+        delay.command(DelayCommand::Target(target), true)
+    };
+    command(4).expect("raised");
+    store(90..95);
+    wait_until("the larger ring", || capacity() > small);
+    // The first file goes with its last reader.
+    wait_until("one ring file", || folder.files().len() == 1);
+    assert_ne!(folder.files(), first_ring, "the larger ring is a new file");
+    store(95..270);
+    wait_until("the longer delay", || {
+        let readout = delay.readout();
+        readout.state.output == OutputState::Delayed && readout.current.as_secs() >= 4
+    });
+    wait_until("the frames 4 s old", || {
+        sent.lock()
+            .unwrap()
+            .last()
+            .is_some_and(|frame| *frame >= 145)
+    });
+    delay.end();
+    assert_eq!(folder.files(), Vec::<String>::new(), "a ring file stayed");
+    // Every frame up to the last one sent was sent, across the move.
+    let mut sent = sent.lock().unwrap().clone();
+    let last = *sent.last().expect("frames");
+    sent.sort_unstable();
+    sent.dedup();
+    assert_eq!(sent, (0..=last).collect::<Vec<_>>());
 }
 
 #[test]
@@ -424,14 +577,15 @@ fn a_delay_plan_saved_in_the_preferences_file_reaches_go_live_and_the_readouts()
     // Read again from the file, as at the next launch.
     let mut services = UiServices::in_memory();
     services.preferences = Arc::new(JsonPreferencesStore::open(&file).expect("again").store);
-    let outputs = ProgramOutputs::new(
+    let outputs = Arc::new(ProgramOutputs::new(
         Arc::new(NoProgram),
         Arc::new(openrecord_muxing::Muxer::default()),
-    );
+    ));
     let instant = compose_with(
         &mut services,
         &outputs,
         Arc::new(SystemMediaClock::new()),
+        Arc::new(NoClips),
         Arc::new(Counted::default()) as _,
         Arc::new(Counted::default()) as _,
     );
@@ -469,4 +623,50 @@ fn a_delay_plan_saved_in_the_preferences_file_reaches_go_live_and_the_readouts()
     assert_eq!(readout.below_minimum, Some(delay(120)));
     instant.end();
     assert_eq!(shown.destinations(), Vec::new());
+}
+
+#[test]
+fn the_ring_file_stays_out_of_the_recordings_and_the_crash_reports() {
+    // The worst place the user can choose: the recordings folder.
+    let folder = Scratch::new("private");
+    fs::write(folder.0.join("take.mp4"), b"mine").expect("a recording");
+    let preferences = preferences_in(&folder.0);
+    let delay = InstantDelay::new(
+        storage(&preferences, 500 * GIB),
+        Arc::clone(&preferences) as _,
+        Arc::new(SystemMediaClock::new()),
+    );
+    delay
+        .start_delayed(sizing(5), no_lane(5))
+        .expect("the delay starts");
+    let ring = folder
+        .files()
+        .into_iter()
+        .find(|name| name.starts_with(".openrecord-delay-"))
+        .expect("a ring file");
+
+    // The library lists the recording alone, and nothing to repair.
+    let listed = FileRecordingLibrary::default()
+        .list(&folder.0, &[])
+        .expect("listed");
+    let names: Vec<String> = listed.entries.into_iter().map(|entry| entry.name).collect();
+    assert_eq!(names, ["take.mp4"]);
+
+    // What a crash would say of the delay, and of a path the system put
+    // in a message.
+    let report = CrashReport {
+        message: format!(
+            "{delay:?} and could not write {}",
+            folder.0.join(&ring).display()
+        ),
+        location: None,
+        thread: Some("openrecord-store-writer".into()),
+        backtrace: String::new(),
+    }
+    .render(&Redactor::new(), "0.0.0", 0);
+    assert!(report.contains("openrecord-store-writer"), "{report}");
+    assert!(!report.contains(&ring), "{report}");
+    assert!(!report.contains("openrecord-delay-private"), "{report}");
+    delay.end();
+    assert_eq!(folder.files(), ["take.mp4"]);
 }

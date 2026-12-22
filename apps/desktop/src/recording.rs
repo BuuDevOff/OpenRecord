@@ -96,7 +96,7 @@ use openrecord_application::services::replay_buffer::ReplaySettings;
 use openrecord_media_core::MediaClock;
 use openrecord_muxing::FileRemuxer;
 use openrecord_storage::{FsEmergencyReserve, FsFolderCheck, FsVolumeSpace};
-use replay::ReplaySaver;
+pub use replay::ReplaySaver;
 
 pub use auto_remux::RemuxJobs;
 pub use conditions::{

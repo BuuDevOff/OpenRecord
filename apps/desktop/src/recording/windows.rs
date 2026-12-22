@@ -29,6 +29,7 @@ use openrecord_application::ports::encoding::{
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::StillImageLoader;
 use openrecord_application::ports::recorder::{LaunchError, RecordedTracks};
+use openrecord_application::services::delay_protection::slate::EmergencySlate;
 use openrecord_application::services::encoder_settings::output::EncoderControls;
 use openrecord_application::services::multi_canvas::StreamEncode;
 use openrecord_application::services::program_canvas::{
@@ -79,6 +80,7 @@ mod scene_edits_tests;
 mod scene_inputs_tests;
 #[cfg(test)]
 mod scene_shape_tests;
+mod slate;
 mod software_scene;
 #[cfg(test)]
 pub(super) mod software_scene_tests;
@@ -667,6 +669,9 @@ pub struct WindowsProgram {
     prepared: PreparedSlot,
     /// Why the running pipeline has no sound, for a recording on it.
     no_sound: Mutex<Option<NoSound>>,
+    /// What the emergency slate of the pipeline last started is encoded
+    /// with (ADR-0300).
+    slate: Mutex<Option<slate::SlatePlan>>,
     /// The scene composed with NVENC; the primary display without it.
     scene: Option<SceneSource>,
     /// The canvas of the pipeline last started, for the note under Record.
@@ -712,6 +717,7 @@ impl WindowsProgram {
             clock,
             prepared: PreparedSlot::default(),
             no_sound: Mutex::new(None),
+            slate: Mutex::new(None),
             scene: None,
             canvas: Mutex::new(None),
             canvases: None,
@@ -861,6 +867,7 @@ impl WindowsProgram {
             |plan| self.settled(prepared, plan, rate),
             rate,
         )?;
+        let encoder = plan.encoder.clone();
         block_on(ProgramPipeline::start_with_audio(
             plan,
             audio,
@@ -869,6 +876,10 @@ impl WindowsProgram {
             parts.encoding.as_ref(),
             parts.converter,
         ))
+        .inspect(|pipeline| {
+            let plan = slate::SlatePlan::new(encoder, pipeline.sound());
+            *self.slate.lock().unwrap_or_else(PoisonError::into_inner) = Some(plan);
+        })
         .map_err(|error| {
             log_start_failure(&error, sound);
             start_failure(&error).to_owned()
@@ -952,6 +963,17 @@ impl ProgramLauncher for WindowsProgram {
             self.set_no_sound(Some(NoSound::TracksFailed));
             self.start(&prepared, rate, None)
         })
+    }
+
+    fn slate(&self) -> Option<EmergencySlate> {
+        let plan = self
+            .slate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()?;
+        plan.make(self.prepared().device.as_ref())
+            .inspect_err(|error| warn!(%error, "the emergency slate could not be made"))
+            .ok()
     }
 
     /// NVENC switches its rate while it runs (ADR-0090); rav1e cannot, so

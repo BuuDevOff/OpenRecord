@@ -65,6 +65,16 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::HotkeyOpensNotifications,
         "{keys} opens and closes the notifications. Choose other keys.",
     ),
+    (Key::SystemNoticeDelayClip, "Unseen content saved"),
+    (
+        Key::SystemNoticeDelayClipBody,
+        "What the viewers of the delayed stream did not see is in the recordings folder.",
+    ),
+    (Key::SystemNoticeDelayClipFailed, "Unseen content not saved"),
+    (
+        Key::SystemNoticeDelayClipFailedBody,
+        "It could not be written. Check the recordings folder and the free disk space.",
+    ),
     // The General page.
     (Key::GeneralNotifications, "Notifications"),
     (Key::GeneralSystemNotices, "Show system notifications"),

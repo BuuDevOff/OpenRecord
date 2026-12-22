@@ -463,7 +463,7 @@ fn the_production_tab_gets_every_output_beside_a_recording() {
     ));
     let outputs = Arc::new(crate::recovery::OutputsInUse::default());
     let program = test_program();
-    let media = services(&ui, &folder, &outputs, &program, &Arc::default());
+    let (media, _saver) = services(&ui, &folder, &outputs, &program, &Arc::default());
 
     // Nothing recorded or streamed yet: the replay holds nothing.
     let replay = media.replay.expect("a replay save");

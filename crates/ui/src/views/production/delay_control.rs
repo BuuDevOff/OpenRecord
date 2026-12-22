@@ -10,6 +10,13 @@
 //! the built-in presets and the user's, Return to live and Emergency
 //! protection.
 //!
+//! While a stream is delayed the menu also says how a lower delay is
+//! reached (at once, or little by little; with what a skip jumps over
+//! saved or not) and how the stream, or one of its delayed channels,
+//! stops: play out what waits first, with the time left on the button, or
+//! stop now and save it (ADR-0300). The transport bar's End stream stops
+//! at once, a stream that plays out included.
+//!
 //! The shortcuts of the Production tab turn the last delay on, turn the
 //! delay off, raise or lower it to the next built-in preset, apply the
 //! next of the user's presets (the built-in ones when there are none),
@@ -39,9 +46,11 @@ use gpui::{
     Task, Toggled, Window,
 };
 use openrecord_application::ports::instant_delay::{
-    DelayCommand, DelayCommandError, DelayReadout, DestinationDelayReadout, InstantDelayControl,
+    DelayCommand, DelayCommandError, DelayReadout, DelayedStop, DestinationDelayReadout,
+    InstantDelayControl, LoweringChoice,
 };
 use openrecord_application::ports::preferences::DelayPreferences;
+use openrecord_domain::ids::DestinationId;
 use openrecord_domain::stream::delay::state::{OutputState, ProtectionState, StorageHealth};
 use openrecord_domain::stream::delay::{DelayPreset, DelayUnit, StreamDelay};
 
@@ -235,6 +244,19 @@ fn look(
         // Delayed content whose protection is not active yet is still
         // being built: never "Protected".
         O::Delayed => said(Key::DelayQuickBuildingUntimed, LockOpen, Watch),
+        O::CatchingUp if readout.catch_up_left.is_some() => {
+            let left = ceil(readout.catch_up_left.unwrap_or_default());
+            let left = delay_text(left, unit, language);
+            (
+                fill(
+                    Key::DelayQuickCatchingUp,
+                    language,
+                    &[("delay", target), ("left", &left)],
+                ),
+                if active { Lock } else { LockOpen },
+                Watch,
+            )
+        }
         O::DecreasingDelay | O::CatchingUp => slot(
             Key::DelayQuickLowering,
             "delay",
@@ -246,7 +268,13 @@ fn look(
         O::Reconnecting => said(Key::DelayQuickReconnecting, Warning, Watch),
         O::ProtectedFallback => said(Key::DelayQuickDegraded, Warning, Watch),
         O::Failed => said(Key::DelayQuickSuspended, Broken, Danger),
-        O::Stopping => said(Key::DelayQuickStopping, Stop, Neutral),
+        O::Stopping => match readout.countdown {
+            Some(left) => {
+                let left = delay_text(ceil(left), unit, language);
+                slot(Key::DelayQuickFinishing, "left", &left, Stop, Watch)
+            }
+            None => said(Key::DelayQuickStopping, Stop, Neutral),
+        },
     }
 }
 
@@ -318,6 +346,19 @@ enum Entry {
     Preset(StreamDelay),
     /// One of the user's presets, by its place in the list.
     UserPreset(usize),
+    /// Reach lower delays little by little, or at once.
+    Gradual,
+    /// Save what a skip jumps over, or not.
+    SaveSkipped,
+    /// Play out what waits, then stop the stream.
+    Finish,
+    /// Stop the stream now and save what waits.
+    SaveAndStop,
+    /// As [`Self::Finish`], for one delayed channel, by its place in the
+    /// destinations.
+    FinishChannel(usize),
+    /// As [`Self::SaveAndStop`], for one delayed channel.
+    SaveChannel(usize),
     ReturnToLive,
     Emergency,
     /// Keep the delay, in the question.
@@ -332,8 +373,25 @@ fn entry_shortcut(entry: Entry) -> Option<Shortcut> {
     match entry {
         Entry::ReturnToLive => Some(DELAY_RETURN),
         Entry::Emergency => Some(DELAY_EMERGENCY),
-        Entry::Preset(_) | Entry::UserPreset(_) | Entry::Keep | Entry::Lower => None,
+        Entry::Preset(_)
+        | Entry::UserPreset(_)
+        | Entry::Gradual
+        | Entry::SaveSkipped
+        | Entry::Finish
+        | Entry::SaveAndStop
+        | Entry::FinishChannel(_)
+        | Entry::SaveChannel(_)
+        | Entry::Keep
+        | Entry::Lower => None,
     }
+}
+
+/// Whether a stream plays delayed content, or is about to.
+fn runs_delayed(output: OutputState) -> bool {
+    !matches!(
+        output,
+        OutputState::Disabled | OutputState::Armed | OutputState::Failed
+    )
 }
 
 /// The quick control: see the module documentation.
@@ -342,6 +400,10 @@ pub(super) struct QuickDelay {
     readout: DelayReadout,
     /// What each destination of the running stream plays.
     destinations: Vec<DestinationDelayReadout>,
+    /// The names of the channels, for the ways one of them stops.
+    names: Vec<(DestinationId, String)>,
+    /// How a lower delay is reached.
+    lowering: LoweringChoice,
     /// The saved settings: the unit, the user's presets, the target.
     settings: DelayPreferences,
     /// The last delay other than off, for the shortcut that turns it on.
@@ -387,6 +449,10 @@ impl QuickDelay {
             destinations: service
                 .as_ref()
                 .map_or_else(Vec::new, |service| service.destinations()),
+            names: Vec::new(),
+            lowering: service
+                .as_ref()
+                .map_or_else(LoweringChoice::default, |service| service.lowering()),
             service,
             settings: DelayPreferences::default(),
             last: StreamDelay::OFF,
@@ -445,20 +511,30 @@ impl QuickDelay {
         if self.service.is_none() {
             return;
         }
-        let Some(preferences) = cx
-            .try_global::<UiServices>()
-            .map(|services| Arc::clone(&services.preferences))
-        else {
+        let Some((preferences, channels)) = cx.try_global::<UiServices>().map(|services| {
+            (
+                Arc::clone(&services.preferences),
+                Arc::clone(&services.destination_service),
+            )
+        }) else {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let read = cx
+            let (read, names) = cx
                 .background_executor()
-                .spawn(async move { preferences.delay_preferences() })
+                .spawn(async move {
+                    let names = channels.list().unwrap_or_default();
+                    let names = names
+                        .into_iter()
+                        .map(|channel| (channel.id, channel.channel))
+                        .collect();
+                    (preferences.delay_preferences(), names)
+                })
                 .await;
             let settings = read.ok().flatten().unwrap_or_default();
             let _ = this.update(cx, |control, cx| {
                 control.remember(settings.target);
+                control.names = names;
                 control.settings = settings;
                 cx.notify();
             });
@@ -648,8 +724,101 @@ impl QuickDelay {
             .into_iter()
             .map(|preset| Entry::Preset(preset.delay()))
             .chain((0..self.settings.presets.len()).map(Entry::UserPreset))
+            .chain(self.running_entries())
             .chain([Entry::ReturnToLive, Entry::Emergency])
             .collect()
+    }
+
+    /// The entries only a delayed stream has: how its delay goes down and
+    /// how it stops, for all its channels, and for each one when several
+    /// are delayed.
+    fn running_entries(&self) -> Vec<Entry> {
+        if !runs_delayed(self.readout.state.output) {
+            return Vec::new();
+        }
+        let mut entries = vec![Entry::Gradual, Entry::SaveSkipped];
+        if self.readout.countdown.is_none() {
+            entries.push(Entry::Finish);
+        }
+        entries.push(Entry::SaveAndStop);
+        let delayed: Vec<usize> = self
+            .destinations
+            .iter()
+            .enumerate()
+            .filter(|(_, readout)| runs_delayed(readout.output))
+            .map(|(at, _)| at)
+            .collect();
+        if delayed.len() > 1 {
+            for at in delayed {
+                if self.destinations[at].output != OutputState::Stopping {
+                    entries.push(Entry::FinishChannel(at));
+                }
+                entries.push(Entry::SaveChannel(at));
+            }
+        }
+        entries
+    }
+
+    /// Reach lower delays as `choice` says from now on.
+    fn set_lowering(&mut self, choice: LoweringChoice, cx: &mut Context<'_, Self>) {
+        if let Some(service) = &self.service {
+            service.set_lowering(choice);
+            self.lowering = service.lowering();
+            cx.notify();
+        }
+    }
+
+    /// Stop the stream, or the channel at `channel` of its destinations, as
+    /// `stop` says, on the background executor: a stop waits for the
+    /// channels to close.
+    fn stop_stream(
+        &mut self,
+        stop: DelayedStop,
+        channel: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let channel = match channel {
+            None => None,
+            Some(at) => match self.destinations.get(at) {
+                Some(readout) => Some(readout.destination),
+                None => return,
+            },
+        };
+        self.close_menu(window, cx);
+        let live = Arc::clone(&cx.global::<UiServices>().live);
+        let language = locale::language(cx);
+        cx.spawn(async move |this, cx| {
+            let stopped = cx
+                .background_executor()
+                .spawn(async move { live.stop_delayed(stop, channel) })
+                .await;
+            let _ = this.update(cx, |control, cx| {
+                if let Err(error) = stopped {
+                    control.notice = Some(fill(
+                        Key::DelayQuickRefused,
+                        language,
+                        &[("reason", &error.to_string())],
+                    ));
+                    control.open_menu(cx);
+                }
+                control.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The name of the channel at `at` of the stream's destinations.
+    fn channel_name(&self, at: usize) -> &str {
+        self.destinations
+            .get(at)
+            .and_then(|readout| {
+                self.names
+                    .iter()
+                    .find(|(id, _)| *id == readout.destination)
+                    .map(|(_, name)| name.as_str())
+            })
+            .unwrap_or_default()
     }
 
     fn choose(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -659,6 +828,28 @@ impl QuickDelay {
                 if let Some(preset) = self.settings.presets.get(index) {
                     self.send(DelayCommand::Target(preset.delay), false, window, cx);
                 }
+            }
+            Entry::Gradual => self.set_lowering(
+                LoweringChoice {
+                    gradual: !self.lowering.gradual,
+                    ..self.lowering
+                },
+                cx,
+            ),
+            Entry::SaveSkipped => self.set_lowering(
+                LoweringChoice {
+                    save_skipped: !self.lowering.save_skipped,
+                    ..self.lowering
+                },
+                cx,
+            ),
+            Entry::Finish => self.stop_stream(DelayedStop::Finish, None, window, cx),
+            Entry::SaveAndStop => self.stop_stream(DelayedStop::SaveRemaining, None, window, cx),
+            Entry::FinishChannel(at) => {
+                self.stop_stream(DelayedStop::Finish, Some(at), window, cx);
+            }
+            Entry::SaveChannel(at) => {
+                self.stop_stream(DelayedStop::SaveRemaining, Some(at), window, cx);
             }
             Entry::ReturnToLive => self.send(DelayCommand::ReturnToLive, false, window, cx),
             Entry::Emergency => self.send(DelayCommand::EmergencyProtection, false, window, cx),
@@ -715,6 +906,20 @@ impl QuickDelay {
                         )
                     })
             }
+            Entry::Gradual => text(Key::DelayQuickGradual, language).to_owned(),
+            Entry::SaveSkipped => text(Key::DelayQuickSaveSkipped, language).to_owned(),
+            Entry::Finish => text(Key::DelayQuickFinish, language).to_owned(),
+            Entry::SaveAndStop => text(Key::DelayQuickSaveAndStop, language).to_owned(),
+            Entry::FinishChannel(at) => fill(
+                Key::DelayQuickFinishChannel,
+                language,
+                &[("name", self.channel_name(at))],
+            ),
+            Entry::SaveChannel(at) => fill(
+                Key::DelayQuickSaveChannel,
+                language,
+                &[("name", self.channel_name(at))],
+            ),
             Entry::ReturnToLive => text(Key::DelayQuickReturnToLive, language).to_owned(),
             Entry::Emergency => text(Key::DelayQuickEmergency, language).to_owned(),
             Entry::Keep => text(Key::DelayQuickKeep, language).to_owned(),
@@ -737,6 +942,11 @@ impl QuickDelay {
             let heading = match entry {
                 Entry::Preset(_) => Some(Key::DelayQuickPresets),
                 Entry::UserPreset(_) => Some(Key::DelayPresetsSection),
+                Entry::Gradual | Entry::SaveSkipped => Some(Key::DelayQuickLowerSection),
+                Entry::Finish
+                | Entry::SaveAndStop
+                | Entry::FinishChannel(_)
+                | Entry::SaveChannel(_) => Some(Key::DelayQuickStopSection),
                 _ => None,
             };
             if heading != section {
@@ -753,9 +963,19 @@ impl QuickDelay {
                 Entry::UserPreset(at) => shown_preset(cx, at),
                 _ => entry_shortcut(entry).map(|shortcut| shown_shortcut(cx, shortcut)),
             };
+            let switched = match entry {
+                Entry::Gradual => Some(self.lowering.gradual),
+                Entry::SaveSkipped => Some(self.lowering.save_skipped),
+                _ => None,
+            };
+            // Its state in words, never by a mark alone.
+            let state = switched.map(|on| {
+                let key = if on { Key::WidgetOn } else { Key::WidgetOff };
+                SharedString::from(text(key, language))
+            });
             let look = MenuItemLook {
                 label: self.entry_label(entry, language).into(),
-                shortcut: keys.as_ref().map(|keys| keys.label.clone()),
+                shortcut: keys.as_ref().map(|keys| keys.label.clone()).or(state),
                 disabled: None,
                 highlighted: self.highlighted == index,
             };
@@ -778,6 +998,13 @@ impl QuickDelay {
             };
             if let Some(keys) = keys {
                 item = item.aria_keyshortcuts(keys.aria);
+            }
+            if let Some(on) = switched {
+                item = item.role(Role::MenuItemCheckBox).aria_toggled(if on {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                });
             }
             if let Some(chosen) = chosen {
                 item = item.role(Role::MenuItemRadio).aria_toggled(if chosen {

@@ -16,6 +16,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayQuickReturning, "Returning to live"),
     (Key::DelayQuickReconnecting, "Reconnecting"),
     (Key::DelayQuickStopping, "Stopping"),
+    (
+        Key::DelayQuickCatchingUp,
+        "Lowering to {delay}, about {left} left",
+    ),
+    (Key::DelayQuickFinishing, "Finishing, {left} left"),
     (Key::DelayQuickDegraded, "Degraded"),
     (Key::DelayQuickSuspended, "Suspended: no fallback left"),
     (Key::DelayQuickStorageLost, "Degraded: no storage"),
@@ -43,6 +48,20 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayQuickMenu, "Instant Delay presets and commands"),
     (Key::DelayQuickPresets, "Presets"),
     (Key::DelayQuickPresetOff, "Off"),
+    (Key::DelayQuickLowerSection, "When the delay goes down"),
+    (Key::DelayQuickGradual, "Little by little"),
+    (Key::DelayQuickSaveSkipped, "Save what is skipped"),
+    (Key::DelayQuickStopSection, "Stop the stream"),
+    (Key::DelayQuickFinish, "Play what waits, then stop"),
+    (Key::DelayQuickSaveAndStop, "Stop now and save what waits"),
+    (
+        Key::DelayQuickFinishChannel,
+        "{name}: play what waits, then stop",
+    ),
+    (
+        Key::DelayQuickSaveChannel,
+        "{name}: stop now and save what waits",
+    ),
     (Key::DelayQuickReturnToLive, "Return to live"),
     (Key::DelayQuickEmergency, "Emergency protection"),
     (

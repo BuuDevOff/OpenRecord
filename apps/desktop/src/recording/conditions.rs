@@ -22,6 +22,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use openrecord_application::ports::audio_engine::{AudioEnginePort, RoutingCondition};
+use openrecord_application::ports::instant_delay::DelayedStop;
 use openrecord_application::ports::keep_awake::KeepAwake;
 use openrecord_application::ports::live::upload::UploadCheck;
 use openrecord_application::ports::live::{GoLive, LiveError, LiveHealth, LiveStatus};
@@ -301,6 +302,14 @@ impl GoLive for ArmedLive {
 
     fn stop(&self) -> Result<(), LiveError> {
         self.inner.stop()
+    }
+
+    fn stop_delayed(
+        &self,
+        stop: DelayedStop,
+        destination: Option<DestinationId>,
+    ) -> Result<(), LiveError> {
+        self.inner.stop_delayed(stop, destination)
     }
 
     fn retry(&self, destination: DestinationId) -> Result<(), LiveError> {

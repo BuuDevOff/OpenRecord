@@ -46,6 +46,7 @@ use openrecord_application::ports::recovery::RecoveryJournal;
 use openrecord_application::ports::volume_space::{
     SpaceThresholds, VolumeSpaceError, VolumeSpaceProbe,
 };
+use openrecord_application::services::live::delay::clip::{ClipError, DelayClip};
 use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::recorder_space::{is_full, OutputSpaceWatch, WatchedOutput};
 use openrecord_application::services::replay_buffer::{
@@ -265,12 +266,67 @@ impl ReplaySaver {
         })?;
         let container = self.folder.recording_container();
         check_container(container, clip.tracks())?;
-        let directory = self.folder.directory().map_err(ReplaySaveError::Folder)?;
         let estimate = clip
             .packets()
             .iter()
             .map(|(_, packet)| packet.data.len() as u64 + PACKET_OVERHEAD)
             .sum::<u64>();
+        let stem = replay_stem(self.folder.local_time());
+        self.write_new(&stem, container, estimate, |sink| {
+            clip.write(self.muxing.as_ref(), container.container(), sink)
+                .map(|summary| (summary, clip.duration()))
+                .map_err(|error| Unwritten {
+                    full: matches!(
+                        &error,
+                        ReplayError::Mux(MuxError::Io(error)) if is_full(error)
+                    ),
+                    error: error.to_string(),
+                })
+        })
+    }
+
+    /// Save `clip`, content the viewers of a delayed stream did not see
+    /// (ADR-0300), as [`Self::save`] saves a replay: `Delayed <date>
+    /// <time>` in the recordings folder, in the container chosen for
+    /// recordings, or in MP4 when that one does not take the stream's
+    /// codecs. Reads the clip as it writes it.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was saved; nothing is left on disk then.
+    pub fn save_delayed(&self, clip: DelayClip) -> Result<SavedReplay, ReplaySaveError> {
+        let chosen = self.folder.recording_container();
+        let container = if check_container(chosen, clip.tracks()).is_ok() {
+            chosen
+        } else {
+            // Nobody is there to choose another: the content would be lost.
+            check_container(RecordingContainer::FragmentedMp4, clip.tracks())?;
+            RecordingContainer::FragmentedMp4
+        };
+        let stem = delayed_stem(self.folder.local_time());
+        self.write_new(&stem, container, clip.estimate(), |sink| {
+            clip.write(self.muxing.as_ref(), container.container(), sink)
+                .map_err(|error| Unwritten {
+                    full: matches!(
+                        &error,
+                        ClipError::Mux(MuxError::Io(error)) if is_full(error)
+                    ),
+                    error: error.to_string(),
+                })
+        })
+    }
+
+    /// A new file `stem` in the recordings folder as `container`, written
+    /// by `write`, about `estimate` bytes long: steps 3 and 4 of the
+    /// module documentation.
+    fn write_new(
+        &self,
+        stem: &str,
+        container: RecordingContainer,
+        estimate: u64,
+        write: impl FnOnce(MuxSink) -> Result<(MuxSummary, Duration), Unwritten>,
+    ) -> Result<SavedReplay, ReplaySaveError> {
+        let directory = self.folder.directory().map_err(ReplaySaveError::Folder)?;
         let available = self
             .space
             .space(&directory)
@@ -281,13 +337,12 @@ impl ReplaySaver {
             warn!(available, needed, "replay refused: not enough free space");
             return Err(ReplaySaveError::NotEnoughSpace { available, needed });
         }
-        let stem = replay_stem(self.folder.local_time());
         let NewReplay {
             path,
             file,
             journal,
             _in_use,
-        } = create_new(&directory, &stem, container, &self.in_use)?;
+        } = create_new(&directory, stem, container, &self.in_use)?;
         let synced = file.sync_handle();
         let watched = self
             .watch
@@ -303,18 +358,15 @@ impl ReplaySaver {
             Some(watched) => watched.valve().back_sink(sink),
             None => sink,
         };
-        let written = clip.write(self.muxing.as_ref(), container.container(), sink);
+        let written = write(sink);
         let synced = written.is_ok()
             && synced.is_ok_and(|file| file.is_some_and(|mut file| file.sync_data().is_ok()));
-        let summary = match written {
-            Ok(summary) if synced => summary,
+        let (summary, duration) = match written {
+            Ok(written) if synced => written,
             written => {
-                let full = matches!(
-                    &written,
-                    Err(ReplayError::Mux(MuxError::Io(error))) if is_full(error)
-                );
-                if let Err(error) = written {
-                    warn!(%error, "the replay could not be written");
+                let full = matches!(&written, Err(unwritten) if unwritten.full);
+                if let Err(unwritten) = written {
+                    warn!(error = %unwritten.error, "the replay could not be written");
                 } else {
                     warn!("the replay could not be synced");
                 }
@@ -349,14 +401,13 @@ impl ReplaySaver {
         info!(
             container = container.short_name(),
             bytes,
-            duration_ms = clip.duration().as_millis(),
-            packets = clip.packets().len(),
+            duration_ms = duration.as_millis(),
             "replay saved"
         );
         Ok(SavedReplay {
             path,
             bytes,
-            duration: clip.duration(),
+            duration,
         })
     }
 }
@@ -390,6 +441,20 @@ fn check_container(
             refused.codec
         ))
     })
+}
+
+/// Why a clip was not written.
+struct Unwritten {
+    /// The disk is full.
+    full: bool,
+    /// The muxer's or the store's words, for the logs.
+    error: String,
+}
+
+/// `Delayed 2026-12-22 14-03-05`, as [`replay_stem`].
+#[must_use]
+pub fn delayed_stem(time: LocalTime) -> String {
+    replay_stem(time).replacen("Replay", "Delayed", 1)
 }
 
 /// `Replay 2026-12-22 14-03-05`: sorts by time, and holds no character a
@@ -528,10 +593,15 @@ mod tests {
     use openrecord_application::ports::recording_library::{LibraryState, RecordingLibrary};
     use openrecord_application::ports::startup_recovery::ActiveOutputs;
     use openrecord_application::ports::volume_space::VolumeSpace;
+    use openrecord_application::services::live::delay::clip::{ClipEnd, ClipSpan};
+    use openrecord_application::services::packet_store::{
+        MemoryMedium, PacketStore, StoreSettings,
+    };
     use openrecord_application::services::program_output::{
         ProgramLauncher, ProgramPipeline, ProgramRate,
     };
     use openrecord_application::stand_ins::InMemoryVolumeSpace;
+    use openrecord_domain::stream::delay::StreamDelay;
     use openrecord_media_core::{ColorSpace, FrameRate, Timestamp};
     use openrecord_recovery::FileRecordingLibrary;
 
@@ -1081,6 +1151,105 @@ mod tests {
             )]
         );
         assert_eq!(in_use.in_progress().files, Vec::<PathBuf>::new());
+    }
+
+    /// The frames `from..to` of a store fed two seconds of `video`, as the
+    /// delay hands them over.
+    fn delayed_span(video: VideoCodec, from: i64, to: i64) -> DelayClip {
+        let (store, mut writer) = PacketStore::new(
+            Box::new(MemoryMedium::new(1024 * 1024)),
+            StoreSettings::default(),
+        );
+        let cursor = store.open_cursor(StreamDelay::MAX).unwrap();
+        writer.begin_epoch(tracks(video)).unwrap();
+        for frame in 0..90_i64 {
+            let at = Timestamp::new(frame * 3_000, 90_000);
+            writer
+                .append(0, &packet(Some(video), at, frame % 30 == 0), at)
+                .unwrap();
+        }
+        let key = |frame: i64| {
+            store
+                .keyframe_at_or_before(Timestamp::new(frame * 3_000, 90_000), None)
+                .unwrap()
+                .position
+        };
+        let (from, to) = (key(from), key(to));
+        ClipSpan::new(cursor, from, ClipEnd::Position(to), None)
+            .clip()
+            .unwrap()
+    }
+
+    #[test]
+    fn unseen_content_is_saved_as_a_replay_is_under_a_name_of_its_own() {
+        let scratch = Scratch::new("delayed");
+        let muxer = Arc::new(LineMuxer::default());
+        let saver = saver(
+            outputs_with(None),
+            folder(&scratch.0, RecordingContainer::Matroska),
+            space(PLENTY),
+            Arc::clone(&muxer) as _,
+        );
+        let saved = saver
+            .save_delayed(delayed_span(VideoCodec::H264, 30, 60))
+            .unwrap();
+        assert_eq!(saved.duration, Duration::from_secs(1));
+        assert_eq!(
+            scratch.files(),
+            with_journal("Delayed 2026-12-22 14-03-05.mkv")
+        );
+        let text = fs::read_to_string(&saved.path).unwrap();
+        assert_eq!(text.lines().count(), 30, "the span alone");
+        let first = format!("{} 0 0", Container::Mkv.name());
+        assert_eq!(text.lines().next(), Some(first.as_str()), "from zero");
+        assert_eq!(saved.bytes, text.len() as u64);
+    }
+
+    #[test]
+    fn unseen_content_the_chosen_container_cannot_hold_is_saved_as_mp4() {
+        // WebM takes neither H.264 nor AAC, and nobody is there to choose.
+        let scratch = Scratch::new("delayed-webm");
+        let muxer = Arc::new(LineMuxer::default());
+        let saver = saver(
+            outputs_with(None),
+            folder(&scratch.0, RecordingContainer::WebM),
+            space(PLENTY),
+            Arc::clone(&muxer) as _,
+        );
+        let saved = saver
+            .save_delayed(delayed_span(VideoCodec::H264, 0, 60))
+            .unwrap();
+        assert_eq!(saved.path.extension().unwrap(), "mp4");
+        assert_eq!(*muxer.opened.lock().unwrap(), [Container::FMp4]);
+    }
+
+    #[test]
+    fn unseen_content_that_does_not_fit_leaves_no_file() {
+        let scratch = Scratch::new("delayed-full");
+        let full = saver(
+            outputs_with(None),
+            folder(&scratch.0, RecordingContainer::Matroska),
+            space(1_000),
+            Arc::new(LineMuxer::default()),
+        );
+        assert!(matches!(
+            full.save_delayed(delayed_span(VideoCodec::H264, 0, 60)),
+            Err(ReplaySaveError::NotEnoughSpace { .. })
+        ));
+        let failing = saver(
+            outputs_with(None),
+            folder(&scratch.0, RecordingContainer::Matroska),
+            space(PLENTY),
+            Arc::new(LineMuxer {
+                fail_at: Some(5),
+                ..LineMuxer::default()
+            }),
+        );
+        assert_eq!(
+            failing.save_delayed(delayed_span(VideoCodec::H264, 0, 60)),
+            Err(ReplaySaveError::Full)
+        );
+        assert_eq!(scratch.files(), Vec::<String>::new());
     }
 
     #[test]

@@ -78,6 +78,19 @@ pub fn title_notice(inbox: Arc<NotificationInbox>) -> Arc<dyn Fn() + Send + Sync
     Arc::new(move || inbox.post_event(BackgroundEvent::TitleNotSet))
 }
 
+/// Post to `inbox` whether what the viewers of a delayed stream did not
+/// see was saved (ADR-0300), said as [`remux_notice`] says its end. Only
+/// queues, as the save's thread needs.
+pub fn delay_clip_notice(inbox: Arc<NotificationInbox>) -> Box<dyn Fn(bool) + Send + Sync> {
+    Box::new(move |saved| {
+        inbox.post_event(if saved {
+            BackgroundEvent::DelayClipSaved
+        } else {
+            BackgroundEvent::DelayClipFailed
+        });
+    })
+}
+
 /// `services` with the system's notifier as Windows toasts (none
 /// elsewhere) and the global hotkeys of the system. Neither is opened nor
 /// registers anything here.

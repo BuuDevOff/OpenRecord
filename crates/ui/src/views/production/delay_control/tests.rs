@@ -23,6 +23,9 @@ use openrecord_domain::stream::delay::{DelayUnit, StreamDelay};
 use super::*;
 use crate::views::production::ProductionView;
 
+#[path = "running_tests.rs"]
+mod running;
+
 fn seconds(value: u32) -> StreamDelay {
     StreamDelay::from_seconds(value).expect("a delay")
 }
@@ -37,6 +40,7 @@ fn readout(output: OutputState, protection: ProtectionState) -> DelayReadout {
         target: seconds(90),
         current: Duration::from_millis(90_400),
         build_left: None,
+        ..DelayReadout::OFF
     }
 }
 
@@ -629,7 +633,17 @@ fn a_screen_reader_reads_the_control_and_every_entry_of_its_menu() {
         .iter()
         .filter(|node| node.role == "MenuItemRadio" || node.role == "MenuItem")
         .count();
-    assert_eq!(entries, 12 + 2, "the built-in presets and two commands");
+    assert_eq!(
+        entries,
+        12 + 4,
+        "the built-in presets, the two stops and two commands"
+    );
+    let switches = read
+        .nodes
+        .iter()
+        .filter(|node| node.role == "MenuItemCheckBox")
+        .count();
+    assert_eq!(switches, 2, "how the delay goes down");
 }
 
 #[test]

@@ -28,6 +28,7 @@ use openrecord_application::ports::preferences::{
 use openrecord_application::ports::volume_space::{SpaceThresholds, VolumeSpace, VolumeSpaceProbe};
 use openrecord_application::services::delay_folder::DelayFolderService;
 use openrecord_application::services::disk_space_guard::StartDecision;
+use openrecord_application::services::live::delay::clip::ClipSaver;
 use openrecord_application::services::live::delay::{
     InstantDelay, SchedulerThread, SchedulerThreads,
 };
@@ -334,13 +335,15 @@ pub fn clear_stale_rings(preferences: &dyn PreferencesStore) -> u32 {
 /// [`compose_with`] on named threads.
 pub fn compose(
     services: &mut UiServices,
-    outputs: &ProgramOutputs,
+    outputs: &Arc<ProgramOutputs>,
     clock: Arc<dyn MediaClock>,
+    clips: Arc<dyn ClipSaver>,
 ) -> Arc<InstantDelay> {
     compose_with(
         services,
         outputs,
         clock,
+        clips,
         Arc::new(NamedThreads),
         Arc::new(SchedulerThread),
     )
@@ -350,11 +353,15 @@ pub fn compose(
 /// media clock the capture stamps frames on: clear the rings a crash
 /// left, give the views the ring file's folder and the Instant Delay,
 /// and tap `outputs` into its dormant hook. Threads start through
-/// `writers` and `schedulers` once a stream starts delayed.
+/// `writers` and `schedulers` once a stream is delayed, and what the
+/// viewers do not see is saved through `clips` when the user asks. The
+/// emergency slate is encoded by `outputs`' own encoder when a stream is
+/// first delayed.
 pub fn compose_with(
     services: &mut UiServices,
-    outputs: &ProgramOutputs,
+    outputs: &Arc<ProgramOutputs>,
     clock: Arc<dyn MediaClock>,
+    clips: Arc<dyn ClipSaver>,
     writers: Arc<dyn WriterThreads>,
     schedulers: Arc<dyn SchedulerThreads>,
 ) -> Arc<InstantDelay> {
@@ -369,13 +376,11 @@ pub fn compose_with(
     ));
     services.delay_folder = Arc::clone(&folder) as _;
     let storage = Arc::new(RingStorage::new(folder, Arc::clone(&preferences), space));
-    let delay = Arc::new(InstantDelay::with_threads(
-        storage,
-        preferences,
-        clock,
-        writers,
-        schedulers,
-    ));
+    let delay = Arc::new(
+        InstantDelay::with_threads(storage, preferences, clock, writers, schedulers)
+            .with_clips(clips)
+            .with_slates(Arc::clone(outputs) as _),
+    );
     outputs.set_store_hook(Some(delay.hook()));
     services.instant_delay = Some(Arc::clone(&delay) as _);
     delay

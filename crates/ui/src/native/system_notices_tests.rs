@@ -137,6 +137,9 @@ fn what_the_system_shows_is_short_fixed_text_in_each_language() {
             NoticeTopic::Stream,
             NoticeTopic::Stream,
             NoticeTopic::Storage,
+            // What a delayed stream left unseen is saved as a replay is.
+            NoticeTopic::Replay,
+            NoticeTopic::Replay,
         ]
     );
 }

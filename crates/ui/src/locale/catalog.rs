@@ -1004,6 +1004,15 @@ keys! {
     SystemNoticeLowSpace = "notifications.system.low_space",
     /// Its body.
     SystemNoticeLowSpaceBody = "notifications.system.low_space_body",
+    /// What the system shows once the content the viewers of a delayed
+    /// stream did not see was saved.
+    SystemNoticeDelayClip = "notifications.system.delay_clip",
+    /// Its body.
+    SystemNoticeDelayClipBody = "notifications.system.delay_clip_body",
+    /// What the system shows when it could not be saved.
+    SystemNoticeDelayClipFailed = "notifications.system.delay_clip_failed",
+    /// Its body.
+    SystemNoticeDelayClipFailedBody = "notifications.system.delay_clip_failed_body",
     /// The General page's Notifications section header.
     GeneralNotifications = "settings.general.notifications",
     /// The Hotkeys page refuses `{keys}`: they open the notifications.
@@ -2237,6 +2246,26 @@ keys! {
     DelayQuickLower = "production.delay.lower",
     /// No Instant Delay runs in this build.
     DelayQuickUnavailable = "production.delay.unavailable",
+    /// The delay goes down little by little, with the time it still takes.
+    DelayQuickCatchingUp = "production.delay.catching_up",
+    /// The delayed stream plays out what it holds, with the time left.
+    DelayQuickFinishing = "production.delay.finishing",
+    /// The menu's section on how a lower delay is reached.
+    DelayQuickLowerSection = "production.delay.lower_section",
+    /// Reach a lower delay little by little.
+    DelayQuickGradual = "production.delay.gradual",
+    /// Save what a skip to a lower delay jumps over.
+    DelayQuickSaveSkipped = "production.delay.save_skipped",
+    /// The menu's section on how a delayed stream stops.
+    DelayQuickStopSection = "production.delay.stop_section",
+    /// Play out what waits, then stop.
+    DelayQuickFinish = "production.delay.finish",
+    /// Stop now and save what waits.
+    DelayQuickSaveAndStop = "production.delay.save_and_stop",
+    /// Play out what waits for one channel, then stop it.
+    DelayQuickFinishChannel = "production.delay.finish_channel",
+    /// Stop one channel now and save what waits.
+    DelayQuickSaveChannel = "production.delay.save_channel",
     /// A command refused for a `{reason}`.
     DelayQuickRefused = "production.delay.refused",
     /// The last delay shortcut with no delay used yet.

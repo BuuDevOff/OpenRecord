@@ -112,6 +112,7 @@
 mod accounts;
 mod adaptive;
 mod chat_wiring;
+mod delay_clips;
 mod instant_delay;
 mod lifecycle;
 mod media;
@@ -282,7 +283,7 @@ fn main() {
         low_space_notice(Arc::clone(&inbox)),
     );
     remux_jobs.when_failed(notices::remux_failed_notice(Arc::clone(&inbox)));
-    remux_jobs.when_remuxed(notices::remux_notice(inbox));
+    remux_jobs.when_remuxed(notices::remux_notice(Arc::clone(&inbox)));
     services.recorder = Arc::clone(&recorder) as _;
     // The disk space left, in the transport bar while recording (ADR-0162).
     if let Some(meters) = meters {
@@ -292,11 +293,19 @@ fn main() {
     // screenshot, the recordings library with its remux and delete, in
     // the recordings folder, each keeping the critical disk space level
     // free.
-    services.media = media::services(&services, &recordings, &outputs, &program, &remux_jobs);
+    let (media, saver) = media::services(&services, &recordings, &outputs, &program, &remux_jobs);
+    services.media = media;
     // A replay is only in memory until its file is complete: the exit
     // waits for a save in progress.
     let saves;
     (services.media, saves) = saves::counted(services.media);
+    // What the viewers of a delayed stream did not see, saved when the
+    // user asks, and waited for as a replay is (ADR-0300).
+    let clips = Arc::new(delay_clips::DelayClips::new(
+        saver,
+        saves.in_flight(),
+        notices::delay_clip_notice(Arc::clone(&inbox)),
+    ));
     run.finish_at_exit("saves", saves);
     // A replay length or memory cap saved in Settings reaches the replay
     // buffer within a second, whatever runs (ADR-0149).
@@ -325,6 +334,7 @@ fn main() {
         &audio,
         &media_clock,
         canvases.as_deref(),
+        clips,
     );
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio);
     let adaptive = adaptive::start(&mut services, program.outputs);
@@ -524,12 +534,13 @@ fn go_live(
     audio: &Arc<sound::AppAudio>,
     clock: &Arc<dyn MediaClock>,
     canvases: Option<&recording::canvases::Canvases>,
+    clips: Arc<delay_clips::DelayClips>,
 ) -> Arc<LiveService> {
     services.output_encoder = recording::output_encoder(program);
     let outputs = Arc::clone(&program.outputs);
     // Instant Delay on the capture's clock, dormant until a stream
     // starts with a delay set (ADR-0258).
-    let delay = instant_delay::compose(services, &outputs, Arc::clone(clock));
+    let delay = instant_delay::compose(services, &outputs, Arc::clone(clock), clips);
     let rtmp = || {
         StreamingService::new(
             Arc::new(RtmpTransport::new(RtmpConfig::default())),
