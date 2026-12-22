@@ -27,6 +27,7 @@ use crate::services::recording_audio::{
     AudioRecordingPlan, AudioTrackPlan, AAC_FRAME_SAMPLES, MAX_RECORDED_AUDIO_TRACKS,
     STREAM_BITRATE_KBPS,
 };
+use crate::services::streaming::AudioSelection;
 
 /// The tap that carries `mix`.
 #[must_use]
@@ -75,6 +76,17 @@ impl StreamAudio {
             .iter()
             .find(|(id, _)| *id == destination)
             .map_or(self.default.as_slice(), |(_, selection)| selection)
+    }
+
+    /// What each destination publishes, for
+    /// [`StreamingService::start_routed`](crate::services::streaming::StreamingService::start_routed).
+    /// A stream with no sound selects no track for anyone.
+    #[must_use]
+    pub fn audio_selection(&self) -> AudioSelection {
+        AudioSelection {
+            default: Some(self.default.clone()),
+            destinations: self.destinations.clone(),
+        }
     }
 
     /// The plan track a destination's selection entry `index` reads.

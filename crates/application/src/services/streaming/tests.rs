@@ -1647,3 +1647,112 @@ fn a_selection_of_a_missing_track_is_refused_before_anything_runs() {
         [(1, Track::Video, 0, true), (1, Track::Audio(0), 0, true)]
     );
 }
+
+#[test]
+fn a_routing_document_gives_each_destination_its_own_mix() {
+    use crate::ports::audio_engine::TapId;
+    use crate::ports::encoding::BackendId;
+    use crate::services::audio_plan::outputs::add_stream_outputs;
+    use crate::services::recording_audio::AudioRecordingPlan;
+    use openrecord_domain::audio_routing::{
+        default_document, validate, CustomMixEntry, DestinationMix, MixRef, TapPoint,
+    };
+
+    // Destination 1 has a mix of its own, destination 2 follows track 2,
+    // destination 3 has none: it gets the streaming mix, the Master bus.
+    // Track 4 is the VOD track.
+    let mut document = default_document();
+    let (second, fourth) = (document.tracks[1].id, document.tracks[3].id);
+    document.routes.vod = Some(fourth);
+    document.routes.destination_mixes = vec![
+        (
+            DestinationId::from_raw(1),
+            DestinationMix::Custom(vec![CustomMixEntry {
+                input: document.inputs[0].id,
+                gain: 0.5,
+                muted: false,
+                tap: TapPoint::PostFader,
+            }]),
+        ),
+        (
+            DestinationId::from_raw(2),
+            DestinationMix::Follow(MixRef::Track(second)),
+        ),
+    ];
+    let routing = validate(&document).unwrap();
+    let mut plan = AudioRecordingPlan::from_routing(&routing, BackendId::new("aac")).unwrap();
+    let audio = add_stream_outputs(&mut plan, &routing);
+    let mut stream = layout(VideoCodec::H264);
+    stream.audio = audio
+        .tracks
+        .iter()
+        .map(|index| {
+            let encoder = &plan.tracks[*index].encoder;
+            AudioTrackInfo {
+                codec: encoder.codec,
+                sample_rate: encoder.sample_rate,
+                channels: encoder.channels,
+                bitrate_kbps: encoder.bitrate_kbps,
+                decoder_config: Bytes::from_static(&[0x11, 0x90]),
+            }
+        })
+        .collect();
+    // The stream index of the track that reads `tap`, as a dts in ms.
+    let at = |tap: TapId| -> i64 {
+        let index = audio
+            .tracks
+            .iter()
+            .position(|t| plan.tracks[*t].tap == tap)
+            .unwrap();
+        i64::try_from(index).unwrap()
+    };
+    let master = document.master().unwrap().id;
+
+    let transport = Arc::new(TwoTracks::default());
+    let service = StreamingService::new(
+        Arc::clone(&transport) as Arc<dyn PublishTransport>,
+        config(),
+    )
+    .with_jitter(Arc::new(FixedJitter(0)));
+    let updates = service.subscribe();
+    let session = service
+        .start_routed(
+            vec![rtmp(1), rtmp(2), rtmp(3)],
+            stream,
+            &audio.audio_selection(),
+            ACCEPT_ALL,
+        )
+        .unwrap();
+    all_until(&updates, &[1, 2, 3], is_live);
+    // One packet of each stream track, at its own index in ms.
+    session.push(frame(0, true));
+    for index in 0..audio.tracks.len() {
+        let mut packet = sound(i64::try_from(index).unwrap());
+        packet.track = Track::Audio(u8::try_from(index).unwrap());
+        session.push(packet);
+    }
+    session.stop();
+
+    let vod = at(TapId::Track(fourth));
+    for (destination, own) in [
+        (1, at(TapId::Destination(DestinationId::from_raw(1)))),
+        (2, at(TapId::Track(second))),
+        (3, at(TapId::Bus(master))),
+    ] {
+        // Sent in the order pushed, which is the stream's track order.
+        let mut sent = transport.mock.sent(destination);
+        sent.sort_by_key(|(_, track, _, _)| match track {
+            Track::Video => 0,
+            Track::Audio(index) => 1 + u16::from(*index),
+        });
+        assert_eq!(
+            sent,
+            [
+                (1, Track::Video, 0, true),
+                (1, Track::Audio(0), own, true),
+                (1, Track::Audio(1), vod, true),
+            ],
+            "destination {destination}"
+        );
+    }
+}
