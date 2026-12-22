@@ -9,8 +9,8 @@
 //! writer never waits. Readers may lock their own baseline; the mixer
 //! never touches it.
 //!
-//! The graph compiler gives a slot to every metered node (inputs, buses,
-//! tracks, destination mixes). A slot changes target only while no graph
+//! The graph compiler gives a slot to every node of a graph (inputs,
+//! buses, tracks, destination mixes and processors). A slot changes target only while no graph
 //! the mixer may still run writes to it; the control thread then resets
 //! its counters and bumps its epoch, and each reader starts a new
 //! baseline when it sees the epoch change.
@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use openrecord_application::ports::audio_engine::{
     AudioMeterSource, MeterReading, MeterTarget, SourceKey, MAX_METER_CHANNELS,
 };
-use openrecord_domain::audio_routing::BusId;
+use openrecord_domain::audio_routing::{BusId, ProcessorId};
 use openrecord_domain::ids::{AudioTrackId, DestinationId};
 
 /// Fixed-point scale of the energy counters (2^32).
@@ -61,6 +61,7 @@ fn encode(target: MeterTarget) -> (u8, u64) {
         MeterTarget::Bus(id) => (3, id.get()),
         MeterTarget::Track(id) => (4, id.get()),
         MeterTarget::Destination(id) => (5, id.get()),
+        MeterTarget::Processor(id) => (6, id.get()),
         // `Master` and any later target.
         _ => (2, 0),
     }
@@ -72,6 +73,7 @@ fn decode(kind: u8, id: u64) -> MeterTarget {
         3 => MeterTarget::Bus(BusId::from_raw(id)),
         4 => MeterTarget::Track(AudioTrackId::from_raw(id)),
         5 => MeterTarget::Destination(DestinationId::from_raw(id)),
+        6 => MeterTarget::Processor(ProcessorId::from_raw(id)),
         _ => MeterTarget::Master,
     }
 }
@@ -296,6 +298,21 @@ mod tests {
 
     fn planar(left: &[f32], right: &[f32]) -> Vec<f32> {
         left.iter().chain(right).copied().collect()
+    }
+
+    #[test]
+    fn every_target_reads_back_as_itself() {
+        for target in [
+            MeterTarget::Source(SourceKey(7)),
+            MeterTarget::Master,
+            MeterTarget::Bus(BusId::from_raw(8)),
+            MeterTarget::Track(AudioTrackId::from_raw(9)),
+            MeterTarget::Destination(DestinationId::from_raw(10)),
+            MeterTarget::Processor(ProcessorId::from_raw(11)),
+        ] {
+            let (kind, id) = encode(target);
+            assert_eq!(decode(kind, id), target);
+        }
     }
 
     #[test]

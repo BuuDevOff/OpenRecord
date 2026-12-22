@@ -176,14 +176,16 @@ fn op_kind(kind: &NodeKind) -> OpKind {
     }
 }
 
-fn meter_target(node: &NodePlan) -> Option<MeterTarget> {
+/// What the meter of `node` measures. Every node is metered, processors
+/// included, so that every link of the patchbay can show its activity.
+fn meter_target(node: &NodePlan) -> MeterTarget {
     match (node.key, &node.kind) {
-        (NodeKey::Input(key), _) => Some(MeterTarget::Source(key)),
-        (NodeKey::Bus(_), NodeKind::Bus(BusKind::Master)) => Some(MeterTarget::Master),
-        (NodeKey::Bus(id), _) => Some(MeterTarget::Bus(id)),
-        (NodeKey::Track(id), _) => Some(MeterTarget::Track(id)),
-        (NodeKey::Destination(id), _) => Some(MeterTarget::Destination(id)),
-        (NodeKey::Processor(_), _) => None,
+        (NodeKey::Input(key), _) => MeterTarget::Source(key),
+        (NodeKey::Bus(_), NodeKind::Bus(BusKind::Master)) => MeterTarget::Master,
+        (NodeKey::Bus(id), _) => MeterTarget::Bus(id),
+        (NodeKey::Track(id), _) => MeterTarget::Track(id),
+        (NodeKey::Destination(id), _) => MeterTarget::Destination(id),
+        (NodeKey::Processor(id), _) => MeterTarget::Processor(id),
     }
 }
 
@@ -412,22 +414,20 @@ impl GraphCompiler {
                 _ => None,
             };
 
-            let meter = match meter_target(node) {
-                Some(target) => {
-                    let key = (target, own.out_channels);
-                    let slot = if let Some(&slot) = self.previous.meters.get(&key) {
-                        slot
-                    } else {
-                        let slot = self.meter_slots.alloc().ok_or_else(|| {
-                            AudioEngineError::InvalidPlan("no free meter slot".into())
-                        })?;
-                        build.new_meters.push((slot, target, own.out_channels));
-                        slot
-                    };
-                    build.meters.insert(key, slot);
-                    Some(slot)
-                }
-                None => None,
+            let meter = {
+                let target = meter_target(node);
+                let key = (target, own.out_channels);
+                let slot = if let Some(&slot) = self.previous.meters.get(&key) {
+                    slot
+                } else {
+                    let slot = self.meter_slots.alloc().ok_or_else(|| {
+                        AudioEngineError::InvalidPlan("no free meter slot".into())
+                    })?;
+                    build.new_meters.push((slot, target, own.out_channels));
+                    slot
+                };
+                build.meters.insert(key, slot);
+                Some(slot)
             };
 
             let op = match &node.kind {

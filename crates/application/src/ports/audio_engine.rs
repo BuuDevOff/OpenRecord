@@ -34,6 +34,7 @@ use crate::ports::audio::{
     AudioDeviceError, AudioEndpointId, AudioEndpointInfo, AudioFlow, AudioStreamMetrics,
     EndpointSelector, StreamFormat, StreamMode,
 };
+use crate::ports::audio_files::AudioFileSource;
 use crate::ports::capture::AudioFrameReceiver;
 
 /// Sample rate of every block the engine produces.
@@ -773,6 +774,10 @@ pub enum MeterTarget {
     Track(AudioTrackId),
     /// The mix of a streaming destination.
     Destination(DestinationId),
+    /// A processor node (gain, balance or channel map), after its effect
+    /// chain and its own processing: what the links leaving it carry
+    /// before their own gain.
+    Processor(ProcessorId),
 }
 
 /// Levels of one meter since the previous read.
@@ -980,6 +985,23 @@ pub trait AudioEnginePort: Send + Sync {
 
     /// Endpoints of the device backend.
     fn endpoints(&self) -> Result<Vec<AudioEndpointInfo>, AudioDeviceError>;
+
+    /// The audio files behind the file pseudo-endpoints of the plans to
+    /// come (ADR-0173): exactly these, every other one is forgotten. Set
+    /// them before applying a plan that reads them; a stream already
+    /// open on a file that stays listed takes its new loop setting. The
+    /// default, for an engine that plays no file, ignores them.
+    fn set_audio_files(&self, files: Vec<AudioFileSource>) {
+        let _ = files;
+    }
+
+    /// Play the audio file of source `key` from its start again, as when
+    /// its scene becomes active. Returns whether a file stream of that
+    /// source was open. The default plays no file and returns `false`.
+    fn restart_audio_file(&self, key: SourceKey) -> bool {
+        let _ = key;
+        false
+    }
 }
 
 /// Errors of the audio engine.

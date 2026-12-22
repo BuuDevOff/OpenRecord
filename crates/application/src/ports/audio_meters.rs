@@ -6,8 +6,8 @@
 //! the mixer thread, in sample time, so the result does not depend on
 //! how often or how late a reader looks.
 //!
-//! Per channel of every metered node (inputs, buses, tracks and
-//! destination mixes, post-fader):
+//! Per channel of every metered node (inputs, buses, tracks,
+//! destination mixes and processors, post-fader):
 //!
 //! - **peak**: rises at once to the highest sample of each block and
 //!   falls back at [`METER_FALL_DB_PER_SECOND`];
