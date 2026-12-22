@@ -3,8 +3,9 @@
 //! rule named it, and offers Choose…, Use default and Open folder. The
 //! File names section below it is `recording_names`, and the Output
 //! section (the recording format, the replay buffer and the automatic
-//! conversion, ADR-0149) is `recording/output.rs`, and the File splitting
-//! section (ADR-0176) `recording/split.rs`.
+//! conversion, ADR-0149) is `recording/output.rs`, the File splitting
+//! section (ADR-0176) `recording/split.rs`, and the Canvases and tracks
+//! section (ADR-0191) `recording_selection.rs`.
 //!
 //! The folder comes from the recordings folder port as plain values.
 //! Every port call and every look at the disk runs on the background
@@ -40,6 +41,13 @@ use crate::tokens::{font_size, px, radius, spacing};
 mod output;
 #[cfg(test)]
 mod output_tests;
+// Outside the folder the catalog check covers, until its sentences are
+// on the catalog (ADR-0191).
+#[path = "recording_selection.rs"]
+mod selection;
+#[cfg(test)]
+#[path = "recording_selection_tests.rs"]
+mod selection_tests;
 mod split;
 #[cfg(test)]
 mod split_tests;
@@ -146,6 +154,8 @@ pub(super) struct RecordingPage {
     output: output::OutputSection,
     /// The File splitting section.
     split: split::SplitSection,
+    /// The Canvases and tracks section.
+    selection: selection::SelectionSection,
 }
 
 impl RecordingPage {
@@ -383,6 +393,7 @@ impl SettingsView {
             .child(self.space_section(palette, cx))
             .child(self.output_section(palette, cx))
             .child(self.split_section(palette, cx))
+            .child(self.selection_section(palette, cx))
             .child(fact_list(
                 text(Key::PageInThisBuild, language),
                 &IN_THIS_BUILD.map(|key| text(key, language)),

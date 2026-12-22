@@ -1,0 +1,494 @@
+//! The Canvases and tracks section of the Recording page (TASK.md 8.1f,
+//! ADR-0191): which canvas Record records, the PC canvas, the Mobile
+//! canvas or both as two files from one start, and which of the routing's
+//! recorded audio tracks go into the files.
+//!
+//! The choice comes from the preferences port and is saved through it,
+//! on the background executor, as soon as it changes; the next recording
+//! reads it. The section says when the choice cannot be recorded as it
+//! is: a canvas that is off on the Video page, or tracks the format
+//! chosen above does not take. Its sentences are English: the catalog of
+//! translated strings (ADR-0118) gains them in the interface's own lane.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{
+    div, prelude::*, App, Context, Div, FontWeight, Role, SharedString, Toggled, WeakEntity,
+};
+use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::ports::recorder::{
+    check_tracks, recorded_canvases, RecordedCanvases, RecordedTracks, RecordingContainer,
+    RecordingSelection,
+};
+use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_domain::audio_routing::RoutingDocument;
+use openrecord_domain::canvas::CanvasSet;
+use openrecord_domain::ids::AudioTrackId;
+
+use crate::components::{glass_panel, section_header, segmented, toggle, OnChange, SWITCH_RADIUS};
+use crate::services::UiServices;
+use crate::theme::Palette;
+use crate::tokens::{px, spacing};
+use crate::views::settings::page::{error_note, note};
+use crate::views::settings::SettingsView;
+
+/// The canvas choice, one Tab stop.
+pub(in crate::views::settings) const CANVAS_FOCUS: &str = "recording-canvases";
+/// The Every track switch.
+pub(in crate::views::settings) const EVERY_TRACK: &str = "recording-every-track";
+/// A track's switch; its index is the track's place in the list.
+pub(in crate::views::settings) const TRACK_SWITCH: &str = "recording-track";
+
+/// The section's title.
+const TITLE: &str = "Canvases and tracks";
+/// What the section is for.
+const HELP: &str = "Choose what Record records. Both records two files from one start, one per \
+                    canvas; the canvas's name ends each file's name unless the pattern holds \
+                    {canvas}.";
+/// Before the first answer.
+const READING: &str = "Reading what recordings record…";
+/// The canvas choice's title.
+const CANVAS_LABEL: &str = "Canvas";
+/// The Every track switch's label.
+const EVERY_TRACK_LABEL: &str = "Every track";
+/// Under the switches when every track is recorded.
+const EVERY_TRACK_HELP: &str = "Every track the audio routing records goes into the files, \
+                                tracks added later too.";
+/// Under the switches when no track is chosen.
+const NO_TRACK: &str = "No track is chosen: the files have no sound.";
+/// When the routing could not be read.
+const NO_ROUTING: &str = "The audio routing did not load: every track is recorded.";
+/// After a save.
+const SAVED: &str = "Saved. The next recording records it.";
+
+/// The labels of the canvas choice, in the order of
+/// [`RecordedCanvases::ALL`].
+const CANVAS_LABELS: [&str; 3] = ["PC", "Mobile", "Both"];
+
+/// A line under the section: what happened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::views::settings) enum SelectionNotice {
+    /// The choice was saved.
+    Saved,
+    /// The choice was not saved, for a reason the port gave.
+    NotSaved(String),
+}
+
+impl SelectionNotice {
+    /// What the line says.
+    pub(in crate::views::settings) fn text(&self) -> String {
+        match self {
+            Self::Saved => SAVED.to_owned(),
+            Self::NotSaved(reason) => format!("Could not save what recordings record: {reason}."),
+        }
+    }
+}
+
+/// What the section reads: the choice, the canvases it is looked up in
+/// and the routing's tracks.
+#[derive(Debug, Clone)]
+pub(in crate::views::settings) struct SelectionRead {
+    /// The saved choice; `None` while nothing was chosen.
+    pub(in crate::views::settings) saved: Option<RecordingSelection>,
+    /// The canvas set of the Video page.
+    pub(in crate::views::settings) canvases: CanvasSet,
+    /// The routing, or `None` when it did not load.
+    pub(in crate::views::settings) routing: Option<RoutingDocument>,
+}
+
+impl SelectionRead {
+    /// The choice in use: the saved one, or the default.
+    pub(in crate::views::settings) fn selection(&self) -> RecordingSelection {
+        self.saved.clone().unwrap_or_default()
+    }
+}
+
+/// The section's state.
+#[derive(Debug, Default)]
+pub(in crate::views::settings) struct SelectionSection {
+    /// The last answer; `None` until the first.
+    read: Option<SelectionRead>,
+    /// A read is in flight.
+    reading: bool,
+    /// A save is in flight.
+    saving: bool,
+    /// The line under the section.
+    notice: Option<SelectionNotice>,
+}
+
+impl SelectionSection {
+    /// Whether nothing was read and nothing asked yet.
+    pub(in crate::views::settings) fn needs_read(&self) -> bool {
+        self.read.is_none() && !self.reading
+    }
+
+    /// The last answer.
+    #[cfg(test)]
+    pub(in crate::views::settings) fn read(&self) -> Option<&SelectionRead> {
+        self.read.as_ref()
+    }
+
+    /// The line under the section.
+    #[cfg(test)]
+    pub(in crate::views::settings) fn notice(&self) -> Option<&SelectionNotice> {
+        self.notice.as_ref()
+    }
+}
+
+/// The tracks the routing records, in file order: identifier and name.
+pub(in crate::views::settings) fn routed_tracks(
+    document: &RoutingDocument,
+) -> Vec<(AudioTrackId, String)> {
+    document
+        .routes
+        .recording
+        .iter()
+        .filter_map(|route| {
+            document
+                .track(route.track)
+                .map(|track| (route.track, track.name.clone()))
+        })
+        .collect()
+}
+
+/// `selection` with every track recorded (`on`), or, turned off, with
+/// the tracks recorded now chosen one by one: `tracks`, the routing's.
+pub(in crate::views::settings) fn with_every_track(
+    selection: &RecordingSelection,
+    on: bool,
+    tracks: &[AudioTrackId],
+) -> RecordingSelection {
+    RecordingSelection {
+        canvases: selection.canvases,
+        tracks: if on {
+            RecordedTracks::All
+        } else {
+            RecordedTracks::only(tracks.iter().copied())
+        },
+    }
+}
+
+/// `selection` with track `id` in (`on`) or out. The choice keeps only
+/// tracks of `tracks`, the routing's, so a track removed from the routing
+/// leaves it at the next change.
+pub(in crate::views::settings) fn with_track(
+    selection: &RecordingSelection,
+    id: AudioTrackId,
+    on: bool,
+    tracks: &[AudioTrackId],
+) -> RecordingSelection {
+    let kept = tracks.iter().copied().filter(|track| {
+        if *track == id {
+            on
+        } else {
+            selection.tracks.keeps(*track)
+        }
+    });
+    RecordingSelection {
+        canvases: selection.canvases,
+        tracks: RecordedTracks::only(kept),
+    }
+}
+
+/// Why `selection` cannot be recorded as it is, in sentences: a canvas
+/// that is off, then tracks `container` does not take.
+pub(in crate::views::settings) fn problems(
+    selection: &RecordingSelection,
+    read: &SelectionRead,
+    container: RecordingContainer,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    if let Err(problem) = recorded_canvases(&read.canvases, selection.canvases) {
+        problems.push(problem.to_string());
+    }
+    if let Some(routing) = &read.routing {
+        if let Err(problem) = check_tracks(container, routing, &selection.tracks) {
+            problems.push(problem.to_string());
+        }
+    }
+    problems
+}
+
+impl SettingsView {
+    /// Read the choice, the canvases and the routing on the background
+    /// executor. What cannot be read shows the defaults.
+    fn read_selection(&mut self, cx: &mut Context<'_, Self>) {
+        let Some((preferences, routing)) = ports(cx) else {
+            return;
+        };
+        self.recording.selection.reading = true;
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    SelectionRead {
+                        saved: preferences.recording_selection().ok().flatten(),
+                        canvases: preferences.canvas_set().ok().flatten().unwrap_or_default(),
+                        routing: routing.map(|routing| routing.document()),
+                    }
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                let section = &mut view.recording.selection;
+                section.reading = false;
+                section.read = Some(read);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Save `selection`; the default is kept as nothing chosen.
+    fn save_selection(&mut self, selection: RecordingSelection, cx: &mut Context<'_, Self>) {
+        let Some((preferences, _)) = ports(cx) else {
+            return;
+        };
+        let section = &mut self.recording.selection;
+        if section.saving
+            || section
+                .read
+                .as_ref()
+                .is_none_or(|read| read.selection() == selection)
+        {
+            return;
+        }
+        section.saving = true;
+        section.notice = None;
+        cx.notify();
+        let kept = (selection != RecordingSelection::default()).then(|| selection.clone());
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { preferences.save_recording_selection(kept.as_ref()) })
+                .await
+                .map_err(|error| error.to_string());
+            this.update(cx, |view, cx| {
+                let section = &mut view.recording.selection;
+                section.saving = false;
+                match result {
+                    Ok(()) => {
+                        if let Some(read) = section.read.as_mut() {
+                            read.saved = Some(selection);
+                        }
+                        section.notice = Some(SelectionNotice::Saved);
+                    }
+                    Err(reason) => section.notice = Some(SelectionNotice::NotSaved(reason)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The Canvases and tracks section.
+    pub(in crate::views::settings) fn selection_section(
+        &mut self,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        if self.recording.selection.needs_read() {
+            self.read_selection(cx);
+        }
+        let panel = glass_panel(palette).child(section_header(TITLE, None, palette));
+        let Some(read) = self.recording.selection.read.clone() else {
+            return panel.child(note(READING, palette));
+        };
+        let selection = read.selection();
+        let container = self
+            .recording
+            .output
+            .shown()
+            .map_or_else(RecordingContainer::default, |output| output.container);
+        let view = cx.entity().downgrade();
+        let canvases = self.canvas_choice(&selection, &view, palette, cx);
+        let tracks = self.track_switches(&selection, &read, palette, cx);
+        let problems = problems(&selection, &read, container)
+            .into_iter()
+            .enumerate()
+            .map(|(at, problem)| {
+                error_note(
+                    format!("recording-selection-problem-{at}"),
+                    problem,
+                    palette,
+                )
+                .into_any_element()
+            });
+        let notice = self
+            .recording
+            .selection
+            .notice
+            .as_ref()
+            .map(|notice| match notice {
+                SelectionNotice::Saved => note(notice.text(), palette).into_any_element(),
+                SelectionNotice::NotSaved(_) => {
+                    error_note("recording-selection-unsaved", notice.text(), palette)
+                        .into_any_element()
+                }
+            });
+        panel
+            .child(note(HELP, palette))
+            .child(canvases)
+            .child(tracks)
+            .children(problems)
+            .children(notice)
+    }
+
+    /// The PC, Mobile and Both choice.
+    fn canvas_choice(
+        &mut self,
+        selection: &RecordingSelection,
+        view: &WeakEntity<Self>,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let labels: Vec<SharedString> = CANVAS_LABELS
+            .iter()
+            .map(|label| SharedString::new_static(label))
+            .collect();
+        let selected = RecordedCanvases::ALL
+            .iter()
+            .position(|choice| *choice == selection.canvases)
+            .unwrap_or_default();
+        let on_select: OnChange<usize> = {
+            let view = view.clone();
+            let selection = selection.clone();
+            Rc::new(move |index: usize, _, cx| {
+                let Some(canvases) = RecordedCanvases::ALL.get(index).copied() else {
+                    return;
+                };
+                let next = RecordingSelection {
+                    canvases,
+                    tracks: selection.tracks.clone(),
+                };
+                // The view only goes away with its window.
+                let _ = view.update(cx, |view, cx| view.save_selection(next, cx));
+            })
+        };
+        let focus = self.focus.get(CANVAS_FOCUS, 0, cx);
+        let ringed = self.visible_focus.as_ref() == Some(&focus);
+        let choice = segmented(
+            CANVAS_FOCUS,
+            &labels,
+            selected,
+            &focus,
+            ringed,
+            palette,
+            &on_select,
+        )
+        .aria_label(CANVAS_LABEL);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(div().font_weight(FontWeight::MEDIUM).child(CANVAS_LABEL))
+            .child(choice)
+    }
+
+    /// The Every track switch, then one switch per track when tracks are
+    /// chosen one by one.
+    fn track_switches(
+        &mut self,
+        selection: &RecordingSelection,
+        read: &SelectionRead,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let column = div().flex().flex_col().gap(px(spacing::S));
+        let Some(routing) = &read.routing else {
+            return column.child(note(NO_ROUTING, palette));
+        };
+        let tracks = routed_tracks(routing);
+        let ids: Rc<[AudioTrackId]> = tracks.iter().map(|(id, _)| *id).collect();
+        let every = selection.tracks.is_all();
+        let every_switch = {
+            let selection = selection.clone();
+            let ids = Rc::clone(&ids);
+            self.selection_switch(
+                EVERY_TRACK,
+                0,
+                EVERY_TRACK_LABEL.into(),
+                every,
+                palette,
+                cx,
+                move |view, cx| {
+                    let next = with_every_track(&selection, !every, &ids);
+                    view.save_selection(next, cx);
+                },
+            )
+        };
+        let mut column = column.child(every_switch);
+        if every {
+            return column.child(note(EVERY_TRACK_HELP, palette));
+        }
+        for (at, (id, name)) in (0_u64..).zip(tracks) {
+            let on = selection.tracks.keeps(id);
+            let selection = selection.clone();
+            let ids = Rc::clone(&ids);
+            column = column.child(self.selection_switch(
+                TRACK_SWITCH,
+                at,
+                name.into(),
+                on,
+                palette,
+                cx,
+                move |view, cx| {
+                    let next = with_track(&selection, id, !on, &ids);
+                    view.save_selection(next, cx);
+                },
+            ));
+        }
+        if ids.iter().all(|id| !selection.tracks.keeps(*id)) {
+            column = column.child(note(NO_TRACK, palette));
+        }
+        column
+    }
+
+    /// A switch named `label`, reachable with Tab, that runs `flip` when
+    /// pressed.
+    #[allow(clippy::too_many_arguments)]
+    fn selection_switch(
+        &mut self,
+        kind: &'static str,
+        index: u64,
+        label: SharedString,
+        on: bool,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+        flip: impl Fn(&mut Self, &mut Context<'_, Self>) + 'static,
+    ) -> Div {
+        let focus = self.focus.get(kind, index, cx);
+        let switch = self
+            .focusable(
+                toggle(SharedString::from(format!("{kind}-{index}")), on, palette)
+                    .role(Role::Switch)
+                    .aria_label(label.clone())
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False }),
+                &focus,
+                SWITCH_RADIUS,
+                palette,
+            )
+            .on_click(cx.listener(move |view, _, _, cx| flip(view, cx)));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(spacing::S))
+            .child(switch)
+            .child(label)
+    }
+}
+
+/// The preferences, and the routing when it loaded.
+type Ports = (Arc<dyn PreferencesStore>, Option<Arc<AudioRoutingService>>);
+
+/// The preferences and the routing, if the services are wired.
+fn ports(cx: &App) -> Option<Ports> {
+    cx.try_global::<UiServices>().map(|services| {
+        (
+            Arc::clone(&services.preferences),
+            services.audio.routing.clone(),
+        )
+    })
+}

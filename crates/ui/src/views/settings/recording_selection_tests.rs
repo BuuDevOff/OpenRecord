@@ -1,0 +1,303 @@
+//! The Canvases and tracks section of the Recording page (ADR-0191): the
+//! choice changed as plain values, then the section in GPUI's test window
+//! (ADR-0040) over in-memory ports, nothing on screen, used from the
+//! keyboard alone.
+
+use std::sync::Arc;
+
+use gpui::{
+    px, size, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
+    VisualTestContext, WeakEntity, Window,
+};
+use openrecord_application::in_memory::{
+    InMemoryAudioRoutingRepository, InMemoryPreferencesStore, UnavailablePresetCodec,
+};
+use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::ports::recorder::{
+    RecordedCanvases, RecordedTracks, RecordingContainer, RecordingSelection,
+};
+use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_domain::audio_routing::default_document;
+use openrecord_domain::canvas::{CanvasSet, CanvasSetup};
+use openrecord_domain::ids::AudioTrackId;
+
+use super::selection::{
+    problems, routed_tracks, with_every_track, with_track, SelectionNotice, SelectionRead,
+    CANVAS_FOCUS, EVERY_TRACK, TRACK_SWITCH,
+};
+use crate::locale::Locale;
+use crate::services::{AudioServices, UiServices};
+use crate::theme::{Appearance, ThemeSettings};
+use crate::views::settings::{SettingsCategory, SettingsView};
+
+/// More Tab presses than the page has stops.
+const MOST_STOPS: usize = 120;
+
+fn read_of(saved: Option<RecordingSelection>, canvases: CanvasSet) -> SelectionRead {
+    SelectionRead {
+        saved,
+        canvases,
+        routing: Some(default_document()),
+    }
+}
+
+fn ids() -> Vec<AudioTrackId> {
+    routed_tracks(&default_document())
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect()
+}
+
+#[test]
+fn the_routing_lists_its_recorded_tracks_by_name() {
+    let document = default_document();
+    let tracks = routed_tracks(&document);
+    assert_eq!(tracks.len(), document.routes.recording.len());
+    assert!(tracks.iter().all(|(_, name)| !name.is_empty()));
+}
+
+#[test]
+fn switching_tracks_changes_the_choice_and_keeps_the_canvases() {
+    let ids = ids();
+    let both = RecordingSelection {
+        canvases: RecordedCanvases::Both,
+        tracks: RecordedTracks::All,
+    };
+    // Every track off: each track chosen one by one, all of them.
+    let one_by_one = with_every_track(&both, false, &ids);
+    assert_eq!(one_by_one.canvases, RecordedCanvases::Both);
+    assert_eq!(one_by_one.tracks, RecordedTracks::only(ids.iter().copied()));
+    // One track out, then back in.
+    let without = with_track(&one_by_one, ids[1], false, &ids);
+    assert!(!without.tracks.keeps(ids[1]));
+    assert!(without.tracks.keeps(ids[0]));
+    assert_eq!(with_track(&without, ids[1], true, &ids), one_by_one);
+    // A track no longer routed leaves the choice at the next change.
+    let stale = RecordingSelection {
+        canvases: RecordedCanvases::Pc,
+        tracks: RecordedTracks::only([ids[0], AudioTrackId::from_raw(9_999)]),
+    };
+    assert_eq!(
+        with_track(&stale, ids[1], true, &ids).tracks,
+        RecordedTracks::only([ids[0], ids[1]])
+    );
+    // Every track on again.
+    assert_eq!(
+        with_every_track(&without, true, &ids).tracks,
+        RecordedTracks::All
+    );
+}
+
+#[test]
+fn the_section_says_when_the_choice_cannot_be_recorded() {
+    let standard = read_of(None, CanvasSet::standard());
+    let default = RecordingSelection::default();
+    assert!(problems(&default, &standard, RecordingContainer::FragmentedMp4).is_empty());
+
+    // WebM refuses the AAC tracks, but not a choice of no track.
+    let webm = problems(&default, &standard, RecordingContainer::WebM);
+    assert_eq!(webm.len(), 1);
+    assert!(
+        webm[0].starts_with("WebM does not take AAC sound"),
+        "{webm:?}"
+    );
+    let silent = RecordingSelection {
+        canvases: RecordedCanvases::Pc,
+        tracks: RecordedTracks::only([]),
+    };
+    assert!(problems(&silent, &standard, RecordingContainer::WebM).is_empty());
+
+    // Both with the Mobile canvas off on the Video page.
+    let mut pc_only = CanvasSet::standard();
+    pc_only.apply_setup(CanvasSetup::PcOnly).unwrap();
+    let both = RecordingSelection {
+        canvases: RecordedCanvases::Both,
+        tracks: RecordedTracks::All,
+    };
+    let said = problems(&both, &read_of(None, pc_only), RecordingContainer::WebM);
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].starts_with("No Mobile canvas is on"), "{said:?}");
+    for sentence in &said {
+        assert!(sentence.starts_with(char::is_uppercase), "{sentence}");
+        assert!(sentence.ends_with('.'), "{sentence}");
+    }
+
+    // No routing: the tracks are not checked.
+    let no_routing = SelectionRead {
+        routing: None,
+        ..standard
+    };
+    assert!(problems(&default, &no_routing, RecordingContainer::WebM).is_empty());
+}
+
+#[test]
+fn a_notice_says_what_happened() {
+    assert_eq!(
+        SelectionNotice::Saved.text(),
+        "Saved. The next recording records it."
+    );
+    assert_eq!(
+        SelectionNotice::NotSaved("the disk is full".into()).text(),
+        "Could not save what recordings record: the disk is full."
+    );
+}
+
+/// Let the background executor run, draw a frame, and let what the frame
+/// started run too.
+fn frame(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+    cx.run_until_parked();
+}
+
+/// The Settings tab on its Recording page, over `preferences` and the
+/// default routing.
+fn open(preferences: Arc<dyn PreferencesStore>) -> (VisualTestContext, Entity<SettingsView>) {
+    let repository = Arc::new(InMemoryAudioRoutingRepository::default());
+    let routing = Arc::new(
+        AudioRoutingService::open(repository, Arc::new(UnavailablePresetCodec))
+            .expect("the routing opens"),
+    );
+    let mut app = TestAppContext::single();
+    let services = UiServices::in_memory();
+    app.set_global(UiServices {
+        preferences,
+        audio: AudioServices {
+            routing: Some(routing),
+            ..services.audio.clone()
+        },
+        ..services
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    app.set_global(Locale::from_system_tags(["en-US"]));
+    let window = app.open_window(size(px(1280.0), px(900.0)), |_, cx| {
+        SettingsView::new(WeakEntity::new_invalid(), cx)
+    });
+    let view = window
+        .root(&mut app)
+        .expect("the window's root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    view.update(&mut cx, |view, cx| {
+        view.select(SettingsCategory::Recording, cx);
+    });
+    frame(&mut cx);
+    let rail = view.read_with(&cx, |view, _| view.rail_focus.clone());
+    cx.update(|window, cx| window.focus(&rail, cx));
+    frame(&mut cx);
+    (cx, view)
+}
+
+/// Press and release `key`, as a keyboard does, then draw.
+fn press(cx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = Keystroke::parse(key).expect("a key name");
+    cx.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(KeyUpEvent { keystroke });
+    frame(cx);
+}
+
+fn focused(cx: &mut VisualTestContext) -> Option<FocusHandle> {
+    cx.update(|window, cx| window.focused(cx))
+}
+
+/// Press Tab until `target` has the focus; fails if it never does.
+fn tab_to(cx: &mut VisualTestContext, target: &FocusHandle, what: &str) {
+    for _ in 0..=MOST_STOPS {
+        if focused(cx).as_ref() == Some(target) {
+            return;
+        }
+        press(cx, "tab");
+    }
+    panic!("Tab never reached {what} in {MOST_STOPS} presses");
+}
+
+/// The handle of the page control `kind` number `index`, once drawn.
+fn control(
+    view: &Entity<SettingsView>,
+    cx: &VisualTestContext,
+    kind: &str,
+    index: u64,
+) -> FocusHandle {
+    view.read_with(cx, |view, _| view.focus.existing(kind, index))
+        .unwrap_or_else(|| panic!("{kind} {index} is not drawn"))
+}
+
+#[test]
+fn the_section_opens_with_the_saved_choice() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let mobile = RecordingSelection {
+        canvases: RecordedCanvases::Mobile,
+        tracks: RecordedTracks::only([]),
+    };
+    preferences.save_recording_selection(Some(&mobile)).unwrap();
+    let (cx, view) = open(preferences);
+    let read = view
+        .read_with(&cx, |view, _| view.recording.selection.read().cloned())
+        .expect("read");
+    assert_eq!(read.selection(), mobile);
+    assert!(read.routing.is_some());
+    // Tracks chosen one by one: a switch per track is drawn.
+    let _ = control(&view, &cx, TRACK_SWITCH, 0);
+}
+
+#[test]
+fn the_canvas_and_the_tracks_are_chosen_from_the_keyboard() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (mut cx, view) = open(Arc::clone(&preferences) as Arc<dyn PreferencesStore>);
+    let ids = ids();
+
+    // Both, with the arrow keys on the canvas choice.
+    let canvases = control(&view, &cx, CANVAS_FOCUS, 0);
+    tab_to(&mut cx, &canvases, "the canvas choice");
+    press(&mut cx, "end");
+    assert_eq!(
+        preferences.recording_selection().unwrap(),
+        Some(RecordingSelection {
+            canvases: RecordedCanvases::Both,
+            tracks: RecordedTracks::All,
+        })
+    );
+    assert_eq!(
+        view.read_with(&cx, |view, _| view.recording.selection.notice().cloned()),
+        Some(SelectionNotice::Saved)
+    );
+
+    // Every track off: the tracks are chosen one by one, all of them.
+    let every = control(&view, &cx, EVERY_TRACK, 0);
+    tab_to(&mut cx, &every, "Every track");
+    press(&mut cx, "space");
+    assert_eq!(
+        preferences
+            .recording_selection()
+            .unwrap()
+            .map(|selection| selection.tracks),
+        Some(RecordedTracks::only(ids.iter().copied()))
+    );
+
+    // The second track out.
+    let second = control(&view, &cx, TRACK_SWITCH, 1);
+    tab_to(&mut cx, &second, "the second track");
+    press(&mut cx, "space");
+    let tracks = preferences
+        .recording_selection()
+        .unwrap()
+        .map(|selection| selection.tracks)
+        .expect("saved");
+    assert!(!tracks.keeps(ids[1]));
+    assert!(tracks.keeps(ids[0]));
+
+    // Back to PC and every track: nothing chosen is kept.
+    let every = control(&view, &cx, EVERY_TRACK, 0);
+    tab_to(&mut cx, &every, "Every track");
+    press(&mut cx, "space");
+    let canvases = control(&view, &cx, CANVAS_FOCUS, 0);
+    tab_to(&mut cx, &canvases, "the canvas choice");
+    press(&mut cx, "home");
+    assert_eq!(preferences.recording_selection().unwrap(), None);
+}
