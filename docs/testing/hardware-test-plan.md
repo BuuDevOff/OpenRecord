@@ -50,6 +50,8 @@ What this covers that is about hardware or failure, and its command:
 | CPU compositor, preview effects and transitions | `cargo test -p openrecord-compositor --test cpu_transitions --test cpu_stinger --test preview_effects --test preview_transitions --test scene_effects_pipeline --test studio_program` |
 | UI rendered headless (GPUI test windows, never on screen) | `cargo test -p openrecord-tests --test ui_render_cost --test ui_mixer_meters` and `cargo test -p openrecord-ui --test headless_smoke` |
 | The handle count of the resource monitor | `cargo test -p openrecord-platform --lib resources` |
+| Port contracts: the same checks of the destinations, preferences, workspace, audio routing and scene stores and the packet store's medium, against the in-memory adapters and the app's JSON files, ring file and hybrid medium (`tests/contracts`) | `cargo test -p openrecord-application --test contracts_in_memory` and `cargo test -p openrecord-storage --test contracts_storage` |
+| Muxer golden files: fragmented MP4, MP4, MOV, Matroska and WebM byte for byte against `crates/muxing/tests/fixtures/golden` (ffprobe reads them where it is installed) | `cargo test -p openrecord-muxing --test golden_media` |
 | The NVENC bitstream records and the committed NVENC clips, without a GPU (ffprobe decodes the clips where it is installed, section 4) | `cargo test -p openrecord-tests --test nvenc_records_fmp4 --test hw_codec_fixtures` |
 
 The resource monitor's readings are real on Windows, Linux and macOS;
