@@ -1496,6 +1496,68 @@ keys! {
     DelayPresetFull = "settings.delay.presets.full",
     /// A preset gone from the list.
     DelayPresetMissing = "settings.delay.presets.missing",
+    /// The quick control with no delay (ADR-0236).
+    DelayQuickOff = "production.delay.off",
+    /// A `{delay}` set before the stream goes live.
+    DelayQuickReady = "production.delay.ready",
+    /// The delay builds, `{left}` to go.
+    DelayQuickBuilding = "production.delay.building",
+    /// The delay builds, time left unknown.
+    DelayQuickBuildingUntimed = "production.delay.building_untimed",
+    /// Protected at the current `{delay}`.
+    DelayQuickProtected = "production.delay.protected",
+    /// Protected at `{delay}`, going to `{target}`.
+    DelayQuickProtectedTo = "production.delay.protected_to",
+    /// The delay goes down to `{delay}`.
+    DelayQuickLowering = "production.delay.lowering",
+    /// Going back to no delay.
+    DelayQuickReturning = "production.delay.returning",
+    /// The destination reconnects.
+    DelayQuickReconnecting = "production.delay.reconnecting",
+    /// The delayed output stops.
+    DelayQuickStopping = "production.delay.stopping",
+    /// The delayed data cannot be used: filler plays.
+    DelayQuickDegraded = "production.delay.degraded",
+    /// No fallback is left: the destination is suspended.
+    DelayQuickSuspended = "production.delay.suspended",
+    /// The store's medium is gone.
+    DelayQuickStorageLost = "production.delay.storage_lost",
+    /// The leak guard refused a packet.
+    DelayQuickNotProtected = "production.delay.not_protected",
+    /// The protection, when no delay is asked.
+    DelayQuickProtectionOff = "production.delay.protection.off",
+    /// The protection, asked and not built.
+    DelayQuickProtectionRequested = "production.delay.protection.requested",
+    /// The protection, in force.
+    DelayQuickProtectionActive = "production.delay.protection.active",
+    /// The protection, broken.
+    DelayQuickProtectionViolated = "production.delay.protection.violated",
+    /// The `{current}` and the `{target}` delay.
+    DelayQuickDetail = "production.delay.detail",
+    /// The control's accessible name: `{name}`, `{state}`, `{detail}`, `{protection}`.
+    DelayQuickSentence = "production.delay.sentence",
+    /// The menu's accessible name.
+    DelayQuickMenu = "production.delay.menu",
+    /// The built-in presets' heading.
+    DelayQuickPresets = "production.delay.presets",
+    /// The preset with no delay.
+    DelayQuickPresetOff = "production.delay.preset_off",
+    /// Return to live.
+    DelayQuickReturnToLive = "production.delay.return_to_live",
+    /// Emergency protection.
+    DelayQuickEmergency = "production.delay.emergency",
+    /// Asks before a large drop to `{delay}`.
+    DelayQuickQuestion = "production.delay.question",
+    /// Keeps the delay, the safe answer.
+    DelayQuickKeep = "production.delay.keep",
+    /// Lowers it.
+    DelayQuickLower = "production.delay.lower",
+    /// No Instant Delay runs in this build.
+    DelayQuickUnavailable = "production.delay.unavailable",
+    /// A command refused for a `{reason}`.
+    DelayQuickRefused = "production.delay.refused",
+    /// The last delay shortcut with no delay used yet.
+    DelayQuickNoDelay = "production.delay.no_delay",
 
     // The window's frame: the title bar and the Marketplace tab.
     /// The title bar's badge of the release stage, in small letters.
