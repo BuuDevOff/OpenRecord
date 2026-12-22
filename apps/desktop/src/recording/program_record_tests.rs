@@ -61,12 +61,15 @@ use openrecord_recovery::{journal_container, journal_path_for, read_journal};
 use openrecord_tests::{fmp4, mkv};
 
 use super::folder_service;
-use super::plan::WRONG_EXTENSION;
+use super::plan::{VideoPath, WRONG_EXTENSION};
+use super::program_record::encoder_place::ProgramEncode;
 use super::program_record::{ProgramRecorder, ProgramSide};
 use super::replay::{replay_buffer, ReplaySaver};
 use crate::sound::NoSound;
 
 const SIZE: (u32, u32) = (160, 90);
+
+mod encoder_place;
 
 // ---------------------------------------------------------------------------
 // The picture: a moving pattern paced by the media clock
@@ -333,6 +336,15 @@ impl ProgramSide for TestProgram {
 
     fn video_codec(&self) -> VideoCodec {
         self.codec
+    }
+
+    /// The app's software encode in this test's codec, switching its rate
+    /// when Record runs on the program.
+    fn encode(&self) -> ProgramEncode {
+        let mut encode = ProgramEncode::of_path(VideoPath::SoftwareAv1);
+        encode.stream.codec = self.codec;
+        encode.switches_rate = self.records;
+        encode
     }
 
     fn audio_codecs(&self) -> Vec<AudioCodec> {

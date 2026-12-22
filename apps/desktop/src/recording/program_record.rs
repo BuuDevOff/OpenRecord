@@ -1,7 +1,9 @@
 //! Record on the program pipeline Go Live streams from (ADR-0090): one
 //! capture and one encoder for both, on NVENC, whose rate switches while
 //! it runs. With rav1e, which cannot switch, Record keeps the pipeline
-//! of its own that [`super::launch::AvLauncher`] opens.
+//! of its own that [`super::launch::AvLauncher`] opens. Each start takes
+//! one or the other by the sharing check of ADR-0246, and while live
+//! Record says which (`encoder_place`, ADR-0262).
 //!
 //! The file is the same as with a pipeline of its own: the container the
 //! recorder asks for (ADR-0123: fragmented MP4, Matroska or WebM) with
@@ -52,10 +54,14 @@ use tracing::{info, warn};
 
 use super::launch::{create_output, create_output_in, name_taken, Created};
 use super::plan::{
-    check_codecs, start_failure, PAUSE_FAILED, RESUME_FAILED, STOP_FAILED, WRONG_EXTENSION,
+    check_codecs, start_failure, VideoPath, PAUSE_FAILED, RESUME_FAILED, STOP_FAILED,
+    WRONG_EXTENSION,
 };
 use super::windows::WindowsProgram;
 use crate::sound::NoSound;
+use encoder_place::{on_stream_note, ProgramEncode};
+
+pub(super) mod encoder_place;
 
 /// Why a recording on the program did not start, when nothing more
 /// precise applies.
@@ -79,6 +85,10 @@ pub trait ProgramSide: Send + Sync {
 
     /// The video codec the program encodes when Record runs on it.
     fn video_codec(&self) -> VideoCodec;
+
+    /// The program's stream encode, which each recording's settings are
+    /// compared with to share it (ADR-0262).
+    fn encode(&self) -> ProgramEncode;
 
     /// The codec of each sound track a recording on the program writes,
     /// as known before the pipeline starts; empty without sound.
@@ -106,6 +116,10 @@ impl ProgramSide for WindowsProgram {
     /// Record runs on the program with NVENC H.264 only.
     fn video_codec(&self) -> VideoCodec {
         VideoCodec::H264
+    }
+
+    fn encode(&self) -> ProgramEncode {
+        ProgramEncode::of_path(VideoPath::choose(WindowsProgram::records(self)))
     }
 
     /// The program's sound tracks are AAC (Media Foundation) when it has
@@ -255,8 +269,9 @@ impl RecordingLauncher for ProgramRecorder {
         path: &Path,
         container: RecordingContainer,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        if !self.program.records() {
-            return self.own.launch_in(path, container);
+        let placement = self.placement(container, true);
+        if let Some(own) = self.launch_own(&placement, |own| own.launch_in(path, container)) {
+            return own;
         }
         self.launch_with(path, container, None, &RecordedTracks::All)
     }
@@ -273,8 +288,11 @@ impl RecordingLauncher for ProgramRecorder {
         container: RecordingContainer,
         split: SplitRequest,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        if !self.program.records() {
-            return self.own.launch_split(path, container, split);
+        let placement = self.placement(container, true);
+        if let Some(own) = self.launch_own(&placement, |own| {
+            own.launch_split(path, container, split.clone())
+        }) {
+            return own;
         }
         self.launch_with(path, container, Some(split), &RecordedTracks::All)
     }
@@ -294,8 +312,11 @@ impl RecordingLauncher for ProgramRecorder {
         if !choice.is_own_picture() {
             return Err(LaunchError::Failed(ONLY_PC_CANVAS.into()));
         }
-        if !self.program.records() {
-            return self.own.launch_selected(path, container, split, choice);
+        let placement = self.placement(container, true);
+        if let Some(own) = self.launch_own(&placement, |own| {
+            own.launch_selected(path, container, split.clone(), choice)
+        }) {
+            return own;
         }
         self.launch_with(path, container, split, &choice.tracks)
     }
@@ -414,6 +435,7 @@ impl LaunchedRecording for ProgramRecording {
         self.program
             .canvas_note()
             .or_else(|| self.note.map(|reason| reason.sentence().to_owned()))
+            .or_else(|| on_stream_note(&self.outputs))
     }
 
     /// Why it ended on its own: its file could no longer be written, or
