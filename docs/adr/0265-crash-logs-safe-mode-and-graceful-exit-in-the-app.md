@@ -7,7 +7,8 @@
   panic hook and redactor, `StartGuard`, `GracefulShutdown`, the
   telemetry consent); ADR-0118 (string catalog); ADR-0129 (scene
   collections); ADR-0177 (no remux from the exit's Stop).
-- **Code:** `apps/desktop/src/lifecycle.rs` and `lifecycle/tests.rs`;
+- **Code:** `apps/desktop/src/lifecycle.rs` and `lifecycle/tests.rs`,
+  `plugins.rs` (`at_launch`);
   `crates/ui/src/startup.rs`, `views/safe_mode.rs`,
   `views/settings/telemetry_consent.rs`, `views/settings/info_pages.rs`,
   `locale/english_startup.rs`, `locale/french_startup.rs`.
@@ -41,9 +42,10 @@ one after another without a budget, and showed no consent.
    - no saved audio routing, so none of the devices it names: the audio
      engine runs the default routing, and the mixer says safe mode left
      the saved routing closed;
-   - no plugin. The desktop app does not start plugins at launch yet; the
-     plugin wiring must call `PackageHost::start_enabled` only when
-     `StartupMode::loads_plugins` is true.
+   - no plugin: `plugins::at_launch` is given the mode and starts none
+     of those the user turned on before unless
+     `StartupMode::loads_plugins` is true; they stay turned on for the
+     next normal start.
    Nothing a safe start does is written over the saved scenes, layout or
    routing.
 4. When the window is about to open, a thread settles the start after
