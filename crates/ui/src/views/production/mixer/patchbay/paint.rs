@@ -14,7 +14,7 @@ use openrecord_domain::audio_routing::node_editor::scene::{HEADER_HEIGHT, PORT_R
 use openrecord_domain::audio_routing::node_editor::{
     link_activity, Activity, Camera, LinkCurve, Minimap, NodeCategory, Rect, Scene, Selection, Size,
 };
-use openrecord_domain::audio_routing::{NodeRef, Point, Rgb, Viewport};
+use openrecord_domain::audio_routing::{NodeRef, Point, Rgb, TapPoint, Viewport};
 
 use super::PaintStats;
 use crate::theme::Palette;
@@ -191,8 +191,9 @@ fn paint_links(
     (count, active)
 }
 
-/// The gain of each link in view that is not at 0 dB, written at the
-/// middle of its curve. Returns how many were written.
+/// The gain of each link in view that is not at 0 dB, and "Pre" on each
+/// that reads its source before the fader (a pre-fader send, ADR-0184),
+/// written at the middle of its curve. Returns how many were written.
 fn paint_gains(
     screen: &Screen,
     visible: Rect,
@@ -205,10 +206,9 @@ fn paint_gains(
     }
     let mut count = 0;
     for link in frame.scene.visible_links(visible) {
-        if (link.gain - 1.0).abs() < 1e-6 {
+        let Some(label) = link_label(link.gain, link.tap) else {
             continue;
-        }
-        let label = gain_label(link.gain);
+        };
         let middle = link.curve.at(0.5);
         let band = Rect::new(
             Point {
@@ -222,6 +222,19 @@ fn paint_gains(
         count += 1;
     }
     count
+}
+
+/// What the patchbay writes on a link: its gain when it is not at 0 dB,
+/// after "Pre" when it reads its source before the fader ("Pre",
+/// "Pre -6.0 dB"); nothing on a post-fader link at 0 dB.
+pub(super) fn link_label(gain: f32, tap: TapPoint) -> Option<String> {
+    let unity = (gain - 1.0).abs() < 1e-6;
+    match (tap, unity) {
+        (TapPoint::PostFader, true) => None,
+        (TapPoint::PostFader, false) => Some(gain_label(gain)),
+        (TapPoint::PreFader, true) => Some("Pre".to_owned()),
+        (TapPoint::PreFader, false) => Some(format!("Pre {}", gain_label(gain))),
+    }
 }
 
 /// A link's gain as the patchbay writes it: "-6.0 dB", "+3.5 dB", or
@@ -449,4 +462,27 @@ fn minimap(
         palette.shared.accent,
         BorderStyle::Solid,
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pre_fader_link_says_so_and_a_post_fader_one_only_its_gain() {
+        assert_eq!(link_label(1.0, TapPoint::PostFader), None);
+        assert_eq!(
+            link_label(0.5, TapPoint::PostFader).as_deref(),
+            Some("-6.0 dB")
+        );
+        assert_eq!(link_label(1.0, TapPoint::PreFader).as_deref(), Some("Pre"));
+        assert_eq!(
+            link_label(0.5, TapPoint::PreFader).as_deref(),
+            Some("Pre -6.0 dB")
+        );
+        assert_eq!(
+            link_label(0.0, TapPoint::PreFader).as_deref(),
+            Some("Pre Silent")
+        );
+    }
 }
