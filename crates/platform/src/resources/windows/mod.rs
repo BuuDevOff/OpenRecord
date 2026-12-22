@@ -104,6 +104,11 @@ pub(in crate::resources) fn open_handles() -> Option<u64> {
     ffi::handle_count()
 }
 
+/// Pages of this process resident in physical memory (`WorkingSetSize`).
+pub(in crate::resources) fn working_set_bytes() -> Option<u64> {
+    ffi::working_set_bytes()
+}
+
 pub(in crate::resources) struct Backend {
     process_cpu: Previous<ProcessCpu>,
     system_cpu: Previous<SystemTimes>,

@@ -16,6 +16,10 @@
 //! macOS includes compressed and IOKit memory. Compare values across
 //! operating systems with care.
 //!
+//! [`SystemResourceMonitor::working_set_bytes`] reads the pages of the
+//! process resident in memory (`WorkingSetSize` on Windows, `VmRSS` on
+//! Linux, none on macOS yet), for the benchmark harness (ADR-0221).
+//!
 //! [`SystemResourceMonitor::open_handles`] counts what the process holds
 //! open: kernel object handles on Windows (`GetProcessHandleCount`), file
 //! descriptors on Linux (`/proc/self/fd`) and macOS (`/dev/fd`). It is not
@@ -89,6 +93,35 @@ impl SystemResourceMonitor {
     pub fn open_handles(&self) -> Option<u64> {
         open_handles()
     }
+
+    /// The working set of this process: its pages resident in physical
+    /// memory, shared ones included, in bytes. `WorkingSetSize` on
+    /// Windows, `VmRSS` on Linux; `None` on macOS and elsewhere. Unlike
+    /// the process memory of [`ResourceSnapshot`], it leaves out memory
+    /// committed but never touched or paged out. One system call or one
+    /// small file read, without the monitor's lock; the benchmark
+    /// harness reads it next to every sample.
+    #[must_use]
+    #[allow(clippy::unused_self)] // a reading of this process, like `sample`
+    pub fn working_set_bytes(&self) -> Option<u64> {
+        working_set_bytes()
+    }
+}
+
+#[cfg(windows)]
+fn working_set_bytes() -> Option<u64> {
+    self::windows::working_set_bytes()
+}
+
+#[cfg(target_os = "linux")]
+fn working_set_bytes() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    procfs::status_resident_bytes(&status)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn working_set_bytes() -> Option<u64> {
+    None
 }
 
 #[cfg(windows)]
@@ -178,6 +211,27 @@ mod tests {
         drop(files);
         let after = monitor.open_handles().expect("a handle count");
         assert!(after + 48 <= open, "{open} then {after} once closed");
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn working_set_grows_with_pages_touched() {
+        let monitor = SystemResourceMonitor::new();
+        let before = monitor.working_set_bytes().expect("a working set");
+        assert!(before > 0);
+        let size = 128 * 1024 * 1024;
+        let mut buffer = vec![0_u8; size];
+        for index in (0..size).step_by(4096) {
+            buffer[index] = 1;
+        }
+        let during = monitor.working_set_bytes().expect("a working set");
+        std::hint::black_box(&buffer);
+        // Other tests of this binary allocate and free meanwhile, hence
+        // the margin of 32 MiB on the 128 MiB touched.
+        assert!(
+            during >= before + 96 * 1024 * 1024,
+            "{before} then {during} with 128 MiB touched"
+        );
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

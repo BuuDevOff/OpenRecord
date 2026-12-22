@@ -77,6 +77,12 @@ pub(crate) fn status_private_bytes(status: &str) -> Option<u64> {
     kib_to_bytes(rss_anon.checked_add(swap)?)
 }
 
+/// Resident memory of the process, shared pages included: `VmRSS` of
+/// `/proc/self/status`, in bytes. `None` when the line is missing.
+pub(crate) fn status_resident_bytes(status: &str) -> Option<u64> {
+    kib_to_bytes(kib_field(status, "VmRSS:")?)
+}
+
 /// `MemTotal` and `MemAvailable` of `/proc/meminfo`, in bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct MemInfo {
@@ -159,6 +165,13 @@ mod tests {
         assert_eq!(status_private_bytes(status), Some((2048 + 16) * 1024));
         let no_swap = "RssAnon:\t    2048 kB\n";
         assert_eq!(status_private_bytes(no_swap), Some(2048 * 1024));
+    }
+
+    #[test]
+    fn status_resident_is_vm_rss() {
+        let status = "Name:\tprog\nVmRSS:\t  9000 kB\nRssAnon:\t    2048 kB\n";
+        assert_eq!(status_resident_bytes(status), Some(9000 * 1024));
+        assert_eq!(status_resident_bytes("RssAnon:\t 2048 kB\n"), None);
     }
 
     #[test]

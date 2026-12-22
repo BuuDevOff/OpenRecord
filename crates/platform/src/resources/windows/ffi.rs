@@ -134,6 +134,17 @@ pub(super) fn active_processor_groups() -> u16 {
 
 /// `PrivateUsage` of this process: its commit charge, in bytes.
 pub(super) fn private_bytes() -> Option<u64> {
+    u64::try_from(memory_counters()?.PrivateUsage).ok()
+}
+
+/// `WorkingSetSize` of this process: its pages resident in physical
+/// memory, shared ones included, in bytes.
+pub(super) fn working_set_bytes() -> Option<u64> {
+    u64::try_from(memory_counters()?.WorkingSetSize).ok()
+}
+
+/// The memory counters of this process.
+fn memory_counters() -> Option<PROCESS_MEMORY_COUNTERS_EX> {
     let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
     #[allow(clippy::cast_possible_truncation)] // the struct is 80 bytes
     let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
@@ -150,7 +161,7 @@ pub(super) fn private_bytes() -> Option<u64> {
         )
     }
     .ok()?;
-    u64::try_from(counters.PrivateUsage).ok()
+    Some(counters)
 }
 
 /// Kernel object handles this process holds open (`GetProcessHandleCount`).
