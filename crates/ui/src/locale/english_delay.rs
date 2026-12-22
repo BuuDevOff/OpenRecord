@@ -22,7 +22,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DelayAppliesAtGoLive,
-        "The delays saved here apply from the next Go Live and stay the same while the stream runs.",
+        "The delays saved here apply from the next Go Live. While the stream runs, change the delay beside Go Live.",
     ),
     (Key::DelayReading, "Reading the saved delay…"),
     // The delay.

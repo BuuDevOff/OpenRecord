@@ -20,7 +20,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::DelayAppliesAtGoLive,
-        "Les délais enregistrés ici s’appliquent dès le prochain passage en direct et ne changent pas pendant la diffusion.",
+        "Les délais enregistrés ici s’appliquent dès le prochain passage en direct. Pendant la diffusion, changez le délai avec son bouton, à côté de «\u{a0}Lancer le direct\u{a0}».",
     ),
     (Key::DelayReading, "Lecture du délai enregistré…"),
     // The delay.
