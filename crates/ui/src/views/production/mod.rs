@@ -11,7 +11,7 @@
 //! (`docs/architecture/threading.md`). The view redraws only when what it
 //! shows changes: no animation, no continuous repaint.
 
-mod actions;
+pub(super) mod actions;
 #[cfg(all(test, debug_assertions))]
 mod anatomy_tests;
 mod arrange;
@@ -895,7 +895,7 @@ impl ProductionView {
 
     /// `root` with the shortcuts of the tab that work in any of its
     /// windows: the panels, Record, the studio commands and Instant Delay.
-    fn with_shortcuts(&self, root: Div, cx: &mut Context<'_, Self>) -> Div {
+    pub(in crate::views) fn with_shortcuts(&self, root: Div, cx: &mut Context<'_, Self>) -> Div {
         root.on_action(cx.listener(|view, _: &ToggleChat, _, cx| {
             view.toggle_drawer(Drawer::Chat, cx);
         }))

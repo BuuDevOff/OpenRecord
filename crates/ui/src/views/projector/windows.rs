@@ -70,23 +70,27 @@ pub(crate) fn screens(cx: &App) -> Vec<Screen> {
 pub struct GpuiProjectorWindows<'a> {
     cx: &'a mut App,
     open: &'a mut HashMap<ProjectorId, Slot>,
+    focus: bool,
     feed: FeedFactory,
     on_close: OnClose,
 }
 
 impl<'a> GpuiProjectorWindows<'a> {
-    /// The adapter over `cx`, keeping the open windows in `open`; `feed`
+    /// The adapter over `cx`, keeping the open windows in `open`; a window
+    /// it opens takes the keyboard when `focus` says so, `feed`
     /// makes each window's frame feed and `on_close` is what a window
     /// calls when it closes from inside.
     pub fn new(
         cx: &'a mut App,
         open: &'a mut HashMap<ProjectorId, Slot>,
+        focus: bool,
         feed: FeedFactory,
         on_close: OnClose,
     ) -> Self {
         Self {
             cx,
             open,
+            focus,
             feed,
             on_close,
         }
@@ -119,7 +123,7 @@ impl ProjectorWindows for GpuiProjectorWindows<'_> {
             window_bounds: Some(WindowBounds::Fullscreen(display.bounds())),
             display_id: Some(display.id()),
             titlebar: None,
-            focus: true,
+            focus: self.focus,
             show: true,
             kind: WindowKind::Normal,
             window_background: WindowBackgroundAppearance::Opaque,

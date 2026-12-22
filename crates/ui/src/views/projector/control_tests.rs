@@ -15,6 +15,7 @@ use openrecord_application::ports::program::ProgramPreview;
 use openrecord_application::ports::projector::{ProjectorFeeds, ProjectorWindow};
 use openrecord_application::ports::start_history::StartRecord;
 use openrecord_application::services::safe_mode::StartupMode;
+use openrecord_application::services::studio::StudioService;
 use openrecord_domain::canvas::{CanvasMode, CanvasSet, CanvasSetup, Size};
 use openrecord_domain::ids::{CanvasId, SceneId};
 use openrecord_domain::projector::ProjectorSource;
@@ -24,7 +25,7 @@ use super::ProjectorHost;
 use crate::locale::{text, Key, Language};
 use crate::native::notifications::said;
 use crate::services::UiServices;
-use crate::test_keys::press;
+use crate::test_keys::{key_down, press};
 use crate::theme::ThemeSettings;
 use crate::views::Shell;
 
@@ -154,6 +155,17 @@ impl Rig {
                 .map(|open| open.source)
                 .collect()
         })
+    }
+
+    /// The window of the projector, the only other one.
+    fn projector(&mut self) -> VisualTestContext {
+        let main = self.main;
+        let window = self
+            .cx
+            .cx
+            .update(|cx| cx.windows().into_iter().find(|open| *open != main))
+            .expect("the projector's window");
+        VisualTestContext::from_window(window, &self.cx.cx)
     }
 
     fn windows(&mut self) -> usize {
@@ -365,6 +377,60 @@ fn a_projector_follows_its_canvas_in_the_settings() {
     assert!(rig.cx.debug_bounds("projector-menu-item-2").is_none());
     rig.click("projector-menu-item-1");
     assert_eq!(rig.showing(), [ProjectorSource::Canvas(MOBILE)]);
+}
+
+#[test]
+fn the_shortcuts_of_the_tab_work_in_a_projector() {
+    let feeds = Arc::new(Feeds::default());
+    let (mut services, scenes) = services(&feeds);
+    let studio = Arc::new(StudioService::new(Arc::clone(&services.scenes.service)));
+    services.studio.service = Some(Arc::clone(&studio));
+    let mut rig = open_shell(services, feeds, scenes);
+    rig.open(ProjectorSource::Canvas(PC));
+    let mut projector = rig.projector();
+    assert!(!studio.is_enabled());
+    press(&mut projector, "secondary-shift-s");
+    assert!(studio.is_enabled(), "studio mode from the projector");
+    press(&mut projector, "secondary-shift-s");
+    assert!(!studio.is_enabled());
+    // Escape still closes the projector, whatever else has it.
+    key_down(&mut projector, "escape", false);
+    projector.run_until_parked();
+    assert_eq!(rig.showing(), []);
+    assert_eq!(rig.windows(), 1);
+}
+
+#[test]
+fn a_projector_opened_again_takes_the_keyboard_only_if_it_had_it() {
+    let mut rig = rig();
+    rig.open(ProjectorSource::Canvas(PC));
+    let takes_focus = |rig: &mut Rig| {
+        rig.cx
+            .update(|_, cx| cx.global::<ProjectorHost>().takes_focus)
+    };
+    assert!(takes_focus(&mut rig), "the user opened it");
+    let resize = |rig: &mut Rig, width, height| {
+        let mut set = CanvasSet::standard();
+        set.set_size(PC, Size::new(width, height)).expect("a size");
+        rig.services
+            .preferences
+            .save_canvas_set(Some(&set))
+            .expect("kept");
+        let opened = rig.feeds().len();
+        rig.watch();
+        rig.frames(2);
+        assert_eq!(rig.feeds().len(), opened + 1, "opened again");
+    };
+    // The user is in the main window, in Settings for instance.
+    rig.cx.update(|window, _| window.activate_window());
+    rig.frames(1);
+    resize(&mut rig, 1280, 720);
+    assert!(!takes_focus(&mut rig));
+    // The keyboard is on the projector.
+    rig.projector().update(|window, _| window.activate_window());
+    rig.frames(1);
+    resize(&mut rig, 2560, 1440);
+    assert!(takes_focus(&mut rig));
 }
 
 #[test]

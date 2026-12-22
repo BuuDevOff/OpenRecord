@@ -17,19 +17,22 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, Window};
+use gpui::{App, Entity, Window};
 use openrecord_application::ports::projector::ProjectorWindow;
 use openrecord_application::services::projectors::OpenProjectorError;
 use openrecord_domain::canvas::{CanvasSet, Size as CanvasSize};
 use openrecord_domain::ids::SceneId;
 use openrecord_domain::projector::{
-    CloseReason, Projector, ProjectorError, ProjectorSource, Screen, ScreenBounds, ScreenKey,
+    CloseReason, Projector, ProjectorError, ProjectorId, ProjectorSource, Screen, ScreenBounds,
+    ScreenKey,
 };
 
+use super::windows::Slot;
 use super::{menu, ProjectorHost};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::services::UiServices;
+use crate::views::production::ProductionView;
 
 /// How often the open projectors are checked against the displays, the
 /// canvases and the scenes.
@@ -59,6 +62,14 @@ pub(crate) fn install(window: &Window, cx: &mut App) {
     let mut host = ProjectorHost::new(Arc::new(move |window: &ProjectorWindow| feeds.feed(window)));
     host.wired = vec![closed, displays];
     cx.set_global(host);
+}
+
+/// Let the shortcuts of `production` work in the projectors: a projector
+/// takes the keyboard as it opens, while the main window stays in sight.
+pub(crate) fn share_shortcuts(production: &Entity<ProductionView>, cx: &mut App) {
+    if available(cx) {
+        cx.global_mut::<ProjectorHost>().shortcuts = Some(production.downgrade());
+    }
 }
 
 /// Whether projectors can be opened.
@@ -148,19 +159,20 @@ pub(crate) fn toggle(source: ProjectorSource, screen: &ScreenKey, cx: &mut App) 
     }
     // Before a scene is named: identifiers are per collection.
     check(cx);
-    if project(source, screen, cx) {
+    if project(source, screen, true, cx) {
         watch(cx);
     }
 }
 
-/// Open a projector of `source` on `screen`, and say why when it does not
-/// open.
-fn project(source: ProjectorSource, screen: &ScreenKey, cx: &mut App) -> bool {
+/// Open a projector of `source` on `screen`, with the keyboard when
+/// `focus` says so, and say why when it does not open.
+fn project(source: ProjectorSource, screen: &ScreenKey, focus: bool, cx: &mut App) -> bool {
     let Some(canvases) = canvases(cx) else {
         say(NotificationTone::Failure, Key::ProjectorNoCanvas, cx);
         return false;
     };
     let scenes = cx.global::<UiServices>().scenes.service.snapshot();
+    cx.global_mut::<ProjectorHost>().takes_focus = focus;
     match ProjectorHost::open(cx, source, screen, &canvases, &scenes) {
         Ok(id) => {
             let shape = shape(source, screen, &canvases, cx);
@@ -171,6 +183,16 @@ fn project(source: ProjectorSource, screen: &ScreenKey, cx: &mut App) -> bool {
             say(NotificationTone::Failure, refusal(&error), cx);
             false
         }
+    }
+}
+
+/// Whether the window of the projector `id` has the keyboard; one still
+/// opening is about to take it.
+fn has_focus(id: ProjectorId, cx: &mut App) -> bool {
+    match cx.global::<ProjectorHost>().windows.get(&id).copied() {
+        Some(Slot::Open(window)) => window.is_active(cx).unwrap_or(false),
+        Some(Slot::Opening) => cx.global::<ProjectorHost>().takes_focus,
+        None => false,
     }
 }
 
@@ -245,7 +267,9 @@ pub(crate) fn check(cx: &mut App) {
                 .get(&projector.id)
                 .copied();
             if made.is_some_and(|made| made != now) {
-                project(projector.source, &projector.screen, cx);
+                // It keeps the keyboard, and takes it from no other window.
+                let focus = has_focus(projector.id, cx);
+                project(projector.source, &projector.screen, focus, cx);
             }
         }
     }

@@ -7,9 +7,11 @@
 //!   [`ProgramPreview`] drawing the projected canvas or scene) at the size
 //!   the picture takes on the display, in physical pixels, polls it about
 //!   60 times a second for a newer frame, and stops it when it closes.
-//!   Escape closes it. Every call to the feed, and the copy of each new
-//!   frame, runs on the background executor, as the preview stage's do:
-//!   a feed's `stop` waits for its captures to close.
+//!   Escape closes it, and the shortcuts of the Production tab work in it
+//!   as in the main window, whose keyboard it took. Every call to the
+//!   feed, and the copy of each new frame, runs on the background
+//!   executor, as the preview stage's do: a feed's `stop` waits for its
+//!   captures to close.
 //! - [`control`] opens projectors from the app's menus ([`menu`]), closes
 //!   the ones that lose what they show and says so (ADR-0334).
 //! - [`ProjectorHost`] is the GPUI global that keeps the
@@ -37,7 +39,7 @@ use std::time::Duration;
 
 use gpui::{
     div, img, prelude::*, App, Context, FocusHandle, Global, ImageSource, KeyDownEvent,
-    RenderImage, Rgba, Subscription, Task, Window, WindowHandle,
+    RenderImage, Rgba, Subscription, Task, WeakEntity, Window, WindowHandle,
 };
 use openrecord_application::ports::program::{PreviewFrame, ProgramPreview};
 use openrecord_application::ports::projector::ProjectorWindow;
@@ -50,6 +52,8 @@ use openrecord_domain::scene::SceneCollection;
 
 use self::control::Shape;
 use self::windows::{GpuiProjectorWindows, Slot};
+use super::production::actions::KEY_CONTEXT;
+use super::production::ProductionView;
 use crate::locale::{self, text, Key};
 use crate::native::notifications::NotificationTone;
 
@@ -315,9 +319,18 @@ impl Render for ProjectorView {
                 .w(gpui::px(width))
                 .h(gpui::px(height))
         });
-        div()
-            .id("projector")
+        let production = cx
+            .try_global::<ProjectorHost>()
+            .and_then(|host| host.shortcuts.as_ref()?.upgrade());
+        let root = match production {
+            Some(production) => {
+                production.update(cx, |production, cx| production.with_shortcuts(div(), cx))
+            }
+            None => div(),
+        };
+        root.id("projector")
             .track_focus(&self.focus)
+            .key_context(KEY_CONTEXT)
             .size_full()
             .bg(black)
             .flex()
@@ -347,6 +360,12 @@ pub struct ProjectorHost {
     watching: bool,
     /// The main window's end and the displays, followed for the app.
     wired: Vec<Subscription>,
+    /// The Production tab, whose shortcuts work in the projectors too.
+    shortcuts: Option<WeakEntity<ProductionView>>,
+    /// Whether a window opened now takes the keyboard: always when the
+    /// user opens it, and only when the former one had it when it is
+    /// opened again.
+    takes_focus: bool,
 }
 
 impl Global for ProjectorHost {}
@@ -363,6 +382,8 @@ impl ProjectorHost {
             collection: None,
             watching: false,
             wired: Vec::new(),
+            shortcuts: None,
+            takes_focus: true,
         }
     }
 
@@ -443,6 +464,7 @@ impl ProjectorHost {
             let mut windows = GpuiProjectorWindows::new(
                 cx,
                 &mut host.windows,
+                host.takes_focus,
                 Arc::clone(&host.feed),
                 Rc::new(on_close),
             );

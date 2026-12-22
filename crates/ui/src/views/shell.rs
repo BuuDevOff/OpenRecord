@@ -153,6 +153,7 @@ impl Shell {
         // Before the stage, whose header has the projector menu (ADR-0334).
         super::projector::control::install(window, cx);
         let production = cx.new(ProductionView::new);
+        super::projector::control::share_shortcuts(&production, cx);
         // The display settings (ADR-0161): the interface scale, the motion
         // and the preview detail. Without saved ones, the motion an older
         // build kept with the layout.
