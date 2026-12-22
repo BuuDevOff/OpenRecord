@@ -1729,3 +1729,76 @@ fn a_mode_is_chosen_by_pointer_and_feedback_is_shown_disabled() {
         .read_with(&rig.cx, |panel, _| panel.strips[0].monitor);
     assert_eq!(shown, Some(MonitorMode::Off));
 }
+
+#[test]
+fn each_strip_says_its_aux_sends_and_whether_the_monitor_hears_it() {
+    // Desktop Audio and Track 1 feed the monitoring bus, named the
+    // monitoring route; Desktop Audio also sends to an Aux bus.
+    let mut document = with_monitor();
+    let monitor = document
+        .buses
+        .iter()
+        .find(|bus| bus.kind == BusKind::Monitor)
+        .expect("a monitor")
+        .id;
+    document.routes.monitoring.bus = Some(monitor);
+    let add = document.add_bus_command("Reverb", BusKind::Aux, ChannelLayout::Stereo);
+    add.apply(&mut document).expect("an aux");
+    let aux = NodeRef::Bus(document.buses.last().expect("the aux").id);
+    let input = NodeRef::Input(document.inputs[0].id);
+    let send = document.connect_command(input, aux, TapPoint::PostFader);
+    send.apply(&mut document).expect("a send");
+    let master = NodeRef::Bus(document.master().expect("a master").id);
+    let mut rig = open(document);
+    let badge = |rig: &Rig, node: NodeRef| {
+        let index = index_of(rig, node);
+        rig.panel
+            .read_with(&rig.cx, |panel, _| panel.strips[index].routes.clone())
+    };
+
+    let desktop = badge(&rig, input);
+    assert_eq!((desktop.sends, desktop.heard), (1, true));
+    assert_eq!(
+        desktop.spoken.as_ref(),
+        "Desktop Audio: sends to 1 Aux bus; heard on the monitor"
+    );
+    assert!(badge(&rig, master).heard, "through Track 1");
+    assert!(!badge(&rig, aux).heard, "the Aux bus feeds nothing");
+    assert!(
+        !badge(&rig, NodeRef::Bus(monitor)).heard,
+        "the bus is not its own source"
+    );
+    // The line is drawn under the strip's clipping indicator.
+    let index = index_of(&rig, input);
+    let line = rig
+        .cx
+        .debug_bounds(Box::leak(format!("mixer-routes-{index}").into_boxed_str()))
+        .expect("the routing line is drawn");
+    let clip = rig
+        .cx
+        .debug_bounds(Box::leak(format!("mixer-clip-{index}").into_boxed_str()))
+        .expect("the clipping indicator is drawn");
+    assert!(line.top() >= clip.bottom(), "{line:?} under {clip:?}");
+
+    // Soloing the Aux bus: the monitor hears it, and Desktop Audio
+    // through it, no longer Master.
+    rig.routing
+        .set_strip(
+            aux,
+            Strip {
+                solo: true,
+                ..strip_of(&rig, aux)
+            },
+            None,
+        )
+        .expect("a solo");
+    rig.panel.update(&mut rig.cx, MixerPanel::reload);
+    frames(&mut rig.cx, 2);
+    assert!(badge(&rig, aux).heard);
+    assert!(badge(&rig, input).heard, "through the Aux bus");
+    assert!(!badge(&rig, master).heard, "solo replaces what it heard");
+    assert_eq!(
+        badge(&rig, master).spoken.as_ref(),
+        "Master: no Aux send; not heard on the monitor"
+    );
+}

@@ -21,6 +21,7 @@ use super::fader;
 use super::meter::{MeterView, StripMeter};
 use super::monitor;
 use super::pan;
+use super::routes::RouteBadge;
 
 /// The Tab stops of one strip, in Tab order.
 #[derive(Debug, Clone)]
@@ -184,6 +185,9 @@ pub(super) struct StripRow {
     pub(super) pan_travel: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where the trim control was laid out in the last frame, for a press.
     pub(super) trim_travel: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Its Aux sends and whether the monitor hears it, at a glance
+    /// ([`super::routes`]); set by the panel once the strips are rebuilt.
+    pub(super) routes: RouteBadge,
 }
 
 impl StripRow {
@@ -359,6 +363,7 @@ pub(super) fn rebuild(
                     travel: Rc::new(Cell::new(None)),
                     pan_travel: Rc::new(Cell::new(None)),
                     trim_travel: Rc::new(Cell::new(None)),
+                    routes: RouteBadge::default(),
                 },
             }
         })

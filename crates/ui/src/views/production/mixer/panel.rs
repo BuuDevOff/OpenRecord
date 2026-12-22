@@ -36,6 +36,7 @@ use super::effects::{EffectQueue, EffectsEditor};
 use super::fader;
 use super::monitor::MonitorMenu;
 use super::pan;
+use super::routes;
 use super::rows::{self, StripRow};
 use super::trim;
 use crate::services::UiServices;
@@ -135,7 +136,8 @@ impl MixerPanel {
         self.metering.is_some()
     }
 
-    /// Read the routing again, on the background executor.
+    /// Read the routing again, on the background executor, with what the
+    /// monitoring bus hears ([`routes`]).
     pub fn reload(&mut self, cx: &mut Context<'_, Self>) {
         let Some(routing) = self.routing.clone() else {
             return;
@@ -143,12 +145,14 @@ impl MixerPanel {
         self.reads += 1;
         let read = self.reads;
         cx.spawn(async move |this, cx| {
-            let document = cx
+            let (document, heard) = cx
                 .background_executor()
-                .spawn(async move { routing.draft() })
+                .spawn(async move { (routing.draft(), routing.heard_on_monitor()) })
                 .await;
-            this.update(cx, |panel, cx| panel.apply_document(read, &document, cx))
-                .ok();
+            this.update(cx, |panel, cx| {
+                panel.apply_document(read, &document, &heard, cx);
+            })
+            .ok();
         })
         .detach();
     }
@@ -157,6 +161,7 @@ impl MixerPanel {
         &mut self,
         read: u64,
         document: &RoutingDocument,
+        heard: &[NodeRef],
         cx: &mut Context<'_, Self>,
     ) {
         if read != self.reads {
@@ -165,6 +170,7 @@ impl MixerPanel {
         self.loaded = true;
         let previous = std::mem::take(&mut self.strips);
         self.strips = rows::rebuild(document, previous, cx);
+        routes::show(&mut self.strips, document, heard);
         self.sync_effects(document, cx);
         self.document = Some(document.clone());
         cx.notify();

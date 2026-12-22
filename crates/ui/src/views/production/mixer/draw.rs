@@ -737,7 +737,8 @@ fn clip_button(
 }
 
 /// The readout and the mute, solo and clipping buttons of strip `index`,
-/// in a column beside its fader.
+/// in a column beside its fader, over its routing line
+/// ([`super::routes`]).
 fn controls(
     index: usize,
     row: &StripRow,
@@ -807,6 +808,7 @@ fn controls(
                 )),
         )
         .child(clip_button(index, row, keyboard, palette, window, cx))
+        .child(super::routes::line(index, &row.routes, palette))
 }
 
 /// Strip `index`: its name over its meter, its fader and its controls,

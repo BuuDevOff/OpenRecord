@@ -23,6 +23,7 @@ mod pan;
 mod panel;
 mod patchbay;
 mod preset_files;
+mod routes;
 mod rows;
 #[cfg(test)]
 mod tests;
