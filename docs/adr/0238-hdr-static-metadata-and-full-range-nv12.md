@@ -133,8 +133,11 @@ exactly as before. The CPU canvas starts at the range's black. Chroma
 codes above 255 (full-range blue's Cb, 255.5) are clamped, as the P010
 quantizer of ADR-0105 clamps.
 
-Frames keep their canvas colour space, so the full-range flag reaches
-the `colr` box and NVENC's `video_full_range_flag` that already read it.
+Frames keep their canvas colour space. Of the writers that follow,
+NVENC (`video_full_range_flag`), rav1e (its pixel range) and the MP4
+`colr` and Matroska colour writers already read the range; the Media
+Foundation encoder sets no nominal range, so a full-range canvas must
+not be sent to it until it does.
 
 ## Options considered
 
@@ -177,15 +180,18 @@ the `colr` box and NVENC's `video_full_range_flag` that already read it.
   content light level. Nothing in the app calls these yet: capture does
   not deliver HDR, the canvases are SDR NV12, and no encoder or muxer
   writes the metadata.
-- Full-range NV12 canvases are drawn on the CPU and on Direct3D 11; no
-  setting offers one yet.
+- Full-range NV12 canvases are drawn on the CPU and on Direct3D 11.
+  The recording plan of the app still builds a BT.709 limited canvas; a
+  saved canvas colour may say full (preferences store it), but Record
+  and Go Live do not read the saved canvas set yet.
 - Verified with tests: the metadata codes against the published HDR10
   values and their checks; the source-peak order; the meter's MaxCLL
   and MaxFALL on synthetic PQ frames, on saturated colours (largest
   channel, not luminance) and on SDR white encoded as PQ (about
   203 cd/m²); full-range codes of the primaries, white, black and gray
   for both matrices; on WARP, the fit conversion and a full-canvas scene
-  layer bit-exact with the CPU converter at full range, a scene equal to
+  layer bit-exact with the CPU converter at full range (and the fit
+  conversion still bit-exact at limited range after the shader change), a scene equal to
   the CPU scene compositor (max |Δ| 0), and an HDR10 or HLG P010 source
   decoded on the device with the metadata's peak and drawn on a limited-
   and a full-range canvas, within the stated 2 codes of the CPU path
@@ -198,7 +204,8 @@ the `colr` box and NVENC's `video_full_range_flag` that already read it.
   and the `mdcv` and `clli` boxes, fed from `HdrMetadata` (the muxer's
   track configuration is a frozen port, so this needs an additive
   item); reading the metadata from HDR captures and decoded files; a
-  GPU light-level reduction; a full-range choice in the canvas settings.
+  GPU light-level reduction; the nominal range in the Media Foundation
+  encoder; the saved canvas colour reaching Record and Go Live.
 
 ## Compliance and license notes
 

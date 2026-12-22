@@ -123,7 +123,8 @@ limited `Y = round((219 Y' + 16) · 2^(n−8))`,
 Decoded values outside the nominal range are clipped after the matrix.
 The P010 conversions take either range; the NV12 converter and the
 Direct3D 11 NV12 passes stay limited range only (their offsets are in
-the integer shader), so full-range NV12 remains refused.
+the integer shader), so full-range NV12 remains refused. (ADR-0238 later
+draws full-range NV12 canvases.)
 
 ## Options considered
 
