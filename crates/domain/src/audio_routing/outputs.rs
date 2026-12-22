@@ -14,8 +14,12 @@
 //! Monitoring stays apart from the others: solo rewires what a Monitor bus
 //! hears (ADR-0021), and the monitor's own fader is a listening level, so
 //! a Monitor bus may feed no recorded, streamed, VOD or destination mix,
-//! directly or through other nodes. [`validate`](super::validate()) reports
-//! [`RoutingIssue::MonitorFeedsOutput`] otherwise.
+//! directly or through other nodes. [`separation_issues`] reports
+//! [`RoutingIssue::MonitorFeedsOutput`] otherwise. It is checked apart
+//! from [`validate`](super::validate()), as
+//! [`encoding_issues`](super::encoding_issues) is: a routing saved before
+//! the rule still loads and runs, and an editor refuses the edit that
+//! would break it.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -139,9 +143,12 @@ fn monitors_upstream(document: &RoutingDocument, node: NodeRef) -> BTreeSet<BusI
     monitors
 }
 
-/// Report every Monitor bus that feeds an output other than monitoring.
-/// A custom destination mix reads inputs only, which nothing feeds.
-pub(super) fn check_separation(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
+/// Every Monitor bus that feeds an output other than monitoring, with
+/// the output, in the order of [`Routes::outputs`]. A custom destination
+/// mix reads inputs only, which nothing feeds.
+#[must_use]
+pub fn separation_issues(document: &RoutingDocument) -> Vec<RoutingIssue> {
+    let mut issues = Vec::new();
     for (output, mix) in document.routes.outputs() {
         let OutputMix::Mix(mix) = mix else {
             continue;
@@ -153,6 +160,7 @@ pub(super) fn check_separation(document: &RoutingDocument, issues: &mut Vec<Rout
             issues.push(RoutingIssue::MonitorFeedsOutput { bus, output });
         }
     }
+    issues
 }
 
 #[cfg(test)]
@@ -245,6 +253,7 @@ mod tests {
         let first = NodeRef::Track(document.tracks[0].id);
         connect(&mut document, first, NodeRef::Bus(monitor));
         validate(&document).unwrap();
+        assert_eq!(separation_issues(&document), vec![]);
 
         // Through an Aux bus into a recorded track, which is also the VOD
         // track and the mix a destination follows.
@@ -256,7 +265,9 @@ mod tests {
         let destination = DestinationId::from_raw(9);
         document.routes.destination_mixes =
             vec![(destination, DestinationMix::Follow(MixRef::Bus(aux)))];
-        let issues = validate(&document).unwrap_err();
+        // A routing saved like this still loads and runs.
+        validate(&document).unwrap();
+        let issues = separation_issues(&document);
         assert_eq!(
             issues,
             vec![
@@ -283,8 +294,9 @@ mod tests {
         let mut streamed = default_document();
         let monitor = add_bus(&mut streamed, "Monitor", BusKind::Monitor);
         streamed.routes.streaming = Some(MixRef::Bus(monitor));
+        validate(&streamed).unwrap();
         assert_eq!(
-            validate(&streamed).unwrap_err(),
+            separation_issues(&streamed),
             vec![RoutingIssue::MonitorFeedsOutput {
                 bus: monitor,
                 output: Output::Streaming,
@@ -310,5 +322,6 @@ mod tests {
             }]),
         )];
         validate(&document).unwrap();
+        assert_eq!(separation_issues(&document), vec![]);
     }
 }

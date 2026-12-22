@@ -26,7 +26,7 @@ use super::limits::{
 use super::model::{
     BusKind, ChannelRoute, EditorLayout, NodeRef, ProcessorKind, RoutingDocument, Strip, TapPoint,
 };
-use super::outputs::{check_separation, Output};
+use super::outputs::Output;
 use super::routes::{AudioCodecChoice, DestinationMix, MixRef};
 use crate::ids::{AudioTrackId, DestinationId};
 
@@ -158,7 +158,9 @@ pub enum RoutingIssue {
     DuplicateDestinationMix(DestinationId),
     /// A monitoring bus feeds an output that leaves the program, which
     /// solo and the monitor's own fader would then change (TASK.md 6.1i,
-    /// ADR-0136).
+    /// ADR-0136). Reported by
+    /// [`separation_issues`](super::outputs::separation_issues), not by
+    /// [`validate`], so a saved routing that has one still loads.
     #[error("{bus} is a monitoring bus and feeds {output}")]
     MonitorFeedsOutput {
         /// The monitoring bus.
@@ -280,7 +282,6 @@ pub fn validate(document: &RoutingDocument) -> Result<ValidatedRouting, Vec<Rout
     check_connections(document, &mut issues);
     let order = topological_order(document, &mut issues);
     check_routes(document, &mut issues);
-    check_separation(document, &mut issues);
     check_editor(document, &document.editor, &mut issues);
     check_effects(document, &mut issues);
     if issues.is_empty() {
