@@ -286,7 +286,7 @@ impl SettingsView {
                 .min_w(px(200.0))
                 .text_size(px(font_size::BODY))
                 .text_color(palette.text_muted)
-                .child(state.summary()),
+                .child(state.summary(language)),
         )
     }
 }

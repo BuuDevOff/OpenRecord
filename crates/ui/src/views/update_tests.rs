@@ -213,7 +213,7 @@ fn check_now_reports_up_to_date_an_update_or_why_it_failed() {
         UpdateState::CheckFailed("cannot list the releases on GitHub: offline.".to_owned())
     );
     assert_eq!(
-        failed.summary(),
+        failed.summary(crate::locale::Language::English),
         "The check failed: cannot list the releases on GitHub: offline."
     );
     assert!(!drawn(&mut cx), "a failed check shows no notice");

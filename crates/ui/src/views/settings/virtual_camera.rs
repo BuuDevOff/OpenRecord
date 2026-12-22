@@ -21,6 +21,7 @@ use crate::components::{
     button, field, glass_panel, section_header, ButtonKind, FieldMessage, FieldState, TextInput,
     TextInputEvent,
 };
+use crate::locale::{self, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
@@ -29,29 +30,44 @@ use crate::tokens::{px, radius, spacing};
 /// over-long paste is reported rather than cut to a name that passes.
 const NAME_FIELD_BYTES: usize = CameraName::MAX_CHARS * 4 + 64;
 /// Under the name field.
-const NAME_HELP: &str = "Other apps list the camera under this name. A camera that is on \
-                         restarts to take a new one.";
+const NAME_HELP: Key = Key::CameraNameHelp;
 /// Before the first read.
-const CHECKING: &str = "Checking the camera…";
+const CHECKING: Key = Key::CameraChecking;
 /// The component is installed and the camera is off.
-const INSTALLED: &str = "Installed.";
+const INSTALLED: Key = Key::CameraInstalled;
 /// The component is installed and the camera is on.
-const INSTALLED_ON: &str = "Installed. The camera is on.";
+const INSTALLED_ON: Key = Key::CameraInstalledOn;
 /// Where installing happens.
-const INSTALL_HINT: &str = "Press Virtual camera in Production to install it.";
+const INSTALL_HINT: Key = Key::CameraInstallHint;
 /// The build has no component next to it.
-const NO_COMPONENT: &str = "This build of Open Record has no camera component.";
+const NO_COMPONENT: Key = Key::CameraNoComponent;
 /// The question before removing.
-const REMOVE_QUESTION: &str =
-    "Remove the camera component? Apps lose the camera, and Windows will ask for permission.";
+const REMOVE_QUESTION: Key = Key::CameraRemoveQuestion;
 /// After removing.
-const REMOVED: &str = "The camera component was removed.";
+const REMOVED: Key = Key::CameraRemoved;
+
+/// What a line says: a sentence of the catalog, said in the language of
+/// the frame, or the service's own words (ADR-0118).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Said {
+    Key(Key),
+    Reason(SharedString),
+}
+
+impl Said {
+    fn text(&self, language: Language) -> SharedString {
+        match self {
+            Self::Key(key) => text(*key, language).into(),
+            Self::Reason(reason) => reason.clone(),
+        }
+    }
+}
 
 /// A line under a panel: guidance, or something that went wrong.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Notice {
-    Calm(SharedString),
-    Problem(SharedString),
+    Calm(Said),
+    Problem(Said),
 }
 
 /// What the page last read.
@@ -84,6 +100,8 @@ pub(super) struct CameraPage {
     loading: bool,
     /// The name field, made once the saved name is read.
     field: Option<NameField>,
+    /// The language the field was last named in.
+    field_language: Language,
     name_error: Option<SharedString>,
     name_notice: Option<Notice>,
     component_notice: Option<Notice>,
@@ -102,12 +120,12 @@ impl CameraPage {
     }
 }
 
-/// The line saying whether the component is installed.
-fn install_state(status: Option<&VirtualCameraStatus>) -> SharedString {
+/// The line saying whether the component is installed, in `language`.
+fn install_state(status: Option<&VirtualCameraStatus>, language: Language) -> SharedString {
     match status {
-        None => CHECKING.into(),
-        Some(VirtualCameraStatus::Ready) => INSTALLED.into(),
-        Some(VirtualCameraStatus::Running) => INSTALLED_ON.into(),
+        None => text(CHECKING, language).into(),
+        Some(VirtualCameraStatus::Ready) => text(INSTALLED, language).into(),
+        Some(VirtualCameraStatus::Running) => text(INSTALLED_ON, language).into(),
         Some(
             VirtualCameraStatus::NotInstalled { reason }
             | VirtualCameraStatus::Unsupported { reason },
@@ -119,11 +137,11 @@ fn install_state(status: Option<&VirtualCameraStatus>) -> SharedString {
 fn availability_line(facts: &Facts) -> Option<Notice> {
     match (&facts.availability, &facts.status) {
         (SetupAvailability::NotApplicable { reason }, _) => {
-            Some(Notice::Calm(reason.clone().into()))
+            Some(Notice::Calm(Said::Reason(reason.clone().into())))
         }
-        (SetupAvailability::ComponentMissing, _) => Some(Notice::Problem(NO_COMPONENT.into())),
+        (SetupAvailability::ComponentMissing, _) => Some(Notice::Problem(Said::Key(NO_COMPONENT))),
         (SetupAvailability::Available, VirtualCameraStatus::NotInstalled { .. }) => {
-            Some(Notice::Calm(INSTALL_HINT.into()))
+            Some(Notice::Calm(Said::Key(INSTALL_HINT)))
         }
         (SetupAvailability::Available, _) => None,
     }
@@ -140,10 +158,8 @@ fn can_remove(facts: &Facts) -> bool {
 /// What a saved name says.
 fn renamed_notice(renamed: Renamed) -> Notice {
     match renamed {
-        Renamed::Saved => Notice::Calm("Saved.".into()),
-        Renamed::Restarted => {
-            Notice::Calm("Saved. The camera restarted under the new name.".into())
-        }
+        Renamed::Saved => Notice::Calm(Said::Key(Key::CameraSaved)),
+        Renamed::Restarted => Notice::Calm(Said::Key(Key::CameraRestarted)),
     }
 }
 
@@ -151,18 +167,23 @@ fn renamed_notice(renamed: Renamed) -> Notice {
 /// failure.
 fn removal_notice(result: &Result<(), CameraServiceError>) -> Notice {
     match result {
-        Ok(()) => Notice::Calm(REMOVED.into()),
+        Ok(()) => Notice::Calm(Said::Key(REMOVED)),
         Err(error @ CameraServiceError::Setup(SetupError::Declined)) => {
-            Notice::Calm(error.to_string().into())
+            Notice::Calm(Said::Reason(error.to_string().into()))
         }
-        Err(error) => Notice::Problem(error.to_string().into()),
+        Err(error) => Notice::Problem(Said::Reason(error.to_string().into())),
     }
 }
 
-fn notice_line(id: &'static str, notice: &Notice, palette: &Palette) -> AnyElement {
+fn notice_line(
+    id: &'static str,
+    notice: &Notice,
+    language: Language,
+    palette: &Palette,
+) -> AnyElement {
     match notice {
-        Notice::Calm(text) => note(text.clone(), palette).into_any_element(),
-        Notice::Problem(text) => error_note(id, text.clone(), palette).into_any_element(),
+        Notice::Calm(said) => note(said.text(language), palette).into_any_element(),
+        Notice::Problem(said) => error_note(id, said.text(language), palette).into_any_element(),
     }
 }
 
@@ -200,9 +221,16 @@ impl SettingsView {
     }
 
     fn make_camera_input(&mut self, name: &CameraName, cx: &mut Context<'_, Self>) {
+        let language = locale::language(cx);
+        self.camera.field_language = language;
         let input = cx.new(|cx| {
-            TextInput::plain(CameraName::DEFAULT, "Camera name", NAME_FIELD_BYTES, cx)
-                .with_text(name.as_str())
+            TextInput::plain(
+                CameraName::DEFAULT,
+                text(Key::CameraNameField, language),
+                NAME_FIELD_BYTES,
+                cx,
+            )
+            .with_text(name.as_str())
         });
         let events = cx.subscribe(&input, |view, _, event: &TextInputEvent, cx| match event {
             TextInputEvent::Submitted => view.save_camera_name(cx),
@@ -274,7 +302,7 @@ impl SettingsView {
                         }
                         renamed_notice(renamed)
                     }
-                    Err(error) => Notice::Problem(error.to_string().into()),
+                    Err(error) => Notice::Problem(Said::Reason(error.to_string().into())),
                 });
                 if let Some(facts) = view.camera.facts.as_mut() {
                     facts.status = status;
@@ -340,25 +368,55 @@ impl SettingsView {
             self.load_camera(cx);
         }
         let category = SettingsCategory::VirtualCamera;
+        let language = locale::language(cx);
         column()
-            .child(page_header(category.label(), category.summary(), palette))
+            .child(page_header(
+                category.label_in(language),
+                category.summary_in(language),
+                palette,
+            ))
             .child(self.camera_name_panel(palette, cx))
             .child(self.camera_component_panel(palette, cx))
             .into_any_element()
     }
 
     fn camera_name_panel(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> AnyElement {
-        let mut panel = glass_panel(palette).child(section_header("Name", None, palette));
+        let language = locale::language(cx);
+        let mut panel = glass_panel(palette).child(section_header(
+            text(Key::CameraNameSection, language),
+            None,
+            palette,
+        ));
         let Some(input) = self.camera.field.as_ref().map(|field| field.input.clone()) else {
-            return panel.child(note(CHECKING, palette)).into_any_element();
+            return panel
+                .child(note(text(CHECKING, language), palette))
+                .into_any_element();
         };
+        if self.camera.field_language != language {
+            // The language changed since the field was made: rename it.
+            self.camera.field_language = language;
+            input.update(cx, |input, cx| {
+                input.set_labels(
+                    CameraName::DEFAULT,
+                    text(Key::CameraNameField, language),
+                    cx,
+                );
+            });
+        }
         let saving = self.camera.busy == Some(Busy::Saving);
         let can_save = self.camera.busy.is_none() && self.edited_camera_name(cx).is_some();
         let focus = self.focus.get("save-camera-name", 0, cx);
         let save = self.focusable(
             button(
                 "save-camera-name",
-                if saving { "Saving…" } else { "Save" },
+                text(
+                    if saving {
+                        Key::CameraSaving
+                    } else {
+                        Key::CommonSave
+                    },
+                    language,
+                ),
                 ButtonKind::Secondary,
                 !can_save,
                 palette,
@@ -374,14 +432,17 @@ impl SettingsView {
         };
         panel = panel
             .child(field(
-                "Camera name",
+                text(Key::CameraNameField, language),
                 input,
-                FieldMessage::error_or_help(self.camera.name_error.clone(), NAME_HELP),
+                FieldMessage::error_or_help(
+                    self.camera.name_error.clone(),
+                    text(NAME_HELP, language),
+                ),
                 palette,
             ))
             .child(div().flex().justify_end().child(save));
         if let Some(notice) = &self.camera.name_notice {
-            panel = panel.child(notice_line("camera-name-notice", notice, palette));
+            panel = panel.child(notice_line("camera-name-notice", notice, language, palette));
         }
         panel.into_any_element()
     }
@@ -392,19 +453,27 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let facts = self.camera.facts.clone();
+        let language = locale::language(cx);
         let mut panel = glass_panel(palette)
-            .child(section_header("Component", None, palette))
+            .child(section_header(
+                text(Key::CameraComponent, language),
+                None,
+                palette,
+            ))
             .child(
                 div()
                     .id("camera-install-state")
                     .role(Role::Status)
-                    .child(install_state(facts.as_ref().map(|facts| &facts.status))),
+                    .child(install_state(
+                        facts.as_ref().map(|facts| &facts.status),
+                        language,
+                    )),
             );
         let Some(facts) = facts else {
             return panel.into_any_element();
         };
         if let Some(line) = availability_line(&facts) {
-            panel = panel.child(notice_line("camera-availability", &line, palette));
+            panel = panel.child(notice_line("camera-availability", &line, language, palette));
         }
         if can_remove(&facts) {
             panel = panel.child(if self.camera.confirming {
@@ -415,7 +484,12 @@ impl SettingsView {
             });
         }
         if let Some(notice) = &self.camera.component_notice {
-            panel = panel.child(notice_line("camera-component-notice", notice, palette));
+            panel = panel.child(notice_line(
+                "camera-component-notice",
+                notice,
+                language,
+                palette,
+            ));
         }
         panel.into_any_element()
     }
@@ -425,17 +499,21 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
+        let language = locale::language(cx);
         let removing = self.camera.busy == Some(Busy::Removing);
         let enabled = self.camera.busy.is_none();
         let focus = self.focus.get("remove-camera", 0, cx);
         let remove = self.focusable(
             button(
                 "remove-camera",
-                if removing {
-                    "Removing…"
-                } else {
-                    "Remove the camera component"
-                },
+                text(
+                    if removing {
+                        Key::CameraRemoving
+                    } else {
+                        Key::CameraRemove
+                    },
+                    language,
+                ),
                 ButtonKind::Secondary,
                 !enabled,
                 palette,
@@ -457,11 +535,18 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
+        let language = locale::language(cx);
         let keep_focus = self.focus.get("keep-camera", 0, cx);
         let confirm_focus = self.focus.get("confirm-remove-camera", 0, cx);
         let keep = self
             .focusable(
-                button("keep-camera", "Keep", ButtonKind::Secondary, false, palette),
+                button(
+                    "keep-camera",
+                    text(Key::CameraKeep, language),
+                    ButtonKind::Secondary,
+                    false,
+                    palette,
+                ),
                 &keep_focus,
                 radius::MD,
                 palette,
@@ -471,7 +556,7 @@ impl SettingsView {
             .focusable(
                 button(
                     "confirm-remove-camera",
-                    "Remove",
+                    text(Key::CameraRemoveConfirm, language),
                     ButtonKind::Secondary,
                     false,
                     palette,
@@ -499,7 +584,7 @@ impl SettingsView {
                     .role(Role::Alert)
                     .flex_1()
                     .min_w_0()
-                    .child(REMOVE_QUESTION),
+                    .child(text(REMOVE_QUESTION, language)),
             )
             .child(keep)
             .child(confirm)
@@ -528,15 +613,20 @@ mod tests {
 
     #[test]
     fn the_install_state_follows_the_status() {
-        assert_eq!(install_state(None), CHECKING);
-        assert_eq!(install_state(Some(&VirtualCameraStatus::Ready)), INSTALLED);
+        let en = Language::English;
+        assert_eq!(install_state(None, en), text(CHECKING, en));
         assert_eq!(
-            install_state(Some(&VirtualCameraStatus::Running)),
-            INSTALLED_ON
+            install_state(Some(&VirtualCameraStatus::Ready), en),
+            text(INSTALLED, en)
         );
         assert_eq!(
-            install_state(Some(&not_installed())),
-            "The camera is not installed yet."
+            install_state(Some(&VirtualCameraStatus::Running), Language::French),
+            "Installée. La caméra est allumée."
+        );
+        assert_eq!(
+            install_state(Some(&not_installed()), Language::French),
+            "The camera is not installed yet.",
+            "the service's own words"
         );
     }
 
@@ -545,12 +635,12 @@ mod tests {
         let available = facts(not_installed(), SetupAvailability::Available);
         assert_eq!(
             availability_line(&available),
-            Some(Notice::Calm(INSTALL_HINT.into()))
+            Some(Notice::Calm(Said::Key(INSTALL_HINT)))
         );
         let missing = facts(not_installed(), SetupAvailability::ComponentMissing);
         assert_eq!(
             availability_line(&missing),
-            Some(Notice::Problem(NO_COMPONENT.into()))
+            Some(Notice::Problem(Said::Key(NO_COMPONENT)))
         );
         let ready = facts(VirtualCameraStatus::Ready, SetupAvailability::Available);
         assert_eq!(availability_line(&ready), None);
@@ -587,7 +677,7 @@ mod tests {
 
     #[test]
     fn a_declined_removal_is_calm_and_a_failed_one_is_a_problem() {
-        assert_eq!(removal_notice(&Ok(())), Notice::Calm(REMOVED.into()));
+        assert_eq!(removal_notice(&Ok(())), Notice::Calm(Said::Key(REMOVED)));
         assert!(matches!(
             removal_notice(&Err(CameraServiceError::Setup(SetupError::Declined))),
             Notice::Calm(_)
@@ -608,28 +698,32 @@ mod tests {
     fn a_rename_says_whether_the_camera_restarted() {
         assert_eq!(
             renamed_notice(Renamed::Saved),
-            Notice::Calm("Saved.".into())
+            Notice::Calm(Said::Key(Key::CameraSaved))
         );
-        let Notice::Calm(text) = renamed_notice(Renamed::Restarted) else {
+        let Notice::Calm(said) = renamed_notice(Renamed::Restarted) else {
             panic!("a restart is not a problem");
         };
-        assert!(text.contains("restarted"), "{text}");
+        let said = said.text(Language::English);
+        assert!(said.contains("restarted"), "{said}");
     }
 
     #[test]
     fn the_copy_names_no_script_and_starts_with_a_capital() {
-        for text in [
-            NAME_HELP,
-            CHECKING,
-            INSTALLED,
-            INSTALLED_ON,
-            INSTALL_HINT,
-            NO_COMPONENT,
-            REMOVE_QUESTION,
-            REMOVED,
-        ] {
-            assert!(text.starts_with(char::is_uppercase), "{text}");
-            assert!(!text.contains("ps1") && !text.contains("script"), "{text}");
+        for language in Language::ALL {
+            for key in [
+                NAME_HELP,
+                CHECKING,
+                INSTALLED,
+                INSTALLED_ON,
+                INSTALL_HINT,
+                NO_COMPONENT,
+                REMOVE_QUESTION,
+                REMOVED,
+            ] {
+                let text = text(key, language);
+                assert!(text.starts_with(char::is_uppercase), "{text}");
+                assert!(!text.contains("ps1") && !text.contains("script"), "{text}");
+            }
         }
     }
 }

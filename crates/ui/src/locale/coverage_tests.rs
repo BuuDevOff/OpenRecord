@@ -30,6 +30,8 @@ const COVERED: &[&str] = &[
     "views/settings/recording_space.rs",
     "views/settings/status_pages.rs",
     "views/settings/updates.rs",
+    "views/settings/virtual_camera.rs",
+    "views/update.rs",
 ];
 
 /// Files under a covered folder that are not covered, with the reason.

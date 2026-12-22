@@ -19,6 +19,7 @@ use openrecord_application::ports::updates::AvailableUpdate;
 use openrecord_application::services::updates::{install_update, InstallError, UpdateCheck};
 
 use crate::components::{ghost_button, rim, status_dot, StatusTone};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{px, radius, spacing};
@@ -61,40 +62,53 @@ impl UpdateState {
         }
     }
 
-    /// What the notice says, or `None` when it shows nothing.
-    pub(crate) fn notice(&self) -> Option<(StatusTone, String)> {
+    /// What the notice says in `language`, or `None` when it shows
+    /// nothing. A reason is the adapter's own words.
+    pub(crate) fn notice(&self, language: Language) -> Option<(StatusTone, String)> {
         match self {
             Self::Available(update) => Some((
                 StatusTone::Accent,
-                format!("Open Record {} is available.", update.version),
+                fill(
+                    Key::UpdateAvailable,
+                    language,
+                    &[("version", &update.version.to_string())],
+                ),
             )),
             Self::Installing(update) => Some((
                 StatusTone::Warning,
-                format!(
-                    "Downloading and checking Open Record {}. Open Record closes when the installer starts.",
-                    update.version
+                fill(
+                    Key::UpdateInstalling,
+                    language,
+                    &[("version", &update.version.to_string())],
                 ),
             )),
-            Self::InstallFailed { reason, .. } => {
-                Some((StatusTone::Danger, format!("The update did not start: {reason}")))
-            }
+            Self::InstallFailed { reason, .. } => Some((
+                StatusTone::Danger,
+                fill(Key::UpdateDidNotStart, language, &[("reason", reason)]),
+            )),
             _ => None,
         }
     }
 
-    /// What the Updates page says about the last check.
-    pub(crate) fn summary(&self) -> String {
+    /// What the Updates page says about the last check, in `language`.
+    pub(crate) fn summary(&self, language: Language) -> String {
         match self {
-            Self::Unchecked => "Not checked since Open Record started.".to_owned(),
-            Self::Checking => "Looking for a newer version.".to_owned(),
-            Self::UpToDate => "Open Record is up to date.".to_owned(),
-            Self::Available(update) | Self::InstallFailed { update, .. } => {
-                format!("Open Record {} is available.", update.version)
+            Self::Unchecked => text(Key::UpdateUnchecked, language).to_owned(),
+            Self::Checking => text(Key::UpdateChecking, language).to_owned(),
+            Self::UpToDate => text(Key::UpdateUpToDate, language).to_owned(),
+            Self::Available(update) | Self::InstallFailed { update, .. } => fill(
+                Key::UpdateAvailable,
+                language,
+                &[("version", &update.version.to_string())],
+            ),
+            Self::Installing(update) => fill(
+                Key::UpdateDownloading,
+                language,
+                &[("version", &update.version.to_string())],
+            ),
+            Self::CheckFailed(reason) => {
+                fill(Key::UpdateCheckFailed, language, &[("reason", reason)])
             }
-            Self::Installing(update) => {
-                format!("Downloading and checking Open Record {}.", update.version)
-            }
-            Self::CheckFailed(reason) => format!("The check failed: {reason}"),
         }
     }
 }
@@ -275,6 +289,7 @@ impl UpdateView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
+        let language = locale::language(cx);
         let installing = matches!(self.state, UpdateState::Installing(_));
         let installs_here = self
             .state
@@ -306,19 +321,17 @@ impl UpdateView {
             return strip;
         }
         let (label, aria) = if installs_here {
-            (
-                "Update",
-                "Download and check the installer; Open Record closes and opens again",
-            )
+            (Key::UpdatesUpdate, Key::UpdateInstallName)
         } else {
-            ("Download", "Open the release page to download the update")
+            (Key::UpdatesDownload, Key::UpdatePageName)
         };
+        let (label, aria) = (locale::text(label, language), locale::text(aria, language));
         strip
             .child(
                 ghost_button("update-notes", false, false, palette)
                     .role(Role::Link)
-                    .aria_label("Open the release notes")
-                    .child("What's new")
+                    .aria_label(locale::text(Key::UpdateNotesName, language))
+                    .child(locale::text(Key::UpdateWhatsNew, language))
                     .on_click(cx.listener(|view, _, _, cx| view.open_page(cx))),
             )
             .child(
@@ -331,8 +344,8 @@ impl UpdateView {
             .child(
                 ghost_button("update-hide", false, false, palette)
                     .role(Role::Button)
-                    .aria_label("Hide until Open Record starts again")
-                    .child("Hide")
+                    .aria_label(locale::text(Key::UpdateHideName, language))
+                    .child(locale::text(Key::UpdateHide, language))
                     .on_click(cx.listener(|view, _, _, cx| view.hide(cx))),
             )
     }
@@ -340,7 +353,10 @@ impl UpdateView {
 
 impl Render for UpdateView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let notice = (!self.hidden).then(|| self.state.notice()).flatten();
+        let language = locale::language(cx);
+        let notice = (!self.hidden)
+            .then(|| self.state.notice(language))
+            .flatten();
         let Some((tone, text)) = notice else {
             return div().into_any_element();
         };
@@ -388,19 +404,26 @@ mod tests {
             UpdateState::UpToDate,
             UpdateState::CheckFailed("offline.".to_owned()),
         ] {
-            assert_eq!(quiet.notice(), None, "{quiet:?}");
+            assert_eq!(quiet.notice(Language::English), None, "{quiet:?}");
             assert_eq!(quiet.update(), None);
         }
-        let (tone, text) = UpdateState::Available(update(true)).notice().unwrap();
+        let (tone, text) = UpdateState::Available(update(true))
+            .notice(Language::English)
+            .unwrap();
         assert_eq!(tone, StatusTone::Accent);
         assert_eq!(text, "Open Record 0.2.0 is available.");
-        let (_, text) = UpdateState::Installing(update(true)).notice().unwrap();
+        let (_, text) = UpdateState::Installing(update(true))
+            .notice(Language::English)
+            .unwrap();
         assert!(text.contains("closes"), "{text}");
         let failed = UpdateState::InstallFailed {
             update: update(true),
             reason: "the file did not match.".to_owned(),
         };
-        assert_eq!(failed.notice().unwrap().0, StatusTone::Danger);
+        assert_eq!(
+            failed.notice(Language::English).unwrap().0,
+            StatusTone::Danger
+        );
         assert_eq!(failed.update(), Some(&update(true)));
     }
 
@@ -414,9 +437,33 @@ mod tests {
             UpdateState::CheckFailed(sentence("cannot list the releases on GitHub: offline")),
             UpdateState::Installing(update(true)),
         ] {
-            let summary = state.summary();
+            let summary = state.summary(Language::English);
             assert!(summary.ends_with('.'), "{summary}");
             assert!(summary.starts_with(char::is_uppercase), "{summary}");
+        }
+    }
+
+    #[test]
+    fn the_notice_and_the_summary_speak_french() {
+        let (_, text) = UpdateState::Available(update(true))
+            .notice(Language::French)
+            .unwrap();
+        assert_eq!(text, "Open Record 0.2.0 est disponible.");
+        let failed = UpdateState::CheckFailed("offline.".to_owned());
+        assert_eq!(
+            failed.summary(Language::French),
+            "La recherche a échoué\u{a0}: offline."
+        );
+        for state in [
+            UpdateState::Unchecked,
+            UpdateState::Checking,
+            UpdateState::UpToDate,
+            UpdateState::Installing(update(true)),
+        ] {
+            assert_ne!(
+                state.summary(Language::French),
+                state.summary(Language::English)
+            );
         }
     }
 
