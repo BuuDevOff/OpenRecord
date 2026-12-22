@@ -22,7 +22,7 @@ pub(super) struct UpdatesPage {
     /// The switch as the user set it, until the store has saved it.
     pending: Option<bool>,
     /// Why the switch could not be saved.
-    error: Option<String>,
+    pub(super) error: Option<String>,
     /// Redraws the page when the check or the update moves on.
     observing: Option<Subscription>,
 }
@@ -52,8 +52,8 @@ const HOW_DOWNLOADED: &[&str] = &[
     "A test build, such as 1.0.0-rc.1, is offered only to someone who runs one.",
 ];
 
-/// What a build that never checks says.
-const NEVER_CHECKS: &str =
+/// What a build that never checks says, here and on the General page.
+pub(super) const NEVER_CHECKS: &str =
     "This build does not look for updates: it is a development build, or its version is not a release.";
 
 impl SettingsView {
@@ -115,8 +115,9 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// The switch that turns the check at startup on or off.
-    fn startup_switch(
+    /// The switch that turns the check at startup on or off, here and on
+    /// the General page.
+    pub(super) fn startup_switch(
         &mut self,
         services: &UiServices,
         palette: &Palette,

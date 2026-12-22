@@ -191,15 +191,9 @@ impl Render for SettingsView {
                 status_pages::render_status_page(category, &palette, cx)
                     .unwrap_or_else(|| div().into_any_element())
             }
-            category => info_pages::render(
-                category,
-                info_pages::StorageNotes {
-                    destinations: destinations::current_persistence_note(cx),
-                    appearance: appearance::saving_note(appearance::preferences_persistence(cx)),
-                },
-                &palette,
-            )
-            .into_any_element(),
+            category @ (SettingsCategory::General
+            | SettingsCategory::Advanced
+            | SettingsCategory::Privacy) => self.render_info_page(category, &palette, cx),
         };
         // The scroller clips, so it reaches out by the room a focus ring
         // takes and pads its content back into place: a control at its

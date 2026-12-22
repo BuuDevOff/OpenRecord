@@ -1,0 +1,263 @@
+//! Tests of the General, Advanced and Privacy pages: what each says for
+//! every wiring, and the pages drawn in a headless GPUI window.
+
+use std::sync::Arc;
+
+use gpui::{px, size, Entity, TestAppContext, VisualTestContext, WeakEntity, Window};
+use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::ports::preferences::PreferencesStore;
+
+use super::*;
+use crate::theme::{Appearance, ThemeSettings};
+
+/// Every wiring the composition root can hand over.
+fn wirings() -> Vec<Wiring> {
+    let mut all = Vec::new();
+    for destinations in [Persistence::Memory, Persistence::Saved] {
+        for preferences in [Persistence::Memory, Persistence::Saved] {
+            for scenes in [ScenePersistence::Memory, ScenePersistence::Saved] {
+                for (updates, installs_updates) in [
+                    (UpdateChecks::Never, false),
+                    (UpdateChecks::OnRequest, false),
+                    (UpdateChecks::AtStartup, false),
+                    (UpdateChecks::AtStartup, true),
+                ] {
+                    for recovery in [false, true] {
+                        all.push(Wiring {
+                            destinations,
+                            preferences,
+                            scenes,
+                            updates,
+                            installs_updates,
+                            recovery,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    all
+}
+
+fn sentence(fact: &str) {
+    assert!(fact.ends_with('.'), "{fact}");
+    assert!(fact.starts_with(char::is_uppercase), "{fact}");
+}
+
+#[test]
+fn every_fact_of_every_page_is_a_sentence() {
+    for wiring in wirings() {
+        for fact in startup_facts(wiring)
+            .into_iter()
+            .chain(network_facts(wiring))
+            .chain(storage_facts(wiring))
+        {
+            sentence(fact);
+        }
+    }
+    for fact in ADVANCED_FACTS
+        .iter()
+        .chain(ADVANCED_LATER)
+        .chain(PRIVACY_LATER)
+    {
+        sentence(fact);
+    }
+}
+
+#[test]
+fn the_privacy_page_says_no_telemetry_whatever_the_wiring() {
+    for wiring in wirings() {
+        let network = network_facts(wiring);
+        assert!(network[0].contains("no telemetry"));
+        assert!(network.iter().any(|fact| fact.contains("Go Live")));
+        let storage = storage_facts(wiring);
+        assert!(storage.iter().any(|fact| fact.contains("never copied")));
+        assert!(storage.iter().any(|fact| fact.contains("no log file")));
+    }
+}
+
+#[test]
+fn the_privacy_page_names_the_update_check_only_when_this_build_makes_it() {
+    for wiring in wirings() {
+        let network = network_facts(wiring).join(" ");
+        if wiring.updates == UpdateChecks::Never {
+            assert!(!network.contains("GitHub"), "{network}");
+            assert!(network.contains("never looks for updates"));
+        } else {
+            assert!(network.contains("GitHub"), "{network}");
+            assert!(network.contains("no account, token or identifier"));
+            assert_eq!(
+                network.contains("When it starts"),
+                wiring.updates == UpdateChecks::AtStartup,
+                "{network}"
+            );
+        }
+        assert_eq!(
+            network.contains("press Update"),
+            wiring.installs_updates,
+            "{network}"
+        );
+    }
+}
+
+#[test]
+fn the_privacy_page_says_where_each_store_keeps_its_data() {
+    for wiring in wirings() {
+        let storage = storage_facts(wiring).join(" ");
+        assert_eq!(
+            storage.contains("destinations.json"),
+            wiring.destinations == Persistence::Saved
+        );
+        assert_eq!(
+            storage.contains("credential store"),
+            wiring.destinations == Persistence::Saved
+        );
+        assert_eq!(
+            storage.contains("Destinations and stream keys are lost"),
+            wiring.destinations == Persistence::Memory
+        );
+        assert_eq!(
+            storage.contains("preferences.json"),
+            wiring.preferences == Persistence::Saved
+        );
+        assert_eq!(
+            storage.contains("scenes.json"),
+            wiring.scenes == ScenePersistence::Saved
+        );
+        assert_eq!(
+            storage.contains("Scenes are lost"),
+            wiring.scenes == ScenePersistence::Memory
+        );
+    }
+}
+
+#[test]
+fn the_general_page_mentions_recovery_only_when_it_is_wired() {
+    for wiring in wirings() {
+        let facts = startup_facts(wiring).join(" ");
+        assert_eq!(facts.contains("repair"), wiring.recovery, "{facts}");
+        assert_eq!(
+            facts.contains("settings folder"),
+            wiring.preferences == Persistence::Saved
+        );
+    }
+}
+
+#[test]
+fn the_advanced_page_names_this_system_s_settings_folder() {
+    let expected = if cfg!(windows) {
+        "%LOCALAPPDATA%\\OpenRecord"
+    } else if cfg!(target_os = "macos") {
+        "Application Support/OpenRecord"
+    } else {
+        ".config/openrecord"
+    };
+    assert!(SETTINGS_FOLDER.contains(expected), "{SETTINGS_FOLDER}");
+    assert!(SETTINGS_FOLDER.contains("OPENRECORD_CONFIG_DIR"));
+    assert!(ADVANCED_FACTS.contains(&SETTINGS_FOLDER));
+    assert!(ADVANCED_FACTS.iter().any(|fact| fact.contains("RUST_LOG")));
+}
+
+#[test]
+fn the_in_memory_services_are_described_as_such() {
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices::in_memory());
+    let wiring = app.update(|cx| Wiring::of(cx));
+    assert_eq!(
+        wiring,
+        Wiring {
+            destinations: Persistence::Memory,
+            preferences: Persistence::Memory,
+            scenes: ScenePersistence::Memory,
+            updates: UpdateChecks::Never,
+            installs_updates: false,
+            recovery: false,
+        }
+    );
+    let without = TestAppContext::single().update(|cx| Wiring::of(cx));
+    assert_eq!(without, wiring);
+}
+
+/// A Settings view on `category` in a headless window, with `services`.
+fn settings(
+    services: UiServices,
+    category: SettingsCategory,
+) -> (Entity<SettingsView>, VisualTestContext) {
+    let mut app = TestAppContext::single();
+    app.set_global(services);
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(960.0), px(600.0)), |_, cx| {
+        let mut view = SettingsView::new(WeakEntity::new_invalid(), cx);
+        view.select(category, cx);
+        view
+    });
+    let view = window.root(&mut app).expect("the root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+    (view, cx)
+}
+
+#[test]
+fn the_three_pages_draw_with_the_in_memory_services() {
+    for category in [
+        SettingsCategory::General,
+        SettingsCategory::Advanced,
+        SettingsCategory::Privacy,
+    ] {
+        let (view, cx) = settings(UiServices::in_memory(), category);
+        view.read_with(&cx, |view, _| assert_eq!(view.category(), category));
+    }
+}
+
+/// A release feed that lists nothing; the test never checks.
+struct NoReleases;
+
+impl openrecord_application::ports::updates::ReleaseFeed for NoReleases {
+    fn published(
+        &self,
+    ) -> Result<
+        Vec<openrecord_application::ports::updates::PublishedRelease>,
+        openrecord_application::errors::ApplicationError,
+    > {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn the_general_page_switch_saves_the_update_check_at_startup() {
+    use openrecord_application::services::updates::{UpdateCheck, UpdatePlatform};
+    use openrecord_domain::version::Version;
+
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let mut services = UiServices {
+        preferences: Arc::clone(&preferences) as Arc<dyn PreferencesStore>,
+        ..UiServices::in_memory()
+    };
+    services.updates.check = Some(Arc::new(UpdateCheck::new(
+        Arc::new(NoReleases),
+        Version::new(1, 0, 0),
+        UpdatePlatform::DownloadPage,
+    )));
+    let (view, mut cx) = settings(services, SettingsCategory::General);
+    assert!(preferences.checks_for_updates().expect("readable"));
+    let switch = view.update(&mut cx, |view, cx| view.focus.get("updates-switch", 0, cx));
+    cx.update(|window, cx| window.focus(&switch, cx));
+    cx.run_until_parked();
+    // A key down and up on a focused element is a click.
+    let keystroke = gpui::Keystroke::parse("space").expect("a key name");
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    cx.run_until_parked();
+    assert!(!preferences.checks_for_updates().expect("readable"));
+    view.read_with(&cx, |view, _| {
+        assert_eq!(view.updates.error, None);
+        assert_eq!(view.category(), SettingsCategory::General);
+    });
+}
