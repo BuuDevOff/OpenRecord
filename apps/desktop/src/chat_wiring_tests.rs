@@ -1,14 +1,19 @@
 //! The chat as the composition root wires it: no chat server is contacted
-//! at startup, the panel's join reaches the Twitch adapter, and the app
-//! writes nothing to Twitch. The Twitch adapter
+//! at startup, the panel's join reaches the Twitch adapter, the app
+//! writes nothing to Twitch, and no picture is read until the user turns
+//! pictures on. The Twitch adapter
 //! is pointed at a listener on the loopback interface; no real server is
 //! contacted.
 
 use std::io::ErrorKind;
 use std::net::TcpListener;
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use openrecord_application::ports::chat::PictureFetchError;
+use openrecord_application::services::chat::pictures::{PictureKind, PictureSettings};
+use openrecord_domain::chat::{ChatAuthor, ChatMessage, ImageRef, Segment};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::{Destination, Protocol};
@@ -33,6 +38,17 @@ fn loopback_twitch() -> (TcpListener, Arc<dyn ChatProvider>) {
         ..TwitchChatConfig::default()
     });
     (listener, Arc::new(twitch))
+}
+
+/// A fetcher that lists what it was asked and reads nothing.
+#[derive(Default)]
+struct CountingFetcher(Mutex<Vec<String>>);
+
+impl PictureFetcher for CountingFetcher {
+    fn fetch(&self, reference: &str, _: u64) -> Result<Vec<u8>, PictureFetchError> {
+        self.0.lock().unwrap().push(reference.to_owned());
+        Err(PictureFetchError::Refused)
+    }
 }
 
 fn connections(listener: &TcpListener) -> usize {
@@ -81,7 +97,11 @@ fn the_app_reads_twitch_chat_in_the_system_time_zone() {
 #[test]
 fn startup_contacts_no_chat_server_and_opening_the_chat_does() {
     let (listener, twitch) = loopback_twitch();
-    let services = with_chat_providers(UiServices::in_memory(), vec![twitch]);
+    let services = with_chat_providers(
+        UiServices::in_memory(),
+        vec![twitch],
+        Arc::new(CountingFetcher::default()),
+    );
     services
         .destinations
         .upsert(twitch_destination(1, "nova"))
@@ -119,4 +139,51 @@ fn startup_contacts_no_chat_server_and_opening_the_chat_does() {
 
     services.chat.leave_all();
     assert_eq!(services.chat.channels().len(), 0);
+}
+
+#[test]
+fn no_picture_is_read_until_the_user_turns_pictures_on() {
+    let composed = with_chat(UiServices::in_memory());
+    let pictures = composed.chat.pictures();
+    assert_eq!(
+        pictures.settings(),
+        PictureSettings::default(),
+        "both kinds are off at start"
+    );
+    assert_eq!(pictures.fetched(), 0);
+
+    let fetcher = Arc::new(CountingFetcher::default());
+    let services = with_chat_providers(UiServices::in_memory(), Vec::new(), fetcher.clone());
+    let pictures = services.chat.pictures();
+    let emote = ImageRef::new(format!(
+        "https://{TWITCH_PICTURE_HOST}/emoticons/v2/25/static/dark/1.0"
+    ))
+    .expect("valid");
+    services.chat.receive(ChatMessage::new(
+        PlatformId::new("twitch"),
+        UnixMillis::from_millis(0),
+        ChatAuthor::new("nova").with_avatar(emote.clone()),
+        [Segment::Emote {
+            code: "Kappa".to_owned(),
+            image: Some(emote.clone()),
+        }],
+    ));
+    for kind in [PictureKind::Emote, PictureKind::Avatar] {
+        assert!(pictures.picture(kind, &emote).is_none());
+    }
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(*fetcher.0.lock().unwrap(), Vec::<String>::new());
+
+    // Turned on, the emote is asked for, through the fetcher only.
+    pictures.set_settings(PictureSettings {
+        emotes: true,
+        avatars: false,
+    });
+    assert!(pictures.picture(PictureKind::Emote, &emote).is_none());
+    let deadline = Instant::now() + WAIT;
+    while pictures.fetched() == 0 {
+        assert!(Instant::now() < deadline, "the picture was asked for");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(*fetcher.0.lock().unwrap(), [emote.as_str().to_owned()]);
 }
