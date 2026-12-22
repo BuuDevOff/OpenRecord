@@ -99,6 +99,11 @@ struct ProcessCpu {
     cpu_100ns: u64,
 }
 
+/// Kernel object handles this process holds open.
+pub(in crate::resources) fn open_handles() -> Option<u64> {
+    ffi::handle_count()
+}
+
 pub(in crate::resources) struct Backend {
     process_cpu: Previous<ProcessCpu>,
     system_cpu: Previous<SystemTimes>,

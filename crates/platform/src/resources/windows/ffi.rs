@@ -8,6 +8,8 @@
 //!   <https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemtimes>
 //! - `PROCESS_MEMORY_COUNTERS_EX`:
 //!   <https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex>
+//! - `GetProcessHandleCount`:
+//!   <https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesshandlecount>
 //! - `MEMORYSTATUSEX`, `GetPhysicallyInstalledSystemMemory`:
 //!   <https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-memorystatusex>,
 //!   <https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getphysicallyinstalledsystemmemory>
@@ -42,8 +44,8 @@ use ::windows::Win32::System::SystemInformation::{
     GetPhysicallyInstalledSystemMemory, GlobalMemoryStatusEx, MEMORYSTATUSEX,
 };
 use ::windows::Win32::System::Threading::{
-    GetActiveProcessorCount, GetActiveProcessorGroupCount, GetCurrentProcess, GetProcessTimes,
-    GetSystemTimes, ALL_PROCESSOR_GROUPS,
+    GetActiveProcessorCount, GetActiveProcessorGroupCount, GetCurrentProcess,
+    GetProcessHandleCount, GetProcessTimes, GetSystemTimes, ALL_PROCESSOR_GROUPS,
 };
 use tracing::debug;
 
@@ -149,6 +151,15 @@ pub(super) fn private_bytes() -> Option<u64> {
     }
     .ok()?;
     u64::try_from(counters.PrivateUsage).ok()
+}
+
+/// Kernel object handles this process holds open (`GetProcessHandleCount`).
+pub(super) fn handle_count() -> Option<u64> {
+    let mut count = 0_u32;
+    // SAFETY: the pseudo-handle is always valid and the pointer refers to
+    // a local `u32`, the type the function writes.
+    unsafe { GetProcessHandleCount(GetCurrentProcess(), &raw mut count) }.ok()?;
+    Some(u64::from(count))
 }
 
 /// Physical memory as `GlobalMemoryStatusEx` reports it, in bytes.

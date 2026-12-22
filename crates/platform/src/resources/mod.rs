@@ -16,6 +16,12 @@
 //! macOS includes compressed and IOKit memory. Compare values across
 //! operating systems with care.
 //!
+//! [`SystemResourceMonitor::open_handles`] counts what the process holds
+//! open: kernel object handles on Windows (`GetProcessHandleCount`), file
+//! descriptors on Linux (`/proc/self/fd`) and macOS (`/dev/fd`). It is not
+//! part of [`ResourceSnapshot`], which the UI shows; the soak and leak
+//! tests read it next to the process memory (ADR-0216).
+//!
 //! A Windows sample reads the PDH GPU counters of every process and takes
 //! milliseconds; the first one also creates the PDH query and the DXGI
 //! factory and takes far longer (ADR-0015 has the measurements). Callers
@@ -73,6 +79,46 @@ impl SystemResourceMonitor {
     }
 }
 
+impl SystemResourceMonitor {
+    /// How many handles (Windows) or file descriptors (Linux, macOS) this
+    /// process holds open now, or `None` where the system does not say.
+    /// Cheap: one system call or one small directory listing, without the
+    /// monitor's lock.
+    #[must_use]
+    #[allow(clippy::unused_self)] // a reading of this process, like `sample`
+    pub fn open_handles(&self) -> Option<u64> {
+        open_handles()
+    }
+}
+
+#[cfg(windows)]
+fn open_handles() -> Option<u64> {
+    self::windows::open_handles()
+}
+
+#[cfg(target_os = "linux")]
+fn open_handles() -> Option<u64> {
+    descriptors_in("/proc/self/fd")
+}
+
+#[cfg(target_os = "macos")]
+fn open_handles() -> Option<u64> {
+    descriptors_in("/dev/fd")
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn open_handles() -> Option<u64> {
+    None
+}
+
+/// The entries of a directory listing this process's descriptors, less
+/// the one the listing itself opens.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn descriptors_in(dir: &str) -> Option<u64> {
+    let entries = std::fs::read_dir(dir).ok()?.filter(Result::is_ok).count();
+    u64::try_from(entries).ok()?.checked_sub(1)
+}
+
 impl Default for SystemResourceMonitor {
     fn default() -> Self {
         Self::new()
@@ -109,6 +155,29 @@ mod tests {
     fn debug_shows_no_state() {
         let monitor = SystemResourceMonitor::new();
         assert_eq!(format!("{monitor:?}"), "SystemResourceMonitor { .. }");
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn open_handles_follow_files_opened_and_closed() {
+        let monitor = SystemResourceMonitor::new();
+        let path = std::env::current_exe().expect("the test binary");
+        let before = monitor.open_handles().expect("a handle count");
+        assert!(before > 0);
+        let files: Vec<std::fs::File> = (0..64)
+            .map(|_| std::fs::File::open(&path).expect("the test binary opens"))
+            .collect();
+        let open = monitor.open_handles().expect("a handle count");
+        // Other tests of this binary run on other threads and open or close
+        // handles meanwhile (a first resource sample opens dozens on
+        // Windows), hence the margin of 16.
+        assert!(
+            open >= before + 48,
+            "{before} then {open} with 64 more files"
+        );
+        drop(files);
+        let after = monitor.open_handles().expect("a handle count");
+        assert!(after + 48 <= open, "{open} then {after} once closed");
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
