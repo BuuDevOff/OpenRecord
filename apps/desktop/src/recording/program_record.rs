@@ -8,7 +8,8 @@
 //! its recovery journal, every fragment or cluster synced, the recorded
 //! audio tracks after the video. A container that does not take the
 //! program's video codec is refused by name before any file is created
-//! or any pipeline starts. A pause cuts the same span out of every track;
+//! or any pipeline starts, and so is one that does not take its sound's
+//! codec when the program has sound. A pause cuts the same span out of every track;
 //! it is not offered while live, since the stream needs every frame.
 //!
 //! A recording whose file can no longer be written, or whose pipeline
@@ -26,7 +27,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use openrecord_application::ports::encoding::VideoCodec;
+use openrecord_application::ports::encoding::{AudioCodec, VideoCodec};
 use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedFile, RecordingContainer, RecordingLauncher,
 };
@@ -42,7 +43,7 @@ use tracing::{info, warn};
 
 use super::launch::{create_output, create_output_in, name_taken, Created};
 use super::plan::{
-    container_refusal, start_failure, PAUSE_FAILED, RESUME_FAILED, STOP_FAILED, WRONG_EXTENSION,
+    check_codecs, start_failure, PAUSE_FAILED, RESUME_FAILED, STOP_FAILED, WRONG_EXTENSION,
 };
 use super::windows::WindowsProgram;
 use crate::sound::NoSound;
@@ -70,6 +71,12 @@ pub trait ProgramSide: Send + Sync {
     /// The video codec the program encodes when Record runs on it.
     fn video_codec(&self) -> VideoCodec;
 
+    /// The codec of each sound track a recording on the program writes,
+    /// as known before the pipeline starts; empty without sound.
+    fn audio_codecs(&self) -> Vec<AudioCodec> {
+        Vec::new()
+    }
+
     /// Why the pipeline last started has no sound; `None` when it has.
     fn no_sound(&self) -> Option<NoSound>;
 
@@ -90,6 +97,16 @@ impl ProgramSide for WindowsProgram {
     /// Record runs on the program with NVENC H.264 only.
     fn video_codec(&self) -> VideoCodec {
         VideoCodec::H264
+    }
+
+    /// The program's sound tracks are AAC (Media Foundation) when it has
+    /// an audio engine to take its sound from.
+    fn audio_codecs(&self) -> Vec<AudioCodec> {
+        if WindowsProgram::has_sound(self) {
+            vec![AudioCodec::Aac]
+        } else {
+            Vec::new()
+        }
     }
 
     fn no_sound(&self) -> Option<NoSound> {
@@ -215,12 +232,14 @@ impl RecordingLauncher for ProgramRecorder {
             );
             return Err(LaunchError::Failed(WRONG_EXTENSION.into()));
         }
-        // The picture's codec is known before the pipeline starts; the
-        // sound's tracks are checked again by the outputs once it runs.
-        if let Err(refused) = container.check(self.program.video_codec(), &[]) {
-            warn!(%refused, "the recording container does not take the program's codec");
-            return Err(LaunchError::Failed(container_refusal(&refused)));
-        }
+        // The picture's codec and the sound's are known before the
+        // pipeline starts: a container that refuses one is named. The
+        // outputs check the tracks again once it runs.
+        check_codecs(
+            container,
+            self.program.video_codec(),
+            &self.program.audio_codecs(),
+        )?;
         if name_taken(path) {
             return Err(LaunchError::FileExists);
         }

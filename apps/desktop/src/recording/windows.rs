@@ -376,6 +376,12 @@ impl WindowsProgram {
             .is_ok_and(|prepared| prepared.path == VideoPath::NvencH264)
     }
 
+    /// Whether the program has an audio engine to take its sound from.
+    #[must_use]
+    pub fn has_sound(&self) -> bool {
+        self.sound.is_some()
+    }
+
     /// Why the pipeline last started has no sound; `None` when it has.
     #[must_use]
     pub fn no_sound(&self) -> Option<NoSound> {

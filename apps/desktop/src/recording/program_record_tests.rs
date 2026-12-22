@@ -6,7 +6,8 @@
 //!
 //! - Each recording container (ADR-0123) is written on the program and
 //!   read back; a container that does not take the program's codec is
-//!   refused by name before any file or pipeline opens.
+//!   refused by name before any file or pipeline opens, and so is one
+//!   that does not take the codec of the program's sound.
 //! - A recording whose file can no longer be written, or whose pipeline
 //!   ends under it, stops on its own and says why (TASK.md 7.7).
 //! - The replay buffer rides on the program and is saved (TASK.md 8.3).
@@ -31,7 +32,7 @@ use openrecord_application::ports::capture::{
 use openrecord_application::ports::compositor::CanvasFormat;
 use openrecord_application::ports::encoding::EncodedPacket;
 use openrecord_application::ports::encoding::{
-    BackendId, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
+    AudioCodec, BackendId, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
     VideoEncoderConfig,
 };
 use openrecord_application::ports::muxing::{
@@ -243,6 +244,8 @@ struct TestProgram {
     clock: Arc<dyn MediaClock>,
     records: bool,
     codec: VideoCodec,
+    /// The sound's codecs it says a recording writes.
+    audio: Vec<AudioCodec>,
     /// Frames before the capture ends; `None`: it never does.
     frames: Option<i64>,
     launches: AtomicUsize,
@@ -254,6 +257,7 @@ impl TestProgram {
             clock: Arc::clone(clock),
             records: true,
             codec: VideoCodec::Av1,
+            audio: Vec::new(),
             frames: None,
             launches: AtomicUsize::new(0),
         }
@@ -329,6 +333,10 @@ impl ProgramSide for TestProgram {
 
     fn video_codec(&self) -> VideoCodec {
         self.codec
+    }
+
+    fn audio_codecs(&self) -> Vec<AudioCodec> {
+        self.audio.clone()
     }
 
     fn no_sound(&self) -> Option<NoSound> {
@@ -607,6 +615,29 @@ fn a_container_that_does_not_take_the_program_codec_is_refused_by_name() {
     assert_eq!(
         refused,
         LaunchError::Failed("WebM cannot hold H.264 video.".into())
+    );
+    assert_eq!(scratch.files(), Vec::<String>::new());
+    assert_eq!(rig.program.launches.load(Ordering::SeqCst), 0);
+    assert!(!rig.outputs.is_recording());
+}
+
+#[test]
+fn a_container_that_does_not_take_the_program_sound_is_refused_by_name() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    // AV1 goes in WebM, AAC does not: the sound is named, never dropped.
+    let rig = rig(TestProgram {
+        audio: vec![AudioCodec::Aac],
+        ..TestProgram::new(&clock)
+    });
+    let scratch = Scratch::new("webm-aac");
+    let refused = rig
+        .recorder
+        .launch_in(&scratch.0.join("clip.webm"), RecordingContainer::WebM)
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        LaunchError::Failed("WebM cannot hold AAC sound.".into())
     );
     assert_eq!(scratch.files(), Vec::<String>::new());
     assert_eq!(rig.program.launches.load(Ordering::SeqCst), 0);
