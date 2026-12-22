@@ -14,6 +14,7 @@ pub mod canvas_loop;
 pub mod canvas_previews;
 pub mod capabilities;
 pub mod chat;
+pub mod delay_cinema;
 pub mod delay_controller;
 pub mod delay_flashback;
 pub mod delay_folder;
