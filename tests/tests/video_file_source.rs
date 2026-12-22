@@ -8,6 +8,9 @@
 //! showing at a time, and refuses what it cannot play in a sentence. On
 //! the program canvas, the clock chooses the picture.
 //!
+//! A media playlist of such files plays them one after the other on the
+//! program canvas, and says which plays (ADR-0274).
+//!
 //! The AV1 decoder is a Windows extension: where it is missing, the tests
 //! check the refusal names AV1 and say they skipped the rest.
 
@@ -37,7 +40,8 @@ use openrecord_application::services::scene::SceneService;
 use openrecord_audio_codecs::MfAacEncoder;
 use openrecord_capture::video_file::MediaFoundationVideoFiles;
 use openrecord_capture::ImageFileLoader;
-use openrecord_domain::source::{SourceKind, VideoFile};
+use openrecord_domain::ids::SourceId;
+use openrecord_domain::source::{MediaPlaylist, SourceKind, VideoFile};
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::{
     AudioFrame, ChannelLayout, ColorSpace, FrameRate, ManualMediaClock, MediaClock, PixelFormat,
@@ -471,27 +475,8 @@ fn the_program_clock_chooses_the_picture_on_the_canvas() {
         .add_source(scene, SourceKind::VideoFile(video), Some("Clip"))
         .unwrap();
     let seen = Seen::default();
-    let made = Arc::clone(&seen);
     let clock = Arc::new(ManualMediaClock::new());
-    let canvas = ProgramCanvas::new(
-        Arc::clone(&scenes),
-        CanvasPorts {
-            capture: None,
-            capture_unavailable: "No capture here.".into(),
-            images: Arc::new(ImageFileLoader::new()),
-            composer: Arc::new(move |_| {
-                Ok(Box::new(Watching {
-                    seen: Arc::clone(&made),
-                }) as Box<dyn SceneComposer>)
-            }),
-        },
-        CanvasConfig {
-            canvas: CANVAS,
-            background: [0, 0, 0],
-        },
-        Arc::clone(&clock) as Arc<dyn MediaClock>,
-    )
-    .with_video_files(Arc::new(MediaFoundationVideoFiles::new()));
+    let canvas = watched_canvas(&scenes, &clock, &seen);
     let config = VideoCaptureConfig {
         frame_rate: FrameRate { num: 100, den: 1 },
         frame_queue_capacity: 256,
@@ -510,6 +495,102 @@ fn the_program_clock_chooses_the_picture_on_the_canvas() {
     wait_for_picture(&seen, 45);
     // It loops: 2.1 s is 0.1 s into the second pass.
     clock.advance(Duration::from_millis(600));
+    wait_for_picture(&seen, 3);
+    assert_eq!(canvas.shown().not_drawn, []);
+    opened.session.stop().unwrap();
+}
+
+/// The program canvas of `scenes` on `clock`, its composer saying in
+/// `seen` where the square of the first source is.
+fn watched_canvas(
+    scenes: &Arc<SceneService>,
+    clock: &Arc<ManualMediaClock>,
+    seen: &Seen,
+) -> ProgramCanvas {
+    let made = Arc::clone(seen);
+    ProgramCanvas::new(
+        Arc::clone(scenes),
+        CanvasPorts {
+            capture: None,
+            capture_unavailable: "No capture here.".into(),
+            images: Arc::new(ImageFileLoader::new()),
+            composer: Arc::new(move |_| {
+                Ok(Box::new(Watching {
+                    seen: Arc::clone(&made),
+                }) as Box<dyn SceneComposer>)
+            }),
+        },
+        CanvasConfig {
+            canvas: CANVAS,
+            background: [0, 0, 0],
+        },
+        Arc::clone(clock) as Arc<dyn MediaClock>,
+    )
+    .with_video_files(Arc::new(MediaFoundationVideoFiles::new()))
+}
+
+/// Wait until the playlist board says `source` plays file `item`.
+fn wait_for_item(scenes: &SceneService, source: SourceId, item: usize) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let playing = scenes.playlists().now_playing(source);
+        if playing.is_some_and(|playing| playing.item == item) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waited for file {item}, the board says {playing:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_playlist_plays_its_files_one_after_the_other_on_the_canvas() {
+    let scratch = Scratch::new("playlist");
+    let (first, second) = (scratch.path("first.mp4"), scratch.path("second.mkv"));
+    write_clip(Container::Mp4, false, &first);
+    write_clip(Container::Mkv, false, &second);
+    if open_or_skip(&first).is_none() {
+        return;
+    }
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("Main")).unwrap();
+    scenes.set_active(scene).unwrap();
+    let playlist = MediaPlaylist {
+        files: [&first, &second]
+            .map(|path| path.to_str().unwrap().to_owned())
+            .to_vec(),
+        ..MediaPlaylist::default()
+    };
+    let (source, _) = scenes
+        .add_source(scene, SourceKind::MediaPlaylist(playlist), Some("Clips"))
+        .unwrap();
+    let seen = Seen::default();
+    let clock = Arc::new(ManualMediaClock::new());
+    let canvas = watched_canvas(&scenes, &clock, &seen);
+    let config = VideoCaptureConfig {
+        frame_rate: FrameRate { num: 100, den: 1 },
+        frame_queue_capacity: 256,
+        ..VideoCaptureConfig::default()
+    };
+    let mut opened = block_on(canvas.open(&canvas.descriptor(), config)).unwrap();
+    opened.session.start().unwrap();
+
+    // Each clip lasts 2 s; the canvas's media time moves the playlist.
+    wait_for_picture(&seen, 0);
+    wait_for_item(&scenes, source, 0);
+    clock.advance(Duration::from_millis(500));
+    wait_for_picture(&seen, 15);
+    // 2.1 s: 0.1 s into the second file.
+    clock.advance(Duration::from_millis(1_600));
+    wait_for_item(&scenes, source, 1);
+    wait_for_picture(&seen, 3);
+    clock.advance(Duration::from_millis(1_000));
+    wait_for_picture(&seen, 33);
+    // 4.1 s: the playlist loops to the first file.
+    clock.advance(Duration::from_millis(1_000));
+    wait_for_item(&scenes, source, 0);
     wait_for_picture(&seen, 3);
     assert_eq!(canvas.shown().not_drawn, []);
     opened.session.stop().unwrap();
