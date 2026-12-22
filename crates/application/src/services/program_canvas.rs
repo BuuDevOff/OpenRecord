@@ -25,6 +25,8 @@
 
 mod effects;
 #[cfg(test)]
+mod reconnect_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::HashSet;
@@ -56,6 +58,7 @@ use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::layers::Skipped;
 use crate::services::scene_sources::{frame_interval, reasons};
+use crate::services::source_status::{ReconnectCursor, SourceReconnects};
 
 /// Longest the first frame waits for the sources of the scene to deliver
 /// theirs: a capture opens in well under a second.
@@ -129,6 +132,9 @@ pub struct ProgramCanvas {
     /// Passes the layers' sources through their filters (ADR-0127);
     /// without it they are drawn unfiltered.
     filterer: Option<Arc<dyn SceneFilterer>>,
+    /// Reconnect asked from the views (ADR-0197); without it a lost
+    /// source stays lost until the scene stops and starts showing it.
+    reconnects: Option<Arc<SourceReconnects>>,
     shown: Arc<Mutex<CanvasShown>>,
 }
 
@@ -162,6 +168,7 @@ impl ProgramCanvas {
             text: None,
             folders: None,
             filterer: None,
+            reconnects: None,
             shown: Arc::default(),
         }
     }
@@ -188,6 +195,14 @@ impl ProgramCanvas {
     #[must_use]
     pub fn with_image_folders(mut self, folders: Arc<dyn ImageFolderReader>) -> Self {
         self.folders = Some(folders);
+        self
+    }
+
+    /// The same canvas, opening again the sources asked for through
+    /// `reconnects` (ADR-0197).
+    #[must_use]
+    pub fn with_reconnects(mut self, reconnects: Arc<SourceReconnects>) -> Self {
+        self.reconnects = Some(reconnects);
         self
     }
 
@@ -263,6 +278,7 @@ impl VideoCapturePort for ProgramCanvas {
             text: self.text.clone(),
             folders: self.folders.clone(),
             filterer: self.filterer.clone(),
+            reconnects: self.reconnects.as_ref().map(|hub| Mutex::new(hub.cursor())),
             composer,
             frames: frames_tx,
             source: source.id.clone(),
@@ -299,6 +315,8 @@ struct Runner {
     text: Option<Arc<dyn TextRasterizer>>,
     folders: Option<Arc<dyn ImageFolderReader>>,
     filterer: Option<Arc<dyn SceneFilterer>>,
+    /// The Reconnect requests this canvas has seen.
+    reconnects: Option<Mutex<ReconnectCursor>>,
     composer: Box<dyn SceneComposer>,
     frames: Sender<CapturedVideoFrame>,
     source: CaptureSourceId,
@@ -526,6 +544,10 @@ impl Runner {
             .map(|layer| layer.source)
             .chain(list.unsized_sources.iter().copied())
             .collect();
+        if let Some(reconnects) = &self.reconnects {
+            // Closed here, opened again just below.
+            lock(reconnects).close_asked(inputs, &collection, &needed);
+        }
         inputs.reconcile(&collection, &needed);
         let (sources, infos) = inputs.frames();
         let effects::EffectScene {
