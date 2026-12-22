@@ -1423,6 +1423,8 @@ fn noting_removed_destinations(services: UiServices) -> UiServices {
 }
 
 #[cfg(test)]
+mod french_tests;
+#[cfg(test)]
 #[path = "main_tests.rs"]
 mod tests;
 #[cfg(test)]
