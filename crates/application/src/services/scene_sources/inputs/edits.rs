@@ -43,8 +43,8 @@ pub(super) struct HeldRule {
     /// The clock time, in nanoseconds, at which it goes even if nothing
     /// came; `None` while it is still a picture of what the source names.
     until_ns: Option<i128>,
-    /// The clock time, in nanoseconds, before which a camera's problem
-    /// does not take it away.
+    /// The clock time, in nanoseconds, before which a camera's problem, or
+    /// a capture without a signal, does not take it away.
     patient_ns: i128,
 }
 
@@ -166,8 +166,15 @@ impl Input {
     /// Whether a picture held by `rule` goes without a new one at `now`.
     fn gives_up(&self, rule: &HeldRule, now: Timestamp) -> bool {
         let now = nanos(now);
-        let believed = !matches!(self.state, State::Device(_)) || now >= rule.patient_ns;
-        rule.until_ns.is_some_and(|until| now >= until) || (self.problem().is_some() && believed)
+        let patient = now < rule.patient_ns;
+        let over = match &self.state {
+            State::Device(device) => device.problem().is_some() && !patient,
+            // Nothing is there to be seen any more: a region its display
+            // shrank out of. A capture may also start that way.
+            State::Live(live) => !live.signal && !patient,
+            _ => self.problem().is_some(),
+        };
+        over || rule.until_ns.is_some_and(|until| now >= until)
     }
 
     /// Let go of a picture held for an edit; `true` when there was one.

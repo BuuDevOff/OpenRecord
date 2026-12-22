@@ -70,7 +70,9 @@ capture or the region of a display changed, the last picture shows what the
 source no longer names. It goes after `HOLD_LIMIT` (three seconds) even if
 the new capture sent nothing, and another edit does not extend it for the
 same target. A picture of the same target, a cursor switch for instance,
-stays as long as it takes: a still display sends nothing new either.
+stays as long as it takes: a still display sends nothing new either. It
+goes all the same once the capture says that nothing is left to show, and
+the three seconds are over.
 
 **A camera's problem is believed after the same three seconds** when only
 its format changed: the former session may still be closing in another

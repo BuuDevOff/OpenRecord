@@ -107,6 +107,8 @@ struct Live {
     session: Box<dyn VideoCaptureSession>,
     frames: Newest,
     events: CaptureEventReceiver,
+    /// Whether what it captures is there to be seen.
+    signal: bool,
 }
 
 impl Live {
@@ -115,6 +117,7 @@ impl Live {
             session: opened.session,
             frames: Newest::follow(opened.frames),
             events: opened.events,
+            signal: true,
         }
     }
 }
@@ -800,13 +803,13 @@ impl Input {
         };
         let mut ended = false;
         let mut device_lost = false;
-        let mut signal = true;
+        let mut signal = None;
         for event in live.events.try_iter() {
             match event {
                 CaptureEvent::SourceClosed => ended = true,
                 CaptureEvent::DeviceLost => device_lost = true,
-                CaptureEvent::SignalLost => signal = false,
-                CaptureEvent::SignalRestored => signal = true,
+                CaptureEvent::SignalLost => signal = Some(false),
+                CaptureEvent::SignalRestored => signal = Some(true),
                 _ => {}
             }
         }
@@ -820,7 +823,8 @@ impl Input {
             self.lose_device(now);
             return true;
         }
-        if !signal {
+        live.signal = signal.unwrap_or(live.signal);
+        if signal == Some(false) {
             // Nothing is left to show, and the last picture would
             // stay on air: a game that was closed.
             let _ = live.frames.take();
@@ -831,6 +835,7 @@ impl Input {
             Some(captured)
                 if is_cpu_rgba(&captured.frame) || (gpu_frames && is_gpu_rgba(&captured.frame)) =>
             {
+                live.signal = true;
                 self.frame = Some(captured.frame);
                 self.captured = Some(captured.capture_pts);
                 self.recovered();

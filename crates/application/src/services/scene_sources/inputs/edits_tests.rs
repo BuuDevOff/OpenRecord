@@ -17,9 +17,9 @@ use super::edits::HOLD_LIMIT;
 use super::{solid_frame, InputPorts, Inputs};
 use crate::errors::ApplicationError;
 use crate::ports::capture::{
-    CaptureError, CaptureSourceId, CapturedVideoFrame, PermissionKind, PermissionState,
-    VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult, VideoCapturePort,
-    VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
+    CaptureError, CaptureEvent, CaptureSourceId, CapturedVideoFrame, PermissionKind,
+    PermissionState, VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult,
+    VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 use crate::ports::program::StillImageLoader;
 use crate::services::scene::SceneService;
@@ -65,6 +65,8 @@ impl VideoCaptureSession for Session {
 #[derive(Default)]
 struct OnePicture {
     opened: Mutex<Vec<String>>,
+    /// Where the last session says what happens to it.
+    events: Mutex<Option<Sender<CaptureEvent>>>,
 }
 
 #[async_trait]
@@ -95,7 +97,8 @@ impl VideoCapturePort for OnePicture {
         _config: VideoCaptureConfig,
     ) -> Result<VideoCaptureOpenResult, CaptureError> {
         let (sender, frames) = crossbeam_channel::bounded(1);
-        let (_, events) = crossbeam_channel::bounded(1);
+        let (said, events) = crossbeam_channel::bounded(4);
+        *self.events.lock().unwrap() = Some(said);
         let mut opened = self.opened.lock().unwrap();
         if opened.is_empty() {
             sender
@@ -231,6 +234,35 @@ fn the_picture_of_another_display_goes_when_the_new_one_sends_none() {
     rig.edit(display("two", "Second", false));
     rig.at(HOLD_LIMIT);
     assert!(!rig.drawn(), "a display no longer chosen is shown");
+}
+
+#[test]
+fn a_picture_with_nothing_left_to_show_goes_even_for_the_same_display() {
+    let mut rig = Rig::shown();
+    rig.edit(display("one", "First", false));
+    rig.poll_until("the new capture", |rig| rig.opened().len() == 2);
+    let say = |rig: &Rig, event| {
+        let said = rig.capture.events.lock().unwrap();
+        said.as_ref().unwrap().send(event).unwrap();
+    };
+    // A capture may start without a signal: that alone takes nothing away.
+    say(&rig, CaptureEvent::SignalLost);
+    rig.poll_until("the event", |rig| {
+        rig.capture
+            .events
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .is_empty()
+    });
+    assert!(rig.drawn());
+    say(&rig, CaptureEvent::SignalRestored);
+    rig.at(HOLD_LIMIT * 2);
+    assert!(rig.drawn(), "the display is there again, and still");
+    say(&rig, CaptureEvent::SignalLost);
+    rig.at(HOLD_LIMIT * 3);
+    assert!(!rig.drawn(), "a display without a picture is shown");
 }
 
 #[test]
