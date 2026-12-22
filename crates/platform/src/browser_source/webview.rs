@@ -22,8 +22,10 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Instant;
 
-use ::windows::core::{Result, PCWSTR};
-use ::windows::Win32::Foundation::{E_FAIL, RECT};
+use ::windows::core::{Result, HRESULT, PCWSTR};
+use ::windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_PRODUCT_UNINSTALLED, E_FAIL, E_NOINTERFACE, RECT,
+};
 use openrecord_application::ports::browser_page::BrowserPage;
 
 use self::capture::Visual;
@@ -77,8 +79,25 @@ pub(super) fn open(opening: &Opening) -> std::result::Result<Box<dyn PageView>, 
     });
     library
         .create_environment(&opening.profile, &on_environment)
-        .map_err(|_| HostProblem::RuntimeMissing)?;
+        .map_err(|error| problem_of(error.code()))?;
     Ok(Box::new(WebViewPage { page }))
+}
+
+/// Why a step of the opening that ended with `code` shows nothing. A
+/// runtime too old lacks an interface asked for; one that is there but
+/// refuses, such as for the rights of this process, is not said to be
+/// missing.
+fn problem_of(code: HRESULT) -> HostProblem {
+    let missing = [
+        E_NOINTERFACE,
+        ERROR_FILE_NOT_FOUND.to_hresult(),
+        ERROR_PRODUCT_UNINSTALLED.to_hresult(),
+    ];
+    if missing.contains(&code) {
+        HostProblem::RuntimeMissing
+    } else {
+        HostProblem::Failed
+    }
 }
 
 /// Where the page is, and the folder served to it for a local file.
@@ -130,16 +149,10 @@ impl Page {
         self.news.borrow_mut().push(news);
     }
 
-    /// Run a step of the opening; one that fails ends the process. A
-    /// runtime too old lacks an interface asked for.
+    /// Run a step of the opening; one that fails ends the process.
     fn guarded(&self, step: impl FnOnce() -> Result<()>) {
         if let Err(error) = step() {
-            let old = error.code() == ::windows::Win32::Foundation::E_NOINTERFACE;
-            self.tell(PageNews::Problem(if old {
-                HostProblem::RuntimeMissing
-            } else {
-                HostProblem::Failed
-            }));
+            self.tell(PageNews::Problem(problem_of(error.code())));
         }
     }
 
@@ -423,6 +436,27 @@ impl Drop for WebViewPage {
         let browser = std::mem::take(&mut *self.page.browser.borrow_mut());
         if let Some(controller) = browser.controller {
             let _ = controller.act(com::CONTROLLER_CLOSE);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ::windows::Win32::Foundation::E_ACCESSDENIED;
+
+    use super::*;
+
+    #[test]
+    fn only_a_runtime_that_is_not_there_is_said_to_be_missing() {
+        for code in [
+            E_NOINTERFACE,
+            ERROR_FILE_NOT_FOUND.to_hresult(),
+            ERROR_PRODUCT_UNINSTALLED.to_hresult(),
+        ] {
+            assert_eq!(problem_of(code), HostProblem::RuntimeMissing, "{code:?}");
+        }
+        for code in [E_ACCESSDENIED, E_FAIL] {
+            assert_eq!(problem_of(code), HostProblem::Failed, "{code:?}");
         }
     }
 }
