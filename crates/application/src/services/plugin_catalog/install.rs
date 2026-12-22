@@ -126,13 +126,19 @@ impl PluginCatalog {
     /// Install `plan`'s package with every capability it asks for, which
     /// the user was shown and allowed. The host checks the package again
     /// and copies it: [`PluginHostError::Damaged`] when it is no longer
-    /// the one shown, and nothing is installed. A new plugin stays off; one
-    /// that was on is stopped first and started again.
+    /// the one shown, or no longer there, and nothing is installed. A new
+    /// plugin stays off; one that was on is stopped first and started
+    /// again.
     pub fn install_planned(
         &self,
         plan: &PlannedInstall,
     ) -> Result<InstalledPlugin, PluginHostError> {
-        let review = self.review(&plan.package)?;
+        let review = self.review(&plan.package).map_err(|error| match error {
+            // It was a plugin when it was shown: its files went, such as
+            // with the drive that held them.
+            PluginHostError::Invalid => PluginHostError::Damaged,
+            other => other,
+        })?;
         let staged = review.staged;
         if review.manifest != plan.shown.manifest || review.signature != plan.shown.signature {
             self.host.discard(staged);
