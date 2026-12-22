@@ -58,6 +58,7 @@ What each kind does in this build:
 | **Text** | Preview, Record, Go Live | **Edit text…**, alignment, size, colour and outline, drawn with the system's fonts. |
 | **Chat widget** | Preview, Record, Go Live | The messages of the chats you joined by opening the chat drawer; adding the widget joins none, so it is empty until then. Its menu sets the font, the text size and colour, the background, names in platform colours, badges, how long messages stay, how many show and from which platforms. |
 | **Alert widget** | Preview, Record, Go Live | Its menu sets which alerts it shows, the accent colour, the animation and how long each alert stays. **Test alerts** queue a test alert on it: if you are recording or live, the recording and your viewers see it too. **Skip the alert shown** and **Clear the alerts waiting** act everywhere at once. It also shows the subscriptions, gifts, raids and cheers of the Twitch chats you joined, while its scene is shown; not tried with a real channel. |
+| **Plugin** | Preview, Record, Go Live | The pictures or the text of an installed plugin. Pick the plugin in the item's menu, which lists the installed ones that provide a video source. It is shown while it is turned on in **Settings > Plugins**; otherwise the source's status says so. A text is drawn white with a dark outline; scale the item to change its size. See [Plugins](plugins-and-marketplace.md). |
 
 **The virtual camera** draws every kind of source Record and Go Live
 draw. It plays video files and playlists on its own: a video starts there

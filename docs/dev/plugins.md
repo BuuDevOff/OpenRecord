@@ -28,10 +28,11 @@ object).
   Settings > Plugins, turns them on and off after a permission prompt,
   and starts those the user turned on at the next launch.
 - Plugins can **notify** the user and **store** small values in their
-  data folder. **No frame, audio sample or packet crosses** between a
-  plugin and Open Record yet: the shared memory rings of ADR-0064 are
-  not built, so a source, effect or destination plugin cannot feed the
-  program.
+  data folder. Since host API 0.1.1 they also draw pictures, show a
+  text, process sound and receive a stream on the same pipes
+  ([ADR-0306](../adr/0306-pictures-sound-and-streams-for-plugins.md)).
+  Pictures and texts reach the scenes through a Plugin source; the mixer
+  and Go Live offer no plugin yet.
 - **Installing** is done by the host's API (the tests use it); the
   Plugins page installs nothing, and the Marketplace tab is a
   placeholder. Only a folder mirror of the registry is built, no network
@@ -64,6 +65,8 @@ The modules of `openrecord-plugins`:
 | `process`, `supervisor`, `lifecycle` | One plugin process: handshake, heartbeats, gated requests, faults, restarts |
 | `host` | `PackageHost`: review, install, enable, disable, roll back, uninstall, poll; implements `PluginHostPort` |
 | `runtime` | `PluginRuntime`: polls the host on a thread of its own while a plugin runs |
+| `media` | `PluginMedia`: pictures, sound and streams exchanged with a running plugin, shared by its supervisor and its users |
+| `pack` | Packages and signs a plugin for its author; `openrecord-plugin-pack` on the command line |
 | `sdk` | `PluginSession`, the plugin side of the protocol for plugins written in Rust |
 
 ## Protocol 1
@@ -120,16 +123,17 @@ answers the next heartbeat or returns `Event::Shutdown`. The
 [SDK guide](../guide/plugin-sdk.md#a-plugin-in-rust) has a whole plugin
 and a packaging program.
 
-Five binaries of `crates/plugins/src/bin/` speak the protocol: the
-general test plugin `openrecord-plugin-example` (`example_plugin.rs`,
-whose behaviour the tests choose), and the four examples of the SDK
-guide, a video source, an audio effect, a widget and a destination stub.
-They are built with the workspace and never shipped. Run them through
+Five binaries of `crates/plugins` speak the protocol: the general test
+plugin `openrecord-plugin-example` (`src/bin/example_plugin.rs`, whose
+behaviour the tests choose), and the four templates of
+`templates/plugins/`, a video source, an audio effect, a widget and a
+destination. They are built with the workspace and never shipped. Run them through
 the tests, never by hand: a plugin waits for the host's `hello`.
 
 ```sh
 cargo test -p openrecord-plugins --test example_plugins   # package, sign, install, run each example
 cargo test -p openrecord-plugins --test plugin_runtime    # the runtime the app uses
+cargo test -p openrecord-plugins --test plugin_source     # a source and a widget as a scene is given them
 cargo test -p openrecord-plugins --test process_plugin    # the supervisor against a real process
 cargo test -p openrecord-plugins --test process_limits    # limits and the launcher
 cargo test -p openrecord-plugins --test fuzz_plugin_input # malformed frames and manifests

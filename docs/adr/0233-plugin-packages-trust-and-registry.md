@@ -10,7 +10,7 @@
   supervisor), ADR-0118 (the string catalog).
 - **Code:** `crates/plugins/src/signature.rs`, `trust.rs`,
   `registry.rs`, `package.rs`, `host.rs`, `host/state.rs`, `sdk.rs`,
-  `src/bin/example_*.rs`, `tests/example_plugins.rs`;
+  `templates/plugins/` (since ADR-0306), `tests/example_plugins.rs`;
   `crates/ui/src/views/settings/plugins.rs` and its tests,
   `crates/ui/src/locale/english_plugins.rs` and `french_plugins.rs`.
 - **Design documents:** [`docs/architecture/plugins.md`](../architecture/plugins.md),

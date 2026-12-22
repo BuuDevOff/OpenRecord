@@ -145,6 +145,21 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SourceKindVideoFile, "Fichier vidéo"),
     (Key::SourceKindMediaPlaylist, "Playlist de médias"),
     (Key::SourceKindAudioFile, "Fichier audio"),
+    (Key::SourceKindPlugin, "Extension"),
+    (Key::PluginSourceLoading, "Recherche des extensions…"),
+    (
+        Key::PluginSourceNone,
+        "Aucune extension installée ne fournit d’image. Installez-en une dans Paramètres > Extensions.",
+    ),
+    (Key::PluginSourceMissing, "L’extension choisie n’est pas installée."),
+    (Key::PluginSourceUnreadable, "Les extensions installées n’ont pas pu être lues."),
+    (Key::PluginSourceNotChosen, "Choisissez une extension."),
+    (Key::PluginSourceNotInThisBuild, "Les extensions ne sont pas disponibles dans cette version."),
+    (
+        Key::PluginSourceNotRunning,
+        "Cette extension n’est pas lancée. Activez-la dans Paramètres > Extensions.",
+    ),
+    (Key::PluginSourceTextNotDrawn, "Le texte de l’extension n’a pas pu être dessiné."),
     // Rows, captions and questions.
     (Key::ScenesMissing, "Introuvable"),
     (Key::ScenesGroup, "Groupe"),

@@ -60,6 +60,7 @@ use crate::ports::chat::ChatWidgetRenderer;
 use crate::ports::compositor::{
     Layer, PreviewTransition, PreviewTransitionRenderer, Rect, Scene, SceneFilterer, StingerOverlay,
 };
+use crate::ports::plugin_pictures::PluginPictures;
 use crate::ports::program::{
     CaptureTargets, DrawnFrame, FrameSubscription, ImageFolderReader, NotDrawn, PreviewFrame,
     PreviewRenderer, PreviewStatus, ProgramPreview, StillImageLoader, VideoFileReader,
@@ -165,6 +166,9 @@ struct Inner {
     regions: Option<Arc<dyn RegionCapturePort>>,
     /// Sessions of cameras and capture cards.
     devices: Option<Arc<VideoDeviceFeeds>>,
+    /// What the plugins show (ADR-0306); without them plugin sources are
+    /// reported as not drawn.
+    plugins: Option<Arc<dyn PluginPictures>>,
     /// Reconnect asked from the views (ADR-0197); without it a lost
     /// source stays lost until the scene stops and starts showing it.
     reconnects: Option<Arc<SourceReconnects>>,
@@ -213,6 +217,7 @@ impl ProgramPreviewService {
                 videos: None,
                 regions: None,
                 devices: None,
+                plugins: None,
                 reconnects: None,
                 program: None,
                 only: None,
@@ -341,6 +346,14 @@ impl ProgramPreviewService {
     #[must_use]
     pub fn with_video_devices(mut self, devices: Arc<VideoDeviceFeeds>) -> Self {
         self.inner_mut().devices = Some(devices);
+        self
+    }
+
+    /// The same preview, showing plugin sources with what `plugins` run
+    /// (ADR-0306). A running preview is stopped first.
+    #[must_use]
+    pub fn with_plugins(mut self, plugins: Arc<dyn PluginPictures>) -> Self {
+        self.inner_mut().plugins = Some(plugins);
         self
     }
 
@@ -556,7 +569,8 @@ impl Inner {
         .with_video_files(self.videos.clone())
         .with_playlists(self.scenes.playlists())
         .with_regions(self.regions.clone())
-        .with_video_devices(self.devices.clone());
+        .with_video_devices(self.devices.clone())
+        .with_plugins(self.plugins.clone());
         let interval = frame_interval(self.config.frame_rate);
         // Requests made while the preview was stopped are not looked at:
         // its inputs open afresh when it starts.

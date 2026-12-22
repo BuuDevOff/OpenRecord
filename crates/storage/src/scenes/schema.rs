@@ -1,11 +1,11 @@
-//! On-disk format of the scene collection, version 12 (ADR-0026,
+//! On-disk format of the scene collection, version 13 (ADR-0026,
 //! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193,
-//! ADR-0232, ADR-0239, ADR-0274).
+//! ADR-0232, ADR-0239, ADR-0274, ADR-0306).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 12,
+//!   "version": 13,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -65,7 +65,8 @@
 //!   of paths, `looping`, `order` either `{ "type": "in_order" }` or `{
 //!   "type": "shuffled", "seed" }`, `restart_on_activate`, `paused`,
 //!   `cue` `{ "position", "serial" }`), and `audio_file` (`file`,
-//!   `looping`, `restart_on_activate`). A capture target is `{ "key", "label"
+//!   `looping`, `restart_on_activate`), and `plugin` (`plugin`, a target
+//!   whose key is the plugin's identifier). A target is `{ "key", "label"
 //!   }`; colours are `"#rrggbbaa"`.
 //!   Every source has a `region`: `null`, or for a display source the
 //!   part of the display it keeps, `{ "x", "y", "width", "height" }` in
@@ -109,7 +110,8 @@
 //! kind (ADR-0232), nor version 9's, which had no alert widget kind
 //! (ADR-0239), nor version 10's, which had no media playlist and no audio
 //! file kinds (ADR-0274); version 11 colour corrections had no `opacity`,
-//! and its step gives them 1. The types keep the suffix of the version that
+//! and its step gives them 1; version 12 had no plugin kind, so its step
+//! changes nothing (ADR-0306). The types keep the suffix of the version that
 //! introduced them. They are private so that
 //! the domain stays free of serde.
 
@@ -135,7 +137,7 @@ use serde::{Deserialize, Serialize};
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 12;
+pub(super) const VERSION: u64 = 13;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -158,7 +160,7 @@ pub(super) struct Migration {
 /// version 0 file is not valid.
 pub(super) const MIGRATIONS: &[Migration] = &[
     V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8, V8_TO_V9, V9_TO_V10,
-    V10_TO_V11, V11_TO_V12,
+    V10_TO_V11, V11_TO_V12, V12_TO_V13,
 ];
 
 /// Version 1 to 2: every item, group members included, gets the blend
@@ -400,6 +402,19 @@ fn v11_to_v12(value: &mut serde_json::Value) -> Result<(), ()> {
     })
 }
 
+/// Version 12 to 13: nothing to change, since version 12 had no plugin
+/// source (ADR-0306).
+pub(super) const V12_TO_V13: Migration = Migration {
+    from: 12,
+    apply: v12_to_v13,
+};
+
+// The signature every step shares.
+#[allow(clippy::unnecessary_wraps)]
+fn v12_to_v13(_: &mut serde_json::Value) -> Result<(), ()> {
+    Ok(())
+}
+
 /// A valid file.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Decoded {
@@ -529,6 +544,10 @@ enum KindV1 {
         file: Option<String>,
         looping: bool,
         restart_on_activate: bool,
+    },
+    /// Since version 13.
+    Plugin {
+        plugin: Option<TargetV1>,
     },
 }
 
@@ -1221,6 +1240,9 @@ impl From<&SourceKind> for KindV1 {
                 looping: audio.looping,
                 restart_on_activate: audio.restart_on_activate,
             },
+            SourceKind::Plugin { plugin } => Self::Plugin {
+                plugin: plugin.as_ref().map(TargetV1::from),
+            },
         }
     }
 }
@@ -1432,6 +1454,9 @@ impl SourceV1 {
             KindV1::VideoDevice { device, mode } => SourceKind::VideoDevice {
                 device: device.map(TargetV1::into_target),
                 mode: mode.map(ModeV6::into_choice),
+            },
+            KindV1::Plugin { plugin } => SourceKind::Plugin {
+                plugin: plugin.map(TargetV1::into_target),
             },
             KindV1::Image { file } => SourceKind::Image { file },
             KindV1::Color {
@@ -1707,6 +1732,8 @@ mod chat_widget_tests;
 mod effects_tests;
 #[cfg(test)]
 mod media_tests;
+#[cfg(test)]
+mod plugin_tests;
 #[cfg(test)]
 mod region_tests;
 #[cfg(test)]

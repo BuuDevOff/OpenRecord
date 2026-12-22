@@ -483,6 +483,7 @@ pub(crate) fn source_kind(kind: &SourceKind) -> Result<(), SceneError> {
         SourceKind::VideoDevice { device, mode } => {
             capture_target(device.as_ref()).and_then(|()| mode.map_or(Ok(()), video_mode))
         }
+        SourceKind::Plugin { plugin } => capture_target(plugin.as_ref()),
         SourceKind::Image { file } => file.as_deref().map_or(Ok(()), image_path),
         SourceKind::Slideshow(show) => slideshow(show),
         SourceKind::VideoFile(video) => video.file.as_deref().map_or(Ok(()), image_path),

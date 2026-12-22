@@ -44,6 +44,7 @@ pub fn kind_label(tag: SourceKindTag) -> &'static str {
         SourceKindTag::AlertWidget => Key::SourceKindAlertWidget,
         SourceKindTag::MediaPlaylist => Key::SourceKindMediaPlaylist,
         SourceKindTag::AudioFile => Key::SourceKindAudioFile,
+        SourceKindTag::Plugin => Key::SourceKindPlugin,
     };
     text(key, current())
 }
@@ -274,6 +275,9 @@ pub fn source_caption(kind: &SourceKind) -> String {
         SourceKind::VideoDevice { device, .. } => device
             .as_ref()
             .map_or_else(not_chosen, |device| device.label.clone()),
+        SourceKind::Plugin { plugin } => plugin
+            .as_ref()
+            .map_or_else(not_chosen, |plugin| plugin.label.clone()),
         SourceKind::Image { file } => file
             .as_deref()
             .map_or_else(not_chosen, |file| file_name(file).to_owned()),

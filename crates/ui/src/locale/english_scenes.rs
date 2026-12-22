@@ -131,6 +131,33 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SourceKindVideoFile, "Video file"),
     (Key::SourceKindMediaPlaylist, "Media playlist"),
     (Key::SourceKindAudioFile, "Audio file"),
+    (Key::SourceKindPlugin, "Plugin"),
+    (Key::PluginSourceLoading, "Looking for plugins…"),
+    (
+        Key::PluginSourceNone,
+        "No installed plugin provides a picture. Install one in Settings > Plugins.",
+    ),
+    (
+        Key::PluginSourceMissing,
+        "The chosen plugin is not installed.",
+    ),
+    (
+        Key::PluginSourceUnreadable,
+        "The installed plugins could not be read.",
+    ),
+    (Key::PluginSourceNotChosen, "Choose a plugin."),
+    (
+        Key::PluginSourceNotInThisBuild,
+        "Plugins are not available in this build.",
+    ),
+    (
+        Key::PluginSourceNotRunning,
+        "This plugin is not running. Turn it on in Settings > Plugins.",
+    ),
+    (
+        Key::PluginSourceTextNotDrawn,
+        "The plugin’s text could not be drawn.",
+    ),
     // Rows, captions and questions.
     (Key::ScenesMissing, "Missing"),
     (Key::ScenesGroup, "Group"),

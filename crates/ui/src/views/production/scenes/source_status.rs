@@ -24,6 +24,7 @@ use openrecord_domain::scene::ItemContent;
 
 use super::menus::{entry_unless, Command, MenuLine};
 use super::model::SourceRow;
+use super::plugin_settings::plugin_reason;
 use super::widgets::{ICON, ROW_BUTTON};
 use super::ScenesRail;
 use crate::components::{icon, pointer_tooltip, IconName};
@@ -110,7 +111,10 @@ pub(in crate::views::production) fn words(status: &SourceStatus) -> StatusWords 
                 .into(),
         ),
         SourceStatus::Lost { reason } => ("Lost", reason.clone().into()),
-        SourceStatus::NotDrawn { reason } => ("Not shown", reason.clone().into()),
+        SourceStatus::NotDrawn { reason } => (
+            "Not shown",
+            plugin_reason(reason).map_or_else(|| reason.clone().into(), Into::into),
+        ),
     };
     StatusWords { label, sentence }
 }

@@ -1,0 +1,209 @@
+//! A plugin source's menu over the plugin catalog of the services, with a
+//! stand-in host in GPUI's test window (nothing on screen, no process).
+
+use std::sync::Arc;
+
+use gpui::{px, size, Entity, TestAppContext, VisualTestContext};
+use openrecord_application::in_memory::InMemorySceneRepository;
+use openrecord_application::ports::plugin_host::{PluginHostPort, PluginStatus};
+use openrecord_application::services::plugin_catalog::PluginCatalog;
+use openrecord_application::services::scene::SceneService;
+use openrecord_application::stand_ins::InMemoryPluginHost;
+use openrecord_domain::plugin::{
+    PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
+};
+
+use super::*;
+use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::scenes::demo;
+use crate::views::production::scenes::menus::MenuKind;
+use crate::views::production::ProductionView;
+
+/// Any source, for the lines alone.
+const SOURCE: SourceId = SourceId::from_raw(2);
+
+fn installed(id: &str, name: &str, capability: Capability) -> InstalledPlugin {
+    InstalledPlugin {
+        manifest: PluginManifest {
+            id: PluginId::parse(id).unwrap(),
+            name: name.into(),
+            version: PluginVersion::new(1, 0, 0),
+            publisher: "Example".into(),
+            license: "MIT".into(),
+            kind: PluginKind::MediaProcess,
+            host_api: VersionRange::compatible_with(PluginVersion::new(0, 1, 1)),
+            capabilities: vec![capability],
+            limits: PluginLimits::DEFAULT,
+        },
+        granted: vec![capability],
+        status: PluginStatus::Disabled,
+        previous: None,
+    }
+}
+
+fn target(key: &str, label: &str) -> CaptureTarget {
+    CaptureTarget {
+        key: key.into(),
+        label: label.into(),
+    }
+}
+
+/// The lines as text: entries with their hint, captions in brackets.
+fn labels(lines: &[MenuLine]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|line| match line {
+            MenuLine::Entry(entry) => match entry.hint {
+                Some(hint) => format!("{} [{hint}]", entry.label),
+                None => entry.label.clone(),
+            },
+            MenuLine::Section(title) => format!("# {title}"),
+            MenuLine::Caption(text) => format!("({text})"),
+            MenuLine::Separator => "---".to_owned(),
+        })
+        .collect()
+}
+
+#[test]
+fn only_plugins_that_provide_a_picture_are_listed_by_name() {
+    let listed = shown_by_sources(vec![
+        installed("org.example.wave", "Wave", Capability::VideoSource),
+        installed("org.example.gain", "Gain", Capability::AudioEffect),
+        installed("org.example.clock", "Clock", Capability::VideoSource),
+    ]);
+    assert_eq!(
+        listed,
+        [
+            target("org.example.clock", "Clock"),
+            target("org.example.wave", "Wave")
+        ]
+    );
+}
+
+#[test]
+fn the_menu_marks_the_plugin_shown_and_says_what_is_missing() {
+    let list = Targets::Listed(vec![target("org.example.clock", "Clock")]);
+    let clock = target("org.example.clock", "Clock");
+    let lines = plugin_lines(SOURCE, Some(&clock), &list);
+    assert_eq!(labels(&lines), ["Clock [In use]"]);
+    let gone = target("org.example.gone", "Gone");
+    let lines = plugin_lines(SOURCE, Some(&gone), &list);
+    assert_eq!(
+        labels(&lines),
+        ["Clock", "(The chosen plugin is not installed.)"]
+    );
+    let lines = plugin_lines(SOURCE, None, &Targets::Listed(Vec::new()));
+    assert_eq!(
+        labels(&lines),
+        ["(No installed plugin provides a picture. Install one in Settings > Plugins.)"]
+    );
+}
+
+#[test]
+fn every_problem_has_its_sentence() {
+    for problem in PluginSourceProblem::ALL {
+        assert!(plugin_reason(problem.reason()).is_some(), "{problem:?}");
+    }
+    assert_eq!(plugin_reason("No font."), None);
+}
+
+struct Opened {
+    cx: VisualTestContext,
+    rail: Entity<ScenesRail>,
+    service: Arc<SceneService>,
+    source: SourceId,
+    item: SceneItemId,
+}
+
+/// The rail of the sample scenes with a plugin source added to the active
+/// one, no plugin chosen.
+fn open(plugins: Option<Vec<InstalledPlugin>>) -> Opened {
+    let repository = Arc::new(InMemorySceneRepository::with(demo::sample()));
+    let service = Arc::new(SceneService::new(repository).expect("the sample scenes load"));
+    let scene = service.active().expect("the sample has an active scene");
+    let (source, item) = service
+        .add_source(scene, SourceKind::Plugin { plugin: None }, None)
+        .unwrap();
+    let mut services = UiServices::in_memory();
+    services.scenes.service = Arc::clone(&service);
+    services.plugins = plugins.map(|installed| {
+        let host = Arc::new(InMemoryPluginHost::default());
+        for plugin in installed {
+            host.seed(plugin);
+        }
+        let host = host as Arc<dyn PluginHostPort>;
+        Arc::new(PluginCatalog::new(host, PluginVersion::new(0, 1, 1)))
+    });
+    let mut app = TestAppContext::single();
+    app.set_global(services);
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| ProductionView::new(cx));
+    let view = window
+        .root(&mut app)
+        .expect("the window's root is the view");
+    let cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    let rail = view.read_with(&cx, |view, _| view.scenes.clone());
+    Opened {
+        cx,
+        rail,
+        service,
+        source,
+        item,
+    }
+}
+
+impl Opened {
+    fn refresh(&mut self) {
+        let item = MenuKind::Item(self.item);
+        self.rail.update(&mut self.cx, |rail, cx| {
+            rail.refresh_targets_for(item, cx);
+        });
+        self.cx.run_until_parked();
+    }
+
+    fn lines(&mut self) -> Vec<String> {
+        let item = MenuKind::Item(self.item);
+        self.rail
+            .read_with(&self.cx, |rail, _| labels(&rail.menu_lines(item)))
+    }
+}
+
+#[test]
+fn the_rail_lists_the_installed_plugins_and_shows_the_one_chosen() {
+    let mut opened = open(Some(vec![
+        installed("org.example.gain", "Gain", Capability::AudioEffect),
+        installed("org.example.clock", "Clock", Capability::VideoSource),
+    ]));
+    assert!(opened
+        .lines()
+        .contains(&"(Looking for plugins…)".to_owned()));
+    opened.refresh();
+    assert!(opened.lines().contains(&"Clock".to_owned()));
+    assert!(!opened.lines().contains(&"Gain".to_owned()));
+
+    let source = opened.source;
+    opened.rail.update(&mut opened.cx, |rail, cx| {
+        rail.choose_target(source, 0, cx);
+    });
+    let kind = opened
+        .service
+        .snapshot()
+        .source(source)
+        .unwrap()
+        .kind
+        .clone();
+    let plugin = Some(target("org.example.clock", "Clock"));
+    assert_eq!(kind, SourceKind::Plugin { plugin });
+    assert!(opened.lines().contains(&"Clock [In use]".to_owned()));
+}
+
+#[test]
+fn a_build_without_plugins_says_so_in_the_menu() {
+    let mut opened = open(None);
+    opened.refresh();
+    let said = "(Plugins are not available in this build.)".to_owned();
+    assert!(opened.lines().contains(&said));
+}

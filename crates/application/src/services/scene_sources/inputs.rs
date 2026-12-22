@@ -24,7 +24,9 @@
 //! in words why it has none (ADR-0271). A chat widget draws the messages
 //! of Chat Global, again as they change, when the inputs were given the
 //! chat (ADR-0255), and an alert widget the alert shown now, when they
-//! were given the alerts (ADR-0305). A media playlist plays its video files one after
+//! were given the alerts (ADR-0305). A plugin source shows the picture its
+//! plugin draws for the clock's time, or the text it gives, when the
+//! inputs were given the plugins (ADR-0306). A media playlist plays its video files one after
 //! the other through the video file reader, and says what plays on the
 //! playlist board when the inputs were given one (ADR-0274); an audio
 //! file is heard through the audio engine, never drawn. The other kinds
@@ -53,6 +55,7 @@ use self::device::{DeviceInput, CHOOSE_DEVICE, NO_DEVICES};
 use self::edits::{Held, HeldRule};
 use self::newest::Newest;
 use self::playlist::{PlaylistPlayer, PlaylistResume};
+use self::plugin::PluginFeed;
 use self::recovery::Recovery;
 use self::slideshow::Player;
 use self::video_file::{Resume, VideoPlayer};
@@ -63,6 +66,7 @@ use crate::ports::capture::{
     CaptureRegion, PermissionState, RegionCapturePort, VideoCaptureConfig, VideoCaptureOpenResult,
     VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
+use crate::ports::plugin_pictures::{PluginPictures, PluginSourceProblem};
 use crate::ports::program::{ImageFolderReader, StillImageLoader, VideoFileReader};
 use crate::ports::text::{TextLayout, TextRasterizer};
 use crate::services::scene::playlists::{PlaylistBoard, PlaylistPen};
@@ -136,6 +140,8 @@ enum State {
     Playlist(Box<PlaylistPlayer>),
     /// A camera or capture card, through its shared session.
     Device(Box<DeviceInput>),
+    /// What a plugin shows.
+    Plugin(Box<PluginFeed>),
     /// Not drawn, and why.
     Problem(String),
 }
@@ -182,6 +188,8 @@ pub(crate) struct Inputs {
     /// Opens cameras and capture cards; without them they are reported
     /// as not drawn.
     devices: Option<Arc<VideoDeviceFeeds>>,
+    /// What the plugins show, if this view has them.
+    plugins: Option<Arc<dyn PluginPictures>>,
     /// Where each video that does not restart goes on from when its
     /// scene is shown again.
     resume: HashMap<SourceId, Resume>,
@@ -215,6 +223,7 @@ impl Inputs {
             videos: None,
             regions: None,
             devices: None,
+            plugins: None,
             resume: HashMap::new(),
             playlist_resume: HashMap::new(),
             playlists: None,
@@ -264,6 +273,13 @@ impl Inputs {
     #[must_use]
     pub(crate) fn with_video_devices(mut self, devices: Option<Arc<VideoDeviceFeeds>>) -> Self {
         self.devices = devices;
+        self
+    }
+
+    /// The same inputs, showing the plugins `plugins` runs (ADR-0306).
+    #[must_use]
+    pub(crate) fn with_plugins(mut self, plugins: Option<Arc<dyn PluginPictures>>) -> Self {
+        self.plugins = plugins;
         self
     }
 
@@ -344,6 +360,7 @@ impl Inputs {
                     videos: None,
                     regions: self.regions.as_ref(),
                     devices: None,
+                    plugins: None,
                     resume: None,
                     playlist_resume: None,
                     now,
@@ -450,6 +467,7 @@ impl Inputs {
                 videos: self.videos.as_ref(),
                 regions: self.regions.as_ref(),
                 devices: self.devices.as_deref(),
+                plugins: self.plugins.as_ref(),
                 resume: self.resume.get(id),
                 playlist_resume: self.playlist_resume.get(id),
                 now: self.clock.now(),
@@ -545,6 +563,7 @@ struct Opening<'a> {
     videos: Option<&'a Arc<dyn VideoFileReader>>,
     regions: Option<&'a Arc<dyn RegionCapturePort>>,
     devices: Option<&'a VideoDeviceFeeds>,
+    plugins: Option<&'a Arc<dyn PluginPictures>>,
     /// Where a video that does not restart goes on from.
     resume: Option<&'a Resume>,
     /// Where a playlist that does not restart goes on from.
@@ -612,6 +631,7 @@ impl Input {
                 }
                 None => State::Problem(NO_DEVICES.into()),
             },
+            SourceKind::Plugin { plugin } => open_plugin(plugin.as_ref(), opening),
             SourceKind::Text { .. } => match (opening.text, TextLayout::of(kind)) {
                 (Some(text), Some(layout)) => {
                     let text = Arc::clone(text);
@@ -671,6 +691,7 @@ impl Input {
                 changed
             }
             State::Alert(feed) => feed.poll(&mut self.frame),
+            State::Plugin(feed) => feed.poll(now, &mut self.frame),
             State::Slideshow(player) => {
                 let changed = player.poll(now);
                 if changed {
@@ -784,6 +805,21 @@ impl Input {
         self.frame = None;
         self.held = None;
         self.captured = None;
+    }
+}
+
+/// Follow what the plugin `target` names shows, or say why it cannot be.
+fn open_plugin(target: Option<&CaptureTarget>, opening: &Opening<'_>) -> State {
+    let feed = match (target, opening.plugins) {
+        (Some(target), Some(plugins)) => {
+            PluginFeed::open(target, plugins, opening.text).ok_or(PluginSourceProblem::NotChosen)
+        }
+        (None, _) => Err(PluginSourceProblem::NotChosen),
+        (Some(_), None) => Err(PluginSourceProblem::NotInThisBuild),
+    };
+    match feed {
+        Ok(feed) => State::Plugin(Box::new(feed)),
+        Err(problem) => State::Problem(problem.reason().into()),
     }
 }
 
@@ -1002,6 +1038,7 @@ mod edits;
 mod ending;
 mod newest;
 mod playlist;
+mod plugin;
 mod recovery;
 mod slideshow;
 mod video_file;
@@ -1027,6 +1064,9 @@ mod newest_tests;
 #[cfg(test)]
 #[path = "inputs/playlist_tests.rs"]
 mod playlist_tests;
+#[cfg(test)]
+#[path = "inputs/plugin_tests.rs"]
+mod plugin_tests;
 #[cfg(test)]
 #[path = "inputs/recovery_tests.rs"]
 mod recovery_tests;

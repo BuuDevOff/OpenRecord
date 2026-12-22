@@ -29,6 +29,7 @@ use super::device_settings::{device_lines, DeviceModes};
 use super::menus::{
     entry, entry_unless, first_available, hinted, Arrangement, Command, MenuKind, MenuLine,
 };
+use super::plugin_settings::plugin_lines;
 use super::{Pane, ScenesRail};
 use crate::locale::{current, text, Key};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
@@ -116,6 +117,8 @@ pub(super) struct CaptureLists {
     pub devices: Targets,
     /// The modes of the chosen camera or capture card.
     pub modes: DeviceModes,
+    /// The installed plugins that provide a video source (ADR-0306).
+    pub plugins: Targets,
 }
 
 /// Which list a capture source chooses from.
@@ -235,6 +238,9 @@ pub(super) fn settings_lines(
                 &lists.devices,
                 &lists.modes,
             ));
+        }
+        SourceKind::Plugin { plugin } => {
+            lines.extend(plugin_lines(id, plugin.as_ref(), &lists.plugins));
         }
     }
     lines.push(MenuLine::Separator);
@@ -477,6 +483,10 @@ impl ScenesRail {
             self.refresh_devices(chosen, cx);
             return;
         }
+        if self.shows_plugin(item) {
+            self.refresh_plugins(cx);
+            return;
+        }
         let Some(target) = self
             .active_scene()
             .and_then(|scene| scene.item(item))
@@ -569,6 +579,10 @@ impl ScenesRail {
         };
         if matches!(kind, SourceKind::VideoDevice { .. }) {
             self.choose_device(source, index, cx);
+            return;
+        }
+        if matches!(kind, SourceKind::Plugin { .. }) {
+            self.choose_plugin(source, index, cx);
             return;
         }
         let Some(target) = TargetKind::of(&kind) else {

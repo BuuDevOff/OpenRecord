@@ -29,6 +29,7 @@ pub mod packet_store;
 pub mod panel_windows;
 pub mod platform;
 pub mod plugin_host;
+pub mod plugin_pictures;
 pub mod plugin_process;
 pub mod plugins;
 pub mod preferences;

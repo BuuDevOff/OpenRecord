@@ -17,9 +17,10 @@ publisher. Open Record checks each plugin's files and its publisher's
 signature before it starts it, and on Windows runs it with a memory
 limit and a share of the processor, ended with Open Record.
 
-In this build no picture, sound or packet passes between a plugin and
-Open Record yet: a plugin cannot add a source, an audio effect, a widget
-or a destination to the app.
+A plugin that provides a video source, a picture or a text, is shown in a
+scene: in Production, add a **Plugin** source and pick it in the item's
+menu. In this build a plugin cannot add an audio effect or a destination
+to the app yet.
 
 ## Settings > Plugins
 

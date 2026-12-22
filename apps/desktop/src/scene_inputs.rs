@@ -16,6 +16,7 @@
 use std::sync::Arc;
 
 use openrecord_application::ports::capture::RegionCapturePort;
+use openrecord_application::ports::plugin_pictures::PluginPictures;
 use openrecord_application::ports::program::{ImageFolderReader, VideoFileReader};
 use openrecord_application::ports::text::TextRasterizer;
 #[cfg(windows)]
@@ -50,6 +51,8 @@ pub(crate) struct SceneInputs {
     /// The chat and the alerts the widgets draw (ADR-0331); `None`: they
     /// are said to be not drawn.
     pub(crate) widgets: Option<Widgets>,
+    /// What the plugins show (ADR-0306), once the plugin host is open.
+    pub(crate) plugins: Arc<dyn PluginPictures>,
 }
 
 impl SceneInputs {
@@ -71,6 +74,7 @@ impl SceneInputs {
             devices,
             reconnects,
             widgets,
+            plugins: crate::plugin_pictures::shared(),
         }
     }
 
@@ -84,8 +88,9 @@ impl SceneInputs {
             devices,
             reconnects,
             widgets,
+            plugins,
         } = self;
-        let view = view.text(text).folders(folders);
+        let view = view.text(text).folders(folders).plugins(plugins);
         let view = given(view, videos, V::videos);
         let view = given(view, regions, V::regions);
         let view = given(view, devices, V::devices);
@@ -112,6 +117,7 @@ pub(crate) trait SceneView: Sized {
     fn devices(self, devices: Arc<VideoDeviceFeeds>) -> Self;
     fn reconnects(self, reconnects: Arc<SourceReconnects>) -> Self;
     fn widgets(self, widgets: Widgets) -> Self;
+    fn plugins(self, plugins: Arc<dyn PluginPictures>) -> Self;
 }
 
 /// The preview and the program canvas name their builders alike, and
@@ -145,6 +151,10 @@ macro_rules! scene_view {
 
             fn widgets(self, widgets: Widgets) -> Self {
                 widgets.$with_widgets(self)
+            }
+
+            fn plugins(self, plugins: Arc<dyn PluginPictures>) -> Self {
+                self.with_plugins(plugins)
             }
         }
     };

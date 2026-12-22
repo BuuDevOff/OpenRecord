@@ -16,6 +16,10 @@ notifications and keeps what it stores (ADR-0256, ADR-0290). Since host
 API 0.1.1 a plugin can also draw pictures, show a text, process sound and
 receive the encoded stream, on the same two pipes
 ([ADR-0306](../adr/0306-pictures-sound-and-streams-for-plugins.md)).
+Pictures and texts reach the user's scenes: Production > Add source >
+Plugin shows an installed plugin that holds `video-source`. Sound and
+streams do not yet: the mixer and Go Live offer no plugin, so an audio
+effect or a destination runs and is handed nothing outside the tests.
 How the host works inside the app is in the developer guide's
 [plugins page](../dev/plugins.md).
 

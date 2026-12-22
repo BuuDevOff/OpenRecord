@@ -91,6 +91,7 @@ use crate::ports::compositor::{
     CanvasFormat, CompositorError, FrameConverter, Layer, LayerFilter, Rect, Scene, SceneComposer,
     SceneFilterer,
 };
+use crate::ports::plugin_pictures::PluginPictures;
 use crate::ports::program::{ImageFolderReader, NotDrawn, StillImageLoader, VideoFileReader};
 use crate::ports::resources::{NoRenderMetrics, RenderMetrics};
 use crate::ports::text::TextRasterizer;
@@ -203,6 +204,9 @@ pub struct ProgramCanvas {
     /// Sessions of cameras and capture cards (ADR-0271); without them
     /// such a source is not drawn.
     devices: Option<Arc<VideoDeviceFeeds>>,
+    /// What the plugins show (ADR-0306); without them plugin sources are
+    /// reported as not drawn.
+    plugins: Option<Arc<dyn PluginPictures>>,
     /// The Program composed instead of the active scene.
     program: Option<FollowedProgram>,
     /// Makes a composer that mixes fades and wipes (ADR-0260); without
@@ -251,6 +255,7 @@ impl ProgramCanvas {
             reconnects: None,
             regions: None,
             devices: None,
+            plugins: None,
             metrics: Arc::new(NoRenderMetrics),
             shown: Arc::default(),
         }
@@ -340,6 +345,14 @@ impl ProgramCanvas {
     #[must_use]
     pub fn with_video_devices(mut self, devices: Arc<VideoDeviceFeeds>) -> Self {
         self.devices = Some(devices);
+        self
+    }
+
+    /// The same canvas, showing plugin sources with what `plugins` run
+    /// (ADR-0306).
+    #[must_use]
+    pub fn with_plugins(mut self, plugins: Arc<dyn PluginPictures>) -> Self {
+        self.plugins = Some(plugins);
         self
     }
 
@@ -441,6 +454,7 @@ impl VideoCapturePort for ProgramCanvas {
             reconnects: self.reconnects.as_ref().map(|hub| Mutex::new(hub.cursor())),
             regions: self.regions.clone(),
             devices: self.devices.clone(),
+            plugins: self.plugins.clone(),
             metrics: Arc::clone(&self.metrics),
             composer,
             frames: frames_tx,
@@ -485,6 +499,7 @@ struct Runner {
     reconnects: Option<Mutex<ReconnectCursor>>,
     regions: Option<Arc<dyn RegionCapturePort>>,
     devices: Option<Arc<VideoDeviceFeeds>>,
+    plugins: Option<Arc<dyn PluginPictures>>,
     program: Option<FollowedProgram>,
     metrics: Arc<dyn RenderMetrics>,
     composer: Composer,
@@ -557,9 +572,9 @@ impl Drop for CanvasSession {
 }
 
 impl Runner {
-    /// Compose on every slot until told to stop or nobody reads.
-    fn run(mut self, stop: &Receiver<()>) {
-        let mut inputs = Inputs::new(InputPorts {
+    /// The inputs of the scenes composed, none open yet.
+    fn inputs(&self) -> Inputs {
+        Inputs::new(InputPorts {
             capture: self.ports.capture.clone(),
             capture_unavailable: self.ports.capture_unavailable.clone(),
             images: Arc::clone(&self.ports.images),
@@ -573,9 +588,15 @@ impl Runner {
         .with_playlists(self.scenes.playlists())
         .with_regions(self.regions.clone())
         .with_video_devices(self.devices.clone())
+        .with_plugins(self.plugins.clone())
         .with_gpu_frames()
         // Slideshows and videos run on the clock that stamps the frames.
-        .with_clock(Arc::clone(&self.clock));
+        .with_clock(Arc::clone(&self.clock))
+    }
+
+    /// Compose on every slot until told to stop or nobody reads.
+    fn run(mut self, stop: &Receiver<()>) {
+        let mut inputs = self.inputs();
         let mut masks = Masks::new(Arc::clone(&self.ports.images), self.filterer.is_some());
         let interval = frame_interval(self.frame_rate);
         let mut dropped_since_last = 0_u32;

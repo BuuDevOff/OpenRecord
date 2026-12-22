@@ -1,0 +1,76 @@
+//! The pictures of the plugins that run, for plugin sources (ADR-0306).
+
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use openrecord_domain::plugin::PluginId;
+use openrecord_media_core::VideoFrame;
+
+/// What a plugin shows.
+#[derive(Debug, Clone)]
+pub enum PluginPicture {
+    /// It does not run: it is not installed, is off, or stopped.
+    NotRunning,
+    /// It runs and has shown nothing yet, or shows an empty text.
+    Nothing,
+    /// A picture it drew.
+    Frame(VideoFrame),
+    /// A text for Open Record to draw.
+    Text(Arc<str>),
+}
+
+/// What plugins show. Every call returns at once: it reads what is there
+/// and never waits for a plugin.
+pub trait PluginPictures: Send + Sync + fmt::Debug {
+    /// What `plugin` shows, and a number that changes whenever it does.
+    fn shown(&self, plugin: &PluginId) -> (u64, PluginPicture);
+
+    /// Ask `plugin` for the picture of `time`, a clock that only goes
+    /// forward. Asked at each frame of whoever shows it: ignored while
+    /// the plugin does not run or still draws the picture before.
+    fn want(&self, plugin: &PluginId, time: Duration);
+}
+
+/// Why a plugin source is not drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluginSourceProblem {
+    /// No plugin is chosen, or its identifier is not one.
+    NotChosen,
+    /// This build, or this view, has no plugins.
+    NotInThisBuild,
+    /// The plugin does not run.
+    NotRunning,
+    /// The text it shows could not be drawn.
+    TextNotDrawn,
+}
+
+impl PluginSourceProblem {
+    /// Every problem.
+    pub const ALL: [Self; 4] = [
+        Self::NotChosen,
+        Self::NotInThisBuild,
+        Self::NotRunning,
+        Self::TextNotDrawn,
+    ];
+
+    /// The problem in a sentence, in English: the interface says it in
+    /// the user's language.
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::NotChosen => "Choose a plugin.",
+            Self::NotInThisBuild => "This build cannot show plugins.",
+            Self::NotRunning => "This plugin is not running. Turn it on in Settings > Plugins.",
+            Self::TextNotDrawn => "The plugin's text could not be drawn.",
+        }
+    }
+
+    /// The problem [`Self::reason`] says as `reason`.
+    #[must_use]
+    pub fn of_reason(reason: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|problem| problem.reason() == reason)
+    }
+}

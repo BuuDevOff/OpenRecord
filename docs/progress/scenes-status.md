@@ -70,7 +70,7 @@ Every ADR named here is Proposed.
 | 5.2 alerts | 4 | saved and edited from its menu (ADR-0239), but the scene inputs do not draw it yet |
 | 5.2 media playlist | 4 | no sound, as a video file has none (ADR-0274); a look in the app |
 | 5.2 network source | 3 | protocols and any SDK (NDI is proprietary) are the owner's choice |
-| 5.2 plugin source | 4 | waits for the plugin host's `VideoSource` capability (section 12) |
+| 5.2 plugin source | - | built (ADR-0306) |
 | 5.2a | 2 | a real camera captured: the live test is ignored, for the owner |
 | 5.2b | 1 | |
 | 5.3 browser source isolation | 3 | an engine (WebView2, CEF or other) is a new dependency: the owner's choice |
@@ -287,8 +287,11 @@ How each is opened is in
 
 ### Plugin source (list 4)
 
-- ADR-0064 lists a `VideoSource` capability for media plugins; no
-  plugin can provide a source yet. Waits for section 12.
+- Built (ADR-0306): a Plugin source shows the pictures or the text of an
+  installed plugin that holds `video-source`, in the previews, Record, Go
+  Live and the virtual camera. Application `plugin_tests`, plugins
+  `plugin_source`, UI `plugin_settings_tests`. Not seen on screen, and
+  tried with the template plugins only.
 
 ## 5.3 Browser source (list 3)
 
@@ -510,8 +513,7 @@ snapping, guides and handles (5.4b), 5.4 context menus and shortcuts
 - 5.2 slideshow: a folder in the preview. 5.2 video file: the preview
   and the sound. 5.2 chat and alerts: drawn through the scene inputs.
   5.2 audio file: the Program's scene in studio mode. 5.2 media
-  playlist: the videos' sound. 5.2 plugin source:
-  section 12.
+  playlist: the videos' sound.
 - 5.4 per-item scale filter (ADR-0272, decision 6).
 - 5.5 and 5.8: more than one program canvas on the running pipeline.
 - 5.6: the canvas plan on the pipeline, destinations per canvas (9.4b).

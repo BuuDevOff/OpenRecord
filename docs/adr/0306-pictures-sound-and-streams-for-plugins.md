@@ -8,10 +8,16 @@
   ADR-0233 (packages, the examples); `TASK.md` 12.1, 12.2 and 12.5.
 - **Code:** `crates/plugins/src/media.rs`, `protocol/media.rs`,
   `protocol.rs`, `process.rs`, `supervisor.rs`, `sdk.rs`, `pack.rs`;
-  `templates/plugins/`.
+  `templates/plugins/`;
+  `crates/application/src/ports/plugin_pictures.rs`,
+  `services/scene_sources/inputs/plugin.rs`;
+  `crates/ui/src/views/production/scenes/plugin_settings.rs`;
+  `apps/desktop/src/plugin_pictures.rs`.
 - **Tests:** `media/tests.rs`, `protocol/tests.rs`,
   `tests/process_plugin.rs`, `tests/example_plugins.rs`,
-  `tests/fuzz_plugin_input.rs`; `tests/media_speed.rs`, run by hand.
+  `tests/plugin_source.rs`, `tests/fuzz_plugin_input.rs`; application
+  `plugin_tests`, UI `plugin_settings_tests`, desktop
+  `plugin_pictures_tests`; `tests/media_speed.rs`, run by hand.
 
 ## Context
 
@@ -64,6 +70,14 @@ writes into memory the host reads.
    the author's tool, installs and runs in its tests.
    `openrecord-plugin-pack` makes a publisher's key, fills in the entry
    and the hashes, checks the manifest as Open Record does and signs.
+8. **A plugin is a source of a scene.** The new source kind holds the
+   plugin's identifier and name (scene file version 13). Each view of a
+   scene, the previews, the recording, the stream and the virtual camera,
+   asks the plugin for a picture at each of its frames through the port
+   `PluginPictures` and shows the last one that came; they share one
+   plugin process. A text is drawn by the text rasterizer, white with a
+   dark outline, 96 pixels high, and scaled with its item. A plugin that
+   is off or stopped shows nothing, and the source says to turn it on.
 
 ## Consequences
 
@@ -77,8 +91,13 @@ writes into memory the host reads.
   into and out of the pipe and once more in the host. A plugin that needs
   4K at 60 frames a second will want the shared memory of ADR-0064, which
   can be added behind `PluginMedia` with a later host API.
-- `PluginMedia` takes a lock, so the audio thread may not call it: an
-  effect in the mixer needs a thread of its own between the two.
+- Sources and widgets reach the app's scenes. An audio effect and a
+  destination work against the host's API and its tests only: no place in
+  the mixer or in Go Live offers a plugin yet. `PluginMedia` takes a
+  lock, so the audio thread may not call it: an effect in the mixer needs
+  a thread of its own between the two.
+- A picture is asked at each frame of a view, so a plugin shown by the
+  preview and by the recording at once draws for whichever asks first.
 - `audio-source` and `video-filter` can be granted and have no message
   yet.
 

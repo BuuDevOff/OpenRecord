@@ -19,6 +19,9 @@
 //! - **log lines** are dropped: developer mode, which would keep them, is
 //!   off.
 //!
+//! What the plugins show reaches the scenes that show them through
+//! [`PluginPictures`], from the threads that draw those (ADR-0306).
+//!
 //! A state change of a plugin bumps the events' revision, so the Plugins
 //! page reads the list again; a plugin that stopped unexpectedly or was
 //! turned off after too many stops becomes an event the interface tells
@@ -36,6 +39,7 @@ use openrecord_application::ports::plugin_host::{
     InstalledPlugin, PackageInspection, PackageReview, PluginHostError, PluginHostPort,
     PluginTrust, StagedPackage,
 };
+use openrecord_application::ports::plugin_pictures::{PluginPicture, PluginPictures};
 use openrecord_application::services::plugin_catalog::{
     PluginEvent, PluginEventKind, PluginEvents,
 };
@@ -44,6 +48,7 @@ use openrecord_domain::plugin::{Capability, PluginId};
 use crate::durable;
 use crate::host::{PackageHost, PluginChange};
 use crate::lifecycle::{DisabledBy, PluginState};
+use crate::media::Shown;
 use crate::protocol::{is_key, Call, Outcome, Refusal};
 use crate::supervisor::CallHandler;
 
@@ -335,6 +340,25 @@ fn store(folder: &Path, key: &str, bytes: &[u8]) -> std::io::Result<()> {
     let target = folder.join(key);
     let temporary = folder.join(format!(".{key}.new"));
     durable::replace(&target, &temporary, bytes)
+}
+
+impl PluginPictures for PluginRuntime {
+    fn shown(&self, plugin: &PluginId) -> (u64, PluginPicture) {
+        let media = self.host.media(plugin);
+        let (revision, shown) = media.shown();
+        let picture = match shown {
+            Shown::Picture(frame) => PluginPicture::Frame(frame),
+            Shown::Text(text) => PluginPicture::Text(text),
+            Shown::Nothing if media.is_running() => PluginPicture::Nothing,
+            Shown::Nothing => PluginPicture::NotRunning,
+        };
+        (revision, picture)
+    }
+
+    fn want(&self, plugin: &PluginId, time: Duration) {
+        // Refused by a plugin that does not run: `shown` says so.
+        let _ = self.host.media(plugin).want_picture(time);
+    }
 }
 
 impl PluginHostPort for PluginRuntime {

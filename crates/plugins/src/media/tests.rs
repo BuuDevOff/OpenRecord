@@ -80,7 +80,7 @@ fn a_picture_is_asked_for_once_until_it_is_drawn() {
     media.deliver(&frame(1), vec![1, 2, 3, 4]);
     assert!(media.payload_of(&frame(1)).is_err(), "answered once");
     assert_eq!(media.waiting_since(), None);
-    let (1, Shown::Picture(VideoFrame::Cpu { data, .. })) = media.shown() else {
+    let (2, Shown::Picture(VideoFrame::Cpu { data, .. })) = media.shown() else {
         panic!("no picture");
     };
     assert_eq!(data[..], [1, 2, 3, 4]);
@@ -90,7 +90,7 @@ fn a_picture_is_asked_for_once_until_it_is_drawn() {
     let none = PluginMessage::NoFrame { seq: 2 };
     assert_eq!(media.payload_of(&none), Ok(0));
     media.deliver(&none, Vec::new());
-    assert_eq!(media.revision(), 1);
+    assert_eq!(media.revision(), 2);
     assert_eq!(media.waiting_since(), None);
 }
 
@@ -98,14 +98,14 @@ fn a_picture_is_asked_for_once_until_it_is_drawn() {
 fn a_text_is_shown_until_another_and_no_picture_is_asked_for_meanwhile() {
     let (media, sent, _) = open(ALL);
     media.show_text("Goal 3");
-    let (1, Shown::Text(text)) = media.shown() else {
+    let (2, Shown::Text(text)) = media.shown() else {
         panic!("no text");
     };
     assert_eq!(&*text, "Goal 3");
     media.want_picture(Duration::ZERO).unwrap();
     assert!(sent.try_recv().is_err());
     media.show_text("");
-    assert!(matches!(media.shown(), (2, Shown::Nothing)));
+    assert!(matches!(media.shown(), (3, Shown::Nothing)));
 }
 
 #[test]
@@ -255,8 +255,11 @@ fn a_process_ending_late_does_not_close_the_next_one() {
     assert!(media.payload_of(&frame(1)).is_err());
     media.deliver(&frame(1), vec![0; 4]);
     assert!(matches!(media.shown(), (_, Shown::Nothing)));
+    let revision = media.revision();
     media.close(first);
     assert!(media.is_running());
+    assert_eq!(media.revision(), revision);
     media.close(second);
     assert!(!media.is_running());
+    assert_eq!(media.revision(), revision + 1, "it no longer runs");
 }

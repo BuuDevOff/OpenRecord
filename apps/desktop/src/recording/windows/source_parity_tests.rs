@@ -9,8 +9,8 @@
 //!
 //! The program and the camera compose on WARP and the previews on the
 //! CPU. No device is listed or opened (the cameras are a stand-in's), no
-//! display or window is captured (those named are not there), and
-//! nothing is encoded.
+//! plugin runs, no display or window is captured (those named are not
+//! there), and nothing is encoded.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,6 +22,7 @@ use openrecord_application::ports::capture::{
     VideoCaptureConfig, VideoCapturePort, VideoCaptureSourceDescriptor,
 };
 use openrecord_application::ports::compositor::CanvasFormat;
+use openrecord_application::ports::plugin_pictures::PluginSourceProblem;
 use openrecord_application::ports::program::{NotDrawn, PreviewStatus, ProgramPreview};
 use openrecord_application::ports::video_devices::capture::NoVideoDeviceCapture;
 use openrecord_application::ports::video_devices::{
@@ -89,6 +90,8 @@ fn shows(tag: SourceKindTag) -> Shows {
         // No alert is waiting.
         SourceKindTag::AlertWidget => Shows::Blank,
         SourceKindTag::AudioFile => Shows::Heard,
+        // No plugin host is open: the plugins of the app were asked.
+        SourceKindTag::Plugin => Shows::Absent(PluginSourceProblem::NotRunning.reason()),
     }
 }
 
@@ -204,6 +207,12 @@ fn sources(
                 mode: None,
             };
             vec![("video device", camera, None)]
+        }
+        SourceKindTag::Plugin => {
+            let plugin = SourceKind::Plugin {
+                plugin: target("org.example.not-there"),
+            };
+            vec![("plugin", plugin, None)]
         }
         SourceKindTag::Image => {
             let image = SourceKind::Image {

@@ -174,7 +174,8 @@ pub struct PluginMedia {
 }
 
 impl PluginMedia {
-    /// What the plugin shows, and a number that changes when it does.
+    /// What the plugin shows, and a number that changes when it does and
+    /// when a process of it starts or ends.
     #[must_use]
     pub fn shown(&self) -> (u64, Shown) {
         let state = self.state();
@@ -388,6 +389,7 @@ impl PluginMedia {
     pub(crate) fn open(&self, outbound: SyncSender<Outbound>, roles: Roles) -> u64 {
         let mut state = self.state();
         clear(&mut state);
+        state.revision += 1;
         state.runs += 1;
         let run = state.runs;
         state.wire = Some(Wire {
@@ -409,6 +411,7 @@ impl PluginMedia {
         if state.wire.as_ref().is_some_and(|wire| wire.run == run) {
             state.wire = None;
             clear(&mut state);
+            state.revision += 1;
         }
         drop(state);
         self.answered.notify_all();
@@ -525,10 +528,7 @@ impl PluginMedia {
 
 /// Forget what the last process showed and was asked.
 fn clear(state: &mut State) {
-    if !matches!(state.shown, Shown::Nothing) {
-        state.shown = Shown::Nothing;
-        state.revision += 1;
-    }
+    state.shown = Shown::Nothing;
     state.drawing = None;
     state.blocks.clear();
     state.answered.clear();

@@ -117,6 +117,7 @@ mod instant_delay;
 mod lifecycle;
 mod media;
 mod notices;
+mod plugin_pictures;
 mod plugins;
 mod preview;
 mod preview_media;

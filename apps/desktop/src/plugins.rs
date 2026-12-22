@@ -121,11 +121,16 @@ fn host_config(data_dir: std::path::PathBuf, trust: TrustStore) -> HostConfig {
 /// a safe start (`--safe-mode`, or after starts that did not finish,
 /// ADR-0265).
 pub fn at_launch(services: UiServices, mode: StartupMode) -> (UiServices, RunningPlugins) {
-    with_plugins(
+    let (services, running) = with_plugins(
         services,
         openrecord_storage::config_dir().as_deref(),
         !mode.loads_plugins(),
-    )
+    );
+    // The scenes that show a plugin find it from now on (ADR-0306).
+    if let Some(runtime) = &running.runtime {
+        crate::plugin_pictures::follow(runtime);
+    }
+    (services, running)
 }
 
 #[cfg(test)]

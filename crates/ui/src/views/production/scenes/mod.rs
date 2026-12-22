@@ -32,6 +32,7 @@ mod media_settings;
 mod media_settings_tests;
 mod menus;
 mod model;
+mod plugin_settings;
 mod projector_menu;
 mod scene_list;
 mod slideshow_settings;
@@ -211,6 +212,8 @@ pub struct ScenesRail {
     devices_task: Option<Task<()>>,
     /// The reading of the chosen device's modes in flight.
     modes_task: Option<Task<()>>,
+    /// The reading of the installed plugins in flight.
+    plugins_task: Option<Task<()>>,
     /// The open display picker of a display source (ADR-0196).
     picker: Option<(Entity<DisplayPicker>, Subscription)>,
     /// The last refused edit or failed file operation.
@@ -292,6 +295,7 @@ impl ScenesRail {
             windows_task: None,
             devices_task: None,
             modes_task: None,
+            plugins_task: None,
             picker: None,
             notice: None,
             focus: RailFocus::new(cx),

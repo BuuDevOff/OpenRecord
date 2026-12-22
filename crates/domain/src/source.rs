@@ -121,6 +121,13 @@ pub enum SourceKind {
     /// A sound file played by the audio engine while its scene is shown;
     /// it has no picture (ADR-0274).
     AudioFile(AudioFile),
+    /// What an installed plugin shows: the pictures it draws, or a text
+    /// (ADR-0306).
+    Plugin {
+        /// The plugin, or `None` until one is chosen: its identifier as
+        /// the key, its name as the label.
+        plugin: Option<CaptureTarget>,
+    },
 }
 
 /// The size and frame rate chosen for a video device source (ADR-0164).
@@ -165,6 +172,8 @@ pub enum SourceKindTag {
     MediaPlaylist,
     /// [`SourceKind::AudioFile`].
     AudioFile,
+    /// [`SourceKind::Plugin`].
+    Plugin,
 }
 
 /// How the lines of a text source line up with each other.
@@ -221,7 +230,7 @@ pub const DEFAULT_TEXT_RGBA: u32 = 0xFF_FF_FF_FF;
 
 impl SourceKindTag {
     /// Every kind, in the order menus list them.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Display,
         Self::Window,
         Self::VideoDevice,
@@ -234,6 +243,7 @@ impl SourceKindTag {
         Self::Text,
         Self::ChatWidget,
         Self::AlertWidget,
+        Self::Plugin,
     ];
 
     /// Name of the kind for the user, also the default name of a new
@@ -253,6 +263,7 @@ impl SourceKindTag {
             Self::AlertWidget => "Alert widget",
             Self::MediaPlaylist => "Media playlist",
             Self::AudioFile => "Audio file",
+            Self::Plugin => "Plugin",
         }
     }
 
@@ -298,6 +309,7 @@ impl SourceKindTag {
             Self::AlertWidget => SourceKind::AlertWidget(AlertWidget::default()),
             Self::MediaPlaylist => SourceKind::MediaPlaylist(MediaPlaylist::default()),
             Self::AudioFile => SourceKind::AudioFile(AudioFile::default()),
+            Self::Plugin => SourceKind::Plugin { plugin: None },
         }
     }
 }
@@ -319,15 +331,18 @@ impl SourceKind {
             Self::AlertWidget(_) => SourceKindTag::AlertWidget,
             Self::MediaPlaylist(_) => SourceKindTag::MediaPlaylist,
             Self::AudioFile(_) => SourceKindTag::AudioFile,
+            Self::Plugin { .. } => SourceKindTag::Plugin,
         }
     }
 
-    /// The capture target, for the kinds that capture something.
+    /// What the source points at, for the kinds that capture something and
+    /// for a plugin.
     #[must_use]
     pub const fn capture_target(&self) -> Option<&CaptureTarget> {
         match self {
             Self::Display { target, .. } | Self::Window { target, .. } => target.as_ref(),
             Self::VideoDevice { device, .. } => device.as_ref(),
+            Self::Plugin { plugin } => plugin.as_ref(),
             Self::Image { .. }
             | Self::Color { .. }
             | Self::Text { .. }
@@ -406,7 +421,8 @@ mod tests {
                 "Color",
                 "Text",
                 "Chat widget",
-                "Alert widget"
+                "Alert widget",
+                "Plugin"
             ]
         );
         for tag in SourceKindTag::ALL {

@@ -436,10 +436,14 @@ fn a_picture_is_drawn_only_when_asked_and_goes_when_the_plugin_stops() {
     poll_until(&mut supervisor, &mut recorder, |supervisor| {
         supervisor.activity().heartbeats >= 2
     });
-    assert!(matches!(media.shown(), (0, Shown::Nothing)));
+    let (started, Shown::Nothing) = media.shown() else {
+        panic!("a picture nobody asked for");
+    };
 
     media.want_picture(Duration::from_secs(1)).unwrap();
-    poll_until(&mut supervisor, &mut recorder, |_| media.revision() == 1);
+    poll_until(&mut supervisor, &mut recorder, |_| {
+        media.revision() == started + 1
+    });
     let (_, Shown::Picture(picture)) = media.shown() else {
         panic!("no picture");
     };
@@ -447,7 +451,7 @@ fn a_picture_is_drawn_only_when_asked_and_goes_when_the_plugin_stops() {
     assert_eq!(supervisor.activity().faults, 0);
 
     supervisor.disable().unwrap();
-    assert!(matches!(media.shown(), (2, Shown::Nothing)));
+    assert!(matches!(media.shown().1, Shown::Nothing));
     assert!(!media.is_running());
 }
 
@@ -484,7 +488,7 @@ fn a_picture_unasked_or_of_the_wrong_size_stops_the_plugin() {
             thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(crashed_by(&supervisor), Some(Fault::Protocol), "{mode}");
-        assert!(matches!(media.shown(), (0, Shown::Nothing)), "{mode}");
+        assert!(matches!(media.shown().1, Shown::Nothing), "{mode}");
     }
 }
 

@@ -63,6 +63,7 @@ fn same_capture(one: &SourceKind, other: &SourceKind) -> bool {
         (SourceKind::VideoDevice { mode: a, .. }, SourceKind::VideoDevice { mode: b, .. }) => {
             a == b
         }
+        (SourceKind::Plugin { .. }, SourceKind::Plugin { .. }) => true,
         _ => false,
     };
     same_settings && same_target(one.capture_target(), other.capture_target())
@@ -100,7 +101,7 @@ impl Input {
                 true
             }
             (State::Alert(feed), SourceKind::AlertWidget(new)) => feed.follow(new),
-            (State::Live(_) | State::Waiting(_) | State::Device(_), new) => {
+            (State::Live(_) | State::Waiting(_) | State::Device(_) | State::Plugin(_), new) => {
                 same_capture(&self.kind, new)
             }
             _ => false,
@@ -184,6 +185,7 @@ impl Input {
             State::Video(player) => player.problem(),
             State::Playlist(player) => player.problem(),
             State::Device(device) => device.problem(),
+            State::Plugin(feed) => feed.problem(),
             State::Ready | State::Waiting(_) | State::Live(_) => None,
         }
     }
