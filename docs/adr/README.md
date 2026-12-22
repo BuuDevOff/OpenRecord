@@ -126,6 +126,7 @@ supersede an earlier one; we never edit history.
 | [0167](0167-capability-report-and-graceful-fallbacks.md) | Capability report and graceful fallbacks | proposed |
 | [0163](0163-what-the-program-preview-draws.md) | What the program preview draws: effects, text and the Program's stinger | proposed |
 | [0164](0164-video-device-source-settings-and-polled-hotplug.md) | Video device source settings and polled hotplug | proposed |
+| [0165](0165-slideshow-sources.md) | Slideshow sources | proposed |
 | [0170](0170-processor-meters.md) | Meters on processor nodes | proposed |
 
 ## Writing a new ADR
