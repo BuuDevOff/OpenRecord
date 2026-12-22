@@ -69,6 +69,19 @@ only added its copy, and validates the copy.
 | `three_hundred_damaged_journals_never_hide_a_whole_recording` | 300 journals damaged deterministically (bit flips, overwritten, inserted, removed or zeroed bytes, cuts, records repeated, swapped or lost, garbage) next to a whole recording. The scan never panics and never writes, and always finds the whole file; some copies are made and validated. |
 | `a_killed_recording_process_keeps_its_journaled_fragments` | The test binary runs itself again as a child that records in real time, and kills it once 8 fragments are journaled. The file is exactly the start of the same recording made in one go, every fragment it holds is recovered, and the journal's confirmations match the scan's. |
 
+`crates/recovery/tests/killed_multitrack.rs` does the same with sound,
+through the multitrack mux loop (`run_multitrack_mux_loop`) and the
+multitrack fragmented MP4 and Matroska writers: the child records the
+video and four AAC tracks of different layouts (mono, stereo, 5.1 and
+7.1, the 7.1 track starting about 256 ms after the others), each from its
+own packet stream, in real time, and is killed once the journal confirms
+8 fragments or clusters.
+
+| Test | What it shows |
+|---|---|
+| `a_killed_fragmented_mp4_recording_keeps_every_audio_track_in_sync` | The scan lists the video and every audio track, none empty, each ending within 300 ms of the video, and its confirmed part is the journal's last durable checkpoint. A copy of the confirmed part and a copy of every complete fragment both validate. Read back by a reader of the test's own, each copy holds every track in order, each audio track with its channel count and `AudioSpecificConfig`, and exactly the first packets each track was given (the late one from its first), byte for byte, at the time they were stamped with relative to the first picture, to the tick. The whole copy is the start of the file, byte for byte. |
+| `a_killed_matroska_recording_keeps_every_audio_track_in_sync` | The same for Matroska, read back with the muxing crate's `scan_matroska`: channels and `CodecPrivate` per track, block payloads byte for byte, and block times minus the `CodecDelay` within half a millisecond (Matroska stores milliseconds). |
+
 Torn records, damaged records and journals cut at every offset, power-cut
 journal states, and recordings cut at every byte are covered by the
 older tests in `crates/recovery/tests` (`scan.rs`, `repair.rs`,
@@ -138,8 +151,10 @@ Within what the tests above exercise:
 - **The repaired Matroska `Duration` is rebuilt** from block times in
   milliseconds, where the writer used nanoseconds: it can differ from the
   original by less than a millisecond.
-- **Not covered by these tests:** the multitrack mux loop
-  (`services::multitrack_mux`, which shares the same durability code),
-  the app's reaction to a failure (what the user is told, the disk-space
+- **Not covered by these tests:** disk faults and power cuts in the
+  multitrack mux loop (`services::multitrack_mux`, which shares the same
+  durability code; only a killed process is tested with sound), audio
+  that decodes (the audio packets are synthetic bytes), the app's
+  reaction to a failure (what the user is told, the disk-space
   monitor and emergency reserve of ADR-0084), and the capture and encoder
   threads of a real recording when the process is killed.
