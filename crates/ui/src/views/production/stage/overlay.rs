@@ -157,11 +157,14 @@ impl View {
         })
     }
 
+    /// Where the canvas point `at` is in the window. The scale comes from
+    /// the measured well, so the offset is in logical pixels already, at
+    /// every interface scale: GPUI's own `px`, not the tokens'.
     #[allow(clippy::cast_possible_truncation)] // screen coordinates fit in f32
     pub(super) fn screen(self, at: PointF) -> Point<Pixels> {
         point(
-            self.origin.x + px((at.x * self.scale) as f32),
-            self.origin.y + px((at.y * self.scale) as f32),
+            self.origin.x + gpui::px((at.x * self.scale) as f32),
+            self.origin.y + gpui::px((at.y * self.scale) as f32),
         )
     }
 

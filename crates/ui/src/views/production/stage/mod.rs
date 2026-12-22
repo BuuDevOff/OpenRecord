@@ -76,7 +76,7 @@ use crate::exposure::Exposed;
 use crate::preview_quality::PreviewQuality;
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
-use crate::tokens::{font_size, px, radius, spacing};
+use crate::tokens::{design, font_size, px, radius, spacing, ui_scale};
 use crate::views::shell::Shell;
 
 /// Width over height of the PC canvas.
@@ -983,7 +983,8 @@ impl PreviewStage {
 
 /// The PC and Mobile canvases, as large as `size` allows. The PC canvas
 /// writes its inside to `well`, in frame pixels at `scale` per logical
-/// pixel, and carries the probe of `exposed`.
+/// pixel, and carries the probe of `exposed`. The wells are drawn through
+/// `tokens::px`, so they are fitted in design pixels (ADR-0161).
 fn canvases(
     size: Size<Pixels>,
     scale: f32,
@@ -994,14 +995,14 @@ fn canvases(
     overlay: Overlay,
 ) -> Div {
     let height = fit_canvas_height(
-        size.width.as_f32(),
-        size.height.as_f32(),
+        design(size.width),
+        design(size.height),
         &[PC_ASPECT, MOBILE_ASPECT],
         GAP,
     );
     let width = (height * PC_ASPECT).floor();
-    // Inside the 1 px border.
-    well.set(physical(width - 2.0, height - 2.0, scale));
+    // Inside the 1 px border, at the interface scale the well is drawn at.
+    well.set(physical(width - 2.0, height - 2.0, scale * ui_scale()));
     div()
         .size_full()
         .flex()
@@ -1069,6 +1070,15 @@ fn canvas(
         .shadow(vec![BoxShadow::new(px(0.0), px(1.0), palette.well_shade)
             .blur_radius(px(3.0))
             .inset()]);
+    #[cfg(test)]
+    let well = well.debug_selector(move || {
+        if aspect > 1.0 {
+            "stage-canvas-pc"
+        } else {
+            "stage-canvas-mobile"
+        }
+        .to_owned()
+    });
     let well = match image {
         Some(image) => well.child(
             img(ImageSource::Render(image))
