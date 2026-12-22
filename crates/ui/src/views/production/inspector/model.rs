@@ -90,6 +90,7 @@ pub(super) enum Knob {
     Saturation,
     Gamma,
     HueShift,
+    Opacity,
     Similarity,
     Smoothness,
     Spill,
@@ -113,12 +114,13 @@ enum Unit {
     Code,
 }
 
-const CORRECTION: [Knob; 5] = [
+const CORRECTION: [Knob; 6] = [
     Knob::Brightness,
     Knob::Contrast,
     Knob::Saturation,
     Knob::Gamma,
     Knob::HueShift,
+    Knob::Opacity,
 ];
 const KEY: [Knob; 6] = [
     Knob::KeyRed,
@@ -155,6 +157,7 @@ impl Knob {
             Self::Saturation => Key::InspectorSaturation,
             Self::Gamma => Key::InspectorGamma,
             Self::HueShift => Key::InspectorHueShift,
+            Self::Opacity => Key::InspectorOpacity,
             Self::Similarity => Key::InspectorSimilarity,
             Self::Smoothness => Key::InspectorSmoothness,
             Self::Spill => Key::InspectorSpill,
@@ -171,7 +174,7 @@ impl Knob {
             Self::Contrast | Self::Saturation => 0.0..=4.0,
             Self::Gamma => 0.1..=10.0,
             Self::HueShift => -180.0..=180.0,
-            Self::Similarity | Self::Smoothness | Self::Spill => 0.0..=1.0,
+            Self::Opacity | Self::Similarity | Self::Smoothness | Self::Spill => 0.0..=1.0,
             Self::KeyRed | Self::KeyGreen | Self::KeyBlue => 0.0..=255.0,
         }
     }
@@ -181,7 +184,7 @@ impl Knob {
             Self::Brightness => Unit::Signed,
             Self::Contrast | Self::Saturation | Self::Gamma => Unit::Plain,
             Self::HueShift => Unit::Degrees,
-            Self::Similarity | Self::Smoothness | Self::Spill => Unit::Share,
+            Self::Opacity | Self::Similarity | Self::Smoothness | Self::Spill => Unit::Share,
             Self::KeyRed | Self::KeyGreen | Self::KeyBlue => Unit::Code,
         }
     }
@@ -206,6 +209,7 @@ impl Knob {
             Self::Saturation => correction.saturation,
             Self::Gamma => correction.gamma,
             Self::HueShift => correction.hue_shift_degrees,
+            Self::Opacity => correction.opacity,
             Self::Similarity => key.similarity,
             Self::Smoothness => key.smoothness,
             Self::Spill => key.spill,
@@ -223,6 +227,7 @@ impl Knob {
             (Self::Saturation, SourceFilter::ColorCorrection(c)) => Some(c.saturation),
             (Self::Gamma, SourceFilter::ColorCorrection(c)) => Some(c.gamma),
             (Self::HueShift, SourceFilter::ColorCorrection(c)) => Some(c.hue_shift_degrees),
+            (Self::Opacity, SourceFilter::ColorCorrection(c)) => Some(c.opacity),
             (Self::Similarity, SourceFilter::ChromaKey(k)) => Some(k.similarity),
             (Self::Smoothness, SourceFilter::ChromaKey(k)) => Some(k.smoothness),
             (Self::Spill, SourceFilter::ChromaKey(k)) => Some(k.spill),
@@ -244,6 +249,7 @@ impl Knob {
             (Self::Saturation, SourceFilter::ColorCorrection(c)) => c.saturation = value,
             (Self::Gamma, SourceFilter::ColorCorrection(c)) => c.gamma = value,
             (Self::HueShift, SourceFilter::ColorCorrection(c)) => c.hue_shift_degrees = value,
+            (Self::Opacity, SourceFilter::ColorCorrection(c)) => c.opacity = value,
             (Self::Similarity, SourceFilter::ChromaKey(k)) => k.similarity = value,
             (Self::Smoothness, SourceFilter::ChromaKey(k)) => k.smoothness = value,
             (Self::Spill, SourceFilter::ChromaKey(k)) => k.spill = value,
@@ -547,12 +553,13 @@ mod tests {
 
     use super::*;
 
-    const ALL: [Knob; 11] = [
+    const ALL: [Knob; 12] = [
         Knob::Brightness,
         Knob::Contrast,
         Knob::Saturation,
         Knob::Gamma,
         Knob::HueShift,
+        Knob::Opacity,
         Knob::Similarity,
         Knob::Smoothness,
         Knob::Spill,
@@ -711,7 +718,7 @@ mod tests {
         assert_eq!(shown.chain, item.filters);
         let rows = &shown.filters;
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].knobs.len(), 5);
+        assert_eq!(rows[0].knobs.len(), 6);
         assert_eq!(rows[0].knobs[3].readout.as_ref(), "1.00");
         assert_eq!(
             rows[0].knobs[0].spoken.as_ref(),

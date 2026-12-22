@@ -72,6 +72,7 @@ fn effects_document() -> SceneDocument {
         saturation: 4.0,
         gamma: 0.1,
         hue_shift_degrees: -180.0,
+        opacity: 1.0,
     };
     let key = ChromaKey {
         key: [0x0a, 0xb1, 0xFF],
@@ -139,6 +140,7 @@ fn filter_bits(document: &SceneDocument) -> Vec<u32> {
                             c.saturation,
                             c.gamma,
                             c.hue_shift_degrees,
+                            c.opacity,
                         ]
                         .map(f32::to_bits),
                     ),
@@ -239,6 +241,7 @@ fn blend_modes_and_filters_are_spelled_as_documented() {
     );
     assert_eq!(filters[0]["gamma"], json!(0.1));
     assert_eq!(filters[0]["hue_shift_deg"], json!(-180.0));
+    assert_eq!(filters[0]["opacity"], json!(1.0));
     assert_eq!(
         filters[1],
         json!({
@@ -344,6 +347,11 @@ fn malformed_effects_are_not_valid() {
             DecodeError::Invalid(None),
         ),
         (
+            "opacity out of range",
+            changed(|v| item(v, 0)["filters"][0]["opacity"] = json!(1.5)),
+            effect(EffectProblem::Opacity),
+        ),
+        (
             "similarity out of range",
             changed(|v| item(v, 0)["filters"][1]["similarity"] = json!(1.5)),
             effect(EffectProblem::Similarity),
@@ -373,6 +381,30 @@ fn malformed_effects_are_not_valid() {
     for (label, bytes, expected) in cases {
         assert_eq!(decode(&bytes), Err(expected), "{label}");
     }
+}
+
+#[test]
+fn an_opacity_is_kept_and_a_version_11_file_shows_its_items_whole() {
+    let mut value: Value = serde_json::from_slice(&encode(&effects_document()).unwrap()).unwrap();
+    let third = 1.0_f32 / 3.0;
+    item(&mut value, 0)["filters"][0]["opacity"] = json!(third);
+    let faded = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+    let SourceFilter::ColorCorrection(correction) =
+        &faded.document.collection.scenes()[0].items[0].filters[0]
+    else {
+        panic!("a colour correction first");
+    };
+    assert_eq!(correction.opacity.to_bits(), third.to_bits());
+    let again = decode(&encode(&faded.document).unwrap()).unwrap();
+    assert_eq!(again.document, faded.document);
+
+    // Version 11 had no opacity.
+    value["version"] = json!(11);
+    let object = item(&mut value, 0)["filters"][0].as_object_mut().unwrap();
+    object.remove("opacity");
+    let old = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+    assert_eq!(old.migrated_from, Some(11));
+    assert_eq!(old.document, effects_document());
 }
 
 #[test]

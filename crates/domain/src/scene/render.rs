@@ -26,7 +26,7 @@
 //! [`render_list_with_effects`] also gives, for each layer, the blend
 //! mode and filter chain of the item that placed it (ADR-0127): only items
 //! showing a source carry them, so a layer's effects are its own item's.
-//! Opacity is not modelled yet.
+//! A layer's opacity is part of its effects ([`LayerEffects::opacity`]).
 
 use crate::canvas::Size;
 use crate::ids::{SceneId, SceneItemId, SourceId};

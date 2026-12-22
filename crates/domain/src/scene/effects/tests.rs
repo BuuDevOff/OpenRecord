@@ -55,6 +55,7 @@ fn warm() -> SourceFilter {
         saturation: 1.5,
         gamma: 2.2,
         hue_shift_degrees: -30.0,
+        opacity: 0.8,
     })
 }
 
@@ -88,13 +89,31 @@ fn defaults_are_plain() {
             identity.contrast,
             identity.saturation,
             identity.gamma,
-            identity.hue_shift_degrees
+            identity.hue_shift_degrees,
+            identity.opacity
         ),
-        (0.0, 1.0, 1.0, 1.0, 0.0)
+        (0.0, 1.0, 1.0, 1.0, 0.0, 1.0)
     );
     assert_eq!(ChromaKey::default().key, [0, 255, 0]);
     assert_eq!(MaskChannel::default(), MaskChannel::Alpha);
     assert_eq!(BlendMode::ALL.len(), 4);
+}
+
+#[test]
+fn a_layers_opacity_is_that_of_its_corrections_together() {
+    let faded = |opacity| {
+        SourceFilter::ColorCorrection(ColorCorrection {
+            opacity,
+            ..ColorCorrection::default()
+        })
+    };
+    let effects = |filters| LayerEffects {
+        filters,
+        ..LayerEffects::default()
+    };
+    assert!((LayerEffects::default().opacity() - 1.0).abs() < f32::EPSILON);
+    assert!((effects(vec![key(), faded(0.5)]).opacity() - 0.5).abs() < f32::EPSILON);
+    assert!((effects(vec![faded(0.5), faded(0.5)]).opacity() - 0.25).abs() < f32::EPSILON);
 }
 
 #[test]
@@ -321,6 +340,8 @@ fn every_parameter_is_checked_against_its_range() {
             corrected(|c| c.hue_shift_degrees = 180.5),
             EffectProblem::HueShift,
         ),
+        (corrected(|c| c.opacity = -0.01), EffectProblem::Opacity),
+        (corrected(|c| c.opacity = 1.01), EffectProblem::Opacity),
         (corrected(|c| c.gamma = f32::NAN), EffectProblem::NotFinite),
         (
             corrected(|c| c.brightness = f32::INFINITY),
@@ -355,6 +376,7 @@ fn every_parameter_is_checked_against_its_range() {
             c.saturation = 0.0;
             c.gamma = 0.1;
             c.hue_shift_degrees = 180.0;
+            c.opacity = 0.0;
         }),
         corrected(|c| {
             c.brightness = 1.0;

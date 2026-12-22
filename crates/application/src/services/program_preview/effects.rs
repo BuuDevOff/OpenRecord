@@ -60,6 +60,7 @@ pub(super) fn effect_scene(
         let effects = effects.get(index).unwrap_or(&plain);
         for mut port_layer in drawn.layers {
             port_layer.blend = effects.blend.into();
+            port_layer.opacity = effects.opacity();
             scene.layers.push(port_layer);
             chains.push(
                 effects
@@ -143,6 +144,27 @@ mod tests {
             brightness: 0.1,
             ..ColorCorrection::default()
         }
+    }
+
+    #[test]
+    fn a_colour_correction_draws_its_layer_at_its_opacity() {
+        let effects = [LayerEffects {
+            blend: SceneBlend::Normal,
+            filters: vec![SourceFilter::ColorCorrection(ColorCorrection {
+                opacity: 0.25,
+                ..ColorCorrection::default()
+            })],
+        }];
+        let built = effect_scene(
+            &list(vec![layer(1), layer(3)]),
+            &effects,
+            0.5,
+            [0, 0, 0],
+            &frame,
+            &no_mask,
+        );
+        let drawn: Vec<f32> = built.scene.layers.iter().map(|l| l.opacity).collect();
+        assert_eq!(drawn, [0.25, 1.0]);
     }
 
     #[test]

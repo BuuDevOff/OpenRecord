@@ -53,6 +53,10 @@ pub struct ColorCorrection {
     pub gamma: f32,
     /// Hue rotation in degrees, −180 to 180.
     pub hue_shift_degrees: f32,
+    /// How much of the item shows, 0 (nothing) to 1. Not a matter of
+    /// colour: the whole layer is drawn at this opacity
+    /// ([`LayerEffects::opacity`]).
+    pub opacity: f32,
 }
 
 impl Default for ColorCorrection {
@@ -63,6 +67,7 @@ impl Default for ColorCorrection {
             saturation: 1.0,
             gamma: 1.0,
             hue_shift_degrees: 0.0,
+            opacity: 1.0,
         }
     }
 }
@@ -255,6 +260,8 @@ pub enum EffectProblem {
     Gamma,
     /// The hue shift is outside −180 to 180 degrees.
     HueShift,
+    /// The opacity is outside 0 to 1.
+    Opacity,
     /// The key similarity is outside 0 to 1.
     Similarity,
     /// The key smoothness is outside 0 to 1.
@@ -282,6 +289,7 @@ impl fmt::Display for EffectProblem {
             Self::Saturation => "the saturation is outside 0 to 4",
             Self::Gamma => "the gamma is outside 0.1 to 10",
             Self::HueShift => "the hue shift is outside -180 to 180 degrees",
+            Self::Opacity => "the opacity is outside 0 to 1",
             Self::Similarity => "the key similarity is outside 0 to 1",
             Self::Smoothness => "the key smoothness is outside 0 to 1",
             Self::Spill => "the spill reduction is outside 0 to 1",
@@ -308,6 +316,19 @@ impl LayerEffects {
     #[must_use]
     pub fn is_plain(&self) -> bool {
         self.blend == BlendMode::Normal && self.filters.is_empty()
+    }
+
+    /// The opacity the layer is drawn at, 0 to 1: that of every colour
+    /// correction of its chain, one times the other.
+    #[must_use]
+    pub fn opacity(&self) -> f32 {
+        self.filters
+            .iter()
+            .map(|filter| match filter {
+                SourceFilter::ColorCorrection(correction) => correction.opacity,
+                SourceFilter::ChromaKey(_) | SourceFilter::ImageMask(_) => 1.0,
+            })
+            .product()
     }
 }
 

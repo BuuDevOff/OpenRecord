@@ -1,11 +1,11 @@
-//! On-disk format of the scene collection, version 11 (ADR-0026,
+//! On-disk format of the scene collection, version 12 (ADR-0026,
 //! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193,
 //! ADR-0232, ADR-0239, ADR-0274).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 11,
+//!   "version": 12,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -29,7 +29,8 @@
 //!           "blend": "multiply",
 //!           "filters": [
 //!             { "type": "color_correction", "enabled": true, "brightness": 0.1,
-//!               "contrast": 1.0, "saturation": 1.2, "gamma": 1.0, "hue_shift_deg": 0.0 },
+//!               "contrast": 1.0, "saturation": 1.2, "gamma": 1.0, "hue_shift_deg": 0.0,
+//!               "opacity": 1.0 },
 //!             { "type": "chroma_key", "enabled": false, "key": "#00ff00",
 //!               "similarity": 0.4, "smoothness": 0.08, "spill": 0.1 },
 //!             { "type": "image_mask", "enabled": true, "file": null, "channel": "luma",
@@ -77,7 +78,7 @@
 //!   `contain`, `cover`, `width`, `height`.
 //! - Blend modes are `normal`, `additive`, `multiply` and `screen`.
 //!   Filters are `color_correction` (`brightness`, `contrast`,
-//!   `saturation`, `gamma`, `hue_shift_deg`), `chroma_key` (`key` as
+//!   `saturation`, `gamma`, `hue_shift_deg`, `opacity`), `chroma_key` (`key` as
 //!   `"#rrggbb"`, `similarity`, `smoothness`, `spill`) and `image_mask`
 //!   (`file`, `channel` one of `alpha` and `luma`, `invert`), each with
 //!   `enabled`, `false` for a filter switched off. Every item has both
@@ -107,7 +108,8 @@
 //! nothing (ADR-0193), nor does version 8's, which had no chat widget
 //! kind (ADR-0232), nor version 9's, which had no alert widget kind
 //! (ADR-0239), nor version 10's, which had no media playlist and no audio
-//! file kinds (ADR-0274). The types keep the suffix of the version that
+//! file kinds (ADR-0274); version 11 colour corrections had no `opacity`,
+//! and its step gives them 1. The types keep the suffix of the version that
 //! introduced them. They are private so that
 //! the domain stays free of serde.
 
@@ -133,7 +135,7 @@ use serde::{Deserialize, Serialize};
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 11;
+pub(super) const VERSION: u64 = 12;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -156,7 +158,7 @@ pub(super) struct Migration {
 /// version 0 file is not valid.
 pub(super) const MIGRATIONS: &[Migration] = &[
     V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8, V8_TO_V9, V9_TO_V10,
-    V10_TO_V11,
+    V10_TO_V11, V11_TO_V12,
 ];
 
 /// Version 1 to 2: every item, group members included, gets the blend
@@ -201,8 +203,21 @@ pub(super) const V2_TO_V3: Migration = Migration {
 };
 
 fn v2_to_v3(value: &mut serde_json::Value) -> Result<(), ()> {
+    each_filter(value, |filter| {
+        filter.insert("enabled".into(), true.into());
+    })
+}
+
+/// Call `change` on every filter of every item, group members included.
+fn each_filter(
+    value: &mut serde_json::Value,
+    change: fn(&mut serde_json::Map<String, serde_json::Value>),
+) -> Result<(), ()> {
     // serde_json parses at most 128 levels, which bounds this recursion.
-    fn items(list: &mut serde_json::Value) -> Result<(), ()> {
+    fn items(
+        list: &mut serde_json::Value,
+        change: fn(&mut serde_json::Map<String, serde_json::Value>),
+    ) -> Result<(), ()> {
         for item in list.as_array_mut().ok_or(())? {
             let object = item.as_object_mut().ok_or(())?;
             let filters = object
@@ -210,16 +225,13 @@ fn v2_to_v3(value: &mut serde_json::Value) -> Result<(), ()> {
                 .and_then(serde_json::Value::as_array_mut)
                 .ok_or(())?;
             for filter in filters {
-                filter
-                    .as_object_mut()
-                    .ok_or(())?
-                    .insert("enabled".into(), true.into());
+                change(filter.as_object_mut().ok_or(())?);
             }
             if let Some(members) = object
                 .get_mut("content")
                 .and_then(|content| content.get_mut("items"))
             {
-                items(members)?;
+                items(members, change)?;
             }
         }
         Ok(())
@@ -230,7 +242,7 @@ fn v2_to_v3(value: &mut serde_json::Value) -> Result<(), ()> {
         .and_then(serde_json::Value::as_array_mut)
         .ok_or(())?;
     for scene in scenes {
-        items(scene.get_mut("items").ok_or(())?)?;
+        items(scene.get_mut("items").ok_or(())?, change)?;
     }
     Ok(())
 }
@@ -372,6 +384,20 @@ pub(super) const V10_TO_V11: Migration = Migration {
 #[allow(clippy::unnecessary_wraps)]
 fn v10_to_v11(_: &mut serde_json::Value) -> Result<(), ()> {
     Ok(())
+}
+
+/// Version 11 to 12: every colour correction shows the whole item.
+pub(super) const V11_TO_V12: Migration = Migration {
+    from: 11,
+    apply: v11_to_v12,
+};
+
+fn v11_to_v12(value: &mut serde_json::Value) -> Result<(), ()> {
+    each_filter(value, |filter| {
+        if filter.get("type").and_then(serde_json::Value::as_str) == Some("color_correction") {
+            filter.insert("opacity".into(), 1.0.into());
+        }
+    })
 }
 
 /// A valid file.
@@ -918,6 +944,8 @@ enum FilterV3 {
         saturation: f32,
         gamma: f32,
         hue_shift_deg: f32,
+        /// Since version 12.
+        opacity: f32,
     },
     ChromaKey {
         enabled: bool,
@@ -1256,6 +1284,7 @@ impl FilterV3 {
                 saturation: c.saturation,
                 gamma: c.gamma,
                 hue_shift_deg: c.hue_shift_degrees,
+                opacity: c.opacity,
             },
             SourceFilter::ChromaKey(k) => Self::ChromaKey {
                 enabled,
@@ -1554,6 +1583,7 @@ impl FilterV3 {
                 saturation,
                 gamma,
                 hue_shift_deg,
+                opacity,
             } => (
                 SourceFilter::ColorCorrection(ColorCorrection {
                     brightness,
@@ -1561,6 +1591,7 @@ impl FilterV3 {
                     saturation,
                     gamma,
                     hue_shift_degrees: hue_shift_deg,
+                    opacity,
                 }),
                 enabled,
             ),

@@ -131,6 +131,7 @@ fn warm() -> SceneCorrection {
         saturation: 1.4,
         gamma: 1.8,
         hue_shift_degrees: 25.0,
+        opacity: 1.0,
     }
 }
 

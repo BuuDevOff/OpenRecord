@@ -116,7 +116,7 @@ undo step.
 **source inspector**: the item's **Blend mode** (**Normal**, **Add**,
 **Multiply**, **Screen**) and its filters, in the order they apply.
 **Add color correction** (brightness, contrast, saturation, gamma, hue
-shift), **Add chroma key** (key colour, similarity, smoothness, spill
+shift, and the **Opacity** of the item), **Add chroma key** (key colour, similarity, smoothness, spill
 reduction) and **Add image mask** (an image, its **Alpha** or **Luma**
 channel, and invert). Each filter has its own switch and can be moved up
 or down or removed. Esc closes the inspector.

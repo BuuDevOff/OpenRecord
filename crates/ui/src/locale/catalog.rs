@@ -1547,6 +1547,7 @@ keys! {
     InspectorSaturation = "production.inspector.saturation",
     InspectorGamma = "production.inspector.gamma",
     InspectorHueShift = "production.inspector.hue_shift",
+    InspectorOpacity = "production.inspector.opacity",
     InspectorSimilarity = "production.inspector.similarity",
     InspectorSmoothness = "production.inspector.smoothness",
     InspectorSpill = "production.inspector.spill",

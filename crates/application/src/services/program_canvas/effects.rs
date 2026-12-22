@@ -25,7 +25,7 @@ pub(super) struct EffectScene {
 }
 
 /// The layers of `list` at the canvas size over `background`, each with
-/// the blend mode and filter chain of `effects`, one per render layer of
+/// the blend mode, opacity and filter chain of `effects`, one per render layer of
 /// `list` in order. `frame_of` finds a source's frame, and `mask_of` the
 /// index among the sources of a mask image by its path; a mask without
 /// one is left out and the layer drawn unmasked, as when its file is
@@ -59,6 +59,7 @@ pub(super) fn effect_scene(
         let effects = effects.get(index).unwrap_or(&plain);
         for mut port_layer in drawn.layers {
             port_layer.blend = effects.blend.into();
+            port_layer.opacity = effects.opacity();
             scene.layers.push(port_layer);
             chains.push(
                 effects
@@ -185,6 +186,26 @@ mod tests {
                 ]
             ]
         );
+    }
+
+    #[test]
+    fn a_colour_correction_draws_its_layer_at_its_opacity() {
+        let effects = [LayerEffects {
+            blend: SceneBlend::Normal,
+            filters: vec![SourceFilter::ColorCorrection(ColorCorrection {
+                opacity: 0.25,
+                ..ColorCorrection::default()
+            })],
+        }];
+        let built = effect_scene(
+            &list(vec![layer(1), layer(3)]),
+            &effects,
+            [0, 0, 0],
+            &frame,
+            &no_mask,
+        );
+        let drawn: Vec<f32> = built.scene.layers.iter().map(|l| l.opacity).collect();
+        assert_eq!(drawn, [0.25, 1.0]);
     }
 
     #[test]

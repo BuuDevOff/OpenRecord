@@ -584,7 +584,8 @@ fn color_correction(value: &ColorCorrection) -> Result<(), EffectProblem> {
         value.hue_shift_degrees,
         -180.0..=180.0,
         EffectProblem::HueShift,
-    )
+    )?;
+    effect_range(value.opacity, 0.0..=1.0, EffectProblem::Opacity)
 }
 
 fn chroma_key(value: &ChromaKey) -> Result<(), EffectProblem> {

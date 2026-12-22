@@ -51,6 +51,7 @@ with that version's encoder. Nothing of today's code took part.
 | audio-routing | `v3-effect-presets.json` | 3 | `eff423e9`, the last commit of version 3 |
 | effect-preset | `v3.json` to `v8.json` | 3 to 8 | `eff423e9`, `f5954d10`, `5732ddbc`, `90dba6fc`, `1e81efd1`, `c2517290` |
 | scenes | `v1.json` to `v10.json` | 1 to 10 | `7d9256fa`, `9ece05bf`, `bc2dd630`, `f63e74e1`, `c966fae6`, `c8529252`, `09a82610`, `49a03be8`, `99f8c0e9`, `1d8adeb1` (version 10 came with `4caefc2c`, whose tree did not build; the encoder is the same) |
+| scenes | `v11.json` | 11 | the code of `8080fd56`, unchanged until version 12, given its `rich_document()` |
 | destinations | `v1.json` to `v3.json` | 1 to 3 | `cf5898ed`, `82d9abf6`, `bf676ad0` |
 | workspace | `v1.json`, `v2.json` | 1, 2 | `53120744`, `a106ca0b` |
 | settings-export | `v1-with-oldest-files.json` | 1 | assembled, see below |

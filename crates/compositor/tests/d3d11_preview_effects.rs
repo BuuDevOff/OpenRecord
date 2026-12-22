@@ -147,6 +147,7 @@ fn blend_modes_and_filters_draw_on_warp_as_on_the_cpu() {
                 saturation: 1.5,
                 gamma: 1.2,
                 hue_shift_degrees: 30.0,
+                opacity: 1.0,
             }),
         )
         .unwrap();

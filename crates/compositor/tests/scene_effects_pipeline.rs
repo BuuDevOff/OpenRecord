@@ -54,6 +54,7 @@ fn warm() -> ColorCorrection {
         saturation: 1.6,
         gamma: 1.5,
         hue_shift_degrees: 40.0,
+        opacity: 1.0,
     }
 }
 

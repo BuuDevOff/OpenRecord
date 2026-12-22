@@ -121,6 +121,15 @@ are carried:
   follow. A copy per filtered layer reuses passes that already match the
   CPU byte for byte on WARP.
 
+### Amended 2026-12-22: an item's opacity
+
+The compositors always took an opacity per layer, and nothing in a scene
+could set it. A colour correction now has one, 0 to 1, where OBS users
+look for it. It is not part of the colour pass: the layer is drawn at the
+product of the opacities of its colour corrections
+(`LayerEffects::opacity`), whatever their place in the chain. The scene
+file goes to version 12, and version 11 corrections read as 1.
+
 ## Consequences
 
 - Verified: domain round trips through the render list, refusals and

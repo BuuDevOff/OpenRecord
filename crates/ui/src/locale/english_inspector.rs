@@ -19,6 +19,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::InspectorSaturation, "Saturation"),
     (Key::InspectorGamma, "Gamma"),
     (Key::InspectorHueShift, "Hue shift"),
+    (Key::InspectorOpacity, "Opacity"),
     (Key::InspectorSimilarity, "Similarity"),
     (Key::InspectorSmoothness, "Smoothness"),
     (Key::InspectorSpill, "Spill reduction"),
