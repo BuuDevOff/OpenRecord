@@ -513,7 +513,56 @@ Not verified:
 - audible clicks at splices;
 - how platforms take a timestamp gap of up to one AAC frame in the
   audio;
-- the lanes fed by a cursor (17.4c).
+- the lanes fed by a cursor (17.4c): see § 5.2.
+
+### 5.2 Lanes fed by a cursor as built (17.4c)
+
+Code: `crates/application/src/services/delay_timeline/feed.rs`
+(`CursorFeed`, `FedLane`) and
+`crates/application/src/services/streaming/cursor_lane.rs`
+(`StreamSession::cursor_lane`, `CursorLane`), ADR-0231 (proposed).
+
+- **One feed per destination.** A `CursorFeed` owns a cursor of the
+  store, the connection's `OutputTimeline` and one lane. `pump(now)`
+  does the work due at `now` on the caller's thread and never waits;
+  the delay scheduler of 17.5 is to drive it. Nothing in the app drives
+  it yet.
+- **Seek instead of asking the encoder.** `StreamSession::cursor_lane`
+  hands a destination's lane over before the producers' first packet.
+  From then on the producers' pushes leave it out, and its go-live,
+  reconnection and resync raise its own seek flag instead of the
+  session's keyframe flag. The feed answers with the latest keyframe of
+  the connection's epoch captured at or before `now − delay`, and also
+  seeks at its first pump and after an overrun. With none it sends
+  nothing and reports `NoKeyframe` or `OtherEpochOnly`.
+- **Pace.** Each splice fixes the effective delay (`now − keyframe
+  capture`, between the target and one GOP more); records leave once
+  their capture time plus that delay is reached, so a splice that goes
+  back sends no burst and the queue's 700 and 900 ms levels hold.
+- **The cursor's duties of § 5.1.** (1) Each track is fed in stored
+  order. (2) The covering audio frame: the feed reads from the keyframe
+  before the splice, keeps the audio the timeline maps (the covering
+  frame and later ones) and pushes it right after the keyframe, because
+  the lane's queue drops everything before its first keyframe. (3) The
+  old segment's audio is not read past the cut: every splice the feed
+  makes today follows a lane that discarded its queue or a cursor that
+  lost its place. Instant Skip on a live lane (17.5c) will need it.
+- **What holds the feed.** A record of another epoch (`EpochEnded`,
+  for the fallback of § 8.2), a gap (video skipped to the next
+  keyframe), a record the timeline refuses (counted, left out).
+
+Verified with tests: a real store and a fake lane with a strict DTS
+check (`delay_timeline/feed/tests.rs`); the real lanes and workers with
+a recording transport (`streaming/cursor_lane/tests.rs`); and
+`StreamingService` with `RtmpTransport` to an in-process RTMP server on
+loopback that drops the first connection mid-stream
+(`crates/streaming/tests/delayed_lane.rs`): both connections start at
+stored keyframes at least the delay old, timestamps only grow, nothing
+is rejected or dropped, no congestion, no encoder keyframe request.
+
+Not verified: real ingest servers and platforms, the scheduler, a
+feed under real time on a loaded machine (the tests use a simulated
+media clock), several delayed destinations on one store (17.8a).
 
 ## 6. Changing the delay
 
@@ -921,7 +970,8 @@ global shortcuts; a preferences format bump.
 Conflicts with the current code:
 
 - Lanes' `go_live` and resync ask the live encoder for a keyframe; a
-  delayed lane must seek the store instead.
+  delayed lane must seek the store instead (done for a lane handed over
+  to a cursor, § 5.2).
 - Lanes refuse backwards DTS; the output timeline must stay monotonic
   across every splice.
 - The congestion thresholds (700 and 900 ms) would treat a catch-up
