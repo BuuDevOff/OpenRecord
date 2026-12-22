@@ -235,6 +235,19 @@ impl StudioService {
         self.state().opened
     }
 
+    /// The scene on air on `canvas` now, the collection it is one of and
+    /// the scene service's `opened()` of it, read as one, so that the scene
+    /// is never looked up in another collection: the canvas's Program in
+    /// studio mode, the active scene otherwise.
+    #[must_use]
+    pub fn now_on_air(&self, canvas: StudioCanvas) -> (Option<SceneId>, Arc<SceneCollection>, u64) {
+        let program = || self.is_enabled().then(|| self.program(canvas));
+        match self.on_air(canvas, program) {
+            (Some(scene), on_air) => (scene, on_air.scenes, on_air.opened),
+            (None, _) => self.scenes.on_air(),
+        }
+    }
+
     /// What a loop drawing `canvas`'s Program reads for one frame: what
     /// `read` says of the studio, with the collection to draw it from.
     ///

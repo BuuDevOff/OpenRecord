@@ -5,14 +5,15 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use openrecord_application::in_memory::InMemoryAudioRoutingRepository;
+use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, InMemorySceneLibrary};
 use openrecord_application::ports::audio::{AudioDeviceError, AudioEndpointInfo};
 use openrecord_application::ports::audio_engine::{
     AudioEngineError, AudioEngineMetrics, AudioEnginePort, AudioMeterSource, AudioTapStream,
     MeterReading, MixPlan, SourceKey, TapConfig, TapId,
 };
+use openrecord_application::ports::scenes::SceneCollectionLibrary;
 use openrecord_application::services::audio_routing::AudioRoutingService;
-use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::scene::{SceneCollections, SceneService};
 use openrecord_application::services::studio::StudioService;
 use openrecord_domain::audio_routing::InputKind;
 use openrecord_domain::source::{AudioFile, SourceKind, VideoFile};
@@ -146,4 +147,41 @@ fn in_studio_mode_a_video_is_heard_once_it_is_on_air() {
 
     studio.transition(CanvasTarget::Both).unwrap();
     wait_for("the video on air", || muted() == Some(false));
+}
+
+/// Identifiers are per collection (ADR-0129): after a switch the input is
+/// the one of the new collection's source that has the number.
+#[test]
+fn a_collection_switched_names_the_input_after_its_own_source() {
+    let audio = || {
+        SourceKind::AudioFile(AudioFile {
+            file: Some("bed.wav".into()),
+            ..AudioFile::default()
+        })
+    };
+    let draft = SceneService::in_memory();
+    let scene = draft.add_scene(Some("Main")).unwrap();
+    let (source, _) = draft.add_source(scene, audio(), Some("Music bed")).unwrap();
+    let library = Arc::new(InMemorySceneLibrary::default());
+    library.create(&draft.document()).unwrap();
+    draft.rename_source(source, "Intro").unwrap();
+    let other = library.create(&draft.document()).unwrap();
+    let collections = SceneCollections::open(library).unwrap().collections;
+    let studio = Arc::new(StudioService::new(Arc::clone(collections.service())));
+    let routing = Arc::new(
+        AudioRoutingService::open(
+            Arc::new(InMemoryAudioRoutingRepository::default()),
+            Arc::new(JsonAudioPresetCodec),
+        )
+        .unwrap(),
+    );
+    let routing = follow(&studio, routing);
+    let named = |name: &str| {
+        let document = routing.document();
+        let mut inputs = document.inputs.iter();
+        inputs.any(|input| input.kind == InputKind::SceneSource(source) && input.name == name)
+    };
+    wait_for("the input of the first collection", || named("Music bed"));
+    collections.switch(&other).unwrap();
+    wait_for("the input of the other one", || named("Intro"));
 }

@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use openrecord_domain::audio_routing::limits::MAX_INPUTS;
-use openrecord_domain::audio_routing::{InputKind, NodeRef, RoutingCommand, Strip};
+use openrecord_domain::audio_routing::{Input, InputKind, NodeRef, RoutingCommand, Strip};
 use openrecord_domain::ids::{SceneId, SourceId};
 use openrecord_domain::source::{AudioFile, SourceKind};
 
@@ -453,4 +453,57 @@ fn a_video_and_a_playlist_are_heard_as_they_are_shown() {
     assert!(rig.follow().is_empty(), "nothing changed");
     rig.scenes.set_item_visible(rig.main, item, false).unwrap();
     assert!(source(last_plan(&rig.follow()), clip).muted, "hidden");
+}
+
+/// Source identifiers are per collection (ADR-0129): the other collection
+/// has a source with the number of this one's.
+#[test]
+fn another_collections_source_with_the_same_number_is_a_source_of_its_own() {
+    let rig = Rig::new(bed());
+    rig.follow();
+    let key = rig.key();
+    let input = || {
+        let document = rig.routing.document();
+        let mut inputs = document.inputs.iter();
+        inputs
+            .find(|input| input.kind == InputKind::SceneSource(rig.source))
+            .cloned()
+    };
+    let other = Rig::new(bed());
+    other.scenes.rename_source(other.source, "Intro").unwrap();
+    assert_eq!(other.source, rig.source);
+    let open = |opened, scenes: &SceneService| {
+        rig.routing.follow_scene_collection(opened);
+        rig.routing
+            .follow_scene_audio(&scenes.snapshot(), scenes.active(), &scenes.sounds())
+            .unwrap();
+        rig.engine.take()
+    };
+
+    let calls = open(1, &other.scenes);
+    assert_eq!(input().unwrap().name, "Intro");
+    assert_eq!(rig.key(), key, "with its fader and its connections");
+    // The very same file, heard before and after: another source all the
+    // same, which starts when shown.
+    assert_eq!(calls.last(), Some(&Call::Restart(key)));
+    assert!(open(1, &other.scenes).is_empty(), "nothing changed");
+
+    // Removed in one collection, it is added for the other one's source.
+    let node = NodeRef::Input(input().unwrap().id);
+    rig.routing.edit(&RoutingCommand::Remove { node }).unwrap();
+    open(1, &other.scenes);
+    assert_eq!(input(), None);
+    open(2, &rig.scenes);
+    assert_eq!(input().unwrap().name, "Music bed");
+
+    // A name the user gave stays.
+    let named = Input {
+        name: "My jingle".into(),
+        ..input().unwrap()
+    };
+    rig.routing
+        .edit(&RoutingCommand::UpdateInput(Box::new(named)))
+        .unwrap();
+    open(3, &other.scenes);
+    assert_eq!(input().unwrap().name, "My jingle");
 }

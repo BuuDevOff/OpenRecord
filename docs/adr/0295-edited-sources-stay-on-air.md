@@ -113,7 +113,9 @@ nothing until the user interface does.
 - Switching off the loop within the last three pictures of a pass lets one
   more pass play: they are read ahead.
 - An audio file source is heard through the routing, not through these
-  inputs. The routing keeps its inputs by source number across a
-  collection switch; that is not changed here.
+  inputs. The routing keeps one input by source number across a collection
+  switch, with its fader and connections: it takes the name of the new
+  collection's source, unless the user named it, and one the user removed
+  is added again for another collection's source.
 - No real display, window or camera was edited on air: the fakes stand in
   for them.

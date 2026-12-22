@@ -64,13 +64,11 @@ fn follow(
 
 /// Bring `routing` in step with what `studio` has on air once.
 fn sync(studio: &StudioService, routing: &AudioRoutingService) {
-    let scenes = studio.scenes();
     studio.reconcile();
-    let (collection, scene) = match studio.program_scenes(StudioCanvas::Pc) {
-        Some(collection) => (collection, studio.program(StudioCanvas::Pc)),
-        None => (scenes.snapshot(), scenes.active()),
-    };
-    if let Err(error) = routing.follow_scene_audio(&collection, scene, &scenes.sounds()) {
+    let (scene, collection, opened) = studio.now_on_air(StudioCanvas::Pc);
+    routing.follow_scene_collection(opened);
+    let sounds = studio.scenes().sounds();
+    if let Err(error) = routing.follow_scene_audio(&collection, scene, &sounds) {
         warn!(%error, "the sound of the scenes did not reach the routing");
     }
 }

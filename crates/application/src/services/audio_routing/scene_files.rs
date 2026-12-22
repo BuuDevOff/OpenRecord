@@ -9,7 +9,8 @@
 //! - every audio file source, and every video or playlist with a file,
 //!   gets such an input, named after the source
 //!   and sent to the Master bus, once per session (an input the user then
-//!   removes is not added back until the next start);
+//!   removes is not added back until the next start, or until another
+//!   scene collection is opened);
 //! - the engine learns the file of each linked input through the files of
 //!   the plan (ADR-0173), and the input's source reads it under the file's
 //!   pseudo-endpoint, with the input's trim and sync offset;
@@ -19,6 +20,11 @@
 //! - a video or a playlist is heard as it is shown: its input reads the
 //!   sound that follows the picture, from the scenes' [`SoundBoard`].
 //!
+//! Source identifiers are per collection (ADR-0129). After a switch
+//! ([`AudioRoutingService::follow_scene_collection`]) an input is the one
+//! of the new collection's source that has its number: it takes that
+//! source's name, unless the user gave it one of their own.
+//!
 //! The routing document itself never holds the path: it stays with the
 //! scene, where the user chose it.
 
@@ -27,7 +33,7 @@ use std::sync::Arc;
 
 use openrecord_domain::audio_routing::limits::MAX_NAME_CHARS;
 use openrecord_domain::audio_routing::{
-    validate, InputKind, NodeRef, RoutingCommand, RoutingDocument, TapPoint,
+    validate, Input, InputKind, NodeRef, RoutingCommand, RoutingDocument, TapPoint,
 };
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SourceId};
@@ -96,8 +102,16 @@ pub(super) struct SceneAudioFile {
 pub(super) struct SceneFiles {
     /// The sources with a file, by source.
     files: BTreeMap<SourceId, SceneAudioFile>,
-    /// The sources an input was added for in this session.
-    linked: BTreeSet<SourceId>,
+    /// The sources of the open collection an input was added for in this
+    /// session, and the name each input was given.
+    linked: BTreeMap<SourceId, String>,
+    /// The same of the collections open before, by a source of which an
+    /// input may still be named.
+    former: BTreeMap<SourceId, String>,
+    /// The scene service's `opened()` of the collection followed.
+    opened: u64,
+    /// Whether `files` are still those of the collection before.
+    switched: bool,
 }
 
 /// The input of `document` linked to scene source `source`.
@@ -191,6 +205,20 @@ fn shown(collection: &SceneCollection, active: Option<SceneId>) -> BTreeSet<Sour
 }
 
 impl AudioRoutingService {
+    /// Say which collection the next
+    /// [`follow_scene_audio`](Self::follow_scene_audio) is given, by the
+    /// scene service's `opened()`: a source of another one is not the
+    /// source that had its identifier.
+    pub fn follow_scene_collection(&self, opened: u64) {
+        let mut inner = self.lock();
+        let files = &mut inner.scene_files;
+        if files.opened != opened {
+            files.opened = opened;
+            files.switched = true;
+            files.former.append(&mut files.linked);
+        }
+    }
+
     /// Bring the routing in step with the audio file sources, the videos
     /// and the playlists of `collection`, `active` being the scene on air
     /// and `sounds` what the pictures say they play: link a new source to an input of its own, hand the engine every file, hear
@@ -239,7 +267,8 @@ impl AudioRoutingService {
             })
             .collect();
         let mut inner = self.lock();
-        if inner.scene_files.files == files {
+        let switched = std::mem::take(&mut inner.scene_files.switched);
+        if inner.scene_files.files == files && !switched {
             return Ok(());
         }
         let restarts: Vec<SourceId> = collection
@@ -256,7 +285,7 @@ impl AudioRoutingService {
                     .files
                     .get(&source.id)
                     .is_some_and(|file| file.heard);
-                audio.restart_on_activate && now && !before
+                audio.restart_on_activate && now && (switched || !before)
             })
             .map(|source| source.id)
             .collect();
@@ -274,22 +303,36 @@ impl AudioRoutingService {
     }
 
     /// Add an input for `source`, named `name` and sent to the Master
-    /// bus, unless the draft has one or one was added in this session.
+    /// bus, unless the draft has one or one was added in this session. One
+    /// still named after another collection's source is renamed.
     ///
     /// An input the routing has no room for is not added: it would leave
     /// the draft invalid, and every later edit of the mixer pending. It
     /// is tried again when the scenes change.
     fn link(&self, source: SourceId, name: &str) -> Result<(), AudioRoutingError> {
-        if self.lock().scene_files.linked.contains(&source) {
-            return Ok(());
-        }
-        self.lock().scene_files.linked.insert(source);
+        let name = input_name(name);
+        let former = {
+            let mut inner = self.lock();
+            let files = &mut inner.scene_files;
+            if files.linked.contains_key(&source) {
+                return Ok(());
+            }
+            files.linked.insert(source, name.clone());
+            files.former.remove(&source)
+        };
         let mut full = false;
         self.edit_with(|draft| {
-            if linked_input(draft, source).is_some() {
-                return None;
+            let linked = InputKind::SceneSource(source);
+            if let Some(input) = draft.inputs.iter().find(|input| input.kind == linked) {
+                let renamed = former.as_ref() == Some(&input.name) && input.name != name;
+                return renamed.then(|| {
+                    RoutingCommand::UpdateInput(Box::new(Input {
+                        name,
+                        ..input.clone()
+                    }))
+                });
             }
-            let add = draft.add_input_command(input_name(name), InputKind::SceneSource(source));
+            let add = draft.add_input_command(name, linked);
             let master = draft.master().map(|bus| bus.id);
             let command = match (&add, master) {
                 (RoutingCommand::AddInput { input, .. }, Some(master)) => {

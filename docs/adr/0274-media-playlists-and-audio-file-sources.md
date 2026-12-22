@@ -127,9 +127,10 @@ dependency may be added.
   active scene, which is the Preview's: it is heard while the Preview
   shows its scene, not while the Program does.
 - Removing a source leaves its routing input, silent; an input the user
-  removes is added again at the next start. Inputs are linked by source
-  identifier: after switching to another collection, a source there with
-  the same identifier is linked to the same input.
+  removes is added again at the next start, or when another collection
+  is opened. Inputs are linked by source identifier: after switching to
+  another collection, a source there with the same identifier is linked to
+  the same input, which takes its name unless the user named it.
 - Simple mode of the routing leaves the linked inputs to Advanced mode,
   as it does media file inputs.
 - The menu's "Playing" line is read when the menu is drawn: it moves on
