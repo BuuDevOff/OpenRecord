@@ -1,7 +1,9 @@
 //! On-demand drawers of the right rail: chat, performance and the
 //! recordings library.
 
-use gpui::{div, prelude::*, Context, Div, FontWeight, Role, SharedString, Toggled};
+use gpui::{
+    div, prelude::*, Context, Div, FontWeight, Role, SharedString, StyleRefinement, Toggled,
+};
 
 use super::actions::{CHAT, CLOSE};
 use super::hotkeys::shown_shortcut;
@@ -12,6 +14,7 @@ use crate::components::{ghost_button, glass_panel, icon_button, stat_row, IconNa
 use crate::locale::{language, text, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
+use crate::views::screen_reader;
 
 /// Height of a section title row in the performance panel.
 const SECTION_TITLE: f32 = 24.0;
@@ -91,10 +94,14 @@ pub(super) fn chat(
 }
 
 /// Render the recordings library's dock: its header and close button,
-/// then the library itself (`super::library`).
+/// then the library itself (`super::library`), drawn from its cache
+/// unless it changed or `read`, a screen reader is attached
+/// (`views/screen_reader.rs`): the meters draw this page again up to 30
+/// times a second, and a folder may hold a thousand recordings.
 pub(super) fn library(
     view: &ProductionView,
     palette: &Palette,
+    read: bool,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     glass_panel(palette)
@@ -108,7 +115,11 @@ pub(super) fn library(
             palette,
             cx,
         )))
-        .child(view.library.clone())
+        .child(screen_reader::cached(
+            view.library.clone(),
+            StyleRefinement::default().w_full().flex_1().min_h(px(0.0)),
+            read,
+        ))
 }
 
 /// Render the performance panel.

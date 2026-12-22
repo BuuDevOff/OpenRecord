@@ -560,6 +560,27 @@ fn reads_asked_for_while_one_runs_become_one_read_after_it() {
 }
 
 #[test]
+fn the_page_drawn_again_does_not_draw_the_library_again() {
+    let (media, _ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    let library = library(&view, &mut cx);
+    let draws = |cx: &VisualTestContext| library.read_with(cx, |library, _| library.draws);
+    let before = draws(&cx);
+    assert!(before > 0);
+    // As the meters do, up to 30 times a second.
+    for _ in 0..5 {
+        view.update(&mut cx, |_, cx| cx.notify());
+        frames(&mut cx, 1);
+    }
+    assert_eq!(draws(&cx), before, "drawn from its cache");
+    assert!(cx.debug_bounds("library-row-1").is_some(), "still shown");
+    library.update(&mut cx, |_, cx| cx.notify());
+    frames(&mut cx, 1);
+    assert_eq!(draws(&cx), before + 1, "drawn again once it changed");
+}
+
+#[test]
 fn cancel_stops_the_conversion_and_says_so() {
     let (media, ports) = all(two());
     let Opened { mut cx, view } = open(media, None);

@@ -175,6 +175,9 @@ pub struct LibraryView {
     /// for since it started.
     reading: bool,
     read_again: bool,
+    /// How often it was drawn.
+    #[cfg(test)]
+    draws: usize,
 }
 
 impl std::fmt::Debug for LibraryView {
@@ -197,6 +200,8 @@ impl LibraryView {
             focus_next: None,
             reading: false,
             read_again: false,
+            #[cfg(test)]
+            draws: 0,
         }
     }
 
@@ -1017,6 +1022,10 @@ impl LibraryView {
 
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.draws += 1;
+        }
         if let Some(focus) = self.focus_next.take() {
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
@@ -1054,8 +1063,7 @@ impl Render for LibraryView {
         });
         div()
             .id("library")
-            .flex_1()
-            .min_h(px(0.0))
+            .size_full()
             .flex()
             .flex_col()
             .gap(px(spacing::S))
