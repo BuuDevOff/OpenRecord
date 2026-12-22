@@ -31,6 +31,8 @@
 //!   import and reset applied at the next start (ADR-0063, ADR-0159);
 //! - [`upload_settings`]: the upload the user entered and the optional
 //!   stream relay in a versioned JSON file, written atomically (ADR-0179);
+//! - [`audio_buffers`]: the buffer sizes chosen for the audio inputs in a
+//!   versioned JSON file, written atomically (ADR-0285);
 //! - [`removed_destinations`]: the destinations removed while the audio
 //!   routing was closed, whose mixes the next start drops (ADR-0265);
 //! - [`delay_ring`]: the ring file of Instant Delay, the packet store's
@@ -41,6 +43,7 @@
 #![deny(missing_docs)]
 
 mod atomic;
+pub mod audio_buffers;
 pub mod audio_routing;
 mod claim;
 pub mod credentials;
@@ -61,6 +64,7 @@ pub mod upload_settings;
 pub mod volume_space;
 pub mod workspace;
 
+pub use audio_buffers::{JsonBufferSizeStore, AUDIO_BUFFERS_FILE};
 pub use audio_routing::{
     AudioRoutingFileError, JsonAudioPresetCodec, JsonAudioRoutingRepository, JsonEffectPresetFiles,
     OpenedAudioRouting, AUDIO_ROUTING_FILE,
