@@ -17,6 +17,7 @@
 //! The media clock is simulated: it waits for the store and for the two
 //! destinations at every frame, which a slow destination that held any of
 //! them would stop for good.
+#![allow(clippy::too_many_lines)]
 
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
@@ -65,7 +66,7 @@ const FRAMES: i64 = 20 * FPS;
 const VIDEO_KBPS: u32 = 12_000;
 /// One packet of each kind, at 12 Mbit/s together: a keyframe eight times
 /// the size of a frame.
-const FRAME_BYTES: usize = VIDEO_KBPS as usize * 1000 / 8 * 2 / (GOP as usize + 7);
+const FRAME_BYTES: usize = VIDEO_KBPS as usize * 1000 / 8 * 2 / 127;
 /// The slow destination's delay is the longest.
 const LONGEST: u32 = 3;
 const WAIT: Duration = Duration::from_secs(60);
