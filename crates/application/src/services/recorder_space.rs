@@ -101,7 +101,14 @@ pub struct SpaceWatchedRecorder {
     interval: Duration,
     /// Gives the reserve back to writes that find the volume full.
     valve: Option<SpaceValve>,
+    /// Told when the watch stops a recording, as the composition root
+    /// tells the user outside the window (ADR-0247).
+    on_space_stop: Option<SpaceStopHook>,
 }
+
+/// What [`SpaceWatchedRecorder::with_space_stop_hook`] calls, on the
+/// watch's thread.
+pub type SpaceStopHook = Arc<dyn Fn() + Send + Sync>;
 
 impl std::fmt::Debug for SpaceWatchedRecorder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -134,7 +141,18 @@ impl SpaceWatchedRecorder {
             thresholds: None,
             interval: POLL_INTERVAL,
             valve: None,
+            on_space_stop: None,
         }
+    }
+
+    /// Call `hook` each time the watch stops a recording for want of
+    /// space, after the file was kept; never for the user's own stop. It
+    /// runs on the watch's thread: it must only queue, as posting a
+    /// notification does (ADR-0247).
+    #[must_use]
+    pub fn with_space_stop_hook(mut self, hook: SpaceStopHook) -> Self {
+        self.on_space_stop = Some(hook);
+        self
     }
 
     /// Read the thresholds from `source` at each start, so a change in
@@ -229,6 +247,7 @@ impl SpaceWatchedRecorder {
         let monitor = Arc::clone(&self.monitor);
         let shared = Arc::clone(&self.shared);
         let interval = self.interval;
+        let on_space_stop = self.on_space_stop.clone();
         let thread = std::thread::Builder::new()
             .name("openrecord-space".into())
             .spawn(move || {
@@ -263,15 +282,24 @@ impl SpaceWatchedRecorder {
                             warn!("the disk is almost full: stopping the recording");
                             let file = inner.stop();
                             lock(&monitor).stop();
-                            let mut shared = lock(&shared);
-                            shared.note = None;
-                            match file {
-                                Ok(file) => {
-                                    shared.problem = Some(STOPPED_FULL);
-                                    shared.stopped = Some(file);
+                            let kept = {
+                                let mut shared = lock(&shared);
+                                shared.note = None;
+                                match file {
+                                    Ok(file) => {
+                                        shared.problem = Some(STOPPED_FULL);
+                                        shared.stopped = Some(file);
+                                        true
+                                    }
+                                    Err(error) => {
+                                        warn!(%error, "the recording did not stop on a full disk");
+                                        false
+                                    }
                                 }
-                                Err(error) => {
-                                    warn!(%error, "the recording did not stop on a full disk");
+                            };
+                            if kept {
+                                if let Some(hook) = &on_space_stop {
+                                    hook();
                                 }
                             }
                             return;
@@ -673,6 +701,27 @@ mod tests {
             rig.recorder.status(),
             RecorderStatus::Ready { problem: None, .. }
         ));
+    }
+
+    #[test]
+    fn the_space_stop_hook_is_told_of_the_watch_s_stop_only() {
+        let told = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&told);
+        let mut rig = rig(100 * GIB);
+        rig.recorder = rig.recorder.with_space_stop_hook(Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }));
+        // The user's own stop says nothing.
+        rig.recorder.start().expect("it starts");
+        assert_eq!(rig.recorder.stop(), Ok(file()));
+        assert_eq!(told.load(Ordering::SeqCst), 0);
+
+        rig.recorder.start().expect("it starts again");
+        rig.probe.set(Ok(free(500 * MIB)));
+        wait_until("the hook", || told.load(Ordering::SeqCst) == 1);
+        assert_eq!(rig.inner.stops.load(Ordering::SeqCst), 2);
+        assert_eq!(rig.recorder.stop(), Ok(file()));
+        assert_eq!(told.load(Ordering::SeqCst), 1, "once");
     }
 
     #[test]
