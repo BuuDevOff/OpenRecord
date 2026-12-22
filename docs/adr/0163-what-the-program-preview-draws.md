@@ -64,7 +64,8 @@ shape how it can draw them:
    Until an image is ready, and when it cannot be read, the layer is drawn
    unmasked, as ADR-0127 does for a missing mask file. Images no longer
    named are forgotten; an unreadable one is tried again only once its
-   filter has left the scene. Paths are never logged.
+   filter has left the scene. A preview without a filterer loads none.
+   Paths are never logged.
 4. **Text.** `with_text` hands the rasterizer to the preview's inputs
    (ADR-0139).
 5. **The Program and its stinger.** `with_program(studio, canvas, clock)`
@@ -76,8 +77,8 @@ shape how it can draw them:
    exact integer timing, so the preview never derives it again. The
    preview draws the scene of that moment and the frame as one more layer
    over the whole canvas, after filtering, as the outputs do. While a
-   transition runs every tick draws, and the frame after it ends is drawn
-   again without the stinger. A fade or a wipe mixes two canvases, which a
+   stinger plays every tick draws, and the frame after it ends is drawn
+   again without it. A fade or a wipe mixes two canvases, which a
    one-scene renderer cannot: the preview shows the incoming Program at
    once, as a cut, as it does for a stinger with no frames given.
 6. **Set up by builders.** `with_text`, `with_filters` and `with_program`
@@ -92,6 +93,10 @@ shape how it can draw them:
 - Filtering costs one CPU pass per filtered layer for every frame drawn,
   at the source's size, not the preview's: a filtered live display of
   2560 x 1440 is filtered whole on every frame. Not measured.
+- The preview holds a colour source as a 2 x 2 frame, so a mask on a
+  colour item is applied at that resolution: only its coarsest shape
+  shows, and the item's crop is not applied to the masked copy. Images
+  and captures are masked at their own size.
 - A Program view follows the `StudioService` it is given; the app keeps
   one per studio bar today, so until one service is shared the app has
   nothing to hand it.
