@@ -192,6 +192,34 @@ for ([Benchmark harness](#benchmark-harness-adr-0221)).
 | S-09 | Instant Delay: protocol B1 to B13 of [`architecture/instant-delay.md`](architecture/instant-delay.md) § 15 | 1920×1080  | 60  | per scenario |
 | S-10 | Mobile canvas only, recording              | 1080×1920  | 60  | 300 s    |
 
+## Instant Delay: encoders and systems (TASK.md 17.11c)
+
+The delayed path is the program pipeline's store hook, the packet store,
+one cursor feed per destination and the output timeline (ADR-0212,
+ADR-0213, ADR-0231, ADR-0258). Each encoder and system is either
+verified in a test that sends that encoder's packets through the path,
+or marked untested. "Verified in tests" (2026-12-22, Windows 11 Pro
+10.0.26300, debug test builds, a simulated media clock) means: payloads
+leave byte for byte in stored order from a stored keyframe, nothing
+before its capture time plus the delay, DTS growing on every track
+across a reconnect's splice, PTS − DTS and the A/V offset as the
+encoders made them, and audio under two AAC frames from each splice.
+It does not mean a decode at a receiver, a real platform's ingest, a
+frame time or a cost: S-09 above measures those, and has not run.
+
+| Video / audio encoder | System | Status | Evidence |
+|-----------------------|--------|--------|----------|
+| rav1e AV1 (software), no audio | Windows 11 | verified in tests | `cargo test -p openrecord-tests --test instant_delay_encoders rav1e_av1_leaves` |
+| rav1e AV1 + Media Foundation AAC | Windows 11 | verified in tests | `... --test instant_delay_encoders rav1e_av1_with_media_foundation_aac` |
+| Media Foundation software H.264 (two B-frames) + Media Foundation AAC | Windows 11 | verified in tests | `... --test instant_delay_encoders media_foundation_h264` (it found the B-frame audio splice fixed in ADR-0213) |
+| Synthetic H.264 and AAC packets over loopback RTMP | Windows 11 | verified in tests | `cargo test -p openrecord-streaming --test instant_delay_go_live --test delayed_multistream` |
+| rav1e AV1 (software), no audio | Linux, macOS | untested | the first test above builds there and was not run |
+| NVENC H.264, HEVC and AV1 (NVIDIA) | Windows | untested | GPU tests here use WARP only |
+| Media Foundation hardware MFTs: AMD, Intel Quick Sync, NVIDIA | Windows | untested | no hardware MFT is opened in tests |
+| Media Foundation software HEVC | Windows | untested | needs the HEVC Video Extensions |
+| Any AAC encoder | Linux, macOS | untested | no AAC adapter exists there |
+| Any hardware encoder (VA-API, VideoToolbox) | Linux, macOS | untested | no adapter exists |
+
 ## Benchmark harness (ADR-0221)
 
 The `bench` example of `openrecord-tests` runs named scenarios with
