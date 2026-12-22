@@ -26,7 +26,7 @@ type Told = Box<dyn Fn(bool) + Send + Sync>;
 /// Saves the spans of a delayed stream; see the module documentation.
 pub struct DelayClips {
     saver: Arc<ReplaySaver>,
-    saves: Arc<SavesInFlight>,
+    in_flight: Arc<SavesInFlight>,
     told: Arc<Told>,
 }
 
@@ -37,13 +37,13 @@ impl std::fmt::Debug for DelayClips {
 }
 
 impl DelayClips {
-    /// Clips written by `saver`, counted in `saves` while they are, each
+    /// Clips written by `saver`, counted in `in_flight` while they are, each
     /// end said to `told`.
     #[must_use]
-    pub fn new(saver: Arc<ReplaySaver>, saves: Arc<SavesInFlight>, told: Told) -> Self {
+    pub fn new(saver: Arc<ReplaySaver>, in_flight: Arc<SavesInFlight>, told: Told) -> Self {
         Self {
             saver,
-            saves,
+            in_flight,
             told: Arc::new(told),
         }
     }
@@ -52,19 +52,19 @@ impl DelayClips {
 impl ClipSaver for DelayClips {
     fn save(&self, clip: ClipSpan) {
         let (saver, told) = (Arc::clone(&self.saver), Arc::clone(&self.told));
-        let held = self.saves.hold();
+        let held = self.in_flight.hold();
         let spawned = std::thread::Builder::new()
             .name(CLIP_THREAD.to_owned())
             .spawn(move || {
-                let saved = clip
+                let written = clip
                     .clip()
                     .map_err(|error| error.to_string())
                     .and_then(|clip| saver.save_delayed(clip).map_err(|error| error.to_string()));
-                if let Err(reason) = &saved {
+                if let Err(reason) = &written {
                     // Never a path: the sentences hold none.
                     warn!(%reason, "the delayed content was not saved");
                 }
-                told(saved.is_ok());
+                told(written.is_ok());
                 drop(held);
             });
         if let Err(error) = spawned {

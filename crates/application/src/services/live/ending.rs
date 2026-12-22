@@ -46,8 +46,7 @@ impl LiveService {
                 let live = self
                     .delay
                     .as_ref()
-                    .map(|instant| instant.live_destinations())
-                    .unwrap_or_default();
+                    .map_or_default(|instant| instant.live_destinations());
                 for destination in live {
                     // The others go on whatever one channel answers.
                     if let Err(error) = self.stop_destination(destination) {

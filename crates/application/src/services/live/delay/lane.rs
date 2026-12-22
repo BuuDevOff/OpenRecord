@@ -134,6 +134,17 @@ struct SlateLoop {
     next: usize,
 }
 
+/// What the controller lets the lane send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Output {
+    /// What the controller gives it.
+    Open,
+    /// Nothing until the next splice.
+    Held,
+    /// Nothing until the next splice: the controller ended the output.
+    Ended,
+}
+
 /// One destination's lane behind the controller; see the module
 /// documentation.
 pub struct StreamLane<L> {
@@ -150,11 +161,9 @@ pub struct StreamLane<L> {
     /// Audio stored before the segment's keyframe and captured after it,
     /// in stored order.
     early: Vec<Early>,
-    /// Nothing is sent until the next splice.
-    held: bool,
+    output: Output,
     /// Nothing more can be sent on this connection.
     broken: bool,
-    ended: bool,
     slate: Option<Arc<EmergencySlate>>,
     looped: SlateLoop,
 }
@@ -163,9 +172,8 @@ impl<L> fmt::Debug for StreamLane<L> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StreamLane")
             .field("guard", &self.guard)
-            .field("held", &self.held)
+            .field("output", &self.output)
             .field("broken", &self.broken)
-            .field("ended", &self.ended)
             .finish_non_exhaustive()
     }
 }
@@ -185,9 +193,8 @@ impl<L: FedLane> StreamLane<L> {
             spliced: None,
             fresh: true,
             early: Vec::new(),
-            held: false,
+            output: Output::Open,
             broken: false,
-            ended: false,
             slate: None,
             looped: SlateLoop::default(),
         }
@@ -231,7 +238,7 @@ impl<L: FedLane> StreamLane<L> {
 
     /// Whether the controller ended the output and nothing began since.
     pub fn is_ended(&self) -> bool {
-        self.ended
+        self.output == Output::Ended
     }
 
     fn stop_for_good(&mut self, why: &str) {
@@ -537,8 +544,7 @@ impl<L: FedLane> DelayLane<StorePacket> for StreamLane<L> {
     fn splice(&mut self, segment: Segment) {
         self.fresh = true;
         self.early.clear();
-        self.held = false;
-        self.ended = false;
+        self.output = Output::Open;
         if segment == Segment::Slate {
             self.looped = self.slate_clip().unwrap_or_default();
         }
@@ -551,7 +557,7 @@ impl<L: FedLane> DelayLane<StorePacket> for StreamLane<L> {
         _capture_ns: i64,
         _now_ns: i64,
     ) -> Result<(), (StorePacket, LaneRefusal)> {
-        if self.held || self.broken || self.ended {
+        if self.output != Output::Open || self.broken {
             return Ok(());
         }
         // The store's own capture time and the clock itself, not what the
@@ -586,7 +592,7 @@ impl<L: FedLane> DelayLane<StorePacket> for StreamLane<L> {
     }
 
     fn slate(&mut self, until_ns: i64) {
-        if self.held || self.broken || self.ended || self.looped.clip.is_empty() {
+        if self.output != Output::Open || self.broken || self.looped.clip.is_empty() {
             return;
         }
         let Some(mark) = self.slate.as_ref().map(|slate| slate.mark()) else {
@@ -625,12 +631,13 @@ impl<L: FedLane> DelayLane<StorePacket> for StreamLane<L> {
     }
 
     fn suspend(&mut self) {
-        self.held = true;
+        if self.output == Output::Open {
+            self.output = Output::Held;
+        }
     }
 
     fn end(&mut self) {
         self.guard = LeakGuard::unprotected();
-        self.ended = true;
-        self.held = true;
+        self.output = Output::Ended;
     }
 }

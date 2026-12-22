@@ -1190,19 +1190,19 @@ mod tests {
             space(PLENTY),
             Arc::clone(&muxer) as _,
         );
-        let saved = saver
+        let clip = saver
             .save_delayed(delayed_span(VideoCodec::H264, 30, 60))
             .unwrap();
-        assert_eq!(saved.duration, Duration::from_secs(1));
+        assert_eq!(clip.duration, Duration::from_secs(1));
         assert_eq!(
             scratch.files(),
             with_journal("Delayed 2026-12-22 14-03-05.mkv")
         );
-        let text = fs::read_to_string(&saved.path).unwrap();
+        let text = fs::read_to_string(&clip.path).unwrap();
         assert_eq!(text.lines().count(), 30, "the span alone");
         let first = format!("{} 0 0", Container::Mkv.name());
         assert_eq!(text.lines().next(), Some(first.as_str()), "from zero");
-        assert_eq!(saved.bytes, text.len() as u64);
+        assert_eq!(clip.bytes, text.len() as u64);
     }
 
     #[test]
@@ -1216,10 +1216,10 @@ mod tests {
             space(PLENTY),
             Arc::clone(&muxer) as _,
         );
-        let saved = saver
+        let clip = saver
             .save_delayed(delayed_span(VideoCodec::H264, 0, 60))
             .unwrap();
-        assert_eq!(saved.path.extension().unwrap(), "mp4");
+        assert_eq!(clip.path.extension().unwrap(), "mp4");
         assert_eq!(*muxer.opened.lock().unwrap(), [Container::FMp4]);
     }
 

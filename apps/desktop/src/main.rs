@@ -240,20 +240,7 @@ fn main() {
     // WHIP destinations stream their mix in Opus (ADR-0312).
     let destinations = Arc::clone(&services.destination_service);
     let audio = Arc::new(audio.with_opus(opus_outputs::OpusOutputs::new(destinations)));
-    // The mixer edits the routing the engine runs and shows its meters
-    // (ADR-0074).
-    services.audio = match routing {
-        Some(routing) => AudioServices {
-            // The sound of the scenes on air plays as its inputs
-            // (ADR-0274, ADR-0304).
-            routing: Some(scene_audio::follow_scenes(&services, routing)),
-            meters: audio.meters(),
-            levels: audio.meter_levels(),
-            unavailable: String::new(),
-            preset_files: Arc::new(JsonEffectPresetFiles),
-        },
-        None => AudioServices::unavailable(lifecycle::routing_unavailable(run.mode())),
-    };
+    services.audio = mixer_services(&services, routing, &audio, run.mode());
     // The playback devices the Monitor bus may be given (ADR-0254), and
     // each input's device and buffer size in Settings > Audio (ADR-0285).
     audio.hand_devices(&mut services);
@@ -307,7 +294,7 @@ fn main() {
     // screenshot, the recordings library with its remux and delete, in
     // the recordings folder, each keeping the critical disk space level
     // free.
-    let (media, saver) = media::services(&services, &recordings, &outputs, &program, &remux_jobs);
+    let (media, replays) = media::services(&services, &recordings, &outputs, &program, &remux_jobs);
     services.media = media;
     // A replay is only in memory until its file is complete: the exit
     // waits for a save in progress.
@@ -316,7 +303,7 @@ fn main() {
     // What the viewers of a delayed stream did not see, saved when the
     // user asks, and waited for as a replay is (ADR-0300).
     let clips = Arc::new(delay_clips::DelayClips::new(
-        saver,
+        replays,
         saves.in_flight(),
         notices::delay_clip_notice(Arc::clone(&inbox)),
     ));
@@ -681,6 +668,28 @@ fn stop_media_on_exit(
     let recording = recording::stop_on_exit(recorder, wait);
     let engine = audio.stop();
     (recording, engine)
+}
+
+/// The mixer's services: it edits the `routing` the engine `audio` runs
+/// and shows its meters (ADR-0074), or says why there is none in `mode`.
+fn mixer_services(
+    services: &UiServices,
+    routing: Option<Arc<AudioRoutingService>>,
+    audio: &sound::AppAudio,
+    mode: StartupMode,
+) -> AudioServices {
+    match routing {
+        Some(routing) => AudioServices {
+            // The sound of the scenes on air plays as its inputs
+            // (ADR-0274, ADR-0304).
+            routing: Some(scene_audio::follow_scenes(services, routing)),
+            meters: audio.meters(),
+            levels: audio.meter_levels(),
+            unavailable: String::new(),
+            preset_files: Arc::new(JsonEffectPresetFiles),
+        },
+        None => AudioServices::unavailable(lifecycle::routing_unavailable(mode)),
+    }
 }
 
 /// Start the audio engine with `routing`, or the default routing when it

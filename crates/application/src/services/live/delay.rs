@@ -685,12 +685,13 @@ impl InstantDelay {
         let shared = Arc::clone(shared);
         let spawned = std::thread::Builder::new()
             .name(SLATE_THREAD.to_owned())
-            .spawn(move || match slates.slate() {
-                Some(slate) => {
+            .spawn(move || {
+                if let Some(slate) = slates.slate() {
                     info!("the emergency slate is ready");
                     let _ = shared.slate.set(Arc::new(slate));
+                } else {
+                    warn!("the stream has no emergency slate");
                 }
-                None => warn!("the stream has no emergency slate"),
             });
         if let Err(error) = spawned {
             warn!(%error, "no thread to prepare the emergency slate");
@@ -771,9 +772,10 @@ fn schedule(
         let at = clock.now();
         let now = pumps.step(at);
         for clip in pumps.take_clips() {
-            match clips {
-                Some(clips) => clips.save(clip),
-                None => warn!("nothing here saves the content the viewers do not see"),
+            if let Some(clips) = clips {
+                clips.save(clip);
+            } else {
+                warn!("nothing here saves the content the viewers do not see");
             }
         }
         pumps.destinations(at, &mut each);
@@ -842,8 +844,7 @@ impl InstantDelayControl for InstantDelay {
             Phase::Live(stream) => stream
                 .running
                 .as_ref()
-                .map(|running| lock(&running.shared.lanes).clone())
-                .unwrap_or_default(),
+                .map_or_default(|running| lock(&running.shared.lanes).clone()),
             Phase::Idle | Phase::Starting(_) => Vec::new(),
         };
         let Some(plan) = lock(&self.plan).clone() else {

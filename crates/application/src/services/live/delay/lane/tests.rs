@@ -118,7 +118,7 @@ fn a_packet_without_a_stored_capture_time_is_refused_while_protected() {
     };
     let refused = lane.send(packet, Content::Delayed, 0, i64::MAX);
     assert_eq!(refused.expect_err("refused").1, LaneRefusal::Refused);
-    assert!(shown.received().is_empty());
+    assert_eq!(shown.received().len(), 0);
 }
 
 fn slate_packet(index: i64, hz: u32, video: bool) -> EncodedPacket {
@@ -169,7 +169,7 @@ pub(in crate::services::live::delay) fn slate(
             bitrate_kbps: 160,
         },
         None,
-        (0..frames * 1600 / 1024 + 1)
+        (0..=frames * 1600 / 1024)
             .map(|at| slate_packet(at, 48_000, false))
             .collect(),
     );

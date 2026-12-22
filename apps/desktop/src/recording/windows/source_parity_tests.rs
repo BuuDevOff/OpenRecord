@@ -362,7 +362,9 @@ fn check_preview(name: &str, preview: &ProgramPreviewService, placed: &[Placed])
         let lit = preview.latest().is_some_and(|frame| {
             frame
                 .bgra
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|pixel| pixel[..3].iter().any(|&value| value > 40))
         });
         if (said == reasons && (lit || !lights)) || Instant::now() > deadline {

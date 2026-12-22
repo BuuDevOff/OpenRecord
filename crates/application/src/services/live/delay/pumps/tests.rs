@@ -744,7 +744,7 @@ fn a_channel_taken_over_with_nothing_stored_waits_silently_and_starts_at_a_keyfr
     );
     let readout = rig.seconds(&lanes, 2);
     assert_eq!(readout.state.output, OutputState::Priming);
-    assert!(shown.received().is_empty());
+    assert_eq!(shown.received().len(), 0);
     let readout = rig.seconds(&lanes, 5);
     assert_eq!(readout.state.output, OutputState::Delayed);
     let first = shown.received()[0];
@@ -770,7 +770,7 @@ fn finishing_plays_everything_captured_before_the_command_and_nothing_after() {
     let countdown = readout.countdown.expect("a countdown");
     assert!(countdown > Duration::from_secs(2), "{countdown:?}");
     assert!(!rig.pumps.all_ended());
-    assert!(rig.pumps.take_ended().is_empty());
+    assert_eq!(rig.pumps.take_ended(), []);
     rig.seconds(&lanes, i64::from(DELAY_SECONDS) + 2);
     assert!(rig.pumps.all_ended());
     assert_eq!(
@@ -841,7 +841,7 @@ fn the_slate_plays_while_a_delay_is_built_and_no_content_may() {
     let slate = crate::services::live::delay::lane::tests::slate(30, None);
     // Ready a moment after the stream started, as in the app.
     rig.run(&lanes, 10);
-    assert!(lanes[0].received().is_empty());
+    assert_eq!(lanes[0].received().len(), 0);
     rig.pumps.set_slate(&slate);
     let readout = rig.seconds(&lanes, 1);
     assert_eq!(readout.state.output, OutputState::Priming);

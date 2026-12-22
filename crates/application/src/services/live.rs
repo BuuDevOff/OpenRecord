@@ -574,21 +574,6 @@ impl LiveService {
         let tracks = &mut carried;
         let mut lanes = DelayLanes::default();
         let handed = &mut lanes;
-        let shape = |video: &ProgramVideo, delay, audio| StreamShape {
-            sizing: DelaySizing {
-                delay,
-                video_kbps: video.bitrate_kbps.unwrap_or(CHECK_VIDEO_KBPS),
-                audio_kbps: AUDIO_KBPS,
-                frames_per_second: frames_per_second(video.frame_rate),
-            },
-            audio,
-        };
-        let live = |lanes: Vec<LiveLane>| -> Vec<Box<dyn Handover>> {
-            lanes
-                .into_iter()
-                .map(|lane| Box::new(lane) as Box<dyn Handover>)
-                .collect()
-        };
         let Some((instant, delay, plan)) = armed else {
             let video = self
                 .outputs
@@ -606,8 +591,8 @@ impl LiveService {
                     // delay asked now could not hold them back.
                     instant.start_undelayed();
                 } else {
-                    let shape = shape(&video, StreamDelay::OFF, carried);
-                    instant.start_undelayed_with(shape, live(lanes.live));
+                    let shape = stream_shape(&video, StreamDelay::OFF, carried);
+                    instant.start_undelayed_with(shape, handovers(lanes.live));
                 }
                 // Only once the stream runs: a failed start shows nothing.
                 if let Some(plan) = undelayed_plan {
@@ -634,8 +619,8 @@ impl LiveService {
                 Ok(session)
             })
             .map_err(|error| start_failure(&error))?;
-        let shape = shape(&video, delay, carried);
-        let undelayed = live(lanes.live);
+        let shape = stream_shape(&video, delay, carried);
+        let undelayed = handovers(lanes.live);
         let lanes = lanes
             .fed
             .into_iter()
@@ -823,6 +808,28 @@ impl LiveService {
             fan_out,
         ))
     }
+}
+
+/// What the delay sizes its store by: `video` held back by `delay`, with
+/// `audio` tracks carried.
+fn stream_shape(video: &ProgramVideo, delay: StreamDelay, audio: usize) -> StreamShape {
+    StreamShape {
+        sizing: DelaySizing {
+            delay,
+            video_kbps: video.bitrate_kbps.unwrap_or(CHECK_VIDEO_KBPS),
+            audio_kbps: AUDIO_KBPS,
+            frames_per_second: frames_per_second(video.frame_rate),
+        },
+        audio,
+    }
+}
+
+/// The lanes that stream live, for the delay to take over later.
+fn handovers(lanes: Vec<LiveLane>) -> Vec<Box<dyn Handover>> {
+    lanes
+        .into_iter()
+        .map(|lane| Box::new(lane) as Box<dyn Handover>)
+        .collect()
 }
 
 /// How the delay plan sees `target` (ADR-0282): the relay is public, as it

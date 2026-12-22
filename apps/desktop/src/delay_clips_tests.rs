@@ -2,7 +2,7 @@
 //! scheduler goes on at once, the exit waits, and the window is told how
 //! each ended.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -42,7 +42,11 @@ impl Scratch {
         let mut names: Vec<String> = std::fs::read_dir(&self.0)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name.ends_with(".mkv"))
+            .filter(|name| {
+                Path::new(name)
+                    .extension()
+                    .is_some_and(|kind| kind == "mkv")
+            })
             .collect();
         names.sort();
         names
@@ -106,17 +110,17 @@ fn clips(
         }))),
         muxer,
     );
-    let saves = Arc::new(SavesInFlight::default());
+    let in_flight = Arc::new(SavesInFlight::default());
     let (tell, told) = mpsc::channel();
     let tell = std::sync::Mutex::new(tell);
     let clips = DelayClips::new(
         Arc::new(saver),
-        Arc::clone(&saves),
+        Arc::clone(&in_flight),
         Box::new(move |saved| {
             let _ = tell.lock().unwrap().send(saved);
         }),
     );
-    (clips, saves, told)
+    (clips, in_flight, told)
 }
 
 /// An OBU of `kind` with a size field.

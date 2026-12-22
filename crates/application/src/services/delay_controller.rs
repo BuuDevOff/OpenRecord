@@ -1235,7 +1235,8 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
                 None => match self.replay.next() {
                     // The store let go of what the loop stood at: it plays
                     // on from what is still held.
-                    Err(SourceError::Overrun { .. }) => {
+                    Err(SourceError::Overrun { .. })
+                    | Ok(SourceRead::Pending | SourceRead::Gap { .. }) => {
                         self.restart_replay(now_ns, hold, &mut restarted)?;
                         continue;
                     }
@@ -1244,10 +1245,6 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
                         return Err(());
                     }
                     Ok(SourceRead::Item(item)) => item,
-                    Ok(SourceRead::Pending | SourceRead::Gap { .. }) => {
-                        self.restart_replay(now_ns, hold, &mut restarted)?;
-                        continue;
-                    }
                 },
             };
             if item.epoch != replay.start.epoch

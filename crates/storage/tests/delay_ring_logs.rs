@@ -7,7 +7,6 @@ use std::fmt::Write as _;
 use std::fs;
 use std::sync::{Arc, Mutex};
 
-use openrecord_application::ports::packet_store::PacketMedium;
 use openrecord_application::ports::volume_space::{
     SpaceThresholds, VolumeSpace, VolumeSpaceError, VolumeSpaceProbe,
 };
@@ -111,7 +110,7 @@ fn the_ring_file_and_its_folder_stay_out_of_the_log() {
     fs::remove_dir_all(&folder).unwrap();
     let log = log.0.lock().unwrap();
     assert!(log.contains("delay ring"), "the refusal is logged: {log}");
-    assert!(!name.is_empty());
+    assert_ne!(name, "");
     assert!(!log.contains(&name), "{log}");
     assert!(!log.contains("openrecord-private-folder"), "{log}");
 }

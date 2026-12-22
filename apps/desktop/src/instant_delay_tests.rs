@@ -303,6 +303,19 @@ impl FedLane for KeepingLane {
     }
 }
 
+/// A video track of 30 pictures a second.
+fn picture_track() -> TrackConfig {
+    TrackConfig::Video(VideoTrackConfig {
+        codec: VideoCodec::H264,
+        width: 16,
+        height: 16,
+        frame_rate: FrameRate::FPS_30,
+        timescale: 90_000,
+        codec_config: None,
+        color_space: ColorSpace::BT709_SDR,
+    })
+}
+
 #[test]
 fn a_delay_raised_while_live_moves_to_a_larger_ring_file_and_loses_nothing() {
     let folder = Scratch::new("raise");
@@ -346,15 +359,7 @@ fn a_delay_raised_while_live_moves_to_a_larger_ring_file_and_loses_nothing() {
 
     let mut tap = StoreTap::new(
         delay.hook(),
-        vec![TrackConfig::Video(VideoTrackConfig {
-            codec: VideoCodec::H264,
-            width: 16,
-            height: 16,
-            frame_rate: FrameRate::FPS_30,
-            timescale: 90_000,
-            codec_config: None,
-            color_space: ColorSpace::BT709_SDR,
-        })],
+        vec![picture_track()],
         Arc::clone(&clock) as Arc<dyn MediaClock>,
     );
     let mut store = |frames: std::ops::Range<i64>| {

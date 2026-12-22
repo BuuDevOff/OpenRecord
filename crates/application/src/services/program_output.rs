@@ -527,9 +527,10 @@ impl AudioRoutes {
         let stored = streamed
             .iter()
             .take(recorded)
-            .map(|index| match index {
-                Some(index) => usize::from(*index) + 1,
-                None => {
+            .map(|index| {
+                if let Some(index) = index {
+                    usize::from(*index) + 1
+                } else {
                     extra += 1;
                     extra
                 }
@@ -2165,16 +2166,13 @@ impl ProgramOutputs {
     pub fn set_replay(&self, replay: Option<Arc<ReplayBuffer>>) {
         let mut outputs = lock(&self.outputs);
         if let Some(pipeline) = &outputs.pipeline {
-            match &replay {
-                Some(replay) => {
-                    pipeline.attach_replay(replay);
-                }
-                None => {
-                    pipeline.detach_replay();
-                    if let Some(replay) = &outputs.replay {
-                        // On the pipeline's own store: its window ends here.
-                        replay.detach();
-                    }
+            if let Some(replay) = &replay {
+                pipeline.attach_replay(replay);
+            } else {
+                pipeline.detach_replay();
+                if let Some(replay) = &outputs.replay {
+                    // On the pipeline's own store: its window ends here.
+                    replay.detach();
                 }
             }
         }
