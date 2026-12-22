@@ -147,7 +147,7 @@ build was not run.
 ## Not verified
 
 - A component made by a compiler (Rust, Go, C) rather than by hand.
-- Linux and macOS: nothing here depends on the system, but only Windows
-  x86_64 was run. Windows on ARM is Tier 3 in wasmtime.
+- Windows on ARM, Tier 3 in wasmtime. The tests ran on Windows x86_64
+  here, and on Linux and macOS in CI (run 51172894519).
 - The app's window with a component installed: the tests drive the
   services the window uses.
