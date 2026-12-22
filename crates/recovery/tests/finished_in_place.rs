@@ -23,11 +23,13 @@ use std::process::Command;
 use std::time::Duration;
 
 use openrecord_application::cancellation::cancellation_pair;
+use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::recording_library::{LibraryState, RecordingLibrary};
 use openrecord_application::ports::recovery::{
     RecoveryPort, RecoveryScan, RepairExtent, SessionScan, SessionStatus,
 };
 use openrecord_muxing::{finish_in_place, ClassicFlavor};
-use openrecord_recovery::{crc32, FileRecovery, RecoveryConfig};
+use openrecord_recovery::{crc32, FileRecordingLibrary, FileRecovery, RecoveryConfig};
 use support::{fresh_dir, record_multitrack, End, MultitrackRecording};
 
 /// 45 frames (1.5 s), a keyframe every 15, fragments of 100 ms, two AAC
@@ -206,6 +208,26 @@ fn a_recording_finished_in_place_is_whole_and_needs_nothing() {
         let found = session(&scan, name);
         assert_eq!(found.status, SessionStatus::Clean, "{name}: {found:?}");
         assert!(found.problems.is_empty(), "{name}: {:?}", found.problems);
+        // The library lists it complete, in its classic container.
+        let library = FileRecordingLibrary::new(recovery())
+            .list(&dir, &[])
+            .unwrap();
+        let entry = library
+            .entries
+            .iter()
+            .find(|entry| entry.name == name)
+            .unwrap();
+        assert_eq!(entry.state, LibraryState::Complete, "{name}");
+        let container = if flavor == ClassicFlavor::QuickTime {
+            Container::Mov
+        } else {
+            Container::Mp4
+        };
+        assert_eq!(entry.container, Some(container), "{name}");
+        assert_eq!(
+            entry.bytes,
+            Some(fs::metadata(dir.join(name)).unwrap().len())
+        );
     }
 }
 

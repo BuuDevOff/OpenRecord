@@ -107,6 +107,15 @@ fn recording_entry(session: &SessionScan) -> Option<LibraryEntry> {
     );
     entry.bytes = media.map(|media| media.len);
     entry.modified = media.and_then(|media| media.modified);
+    // Complete without fragments to describe: a recording finished in
+    // place as classic MP4 (ADR-0264). Its duration and tracks are in a
+    // classic moov, which the scan does not read.
+    if state == LibraryState::Complete
+        && session.recoverable.is_none()
+        && entry.container == Some(Container::FMp4)
+    {
+        entry.container = Some(Container::Mp4);
+    }
     Some(entry)
 }
 
