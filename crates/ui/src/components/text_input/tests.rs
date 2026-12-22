@@ -93,7 +93,7 @@ fn a_secret_is_hidden_as_the_focus_leaves_it_in_the_window_it_moved_to() {
     input.update(&mut moved, |input, cx| input.set_revealed(true, cx));
     frames(&mut moved, 2);
     assert!(input.read_with(&moved, |input, _| input.is_revealed()));
-    moved.update(|window, cx| window.blur(cx));
+    moved.update(Window::blur);
     frames(&mut moved, 2);
     assert!(!input.read_with(&moved, |input, _| input.is_revealed()));
 }

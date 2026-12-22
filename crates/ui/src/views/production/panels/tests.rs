@@ -63,7 +63,7 @@ fn open_with(services: UiServices) -> Rig {
     });
     let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| ProductionView::new(cx));
     let view = window.root(&mut app).expect("the view");
-    rig(app, window.into(), view)
+    rig(&app, window.into(), view)
 }
 
 /// The whole shell, as the app opens it, over `services`.
@@ -75,11 +75,11 @@ fn open_shell(services: UiServices) -> Rig {
     });
     let shell = window.root(&mut app).expect("the shell");
     let view = shell.read_with(&app, |shell, _| shell.production().clone());
-    rig(app, window.into(), view)
+    rig(&app, window.into(), view)
 }
 
-fn rig(app: TestAppContext, main: AnyWindowHandle, view: Entity<ProductionView>) -> Rig {
-    let mut cx = VisualTestContext::from_window(main, &app);
+fn rig(app: &TestAppContext, main: AnyWindowHandle, view: Entity<ProductionView>) -> Rig {
+    let mut cx = VisualTestContext::from_window(main, app);
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     frames(&mut cx, 20);
@@ -258,7 +258,7 @@ fn every_panel_leaves_on_a_click_and_comes_back_when_its_window_closes() {
         panel.update(|window, _| window.remove_window());
         frames(&mut rig.cx, 3);
         assert_eq!(rig.cx.windows().len(), 1, "{kind:?}");
-        assert!(rig.out().is_empty());
+        assert_eq!(rig.out(), []);
         assert!(rig.cx.debug_bounds(docked).is_some(), "{kind:?} is back");
     }
 }
@@ -277,7 +277,7 @@ fn the_window_button_brings_the_panel_back_and_keeps_its_place() {
     assert_eq!((mixer.placement.width, mixer.placement.height), (700, 260));
 
     rig.bring_back(PanelKind::Mixer);
-    assert!(rig.out().is_empty());
+    assert_eq!(rig.out(), []);
     rig.rest();
     let kept = store.panel_windows().expect("read");
     let docked = kept.of(PanelKind::Mixer).expect("its place is remembered");
@@ -351,7 +351,7 @@ fn a_panel_returns_to_its_dock_when_its_display_goes_away() {
 
     rig.cx.simulate_display_removed(DisplayId::new(1));
     frames(&mut rig.cx, 2);
-    assert!(rig.out().is_empty());
+    assert_eq!(rig.out(), []);
     assert_eq!(rig.cx.windows().len(), 1);
     assert!(rig.cx.debug_bounds("mixer-dock").is_some());
     assert!(!rig.kept().of(PanelKind::Mixer).expect("remembered").open);
@@ -370,7 +370,7 @@ fn a_panel_whose_display_is_gone_at_start_stays_in_its_dock() {
     );
     store.save_panel_windows(&windows).expect("kept");
     let mut rig = open_with(over(&store));
-    assert!(rig.out().is_empty());
+    assert_eq!(rig.out(), []);
     assert_eq!(rig.cx.windows().len(), 1);
     assert!(rig.cx.debug_bounds("mixer-dock").is_some());
     rig.rest();
@@ -430,7 +430,7 @@ fn the_shortcuts_of_the_tab_work_in_a_panel_window() {
     // The window is gone before the key comes up.
     key_down(&mut chat, "secondary-shift-c", false);
     frames(&mut rig.cx, 3);
-    assert!(rig.out().is_empty());
+    assert_eq!(rig.out(), []);
     assert!(rig.cx.debug_bounds("chat-drawer").is_some());
 }
 
@@ -566,7 +566,7 @@ fn resetting_the_layout_brings_every_panel_back() {
         });
     });
     frames(&mut rig.cx, 3);
-    assert!(rig.out().is_empty());
+    assert_eq!(rig.out(), []);
     assert_eq!(rig.cx.windows().len(), 1);
 }
 
