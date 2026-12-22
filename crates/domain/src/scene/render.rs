@@ -36,6 +36,7 @@ use super::collection::SceneCollection;
 use super::effects::LayerEffects;
 use super::item::{ItemContent, Scene, SceneItem};
 use super::limits::{MAX_NESTING_DEPTH, MAX_RENDER_LAYERS, MAX_RENDER_VISITS};
+use super::scale_filter::ScaleFilter;
 use super::transform::{Affine2, Crop, RectF};
 
 /// A clip rectangle in some coordinate space, and the map from that space
@@ -68,6 +69,9 @@ pub struct RenderLayer {
     /// Clips to apply, outermost first; empty when no nested scene is
     /// involved.
     pub clips: Vec<Clip>,
+    /// How the source is sampled, as the item that placed it asks
+    /// (ADR-0293).
+    pub scale_filter: ScaleFilter,
 }
 
 /// What to draw for one scene, back to front.
@@ -250,6 +254,7 @@ impl Walker<'_> {
             content_size,
             transform,
             clips: clips.to_vec(),
+            scale_filter: item.scale_filter,
         });
         self.effects.push(LayerEffects {
             blend: item.blend,

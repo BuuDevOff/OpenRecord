@@ -25,7 +25,7 @@ cbuffer LayerConstants : register(b0)
     float2 g_crop_origin; // source texel under the layer's top-left corner
     int4 g_crop;          // crop texel bounds: x0, y0, x1, y1 (exclusive)
     float g_opacity;      // 0..1
-    uint g_filter;        // 0: area average, 1: bilinear
+    uint g_filter;        // 0: area average, 1: bilinear, 2: nearest, 3: bicubic
     uint g_blend;         // 0: normal, 1: additive, 2: multiply, 3: screen
     float g_skew;         // canvas pixels to the right per pixel below the center
     float4 g_clip[8];     // normal x, y and offset of the lines the layer is
@@ -53,8 +53,17 @@ float4 texel(int2 pixel)
     return float4(c.rgb * a, a);
 }
 
+// The texel under the pixel's center, clamped to the crop.
+float4 nearest(float lx, float ly)
+{
+    int x = int(floor(g_crop_origin.x + lx * g_to_source.x));
+    int y = int(floor(g_crop_origin.y + ly * g_to_source.y));
+    return texel(int2(clamp(x, g_crop.x, g_crop.z - 1), clamp(y, g_crop.y, g_crop.w - 1)));
+}
+
 // Average of the source under the pixel's footprint, each texel weighted by
-// the area it covers. Used for axis-aligned layers scaled down (or 1:1).
+// the area it covers. The automatic choice for axis-aligned layers scaled
+// down (or 1:1); a turned layer's footprint is a square turned with it.
 float4 area(float lx, float ly)
 {
     // Either way round: a mirrored layer reads the source right to left.
@@ -81,11 +90,12 @@ float4 area(float lx, float ly)
             weight += w;
         }
     }
-    return weight > 0.0 ? sum / weight : float4(0.0, 0.0, 0.0, 0.0);
+    // No weight: an enlargement so strong that both ends round to one value.
+    return weight > 0.0 ? sum / weight : nearest(lx, ly);
 }
 
 // Bilinear interpolation between the four nearest texels, clamped to the
-// crop. Used for rotated layers and for upscaling.
+// crop. The automatic choice for rotated layers and for upscaling.
 float4 bilinear(float lx, float ly)
 {
     float sx = g_crop_origin.x + lx * g_to_source.x - 0.5;
@@ -105,6 +115,46 @@ float4 bilinear(float lx, float ly)
     float4 top = c00 + (c10 - c00) * tx;
     float4 bottom = c01 + (c11 - c01) * tx;
     return top + (bottom - top) * ty;
+}
+
+// The weights of the four texels around a point `t` past the second one, on
+// a Catmull-Rom curve.
+float4 catmull_rom(float t)
+{
+    return float4(
+        ((-0.5 * t + 1.0) * t - 0.5) * t,
+        (1.5 * t - 2.5) * t * t + 1.0,
+        ((-1.5 * t + 2.0) * t + 0.5) * t,
+        (0.5 * t - 0.5) * t * t);
+}
+
+// The Catmull-Rom curve through the sixteen nearest texels, clamped to the
+// crop, and brought back to the range of a premultiplied color, which the
+// curve passes above and below hard edges.
+float4 bicubic(float lx, float ly)
+{
+    float sx = g_crop_origin.x + lx * g_to_source.x - 0.5;
+    float sy = g_crop_origin.y + ly * g_to_source.y - 0.5;
+    float fx = floor(sx);
+    float fy = floor(sy);
+    float4 wx = catmull_rom(sx - fx);
+    float4 wy = catmull_rom(sy - fy);
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    [unroll]
+    for (int j = 0; j < 4; ++j)
+    {
+        int y = clamp(int(fy) + j - 1, g_crop.y, g_crop.w - 1);
+        float4 row = float4(0.0, 0.0, 0.0, 0.0);
+        [unroll]
+        for (int i = 0; i < 4; ++i)
+        {
+            int x = clamp(int(fx) + i - 1, g_crop.x, g_crop.z - 1);
+            row += texel(int2(x, y)) * wx[i];
+        }
+        sum += row * wy[j];
+    }
+    float a = clamp(sum.a, 0.0, 1.0);
+    return float4(clamp(sum.rgb, 0.0, 255.0 * a), a);
 }
 
 float4 main(float4 position : SV_Position) : SV_Target
@@ -139,6 +189,14 @@ float4 main(float4 position : SV_Position) : SV_Target
     if (g_filter == 0)
     {
         c = area(lx, ly);
+    }
+    else if (g_filter == 2)
+    {
+        c = nearest(lx, ly);
+    }
+    else if (g_filter == 3)
+    {
+        c = bicubic(lx, ly);
     }
     else
     {

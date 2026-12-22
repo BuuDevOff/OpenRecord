@@ -142,6 +142,7 @@ fn compositor_layer(
         mirrored,
         skew: narrow(skew),
         clip,
+        scale_filter: layer.scale_filter,
         ..Layer::new(frame.index, rect)
     }))
 }
@@ -269,7 +270,7 @@ fn pixels(value: f64, max: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use openrecord_domain::ids::SceneItemId;
-    use openrecord_domain::scene::{Clip, Crop as EdgeCrop};
+    use openrecord_domain::scene::{Clip, Crop as EdgeCrop, ScaleFilter};
 
     use super::*;
 
@@ -290,6 +291,7 @@ mod tests {
             content_size: Size::new(size.0, size.1),
             transform,
             clips: Vec::new(),
+            scale_filter: ScaleFilter::Automatic,
         }
     }
 

@@ -70,6 +70,7 @@ mod preview_throttle;
 mod preview_timing;
 mod program_transition;
 mod recovering_preview;
+mod sampling;
 mod scene;
 mod stinger;
 mod stinger_loader;

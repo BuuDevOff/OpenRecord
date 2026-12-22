@@ -281,7 +281,9 @@ pub enum EffectProblem {
 impl fmt::Display for EffectProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::NotASource => "only an item showing a source has a blend mode or filters",
+            Self::NotASource => {
+                "only an item showing a source has a blend mode, filters or a scale filter"
+            }
             Self::TooManyFilters => "an item has more than 16 filters",
             Self::NotFinite => "a filter value is not a finite number",
             Self::Brightness => "the brightness is outside -1 to 1",

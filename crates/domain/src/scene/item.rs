@@ -3,6 +3,7 @@
 use crate::ids::{SceneId, SceneItemId, SourceId};
 
 use super::effects::{BlendMode, DisabledFilters, SourceFilter};
+use super::scale_filter::ScaleFilter;
 use super::transform::Transform;
 
 /// What an item shows.
@@ -44,11 +45,14 @@ pub struct SceneItem {
     /// Which of `filters` are switched off; only filters of the chain can
     /// be (ADR-0144).
     pub disabled_filters: DisabledFilters,
+    /// How its source is sampled when it is drawn at another size;
+    /// Automatic for groups and nested scenes (ADR-0293).
+    pub scale_filter: ScaleFilter,
 }
 
 impl SceneItem {
     /// A visible, unlocked, unnamed item with the identity transform,
-    /// blended Normal and unfiltered.
+    /// blended Normal, unfiltered and scaled by the automatic filter.
     #[must_use]
     pub fn new(id: SceneItemId, content: ItemContent) -> Self {
         Self {
@@ -61,6 +65,7 @@ impl SceneItem {
             blend: BlendMode::Normal,
             filters: Vec::new(),
             disabled_filters: DisabledFilters::NONE,
+            scale_filter: ScaleFilter::Automatic,
         }
     }
 

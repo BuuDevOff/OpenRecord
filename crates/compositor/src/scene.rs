@@ -7,6 +7,7 @@
 //! numbers.
 
 use openrecord_application::ports::compositor::CompositorError;
+use openrecord_domain::scene::ScaleFilter;
 
 use crate::blend::LayerBlend;
 pub use openrecord_application::ports::compositor::{
@@ -21,6 +22,11 @@ pub(crate) enum Filter {
     Area,
     /// Bilinear interpolation: rotated layers and upscaling.
     Bilinear,
+    /// The texel under the pixel's centre, when asked for (ADR-0293).
+    Nearest,
+    /// A Catmull-Rom curve through sixteen texels, when asked for
+    /// (ADR-0293).
+    Bicubic,
 }
 
 /// What a layer means in canvas pixels, as both compositors use it. The
@@ -47,6 +53,9 @@ pub(crate) struct LayerGeometry {
     pub opacity: f32,
     /// Sampling filter.
     pub filter: Filter,
+    /// The filter asked for, which the CPU preview reads: its own choice
+    /// for Automatic is not `filter`.
+    pub scale_filter: ScaleFilter,
     /// Canvas pixels the layer may cover: x0, y0, x1, y1 (end exclusive),
     /// clamped to the canvas. Empty when the layer is off the canvas.
     pub bounds: [u32; 4],
@@ -157,10 +166,15 @@ pub(crate) fn layer_geometry(
     // Exact by construction: `rotation` returns exact quarter turns.
     #[allow(clippy::float_cmp)]
     let axis_aligned = rotation == [1.0, 0.0] && layer.skew == 0.0;
-    let filter = if axis_aligned && to_source[0] >= 1.0 && to_source[1] >= 1.0 {
-        Filter::Area
-    } else {
-        Filter::Bilinear
+    let shrunk = axis_aligned && to_source[0] >= 1.0 && to_source[1] >= 1.0;
+    let filter = match layer.scale_filter {
+        ScaleFilter::Automatic if shrunk => Filter::Area,
+        ScaleFilter::Automatic | ScaleFilter::Bilinear => Filter::Bilinear,
+        ScaleFilter::Nearest => Filter::Nearest,
+        ScaleFilter::Bicubic => Filter::Bicubic,
+        // Over the pixel's square in the layer, turned and leaning
+        // with it.
+        ScaleFilter::Area => Filter::Area,
     };
     let mut crop_origin = [as_f32(crop.x), as_f32(crop.y)];
     if layer.mirrored {
@@ -185,6 +199,7 @@ pub(crate) fn layer_geometry(
         ],
         opacity: layer.opacity,
         filter,
+        scale_filter: layer.scale_filter,
         bounds: bounds(center, half_size, rotation, layer.skew, canvas),
         blend: LayerBlend::from(layer.blend),
         skew: layer.skew,
@@ -319,6 +334,25 @@ mod tests {
         assert_eq!(geometry(&layer).filter, Filter::Area, "downscaled");
         layer.rotation_degrees = 30.0;
         assert_eq!(geometry(&layer).filter, Filter::Bilinear, "rotated");
+    }
+
+    #[test]
+    fn a_filter_asked_for_is_used_at_any_size_and_angle() {
+        for (asked, filter) in [
+            (ScaleFilter::Nearest, Filter::Nearest),
+            (ScaleFilter::Bilinear, Filter::Bilinear),
+            (ScaleFilter::Bicubic, Filter::Bicubic),
+            (ScaleFilter::Area, Filter::Area),
+        ] {
+            for (width, turn) in [(128.0, 0.0), (32.0, 0.0), (32.0, 30.0)] {
+                let layer = Layer {
+                    rotation_degrees: turn,
+                    scale_filter: asked,
+                    ..Layer::new(0, Rect::new(0.0, 0.0, width, width / 2.0))
+                };
+                assert_eq!(geometry(&layer).filter, filter, "{asked:?}");
+            }
+        }
     }
 
     #[test]

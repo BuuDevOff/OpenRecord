@@ -12,7 +12,8 @@
 //!   source, another scene, or a group of items; it carries a
 //!   [`Transform`], a visibility flag and a lock flag; an item showing a
 //!   source also carries a [`BlendMode`] and a chain of
-//!   [`SourceFilter`]s (ADR-0127).
+//!   [`SourceFilter`]s (ADR-0127), and the [`ScaleFilter`] it is scaled
+//!   with (ADR-0293).
 //! - [`render_list`] flattens a scene into ordered layers;
 //!   [`render_list_with_effects`] also gives each layer's blend mode and
 //!   filters.
@@ -26,6 +27,7 @@ mod effects;
 mod item;
 pub mod limits;
 mod render;
+mod scale_filter;
 mod transform;
 
 pub use check::{normalize_name, Limit, NameProblem, SceneError, SourceProblem, TransformProblem};
@@ -36,4 +38,5 @@ pub use effects::{
 };
 pub use item::{find, locate, walk, ItemContent, ItemLocation, Scene, SceneItem};
 pub use render::{render_list, render_list_with_effects, Clip, RenderLayer, RenderList};
+pub use scale_filter::ScaleFilter;
 pub use transform::{Affine2, Alignment, Bounds, BoundsFit, Crop, PointF, RectF, Transform, Vec2};

@@ -27,6 +27,7 @@ use super::limits::{
     MAX_PLAYLIST_FILES, MAX_POSITION, MAX_ROTATION_DEG, MAX_SCALE, MAX_SCENES, MAX_SLIDES,
     MAX_SOURCES, MAX_TEXT_CHARS, MAX_TEXT_OUTLINE_PX, MAX_TEXT_SIZE_PX,
 };
+use super::scale_filter::ScaleFilter;
 use super::transform::{Alignment, Transform, Vec2};
 
 /// Why a name was refused.
@@ -623,9 +624,9 @@ pub(crate) fn filters(chain: &[SourceFilter]) -> Result<(), SceneError> {
         .map_err(SceneError::InvalidEffect)
 }
 
-/// Check the blend mode and filters of `item`: any valid chain on an item
-/// showing a source; Normal and no filter on a group or a nested scene;
-/// no switch past the chain on any item.
+/// Check the blend mode, filters and scale filter of `item`: any valid
+/// chain on an item showing a source; Normal, no filter and Automatic on a
+/// group or a nested scene; no switch past the chain on any item.
 pub(crate) fn effects(item: &SceneItem) -> Result<(), SceneError> {
     if !item.disabled_filters.fits(item.filters.len()) {
         return Err(SceneError::InvalidEffect(EffectProblem::SwitchPastChain));
@@ -633,7 +634,10 @@ pub(crate) fn effects(item: &SceneItem) -> Result<(), SceneError> {
     match item.content {
         ItemContent::Source(_) => filters(&item.filters),
         ItemContent::Scene(_) | ItemContent::Group(_) => {
-            if item.blend == BlendMode::Normal && item.filters.is_empty() {
+            if item.blend == BlendMode::Normal
+                && item.filters.is_empty()
+                && item.scale_filter == ScaleFilter::Automatic
+            {
                 Ok(())
             } else {
                 Err(SceneError::InvalidEffect(EffectProblem::NotASource))

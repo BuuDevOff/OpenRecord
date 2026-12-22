@@ -98,6 +98,7 @@ fn an_identity_item_is_the_identity_layer() {
             content_size: Size::new(100, 50),
             transform: Affine2::IDENTITY,
             clips: Vec::new(),
+            scale_filter: ScaleFilter::Automatic,
         }]
     );
 }

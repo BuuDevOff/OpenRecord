@@ -287,6 +287,9 @@ pub struct Layer {
     pub opacity: f32,
     /// How the layer is mixed with the layers below.
     pub blend: BlendMode,
+    /// How the source is sampled at the layer's size (ADR-0293). Every
+    /// compositor and preview draws the same filter.
+    pub scale_filter: openrecord_domain::scene::ScaleFilter,
 }
 
 impl Layer {
@@ -303,6 +306,7 @@ impl Layer {
             clip: LayerClip::default(),
             opacity: 1.0,
             blend: BlendMode::Normal,
+            scale_filter: openrecord_domain::scene::ScaleFilter::Automatic,
         }
     }
 }

@@ -8,6 +8,7 @@ use crate::source::{Source, SourceKind, SourceRegion};
 use super::check::{self, SceneError};
 use super::effects::{BlendMode, DisabledFilters, EffectProblem, SourceFilter};
 use super::item::{ItemContent, Scene, SceneItem};
+use super::scale_filter::ScaleFilter;
 use super::transform::Transform;
 
 /// Shared source definitions and ordered scenes: everything a user
@@ -426,6 +427,26 @@ impl SceneCollection {
             }
         })?;
         Ok(std::mem::replace(&mut target.blend, blend))
+    }
+
+    /// Set how the item's source is sampled when it is drawn at another
+    /// size; returns the previous filter. A group or a nested scene takes
+    /// only Automatic (ADR-0293).
+    pub fn set_item_scale_filter(
+        &mut self,
+        scene: SceneId,
+        item: SceneItemId,
+        filter: ScaleFilter,
+    ) -> Result<ScaleFilter, SceneError> {
+        let target = self.item_mut(scene, item, |current| {
+            if filter == ScaleFilter::Automatic || matches!(current.content, ItemContent::Source(_))
+            {
+                Ok(())
+            } else {
+                Err(SceneError::InvalidEffect(EffectProblem::NotASource))
+            }
+        })?;
+        Ok(std::mem::replace(&mut target.scale_filter, filter))
     }
 
     /// Replace the filter chain of the item, every filter switched on;

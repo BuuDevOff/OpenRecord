@@ -98,7 +98,7 @@ mod tests {
     use openrecord_domain::ids::SceneItemId;
     use openrecord_domain::scene::{
         Affine2, BlendMode as SceneBlend, ColorCorrection, Crop, ImageMask, MaskChannel,
-        RenderLayer, SourceFilter,
+        RenderLayer, ScaleFilter, SourceFilter,
     };
 
     use super::*;
@@ -113,6 +113,7 @@ mod tests {
             content_size: Size::new(10, 10),
             transform: Affine2::translation(f64::from(u32::try_from(source).unwrap()), 0.0),
             clips: Vec::new(),
+            scale_filter: ScaleFilter::Automatic,
         }
     }
 

@@ -9,8 +9,8 @@
 
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{
-    BlendMode, DisabledFilters, Scene, SceneCollection, SceneError, SceneItem, SourceFilter,
-    Transform,
+    BlendMode, DisabledFilters, ScaleFilter, Scene, SceneCollection, SceneError, SceneItem,
+    SourceFilter, Transform,
 };
 use openrecord_domain::source::{Source, SourceKind, SourceRegion};
 
@@ -147,6 +147,15 @@ pub enum Edit {
         /// Which filters of the new chain are switched off.
         disabled: DisabledFilters,
     },
+    /// Set how an item's source is sampled at another size (ADR-0293).
+    SetItemScaleFilter {
+        /// The scene holding the item.
+        scene: SceneId,
+        /// The item.
+        item: SceneItemId,
+        /// The new filter.
+        filter: ScaleFilter,
+    },
     /// Several edits applied in order, all or none.
     Batch(Vec<Edit>),
 }
@@ -260,6 +269,18 @@ impl Edit {
                     item,
                     filters,
                     disabled,
+                }
+            }
+            Self::SetItemScaleFilter {
+                scene,
+                item,
+                filter,
+            } => {
+                let filter = collection.set_item_scale_filter(scene, item, filter)?;
+                Self::SetItemScaleFilter {
+                    scene,
+                    item,
+                    filter,
                 }
             }
             Self::Batch(edits) => {

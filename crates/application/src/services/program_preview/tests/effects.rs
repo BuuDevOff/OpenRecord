@@ -1,7 +1,7 @@
 //! Blend modes and filter chains reach the preview renderer (ADR-0127).
 
 use openrecord_domain::scene::{
-    BlendMode as SceneBlend, ColorCorrection, ImageMask, MaskChannel, SourceFilter,
+    BlendMode as SceneBlend, ColorCorrection, ImageMask, MaskChannel, ScaleFilter, SourceFilter,
 };
 
 use super::*;
@@ -244,4 +244,31 @@ fn a_mask_image_that_cannot_be_read_leaves_the_layer_unmasked() {
     );
     assert_eq!(f.images.loads.load(Ordering::SeqCst), 1);
     preview.stop();
+}
+
+/// A choice made while the preview runs is drawn, each layer by its own
+/// filter (ADR-0293).
+#[test]
+fn each_layer_is_sampled_by_the_filter_of_its_item() {
+    let f = fixture();
+    let color = SourceKindTag::Color.default_kind();
+    let (_, under) = f.scenes.add_source(f.scene, color.clone(), None).unwrap();
+    f.scenes.add_source(f.scene, color, None).unwrap();
+    f.preview.start(192, 108);
+    let filters = || {
+        f.renderer.last().map(|(scene, ..)| {
+            let filters = scene.layers.iter().map(|layer| layer.scale_filter);
+            filters.collect::<Vec<_>>()
+        })
+    };
+    wait_for("two automatic layers", || {
+        filters() == Some(vec![ScaleFilter::Automatic; 2])
+    });
+    f.scenes
+        .set_item_scale_filter(f.scene, &[under], ScaleFilter::Nearest)
+        .unwrap();
+    wait_for("the choice", || {
+        filters() == Some(vec![ScaleFilter::Nearest, ScaleFilter::Automatic])
+    });
+    f.preview.stop();
 }

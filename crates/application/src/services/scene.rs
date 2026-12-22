@@ -20,6 +20,7 @@ mod import;
 mod items;
 mod notify;
 pub mod playlists;
+mod scale_filter;
 mod service;
 pub mod sounds;
 mod transforms;

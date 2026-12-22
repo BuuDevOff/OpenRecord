@@ -1,11 +1,11 @@
-//! On-disk format of the scene collection, version 13 (ADR-0026,
+//! On-disk format of the scene collection, version 14 (ADR-0026,
 //! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193,
-//! ADR-0232, ADR-0239, ADR-0274, ADR-0306).
+//! ADR-0232, ADR-0239, ADR-0274, ADR-0306, ADR-0293).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 13,
+//!   "version": 14,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -26,7 +26,7 @@
 //!             "scale": { "x": 1.0, "y": 1.0 }, "rotation_deg": 0.0,
 //!             "crop": { "left": 0, "top": 0, "right": 0, "bottom": 0 },
 //!             "bounds": null },
-//!           "blend": "multiply",
+//!           "blend": "multiply", "scale_filter": "automatic",
 //!           "filters": [
 //!             { "type": "color_correction", "enabled": true, "brightness": 0.1,
 //!               "contrast": 1.0, "saturation": 1.2, "gamma": 1.0, "hue_shift_deg": 0.0,
@@ -38,7 +38,8 @@
 //!           ],
 //!           "content": { "type": "source", "source": 3 } },
 //!         { "id": 5, "name": "Top", "visible": true, "locked": false,
-//!           "transform": { "…": "…" }, "blend": "normal", "filters": [],
+//!           "transform": { "…": "…" }, "blend": "normal",
+//!           "scale_filter": "bicubic", "filters": [],
 //!           "content": { "type": "group", "items": [] } }
 //!       ] }
 //!     ]
@@ -111,9 +112,11 @@
 //! (ADR-0239), nor version 10's, which had no media playlist and no audio
 //! file kinds (ADR-0274); version 11 colour corrections had no `opacity`,
 //! and its step gives them 1; version 12 had no plugin kind, so its step
-//! changes nothing (ADR-0306). The types keep the suffix of the version that
-//! introduced them. They are private so that
-//! the domain stays free of serde.
+//! changes nothing (ADR-0306);
+//! version 13 items had no `scale_filter`, and its step gives them
+//! `automatic` (ADR-0293). The types keep the suffix of the version that
+//! introduced them. They are private so that the domain stays free of
+//! serde.
 
 use openrecord_application::ports::scenes::SceneDocument;
 use openrecord_domain::alert::AlertKindTag;
@@ -133,11 +136,16 @@ use openrecord_domain::source::{
 };
 use serde::{Deserialize, Serialize};
 
+use self::scale_filter::ScaleFilterV14;
+pub(super) use self::scale_filter::V13_TO_V14;
+
+mod scale_filter;
+
 /// Value of the `format` field.
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 13;
+pub(super) const VERSION: u64 = 14;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -160,7 +168,7 @@ pub(super) struct Migration {
 /// version 0 file is not valid.
 pub(super) const MIGRATIONS: &[Migration] = &[
     V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8, V8_TO_V9, V9_TO_V10,
-    V10_TO_V11, V11_TO_V12, V12_TO_V13,
+    V10_TO_V11, V11_TO_V12, V12_TO_V13, V13_TO_V14,
 ];
 
 /// Version 1 to 2: every item, group members included, gets the blend
@@ -940,6 +948,8 @@ struct ItemV1 {
     locked: bool,
     transform: TransformV1,
     blend: BlendV2,
+    /// Since version 14.
+    scale_filter: ScaleFilterV14,
     filters: Vec<FilterV3>,
     content: ContentV1,
 }
@@ -1266,6 +1276,7 @@ impl From<&SceneItem> for ItemV1 {
             locked: item.locked,
             transform: TransformV1::from(&item.transform),
             blend: BlendV2::from(item.blend),
+            scale_filter: ScaleFilterV14::from(item.scale_filter),
             filters: item
                 .filters
                 .iter()
@@ -1582,6 +1593,7 @@ impl ItemV1 {
             blend: self.blend.into_blend(),
             filters,
             disabled_filters,
+            scale_filter: self.scale_filter.into(),
         })
     }
 }

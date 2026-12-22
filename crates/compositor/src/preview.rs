@@ -6,7 +6,9 @@
 //! a source is drawn smaller than it is, bilinear otherwise. That keeps a
 //! 1440p display drawn into a preview well to four texel reads a pixel,
 //! where the reference area filter reads a dozen. The output is opaque
-//! BGRA rows, ready for the UI.
+//! BGRA rows, ready for the UI. A filter the item asks for (ADR-0293) is
+//! drawn as the scene compositors draw it, but an area average over more
+//! than a texel and a half, which stays four texels.
 //!
 //! Layers are mixed in their own blend mode (ADR-0103) with the formulas
 //! of the scene compositors, on this 8-bit canvas: a sum past white is
@@ -24,10 +26,12 @@ use openrecord_application::ports::compositor::{
     CompositorError, PreviewTransition, PreviewTransitionRenderer, Scene,
 };
 use openrecord_application::ports::program::PreviewRenderer;
+use openrecord_domain::scene::ScaleFilter;
 use openrecord_media_core::VideoFrame;
 
 use crate::blend::{blend, LayerBlend};
-use crate::cpu_scene::RgbaImage;
+use crate::cpu_scene::{area, RgbaImage};
+use crate::sampling::{bicubic, nearest};
 use crate::scene::{layer_geometry, LayerGeometry};
 use crate::transition::{mix, MixParams, Transition};
 
@@ -152,10 +156,14 @@ fn draw(canvas: &mut [u8], width: usize, g: &LayerGeometry, image: &RgbaImage<'_
             let Some([lx, ly]) = g.local([centre(px), centre(py)]) else {
                 continue;
             };
-            let colour = if supersample {
-                four_taps(g, image, lx, ly)
-            } else {
-                bilinear(g, image, lx, ly)
+            let colour = match g.scale_filter {
+                ScaleFilter::Automatic | ScaleFilter::Area if supersample => {
+                    four_taps(g, image, lx, ly)
+                }
+                ScaleFilter::Automatic | ScaleFilter::Bilinear => bilinear(g, image, lx, ly),
+                ScaleFilter::Nearest => nearest(g, image, lx, ly),
+                ScaleFilter::Bicubic => bicubic(g, image, lx, ly),
+                ScaleFilter::Area => area(g, image, lx, ly),
             };
             let alpha = colour[3] * g.opacity;
             if alpha <= 0.0 {

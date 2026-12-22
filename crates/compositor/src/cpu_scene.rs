@@ -19,6 +19,7 @@ use openrecord_media_core::{PixelFormat, Timestamp, VideoFrame};
 
 use crate::blend::{blend, check_blends, LayerBlend};
 use crate::cpu::{canvas_coefficients, rgb_to_yuv420, Coefficients, Placement};
+use crate::sampling::{bicubic, nearest};
 use crate::scene::{layer_geometry, Filter, LayerGeometry, Scene};
 use crate::transition::{mix, MixParams, TransitionKind};
 
@@ -360,6 +361,8 @@ fn draw_layer(canvas: &mut [[f32; 4]], width: usize, g: &LayerGeometry, image: &
             let color = match g.filter {
                 Filter::Area => area(g, image, lx, ly),
                 Filter::Bilinear => bilinear(g, image, lx, ly),
+                Filter::Nearest => nearest(g, image, lx, ly),
+                Filter::Bicubic => bicubic(g, image, lx, ly),
             };
             let source = color.map(|value| value * g.opacity);
             blend(
@@ -372,7 +375,7 @@ fn draw_layer(canvas: &mut [[f32; 4]], width: usize, g: &LayerGeometry, image: &
 }
 
 /// `area()` of layer.hlsl.
-fn area(g: &LayerGeometry, image: &RgbaImage<'_>, lx: f32, ly: f32) -> [f32; 4] {
+pub(crate) fn area(g: &LayerGeometry, image: &RgbaImage<'_>, lx: f32, ly: f32) -> [f32; 4] {
     let [left, top, right, bottom] = g.crop.map(as_f32);
     // Either way round: a mirrored layer reads the source right to left.
     let ua = g.crop_origin[0] + (lx - 0.5) * g.to_source[0];
@@ -400,7 +403,8 @@ fn area(g: &LayerGeometry, image: &RgbaImage<'_>, lx: f32, ly: f32) -> [f32; 4] 
     if weight > 0.0 {
         sum.map(|value| value / weight)
     } else {
-        [0.0; 4]
+        // An enlargement so strong that both ends round to one value.
+        nearest(g, image, lx, ly)
     }
 }
 

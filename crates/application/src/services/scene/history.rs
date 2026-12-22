@@ -112,6 +112,8 @@ pub enum EditLabel {
     EnableFilter,
     /// A filter was switched off (ADR-0144).
     DisableFilter,
+    /// The scale filter of items changed (ADR-0293).
+    ScaleItem,
 }
 
 impl EditLabel {
@@ -148,6 +150,7 @@ impl EditLabel {
             Self::EditFilter => "Edit filter",
             Self::EnableFilter => "Turn filter on",
             Self::DisableFilter => "Turn filter off",
+            Self::ScaleItem => "Change scale filter",
         }
     }
 }

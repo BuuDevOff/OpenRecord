@@ -230,11 +230,17 @@ pub struct FitPlacement {
 /// How a layer samples its source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerFilter {
-    /// Area average over each pixel's footprint, for axis-aligned layers
-    /// drawn at their source size or smaller.
+    /// Area average over each pixel's footprint: for axis-aligned layers
+    /// drawn at their source size or smaller, exact at any size. The
+    /// footprint is a square turned with the layer.
     Area,
     /// Bilinear interpolation, for rotated layers and upscaling.
     Bilinear,
+    /// The texel under the pixel's centre.
+    Nearest,
+    /// A Catmull-Rom curve through the sixteen texels around the pixel's
+    /// centre, kept in the range of a premultiplied colour.
+    Bicubic,
 }
 
 /// Most lines one layer can be cut along.
@@ -526,8 +532,8 @@ impl LayerPipeline {
             if x0 == x1 || y0 == y1 {
                 continue;
             }
-            // Bilinear sampling reads four texels at any scale; only the
-            // area filter's loop grows with the footprint.
+            // The other filters read at most sixteen texels at any scale;
+            // only the area filter's loop grows with the footprint.
             if matches!(layer.params.filter, LayerFilter::Area) {
                 check_downscale(
                     [
@@ -1208,6 +1214,8 @@ fn layer_constants(params: &LayerParams) -> LayerConstants {
         filter: match params.filter {
             LayerFilter::Area => 0,
             LayerFilter::Bilinear => 1,
+            LayerFilter::Nearest => 2,
+            LayerFilter::Bicubic => 3,
         },
         blend: params.blend.shader_value(),
         skew: params.skew,

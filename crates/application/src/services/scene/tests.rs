@@ -21,6 +21,7 @@ use crate::ports::scenes::{SceneCollectionRepository, SceneDocument};
 mod effects;
 mod random;
 mod region;
+mod scale_filter;
 mod transforms;
 
 fn color() -> SourceKind {

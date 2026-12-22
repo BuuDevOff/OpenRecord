@@ -544,6 +544,8 @@ pub(crate) fn layer_params(g: &LayerGeometry) -> LayerParams {
         filter: match g.filter {
             Filter::Area if !too_small_for_area(g.to_source) => LayerFilter::Area,
             Filter::Area | Filter::Bilinear => LayerFilter::Bilinear,
+            Filter::Nearest => LayerFilter::Nearest,
+            Filter::Bicubic => LayerFilter::Bicubic,
         },
         bounds: g.bounds,
         blend: match g.blend {
