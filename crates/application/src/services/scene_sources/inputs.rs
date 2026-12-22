@@ -29,7 +29,9 @@
 //! playlist board when the inputs were given one (ADR-0274); an audio
 //! file is heard through the audio engine, never drawn. The other kinds
 //! are reported as not drawn. A source edited while it is shown stays on
-//! air, and what plays goes on ([`edits`], ADR-0295).
+//! air, and what plays goes on ([`edits`], ADR-0295). A display or window
+//! whose graphics device was lost opens again by itself ([`recovery`],
+//! ADR-0106).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -51,6 +53,7 @@ use self::device::{DeviceInput, CHOOSE_DEVICE, NO_DEVICES};
 use self::edits::{Held, HeldRule};
 use self::newest::Newest;
 use self::playlist::{PlaylistPlayer, PlaylistResume};
+use self::recovery::Recovery;
 use self::slideshow::Player;
 use self::video_file::{Resume, VideoPlayer};
 
@@ -153,6 +156,8 @@ struct Input {
     /// [`Inputs::take_captured`]: set for a display or window frame
     /// just arrived, never for stills, slideshows or videos.
     captured: Option<Timestamp>,
+    /// Opens a capture again whose graphics device was lost.
+    recovery: Recovery,
 }
 
 /// The inputs of the sources the preview shows.
@@ -318,9 +323,36 @@ impl Inputs {
                 }
             }
         }
-        if changed {
+        if self.recover_captures(now) || changed {
             self.generation += 1;
         }
+    }
+
+    /// Open again the captures whose graphics device was lost and that
+    /// are due at `now`; `true` when there was one.
+    fn recover_captures(&mut self, now: Timestamp) -> bool {
+        let mut any = false;
+        for (id, input) in &mut self.entries {
+            if input.recovery_due(now) {
+                let opening = Opening {
+                    source: *id,
+                    region: input.region,
+                    text: None,
+                    chat: None,
+                    alerts: None,
+                    folders: None,
+                    videos: None,
+                    regions: self.regions.as_ref(),
+                    devices: None,
+                    resume: None,
+                    playlist_resume: None,
+                    now,
+                };
+                input.recover(&self.ports, &opening);
+                any = true;
+            }
+        }
+        any
     }
 
     /// Say which collection the next [`reconcile`](Self::reconcile) is
@@ -531,6 +563,7 @@ impl Input {
             held: None,
             uniform: false,
             captured: None,
+            recovery: Recovery::default(),
         };
         input.state = match kind {
             SourceKind::Color { rgba, .. } => {
@@ -674,8 +707,7 @@ impl Input {
                     true
                 }
                 Ok(Err(reason)) => {
-                    self.frame = None;
-                    self.state = State::Problem(reason);
+                    self.open_failed(reason, now);
                     true
                 }
                 Ok(Ok(Opened::Image(frame))) => {
@@ -688,32 +720,35 @@ impl Input {
                     true
                 }
             },
-            State::Live(_) => self.take_live(gpu_frames),
+            State::Live(_) => self.take_live(now, gpu_frames),
         }
     }
 
     /// [`Self::take`] of a running capture.
-    fn take_live(&mut self, gpu_frames: bool) -> bool {
+    fn take_live(&mut self, now: Timestamp, gpu_frames: bool) -> bool {
         let State::Live(live) = &mut self.state else {
             return false;
         };
         let mut ended = false;
+        let mut device_lost = false;
         let mut signal = true;
         for event in live.events.try_iter() {
             match event {
-                CaptureEvent::SourceClosed | CaptureEvent::DeviceLost => ended = true,
+                CaptureEvent::SourceClosed => ended = true,
+                CaptureEvent::DeviceLost => device_lost = true,
                 CaptureEvent::SignalLost => signal = false,
                 CaptureEvent::SignalRestored => signal = true,
                 _ => {}
             }
         }
         if ended {
-            let lost = match self.kind {
-                SourceKind::Window { .. } => WINDOW.lost,
-                _ => DISPLAY.lost,
-            };
+            let lost = self.captures().unwrap_or(&DISPLAY).lost;
             self.close();
             self.state = State::Problem(lost.into());
+            return true;
+        }
+        if device_lost {
+            self.lose_device(now);
             return true;
         }
         if !signal {
@@ -729,6 +764,7 @@ impl Input {
             {
                 self.frame = Some(captured.frame);
                 self.captured = Some(captured.capture_pts);
+                self.recovered();
                 true
             }
             Some(_) => {
@@ -966,6 +1002,7 @@ mod edits;
 mod ending;
 mod newest;
 mod playlist;
+mod recovery;
 mod slideshow;
 mod video_file;
 
@@ -990,6 +1027,9 @@ mod newest_tests;
 #[cfg(test)]
 #[path = "inputs/playlist_tests.rs"]
 mod playlist_tests;
+#[cfg(test)]
+#[path = "inputs/recovery_tests.rs"]
+mod recovery_tests;
 #[cfg(test)]
 #[path = "inputs/region_tests.rs"]
 mod region_tests;

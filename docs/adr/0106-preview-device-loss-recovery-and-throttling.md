@@ -84,6 +84,16 @@ port the loop already calls.
    `Throttled(Timed(Recovering(Direct3D 11, CPU)))`: the timing summary
    counts only frames actually drawn.
 
+6. **The captures of a scene** (amended 2026-12-22). A display or window
+   captured for the preview runs on a device of its own, which the same
+   reset takes away: the preview drew again, without them, until the user
+   pressed Reconnect. A capture that reports its device lost now opens
+   again by itself, after 500 ms doubling up to 8 s, at most six times
+   without a picture (`scene_sources/inputs/recovery.rs`). A source that
+   was closed or that the system refuses is not opened again. On the
+   program canvas, whose captures share its device, the tries fail and the
+   pipeline ends with that device, as ADR-0060 decides.
+
 ## Options considered
 
 - **Throttle inside the preview loop** (longer tick interval). Cleaner,
