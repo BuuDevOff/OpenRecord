@@ -32,7 +32,7 @@ use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius, spacing};
 use crate::views::settings::page::{error_note, note};
-use crate::views::settings::SettingsView;
+use crate::views::settings::{program_facts, SettingsView};
 
 /// Room in a replay field: more than any valid value, so that a long
 /// paste is reported rather than cut to a number that passes.
@@ -558,6 +558,10 @@ impl SettingsView {
         let can_reset = idle
             && !(parsed == Ok(ReplayPreferences::DEFAULT)
                 && saved == Some(ReplayPreferences::DEFAULT));
+        let stream_only = program_facts::replay_source(program_facts::current(cx)).map(|key| {
+            note(text(key, language), palette)
+                .debug_selector(|| "recording-replay-stream-only".to_owned())
+        });
         let save = self.output_button(
             REPLAY_SAVE,
             text(Key::CommonSave, language),
@@ -597,6 +601,7 @@ impl SettingsView {
                     .font_weight(FontWeight::MEDIUM)
                     .child(text(Key::ReplaySection, language)),
             )
+            .children(stream_only)
             .child(field(
                 text(Key::ReplaySecondsLabel, language),
                 seconds_input,

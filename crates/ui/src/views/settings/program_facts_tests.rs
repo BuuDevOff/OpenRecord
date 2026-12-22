@@ -86,6 +86,23 @@ fn a_canvas_the_software_encoder_does_not_record_is_said_under_the_choice() {
 }
 
 #[test]
+fn the_replay_says_when_a_recording_does_not_fill_it() {
+    for whole in [false, true] {
+        let mut cx = page(
+            SettingsCategory::Recording,
+            path(whole),
+            UiServices::in_memory(),
+        );
+        assert_eq!(
+            cx.debug_bounds("recording-replay-stream-only").is_some(),
+            !whole,
+            "one encoder: {whole}"
+        );
+    }
+    assert_eq!(replay_source(None), None);
+}
+
+#[test]
 fn each_path_has_its_own_sentences() {
     let facts = [None, Some(path(false)), Some(path(true))];
     for language in Language::ALL {

@@ -98,8 +98,9 @@ on NVENC hardware for this guide.
 ## Replay and screenshots
 
 - **Replay** saves the last seconds of the program to the recordings
-  folder. It is available while a recording or a stream runs; its length
-  and memory are set under **Replay buffer**.
+  folder. With NVENC it fills while a recording or a stream runs;
+  without NVENC only a stream fills it, as Settings > Recording says. Its
+  length and memory are set under **Replay buffer**.
 - **Screenshot** saves the program picture as a PNG in the recordings
   folder.
 - The status line names the saved file and offers **Show in folder**.

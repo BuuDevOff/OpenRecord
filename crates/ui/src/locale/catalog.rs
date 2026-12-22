@@ -236,6 +236,8 @@ keys! {
     ReplayMemoryLabel = "settings.recording.output.replay_memory_label",
     /// Under the replay memory field.
     ReplayMemoryHelp = "settings.recording.output.replay_memory_help",
+    /// What the replay holds where Record does not feed it.
+    ReplayStreamOnly = "settings.recording.output.replay_stream_only",
     /// A replay field holds no whole number.
     ReplayNotANumber = "settings.recording.output.replay_not_a_number",
     /// A replay length outside 1 to 1200.

@@ -294,6 +294,11 @@ const TABLE: &[(Key, &str)] = &[
         "The most memory the replay keeps, from 1 to 4096 MB. 64 MB holds 15 seconds \
          at up to about 30 Mbit/s.",
     ),
+    (
+        Key::ReplayStreamOnly,
+        "On this computer the replay holds what Go Live streams: a recording alone does \
+         not fill it.",
+    ),
     (Key::ReplayNotANumber, "Type a whole number."),
     (Key::ReplaySecondsOutOfRange, "Use 1 to 1200 seconds."),
     (Key::ReplayMemoryOutOfRange, "Use 1 to 4096 MB."),

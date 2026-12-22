@@ -46,6 +46,15 @@ pub(super) fn canvases_not_recorded(
     (!drawn && chosen != RecordedCanvases::Pc).then_some(Key::SelectionPcOnly)
 }
 
+/// What a replay save holds, for the Recording page, where Record does
+/// not feed it: the replay rides on the program's encoder (ADR-0121),
+/// which a recording with an encoder of its own does not start.
+pub(super) fn replay_source(facts: Option<ProgramFacts>) -> Option<Key> {
+    facts
+        .is_some_and(|facts| !facts.shares_encoder)
+        .then_some(Key::ReplayStreamOnly)
+}
+
 /// Whether Record and Go Live share an encoder, for the Output page;
 /// nothing is said while it is not known.
 pub(super) fn encoder_shared(facts: Option<ProgramFacts>) -> Option<Key> {

@@ -351,6 +351,11 @@ const TABLE: &[(Key, &str)] = &[
         "La mémoire maximale que garde le replay, de 1 à 4096 Mo. 64 Mo contiennent 15 \
          secondes jusqu’à environ 30 Mbit/s.",
     ),
+    (
+        Key::ReplayStreamOnly,
+        "Sur cet ordinateur, le replay contient ce que diffuse le direct\u{a0}: un \
+         enregistrement seul ne le remplit pas.",
+    ),
     (Key::ReplayNotANumber, "Saisissez un nombre entier."),
     (
         Key::ReplaySecondsOutOfRange,
