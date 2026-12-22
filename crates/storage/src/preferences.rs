@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 22:
+//! Format, version 23:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 22,
+//!   "version": 23,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -112,9 +112,30 @@
 //!   "language": "fr",
 //!   "recovery": { "scan_at_start": false },
 //!   "background_hotkeys": ["production::ToggleRecord"],
-//!   "system_notifications": false
+//!   "system_notifications": false,
+//!   "output_video": {
+//!     "rate_control": "cbr",
+//!     "bitrate_kbps": 6000,
+//!     "peak_kbps": 6000,
+//!     "quality": 23,
+//!     "keyframe_seconds": 2,
+//!     "b_frames": 0,
+//!     "low_latency": true,
+//!     "preset": "balanced"
+//!   }
 //! }
 //! ```
+//!
+//! `output_video` holds the video encoder settings of Settings > Output
+//! (ADR-0245, ADR-0263): the rate control (`"cbr"`, `"vbr"`, `"cq"` or
+//! `"cqp"`), the bitrate and the peak of a variable bitrate in kbit/s,
+//! the constant quality or QP, the keyframe interval in seconds, the
+//! B-frames, the low-latency switch and the preset (`"ultra_fast"`,
+//! `"fast"`, `"balanced"`, `"high_quality"` or `"placebo"`). It is `null`
+//! until the user saves them: the encoder's own defaults. An unknown name
+//! or settings that are not valid (`OutputVideoSettings::is_valid`) make
+//! the file corrupt. Version 22 is the same without it, which then reads
+//! as `null`.
 //!
 //! `system_notifications` says whether background events are told to the
 //! system too while the window is not in front (ADR-0247); `true` until
@@ -200,7 +221,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 22. Every field is read
+//! versions are read and rewritten as version 23. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -254,6 +275,7 @@ use openrecord_application::ports::recorder::{
     RecordedCanvases, RecordedTracks, RecordingContainer, RecordingSelection,
 };
 use openrecord_application::ports::virtual_camera::CameraName;
+use openrecord_application::services::encoder_settings::output::OutputVideoSettings;
 use openrecord_application::services::remux::AutoRemux;
 use openrecord_domain::canvas::{CanvasMode, CanvasSet, CanvasSettings, ConfiguredCanvas, Size};
 use openrecord_domain::ids::{AudioTrackId, CanvasId};
@@ -268,10 +290,14 @@ use thiserror::Error;
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
 use crate::claim::{set_aside, unix_seconds};
 
+mod output_video;
+
+use output_video::{decode_output_video, encode_output_video, StoredOutputVideo};
+
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 22;
+const VERSION: u64 = 23;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -358,6 +384,7 @@ struct Saved {
     recovery: Option<RecoveryPreferences>,
     background_hotkeys: BackgroundHotkeys,
     system_notifications: bool,
+    output_video: Option<OutputVideoSettings>,
 }
 
 impl Default for Saved {
@@ -386,6 +413,7 @@ impl Default for Saved {
             recovery: None,
             background_hotkeys: BackgroundHotkeys::new(),
             system_notifications: true,
+            output_video: None,
         }
     }
 }
@@ -877,6 +905,24 @@ impl PreferencesStore for JsonPreferencesStore {
         };
         self.write(&mut current, next)
     }
+
+    fn output_video(&self) -> Result<Option<OutputVideoSettings>, ApplicationError> {
+        Ok(self.lock().output_video)
+    }
+
+    fn save_output_video(&self, settings: OutputVideoSettings) -> Result<(), ApplicationError> {
+        if !settings.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the output encoder settings are not valid".to_owned(),
+            ));
+        }
+        let mut current = self.lock();
+        let next = Saved {
+            output_video: Some(settings),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
 }
 
 /// Why a file could not be read.
@@ -907,8 +953,8 @@ struct Envelope {
 /// versions 1 to 15 no `window`, versions 1 to 16 no
 /// `adaptive_policy`, versions 1 to 17 no `instant_delay`, versions 1
 /// to 18 no `delay_folder`, versions 1 to 19 no `language` or
-/// `recovery`, versions 1 to 20 no `background_hotkeys` and versions 1
-/// to 21 no `system_notifications`.
+/// `recovery`, versions 1 to 20 no `background_hotkeys`, versions 1 to 21
+/// no `system_notifications` and versions 1 to 22 no `output_video`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -981,6 +1027,9 @@ struct File {
     /// Missing before version 22: on.
     #[serde(default = "on")]
     system_notifications: bool,
+    /// Missing before version 23: the encoder's defaults.
+    #[serde(default)]
+    output_video: Option<StoredOutputVideo>,
 }
 
 /// What the startup recovery is told (ADR-0249).
@@ -1207,19 +1256,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         .as_deref()
         .map(|name| value_of(&RECORDING_CONTAINERS, name))
         .transpose()?;
-    let replay = match file.replay_buffer {
-        Some(stored) => {
-            let replay = ReplayPreferences {
-                seconds: stored.seconds,
-                max_mib: stored.max_mib,
-            };
-            if !replay.is_valid() {
-                return Err(DecodeError::Corrupt);
-            }
-            Some(replay)
-        }
-        None => None,
-    };
+    let replay = file.replay_buffer.as_ref().map(decode_replay).transpose()?;
     let auto_remux = match file.auto_remux.as_deref() {
         Some(name) => AutoRemux::To(value_of(&REMUX_TARGETS, name)?),
         None => AutoRemux::Off,
@@ -1235,6 +1272,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         recovery: file.recovery.as_ref().map(decode_recovery),
         background_hotkeys: decode_background_hotkeys(&file.background_hotkeys)?,
         system_notifications: file.system_notifications,
+        output_video: decode_output_video(file.output_video.as_ref())?,
         window: file.window.map(decode_window).transpose()?,
         recording_selection: file.selection.as_ref().map(decode_selection).transpose()?,
         file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
@@ -1287,6 +1325,20 @@ const MATRICES: [(MatrixCoefficients, &str); 4] = [
 ];
 const RANGES: [(ColorRange, &str); 2] =
     [(ColorRange::Limited, "limited"), (ColorRange::Full, "full")];
+
+/// The replay buffer settings `stored` holds; settings that are not
+/// valid make the file corrupt.
+fn decode_replay(stored: &StoredReplay) -> Result<ReplayPreferences, DecodeError> {
+    let replay = ReplayPreferences {
+        seconds: stored.seconds,
+        max_mib: stored.max_mib,
+    };
+    if replay.is_valid() {
+        Ok(replay)
+    } else {
+        Err(DecodeError::Corrupt)
+    }
+}
 
 /// The stored name of `value`.
 fn name_of<T: PartialEq + Copy>(table: &[(T, &'static str)], value: T) -> &'static str {
@@ -1666,6 +1718,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
         }),
         background_hotkeys: saved.background_hotkeys.iter().map(str::to_owned).collect(),
         system_notifications: saved.system_notifications,
+        output_video: saved.output_video.as_ref().map(encode_output_video),
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -1721,7 +1774,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 22";
+    const CURRENT_VERSION: &str = "\"version\": 23";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
@@ -3382,6 +3435,76 @@ mod tests {
         store.save_system_notifications(true).unwrap();
         drop(store);
         assert!(open(&path).system_notifications().unwrap());
+    }
+
+    #[test]
+    fn a_version_22_file_reads_with_no_encoder_settings_and_keeps_them_once_saved() {
+        use openrecord_application::ports::encoding::{QualityPreset, RateControlModeKind};
+
+        let dir = TempDir::new("prefs-v22");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":22,"check_for_updates":false,"system_notifications":false}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert_eq!(
+            store.output_video().unwrap(),
+            None,
+            "the encoder's defaults"
+        );
+        let settings = OutputVideoSettings {
+            rate_control: RateControlModeKind::Vbr,
+            bitrate_kbps: 4_500,
+            peak_kbps: 9_000,
+            quality: 23,
+            keyframe_seconds: 4,
+            b_frames: 2,
+            low_latency: false,
+            preset: QualityPreset::HighQuality,
+        };
+        store.save_output_video(settings).unwrap();
+        let broken = OutputVideoSettings {
+            keyframe_seconds: 0,
+            ..settings
+        };
+        assert!(store.save_output_video(broken).is_err());
+        assert_eq!(store.output_video().unwrap(), Some(settings), "unchanged");
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.output_video().unwrap(), Some(settings));
+        assert!(!store.system_notifications().unwrap());
+        assert!(!store.checks_for_updates().unwrap());
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(CURRENT_VERSION), "{text}");
+        assert!(text.contains("\"rate_control\": \"vbr\""), "{text}");
+        assert!(text.contains("\"preset\": \"high_quality\""), "{text}");
+    }
+
+    #[test]
+    fn encoder_settings_that_are_not_valid_make_the_file_corrupt() {
+        let dir = TempDir::new("prefs-encoder-corrupt");
+        let path = dir.path().join(PREFERENCES_FILE);
+        for output_video in [
+            r#"{"rate_control":"abr","bitrate_kbps":6000,"peak_kbps":6000,"quality":23,"keyframe_seconds":2,"b_frames":0,"low_latency":true,"preset":"balanced"}"#,
+            r#"{"rate_control":"cbr","bitrate_kbps":0,"peak_kbps":6000,"quality":23,"keyframe_seconds":2,"b_frames":0,"low_latency":true,"preset":"balanced"}"#,
+            r#"{"rate_control":"cbr","bitrate_kbps":6000,"peak_kbps":6000,"quality":23,"keyframe_seconds":2,"b_frames":0,"low_latency":true,"preset":"medium"}"#,
+            "6000",
+        ] {
+            let text = format!(
+                r#"{{"format":"openrecord.preferences","version":23,"output_video":{output_video}}}"#
+            );
+            assert_eq!(
+                decode(text.as_bytes()),
+                Err(DecodeError::Corrupt),
+                "{output_video}"
+            );
+        }
+        // A valid one reads.
+        let valid = r#"{"format":"openrecord.preferences","version":23,"output_video":{"rate_control":"cqp","bitrate_kbps":6000,"peak_kbps":6000,"quality":30,"keyframe_seconds":2,"b_frames":0,"low_latency":true,"preset":"fast"}}"#;
+        fs::write(&path, valid).unwrap();
+        assert!(open(&path).output_video().unwrap().is_some());
     }
 
     #[test]
