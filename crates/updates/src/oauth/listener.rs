@@ -202,7 +202,7 @@ fn read_head(stream: &mut TcpStream) -> Option<Secret> {
 }
 
 /// Check the callback's query against the expected state.
-fn check_callback(query: &str, expected_state: &Secret) -> Result<Secret, OAuthError> {
+pub(super) fn check_callback(query: &str, expected_state: &Secret) -> Result<Secret, OAuthError> {
     let mut code = None;
     let mut state = None;
     let mut error = None;
@@ -246,7 +246,7 @@ fn check_callback(query: &str, expected_state: &Secret) -> Result<Secret, OAuthE
 
 /// Decode `%XX` escapes and `+` (form encoding); `None` for a broken
 /// escape or a result that is not UTF-8.
-fn percent_decode(value: &str) -> Option<String> {
+pub(super) fn percent_decode(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

@@ -20,6 +20,8 @@ mod transport;
 #[cfg(test)]
 mod fake_server;
 #[cfg(test)]
+mod fuzz_tests;
+#[cfg(test)]
 mod tests;
 
 pub use entropy::RingOAuthEntropy;

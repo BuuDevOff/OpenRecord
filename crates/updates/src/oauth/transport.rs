@@ -138,7 +138,7 @@ struct ErrorReply {
     error: Option<String>,
 }
 
-fn parse_grant(body: &Secret) -> Result<TokenGrant, OAuthError> {
+pub(super) fn parse_grant(body: &Secret) -> Result<TokenGrant, OAuthError> {
     let reply: TokenReply =
         serde_json::from_str(body.expose()).map_err(|_| OAuthError::MalformedResponse)?;
     let access_token = Secret::new(reply.access_token.unwrap_or_default());
@@ -184,7 +184,7 @@ fn parse_grant(body: &Secret) -> Result<TokenGrant, OAuthError> {
 
 /// The OAuth error of a 400 or 401 answer; an answer without a readable
 /// code is reported by its status.
-fn rejection(status: u16, body: &Secret) -> OAuthError {
+pub(super) fn rejection(status: u16, body: &Secret) -> OAuthError {
     match serde_json::from_str::<ErrorReply>(body.expose()) {
         Ok(ErrorReply { error: Some(code) }) => {
             OAuthError::Rejected(ProviderErrorCode::from_code(&code))

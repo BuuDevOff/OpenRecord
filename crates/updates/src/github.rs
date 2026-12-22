@@ -100,7 +100,7 @@ struct Asset {
 
 /// The published releases in a list: drafts and tags that are not
 /// `v<version>` are left out.
-fn parse(body: &[u8]) -> Result<Vec<PublishedRelease>, String> {
+pub(crate) fn parse(body: &[u8]) -> Result<Vec<PublishedRelease>, String> {
     let releases: Vec<Release> =
         serde_json::from_slice(body).map_err(|error| format!("unexpected answer: {error}"))?;
     Ok(releases

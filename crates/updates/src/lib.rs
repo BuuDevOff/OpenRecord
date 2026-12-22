@@ -16,6 +16,8 @@
 #![forbid(unsafe_code)]
 
 mod checksums;
+#[cfg(test)]
+mod fuzz_tests;
 mod github;
 mod http;
 mod installer;
