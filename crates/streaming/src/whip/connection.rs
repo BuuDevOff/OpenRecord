@@ -356,19 +356,30 @@ impl WhipConnection {
                     Receive::new(NetProtocol::Udp, from, local, &self.buffer[..len])
                 {
                     let input = Input::Receive(Instant::now(), receive);
-                    self.rtc.handle_input(input).map_err(internal)?;
+                    self.rtc.handle_input(input).map_err(|_| self.broken())?;
                 }
                 self.drain()?;
             }
         }
         self.rtc
             .handle_input(Input::Timeout(Instant::now()))
-            .map_err(internal)?;
+            .map_err(|_| self.broken())?;
         self.drain()?;
         if self.lost {
             return Err(PublishError::retryable(StreamFailure::ConnectionLost));
         }
         Ok(())
+    }
+
+    /// The failure behind an error of the session, which is over: what the
+    /// media server sent caused it, such as a certificate that is not the
+    /// one its answer named.
+    fn broken(&self) -> PublishError {
+        PublishError::retryable(if self.connected {
+            StreamFailure::ConnectionLost
+        } else {
+            StreamFailure::Handshake
+        })
     }
 
     fn receive(&mut self, index: usize) -> Result<Option<(SocketAddr, usize)>, PublishError> {
@@ -391,7 +402,7 @@ impl WhipConnection {
     /// Everything the session has to say until it waits.
     fn drain(&mut self) -> Result<(), PublishError> {
         loop {
-            match self.rtc.poll_output().map_err(internal)? {
+            match self.rtc.poll_output().map_err(|_| self.broken())? {
                 Output::Timeout(_) => return Ok(()),
                 Output::Transmit(transmit) => self.transmit(&transmit)?,
                 Output::Event(event) => match event {

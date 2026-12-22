@@ -358,6 +358,29 @@ fn a_media_server_out_of_reach_times_out_and_an_abort_does_not_wait() {
     });
 }
 
+/// The certificate is what ties the media server to the endpoint's answer.
+/// One that is not the answer's is the server's fault, or somebody's in
+/// between: said as such, not as a bug of this app.
+#[test]
+fn a_media_server_with_another_certificate_is_not_trusted() {
+    let server = WhipServer::start(
+        vec![Behavior {
+            wrong_fingerprint: true,
+            ..Behavior::default()
+        }],
+        None,
+    );
+    let error = plain()
+        .connect(
+            &target(Protocol::Whip, &server.url(), Some(KEY)),
+            &layout(false),
+            &AbortSignal::new(),
+        )
+        .unwrap_err();
+    assert_eq!(error, PublishError::retryable(StreamFailure::Handshake));
+    assert_eq!(server.requests().last().unwrap().method, "DELETE");
+}
+
 /// Anyone who can reach the socket may send it anything of any size.
 #[test]
 fn a_datagram_of_any_size_does_not_end_the_session() {

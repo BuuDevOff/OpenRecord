@@ -17,6 +17,7 @@ use str0m::{Candidate, Event, Input, Output, Rtc};
 
 /// How the endpoint treats an offer.
 #[derive(Debug, Clone, Default)]
+#[allow(clippy::struct_excessive_bools)] // each is a fault of its own
 pub struct Behavior {
     /// Answer with this status and nothing else.
     pub status: Option<u16>,
@@ -32,6 +33,8 @@ pub struct Behavior {
     pub close_after: Option<usize>,
     /// Send a datagram no network packet holds after this many pictures.
     pub huge_datagram_after: Option<usize>,
+    /// Name another certificate in the answer than the one used.
+    pub wrong_fingerprint: bool,
 }
 
 /// One HTTP request.
@@ -172,7 +175,16 @@ fn listen(
             stream.answer(&format!("{status} No"), "", "");
             continue;
         }
-        let (rtc, socket, answer) = accept(&request.body, behavior.audio_only);
+        let (rtc, socket, mut answer) = accept(&request.body, behavior.audio_only);
+        if behavior.wrong_fingerprint {
+            let at = answer.find("a=fingerprint:sha-256 ").unwrap() + 22;
+            let other = if answer[at..].starts_with("00") {
+                "11"
+            } else {
+                "00"
+            };
+            answer.replace_range(at..at + 2, other);
+        }
         stream.answer(
             "201 Created",
             "Content-Type: application/sdp\r\nLocation: session/1\r\n",
