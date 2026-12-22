@@ -368,6 +368,34 @@ fn a_trust_file_that_cannot_be_read_is_said_as_such() {
 }
 
 #[test]
+fn a_plugin_whose_files_are_lost_is_shown_and_can_be_uninstalled() {
+    let mut rig = Rig::new(&[]);
+    rig.host.lose_files(PluginId::parse(NOTES).unwrap());
+    rig.view
+        .update(&mut rig.cx, |view, cx| view.read_plugins(cx));
+    rig.cx.run_until_parked();
+    assert_eq!(rig.listed(), []);
+    assert!(rig.drawn("plugin-org.example.notes"));
+    rig.click("plugin-uninstall-org.example.notes");
+    assert!(rig.drawn("plugin-question"));
+    // Escape closes it, as in any row.
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+    assert_eq!(rig.question(), None);
+    rig.click("plugin-uninstall-org.example.notes");
+    rig.click("plugin-question-check");
+    rig.click("plugin-question-confirm");
+    assert_eq!(
+        rig.outcome(),
+        Some(Outcome::Uninstalled {
+            name: NOTES.into(),
+            data: true,
+        })
+    );
+    assert!(!rig.drawn("plugin-org.example.notes"));
+}
+
+#[test]
 fn a_question_gives_the_focus_back_to_the_button_that_asked_it() {
     let mut rig = Rig::new(&[plugin(NOTES, PluginStatus::Disabled, &[], None)]);
     rig.offer(manifest(3, &[]));

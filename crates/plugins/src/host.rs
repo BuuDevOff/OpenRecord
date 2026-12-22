@@ -641,6 +641,17 @@ impl PluginHostPort for PackageHost {
             .collect())
     }
 
+    fn unreadable(&self) -> Vec<PluginId> {
+        let inner = self.lock();
+        inner
+            .state
+            .plugins
+            .iter()
+            .filter(|entry| self.manifest_of(&entry.id, &entry.active).is_none())
+            .map(|entry| entry.id.clone())
+            .collect()
+    }
+
     fn trust(&self) -> PluginTrust {
         PluginTrust {
             publishers: self.config.trust.publishers().len(),

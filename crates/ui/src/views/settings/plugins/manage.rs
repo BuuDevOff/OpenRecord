@@ -49,6 +49,16 @@ impl Row {
             name: plugin.manifest.name.clone(),
         }
     }
+
+    /// The row of the installed plugin `id`, the `index`th of the list,
+    /// whose files cannot be read: its identifier is all it is known by.
+    pub(super) fn unreadable(index: u64, id: &PluginId) -> Self {
+        Self {
+            index,
+            id: id.clone(),
+            name: id.to_string(),
+        }
+    }
 }
 
 /// What is under way.
@@ -89,10 +99,10 @@ pub(super) enum Question {
     },
     /// Uninstall the plugin.
     Uninstall {
-        /// The plugin, as listed.
-        plugin: Box<InstalledPlugin>,
         /// Its row.
         row: Row,
+        /// Whether the plugin is on: it is stopped first.
+        on: bool,
         /// Whether its data goes too.
         delete_data: bool,
     },

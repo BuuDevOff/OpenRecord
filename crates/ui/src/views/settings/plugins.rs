@@ -88,6 +88,9 @@ pub(super) struct Refused {
 #[derive(Debug, Default)]
 pub(super) struct PluginsPage {
     pub(super) listing: Listing,
+    /// The installed plugins whose files could not be read, as of the last
+    /// read.
+    pub(super) unreadable: Vec<PluginId>,
     /// Numbers the reads, so an older read finishing late is dropped.
     read: u64,
     /// The permission prompt shown, if any.
@@ -130,9 +133,9 @@ impl SettingsView {
             self.plugins.listing = Listing::Reading;
         }
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let (result, unreadable) = cx
                 .background_executor()
-                .spawn(async move { catalog.installed() })
+                .spawn(async move { (catalog.installed(), catalog.unreadable()) })
                 .await;
             this.update(cx, |view, cx| {
                 if view.plugins.read == read {
@@ -140,6 +143,7 @@ impl SettingsView {
                         Ok(installed) => Listing::Read(installed),
                         Err(_) => Listing::Failed,
                     };
+                    view.plugins.unreadable = unreadable;
                     cx.notify();
                 }
             })
@@ -289,13 +293,18 @@ impl SettingsView {
                 text(Key::PluginsNotRead, language),
                 palette,
             )),
-            Listing::Read(plugins) if plugins.is_empty() => {
+            Listing::Read(plugins) if plugins.is_empty() && self.plugins.unreadable.is_empty() => {
                 installed.child(note(text(Key::PluginsNone, language), palette))
             }
             Listing::Read(plugins) => {
                 let mut installed = installed;
                 for (index, plugin) in plugins.iter().enumerate() {
                     let row = self.plugin_row(index as u64, plugin, palette, language, cx);
+                    installed = installed.child(row);
+                }
+                for (after, id) in self.plugins.unreadable.clone().iter().enumerate() {
+                    let index = (plugins.len() + after) as u64;
+                    let row = self.unreadable_row(index, id, palette, language, cx);
                     installed = installed.child(row);
                 }
                 installed
@@ -401,7 +410,8 @@ impl SettingsView {
             .filter(|asking| asking.plugin.manifest.id == plugin.manifest.id);
         let action = if let Some(asking) = asked {
             self.consent_panel(index, &asking, palette, language, cx)
-        } else if let Some(question) = self.row_question(plugin, palette, language, cx) {
+        } else if let Some(question) = self.row_question(&plugin.manifest.id, palette, language, cx)
+        {
             question
         } else {
             div()

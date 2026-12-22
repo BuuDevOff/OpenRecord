@@ -198,6 +198,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsDoneRolledBack, "{name} is back to version {version}."),
     (Key::PluginsRolledBackOff, "{name} is back to its earlier version and stays off: it needs a permission the version removed did not ask for. Install it from its file to allow it."),
     (Key::PluginsNotRolledBack, "{name} could not go back: {reason}"),
+    (Key::PluginsFilesUnreadable, "{id} is installed, but its files cannot be read. Install it again from its file, or uninstall it."),
     (Key::PluginsUninstallButton, "Uninstall…"),
     (Key::PluginsUninstallTitle, "Uninstall {name}?"),
     (Key::PluginsUninstallBody, "Its files are removed from the plugins folder. The folder you installed it from is left alone."),

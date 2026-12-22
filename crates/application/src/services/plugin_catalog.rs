@@ -78,10 +78,17 @@ impl PluginCatalog {
         self.host_api
     }
 
-    /// Every installed plugin with its status, faults included. Loads
-    /// nothing.
+    /// Every installed plugin with its status, faults included, but for
+    /// those of [`PluginCatalog::unreadable`]. Loads nothing.
     pub fn installed(&self) -> Result<Vec<InstalledPlugin>, PluginHostError> {
         self.host.installed()
+    }
+
+    /// The installed plugins whose files can no longer be read, by their
+    /// identifiers: each can be installed again or uninstalled.
+    #[must_use]
+    pub fn unreadable(&self) -> Vec<PluginId> {
+        self.host.unreadable()
     }
 
     /// Whether `manifest` may run on this host: [`PluginHostError::Invalid`]

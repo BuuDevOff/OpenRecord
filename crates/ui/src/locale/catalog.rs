@@ -1294,6 +1294,8 @@ keys! {
     PluginsWhyUnsigned = "settings.plugins.why.unsigned",
     /// Why: the registry withdrew the version.
     PluginsWhyRevoked = "settings.plugins.why.revoked",
+    /// The row of an installed plugin, `{id}`, whose files cannot be read.
+    PluginsFilesUnreadable = "settings.plugins.files_unreadable",
     /// Why: the package's format is newer than this build.
     PluginsWhyNewerFormat = "settings.plugins.why.newer_format",
     // Settings > Plugins: installing, updating and removing (ADR-0290).

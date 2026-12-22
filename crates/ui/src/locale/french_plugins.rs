@@ -180,6 +180,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsDoneRolledBack, "{name} est revenue à la version {version}."),
     (Key::PluginsRolledBackOff, "{name} est revenue à sa version précédente et reste désactivée\u{a0}: elle demande une autorisation que la version retirée ne demandait pas. Installez-la depuis son fichier pour l’autoriser."),
     (Key::PluginsNotRolledBack, "{name} n’a pas pu revenir en arrière\u{a0}: {reason}"),
+    (Key::PluginsFilesUnreadable, "{id} est installée, mais ses fichiers ne peuvent pas être lus. Réinstallez-la depuis son fichier, ou désinstallez-la."),
     (Key::PluginsUninstallButton, "Désinstaller…"),
     (Key::PluginsUninstallTitle, "Désinstaller {name}\u{a0}?"),
     (Key::PluginsUninstallBody, "Ses fichiers sont retirés du dossier des extensions. Le dossier d’où vous l’avez installée n’est pas touché."),

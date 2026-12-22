@@ -152,6 +152,28 @@ fn a_change_that_cannot_be_saved_leaves_the_plugin_on_and_installed() {
     assert!(!rig.version_folder("1.2.0").exists());
 }
 
+#[test]
+fn a_plugin_whose_manifest_is_lost_is_named_repaired_and_uninstalled() {
+    let rig = Rig::new("inspect-lost");
+    rig.install(0);
+    assert_eq!(rig.host.unreadable(), []);
+    let lose = |folder: &str| {
+        fs::write(rig.version_folder(folder).join(MANIFEST_FILE_NAME), b"{").unwrap();
+        assert_eq!(rig.host.installed().unwrap(), []);
+        assert_eq!(rig.host.unreadable(), [id()]);
+    };
+    lose("1.0.0");
+    // Installed again from its files: whole again, beside what was lost.
+    rig.install(0);
+    assert_eq!(rig.host.unreadable(), []);
+    assert_eq!(rig.only().manifest.version, v(0));
+    assert!(!rig.version_folder("1.0.0").exists());
+    lose("1.0.0~2");
+    rig.host.uninstall(&id(), true).unwrap();
+    assert_eq!(rig.host.unreadable(), []);
+    assert!(!rig.data().join("plugins").join(id().as_str()).exists());
+}
+
 #[cfg(windows)]
 #[test]
 fn files_an_uninstall_could_not_remove_are_told_and_the_data_still_goes() {

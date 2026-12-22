@@ -160,8 +160,14 @@ pub enum PluginHostError {
 
 /// Installs, enables and removes plugins.
 pub trait PluginHostPort: Send + Sync {
-    /// Every installed plugin, enabled or not. Loads nothing.
+    /// Every installed plugin, enabled or not, but for those of
+    /// [`PluginHostPort::unreadable`]. Loads nothing.
     fn installed(&self) -> Result<Vec<InstalledPlugin>, PluginHostError>;
+
+    /// The installed plugins whose manifest can no longer be read, so
+    /// nothing but their identifier is known. Installing one again repairs
+    /// it, and it can be uninstalled.
+    fn unreadable(&self) -> Vec<PluginId>;
 
     /// Whom the user trusts. Reads nothing from the disk.
     fn trust(&self) -> PluginTrust;

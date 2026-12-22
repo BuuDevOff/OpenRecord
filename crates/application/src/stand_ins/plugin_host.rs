@@ -43,6 +43,7 @@ struct HostState {
     packages: Vec<(PathBuf, PluginManifest, SignatureState)>,
     refused: Vec<(PathBuf, PluginHostError)>,
     trust: PluginTrust,
+    unreadable: Vec<PluginId>,
     staged: Vec<(StagedPackage, PluginManifest)>,
     next_staged: u64,
     entries: Vec<Entry>,
@@ -116,6 +117,12 @@ impl InMemoryPluginHost {
         self.state().trust = trust;
     }
 
+    /// Say the files of the installed plugin `id`, which is not in the
+    /// list, cannot be read.
+    pub fn lose_files(&self, id: PluginId) {
+        self.state().unreadable.push(id);
+    }
+
     /// Packages staged and neither installed nor discarded.
     #[must_use]
     pub fn staged(&self) -> usize {
@@ -181,6 +188,10 @@ impl PluginHostPort for InMemoryPluginHost {
             .iter()
             .map(|entry| entry.plugin.clone())
             .collect())
+    }
+
+    fn unreadable(&self) -> Vec<PluginId> {
+        self.state().unreadable.clone()
     }
 
     fn trust(&self) -> PluginTrust {
@@ -292,12 +303,16 @@ impl PluginHostPort for InMemoryPluginHost {
 
     fn uninstall(&self, id: &PluginId, delete_data: bool) -> Result<(), PluginHostError> {
         let mut state = self.state();
-        let at = state
-            .entries
-            .iter()
-            .position(|entry| entry.plugin.manifest.id == *id)
-            .ok_or(PluginHostError::NotInstalled)?;
-        state.entries.remove(at);
+        if let Some(at) = state.unreadable.iter().position(|lost| lost == id) {
+            state.unreadable.remove(at);
+        } else {
+            let at = state
+                .entries
+                .iter()
+                .position(|entry| entry.plugin.manifest.id == *id)
+                .ok_or(PluginHostError::NotInstalled)?;
+            state.entries.remove(at);
+        }
         if delete_data {
             state.deleted_data.push(id.clone());
         }

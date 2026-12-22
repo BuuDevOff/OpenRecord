@@ -366,6 +366,10 @@ impl PluginHostPort for PluginRuntime {
         self.host.installed()
     }
 
+    fn unreadable(&self) -> Vec<PluginId> {
+        self.host.unreadable()
+    }
+
     fn trust(&self) -> PluginTrust {
         self.host.trust()
     }

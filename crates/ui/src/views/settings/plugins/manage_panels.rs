@@ -15,7 +15,7 @@ use gpui::{
 };
 use openrecord_application::ports::plugin_host::{InstalledPlugin, PluginTrust, SignatureState};
 use openrecord_application::services::plugin_catalog::{is_on, InstallChange, PlannedInstall};
-use openrecord_domain::plugin::PluginVersion;
+use openrecord_domain::plugin::{PluginId, PluginVersion};
 
 use super::manage::{may_confirm, prompt_of, Question, Row, Task};
 use super::permission_text;
@@ -248,18 +248,16 @@ impl SettingsView {
         Some(drawn.into_any_element())
     }
 
-    /// The question asked in the row of `plugin`, if one is.
+    /// The question asked in the row of the plugin `id`, if one is.
     pub(super) fn row_question(
         &mut self,
-        plugin: &InstalledPlugin,
+        id: &PluginId,
         palette: &Palette,
         language: Language,
         cx: &mut Context<'_, Self>,
     ) -> Option<AnyElement> {
         let question = self.plugins.manage.question.clone()?;
-        let asked_here = question
-            .row()
-            .is_some_and(|row| row.id == plugin.manifest.id);
+        let asked_here = question.row().is_some_and(|row| row.id == *id);
         asked_here.then(|| self.question_panel(&question, palette, language, cx))
     }
 
@@ -324,27 +322,74 @@ impl SettingsView {
             }));
         }
 
-        let label = if matches!(&task, Some(Task::Uninstalling(gone)) if gone == id) {
-            Key::PluginsUninstalling
-        } else {
-            Key::PluginsUninstallButton
+        buttons.push(self.uninstall_button(row, is_on(plugin.status), palette, language, cx));
+        buttons
+    }
+
+    /// The Uninstall button of `row`, whose plugin is `on` or not.
+    fn uninstall_button(
+        &mut self,
+        row: Row,
+        on: bool,
+        palette: &Palette,
+        language: Language,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let id = &row.id;
+        let label = match &self.plugins.manage.task {
+            Some(Task::Uninstalling(gone)) if gone == id => Key::PluginsUninstalling,
+            _ => Key::PluginsUninstallButton,
         };
         let spec = Spec {
             id: format!("plugin-uninstall-{id}").into(),
             label: text(label, language).into(),
             kind: ButtonKind::Quiet,
-            enabled,
-            focus: (UNINSTALL_FOCUS, index),
+            enabled: !self.plugins.occupied(),
+            focus: (UNINSTALL_FOCUS, row.index),
         };
         let question = Question::Uninstall {
-            plugin: Box::new(plugin.clone()),
             row,
+            on,
             delete_data: false,
         };
-        buttons.push(self.manage_button(spec, palette, cx, move |view, cx| {
+        self.manage_button(spec, palette, cx, move |view, cx| {
             view.ask(question.clone(), cx);
-        }));
-        buttons
+        })
+    }
+
+    /// The row of the installed plugin `id` whose files cannot be read:
+    /// what is wrong, how to repair it, and Uninstall.
+    pub(super) fn unreadable_row(
+        &mut self,
+        index: u64,
+        id: &PluginId,
+        palette: &Palette,
+        language: Language,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let action = match self.row_question(id, palette, language, cx) {
+            Some(question) => question,
+            None => {
+                let row = Row::unreadable(index, id);
+                let button = self.uninstall_button(row, false, palette, language, cx);
+                div().flex().child(button).into_any_element()
+            }
+        };
+        let said = fill(
+            Key::PluginsFilesUnreadable,
+            language,
+            &[("id", id.as_str())],
+        );
+        let row = error_note(format!("plugin-{id}"), said, palette);
+        #[cfg(test)]
+        let row = row.debug_selector(|| format!("plugin-{id}"));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::S))
+            .pt(px(spacing::S))
+            .child(row)
+            .child(action)
     }
 
     /// `question`, with Cancel and its confirm button.
@@ -374,19 +419,15 @@ impl SettingsView {
                 Key::PluginsRollBackConfirm,
             ),
             Question::Uninstall {
-                plugin,
+                row,
+                on,
                 delete_data,
-                ..
             } => {
                 let data = text(Key::PluginsUninstallData, language);
                 let tick = self.question_box(data, *delete_data, palette, cx);
                 (
-                    fill(
-                        Key::PluginsUninstallTitle,
-                        language,
-                        &[("name", &plugin.manifest.name)],
-                    ),
-                    uninstall_question(plugin, palette, language).child(tick),
+                    fill(Key::PluginsUninstallTitle, language, &[("name", &row.name)]),
+                    uninstall_question(*on, palette, language).child(tick),
                     Key::PluginsUninstallConfirm,
                 )
             }
@@ -579,14 +620,14 @@ fn roll_back_question(
         })
 }
 
-/// What the question before uninstalling `plugin` says.
-fn uninstall_question(plugin: &InstalledPlugin, palette: &Palette, language: Language) -> Div {
+/// What the question before uninstalling a plugin, `on` or not, says.
+fn uninstall_question(on: bool, palette: &Palette, language: Language) -> Div {
     question_body()
         .child(line(
             text(Key::PluginsUninstallBody, language),
             palette.text_muted,
         ))
-        .when(is_on(plugin.status), |body| {
+        .when(on, |body| {
             body.child(line(
                 text(Key::PluginsUninstallStops, language),
                 palette.text_muted,

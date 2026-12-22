@@ -83,6 +83,11 @@ waiting for the next normal launch after one in safe mode.
 - **Uninstall…** removes the plugin's files. The data it saved is kept
   unless you tick **Also delete the data it saved**.
 
+A plugin whose files can no longer be read is listed by its identifier:
+install it again from its file, or uninstall it. When some files of a
+plugin could not be removed, because another program holds them, the page
+says so.
+
 A plugin that is on is stopped before its files change, and after an
 update or a return to the version kept it is started again.
 

@@ -109,8 +109,12 @@ fn a_plugin_turned_on_before_is_started_at_launch_and_a_failure_is_told() {
     );
     assert!(!runtime.host().any_enabled());
     assert!(runtime.host().is_idle());
-    // Its manifest cannot be read, so the page does not list it.
+    // Its manifest cannot be read: the page names it by its identifier,
+    // to be installed again or uninstalled.
     assert_eq!(catalog.installed().map(|plugins| plugins.len()), Ok(0));
+    assert_eq!(catalog.unreadable(), [id()]);
+    catalog.uninstall(&id(), true).unwrap();
+    assert_eq!(catalog.unreadable(), []);
     drop(running);
     let _ = std::fs::remove_dir_all(&config);
 }
