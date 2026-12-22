@@ -13,13 +13,109 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Instant Delay: Settings has an Instant Delay page (the delay in
+  seconds or MM:SS from 0 to 20:00, a slider, the user's presets, and
+  the folder of the delay file with its free space). A delay saved there
+  delays every channel from the next Go Live: the stream is kept in a
+  file in that folder for as long as it runs, Go Live refuses in words
+  before connecting when the disk cannot hold it, and a file left by a
+  crash is removed at the next start. A quick control beside Go Live
+  says the delay's state in words and offers the presets, Return to live
+  and Emergency protection, with shortcuts on the Hotkeys page. The
+  delay does not change while a stream runs yet.
+- Settings > Plugins lists the installed plugins and turns one on after
+  a permission prompt; plugins turned on start at the next launch, never
+  in safe mode. Plugin packages are signed folders checked against a
+  trust store; four example plugins and a plugin SDK guide come with the
+  source. Nothing is installed from the app yet.
+- Settings > Accounts connects an account to each saved destination of a
+  platform set up for sign-in: Connect opens the platform's sign-in page
+  in the browser, and Refresh and Disconnect check or revoke the link
+  (ADR-0253). No platform is set up in a default install.
+- Settings > Advanced has a Settings backup section: export the settings
+  to one file, import one, or reset them; import and reset take effect
+  at the next start, and each file replaced is kept beside it as a copy
+  (ADR-0159).
+- The chat drawer in Production shows Chat Global: once it is opened it
+  joins the chats of the enabled Twitch destinations, read only, with
+  platform chips, filters by text, user and links, and times in the
+  system's time zone. It can stay pinned above the dock.
+- Chat widget and alert widget sources, saved with the scene and edited
+  from the item's menu (fonts, colours, opacity, background, spacing,
+  badges, how long a message stays, filters), with test alerts from the
+  alert widget's menu. Recordings, streams and the preview do not draw
+  them yet.
+- Cameras and capture cards are shown in the previews, Record, Go Live
+  and the virtual camera, one capture per device shared by every view.
+  Not tried with a real device yet.
+- Media playlist and audio file sources: a playlist plays its videos in
+  order, and an audio file (WAV) is heard through the audio routing
+  while its scene is on air. The videos' own sound is not played yet.
+- The item menu opens a transform editor with position, size, rotation
+  and crop as numbers, and several selected items move, align and
+  spread together in one undo step.
+- Reconnect reopens a lost source in the preview and in recordings and
+  streams; the preview plays video files and folder slideshows; a
+  display source's region is captured alone in the preview, Record and
+  Go Live.
+- Studio mode: edits in the Preview stay off the Program until the next
+  Transition, studio mode is kept between runs, and recordings' names,
+  the virtual camera and, with NVENC, Record and Go Live follow the
+  Program.
+- While an input is monitored, the Monitor bus plays on the monitoring
+  device chosen on Settings > Audio, and a source that would feed it
+  back is muted there.
+- Settings > Output sets the video encoder: rate control, bitrate and
+  peak, quality, keyframe interval, B-frames, low latency and preset, as
+  the encoder in use offers them. Record and Go Live open NVENC or rav1e
+  with them; rav1e now takes a constant bitrate.
+- Recordings can be MP4 or MOV: they are written crash-safe and finished
+  in place at the stop, and recovery repairs them when cut. Recordings
+  and saved replays carry the time they started. An MKV recording can
+  hold FLAC and PCM tracks set in the routing file.
+- The recordings library sorts by date, name, size or length, shows
+  finished recordings, repaired copies, those that need a look or those
+  being recorded, and lists repaired copies with their size and
+  duration.
+- The replay save, conversions, stem exports and the later parts of a
+  split recording are watched for free space like the recording, and a
+  recording stopped for low space says so in a notification.
+- With NVENC, every enabled canvas of Settings > Video gets a pipeline of
+  its own, sharing the captures, and each destination streams the
+  canvas its Stream section chooses.
+- Record while live shares the stream's encoder when its settings allow
+  and runs its own otherwise, saying which; a recording that stalls is
+  cut off without costing the stream a frame.
+- A channel's switch stops or starts that channel alone while live.
+- Windows notifications tell of a saved replay, a finished conversion,
+  a dropped channel and a low-space stop while the window is not in
+  front, with a switch to turn them off; Record and the studio commands
+  can be set to work while Open Record is in the background. Tooltips
+  and menus name the keys the user bound.
+- Crash logs: each crash leaves a log with keys, paths and quoted names
+  removed, the newest ten kept and never sent. After two starts that did
+  not finish, or with `--safe-mode`, Open Record starts without the
+  saved scenes, layout, routing and plugins and says so above every tab.
+  Settings > Privacy has a telemetry switch, off by default; nothing is
+  sent either way.
+- An adaptive resource policy, off by default, in Settings > Advanced:
+  under load it lowers the preview first, then the stream's bitrate down
+  to a floor, never while a recording shares the stream's encoder unless
+  the user allowed it, and says each step.
+- The Performance panel shows render and encode latency, frames lost by
+  stage, upload and audio underruns.
+- Settings has a search field that finds pages, sections and settings,
+  and a page whose service this build lacks says so under its title.
+- Settings > Recovery has its controls, among them whether the
+  recordings folder is checked at start; the app does not follow that
+  switch yet.
+- Screen readers hear the name, role and value of every control.
 - Open Record follows the Windows high contrast setting: each theme
   becomes opaque, without lights or glow, with stronger text and
   outlines, and goes back when the setting is turned off.
 - Settings > Appearance > Display has an Interface scale from 80 to
   150 % and a Motion choice (System, Full or Reduced), where System
-  follows the Windows animation setting. At a scale other than 100 % the
-  preview canvases are not yet drawn at the right size.
+  follows the Windows animation setting.
 - Most Settings pages, the stream summary beside Go Live, the channel
   statuses, the Go Live and Record controls, the routing matrix, the
   audio modes, the mixer and the patchbay are in French when French is
@@ -54,11 +150,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   carry the scene on air.
 - With NVENC, Record and Go Live compose the scene at the size and frame
   rate of the first canvas of Settings > Video, and draw text sources,
-  folder slideshows and each layer's blend mode and filters; image masks
-  are not drawn yet.
+  folder slideshows and each layer's blend mode and filters, image masks
+  included.
 - In studio mode the Program shows beside the Preview, with fades and
-  wipes mixed, and with NVENC Record and Go Live show the PC Program;
-  there, fades and wipes are a cut.
+  wipes mixed, and with NVENC Record and Go Live show the PC Program,
+  fades and wipes included.
 - The preview draws each layer's filters.
 - The source tree marks a source that waits, is lost or is not shown,
   with the reason in a tooltip and at the top of its menu.
@@ -69,7 +165,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Settings > Advanced > System reports this computer's graphics, capture
   and encoder support.
 - A video device source's menu lists the cameras and capture cards
-  found through Media Foundation; no camera is opened yet.
+  found through Media Foundation.
 - Settings > Destinations checks a stream profile against the encoders
   this computer has, and has a Title section for Twitch, YouTube and
   Kick; the title is saved but not sent yet.
@@ -82,7 +178,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Settings > General has a Language choice (System, English or Français),
   applied at once to every window, and most of Settings is in French
   when French is chosen; System follows the display languages Windows
-  prefers. The choice is not kept after a restart yet.
+  prefers. The choice is kept in the preferences.
 - Settings > Audio changes the recorded tracks: a Record switch for each
   track, each track's AAC bitrate, the default track and the mix sent to
   streams. It offers only valid choices and changes nothing while a
@@ -106,7 +202,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - A Library dock (Ctrl+Shift+L, or its button in windows 1360 px wide or
   more) lists the recordings with their age, duration, size and format,
   and can open their folder, convert a finished recording to classic MP4
-  or delete it after a question. The delete is permanent.
+  or delete it after a question.
 - Finished recordings, MKV ones included, can be converted to classic
   MP4 on their own after a clean stop.
 - The scenes rail has a collection button to open, create, duplicate,
@@ -117,9 +213,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   NVENC, in Record and Go Live; the item's menu sets the text, its
   alignment, size, colour and an outline.
 - Slideshow sources show a list of images or a folder's images, with a
-  duration per image, cut or fade, loop or stop, and shuffle. The
-  preview does not read a folder slideshow yet; Record and Go Live with
-  NVENC do.
+  duration per image, cut or fade, loop or stop, and shuffle, in the
+  preview and, with NVENC, in Record and Go Live.
 - The PC canvas has a rotation knob above a selected item (Shift turns
   in 15 degree steps), action-safe and title-safe areas that items snap
   to while shown, and menus by right click, Shift+F10 or the Menu key.
@@ -132,8 +227,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Settings > Destinations has a Stream section for each destination:
   canvas, codec, bitrate, frame rate and audio. Go Live streams at the
   lowest bitrate the destinations ask for, and a destination that asks
-  for another codec fails alone; the canvas, frame rate and audio
-  choices are kept but not applied yet.
+  for another codec fails alone; with NVENC each destination streams the
+  canvas it chooses, and the frame rate and audio choices are kept but
+  not applied yet.
 - Settings > Recording has a File splitting section, by minutes or by
   size, and Record splits its files there, each part with its recovery
   journal.
@@ -147,8 +243,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   gain in 1 dB steps, menus by right click or keyboard, and the view
   kept with the routing.
 - Each input strip has a monitoring button (Mon, Only or Mon+), with the
-  modes that would feed back disabled and the reason given. Nothing
-  plays the Monitor bus yet, so monitoring is not heard.
+  modes that would feed back disabled and the reason given.
 - The preview captures displays through Desktop Duplication, with the
   pointer drawn in, on systems without Windows Graphics Capture.
 - Audio tracks in MP4 and fragmented MP4 files also carry their name in
@@ -160,7 +255,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   file to format 2 when a destination has a stream profile. Earlier
   builds refuse these files as newer.
 - A WAV file set as a media file input in `audio-routing.json` plays
-  through the audio engine; no screen adds one yet.
+  through the audio engine.
 
 - The Production tab has a studio mode row above the preview: a switch,
   a choice of canvas (both, PC or Mobile), each canvas's Preview and
@@ -190,7 +285,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   cannot record; the audio inputs, the recorded tracks with their
   bitrate and the mix sent to streams; what the last check for
   unfinished recordings found and the 256 MiB reserve held while
-  recording. They have no controls yet.
+  recording.
 - Settings > Appearance > Display has a Preview quality choice: Full,
   Balanced or Low draws the preview at full, three-quarter or half size.
   The choice is kept in the preferences.
@@ -626,6 +721,17 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- The recordings library moves deleted recordings to the Windows Recycle
+  Bin with their recovery journal instead of removing them for good, and
+  refuses a delete Windows would make permanent; on macOS and Linux
+  Delete is disabled for now (ADR-0228, ADR-0241).
+- `preferences.json` moves to formats 16 to 23 (the window's place, the
+  adaptive policy, the Instant Delay settings and folder, the language
+  and the startup scan, background shortcuts, system notifications and
+  the output encoder settings), the scenes file to formats 9 to 11 (chat
+  widget, alert widget, media playlists and audio files) and
+  `audio-routing.json` to format 9 (FLAC and PCM tracks); studio mode is
+  kept in `studio.json`. Earlier builds refuse these files as newer.
 - With NVENC, Record and Go Live capture the active scene, composed on
   the GPU, instead of the primary display, once the active scene holds
   an item; without a scene they keep the display. A scene whose sources
@@ -704,10 +810,6 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   `parking_lot`, `crossbeam-channel`, `tokio`) until an ADR brings them
   back for real use.
 
-### Changed
-
-- N/A.
-
 ### Deprecated
 
 - N/A.
@@ -720,6 +822,13 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- At an interface scale other than 100 % the preview canvases are drawn
+  at the right size.
+- After a scene collection switch, the new collection's active scene
+  goes on air, and a drag or the source inspector of the old one ends.
+- A recording on a pipeline of its own that ended is stopped, and every
+  way a recording ends says why.
+- The focus goes back where it was when the notifications close.
 - A recording with NVENC whose write found the disk full kept the
   256 MiB reserve; like the software encoder's, it now gives the reserve
   back, finishes the file and stops.
@@ -808,5 +917,16 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Security
 
+- Plugins start only after the user allowed them in a permission
+  prompt, never in safe mode; on Windows each plugin process runs in a
+  job object with its memory limit and processor share, inherits only
+  its pipes and ends with Open Record (ADR-0269).
+- Crash logs remove keys, paths and quoted names before they are
+  written.
+- `docs/security/threat-model.md` and `docs/security/privacy.md` give
+  the threat model, the privacy model and data retention; malformed-input
+  tests cover the file, media, network and plugin readers
+  (`docs/security/fuzzing.md`), and `cargo run -p xtask --
+  check-secrets` fails on a tracked file that looks like a key or token.
 - Added a security policy (`SECURITY.md`) and clarified that Open Record is
   pre-alpha scaffolding with no shipping binaries.
