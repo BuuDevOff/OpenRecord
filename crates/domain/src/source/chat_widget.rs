@@ -242,7 +242,7 @@ impl ChatWidget {
 }
 
 /// Whether `id` is a catalog-style platform identifier.
-fn platform_id_is_valid(id: &PlatformId) -> bool {
+pub(super) fn platform_id_is_valid(id: &PlatformId) -> bool {
     let id = id.as_str();
     !id.is_empty()
         && id.len() <= MAX_CHAT_PLATFORM_ID_BYTES
