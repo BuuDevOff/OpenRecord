@@ -81,8 +81,18 @@ which stops the recording, the opposite of what the headroom promises.
   `FsVolumeSpace` and `FsEmergencyReserve` with the preferences' levels
   (`media::output_space_watch`), and gives it to the replay saver
   (`ReplaySaver::with_space_watch`), the library's remux
-  (`RemuxService::with_space_watch`) and the stem export
-  (`StemExportService::with_space_watch`). Building it reads nothing.
+  (`RemuxService::with_space_watch`), the stem export
+  (`StemExportService::with_space_watch`) and the automatic remux after
+  each recording (`recording::with_auto_remux`, which until now left no
+  headroom; it now keeps the stop level free as the library's remux
+  does). Building it reads nothing.
+- **The user is told of the Record control's low-space stop outside the
+  status line too.** The composition root hands the views a
+  `NotificationInbox` and gives the Record control's space watch a hook
+  (`SpaceWatchedRecorder::with_space_stop_hook`, through
+  `recording::watch_space`) that posts `BackgroundEvent::LowSpaceStop`
+  to it: the notification centre says it, and the system is told while
+  the window is away (ADR-0247).
 
 ## Options considered
 
@@ -128,7 +138,20 @@ which stops the recording, the opposite of what the headroom promises.
   export (the real exporter on a PCM Matroska file) under a watch that
   reads less than the stop level stops with `SpaceRanOut` and leaves no
   folder behind.
+- `openrecord-desktop`, the gap ADR-0084 left: a split recording on the
+  program (the launcher of the NVENC path, run with a rav1e test pattern,
+  never NVENC) under the app's `watch_space`, its parts every 400 ms, on
+  a volume that refuses writes while the reserve file exists once a
+  second part is written (`program_record_tests::split_space`). The
+  part's write gets the reserve back through the shared valve, the watch
+  stops the recording and calls its stop hook once, no reserve is left,
+  and every part reads back whole with a final journal record whose
+  length is the file's.
 
 Not verified: a real disk filling up under any of these outputs, and
 whether deleting the reserve frees its blocks at once there (ADR-0084,
-`TASK.md` 8.8).
+`TASK.md` 8.8); the automatic remux under its watch (its service is
+the one tested above, built by `with_auto_remux` with no test of its
+own); the notification on screen or as a Windows toast (the hook is
+shown to be called; `NotificationInbox` and its toasts are ADR-0247's
+tests).
