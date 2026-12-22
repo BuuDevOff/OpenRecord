@@ -23,6 +23,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_delay::TABLE,
     super::french_stats::TABLE,
     super::french_widgets::TABLE,
+    super::french_notices::TABLE,
 ];
 
 /// The keys spelled as in English of the areas with their own lists, beside
@@ -36,6 +37,7 @@ pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
     super::french_shell::SAME_AS_ENGLISH,
     super::french_stats::SAME_AS_ENGLISH,
     super::french_widgets::SAME_AS_ENGLISH,
+    super::french_notices::SAME_AS_ENGLISH,
 ];
 
 /// The keys whose French text is the English one: names and words French

@@ -617,6 +617,35 @@ keys! {
     NotifyStoppedOne = "notifications.stream.stopped_one",
     NotifyStoppedMany = "notifications.stream.stopped_many",
     NotifyStoppedBody = "notifications.stream.stopped_body",
+    /// What the system shows of a saved replay while the window is not in
+    /// front (ADR-0247); fixed text, as it can show on the lock screen.
+    SystemNoticeReplaySaved = "notifications.system.replay_saved",
+    /// Its body.
+    SystemNoticeReplaySavedBody = "notifications.system.replay_saved_body",
+    /// What the system shows of a finished remux.
+    SystemNoticeRemuxDone = "notifications.system.remux_done",
+    /// Its body.
+    SystemNoticeRemuxDoneBody = "notifications.system.remux_done_body",
+    /// What the system shows of a live channel that dropped.
+    SystemNoticeChannelDropped = "notifications.system.channel_dropped",
+    /// Its body.
+    SystemNoticeChannelDroppedBody = "notifications.system.channel_dropped_body",
+    /// What the system shows of a recording stopped for low disk space.
+    SystemNoticeLowSpace = "notifications.system.low_space",
+    /// Its body.
+    SystemNoticeLowSpaceBody = "notifications.system.low_space_body",
+    /// The General page's Notifications section header.
+    GeneralNotifications = "settings.general.notifications",
+    /// The switch of system notifications.
+    GeneralSystemNotices = "settings.general.system_notices",
+    /// Its accessible name.
+    GeneralSystemNoticesName = "settings.general.system_notices_name",
+    /// What it does.
+    GeneralSystemNoticesHelp = "settings.general.system_notices_help",
+    /// Why it does nothing in this copy.
+    GeneralSystemNoticesUnavailable = "settings.general.system_notices_unavailable",
+    /// The switch could not be saved: `{reason}`.
+    GeneralSystemNoticesNotSaved = "settings.general.system_notices_not_saved",
     RecordLabel = "production.record.label",
     RecordStopLabel = "production.record.stop_label",
     RecordStopName = "production.record.stop_name",

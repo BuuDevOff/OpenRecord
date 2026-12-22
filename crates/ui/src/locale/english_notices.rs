@@ -1,0 +1,57 @@
+//! The English table of system notifications (ADR-0247): what the system
+//! shows of a background event while the window is not in front, and the
+//! switch of the General page that turns them off.
+
+use super::Key;
+
+/// The keys of system notifications with their English text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    // What the system shows. Fixed text: no file, folder, channel or
+    // window is named, as it can show on the lock screen.
+    (Key::SystemNoticeReplaySaved, "Replay saved"),
+    (
+        Key::SystemNoticeReplaySavedBody,
+        "It is in the recordings folder.",
+    ),
+    (Key::SystemNoticeRemuxDone, "Recording converted"),
+    (
+        Key::SystemNoticeRemuxDoneBody,
+        "The converted copy is in the recordings library.",
+    ),
+    (Key::SystemNoticeChannelDropped, "A live channel dropped"),
+    (
+        Key::SystemNoticeChannelDroppedBody,
+        "Open Record is reconnecting it or stopped it. Its notification says why.",
+    ),
+    (
+        Key::SystemNoticeLowSpace,
+        "Recording stopped: the disk is nearly full",
+    ),
+    (
+        Key::SystemNoticeLowSpaceBody,
+        "Free some disk space before you record again.",
+    ),
+    // The General page.
+    (Key::GeneralNotifications, "Notifications"),
+    (Key::GeneralSystemNotices, "Show system notifications"),
+    (
+        Key::GeneralSystemNoticesName,
+        "Show system notifications while Open Record is not in front",
+    ),
+    (
+        Key::GeneralSystemNoticesHelp,
+        "While Open Record is not in front, the system tells you that a replay was saved, a \
+         recording was converted, a live channel dropped or a recording stopped for low disk \
+         space.",
+    ),
+    (
+        Key::GeneralSystemNoticesUnavailable,
+        "This copy cannot show system notifications: it was not installed with Open Record's \
+         setup, or notifications are off in the system's settings. They show in the window \
+         only.",
+    ),
+    (
+        Key::GeneralSystemNoticesNotSaved,
+        "Could not save the notification setting: {reason}",
+    ),
+];
