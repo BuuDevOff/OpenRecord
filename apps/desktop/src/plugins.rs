@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use openrecord_application::ports::plugin_host::PluginHostPort;
 use openrecord_application::services::plugin_catalog::{PluginCatalog, PluginEvents};
-use openrecord_application::services::safe_mode::safe_mode_asked;
+use openrecord_application::services::safe_mode::StartupMode;
 use openrecord_plugins::compatibility::HOST_API_VERSION;
 use openrecord_plugins::host::{HostConfig, PackageHost};
 use openrecord_plugins::runtime::PluginRuntime;
@@ -117,13 +117,14 @@ fn host_config(data_dir: std::path::PathBuf, trust: TrustStore) -> HostConfig {
     config
 }
 
-/// [`with_plugins`] on the per-user config directory, in safe mode when
-/// the `--safe-mode` argument asks for it.
-pub fn at_launch(services: UiServices) -> (UiServices, RunningPlugins) {
+/// [`with_plugins`] on the per-user config directory, starting none on
+/// a safe start (`--safe-mode`, or after starts that did not finish,
+/// ADR-0265).
+pub fn at_launch(services: UiServices, mode: StartupMode) -> (UiServices, RunningPlugins) {
     with_plugins(
         services,
         openrecord_storage::config_dir().as_deref(),
-        safe_mode_asked(std::env::args_os()),
+        !mode.loads_plugins(),
     )
 }
 

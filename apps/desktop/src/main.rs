@@ -299,7 +299,7 @@ fn main() {
     );
     services.recovery = recovery::start(recordings.current().as_deref(), outputs);
     services.recordings_folder = recordings as _;
-    let (mut services, _plugins) = plugins::at_launch(with_system_ports(services));
+    let (mut services, _plugins) = plugins::at_launch(with_system_ports(services), run.mode());
     let camera = fed_camera(&services, images, &media_clock);
     services.virtual_camera = Arc::clone(&camera);
     services.updates = update_services();
