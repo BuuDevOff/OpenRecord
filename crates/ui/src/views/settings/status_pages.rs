@@ -1,5 +1,8 @@
-//! The Output, Video, Audio and Recovery pages: what the ports report
-//! about this computer and this build, with no control yet (TASK.md 11.7).
+//! The Output, Video and Recovery pages, and the facts of the Audio page:
+//! what the ports report about this computer and this build (TASK.md
+//! 11.7). The Audio page's controls are in `audio_settings.rs`; the
+//! encoder, the canvas and the disk reserve have no port that saves them
+//! yet, so their pages show no control.
 //!
 //! Each page is a plain model built from a port's status, tested without
 //! a window: the recorder's setup sentence (what is captured, at what
@@ -11,13 +14,12 @@
 
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, AnyElement, Context, Div, SharedString};
+use gpui::{div, prelude::*, AnyElement, App, Context, Div, SharedString};
 use openrecord_application::ports::emergency_reserve::DEFAULT_RESERVE_BYTES;
 use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::ports::startup_recovery::RecoveryStatus;
 use openrecord_application::services::audio_routing::AudioRoutingService;
-use openrecord_domain::audio_routing::routes::{AudioCodecChoice, MixRef};
 use openrecord_domain::audio_routing::RoutingDocument;
 
 use super::page::{column, page_header};
@@ -108,7 +110,9 @@ fn listed(names: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     format!("{}.", names.join(", "))
 }
 
-/// What the routing `document` records, streams and captures.
+/// What the routing `document` captures and mixes besides the recorded
+/// tracks and the stream mix, which the Audio page sets
+/// (`audio_settings.rs`).
 fn routing_facts(document: &RoutingDocument) -> Vec<String> {
     let mut now = Vec::new();
     if document.inputs.is_empty() {
@@ -131,50 +135,6 @@ fn routing_facts(document: &RoutingDocument) -> Vec<String> {
             ));
         }
     }
-    let recorded: Vec<&str> = document
-        .routes
-        .recording
-        .iter()
-        .filter_map(|recorded| document.track(recorded.track))
-        .map(|track| track.name.as_str())
-        .collect();
-    if recorded.is_empty() {
-        now.push("No track is recorded.".to_owned());
-    } else {
-        now.push(format!("Recorded tracks: {}", listed(recorded)));
-        let encodings = &document.routes.recording;
-        let all_aac = encodings
-            .iter()
-            .all(|recorded| recorded.encoding.codec == AudioCodecChoice::AacLc);
-        let mut rates: Vec<u32> = encodings
-            .iter()
-            .map(|recorded| recorded.encoding.bitrate_kbps)
-            .collect();
-        rates.sort_unstable();
-        rates.dedup();
-        // Another codec is not named here until this page learns its name.
-        if !all_aac {
-            rates.clear();
-        }
-        match rates.as_slice() {
-            [rate] => now.push(format!("Each recorded track is AAC at {rate} kbit/s.")),
-            [low, .., high] => now.push(format!(
-                "Recorded tracks are AAC at {low} to {high} kbit/s."
-            )),
-            [] => {}
-        }
-    }
-    let streamed = match document.routes.streaming {
-        Some(MixRef::Bus(id)) => document.bus(id).map(|bus| format!("the {} bus", bus.name)),
-        Some(MixRef::Track(id)) => document
-            .track(id)
-            .map(|track| format!("the {} track", track.name)),
-        None => None,
-    };
-    now.push(match streamed {
-        Some(mix) => format!("Streams carry {mix}."),
-        None => "No mix is set for streams.".to_owned(),
-    });
     match document.routes.destination_mixes.len() {
         0 => {}
         1 => now.push("One channel has a mix of its own.".to_owned()),
@@ -195,7 +155,7 @@ pub(super) fn audio_page(routing: &AudioRouting<'_>) -> StatusPage {
     };
     StatusPage {
         now,
-        later: &["Devices, tracks, routing and monitoring."],
+        later: &["Input devices and the monitoring output."],
     }
 }
 
@@ -250,8 +210,22 @@ pub(super) struct AudioSummary {
     reading: bool,
 }
 
+impl AudioSummary {
+    /// The applied routing, once read.
+    pub(super) fn document(&self) -> Option<&RoutingDocument> {
+        self.document.as_ref()
+    }
+
+    /// Show `document`, read after an edit.
+    pub(super) fn replace(&mut self, document: RoutingDocument) {
+        self.document = Some(document);
+    }
+}
+
 /// The routing service, or why there is none.
-fn routing_service(services: Option<&UiServices>) -> Result<Arc<AudioRoutingService>, String> {
+pub(super) fn routing_service(
+    services: Option<&UiServices>,
+) -> Result<Arc<AudioRoutingService>, String> {
     let Some(services) = services else {
         return Err(NOT_WIRED.to_owned());
     };
@@ -263,7 +237,7 @@ fn routing_service(services: Option<&UiServices>) -> Result<Arc<AudioRoutingServ
 }
 
 /// A panel titled `title` listing `facts`, one per line.
-fn facts_panel(title: &'static str, facts: &[SharedString], palette: &Palette) -> Div {
+pub(super) fn facts_panel(title: &'static str, facts: &[SharedString], palette: &Palette) -> Div {
     let mut list = div().flex().flex_col().gap(px(spacing::S));
     for fact in facts {
         list = list.child(
@@ -303,82 +277,61 @@ impl SettingsView {
         })
         .detach();
     }
+}
 
-    /// The model of `category`'s page, if it is one of these pages.
-    fn status_page(
-        &mut self,
-        category: SettingsCategory,
-        cx: &mut Context<'_, Self>,
-    ) -> Option<StatusPage> {
-        let services = cx.try_global::<UiServices>().cloned();
-        let unwired = || RecorderStatus::Unavailable {
-            reason: NOT_WIRED.to_owned(),
-        };
-        let recorder = || {
-            services
-                .as_ref()
-                .map_or_else(unwired, |services| services.recorder.status())
-        };
-        let page = match category {
-            SettingsCategory::Output => {
-                let live = services.as_ref().map_or_else(
-                    || LiveStatus::Unavailable {
-                        reason: NOT_WIRED.to_owned(),
-                    },
-                    |services| services.live.status(),
-                );
-                output_page(&recorder(), &live)
-            }
-            SettingsCategory::Video => video_page(&recorder()),
-            SettingsCategory::Audio => {
-                let unavailable = routing_service(services.as_ref()).err();
-                if unavailable.is_none() && self.audio_summary.document.is_none() {
-                    self.read_audio_routing(cx);
-                }
-                let routing = match (unavailable, &self.audio_summary.document) {
-                    (Some(reason), _) => AudioRouting::Unavailable(reason),
-                    (None, Some(document)) => AudioRouting::Read(document),
-                    (None, None) => AudioRouting::Reading,
-                };
-                audio_page(&routing)
-            }
-            SettingsCategory::Recovery => {
-                let status = services.as_ref().map_or_else(
-                    || RecoveryStatus::Unavailable {
-                        reason: NOT_WIRED.to_owned(),
-                    },
-                    |services| services.recovery.status(),
-                );
-                recovery_page(&status)
-            }
-            _ => return None,
-        };
-        Some(page)
-    }
+/// The model of `category`'s page, if it is one of these pages.
+fn status_page(category: SettingsCategory, cx: &App) -> Option<StatusPage> {
+    let services = cx.try_global::<UiServices>();
+    let unwired = || RecorderStatus::Unavailable {
+        reason: NOT_WIRED.to_owned(),
+    };
+    let recorder = || services.map_or_else(unwired, |services| services.recorder.status());
+    let page = match category {
+        SettingsCategory::Output => {
+            let live = services.map_or_else(
+                || LiveStatus::Unavailable {
+                    reason: NOT_WIRED.to_owned(),
+                },
+                |services| services.live.status(),
+            );
+            output_page(&recorder(), &live)
+        }
+        SettingsCategory::Video => video_page(&recorder()),
+        SettingsCategory::Recovery => {
+            let status = services.map_or_else(
+                || RecoveryStatus::Unavailable {
+                    reason: NOT_WIRED.to_owned(),
+                },
+                |services| services.recovery.status(),
+            );
+            recovery_page(&status)
+        }
+        _ => return None,
+    };
+    Some(page)
+}
 
-    /// The page of `category`, if it is one of the Output, Video, Audio
-    /// and Recovery pages.
-    pub(super) fn render_status_page(
-        &mut self,
-        category: SettingsCategory,
-        palette: &Palette,
-        cx: &mut Context<'_, Self>,
-    ) -> Option<AnyElement> {
-        let page = self.status_page(category, cx)?;
-        let now: Vec<SharedString> = page.now.into_iter().map(SharedString::from).collect();
-        let later: Vec<SharedString> = page
-            .later
-            .iter()
-            .map(|line| SharedString::from(*line))
-            .collect();
-        Some(
-            column()
-                .child(page_header(category.label(), category.summary(), palette))
-                .child(facts_panel("In this build", &now, palette))
-                .child(facts_panel("Coming later", &later, palette))
-                .into_any_element(),
-        )
-    }
+/// The page of `category`, if it is one of the Output, Video and
+/// Recovery pages.
+pub(super) fn render_status_page(
+    category: SettingsCategory,
+    palette: &Palette,
+    cx: &App,
+) -> Option<AnyElement> {
+    let page = status_page(category, cx)?;
+    let now: Vec<SharedString> = page.now.into_iter().map(SharedString::from).collect();
+    let later: Vec<SharedString> = page
+        .later
+        .iter()
+        .map(|line| SharedString::from(*line))
+        .collect();
+    Some(
+        column()
+            .child(page_header(category.label(), category.summary(), palette))
+            .child(facts_panel("In this build", &now, palette))
+            .child(facts_panel("Coming later", &later, palette))
+            .into_any_element(),
+    )
 }
 
 #[cfg(test)]
@@ -391,7 +344,6 @@ mod tests {
     };
     use openrecord_domain::audio_routing::default_document;
     use openrecord_domain::audio_routing::model::{DeviceRef, InputKind};
-    use openrecord_domain::audio_routing::routes::TrackEncoding;
     use openrecord_domain::audio_routing::InputId;
 
     use super::*;
@@ -471,18 +423,12 @@ mod tests {
         let page = audio_page(&AudioRouting::Read(&default_document()));
         sentences(&page);
         assert_eq!(page.now[0], "Inputs: Desktop Audio.");
-        assert_eq!(
-            page.now[1],
-            "Recorded tracks: Track 1, Track 2, Track 3, Track 4, Track 5, Track 6."
-        );
-        assert_eq!(page.now[2], "Each recorded track is AAC at 160 kbit/s.");
-        assert_eq!(page.now[3], "Streams carry the Master bus.");
-        assert!(page.now[4].contains("mixer of the Production tab"));
-        assert_eq!(page.now.len(), 5);
+        assert!(page.now[1].contains("mixer of the Production tab"));
+        assert_eq!(page.now.len(), 2);
     }
 
     #[test]
-    fn the_audio_page_names_silent_inputs_mixed_rates_and_no_stream_mix() {
+    fn the_audio_page_names_silent_inputs_and_leaves_paths_out() {
         let mut document = default_document();
         // Copies of Desktop Audio, so the test does not depend on every
         // field of an input.
@@ -501,12 +447,6 @@ mod tests {
             executable: "game.exe".into(),
         };
         document.inputs.extend([microphone, game]);
-        document.routes.recording.truncate(2);
-        document.routes.recording[1].encoding = TrackEncoding {
-            bitrate_kbps: 320,
-            ..TrackEncoding::default()
-        };
-        document.routes.streaming = None;
         let page = audio_page(&AudioRouting::Read(&document));
         sentences(&page);
         assert_eq!(page.now[0], "Inputs: Desktop Audio, Microphone, Game.");
@@ -514,9 +454,6 @@ mod tests {
             page.now[1],
             "Silent until their kind of capture is built: Game."
         );
-        assert_eq!(page.now[2], "Recorded tracks: Track 1, Track 2.");
-        assert_eq!(page.now[3], "Recorded tracks are AAC at 160 to 320 kbit/s.");
-        assert_eq!(page.now[4], "No mix is set for streams.");
         assert!(!page.now.iter().any(|line| line.contains("game.exe")));
         assert!(!page.now.iter().any(|line| line.contains("endpoint")));
     }

@@ -15,15 +15,13 @@
 
 mod accounts;
 mod appearance;
+mod audio_settings;
 mod category;
 #[cfg(debug_assertions)]
 mod debug_start;
 mod destinations;
 mod hotkeys;
 mod info_pages;
-mod language;
-#[cfg(test)]
-mod language_tests;
 mod page;
 mod rail;
 mod recording;
@@ -74,6 +72,9 @@ pub struct SettingsView {
     camera: virtual_camera::CameraPage,
     /// The Audio page: the applied audio routing, once read.
     audio_summary: status_pages::AudioSummary,
+    /// The Audio page: the edit being applied and why the last one was
+    /// not.
+    audio_edits: audio_settings::AudioEdits,
     /// Focus handles of the page controls.
     focus: FocusPool,
     /// Where to move keyboard focus once the frame is drawn: state changes
@@ -105,6 +106,7 @@ impl SettingsView {
             space: recording_space::SpaceSection::default(),
             camera: virtual_camera::CameraPage::default(),
             audio_summary: status_pages::AudioSummary::default(),
+            audio_edits: audio_settings::AudioEdits::default(),
             focus: FocusPool::default(),
             pending_focus: None,
             visible_focus: None,
@@ -182,12 +184,13 @@ impl Render for SettingsView {
             SettingsCategory::Updates => self.render_updates(&palette, cx),
             SettingsCategory::Recording => self.render_recording(&palette, cx),
             SettingsCategory::VirtualCamera => self.render_virtual_camera(&palette, cx),
+            SettingsCategory::Audio => self.render_audio(&palette, cx),
             category @ (SettingsCategory::Output
             | SettingsCategory::Video
-            | SettingsCategory::Audio
-            | SettingsCategory::Recovery) => self
-                .render_status_page(category, &palette, cx)
-                .unwrap_or_else(|| div().into_any_element()),
+            | SettingsCategory::Recovery) => {
+                status_pages::render_status_page(category, &palette, cx)
+                    .unwrap_or_else(|| div().into_any_element())
+            }
             category => info_pages::render(
                 category,
                 info_pages::StorageNotes {
