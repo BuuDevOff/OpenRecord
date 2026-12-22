@@ -30,6 +30,10 @@
 //! scene, a stinger played over its stinger transitions; see
 //! [`program`].
 //!
+//! Given a [`RegionCapturePort`] ([`ProgramCanvas::with_region_capture`]),
+//! a display source with a region is captured through it, cropped to
+//! that region (ADR-0196); without one such a source is not drawn.
+//!
 //! Given a [`RenderMetrics`] ([`ProgramCanvas::with_render_metrics`]),
 //! the canvas records each frame's frame time, and, once per captured
 //! display or window frame, the time from its capture to the first
@@ -64,8 +68,8 @@ use tracing::{info, warn};
 use crate::errors::ApplicationError;
 use crate::ports::capture::{
     CaptureError, CaptureSourceId, CapturedVideoFrame, PermissionKind, PermissionState,
-    VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult, VideoCapturePort,
-    VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
+    RegionCapturePort, VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult,
+    VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 use crate::ports::compositor::{
     CanvasFormat, CompositorError, FrameConverter, Layer, LayerFilter, Rect, Scene, SceneComposer,
@@ -161,6 +165,9 @@ pub struct ProgramCanvas {
     /// Reconnect asked from the views (ADR-0197); without it a lost
     /// source stays lost until the scene stops and starts showing it.
     reconnects: Option<Arc<SourceReconnects>>,
+    /// Captures the region of a display source (ADR-0196); without it
+    /// such a source is not drawn.
+    regions: Option<Arc<dyn RegionCapturePort>>,
     /// The Program composed instead of the active scene.
     program: Option<FollowedProgram>,
     /// Where frame times and capture-to-output latencies go (ADR-0240).
@@ -201,6 +208,7 @@ impl ProgramCanvas {
             filterer: None,
             program: None,
             reconnects: None,
+            regions: None,
             metrics: Arc::new(NoRenderMetrics),
             shown: Arc::default(),
         }
@@ -244,6 +252,16 @@ impl ProgramCanvas {
     #[must_use]
     pub fn with_reconnects(mut self, reconnects: Arc<SourceReconnects>) -> Self {
         self.reconnects = Some(reconnects);
+        self
+    }
+
+    /// The same canvas, capturing a display source that has a region
+    /// through `regions`, which delivers only that part of the display
+    /// (ADR-0107, ADR-0196). It must list the same sources as the
+    /// canvas's capture port.
+    #[must_use]
+    pub fn with_region_capture(mut self, regions: Arc<dyn RegionCapturePort>) -> Self {
+        self.regions = Some(regions);
         self
     }
 
@@ -340,6 +358,7 @@ impl VideoCapturePort for ProgramCanvas {
             filterer: self.filterer.clone(),
             program: self.program.clone(),
             reconnects: self.reconnects.as_ref().map(|hub| Mutex::new(hub.cursor())),
+            regions: self.regions.clone(),
             metrics: Arc::clone(&self.metrics),
             composer,
             frames: frames_tx,
@@ -380,6 +399,7 @@ struct Runner {
     filterer: Option<Arc<dyn SceneFilterer>>,
     /// The Reconnect requests this canvas has seen.
     reconnects: Option<Mutex<ReconnectCursor>>,
+    regions: Option<Arc<dyn RegionCapturePort>>,
     program: Option<FollowedProgram>,
     metrics: Arc<dyn RenderMetrics>,
     composer: Box<dyn SceneComposer>,
@@ -463,6 +483,7 @@ impl Runner {
         .with_text(self.text.clone())
         .with_folders(self.folders.clone())
         .with_video_files(self.videos.clone())
+        .with_regions(self.regions.clone())
         // Slideshows and videos run on the clock that stamps the frames.
         .with_clock(Arc::clone(&self.clock));
         let mut masks = Masks::new(Arc::clone(&self.ports.images), self.filterer.is_some());

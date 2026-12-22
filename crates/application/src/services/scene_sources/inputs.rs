@@ -11,7 +11,11 @@
 //! capture it. A window whose saved key no longer names an open
 //! window is found again by its identity and title (ADR-0140). A text
 //! source is drawn once into a frame by the text rasterizer, on a thread
-//! of its own, when the inputs were given one (ADR-0139). A slideshow
+//! of its own, when the inputs were given one (ADR-0139). A display
+//! source with a region is captured through the region capture port,
+//! which delivers only that part of the display (ADR-0107, ADR-0196);
+//! without such a port it is not drawn, rather than showing the parts of
+//! the display the user left out. A slideshow
 //! shows its images in turn, timed by the inputs' clock (ADR-0165), and
 //! a video file plays the picture of the clock's time, read through the
 //! video file reader when the inputs were given one (ADR-0193). The
@@ -25,7 +29,7 @@ use crossbeam_channel::{Receiver, TryRecvError};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::SceneCollection;
-use openrecord_domain::source::{CaptureTarget, SourceKind, VideoFile};
+use openrecord_domain::source::{CaptureTarget, SourceKind, SourceRegion, VideoFile};
 use openrecord_media_core::{
     ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, Timestamp, VideoFrame,
 };
@@ -36,8 +40,9 @@ use self::video_file::{Resume, VideoPlayer};
 
 use super::layers::FrameInfo;
 use crate::ports::capture::{
-    open_with_consent, CaptureError, CaptureEvent, CaptureEventReceiver, VideoCaptureConfig,
-    VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession, VideoFrameReceiver,
+    open_with_consent, permission_for, CaptureError, CaptureEvent, CaptureEventReceiver,
+    CaptureRegion, PermissionState, RegionCapturePort, VideoCaptureConfig, VideoCaptureOpenResult,
+    VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor, VideoFrameReceiver,
     VideoFrameReceiverExt, VideoSourceKind,
 };
 use crate::ports::program::{ImageFolderReader, StillImageLoader, VideoFileReader};
@@ -110,6 +115,9 @@ enum State {
 struct Input {
     /// The settings the input was built from; new settings rebuild it.
     kind: SourceKind,
+    /// The part of the display it was built to capture; a new one
+    /// rebuilds it.
+    region: Option<SourceRegion>,
     state: State,
     frame: Option<VideoFrame>,
     /// Whether every pixel of `frame` has the same colour.
@@ -130,6 +138,9 @@ pub(crate) struct Inputs {
     folders: Option<Arc<dyn ImageFolderReader>>,
     /// Reads video files; without it they are reported as not drawn.
     videos: Option<Arc<dyn VideoFileReader>>,
+    /// Captures part of a display; without it a display source with a
+    /// region is reported as not drawn.
+    regions: Option<Arc<dyn RegionCapturePort>>,
     /// Where each video that does not restart goes on from when its
     /// scene is shown again.
     resume: HashMap<SourceId, Resume>,
@@ -147,6 +158,7 @@ impl Inputs {
             text: None,
             folders: None,
             videos: None,
+            regions: None,
             resume: HashMap::new(),
             clock: Arc::new(SystemMediaClock::new()),
             entries: HashMap::new(),
@@ -166,6 +178,15 @@ impl Inputs {
     #[must_use]
     pub(crate) fn with_video_files(mut self, videos: Option<Arc<dyn VideoFileReader>>) -> Self {
         self.videos = videos;
+        self
+    }
+
+    /// The same inputs, capturing the region of a display source through
+    /// `regions` (ADR-0107, ADR-0196). It must list the same sources as
+    /// the capture port.
+    #[must_use]
+    pub(crate) fn with_regions(mut self, regions: Option<Arc<dyn RegionCapturePort>>) -> Self {
+        self.regions = regions;
         self
     }
 
@@ -210,11 +231,10 @@ impl Inputs {
         let mut changed = false;
         let resume = &mut self.resume;
         self.entries.retain(|id, input| {
-            let kind = collection
+            let source = collection
                 .source(*id)
-                .map(|source| &source.kind)
-                .filter(|_| needed.contains(id));
-            if let Some(kind) = kind {
+                .filter(|source| needed.contains(id) && source.region == input.region);
+            if let Some(kind) = source.map(|source| &source.kind) {
                 if *kind == input.kind {
                     return true;
                 }
@@ -252,9 +272,11 @@ impl Inputs {
             };
             let opening = Opening {
                 source: *id,
+                region: source.region,
                 text: self.text.as_ref(),
                 folders: self.folders.as_ref(),
                 videos: self.videos.as_ref(),
+                regions: self.regions.as_ref(),
                 resume: self.resume.get(id),
                 now: self.clock.now(),
             };
@@ -339,9 +361,12 @@ impl Drop for Inputs {
 /// What an input opens with, besides its settings and the ports.
 struct Opening<'a> {
     source: SourceId,
+    /// The part of the display a display source keeps.
+    region: Option<SourceRegion>,
     text: Option<&'a Arc<dyn TextRasterizer>>,
     folders: Option<&'a Arc<dyn ImageFolderReader>>,
     videos: Option<&'a Arc<dyn VideoFileReader>>,
+    regions: Option<&'a Arc<dyn RegionCapturePort>>,
     /// Where a video that does not restart goes on from.
     resume: Option<&'a Resume>,
     /// The clock's time: a slideshow or a video starts here.
@@ -352,6 +377,7 @@ impl Input {
     fn open(kind: &SourceKind, ports: &InputPorts, opening: &Opening<'_>) -> Self {
         let mut input = Self {
             kind: kind.clone(),
+            region: opening.region,
             state: State::Ready,
             frame: None,
             uniform: false,
@@ -376,11 +402,21 @@ impl Input {
             SourceKind::Display {
                 target: Some(target),
                 cursor,
-            } => open_capture(ports, &DISPLAY, target, *cursor),
+            } => match (opening.region, opening.regions) {
+                (None, _) => open_capture(ports, &DISPLAY, target, *cursor, None),
+                (Some(region), Some(regions)) => {
+                    let crop = Crop {
+                        port: Arc::clone(regions),
+                        region: CaptureRegion::new(region.x, region.y, region.width, region.height),
+                    };
+                    open_capture(ports, &DISPLAY, target, *cursor, Some(crop))
+                }
+                (Some(_), None) => State::Problem(NO_REGIONS.into()),
+            },
             SourceKind::Window {
                 target: Some(target),
                 cursor,
-            } => open_capture(ports, &WINDOW, target, *cursor),
+            } => open_capture(ports, &WINDOW, target, *cursor, None),
             SourceKind::VideoDevice { .. } => {
                 State::Problem("Video devices are not available yet.".into())
             }
@@ -571,13 +607,28 @@ const WINDOW: CaptureKind = CaptureKind {
     lost: "The window was closed.",
 };
 
+/// Why a display source with a region is not drawn without a region
+/// capture port: the whole display would show what the user left out.
+const NO_REGIONS: &str = "This build cannot capture part of a display.";
+
+/// Why a display's region could not be captured: it does not fit the
+/// display, which may have become smaller.
+const REGION_OUTSIDE: &str = "The chosen part does not fit the display.";
+
+/// The part of a display to capture, and the port that crops to it.
+struct Crop {
+    port: Arc<dyn RegionCapturePort>,
+    region: CaptureRegion,
+}
+
 /// Open the capture of `target` on a helper thread, if this build has
-/// capture.
+/// capture: only the region of `crop` when given.
 fn open_capture(
     ports: &InputPorts,
     what: &'static CaptureKind,
     target: &CaptureTarget,
     cursor: bool,
+    crop: Option<Crop>,
 ) -> State {
     let Some(capture) = &ports.capture else {
         return State::Problem(ports.capture_unavailable.clone());
@@ -591,17 +642,19 @@ fn open_capture(
         event_queue_capacity: 8,
     };
     helper("openrecord-preview-capture", move || {
-        start_capture(capture.as_ref(), what, &target, config)
+        start_capture(capture.as_ref(), what, &target, config, crop.as_ref())
             .map(|opened| Opened::Capture(Box::new(Live::new(opened))))
     })
 }
 
-/// Find the display or window `target` names and start capturing it.
+/// Find the display or window `target` names and start capturing it, or
+/// only the region of `crop` of it.
 fn start_capture(
     capture: &dyn VideoCapturePort,
     what: &CaptureKind,
     target: &CaptureTarget,
     config: VideoCaptureConfig,
+    crop: Option<&Crop>,
 ) -> Result<VideoCaptureOpenResult, String> {
     let noun = what.noun;
     futures::executor::block_on(async {
@@ -619,22 +672,48 @@ fn start_capture(
                 .find(|source| source.kind == what.kind && source.id.as_str() == target.key)
         };
         let descriptor = found.ok_or_else(|| what.missing.to_owned())?;
-        let mut opened = open_with_consent(capture, &descriptor, config)
-            .await
-            .map_err(|error| {
-                if let CaptureError::PermissionDenied(_) = error {
-                    warn!(noun, "the system refuses the permission to capture");
-                    return what.refused.to_owned();
-                }
+        let opened = match crop {
+            None => open_with_consent(capture, &descriptor, config).await,
+            Some(crop) => open_region_with_consent(capture, crop, &descriptor, config).await,
+        };
+        let mut opened = opened.map_err(|error| match error {
+            CaptureError::PermissionDenied(_) => {
+                warn!(noun, "the system refuses the permission to capture");
+                what.refused.to_owned()
+            }
+            CaptureError::UnsupportedConfig(_) if crop.is_some() => {
+                warn!(%error, noun, "the region does not fit the source");
+                REGION_OUTSIDE.to_owned()
+            }
+            error => {
                 warn!(%error, noun, "the preview could not open a capture");
                 what.failed.to_owned()
-            })?;
+            }
+        })?;
         opened.session.start().map_err(|error| {
             warn!(%error, noun, "the preview could not start a capture");
             what.failed.to_owned()
         })?;
         Ok(opened)
     })
+}
+
+/// Open the region of `crop` of `source` once, unless the system refuses
+/// the permission it needs, as [`open_with_consent`] opens a whole
+/// source: the permission is read from the capture port, which knows the
+/// system's answer.
+async fn open_region_with_consent(
+    capture: &dyn VideoCapturePort,
+    crop: &Crop,
+    source: &VideoCaptureSourceDescriptor,
+    config: VideoCaptureConfig,
+) -> Result<VideoCaptureOpenResult, CaptureError> {
+    if let Some(kind) = permission_for(source.kind) {
+        if let Ok(PermissionState::Denied) = capture.permission_state(kind).await {
+            return Err(CaptureError::PermissionDenied(kind));
+        }
+    }
+    crop.port.open_region(source, config, crop.region).await
 }
 
 /// A uniform BGRA frame of `rgba` (`0xRRGGBBAA`, straight alpha).
@@ -674,6 +753,9 @@ mod video_file;
 #[cfg(test)]
 #[path = "inputs/consent_tests.rs"]
 mod consent_tests;
+#[cfg(test)]
+#[path = "inputs/region_tests.rs"]
+mod region_tests;
 #[cfg(test)]
 #[path = "inputs/slideshow_tests.rs"]
 mod slideshow_tests;

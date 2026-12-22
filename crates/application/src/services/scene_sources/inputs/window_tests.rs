@@ -131,7 +131,8 @@ fn a_window_reopened_under_a_new_handle_is_found_by_its_identity_and_title() {
         &capture,
         &WINDOW,
         &target(&saved, "Report - Editor"),
-        config()
+        config(),
+        None
     )
     .is_ok());
     assert_eq!(capture.opened(), [now]);
@@ -144,7 +145,7 @@ fn the_saved_key_wins_and_an_unlike_window_is_not_taken() {
         source(&editor_key("w:2:20"), VideoSourceKind::Window, "Report"),
         source(&saved, VideoSourceKind::Window, "Another title"),
     ]);
-    assert!(start_capture(&capture, &WINDOW, &target(&saved, "Report"), config()).is_ok());
+    assert!(start_capture(&capture, &WINDOW, &target(&saved, "Report"), config(), None).is_ok());
     assert_eq!(capture.opened(), std::slice::from_ref(&saved));
 
     // Two windows of the editor, neither like the saved title: none is
@@ -162,7 +163,7 @@ fn the_saved_key_wins_and_an_unlike_window_is_not_taken() {
         ),
     ]);
     assert_eq!(
-        start_capture(&capture, &WINDOW, &target(&saved, "Report"), config()).err(),
+        start_capture(&capture, &WINDOW, &target(&saved, "Report"), config(), None).err(),
         Some(WINDOW.missing.to_owned())
     );
     assert_eq!(capture.opened(), Vec::<String>::new());
@@ -178,7 +179,8 @@ fn a_display_is_still_found_by_its_key_alone() {
         &capture,
         &DISPLAY,
         &target("display:2", "Display 1"),
-        config()
+        config(),
+        None
     )
     .is_ok());
     assert_eq!(capture.opened(), ["display:2"]);
@@ -187,7 +189,8 @@ fn a_display_is_still_found_by_its_key_alone() {
             &capture,
             &DISPLAY,
             &target("display:3", "Display 2"),
-            config()
+            config(),
+            None
         )
         .err(),
         Some(DISPLAY.missing.to_owned())

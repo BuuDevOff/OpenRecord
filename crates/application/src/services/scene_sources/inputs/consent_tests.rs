@@ -131,8 +131,8 @@ fn target(key: &str) -> CaptureTarget {
 fn a_refused_screen_capture_opens_nothing_and_says_so() {
     let system = System::answering(Ok(PermissionState::Denied));
 
-    let display = start_capture(&system, &DISPLAY, &target("display-1"), config());
-    let window = start_capture(&system, &WINDOW, &target("window-1"), config());
+    let display = start_capture(&system, &DISPLAY, &target("display-1"), config(), None);
+    let window = start_capture(&system, &WINDOW, &target("window-1"), config(), None);
 
     assert_eq!(display.err().as_deref(), Some(DISPLAY.refused));
     assert_eq!(window.err().as_deref(), Some(WINDOW.refused));
@@ -152,8 +152,8 @@ fn a_granted_or_unanswered_permission_opens_the_source_once() {
         Err(()),
     ] {
         let system = System::answering(answer);
-        assert!(start_capture(&system, &DISPLAY, &target("display-1"), config()).is_ok());
-        assert!(start_capture(&system, &WINDOW, &target("window-1"), config()).is_ok());
+        assert!(start_capture(&system, &DISPLAY, &target("display-1"), config(), None).is_ok());
+        assert!(start_capture(&system, &WINDOW, &target("window-1"), config(), None).is_ok());
         assert_eq!(system.opened(), ["display-1", "window-1"], "{answer:?}");
     }
 }
