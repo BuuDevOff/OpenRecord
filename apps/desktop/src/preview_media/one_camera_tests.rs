@@ -256,7 +256,7 @@ fn a_preview_in_another_format_shows_the_programs_camera_and_never_takes_it() {
             "the program lost its camera"
         );
     }
-    assert!(canvas.shown().not_drawn.is_empty());
+    assert_eq!(canvas.shown().not_drawn, []);
     assert_eq!(*camera.opened.lock().unwrap(), [mode(1920, 1080)]);
 
     // The settings list its formats without opening it again.
