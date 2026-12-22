@@ -11,10 +11,11 @@ use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
     AudioEndpointId, AudioEndpointInfo, AudioFlow, AudioInputSink, AudioStreamHandle,
     EndpointDetails, EndpointSelector, EndpointState, PendingAudioRender, PendingAudioStream,
-    RenderFormat, ResolvedEndpoint, StreamFormat,
+    RenderFormat, ResolvedEndpoint, StreamFormat, StreamMode, StreamRequest,
 };
 use openrecord_application::ports::audio_engine::SourceKey;
 use openrecord_application::ports::audio_engine::{is_audio_file_endpoint, AudioFileSource};
+use openrecord_application::ports::capture::{AudioCaptureSourceDescriptor, CaptureSourceId};
 use openrecord_media_core::MediaClock;
 
 use crate::control::now_ns;
@@ -362,6 +363,37 @@ impl AudioDeviceBackend for AudioFileBackend {
             return self.open_file(capture);
         }
         self.devices.open_capture(capture)
+    }
+
+    /// A file opens as [`open_capture`](Self::open_capture) does: it has
+    /// no device period to ask for. Devices get the request.
+    fn open_stream(
+        &self,
+        endpoint: &AudioEndpointId,
+        mode: StreamMode,
+        request: StreamRequest,
+    ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+        if is_audio_file_endpoint(endpoint) {
+            return match mode {
+                StreamMode::Capture => self.open_file(endpoint),
+                StreamMode::Loopback => Err(AudioDeviceError::WrongFlow {
+                    expected: AudioFlow::Render,
+                    actual: AudioFlow::Capture,
+                }),
+            };
+        }
+        self.devices.open_stream(endpoint, mode, request)
+    }
+
+    fn application_sources(&self) -> Result<Vec<AudioCaptureSourceDescriptor>, AudioDeviceError> {
+        self.devices.application_sources()
+    }
+
+    fn open_application(
+        &self,
+        source: &CaptureSourceId,
+    ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+        self.devices.open_application(source)
     }
 
     fn open_render(
