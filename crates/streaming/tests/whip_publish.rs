@@ -499,6 +499,9 @@ fn the_service_connects_again_and_asks_the_encoder_for_keyframes() {
     let status = report.destinations[0];
     assert_eq!(status.status, LinkStatus::Stopped);
     assert_eq!(status.counters.reconnects, 1);
+    // The lost session was given back before the next offer.
+    let methods: Vec<String> = server.requests().into_iter().map(|r| r.method).collect();
+    assert_eq!(methods, ["POST", "DELETE", "POST", "DELETE"]);
     let second = &server.sessions()[1].frames;
     let first = of(second, Codec::H264)[0];
     // It starts where a decoder can.

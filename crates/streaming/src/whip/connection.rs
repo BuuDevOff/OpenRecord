@@ -609,6 +609,9 @@ impl PublishConnection for WhipConnection {
 impl Drop for WhipConnection {
     fn drop(&mut self) {
         self.hang_up();
+        // A session that was lost: a server that takes one publisher would
+        // refuse the next offer until it noticed on its own.
+        self.delete();
         debug!(server = %self.plan.endpoint, bytes = self.bytes, "whip closed");
     }
 }

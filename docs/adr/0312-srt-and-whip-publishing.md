@@ -103,8 +103,9 @@ that destination.
 ### WHIP
 
 - RFC 9725: the offer is posted with the token, redirections are followed
-  (never from HTTPS to HTTP), and the session is deleted at the end or
-  when the media server cannot be reached. The two requests go over the
+  (never from HTTPS to HTTP), and the session is deleted at the end, when
+  the media server cannot be reached, and when it is lost, before the next
+  offer. The two requests go over the
   crate's own TCP and TLS link, so an abort stops them at once and they
   trust what RTMPS trusts.
 - The offer names the profile and level of the stream, and lists this
