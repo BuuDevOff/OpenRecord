@@ -65,9 +65,11 @@ mod changes;
 mod effect_presets;
 mod heard;
 mod monitoring;
+mod plan_guard;
 mod sync_offset;
 
 pub use changes::{Changed, RoutingWatch};
+pub use plan_guard::PlanGuard;
 
 /// Undo steps kept.
 pub const MAX_HISTORY: usize = 100;
@@ -185,6 +187,8 @@ struct Inner {
     /// edits; any other change ends it.
     gesture: Option<(EditGesture, Gestured)>,
     engine: Option<Arc<dyn AudioEnginePort>>,
+    /// Runs on every plan before the engine gets it (`plan_guard.rs`).
+    guard: Option<Arc<dyn PlanGuard>>,
 }
 
 /// The audio routing of one profile.
@@ -230,6 +234,7 @@ impl AudioRoutingService {
                 redo: Vec::new(),
                 gesture: None,
                 engine: None,
+                guard: None,
             }),
             changes: Arc::default(),
         })
@@ -249,7 +254,7 @@ impl AudioRoutingService {
         let mut inner = self.lock();
         let valid = applied(&inner);
         engine.set_audio_files(audio_files(valid.document()));
-        engine.apply(build_plan(&valid))?;
+        engine.apply(guarded_plan(&inner, &valid))?;
         inner.engine = Some(engine);
         Ok(())
     }
@@ -285,7 +290,8 @@ impl AudioRoutingService {
         !self.lock().redo.is_empty()
     }
 
-    /// The engine plan of the applied routing.
+    /// The engine plan of the applied routing, before the plan guard
+    /// (`plan_guard.rs`) changes what the engine gets.
     pub fn plan(&self) -> MixPlan {
         build_plan(&applied(&self.lock()))
     }
@@ -876,9 +882,18 @@ fn send(inner: &Inner, valid: &ValidatedRouting) -> Result<(), AudioRoutingError
     if let Some(engine) = &inner.engine {
         // The files first: the plan's file sources resolve to them.
         engine.set_audio_files(audio_files(valid.document()));
-        engine.apply(build_plan(valid))?;
+        engine.apply(guarded_plan(inner, valid))?;
     }
     Ok(())
+}
+
+/// The plan of `valid`, through the plan guard when one is set.
+fn guarded_plan(inner: &Inner, valid: &ValidatedRouting) -> MixPlan {
+    let mut plan = build_plan(valid);
+    if let Some(guard) = &inner.guard {
+        guard.guard(valid.document(), &mut plan);
+    }
+    plan
 }
 
 fn push_bounded(stack: &mut Vec<RoutingCommand>, command: RoutingCommand) {
