@@ -10,7 +10,8 @@
 //!   tags against a real demuxer.
 //! - H.264 with two silent AAC tracks to a Twitch destination: the second
 //!   track as Enhanced RTMP multitrack audio (ADR-0181), against FFmpeg's
-//!   FLV demuxer from 7.1 on (older ones are skipped).
+//!   FLV demuxer. Only FFmpeg 9.1 was seen reading it, so older versions
+//!   are skipped.
 //!
 //! The ffmpeg tests need `ffmpeg` and `ffprobe`. They are mandatory when
 //! `OPENRECORD_REQUIRE_FFMPEG=1` (the Linux CI job), print a SKIPPED line
@@ -666,6 +667,9 @@ fn av1_published_to_ffmpeg_over_enhanced_rtmp_decodes_frame_for_frame() {
     assert_duration(&probe.report, 1.0);
 }
 
+/// The oldest ffmpeg seen reading Enhanced RTMP multitrack audio.
+const MULTITRACK_FFMPEG: (u32, u32) = (9, 1);
+
 /// The second track of the multitrack test: silent AAC-LC at 44.1 kHz,
 /// told apart from the first (48 kHz) by its sample rate.
 const SECOND_SAMPLE_RATE: u32 = 44_100;
@@ -715,12 +719,16 @@ fn two_aac_tracks_published_to_ffmpeg_as_multitrack_audio_decode_on_their_own() 
     if !ffmpeg::available(test) {
         return;
     }
-    // FFmpeg's FLV demuxer reads Enhanced RTMP multitrack audio from 7.1
-    // on (ADR-0181); an older one keeps the first track alone.
+    // FFmpeg 9.1's FLV demuxer was seen reading Enhanced RTMP
+    // multitrack audio (ADR-0181). Which release added it was not
+    // checked, so older ones are skipped rather than failed.
     match ffmpeg::version() {
-        Some(version) if version >= (7, 1) => {}
+        Some(version) if version >= MULTITRACK_FFMPEG => {}
         other => {
-            println!("SKIPPED {test}: ffmpeg {other:?} predates multitrack FLV (7.1)");
+            println!(
+                "SKIPPED {test}: ffmpeg {other:?} is older than {MULTITRACK_FFMPEG:?}, \
+                 the first version seen reading multitrack FLV audio"
+            );
             return;
         }
     }
