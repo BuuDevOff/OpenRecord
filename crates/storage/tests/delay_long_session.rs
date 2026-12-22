@@ -30,8 +30,11 @@
 //! - **no fault**: no gap, overrun, corrupt record or failed read in the
 //!   whole session, every payload read back whole after many wraps;
 //! - **no drift**: within a segment every delayed packet, video and
-//!   audio, leaves the same lag after its capture (exactly on the
-//!   simulated clock), and whenever the output is delayed its effective
+//!   audio, leaves the same lag after its capture, exactly on the
+//!   simulated clock. In real time a machine that wakes late sends one
+//!   packet late and the next on time, so the least lag of every ten
+//!   seconds of stream is compared with that of the segment's first ten;
+//!   the latest single packet is a figure of its own. Whenever the output is delayed its effective
 //!   delay lies between the target and one GOP more, in the first hour
 //!   as in the last;
 //! - **no memory growth**: the bytes this test's thread holds (a counting
@@ -286,6 +289,9 @@ impl Encoder {
 // The destination behind the leak guard: it checks and measures, and
 // keeps nothing per packet.
 
+/// The stream time whose least lag is one reading of the drift.
+const DRIFT_WINDOW: i64 = 10 * SECOND;
+
 #[derive(Debug, Default)]
 struct Probe {
     /// The protection in force: boundary and delay, in nanoseconds.
@@ -295,8 +301,16 @@ struct Probe {
     /// Lags (`now - capture`) of the current delayed segment.
     lag_min: i64,
     lag_max: i64,
-    /// The largest spread of lags within one delayed segment: the drift.
+    /// The largest spread of lags within one delayed segment: the packet
+    /// that left the latest.
     spread: i64,
+    /// The current window of the segment: the capture it began at, and
+    /// its least lag.
+    window: Option<(i64, i64)>,
+    /// The least lag of the segment's first window.
+    settled: Option<i64>,
+    /// The largest distance of a window's least lag from the first one's.
+    drift: i64,
     delayed: u64,
     replayed: u64,
     slate_steps: u64,
@@ -316,6 +330,24 @@ impl Probe {
         }
         self.lag_min = i64::MAX;
         self.lag_max = i64::MIN;
+        // A window the segment's end cut short may hold only late packets.
+        self.window = None;
+        self.settled = None;
+    }
+
+    /// Count the lag of a delayed packet in its window.
+    fn follow(&mut self, capture_ns: i64, lag: i64) {
+        match &mut self.window {
+            Some((from, least)) if capture_ns - *from < DRIFT_WINDOW => {
+                *least = (*least).min(lag);
+            }
+            window => {
+                if let Some((_, least)) = window.replace((capture_ns, lag)) {
+                    let settled = *self.settled.get_or_insert(least);
+                    self.drift = self.drift.max((least - settled).abs());
+                }
+            }
+        }
     }
 }
 
@@ -383,6 +415,7 @@ impl DelayLane<StorePacket> for Probe {
                 let lag = now_ns - capture_ns;
                 self.lag_min = self.lag_min.min(lag);
                 self.lag_max = self.lag_max.max(lag);
+                self.follow(capture_ns, lag);
             }
             Content::Replay => self.replayed += 1,
         }
@@ -501,8 +534,11 @@ struct Report {
     memory_max: i64,
     memory_last: i64,
     ring_memory: u64,
-    /// The largest spread of lags within one delayed segment.
+    /// The largest change of the least lag within one delayed segment.
     drift: Duration,
+    /// How much later than the others the latest packet of a delayed
+    /// segment left.
+    latest: Duration,
     /// Effective delay above the target while delayed: smallest and
     /// largest, over the first hour and the last.
     over_first: (Duration, Duration),
@@ -761,7 +797,8 @@ impl Session {
         report.replayed = probe.replayed;
         report.early = probe.early;
         report.damaged = probe.damaged;
-        report.drift = as_duration(probe.spread.max(last.spread));
+        report.drift = as_duration(probe.drift);
+        report.latest = as_duration(probe.spread.max(last.spread));
         report.wraps = ring.blocks_written / u64::from(report.ring_blocks);
         report.blocks_read = ring.blocks_read;
         report.ring_memory = ring.memory;
@@ -813,18 +850,39 @@ fn check(report: &Report, exact: bool) {
     assert!(report.skips > 0 && report.gradual > 0 && report.raises > 0);
     assert!(report.delayed_checks > 0);
     // Every delayed packet of a segment leaves the same lag after its
-    // capture: exactly on the simulated clock, within the sleeps' jitter
-    // in real time.
-    let drift_bound = if exact {
-        Duration::ZERO
+    // capture: exactly on the simulated clock. In real time the least lag
+    // stays put, and a single packet is as late as the machine woke.
+    let (drift, latest) = if exact {
+        (Duration::ZERO, Duration::ZERO)
     } else {
-        Duration::from_millis(500)
+        (Duration::from_millis(100), Duration::from_secs(2))
     };
-    assert!(report.drift <= drift_bound, "drift {:?}", report.drift);
+    assert!(report.drift <= drift, "drift {:?}", report.drift);
+    assert!(report.latest <= latest, "{:?} late", report.latest);
     // No growth after the first hour: what varies is a few buffers'
     // capacity, never per packet or per hour.
     let growth = report.memory_max - report.memory_first;
     assert!(growth <= 64 * 1024, "memory grew by {growth} bytes");
+}
+
+#[test]
+fn a_late_packet_is_no_drift_and_a_slow_slide_is() {
+    let minute_of = |lag: &dyn Fn(i64) -> i64| {
+        let mut probe = Probe::default();
+        probe.splice(Segment::Delayed);
+        for tick in 0..3_600 {
+            let capture = tick * SECOND / 60;
+            probe.follow(capture, lag(tick));
+        }
+        probe.drift
+    };
+    // One packet in fifty leaves 600 ms late.
+    let jitter = |tick: i64| 90 * SECOND + if tick % 50 == 0 { SECOND * 3 / 5 } else { 0 };
+    assert_eq!(minute_of(&jitter), 0);
+    // The lag slides by 1 ms a second: 40 ms from the first window to the
+    // last whole one.
+    let slide = |tick: i64| 90 * SECOND + tick * SECOND / 60_000;
+    assert_eq!(minute_of(&slide) / (SECOND / 1_000), 40);
 }
 
 #[test]
