@@ -274,6 +274,17 @@ fn a_channel_holding_the_reserved_identifier_blocks_the_relay_key() {
         Err(RelayError::IdentifierTaken)
     ));
     assert_eq!(stored_key(&rig).as_deref(), Some("relay-key"));
+    // Nor is the key deleted: it may be that channel's.
+    assert!(matches!(
+        rig.service
+            .set_relay("rtmp://127.0.0.1/live", true, StreamKeyChange::Remove),
+        Err(RelayError::IdentifierTaken)
+    ));
+    assert!(matches!(
+        rig.service.remove_relay(),
+        Err(RelayError::IdentifierTaken)
+    ));
+    assert_eq!(stored_key(&rig).as_deref(), Some("relay-key"));
     // The stream does not use a key a channel may share.
     let resolved = rig.service.resolve().unwrap().unwrap();
     assert!(matches!(resolved, Err(DestinationError::Storage(_))));

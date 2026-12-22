@@ -192,7 +192,7 @@ impl UploadService {
             other => other,
         };
         let _guard = self.lock();
-        if matches!(key, StreamKeyChange::Replace(_)) {
+        if !matches!(key, StreamKeyChange::Keep) {
             self.check_identifier()?;
         }
         let before = self.settings()?;
@@ -236,9 +236,12 @@ impl UploadService {
     ///
     /// # Errors
     ///
-    /// A storage failure; the key is deleted first.
+    /// [`RelayError::IdentifierTaken`] when a channel holds the key's
+    /// identifier (the key may be that channel's), or a storage failure;
+    /// the key is deleted first.
     pub fn remove_relay(&self) -> Result<(), RelayError> {
         let _guard = self.lock();
+        self.check_identifier()?;
         self.credentials
             .delete(RELAY_CREDENTIAL)
             .map_err(RelayError::Storage)?;
