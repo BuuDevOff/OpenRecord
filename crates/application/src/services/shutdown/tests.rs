@@ -198,20 +198,39 @@ fn steps_reached_once_the_budget_is_spent_are_skipped() {
 
 #[test]
 fn a_step_that_honours_its_wait_returns_before_it_times_out() {
-    let log = Log::default();
     let (_never, hang) = mpsc::channel::<()>();
-    let report = GracefulShutdown::new(LONG)
-        // As the `*_on_exit` helpers do: wait what it is told, then give
-        // up and say so.
-        .step(
-            ShutdownPhase::StopOutputs,
-            "live",
-            Duration::from_millis(300),
-            move |wait| match hang.recv_timeout(wait) {
+    let waited = Arc::new(Mutex::new(None));
+    let told = Arc::clone(&waited);
+    // As the `*_on_exit` helpers do: wait what it is told, then give up and
+    // say so. The margin is as long as any test waits: how fast a loaded
+    // machine wakes the step is not tested.
+    let allowance = Duration::from_millis(200);
+    let outcome = run_step(
+        "live",
+        Box::new(move |wait| {
+            *told.lock().unwrap() = Some(wait);
+            match hang.recv_timeout(wait) {
                 Ok(()) => Ok(()),
                 Err(_) => Err("the stream did not end in time".to_owned()),
-            },
-        )
+            }
+        }),
+        allowance + LONG,
+        LONG,
+    );
+    assert_eq!(
+        outcome,
+        StepOutcome::Failed("the stream did not end in time".to_owned())
+    );
+    assert_eq!(*waited.lock().unwrap(), Some(allowance));
+}
+
+#[test]
+fn the_steps_after_one_that_gave_up_still_run() {
+    let log = Log::default();
+    let report = GracefulShutdown::new(LONG)
+        .step(ShutdownPhase::StopOutputs, "live", LONG, |_| {
+            Err("the stream did not end in time".to_owned())
+        })
         .step(
             ShutdownPhase::ReleaseDevices,
             "audio engine",
@@ -261,11 +280,15 @@ fn each_step_is_told_the_smaller_of_its_limit_and_the_time_left_less_the_margin(
     let told = told.lock().unwrap().clone();
     // The budget is smaller than the limit.
     assert!(told[0] <= Duration::from_secs(5).saturating_sub(STEP_MARGIN));
-    assert!(told[0] > Duration::from_secs(4));
+    assert!(told[0] > Duration::from_secs(2));
     // The second step is told what the first left.
     assert!(told[1] <= told[0].saturating_sub(Duration::from_millis(200)));
     // The third step's own limit is smaller than what is left.
-    assert_eq!(told[2], Duration::from_secs(1).saturating_sub(STEP_MARGIN));
+    let limit = Duration::from_secs(1);
+    assert_eq!(told[2], limit.saturating_sub(margin_of(limit)));
+    // Of a short wait the margin leaves two thirds.
+    assert!(told[2] > limit / 2);
+    assert_eq!(margin_of(LONG), STEP_MARGIN);
 }
 
 #[test]

@@ -16,8 +16,8 @@
 //!
 //! Each step has a limit of its own, and the whole shutdown has one
 //! budget. A step runs on a thread of its own and is passed the smaller
-//! of its limit and the time left in the budget, less [`STEP_MARGIN`], as
-//! the longest it should wait; the service waits for it that smaller time
+//! of its limit and the time left in the budget, less a margin
+//! ([`STEP_MARGIN`]), as the longest it should wait; the service waits for it that smaller time
 //! at most. A step that does not return by then is reported
 //! [`StepOutcome::TimedOut`] and left running (a thread cannot be stopped
 //! from outside); a step that fails or panics is reported too. In every
@@ -34,9 +34,18 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 /// What is cut from the time a step is told it has, so that a step that
-/// waits its whole allowance still returns before the service stops
-/// waiting for it. A design choice, not a measured figure.
-pub const STEP_MARGIN: Duration = Duration::from_millis(100);
+/// waits its whole allowance still returns, and says why it gave up,
+/// before the service stops waiting for it and starts the next step beside
+/// it: a third of a wait shorter than three seconds. A machine that is
+/// shutting down may take well over a tenth of a second to run a thread
+/// that was woken; next to the app's limit of a minute, a second costs
+/// nothing. A design choice, not a measured figure.
+pub const STEP_MARGIN: Duration = Duration::from_secs(1);
+
+/// The margin cut from a wait of `wait`.
+fn margin_of(wait: Duration) -> Duration {
+    STEP_MARGIN.min(wait / 3)
+}
 
 /// When a step runs, in shutdown order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -185,7 +194,8 @@ impl GracefulShutdown {
             let outcome = if left.is_zero() {
                 StepOutcome::Skipped
             } else {
-                run_step(step.name, step.work, left.min(step.limit))
+                let wait = left.min(step.limit);
+                run_step(step.name, step.work, wait, margin_of(wait))
             };
             let waited = started.elapsed();
             match &outcome {
@@ -216,10 +226,11 @@ impl GracefulShutdown {
     }
 }
 
-/// Run `work` on a thread of its own, waiting `wait` at most.
-fn run_step(name: &'static str, work: StepWork, wait: Duration) -> StepOutcome {
+/// Run `work` on a thread of its own, waiting `wait` at most; it is told
+/// `margin` less.
+fn run_step(name: &'static str, work: StepWork, wait: Duration, margin: Duration) -> StepOutcome {
     let (done, outcome) = mpsc::sync_channel(1);
-    let allowance = wait.saturating_sub(STEP_MARGIN);
+    let allowance = wait.saturating_sub(margin);
     let spawned = std::thread::Builder::new()
         .name(format!("shutdown {name}"))
         .spawn(move || {

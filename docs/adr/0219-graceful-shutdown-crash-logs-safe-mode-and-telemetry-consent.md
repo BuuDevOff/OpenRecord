@@ -47,8 +47,10 @@ order: `StopOutputs` (streams, virtual camera, recordings), `FinishFiles`
 `ReleaseDevices` (audio engine, capture). Within a phase, steps run in
 the order they were added. Each step has a limit of its own, and the
 whole shutdown has one budget. Each step runs on a thread of its own and
-is passed the smaller of its limit and the time left, less a 100 ms
-margin, as the longest it should wait, which is what the existing
+is passed the smaller of its limit and the time left, less a margin (a
+second, or a third of a wait under three seconds; 100 ms before
+2026-12-22, which a loaded machine overran), as the longest it should
+wait, which is what the existing
 `*_on_exit(…, wait)` helpers take. The service waits for it that
 smaller time at most. A step that fails, panics or does not return in
 time is reported (`Failed`, `Panicked`, `TimedOut`) and the next steps
@@ -114,7 +116,7 @@ nothing.
 `unfinished-starts <n>`, replaced through a temporary file and a rename.
 
 The thresholds (two unfinished starts, 30 s to settle, ten logs, 64 KiB,
-the 100 ms margin) are design choices, not measured figures.
+the margin of a step) are design choices, not measured figures.
 
 ### Telemetry consent
 
