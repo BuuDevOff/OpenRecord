@@ -1,5 +1,6 @@
 //! The program canvas the app records and streams draws the sources the
-//! preview draws: a text source with the system fonts (ADR-0139), a
+//! preview draws once [`with_scene_inputs`] gave it the app's inputs
+//! (ADR-0332): a text source with the system fonts (ADR-0139), a
 //! slideshow of a folder (ADR-0165) and a video file (ADR-0193). Composed
 //! on the CPU reference at a small size, with no capture, GPU or encoder.
 
@@ -19,7 +20,7 @@ use openrecord_compositor::CpuSceneCompositor;
 use openrecord_domain::source::{Slides, Slideshow, SourceKind, SourceKindTag, VideoFile};
 use openrecord_media_core::{ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock};
 
-use super::scene_canvas;
+use super::{scene_canvas, with_scene_inputs, DisplayBackend, SceneSource};
 
 const CANVAS: CanvasFormat = CanvasFormat {
     width: 320,
@@ -96,6 +97,18 @@ const CONFIG: CanvasConfig = CanvasConfig {
     background: [0, 0, 0],
 };
 
+/// The canvas the app makes of `scenes`, on the CPU.
+fn app_canvas(scenes: Arc<SceneService>, clock: &Arc<dyn MediaClock>) -> ProgramCanvas {
+    let scene = SceneSource {
+        scenes: Arc::clone(&scenes),
+        images: Arc::new(ImageFileLoader::new()),
+        reconnects: None,
+        widgets: None,
+    };
+    let canvas = scene_canvas(scenes, None, ports(), CONFIG, Arc::clone(clock));
+    with_scene_inputs(canvas, &scene, DisplayBackend::of_system(), clock, None)
+}
+
 /// What `canvas` shows once its first frame is sent: the sources still
 /// opening are said not drawn from then on.
 fn shown_after_first_frame(canvas: &ProgramCanvas) -> CanvasShown {
@@ -134,13 +147,7 @@ fn the_program_canvas_draws_text_and_a_slideshow_folder() {
     std::fs::write(scratch.0.join("slide 2.bmp"), bmp(0, 255, 0)).unwrap();
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
 
-    let canvas = scene_canvas(
-        scenes_with_text_and_slideshow(&scratch.0),
-        None,
-        ports(),
-        CONFIG,
-        Arc::clone(&clock),
-    );
+    let canvas = app_canvas(scenes_with_text_and_slideshow(&scratch.0), &clock);
     let shown = shown_after_first_frame(&canvas);
     assert_eq!(shown.not_drawn, Vec::new(), "every source is drawn");
     assert_eq!(shown.layers, 2, "{shown:?}");
@@ -206,7 +213,7 @@ fn the_program_canvas_opens_video_files_with_the_system_reader() {
     };
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
 
-    let canvas = scene_canvas(scenes(), None, ports(), CONFIG, Arc::clone(&clock));
+    let canvas = app_canvas(scenes(), &clock);
     assert_eq!(reason_given(&canvas), "The video file is missing.");
 
     // Without the app's reader the canvas cannot play it at all.

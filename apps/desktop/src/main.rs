@@ -124,6 +124,7 @@ mod recording;
 mod recovery;
 mod saves;
 mod scene_audio;
+mod scene_inputs;
 mod settings_backup;
 mod sound;
 mod stats;
@@ -165,9 +166,7 @@ use openrecord_application::services::studio::stingers::StudioStingers;
 use openrecord_application::services::studio::StudioService;
 use openrecord_application::services::updates::{checks_for_updates, UpdateCheck, UpdatePlatform};
 use openrecord_capture::{ImageFileLoader, ImageSequenceLoader};
-use openrecord_compositor::{
-    CpuPreviewRenderer, CpuSceneFilterer, FolderStingerLoader, SystemFontText,
-};
+use openrecord_compositor::{CpuPreviewRenderer, CpuSceneFilterer, FolderStingerLoader};
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_domain::version::Version;
 use openrecord_media_core::{MediaClock, SystemMediaClock};
@@ -1219,10 +1218,9 @@ fn with_video_devices(services: UiServices) -> UiServices {
 }
 
 /// The preview of the active scene of `scenes`, drawn through `ports`,
-/// with text sources drawn with the system fonts (ADR-0139), each layer
-/// passed through its filter chain on the CPU first (ADR-0127), and the
-/// video files, slideshow folders, display regions and Reconnect of
-/// `media`.
+/// each layer passed through its filter chain on the CPU first
+/// (ADR-0127), and its sources drawn with the inputs every canvas of the
+/// app has, those of `media` (ADR-0332).
 fn program_preview(
     scenes: Arc<SceneService>,
     ports: PreviewPorts,
@@ -1230,7 +1228,6 @@ fn program_preview(
 ) -> ProgramPreviewService {
     media.apply(
         ProgramPreviewService::new(scenes, ports, PreviewConfig::DEFAULT)
-            .with_text(Arc::new(SystemFontText::new()))
             .with_filters(Arc::new(CpuSceneFilterer::new())),
     )
 }

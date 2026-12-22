@@ -10,7 +10,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 use openrecord_application::services::program_canvas::ProgramCanvas;
 use openrecord_application::services::video_devices::VideoDeviceFeeds;
 
@@ -18,6 +18,10 @@ use openrecord_application::services::video_devices::VideoDeviceFeeds;
 /// camera capture.
 pub(crate) fn video_device_feeds() -> Option<Arc<VideoDeviceFeeds>> {
     static FEEDS: OnceLock<Option<Arc<VideoDeviceFeeds>>> = OnceLock::new();
+    #[cfg(all(test, windows))]
+    if let Some(feeds) = crate::scene_inputs::stand_ins::devices() {
+        return Some(feeds);
+    }
     FEEDS
         .get_or_init(|| {
             // No camera capture outside Windows yet: video device sources
@@ -31,18 +35,14 @@ pub(crate) fn video_device_feeds() -> Option<Arc<VideoDeviceFeeds>> {
         .clone()
 }
 
-/// `canvas` drawing cameras and capture cards from `feeds`, when this
-/// build has them: the program recorded, streamed and sent to the virtual
-/// camera reads the sessions the previews read.
-#[cfg(windows)]
+/// `canvas` drawing cameras and capture cards from `feeds` instead of the
+/// app's, through the inputs every canvas of the app is given.
+#[cfg(all(test, windows))]
 pub(crate) fn on_canvas(
     canvas: ProgramCanvas,
     feeds: Option<Arc<VideoDeviceFeeds>>,
 ) -> ProgramCanvas {
-    match feeds {
-        Some(feeds) => canvas.with_video_devices(feeds),
-        None => canvas,
-    }
+    crate::scene_inputs::SceneInputs::of_system(None, feeds, None, None).apply(canvas)
 }
 
 /// Cameras and capture cards through Media Foundation: listed by their

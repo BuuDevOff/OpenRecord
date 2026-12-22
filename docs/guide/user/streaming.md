@@ -105,9 +105,9 @@ program as a webcam (Windows 11).
   under, and removes the component (**Remove the camera component**,
   after a question).
 - While another application watches the camera, it is fed with the
-  studio Program, or the active scene outside studio mode. See
-  [Scenes and sources](scenes-and-sources.md#adding-a-source) for the
-  kinds of source it does not draw yet.
+  studio Program, or the active scene outside studio mode, with the same
+  kinds of source as Record and Go Live
+  ([Scenes and sources](scenes-and-sources.md#adding-a-source)).
 
 The install has run on the owner's machine; the camera has not yet been
 seen in another application.

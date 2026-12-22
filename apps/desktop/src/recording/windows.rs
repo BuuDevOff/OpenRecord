@@ -40,11 +40,9 @@ use openrecord_application::services::program_output::{
 use openrecord_application::services::recording::RecordingError;
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::source_status::SourceReconnects;
-use openrecord_capture::video_file::MediaFoundationVideoFiles;
 use openrecord_capture::windows::duplication::DxgiDuplicationPort;
 use openrecord_capture::windows::WindowsCapturePort;
-use openrecord_capture::ImageFolderLister;
-use openrecord_compositor::{CpuConverter, D3d11Compositor, SystemFontText};
+use openrecord_compositor::{CpuConverter, D3d11Compositor};
 use openrecord_domain::canvas::{CanvasSet, CanvasSettings, ConfiguredCanvas};
 use openrecord_encoding::Rav1eBackend;
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
@@ -53,6 +51,8 @@ use openrecord_nvenc::NvencBackend;
 use tracing::{info, warn};
 
 pub mod camera;
+#[cfg(test)]
+mod camera_steady_tests;
 pub mod canvases;
 #[cfg(test)]
 mod capability_plan_tests;
@@ -82,6 +82,8 @@ mod scene_shape_tests;
 mod software_scene;
 #[cfg(test)]
 pub(super) mod software_scene_tests;
+#[cfg(test)]
+mod source_parity_tests;
 mod stream_encode;
 #[cfg(test)]
 mod stream_encode_tests;
@@ -103,6 +105,7 @@ use super::plan::{
     NO_CANVAS, NO_DISPLAY,
 };
 use crate::preview_media::devices;
+use crate::scene_inputs::SceneInputs;
 use crate::sound::{AppAudio, NoSound};
 use crate::widgets::Widgets;
 use prepared::{PreparedSlot, SceneDevice};
@@ -409,10 +412,12 @@ pub struct SceneSource {
     pub widgets: Option<Widgets>,
 }
 
-/// `canvas` capturing the region of a display source through `display`'s
-/// region port on `device` (ADR-0196), drawing cameras and capture cards
-/// from the app's shared sessions (ADR-0271), and opening again the
-/// sources asked for through the reconnects of `scene` (ADR-0197).
+/// `canvas` drawing every kind of source as the previews do, through the
+/// one [`SceneInputs`] of the app (ADR-0332): the region of a display
+/// source captured by `display`'s region port on `device` (ADR-0196),
+/// and the sources asked for through the reconnects of `scene` opened
+/// again (ADR-0197). Every canvas recorded, streamed or fed to the
+/// virtual camera passes here.
 fn with_scene_inputs(
     canvas: ProgramCanvas,
     scene: &SceneSource,
@@ -420,16 +425,13 @@ fn with_scene_inputs(
     clock: &Arc<dyn MediaClock>,
     device: Option<&Arc<D3d11Device>>,
 ) -> ProgramCanvas {
-    let canvas = match &scene.widgets {
-        Some(widgets) => widgets.on_canvas(canvas),
-        None => canvas,
-    };
-    let canvas = canvas.with_region_capture(display.region_port(clock, device));
-    let canvas = devices::on_canvas(canvas, devices::video_device_feeds());
-    match &scene.reconnects {
-        Some(reconnects) => canvas.with_reconnects(Arc::clone(reconnects)),
-        None => canvas,
-    }
+    SceneInputs::of_system(
+        Some(display.region_port(clock, device)),
+        devices::video_device_feeds(),
+        scene.reconnects.clone(),
+        scene.widgets.clone(),
+    )
+    .apply(canvas)
 }
 
 /// The program canvas on the NVENC device of `prepared`: the active scene
@@ -637,9 +639,7 @@ fn fps_text(rate: FrameRate) -> String {
 }
 
 /// The program canvas composing the active scene of `scenes` with
-/// `ports`, as the preview draws it: text sources with the system fonts
-/// (ADR-0139), slideshow folders listed from the disk (ADR-0165) and
-/// video files read through Media Foundation (ADR-0193). With
+/// `ports`; [`with_scene_inputs`] gives it what draws the sources. With
 /// `program`, the Program of that studio canvas instead, its stinger
 /// played over its stinger transitions (ADR-0141).
 fn scene_canvas(
@@ -649,10 +649,7 @@ fn scene_canvas(
     config: CanvasConfig,
     clock: Arc<dyn MediaClock>,
 ) -> ProgramCanvas {
-    let canvas = ProgramCanvas::new(scenes, ports, config, clock)
-        .with_text(Arc::new(SystemFontText::new()))
-        .with_image_folders(Arc::new(ImageFolderLister::new()))
-        .with_video_files(Arc::new(MediaFoundationVideoFiles::new()));
+    let canvas = ProgramCanvas::new(scenes, ports, config, clock);
     match program {
         Some(program) => canvas.with_program(program.clone()),
         None => canvas,

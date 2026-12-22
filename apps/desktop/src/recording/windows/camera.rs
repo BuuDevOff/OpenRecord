@@ -83,8 +83,9 @@ pub(super) fn camera_canvas(
 }
 
 /// The camera's canvas for a picture of `format`, on the adapter
-/// `preference` picks.
-fn format_canvas(
+/// `preference` picks. Its sources are drawn with the inputs every canvas
+/// of the app has ([`with_scene_inputs`], ADR-0332).
+pub(super) fn format_canvas(
     preference: AdapterPreference,
     scene: &SceneSource,
     clock: &Arc<dyn MediaClock>,

@@ -1,5 +1,7 @@
 //! What the previews of Production play besides captures and images, as
-//! the recorded program does: video files read through Media Foundation
+//! the recorded program does and through the same
+//! [`SceneInputs`](crate::scene_inputs) (ADR-0332): text drawn with the
+//! system fonts (ADR-0139), video files read through Media Foundation
 //! (ADR-0193), slideshow folders listed from the disk (ADR-0165), the
 //! region of a display source captured through the same backend as the
 //! display (ADR-0196), Reconnect on a lost source (ADR-0197), and cameras
@@ -17,8 +19,9 @@ use openrecord_application::ports::capture::RegionCapturePort;
 use openrecord_application::services::program_preview::ProgramPreviewService;
 use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_application::services::video_devices::VideoDeviceFeeds;
-use openrecord_capture::ImageFolderLister;
 use openrecord_media_core::MediaClock;
+
+use crate::scene_inputs::SceneInputs;
 
 use crate::widgets::Widgets;
 
@@ -64,25 +67,17 @@ impl PreviewMedia {
         self
     }
 
-    /// `preview` playing video files and slideshow folders, capturing
-    /// display regions, showing cameras and capture cards, and reopening
-    /// the sources asked for.
+    /// `preview` drawing text, playing video files and slideshow folders,
+    /// capturing display regions, showing cameras and capture cards, and
+    /// reopening the sources asked for.
     pub(crate) fn apply(&self, preview: ProgramPreviewService) -> ProgramPreviewService {
-        let preview = match &self.widgets {
-            Some(widgets) => widgets.on_preview(preview),
-            None => preview,
-        };
-        let preview = with_video_files(preview)
-            .with_image_folders(Arc::new(ImageFolderLister::new()))
-            .with_reconnects(Arc::clone(&self.reconnects));
-        let preview = match &self.devices {
-            Some(feeds) => preview.with_video_devices(Arc::clone(feeds)),
-            None => preview,
-        };
-        match &self.regions {
-            Some(regions) => preview.with_region_capture(Arc::clone(regions)),
-            None => preview,
-        }
+        SceneInputs::of_system(
+            self.regions.clone(),
+            self.devices.clone(),
+            Some(Arc::clone(&self.reconnects)),
+            self.widgets.clone(),
+        )
+        .apply(preview)
     }
 }
 
@@ -99,20 +94,6 @@ fn region_capture(clock: &Arc<dyn MediaClock>) -> Arc<dyn RegionCapturePort> {
     } else {
         Arc::new(DxgiDuplicationPort::new(Arc::clone(clock)))
     }
-}
-
-/// `preview` playing video files through Media Foundation.
-#[cfg(windows)]
-fn with_video_files(preview: ProgramPreviewService) -> ProgramPreviewService {
-    preview.with_video_files(Arc::new(
-        openrecord_capture::video_file::MediaFoundationVideoFiles::new(),
-    ))
-}
-
-/// No video file reader outside Windows yet: the preview says so.
-#[cfg(not(windows))]
-fn with_video_files(preview: ProgramPreviewService) -> ProgramPreviewService {
-    preview
 }
 
 #[cfg(test)]
