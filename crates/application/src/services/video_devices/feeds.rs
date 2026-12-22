@@ -283,7 +283,7 @@ impl VideoDeviceFeeds {
             last_error: None,
             first_failures: 0,
             pictured: false,
-            silent: false,
+            silent: None,
             heard: Instant::now(),
             silence: self.silence,
             poll_interval: self.poll_interval,
@@ -360,9 +360,9 @@ struct Runner {
     first_failures: u32,
     /// Whether the running stream delivered a frame.
     pictured: bool,
-    /// Whether the device was last closed for sending no picture, and has
-    /// sent none since.
-    silent: bool,
+    /// The problem to show when the device was last closed for sending no
+    /// picture, and has sent none since.
+    silent: Option<DeviceProblem>,
     /// When the running stream last delivered a frame, or was opened.
     heard: Instant,
     /// How long a running stream may deliver nothing.
@@ -507,7 +507,7 @@ impl Runner {
                     self.pictured = true;
                     self.link.on_session_stable();
                 }
-                self.silent = false;
+                self.silent = None;
                 self.heard = Instant::now();
                 self.publish(Some(frame), None);
             }
@@ -542,7 +542,7 @@ impl Runner {
     /// cut comes back with it, however long it takes.
     fn fall_silent(&mut self) {
         warn!("a video device sends no picture; it is opened again");
-        self.silent = true;
+        self.silent = Some(DeviceProblem::Stopped);
         self.last_error = Some(VideoDeviceError::Backend {
             backend: self.capture.backend_id(),
             message: "the device sends no picture".to_owned(),
@@ -712,9 +712,7 @@ impl Runner {
                 }
                 error => error,
             },
-            LinkState::Opening { .. } | LinkState::Active { .. } => {
-                self.silent.then_some(DeviceProblem::Stopped)
-            }
+            LinkState::Opening { .. } | LinkState::Active { .. } => self.silent,
             LinkState::Lost { .. } => Some(match error {
                 Some(DeviceProblem::Busy) => DeviceProblem::Busy,
                 Some(DeviceProblem::NotConnected) => DeviceProblem::NotConnected,

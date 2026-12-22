@@ -103,7 +103,7 @@ fn budgets() -> Value {
 fn every_budget_names_a_figure_and_one_limit() {
     let budgets = budgets();
     let list = budgets["budgets"].as_array().unwrap();
-    assert!(!list.is_empty());
+    assert_ne!(list.len(), 0);
     for budget in list {
         assert!(
             budget["figure"].is_string() && budget["why"].is_string(),

@@ -54,13 +54,10 @@ use openrecord_application::ports::settings_archive::{
 pub use apply::{apply_pending, AppliedSettings, PendingSettingsError, SecretsOf};
 
 use self::check::check_kind;
-use self::entries::{
-    gather, is_companion, kind_of, present, read_capped, Entry, MAX_FILE_BYTES,
-};
+use self::entries::{gather, is_companion, kind_of, present, read_capped, Entry, MAX_FILE_BYTES};
 use self::format::{
     decode_archive, decode_pending, encode_archive, encode_pending, version_of, Pending,
-    PendingProblem,
-    MAX_ARCHIVE_BYTES, MAX_PENDING_BYTES,
+    PendingProblem, MAX_ARCHIVE_BYTES, MAX_PENDING_BYTES,
 };
 use crate::atomic::{create_private_dir_all, write_atomic};
 use crate::paths::DESTINATIONS_FILE;

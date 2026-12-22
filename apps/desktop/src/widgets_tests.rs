@@ -50,5 +50,5 @@ fn every_canvas_of_the_app_holds_the_chat_and_the_alerts_of_the_views() {
     assert_eq!(holders(&services), alone, "let go with the camera");
 
     // A widget joins no chat by itself.
-    assert!(services.chat.channels().is_empty());
+    assert_eq!(services.chat.channels(), []);
 }
