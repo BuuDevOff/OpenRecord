@@ -17,6 +17,7 @@ use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::naming::FileNameTemplate;
 use openrecord_domain::source::CaptureTarget;
+use openrecord_domain::stream::metadata::StreamMetadata;
 use openrecord_domain::stream::profile::DestinationProfile;
 use openrecord_domain::stream::Destination;
 use openrecord_media_core::VideoFrame;
@@ -58,11 +59,12 @@ fn poisoned() -> ApplicationError {
 }
 
 /// Destinations kept in memory, in insertion order, with their stream
-/// profiles.
+/// profiles, titles and categories.
 #[derive(Debug, Default)]
 pub struct InMemoryDestinationRepository {
     destinations: Mutex<Vec<Destination>>,
     profiles: Mutex<Vec<(DestinationId, DestinationProfile)>>,
+    metadata: Mutex<Vec<(DestinationId, StreamMetadata)>>,
 }
 
 impl InMemoryDestinationRepository {
@@ -72,6 +74,7 @@ impl InMemoryDestinationRepository {
         Self {
             destinations: Mutex::new(destinations),
             profiles: Mutex::default(),
+            metadata: Mutex::default(),
         }
     }
 }
@@ -93,6 +96,10 @@ impl DestinationRepository for InMemoryDestinationRepository {
     fn remove(&self, id: DestinationId) -> Result<(), ApplicationError> {
         let mut destinations = self.destinations.lock().map_err(|_| poisoned())?;
         self.profiles
+            .lock()
+            .map_err(|_| poisoned())?
+            .retain(|(owner, _)| *owner != id);
+        self.metadata
             .lock()
             .map_err(|_| poisoned())?
             .retain(|(owner, _)| *owner != id);
@@ -125,6 +132,35 @@ impl DestinationRepository for InMemoryDestinationRepository {
         profiles.retain(|(owner, _)| *owner != id);
         if let Some(profile) = profile {
             profiles.push((id, profile));
+        }
+        Ok(())
+    }
+
+    fn metadata(&self, id: DestinationId) -> Result<Option<StreamMetadata>, ApplicationError> {
+        Ok(self
+            .metadata
+            .lock()
+            .map_err(|_| poisoned())?
+            .iter()
+            .find(|(owner, _)| *owner == id)
+            .map(|(_, metadata)| metadata.clone()))
+    }
+
+    fn set_metadata(
+        &self,
+        id: DestinationId,
+        metadata: Option<StreamMetadata>,
+    ) -> Result<(), ApplicationError> {
+        let destinations = self.destinations.lock().map_err(|_| poisoned())?;
+        if !destinations.iter().any(|d| d.id == id) {
+            return Err(ApplicationError::Domain(
+                openrecord_domain::DomainError::NotFound(format!("destination {}", id.get())),
+            ));
+        }
+        let mut saved = self.metadata.lock().map_err(|_| poisoned())?;
+        saved.retain(|(owner, _)| *owner != id);
+        if let Some(metadata) = metadata {
+            saved.push((id, metadata));
         }
         Ok(())
     }

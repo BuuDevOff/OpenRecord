@@ -9,6 +9,7 @@
 use std::fmt;
 
 use openrecord_domain::ids::DestinationId;
+use openrecord_domain::stream::metadata::StreamMetadata;
 use openrecord_domain::stream::profile::DestinationProfile;
 use openrecord_domain::stream::Destination;
 
@@ -48,6 +49,29 @@ pub trait DestinationRepository: Send + Sync {
         let _ = (id, profile);
         Err(ApplicationError::Adapter(
             "this destination store keeps no stream profile".into(),
+        ))
+    }
+
+    /// The stream title and category saved with destination `id`
+    /// (ADR-0190), or `None` when none is saved. A store that keeps none
+    /// answers `None`.
+    fn metadata(&self, id: DestinationId) -> Result<Option<StreamMetadata>, ApplicationError> {
+        let _ = id;
+        Ok(None)
+    }
+
+    /// Save `metadata` with destination `id`, or forget it with `None`.
+    /// Like a profile, it stays through [`Self::upsert`] and goes with
+    /// [`Self::remove`]. A store that keeps none refuses, changing
+    /// nothing; so does an unknown `id`.
+    fn set_metadata(
+        &self,
+        id: DestinationId,
+        metadata: Option<StreamMetadata>,
+    ) -> Result<(), ApplicationError> {
+        let _ = (id, metadata);
+        Err(ApplicationError::Adapter(
+            "this destination store keeps no stream title".into(),
         ))
     }
 }

@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use openrecord_domain::ids::DestinationId;
+use openrecord_domain::stream::metadata::StreamMetadata;
 use openrecord_domain::stream::profile::DestinationProfile;
 use openrecord_domain::stream::Destination;
 
@@ -73,6 +74,18 @@ impl DestinationRepository for RoutingAwareDestinations {
         profile: Option<DestinationProfile>,
     ) -> Result<(), ApplicationError> {
         self.inner.set_profile(id, profile)
+    }
+
+    fn metadata(&self, id: DestinationId) -> Result<Option<StreamMetadata>, ApplicationError> {
+        self.inner.metadata(id)
+    }
+
+    fn set_metadata(
+        &self,
+        id: DestinationId,
+        metadata: Option<StreamMetadata>,
+    ) -> Result<(), ApplicationError> {
+        self.inner.set_metadata(id, metadata)
     }
 }
 
@@ -159,5 +172,26 @@ mod tests {
         sync.remove(id).unwrap();
         sync.upsert(destination(1)).unwrap();
         assert_eq!(sync.profile(id).unwrap(), None);
+    }
+
+    #[test]
+    fn titles_pass_through_and_go_with_their_destination() {
+        use openrecord_domain::stream::metadata::StreamMetadata;
+
+        let rig = rig();
+        let destinations = Arc::new(InMemoryDestinationRepository::with(vec![destination(1)]));
+        let sync = RoutingAwareDestinations::new(destinations.clone(), rig.service.clone());
+        let id = DestinationId::from_raw(1);
+        let metadata = StreamMetadata::new("Night run", "509658").unwrap();
+        sync.set_metadata(id, Some(metadata.clone())).unwrap();
+        assert_eq!(destinations.metadata(id).unwrap(), Some(metadata.clone()));
+        assert_eq!(sync.metadata(id).unwrap(), Some(metadata));
+        // An unknown destination keeps none.
+        assert!(sync
+            .set_metadata(DestinationId::from_raw(9), Some(StreamMetadata::default()))
+            .is_err());
+        sync.remove(id).unwrap();
+        sync.upsert(destination(1)).unwrap();
+        assert_eq!(sync.metadata(id).unwrap(), None);
     }
 }
