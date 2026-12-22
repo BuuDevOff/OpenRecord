@@ -8,11 +8,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::program::{PreviewStatus, ProgramPreview};
+use openrecord_application::ports::video_devices::capture::NoVideoDeviceCapture;
+use openrecord_application::ports::video_devices::{
+    VideoDeviceCatalog, VideoDeviceError, VideoDeviceId, VideoDeviceInfo, VideoDeviceMode,
+};
 use openrecord_application::services::program_preview::{PreviewPorts, ProgramPreviewService};
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::source_status::SourceReconnects;
+use openrecord_application::services::video_devices::{DeviceProblem, VideoDeviceFeeds};
 use openrecord_compositor::CpuPreviewRenderer;
 use openrecord_domain::ids::SceneId;
+use openrecord_domain::source::CaptureTarget;
 use openrecord_domain::source::{Slides, Slideshow, SourceKind, SourceKindTag, VideoFile};
 use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_ui::UiServices;
@@ -146,7 +152,7 @@ fn the_previews_read_video_files_and_slideshow_folders() {
 #[cfg(windows)]
 #[test]
 fn a_display_region_is_opened_through_the_display_backend() {
-    use openrecord_domain::source::{CaptureTarget, SourceRegion};
+    use openrecord_domain::source::SourceRegion;
     /// What a preview without a region port says of such a display.
     const NO_REGIONS: &str = "This build cannot capture part of a display.";
 
@@ -199,4 +205,94 @@ fn reconnect_asked_in_the_views_reaches_the_app_preview() {
             .is_some_and(|frame| frame.sequence > before)
     });
     preview.stop();
+}
+
+/// A device list without any device: nothing is activated or opened.
+#[derive(Debug)]
+struct NoDevicesListed;
+
+impl VideoDeviceCatalog for NoDevicesListed {
+    fn backend_id(&self) -> &'static str {
+        "empty"
+    }
+
+    fn devices(&self) -> Result<Vec<VideoDeviceInfo>, VideoDeviceError> {
+        Ok(Vec::new())
+    }
+
+    fn modes(&self, _id: &VideoDeviceId) -> Result<Vec<VideoDeviceMode>, VideoDeviceError> {
+        Err(VideoDeviceError::NotFound)
+    }
+}
+
+/// A scene showing a camera that is not connected.
+fn camera_scene() -> Arc<SceneService> {
+    let (scenes, scene) = scenes();
+    let camera = SourceKind::VideoDevice {
+        device: Some(CaptureTarget {
+            key: "camera:not-connected".into(),
+            label: "Not connected".into(),
+        }),
+        mode: None,
+    };
+    scenes.add_source(scene, camera, None).unwrap();
+    scenes
+}
+
+/// A preview of `scenes` drawn on the CPU, without display capture.
+fn cpu_preview(scenes: &Arc<SceneService>) -> ProgramPreviewService {
+    ProgramPreviewService::new(
+        Arc::clone(scenes),
+        PreviewPorts {
+            capture: None,
+            capture_unavailable: "No capture here.".into(),
+            images: Arc::new(openrecord_capture::ImageFileLoader::new()),
+            renderer: Arc::new(CpuPreviewRenderer::new()),
+        },
+        openrecord_application::services::program_preview::PreviewConfig::DEFAULT,
+    )
+}
+
+#[test]
+fn the_app_shows_cameras_through_one_table_that_opens_nothing_at_startup() {
+    let services = crate::with_program_preview(UiServices::in_memory());
+    let scenes = camera_scene();
+    let _preview = app_preview(&scenes, &Arc::new(SourceReconnects::new()));
+    let feeds = super::devices::video_device_feeds();
+    // Media Foundation opens cameras on Windows only.
+    assert_eq!(feeds.is_some(), cfg!(windows));
+    if let Some(feeds) = feeds {
+        assert_eq!(feeds.capture_backend(), "media-foundation");
+        // Built, wired into both previews, and nothing listed or opened
+        // while no preview runs.
+        assert_eq!(feeds.open_sessions(), 0);
+        let again = super::devices::video_device_feeds().unwrap();
+        assert!(Arc::ptr_eq(&feeds, &again), "every view shares one table");
+    }
+    assert_eq!(services.preview.status(), PreviewStatus::Stopped);
+}
+
+#[test]
+fn a_camera_source_reaches_the_sessions_the_previews_are_given() {
+    let scenes = camera_scene();
+    let feeds = Arc::new(VideoDeviceFeeds::new(
+        Arc::new(NoDevicesListed),
+        Arc::new(NoVideoDeviceCapture),
+    ));
+    let preview = super::with_devices(cpu_preview(&scenes), Some(Arc::clone(&feeds)));
+    preview.start(192, 108);
+    wait_for("the reason", || !reasons(&preview).is_empty());
+    assert_eq!(reasons(&preview), [DeviceProblem::NotConnected.reason()]);
+    assert_eq!(feeds.open_sessions(), 1);
+    preview.stop();
+    wait_for("the session closed", || feeds.open_sessions() == 0);
+
+    let without = super::with_devices(cpu_preview(&scenes), None);
+    without.start(192, 108);
+    wait_for("the reason", || !reasons(&without).is_empty());
+    assert_eq!(
+        reasons(&without),
+        ["This build cannot capture cameras or capture cards."]
+    );
+    without.stop();
 }

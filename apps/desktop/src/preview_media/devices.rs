@@ -1,0 +1,44 @@
+//! The capture sessions of cameras and capture cards, one table for the
+//! whole app (ADR-0271).
+//!
+//! The Production preview, the studio's Program view, the recorded and
+//! streamed program and the virtual camera each keep their own scene
+//! inputs, but a camera may not open twice: they all subscribe to the
+//! same [`VideoDeviceFeeds`], which runs one session per device and mode.
+//! The feeds are built on first use and open nothing until a running view
+//! shows a camera, so startup lists no device and opens none.
+
+use std::sync::{Arc, OnceLock};
+
+use openrecord_application::services::video_devices::VideoDeviceFeeds;
+
+/// The app's video device sessions; `None` where this build has no
+/// camera capture.
+pub(crate) fn video_device_feeds() -> Option<Arc<VideoDeviceFeeds>> {
+    static FEEDS: OnceLock<Option<Arc<VideoDeviceFeeds>>> = OnceLock::new();
+    FEEDS
+        .get_or_init(|| {
+            // No camera capture outside Windows yet: video device sources
+            // say so.
+            #[cfg(windows)]
+            let feeds = Some(Arc::new(system_feeds()));
+            #[cfg(not(windows))]
+            let feeds = None;
+            feeds
+        })
+        .clone()
+}
+
+/// Cameras and capture cards through Media Foundation: listed by their
+/// attributes, opened with a source reader.
+#[cfg(windows)]
+fn system_feeds() -> VideoDeviceFeeds {
+    use openrecord_application::ports::video_devices::capture::VideoDeviceCapture;
+    use openrecord_application::ports::video_devices::VideoDeviceCatalog;
+    use openrecord_capture::windows::device_capture::MediaFoundationVideoCapture;
+    use openrecord_capture::windows::video_devices::MediaFoundationVideoDevices;
+    VideoDeviceFeeds::new(
+        Arc::new(MediaFoundationVideoDevices::new()) as Arc<dyn VideoDeviceCatalog>,
+        Arc::new(MediaFoundationVideoCapture::new()) as Arc<dyn VideoDeviceCapture>,
+    )
+}
