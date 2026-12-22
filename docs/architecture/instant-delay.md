@@ -815,9 +815,32 @@ write, a corrupt record, an overrun, a profile change, a reconnect with
 no stored keyframe), each falling to the slate or suspending the
 destination with nothing sent early.
 
-Not verified: the privacy tests of § 14.6 at a loopback receiver (no
-lane is fed by a cursor yet), NVENC and Media Foundation H.264 slates,
-and slow reads, a worker crash and the memory cap (17.6d).
+As built (17.6d, `crates/storage/src/delay_ring/tests/faults.rs`): the
+same faults and the rest of 17.6d injected along the whole path, a
+ring file over a disk that fails on demand, the store fed through its
+real hand-off, the controller behind the leak guard and a second
+destination fed by a cursor: a full hand-off, a full disk, a removed
+disk, slow reads, reads slower than the stream, a corrupt block, a
+writer that stops, the store hook's writer thread crashing, a delay
+the memory cap cannot hold, a profile change and a reconnect with no
+keyframe of the connection's epoch. Each follows the order above with
+a flashback allowed, with only the slate, and with neither (the
+destination suspended, the output failed). Two gaps were closed on the
+way: a gap the store refuses too is kept by the hand-off and written
+before any later packet, so a full disk never leaves an unmarked hole;
+and a protected controller that has played everything stored falls
+back once the next content is 2 s overdue
+(`ControllerSettings::stall`), where it went silent before while still
+reporting a delayed output. A damaged ring block reads as a failed
+medium (the medium port has one failure kind), so it falls back for
+good rather than resuming at the next keyframe; a stuck block write
+also holds a reader of the open block, which only the RAM window in
+front of the ring avoids.
+
+Not verified: the privacy tests of § 14.6 at a loopback receiver,
+NVENC and Media Foundation H.264 slates, a real full or removed drive
+(the faults are injected below the ring file), and a reader thread
+that dies (in release builds a panic aborts the app).
 
 ## 9. Multistream
 
@@ -1065,3 +1088,17 @@ to 17.7c), slow motion and time-stretch (17.7d), live audio exceptions
 (17.9b), hybrid storage (17.3d), Linux and macOS I/O (17.3c), global
 shortcuts (17.10d), and the long-session and cross-platform validation
 (17.11b, 17.11c).
+
+Long sessions (17.11b, as built): `crates/storage/tests/delay_long_session.rs`
+runs 2, 8 and 24 hours at a 20-minute delay through the real store, a
+ring file made by activation in a temporary folder and the controller
+behind the leak guard, on a simulated clock, with about 240 delay
+changes each and 5, 20 and 61 ring wraps. Measured: no packet early,
+no fault, every payload whole, a lag spread of 0 ns within every
+delayed segment (no drift), the effective delay within one GOP of the
+target in the first hour as in the last, and the bytes the session
+holds growing by at most 480 bytes after the first hour (about 5.5 MiB
+held, 5 MiB of them the ring's blocks). The real-time variant is
+ignored by default (`OPENRECORD_DELAY_SOAK_HOURS`, see the file); it
+was not run for hours here. Real bit rates, real encoders and a real
+lane over hours stay to measure.

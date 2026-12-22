@@ -143,8 +143,18 @@ Four points were left open:
   stored keyframe; each falls to the slate or suspends, and no packet
   reaches the lane before its delay.
 
+- `cargo test -p openrecord-storage --lib delay_ring::tests::faults`
+  (17.6d): the faults above and slow reads, reads slower than the
+  stream, a full disk, a corrupt ring block, a writer that stops, the
+  store hook's writer thread crashing and a delay the memory cap cannot
+  hold, along the ring file, the store's hand-off, the controller
+  behind the guard and a lane fed by a cursor; each follows the order
+  with a flashback, with only the slate and with neither, and nothing
+  leaves early.
+
 Not verified: the privacy tests of 17.6a with time-marked media decoded
 at a loopback receiver (no lane is fed by a cursor yet, 17.4c); the
 guard and the fallback in a running pipeline; the slate prepared when
 the profile is set (composition root); NVENC and Media Foundation H.264
-slates; slow reads, a worker crash and the memory cap (17.6d).
+slates; a real full or removed drive (the faults are injected below the
+ring file).
