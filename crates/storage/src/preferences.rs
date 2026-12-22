@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 18:
+//! Format, version 19:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 18,
+//!   "version": 19,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -107,9 +107,16 @@
 //!     "presets": [
 //!       { "name": "Ranked", "seconds": 120 }
 //!     ]
-//!   }
+//!   },
+//!   "delay_folder": "E:\\Delay"
 //! }
 //! ```
+//!
+//! `delay_folder` is the folder chosen for the Instant Delay ring file
+//! (ADR-0242), an absolute path stored as text; it is `null` while the
+//! ring goes to the default folder in the per-user cache. A relative
+//! folder makes the file corrupt. Version 18 is the same without it,
+//! which then reads as `null`.
 //!
 //! `instant_delay` holds the Instant Delay settings (ADR-0225): the
 //! target delay in whole seconds, 0 to 1200, the unit delays are shown
@@ -121,8 +128,8 @@
 //! than 16 presets, a preset name that is empty, longer than 32
 //! characters, with spaces around it or a control character, or a name
 //! twice ignoring case (`DelayPreferences::is_valid`) make the file
-//! corrupt. Version 17 is the same without it, which then reads as
-//! `null`.
+//! corrupt. Version 17 is the same without `instant_delay` either, which
+//! then reads as `null`.
 //! `adaptive_policy` is the opt-in adaptive resource policy (ADR-0220):
 //! whether it acts, whether it may lower a recording that shares the
 //! stream's encoder, and the lowest share of the stream's bitrate it may
@@ -168,7 +175,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 18. Every field is read
+//! versions are read and rewritten as version 19. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -238,7 +245,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 18;
+const VERSION: u64 = 19;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -320,6 +327,7 @@ struct Saved {
     window: Option<WindowPlacement>,
     adaptive: Option<AdaptivePolicyPreferences>,
     delay: Option<DelayPreferences>,
+    delay_folder: Option<PathBuf>,
 }
 
 impl Default for Saved {
@@ -343,6 +351,7 @@ impl Default for Saved {
             window: None,
             adaptive: None,
             delay: None,
+            delay_folder: None,
         }
     }
 }
@@ -744,6 +753,31 @@ impl PreferencesStore for JsonPreferencesStore {
         };
         self.write(&mut current, next)
     }
+
+    fn delay_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
+        Ok(self.lock().delay_folder.clone())
+    }
+
+    fn save_delay_folder(&self, folder: Option<&Path>) -> Result<(), ApplicationError> {
+        if let Some(folder) = folder {
+            if !is_valid_recordings_folder(folder) {
+                return Err(ApplicationError::Adapter(
+                    "the delay folder is not an absolute path".to_owned(),
+                ));
+            }
+            if folder.to_str().is_none() {
+                return Err(ApplicationError::Adapter(
+                    "the delay folder's name cannot be stored".to_owned(),
+                ));
+            }
+        }
+        let mut current = self.lock();
+        let next = Saved {
+            delay_folder: folder.map(Path::to_path_buf),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
 }
 
 /// Why a file could not be read.
@@ -772,7 +806,8 @@ struct Envelope {
 /// versions 1 to 12 no `hotkeys`, versions 1 to 13 no
 /// `file_splitting`, versions 1 to 14 no `recording_selection`,
 /// versions 1 to 15 no `window`, versions 1 to 16 no
-/// `adaptive_policy` and versions 1 to 17 no `instant_delay`.
+/// `adaptive_policy`, versions 1 to 17 no `instant_delay` and versions 1
+/// to 18 no `delay_folder`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -830,6 +865,9 @@ struct File {
     /// Missing before version 18: the defaults.
     #[serde(default)]
     instant_delay: Option<StoredDelay>,
+    /// Missing before version 19: the default folder.
+    #[serde(default)]
+    delay_folder: Option<String>,
 }
 
 /// The Instant Delay settings (ADR-0225).
@@ -1006,13 +1044,8 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         _ => return Err(DecodeError::Corrupt),
     }
     let file: File = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
-    let recordings_folder = match file.recordings_folder {
-        Some(folder) if is_valid_recordings_folder(Path::new(&folder)) => {
-            Some(PathBuf::from(folder))
-        }
-        Some(_) => return Err(DecodeError::Corrupt),
-        None => None,
-    };
+    let recordings_folder = decode_folder(file.recordings_folder)?;
+    let delay_folder = decode_folder(file.delay_folder)?;
     let file_name_template = match file.name_template {
         // As typed in the app, trimming included, like the camera name.
         Some(text) => match FileNameTemplate::parse(&text) {
@@ -1077,6 +1110,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
     Ok(Saved {
         adaptive: decode_adaptive(file.adaptive_policy.as_ref())?,
         delay: file.instant_delay.as_ref().map(decode_delay).transpose()?,
+        delay_folder,
         window: file.window.map(decode_window).transpose()?,
         recording_selection: file.selection.as_ref().map(decode_selection).transpose()?,
         file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
@@ -1390,18 +1424,33 @@ fn decode_appearance(stored: &StoredAppearance) -> Result<AppearancePreferences,
     Ok(appearance)
 }
 
+/// A stored folder: an absolute path, or the file is corrupt.
+fn decode_folder(folder: Option<String>) -> Result<Option<PathBuf>, DecodeError> {
+    match folder {
+        Some(folder) if is_valid_recordings_folder(Path::new(&folder)) => {
+            Ok(Some(PathBuf::from(folder)))
+        }
+        Some(_) => Err(DecodeError::Corrupt),
+        None => Ok(None),
+    }
+}
+
+/// A folder as stored: its name, which must be Unicode.
+fn encode_folder(folder: Option<&PathBuf>) -> serde_json::Result<Option<String>> {
+    folder
+        .map(|folder| {
+            folder
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| serde::ser::Error::custom("the folder's name is not Unicode"))
+        })
+        .transpose()
+}
+
 /// Serialise the preferences: pretty-printed, with a final newline. A
 /// folder whose name is not Unicode is refused before it gets here.
 fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
-    let recordings_folder = match &saved.recordings_folder {
-        Some(folder) => Some(
-            folder
-                .to_str()
-                .ok_or_else(|| serde::ser::Error::custom("the folder's name is not Unicode"))?
-                .to_owned(),
-        ),
-        None => None,
-    };
+    let recordings_folder = encode_folder(saved.recordings_folder.as_ref())?;
     let file = File {
         format: FORMAT.to_owned(),
         version: VERSION,
@@ -1458,6 +1507,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
         }),
         adaptive_policy: saved.adaptive.map(encode_adaptive),
         instant_delay: saved.delay.as_ref().map(encode_delay),
+        delay_folder: encode_folder(saved.delay_folder.as_ref())?,
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -1513,7 +1563,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 18";
+    const CURRENT_VERSION: &str = "\"version\": 19";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
@@ -3062,6 +3112,54 @@ mod tests {
         assert!(text.contains(CURRENT_VERSION), "{text}");
         assert!(text.contains("\"unit\": \"minutes_seconds\""), "{text}");
         assert!(text.contains("\"seconds\": 1200"), "{text}");
+    }
+
+    #[test]
+    fn a_version_18_file_reads_without_a_delay_folder_and_keeps_it_once_chosen() {
+        let dir = TempDir::new("prefs-v18");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":18,"check_for_updates":false,"instant_delay":{"seconds":90,"unit":"seconds","confirm_large_drop":false,"presets":[]}}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert_eq!(store.delay_folder().unwrap(), None);
+        let folder = std::env::temp_dir().join("Delay");
+        store.save_delay_folder(Some(&folder)).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.delay_folder().unwrap(), Some(folder.clone()));
+        assert_eq!(store.recordings_folder().unwrap(), None);
+        assert!(!store.checks_for_updates().unwrap());
+        assert_eq!(
+            store.delay_preferences().unwrap().map(|delay| delay.target),
+            Some(StreamDelay::from_seconds(90).unwrap())
+        );
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(CURRENT_VERSION), "{text}");
+        // A relative folder is refused and changes nothing.
+        let before = fs::read(&path).unwrap();
+        assert!(store.save_delay_folder(Some(Path::new("Delay"))).is_err());
+        assert_eq!(store.delay_folder().unwrap(), Some(folder));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        store.save_delay_folder(None).unwrap();
+        assert_eq!(store.delay_folder().unwrap(), None);
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains("\"delay_folder\": null"));
+    }
+
+    #[test]
+    fn a_relative_delay_folder_makes_the_file_corrupt() {
+        let dir = TempDir::new("prefs-delay-folder-relative");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let bytes = r#"{"format":"openrecord.preferences","version":19,"delay_folder":"Delay"}"#;
+        fs::write(&path, bytes).unwrap();
+        let opened = JsonPreferencesStore::open(&path).unwrap();
+        let aside = opened.set_aside.expect("set aside");
+        assert_eq!(fs::read(&aside).unwrap(), bytes.as_bytes());
+        assert_eq!(opened.store.delay_folder().unwrap(), None);
     }
 
     #[test]

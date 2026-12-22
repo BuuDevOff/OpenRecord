@@ -40,6 +40,7 @@ with that version's encoder. Nothing of today's code took part.
 | preferences | `v3-pointer-light.json` | 3 | `310500f2` |
 | preferences | `v4.json`, `v5.json`, `v6.json` | 4 to 6 | `80eb4c7d`, `f4d83f8c`, `98a88fe6` (merges, see below) |
 | preferences | `v7.json` to `v16.json` | 7 to 16 | `d94aac4d`, `f8466268`, `35833286`, `4437f1fa`, `6f7ac590`, `766b74d0`, `ce9fbc83`, `c5745639`, `de5946d5`, `d388854d` |
+| preferences | `v18.json` | 18 | the code of `08f33f92`, unchanged until version 19: version 17's file with the documented `instant_delay` (not its defaults) added; decoding it and encoding it again with that code gives the same bytes |
 | audio-routing, audio-routing-preset | `v1.json` to `v8.json` | 1 to 8 | `fc03908e`, `6f40e861`, `72b9968b`, `f5954d10`, `5732ddbc`, `90dba6fc`, `1e81efd1`, `c2517290` |
 | audio-routing | `v3-effect-presets.json` | 3 | `eff423e9`, the last commit of version 3 |
 | effect-preset | `v3.json` to `v8.json` | 3 to 8 | `eff423e9`, `f5954d10`, `5732ddbc`, `90dba6fc`, `1e81efd1`, `c2517290` |
