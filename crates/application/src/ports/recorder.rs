@@ -322,7 +322,7 @@ pub trait RecordingLauncher: Send + Sync {
 
 /// Why a launcher that records its own picture refused another canvas.
 /// Shown after "Could not start recording: ".
-pub const ONLY_PC_CANVAS: &str = "This build records the PC canvas only.";
+pub const ONLY_PC_CANVAS: &str = "This encoder records the PC canvas only.";
 
 /// Why a launcher that records every track refused a choice of tracks.
 /// Shown after "Could not start recording: ".

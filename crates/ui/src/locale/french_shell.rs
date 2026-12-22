@@ -258,6 +258,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SelectionEveryTrackHelp, "Chaque piste que le routage audio enregistre va dans les fichiers, y compris les pistes ajoutées plus tard."),
     (Key::SelectionNoTrack, "Aucune piste n’est choisie\u{a0}: les fichiers n’ont pas de son."),
     (Key::SelectionNoRouting, "Le routage audio ne s’est pas chargé\u{a0}: toutes les pistes sont enregistrées."),
+    (Key::SelectionPcOnly, "Sur cet ordinateur, l’enregistrement utilise l’encodeur logiciel, qui n’enregistre que le canevas PC\u{a0}: avec Les deux, seul PC est enregistré, et avec Mobile, l’enregistrement ne démarre pas."),
     (Key::SelectionSaved, "Enregistré. Le prochain enregistrement en tient compte."),
     (Key::SelectionNotSaved, "Impossible d’enregistrer ce que les enregistrements enregistrent\u{a0}: {reason}."),
     // Le champ de texte partagé.

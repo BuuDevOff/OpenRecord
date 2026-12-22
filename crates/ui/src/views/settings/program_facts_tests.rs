@@ -2,12 +2,15 @@
 
 use std::sync::Arc;
 
-use gpui::TestAppContext;
+use gpui::{px, size, TestAppContext, VisualTestContext, WeakEntity, Window};
+use openrecord_application::ports::recorder::RecordingSelection;
 use openrecord_application::services::encoder_settings::output::OutputEncoder;
 use openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource;
 
 use super::*;
 use crate::locale::{text, Language};
+use crate::theme::{Appearance, ThemeSettings};
+use crate::views::settings::{SettingsCategory, SettingsView};
 
 /// The facts of a path that draws the canvases and shares its encoder,
 /// or does neither.
@@ -29,6 +32,57 @@ impl OutputEncoderSource for Says {
     fn program_facts(&self) -> Option<ProgramFacts> {
         Some(self.0)
     }
+}
+
+/// The page of `category` drawn over `services` on a computer of `facts`.
+fn page(
+    category: SettingsCategory,
+    facts: ProgramFacts,
+    services: UiServices,
+) -> VisualTestContext {
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices {
+        output_encoder: Arc::new(Says(facts)),
+        ..services
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(1200.0), px(4000.0)), |_, cx| {
+        let mut view = SettingsView::new(WeakEntity::new_invalid(), cx);
+        view.select(category, cx);
+        view
+    });
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    // What a frame asks for is read, then drawn by the next.
+    for _ in 0..2 {
+        cx.run_until_parked();
+        cx.update(Window::simulate_next_frame);
+    }
+    cx
+}
+
+#[test]
+fn a_canvas_the_software_encoder_does_not_record_is_said_under_the_choice() {
+    for chosen in RecordedCanvases::ALL {
+        for whole in [false, true] {
+            let services = UiServices::in_memory();
+            services
+                .preferences
+                .save_recording_selection(Some(&RecordingSelection {
+                    canvases: chosen,
+                    ..RecordingSelection::default()
+                }))
+                .expect("kept in memory");
+            let mut cx = page(SettingsCategory::Recording, path(whole), services);
+            assert_eq!(
+                cx.debug_bounds("recording-selection-pc-only").is_some(),
+                !whole && chosen != RecordedCanvases::Pc,
+                "{chosen:?}, canvases drawn: {whole}"
+            );
+        }
+    }
+    assert_eq!(canvases_not_recorded(None, RecordedCanvases::Both), None);
 }
 
 #[test]

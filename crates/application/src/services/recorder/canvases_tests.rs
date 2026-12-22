@@ -382,6 +382,8 @@ fn a_choice_the_launcher_cannot_record_starts_nothing() {
         recorder.start(),
         Err(RecorderError::Failed(ONLY_PC_CANVAS.to_owned()))
     );
+    // The same build records the Mobile canvas with NVENC (ADR-0276).
+    assert!(!ONLY_PC_CANVAS.contains("build"), "{ONLY_PC_CANVAS}");
     assert_eq!(log.lock().unwrap().launched.len(), 0);
 
     let (launcher, log) = Launcher::new(false);

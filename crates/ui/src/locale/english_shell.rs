@@ -242,6 +242,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::SelectionEveryTrackHelp, "Every track the audio routing records goes into the files, tracks added later too."),
     (Key::SelectionNoTrack, "No track is chosen: the files have no sound."),
     (Key::SelectionNoRouting, "The audio routing did not load: every track is recorded."),
+    (Key::SelectionPcOnly, "On this computer Record uses the software encoder, which records the PC canvas only: Both records PC alone, and Mobile does not start."),
     (Key::SelectionSaved, "Saved. The next recording records it."),
     (Key::SelectionNotSaved, "Could not save what recordings record: {reason}."),
     // The shared text field.

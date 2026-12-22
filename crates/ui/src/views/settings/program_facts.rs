@@ -5,6 +5,7 @@
 //! condition instead of a result.
 
 use gpui::App;
+use openrecord_application::ports::recorder::RecordedCanvases;
 use openrecord_application::services::encoder_settings::program_facts::ProgramFacts;
 
 use crate::locale::Key;
@@ -32,6 +33,17 @@ pub(super) fn canvases_used(facts: Option<ProgramFacts>) -> Key {
         Some(false) => Key::VideoCanvasesNotDrawn,
         None => Key::VideoUsedAtStart,
     }
+}
+
+/// Why `chosen`, the canvases to record, are not all recorded, for the
+/// Recording page: where no canvas is drawn, only the PC one is, from
+/// the display.
+pub(super) fn canvases_not_recorded(
+    facts: Option<ProgramFacts>,
+    chosen: RecordedCanvases,
+) -> Option<Key> {
+    let drawn = facts.is_none_or(|facts| facts.draws_canvases);
+    (!drawn && chosen != RecordedCanvases::Pc).then_some(Key::SelectionPcOnly)
 }
 
 /// Whether Record and Go Live share an encoder, for the Output page;

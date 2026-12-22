@@ -72,9 +72,10 @@ covered by tests.
   canvas other than the first is composed on a pipeline of its own,
   at its own size and frame rate; a canvas with no scene on air there
   does not start rather than record the display. Without NVENC only the
-  PC canvas is recorded: a choice that includes Mobile is refused with
-  "This build records the PC canvas only." Not checked on NVENC hardware
-  for this guide.
+  PC canvas is recorded: **Both** records PC alone and says so, and
+  **Mobile** is refused with "This encoder records the PC canvas only."
+  The page says it under the choice. Not checked on NVENC hardware for
+  this guide.
 
 
 ## Settings > Output: the video encoder

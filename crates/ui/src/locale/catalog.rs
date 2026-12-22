@@ -2331,6 +2331,8 @@ keys! {
     SelectionNoTrack = "settings.recording.selection.no_track",
     /// When the routing could not be read.
     SelectionNoRouting = "settings.recording.selection.no_routing",
+    /// Mobile or Both where only the PC canvas is recorded.
+    SelectionPcOnly = "settings.recording.selection.pc_only",
     /// After a save.
     SelectionSaved = "settings.recording.selection.saved",
     /// A save that failed, with the port's `{reason}`.
