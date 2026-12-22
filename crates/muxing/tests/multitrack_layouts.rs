@@ -22,8 +22,16 @@
 //! track's would fail. Without the tools, Matroska and WebM files are still
 //! read back with the crate's own reader (codec, channels, name).
 //!
+//! The fragmented MP4 is also remuxed into a classic MP4 by the crate's
+//! remuxer and read back the same way, and every container is written a
+//! second time with the default on the second track (TASK.md 6.1t,
+//! `docs/architecture/multitrack-compatibility.md`).
+//!
 //! Without ffprobe or ffmpeg on `PATH` the decoder checks print `SKIPPED`
 //! and pass, unless `OPENRECORD_REQUIRE_FFPROBE=1` (the Linux CI runner).
+//! With `OPENRECORD_KEEP_MEDIA=1` the files stay in
+//! `CARGO_TARGET_TMPDIR/multitrack-layouts` for the owner's checks in
+//! editors and players.
 
 use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
@@ -47,7 +55,7 @@ use openrecord_media_core::{
     AudioFrame, ChannelLayout, ColorSpace, FrameRate, PixelFormat, SampleFormat, Timestamp,
     VideoFrame,
 };
-use openrecord_muxing::{scan_matroska, Muxer};
+use openrecord_muxing::{plan_defragment, scan_matroska, write_defragmented, Muxer};
 use serde_json::Value;
 
 const WIDTH: u32 = 160;
@@ -451,6 +459,38 @@ fn opus(channels: u8) -> Audio {
 
 // ---------------------------------------------------------------- files
 
+/// Whether the written files stay in `CARGO_TARGET_TMPDIR/
+/// multitrack-layouts` for the owner's checks in editors
+/// (`docs/architecture/multitrack-compatibility.md`):
+/// `OPENRECORD_KEEP_MEDIA=1`.
+fn keep_files() -> bool {
+    std::env::var("OPENRECORD_KEEP_MEDIA").is_ok_and(|value| value == "1")
+}
+
+/// Remove a written file unless the files are kept.
+fn discard(path: &Path) {
+    if keep_files() {
+        println!(
+            "kept {} in CARGO_TARGET_TMPDIR/multitrack-layouts",
+            path.file_name().unwrap().to_string_lossy()
+        );
+    } else {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The fragmented MP4 at `source` remuxed into a classic MP4 by the
+/// crate's remuxer, as Open Record's remux and automatic remux write it
+/// (ADR-0122): its path.
+fn remux(source: &Path, name: &str) -> PathBuf {
+    let path = output(&format!("{name}.mp4"));
+    let mut input = std::fs::File::open(source).unwrap();
+    let plan = plan_defragment(&mut input).expect("plan the remux");
+    let mut file = std::fs::File::create(&path).unwrap();
+    write_defragmented(&plan, &mut input, &mut file, &|| false).expect("remux");
+    path
+}
+
 fn output(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("multitrack-layouts");
     std::fs::create_dir_all(&dir).unwrap();
@@ -592,7 +632,7 @@ fn streams(path: &Path) -> Vec<Value> {
             "json",
             "-show_entries",
             "stream=codec_type,codec_name,sample_rate,channels,channel_layout:\
-             stream_tags=language,title,handler_name:stream_disposition=default",
+             stream_tags=language,title,handler_name,name:stream_disposition=default",
             path.to_str().expect("UTF-8 test path"),
         ],
     ))
@@ -640,12 +680,20 @@ fn check_file(label: &str, container: Container, path: &Path, audio: &[Audio]) {
             6 => assert!(layout.starts_with("5.1"), "{label}: {layout}"),
             _ => {}
         }
-        let name = if matroska {
-            &stream["tags"]["title"]
+        // Matroska names a track with its Name element (ffmpeg's title);
+        // MP4 and QuickTime with the handler name and again with the
+        // track's user data `name`, as FFmpeg writes a stream's title, so
+        // an editor that reads either finds it.
+        if matroska {
+            assert_eq!(stream["tags"]["title"], track.name.as_str(), "{label}");
         } else {
-            &stream["tags"]["handler_name"]
-        };
-        assert_eq!(name, track.name.as_str(), "{label}");
+            assert_eq!(
+                stream["tags"]["handler_name"],
+                track.name.as_str(),
+                "{label}"
+            );
+            assert_eq!(stream["tags"]["name"], track.name.as_str(), "{label}");
+        }
         let language = std::str::from_utf8(&track.language).unwrap();
         if language != "und" {
             assert_eq!(stream["tags"]["language"], language, "{label}");
@@ -731,7 +779,52 @@ fn mono_stereo_and_surround_aac_tracks_read_back_in_every_container_that_takes_a
         if tools {
             check_file(&label, container, &path, &tracks);
         }
-        let _ = std::fs::remove_file(&path);
+        if container == Container::FMp4 {
+            // What the remux makes of the recording keeps every track's
+            // name, language and default flag.
+            let remuxed = remux(&path, "aac-FMp4-remuxed");
+            if tools {
+                check_file(
+                    "FMp4 remuxed to Mp4 + AAC 1, 2 and 6 channels",
+                    Container::Mp4,
+                    &remuxed,
+                    &tracks,
+                );
+            }
+            discard(&remuxed);
+        }
+        discard(&path);
+    }
+}
+
+#[test]
+fn the_default_track_need_not_be_the_first() {
+    let Some(mut tracks) = aac_tracks() else {
+        assert!(!required(), "ffmpeg is required but does not run");
+        println!("SKIPPED default: no AAC encoder here (no Media Foundation, no ffmpeg)");
+        return;
+    };
+    // The stereo track is the one players and editors start with; only
+    // it is enabled in MP4 and QuickTime, only it flagged in Matroska.
+    for (index, audio) in tracks.iter_mut().enumerate() {
+        audio.track.default = index == 1;
+    }
+    let tools = tools_present("default");
+    for container in [
+        Container::FMp4,
+        Container::Mp4,
+        Container::Mov,
+        Container::Mkv,
+    ] {
+        let label = format!("{container:?}, the second audio track the default");
+        let (path, bytes) = write(container, &format!("default-{container:?}"), &tracks);
+        if container == Container::Mkv {
+            check_matroska_tracks(&label, &bytes, &tracks);
+        }
+        if tools {
+            check_file(&label, container, &path, &tracks);
+        }
+        discard(&path);
     }
 }
 
@@ -751,7 +844,7 @@ fn matroska_holds_six_tracks_in_four_codecs_and_three_layouts() {
     if tools_present("matroska") {
         check_file(label, Container::Mkv, &path, &tracks);
     }
-    let _ = std::fs::remove_file(&path);
+    discard(&path);
 }
 
 #[test]
@@ -768,7 +861,7 @@ fn webm_holds_opus_tracks_of_one_and_two_channels() {
     if tools_present("webm") {
         check_file(label, Container::WebM, &path, &tracks);
     }
-    let _ = std::fs::remove_file(&path);
+    discard(&path);
 
     // AAC, FLAC or PCM next to Opus is refused before a byte is written.
     for codec in [AudioCodec::Aac, AudioCodec::Flac, AudioCodec::Pcm] {
