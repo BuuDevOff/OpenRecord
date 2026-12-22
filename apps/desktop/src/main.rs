@@ -100,6 +100,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
+mod adaptive;
 mod instant_delay;
 mod media;
 mod notices;
@@ -299,13 +300,14 @@ fn main() {
     services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
     // The Go Live control (ADR-0072): the enabled destinations of the
     // destination service, over the program pipeline.
-    let live = go_live(&mut services, program.outputs, &audio, &media_clock);
+    let live = go_live(&mut services, program.outputs.clone(), &audio, &media_clock);
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio);
+    let adaptive = adaptive::start(&mut services, program.outputs);
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
     openrecord_ui::run(services);
-    drop(replay_settings);
-    drop(conditions);
+    // The adaptive policy's thread first, then the followers, in order.
+    drop((adaptive, replay_settings, conditions));
     // Skipped when the operating system ends the process instead. The
     // stream ends first: it takes at most its drain time.
     recording::stop_live_on_exit(live.as_ref(), EXIT_WAIT);
