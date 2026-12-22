@@ -20,6 +20,10 @@
 //! time again. A stream found live when the view opens counts at least
 //! from the start of its longest connection. Its text is made at each
 //! sample, when the shown second changes.
+//!
+//! The summary, the rows and the time on air are said in the language
+//! the interface speaks at each sample ([`locale::current`], ADR-0158),
+//! so a change of language shows within a sample.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -33,6 +37,7 @@ use super::controls::{elapsed, GoLiveControl, LiveAction};
 use super::stream_health::{with_health, HealthWatch};
 use super::stream_status::{summary, CongestionWatch, LiveSummary};
 use super::ProductionView;
+use crate::locale::{self, fill, Key, Language};
 use crate::services::UiServices;
 
 /// The Go Live control as the view knows it.
@@ -61,6 +66,11 @@ pub(super) struct LiveState {
     worsening: bool,
     /// The time on air, while the stream runs.
     on_air: Option<OnAir>,
+    /// The last statuses and the channels counted congested in them, to
+    /// say the summary again in another language.
+    last: (Vec<DestinationStatus>, Vec<DestinationId>),
+    /// The language of the summary and of the time on air (ADR-0158).
+    language: Language,
 }
 
 impl Default for LiveState {
@@ -77,6 +87,8 @@ impl Default for LiveState {
             health_watch: HealthWatch::default(),
             worsening: false,
             on_air: None,
+            last: (Vec::new(), Vec::new()),
+            language: Language::English,
         }
     }
 }
@@ -92,18 +104,27 @@ pub(super) struct OnAir {
     pub text: SharedString,
     /// Its accessible name: "On air for 12:04".
     pub label: SharedString,
+    /// The language of the name.
+    language: Language,
 }
 
 impl OnAir {
-    fn new(since: Instant, now: Instant) -> Self {
+    fn new(since: Instant, now: Instant, language: Language) -> Self {
         let mut on_air = Self {
             since,
             seconds: u64::MAX,
             text: SharedString::default(),
             label: SharedString::default(),
+            language,
         };
         on_air.show(now);
         on_air
+    }
+
+    /// Name the time shown in `language`.
+    fn relabel(&mut self, language: Language) {
+        self.language = language;
+        self.label = fill(Key::StreamOnAir, language, &[("time", &self.text)]).into();
     }
 
     /// Show the time at `now`. Returns whether the shown second changed.
@@ -114,9 +135,8 @@ impl OnAir {
             return false;
         }
         self.seconds = seconds;
-        let text = elapsed(on_air);
-        self.label = format!("On air for {text}").into();
-        self.text = text.into();
+        self.text = elapsed(on_air).into();
+        self.relabel(self.language);
         true
     }
 }
@@ -184,10 +204,33 @@ impl LiveState {
     /// Returns whether the summary changed.
     pub fn apply_destinations(&mut self, statuses: &[DestinationStatus]) -> bool {
         let congested = self.watch.observe(statuses);
+        self.last = (statuses.to_vec(), congested);
+        self.resummarize()
+    }
+
+    /// Say the summary and the time on air in `language` from now on.
+    /// Returns whether what is shown changed.
+    pub fn set_language(&mut self, language: Language) -> bool {
+        if language == self.language {
+            return false;
+        }
+        self.language = language;
+        if let Some(on_air) = &mut self.on_air {
+            on_air.relabel(language);
+        }
+        self.resummarize();
+        true
+    }
+
+    /// Sum up the last statuses again. Returns whether the summary
+    /// changed.
+    fn resummarize(&mut self) -> bool {
+        let (statuses, congested) = &self.last;
         let fresh = with_health(
-            summary(statuses, &congested),
+            summary(statuses, congested, self.language),
             self.health.as_ref(),
             self.worsening,
+            self.language,
         );
         if fresh == self.summary {
             return false;
@@ -229,7 +272,7 @@ impl LiveState {
         match &mut self.on_air {
             Some(on_air) if on_air.since <= earliest => on_air.show(now),
             on_air => {
-                *on_air = Some(OnAir::new(earliest, now));
+                *on_air = Some(OnAir::new(earliest, now, self.language));
                 true
             }
         }
@@ -338,6 +381,7 @@ impl ProductionView {
                 .await;
             this.update(cx, |view, cx| {
                 view.live.finish_retry(status);
+                view.follow_language();
                 view.live.apply_destinations(&statuses);
                 let offered = view.live.retry_offered();
                 view.channels.finish_retry(&ready, statuses, offered);
@@ -348,12 +392,24 @@ impl ProductionView {
         .detach();
     }
 
-    /// Show `statuses` in the summary and on the channels' rows. Returns
-    /// whether anything shown changed.
+    /// Show `statuses` in the summary and on the channels' rows, in the
+    /// language of the interface. Returns whether anything shown changed.
     pub(super) fn show_destinations(&mut self, statuses: Vec<DestinationStatus>) -> bool {
+        let language = self.follow_language();
         let summary = self.live.apply_destinations(&statuses);
         let offered = self.live.retry_offered();
         let rows = self.channels.apply_live(statuses, offered);
+        language || summary || rows
+    }
+
+    /// Say the stream's status in the language the interface speaks now
+    /// ([`locale::current`]): every sample comes through here, so a
+    /// change of language shows at the next one. Returns whether
+    /// anything shown changed.
+    fn follow_language(&mut self) -> bool {
+        let language = locale::current();
+        let summary = self.live.set_language(language);
+        let rows = self.channels.set_language(language);
         summary || rows
     }
 }
@@ -424,6 +480,69 @@ mod tests {
         live.finish(LiveStatus::Live { destinations: 1 });
         assert!(live.count_on_air(at(4_000_000)));
         assert_eq!(shown(&live).map(|(text, _)| text), Some("0:00"));
+    }
+
+    #[test]
+    fn a_change_of_language_says_the_summary_and_the_time_again() {
+        let start = Instant::now();
+        let mut live = LiveState::default();
+        live.finish(LiveStatus::Live { destinations: 1 });
+        live.apply_destinations(&[live_for(5)]);
+        assert!(live.count_on_air(start));
+        let summary = |live: &LiveState| {
+            live.summary()
+                .map(|summary| (summary.text.to_string(), summary.label.to_string()))
+        };
+        assert_eq!(
+            summary(&live),
+            Some((
+                "Live · 6.0 Mbps".to_owned(),
+                "Live · 6.0 Mbps, on 1 of 1 channel".to_owned()
+            ))
+        );
+        assert!(live.set_language(Language::French));
+        assert_eq!(
+            summary(&live),
+            Some((
+                "En direct · 6,0 Mbit/s".to_owned(),
+                "En direct · 6,0 Mbit/s, 1 sur 1 chaîne".to_owned()
+            ))
+        );
+        assert_eq!(shown(&live), Some(("0:05", "À l’antenne depuis 0:05")));
+        assert!(!live.set_language(Language::French), "nothing to say again");
+        // The next second, and the next sample, stay in French.
+        assert!(live.count_on_air(start + Duration::from_secs(1)));
+        assert_eq!(shown(&live), Some(("0:06", "À l’antenne depuis 0:06")));
+        live.apply_destinations(&[live_for(6)]);
+        assert_eq!(
+            summary(&live).map(|(text, _)| text).as_deref(),
+            Some("En direct · 6,0 Mbit/s")
+        );
+        assert!(live.set_language(Language::English));
+        assert_eq!(shown(&live), Some(("0:06", "On air for 0:06")));
+    }
+
+    #[test]
+    fn the_view_follows_the_language_set_on_its_thread() {
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            assert_eq!(locale::current(), Language::English);
+            locale::choose(locale::LanguageChoice::Fixed(Language::French), cx);
+            assert_eq!(locale::current(), Language::French);
+        });
+        let mut live = LiveState::default();
+        live.finish(LiveStatus::Live { destinations: 1 });
+        let mut channels = super::super::channels::ChannelList::default();
+        assert!(live.set_language(locale::current()));
+        assert!(
+            !channels.set_language(locale::current()),
+            "no row to say again"
+        );
+        live.apply_destinations(&[live_for(5)]);
+        assert_eq!(
+            live.summary().map(|summary| summary.text.as_ref()),
+            Some("En direct · 6,0 Mbit/s")
+        );
     }
 
     #[test]

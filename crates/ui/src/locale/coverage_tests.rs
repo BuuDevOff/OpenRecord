@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 /// Folders and files of `crates/ui/src` whose views are on the catalog.
 /// A folder covers every `.rs` file under it.
 const COVERED: &[&str] = &[
+    "views/production/live.rs",
+    "views/production/stream_health.rs",
+    "views/production/stream_status.rs",
     "views/settings/accounts.rs",
     "views/settings/audio_settings.rs",
     "views/settings/category.rs",
@@ -34,7 +37,18 @@ const NOT_COVERED: &[(&str, &str)] = &[];
 
 /// Literals that look like words but are not shown as text, with the
 /// file they are in and the reason.
-const ALLOWED: &[(&str, &str, &str)] = &[];
+const ALLOWED: &[(&str, &str, &str)] = &[
+    (
+        "views/production/live.rs",
+        "go live: the start or stop did not complete",
+        "a log message, never shown",
+    ),
+    (
+        "views/production/live.rs",
+        "go live: retry",
+        "a log message, never shown",
+    ),
+];
 
 /// A string literal of a source: its line and its text, escapes kept as
 /// written.
@@ -44,9 +58,10 @@ struct Literal {
     text: String,
 }
 
-/// Where the first test module of `source` starts: a `#[cfg(test)]`
-/// followed, past other attributes, by `mod`. A `#[cfg(test)]` on an
-/// import or a function does not end the scan.
+/// Where the first inline test module of `source` starts: a
+/// `#[cfg(test)]` followed, past other attributes, by `mod name {`. A
+/// `#[cfg(test)]` on an import, a function or a module in its own file
+/// (`mod name;`) does not end the scan: what follows is still drawn.
 fn tests_start(source: &str) -> Option<usize> {
     let mut from = 0;
     while let Some(found) = source[from..].find("#[cfg(test)]") {
@@ -56,7 +71,12 @@ fn tests_start(source: &str) -> Option<usize> {
             let Some(close) = rest.find(']') else { break };
             rest = rest[close + 1..].trim_start();
         }
-        if rest.starts_with("mod ") {
+        let inline = rest.strip_prefix("mod ").is_some_and(|module| {
+            module
+                .find(['{', ';'])
+                .is_some_and(|end| module.as_bytes()[end] == b'{')
+        });
+        if inline {
             return Some(at);
         }
         from = at + 1;
@@ -228,9 +248,11 @@ impl Lexer {
 }
 
 /// Whether `text` reads as words a person is shown: it starts with a
-/// capital letter, or has a space after a letter. A type name such as
-/// `UpdatesPage` (a `Debug` output) is not words: one identifier with a
-/// capital after a small letter.
+/// capital letter, or, once its `{…}` slots are left out, holds a letter
+/// and a space (`"{kbps} kbps"`). A type name such as `UpdatesPage` (a
+/// `Debug` output) is not words: one identifier with a capital after a
+/// small letter. A single small word (`"frame"`) cannot be told from an
+/// identifier and passes.
 fn looks_like_words(text: &str) -> bool {
     let type_name = text.chars().all(|c| c.is_ascii_alphanumeric())
         && text
@@ -243,10 +265,17 @@ fn looks_like_words(text: &str) -> bool {
     if text.starts_with(char::is_uppercase) {
         return true;
     }
-    let chars: Vec<char> = text.chars().collect();
-    chars
-        .windows(2)
-        .any(|pair| pair[0].is_alphabetic() && pair[1] == ' ')
+    let mut bare = String::new();
+    let mut depth = 0_usize;
+    for c in text.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            c if depth == 0 => bare.push(c),
+            _ => {}
+        }
+    }
+    bare.chars().any(char::is_alphabetic) && bare.chars().any(char::is_whitespace)
 }
 
 /// The `.rs` files of `crates/ui/src/<covered>`, sorted, as paths
@@ -344,8 +373,15 @@ fn the_scan_finds_a_planted_string_and_skips_what_is_not_text() {
         let escaped = "say \"hi\" there";
         let pattern = format!("{}.", value);
         f.debug_struct("UpdatesPage");
+        let rate = format!("{kbps} kbps");
+        let id = format!("audio-bitrate-{key}");
+        let joined = format!("{} · {}", a, b);
         #[cfg(test)]
         use std::fmt::Write;
+        #[cfg(test)]
+        #[path = "x_tests.rs"]
+        mod tests;
+        let after = "Still drawn";
         #[cfg(test)]
         #[path = "x_tests.rs"]
         mod tests { const T: &str = "Only in a test"; }
@@ -362,6 +398,11 @@ fn the_scan_finds_a_planted_string_and_skips_what_is_not_text() {
             "say \\\"hi\\\" there",
             "{}.",
             "UpdatesPage",
+            "{kbps} kbps",
+            "audio-bitrate-{key}",
+            "{} · {}",
+            "x_tests.rs",
+            "Still drawn",
         ]
     );
     assert_eq!(found[1].line, 7);
@@ -377,6 +418,8 @@ fn the_scan_finds_a_planted_string_and_skips_what_is_not_text() {
             "first line Second part",
             "Raw \"quoted\" text",
             "say \\\"hi\\\" there",
+            "{kbps} kbps",
+            "Still drawn",
         ]
     );
 }

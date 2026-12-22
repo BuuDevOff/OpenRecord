@@ -7,7 +7,11 @@
 use super::Key;
 
 /// The tables of the language, one per area.
-pub(super) const TABLES: &[&[(Key, &str)]] = &[TABLE, super::french_settings::TABLE];
+pub(super) const TABLES: &[&[(Key, &str)]] = &[
+    TABLE,
+    super::french_settings::TABLE,
+    super::french_production::TABLE,
+];
 
 /// The keys whose French text is the English one: names and words French
 /// spells the same way. The catalog's tests check that every other key
@@ -20,6 +24,7 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[
     Key::AccountsKind,
     Key::AudioMono,
     Key::AudioKbps,
+    Key::ChannelDetail,
 ];
 
 /// The keys of the first areas with their French text: the Language section

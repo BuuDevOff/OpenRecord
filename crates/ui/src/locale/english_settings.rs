@@ -426,4 +426,71 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioStreamsCarry, "Streams carry {mix}."),
     (Key::AudioStreamName, "Stream {mix}"),
     (Key::AudioRoutingTitle, "Routing"),
+    // The update notice and the Updates page's status line.
+    (Key::UpdateAvailable, "Open Record {version} is available."),
+    (
+        Key::UpdateInstalling,
+        "Downloading and checking Open Record {version}. Open Record closes when the \
+         installer starts.",
+    ),
+    (Key::UpdateDidNotStart, "The update did not start: {reason}"),
+    (
+        Key::UpdateUnchecked,
+        "Not checked since Open Record started.",
+    ),
+    (Key::UpdateChecking, "Looking for a newer version."),
+    (Key::UpdateUpToDate, "Open Record is up to date."),
+    (
+        Key::UpdateDownloading,
+        "Downloading and checking Open Record {version}.",
+    ),
+    (Key::UpdateCheckFailed, "The check failed: {reason}"),
+    (
+        Key::UpdateInstallName,
+        "Download and check the installer; Open Record closes and opens again",
+    ),
+    (
+        Key::UpdatePageName,
+        "Open the release page to download the update",
+    ),
+    (Key::UpdateNotesName, "Open the release notes"),
+    (Key::UpdateWhatsNew, "What's new"),
+    (Key::UpdateHideName, "Hide until Open Record starts again"),
+    (Key::UpdateHide, "Hide"),
+    // Settings > Virtual camera.
+    (
+        Key::CameraNameHelp,
+        "Other apps list the camera under this name. A camera that is on restarts to take a \
+         new one.",
+    ),
+    (Key::CameraChecking, "Checking the camera…"),
+    (Key::CameraInstalled, "Installed."),
+    (Key::CameraInstalledOn, "Installed. The camera is on."),
+    (
+        Key::CameraInstallHint,
+        "Press Virtual camera in Production to install it.",
+    ),
+    (
+        Key::CameraNoComponent,
+        "This build of Open Record has no camera component.",
+    ),
+    (
+        Key::CameraRemoveQuestion,
+        "Remove the camera component? Apps lose the camera, and Windows will ask for \
+         permission.",
+    ),
+    (Key::CameraRemoved, "The camera component was removed."),
+    (Key::CameraSaved, "Saved."),
+    (
+        Key::CameraRestarted,
+        "Saved. The camera restarted under the new name.",
+    ),
+    (Key::CameraNameField, "Camera name"),
+    (Key::CameraNameSection, "Name"),
+    (Key::CameraSaving, "Saving…"),
+    (Key::CameraComponent, "Component"),
+    (Key::CameraRemoving, "Removing…"),
+    (Key::CameraRemove, "Remove the camera component"),
+    (Key::CameraKeep, "Keep"),
+    (Key::CameraRemoveConfirm, "Remove"),
 ];

@@ -5,7 +5,11 @@
 use super::Key;
 
 /// The tables of the language, one per area.
-pub(super) const TABLES: &[&[(Key, &str)]] = &[TABLE, super::english_settings::TABLE];
+pub(super) const TABLES: &[&[(Key, &str)]] = &[
+    TABLE,
+    super::english_settings::TABLE,
+    super::english_production::TABLE,
+];
 
 /// The keys of the first areas with their English text: the Language section
 /// and the Recording page.

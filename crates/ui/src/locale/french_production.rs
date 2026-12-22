@@ -1,0 +1,157 @@
+//! The French table of the Production tab's strings on the catalog. Same
+//! rules as `french.rs`; numbers take a decimal comma and a no-break
+//! space before `%`, and bitrates read in kbit/s and Mbit/s.
+
+use super::Key;
+
+/// The keys of the Production tab with their French text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    // Production: the stream's status, beside Go Live and on each channel's row.
+    (Key::StreamNoServer, "Ni serveur ni clé"),
+    (Key::StreamNoProtocol, "Protocole non géré"),
+    (Key::StreamNoCodec, "Codec refusé"),
+    (Key::StreamBadUrl, "URL du serveur invalide"),
+    (Key::StreamNoHost, "Serveur introuvable"),
+    (Key::StreamRefused, "Connexion refusée"),
+    (Key::StreamTimedOut, "Délai dépassé"),
+    (Key::StreamLost, "Connexion perdue"),
+    (Key::StreamStalled, "Réseau bloqué"),
+    (Key::StreamCertificate, "Certificat refusé"),
+    (Key::StreamTls, "Échec du chiffrement"),
+    (Key::StreamHandshake, "Échec de la négociation"),
+    (Key::StreamRejected, "Clé de stream refusée"),
+    (Key::StreamProtocolError, "Erreur de protocole"),
+    (Key::StreamInternal, "Erreur interne"),
+    (
+        Key::StreamWhyNotConfigured,
+        "la destination n’a pas d’URL de serveur ni de clé de stream utilisable",
+    ),
+    (
+        Key::StreamWhyUnsupportedProtocol,
+        "ce protocole n’est pas encore pris en charge",
+    ),
+    (
+        Key::StreamWhyUnsupportedCodec,
+        "le protocole ne peut pas transporter les codecs du stream",
+    ),
+    (
+        Key::StreamWhyInvalidServerUrl,
+        "l’URL du serveur n’est pas valide pour ce protocole",
+    ),
+    (
+        Key::StreamWhyHostNotFound,
+        "le nom du serveur n’a pas pu être résolu",
+    ),
+    (
+        Key::StreamWhyConnectionRefused,
+        "le serveur a refusé la connexion ou n’a pas pu être joint",
+    ),
+    (Key::StreamWhyTimedOut, "le serveur n’a pas répondu à temps"),
+    (Key::StreamWhyConnectionLost, "la connexion a été perdue"),
+    (Key::StreamWhyStalled, "le réseau n’accepte plus de données"),
+    (
+        Key::StreamWhyCertificate,
+        "le certificat du serveur n’a pas pu être vérifié",
+    ),
+    (Key::StreamWhyTls, "la connexion sécurisée a échoué"),
+    (
+        Key::StreamWhyHandshake,
+        "le serveur n’a pas terminé la négociation du protocole",
+    ),
+    (
+        Key::StreamWhyRejected,
+        "le serveur a refusé le stream\u{a0}; vérifiez la clé de stream",
+    ),
+    (
+        Key::StreamWhyProtocol,
+        "le serveur a envoyé des données qui enfreignent le protocole",
+    ),
+    (
+        Key::StreamWhyInternal,
+        "une erreur interne a arrêté le stream",
+    ),
+    (Key::StreamFailedShort, "Échec\u{a0}: {reason}"),
+    (Key::StreamFailedSentence, "Échec\u{a0}: {reason}."),
+    (Key::StreamKbps, "{kbps} kbit/s"),
+    (Key::StreamMbps, "{whole},{tenth} Mbit/s"),
+    (Key::StreamLiveFor, "En direct {time}"),
+    (Key::StreamLiveForAt, "En direct {time} · {bitrate}"),
+    (Key::StreamLive, "En direct"),
+    (Key::StreamLiveAt, "En direct · {bitrate}"),
+    (Key::StreamDroppedOne, "{count} perdue"),
+    (Key::StreamDroppedMany, "{count} perdues"),
+    (
+        Key::StreamDroppedSentenceOne,
+        "{count} image vidéo perdue jusqu’ici ({share}).",
+    ),
+    (
+        Key::StreamDroppedSentenceMany,
+        "{count} images vidéo perdues jusqu’ici ({share}).",
+    ),
+    (Key::StreamShare, "{whole},{tenth}\u{a0}%"),
+    (Key::StreamShareUnder, "moins de 0,1\u{a0}%"),
+    (Key::StreamCongested, "Saturée"),
+    (
+        Key::StreamCongestedSentence,
+        "Saturée\u{a0}: la connexion ne suit pas, des images vidéo sont donc perdues.",
+    ),
+    (Key::StreamReconnecting, "Reconnexion (tentative {attempt})"),
+    (
+        Key::StreamReconnectingWhy,
+        "Reconnexion (tentative {attempt})\u{a0}: {reason}.",
+    ),
+    (Key::StreamChannelsOne, "{count} chaîne"),
+    (Key::StreamChannelsMany, "{count} chaînes"),
+    (Key::StreamOnOf, "{summary}, {live} sur {channels}"),
+    (Key::StreamCongestedOn, "{summary}, saturé sur {channels}"),
+    (Key::StreamConnecting, "Connexion…"),
+    (Key::StreamStopping, "Arrêt…"),
+    (Key::StreamFailedOn, "{summary}, sur {channels}"),
+    (Key::StreamFailedOnMany, "Échec sur {channels}"),
+    (Key::StreamOnAir, "À l’antenne depuis {time}"),
+    (Key::StreamNoteJoin, "{first}\u{a0}; {second}"),
+    (
+        Key::StreamLostFramesOne,
+        "le programme a perdu {count} image",
+    ),
+    (
+        Key::StreamLostFramesMany,
+        "le programme a perdu {count} images",
+    ),
+    (
+        Key::StreamLeftOutOne,
+        "{count} paquet a été écarté pour son horodatage",
+    ),
+    (
+        Key::StreamLeftOutMany,
+        "{count} paquets ont été écartés pour leur horodatage",
+    ),
+    (
+        Key::StreamJumpedOne,
+        "l’horloge du stream a sauté {count} fois",
+    ),
+    (
+        Key::StreamJumpedMany,
+        "l’horloge du stream a sauté {count} fois",
+    ),
+    (
+        Key::StreamDriftedOne,
+        "le son a dérivé de l’image {count} fois",
+    ),
+    (
+        Key::StreamDriftedMany,
+        "le son a dérivé de l’image {count} fois",
+    ),
+    // A channel's row in the Channels panel.
+    (Key::ChannelOffline, "Hors ligne"),
+    (Key::ChannelStopped, "Arrêtée"),
+    (Key::ChannelConnecting, "Connexion"),
+    (Key::ChannelReconnecting, "Reconnexion"),
+    (Key::ChannelStopping, "Arrêt"),
+    (Key::ChannelFailed, "Échec"),
+    (Key::ChannelDetail, "{status} · {platform} · {protocol}"),
+    (Key::ChannelUnnamed, "Chaîne sans nom"),
+    (Key::PlatformUnknown, "Plateforme inconnue"),
+    (Key::ChannelRetryName, "Réessayer {channel}"),
+    (Key::ChannelSwitchName, "Diffuser sur {channel}"),
+];

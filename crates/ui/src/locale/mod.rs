@@ -16,9 +16,13 @@ mod catalog;
 #[cfg(test)]
 mod coverage_tests;
 mod english;
+mod english_production;
 mod english_settings;
 mod french;
+mod french_production;
 mod french_settings;
+
+use std::cell::Cell;
 
 use gpui::{App, Global};
 use openrecord_application::ports::system_languages::SystemLanguages;
@@ -179,6 +183,29 @@ impl Locale {
     }
 }
 
+thread_local! {
+    /// The language [`init`] and [`choose`] last set on this thread, for
+    /// [`current`].
+    static CURRENT: Cell<Language> = const { Cell::new(Language::English) };
+}
+
+/// The language [`init`] or [`choose`] last set on this thread, English
+/// before either ran (ADR-0158). It is for text a view makes off the draw
+/// path where no `App` is at hand, such as the stream's summary, worked
+/// out when a sample changes it: that text is made again at the next
+/// sample, so it follows a change of language within one. Code that has
+/// an `App` reads [`language`]. A test thread starts in English, whatever
+/// another test chose.
+pub fn current() -> Language {
+    CURRENT.with(Cell::get)
+}
+
+/// Set the [`Locale`] global and what [`current`] reads.
+fn set(locale: Locale, cx: &mut App) {
+    CURRENT.with(|current| current.set(locale.language()));
+    cx.set_global(locale);
+}
+
 /// The language the interface speaks now: English until a [`Locale`] is
 /// set.
 pub fn language(cx: &App) -> Language {
@@ -198,7 +225,7 @@ pub fn init(cx: &mut App) {
         .map_or_else(Locale::default, |services| {
             Locale::from_system(&*services.system_languages)
         });
-    cx.set_global(locale);
+    set(locale, cx);
 }
 
 /// Make `choice` and redraw every window in the language it gives.
@@ -208,7 +235,7 @@ pub fn choose(choice: LanguageChoice, cx: &mut App) {
         .copied()
         .unwrap_or_default()
         .with_choice(choice);
-    cx.set_global(locale);
+    set(locale, cx);
     cx.refresh_windows();
 }
 
@@ -323,8 +350,13 @@ mod tests {
             // A second init keeps the choice.
             init(cx);
             assert_eq!(language(cx), Language::English);
+            assert_eq!(current(), Language::English);
             choose(LanguageChoice::System, cx);
             assert_eq!(language(cx), Language::French);
+            assert_eq!(current(), Language::French);
         });
+        // Another thread, such as another test's, is not touched.
+        let other = std::thread::spawn(current).join().expect("the thread ends");
+        assert_eq!(other, Language::English);
     }
 }

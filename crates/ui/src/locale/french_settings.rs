@@ -480,4 +480,84 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioStreamsCarry, "Les diffusions portent {mix}."),
     (Key::AudioStreamName, "Diffuser {mix}"),
     (Key::AudioRoutingTitle, "Routage"),
+    // The update notice and the Updates page's status line.
+    (
+        Key::UpdateAvailable,
+        "Open Record {version} est disponible.",
+    ),
+    (
+        Key::UpdateInstalling,
+        "Téléchargement et vérification d’Open Record {version}. Open Record se ferme au \
+         lancement du programme d’installation.",
+    ),
+    (
+        Key::UpdateDidNotStart,
+        "La mise à jour n’a pas démarré\u{a0}: {reason}",
+    ),
+    (
+        Key::UpdateUnchecked,
+        "Pas de recherche depuis le démarrage d’Open Record.",
+    ),
+    (Key::UpdateChecking, "Recherche d’une version plus récente."),
+    (Key::UpdateUpToDate, "Open Record est à jour."),
+    (
+        Key::UpdateDownloading,
+        "Téléchargement et vérification d’Open Record {version}.",
+    ),
+    (
+        Key::UpdateCheckFailed,
+        "La recherche a échoué\u{a0}: {reason}",
+    ),
+    (
+        Key::UpdateInstallName,
+        "Télécharger et vérifier le programme d’installation\u{a0}; Open Record se ferme \
+         puis se rouvre",
+    ),
+    (
+        Key::UpdatePageName,
+        "Ouvrir la page de la version pour télécharger la mise à jour",
+    ),
+    (Key::UpdateNotesName, "Ouvrir les notes de version"),
+    (Key::UpdateWhatsNew, "Nouveautés"),
+    (
+        Key::UpdateHideName,
+        "Masquer jusqu’au prochain démarrage d’Open Record",
+    ),
+    (Key::UpdateHide, "Masquer"),
+    // Settings > Virtual camera.
+    (
+        Key::CameraNameHelp,
+        "Les autres applications affichent la caméra sous ce nom. Une caméra allumée \
+         redémarre pour prendre le nouveau.",
+    ),
+    (Key::CameraChecking, "Vérification de la caméra…"),
+    (Key::CameraInstalled, "Installée."),
+    (Key::CameraInstalledOn, "Installée. La caméra est allumée."),
+    (
+        Key::CameraInstallHint,
+        "Appuyez sur Caméra virtuelle dans Production pour l’installer.",
+    ),
+    (
+        Key::CameraNoComponent,
+        "Cette version d’Open Record n’a pas de composant caméra.",
+    ),
+    (
+        Key::CameraRemoveQuestion,
+        "Supprimer le composant caméra\u{a0}? Les applications perdront la caméra, et \
+         Windows demandera l’autorisation.",
+    ),
+    (Key::CameraRemoved, "Le composant caméra a été supprimé."),
+    (Key::CameraSaved, "Enregistré."),
+    (
+        Key::CameraRestarted,
+        "Enregistré. La caméra a redémarré sous le nouveau nom.",
+    ),
+    (Key::CameraNameField, "Nom de la caméra"),
+    (Key::CameraNameSection, "Nom"),
+    (Key::CameraSaving, "Enregistrement…"),
+    (Key::CameraComponent, "Composant"),
+    (Key::CameraRemoving, "Suppression…"),
+    (Key::CameraRemove, "Supprimer le composant caméra"),
+    (Key::CameraKeep, "Garder"),
+    (Key::CameraRemoveConfirm, "Supprimer"),
 ];

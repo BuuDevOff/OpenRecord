@@ -32,6 +32,7 @@ use crate::components::{
     button, empty_state, ghost_button, glass_panel, platform_badge, status_dot, toggle, ButtonKind,
     StatusTone,
 };
+use crate::locale::{fill, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -48,10 +49,10 @@ pub const RETRY: &str = "Retry";
 pub const RETRYING: &str = "Connecting again…";
 
 /// Shown for a channel the user left unnamed.
-const UNNAMED: &str = "Unnamed channel";
+const UNNAMED: Key = Key::ChannelUnnamed;
 /// Shown for a platform missing from the catalog. The raw identifier is
 /// never shown (`PlatformId`).
-const UNKNOWN_PLATFORM: &str = "Unknown platform";
+const UNKNOWN_PLATFORM: Key = Key::PlatformUnknown;
 
 /// User-facing name of `protocol`.
 pub fn protocol_label(protocol: Protocol) -> &'static str {
@@ -72,25 +73,33 @@ pub struct ChannelStatus {
     pub tone: StatusTone,
 }
 
-/// What a live channel that drops video reads as.
-const CONGESTED: ChannelStatus = ChannelStatus {
-    label: "Congested",
-    tone: StatusTone::Warning,
-};
+/// What a live channel that drops video reads as, in `language`.
+fn congested(language: Language) -> ChannelStatus {
+    ChannelStatus {
+        label: text(Key::StreamCongested, language),
+        tone: StatusTone::Warning,
+    }
+}
 
-/// The status of a channel whose connection state is `state`; `None`
-/// while the stream reports none for it, which reads as offline.
-pub fn channel_status(state: Option<DestinationState>) -> ChannelStatus {
-    let (label, tone) = match state {
-        None | Some(DestinationState::Idle) => ("Offline", StatusTone::Neutral),
-        Some(DestinationState::Stopped) => ("Stopped", StatusTone::Neutral),
-        Some(DestinationState::Connecting) => ("Connecting", StatusTone::Warning),
-        Some(DestinationState::Live) => ("Live", StatusTone::Accent),
-        Some(DestinationState::Reconnecting { .. }) => ("Reconnecting", StatusTone::Warning),
-        Some(DestinationState::Stopping) => ("Stopping", StatusTone::Neutral),
-        Some(DestinationState::Failed) => ("Failed", StatusTone::Danger),
+/// The status of a channel whose connection state is `state`, in
+/// `language`; `None` while the stream reports none for it, which reads
+/// as offline.
+pub fn channel_status(state: Option<DestinationState>, language: Language) -> ChannelStatus {
+    let (key, tone) = match state {
+        None | Some(DestinationState::Idle) => (Key::ChannelOffline, StatusTone::Neutral),
+        Some(DestinationState::Stopped) => (Key::ChannelStopped, StatusTone::Neutral),
+        Some(DestinationState::Connecting) => (Key::ChannelConnecting, StatusTone::Warning),
+        Some(DestinationState::Live) => (Key::StreamLive, StatusTone::Accent),
+        Some(DestinationState::Reconnecting { .. }) => {
+            (Key::ChannelReconnecting, StatusTone::Warning)
+        }
+        Some(DestinationState::Stopping) => (Key::ChannelStopping, StatusTone::Neutral),
+        Some(DestinationState::Failed) => (Key::ChannelFailed, StatusTone::Danger),
     };
-    ChannelStatus { label, tone }
+    ChannelStatus {
+        label: text(key, language),
+        tone,
+    }
 }
 
 /// A channel's Retry, while its destination failed and the stream runs.
@@ -137,48 +146,63 @@ pub struct ChannelRow {
 impl ChannelRow {
     /// The row for `destination`, with nothing from a stream.
     #[cfg(test)]
-    pub fn from_destination(destination: &Destination, pending: bool) -> Self {
-        Self::new(destination, pending, None, false, None)
+    pub fn from_destination(destination: &Destination, pending: bool, language: Language) -> Self {
+        Self::new(destination, pending, None, false, None, language)
     }
 
     /// The row for `destination`, whose stream status is `live`;
     /// `congested` when the last reads count it as congested; `retry` says
     /// whether a failure can be retried now, and whether a retry of it is
-    /// in flight.
+    /// in flight. Its text is in `language`.
     fn new(
         destination: &Destination,
         pending: bool,
         live: Option<&DestinationStatus>,
-        congested: bool,
+        congested_now: bool,
         retry: Option<bool>,
+        language: Language,
     ) -> Self {
         let platform = platform::find(&destination.platform);
         let channel = destination.channel.trim();
         let channel: SharedString = if channel.is_empty() {
-            UNNAMED.into()
+            text(UNNAMED, language).into()
         } else {
             SharedString::from(channel.to_owned())
         };
-        let platform_name = platform.map_or(UNKNOWN_PLATFORM, |platform| platform.name);
+        let platform_name =
+            platform.map_or(text(UNKNOWN_PLATFORM, language), |platform| platform.name);
         let protocol = protocol_label(destination.protocol);
-        let report = live.map(|live| link_line(live, congested));
+        let report = live.map(|live| link_line(live, congested_now, language));
         let status = if report.as_ref().is_some_and(|line| line.congested) {
-            CONGESTED
+            congested(language)
         } else {
-            channel_status(live.map(|live| live.status.state()))
+            channel_status(live.map(|live| live.status.state()), language)
         };
         let detail = report
             .as_ref()
             .and_then(|line| line.text.clone())
-            .unwrap_or_else(|| format!("{} · {platform_name} · {protocol}", status.label).into());
+            .unwrap_or_else(|| {
+                fill(
+                    Key::ChannelDetail,
+                    language,
+                    &[
+                        ("status", status.label),
+                        ("platform", platform_name),
+                        ("protocol", protocol),
+                    ],
+                )
+                .into()
+            });
         let failed = report.as_ref().is_some_and(|line| line.failed);
+        let name = [("channel", channel.as_ref())];
         let retry = retry.filter(|_| failed).map(|pending| RetryControl {
-            label: format!("Retry {channel}").into(),
+            label: fill(Key::ChannelRetryName, language, &name).into(),
             pending,
         });
+        let switch_label = fill(Key::ChannelSwitchName, language, &name).into();
         Self {
             id: destination.id,
-            switch_label: format!("Go live on {channel}").into(),
+            switch_label,
             channel,
             platform,
             platform_name,
@@ -223,6 +247,8 @@ pub struct ChannelList {
     shown: Vec<ChannelRow>,
     /// "2 of 3 on", kept up to date with the list.
     meta: SharedString,
+    /// The language of the rows (ADR-0158).
+    language: Language,
 }
 
 impl fmt::Debug for ChannelList {
@@ -371,6 +397,18 @@ impl ChannelList {
         before != self.shown
     }
 
+    /// Say the rows in `language` from now on. Returns whether anything
+    /// shown changed.
+    pub fn set_language(&mut self, language: Language) -> bool {
+        if language == self.language {
+            return false;
+        }
+        self.language = language;
+        let before = self.shown.clone();
+        self.reshow();
+        before != self.shown
+    }
+
     /// Offer Retry or not, as the stream's state now says, keeping the
     /// statuses shown: a stream that is ending offers none.
     pub fn set_retry_offered(&mut self, retry_offered: bool) {
@@ -432,6 +470,7 @@ impl ChannelList {
                     status,
                     self.congested.contains(&destination.id),
                     retry,
+                    self.language,
                 )
             })
             .collect();
@@ -748,6 +787,7 @@ mod tests {
         let row = ChannelRow::from_destination(
             &destination(1, PlatformId::custom(), "studio-main", true),
             false,
+            Language::English,
         );
         assert_eq!(row.platform.map(|p| p.id), Some(platform::CUSTOM_ID));
         assert_eq!(row.platform_name, "Custom server");
@@ -760,17 +800,21 @@ mod tests {
         let row = ChannelRow::from_destination(
             &destination(1, PlatformId::new("no-such-platform"), "nova", false),
             false,
+            Language::English,
         );
         assert!(row.platform.is_none());
-        assert_eq!(row.platform_name, UNKNOWN_PLATFORM);
+        assert_eq!(row.platform_name, text(UNKNOWN_PLATFORM, Language::English));
         assert!(!row.detail.contains("no-such-platform"));
     }
 
     #[test]
     fn an_empty_channel_name_reads_as_unnamed() {
-        let row =
-            ChannelRow::from_destination(&destination(1, PlatformId::custom(), "  ", false), false);
-        assert_eq!(row.channel, UNNAMED);
+        let row = ChannelRow::from_destination(
+            &destination(1, PlatformId::custom(), "  ", false),
+            false,
+            Language::English,
+        );
+        assert_eq!(row.channel, text(UNNAMED, Language::English));
     }
 
     #[test]
@@ -784,8 +828,8 @@ mod tests {
     #[test]
     fn statuses_map_to_tones() {
         use DestinationState as S;
-        let tone = |state| channel_status(state).tone;
-        assert_eq!(channel_status(None).label, "Offline");
+        let tone = |state| channel_status(state, Language::English).tone;
+        assert_eq!(channel_status(None, Language::English).label, "Offline");
         assert_eq!(tone(None), StatusTone::Neutral);
         assert_eq!(tone(Some(S::Idle)), StatusTone::Neutral);
         assert_eq!(tone(Some(S::Connecting)), StatusTone::Warning);
@@ -796,7 +840,10 @@ mod tests {
         );
         assert_eq!(tone(Some(S::Stopping)), StatusTone::Neutral);
         assert_eq!(tone(Some(S::Stopped)), StatusTone::Neutral);
-        assert_eq!(channel_status(Some(S::Stopped)).label, "Stopped");
+        assert_eq!(
+            channel_status(Some(S::Stopped), Language::English).label,
+            "Stopped"
+        );
         assert_eq!(tone(Some(S::Failed)), StatusTone::Danger);
     }
 
@@ -1038,7 +1085,7 @@ mod tests {
         let row = |list: &ChannelList, index: usize| list.rows()[index].clone();
         assert_eq!(
             row(&list, 0).status,
-            channel_status(Some(DestinationState::Live))
+            channel_status(Some(DestinationState::Live), Language::English)
         );
         assert_eq!(row(&list, 0).reason, None);
 
@@ -1070,7 +1117,10 @@ mod tests {
             true
         ));
         let backup = row(&list, 1);
-        assert_eq!(backup.status, channel_status(Some(DestinationState::Live)));
+        assert_eq!(
+            backup.status,
+            channel_status(Some(DestinationState::Live), Language::English)
+        );
         assert_eq!(backup.detail, "Live 0:12 · 2.5 Mbps · 30 dropped");
         assert_eq!(
             backup.reason.as_deref(),

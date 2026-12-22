@@ -13,44 +13,63 @@ use openrecord_application::ports::live::LiveHealth;
 
 use super::stream_status::LiveSummary;
 use crate::components::StatusTone;
+use crate::locale::{fill, Key, Language};
 
-/// "12 frames", "1 frame": `count` of `one` and `many`.
-fn counted(count: u64, one: &str, many: &str) -> String {
-    if count == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{count} {many}")
-    }
+/// `count` said with `one` or `many`, in `language`.
+fn counted(count: u64, one: Key, many: Key, language: Language) -> String {
+    let key = if count == 1 { one } else { many };
+    fill(key, language, &[("count", &count.to_string())])
 }
 
-/// What the summary's accessible name adds for `health`, as "the program
-/// lost 12 frames; 3 packets were left out for their timestamps"; `None`
-/// while nothing was lost, left out or reported.
-pub fn health_note(health: &LiveHealth) -> Option<String> {
+/// What the summary's accessible name adds for `health` in `language`,
+/// as "the program lost 12 frames; 3 packets were left out for their
+/// timestamps"; `None` while nothing was lost, left out or reported.
+pub fn health_note(health: &LiveHealth, language: Language) -> Option<String> {
     let mut parts = Vec::new();
     if health.frames_lost > 0 {
-        parts.push(format!(
-            "the program lost {}",
-            counted(health.frames_lost, "frame", "frames")
+        parts.push(counted(
+            health.frames_lost,
+            Key::StreamLostFramesOne,
+            Key::StreamLostFramesMany,
+            language,
         ));
     }
     if health.packets_left_out > 0 {
-        let packets = counted(health.packets_left_out, "packet was", "packets were");
-        parts.push(format!("{packets} left out for their timestamps"));
+        parts.push(counted(
+            health.packets_left_out,
+            Key::StreamLeftOutOne,
+            Key::StreamLeftOutMany,
+            language,
+        ));
     }
     if health.time_jumps > 0 {
-        parts.push(format!(
-            "the stream's time jumped {}",
-            counted(health.time_jumps, "time", "times")
+        parts.push(counted(
+            health.time_jumps,
+            Key::StreamJumpedOne,
+            Key::StreamJumpedMany,
+            language,
         ));
     }
     if health.drift_episodes > 0 {
-        parts.push(format!(
-            "the sound drifted from the picture {}",
-            counted(health.drift_episodes, "time", "times")
+        parts.push(counted(
+            health.drift_episodes,
+            Key::StreamDriftedOne,
+            Key::StreamDriftedMany,
+            language,
         ));
     }
-    (!parts.is_empty()).then(|| parts.join("; "))
+    parts
+        .into_iter()
+        .reduce(|first, second| joined(&first, &second, language))
+}
+
+/// `first` and `second` joined by a semicolon, as `language` writes it.
+fn joined(first: &str, second: &str, language: Language) -> String {
+    fill(
+        Key::StreamNoteJoin,
+        language,
+        &[("first", first), ("second", second)],
+    )
 }
 
 /// The program side of the stream from one read to the next.
@@ -78,16 +97,18 @@ impl HealthWatch {
 }
 
 /// `summary` with the program side of the stream: [`health_note`] after
-/// its accessible name, and an amber dot while `worsening` (see
-/// [`HealthWatch::observe`]) unless a failed channel keeps it red.
+/// its accessible name, in `language`, and an amber dot while
+/// `worsening` (see [`HealthWatch::observe`]) unless a failed channel
+/// keeps it red.
 pub fn with_health(
     summary: Option<LiveSummary>,
     health: Option<&LiveHealth>,
     worsening: bool,
+    language: Language,
 ) -> Option<LiveSummary> {
     let mut summary = summary?;
-    if let Some(note) = health.and_then(health_note) {
-        summary.label = format!("{}; {note}", summary.label).into();
+    if let Some(note) = health.and_then(|health| health_note(health, language)) {
+        summary.label = joined(&summary.label, &note, language).into();
     }
     if worsening && summary.tone == StatusTone::Accent {
         summary.tone = StatusTone::Warning;
@@ -111,14 +132,18 @@ mod tests {
 
     #[test]
     fn a_clean_program_adds_nothing() {
-        assert_eq!(health_note(&LiveHealth::default()), None);
+        assert_eq!(health_note(&LiveHealth::default(), Language::English), None);
         let calm = with_health(
             Some(summary(StatusTone::Accent)),
             Some(&LiveHealth::default()),
             false,
+            Language::English,
         );
         assert_eq!(calm, Some(summary(StatusTone::Accent)));
-        assert_eq!(with_health(None, Some(&LiveHealth::default()), true), None);
+        assert_eq!(
+            with_health(None, Some(&LiveHealth::default()), true, Language::English),
+            None
+        );
     }
 
     #[test]
@@ -130,7 +155,7 @@ mod tests {
             drift_episodes: 1,
         };
         assert_eq!(
-            health_note(&health).as_deref(),
+            health_note(&health, Language::English).as_deref(),
             Some(
                 "the program lost 12 frames; 1 packet was left out for their timestamps; \
                  the stream's time jumped 2 times; the sound drifted from the picture 1 time"
@@ -141,21 +166,42 @@ mod tests {
             ..LiveHealth::default()
         };
         assert_eq!(
-            health_note(&one).as_deref(),
+            health_note(&one, Language::English).as_deref(),
             Some("the program lost 1 frame")
         );
         let left_out = LiveHealth {
             packets_left_out: 10,
             ..LiveHealth::default()
         };
-        let shown = with_health(Some(summary(StatusTone::Accent)), Some(&left_out), false)
-            .expect("a summary");
+        let shown = with_health(
+            Some(summary(StatusTone::Accent)),
+            Some(&left_out),
+            false,
+            Language::English,
+        )
+        .expect("a summary");
         assert_eq!(shown.text, "Live · 6.2 Mbps", "the chip keeps its width");
         assert_eq!(
             shown.label,
             "Live · 6.2 Mbps, on 2 of 2 channels; 10 packets were left out for their timestamps"
         );
         assert_eq!(shown.tone, StatusTone::Accent, "not while it holds still");
+    }
+
+    #[test]
+    fn the_note_speaks_french() {
+        let health = LiveHealth {
+            frames_lost: 12,
+            packets_left_out: 1,
+            ..LiveHealth::default()
+        };
+        assert_eq!(
+            health_note(&health, Language::French).as_deref(),
+            Some(
+                "le programme a perdu 12 images\u{a0}; 1 paquet a été écarté pour son \
+                 horodatage"
+            )
+        );
     }
 
     #[test]
@@ -178,11 +224,21 @@ mod tests {
         assert!(!watch.observe(None));
         assert!(watch.observe(Some(lost)));
 
-        let amber =
-            with_health(Some(summary(StatusTone::Accent)), Some(&lost), true).expect("a summary");
+        let amber = with_health(
+            Some(summary(StatusTone::Accent)),
+            Some(&lost),
+            true,
+            Language::English,
+        )
+        .expect("a summary");
         assert_eq!(amber.tone, StatusTone::Warning);
-        let red =
-            with_health(Some(summary(StatusTone::Danger)), Some(&lost), true).expect("a summary");
+        let red = with_health(
+            Some(summary(StatusTone::Danger)),
+            Some(&lost),
+            true,
+            Language::English,
+        )
+        .expect("a summary");
         assert_eq!(red.tone, StatusTone::Danger);
     }
 

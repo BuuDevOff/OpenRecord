@@ -399,6 +399,119 @@ keys! {
     AudioStreamsCarry = "settings.audio.streams_carry",
     AudioStreamName = "settings.audio.stream_name",
     AudioRoutingTitle = "settings.audio.routing",
+    // The update notice and the Updates page's status line.
+    UpdateAvailable = "update.available",
+    UpdateInstalling = "update.installing",
+    UpdateDidNotStart = "update.did_not_start",
+    UpdateUnchecked = "update.unchecked",
+    UpdateChecking = "update.checking",
+    UpdateUpToDate = "update.up_to_date",
+    UpdateDownloading = "update.downloading",
+    UpdateCheckFailed = "update.check_failed",
+    UpdateInstallName = "update.install_name",
+    UpdatePageName = "update.page_name",
+    UpdateNotesName = "update.notes_name",
+    UpdateWhatsNew = "update.whats_new",
+    UpdateHideName = "update.hide_name",
+    UpdateHide = "update.hide",
+    // Production: the stream's status, beside Go Live and on each channel's row.
+    StreamNoServer = "production.stream.reason.not_configured",
+    StreamNoProtocol = "production.stream.reason.unsupported_protocol",
+    StreamNoCodec = "production.stream.reason.unsupported_codec",
+    StreamBadUrl = "production.stream.reason.invalid_server_url",
+    StreamNoHost = "production.stream.reason.host_not_found",
+    StreamRefused = "production.stream.reason.connection_refused",
+    StreamTimedOut = "production.stream.reason.timed_out",
+    StreamLost = "production.stream.reason.connection_lost",
+    StreamStalled = "production.stream.reason.stalled",
+    StreamCertificate = "production.stream.reason.certificate",
+    StreamTls = "production.stream.reason.tls",
+    StreamHandshake = "production.stream.reason.handshake",
+    StreamRejected = "production.stream.reason.rejected",
+    StreamProtocolError = "production.stream.reason.protocol",
+    StreamInternal = "production.stream.reason.internal",
+    StreamWhyNotConfigured = "production.stream.why.not_configured",
+    StreamWhyUnsupportedProtocol = "production.stream.why.unsupported_protocol",
+    StreamWhyUnsupportedCodec = "production.stream.why.unsupported_codec",
+    StreamWhyInvalidServerUrl = "production.stream.why.invalid_server_url",
+    StreamWhyHostNotFound = "production.stream.why.host_not_found",
+    StreamWhyConnectionRefused = "production.stream.why.connection_refused",
+    StreamWhyTimedOut = "production.stream.why.timed_out",
+    StreamWhyConnectionLost = "production.stream.why.connection_lost",
+    StreamWhyStalled = "production.stream.why.stalled",
+    StreamWhyCertificate = "production.stream.why.certificate",
+    StreamWhyTls = "production.stream.why.tls",
+    StreamWhyHandshake = "production.stream.why.handshake",
+    StreamWhyRejected = "production.stream.why.rejected",
+    StreamWhyProtocol = "production.stream.why.protocol",
+    StreamWhyInternal = "production.stream.why.internal",
+    StreamFailedShort = "production.stream.failed_short",
+    StreamFailedSentence = "production.stream.failed_sentence",
+    StreamKbps = "production.stream.kbps",
+    StreamMbps = "production.stream.mbps",
+    StreamLiveFor = "production.stream.live_for",
+    StreamLiveForAt = "production.stream.live_for_at",
+    StreamLive = "production.stream.live",
+    StreamLiveAt = "production.stream.live_at",
+    StreamDroppedOne = "production.stream.dropped_one",
+    StreamDroppedMany = "production.stream.dropped_many",
+    StreamDroppedSentenceOne = "production.stream.dropped_sentence_one",
+    StreamDroppedSentenceMany = "production.stream.dropped_sentence_many",
+    StreamShare = "production.stream.share",
+    StreamShareUnder = "production.stream.share_under",
+    StreamCongested = "production.stream.congested",
+    StreamCongestedSentence = "production.stream.congested_sentence",
+    StreamReconnecting = "production.stream.reconnecting",
+    StreamReconnectingWhy = "production.stream.reconnecting_why",
+    StreamChannelsOne = "production.stream.channels_one",
+    StreamChannelsMany = "production.stream.channels_many",
+    StreamOnOf = "production.stream.on_of",
+    StreamCongestedOn = "production.stream.congested_on",
+    StreamConnecting = "production.stream.connecting",
+    StreamStopping = "production.stream.stopping",
+    StreamFailedOn = "production.stream.failed_on",
+    StreamFailedOnMany = "production.stream.failed_on_many",
+    StreamOnAir = "production.stream.on_air",
+    StreamNoteJoin = "production.stream.note_join",
+    StreamLostFramesOne = "production.stream.health.lost_one",
+    StreamLostFramesMany = "production.stream.health.lost_many",
+    StreamLeftOutOne = "production.stream.health.left_out_one",
+    StreamLeftOutMany = "production.stream.health.left_out_many",
+    StreamJumpedOne = "production.stream.health.jumped_one",
+    StreamJumpedMany = "production.stream.health.jumped_many",
+    StreamDriftedOne = "production.stream.health.drifted_one",
+    StreamDriftedMany = "production.stream.health.drifted_many",
+    // A channel's row in the Channels panel.
+    ChannelOffline = "production.channel.offline",
+    ChannelStopped = "production.channel.stopped",
+    ChannelConnecting = "production.channel.connecting",
+    ChannelReconnecting = "production.channel.reconnecting",
+    ChannelStopping = "production.channel.stopping",
+    ChannelFailed = "production.channel.failed",
+    ChannelDetail = "production.channel.detail",
+    ChannelUnnamed = "production.channel.unnamed",
+    PlatformUnknown = "production.channel.unknown_platform",
+    ChannelRetryName = "production.channel.retry_name",
+    ChannelSwitchName = "production.channel.switch_name",
+    // Settings > Virtual camera.
+    CameraNameHelp = "settings.camera.name_help",
+    CameraChecking = "settings.camera.checking",
+    CameraInstalled = "settings.camera.installed",
+    CameraInstalledOn = "settings.camera.installed_on",
+    CameraInstallHint = "settings.camera.install_hint",
+    CameraNoComponent = "settings.camera.no_component",
+    CameraRemoveQuestion = "settings.camera.remove_question",
+    CameraRemoved = "settings.camera.removed",
+    CameraSaved = "settings.camera.saved",
+    CameraRestarted = "settings.camera.restarted",
+    CameraNameField = "settings.camera.name_field",
+    CameraNameSection = "settings.camera.name_section",
+    CameraSaving = "settings.camera.saving",
+    CameraComponent = "settings.camera.component",
+    CameraRemoving = "settings.camera.removing",
+    CameraRemove = "settings.camera.remove",
+    CameraKeep = "settings.camera.keep",
+    CameraRemoveConfirm = "settings.camera.remove_confirm",
 }
 
 impl Key {
@@ -522,6 +635,34 @@ mod tests {
         assert_eq!(Key::FolderChoose.id(), "settings.recording.folder.choose");
     }
 
+    /// The keys that are clauses, joined into a sentence by the code that
+    /// says them (a reason after a colon, a note after a semicolon), so
+    /// they start with a small letter in every language.
+    const FRAGMENTS: &[Key] = &[
+        Key::StreamWhyNotConfigured,
+        Key::StreamWhyUnsupportedProtocol,
+        Key::StreamWhyUnsupportedCodec,
+        Key::StreamWhyInvalidServerUrl,
+        Key::StreamWhyHostNotFound,
+        Key::StreamWhyConnectionRefused,
+        Key::StreamWhyTimedOut,
+        Key::StreamWhyConnectionLost,
+        Key::StreamWhyStalled,
+        Key::StreamWhyCertificate,
+        Key::StreamWhyTls,
+        Key::StreamWhyHandshake,
+        Key::StreamWhyRejected,
+        Key::StreamWhyProtocol,
+        Key::StreamWhyInternal,
+        Key::StreamShareUnder,
+        Key::StreamLostFramesOne,
+        Key::StreamLostFramesMany,
+        Key::StreamJumpedOne,
+        Key::StreamJumpedMany,
+        Key::StreamDriftedOne,
+        Key::StreamDriftedMany,
+    ];
+
     #[test]
     fn translations_keep_the_slots_and_the_closing_punctuation() {
         for key in Key::ALL {
@@ -535,12 +676,16 @@ mod tests {
                     "{key:?}: {english} / {french}"
                 );
             }
-            // Sentence case: a capital first letter in both, or a slot.
+            // Sentence case: a capital first letter in both, or a slot;
+            // a clause joined into a sentence starts small in both.
+            let fragment = FRAGMENTS.contains(key);
             for text in [english, french] {
-                assert!(
-                    text.starts_with(char::is_uppercase) || text.starts_with('{'),
-                    "{key:?}: {text}"
-                );
+                let first_ok = if fragment {
+                    text.starts_with(char::is_lowercase)
+                } else {
+                    text.starts_with(char::is_uppercase) || text.starts_with('{')
+                };
+                assert!(first_ok, "{key:?}: {text}");
             }
         }
     }
