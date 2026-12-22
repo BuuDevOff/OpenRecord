@@ -4,7 +4,7 @@
 //! canvases reading one shared capture (ADR-0276).
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -37,7 +37,8 @@ use openrecord_tests::quality::{write_y4m_frame, write_y4m_header, Y4mHeader};
 use serde_json::{json, Value};
 
 use crate::scenarios::{frame_times_json, latency_json, Running};
-use crate::synthetic::{bars_frames, Spec, SyntheticCapture};
+use crate::synthetic::{bars_frames, CaptureCounters, Spec, SyntheticCapture};
+use crate::timed_encoding::{EncoderTimes, TimedEncoding};
 
 /// One recorded canvas: its size and rate, the source drawn on it, and
 /// rav1e's bitrate.
@@ -192,11 +193,12 @@ impl FrameConverter for TimedConverter {
     }
 }
 
-/// One running recording and its canvas's frame times.
+/// One running recording, its canvas's frame times and its encoder's.
 struct Recorded {
     spec: RecordSpec,
     recording: Recording,
     times: Arc<Mutex<FrameTimes>>,
+    encoding: TimedEncoding,
 }
 
 fn start_recording(
@@ -215,11 +217,14 @@ fn start_recording(
         times: Arc::clone(&times),
     };
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let encoding = TimedEncoding {
+        times: Arc::new(Mutex::new(EncoderTimes::new(window.0, window.1))),
+    };
     let recording = block_on(Recording::start(
         plan(spec, descriptor, Some(DEFAULT_REPEAT_AFTER)),
         clock,
         capture,
-        &Rav1eBackend,
+        &encoding,
         Box::new(converter),
         &Muxer::default(),
         RecordingOutput {
@@ -232,6 +237,7 @@ fn start_recording(
         spec,
         recording,
         times,
+        encoding,
     })
 }
 
@@ -252,6 +258,9 @@ impl Recorded {
         figures["source"] = json!([self.spec.source.0, self.spec.source.1]);
         figures["encoder"] = json!(encoder_settings(self.spec));
         figures["canvas_convert"] = frame_times_json(&times);
+        let encoder = self.encoding.times();
+        figures["encode_feed"] = frame_times_json(&encoder.feed);
+        figures["encode_latency_exact"] = frame_times_json(&encoder.latency);
         Ok(figures)
     }
 }
@@ -301,7 +310,7 @@ pub const MOBILE_1080X1920P60: RecordSpec =
 pub struct DualCanvasRun {
     pc: Recorded,
     mobile: Recorded,
-    opens: Arc<AtomicU64>,
+    capture: Arc<CaptureCounters>,
     _folder: TempFolder,
 }
 
@@ -311,7 +320,7 @@ impl DualCanvasRun {
         let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
         let synthetic = SyntheticCapture::new(source_of(MOBILE_1080X1920P60, clock, None));
         let descriptor = synthetic.descriptor();
-        let opens = synthetic.opens();
+        let capture = synthetic.counters();
         let fastest = PC_1080P60.rate;
         let port = CanvasCapturePort::new(Arc::new(synthetic), Arc::new(move || Some(fastest)));
         let pc = start_recording(
@@ -333,7 +342,7 @@ impl DualCanvasRun {
         Ok(Self {
             pc,
             mobile,
-            opens,
+            capture,
             _folder: folder,
         })
     }
@@ -341,11 +350,14 @@ impl DualCanvasRun {
 
 impl Running for DualCanvasRun {
     fn finish(self: Box<Self>, _measured: Duration) -> Result<Value, String> {
-        let opens = self.opens.load(Ordering::SeqCst);
         let pc = self.pc.finish()?;
         let mobile = self.mobile.finish()?;
+        let capture = &self.capture;
         Ok(json!({
-            "capture_sessions_opened": opens,
+            "window": "the whole run, as each recording's own figures",
+            "capture_sessions_opened": capture.opens.load(Ordering::SeqCst),
+            "capture_frames_delivered": capture.delivered.load(Ordering::SeqCst),
+            "capture_frames_dropped": capture.dropped.load(Ordering::SeqCst),
             "pc": pc,
             "mobile": mobile,
         }))

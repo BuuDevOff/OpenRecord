@@ -36,6 +36,7 @@
 //! scenarios write into a temporary folder they delete. Nothing names a
 //! user, a path, a window or a device other than the CPU and GPU models.
 
+mod audio;
 mod environment;
 mod preview;
 mod quality;
@@ -44,6 +45,10 @@ mod sampler;
 mod scenarios;
 mod summary;
 mod synthetic;
+mod timed_encoding;
+
+/// The statistics, under the name the shared timed encoder uses.
+use openrecord_tests::bench as stats;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

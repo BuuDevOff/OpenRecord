@@ -30,6 +30,8 @@ mod fake_rtmp;
 mod sampler;
 #[path = "../../../../tests/src/bench.rs"]
 mod stats;
+#[path = "../../../../tests/examples/bench/timed_encoding.rs"]
+mod timed_encoding;
 
 use std::process::ExitCode;
 use std::time::Duration;

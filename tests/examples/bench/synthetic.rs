@@ -33,11 +33,19 @@ pub struct Spec {
     pub kind: VideoSourceKind,
 }
 
-/// A [`Spec`] shared with the producer thread of each session, and the
-/// number of sessions it opened.
+/// What a [`SyntheticCapture`] did over all its sessions.
+#[derive(Debug, Default)]
+pub struct CaptureCounters {
+    pub opens: AtomicU64,
+    pub delivered: AtomicU64,
+    pub dropped: AtomicU64,
+}
+
+/// A [`Spec`] shared with the producer thread of each session, and what
+/// its sessions did.
 pub struct SyntheticCapture {
     spec: Arc<Spec>,
-    opens: Arc<AtomicU64>,
+    counters: Arc<CaptureCounters>,
 }
 
 impl std::ops::Deref for SyntheticCapture {
@@ -52,13 +60,14 @@ impl SyntheticCapture {
     pub fn new(spec: Spec) -> Self {
         Self {
             spec: Arc::new(spec),
-            opens: Arc::default(),
+            counters: Arc::default(),
         }
     }
 
-    /// Sessions opened so far; shared with clones of this counter.
-    pub fn opens(&self) -> Arc<AtomicU64> {
-        Arc::clone(&self.opens)
+    /// Sessions opened, frames delivered and frames dropped so far, over
+    /// every session.
+    pub fn counters(&self) -> Arc<CaptureCounters> {
+        Arc::clone(&self.counters)
     }
 }
 
@@ -113,8 +122,7 @@ fn bars(width: u32, height: u32, index: u32) -> Arc<[u8]> {
 struct SyntheticSession {
     descriptor: VideoCaptureSourceDescriptor,
     stop: Arc<AtomicBool>,
-    dropped: Arc<AtomicU64>,
-    delivered: Arc<AtomicU64>,
+    counters: Arc<CaptureCounters>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -137,8 +145,8 @@ impl VideoCaptureSession for SyntheticSession {
 
     fn metrics(&self) -> VideoCaptureMetricsSnapshot {
         VideoCaptureMetricsSnapshot {
-            frames_delivered: self.delivered.load(Ordering::SeqCst),
-            frames_dropped: self.dropped.load(Ordering::SeqCst),
+            frames_delivered: self.counters.delivered.load(Ordering::SeqCst),
+            frames_dropped: self.counters.dropped.load(Ordering::SeqCst),
             ..VideoCaptureMetricsSnapshot::default()
         }
     }
@@ -162,18 +170,13 @@ impl VideoCapturePort for SyntheticCapture {
         source: &VideoCaptureSourceDescriptor,
         config: VideoCaptureConfig,
     ) -> Result<VideoCaptureOpenResult, CaptureError> {
-        self.opens.fetch_add(1, Ordering::SeqCst);
+        self.counters.opens.fetch_add(1, Ordering::SeqCst);
         let (frames_tx, frames) = crossbeam_channel::bounded(config.frame_queue_capacity);
         let (_events_tx, events) = crossbeam_channel::bounded(config.event_queue_capacity);
         let stop = Arc::new(AtomicBool::new(false));
-        let dropped = Arc::new(AtomicU64::new(0));
-        let delivered = Arc::new(AtomicU64::new(0));
         let thread = {
-            let (stop, dropped, delivered) = (
-                Arc::clone(&stop),
-                Arc::clone(&dropped),
-                Arc::clone(&delivered),
-            );
+            let stop = Arc::clone(&stop);
+            let counters = Arc::clone(&self.counters);
             let capture = Arc::clone(&self.spec);
             std::thread::spawn(move || {
                 if let Some(count) = capture.count {
@@ -191,7 +194,7 @@ impl VideoCapturePort for SyntheticCapture {
                         if frames_tx.send(captured).is_err() {
                             break;
                         }
-                        delivered.fetch_add(1, Ordering::SeqCst);
+                        counters.delivered.fetch_add(1, Ordering::SeqCst);
                     }
                     return;
                 }
@@ -210,9 +213,9 @@ impl VideoCapturePort for SyntheticCapture {
                         dropped_since_last: 0,
                     };
                     if frames_tx.try_send(captured).is_ok() {
-                        delivered.fetch_add(1, Ordering::SeqCst);
+                        counters.delivered.fetch_add(1, Ordering::SeqCst);
                     } else {
-                        dropped.fetch_add(1, Ordering::SeqCst);
+                        counters.dropped.fetch_add(1, Ordering::SeqCst);
                     }
                     index = index.wrapping_add(1);
                     next += interval;
@@ -224,8 +227,7 @@ impl VideoCapturePort for SyntheticCapture {
             session: Box::new(SyntheticSession {
                 descriptor: source.clone(),
                 stop,
-                dropped,
-                delivered,
+                counters: Arc::clone(&self.counters),
                 thread: Some(thread),
             }),
             frames,

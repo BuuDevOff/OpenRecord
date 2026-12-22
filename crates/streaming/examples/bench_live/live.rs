@@ -2,7 +2,6 @@
 //! loopback ingest servers and, when asked, the recording, with what each
 //! stage did inside the measured window.
 
-use std::collections::VecDeque;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,7 +9,6 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use bytes::Bytes;
 use futures::executor::block_on;
 use openrecord_application::ports::capture::{
     CaptureError, CaptureSourceId, CapturedVideoFrame, PermissionKind, PermissionState,
@@ -20,8 +18,7 @@ use openrecord_application::ports::capture::{
 use openrecord_application::ports::compositor::{CanvasFormat, CompositorError, FrameConverter};
 use openrecord_application::ports::destinations::Secret;
 use openrecord_application::ports::encoding::{
-    AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, EncodedPacket, EncoderError,
-    EncodingPort, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec, VideoEncoder,
+    BackendId, EncodedPacket, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
     VideoEncoderConfig,
 };
 use openrecord_application::ports::muxing::{
@@ -42,7 +39,7 @@ use openrecord_application::ApplicationError;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::{Protocol as WireProtocol, ReconnectPolicy};
-use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
+use openrecord_encoding::RAV1E_BACKEND_ID;
 use openrecord_media_core::{
     ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, VideoFrame,
 };
@@ -52,6 +49,7 @@ use serde_json::{json, Value};
 use crate::fake_rtmp::{Behavior, FakeRtmp};
 use crate::sampler::Sampler;
 use crate::stats::{kbps, FrameTimes, Summary};
+use crate::timed_encoding::{EncoderTimes, TimedEncoding};
 use crate::{LiveScenario, Protocol};
 
 const CANVAS: CanvasFormat = CanvasFormat {
@@ -246,121 +244,6 @@ impl FrameConverter for TimedPassThrough {
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-// --- the encoder: rav1e, each feed and each frame's latency timed ----------
-
-#[derive(Debug)]
-struct EncoderTimes {
-    /// How long each accepted feed took.
-    feed: FrameTimes,
-    /// From the start of a frame's feed to its packet coming out.
-    latency: FrameTimes,
-}
-
-#[derive(Debug)]
-struct TimedEncoder {
-    inner: Box<dyn VideoEncoder + Send>,
-    times: Arc<Mutex<EncoderTimes>>,
-    /// Feed start of each frame whose packet has not come out, by
-    /// presentation time, in feed order (no B-frames).
-    pending: VecDeque<(i64, Instant)>,
-}
-
-impl TimedEncoder {
-    fn observe(&mut self, out: &[EncodedPacket]) {
-        let now = Instant::now();
-        let mut times = lock(&self.times);
-        for packet in out {
-            while let Some(&(pts, fed)) = self.pending.front() {
-                if pts > packet.pts.ticks {
-                    break;
-                }
-                self.pending.pop_front();
-                if pts == packet.pts.ticks {
-                    times
-                        .latency
-                        .record(fed, now.saturating_duration_since(fed));
-                    break;
-                }
-            }
-        }
-    }
-}
-
-impl VideoEncoder for TimedEncoder {
-    fn feed(&mut self, frame: &VideoFrame) -> Result<(), EncoderError> {
-        let at = Instant::now();
-        let fed = self.inner.feed(frame);
-        if fed.is_ok() {
-            lock(&self.times).feed.record(at, at.elapsed());
-            self.pending.push_back((frame.pts().ticks, at));
-        }
-        fed
-    }
-
-    fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
-        let before = out.len();
-        let drained = self.inner.drain(out);
-        self.observe(&out[before..]);
-        drained
-    }
-
-    fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
-        let before = out.len();
-        let flushed = self.inner.flush(out);
-        self.observe(&out[before..]);
-        flushed
-    }
-
-    fn request_keyframe(&mut self) {
-        self.inner.request_keyframe();
-    }
-
-    fn config(&self) -> &VideoEncoderConfig {
-        self.inner.config()
-    }
-
-    fn switch_rate(&mut self, mode: RateControlMode, keyframe: bool) -> Result<(), EncoderError> {
-        self.inner.switch_rate(mode, keyframe)
-    }
-
-    fn codec_config(&self) -> Option<Bytes> {
-        self.inner.codec_config()
-    }
-}
-
-#[derive(Debug)]
-struct TimedEncoding {
-    times: Arc<Mutex<EncoderTimes>>,
-}
-
-#[async_trait]
-impl EncodingPort for TimedEncoding {
-    async fn describe_backends(&self) -> Result<Vec<BackendDescriptor>, ApplicationError> {
-        Rav1eBackend.describe_backends().await
-    }
-
-    async fn open_video_encoder(
-        &self,
-        backend: &BackendId,
-        config: VideoEncoderConfig,
-    ) -> Result<Box<dyn VideoEncoder + Send>, EncoderError> {
-        let inner = Rav1eBackend.open_video_encoder(backend, config).await?;
-        Ok(Box::new(TimedEncoder {
-            inner,
-            times: Arc::clone(&self.times),
-            pending: VecDeque::new(),
-        }))
-    }
-
-    async fn open_audio_encoder(
-        &self,
-        backend: &BackendId,
-        config: AudioEncoderConfig,
-    ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError> {
-        Rav1eBackend.open_audio_encoder(backend, config).await
-    }
 }
 
 // --- the launcher of the composition root, over these ports --------------
@@ -610,10 +493,6 @@ pub fn run_trial(scenario: LiveScenario, protocol: Protocol) -> Result<Value, St
 
     let counters = Arc::new(CaptureCounters::default());
     let canvas = Arc::new(Mutex::new(FrameTimes::new(window.0, window.1)));
-    let encoder = Arc::new(Mutex::new(EncoderTimes {
-        feed: FrameTimes::new(window.0, window.1),
-        latency: FrameTimes::new(window.0, window.1),
-    }));
     let launcher = Arc::new(Launcher {
         capture: SyntheticCapture {
             frames: Arc::new(i420_frames(SOURCE_FRAMES)),
@@ -621,7 +500,7 @@ pub fn run_trial(scenario: LiveScenario, protocol: Protocol) -> Result<Value, St
             counters: Arc::clone(&counters),
         },
         encoding: TimedEncoding {
-            times: Arc::clone(&encoder),
+            times: Arc::new(Mutex::new(EncoderTimes::new(window.0, window.1))),
         },
         canvas: Arc::clone(&canvas),
     });
@@ -723,7 +602,7 @@ pub fn run_trial(scenario: LiveScenario, protocol: Protocol) -> Result<Value, St
         );
     }
     let canvas = lock(&canvas).clone();
-    let encoder = lock(&encoder);
+    let encoder = launcher.encoding.times();
     let media = json!({
         "window": "measured, except the *_total figures (whole run, stop included)",
         "canvas": [CANVAS.width, CANVAS.height],

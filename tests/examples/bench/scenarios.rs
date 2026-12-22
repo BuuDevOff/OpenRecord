@@ -7,6 +7,7 @@ use openrecord_telemetry::LatencySummary;
 use openrecord_tests::bench::{FrameTimes, Summary};
 use serde_json::{json, Value};
 
+use crate::audio::AudioRun;
 use crate::preview::{PreviewRun, Renderer};
 use crate::record::{
     DualCanvasRun, RecordRun, RecordSpec, MOBILE_1080X1920P60, PC_1080P60, RECORD_720P30,
@@ -21,6 +22,7 @@ pub enum Kind {
     Preview(Renderer),
     Record(RecordSpec),
     DualCanvas,
+    Audio,
     /// Run by the streaming harness, an example of `openrecord-streaming`
     /// (the crate with the RTMP client and the loopback ingest server):
     /// `bench_live trial <name>` prints the same JSON line.
@@ -46,7 +48,7 @@ impl Scenario {
 
 /// Every scenario the harness runs: on the CPU, or on WARP (Windows'
 /// software rasterizer); never on a hardware GPU or a hardware encoder.
-pub static SCENARIOS: [Scenario; 12] = [
+pub static SCENARIOS: [Scenario; 13] = [
     Scenario {
         name: "idle",
         stands_for: "S-00 (floor)",
@@ -119,6 +121,16 @@ pub static SCENARIOS: [Scenario; 12] = [
                       the capture port every canvas uses (ADR-0276). Two simultaneous \
                       recordings.",
         kind: Kind::DualCanvas,
+    },
+    Scenario {
+        name: "audio-engine-8-tracks",
+        stands_for: "audio underruns",
+        description: "The app's threaded audio engine mixing four simulated devices (two \
+                      48 kHz loopbacks, two 44.1 kHz microphones drifting by +60 and -40 ppm, \
+                      10 ms packets fed in real time) through a Master bus into eight tracks, \
+                      each track's tap read as a recording reads it: blocks, late blocks, \
+                      source underruns and tap overflows. No audio device is opened.",
+        kind: Kind::Audio,
     },
     Scenario {
         name: "live-rav1e-720p30-1",
@@ -247,6 +259,11 @@ pub fn run_trial(scenario: &Scenario, protocol: &Protocol) -> Result<Value, Stri
         Kind::Preview(renderer) => Box::new(PreviewRun::start(renderer, window.0, window.1)?),
         Kind::Record(spec) => Box::new(RecordRun::start(spec, window)?),
         Kind::DualCanvas => Box::new(DualCanvasRun::start(window)?),
+        Kind::Audio => {
+            let mut run = AudioRun::start(window.0)?;
+            run.mark_window();
+            Box::new(run)
+        }
         Kind::Live => {
             return Err(format!(
                 "{} runs in the streaming harness (bench_live), not in this process",
