@@ -422,6 +422,8 @@ keys! {
     AudioUseKbps = "settings.audio.use_kbps",
     AudioUseKbpsName = "settings.audio.use_kbps_name",
     AudioRecordName = "settings.audio.record_name",
+    AudioBitrateName = "settings.audio.bitrate_name",
+    AudioLayoutName = "settings.audio.layout_name",
     AudioStreamMix = "settings.audio.stream_mix",
     AudioStreamsCarry = "settings.audio.streams_carry",
     AudioStreamName = "settings.audio.stream_name",

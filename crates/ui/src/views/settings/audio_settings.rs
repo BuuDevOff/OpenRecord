@@ -29,9 +29,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{
-    div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString, Task, Toggled,
-};
+use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString, Task};
 use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::services::audio_routing::{
@@ -742,15 +740,22 @@ impl SettingsView {
             let focus = self.focus.get("audio-bitrate", key, cx);
             if let Some(selected) = row.bitrate_index() {
                 let ringed = self.visible_focus.as_ref() == Some(&focus);
-                controls = controls.child(segmented(
-                    SharedString::from(format!("audio-bitrate-{key}")),
-                    &labels,
-                    selected,
-                    &focus,
-                    ringed,
-                    palette,
-                    &on_select,
-                ));
+                controls = controls.child(
+                    segmented(
+                        SharedString::from(format!("audio-bitrate-{key}")),
+                        &labels,
+                        selected,
+                        &focus,
+                        ringed,
+                        palette,
+                        &on_select,
+                    )
+                    .aria_label(SharedString::from(fill(
+                        Key::AudioBitrateName,
+                        language,
+                        &[("track", row.name.as_ref())],
+                    ))),
+                );
             } else {
                 // A rate the encoder does not take: no option is chosen,
                 // so offer the usual one for the layout.
@@ -794,13 +799,12 @@ impl SettingsView {
             on,
             palette,
         )
-        .role(Role::Switch)
+        // `toggle` is a switch that says whether it is on.
         .aria_label(fill(
             Key::AudioRecordName,
             language,
             &[("track", &row.name)],
-        ))
-        .aria_toggled(if on { Toggled::True } else { Toggled::False });
+        ));
         let switch = if row.can_flip {
             self.focusable(switch, &focus, SWITCH_RADIUS, palette)
                 .on_click(cx.listener(move |view, _, _, cx| {
@@ -852,6 +856,11 @@ impl SettingsView {
             palette,
             &on_select,
         )
+        .aria_label(SharedString::from(fill(
+            Key::AudioLayoutName,
+            language,
+            &[("track", row.name.as_ref())],
+        )))
         .into_any_element()
     }
 

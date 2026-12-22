@@ -476,6 +476,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AudioUseKbps, "Utiliser {kbps} kbit/s"),
     (Key::AudioUseKbpsName, "Utiliser {kbps} kbit/s pour {track}"),
     (Key::AudioRecordName, "Enregistrer {track}"),
+    (Key::AudioBitrateName, "Débit de {track}"),
+    (Key::AudioLayoutName, "Canaux de {track}"),
     (Key::AudioStreamMix, "Mix de diffusion"),
     (Key::AudioStreamsCarry, "Les diffusions portent {mix}."),
     (Key::AudioStreamName, "Diffuser {mix}"),

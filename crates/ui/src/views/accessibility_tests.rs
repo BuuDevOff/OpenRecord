@@ -181,6 +181,13 @@ fn every_stop_of_every_settings_page_has_a_role_and_a_name() {
 }
 
 #[test]
+fn every_settings_page_over_channels_and_a_routing_has_named_stops() {
+    let mut cx = open_over(populated());
+    let problems = walk_every_settings_page(&mut cx);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
 fn the_platform_picker_and_the_destination_form_have_named_stops() {
     let mut cx = open_over(populated());
     tab_to(&mut cx, TAB_BAR);
