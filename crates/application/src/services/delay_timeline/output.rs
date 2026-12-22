@@ -88,6 +88,9 @@ struct AudioEnd {
     end: i128,
     /// Output DTS of the last frame sent, in ticks.
     dts: i64,
+    /// Exact stored start of the last frame sent, in units: where the
+    /// track's frames fall on the stored timeline.
+    start: i128,
 }
 
 /// One cursor's output timeline: continuous and monotonic across splices.
@@ -105,7 +108,12 @@ struct AudioEnd {
 /// output never drifts. Audio moves by the same shift; an audio frame of
 /// the new segment that would overlap audio already sent is skipped, so
 /// the audio splice leaves a gap shorter than one AAC frame and no
-/// overlap.
+/// overlap. When the audio sent runs more than one AAC frame past the
+/// video sent (an encoder that reorders frames hands its video over
+/// later than the audio of the same moment), the shift grows by the
+/// whole frames that keep the audio frame after the one covering the
+/// splice: the segment's audio still starts within one AAC frame of its
+/// video, and the output's video leaves that many frames' gap.
 ///
 /// The first segment keeps the stored timestamps (a shift of zero), so a
 /// cursor at the head of the store sends what the encoder produced.
@@ -225,6 +233,44 @@ impl OutputTimeline {
         if let Some(sent) = self.max_video_pts {
             frames = frames.max(past(sent, keyframe.pts)?);
         }
+        let splice = video.of_ticks(keyframe.pts);
+        let shown = self.video_presentation_end.unwrap_or(decode_end);
+        for (sent, audio) in self.audio.iter().zip(&self.units.audio) {
+            // Audio sent up to the frame covering the video's end is the
+            // rule above. Audio sent further (an encoder that reorders
+            // frames hands its video over later than the audio of the
+            // same moment) would make the new segment skip more than
+            // one audio frame: the keyframe moves by the whole frames
+            // that keep the audio frame after the one covering the
+            // splice clear of it. A tick of each track of slack: stored
+            // ticks may be rounded.
+            let Some(sent) = sent.filter(|sent| {
+                shown
+                    .checked_add(audio.frame)
+                    .and_then(|bound| bound.checked_add(audio.per_tick))
+                    .and_then(|bound| bound.checked_add(video.per_tick))
+                    .is_some_and(|bound| sent.end > bound)
+            }) else {
+                continue;
+            };
+            // The stored frame covering the splice, on the track's grid,
+            // and the one after it, which must start past the audio sent
+            // (the overlap rule of `map_audio`).
+            let covering = splice
+                .checked_sub(sent.start)
+                .map(|span| span.div_euclid(audio.frame))
+                .and_then(|count| count.checked_mul(audio.frame))
+                .and_then(|span| sent.start.checked_add(span))
+                .ok_or(overflow)?;
+            let need = sent
+                .end
+                .checked_sub(audio.per_tick)
+                .and_then(|end| end.checked_sub(covering))
+                .and_then(|span| span.checked_sub(audio.frame))
+                .and_then(|span| span.checked_add(1))
+                .ok_or(overflow)?;
+            frames = frames.max(-(-need).div_euclid(frame));
+        }
         frames.checked_mul(frame).ok_or(overflow)
     }
 
@@ -319,7 +365,11 @@ impl OutputTimeline {
                 return Ok(Mapped::Skip(Skipped::Overlap));
             }
         }
-        self.audio[index] = Some(AudioEnd { end: out_end, dts });
+        self.audio[index] = Some(AudioEnd {
+            end: out_end,
+            dts,
+            start,
+        });
         let base = timing.time_base_hz();
         Ok(Mapped::Send(OutputTimes {
             pts: Timestamp::new(pts, base),

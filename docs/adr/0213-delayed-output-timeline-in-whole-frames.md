@@ -73,6 +73,14 @@ Three points were left open:
      covering frame is often skipped as an overlap: the new segment's
      first audio frame may start up to just under two frames after the
      video splice.
+   - The cursor sends by capture time, and an encoder that reorders
+     frames (B-frames) hands its video over later than the audio of
+     the same moment, so the audio sent can run more than one AAC frame
+     past the video sent. Then the shift also takes the whole frames
+     that keep the frame after the covering one clear of the audio
+     sent, so the bound above holds; the video leaves a gap of those
+     frames. Revised 2026-12-22 after Media Foundation H.264 with two
+     B-frames lost 45 ms of audio at a reconnect.
 4. **Typed refusals, nothing silent.**
    - A splice at a packet that is not a video keyframe is refused.
    - A packet or keyframe of another epoch than the connection's is
@@ -136,6 +144,16 @@ Unit tests and seeded long sessions over a synthetic store in
 - Effective delays stay between the target and one GOP more.
 - Mutation tests confirmed the checks fail when the shift is not
   rounded to whole frames and when overlapping audio is not skipped.
+- `tests/tests/instant_delay_encoders.rs` sends real encoder packets
+  through the store hook, the store and a `CursorFeed` on a simulated
+  clock, with a reconnect: rav1e AV1 alone, rav1e AV1 with Media
+  Foundation AAC, and Media Foundation's software H.264 with two
+  B-frames and AAC. Payloads leave byte for byte in stored order,
+  nothing before the delay, DTS growing across the splice, PTS − DTS
+  and the A/V offset kept, audio under two frames from each splice.
+  The H.264 case failed (audio 45.3 ms after the splice) before the
+  revision of point 3; `audio_sent_ahead_of_the_video_still_starts_within_one_frame_of_a_splice`
+  is its unit test.
 
 Not verified:
 
@@ -143,7 +161,9 @@ Not verified:
   segment;
 - the 24 h runs use video in nanoseconds and no B-frames (the random
   sessions of 10 minutes cover the other time bases and B-frames);
-- real encoder packets, the real store and the cursor's read rule;
+- hardware encoder packets (NVENC, AMF, Quick Sync, Media Foundation
+  hardware MFTs), 120 fps from a real encoder, and the 24 h runs with
+  B-frames;
 - audible clicks;
 - platform behaviour with the audio gap;
 - lanes fed by a cursor.

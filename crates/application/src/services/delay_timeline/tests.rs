@@ -156,6 +156,40 @@ fn audio_moves_with_the_video_and_starts_at_the_frame_covering_the_splice() {
 }
 
 #[test]
+fn audio_sent_ahead_of_the_video_still_starts_within_one_frame_of_a_splice() {
+    // An encoder that reorders frames hands its video over later than the
+    // audio of the same moment: when the lane reconnects, the audio sent
+    // runs past the video sent.
+    let mut timeline = OutputTimeline::new(layout()).unwrap();
+    timeline.splice(&video(0, true)).unwrap();
+    for frame in 0..60 {
+        sent(timeline.map(&video(frame, frame % 30 == 0)));
+    }
+    // Audio frames 0..=96 end at 99 328 samples (2.069 s), two video
+    // frames past the video sent (2 s).
+    for frame in 0..=96 {
+        sent(timeline.map(&audio(frame)));
+    }
+    // Back to frame 30 (1 s = 48 000 samples), covered by audio frame 46
+    // (47 104 to 48 128). Two more frames than the video alone asks keep
+    // frame 47 clear of the audio sent: 32 frames, 51 200 samples.
+    let splice = timeline.splice(&video(30, true)).unwrap();
+    assert_eq!(splice.shift.video_frames, 32);
+    assert_eq!(splice.first_pts, Timestamp::new(62, 30));
+    assert!(splice.first_dts.ticks > splice.previous_dts.unwrap().ticks);
+    assert_eq!(
+        sent(timeline.map(&video(30, true))).pts,
+        Timestamp::new(62, 30)
+    );
+    // Frame 46 overlaps what was sent; frame 47 starts 128 samples after
+    // the keyframe, within one AAC frame, and leaves right after it.
+    assert_eq!(timeline.map(&audio(46)), Ok(Mapped::Skip(Skipped::Overlap)));
+    let first = sent(timeline.map(&audio(47)));
+    assert_eq!(first.pts, Timestamp::new(48_128 + 51_200, 48_000));
+    assert_eq!(first.pts.ticks, 99_328, "right after the audio sent");
+}
+
+#[test]
 fn b_frames_keep_pts_minus_dts_and_presentation_order() {
     // One B-frame between references: decode 0 2 1 4 3, one frame late.
     let packet = |decode: i64, present: i64, keyframe: bool| TimelinePacket {
