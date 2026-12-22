@@ -216,10 +216,13 @@ impl Pacer {
         delivered
     }
 
+    /// Wait until the next packet is full, the file has ended (and does
+    /// not loop: a file set to loop after its end was read goes on) or
+    /// reading failed, for at most [`MANUAL_WAIT`].
     fn wait_for_reader(&mut self) {
         let deadline = Instant::now() + MANUAL_WAIT;
         while self.filled < self.packet_frames as usize
-            && !self.finished
+            && (!self.finished || self.shared.looping.load(Ordering::Acquire))
             && !self.shared.failed.load(Ordering::Acquire)
             && Instant::now() < deadline
         {

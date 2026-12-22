@@ -324,10 +324,8 @@ fn a_loop_setting_changed_while_playing_applies_without_a_reopen() {
         .set_audio_files(vec![AudioFileSource::new(KEY, path.as_str(), true)]);
     rig.apply(&[file_source(KEY, &path)], None);
     // The reader had read the whole file, end included, into its ring; it
-    // sees the setting at its next wake-up (every 2 ms) and goes on from
-    // the first frame. A manual engine renders far faster than real time,
-    // so give it that moment.
-    std::thread::sleep(Duration::from_millis(50));
+    // sees the setting at its next wake-up and goes on from the first
+    // frame, which the manual pacer waits for.
     let (left, right) = rig.render(KEY, 100);
     let start = first_sound(&left);
     let heard = left.len() - start;
