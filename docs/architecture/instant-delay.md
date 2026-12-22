@@ -197,6 +197,14 @@ snapshot of positions from the keyframe at or before now − N and writes
 a file through the muxing port. With no delay active, the replay buffer
 alone keeps the store awake with a RAM window only.
 
+As built (17.2d, ADR-0121's revision): the replay buffer is a cursor of
+a store whose RAM medium is its memory cap, and reads its window with
+`PacketStore::keyframe_at_or_before`, `PacketStore::keyframe_from` and
+`Cursor::skip`; the window code needs only a `PacketStore`, an epoch
+and a floor position. Until the program pipeline feeds a store (17.2c),
+the buffer's `push` writes that store, so the store exists only while a
+replay is attached to a pipeline.
+
 ### 3.5 Independent readers
 
 ```mermaid

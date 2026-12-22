@@ -138,8 +138,11 @@ slot carries a packet of more than four chunks.
 - The memory of the RAM-only mode is the medium's capacity, the index,
   the epochs and the hand-off pool; nothing grows with the stream's
   length.
-- The store is not yet fed by the program pipeline (17.2c) and the
-  replay buffer still keeps its own ring (17.2d).
+- The store is not yet fed by the program pipeline (17.2c). The replay
+  buffer is a cursor of a store of its own, which it writes until 17.2c
+  (17.2d, ADR-0121's revision); `PacketStore::keyframe_from`,
+  `Cursor::seek_keyframe_from` and `Cursor::skip` (a header without its
+  payload) serve it and the lanes fed by a cursor (ADR-0231).
 
 ## Verification
 

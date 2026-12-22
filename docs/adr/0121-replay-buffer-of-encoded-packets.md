@@ -13,8 +13,9 @@
   `ProgramOutputs::save_replay`). Builds on ADR-0061 §6 (replay ring),
   ADR-0089 (shared encoded packet store, §4 on copies), ADR-0050 (NVENC
   arenas), ADR-0072 and ADR-0075 (program pipeline and its sound).
-- **Supersedes / superseded by:** none. Meant to be folded into ADR-0089's
-  store when 17.2a exists.
+- **Supersedes / superseded by:** none. Decisions 1, 3 and 4 were
+  revised on 2026-12-22 when the buffer moved onto the packet store of
+  ADR-0212 (17.2d): see "Revision: a cursor of the packet store" below.
 
 ## Context
 
@@ -72,6 +73,56 @@ the packet is kept. That store (17.2a) does not exist yet.
    replay rides along a recording or a stream: `set_replay` never starts
    or keeps a pipeline on its own, and the buffer keeps what it holds
    when the outputs stop, so it can still be saved.
+
+## Revision: a cursor of the packet store (17.2d, 2026-12-22)
+
+The buffer keeps the public surface above (`begin`, `push`, `status`,
+`snapshot`, `set_settings`, `end`, `ReplayClip`, `spawn_save`) and its
+tests unchanged, but holds nothing of its own any more:
+
+1. **One store, read by a cursor.** `begin` makes a packet store
+   (`services/packet_store`, ADR-0212) whose RAM medium is the memory
+   cap, and opens a cursor that plays at the replay length, so the
+   store's retention keeps that length and the GOP before it (no GOP
+   margin of its own). `push` is the store's only writer until the
+   program pipeline feeds a store (17.2c); the code that reads the
+   window (`replay_buffer/session.rs`, `View`) needs nothing but a
+   `PacketStore`, an epoch and a floor position, and a test reads it
+   while a second, delayed cursor holds more of the same store.
+2. **The window replaces GOP eviction.** A save or a status starts at
+   the latest keyframe at or before the end of the newest video frame
+   minus the length (the old rule, now a keyframe index lookup), or at
+   the oldest keyframe the store still holds after the floor when the
+   cap let that one go. The window spans the length to the length plus
+   one GOP, as before.
+3. **The cap is the medium.** What the buffer holds can never take more
+   memory than the cap; `PACKET_OVERHEAD` is the 64-byte record header.
+   The medium is a ring, so once it has wrapped it holds the whole cap,
+   where the old buffer held only what its GOPs needed; it takes no
+   memory before `begin` and gives it back at `end`. Once warm, a push
+   allocates nothing (ADR-0212 § 6) instead of one allocation per
+   packet.
+4. **Oversized GOPs and sessions.** A packet that would push the open
+   GOP's keyframe out of the store lets go of everything before it
+   (a floor position) and the buffer waits for the next keyframe; a
+   backwards decode time begins a new epoch and raises the floor.
+   Capture times are the video decode times, moved so they only grow
+   across epochs; audio takes the newest video's.
+5. **Audio.** Audio belongs to a window when it plays at or after the
+   window's keyframe; the reader starts at the keyframe before, so audio
+   pushed just ahead of its keyframe is kept too.
+6. **A save no longer holds the lock.** The window is read out of the
+   store under the cursor's own lock, not the buffer's, so pushes go on
+   during the copy. When the writer lets the window's keyframe go during
+   the read, the read starts again from the window as it is then (at
+   most four times, then `ReplayError::Store`).
+7. **A new cap** moves the window into a new store of that size under the
+   buffer's lock (pushes wait for that copy); a new length only moves
+   the cursor.
+
+`ReplayStatus` gains `memory` (bytes the store's medium took) and
+`ReplayError` gains `Store`. Tests: `replay_buffer/tests.rs` (unchanged)
+and `replay_buffer/store_tests.rs`.
 
 ## Options considered
 
