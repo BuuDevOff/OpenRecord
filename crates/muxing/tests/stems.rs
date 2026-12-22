@@ -23,7 +23,6 @@ use std::sync::{Arc, OnceLock};
 use bytes::Bytes;
 use futures::executor::block_on;
 use openrecord_application::cancellation::cancellation_pair;
-#[cfg(not(windows))]
 use openrecord_application::ports::encoding::PacketFraming;
 use openrecord_application::ports::encoding::{
     AudioCodec, AudioEncoder, AudioEncoderConfig, BackendId, EncodedPacket, EncoderError,
@@ -34,7 +33,8 @@ use openrecord_application::ports::muxing::{
     AudioTrackConfig, Container, MuxingPort, TrackConfig, VideoTrackConfig,
 };
 use openrecord_application::ports::remux::stems::{
-    StemError, StemExporter, StemProgress, StemRefusal, StemTrack,
+    StemCodec, StemDecoder, StemDecoders, StemError, StemExporter, StemProgress, StemRefusal,
+    StemSample, StemTrack,
 };
 use openrecord_audio_codecs::flac::{FlacDepth, FlacEncoder, FLAC_BLOCK_SAMPLES};
 use openrecord_audio_codecs::lpcm::{PcmEncoder, PcmFormat, PCM_PACKET_SAMPLES};
@@ -50,6 +50,9 @@ const RATE: u32 = 48_000;
 /// Two seconds of audio.
 const SECONDS: usize = 2;
 const LEVEL: f64 = 0.25;
+/// Where the first picture and the first sound sit on the capture clock,
+/// in seconds: not zero, as in a recording.
+const ORIGIN: i64 = 7;
 
 /// A folder under the system's temporary directory, removed on drop.
 struct Scratch(PathBuf);
@@ -108,7 +111,7 @@ fn picture(index: i64) -> VideoFrame {
         stride: WIDTH,
         data: Arc::from(data.into_boxed_slice()),
         color_space: ColorSpace::BT709_SDR,
-        pts: Timestamp::new(index, 30),
+        pts: Timestamp::new(ORIGIN * 30 + index, 30),
     }
 }
 
@@ -191,7 +194,7 @@ fn tones(tones: &[f64]) -> Vec<f32> {
 }
 
 /// Feed `samples` (interleaved, `channels` channels) to `encoder` in
-/// 10 ms frames starting `first` samples into the recording, then
+/// 10 ms frames starting `first` samples after [`ORIGIN`], then
 /// flush; the track as a recording declares it, named `name`.
 fn encode(
     mut encoder: Box<dyn AudioEncoder>,
@@ -203,6 +206,7 @@ fn encode(
     let config = *encoder.config();
     let channels = usize::from(config.channels);
     let layout = ChannelLayout::from_channel_count(config.channels).unwrap();
+    let first = first + ORIGIN * i64::from(RATE);
     let mut packets = Vec::new();
     for (block, chunk) in samples.chunks(480 * channels).enumerate() {
         let frame = AudioFrame {
@@ -644,12 +648,11 @@ fn a_cut_or_foreign_file_is_refused_before_anything_is_written() {
 
 /// AAC packets with the right configuration and nothing a decoder could
 /// read: enough to see a refusal by name, which comes before decoding.
-#[cfg(not(windows))]
 fn fake_aac(channels: u8, name: &str) -> Audio {
     let config = openrecord_audio_codecs::asc::aac_lc(RATE, channels).unwrap();
     let packets = (0..100_i64)
         .map(|k| {
-            let at = Timestamp::new(1024 * k, RATE);
+            let at = Timestamp::new(ORIGIN * i64::from(RATE) + 1024 * k, RATE);
             EncodedPacket {
                 video_codec: None,
                 framing: PacketFraming::Raw,
@@ -677,6 +680,72 @@ fn fake_aac(channels: u8, name: &str) -> Audio {
         },
         packets,
     }
+}
+
+/// The workspace's decoders as a host without an AAC decoder has them:
+/// what the exporter does there, run on every platform.
+struct NoAac;
+
+impl StemDecoders for NoAac {
+    fn output(&self, codec: &StemCodec, channels: u16) -> Result<StemSample, StemRefusal> {
+        match codec {
+            StemCodec::Aac { .. } => Err(StemRefusal::NeedsWindows {
+                codec: "AAC".into(),
+            }),
+            other => StemCodecs::new().output(other, channels),
+        }
+    }
+
+    fn open(
+        &self,
+        codec: &StemCodec,
+        sample_rate: u32,
+        channels: u16,
+    ) -> Result<Box<dyn StemDecoder>, StemRefusal> {
+        self.output(codec, channels)?;
+        StemCodecs::new().open(codec, sample_rate, channels)
+    }
+}
+
+#[test]
+fn a_track_the_decoders_refuse_is_named_and_the_others_are_exported() {
+    let dir = Scratch::new("refused");
+    let exporter = FileStemExporter::new(Arc::new(NoAac));
+    for container in [Container::FMp4, Container::Mkv] {
+        let only_aac = write(container, &dir.0, "Aac", false, &[fake_aac(2, "Game")]);
+        assert_eq!(
+            exporter.plan(&only_aac),
+            Err(StemError::NothingDecodable(StemRefusal::NeedsWindows {
+                codec: "AAC".into()
+            })),
+            "{container:?}"
+        );
+    }
+    let mixed = write(
+        Container::Mkv,
+        &dir.0,
+        "Mixed",
+        false,
+        &[
+            fake_aac(2, "Game"),
+            pcm(PcmFormat::S16Le, &tones(&[440.0]), 1, 0, "Mic"),
+        ],
+    );
+    let plan = exporter.plan(&mixed).expect("plan");
+    let (_keep, cancel) = cancellation_pair();
+    let done = exporter
+        .export(&plan, &mut |_| {}, &cancel)
+        .expect("export");
+    assert_eq!(Scratch::names(&done.folder), ["Mic.wav"]);
+    assert_eq!(
+        done.skipped,
+        [(
+            "Game".to_owned(),
+            StemRefusal::NeedsWindows {
+                codec: "AAC".into()
+            }
+        )]
+    );
 }
 
 #[cfg(not(windows))]
