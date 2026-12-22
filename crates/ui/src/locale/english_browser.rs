@@ -65,7 +65,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PageNotLoaded,
         "The page could not be loaded. It is tried again from time to time.",
     ),
-    (Key::PageFileMissing, "The page’s file was not found."),
+    (
+        Key::PageFileMissing,
+        "The page’s file was not found. It is looked for again from time to time.",
+    ),
     (
         Key::PageStopped,
         "The page stopped; it is being opened again.",

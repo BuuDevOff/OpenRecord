@@ -81,7 +81,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PageFileMissing,
-        "Le fichier de la page est introuvable.",
+        "Le fichier de la page est introuvable. Un nouvel essai a lieu de temps en temps.",
     ),
     (
         Key::PageStopped,

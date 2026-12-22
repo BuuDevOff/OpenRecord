@@ -355,3 +355,23 @@ fn a_local_page_that_is_not_there_starts_nothing() {
     });
     assert_eq!(played.seen().started, 0);
 }
+
+#[test]
+fn a_local_page_opens_by_itself_once_its_file_is_there() {
+    let timings = Timings {
+        load_again: Duration::from_millis(20),
+        ..TIMINGS
+    };
+    let played = Played::new("plugged-in", &[Act::Paint(1)], timings);
+    fs::create_dir_all(&played.profiles).unwrap();
+    let file = played.profiles.join("but.html");
+    let session = played.engine.open(&request(BrowserPage::File(
+        file.to_str().unwrap().to_owned(),
+    )));
+    wait_for("the reason", || {
+        problem(session.as_ref()) == Some(PageProblem::FileMissing)
+    });
+    fs::write(&file, "<p>but</p>").unwrap();
+    wait_for("the picture", || shade(session.as_ref()) == Some(1));
+    assert_eq!(played.seen().started, 1);
+}

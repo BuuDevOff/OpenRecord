@@ -68,7 +68,7 @@ of another size, or anything else out of the protocol, ends it. A process
 that ends or says nothing for 20 s is started again after 2 s, three
 times; then, or past its memory limit, or without a runtime, the source
 says so and waits for Reload. A page that did not load is loaded again
-every 10 s.
+every 10 s, and a local file that is not there is looked for as often.
 
 **WebView2 without a window.** The page is hosted in a composition visual
 (`CreateCoreWebView2CompositionController`) whose parent is a message-only

@@ -7,7 +7,8 @@
 //! after [`Timings::tries`] in a row it waits for Reload. One that took
 //! more memory than its limit, or found no WebView2 runtime, waits for
 //! Reload at once. A page that did not load is loaded again from time to
-//! time, since an overlay tool may start after Open Record.
+//! time, since an overlay tool may start after Open Record; so is a local
+//! page whose file is not there, since its drive may be plugged in again.
 //!
 //! Opening, reloading and closing never wait for any of it.
 
@@ -52,7 +53,8 @@ pub struct Timings {
     /// How long a process runs before the ones that ended before it are
     /// forgotten.
     pub steady: Duration,
-    /// How often a page that did not load is loaded again.
+    /// How often a page that did not load is loaded again, and a missing
+    /// file looked for.
     pub load_again: Duration,
     /// Processes started in a row before the page waits for Reload.
     pub tries: u32,
@@ -280,7 +282,7 @@ impl Watch {
                 End::Closed => return,
                 End::GivenUp(problem) => {
                     lock(&self.shared).fail(problem);
-                    None
+                    (problem == PageProblem::FileMissing).then_some(timings.load_again)
                 }
                 End::Stopped => {
                     stops += 1;
