@@ -12,7 +12,7 @@ use gpui::{
     ElementId, FontWeight, Role, SharedString, Stateful, Toggled,
 };
 
-use super::page::{column, error_note, page_header};
+use super::page::{column, error_note, note, page_header};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{
     button, glass_panel, rim, section_header, segmented, sheen, slider, toggle, ButtonKind,
@@ -20,7 +20,9 @@ use crate::components::{
 };
 use crate::preview_quality::PreviewQuality;
 use crate::services::{Persistence, UiServices};
-use crate::theme::{Appearance, BlurMaterial, Palette, Percent, ThemeKind, ThemeSettings};
+use crate::theme::{
+    Appearance, BlurMaterial, Contrast, Palette, Percent, ThemeKind, ThemeSettings,
+};
 use crate::tokens::{self, font_size, line_height, px, radius, spacing, with_alpha};
 use crate::views::shell::display_settings as display;
 use crate::views::Shell;
@@ -111,6 +113,13 @@ const MOTION_CAPTION: &str = "System follows the animation setting of this compu
 /// What the Motion row says where the system's setting cannot be read:
 /// System is then Full.
 const MOTION_CAPTION_UNREAD: &str = "This computer's animation setting is not read here.";
+
+/// What the Glass section says while the system's high contrast is on:
+/// the palette then follows the system (ADR-0157), and the glass
+/// settings, kept as they are, show again once it is off.
+const HIGH_CONTRAST_NOTE: &str = "High contrast is on in this computer's settings, so Open \
+                                  Record uses its high-contrast colours. The glass settings \
+                                  apply again once you turn it off.";
 
 /// What the Interface scale row says under its title.
 /// Above 100 %, a small window lowers the scale (`display::fit`).
@@ -257,6 +266,12 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let mut section = glass_panel(palette).child(section_header("Glass", None, palette));
+        if settings.contrast == Contrast::High {
+            section = section.child(
+                note(HIGH_CONTRAST_NOTE, palette)
+                    .debug_selector(|| "appearance-high-contrast".to_owned()),
+            );
+        }
         for (index, row) in SLIDERS.iter().enumerate() {
             let focus = self.focus.get(
                 "appearance-slider",
@@ -769,6 +784,53 @@ mod tests {
             cx.update(Window::simulate_next_frame);
             assert_eq!(quality(&mut cx), wanted, "after {key}");
         }
+    }
+
+    /// Whether the Appearance page, drawn beside a shell over a system
+    /// whose high contrast is `high`, says that high contrast is on.
+    fn says_high_contrast(high: bool) -> bool {
+        use std::sync::Arc;
+
+        use gpui::{px, size, TestAppContext, VisualTestContext, Window};
+        use openrecord_application::ports::system_contrast::FixedContrast;
+
+        let contrast = if high {
+            FixedContrast::high()
+        } else {
+            FixedContrast::standard()
+        };
+        let mut app = TestAppContext::single();
+        app.set_global(UiServices {
+            system_contrast: Arc::new(contrast),
+            ..UiServices::in_memory()
+        });
+        let shell_window = app.open_window(size(px(1280.0), px(800.0)), |window, cx| {
+            Shell::new(ThemeSettings::default(), window, cx)
+        });
+        let weak = shell_window.root(&mut app).expect("the shell").downgrade();
+        let window = app.open_window(size(px(1280.0), px(800.0)), move |_, cx| {
+            let mut view = SettingsView::new(weak.clone(), cx);
+            view.select(SettingsCategory::Appearance, cx);
+            view
+        });
+        let mut cx = VisualTestContext::from_window(window.into(), &app);
+        cx.run_until_parked();
+        cx.update(Window::simulate_next_frame);
+        cx.run_until_parked();
+        let shown = cx.update(|_, cx| cx.global::<Appearance>().settings.contrast);
+        assert_eq!(
+            shown == Contrast::High,
+            high,
+            "the shell follows the system"
+        );
+        cx.debug_bounds("appearance-high-contrast").is_some()
+    }
+
+    #[test]
+    fn the_glass_section_says_when_the_system_high_contrast_is_on() {
+        assert!(says_high_contrast(true), "said under high contrast");
+        assert!(!says_high_contrast(false), "not said otherwise");
+        assert!(HIGH_CONTRAST_NOTE.starts_with("High contrast is on"));
     }
 
     #[test]
