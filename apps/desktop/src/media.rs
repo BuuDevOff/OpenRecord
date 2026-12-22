@@ -7,6 +7,9 @@
 //!   its own, which only reads.
 //! - [`remux`] copies a finished recording into a classic MP4 when the
 //!   user asks from the library.
+//! - [`stems`] writes each audio track of a finished recording to a WAV
+//!   file of its own when the user asks from the library (ADR-0204): PCM
+//!   as it is, AAC through Media Foundation on Windows.
 //! - [`ReplayControl`] hands the recording module's replay save to the
 //!   Replay control.
 //! - [`RecordingDeleter`] removes a recording the user chose to delete in
@@ -29,9 +32,11 @@ use openrecord_application::ports::recorder::RecordingFolder;
 use openrecord_application::ports::startup_recovery::ActiveOutputs;
 use openrecord_application::services::recording_library::RecordingLibraryService;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
+use openrecord_application::services::remux::stems::StemExportService;
 use openrecord_application::services::remux::RemuxService;
 use openrecord_application::services::screenshot::ScreenshotService;
-use openrecord_muxing::FileRemuxer;
+use openrecord_audio_codecs::stems::StemCodecs;
+use openrecord_muxing::{FileRemuxer, FileStemExporter};
 use openrecord_recovery::{journal_path_for, FileRecovery};
 use openrecord_storage::{FsScreenshotWriter, FsVolumeSpace};
 use openrecord_ui::media::{RecordingFiles, ReplaySaver};
@@ -52,8 +57,8 @@ pub const NOT_DELETED: &str = "The recording could not be deleted.";
 /// (ADR-0121, ADR-0122): the replay of `program` and screenshots of the
 /// program preview of `services`, saved into `folder`, and the recordings
 /// library of `folder`, which lists the files `outputs` names as being
-/// written without reading them, converts a recording to classic MP4 and
-/// deletes one. Each leaves the critical level of the disk space settings
+/// written without reading them, converts a recording to classic MP4,
+/// exports its audio tracks as WAV files and deletes one. Each leaves the critical level of the disk space settings
 /// free. The replay buffer takes the length and cap kept in the
 /// preferences now; the composition root has it follow a change
 /// (`Program::follow_replay_settings`).
@@ -81,6 +86,7 @@ pub fn services(
         library: Some(library() as _),
         in_progress: Some(Arc::clone(outputs) as _),
         remux: Some(remux(headroom) as _),
+        stems: Some(stems(headroom) as _),
         files: Some(Arc::new(RecordingDeleter::new(Arc::clone(outputs) as _)) as _),
         ..MediaServices::none()
     }
@@ -132,6 +138,16 @@ pub fn library() -> Arc<RecordingLibraryService> {
 pub fn remux(headroom: u64) -> Arc<RemuxService> {
     Arc::new(
         RemuxService::new(Arc::new(FileRemuxer), Arc::new(FsVolumeSpace)).with_headroom(headroom),
+    )
+}
+
+/// Stem exports the library asks for, decoded by the codecs of this
+/// host, leaving `headroom` bytes free.
+#[must_use]
+pub fn stems(headroom: u64) -> Arc<StemExportService> {
+    let exporter = FileStemExporter::new(Arc::new(StemCodecs::new()));
+    Arc::new(
+        StemExportService::new(Arc::new(exporter), Arc::new(FsVolumeSpace)).with_headroom(headroom),
     )
 }
 

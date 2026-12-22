@@ -10,6 +10,7 @@ use openrecord_application::ports::program::{PreviewFrame, PreviewStatus};
 use openrecord_application::ports::recorder::LocalTime;
 use openrecord_application::ports::remux::RemuxError;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
+use openrecord_application::services::remux::stems::StemFailure;
 use openrecord_application::services::remux::RemuxFailure;
 use openrecord_storage::FsFolderCheck;
 
@@ -167,6 +168,99 @@ fn a_remux_targets_classic_mp4_and_refuses_what_is_no_recording() {
     assert_eq!(scratch.names(), ["clip.mp4"], "nothing written");
 }
 
+/// One second of a 440 Hz tone as 16-bit PCM in a Matroska file at
+/// `path`, in one track labelled `Mic`: what the stem export reads.
+fn pcm_recording(path: &Path) -> Vec<u8> {
+    use openrecord_application::ports::encoding::{
+        AudioCodec, AudioEncoder, AudioEncoderConfig, EncodedPacket,
+    };
+    use openrecord_application::ports::muxing::{AudioTrackConfig, MuxingPort, TrackConfig};
+    use openrecord_audio_codecs::lpcm::{PcmEncoder, PcmFormat, PCM_PACKET_SAMPLES};
+    use openrecord_media_core::{AudioFrame, ChannelLayout, SampleFormat, Timestamp};
+
+    let config = AudioEncoderConfig {
+        codec: AudioCodec::Pcm,
+        sample_rate: 48_000,
+        channels: 1,
+        bitrate_kbps: 0,
+    };
+    let mut encoder = PcmEncoder::open(config, PcmFormat::S16Le).unwrap();
+    let mut packets: Vec<EncodedPacket> = Vec::new();
+    for block in 0..100_i64 {
+        let samples: Vec<u8> = (0..480_i64)
+            .flat_map(|index| {
+                #[allow(clippy::cast_precision_loss)]
+                let t = (block * 480 + index) as f32 / 48_000.0;
+                (0.25 * (std::f32::consts::TAU * 440.0 * t).sin()).to_le_bytes()
+            })
+            .collect();
+        let frame = AudioFrame {
+            format: SampleFormat::F32Interleaved,
+            layout: ChannelLayout::from_channel_count(1).unwrap(),
+            sample_rate: 48_000,
+            samples_per_channel: 480,
+            data: Arc::from(samples),
+            pts: Timestamp::new(block * 480, 48_000),
+        };
+        encoder.feed(&frame).unwrap();
+        encoder.drain(&mut packets).unwrap();
+    }
+    encoder.flush(&mut packets).unwrap();
+    let track = TrackConfig::Audio(AudioTrackConfig {
+        codec: AudioCodec::Pcm,
+        sample_rate: 48_000,
+        channels: 1,
+        timescale: 48_000,
+        codec_config: encoder.codec_config(),
+        priming_samples: 0,
+        frame_samples: PCM_PACKET_SAMPLES,
+        name: "Mic".to_owned(),
+        language: *b"und",
+        default: true,
+        avg_bitrate: 768_000,
+        max_bitrate: 768_000,
+    });
+    let file = std::fs::File::create(path).unwrap();
+    let mut writer = openrecord_muxing::Muxer::default()
+        .open(Container::Mkv, vec![track], Box::new(file))
+        .unwrap();
+    for packet in &packets {
+        writer.write_packet(0, packet).unwrap();
+    }
+    writer.finish().unwrap();
+    packets
+        .iter()
+        .flat_map(|packet| packet.data.iter().copied())
+        .collect()
+}
+
+#[test]
+fn stems_are_exported_next_to_the_recording_once_they_fit() {
+    let scratch = Scratch::new("stems");
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    let source = scratch.0.join("clip.mkv");
+    let samples = pcm_recording(&source);
+    let (_keep, cancel) = cancellation_pair();
+
+    let short = stems(u64::MAX / 2).export(&source, &mut |_| {}, &cancel);
+    assert!(
+        matches!(short, Err(StemFailure::NotEnoughSpace { .. })),
+        "{short:?}"
+    );
+    assert_eq!(scratch.names(), ["clip.mkv"], "nothing written");
+
+    let mut percents = Vec::new();
+    let done = stems(0)
+        .export(&source, &mut |step| percents.push(step.percent()), &cancel)
+        .expect("exported");
+    assert_eq!(scratch.names(), ["clip stems", "clip.mkv"]);
+    assert_eq!(done.files, [scratch.0.join("clip stems").join("Mic.wav")]);
+    assert_eq!(percents.last(), Some(&100));
+    let wav = std::fs::read(&done.files[0]).unwrap();
+    assert_eq!(&wav[..4], b"RIFF");
+    assert_eq!(&wav[44..], &samples[..], "the samples as recorded");
+}
+
 #[test]
 fn the_replay_control_answers_what_its_save_gives() {
     let refused = ReplayControl::new(|| Err("The replay buffer is off.".to_owned()));
@@ -288,6 +382,7 @@ fn the_production_tab_gets_every_output_beside_a_recording() {
         .expect("listed");
     assert_eq!(listed.entries.len(), 0);
     assert_eq!(media.remux.expect("a remux").targets(), [Container::Mp4]);
+    assert!(media.stems.is_some());
     assert!(media.files.is_some());
     assert!(scratch.names().is_empty(), "nothing written");
 }
