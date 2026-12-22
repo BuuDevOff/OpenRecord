@@ -19,11 +19,12 @@ use crate::remux::tests::{
 };
 use crate::{ClassicMp4Writer, Fmp4Writer};
 
-/// A file in memory.
+/// A file in memory, on a volume of `room` bytes when it has one.
 #[derive(Debug, Default)]
 struct Memory {
     data: Cursor<Vec<u8>>,
     syncs: usize,
+    room: Option<u64>,
 }
 
 impl Memory {
@@ -31,6 +32,7 @@ impl Memory {
         Self {
             data: Cursor::new(data),
             syncs: 0,
+            room: None,
         }
     }
 
@@ -47,7 +49,17 @@ impl Read for Memory {
 
 impl Write for Memory {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.data.write(buf)
+        let at = self.data.position();
+        match self.room {
+            Some(room) if at + buf.len() as u64 > room => {
+                let fits = usize::try_from(room.saturating_sub(at)).unwrap();
+                if fits == 0 {
+                    return Err(io::ErrorKind::StorageFull.into());
+                }
+                self.data.write(&buf[..fits])
+            }
+            _ => self.data.write(buf),
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -370,4 +382,22 @@ fn what_it_cannot_finish_is_refused_before_anything_is_written() {
 
 fn ftyp_end(file: &[u8]) -> usize {
     8 + top(file)[0].1.len()
+}
+
+#[test]
+fn a_moov_the_disk_cannot_hold_is_taken_back_and_the_recording_stays_fragmented() {
+    let (tracks, packets) = av1_with_two_aac();
+    let source = fragmented(&tracks, &packets);
+    for room in [source.len() as u64, source.len() as u64 + 100] {
+        let mut file = Memory::new(source.clone());
+        file.room = Some(room);
+        let error = finish_file(&mut file, ClassicFlavor::QuickTime).unwrap_err();
+        assert_eq!(error, DefragmentError::Io(io::ErrorKind::StorageFull));
+        assert_eq!(file.contents(), &source[..], "room {room}");
+        // With room again, it finishes.
+        file.room = None;
+        let (whole, _) = finished(&source, ClassicFlavor::QuickTime);
+        finish_file(&mut file, ClassicFlavor::QuickTime).unwrap();
+        assert_eq!(file.contents(), &whole[..]);
+    }
 }

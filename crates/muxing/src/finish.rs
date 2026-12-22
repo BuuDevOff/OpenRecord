@@ -140,12 +140,13 @@ pub fn finish_file<F: FinishFile>(file: &mut F, flavor: ClassicFlavor) -> Result
         return Err(DefragmentError::Truncated);
     }
     let new_len = end + moov.len() as u64;
-    file.seek(SeekFrom::Start(end))?;
-    file.write_all(&moov)?;
-    if new_len < len {
-        file.truncate(new_len)?;
+    let appended = append(file, end, &moov, new_len < len);
+    if let Err(error) = appended {
+        // A moov cut short (a full disk) would read as a fragment cut
+        // short: the file goes back to its fragments.
+        let _ = file.truncate(end).and_then(|()| file.sync());
+        return Err(error);
     }
-    file.sync()?;
     // The commit: one mdat from the old moov to the new one.
     let mut header = [0_u8; 16];
     header[..4].copy_from_slice(&1_u32.to_be_bytes());
@@ -160,6 +161,17 @@ pub fn finish_file<F: FinishFile>(file: &mut F, flavor: ClassicFlavor) -> Result
         movie_at: end,
         already: false,
     })
+}
+
+/// Write `moov` at `end`, cut what follows it when `cut`, and sync.
+fn append<F: FinishFile>(file: &mut F, end: u64, moov: &[u8], cut: bool) -> Result<()> {
+    file.seek(SeekFrom::Start(end))?;
+    file.write_all(moov)?;
+    if cut {
+        file.truncate(end + moov.len() as u64)?;
+    }
+    file.sync()?;
+    Ok(())
 }
 
 /// What the fragments of a recording hold.
