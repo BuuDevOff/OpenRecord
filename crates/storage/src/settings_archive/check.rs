@@ -32,21 +32,45 @@ static SCRATCH_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// scene library reads it.
 const MAX_CURRENT_BYTES: usize = 256;
 
+/// Names tried before giving up on a scratch folder.
+const SCRATCH_ATTEMPTS: u32 = 64;
+
 /// A private folder under the system's temporary folder, removed when
 /// dropped.
 struct Scratch(PathBuf);
 
 impl Scratch {
+    /// A new folder under `root`, created by this call (owner only on
+    /// Unix). A name already taken, by an earlier process with the same
+    /// id or by another user of a shared temporary folder, is skipped,
+    /// never reused or removed.
     fn new(root: &Path) -> io::Result<Self> {
-        let path = root.join(format!(
-            "openrecord-settings-check-{}-{}",
-            std::process::id(),
-            SCRATCH_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        // A leftover of an earlier process that had the same id.
-        let _ = fs::remove_dir_all(&path);
-        create_private_dir_all(&path)?;
-        Ok(Self(path))
+        #[cfg(unix)]
+        let builder = {
+            let mut builder = fs::DirBuilder::new();
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder
+        };
+        #[cfg(not(unix))]
+        let builder = fs::DirBuilder::new();
+        let mut attempt = 1;
+        loop {
+            let path = root.join(format!(
+                "openrecord-settings-check-{}-{}",
+                std::process::id(),
+                SCRATCH_COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
+            match builder.create(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(error)
+                    if error.kind() == io::ErrorKind::AlreadyExists
+                        && attempt < SCRATCH_ATTEMPTS =>
+                {
+                    attempt += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 }
 
