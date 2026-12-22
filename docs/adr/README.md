@@ -204,6 +204,7 @@ supersede an earlier one; we never edit history.
 | [0271](0271-camera-and-capture-card-capture-sessions.md) | Camera and capture card capture sessions, shared by every view | proposed |
 | [0272](0272-numeric-transform-editor-and-several-items-arranged-together.md) | Numeric transform editor, and several items arranged together | proposed |
 | [0273](0273-studio-mode-in-the-app.md) | Studio mode in the app: Preview edits kept off the Program, the state kept between runs, and what follows the Program | proposed |
+| [0276](0276-a-pipeline-per-running-canvas.md) | A program pipeline per running canvas | proposed |
 
 ## Writing a new ADR
 
