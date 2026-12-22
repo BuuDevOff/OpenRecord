@@ -7,6 +7,8 @@ use crate::errors::DomainError;
 use crate::ids::DestinationId;
 use crate::platform::PlatformId;
 
+pub mod profile;
+
 /// Supported transport protocols.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Protocol {
