@@ -48,6 +48,7 @@ pub mod quota;
 pub mod registry;
 #[cfg(test)]
 mod scratch;
+pub mod sdk;
 pub mod signature;
 pub mod supervisor;
 pub mod trust;

@@ -17,6 +17,32 @@ path = "src/bin/example_plugin.rs"
 test = false
 doc = false
 
+# The example plugins of `docs/guide/plugin-sdk.md` (TASK.md 12.5), each
+# a process speaking protocol 1 through `sdk`. Not shipped either.
+[[bin]]
+name = "openrecord-plugin-example-source"
+path = "src/bin/example_source.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "openrecord-plugin-example-audio-effect"
+path = "src/bin/example_audio_effect.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "openrecord-plugin-example-widget"
+path = "src/bin/example_widget.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "openrecord-plugin-example-destination"
+path = "src/bin/example_destination.rs"
+test = false
+doc = false
+
 [dependencies]
 openrecord-application.workspace = true
 openrecord-domain.workspace = true
