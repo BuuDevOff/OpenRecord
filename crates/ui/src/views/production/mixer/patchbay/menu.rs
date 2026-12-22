@@ -3,12 +3,13 @@
 //! the menu is drawn and driven by the pointer and the keyboard.
 //!
 //! - **Node:** rename, mute or unmute its fader, group the selection,
-//!   remove the selection, and its colour (any node; an input or a
-//!   processor may also have none, ADR-0182).
+//!   remove the selection, line up the selected boxes when there are two
+//!   or more ([`arrange`](super::arrange)), and its colour (any node; an
+//!   input or a processor may also have none, ADR-0182).
 //! - **Group** (a collapsed box or a frame's title band): rename,
 //!   collapse or expand, ungroup, and its colour.
-//! - **Link:** its gain back to 0 dB, mute or unmute, remove; on every
-//!   selected link.
+//! - **Link:** its gain back to 0 dB, mute or unmute, read the source
+//!   before or after its fader, remove; on every selected link.
 //! - **Background:** add a node there, paste, fit the graph to the view.
 //!
 //! A right click on something not selected selects it alone first, so
@@ -33,10 +34,11 @@ use openrecord_domain::audio_routing::node_editor::{
     edit, snap_point, Hit, Item, Scene, Selection,
 };
 use openrecord_domain::audio_routing::{
-    ConnectionId, GroupId, NodeRef, Point, Rgb, RoutingCommand, RoutingDocument,
+    ConnectionId, GroupId, NodeRef, Point, Rgb, RoutingCommand, RoutingDocument, TapPoint,
 };
 
 use super::super::label::{NO_COLOR, SWATCHES};
+use super::arrange::{arranged_boxes, boxes_needed, next_tap, tappable, Arrange, ARRANGEMENTS};
 use super::{PatchbayView, HIT_SLOP};
 use crate::components::{menu_item, menu_panel, menu_section, menu_separator, MenuItemLook};
 use crate::theme::Palette;
@@ -104,6 +106,8 @@ pub(super) enum Command {
     GroupColor(GroupId, Rgb),
     ResetLinkGain,
     MuteLinks(bool),
+    LinkTap(TapPoint),
+    Arrange(Arrange),
     AddNode(Point),
     Paste,
     Fit,
@@ -184,6 +188,7 @@ const UNGROUP_KEYS: Keys = Keys::secondary("G", true);
 const COLLAPSE_KEYS: Keys = Keys::plain("C", "C");
 const REMOVE_KEYS: Keys = Keys::plain("Delete", "Delete");
 const UNITY_KEYS: Keys = Keys::plain("0", "0");
+const TAP_KEYS: Keys = Keys::plain("P", "P");
 const ADD_KEYS: Keys = Keys {
     secondary: false,
     shift: true,
@@ -325,6 +330,7 @@ fn node_lines(
             Command::RemoveSelection,
         ),
     ];
+    lines.extend(arrange_lines(scene, selection));
     let current = document.color(node);
     lines.extend(swatch_lines(current, |c| Command::NodeColor(node, c)));
     // An input or a processor may go back to no colour of its own; a bus
@@ -338,6 +344,24 @@ fn node_lines(
             command: Command::ClearNodeColor(node),
         }));
     }
+    lines
+}
+
+/// The Arrange entries when two boxes or more are selected; none
+/// otherwise. Distributing takes three.
+fn arrange_lines(scene: &Scene, selection: &Selection) -> Vec<Line> {
+    let boxes = arranged_boxes(scene, selection).len();
+    if boxes < 2 {
+        return Vec::new();
+    }
+    let mut lines = vec![Line::Separator, Line::Section("Arrange")];
+    lines.extend(ARRANGEMENTS.iter().map(|(arrange, label)| {
+        let needed = boxes_needed(*arrange);
+        blocked(
+            entry(*label, None, Command::Arrange(*arrange)),
+            (boxes < needed).then(|| format!("Select {needed} boxes or more")),
+        )
+    }));
     lines
 }
 
@@ -373,6 +397,16 @@ fn link_lines(document: &RoutingDocument, selection: &Selection, link: Connectio
         .iter()
         .filter_map(|id| document.connection(*id))
         .all(|c| c.gain.to_bits() == 1.0_f32.to_bits());
+    let faded = tappable(document, &links);
+    let tap = faded
+        .first()
+        .map_or(TapPoint::PreFader, |first| next_tap(document, *first));
+    let tap_label = match (tap, faded.len()) {
+        (TapPoint::PreFader, count) if count > 1 => format!("Make {count} links pre-fader"),
+        (TapPoint::PostFader, count) if count > 1 => format!("Make {count} links post-fader"),
+        (TapPoint::PreFader, _) => "Make pre-fader".to_owned(),
+        (TapPoint::PostFader, _) => "Make post-fader".to_owned(),
+    };
     vec![
         blocked(
             entry(
@@ -386,6 +420,12 @@ fn link_lines(document: &RoutingDocument, selection: &Selection, link: Connectio
             counted(if muted { "Unmute" } else { "Mute" }, links.len(), "links"),
             Some(MUTE_KEYS),
             Command::MuteLinks(!muted),
+        ),
+        blocked(
+            entry(tap_label, Some(TAP_KEYS), Command::LinkTap(tap)),
+            faded
+                .is_empty()
+                .then(|| "A processor has no fader".to_owned()),
         ),
         Line::Separator,
         entry(
@@ -644,6 +684,8 @@ impl PatchbayView {
             ),
             Command::ResetLinkGain => self.step_link_gain(None, cx),
             Command::MuteLinks(muted) => self.set_links_muted(muted, cx),
+            Command::LinkTap(tap) => self.set_links_tap(tap, cx),
+            Command::Arrange(arrange) => self.arrange(arrange, cx),
             Command::AddNode(at) => self.open_add(at, window, cx),
             Command::Paste => self.paste(cx),
             Command::Fit => self.fit(cx),

@@ -20,7 +20,8 @@
 //! - middle button, or Alt with the left one on the background: pan;
 //! - keys: Delete, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D, Ctrl+Z,
 //!   Ctrl+Y (or Ctrl+Shift+Z), Ctrl+G (group), M (mute the selected
-//!   links), `[` and `]` (their gain down or up by 1 dB, from silence
+//!   links), P (they read their source before or after its fader),
+//!   `[` and `]` (their gain down or up by 1 dB, from silence
 //!   to +24 dB), 0 (their gain back to 0 dB), F (fit to view), period (focus on the selection), L
 //!   (automatic layout), plus and minus (zoom), arrows (pan), N
 //!   (minimap);
@@ -45,6 +46,9 @@
 //! Production shows it in the mixer dock, on the dock's Patchbay tab
 //! (`super::dock`).
 
+mod arrange;
+#[cfg(test)]
+mod arrange_tests;
 mod jobs;
 mod menu;
 #[cfg(test)]
@@ -1033,6 +1037,7 @@ impl PatchbayView {
             (false, "f10") if modifiers.shift => self.open_menu_from_keys(cx),
             (false, "menu") => self.open_menu_from_keys(cx),
             (false, "m") => self.toggle_link_mute(cx),
+            (false, "p") => self.toggle_links_tap(cx),
             (false, "[") => self.link_gain_key(Some(-GAIN_STEP_DB), event.is_held, cx),
             (false, "]") => self.link_gain_key(Some(GAIN_STEP_DB), event.is_held, cx),
             (false, "0") => self.step_link_gain(None, cx),
