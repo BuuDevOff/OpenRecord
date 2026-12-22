@@ -63,6 +63,17 @@ any view posts with `notifications::post(notification, cx)`. It draws:
   after the tabs (an Info icon with a badge of unseen notifications),
   with Dismiss per notification, Clear all and Close.
 
+From the keyboard, Ctrl+Shift+N (Cmd+Shift+N on macOS) opens and closes
+the centre from anywhere in the window and puts the focus on Close;
+Clear all and each card's Copy details and Dismiss (Hide on a toast)
+are Tab stops with the shared focus ring while they are drawn, and
+Escape closes the panel. The button itself is not a Tab stop, so that
+the title bar keeps its single stop (the tab bar) and the Tab walks of
+the views stay as they are; its accessible description says the
+shortcut. The Production view, which takes the focus back when it is
+elsewhere, is told about every handle the notifications use; there is
+one set per card place (3 toasts, 50 in the list), made once.
+
 Times are read from GPUI's executor clock, so the expiry is tested with
 the test clock. Code on other threads posts to a `NotificationInbox`
 (`Send + Sync`, bounded to 50), which the entity empties every 500 ms
@@ -120,9 +131,8 @@ accepts bounds for a display; the display must be passed in
   centred bounds. Until then the placement is saved but not used.
 - The composition root must hand an inbox to `UiServices` and post the
   automatic remux's result to it; that field waits for `services.rs`.
-- One call site of the system's path prompts remains, the recordings
-  folder of Settings > Recording, in a file other work held; it moves
-  to `pick_path(OpenRequest::folder(…))` when free.
+- Every view now chooses paths through `pick_*`; only
+  `native::file_dialog` calls GPUI's path prompts.
 - The dropped-channel notification is written against
   `views/production/live.rs`, a file on the catalog: its sentences need
   catalog keys (English and French) before it lands, and the periodic
