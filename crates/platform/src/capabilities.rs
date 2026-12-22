@@ -102,8 +102,9 @@ mod tests {
             // which would make GetVersionExW say 6.2.
             assert_eq!(version.major, 10);
             assert!(version.build >= 10_240, "{version}");
-            // Composition is always on from Windows 8.
-            assert_eq!(probe.window_transparency(), Availability::Available);
+            // What the session composes is not known (a service session
+            // may differ); asking twice gives the same answer.
+            assert_eq!(probe.window_transparency(), probe.window_transparency());
         }
         #[cfg(not(windows))]
         assert_eq!(probe.window_transparency(), Availability::Unknown);

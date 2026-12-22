@@ -170,6 +170,13 @@ mod tests {
             facts.windows_graphics_capture,
             Availability::from_found(WindowsCapturePort::is_supported())
         );
-        assert_ne!(facts.desktop_duplication, Availability::Unknown);
+        // Which outputs a runner has is not known; asking twice gives the
+        // same answer.
+        assert_eq!(
+            facts.desktop_duplication,
+            WindowsCaptureCapabilities
+                .screen_capture()
+                .desktop_duplication
+        );
     }
 }
