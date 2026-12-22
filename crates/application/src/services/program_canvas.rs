@@ -78,6 +78,7 @@ use openrecord_media_core::{FrameRate, MediaClock, Timestamp, VideoFrame};
 use tracing::{info, warn};
 
 use crate::errors::ApplicationError;
+use crate::ports::alert::AlertWidgetRenderer;
 use crate::ports::capture::{
     CaptureError, CaptureSourceId, CapturedVideoFrame, PermissionKind, PermissionState,
     RegionCapturePort, VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult,
@@ -91,8 +92,10 @@ use crate::ports::compositor::{
 use crate::ports::program::{ImageFolderReader, NotDrawn, StillImageLoader, VideoFileReader};
 use crate::ports::resources::{NoRenderMetrics, RenderMetrics};
 use crate::ports::text::TextRasterizer;
+use crate::services::alerts::AlertService;
 use crate::services::chat::ChatService;
 use crate::services::scene::SceneService;
+use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
 use crate::services::scene_sources::inputs::chat_widget::{system_wall_clock, ChatPorts};
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::layers::Skipped;
@@ -179,6 +182,9 @@ pub struct ProgramCanvas {
     /// Draws chat widgets from the chat (ADR-0255); without it they are
     /// not drawn.
     chat: Option<ChatPorts>,
+    /// Draws alert widgets from the alerts (ADR-0305); without them they
+    /// are not drawn.
+    alerts: Option<AlertPorts>,
     /// Lists slideshow folders (ADR-0165); without it they are not drawn.
     folders: Option<Arc<dyn ImageFolderReader>>,
     /// Reads video files (ADR-0193); without it they are not drawn.
@@ -234,6 +240,7 @@ impl ProgramCanvas {
             clock,
             text: None,
             chat: None,
+            alerts: None,
             folders: None,
             videos: None,
             filterer: None,
@@ -277,6 +284,18 @@ impl ProgramCanvas {
             renderer,
             wall: system_wall_clock(),
         });
+        self
+    }
+
+    /// The same canvas, drawing alert widget sources with the alerts of
+    /// `alerts`, by `renderer` (ADR-0305).
+    #[must_use]
+    pub fn with_alerts(
+        mut self,
+        alerts: Arc<AlertService>,
+        renderer: Arc<dyn AlertWidgetRenderer>,
+    ) -> Self {
+        self.alerts = Some(AlertPorts { alerts, renderer });
         self
     }
 
@@ -412,6 +431,7 @@ impl VideoCapturePort for ProgramCanvas {
             clock: Arc::clone(&self.clock),
             text: self.text.clone(),
             chat: self.chat.clone(),
+            alerts: self.alerts.clone(),
             folders: self.folders.clone(),
             videos: self.videos.clone(),
             filterer: self.filterer.clone(),
@@ -455,6 +475,7 @@ struct Runner {
     clock: Arc<dyn MediaClock>,
     text: Option<Arc<dyn TextRasterizer>>,
     chat: Option<ChatPorts>,
+    alerts: Option<AlertPorts>,
     folders: Option<Arc<dyn ImageFolderReader>>,
     videos: Option<Arc<dyn VideoFileReader>>,
     filterer: Option<Arc<dyn SceneFilterer>>,
@@ -544,6 +565,7 @@ impl Runner {
         })
         .with_text(self.text.clone())
         .with_chat(self.chat.clone())
+        .with_alerts(self.alerts.clone())
         .with_folders(self.folders.clone())
         .with_video_files(self.videos.clone())
         .with_playlists(self.scenes.playlists())

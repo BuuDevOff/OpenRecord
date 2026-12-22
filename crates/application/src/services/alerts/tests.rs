@@ -42,10 +42,13 @@ fn headline(service: &AlertService, source: SourceId, now: Duration) -> Option<S
 
 #[test]
 fn a_platforms_alert_reaches_every_widget_that_shows_it() {
-    let service = AlertService::new();
+    let service = Arc::new(AlertService::new());
     let mut only_raids = widget();
     only_raids.kinds = [AlertKindTag::Raid].into_iter().collect();
-    service.set_widgets([(LEFT, widget()), (RIGHT, only_raids)]);
+    let _drawn = [
+        service.watch(LEFT, &widget()),
+        service.watch(RIGHT, &only_raids),
+    ];
     assert_eq!(service.receive(&follow("ada")), 1);
     assert_eq!(
         headline(&service, LEFT, secs(0)).as_deref(),
@@ -59,7 +62,7 @@ fn a_platforms_alert_reaches_every_widget_that_shows_it() {
 
 #[test]
 fn a_test_alert_reaches_only_the_widget_tested() {
-    let service = AlertService::new();
+    let service = Arc::new(AlertService::new());
     let mut no_follows = widget();
     no_follows.kinds.clear();
     no_follows.platforms.insert(PlatformId::new("youtube"));
@@ -90,7 +93,7 @@ fn a_test_alert_reaches_only_the_widget_tested() {
 
 #[test]
 fn test_alerts_are_refused_when_the_queue_is_full() {
-    let service = AlertService::new();
+    let service = Arc::new(AlertService::new());
     service.set_widgets([(LEFT, widget())]);
     let mut refused = None;
     for _ in 0..=openrecord_domain::alert::MAX_PENDING_ALERTS {
@@ -112,8 +115,9 @@ fn test_alerts_are_refused_when_the_queue_is_full() {
 
 #[test]
 fn widgets_that_stay_keep_their_alerts_and_take_new_pacing() {
-    let service = AlertService::new();
+    let service = Arc::new(AlertService::new());
     service.set_widgets([(LEFT, widget()), (RIGHT, widget())]);
+    let _drawn = service.watch(LEFT, &widget());
     service.receive(&AlertEvent::new(
         twitch(),
         AlertKind::Raid { viewers: 3 },
@@ -152,8 +156,8 @@ fn widgets_that_stay_keep_their_alerts_and_take_new_pacing() {
 
 #[test]
 fn known_secrets_never_reach_a_card() {
-    let service = AlertService::new();
-    service.set_widgets([(LEFT, widget())]);
+    let service = Arc::new(AlertService::new());
+    let _drawn = service.watch(LEFT, &widget());
     service.set_secrets(["my-stream-key".to_owned()]);
     let event = AlertEvent::new(
         twitch(),
@@ -170,8 +174,8 @@ fn known_secrets_never_reach_a_card() {
 
 #[test]
 fn the_widgets_sentences_follow_the_language() {
-    let service = AlertService::new();
-    service.set_widgets([(LEFT, widget())]);
+    let service = Arc::new(AlertService::new());
+    let _drawn = service.watch(LEFT, &widget());
     service.set_phrases(AlertPhrases {
         follow: "{name} suit la chaîne".into(),
         ..AlertPhrases::english()
@@ -185,8 +189,8 @@ fn the_widgets_sentences_follow_the_language() {
 
 #[test]
 fn skip_and_clear_end_the_alerts() {
-    let service = AlertService::new();
-    service.set_widgets([(LEFT, widget())]);
+    let service = Arc::new(AlertService::new());
+    let _drawn = service.watch(LEFT, &widget());
     for name in ["a", "b"] {
         service.receive(&AlertEvent::new(
             twitch(),
@@ -206,14 +210,8 @@ fn skip_and_clear_end_the_alerts() {
 
 #[test]
 fn the_look_follows_the_animation() {
-    let service = AlertService::new();
-    service.set_widgets([(
-        LEFT,
-        AlertWidget {
-            animation: AlertAnimation::Fade,
-            ..AlertWidget::default()
-        },
-    )]);
+    let service = Arc::new(AlertService::new());
+    let _drawn = service.watch(LEFT, &AlertWidget::default());
     service.receive(&follow("ada"));
     let (_, start) = service.shown(LEFT, secs(10)).unwrap();
     assert_eq!(start.opacity_permille, 0);
@@ -258,8 +256,8 @@ impl AlertWidgetRenderer for Recorder {
 
 #[test]
 fn draw_hands_the_card_or_nothing_to_the_renderer() {
-    let service = AlertService::new();
-    service.set_widgets([(LEFT, widget())]);
+    let service = Arc::new(AlertService::new());
+    let _drawn = service.watch(LEFT, &widget());
     let recorder = Recorder::default();
     service.draw(&recorder, LEFT, secs(0)).unwrap();
     service.receive(&follow("ada"));
@@ -275,4 +273,24 @@ fn draw_hands_the_card_or_nothing_to_the_renderer() {
     assert!(service
         .draw(&recorder, SourceId::from_raw(5), secs(0))
         .is_err());
+}
+
+#[test]
+fn only_a_widget_being_drawn_takes_a_platforms_alert() {
+    let service = Arc::new(AlertService::new());
+    service.set_widgets([(LEFT, widget())]);
+    assert_eq!(service.receive(&follow("ada")), 0, "no canvas draws it");
+    let preview = service.watch(LEFT, &widget());
+    let canvas = service.watch(LEFT, &widget());
+    assert_eq!(service.receive(&follow("ada")), 1);
+    // Both show the same alert.
+    assert!(preview.shown(secs(0)).is_some());
+    assert_eq!(preview.shown(secs(1)), canvas.shown(secs(1)));
+    drop(preview);
+    // The widgets of another collection are listed: the canvas goes on.
+    service.set_widgets([(RIGHT, widget())]);
+    assert!(canvas.shown(secs(2)).is_some());
+    drop(canvas);
+    assert_eq!(service.backlog(LEFT), None);
+    assert_eq!(service.receive(&follow("late")), 0);
 }

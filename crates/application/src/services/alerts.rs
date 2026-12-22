@@ -7,6 +7,10 @@
 //! tests, whatever its filters, and nowhere else: the service has no way
 //! out to a platform, and a test alert names no viewer.
 //!
+//! A platform's alert is queued only for a widget someone draws
+//! ([`AlertService::watch`]): a widget of a scene off the air takes none,
+//! so that its scene does not come on with alerts long gone.
+//!
 //! Whoever draws a widget asks [`AlertService::shown`] at the time of the
 //! frame: the card of the alert shown, its strings cleaned and masked
 //! ([`AlertCard::new`]), and how far it has come in or gone. While a card
@@ -23,7 +27,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use openrecord_domain::alert::{
@@ -41,6 +45,31 @@ use crate::ports::alert::AlertWidgetRenderer;
 struct Lane {
     widget: AlertWidget,
     queue: AlertQueue,
+    /// How many inputs draw it now.
+    watchers: usize,
+    /// Whether [`AlertService::set_widgets`] named it last.
+    listed: bool,
+}
+
+impl Lane {
+    fn new(widget: AlertWidget) -> Self {
+        Self {
+            queue: AlertQueue::new(widget.pacing()),
+            widget,
+            watchers: 0,
+            listed: false,
+        }
+    }
+
+    /// Take new settings; whether they changed.
+    fn take_settings(&mut self, widget: AlertWidget) -> bool {
+        if self.widget == widget {
+            return false;
+        }
+        self.queue.set_pacing(widget.pacing());
+        self.widget = widget;
+        true
+    }
 }
 
 struct State {
@@ -128,30 +157,65 @@ impl AlertService {
 
     /// The alert widgets of the scenes, with their settings. A widget that
     /// stays keeps its alerts, paced by its new settings; a widget gone
-    /// takes its alerts with it.
+    /// takes its alerts with it, once nothing draws it any more.
     pub fn set_widgets(&self, widgets: impl IntoIterator<Item = (SourceId, AlertWidget)>) {
         let mut state = self.lock();
         let mut lanes = std::mem::take(&mut state.lanes);
         let mut changed = false;
         for (source, widget) in widgets {
-            let lane = if let Some(mut lane) = lanes.remove(&source) {
-                if lane.widget != widget {
-                    lane.queue.set_pacing(widget.pacing());
-                    lane.widget = widget;
-                    changed = true;
-                }
+            let mut lane = if let Some(mut lane) = lanes.remove(&source) {
+                changed |= lane.take_settings(widget);
                 lane
             } else {
                 changed = true;
-                Lane {
-                    queue: AlertQueue::new(widget.pacing()),
-                    widget,
-                }
+                Lane::new(widget)
             };
+            lane.listed = true;
             state.lanes.insert(source, lane);
         }
-        if changed || !lanes.is_empty() {
+        for (source, mut lane) in lanes {
+            if lane.watchers > 0 {
+                lane.listed = false;
+                state.lanes.insert(source, lane);
+            } else {
+                changed = true;
+            }
+        }
+        if changed {
             state.revision = state.revision.wrapping_add(1);
+        }
+    }
+
+    /// Draw the widget `source`, with these settings, until the watch is
+    /// dropped: the platforms' alerts are queued for it meanwhile. Several
+    /// may draw one widget at once (the preview, each canvas), and they
+    /// show the same alert.
+    #[must_use]
+    pub fn watch(self: &Arc<Self>, source: SourceId, widget: &AlertWidget) -> AlertWatch {
+        let mut state = self.lock();
+        let lane = state
+            .lanes
+            .entry(source)
+            .or_insert_with(|| Lane::new(widget.clone()));
+        lane.take_settings(widget.clone());
+        lane.watchers += 1;
+        state.revision = state.revision.wrapping_add(1);
+        drop(state);
+        AlertWatch {
+            service: Arc::clone(self),
+            source,
+        }
+    }
+
+    /// A watch of `source` ended.
+    fn unwatch(&self, source: SourceId) {
+        let mut state = self.lock();
+        let Some(lane) = state.lanes.get_mut(&source) else {
+            return;
+        };
+        lane.watchers = lane.watchers.saturating_sub(1);
+        if lane.watchers == 0 && !lane.listed {
+            state.lanes.remove(&source);
         }
     }
 
@@ -170,13 +234,17 @@ impl AlertService {
         self.lock().mask = SecretMask::new(secrets);
     }
 
-    /// A platform's alert, given to every widget that accepts it. How many
-    /// widgets queued it or told it with a waiting one.
+    /// A platform's alert, given to every widget drawn now
+    /// ([`AlertService::watch`]) that accepts it. How many widgets queued
+    /// it or told it with a waiting one.
     pub fn receive(&self, event: &AlertEvent) -> usize {
         let mut state = self.lock();
         let mut taken = 0;
         for lane in state.lanes.values_mut() {
-            if lane.widget.accepts(event) && lane.queue.push(event.clone()) != Pushed::Dropped {
+            if lane.watchers > 0
+                && lane.widget.accepts(event)
+                && lane.queue.push(event.clone()) != Pushed::Dropped
+            {
                 taken += 1;
             }
         }
@@ -301,6 +369,48 @@ impl AlertService {
             .lanes
             .get(&source)
             .map(|lane| (lane.queue.waiting(), lane.queue.dropped()))
+    }
+}
+
+/// A widget being drawn, see [`AlertService::watch`]. Dropping it tells
+/// the service that this drawer stopped.
+pub struct AlertWatch {
+    service: Arc<AlertService>,
+    source: SourceId,
+}
+
+impl fmt::Debug for AlertWatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AlertWatch")
+            .field("source", &self.source)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AlertWatch {
+    /// Draw the widget with these settings from now on. Its alerts, the
+    /// one shown included, stay.
+    pub fn follow(&self, widget: &AlertWidget) {
+        let mut state = self.service.lock();
+        let changed = state
+            .lanes
+            .get_mut(&self.source)
+            .is_some_and(|lane| lane.take_settings(widget.clone()));
+        if changed {
+            state.revision = state.revision.wrapping_add(1);
+        }
+    }
+
+    /// What the widget shows at `now`, see [`AlertService::shown`].
+    #[must_use]
+    pub fn shown(&self, now: Duration) -> Option<(AlertCard, AlertLook)> {
+        self.service.shown(self.source, now)
+    }
+}
+
+impl Drop for AlertWatch {
+    fn drop(&mut self) {
+        self.service.unwatch(self.source);
     }
 }
 

@@ -23,7 +23,8 @@
 //! by the video device feeds when the inputs were given them, and says
 //! in words why it has none (ADR-0271). A chat widget draws the messages
 //! of Chat Global, again as they change, when the inputs were given the
-//! chat (ADR-0255). A media playlist plays its video files one after
+//! chat (ADR-0255), and an alert widget the alert shown now, when they
+//! were given the alerts (ADR-0305). A media playlist plays its video files one after
 //! the other through the video file reader, and says what plays on the
 //! playlist board when the inputs were given one (ADR-0274); an audio
 //! file is heard through the audio engine, never drawn. The other kinds
@@ -43,6 +44,7 @@ use openrecord_media_core::{
 };
 use tracing::warn;
 
+use self::alert_widget::{AlertFeed, AlertPorts};
 use self::chat_widget::{ChatFeed, ChatPorts};
 use self::device::{DeviceInput, CHOOSE_DEVICE, NO_DEVICES};
 use self::newest::Newest;
@@ -121,6 +123,8 @@ enum State {
     Slideshow(Box<Player>),
     /// A chat widget drawn from the chat.
     Chat(Box<ChatFeed>),
+    /// An alert widget drawn from the alerts.
+    Alert(Box<AlertFeed>),
     /// A video file playing.
     Video(Box<VideoPlayer>),
     /// A media playlist playing.
@@ -155,6 +159,9 @@ pub(crate) struct Inputs {
     /// Draws chat widgets from the chat; without it they are reported as
     /// not drawn.
     chat: Option<ChatPorts>,
+    /// Draws alert widgets from the alerts; without them they are
+    /// reported as not drawn.
+    alerts: Option<AlertPorts>,
     /// Lists slideshow folders; without it they are reported as not
     /// drawn.
     folders: Option<Arc<dyn ImageFolderReader>>,
@@ -194,6 +201,7 @@ impl Inputs {
             ports,
             text: None,
             chat: None,
+            alerts: None,
             folders: None,
             videos: None,
             regions: None,
@@ -281,6 +289,13 @@ impl Inputs {
         self
     }
 
+    /// The same inputs, drawing alert widgets from `alerts` (ADR-0305).
+    #[must_use]
+    pub(crate) fn with_alerts(mut self, alerts: Option<AlertPorts>) -> Self {
+        self.alerts = alerts;
+        self
+    }
+
     /// Grows whenever what the inputs would draw changes.
     pub(crate) fn generation(&self) -> u64 {
         self.generation
@@ -343,15 +358,9 @@ impl Inputs {
                     changed = true;
                     return true;
                 }
-                // A playlist paused, played or cued goes on in place.
-                if let (State::Playlist(player), SourceKind::MediaPlaylist(new)) =
-                    (&mut input.state, kind)
-                {
-                    if player.follow(new, now, videos) {
-                        input.kind = kind.clone();
-                        changed = true;
-                        return true;
-                    }
+                if input.goes_on(kind, now, videos, same_collection) {
+                    changed = true;
+                    return true;
                 }
                 if same_collection && input.redraws(kind) {
                     former.extend(input.frame.take().map(|frame| (*id, frame)));
@@ -398,6 +407,7 @@ impl Inputs {
                 region: source.region,
                 text: self.text.as_ref(),
                 chat: self.chat.as_ref(),
+                alerts: self.alerts.as_ref(),
                 folders: self.folders.as_ref(),
                 videos: self.videos.as_ref(),
                 regions: self.regions.as_ref(),
@@ -468,6 +478,7 @@ impl Inputs {
                 State::Problem(reason) => Some((*id, reason.as_str())),
                 State::Slideshow(player) => player.problem().map(|reason| (*id, reason)),
                 State::Chat(feed) => feed.problem().map(|reason| (*id, reason)),
+                State::Alert(feed) => feed.problem().map(|reason| (*id, reason)),
                 State::Video(player) => player.problem().map(|reason| (*id, reason)),
                 State::Playlist(player) => player.problem().map(|reason| (*id, reason)),
                 State::Device(device) => device.problem().map(|reason| (*id, reason)),
@@ -500,6 +511,7 @@ struct Opening<'a> {
     region: Option<SourceRegion>,
     text: Option<&'a Arc<dyn TextRasterizer>>,
     chat: Option<&'a ChatPorts>,
+    alerts: Option<&'a AlertPorts>,
     folders: Option<&'a Arc<dyn ImageFolderReader>>,
     videos: Option<&'a Arc<dyn VideoFileReader>>,
     regions: Option<&'a Arc<dyn RegionCapturePort>>,
@@ -577,9 +589,12 @@ impl Input {
                 Some(chat) => State::Chat(Box::new(ChatFeed::open(widget, chat))),
                 None => State::Problem("The chat widget is not drawn on the canvas yet.".into()),
             },
-            SourceKind::AlertWidget(_) => {
-                State::Problem("The alert widget is not drawn on the canvas yet.".into())
-            }
+            SourceKind::AlertWidget(widget) => match opening.alerts {
+                Some(alerts) => {
+                    State::Alert(Box::new(AlertFeed::open(opening.source, widget, alerts)))
+                }
+                None => State::Problem("The alert widget is not drawn on the canvas yet.".into()),
+            },
             SourceKind::MediaPlaylist(playlist) => {
                 State::Playlist(Box::new(PlaylistPlayer::start(playlist, opening)))
             }
@@ -617,6 +632,31 @@ impl Input {
         input
     }
 
+    /// Take the settings `kind` in place, if this input can: a playlist
+    /// paused, played or cued goes on, and an alert widget edited keeps
+    /// the alert it shows.
+    fn goes_on(
+        &mut self,
+        kind: &SourceKind,
+        now: Timestamp,
+        videos: Option<&Arc<dyn VideoFileReader>>,
+        same_collection: bool,
+    ) -> bool {
+        let followed = match (&mut self.state, kind) {
+            (State::Playlist(player), SourceKind::MediaPlaylist(new)) => {
+                player.follow(new, now, videos)
+            }
+            (State::Alert(feed), SourceKind::AlertWidget(new)) => {
+                same_collection && feed.follow(new)
+            }
+            _ => false,
+        };
+        if followed {
+            self.kind = kind.clone();
+        }
+        followed
+    }
+
     /// Whether `kind` is this input's text or image with other settings,
     /// drawn or decoded again on a helper thread.
     fn redraws(&self, kind: &SourceKind) -> bool {
@@ -650,6 +690,7 @@ impl Input {
                 }
                 changed
             }
+            State::Alert(feed) => feed.poll(&mut self.frame),
             State::Slideshow(player) => {
                 let changed = player.poll(now);
                 if changed {
@@ -947,13 +988,18 @@ fn frame_size(frame: &VideoFrame) -> Size {
     Size::new(width, height)
 }
 
+pub(crate) mod alert_widget;
 pub(crate) mod chat_widget;
 mod device;
+mod drawer;
 mod newest;
 mod playlist;
 mod slideshow;
 mod video_file;
 
+#[cfg(test)]
+#[path = "inputs/alert_widget_tests.rs"]
+mod alert_widget_tests;
 #[cfg(test)]
 #[path = "inputs/chat_widget_tests.rs"]
 mod chat_widget_tests;

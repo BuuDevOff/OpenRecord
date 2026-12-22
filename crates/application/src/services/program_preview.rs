@@ -20,7 +20,8 @@
 //! source that has one (ADR-0196); given the Reconnect requests
 //! (ADR-0197), it closes and opens again, within a frame interval, each
 //! source asked for that it shows; given the video device feeds, it shows
-//! cameras and capture cards through their shared sessions (ADR-0271).
+//! cameras and capture cards through their shared sessions (ADR-0271);
+//! given the chat and the alerts, it draws their widgets (ADR-0305).
 
 mod effects;
 mod masks;
@@ -51,7 +52,9 @@ use self::effects::{effect_scene, EffectScene};
 use self::masks::Masks;
 use self::program::{Mix, ProgramSource, Shot};
 use self::timings::PreviewTimings;
+use crate::ports::alert::AlertWidgetRenderer;
 use crate::ports::capture::{RegionCapturePort, VideoCapturePort, VideoSourceKind};
+use crate::ports::chat::ChatWidgetRenderer;
 use crate::ports::compositor::{
     Layer, PreviewTransition, PreviewTransitionRenderer, Rect, Scene, SceneFilterer, StingerOverlay,
 };
@@ -61,7 +64,11 @@ use crate::ports::program::{
 };
 use crate::ports::resources::RenderMetrics;
 use crate::ports::text::TextRasterizer;
+use crate::services::alerts::AlertService;
+use crate::services::chat::ChatService;
 use crate::services::scene::SceneService;
+use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
+use crate::services::scene_sources::inputs::chat_widget::{system_wall_clock, ChatPorts};
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::{frame_interval, reasons};
 use crate::services::source_status::SourceReconnects;
@@ -137,6 +144,10 @@ struct Inner {
     /// Draws text sources (ADR-0139); without it they are reported as
     /// not drawn.
     text: Option<Arc<dyn TextRasterizer>>,
+    /// Draws chat widgets from the chat, and alert widgets from the alerts
+    /// (ADR-0305); without them they are reported as not drawn.
+    chat: Option<ChatPorts>,
+    alerts: Option<AlertPorts>,
     /// Passes layers through their filter chains (ADR-0127); without it
     /// they are drawn unfiltered.
     filters: Option<Arc<dyn SceneFilterer>>,
@@ -190,6 +201,8 @@ impl ProgramPreviewService {
                 images: ports.images,
                 renderer: ports.renderer,
                 text: None,
+                chat: None,
+                alerts: None,
                 filters: None,
                 transitions: None,
                 folders: None,
@@ -217,6 +230,36 @@ impl ProgramPreviewService {
     #[must_use]
     pub fn with_text(mut self, text: Arc<dyn TextRasterizer>) -> Self {
         self.inner_mut().text = Some(text);
+        self
+    }
+
+    /// The same preview, drawing chat widget sources from `chat` with
+    /// `renderer`, timed by the system's wall clock (ADR-0305). A running
+    /// preview is stopped first.
+    #[must_use]
+    pub fn with_chat(
+        mut self,
+        chat: Arc<ChatService>,
+        renderer: Arc<dyn ChatWidgetRenderer>,
+    ) -> Self {
+        self.inner_mut().chat = Some(ChatPorts {
+            chat,
+            renderer,
+            wall: system_wall_clock(),
+        });
+        self
+    }
+
+    /// The same preview, drawing alert widget sources with the alerts of
+    /// `alerts`, by `renderer` (ADR-0305). A running preview is stopped
+    /// first.
+    #[must_use]
+    pub fn with_alerts(
+        mut self,
+        alerts: Arc<AlertService>,
+        renderer: Arc<dyn AlertWidgetRenderer>,
+    ) -> Self {
+        self.inner_mut().alerts = Some(AlertPorts { alerts, renderer });
         self
     }
 
@@ -498,6 +541,8 @@ impl Inner {
             frame_rate: self.config.frame_rate,
         })
         .with_text(self.text.clone())
+        .with_chat(self.chat.clone())
+        .with_alerts(self.alerts.clone())
         .with_folders(self.folders.clone())
         .with_video_files(self.videos.clone())
         .with_playlists(self.scenes.playlists())
