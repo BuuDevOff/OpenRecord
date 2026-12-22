@@ -251,7 +251,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     section(C::Recording, Text::Key(Key::NamesSection), None),
     section(
         C::Recording,
-        Text::Plain(super::recording::SELECTION_TITLE),
+        Text::Key(super::recording::SELECTION_TITLE),
         Some(Key::SearchWordsSelection),
     ),
     section(C::Recording, Text::Key(Key::OutputSection), None),

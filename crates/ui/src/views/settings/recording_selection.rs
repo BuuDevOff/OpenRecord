@@ -27,6 +27,7 @@ use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::ids::AudioTrackId;
 
 use crate::components::{glass_panel, section_header, segmented, toggle, OnChange, SWITCH_RADIUS};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, spacing};
@@ -41,30 +42,11 @@ pub(in crate::views::settings) const EVERY_TRACK: &str = "recording-every-track"
 pub(in crate::views::settings) const TRACK_SWITCH: &str = "recording-track";
 
 /// The section's title.
-pub(in crate::views::settings) const TITLE: &str = "Canvases and tracks";
-/// What the section is for.
-const HELP: &str = "Choose what Record records. Both records two files from one start, one per \
-                    canvas; the canvas's name ends each file's name unless the pattern holds \
-                    {canvas}.";
-/// Before the first answer.
-const READING: &str = "Reading what recordings record…";
-/// The canvas choice's title.
-const CANVAS_LABEL: &str = "Canvas";
-/// The Every track switch's label.
-const EVERY_TRACK_LABEL: &str = "Every track";
-/// Under the switches when every track is recorded.
-const EVERY_TRACK_HELP: &str = "Every track the audio routing records goes into the files, \
-                                tracks added later too.";
-/// Under the switches when no track is chosen.
-const NO_TRACK: &str = "No track is chosen: the files have no sound.";
-/// When the routing could not be read.
-const NO_ROUTING: &str = "The audio routing did not load: every track is recorded.";
-/// After a save.
-const SAVED: &str = "Saved. The next recording records it.";
+pub(in crate::views::settings) const TITLE: Key = Key::SelectionTitle;
 
 /// The labels of the canvas choice, in the order of
 /// [`RecordedCanvases::ALL`].
-const CANVAS_LABELS: [&str; 3] = ["PC", "Mobile", "Both"];
+const CANVAS_LABELS: [Key; 3] = [Key::SelectionPc, Key::SelectionMobile, Key::SelectionBoth];
 
 /// A line under the section: what happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,11 +58,11 @@ pub(in crate::views::settings) enum SelectionNotice {
 }
 
 impl SelectionNotice {
-    /// What the line says.
-    pub(in crate::views::settings) fn text(&self) -> String {
+    /// What the line says, in `language`.
+    pub(in crate::views::settings) fn text(&self, language: Language) -> String {
         match self {
-            Self::Saved => SAVED.to_owned(),
-            Self::NotSaved(reason) => format!("Could not save what recordings record: {reason}."),
+            Self::Saved => text(Key::SelectionSaved, language).to_owned(),
+            Self::NotSaved(reason) => fill(Key::SelectionNotSaved, language, &[("reason", reason)]),
         }
     }
 }
@@ -292,9 +274,11 @@ impl SettingsView {
         if self.recording.selection.needs_read() {
             self.read_selection(cx);
         }
-        let panel = glass_panel(palette).child(section_header(TITLE, None, palette));
+        let language = locale::language(cx);
+        let say = |key| text(key, language);
+        let panel = glass_panel(palette).child(section_header(say(TITLE), None, palette));
         let Some(read) = self.recording.selection.read.clone() else {
-            return panel.child(note(READING, palette));
+            return panel.child(note(say(Key::SelectionReading), palette));
         };
         let selection = read.selection();
         let container = self
@@ -322,14 +306,16 @@ impl SettingsView {
             .notice
             .as_ref()
             .map(|notice| match notice {
-                SelectionNotice::Saved => note(notice.text(), palette).into_any_element(),
-                SelectionNotice::NotSaved(_) => {
-                    error_note("recording-selection-unsaved", notice.text(), palette)
-                        .into_any_element()
-                }
+                SelectionNotice::Saved => note(notice.text(language), palette).into_any_element(),
+                SelectionNotice::NotSaved(_) => error_note(
+                    "recording-selection-unsaved",
+                    notice.text(language),
+                    palette,
+                )
+                .into_any_element(),
             });
         panel
-            .child(note(HELP, palette))
+            .child(note(say(Key::SelectionHelp), palette))
             .child(canvases)
             .child(tracks)
             .children(problems)
@@ -344,9 +330,11 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
+        let language = locale::language(cx);
+        let canvas = text(Key::SelectionCanvas, language);
         let labels: Vec<SharedString> = CANVAS_LABELS
             .iter()
-            .map(|label| SharedString::new_static(label))
+            .map(|label| SharedString::new_static(text(*label, language)))
             .collect();
         let selected = RecordedCanvases::ALL
             .iter()
@@ -378,12 +366,12 @@ impl SettingsView {
             palette,
             &on_select,
         )
-        .aria_label(CANVAS_LABEL);
+        .aria_label(canvas);
         div()
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .child(div().font_weight(FontWeight::MEDIUM).child(CANVAS_LABEL))
+            .child(div().font_weight(FontWeight::MEDIUM).child(canvas))
             .child(choice)
     }
 
@@ -396,9 +384,11 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
+        let language = locale::language(cx);
+        let say = |key| text(key, language);
         let column = div().flex().flex_col().gap(px(spacing::S));
         let Some(routing) = &read.routing else {
-            return column.child(note(NO_ROUTING, palette));
+            return column.child(note(say(Key::SelectionNoRouting), palette));
         };
         let tracks = routed_tracks(routing);
         let ids: Rc<[AudioTrackId]> = tracks.iter().map(|(id, _)| *id).collect();
@@ -409,7 +399,7 @@ impl SettingsView {
             self.selection_switch(
                 EVERY_TRACK,
                 0,
-                EVERY_TRACK_LABEL.into(),
+                say(Key::SelectionEveryTrack).into(),
                 every,
                 palette,
                 cx,
@@ -421,7 +411,7 @@ impl SettingsView {
         };
         let mut column = column.child(every_switch);
         if every {
-            return column.child(note(EVERY_TRACK_HELP, palette));
+            return column.child(note(say(Key::SelectionEveryTrackHelp), palette));
         }
         for (at, (id, name)) in (0_u64..).zip(tracks) {
             let on = selection.tracks.keeps(id);
@@ -441,7 +431,7 @@ impl SettingsView {
             ));
         }
         if ids.iter().all(|id| !selection.tracks.keeps(*id)) {
-            column = column.child(note(NO_TRACK, palette));
+            column = column.child(note(say(Key::SelectionNoTrack), palette));
         }
         column
     }

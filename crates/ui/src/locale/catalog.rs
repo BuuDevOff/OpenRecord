@@ -1799,6 +1799,47 @@ keys! {
     DisplayReadFailed = "settings.appearance.display_read_failed",
     /// The display settings could not be saved: `{error}`.
     DisplaySaveFailed = "settings.appearance.display_save_failed",
+
+    // Settings > Recording: the Canvases and tracks section (ADR-0191), and
+    // the shared menu.
+    /// A menu entry that cannot be used now, and `{reason}`.
+    MenuUnavailable = "common.menu.unavailable",
+    /// The Canvases and tracks section's title.
+    SelectionTitle = "settings.recording.selection.title",
+    /// What the section is for; `{canvas}` is the pattern's own token, shown as it is.
+    SelectionHelp = "settings.recording.selection.help",
+    /// Before the first answer.
+    SelectionReading = "settings.recording.selection.reading",
+    /// The canvas choice's title.
+    SelectionCanvas = "settings.recording.selection.canvas",
+    /// The PC canvas alone.
+    SelectionPc = "settings.recording.selection.pc",
+    /// The Mobile canvas alone.
+    SelectionMobile = "settings.recording.selection.mobile",
+    /// Both canvases.
+    SelectionBoth = "settings.recording.selection.both",
+    /// The Every track switch.
+    SelectionEveryTrack = "settings.recording.selection.every_track",
+    /// Under the switches when every track is recorded.
+    SelectionEveryTrackHelp = "settings.recording.selection.every_track_help",
+    /// Under the switches when no track is chosen.
+    SelectionNoTrack = "settings.recording.selection.no_track",
+    /// When the routing could not be read.
+    SelectionNoRouting = "settings.recording.selection.no_routing",
+    /// After a save.
+    SelectionSaved = "settings.recording.selection.saved",
+    /// A save that failed, with the port's `{reason}`.
+    SelectionNotSaved = "settings.recording.selection.not_saved",
+
+    // The shared text field's reveal button.
+    /// The button that shows a secret field's text.
+    TextInputShow = "common.text_input.show",
+    /// The button that hides a secret field's text again.
+    TextInputHide = "common.text_input.hide",
+    /// The Show button's name: show the field `{name}`.
+    TextInputShowNamed = "common.text_input.show_named",
+    /// The Hide button's name: hide the field `{name}`.
+    TextInputHideNamed = "common.text_input.hide_named",
     /// The Output page's video encoder section title (ADR-0245).
     OutputEncoderSection = "settings.output.encoder.section",
     /// Said when the build does not say which encoder records.

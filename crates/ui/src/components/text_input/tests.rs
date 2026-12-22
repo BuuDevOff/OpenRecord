@@ -162,3 +162,19 @@ fn set_text_replaces_the_text_without_telling_the_owner() {
     assert_eq!(input.read_with(&cx, |input, _| input.text().to_owned()), "");
     assert_eq!(told.get(), 0, "a value set by the owner is not a change");
 }
+
+#[test]
+fn the_reveal_button_is_named_in_the_language_of_the_interface() {
+    let (mut cx, _input) = open(true);
+    cx.update(|_, cx| cx.set_global(crate::locale::Locale::from_system_tags(["fr-FR"])));
+    cx.simulate_accessibility_activation();
+    cx.update(|window, _| window.refresh());
+    frames(&mut cx, 1);
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("a screen reader is attached");
+    assert!(
+        tree.contains("\"label\": \"Afficher stream key\""),
+        "the Show button is not named in French: {tree}"
+    );
+}

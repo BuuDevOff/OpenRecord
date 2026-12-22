@@ -47,6 +47,7 @@ use openrecord_application::ports::destinations::Secret;
 use self::buffer::{scroll_to_reveal, EditBuffer};
 use self::keys::{command_for, EditCommand, Os};
 use super::focus_ring::focus_ring;
+use crate::locale::{self, text, Key};
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -466,8 +467,18 @@ impl TextInput {
         window: &Window,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
-        let label = if self.is_revealed() { "Hide" } else { "Show" };
-        let name = lowercase_first(&self.aria_label);
+        let language = locale::language(cx);
+        let (label, named) = if self.is_revealed() {
+            (Key::TextInputHide, Key::TextInputHideNamed)
+        } else {
+            (Key::TextInputShow, Key::TextInputShowNamed)
+        };
+        let label = text(label, language);
+        let name = locale::fill(
+            named,
+            language,
+            &[("name", &lowercase_first(&self.aria_label))],
+        );
         let hover = palette.raised_hover;
         // A transparent border: the button keeps the size it had when focus
         // coloured its border, so nothing in the field moves.
@@ -481,7 +492,7 @@ impl TextInput {
                 cx.entity_id().as_u64(),
             ))
             .role(Role::Button)
-            .aria_label(format!("{label} {name}"))
+            .aria_label(name)
             .relative()
             .flex_none()
             .flex()

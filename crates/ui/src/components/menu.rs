@@ -15,6 +15,7 @@ use gpui::{
 };
 
 use super::panel::rim;
+use crate::locale::{self, fill, Key};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -135,7 +136,11 @@ pub fn menu_item(
         .child(line);
     if let Some(reason) = &look.disabled {
         item = item
-            .aria_description(format!("Unavailable: {reason}"))
+            .aria_description(fill(
+                Key::MenuUnavailable,
+                locale::current(),
+                &[("reason", reason.as_ref())],
+            ))
             .pb(px(spacing::XS + 2.0))
             .child(
                 div()
@@ -193,8 +198,55 @@ pub fn menu_caption(text: impl Into<SharedString>, palette: &Palette) -> Div {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{size, Context, Render, TestAppContext, VisualTestContext, Window};
+
     use super::*;
+    use crate::locale::{Language, LanguageChoice};
     use crate::theme::{ThemeKind, ThemeSettings};
+
+    /// One disabled entry alone.
+    struct Disabled;
+
+    impl Render for Disabled {
+        fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+            let look = MenuItemLook {
+                label: "Export".into(),
+                shortcut: None,
+                disabled: Some("aucune scène".into()),
+                highlighted: false,
+            };
+            div().child(menu_item(
+                "entry",
+                &look,
+                &ThemeSettings::default().palette(),
+            ))
+        }
+    }
+
+    #[test]
+    fn a_disabled_entry_says_why_in_the_language_of_the_interface() {
+        let mut app = TestAppContext::single();
+        let window = app.open_window(size(px(320.0), px(120.0)), |_, _| Disabled);
+        let mut cx = VisualTestContext::from_window(window.into(), &app);
+        cx.update(|_, cx| locale::choose(LanguageChoice::Fixed(Language::French), cx));
+        cx.simulate_accessibility_activation();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let tree = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("a screen reader is attached");
+        assert!(
+            tree.contains("Indisponible\u{a0}: aucune scène"),
+            "not said in French: {tree}"
+        );
+        cx.update(|_, cx| locale::choose(LanguageChoice::Fixed(Language::English), cx));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let tree = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("a screen reader is attached");
+        assert!(tree.contains("Unavailable: aucune scène"), "{tree}");
+    }
 
     #[test]
     fn menus_are_opaque_in_every_theme() {

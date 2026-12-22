@@ -1,9 +1,10 @@
 //! The French table of the window's frame and the smaller views around
 //! it: the title bar, the Marketplace tab, the System section of
-//! Settings > Advanced and the Appearance page (ADR-0207). The window
-//! buttons are named as Windows names them in French; the names of
-//! Windows interfaces (Desktop Duplication) and of the Mica material
-//! are kept as Microsoft writes them.
+//! Settings > Advanced, the Appearance page, the Canvases and tracks
+//! section of Settings > Recording, the shared menu and the text field
+//! (ADR-0207). The window buttons are named as Windows names them in
+//! French; the names of Windows interfaces (Desktop Duplication) and of
+//! the Mica material are kept as Microsoft writes them.
 
 use super::Key;
 
@@ -15,6 +16,8 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[
     Key::MarketplaceWidgets,
     Key::MarketplaceDestinations,
     Key::AppearanceMica,
+    Key::SelectionPc,
+    Key::SelectionMobile,
 ];
 
 /// The keys of the frame with their French text.
@@ -237,4 +240,24 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AppearanceLayoutMixer, "Grand mixeur"),
     (Key::DisplayReadFailed, "Impossible de lire les réglages d’affichage, les valeurs par défaut sont utilisées\u{a0}: {error}."),
     (Key::DisplaySaveFailed, "Impossible d’enregistrer les réglages d’affichage\u{a0}: {error}."),
+    // Paramètres > Enregistrement : canevas et pistes ; le menu partagé.
+    (Key::MenuUnavailable, "Indisponible\u{a0}: {reason}"),
+    (Key::SelectionTitle, "Canevas et pistes"),
+    (Key::SelectionHelp, "Choisissez ce qu’Enregistrer enregistre. Les deux enregistre deux fichiers d’un seul départ, un par canevas\u{a0}; le nom du canevas termine le nom de chaque fichier, sauf si le modèle contient {canvas}."),
+    (Key::SelectionReading, "Lecture de ce que les enregistrements enregistrent…"),
+    (Key::SelectionCanvas, "Canevas"),
+    (Key::SelectionPc, "PC"),
+    (Key::SelectionMobile, "Mobile"),
+    (Key::SelectionBoth, "Les deux"),
+    (Key::SelectionEveryTrack, "Toutes les pistes"),
+    (Key::SelectionEveryTrackHelp, "Chaque piste que le routage audio enregistre va dans les fichiers, y compris les pistes ajoutées plus tard."),
+    (Key::SelectionNoTrack, "Aucune piste n’est choisie\u{a0}: les fichiers n’ont pas de son."),
+    (Key::SelectionNoRouting, "Le routage audio ne s’est pas chargé\u{a0}: toutes les pistes sont enregistrées."),
+    (Key::SelectionSaved, "Enregistré. Le prochain enregistrement en tient compte."),
+    (Key::SelectionNotSaved, "Impossible d’enregistrer ce que les enregistrements enregistrent\u{a0}: {reason}."),
+    // Le champ de texte partagé.
+    (Key::TextInputShow, "Afficher"),
+    (Key::TextInputHide, "Masquer"),
+    (Key::TextInputShowNamed, "Afficher {name}"),
+    (Key::TextInputHideNamed, "Masquer {name}"),
 ];

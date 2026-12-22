@@ -141,13 +141,20 @@ fn the_section_says_when_the_choice_cannot_be_recorded() {
 
 #[test]
 fn a_notice_says_what_happened() {
+    use crate::locale::Language;
+
     assert_eq!(
-        SelectionNotice::Saved.text(),
+        SelectionNotice::Saved.text(Language::English),
         "Saved. The next recording records it."
     );
     assert_eq!(
-        SelectionNotice::NotSaved("the disk is full".into()).text(),
+        SelectionNotice::NotSaved("the disk is full".into()).text(Language::English),
         "Could not save what recordings record: the disk is full."
+    );
+    assert_eq!(
+        SelectionNotice::NotSaved("le disque est plein".into()).text(Language::French),
+        "Impossible d’enregistrer ce que les enregistrements enregistrent\u{a0}: le disque \
+         est plein."
     );
 }
 
@@ -162,6 +169,15 @@ fn frame(cx: &mut VisualTestContext) {
 /// The Settings tab on its Recording page, over `preferences` and the
 /// default routing.
 fn open(preferences: Arc<dyn PreferencesStore>) -> (VisualTestContext, Entity<SettingsView>) {
+    open_in(preferences, "en-US")
+}
+
+/// The Settings tab on its Recording page, over `preferences` and the
+/// default routing, on a system whose language is `system`.
+fn open_in(
+    preferences: Arc<dyn PreferencesStore>,
+    system: &str,
+) -> (VisualTestContext, Entity<SettingsView>) {
     let repository = Arc::new(InMemoryAudioRoutingRepository::default());
     let routing = Arc::new(
         AudioRoutingService::open(repository, Arc::new(UnavailablePresetCodec))
@@ -180,7 +196,7 @@ fn open(preferences: Arc<dyn PreferencesStore>) -> (VisualTestContext, Entity<Se
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });
-    app.set_global(Locale::from_system_tags(["en-US"]));
+    app.set_global(Locale::from_system_tags([system]));
     let window = app.open_window(size(px(1280.0), px(900.0)), |_, cx| {
         SettingsView::new(WeakEntity::new_invalid(), cx)
     });
@@ -309,4 +325,23 @@ fn the_canvas_and_the_tracks_are_chosen_from_the_keyboard() {
     tab_to(&mut cx, &canvases, "the canvas choice");
     press(&mut cx, "home");
     assert_eq!(preferences.recording_selection().unwrap(), None);
+}
+
+#[test]
+fn the_section_names_its_controls_in_the_language_of_the_interface() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (mut cx, _view) = open_in(preferences, "fr-FR");
+    cx.simulate_accessibility_activation();
+    cx.update(|window, _| window.refresh());
+    frame(&mut cx);
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("a screen reader is attached");
+    for name in ["Canevas", "Toutes les pistes"] {
+        assert!(
+            tree.contains(&format!("\"label\": \"{name}\"")),
+            "{name} is not named: {tree}"
+        );
+    }
+    assert!(!tree.contains("\"label\": \"Every track\""), "{tree}");
 }

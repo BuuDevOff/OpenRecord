@@ -28,15 +28,6 @@ const NOT_COVERED: &[(&str, &str)] = &[
         "components/headless.rs",
         "the headless test harness's messages, never drawn",
     ),
-    ("components/menu.rs", "still English: a shared control"),
-    (
-        "components/text_input.rs",
-        "still English: a shared control",
-    ),
-    (
-        "components/text_input/buffer.rs",
-        "still English: a shared control",
-    ),
     (
         "native/notifications.rs",
         "still English: the notification centre",
@@ -281,10 +272,6 @@ const NOT_COVERED: &[(&str, &str)] = &[
         "still English: a Settings page or its parts",
     ),
     (
-        "views/settings/recording_selection.rs",
-        "still English: a Settings page or its parts",
-    ),
-    (
         "views/settings/test_catalog.rs",
         "a test catalog of destinations, never drawn",
     ),
@@ -294,6 +281,16 @@ const NOT_COVERED: &[(&str, &str)] = &[
 /// Literals that look like words but are not shown as text, with the
 /// file they are in and the reason.
 const ALLOWED: &[(&str, &str, &str)] = &[
+    (
+        "components/text_input.rs",
+        "secrets are not loaded back",
+        "a debug assertion's message, never shown",
+    ),
+    (
+        "components/text_input/buffer.rs",
+        "Display",
+        "a type's name in its Debug output, never shown",
+    ),
     (
         "exposure.rs",
         "Exposed",

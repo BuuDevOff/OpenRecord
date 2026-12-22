@@ -1,6 +1,8 @@
 //! The English table of the window's frame and the smaller views around
 //! it: the title bar, the Marketplace tab, the System section of
-//! Settings > Advanced and the Appearance page (ADR-0207).
+//! Settings > Advanced, the Appearance page, the Canvases and tracks
+//! section of Settings > Recording, the shared menu and the text field
+//! (ADR-0207).
 
 use super::Key;
 
@@ -223,4 +225,24 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AppearanceLayoutMixer, "Large mixer"),
     (Key::DisplayReadFailed, "Could not read the display settings, so defaults are used: {error}."),
     (Key::DisplaySaveFailed, "Could not save the display settings: {error}."),
+    // Settings > Recording: canvases and tracks; the shared menu.
+    (Key::MenuUnavailable, "Unavailable: {reason}"),
+    (Key::SelectionTitle, "Canvases and tracks"),
+    (Key::SelectionHelp, "Choose what Record records. Both records two files from one start, one per canvas; the canvas's name ends each file's name unless the pattern holds {canvas}."),
+    (Key::SelectionReading, "Reading what recordings record…"),
+    (Key::SelectionCanvas, "Canvas"),
+    (Key::SelectionPc, "PC"),
+    (Key::SelectionMobile, "Mobile"),
+    (Key::SelectionBoth, "Both"),
+    (Key::SelectionEveryTrack, "Every track"),
+    (Key::SelectionEveryTrackHelp, "Every track the audio routing records goes into the files, tracks added later too."),
+    (Key::SelectionNoTrack, "No track is chosen: the files have no sound."),
+    (Key::SelectionNoRouting, "The audio routing did not load: every track is recorded."),
+    (Key::SelectionSaved, "Saved. The next recording records it."),
+    (Key::SelectionNotSaved, "Could not save what recordings record: {reason}."),
+    // The shared text field.
+    (Key::TextInputShow, "Show"),
+    (Key::TextInputHide, "Hide"),
+    (Key::TextInputShowNamed, "Show {name}"),
+    (Key::TextInputHideNamed, "Hide {name}"),
 ];
