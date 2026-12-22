@@ -394,6 +394,10 @@ impl Shell {
         if self.tab == Tab::Production && tab != Tab::Production {
             self.production.update(cx, ProductionView::hide);
         }
+        if tab == Tab::Marketplace {
+            // Reads what is in memory; connects to nothing.
+            self.marketplace.update(cx, MarketplaceView::shown);
+        }
         self.tab = tab;
         cx.notify();
     }
@@ -491,6 +495,8 @@ mod marketplace_tests;
 pub(crate) mod placement;
 #[cfg(test)]
 mod placement_tests;
+#[cfg(test)]
+mod registry_tests;
 #[cfg(test)]
 mod second_start_tests;
 #[cfg(test)]
@@ -661,6 +667,13 @@ fn marketplace_tab(cx: &mut Context<'_, Shell>) -> Entity<MarketplaceView> {
         MarketplaceEvent::OpenPlugins => {
             shell.settings_view.update(cx, |settings, cx| {
                 settings.select(SettingsCategory::Plugins, cx);
+            });
+            shell.select_tab(Tab::Settings, cx);
+        }
+        MarketplaceEvent::Review(package) => {
+            shell.settings_view.update(cx, |settings, cx| {
+                settings.select(SettingsCategory::Plugins, cx);
+                settings.review_plugin(package.clone(), cx);
             });
             shell.select_tab(Tab::Settings, cx);
         }

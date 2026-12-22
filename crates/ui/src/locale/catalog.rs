@@ -1410,6 +1410,8 @@ keys! {
     PrivacySignIn = "settings.privacy.sign_in",
     /// A plugin's network use is its own (ADR-0256).
     PrivacyPlugins = "settings.privacy.plugins",
+    /// The registry of the Marketplace is read on request (ADR-0320).
+    PrivacyRegistry = "settings.privacy.registry",
     PrivacyDestinationsSaved = "settings.privacy.destinations_saved",
     /// The refresh tokens of the sign-ins (ADR-0253).
     PrivacySignInsSaved = "settings.privacy.sign_ins_saved",
@@ -3766,6 +3768,64 @@ keys! {
     MarketplaceRights = "marketplace.rights",
     /// The button that opens Settings > Plugins.
     MarketplaceOpenPlugins = "marketplace.open_plugins",
+
+    // Browsing the plugin registry in the Marketplace tab (ADR-0320).
+    /// The title of the registry's plugins.
+    MarketplaceBrowseTitle = "marketplace.browse.title",
+    /// The search field.
+    MarketplaceSearch = "marketplace.browse.search",
+    /// The categories, for a screen reader.
+    MarketplaceCategory = "marketplace.browse.category",
+    /// Every category.
+    MarketplaceAll = "marketplace.browse.all",
+    /// The button that reads the list the first time.
+    MarketplaceRead = "marketplace.browse.read",
+    /// The button that reads the list again.
+    MarketplaceRefresh = "marketplace.browse.refresh",
+    /// While the list is read.
+    MarketplaceReading = "marketplace.browse.reading",
+    /// Before the first read.
+    MarketplaceNeverRead = "marketplace.browse.never_read",
+    /// The last list has expired.
+    MarketplaceExpired = "marketplace.browse.expired",
+    /// The registry lists nothing.
+    MarketplaceEmpty = "marketplace.browse.empty",
+    /// No plugin matches.
+    MarketplaceNothingFound = "marketplace.browse.nothing_found",
+    /// `{count}` plugins found and not drawn.
+    MarketplaceMore = "marketplace.browse.more",
+    /// The button that installs a plugin.
+    MarketplaceInstall = "marketplace.browse.install",
+    /// The same, for a screen reader: `{name}`, `{version}`.
+    MarketplaceInstallName = "marketplace.browse.install_name",
+    /// The button that updates a plugin to `{version}`.
+    MarketplaceUpdate = "marketplace.browse.update",
+    /// The same, for a screen reader: `{name}`, `{from}`, `{version}`.
+    MarketplaceUpdateName = "marketplace.browse.update_name",
+    /// A plugin installed already.
+    MarketplaceInstalled = "marketplace.browse.installed",
+    /// While `{name}` is downloaded.
+    MarketplaceDownloading = "marketplace.browse.downloading",
+    /// The registry did not answer.
+    MarketplaceWhyOffline = "marketplace.why.offline",
+    /// No list was read.
+    MarketplaceWhyNotSetUp = "marketplace.why.not_set_up",
+    /// The list's signature.
+    MarketplaceWhyUntrusted = "marketplace.why.untrusted",
+    /// An answer that is not in its format.
+    MarketplaceWhyUnreadable = "marketplace.why.unreadable",
+    /// A list in a newer format.
+    MarketplaceWhyNewer = "marketplace.why.newer",
+    /// A list expired or older than the last.
+    MarketplaceWhyOutOfDate = "marketplace.why.out_of_date",
+    /// A version withdrawn since.
+    MarketplaceWhyNotOffered = "marketplace.why.not_offered",
+    /// Files that could not be written.
+    MarketplaceWhyStorage = "marketplace.why.storage",
+    /// The panel that leads to Settings > Plugins, under the registry's.
+    MarketplaceManage = "marketplace.browse.manage",
+    /// What Settings > Plugins does.
+    MarketplaceManageBody = "marketplace.browse.manage_body",
 
     // The fullscreen projectors (ADR-0166, ADR-0334).
     /// The button of the projector menu, and the menu's name.

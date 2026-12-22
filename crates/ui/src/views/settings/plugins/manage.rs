@@ -314,6 +314,13 @@ impl SettingsView {
         .detach();
     }
 
+    /// Check the package in `package`, downloaded from the registry the
+    /// Marketplace browses (ADR-0320), then ask about it as about one
+    /// picked from the disk.
+    pub(in crate::views) fn review_plugin(&mut self, package: PathBuf, cx: &mut Context<'_, Self>) {
+        self.check_package(package, None, cx);
+    }
+
     /// Check `package` where it is, writing nothing, then ask about it or
     /// say why it is refused.
     fn check_package(&mut self, package: PathBuf, row: Option<Row>, cx: &mut Context<'_, Self>) {

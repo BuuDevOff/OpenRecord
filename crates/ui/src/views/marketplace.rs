@@ -1,17 +1,22 @@
-//! Marketplace tab (TASK.md 11.9, §12, ADR-0290): what stands between
-//! this build and browsing plugins, and the way to install one that is
-//! already on the computer.
+//! Marketplace tab (TASK.md 11.9, §12, ADR-0290, ADR-0320): the plugins
+//! of the registry the user's trust file names ([`browse`]), or what
+//! stands between this build and browsing, and the way to install a plugin
+//! that is already on the computer.
 //!
-//! Browsing needs a registry: Open Record has none of its own yet, and
-//! this build connects to none, even one the user's trust file names
-//! (ADR-0233). The tab says which of the two it is, from what the plugin
-//! catalog holds in memory; it opens no connection and reads no file. Its
-//! button opens Settings > Plugins, where a plugin is installed from its
-//! files.
+//! Open Record has no registry of its own yet (ADR-0233). The tab says so
+//! when none is set up, from what the plugin catalog holds in memory; it
+//! opens no connection and reads no file by itself. Its button opens
+//! Settings > Plugins, where a plugin is installed from its files and
+//! where installed ones are updated, taken back and uninstalled.
 
-use gpui::{div, prelude::*, Context, EventEmitter, FocusHandle, FontWeight, Window};
+mod browse;
 
-use crate::components::{button, focus_ring, glass_panel, section_header, ButtonKind};
+use std::path::PathBuf;
+
+use gpui::{div, prelude::*, Context, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, Window};
+
+use self::browse::RegistryBrowser;
+use crate::components::{button, focus_ring, glass_panel, section_header, ButtonKind, RING_ROOM};
 use crate::locale::{self, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Appearance;
@@ -30,10 +35,13 @@ const CATEGORIES: [Key; 5] = [
 const BUTTON_BORDER: f32 = 1.0;
 
 /// What the tab asks of the shell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum MarketplaceEvent {
     /// Show Settings > Plugins.
     OpenPlugins,
+    /// Show Settings > Plugins asking about the package downloaded into
+    /// this folder.
+    Review(PathBuf),
 }
 
 /// Why nothing can be browsed.
@@ -79,6 +87,8 @@ impl Standing {
 pub(super) struct MarketplaceView {
     /// The focus of its button.
     open_focus: FocusHandle,
+    /// The registry browsed; `None` without one.
+    pub(super) browse: Option<RegistryBrowser>,
 }
 
 impl EventEmitter<MarketplaceEvent> for MarketplaceView {}
@@ -87,6 +97,7 @@ impl MarketplaceView {
     pub(super) fn new(cx: &mut Context<'_, Self>) -> Self {
         Self {
             open_focus: cx.focus_handle().tab_stop(true),
+            browse: RegistryBrowser::new(cx),
         }
     }
 }
@@ -95,8 +106,16 @@ impl Render for MarketplaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let palette = cx.global::<Appearance>().settings.palette();
         let language = locale::language(cx);
+        let browsed = self.browse_panel(&palette, window, cx);
         let standing = Standing::of(cx.try_global::<UiServices>());
-        let (title, lines) = standing.lines();
+        let (title, lines) = if browsed.is_some() {
+            (
+                Key::MarketplaceManage,
+                &[Key::MarketplaceManageBody] as &'static [Key],
+            )
+        } else {
+            standing.lines()
+        };
         let mut chips = div().flex().flex_wrap().gap(px(spacing::S));
         for name in categories(language) {
             chips = chips.child(
@@ -112,7 +131,7 @@ impl Render for MarketplaceView {
                     .child(name),
             );
         }
-        let mut panel = glass_panel(&palette).max_w(px(640.0)).child(section_header(
+        let mut panel = glass_panel(&palette).max_w(px(720.0)).child(section_header(
             text(title, language),
             None,
             &palette,
@@ -153,8 +172,30 @@ impl Render for MarketplaceView {
                 )
                 .child(div().flex().child(open));
         }
+        let browsing = browsed.is_some();
         div()
+            .id("marketplace")
+            // Tab goes from control to control, as in Settings.
+            .on_key_down(|event: &KeyDownEvent, window, cx| {
+                let keystroke = &event.keystroke;
+                let modifiers = keystroke.modifiers;
+                if keystroke.key != "tab"
+                    || modifiers.control
+                    || modifiers.alt
+                    || modifiers.platform
+                {
+                    return;
+                }
+                cx.stop_propagation();
+                if modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+            })
             .size_full()
+            .overflow_y_scroll()
+            .p(px(RING_ROOM))
             .flex()
             .flex_col()
             .gap(px(spacing::M))
@@ -164,14 +205,17 @@ impl Render for MarketplaceView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(text(Key::MarketplaceTitle, language)),
             )
+            .children(browsed)
             .child(panel)
-            .child(
-                div()
-                    .text_size(px(font_size::CAPTION))
-                    .text_color(palette.text_muted)
-                    .child(text(Key::MarketplacePlanned, language)),
-            )
-            .child(chips)
+            .when(!browsing, |page| {
+                page.child(
+                    div()
+                        .text_size(px(font_size::CAPTION))
+                        .text_color(palette.text_muted)
+                        .child(text(Key::MarketplacePlanned, language)),
+                )
+                .child(chips)
+            })
     }
 }
 

@@ -90,6 +90,8 @@ pub(super) struct Also {
     pub sign_in: bool,
     /// Plugins can be turned on (ADR-0256).
     pub plugins: bool,
+    /// The trust file names a plugin registry (ADR-0320).
+    pub registry: bool,
     /// Instant Delay runs (ADR-0258).
     pub delay: bool,
 }
@@ -103,6 +105,7 @@ impl Also {
                 .iter()
                 .any(|platform| offers(services.accounts.as_ref(), platform)),
             plugins: services.plugins.is_some(),
+            registry: services.plugin_registry.is_some(),
             delay: services.instant_delay.is_some(),
         }
     }
@@ -218,6 +221,7 @@ pub(super) fn network_facts(wiring: Wiring) -> Vec<Key> {
         (wiring.also.chat, Key::PrivacyChat),
         (wiring.also.sign_in, Key::PrivacySignIn),
         (wiring.also.plugins, Key::PrivacyPlugins),
+        (wiring.also.registry, Key::PrivacyRegistry),
     ] {
         if wired {
             facts.push(fact);

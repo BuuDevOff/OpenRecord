@@ -14,6 +14,9 @@
 //! no process, no network. Dropping the [`RunningPlugins`] at exit stops
 //! every plugin and keeps what the user turned on for the next launch.
 //!
+//! With a registry named in the trust store, the Marketplace browses it
+//! over HTTPS (ADR-0320), when the user asks and never at launch.
+//!
 //! On Windows the host starts each plugin process through the system's
 //! launcher, in a job object with its memory limit and processor share,
 //! ended with Open Record, inheriting only its pipes (ADR-0269). A
@@ -24,13 +27,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use openrecord_application::ports::plugin_host::PluginHostPort;
+use openrecord_application::ports::plugin_registry::PluginRegistryPort;
 use openrecord_application::services::plugin_catalog::{PluginCatalog, PluginEvents};
 use openrecord_application::services::safe_mode::StartupMode;
 use openrecord_plugins::compatibility::HOST_API_VERSION;
-use openrecord_plugins::host::{HostConfig, PackageHost};
+use openrecord_plugins::host::{HostConfig, HostRegistry, PackageHost};
+use openrecord_plugins::registry::{RegistryError, RegistryFiles, WebRegistry};
 use openrecord_plugins::runtime::PluginRuntime;
 use openrecord_plugins::trust::{TrustStore, TRUST_FILE_NAME};
 use openrecord_ui::UiServices;
+use openrecord_updates::{FolderError, HttpsFolder};
 use tracing::{info, warn};
 
 /// The folder inside the config directory that holds the installed
@@ -81,6 +87,7 @@ pub fn with_plugins(
             TrustStore::default()
         }
     };
+    let registry = trust.registry().map(|registry| registry.url.clone());
     let host = match PackageHost::open(host_config(config_dir.join(DATA_DIR), trust)) {
         Ok(host) => Arc::new(host),
         Err(error) => {
@@ -88,6 +95,7 @@ pub fn with_plugins(
             return (services, RunningPlugins::default());
         }
     };
+    services.plugin_registry = registry.map(|address| browsed(Arc::clone(&host), &address));
     let events = Arc::new(PluginEvents::default());
     let runtime = Arc::new(PluginRuntime::new(host, Arc::clone(&events)));
     let catalog = PluginCatalog::new(
@@ -107,6 +115,25 @@ pub fn with_plugins(
             runtime: Some(runtime),
         },
     )
+}
+
+/// The files of the registry at an `https` address.
+struct RegistryFolder(HttpsFolder);
+
+impl RegistryFiles for RegistryFolder {
+    fn read(&self, path: &str, most: u64) -> Result<Vec<u8>, RegistryError> {
+        self.0.read(path, most).map_err(|error| match error {
+            FolderError::Network | FolderError::Refused => RegistryError::Offline,
+            FolderError::TooLarge => RegistryError::Malformed,
+        })
+    }
+}
+
+/// The registry at `address` for `host`, for the Marketplace to browse
+/// (ADR-0320). Connects to nothing.
+fn browsed(host: Arc<PackageHost>, address: &str) -> Arc<dyn PluginRegistryPort> {
+    let files = RegistryFolder(HttpsFolder::new(address));
+    Arc::new(HostRegistry::new(host, WebRegistry::new(files)))
 }
 
 /// The host's configuration on `data_dir`: on Windows, plugin processes

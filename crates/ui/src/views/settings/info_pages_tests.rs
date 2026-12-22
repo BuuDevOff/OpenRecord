@@ -17,6 +17,7 @@ fn also(wired: bool) -> Also {
         chat: wired,
         sign_in: wired,
         plugins: wired,
+        registry: wired,
         delay: wired,
     }
 }
@@ -251,6 +252,7 @@ fn the_privacy_page_names_each_service_that_sends_or_keeps_something() {
             (also.chat, Key::PrivacyChat),
             (also.sign_in, Key::PrivacySignIn),
             (also.plugins, Key::PrivacyPlugins),
+            (also.registry, Key::PrivacyRegistry),
         ] {
             assert_eq!(network.contains(&fact), wired, "{fact:?}");
         }

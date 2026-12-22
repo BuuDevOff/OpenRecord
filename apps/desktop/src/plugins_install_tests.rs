@@ -189,3 +189,29 @@ fn without_a_trusted_publisher_every_package_is_refused() {
     drop(running);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_marketplace_browses_the_registry_the_trust_file_names_and_nothing_connects() {
+    let root = root("registry");
+    let config = root.join("config");
+    let open = |registry| {
+        let trust = TrustStore::new(registry, Vec::new()).unwrap();
+        std::fs::write(config.join(TRUST_FILE_NAME), trust.encode()).unwrap();
+        with_plugins(UiServices::in_memory(), Some(&config), false)
+    };
+    let (services, running) = open(None);
+    assert!(services.plugin_registry.is_none(), "none is named");
+    drop((services, running));
+    // An address that answers nobody: opening the app asks it nothing.
+    let (services, running) = open(Some(openrecord_plugins::trust::Registry {
+        url: "https://127.0.0.1:9/registry/".into(),
+        keys: vec![publisher().public_key()],
+    }));
+    let registry = services.plugin_registry.expect("the registry named");
+    assert_eq!(registry.shelf(), None, "nothing was read");
+    assert_eq!(
+        registry.refresh(),
+        Err(openrecord_application::ports::plugin_registry::PluginRegistryError::Offline)
+    );
+    drop(running);
+}
