@@ -180,6 +180,7 @@ supersede an earlier one; we never edit history.
 | [0234](0234-one-destination-stopped-and-started-while-live.md) | One destination stopped and started while live | proposed |
 | [0238](0238-hdr-static-metadata-and-full-range-nv12.md) | HDR static metadata as data, and full-range NV12 canvases | proposed |
 | [0241](0241-recycle-bin-refuses-a-delete-for-good.md) | The recycle bin refuses any delete for good | proposed |
+| [0244](0244-smart-flashback-and-smart-skip-selection.md) | Smart Flashback and Smart Skip chosen from the keyframe index | proposed |
 
 ## Writing a new ADR
 

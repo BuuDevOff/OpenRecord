@@ -648,6 +648,37 @@ One-slot mailbox, latest target wins:
 | 0 → 1200 → 0 s | filler stops; the output resumes at the held position or skips to live, per the return policy and its confirmation |
 | on, off, on repeatedly | each command replaces the pending one; idempotent; no queue grows |
 
+### 6.5 Smart Flashback and Smart Skip as built (17.7a, 17.7c)
+
+Code: `crates/application/src/services/delay_flashback` (ADR-0244,
+proposed). Pure selection over the store's keyframe index
+(`PacketStore::held_keyframes`); nothing is wired to the controller or
+the UI yet, which still play their own Replay Loop and Instant Skip.
+
+- **Smart Flashback.** `choose` picks whole GOPs of the connection's
+  epoch with no gap inside, all captured before the horizon
+  `min(hold, max(T_a, now - D + 1))` (the leak guard's rule), none
+  touching a span the user excluded, each played fewer than
+  `max_plays` times, and, with the "already broadcast only" option (on
+  by default), each inside one span the destination sent without a
+  break (`BroadcastLedger`). The least replayed content wins, then the
+  newest; a flashback lasts 1 to 30 s by default. The REPLAY marker is
+  drawn on the picture only when the profile allows composition.
+- **Smart Skip.** While catching up, `next_jump` and `plan` jump over
+  spans the user marked (menu, matchmaking, loading, BRB): from a
+  keyframe inside the mark to a later keyframe inside it, removing at
+  most `lag - target`, never across another epoch. Marks come from the
+  user only; nothing is analysed.
+- **Bounded lists** give way in their safe direction: exclusions merge
+  (more excluded), the ledger and the marks forget their oldest (less
+  replayed, less skipped), the history counts a forgotten GOP as played
+  to the limit.
+
+Verified by unit tests and seeded random runs against oracles (see
+ADR-0244). Not verified: playback through the controller and a lane,
+the composed marker. Later: Custom Media and a BRB scene (17.7b),
+detected spans, time-stretch and slow motion (17.7d).
+
 ## 7. State machine
 
 The state is three independent parts, to avoid one state per
