@@ -488,3 +488,71 @@ fn no_chains_are_compose_and_bad_chains_are_refused() {
         .unwrap_err();
     assert!(error.to_string().contains("layer 1: spill"), "{error}");
 }
+
+#[test]
+fn many_filtered_gpu_layers_fit_in_one_frame() {
+    // More filtered layers of one source than the first pool allowed (8),
+    // each with its own chain so that none shares a copy, then the same
+    // over sources of three sizes taken in turn.
+    let device = warp();
+    let (width, height) = (256, 144);
+    let cpu_sources = sources();
+    let gpu_sources: Vec<VideoFrame> = cpu_sources.iter().map(|s| on_gpu(&device, s)).collect();
+    let count = 24_u16;
+    let layers = |source: &dyn Fn(u16) -> usize| -> Vec<Layer> {
+        (0..count)
+            .map(|i| {
+                let (x, y) = (f32::from(i % 6) * 40.0, f32::from(i / 6) * 34.0);
+                Layer::new(source(i), Rect::new(x, y, 48.0, 30.0))
+            })
+            .collect()
+    };
+    let chains: Vec<Vec<LayerFilter>> = (0..count)
+        .map(|i| {
+            vec![LayerFilter::ColorCorrection(ColorCorrection {
+                hue_shift_degrees: f32::from(i) * 7.0 - 80.0,
+                ..warm()
+            })]
+        })
+        .collect();
+    let pts = Timestamp::new(4, 60);
+    let reference = CpuSceneCompositor::new(canvas(width, height)).unwrap();
+    let mut compositor =
+        D3d11Compositor::new(Arc::clone(&device), canvas(width, height)).expect("compositor");
+    for (label, scene) in [
+        (
+            "one source",
+            Scene {
+                background: [5, 5, 5],
+                layers: layers(&|_| 1),
+            },
+        ),
+        (
+            "three sizes in turn",
+            Scene {
+                background: [5, 5, 5],
+                layers: layers(&|i| 1 + usize::from(i % 3)),
+            },
+        ),
+    ] {
+        let cpu = planes(
+            &device,
+            &reference
+                .compose_filtered(&scene, &chains, &cpu_sources, pts)
+                .unwrap(),
+        );
+        for round in 0..2 {
+            let out = compositor
+                .compose_filtered(&scene, &chains, &gpu_sources, pts)
+                .expect("GPU scene");
+            check(
+                &format!("{count} filtered GPU layers, {label}, round {round}"),
+                &vec![false; (width * height) as usize],
+                width,
+                &planes(&device, &out),
+                &cpu,
+            );
+        }
+    }
+    assert!(chains.len() < openrecord_compositor::MAX_FILTER_OUTPUTS);
+}
