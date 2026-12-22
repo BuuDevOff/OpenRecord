@@ -3,6 +3,7 @@
 //! Usage:
 //!
 //! - `cargo run -p xtask -- check-architecture`
+//! - `cargo run -p xtask -- check-secrets`
 //! - `cargo run -p xtask -- treemap [--check]`
 //! - `cargo run -p xtask -- camera-source [--next-to <executable or folder>]`
 
@@ -11,6 +12,7 @@
 mod architecture;
 mod camera_source;
 mod metadata;
+mod secrets;
 mod treemap;
 
 use std::fs;
@@ -23,6 +25,8 @@ usage: cargo run -p xtask -- <command>
 
 commands:
   check-architecture  check the crate layering (ADR-0002, ADR-0004)
+  check-secrets       fail if a tracked file looks like a private key, a stream
+                      key or a token (docs/security/fuzzing.md)
   treemap             write docs/progress/treemap.svg from TASK.md
   treemap --check     fail if docs/progress/treemap.svg is out of date
   camera-source       build the Windows camera component (static C runtime) and
@@ -40,6 +44,7 @@ fn main() -> ExitCode {
         .as_slice()
     {
         ["check-architecture"] => check_architecture(),
+        ["check-secrets"] => check_secrets(),
         ["treemap"] => treemap(false),
         ["treemap", "--check"] => treemap(true),
         ["camera-source"] => camera_source::run(&repository_root(), None),
@@ -85,6 +90,38 @@ fn check_architecture() -> ExitCode {
         violations.len()
     );
     ExitCode::FAILURE
+}
+
+/// Scan the tracked files for private keys, stream keys and tokens.
+fn check_secrets() -> ExitCode {
+    let report = match secrets::scan_repository(&repository_root()) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    for finding in &report.findings {
+        eprintln!("secret: {finding}");
+    }
+    for entry in &report.stale {
+        eprintln!("stale allow list entry in xtask/src/secrets.rs: {entry}");
+    }
+    if report.findings.is_empty() && report.stale.is_empty() {
+        println!(
+            "secret scan passed: {} tracked text files hold no key or token",
+            report.scanned
+        );
+        ExitCode::SUCCESS
+    } else {
+        eprintln!(
+            "{} possible secret(s), {} stale allow list entry(ies); remove the secret \
+             (and revoke it), or list a test fixture in xtask/src/secrets.rs",
+            report.findings.len(),
+            report.stale.len()
+        );
+        ExitCode::FAILURE
+    }
 }
 
 /// Write the progress treemap, or with `check` only compare it with the
