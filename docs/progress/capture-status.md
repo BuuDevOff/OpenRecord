@@ -74,8 +74,9 @@ each part is sorted on its own.
 | 4.3 OS minimum versions documented | 4 | not written |
 | 4.4 Windows enumeration | 2 | a real camera listed |
 | 4.4 mode negotiation | 2 | a real camera's modes chosen in the menu |
-| 4.4 hotplug and reconnect | 4 | no camera capture session to reconnect; no notification source |
-| 4.4 Motion JPEG | 4 | not decoded |
+| 4.4 camera and capture card capture (Windows) | 2 | a real device streamed: the live test is ignored, for the owner |
+| 4.4 hotplug and reconnect | 2 | a real device unplugged and plugged back; the device list is polled, no notification source |
+| 4.4 Motion JPEG | 2 | decoded by the system's decoder through the source reader; not run on a real device |
 | 4.4 V4L2, AVFoundation | 4 | not started |
 | 4.5 parent | 4 | see 4.5b and 4.5c |
 | 4.5a cursor and multi-monitor (Windows) | 1 | |
@@ -191,6 +192,24 @@ each part is sorted on its own.
   `675bb5f5`, `a61d28d8`). Evidence: `video_devices::negotiation::*`
   (19) and `video_devices::picker::*` (11) (re-run). Left: a real
   camera's modes chosen in the menu.
+- **4.4 camera and capture card capture, hotplug and reconnect**
+  (ADR-0271, proposed). `MediaFoundationVideoCapture` reads the chosen
+  mode with an `IMFSourceReader` (NV12, or RGB32 from the reader's
+  converter for YUY2, UYVY and Motion JPEG) and hands BGRA frames;
+  `VideoDeviceFeeds` runs one session per device and mode, shared by
+  the previews, Record, Go Live and the virtual camera, follows the
+  device through unplug and replug with the link and the polled watch,
+  and says a busy device, a privacy refusal or a missing format in
+  words. Evidence: `video_devices::feeds::tests::*` (13),
+  `scene_sources::inputs::device_tests::*` (4),
+  `program_preview::tests::devices::*` (3),
+  `program_canvas::device_tests::*` (2),
+  `windows::device_capture::tests::*` (6, synthetic NV12 and RGB32
+  sample buffers and error codes), the app's
+  `preview_media::tests::the_app_shows_cameras_through_one_table_that_opens_nothing_at_startup`;
+  all over fakes. Left: `mf_video_device_capture_live` (ignored: it
+  opens the first real device), a real unplug and replug, and a hotplug
+  notification source (the watch polls once a second).
 - **4.5b resize and source loss on Windows.** Evidence:
   `windows::displays::tests::the_watch_reports_a_detached_display_once`,
   `windows::session::tests::a_closed_source_is_reported_once_whoever_notices_first`,
@@ -281,13 +300,7 @@ each part is sorted on its own.
   5-line placeholder. The consent rule (`open_with_consent`) is
   platform-neutral and waits for a port that answers
   `permission_state` on macOS.
-- **4.4 hotplug and reconnect.** The link that follows a device across
-  unplug and replug and the polled hotplug watch exist
-  (`video_devices::link::*`, 20, `video_devices::watch::*`, 6, re-run),
-  but no camera capture session exists to reconnect: a video device
-  source is listed and its mode chosen, and nothing captures its frames.
-  No hotplug notification source either (the watch polls).
-- **4.4 Motion JPEG, V4L2 and AVFoundation.** Not written.
+- **4.4 V4L2 and AVFoundation.** Not written.
 - **4.5b Reconnect in the app.** The UI greys Reconnect out with
   "Reconnecting is not available in this build"
   (`crates/ui/src/views/production/scenes/source_status.rs`): the

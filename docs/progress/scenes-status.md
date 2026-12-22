@@ -59,7 +59,7 @@ Every ADR named here is Proposed.
 | 5.1a | 1 | |
 | 5.2 display, image, color (5.2b) | 1 | Linux and macOS display capture belong to section 4 |
 | 5.2 window | 2 | a look at a captured window in the app |
-| 5.2 camera and capture card (5.2a) | 4 | no capture session: the scene inputs say "Video devices are not available yet." |
+| 5.2 camera and capture card (5.2a) | 2 | a real camera or capture card seen in the preview and a recording (ADR-0271); Linux and macOS |
 | 5.2 game | 3 | how to capture games (window capture or an injected hook, 4.1c): no ADR, the owner's choice |
 | 5.2 slideshow | 4 | the preview does not read a folder (Record and Go Live do) |
 | 5.2 video file | 4 | the preview does not play it; no sound |
@@ -71,7 +71,7 @@ Every ADR named here is Proposed.
 | 5.2 media playlist | 4 | not started |
 | 5.2 network source | 3 | protocols and any SDK (NDI is proprietary) are the owner's choice |
 | 5.2 plugin source | 4 | waits for the plugin host's `VideoSource` capability (section 12) |
-| 5.2a | 4 | a camera capture session |
+| 5.2a | 2 | a real camera captured: the live test is ignored, for the owner |
 | 5.2b | 1 | |
 | 5.3 browser source isolation | 3 | an engine (WebView2, CEF or other) is a new dependency: the owner's choice |
 | 5.4 source inspector | 2 | a look in the Production view |
@@ -83,7 +83,7 @@ Every ADR named here is Proposed.
 | 5.4a | 1 | |
 | 5.4b | 1 | |
 | 5.5 canvas modes and aspect presets | 4 | one program canvas only: a Mobile canvas is refused by Record |
-| 5.6 shared captures, independent canvases | 4 | each destination sent to a canvas (9.4b); the canvas plan on the running pipeline; cameras that cannot open twice |
+| 5.6 shared captures, independent canvases | 4 | each destination sent to a canvas (9.4b); the canvas plan on the running pipeline |
 | 5.7 per-canvas preview switch | 4 | `CanvasPreviews` is not used by the app |
 | 5.7 fullscreen projector | 4 | the window and its host exist; the app does not open one yet (app wiring) |
 | 5.7a studio mode | 4 | the Mobile Program; the virtual camera and `{scene}` following the Program in the app; studio state saved; Preview edits kept off the Program; a transition picker |
@@ -175,16 +175,27 @@ How each is opened is in
   window that hides itself from capture is said (750580ba, ADR-0197).
 - Gap (look): a captured window seen in the app.
 
-### Camera and capture card (5.2a, list 4)
+### Camera and capture card (5.2a, list 2)
 
 - Evidence (re-run): the device menu of sizes and rates and the saved
   mode, `views::production::scenes::device_settings_tests`
   (`the_chosen_device_offers_automatic_and_its_sizes_and_rates`,
   `a_device_that_is_gone_says_so_and_offers_no_format`), listed through
   Media Foundation in the app (b5c00676; ADR-0164).
-- Gap (code): no capture session. `inputs.rs` answers a video device
-  with "Video devices are not available yet."; nothing opens a camera
-  for the preview or the program.
+- Evidence (over fakes): a capture session per device and mode, shared
+  by the previews, Record, Go Live and the virtual camera, through the
+  `VideoDeviceCapture` port and Media Foundation's source reader on
+  Windows (ADR-0271): `video_devices::feeds::tests::*`,
+  `scene_sources::inputs::device_tests::*`,
+  `program_preview::tests::devices::*`,
+  `program_canvas::device_tests::*`, the app's
+  `preview_media::tests::*camera*` and
+  `preview_media::devices::tests::*`. A busy device, a privacy refusal
+  and an unplug are said in words; an unplugged camera is opened again
+  when it is back, and Reconnect reaches it.
+- Gap (look): no real camera or capture card was opened; the owner can
+  run `cargo test -p openrecord-capture --test mf_video_device_capture_live -- --ignored --nocapture`.
+  Linux and macOS have no camera capture.
 
 ### Game (list 3)
 
@@ -356,8 +367,9 @@ How each is opened is in
   each source once for the Preview and Program views (91a17174,
   0a99f333; ADR-0194).
 - Gap (code): the canvas plan is not run by the pipeline; each
-  destination sent to a canvas is 9.4b; a camera that cannot open twice
-  when the rate drops is not handled.
+  destination sent to a canvas is 9.4b. A camera opens once per device
+  and mode for every view (ADR-0271); two modes of one device would
+  open it twice.
 
 ## 5.7 Previews, projectors, studio mode and transitions
 
@@ -449,6 +461,8 @@ snapping, guides and handles (5.4b), 5.4 context menus and shortcuts
 
 - 5.2 window: a captured window seen in the app.
 - 5.2 text: seen in the preview and in a recording.
+- 5.2a and 5.2 camera and capture card: a real device seen in the
+  preview and a recording, unplugged and plugged back.
 - 5.4 source inspector and filters: seen in the app.
 - 5.4 safe areas, rotation knob, item keys, source statuses: seen at
   100 and 150 %.
@@ -463,15 +477,13 @@ snapping, guides and handles (5.4b), 5.4 context menus and shortcuts
 
 ## 4. Still lacking code
 
-- 5.2a and 5.2 camera and capture card: a capture session.
 - 5.2 slideshow: a folder in the preview. 5.2 video file: the preview
   and the sound. 5.2 audio file: a screen that adds one. 5.2 chat and
   alerts: drawn through the scene inputs. 5.2 media playlist: not started. 5.2 plugin source:
   section 12.
 - 5.4 per-item scale filter (ADR-0272, decision 6).
 - 5.5 and 5.8: more than one program canvas on the running pipeline.
-- 5.6: the canvas plan on the pipeline, destinations per canvas (9.4b),
-  cameras that cannot open twice.
+- 5.6: the canvas plan on the pipeline, destinations per canvas (9.4b).
 - 5.7 preview switch and projector: reached by the app.
 - 5.7a: the Mobile Program, the virtual camera following the Program,
   `{scene}` following the Program in the app (the port is ready, the
