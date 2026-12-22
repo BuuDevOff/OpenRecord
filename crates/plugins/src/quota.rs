@@ -1,0 +1,278 @@
+//! Resource quotas the host checks on a plugin process (ADR-0215).
+//!
+//! The host cannot trust a plugin to limit itself, so every limit here is
+//! checked on the host's side of the pipe:
+//!
+//! - **frame size**: [`MAX_FRAME_BYTES`](crate::protocol::MAX_FRAME_BYTES),
+//!   checked by the frame reader before a body is read;
+//! - **message rate**: at most [`Quotas::messages_per_second`] messages in
+//!   any one-second window; more is a [`Fault::Quota`](crate::lifecycle::Fault)
+//!   and the plugin is stopped;
+//! - **log lines**: at most [`Quotas::log_lines_per_minute`] kept; the
+//!   others are counted and dropped, never a fault;
+//! - **storage**: the bytes kept under all keys stay within the quota the
+//!   plugin was granted; a store beyond it is refused, not a fault;
+//! - **time**: the handshake and every heartbeat are answered within
+//!   their deadlines, or the plugin is stopped as unresponsive.
+//!
+//! Memory and processor time of the process are not limited here: that
+//! needs a job object (ADR-0064), which needs `unsafe` and lives in a
+//! later crate.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use thiserror::Error;
+
+use crate::gate::CapabilityGate;
+
+/// The limits of one plugin process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quotas {
+    /// Messages a plugin may send in any one-second window: 200.
+    pub messages_per_second: u32,
+    /// Log lines kept per minute: 60. The others are counted and dropped.
+    pub log_lines_per_minute: u32,
+    /// Bytes the plugin may keep in its storage, if it holds `storage`.
+    pub storage_bytes: Option<u64>,
+    /// Time from start to the plugin's welcome: 5 seconds.
+    pub handshake_deadline: Duration,
+    /// Time between heartbeats: 1 second.
+    pub heartbeat_every: Duration,
+    /// Time a heartbeat may wait for its answer: 2 seconds (ADR-0064).
+    pub answer_deadline: Duration,
+}
+
+impl Quotas {
+    /// The default limits, with the storage quota `gate` holds.
+    #[must_use]
+    pub fn for_gate(gate: &CapabilityGate) -> Self {
+        Self {
+            messages_per_second: 200,
+            log_lines_per_minute: 60,
+            storage_bytes: gate.storage_quota(),
+            handshake_deadline: Duration::from_secs(5),
+            heartbeat_every: Duration::from_secs(1),
+            answer_deadline: Duration::from_secs(2),
+        }
+    }
+}
+
+/// A limit a plugin went beyond.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
+pub enum QuotaExceeded {
+    /// More messages in one second than allowed: the plugin is stopped.
+    #[error("the plugin sent more messages per second than allowed")]
+    MessageRate,
+    /// A store would keep more bytes than the plugin's quota, or the
+    /// plugin holds no storage: the store is refused.
+    #[error("the plugin's storage quota would be exceeded")]
+    Storage,
+}
+
+/// What one running plugin used, checked against its [`Quotas`].
+#[derive(Debug, Clone)]
+pub struct QuotaMeter {
+    quotas: Quotas,
+    messages: Window,
+    logs: Window,
+    logs_dropped: u64,
+    stored: BTreeMap<String, u64>,
+    stored_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Window {
+    started: Option<Instant>,
+    count: u32,
+}
+
+impl Window {
+    /// Count one event at `now` in a window of `length`, and say whether
+    /// it stays within `limit`.
+    fn admit(&mut self, now: Instant, length: Duration, limit: u32) -> bool {
+        match self.started {
+            Some(started) if now.saturating_duration_since(started) < length => {}
+            _ => {
+                self.started = Some(now);
+                self.count = 0;
+            }
+        }
+        self.count = self.count.saturating_add(1);
+        self.count <= limit
+    }
+}
+
+impl QuotaMeter {
+    /// Nothing used yet.
+    #[must_use]
+    pub fn new(quotas: Quotas) -> Self {
+        let window = Window {
+            started: None,
+            count: 0,
+        };
+        Self {
+            quotas,
+            messages: window,
+            logs: window,
+            logs_dropped: 0,
+            stored: BTreeMap::new(),
+            stored_bytes: 0,
+        }
+    }
+
+    /// The limits checked.
+    #[must_use]
+    pub const fn quotas(&self) -> &Quotas {
+        &self.quotas
+    }
+
+    /// Count one message received at `now`.
+    pub fn admit_message(&mut self, now: Instant) -> Result<(), QuotaExceeded> {
+        if self
+            .messages
+            .admit(now, Duration::from_secs(1), self.quotas.messages_per_second)
+        {
+            Ok(())
+        } else {
+            Err(QuotaExceeded::MessageRate)
+        }
+    }
+
+    /// Whether a log line received at `now` is kept; one not kept is
+    /// counted in [`Self::logs_dropped`].
+    pub fn admit_log(&mut self, now: Instant) -> bool {
+        let kept = self.logs.admit(
+            now,
+            Duration::from_secs(60),
+            self.quotas.log_lines_per_minute,
+        );
+        if !kept {
+            self.logs_dropped = self.logs_dropped.saturating_add(1);
+        }
+        kept
+    }
+
+    /// Log lines dropped so far.
+    #[must_use]
+    pub const fn logs_dropped(&self) -> u64 {
+        self.logs_dropped
+    }
+
+    /// Whether `bytes` may be kept under `key`, replacing what it held;
+    /// if so, they are counted.
+    pub fn admit_store(&mut self, key: &str, bytes: u64) -> Result<(), QuotaExceeded> {
+        let quota = self.quotas.storage_bytes.ok_or(QuotaExceeded::Storage)?;
+        let previous = self.stored.get(key).copied().unwrap_or(0);
+        let total = (self.stored_bytes - previous)
+            .checked_add(bytes)
+            .filter(|&total| total <= quota)
+            .ok_or(QuotaExceeded::Storage)?;
+        self.stored.insert(key.to_owned(), bytes);
+        self.stored_bytes = total;
+        Ok(())
+    }
+
+    /// Bytes kept under all keys.
+    #[must_use]
+    pub const fn stored_bytes(&self) -> u64 {
+        self.stored_bytes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_domain::plugin::{
+        Capability, PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
+    };
+
+    use super::*;
+
+    fn gate(capabilities: &[Capability]) -> CapabilityGate {
+        let manifest = PluginManifest {
+            id: PluginId::parse("org.example.meter").unwrap(),
+            name: "Meter".into(),
+            version: PluginVersion::new(1, 0, 0),
+            publisher: "Example".into(),
+            license: "MIT".into(),
+            kind: PluginKind::MediaProcess,
+            host_api: VersionRange::compatible_with(PluginVersion::new(0, 1, 0)),
+            capabilities: capabilities.to_vec(),
+            limits: PluginLimits::DEFAULT,
+        };
+        CapabilityGate::new(&manifest, capabilities).unwrap()
+    }
+
+    fn quotas(storage: Option<u64>) -> Quotas {
+        Quotas {
+            storage_bytes: storage,
+            ..Quotas::for_gate(&gate(&[]))
+        }
+    }
+
+    #[test]
+    fn defaults_take_the_storage_quota_from_the_gate() {
+        let with = Quotas::for_gate(&gate(&[Capability::Storage { quota_bytes: 10 }]));
+        assert_eq!(with.storage_bytes, Some(10));
+        assert_eq!(with.messages_per_second, 200);
+        assert_eq!(with.answer_deadline, Duration::from_secs(2));
+        assert_eq!(Quotas::for_gate(&gate(&[])).storage_bytes, None);
+    }
+
+    #[test]
+    fn the_message_rate_is_counted_per_second() {
+        let mut meter = QuotaMeter::new(Quotas {
+            messages_per_second: 3,
+            ..quotas(None)
+        });
+        let start = Instant::now();
+        for _ in 0..3 {
+            assert_eq!(meter.admit_message(start), Ok(()));
+        }
+        assert_eq!(
+            meter.admit_message(start + Duration::from_millis(999)),
+            Err(QuotaExceeded::MessageRate)
+        );
+        assert_eq!(meter.admit_message(start + Duration::from_secs(1)), Ok(()));
+    }
+
+    #[test]
+    fn log_lines_beyond_the_rate_are_dropped_and_counted() {
+        let mut meter = QuotaMeter::new(Quotas {
+            log_lines_per_minute: 2,
+            ..quotas(None)
+        });
+        let start = Instant::now();
+        assert!(meter.admit_log(start));
+        assert!(meter.admit_log(start));
+        assert!(!meter.admit_log(start + Duration::from_secs(59)));
+        assert!(!meter.admit_log(start + Duration::from_secs(59)));
+        assert_eq!(meter.logs_dropped(), 2);
+        assert!(meter.admit_log(start + Duration::from_secs(60)));
+        assert_eq!(meter.logs_dropped(), 2);
+    }
+
+    #[test]
+    fn stores_stay_within_the_quota_and_replace_their_key() {
+        let mut meter = QuotaMeter::new(quotas(Some(10)));
+        assert_eq!(meter.admit_store("a", 6), Ok(()));
+        assert_eq!(meter.admit_store("b", 5), Err(QuotaExceeded::Storage));
+        assert_eq!(meter.admit_store("b", 4), Ok(()));
+        assert_eq!(meter.stored_bytes(), 10);
+        assert_eq!(meter.admit_store("a", 1), Ok(()), "a replaces its 6 bytes");
+        assert_eq!(meter.stored_bytes(), 5);
+        assert_eq!(meter.admit_store("c", 5), Ok(()));
+        assert_eq!(
+            meter.admit_store("c", u64::MAX),
+            Err(QuotaExceeded::Storage)
+        );
+        assert_eq!(meter.stored_bytes(), 10);
+    }
+
+    #[test]
+    fn no_storage_without_the_capability() {
+        let mut meter = QuotaMeter::new(quotas(None));
+        assert_eq!(meter.admit_store("a", 0), Err(QuotaExceeded::Storage));
+        assert_eq!(meter.stored_bytes(), 0);
+    }
+}

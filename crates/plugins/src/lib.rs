@@ -27,6 +27,7 @@ pub mod gate;
 pub mod lifecycle;
 pub mod manifest;
 pub mod protocol;
+pub mod quota;
 
 /// Placeholder for the plugin host.
 #[derive(Debug, Default)]
