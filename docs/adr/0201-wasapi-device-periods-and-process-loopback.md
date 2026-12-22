@@ -159,6 +159,9 @@ listed or any client activated, and refuse with
   the engine's source plan has no application selector.
 - The low-latency initialisation drops `NOPERSIST`, so the volume and
   mute of such a capture session may persist like any application's.
+- On the `InitializeSharedAudioStream` path the endpoint buffer is sized
+  from the period, not 100 ms, so the device thread has less room before
+  the device reports a discontinuity; the drain loop is unchanged.
 
 ## Not verified
 
@@ -179,9 +182,11 @@ clients are ignored and were not run. Not verified:
 
 - `crates/application/src/ports/audio/stream_request.rs`: the port's
   defaults (a request opens the stream as before; no application).
-- `crates/audio/tests/audio_file_requests.rs`: the file backend passes
-  requests and application capture on, and never opens a file as a
-  loopback.
+- `crates/audio/tests/audio_file_requests.rs`: over a backend that
+  records its calls, the file backend passes a device stream's request
+  (its 128-frame period) and the application calls (the source id) on,
+  opens a file itself in capture and never as a loopback, and never
+  sends a file to the devices.
 - `crates/audio-devices/src/period.rs`: the planner (engine period asked
   for, closest period, another rate, no request, no `IAudioClient3`, an
   unusable range, loopback) and the fallback rule.
