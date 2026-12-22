@@ -198,9 +198,38 @@ pub trait VideoDeviceCatalog: Send + Sync + fmt::Debug {
     fn modes(&self, id: &VideoDeviceId) -> Result<Vec<VideoDeviceMode>, VideoDeviceError>;
 }
 
+/// The catalog of a build or platform without a video device backend:
+/// it lists nothing and says so ([`VideoDeviceError::Unsupported`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NoVideoDevices;
+
+impl VideoDeviceCatalog for NoVideoDevices {
+    fn backend_id(&self) -> &'static str {
+        "none"
+    }
+
+    fn devices(&self) -> Result<Vec<VideoDeviceInfo>, VideoDeviceError> {
+        Err(VideoDeviceError::Unsupported)
+    }
+
+    fn modes(&self, _id: &VideoDeviceId) -> Result<Vec<VideoDeviceMode>, VideoDeviceError> {
+        Err(VideoDeviceError::Unsupported)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_a_backend_nothing_is_listed() {
+        let none = NoVideoDevices;
+        assert_eq!(none.devices(), Err(VideoDeviceError::Unsupported));
+        assert_eq!(
+            none.modes(&VideoDeviceId::new("any")),
+            Err(VideoDeviceError::Unsupported)
+        );
+    }
 
     #[test]
     fn compressed_formats_are_flagged() {

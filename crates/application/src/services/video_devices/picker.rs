@@ -75,6 +75,15 @@ impl ModeChoice {
         )
     }
 
+    /// Whether `other` is the same size and frame rate, the rate compared
+    /// as a fraction.
+    #[must_use]
+    pub fn same_as(self, other: Self) -> bool {
+        self.width == other.width
+            && self.height == other.height
+            && same_rate(self.frame_rate, other.frame_rate)
+    }
+
     /// Whether `mode` has this size and this frame rate, the rate compared
     /// as a fraction (60/2 is 30/1).
     #[must_use]
@@ -312,5 +321,12 @@ mod tests {
         assert!(ntsc.is_met_by(&mode(1920, 1080, 60_000, 2_002, Nv12)));
         assert!(!ntsc.is_met_by(&mode(1920, 1080, 30, 1, Nv12)));
         assert!(!choice(1920, 1080, 30, 0).is_met_by(&mode(1920, 1080, 30, 0, Nv12)));
+    }
+
+    #[test]
+    fn choices_compare_their_rates_as_fractions() {
+        assert!(choice(1280, 720, 60, 2).same_as(choice(1280, 720, 30, 1)));
+        assert!(!choice(1280, 720, 30, 1).same_as(choice(1280, 720, 60, 1)));
+        assert!(!choice(1280, 720, 30, 1).same_as(choice(1920, 1080, 30, 1)));
     }
 }
