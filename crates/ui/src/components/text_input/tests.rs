@@ -140,3 +140,25 @@ fn keyboard_focus_on_show_rings_the_button_not_the_field() {
     assert!(cx.debug_bounds("text-input-reveal-ring").is_none());
     assert!(cx.debug_bounds("text-input-ring").is_some());
 }
+
+#[test]
+fn set_text_replaces_the_text_without_telling_the_owner() {
+    let (mut cx, input) = open(false);
+    let told = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = std::rc::Rc::clone(&told);
+    let _events = cx.update(|_, cx| {
+        cx.subscribe(&input, move |_, _: &TextInputEvent, _| {
+            counted.set(counted.get() + 1);
+        })
+    });
+    input.update(&mut cx, |input, cx| input.set_text("1280", cx));
+    frames(&mut cx, 1);
+    assert_eq!(
+        input.read_with(&cx, |input, _| input.text().to_owned()),
+        "1280"
+    );
+    input.update(&mut cx, |input, cx| input.set_text("", cx));
+    frames(&mut cx, 1);
+    assert_eq!(input.read_with(&cx, |input, _| input.text().to_owned()), "");
+    assert_eq!(told.get(), 0, "a value set by the owner is not a change");
+}

@@ -227,6 +227,19 @@ impl TextInput {
         self
     }
 
+    /// Replace the text of a plain field, caret at the end, without
+    /// telling the owner: for a field that shows a value changed
+    /// elsewhere, such as a number snapped or set by a drag. Not for
+    /// secrets.
+    pub fn set_text(&mut self, text: &str, cx: &mut Context<'_, Self>) {
+        debug_assert!(!self.buffer.is_secret(), "secrets are not loaded back");
+        if self.buffer.plain_text() != text {
+            self.buffer.set_text(text);
+            self.forget_display();
+            cx.notify();
+        }
+    }
+
     /// This field with its whole text selected, so typing replaces it: for
     /// a rename, where the old name is usually typed over.
     #[must_use]
