@@ -113,6 +113,7 @@ supersede an earlier one; we never edit history.
 | [0146](0146-stream-timestamp-guard-and-live-health.md) | Guard the stream's timestamps and report the live stream's health | proposed |
 | [0148](0148-replay-screenshot-and-library-in-the-production-tab.md) | Replay, Screenshot and the recordings library in the Production tab | proposed |
 | [0149](0149-output-choices-in-the-preferences.md) | Output choices in the preferences | proposed |
+| [0151](0151-patchbay-in-the-mixer-dock-and-its-viewport.md) | The patchbay in the mixer dock, its viewport and its activity | proposed |
 | [0152](0152-destination-mixes-on-the-program-pipeline.md) | Destination mixes on the program pipeline | proposed |
 | [0153](0153-simple-and-advanced-routing-modes.md) | Simple and Advanced modes over one audio routing | proposed |
 | [0154](0154-per-source-monitoring.md) | Per-source monitoring | proposed |
