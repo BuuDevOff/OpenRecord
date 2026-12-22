@@ -27,20 +27,40 @@
 //! ([`StreamingService::start_routed`]); each mix is encoded once, and
 //! the destinations that publish one share its packets.
 //!
+//! # Relay and upload (ADR-0179)
+//!
+//! With an [`UploadService`] ([`LiveService::with_upload`]), Go Live sends
+//! to the user's relay alone when one is on: one connection, which the
+//! relay forwards to the platforms. The bitrate cap and the codec check
+//! still follow the enabled channels, since the stream reaches them
+//! through the relay; with none enabled, the relay is taken for a custom
+//! server. Before a start, [`GoLive::upload_check`] sums what the stream
+//! would upload ([`upload::estimate`]) and compares it with the upload
+//! the user entered or a meter measured ([`upload::check`]).
+//!
 //! [`ProgramAudio::routed`]: crate::services::program_output::ProgramAudio::routed
 //!
 //! [`LinkStatus::Failed`]: crate::ports::streaming::LinkStatus::Failed
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+pub mod relay;
+pub mod upload;
+
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformId, PlatformInfo};
+use openrecord_domain::stream::Destination;
 use tracing::{info, warn};
 
+use self::relay::{validate_relay_url, UploadService};
+use self::upload::{Sender, StreamRates, UploadEstimate};
 use crate::ports::encoding::VideoCodec;
+use crate::ports::live::upload::{FanOut, UploadCheck, RELAY_DESTINATION};
 use crate::ports::live::{GoLive, LiveError, LiveHealth, LiveStatus};
 use crate::ports::streaming::{StreamFailure, StreamLayout};
-use crate::services::destinations::{DestinationService, PublishTarget, ResolvedTarget};
+use crate::services::destinations::{
+    DestinationError, DestinationService, PublishTarget, ResolvedTarget,
+};
 use crate::services::program_output::{OutputError, ProgramOutputs, StreamHealth};
 use crate::services::streaming::{RetryError, StreamingError, StreamingService};
 
@@ -57,6 +77,10 @@ pub const RESUME_FIRST: &str = "Resume the recording before going live.";
 
 /// Why a channel could not be connected again.
 pub const RETRY_FAILED: &str = "The channel could not be connected again.";
+
+/// Why the relay settings could not be read. Shown after "Could not go
+/// live: ".
+pub const RELAY_UNREADABLE: &str = "The relay settings could not be read.";
 
 /// Whether `platform` takes video in `codec`, as the catalog documents
 /// it: H.264 everywhere, any codec the transport carries on a custom
@@ -84,19 +108,41 @@ pub fn platform_gate(target: &PublishTarget, layout: &StreamLayout) -> Result<()
 /// platforms of `resolved`, or `None` when none documents one.
 #[must_use]
 pub fn bitrate_cap(resolved: &[ResolvedTarget]) -> Option<u32> {
-    resolved
-        .iter()
-        .filter_map(|(_, target)| target.as_ref().ok())
-        .filter_map(|target| platform::find(&target.platform)?.limits)
+    platform_cap(
+        resolved
+            .iter()
+            .filter_map(|(_, target)| target.as_ref().ok())
+            .map(|target| &target.platform),
+    )
+}
+
+/// The lowest video bitrate limit the catalog documents for `platforms`.
+fn platform_cap<'a>(platforms: impl Iterator<Item = &'a PlatformId>) -> Option<u32> {
+    platforms
+        .filter_map(|platform| platform::find(platform)?.limits)
         .map(|limits| limits.max_video_kbps)
         .min()
+}
+
+/// Whether every platform of `platforms` takes `codec`: what a relay
+/// forwarding to them must check. True for none, as for a custom server.
+fn all_take(platforms: &[PlatformId], codec: VideoCodec) -> bool {
+    platforms
+        .iter()
+        .all(|platform| platform_takes(platform, codec))
 }
 
 enum State {
     Idle { problem: Option<String> },
     Starting,
-    Live { destinations: usize },
+    Live { destinations: usize, relayed: bool },
     Stopping,
+}
+
+/// What a start sent to.
+struct Started {
+    destinations: usize,
+    relayed: bool,
 }
 
 /// The Go Live control's use case; see the module documentation.
@@ -104,6 +150,7 @@ pub struct LiveService {
     outputs: Arc<ProgramOutputs>,
     streaming: Arc<StreamingService>,
     destinations: Arc<DestinationService>,
+    upload: Option<Arc<UploadService>>,
     setup: OnceLock<Result<String, String>>,
     state: Mutex<State>,
 }
@@ -130,9 +177,18 @@ impl LiveService {
             outputs,
             streaming,
             destinations,
+            upload: None,
             setup: OnceLock::new(),
             state: Mutex::new(State::Idle { problem: None }),
         }
+    }
+
+    /// Send to the relay `upload` keeps when one is on, and check the
+    /// upload before a start against the figures it keeps (ADR-0179).
+    #[must_use]
+    pub fn with_upload(mut self, upload: Arc<UploadService>) -> Self {
+        self.upload = Some(upload);
+        self
     }
 
     fn setup(&self) -> &Result<String, String> {
@@ -145,7 +201,61 @@ impl LiveService {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn go_live(&self) -> Result<usize, LiveError> {
+    fn start_live(&self) -> Result<Started, LiveError> {
+        if let Err(reason) = self.setup() {
+            return Err(LiveError::Unavailable(reason.clone()));
+        }
+        {
+            let mut state = self.lock();
+            if !matches!(*state, State::Idle { .. }) {
+                return Err(LiveError::Busy);
+            }
+            *state = State::Starting;
+        }
+        let started = self.go_live();
+        let mut state = self.lock();
+        match &started {
+            Ok(started) => {
+                *state = State::Live {
+                    destinations: started.destinations,
+                    relayed: started.relayed,
+                };
+            }
+            Err(error) => {
+                warn!(%error, "could not go live");
+                *state = State::Idle {
+                    problem: Some(format!("Could not go live: {error}")),
+                };
+            }
+        }
+        started
+    }
+
+    /// The relay's target when one is on.
+    fn relay(&self) -> Result<Option<Result<PublishTarget, DestinationError>>, LiveError> {
+        let Some(upload) = &self.upload else {
+            return Ok(None);
+        };
+        upload.resolve().map_err(|error| {
+            warn!(%error, "the relay settings could not be read");
+            LiveError::Failed(RELAY_UNREADABLE.to_owned())
+        })
+    }
+
+    /// The enabled channels, without their keys.
+    fn enabled(&self) -> Result<Vec<Destination>, LiveError> {
+        let mut destinations = self.destinations.list().map_err(|error| {
+            warn!(%error, "the destinations could not be read");
+            LiveError::Failed(DESTINATIONS_UNREADABLE.to_owned())
+        })?;
+        destinations.retain(|destination| destination.enabled);
+        Ok(destinations)
+    }
+
+    fn go_live(&self) -> Result<Started, LiveError> {
+        if let Some(relay) = self.relay()? {
+            return self.go_live_relayed(relay);
+        }
         let resolved = self.destinations.resolve_enabled().map_err(|error| {
             warn!(%error, "the enabled destinations could not be read");
             LiveError::Failed(DESTINATIONS_UNREADABLE.to_owned())
@@ -168,7 +278,99 @@ impl LiveService {
             bitrate_kbps = video.bitrate_kbps,
             "live"
         );
-        Ok(count)
+        Ok(Started {
+            destinations: count,
+            relayed: false,
+        })
+    }
+
+    /// Go live on the relay alone, at the bitrate cap of the enabled
+    /// channels it forwards to, with a codec they all take.
+    fn go_live_relayed(
+        &self,
+        relay: Result<PublishTarget, DestinationError>,
+    ) -> Result<Started, LiveError> {
+        let platforms: Vec<PlatformId> = self
+            .enabled()?
+            .into_iter()
+            .map(|destination| destination.platform)
+            .collect();
+        let max_kbps = platform_cap(platforms.iter());
+        let gate = move |_: &PublishTarget, layout: &StreamLayout| {
+            if all_take(&platforms, layout.video.codec) {
+                Ok(())
+            } else {
+                Err(StreamFailure::UnsupportedCodec)
+            }
+        };
+        let streaming = &self.streaming;
+        let video = self
+            .outputs
+            .start_stream_routed(max_kbps, move |layout, audio| {
+                streaming.start_routed(vec![(RELAY_DESTINATION, relay)], layout, &audio, &gate)
+            })
+            .map_err(|error| start_failure(&error))?;
+        info!(
+            codec = ?video.codec,
+            bitrate_kbps = video.bitrate_kbps,
+            "live through the relay"
+        );
+        Ok(Started {
+            destinations: 1,
+            relayed: true,
+        })
+    }
+
+    /// What the stream a start would send now needs to upload: through
+    /// the relay when one is on, to every enabled channel otherwise
+    /// (ADR-0179). `None` when the video's bitrate is not known before it
+    /// starts, or the settings or the channels cannot be read. Starts
+    /// nothing and reads no key; waits while a start or a stop holds the
+    /// program outputs.
+    #[must_use]
+    pub fn upload_estimate(&self) -> Option<UploadEstimate> {
+        let upload = self.upload.as_ref()?;
+        let settings = upload
+            .settings()
+            .inspect_err(|error| warn!(%error, "the relay settings could not be read"))
+            .ok()?;
+        let enabled = self.enabled().ok()?;
+        let max_kbps = platform_cap(enabled.iter().map(|destination| &destination.platform));
+        let planned = self.outputs.planned_stream(max_kbps);
+        let video_kbps = planned.video_kbps?;
+        let takes =
+            |platforms: &[PlatformId]| planned.codec.is_none_or(|codec| all_take(platforms, codec));
+        let (senders, fan_out) = if let Some(relay) = settings.active_relay() {
+            let platforms: Vec<PlatformId> = enabled.iter().map(|d| d.platform.clone()).collect();
+            let relay = validate_relay_url(&relay.url)
+                .ok()
+                .filter(|_| takes(&platforms))
+                .map(|protocol| Sender {
+                    destination: RELAY_DESTINATION,
+                    protocol,
+                });
+            (relay.into_iter().collect::<Vec<_>>(), FanOut::Relay)
+        } else {
+            let channels = enabled
+                .iter()
+                .filter(|destination| takes(std::slice::from_ref(&destination.platform)))
+                .map(|destination| Sender {
+                    destination: destination.id,
+                    protocol: destination.protocol,
+                })
+                .collect();
+            (channels, FanOut::Direct)
+        };
+        Some(upload::estimate(
+            StreamRates {
+                video_kbps,
+                audio_kbps: &planned.audio_kbps,
+                selection: &planned.selection,
+                audio_assumed: planned.audio_assumed,
+            },
+            &senders,
+            fan_out,
+        ))
     }
 }
 
@@ -217,7 +419,7 @@ impl GoLive for LiveService {
                 },
             },
             State::Starting => LiveStatus::Starting,
-            State::Live { destinations } => LiveStatus::Live {
+            State::Live { destinations, .. } => LiveStatus::Live {
                 destinations: *destinations,
             },
             State::Stopping => LiveStatus::Stopping,
@@ -225,32 +427,7 @@ impl GoLive for LiveService {
     }
 
     fn start(&self) -> Result<usize, LiveError> {
-        if let Err(reason) = self.setup() {
-            return Err(LiveError::Unavailable(reason.clone()));
-        }
-        {
-            let mut state = self.lock();
-            if !matches!(*state, State::Idle { .. }) {
-                return Err(LiveError::Busy);
-            }
-            *state = State::Starting;
-        }
-        let started = self.go_live();
-        let mut state = self.lock();
-        match &started {
-            Ok(destinations) => {
-                *state = State::Live {
-                    destinations: *destinations,
-                };
-            }
-            Err(error) => {
-                warn!(%error, "could not go live");
-                *state = State::Idle {
-                    problem: Some(format!("Could not go live: {error}")),
-                };
-            }
-        }
-        started
+        self.start_live().map(|started| started.destinations)
     }
 
     fn stop(&self) -> Result<(), LiveError> {
@@ -289,12 +466,19 @@ impl GoLive for LiveService {
     }
 
     fn retry(&self, destination: DestinationId) -> Result<(), LiveError> {
-        if !matches!(*self.lock(), State::Live { .. }) {
+        let State::Live { relayed, .. } = *self.lock() else {
             return Err(LiveError::NotLive);
-        }
+        };
         // Read before the outputs' lock: it can wait on the credential
         // store.
-        let resolved = self.destinations.resolve_publish_target(destination);
+        let resolved = if relayed && destination == RELAY_DESTINATION {
+            // The relay turned off since the start keeps its lane: it
+            // fails as one with no server.
+            self.relay()?
+                .unwrap_or(Err(DestinationError::NotFound(RELAY_DESTINATION)))
+        } else {
+            self.destinations.resolve_publish_target(destination)
+        };
         self.outputs
             .retry_stream(destination, resolved, &platform_gate)
             .map_err(|error| match error {
@@ -315,7 +499,31 @@ impl GoLive for LiveService {
         }
         self.outputs.stream_health().map(live_health)
     }
+
+    fn upload_check(&self) -> UploadCheck {
+        let Some(upload) = &self.upload else {
+            return UploadCheck::Unknown {
+                need: None,
+                capacity: None,
+            };
+        };
+        let need = self.upload_estimate().map(|estimate| estimate.need);
+        let entered = upload
+            .settings()
+            .ok()
+            .and_then(|settings| settings.upload_kbps);
+        // Measure only when there is something to compare: a measure
+        // sends data over the network.
+        let capacity = if need.as_ref().is_some_and(|need| need.connections > 0) {
+            upload.capacity(entered)
+        } else {
+            upload::capacity(None, entered)
+        };
+        upload::check(need, capacity)
+    }
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod upload_tests;
