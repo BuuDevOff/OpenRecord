@@ -15,13 +15,12 @@ the system's credential store.
 - **Language**: **Interface language** offers **System**, English and
   Français. System follows the display language of Windows, and uses
   English when that language is not offered. Your choice applies at once
-  and is saved for the next start. Settings and part of the Production
-  tab are translated; the page lists what is, and the rest is in
-  English.
+  and is saved for the next start. The page lists what is still in
+  English; the rest is translated.
 - **At startup**: the switch that looks for a newer version when Open
   Record starts (not shown in a build that never looks), and a reminder
-  that Open Record looks for recordings cut short
-  ([Recovery](recovery.md)).
+  that Open Record looks for recordings cut short, or that this is
+  turned off ([Recovery](recovery.md)).
 - **Notifications**: **Show system notifications** lets Windows tell you,
   while Open Record is not in front, that a replay was saved, a
   recording was converted, a live channel dropped or a recording stopped
@@ -69,12 +68,15 @@ on it:
   telemetry** switch, off unless you turn it on; this build has nowhere
   to send telemetry, so nothing is sent either way.
 - Crash logs stay on this computer ([Recovery](recovery.md#when-open-record-itself-crashes)).
-- Streams go only to the channels you turn on, once you press Go Live,
-  and a stream key only to its own server.
+- Streams go only to the channels you turn on, or to your relay alone
+  while it is on, once you press Go Live, and a stream key only to its
+  own server.
+- What the chat, a platform sign-in and a plugin you turn on contact.
 - The update check asks GitHub for the list of releases, with no
   account, token or identifier.
-- Where each kind of data is kept: destinations, preferences, scenes,
-  the layout, the audio routing and recordings.
+- Where each kind of data is kept: destinations, sign-ins, the relay,
+  preferences, scenes, the layout, the audio routing, recordings and the
+  file of a running Instant Delay.
 
 ## Updates
 
