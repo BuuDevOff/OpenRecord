@@ -224,6 +224,7 @@ fn a_pre_fader_send_ignores_the_fader_and_a_post_fader_send_follows_it() {
 fn each_send_has_its_own_level_and_mute() {
     let mut routing = routing();
     let mut rig = start(&routing);
+    let swaps = rig.engine.metrics().graph.swaps;
     set_strip(&rig, &mut routing, strip(0.25, false, 0.0));
     let (pre, post) = (routing.pre, routing.post);
 
@@ -276,6 +277,9 @@ fn each_send_has_its_own_level_and_mute() {
     let block = settle(&mut rig, &routing);
     assert!(block.post.iter().flatten().all(|s| s.to_bits() == 0));
     assert_scaled("pre with post muted", &block.pre, &block.mic, [0.5; 2]);
+    // A fader, a send's level and a send's mute only change
+    // parameters: no new graph was swapped in.
+    assert_eq!(rig.engine.metrics().graph.swaps, swaps);
 }
 
 #[test]
