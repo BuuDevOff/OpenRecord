@@ -34,6 +34,9 @@ mod status_pages;
 #[cfg(any(test, debug_assertions))]
 mod test_catalog;
 mod updates;
+mod video;
+#[cfg(test)]
+mod video_tests;
 mod virtual_camera;
 
 use std::rc::Rc;
@@ -73,6 +76,8 @@ pub struct SettingsView {
     names: recording_names::NamesSection,
     /// The Recording page: the disk space levels.
     space: recording_space::SpaceSection,
+    /// The Video page: the canvases (ADR-0130).
+    canvases: video::CanvasSection,
     /// The Virtual camera page (ADR-0033).
     camera: virtual_camera::CameraPage,
     /// The Audio page: the applied audio routing, once read.
@@ -112,6 +117,7 @@ impl SettingsView {
             recording: RecordingPage::default(),
             names: recording_names::NamesSection::default(),
             space: recording_space::SpaceSection::default(),
+            canvases: video::CanvasSection::default(),
             camera: virtual_camera::CameraPage::default(),
             audio_summary: status_pages::AudioSummary::default(),
             audio_edits: audio_settings::AudioEdits::default(),
@@ -198,9 +204,8 @@ impl Render for SettingsView {
             SettingsCategory::Recording => self.render_recording(&palette, cx),
             SettingsCategory::VirtualCamera => self.render_virtual_camera(&palette, cx),
             SettingsCategory::Audio => self.render_audio(&palette, cx),
-            category @ (SettingsCategory::Output
-            | SettingsCategory::Video
-            | SettingsCategory::Recovery) => {
+            SettingsCategory::Video => self.render_video(&palette, cx),
+            category @ (SettingsCategory::Output | SettingsCategory::Recovery) => {
                 status_pages::render_status_page(category, &palette, cx)
                     .unwrap_or_else(|| div().into_any_element())
             }

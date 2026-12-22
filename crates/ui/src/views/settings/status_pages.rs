@@ -1,8 +1,9 @@
-//! The Output, Video and Recovery pages, and the facts of the Audio page:
-//! what the ports report about this computer and this build (TASK.md
-//! 11.7). The Audio page's controls are in `audio_settings.rs`; the
-//! encoder, the canvas and the disk reserve have no port that saves them
-//! yet, so their pages show no control.
+//! The Output and Recovery pages, and the facts of the Audio page: what
+//! the ports report about this computer and this build (TASK.md 11.7).
+//! The Audio page's controls are in `audio_settings.rs` and the Video
+//! page, which shows the recorder's setup line from here, is in
+//! `video.rs`; the encoder and the disk reserve have no port that saves
+//! them yet, so their pages show no control.
 //!
 //! Each page is a plain model built from a port's status, tested without
 //! a window: the recorder's setup sentence (what is captured, at what
@@ -43,7 +44,7 @@ pub(super) struct StatusPage {
 
 /// The setup line of the recorder, shared by the Output and Video pages:
 /// what is captured, at what size and rate, by which encoder.
-fn setup_line(recorder: &RecorderStatus) -> String {
+pub(super) fn setup_line(recorder: &RecorderStatus) -> String {
     match recorder {
         RecorderStatus::Unavailable { reason } => reason.clone(),
         RecorderStatus::Ready { setup, .. } => format!("Chosen for this computer: {setup}"),
@@ -76,17 +77,6 @@ pub(super) fn output_page(recorder: &RecorderStatus, live: &LiveStatus) -> Statu
     StatusPage {
         now,
         later: &["Encoders, rate control, bitrate and keyframes."],
-    }
-}
-
-/// The Video page: the canvas the recorder chose.
-pub(super) fn video_page(recorder: &RecorderStatus) -> StatusPage {
-    StatusPage {
-        now: vec![
-            setup_line(recorder),
-            "Resolution and frame rate cannot be changed yet.".to_owned(),
-        ],
-        later: &["Canvases, resolutions, frame rates and colour."],
     }
 }
 
@@ -296,7 +286,6 @@ fn status_page(category: SettingsCategory, cx: &App) -> Option<StatusPage> {
             );
             output_page(&recorder(), &live)
         }
-        SettingsCategory::Video => video_page(&recorder()),
         SettingsCategory::Recovery => {
             let status = services.map_or_else(
                 || RecoveryStatus::Unavailable {
@@ -311,8 +300,7 @@ fn status_page(category: SettingsCategory, cx: &App) -> Option<StatusPage> {
     Some(page)
 }
 
-/// The page of `category`, if it is one of the Output, Video and
-/// Recovery pages.
+/// The page of `category`, if it is the Output or the Recovery page.
 pub(super) fn render_status_page(
     category: SettingsCategory,
     palette: &Palette,
@@ -410,12 +398,10 @@ mod tests {
             note: None,
             paused: false,
         };
-        let page = video_page(&recording);
-        sentences(&page);
-        assert!(page.now[0].contains("once it ends"));
-        assert!(!page.now.iter().any(|line| line.contains("take.mkv")));
-        let page = video_page(&ready());
-        assert!(page.now[0].ends_with(SETUP));
+        let line = setup_line(&recording);
+        assert!(line.contains("once it ends"), "{line}");
+        assert!(!line.contains("take.mkv"), "{line}");
+        assert!(setup_line(&ready()).ends_with(SETUP));
     }
 
     #[test]
