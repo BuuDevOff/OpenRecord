@@ -501,7 +501,9 @@ impl ControlCore {
                 let Some(slot) = self.free_slots.pop() else {
                     return Err(AudioEngineError::InvalidPlan("no free source slot".into()));
                 };
-                info!(source = key.0, label = %source.label, "audio source added");
+                // The input's name stays out of the log (the threat model,
+                // section 5.2): the key says which one it is.
+                info!(source = key.0, "audio source added");
                 self.sources.insert(
                     key,
                     SourceEntry {
