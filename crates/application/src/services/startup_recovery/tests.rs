@@ -1248,3 +1248,106 @@ fn a_recording_being_written_or_a_step_running_is_not_dismissed() {
     assert!(!port.calls().iter().any(|call| call.starts_with("dismiss")));
     assert_eq!(item(&service, "empty.mp4").step, RecoveryStep::Found);
 }
+
+/// A preferences store that cannot be read.
+struct UnreadablePreferences;
+
+impl PreferencesStore for UnreadablePreferences {
+    fn appearance(
+        &self,
+    ) -> Result<
+        Option<crate::ports::preferences::AppearancePreferences>,
+        crate::errors::ApplicationError,
+    > {
+        Err(unreadable())
+    }
+    fn save_appearance(
+        &self,
+        _: crate::ports::preferences::AppearancePreferences,
+    ) -> Result<(), crate::errors::ApplicationError> {
+        Err(unreadable())
+    }
+    fn checks_for_updates(&self) -> Result<bool, crate::errors::ApplicationError> {
+        Err(unreadable())
+    }
+    fn save_checks_for_updates(&self, _: bool) -> Result<(), crate::errors::ApplicationError> {
+        Err(unreadable())
+    }
+    fn recordings_folder(&self) -> Result<Option<PathBuf>, crate::errors::ApplicationError> {
+        Err(unreadable())
+    }
+    fn save_recordings_folder(
+        &self,
+        _: Option<&Path>,
+    ) -> Result<(), crate::errors::ApplicationError> {
+        Err(unreadable())
+    }
+    fn file_name_template(
+        &self,
+    ) -> Result<Option<openrecord_domain::naming::FileNameTemplate>, crate::errors::ApplicationError>
+    {
+        Err(unreadable())
+    }
+    fn save_file_name_template(
+        &self,
+        _: Option<&openrecord_domain::naming::FileNameTemplate>,
+    ) -> Result<(), crate::errors::ApplicationError> {
+        Err(unreadable())
+    }
+    fn camera_name(
+        &self,
+    ) -> Result<Option<crate::ports::virtual_camera::CameraName>, crate::errors::ApplicationError>
+    {
+        Err(unreadable())
+    }
+    fn save_camera_name(
+        &self,
+        _: &crate::ports::virtual_camera::CameraName,
+    ) -> Result<(), crate::errors::ApplicationError> {
+        Err(unreadable())
+    }
+    fn disk_space_limits(
+        &self,
+    ) -> Result<Option<crate::ports::preferences::DiskSpaceLimits>, crate::errors::ApplicationError>
+    {
+        Err(unreadable())
+    }
+    fn save_disk_space_limits(
+        &self,
+        _: Option<crate::ports::preferences::DiskSpaceLimits>,
+    ) -> Result<(), crate::errors::ApplicationError> {
+        Err(unreadable())
+    }
+    fn recovery_preferences(
+        &self,
+    ) -> Result<
+        Option<crate::ports::preferences::RecoveryPreferences>,
+        crate::errors::ApplicationError,
+    > {
+        Err(unreadable())
+    }
+}
+
+fn unreadable() -> crate::errors::ApplicationError {
+    crate::errors::ApplicationError::Adapter("the preferences could not be read".into())
+}
+
+#[test]
+fn the_startup_scan_follows_the_preferences_and_runs_when_they_cannot_be_read() {
+    use crate::in_memory::InMemoryPreferencesStore;
+    use crate::ports::preferences::RecoveryPreferences;
+
+    let store = InMemoryPreferencesStore::default();
+    assert!(scans_at_start(&store), "on until the user turns it off");
+    store
+        .save_recovery_preferences(RecoveryPreferences {
+            scan_at_start: false,
+        })
+        .unwrap();
+    assert!(!scans_at_start(&store));
+    store
+        .save_recovery_preferences(RecoveryPreferences::DEFAULT)
+        .unwrap();
+    assert!(scans_at_start(&store));
+    assert!(scans_at_start(&UnreadablePreferences));
+}

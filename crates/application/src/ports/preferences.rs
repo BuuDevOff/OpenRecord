@@ -14,7 +14,8 @@
 //! keyboard shortcuts the user changed on the Hotkeys page (ADR-0160),
 //! and the canvases and audio tracks recordings record (ADR-0191),
 //! where the main window was (ADR-0206), and the Instant Delay settings
-//! (`delay.rs`, ADR-0225). The types are
+//! (`delay.rs`, ADR-0225), the interface language and what the startup
+//! recovery is told (`startup.rs`, ADR-0249). The types are
 //! plain data, so that the storage adapter can validate and version them
 //! without knowing the UI's theme types.
 
@@ -33,6 +34,9 @@ use crate::services::remux::AutoRemux;
 use crate::services::replay_buffer::ReplaySettings;
 
 mod delay;
+mod startup;
+
+pub use startup::{is_valid_language_tag, RecoveryPreferences, MAX_LANGUAGE_TAG};
 
 pub use delay::{
     check_preset_name, is_large_drop, DelayPreferences, PresetError, UserDelayPreset,
@@ -866,6 +870,45 @@ pub trait PreferencesStore: Send + Sync {
         let _ = folder;
         Err(ApplicationError::NotImplemented(
             "this preferences store does not keep the delay folder",
+        ))
+    }
+
+    /// The language the user chose for the interface (ADR-0118,
+    /// ADR-0249), as a primary language subtag such as `fr`, or `None`
+    /// for System: follow the computer's display languages. Never an
+    /// invalid tag: an adapter refuses to store or return one. A store
+    /// that does not keep it reads as `None`.
+    fn interface_language(&self) -> Result<Option<String>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `tag` as the interface language, or go back to System with
+    /// `None`. Fails without changing anything when the tag is not
+    /// [valid](is_valid_language_tag), or when the store does not keep
+    /// it.
+    fn save_interface_language(&self, tag: Option<&str>) -> Result<(), ApplicationError> {
+        let _ = tag;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the interface language",
+        ))
+    }
+
+    /// What the startup recovery is told (ADR-0249), or `None` when the
+    /// user has not changed it: [`RecoveryPreferences::DEFAULT`]. A store
+    /// that does not keep it reads as `None`.
+    fn recovery_preferences(&self) -> Result<Option<RecoveryPreferences>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `recovery`. Fails without changing anything when the store
+    /// does not keep it.
+    fn save_recovery_preferences(
+        &self,
+        recovery: RecoveryPreferences,
+    ) -> Result<(), ApplicationError> {
+        let _ = recovery;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the recovery settings",
         ))
     }
 }

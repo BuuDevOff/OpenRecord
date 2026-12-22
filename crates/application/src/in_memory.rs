@@ -28,9 +28,10 @@ use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
 use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
-    is_valid_auto_remux, is_valid_recordings_folder, AdaptivePolicyPreferences,
-    AppearancePreferences, AudioRoutingMode, DelayPreferences, DiskSpaceLimits, DisplaySettings,
-    FileSplitting, HotkeyOverrides, PreferencesStore, ReplayPreferences, WindowPlacement,
+    is_valid_auto_remux, is_valid_language_tag, is_valid_recordings_folder,
+    AdaptivePolicyPreferences, AppearancePreferences, AudioRoutingMode, DelayPreferences,
+    DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides, PreferencesStore,
+    RecoveryPreferences, ReplayPreferences, WindowPlacement,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -222,9 +223,37 @@ pub struct InMemoryPreferencesStore {
     adaptive: Mutex<Option<AdaptivePolicyPreferences>>,
     delay: Mutex<Option<DelayPreferences>>,
     delay_folder: Mutex<Option<PathBuf>>,
+    language: Mutex<Option<String>>,
+    recovery: Mutex<Option<RecoveryPreferences>>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
+    fn interface_language(&self) -> Result<Option<String>, ApplicationError> {
+        Ok(self.language.lock().map_err(|_| poisoned())?.clone())
+    }
+
+    fn save_interface_language(&self, tag: Option<&str>) -> Result<(), ApplicationError> {
+        if tag.is_some_and(|tag| !is_valid_language_tag(tag)) {
+            return Err(ApplicationError::Adapter(
+                "the interface language is not a language subtag".into(),
+            ));
+        }
+        *self.language.lock().map_err(|_| poisoned())? = tag.map(str::to_owned);
+        Ok(())
+    }
+
+    fn recovery_preferences(&self) -> Result<Option<RecoveryPreferences>, ApplicationError> {
+        Ok(*self.recovery.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_recovery_preferences(
+        &self,
+        recovery: RecoveryPreferences,
+    ) -> Result<(), ApplicationError> {
+        *self.recovery.lock().map_err(|_| poisoned())? = Some(recovery);
+        Ok(())
+    }
+
     fn delay_preferences(&self) -> Result<Option<DelayPreferences>, ApplicationError> {
         Ok(self.delay.lock().map_err(|_| poisoned())?.clone())
     }
@@ -1350,6 +1379,25 @@ mod tests {
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         store.save_recordings_folder(None).unwrap();
         assert_eq!(store.recordings_folder().unwrap(), None);
+    }
+
+    #[test]
+    fn the_preferences_keep_the_interface_language_and_the_recovery_settings() {
+        let store = InMemoryPreferencesStore::default();
+        assert_eq!(store.interface_language().unwrap(), None);
+        assert_eq!(store.recovery_preferences().unwrap(), None);
+        store.save_interface_language(Some("fr")).unwrap();
+        assert_eq!(store.interface_language().unwrap().as_deref(), Some("fr"));
+        // An invalid tag is refused and changes nothing.
+        assert!(store.save_interface_language(Some("fr-FR")).is_err());
+        assert_eq!(store.interface_language().unwrap().as_deref(), Some("fr"));
+        store.save_interface_language(None).unwrap();
+        assert_eq!(store.interface_language().unwrap(), None);
+        let off = RecoveryPreferences {
+            scan_at_start: false,
+        };
+        store.save_recovery_preferences(off).unwrap();
+        assert_eq!(store.recovery_preferences().unwrap(), Some(off));
     }
 
     #[test]

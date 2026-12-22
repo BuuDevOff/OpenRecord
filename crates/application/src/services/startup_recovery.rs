@@ -35,6 +35,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tracing::{info, warn};
 
 use crate::cancellation::cancellation_pair;
+use crate::ports::preferences::PreferencesStore;
 use crate::ports::recovery::{
     display_name, RecoveryError, RecoveryPort, RepairExtent, RepairOutput, SessionScan,
     SessionStatus, Validation,
@@ -49,6 +50,20 @@ use crate::services::recovery::{RecoveryReport, RecoveryService, RepairResult, S
 /// How many times one scan runs while recordings keep starting or
 /// stopping. After the last, every file being written is left out.
 pub const SCAN_ATTEMPTS: u32 = 3;
+
+/// Whether the recordings folder is scanned as Open Record starts, as
+/// `preferences` say (ADR-0249): on until the user turns it off, and on
+/// when they cannot be read, so a preferences file that fails to load
+/// never hides an interrupted recording.
+#[must_use]
+pub fn scans_at_start(preferences: &dyn PreferencesStore) -> bool {
+    preferences
+        .recovery_preferences()
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .scan_at_start
+}
 
 /// The recovery report's use case over one recovery adapter. The adapter
 /// must stay the same for the whole session: it only removes an original
