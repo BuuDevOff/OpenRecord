@@ -26,6 +26,18 @@ pub(super) struct SceneDevice {
     made: OnceLock<Option<Arc<D3d11Device>>>,
 }
 
+/// A device on `adapter`, or WARP's where it makes none; `None` when
+/// Direct3D 11 makes none at all.
+pub(super) fn device_or_warp(adapter: AdapterPreference) -> Option<Arc<D3d11Device>> {
+    D3d11Device::create(adapter)
+        .or_else(|error| {
+            info!(%error, "no Direct3D 11 adapter: scenes are composed by WARP");
+            D3d11Device::create(AdapterPreference::Warp)
+        })
+        .inspect_err(|error| warn!(%error, "no Direct3D 11 device composes the scene"))
+        .ok()
+}
+
 impl Default for SceneDevice {
     fn default() -> Self {
         Self::on(AdapterPreference::Default)
@@ -53,15 +65,7 @@ impl SceneDevice {
     /// none here, the software rasterizer included.
     pub(super) fn get(&self) -> Option<&Arc<D3d11Device>> {
         self.made
-            .get_or_init(|| {
-                D3d11Device::create(self.adapter)
-                    .or_else(|error| {
-                        info!(%error, "no Direct3D 11 adapter: scenes are composed by WARP");
-                        D3d11Device::create(AdapterPreference::Warp)
-                    })
-                    .inspect_err(|error| warn!(%error, "no Direct3D 11 device composes the scene"))
-                    .ok()
-            })
+            .get_or_init(|| device_or_warp(self.adapter))
             .as_ref()
     }
 
@@ -189,6 +193,9 @@ fn is_lost(prepared: &Prepared) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::super::plan::VideoPath;
+    use openrecord_application::ports::encoding::BackendKind;
+    use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
+
     use super::super::DisplayBackend;
     use super::*;
 
@@ -276,6 +283,40 @@ mod tests {
         let fresh = slot.usable(on_a_device, |_| true);
         assert!(!Arc::ptr_eq(&fresh, &lost));
         assert!(Arc::ptr_eq(&fresh, &slot.for_start(never, |_| None)));
+    }
+
+    /// A card whose encoder did not open lists it again after a lost GPU:
+    /// the start takes the new device and gives that encoder another trial,
+    /// whether Microsoft's encoder or rav1e replaced it (ADR-0330).
+    #[test]
+    fn a_device_lost_after_a_fallback_is_replaced_and_the_card_tried_again() {
+        let card = || Prepared {
+            path: VideoPath::MediaFoundationH264 { hardware: true },
+            ..on_a_device()
+        };
+        let passed = vec![PassedOver::HardwareNotOpened(BackendKind::HardwareAmd)];
+        let microsoft = Prepared {
+            path: VideoPath::MediaFoundationH264 { hardware: false },
+            passed: passed.clone(),
+            ..on_a_device()
+        };
+        let rav1e = Prepared {
+            passed,
+            ..without_a_device()
+        };
+        for replacement in [microsoft, rav1e] {
+            let slot = PreparedSlot::default();
+            let lost = slot.for_start(card, |_| Some(replacement));
+            let fresh = slot.usable(card, |_| true);
+            assert!(!Arc::ptr_eq(&fresh, &lost));
+            assert_eq!(fresh.path, card().path);
+            let mut tried = false;
+            slot.for_start(never, |_| {
+                tried = true;
+                None
+            });
+            assert!(tried, "the card's encoder is not used untried");
+        }
     }
 
     /// The encoder is tried once, by the first start: an encoder that
