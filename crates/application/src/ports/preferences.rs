@@ -19,7 +19,7 @@
 //! plain data, so that the storage adapter can validate and version them
 //! without knowing the UI's theme types.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use openrecord_domain::canvas::CanvasSet;
@@ -560,6 +560,79 @@ impl HotkeyOverrides {
     }
 }
 
+/// The shortcuts the user lets work while Open Record is in the
+/// background (ADR-0248): the identifiers of their actions, as
+/// [`HotkeyOverrides`] names them (`production::ToggleRecord`). At most
+/// [`MAX_HOTKEY_OVERRIDES`], each [valid](is_valid_hotkey_action). The
+/// interface decides which actions may work in the background and on
+/// which keys.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BackgroundHotkeys {
+    actions: BTreeSet<String>,
+}
+
+impl BackgroundHotkeys {
+    /// No shortcut works in the background.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether `action` works in the background.
+    #[must_use]
+    pub fn contains(&self, action: &str) -> bool {
+        self.actions.contains(action)
+    }
+
+    /// Let `action` work in the background. Returns `false`, changing
+    /// nothing, when the identifier is not valid or when
+    /// [`MAX_HOTKEY_OVERRIDES`] actions are in the set already.
+    pub fn insert(&mut self, action: &str) -> bool {
+        if !is_valid_hotkey_action(action) {
+            return false;
+        }
+        if !self.actions.contains(action) && self.actions.len() >= MAX_HOTKEY_OVERRIDES {
+            return false;
+        }
+        self.actions.insert(action.to_owned());
+        true
+    }
+
+    /// Keep `action` to the window again. Returns whether it was in the
+    /// set.
+    pub fn remove(&mut self, action: &str) -> bool {
+        self.actions.remove(action)
+    }
+
+    /// Every action in the set, in order.
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.actions.iter().map(String::as_str)
+    }
+
+    /// How many actions are in the set.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.actions.len()
+    }
+
+    /// Whether no shortcut works in the background.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.actions.is_empty()
+    }
+
+    /// Whether the set may be kept: at most [`MAX_HOTKEY_OVERRIDES`]
+    /// actions, each identifier valid.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        self.actions.len() <= MAX_HOTKEY_OVERRIDES
+            && self
+                .actions
+                .iter()
+                .all(|action| is_valid_hotkey_action(action))
+    }
+}
+
 /// The sentence of a store that cannot keep an output choice.
 const NOT_KEPT: &str = "this preferences store does not keep the output choices";
 
@@ -947,6 +1020,24 @@ pub trait PreferencesStore: Send + Sync {
         let _ = on;
         Err(ApplicationError::NotImplemented(
             "this preferences store does not keep the system notifications switch",
+        ))
+    }
+
+    /// The shortcuts that work while Open Record is in the background
+    /// (ADR-0248), empty until the user switches one on. Never an invalid
+    /// set: an adapter refuses to store or return one. A store that does
+    /// not keep them reads as empty.
+    fn background_hotkeys(&self) -> Result<BackgroundHotkeys, ApplicationError> {
+        Ok(BackgroundHotkeys::new())
+    }
+
+    /// Keep `hotkeys` in place of the saved set. Fails without changing
+    /// anything when the set is not [valid](BackgroundHotkeys::is_valid),
+    /// or when the store does not keep it.
+    fn save_background_hotkeys(&self, hotkeys: &BackgroundHotkeys) -> Result<(), ApplicationError> {
+        let _ = hotkeys;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the background shortcuts",
         ))
     }
 }
@@ -1527,6 +1618,30 @@ mod tests {
     }
 
     #[test]
+    fn background_hotkeys_keep_valid_actions_only_and_at_most_the_bound() {
+        let mut set = BackgroundHotkeys::new();
+        assert!(set.is_empty());
+        assert!(set.insert("production::ToggleRecord"));
+        assert!(set.insert("production::ToggleRecord"), "twice is once");
+        assert_eq!(set.len(), 1);
+        assert!(set.contains("production::ToggleRecord"));
+        for bad in ["", "production ToggleRecord", "café", &"a".repeat(97)] {
+            assert!(!set.insert(bad), "{bad:?}");
+        }
+        assert!(set.is_valid());
+        for index in 1..MAX_HOTKEY_OVERRIDES {
+            assert!(set.insert(&format!("production::Action{index}")));
+        }
+        assert_eq!(set.len(), MAX_HOTKEY_OVERRIDES);
+        assert!(!set.insert("production::OneMore"), "past the bound");
+        assert!(set.insert("production::ToggleRecord"), "already in");
+        assert!(set.remove("production::ToggleRecord"));
+        assert!(!set.remove("production::ToggleRecord"));
+        assert_eq!(set.iter().count(), MAX_HOTKEY_OVERRIDES - 1);
+        assert!(set.is_valid());
+    }
+
+    #[test]
     fn hotkey_overrides_never_give_one_keystroke_to_two_actions() {
         let mut overrides = HotkeyOverrides::new();
         assert!(overrides.set("production::ToggleRecord", "f9"));
@@ -1613,6 +1728,13 @@ mod tests {
             Err(ApplicationError::NotImplemented(_))
         ));
         assert_eq!(Bare.output_video().unwrap(), None);
+        assert!(Bare.background_hotkeys().unwrap().is_empty());
+        let mut background = BackgroundHotkeys::new();
+        assert!(background.insert("production::ToggleRecord"));
+        assert!(matches!(
+            Bare.save_background_hotkeys(&background),
+            Err(ApplicationError::NotImplemented(_))
+        ));
         assert!(Bare.system_notifications().unwrap(), "on by default");
         assert!(matches!(
             Bare.save_system_notifications(false),

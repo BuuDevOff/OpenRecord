@@ -29,9 +29,9 @@ use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepo
 use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
     is_valid_auto_remux, is_valid_language_tag, is_valid_recordings_folder,
-    AdaptivePolicyPreferences, AppearancePreferences, AudioRoutingMode, DelayPreferences,
-    DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides, PreferencesStore,
-    RecoveryPreferences, ReplayPreferences, WindowPlacement,
+    AdaptivePolicyPreferences, AppearancePreferences, AudioRoutingMode, BackgroundHotkeys,
+    DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides,
+    PreferencesStore, RecoveryPreferences, ReplayPreferences, WindowPlacement,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -219,6 +219,7 @@ pub struct InMemoryPreferencesStore {
     audio_routing_mode: Mutex<Option<AudioRoutingMode>>,
     display: Mutex<Option<DisplaySettings>>,
     hotkeys: Mutex<HotkeyOverrides>,
+    background_hotkeys: Mutex<BackgroundHotkeys>,
     window: Mutex<Option<WindowPlacement>>,
     adaptive: Mutex<Option<AdaptivePolicyPreferences>>,
     delay: Mutex<Option<DelayPreferences>>,
@@ -496,6 +497,24 @@ impl PreferencesStore for InMemoryPreferencesStore {
 
     fn save_system_notifications(&self, on: bool) -> Result<(), ApplicationError> {
         *self.system_notifications.lock().map_err(|_| poisoned())? = Some(on);
+        Ok(())
+    }
+
+    fn background_hotkeys(&self) -> Result<BackgroundHotkeys, ApplicationError> {
+        Ok(self
+            .background_hotkeys
+            .lock()
+            .map_err(|_| poisoned())?
+            .clone())
+    }
+
+    fn save_background_hotkeys(&self, hotkeys: &BackgroundHotkeys) -> Result<(), ApplicationError> {
+        if !hotkeys.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "these background shortcuts are not valid".into(),
+            ));
+        }
+        *self.background_hotkeys.lock().map_err(|_| poisoned())? = hotkeys.clone();
         Ok(())
     }
 
@@ -1360,6 +1379,22 @@ mod tests {
             Some(settings),
             "unchanged"
         );
+    }
+
+    #[test]
+    fn the_preferences_keep_the_shortcuts_that_work_in_the_background() {
+        use crate::ports::preferences::BackgroundHotkeys;
+
+        let store = InMemoryPreferencesStore::default();
+        assert!(store.background_hotkeys().unwrap().is_empty());
+        let mut set = BackgroundHotkeys::new();
+        assert!(set.insert("production::ToggleRecord"));
+        store.save_background_hotkeys(&set).unwrap();
+        assert_eq!(store.background_hotkeys().unwrap(), set);
+        store
+            .save_background_hotkeys(&BackgroundHotkeys::new())
+            .unwrap();
+        assert!(store.background_hotkeys().unwrap().is_empty());
     }
 
     #[test]
