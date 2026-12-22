@@ -9,9 +9,15 @@
   `crates/application/src/ports/audio_engine.rs`
   (`SourcePlan::sync_offset`, `MixPlan::MAX_SYNC_OFFSET`),
   `crates/audio/src/rt/source.rs` (`SourceRuntime::set_sync_offset`),
-  `crates/audio/src/rt/command.rs` (`Command::SetSyncOffset`) and
-  `crates/audio/src/control.rs`. Tests in `crates/audio/src/rt/source.rs`
-  and `crates/audio/tests/sync_offset.rs`. Builds on
+  `crates/audio/src/rt/command.rs` (`Command::SetSyncOffset`),
+  `crates/audio/src/control.rs`,
+  `crates/domain/src/audio_routing/model.rs` (`Input::sync_offset_ms`),
+  `crates/storage/src/audio_routing/schema.rs` (format version 6),
+  `crates/application/src/services/audio_plan.rs` and
+  `crates/application/src/services/audio_routing/sync_offset.rs`
+  (`AudioRoutingService::set_input_sync_offset`). Tests in those files,
+  `crates/audio/tests/sync_offset.rs` and
+  `tests/tests/av_multitrack_pipeline.rs`. Builds on
   [ADR-0019](0019-real-time-audio-engine-and-threading.md) (engine,
   blocks, source rings) and
   [ADR-0020](0020-audio-video-sync-and-drift-correction.md) (anchoring,
@@ -80,6 +86,23 @@ that is 384 KB more per source (768 KB instead of 384 KB), at 96 kHz
 7.1 about 3 MB more. The anchor's lead-in of silence may be as long as
 the ring.
 
+### In the routing document, in whole milliseconds
+
+`Input` gets `sync_offset_ms: u32`, 0 by default, at most
+`MAX_SYNC_OFFSET_MS` (1000, the engine's bound), checked by `validate`.
+Milliseconds are what the user types and what other tools show; at
+48 kHz each is exactly 48 samples. `build_plan` hands it to the input's
+source. `AudioRoutingService::set_input_sync_offset(input, offset_ms,
+gesture)` edits it with the gesture rule of `set_input_trim` (one undo
+step per drag or held key), and refuses an offset beyond one second or
+an unknown input before anything changes. A reserved input kind keeps
+its offset without effect until its capture exists.
+
+The routing file and both preset formats move to version 6 with a
+`sync_offset_ms` on every input. Versions 1 to 5 read with every input
+at 0; an offset beyond one second, negative or fractional makes the file
+corrupt; an older build refuses a version 6 file as newer.
+
 ### A change realigns at once, without a resync
 
 A change reaches the mixer as `Command::SetSyncOffset` between two
@@ -132,8 +155,8 @@ Rejected for a setting the user changes by hand.
 ## Not done here
 
 - Negative offsets (owner decision: refuse, or run the mix later).
-- The setting in the routing document, its file and the mixer strip;
-  the plan built from a routing document sets every offset to zero.
+- A control on the mixer strip (or the input's properties) to set the
+  offset; the service method it would call exists.
 - A measurement on hardware: no clap-and-flash test was run with a real
   camera and microphone, and the true latency of a real capture device
   is not known.
@@ -178,3 +201,22 @@ Track 1 tap, placed by its frames' own pts): 0 → 200 ms, first click
 threshold), 0.269 s later −0.431; 205 ms → 0, 0.255 s later +0.579;
 worst over each 20 s phase 0.579 samples; no resync, underrun or
 allocation, block pts continuous.
+
+In a recording: `tests/tests/av_multitrack_pipeline.rs`
+(`sync_offsets_move_each_recorded_track_by_its_own_offset`) records six
+tracks through the real engine, a PCM test encoder framed like AAC, the
+recording pipeline and the fragmented MP4 muxer, on the system clock,
+each input of the routing document with its own offset (0, 13, 27, 41,
+59 and 263 ms, none a multiple of the 100 ms click period). Read back
+from the file, every click of every track sits its input's offset after
+its capture time on the video's timeline: largest error 0.3 samples in
+one run and 1.6 in another, the spread the undelayed test reports (11
+runs within 1.6 samples); 15 clicks a track; tones and track spans
+unchanged.
+
+`cargo test -p openrecord-domain` (offsets 0, 1, 120 and 1000 ms valid,
+1001 and `u32::MAX` reported), `-p openrecord-storage` (round trip,
+version 5 read at 0 with and without the field, 1001, −5 and 2.5
+corrupt), `-p openrecord-application` (one undo step per gesture, the
+engine's plan carries the offset, refusals leave the document and disk
+untouched).
