@@ -84,6 +84,16 @@ pub(super) fn output_page(
     }
 }
 
+/// `page` once the encoder section below it sets the encoder
+/// (ADR-0245): it no longer says the encoder cannot be changed, nor lists
+/// its settings as coming later.
+pub(super) fn encoder_named(page: &mut StatusPage, language: Language) {
+    let fixed = text(Key::StatusFixed, language);
+    let later = text(Key::StatusOutputLater, language);
+    page.now.retain(|fact| fact != fixed);
+    page.later.retain(|fact| *fact != later);
+}
+
 /// The audio routing as the Audio page knows it.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum AudioRouting<'a> {
@@ -255,7 +265,11 @@ fn status_page(category: SettingsCategory, cx: &App) -> Option<StatusPage> {
                 },
                 |services| services.live.status(),
             );
-            output_page(&recorder(), &live, language)
+            let mut page = output_page(&recorder(), &live, language);
+            if services.is_some_and(|services| services.output_encoder.is_some()) {
+                encoder_named(&mut page, language);
+            }
+            page
         }
         _ => return None,
     };

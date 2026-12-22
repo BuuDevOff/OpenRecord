@@ -29,6 +29,7 @@ mod info_pages;
 mod language;
 #[cfg(test)]
 mod language_tests;
+mod output_encoder;
 mod page;
 mod rail;
 mod recording;
@@ -94,6 +95,8 @@ pub struct SettingsView {
     names: recording_names::NamesSection,
     /// The Recording page: the disk space levels.
     space: recording_space::SpaceSection,
+    /// The Output page: the video encoder's settings (ADR-0245).
+    encoder: output_encoder::EncoderSection,
     /// The Video page: the canvases (ADR-0130).
     canvases: video::CanvasSection,
     /// The Virtual camera page (ADR-0033).
@@ -150,6 +153,7 @@ impl SettingsView {
             recording: RecordingPage::default(),
             names: recording_names::NamesSection::default(),
             space: recording_space::SpaceSection::default(),
+            encoder: output_encoder::EncoderSection::default(),
             canvases: video::CanvasSection::default(),
             camera: virtual_camera::CameraPage::default(),
             system: system_report::SystemSection::default(),
@@ -323,10 +327,7 @@ impl SettingsView {
             SettingsCategory::Video => self.render_video(palette, cx),
             SettingsCategory::InstantDelay => self.render_instant_delay(palette, cx),
             SettingsCategory::Recovery => self.render_recovery(palette, cx),
-            category @ SettingsCategory::Output => {
-                status_pages::render_status_page(category, palette, cx)
-                    .unwrap_or_else(|| div().into_any_element())
-            }
+            SettingsCategory::Output => self.render_output(palette, cx),
             category @ (SettingsCategory::General
             | SettingsCategory::Advanced
             | SettingsCategory::Privacy) => self.render_info_page(category, palette, cx),
