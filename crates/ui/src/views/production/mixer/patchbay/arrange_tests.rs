@@ -11,6 +11,7 @@ use openrecord_domain::audio_routing::{
 
 use super::arrange::{tap_command, tappable};
 use super::menu::{lines, Keys, Line, MenuTarget};
+use super::playback::Playback;
 use super::tests::{document, frames, open, Rig};
 
 fn right_click_on(rig: &mut Rig, at: Point) {
@@ -221,6 +222,7 @@ fn a_link_out_of_a_processor_keeps_its_tap() {
         &selection,
         MenuTarget::Link(link),
         false,
+        &Playback::default(),
         crate::locale::Language::English,
     );
     let tap_entry = menu

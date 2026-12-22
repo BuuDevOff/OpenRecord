@@ -3,7 +3,7 @@ use openrecord_domain::ids::AudioTrackId;
 use openrecord_media_core::ChannelLayout;
 
 use super::*;
-use crate::ports::audio_engine::{ConnectionPlan, SourceKey};
+use crate::ports::audio_engine::{ConnectionPlan, NodePlan, SourceKey};
 
 const MIC: NodeKey = NodeKey::Input(SourceKey(1));
 const MUSIC: NodeKey = NodeKey::Input(SourceKey(2));
@@ -204,23 +204,6 @@ fn a_conditional_node_is_a_processor() {
     graph.validate(&[]).unwrap();
     graph.nodes[2].kind = gate;
     assert!(refusal(&graph).contains("kind of another key"));
-}
-
-#[test]
-fn network_inputs_and_device_outputs_are_not_available_yet() {
-    for (kind, what) in [
-        (NodeKind::NetworkInput, "network input"),
-        (NodeKind::PhysicalOutput, "physical output"),
-        (NodeKind::VirtualOutput, "virtual output"),
-    ] {
-        let graph = GraphPlan {
-            nodes: vec![stereo(NODE, kind)],
-            connections: Vec::new(),
-        };
-        let message = refusal(&graph);
-        assert!(message.contains(what), "{message}");
-        assert!(message.contains("not available yet"), "{message}");
-    }
 }
 
 #[test]

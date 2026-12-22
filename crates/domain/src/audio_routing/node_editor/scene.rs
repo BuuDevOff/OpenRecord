@@ -11,7 +11,7 @@ use super::geometry::{point, LinkCurve, Rect};
 use super::layout::{auto_layout, ROW_GAP};
 use crate::audio_routing::ids::{ConnectionId, GroupId};
 use crate::audio_routing::model::{
-    BusKind, NodeRef, Point, Processor, ProcessorKind, Rgb, RoutingDocument, TapPoint,
+    Bus, BusKind, NodeRef, Point, Processor, ProcessorKind, Rgb, RoutingDocument, TapPoint,
 };
 
 /// Width of a node box.
@@ -482,6 +482,18 @@ fn processor_title(document: &RoutingDocument, processor: &Processor) -> String 
     }
 }
 
+/// The title of a bus: its name, and for a device output the device it
+/// plays on, which no link shows.
+fn bus_title(document: &RoutingDocument, bus: &Bus) -> String {
+    let device = document
+        .device_output(bus.id)
+        .and_then(|device| device.name_hint.as_deref());
+    match device {
+        Some(device) => format!("{} \u{2192} {device}", bus.name),
+        None => bus.name.clone(),
+    }
+}
+
 fn scene_node(document: &RoutingDocument, node: NodeRef, at: Point) -> SceneNode {
     let (title, category) = match node {
         NodeRef::Input(id) => (
@@ -491,7 +503,7 @@ fn scene_node(document: &RoutingDocument, node: NodeRef, at: Point) -> SceneNode
         NodeRef::Bus(id) => {
             let bus = document.bus(id);
             (
-                bus.map(|b| b.name.clone()),
+                bus.map(|b| bus_title(document, b)),
                 NodeCategory::Bus(bus.map_or(BusKind::Submix, |b| b.kind)),
             )
         }

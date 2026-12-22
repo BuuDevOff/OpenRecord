@@ -6,7 +6,8 @@
 //!   remove the selection, line up the selected boxes when there are two
 //!   or more ([`arrange`](super::arrange)), and its colour (any node; an
 //!   input or a processor may also have none, ADR-0182); on a sidechain
-//!   input, the node whose compressor listens to it (ADR-0323).
+//!   input, the node whose compressor listens to it, and on a device
+//!   output, the device it plays on (ADR-0323).
 //! - **Group** (a collapsed box or a frame's title band): rename,
 //!   collapse or expand, ungroup, and its colour.
 //! - **Link:** its gain back to 0 dB, mute or unmute, read the source
@@ -35,12 +36,13 @@ use openrecord_domain::audio_routing::node_editor::{
     edit, snap_point, Hit, Item, Scene, Selection,
 };
 use openrecord_domain::audio_routing::{
-    ConnectionId, GroupId, NodeRef, Point, ProcessorId, ProcessorKind, Rgb, RoutingCommand,
+    BusId, ConnectionId, GroupId, NodeRef, Point, ProcessorId, ProcessorKind, Rgb, RoutingCommand,
     RoutingDocument, TapPoint,
 };
 
 use super::super::label::{NO_COLOR, SWATCHES};
 use super::arrange::{arranged_boxes, boxes_needed, next_tap, tappable, Arrange, ARRANGEMENTS};
+use super::playback::{device_lines, Playback};
 use super::{PatchbayView, HIT_SLOP};
 use crate::components::{menu_item, menu_panel, menu_section, menu_separator, MenuItemLook};
 use crate::locale::{self, fill, say, text, Key, Language};
@@ -105,6 +107,8 @@ pub(super) enum Command {
     ClearNodeColor(NodeRef),
     /// Make a sidechain input key this node, or nothing.
     Key(ProcessorId, Option<NodeRef>),
+    /// Make a device output play on the device listed there, or nowhere.
+    PlayOn(BusId, Option<usize>),
     RenameGroup(GroupId),
     Collapse(GroupId),
     Ungroup(GroupId),
@@ -291,7 +295,8 @@ fn swatch_lines(
 }
 
 /// The lines of the menu of `target`, over `document` drawn as `scene`
-/// with `selection` selected; `can_paste` when something was copied.
+/// with `selection` selected; `can_paste` when something was copied, and
+/// `playback` the devices a device output can play on.
 /// They are said in `language`.
 pub(super) fn lines(
     document: &RoutingDocument,
@@ -299,11 +304,12 @@ pub(super) fn lines(
     selection: &Selection,
     target: MenuTarget,
     can_paste: bool,
+    playback: &Playback,
     language: Language,
 ) -> Vec<Line> {
     let said = |key| text(key, language);
     match target {
-        MenuTarget::Node(node) => node_lines(document, scene, selection, node, language),
+        MenuTarget::Node(node) => node_lines(document, scene, selection, node, playback, language),
         MenuTarget::Group(group) => group_lines(document, group, language),
         MenuTarget::Link(link) => link_lines(document, selection, link, language),
         MenuTarget::Background(at) => vec![
@@ -332,6 +338,7 @@ fn node_lines(
     scene: &Scene,
     selection: &Selection,
     node: NodeRef,
+    playback: &Playback,
     language: Language,
 ) -> Vec<Line> {
     let said = |key| text(key, language);
@@ -371,6 +378,7 @@ fn node_lines(
         ),
     ];
     lines.extend(sidechain_lines(document, node, language));
+    lines.extend(device_lines(document, node, playback, language));
     lines.extend(arrange_lines(scene, selection, language));
     let current = document.color(node);
     lines.extend(swatch_lines(
@@ -626,6 +634,7 @@ impl PatchbayView {
                 &self.selection,
                 open.target,
                 !self.clipboard.is_empty(),
+                &self.playback,
                 locale::current(),
             )
         })
@@ -640,6 +649,7 @@ impl PatchbayView {
         from_keys: bool,
         cx: &mut Context<'_, Self>,
     ) {
+        self.read_playback(target, cx);
         self.menus += 1;
         self.menu = Some(OpenMenu {
             target,
@@ -808,6 +818,7 @@ impl PatchbayView {
                 false,
                 cx,
             ),
+            Command::PlayOn(bus, choice) => self.play_on(bus, choice, cx),
             Command::RenameGroup(group) => self.open_rename_group(group, window, cx),
             Command::Collapse(group) => self.toggle_collapse(vec![group], cx),
             Command::Ungroup(group) => self.change_groups(vec![group], edit::ungroup_command, cx),

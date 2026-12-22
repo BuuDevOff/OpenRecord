@@ -55,6 +55,7 @@ mod menu;
 mod menu_tests;
 mod meters;
 mod paint;
+mod playback;
 mod prompt;
 #[cfg(test)]
 mod tests;
@@ -184,6 +185,8 @@ pub(crate) struct PatchbayView {
     prompt: Option<Prompt>,
     /// The context menu, when open.
     menu: Option<menu::OpenMenu>,
+    /// The playback devices a device output's menu offers.
+    playback: playback::Playback,
     /// Menus opened so far.
     menus: u64,
     /// The open menu's focus.
@@ -230,6 +233,7 @@ impl PatchbayView {
             minimap: true,
             prompt: None,
             menu: None,
+            playback: playback::Playback::default(),
             menus: 0,
             menu_focus: cx.focus_handle(),
             pending_focus: None,

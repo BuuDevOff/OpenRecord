@@ -281,6 +281,7 @@ fn bus_role(kind: BusKind) -> &'static str {
         BusKind::Group => "Group",
         BusKind::Aux => "Aux",
         BusKind::Monitor => "Monitor",
+        BusKind::Output => "Output",
     }
 }
 

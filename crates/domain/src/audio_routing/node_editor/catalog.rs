@@ -124,6 +124,12 @@ pub const TEMPLATES: &[NodeTemplate] = &[
         TemplateKind::Track,
     ),
     template(
+        "Device output",
+        "Output",
+        "physical virtual cable speakers headphones interface play playback",
+        TemplateKind::Bus(BusKind::Output),
+    ),
+    template(
         "Gain",
         "Processing",
         "volume level amplify attenuate",
@@ -255,7 +261,8 @@ pub fn search(document: &RoutingDocument, query: &str) -> Vec<&'static NodeTempl
 /// The command creating the node of `template` at `at`, as one step,
 /// with the node it creates. Identifiers are allocated from `document`.
 /// A track is named after its place ("Track 7") and added unrecorded. A
-/// monitoring bus becomes the one the user hears when there is none.
+/// monitoring bus becomes the one the user hears when there is none. A
+/// device output plays nowhere until its device is chosen.
 pub fn create_command(
     document: &mut RoutingDocument,
     template: &NodeTemplate,

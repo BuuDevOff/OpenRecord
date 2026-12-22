@@ -22,6 +22,10 @@ pub const MAX_CONNECTIONS: usize = 1024;
 /// Most destination mixes a document may hold.
 pub const MAX_DESTINATION_MIXES: usize = 64;
 
+/// Most buses played on a device of their own. Each takes an engine tap
+/// and a device stream (ADR-0323).
+pub const MAX_DEVICE_OUTPUTS: usize = 4;
+
 /// Most editor groups.
 pub const MAX_GROUPS: usize = 64;
 

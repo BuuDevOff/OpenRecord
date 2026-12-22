@@ -342,6 +342,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PatchKeyNoCompressor,
         "Ajoutez d’abord un compresseur à une tranche",
     ),
+    (Key::PatchPlaysOn, "Joue sur"),
+    (Key::PatchPlaysNowhere, "Aucun périphérique"),
+    (Key::PatchPlaysDevices, "Un périphérique de lecture"),
     (Key::PatchSilent, "Silence"),
     // The sources of the Audio page.
     (Key::AudioSourcesTitle, "Sources sonores"),

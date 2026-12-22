@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openrecord_domain::audio_routing::{
-    DeviceRef as RoutingDevice, InputId, InputKind, MonitorMode, RoutingDocument,
+    DeviceRef as RoutingDevice, InputId, InputKind, MonitorMode, NodeRef, RoutingDocument,
 };
 
 use super::*;
@@ -734,4 +734,162 @@ fn an_input_heard_through_another_bus_turns_monitoring_on() {
     }
     rig.routing_changed();
     assert_eq!(rig.engine.playing(), ["speakers"]);
+}
+
+fn device(id: &str) -> RoutingDevice {
+    RoutingDevice {
+        endpoint_id: id.into(),
+        name_hint: None,
+        stable_id: None,
+    }
+}
+
+impl Rig {
+    /// A device output that plays on `on` and hears `from`.
+    fn play_on(&self, on: &str, from: InputId) -> BusId {
+        use openrecord_domain::audio_routing::{BusKind, ChannelLayout, TapPoint};
+
+        let mut draft = self.routing.draft();
+        let add = draft.add_bus_command(on, BusKind::Output, ChannelLayout::Stereo);
+        self.routing.edit(&add).unwrap();
+        let bus = self.routing.document().buses.last().unwrap().id;
+        let mut draft = self.routing.draft();
+        let (from, to) = (NodeRef::Input(from), NodeRef::Bus(bus));
+        let connect = draft.connect_command(from, to, TapPoint::PostFader);
+        self.routing.edit(&connect).unwrap();
+        self.routing
+            .set_device_output(bus, Some(&device(on)))
+            .unwrap();
+        bus
+    }
+
+    fn add(&self, label: &str, kind: InputKind) -> InputId {
+        let add = self.routing.draft().add_input_command(label, kind);
+        self.routing.edit(&add).unwrap();
+        self.routing.document().inputs.last().unwrap().id
+    }
+
+    /// Whether the feed of `input` into `bus` is muted in the plan the
+    /// engine runs.
+    fn muted_on(&self, bus: BusId, input: InputId) -> bool {
+        let plan = self.engine.last();
+        let graph = plan.effective_graph();
+        let (from, to) = (node_key(NodeRef::Input(input)), NodeKey::Bus(bus));
+        let feed = graph
+            .connections
+            .iter()
+            .find(|c| c.from == from && c.to == to);
+        feed.expect("the input feeds the bus").muted
+    }
+}
+
+/// A device output plays beside the monitor, each on its own device, and
+/// one that fails or goes leaves the other as it is.
+#[test]
+fn a_device_output_plays_beside_the_monitor() {
+    let rig = Rig::new();
+    // Desktop Audio is what the speakers play: not on the monitor there.
+    let music = rig.add("Music", InputKind::DefaultCapture);
+    let bus = rig.play_on("headset", music);
+    rig.routing_changed();
+    assert_eq!(rig.engine.playing(), ["headset"]);
+    assert_eq!(rig.outputs.state(), MonitorOutputState::Off);
+    let playing = |id: &str| MonitorOutputState::Playing(AudioEndpointId::new(id));
+    assert_eq!(rig.outputs.state_of(bus), playing("headset"));
+    let first = rig.engine.opened()[0].clone();
+
+    rig.monitor("Voice", capture("headset-mic"));
+    rig.routing_changed();
+    assert_eq!(rig.engine.playing(), ["headset", "speakers"]);
+    assert_eq!(rig.outputs.state(), playing("speakers"));
+
+    // Moved to a device that is not there: the monitor plays on.
+    rig.routing
+        .set_device_output(bus, Some(&device("cable")))
+        .unwrap();
+    rig.routing_changed();
+    assert!(first.is_stopped());
+    assert_eq!(rig.engine.playing(), ["speakers"]);
+    let gone = MonitorOutputState::Failed(MonitorFailure::NoDevice);
+    assert_eq!(rig.outputs.state_of(bus), gone);
+    // Tried again while it fails, with the plan still guarded.
+    rig.devices_changed();
+    assert_eq!(rig.outputs.state(), playing("speakers"));
+
+    rig.routing
+        .set_device_output(bus, Some(&headset()))
+        .unwrap();
+    rig.routing_changed();
+    assert_eq!(rig.engine.playing(), ["speakers", "headset"]);
+    // Nothing chosen, or nothing heard: no device is open.
+    rig.routing.set_device_output(bus, None).unwrap();
+    rig.routing_changed();
+    assert_eq!(rig.engine.playing(), ["speakers"]);
+    rig.routing
+        .set_device_output(bus, Some(&headset()))
+        .unwrap();
+    rig.routing_changed();
+    rig.routing
+        .edit(&openrecord_domain::audio_routing::RoutingCommand::Remove {
+            node: NodeRef::Input(music),
+        })
+        .unwrap();
+    rig.routing_changed();
+    assert_eq!(rig.engine.playing(), ["speakers"]);
+    rig.outputs.stop();
+    assert_eq!(rig.engine.playing(), Vec::<String>::new());
+}
+
+/// What records the output's device stays off its bus, and off it only.
+#[test]
+fn a_device_output_never_hears_its_own_device() {
+    let rig = Rig::new();
+    let desktop = rig.desktop_audio();
+    let bus = rig.play_on("speakers", desktop);
+    rig.routing_changed();
+    assert_eq!(rig.engine.playing(), ["speakers"]);
+    assert!(rig.muted_on(bus, desktop), "it is what the speakers play");
+    let bus_key = NodeKey::Bus(bus);
+    let plan = rig.engine.last();
+    let muted = plan.effective_graph();
+    assert!(muted
+        .connections
+        .iter()
+        .all(|c| !c.muted || c.to == bus_key));
+
+    // Taken off its device, it plays there until the outputs' owner sees
+    // it: still guarded.
+    rig.routing.set_device_output(bus, None).unwrap();
+    assert!(rig.muted_on(bus, desktop));
+    rig.routing_changed();
+    assert_eq!(rig.engine.playing(), Vec::<String>::new());
+
+    // On another device it is heard; the guard follows the default.
+    rig.routing
+        .set_device_output(bus, Some(&headset()))
+        .unwrap();
+    rig.routing_changed();
+    assert!(!rig.muted_on(bus, desktop));
+    rig.devices.set_default("headset");
+    rig.devices_changed();
+    assert!(rig.muted_on(bus, desktop));
+}
+
+/// Two outputs that each hear what the other plays are one loop, which no
+/// output closes alone.
+#[test]
+fn two_outputs_do_not_hear_each_other_in_a_circle() {
+    let rig = Rig::new();
+    let loopback = |id: &str| InputKind::Loopback(device(id));
+    let headset = rig.add("Headset", loopback("headset"));
+    let speakers = rig.add("Speakers", loopback("speakers"));
+    // The speakers play what the headset plays: no loop yet.
+    let on_speakers = rig.play_on("speakers", headset);
+    rig.routing_changed();
+    assert!(!rig.muted_on(on_speakers, headset));
+    let on_headset = rig.play_on("headset", speakers);
+    rig.routing_changed();
+    assert_eq!(rig.engine.playing(), ["speakers", "headset"]);
+    assert!(rig.muted_on(on_speakers, headset));
+    assert!(rig.muted_on(on_headset, speakers));
 }

@@ -1,4 +1,4 @@
-//! On-disk format of the audio routing, version 11 (ADR-0021, ADR-0071,
+//! On-disk format of the audio routing, version 12 (ADR-0021, ADR-0071,
 //! ADR-0074, ADR-0110, ADR-0154, ADR-0155, ADR-0173, ADR-0182,
 //! ADR-0226, ADR-0310, ADR-0323).
 //!
@@ -8,7 +8,7 @@
 //! ```json
 //! {
 //!   "format": "openrecord.audio-routing",
-//!   "version": 11,
+//!   "version": 12,
 //!   "document": {
 //!     "next_id": 10,
 //!     "inputs": [
@@ -35,6 +35,7 @@
 //!       "recording": [ { "track": 1, "codec": "aac_lc", "bitrate_kbps": 160 } ],
 //!       "default_playback": 1, "streaming": { "track": 1 }, "vod": null,
 //!       "monitoring": { "bus": null, "device": null },
+//!       "device_outputs": [],
 //!       "destination_mixes": [ { "destination": 3, "follow": { "track": 1 } } ]
 //!     },
 //!     "editor": { "positions": [ { "node": { "input": 7 }, "x": 0.0, "y": 0.0 } ],
@@ -47,7 +48,7 @@
 //! ```
 //!
 //! An exported preset is one file of its own:
-//! `{"format": "openrecord.audio-routing-preset", "version": 11, "preset":
+//! `{"format": "openrecord.audio-routing-preset", "version": 12, "preset":
 //! {"id": 1, "name": "Podcast", "document": {...}}}`.
 //!
 //! # Versions
@@ -89,8 +90,12 @@
 //!   (`"recording"` or `"live"`) is `pass_when` (ADR-0200, ADR-0323).
 //!   Earlier files have none and read as they are.
 //! - **11** adds `"opus"` to the codecs of a recorded track (ADR-0310).
-//!   Earlier files hold none and read as they are; writing always
-//!   produces version 11.
+//!   Earlier files hold none and read as they are.
+//! - **12** adds the bus kind `"output"`; and
+//!   `device_outputs` to the routes, the device each such bus plays on:
+//!   `{ "bus": 12, "device": { "endpoint_id": "...", ... } }`
+//!   (ADR-0323). Earlier files have none and read as they are; writing
+//!   always produces version 12.
 //!
 //! The types named `...V1` are unchanged since version 1, but for the
 //! fields their comments date.
@@ -109,11 +114,11 @@
 use openrecord_domain::audio_routing::limits::{is_valid_name, MAX_PRESETS};
 use openrecord_domain::audio_routing::{
     validate, AudioCodecChoice, AudioRoutingState, Bus, BusId, BusKind, ChannelLayout, ChannelMap,
-    ChannelRoute, Connection, ConnectionId, CustomMixEntry, DestinationMix, DeviceRef,
-    EditorLayout, EffectPreset, GroupId, Input, InputId, InputKind, Language, MixRef, MonitorMode,
-    Monitoring, NodeGroup, NodeRef, Point, PresetId, Processor, ProcessorId, ProcessorKind,
-    RecordingTrack, Rgb, Routes, RoutingCondition, RoutingDocument, RoutingPreset, Strip, TapPoint,
-    Track, TrackEncoding, Viewport,
+    ChannelRoute, Connection, ConnectionId, CustomMixEntry, DestinationMix, DeviceOutput,
+    DeviceRef, EditorLayout, EffectPreset, GroupId, Input, InputId, InputKind, Language, MixRef,
+    MonitorMode, Monitoring, NodeGroup, NodeRef, Point, PresetId, Processor, ProcessorId,
+    ProcessorKind, RecordingTrack, Rgb, Routes, RoutingCondition, RoutingDocument, RoutingPreset,
+    Strip, TapPoint, Track, TrackEncoding, Viewport,
 };
 use openrecord_domain::ids::{AudioTrackId, DestinationId, SourceId};
 use serde::{Deserialize, Serialize};
@@ -130,7 +135,7 @@ pub(super) const PRESET_FORMAT: &str = "openrecord.audio-routing-preset";
 pub(super) const EFFECT_PRESET_FORMAT: &str = "openrecord.effect-preset";
 
 /// The version this build writes, for every format.
-pub(super) const VERSION: u64 = 11;
+pub(super) const VERSION: u64 = 12;
 
 /// The oldest version this build reads.
 const FIRST_VERSION: u64 = 1;
@@ -158,6 +163,9 @@ const LOOP_VERSION: u64 = 7;
 
 /// The first version with a colour on every input and processor.
 const NODE_COLOR_VERSION: u64 = 8;
+
+/// The first version with buses played on a device of their own.
+const DEVICE_OUTPUTS_VERSION: u64 = 12;
 
 /// Why a file could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -375,6 +383,8 @@ enum BusKindV1 {
     Group,
     Aux,
     Monitor,
+    /// Since version 12.
+    Output,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -484,6 +494,12 @@ struct MonitoringV1 {
 }
 
 #[derive(Serialize, Deserialize)]
+struct DeviceOutputV12 {
+    bus: u64,
+    device: DeviceV1,
+}
+
+#[derive(Serialize, Deserialize)]
 struct CustomEntryV1 {
     input: u64,
     gain: f32,
@@ -512,6 +528,9 @@ struct RoutesV1 {
     streaming: Option<MixV1>,
     vod: Option<u64>,
     monitoring: MonitoringV1,
+    /// Since version 12; absent before, which is none.
+    #[serde(default)]
+    device_outputs: Vec<DeviceOutputV12>,
     destination_mixes: Vec<DestinationEntryV1>,
 }
 
@@ -562,11 +581,15 @@ fn check_envelope(bytes: &[u8], format: &str) -> Result<u64, DecodeError> {
 /// effects, before version 3 every strip is centred, before version 4
 /// every input is at unity trim, before version 5 every input's
 /// monitoring is off, before version 6 every input's sync offset is 0,
-/// before version 7 every media file loops and before version 8 no input
-/// or processor has a colour, whatever the file holds.
+/// before version 7 every media file loops, before version 8 no input or
+/// processor has a colour and before version 12 no bus plays on a device
+/// of its own, whatever the file holds.
 fn document_of(mut document: DocumentV1, version: u64) -> Option<RoutingDocument> {
     if version < EFFECTS_VERSION {
         document.effects.clear();
+    }
+    if version < DEVICE_OUTPUTS_VERSION {
+        document.routes.device_outputs.clear();
     }
     if version < NODE_COLOR_VERSION {
         for input in &mut document.inputs {
@@ -954,6 +977,7 @@ fn bus_kind_to(kind: BusKind) -> BusKindV1 {
         BusKind::Group => BusKindV1::Group,
         BusKind::Aux => BusKindV1::Aux,
         BusKind::Monitor => BusKindV1::Monitor,
+        BusKind::Output => BusKindV1::Output,
     }
 }
 
@@ -1037,6 +1061,14 @@ fn routes_to(routes: &Routes) -> Result<RoutesV1, EncodeError> {
             bus: routes.monitoring.bus.map(BusId::get),
             device: routes.monitoring.device.as_ref().map(device_to),
         },
+        device_outputs: routes
+            .device_outputs
+            .iter()
+            .map(|output| DeviceOutputV12 {
+                bus: output.bus.get(),
+                device: device_to(&output.device),
+            })
+            .collect(),
         destination_mixes: routes
             .destination_mixes
             .iter()
@@ -1073,7 +1105,7 @@ fn document_from(file: DocumentV1) -> Option<RoutingDocument> {
             Some(Input {
                 id: InputId::from_raw(input.id),
                 name: input.name,
-                kind: input_kind_from(input.kind),
+                kind: input_kind_from(input.kind)?,
                 trim: input.trim,
                 strip: strip_from(input.strip),
                 monitor: input.monitor.into(),
@@ -1212,8 +1244,8 @@ fn device_from(device: DeviceV1) -> DeviceRef {
     }
 }
 
-fn input_kind_from(kind: InputKindV1) -> InputKind {
-    match kind {
+fn input_kind_from(kind: InputKindV1) -> Option<InputKind> {
+    Some(match kind {
         InputKindV1::DefaultLoopback => InputKind::DefaultLoopback,
         InputKindV1::Loopback { device } => InputKind::Loopback(device_from(device)),
         InputKindV1::DefaultCapture => InputKind::DefaultCapture,
@@ -1222,7 +1254,7 @@ fn input_kind_from(kind: InputKindV1) -> InputKind {
         InputKindV1::SceneSource { source } => InputKind::SceneSource(SourceId::from_raw(source)),
         InputKindV1::MediaFile { path, looping } => InputKind::MediaFile { path, looping },
         InputKindV1::Plugin { plugin, source } => InputKind::Plugin { plugin, source },
-    }
+    })
 }
 
 fn layout_from(layout: LayoutV1) -> ChannelLayout {
@@ -1260,6 +1292,7 @@ fn bus_kind_from(kind: BusKindV1) -> BusKind {
         BusKindV1::Group => BusKind::Group,
         BusKindV1::Aux => BusKind::Aux,
         BusKindV1::Monitor => BusKind::Monitor,
+        BusKindV1::Output => BusKind::Output,
     }
 }
 
@@ -1317,6 +1350,14 @@ fn routes_from(routes: RoutesV1) -> Option<Routes> {
             bus: routes.monitoring.bus.map(BusId::from_raw),
             device: routes.monitoring.device.map(device_from),
         },
+        device_outputs: routes
+            .device_outputs
+            .into_iter()
+            .map(|output| DeviceOutput {
+                bus: BusId::from_raw(output.bus),
+                device: device_from(output.device),
+            })
+            .collect(),
         destination_mixes: routes
             .destination_mixes
             .into_iter()
@@ -1848,11 +1889,37 @@ mod tests {
         }
         // A version 8 file holds AAC-LC only and reads as it is; so does a
         // version 9 one, which has no sidechain or conditional node, and a
-        // version 10 one, which has no Opus track.
-        for version in [8, 9, 10] {
+        // version 10 one, which has no Opus track, and a version 11 one,
+        // which has no device output.
+        for version in [8, 9, 10, 11] {
             let older = edit(&state(), |v| v["version"] = version.into());
             assert_eq!(decode(&older).unwrap(), state());
         }
+    }
+
+    #[test]
+    fn a_device_output_is_kept() {
+        let mut state = state();
+        let document = &mut state.document;
+        document
+            .add_bus_command("Cable", BusKind::Output, ChannelLayout::Stereo)
+            .apply(document)
+            .unwrap();
+        document.routes.device_outputs = vec![DeviceOutput {
+            bus: document.buses.last().unwrap().id,
+            device: DeviceRef {
+                endpoint_id: "{0.0.0.00000000}.{cable}".into(),
+                name_hint: Some("Virtual cable".into()),
+                stable_id: None,
+            },
+        }];
+        let bytes = encode(&state).unwrap();
+        assert_eq!(decode(&bytes).unwrap(), state);
+
+        // No earlier build wrote what a bus plays on.
+        let older = edit(&state, |v| v["version"] = 11.into());
+        let read = decode(&older).unwrap();
+        assert_eq!(read.document.routes.device_outputs, []);
     }
 
     /// A routing file in version 1, written by hand from the version 1

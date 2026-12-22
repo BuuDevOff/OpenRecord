@@ -1,7 +1,9 @@
 //! The feedback guard on every plan the routing sends (ADR-0254,
-//! ADR-0113): what would feed back into the monitoring device, or into
-//! the device the monitor output plays on now, is muted on the Monitor
-//! bus before the engine runs the plan. A source counts on the device it
+//! ADR-0113): for each bus played on a device, the monitoring bus or a
+//! device output, what would feed back into the device the routing gives
+//! it, or into the one it plays on now, is muted on that bus before the
+//! engine runs the plan. So is what would come back through the device of
+//! another such bus (ADR-0323). A source counts on the device it
 //! names and on the one the engine records for it now: they differ while
 //! a switch fails and the engine keeps the former stream.
 
@@ -13,28 +15,31 @@ use tracing::{info, warn};
 use crate::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioEndpointId, AudioFlow, EndpointSelector, StreamMode,
 };
-use crate::ports::audio_engine::{AudioEnginePort, MixPlan, NodeKey, SourceKey, SourcePlan};
+use crate::ports::audio_engine::{
+    AudioEnginePort, MixPlan, MonitorOutputRequest, NodeKey, SourceKey, SourcePlan,
+};
 use crate::services::audio_plan::monitoring::{
-    feedback_risks_recording, guard_monitor_bus, monitoring_device, FeedbackRisk, MonitorOutput,
+    feedback_loops, feedback_risks_recording, guard_monitor_bus, output_requests, FeedbackRisk,
+    MonitorOutput,
 };
 use crate::services::audio_routing::PlanGuard;
 
-/// What the guard decided for one routing device, one playing device
-/// and one set of sources.
+/// What the guard found for one set of outputs and sources.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Verdict {
-    /// Mute the feeds of these sources into the Monitor bus.
-    Risks(Vec<FeedbackRisk>),
-    /// The devices could not be read: mute every feed into the Monitor
-    /// bus, since none can be shown to be safe.
+    /// The sources that record a device each bus plays on.
+    Risks(Vec<(BusId, Vec<FeedbackRisk>)>),
+    /// The devices could not be read: mute every feed into every bus
+    /// played on a device, since none can be shown to be safe.
     Blocked,
 }
 
 /// What a verdict was computed for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Key {
-    device: EndpointSelector,
-    playing: Option<AudioEndpointId>,
+    /// Each bus, the device the routing gives it (`None`: none any more)
+    /// and the one it plays on.
+    outputs: Vec<(BusId, Option<EndpointSelector>, Option<AudioEndpointId>)>,
     sources: Vec<(SourceKey, EndpointSelector, StreamMode)>,
     /// The endpoint the engine records for each of them.
     recording: Vec<(SourceKey, AudioEndpointId)>,
@@ -42,14 +47,26 @@ struct Key {
 
 impl Key {
     fn of(
-        device: EndpointSelector,
-        playing: Option<&MonitorOutput>,
+        requests: Vec<MonitorOutputRequest>,
+        playing: &[(BusId, MonitorOutput)],
         sources: &[SourcePlan],
         recording: Vec<(SourceKey, AudioEndpointId)>,
     ) -> Self {
+        let asked: Vec<BusId> = requests.iter().map(|request| request.bus).collect();
+        let left = playing.iter().filter(|(bus, _)| !asked.contains(bus));
         Self {
-            device,
-            playing: playing.map(|output| output.endpoint.id.clone()),
+            outputs: requests
+                .into_iter()
+                .map(|request| (request.bus, Some(request.device)))
+                // An output whose device was taken away plays on until its
+                // owner closes it.
+                .chain(left.map(|(bus, _)| (*bus, None)))
+                .map(|(bus, device)| {
+                    let playing = playing_on(playing, bus);
+                    let playing = playing.map(|output| output.endpoint.id.clone());
+                    (bus, device, playing)
+                })
+                .collect(),
             sources: sources
                 .iter()
                 .map(|source| (source.key, source.endpoint.clone(), source.mode))
@@ -59,21 +76,31 @@ impl Key {
     }
 }
 
+/// The device `bus` plays on, while its output is open.
+fn playing_on(playing: &[(BusId, MonitorOutput)], bus: BusId) -> Option<&MonitorOutput> {
+    playing
+        .iter()
+        .find(|(played, _)| *played == bus)
+        .map(|(_, output)| output)
+}
+
 #[derive(Debug, Default)]
 struct State {
-    /// The device the monitor output plays on, while it is open.
-    playing: Option<MonitorOutput>,
+    /// The device each bus plays on, while its output is open.
+    playing: Vec<(BusId, MonitorOutput)>,
     /// The last verdict, until the devices change.
     cached: Option<(Key, Verdict)>,
     /// Feeds muted on the last guarded plan, to log changes only.
     muted: usize,
 }
 
-/// Mutes on the Monitor bus what would feed back (see the module).
+/// Mutes what would feed back on the buses played on a device (see the
+/// module).
 ///
-/// The verdict is kept until the plan's sources, the devices the engine
-/// records for them, the monitoring device or the playing device change, or [`invalidate`](Self::invalidate)
-/// says the devices did: a fader drag does not list the devices again.
+/// What it read of the devices is kept until the plan's sources, the
+/// devices the engine records for them, the devices of the buses or those
+/// they play on change, or [`invalidate`](Self::invalidate) says the
+/// devices did: a fader drag does not list the devices again.
 pub struct MonitorGuard {
     backend: Arc<dyn AudioDeviceBackend>,
     engine: Arc<dyn AudioEnginePort>,
@@ -122,22 +149,26 @@ impl MonitorGuard {
             .collect()
     }
 
-    /// Whether the engine records other devices than when the last plan
-    /// was guarded: that plan is then guarded for the wrong ones.
+    /// Whether the last plan was guarded for other devices than those the
+    /// engine records or the buses play on now.
     pub(super) fn recording_changed(&self) -> bool {
-        self.lock().cached.as_ref().is_some_and(|(key, _)| {
+        self.lock().cached.as_ref().is_none_or(|(key, _)| {
             let planned = |source| key.sources.iter().any(|(planned, ..)| *planned == source);
             self.recording(planned) != key.recording
         })
     }
 
-    /// The device the monitor output plays on now (`None`: it is
-    /// closed). Plans are guarded for it as well as for the routing's
-    /// monitoring device, so a plan sent while the output still plays on
-    /// its former device cannot feed back into that one either.
-    pub fn set_playing(&self, output: Option<MonitorOutput>) {
+    /// The device `bus` plays on now (`None`: its output is closed).
+    /// Plans are guarded for it as well as for the device the routing
+    /// gives the bus, so a plan sent while the output still plays on its
+    /// former device cannot feed back into that one either.
+    pub fn set_playing(&self, bus: BusId, output: Option<MonitorOutput>) {
         let mut state = self.lock();
-        state.playing = output;
+        if output.is_none() && playing_on(&state.playing, bus).is_none() {
+            return;
+        }
+        state.playing.retain(|(played, _)| *played != bus);
+        state.playing.extend(output.map(|output| (bus, output)));
         state.cached = None;
     }
 
@@ -153,37 +184,49 @@ impl MonitorGuard {
         resolve(self.backend.as_ref(), selector)
     }
 
-    fn verdict(&self, key: &Key, playing: Option<&MonitorOutput>, plan: &MixPlan) -> Verdict {
-        let backend = self.backend.as_ref();
-        let mut risks: Vec<FeedbackRisk> = Vec::new();
-        match resolve(backend, &key.device) {
-            Ok(output) => {
-                match feedback_risks_recording(backend, &plan.sources, &key.recording, &output) {
-                    Ok(found) => risks.extend(found),
-                    Err(_) => return Verdict::Blocked,
-                }
+    fn verdict(&self, key: &Key, playing: &[(BusId, MonitorOutput)], plan: &MixPlan) -> Verdict {
+        let mut found = Vec::with_capacity(key.outputs.len());
+        for (bus, device, _) in &key.outputs {
+            match self.risks(key, device.as_ref(), playing_on(playing, *bus), plan) {
+                Some(risks) => found.push((*bus, risks)),
+                None => return Verdict::Blocked,
             }
-            // The monitoring device is not there: nothing plays on it.
+        }
+        Verdict::Risks(found)
+    }
+
+    /// The sources that record `device` or the one played on now; `None`
+    /// when the devices could not be read.
+    fn risks(
+        &self,
+        key: &Key,
+        device: Option<&EndpointSelector>,
+        playing: Option<&MonitorOutput>,
+        plan: &MixPlan,
+    ) -> Option<Vec<FeedbackRisk>> {
+        let backend = self.backend.as_ref();
+        let recording = |output: &MonitorOutput| {
+            feedback_risks_recording(backend, &plan.sources, &key.recording, output).ok()
+        };
+        let resolved = device.map(|device| resolve(backend, device));
+        let mut risks = match resolved.transpose() {
+            Ok(output) => output.map_or(Some(Vec::new()), |output| recording(&output))?,
+            // The device is not there: nothing plays on it.
             Err(
                 AudioDeviceError::NotFound
                 | AudioDeviceError::NoDefaultEndpoint(_)
                 | AudioDeviceError::WrongFlow { .. },
-            ) => {}
-            Err(_) => return Verdict::Blocked,
-        }
+            ) => Vec::new(),
+            Err(_) => return None,
+        };
         if let Some(playing) = playing {
-            match feedback_risks_recording(backend, &plan.sources, &key.recording, playing) {
-                Ok(found) => {
-                    for risk in found {
-                        if !risks.contains(&risk) {
-                            risks.push(risk);
-                        }
-                    }
+            for risk in recording(playing)? {
+                if !risks.contains(&risk) {
+                    risks.push(risk);
                 }
-                Err(_) => return Verdict::Blocked,
             }
         }
-        Verdict::Risks(risks)
+        Some(risks)
     }
 }
 
@@ -228,27 +271,35 @@ fn mute_every_feed(plan: &mut MixPlan, monitor: BusId) -> usize {
 
 impl PlanGuard for MonitorGuard {
     fn guard(&self, document: &RoutingDocument, plan: &mut MixPlan) {
-        let Some(bus) = document.monitoring_bus().map(|bus| bus.id) else {
-            return;
-        };
+        let requests = output_requests(document);
         let mut state = self.lock();
+        if requests.is_empty() && state.playing.is_empty() {
+            return;
+        }
         let key = Key::of(
-            monitoring_device(document),
-            state.playing.as_ref(),
+            requests,
+            &state.playing,
             &plan.sources,
             self.recording(|key| plan.sources.iter().any(|source| source.key == key)),
         );
+        let buses: Vec<BusId> = key.outputs.iter().map(|(bus, ..)| *bus).collect();
         let verdict = match &state.cached {
             Some((cached, verdict)) if *cached == key => verdict.clone(),
             _ => {
-                let verdict = self.verdict(&key, state.playing.as_ref(), plan);
+                let verdict = self.verdict(&key, &state.playing, plan);
                 state.cached = Some((key, verdict.clone()));
                 verdict
             }
         };
-        let muted = match &verdict {
-            Verdict::Risks(risks) => guard_monitor_bus(plan, bus, risks).len(),
-            Verdict::Blocked => mute_every_feed(plan, bus),
+        let muted: usize = match &verdict {
+            Verdict::Risks(risks) => {
+                let loops = feedback_loops(&plan.effective_graph(), risks);
+                loops
+                    .iter()
+                    .map(|(bus, risks)| guard_monitor_bus(plan, *bus, risks).len())
+                    .sum()
+            }
+            Verdict::Blocked => buses.iter().map(|bus| mute_every_feed(plan, *bus)).sum(),
         };
         if muted != state.muted {
             state.muted = muted;
@@ -256,10 +307,10 @@ impl PlanGuard for MonitorGuard {
             if verdict == Verdict::Blocked {
                 warn!(
                     muted,
-                    "the audio devices could not be read: the monitor hears nothing"
+                    "the audio devices could not be read: no bus plays on a device"
                 );
             } else {
-                info!(muted, "monitor feeds muted to prevent feedback");
+                info!(muted, "feeds muted to prevent feedback");
             }
         }
     }

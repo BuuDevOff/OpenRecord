@@ -3,24 +3,37 @@
 //! screen. Each entry is run from the pointer or the keyboard and its
 //! change checked in the routing's draft, undone in one step.
 
+use std::sync::Arc;
+
 use gpui::{px, Modifiers, MouseButton, MouseUpEvent, Pixels};
+use openrecord_application::ports::audio::AudioDeviceError;
+use openrecord_application::ports::audio_device_settings::{PlaybackDevice, PlaybackDevices};
 use openrecord_domain::audio_routing::defaults::TRACK_COLORS;
 use openrecord_domain::audio_routing::node_editor::geometry::point;
 use openrecord_domain::audio_routing::node_editor::{
     snap_point, Item, Scene, Selection, GROUP_COLOR,
 };
 use openrecord_domain::audio_routing::{
-    BusId, ChannelLayout, GroupId, NodeRef, Point, ProcessorKind, Rgb, RoutingCommand,
-    RoutingDocument,
+    BusId, BusKind, ChannelLayout, DeviceRef, GroupId, NodeRef, Point, ProcessorKind, Rgb,
+    RoutingCommand, RoutingDocument,
 };
 
 use super::menu::{entry_at, highlight_step, lines, Keys, Line, MenuTarget};
+use super::playback::Playback;
 use super::tests::{document, frames, open, reopen, Rig, EMPTY_SPOT};
 use super::PatchbayView;
+use crate::locale::Language;
+use crate::services::UiServices;
 
 /// The Aux bus of the rig's document.
 fn aux(rig: &Rig) -> BusId {
     rig.routing.draft().buses.last().expect("the aux").id
+}
+
+fn document_aux(rig: &Rig) -> NodeRef {
+    let draft = rig.routing.draft();
+    let aux = draft.buses.iter().find(|bus| bus.kind == BusKind::Aux);
+    NodeRef::Bus(aux.expect("the aux").id)
 }
 
 fn centre_of(rig: &Rig, node: NodeRef) -> Point {
@@ -117,6 +130,7 @@ fn the_menu_of_a_sidechain_input_chooses_what_it_keys() {
             &Selection::default(),
             target,
             false,
+            &Playback::default(),
             crate::locale::Language::English,
         );
         let from = all
@@ -157,6 +171,128 @@ fn the_menu_of_a_sidechain_input_chooses_what_it_keys() {
     assert_eq!(keyed(&rig), master_keyed);
     rig.key("secondary-z");
     assert_eq!(keyed(&rig), ProcessorKind::Sidechain { target: None });
+}
+
+/// Playback devices listed for the menu, and how often.
+#[derive(Default)]
+struct Speakers {
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl PlaybackDevices for Speakers {
+    fn playback_devices(&self) -> Result<Vec<PlaybackDevice>, AudioDeviceError> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let device = |id: &str, name: &str, is_default| PlaybackDevice {
+            endpoint_id: id.to_owned(),
+            name: name.to_owned(),
+            is_default,
+        };
+        Ok(vec![
+            device("speakers", "Speakers", true),
+            device("cable", "Virtual cable", false),
+        ])
+    }
+}
+
+/// The menu of a device output lists the playback devices when it opens,
+/// and plays the bus on the one chosen, in one undo step.
+#[gpui::test]
+fn the_menu_of_a_device_output_chooses_the_device_it_plays_on() {
+    use std::sync::atomic::Ordering;
+
+    let mut document = document();
+    let add = document.add_bus_command("Out", BusKind::Output, ChannelLayout::Stereo);
+    add.apply(&mut document).expect("a device output");
+    let bus = document.buses.last().expect("it").id;
+    let node = NodeRef::Bus(bus);
+    document.editor.positions.push((node, point(320.0, 320.0)));
+    let mut rig = open(document);
+    let speakers = Arc::new(Speakers::default());
+    let devices = Arc::clone(&speakers) as Arc<dyn PlaybackDevices>;
+    rig.cx.update(|_, cx| {
+        cx.set_global(UiServices {
+            playback_devices: devices,
+            ..UiServices::in_memory()
+        });
+    });
+    let device = |rig: &Rig| {
+        let draft = rig.routing.draft();
+        draft.device_output(bus).map(|d| d.endpoint_id.clone())
+    };
+    let devices_in = |rig: &Rig| -> Vec<(String, Option<String>, bool)> {
+        let names = ["No device", "Speakers", "Virtual cable"];
+        let mut shown = entries(rig);
+        shown.retain(|(label, ..)| names.contains(&label.as_str()));
+        shown
+    };
+    // Another bus has no such section, and lists nothing.
+    let aux = document_aux(&rig);
+    let at = centre_of(&rig, aux);
+    right_click_on(&mut rig, at);
+    assert_eq!(devices_in(&rig), []);
+    assert_eq!(speakers.asked.load(Ordering::SeqCst), 0);
+    rig.key("escape");
+
+    let at = centre_of(&rig, node);
+    right_click_on(&mut rig, at);
+    assert_eq!(speakers.asked.load(Ordering::SeqCst), 1);
+    let current = Some("Current".to_owned());
+    assert_eq!(
+        devices_in(&rig),
+        [
+            ("No device".to_owned(), current.clone(), true),
+            ("Speakers".to_owned(), None, true),
+            ("Virtual cable".to_owned(), None, true),
+        ]
+    );
+    choose(&mut rig, "Virtual cable");
+    assert_eq!(device(&rig).as_deref(), Some("cable"));
+    right_click_on(&mut rig, at);
+    assert_eq!(devices_in(&rig)[2].1, current);
+    choose(&mut rig, "No device");
+    assert_eq!(device(&rig), None);
+    rig.key("secondary-z");
+    assert_eq!(device(&rig).as_deref(), Some("cable"));
+    rig.key("secondary-z");
+    assert_eq!(device(&rig), None);
+}
+
+/// A device that is not there, a list being read and one that failed are
+/// said, in both languages, and cannot be chosen.
+#[test]
+fn the_menu_of_a_device_output_says_what_cannot_be_chosen() {
+    use super::playback::device_lines;
+
+    let mut document = document();
+    let add = document.add_bus_command("Out", BusKind::Output, ChannelLayout::Stereo);
+    add.apply(&mut document).expect("a device output");
+    let bus = document.buses.last().expect("it").id;
+    let gone = DeviceRef {
+        endpoint_id: "gone".to_owned(),
+        name_hint: Some("Old headphones".to_owned()),
+        stable_id: None,
+    };
+    let command = document.device_output_command(bus, Some(gone));
+    let command = command.expect("a device output").expect("a change");
+    command.apply(&mut document).expect("it plays there");
+    for (playback, english) in [
+        (Playback::Unread, "Reading the playback devices"),
+        (Playback::Failed("a reason".to_owned()), "a reason"),
+        (Playback::Read(Vec::new()), "Old headphones (not connected)"),
+    ] {
+        for language in [Language::English, Language::French] {
+            let all = device_lines(&document, NodeRef::Bus(bus), &playback, language);
+            let Some(Line::Entry(last)) = all.last() else {
+                panic!("an entry");
+            };
+            let reason = last.disabled.as_deref().expect("not to be chosen");
+            let said = format!("{} {reason}", last.label);
+            assert!(!said.contains('{'), "{said}");
+            if language == Language::English {
+                assert!(said.contains(english), "{said}");
+            }
+        }
+    }
 }
 
 #[gpui::test]
@@ -333,6 +469,7 @@ fn a_processor_cannot_be_muted_but_takes_a_colour() {
         &selection,
         MenuTarget::Node(processor),
         false,
+        &Playback::default(),
         crate::locale::Language::English,
     );
     let disabled: Vec<(&str, &str)> = menu
@@ -378,6 +515,7 @@ fn a_processor_cannot_be_muted_but_takes_a_colour() {
         &selection,
         MenuTarget::Node(master),
         false,
+        &Playback::default(),
         crate::locale::Language::English,
     );
     assert!(!menu
@@ -690,13 +828,21 @@ fn the_menus_speak_french_when_asked_to() {
     let mut selection = Selection::default();
     selection.set([Item::Node(master)], []);
     let labels = |target, language| -> Vec<String> {
-        lines(&document, &scene, &selection, target, false, language)
-            .into_iter()
-            .filter_map(|line| match line {
-                Line::Entry(e) => Some(e.label),
-                _ => None,
-            })
-            .collect()
+        lines(
+            &document,
+            &scene,
+            &selection,
+            target,
+            false,
+            &Playback::default(),
+            language,
+        )
+        .into_iter()
+        .filter_map(|line| match line {
+            Line::Entry(e) => Some(e.label),
+            _ => None,
+        })
+        .collect()
     };
     let english = labels(MenuTarget::Node(master), Language::English);
     let french = labels(MenuTarget::Node(master), Language::French);
@@ -720,6 +866,7 @@ fn the_menus_speak_french_when_asked_to() {
         &selection,
         MenuTarget::Background(Point { x: 0.0, y: 0.0 }),
         false,
+        &Playback::default(),
         Language::French,
     )
     .into_iter()

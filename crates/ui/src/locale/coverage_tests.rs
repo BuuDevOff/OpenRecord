@@ -389,6 +389,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "views/production/mixer/rows.rs",
+        "Output",
+        "the kind of a strip, read by tests and never drawn",
+    ),
+    (
+        "views/production/mixer/rows.rs",
         "Input",
         "the kind of a strip, read by tests and never drawn",
     ),

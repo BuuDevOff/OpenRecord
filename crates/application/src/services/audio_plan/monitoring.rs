@@ -105,16 +105,37 @@ pub fn validate_buffer_size(
 /// assumes).
 #[must_use]
 pub fn monitoring_device(document: &RoutingDocument) -> EndpointSelector {
-    document.routes.monitoring.device.as_ref().map_or(
+    let device = document.routes.monitoring.device.as_ref();
+    device.map_or(
         EndpointSelector::Default(AudioFlow::Render),
-        |device| {
-            EndpointSelector::Device(DeviceRef {
-                flow: AudioFlow::Render,
-                id: AudioEndpointId::new(device.endpoint_id.clone()),
-                name_hint: device.name_hint.clone(),
-            })
-        },
+        playback_selector,
     )
+}
+
+/// The playback device `device` remembers.
+fn playback_selector(device: &openrecord_domain::audio_routing::DeviceRef) -> EndpointSelector {
+    EndpointSelector::Device(DeviceRef {
+        flow: AudioFlow::Render,
+        id: AudioEndpointId::new(device.endpoint_id.clone()),
+        name_hint: device.name_hint.clone(),
+    })
+}
+
+/// Every bus the routing plays on a device: the monitoring bus
+/// ([`monitor_output_request`]) first, then each device output whose
+/// device was chosen (ADR-0323). The same rules hold for all: what would
+/// feed back is kept off the bus before its device opens.
+#[must_use]
+pub fn output_requests(document: &RoutingDocument) -> Vec<MonitorOutputRequest> {
+    let outputs = document.routes.device_outputs.iter();
+    monitor_output_request(document)
+        .into_iter()
+        .chain(
+            outputs.map(|output| {
+                MonitorOutputRequest::new(output.bus, playback_selector(&output.device))
+            }),
+        )
+        .collect()
 }
 
 /// The monitor output the routing asks for (ADR-0199): its monitoring
@@ -389,6 +410,64 @@ impl fmt::Display for MutedMonitorFeed {
         }
         Ok(())
     }
+}
+
+/// What to mute so that no bus played on a device hears itself, directly
+/// or through the other ones.
+///
+/// `risks` gives, for each bus, the sources that record the device it
+/// plays on ([`feedback_risks`]). A bus must not hear those of its own;
+/// and when one bus is recorded by a source the next one hears, and so on
+/// back to the first, that is the same loop through several devices
+/// (ADR-0323). For each bus: the sources to keep off it.
+#[must_use]
+pub fn feedback_loops(
+    graph: &GraphPlan,
+    risks: &[(BusId, Vec<FeedbackRisk>)],
+) -> Vec<(BusId, Vec<FeedbackRisk>)> {
+    // `next[a][b]`: what `b` hears of what `a` plays.
+    let next: Vec<Vec<Vec<FeedbackRisk>>> = risks
+        .iter()
+        .map(|(_, played)| {
+            risks
+                .iter()
+                .map(|(bus, _)| feedback_reaching(graph, *bus, played))
+                .collect()
+        })
+        .collect();
+    let mut leads: Vec<Vec<bool>> = next
+        .iter()
+        .map(|to| to.iter().map(|heard| !heard.is_empty()).collect())
+        .collect();
+    // Warshall's closure, over at most a handful of buses.
+    let buses = risks.len();
+    for through in 0..buses {
+        for from in 0..buses {
+            if leads[from][through] {
+                let further = leads[through].clone();
+                for (known, more) in leads[from].iter_mut().zip(further) {
+                    *known |= more;
+                }
+            }
+        }
+    }
+    let mut keep_off: Vec<(BusId, Vec<FeedbackRisk>)> = Vec::new();
+    for (at, (bus, own)) in risks.iter().enumerate() {
+        // Its own sources whether they reach it now or not: a mute lifted
+        // later must not open the loop.
+        let mut sources = own.clone();
+        for (from, heard) in next.iter().map(|to| &to[at]).enumerate() {
+            if from != at && leads[at][from] {
+                sources.extend(heard.iter().cloned());
+            }
+        }
+        sources.sort_by_key(|risk| risk.source);
+        sources.dedup_by_key(|risk| risk.source);
+        if !sources.is_empty() {
+            keep_off.push((*bus, sources));
+        }
+    }
+    keep_off
 }
 
 /// Sources whose input node feeds `node`, through any connection, muted

@@ -20,8 +20,12 @@
   `crates/storage/src/audio_routing/schema.rs`,
   `crates/ui/src/views/settings/audio_inputs.rs`,
   `crates/ui/src/views/settings/audio_channels.rs`,
-  `crates/ui/src/views/production/mixer/patchbay/menu.rs`.
-- **Supersedes / superseded by:** none
+  `crates/ui/src/views/production/mixer/patchbay/menu.rs`; for section 5,
+  `crates/domain/src/audio_routing/device_outputs.rs`,
+  `crates/application/src/services/monitor_output.rs`,
+  `crates/ui/src/views/production/mixer/patchbay/playback.rs`.
+- **Supersedes / superseded by:** section 5 replaces the physical and
+  virtual outputs that ADR-0200 modelled as node kinds and refused.
 
 ## Context
 
@@ -104,8 +108,35 @@ Channel splitters and mergers get no kind of their own in the document:
 the channel map nodes already take one side of a stereo signal, and two
 more templates now place a mono signal on one side.
 
+### 5. A bus played on a device of its own
+
+The specification's physical and virtual audio outputs are one thing to
+the system: a playback device. A virtual cable (VB-CABLE, for one) is
+listed beside the speakers. So there is one kind, `BusKind::Output`, a
+bus like any other, and `Routes::device_outputs` names the device each
+one plays on: four at most, each an engine tap and a device stream. The
+patchbay's node menu adds a **Device output**, and the menu of the node
+lists the playback devices when it opens and sets the one it plays on, as
+one undo step. A device output without a device plays nowhere: there is
+no default that would surprise by playing.
+
+The owner of the monitor output (ADR-0254) now owns all of them, with the
+same rules: a device is opened only while its bus hears an input, closed
+when it does not, and opened again when it comes back; one that fails
+leaves the others alone. The feedback guard covers each bus. It also
+finds the loop no single bus shows: when one output's device is recorded
+by a source another output plays, and so on back to the first, the feeds
+that close the circle are muted. Solo acts on Monitor buses only, and an
+input monitored only does not reach a device output.
+
+The routing format moves to version 12, which adds the bus kind and
+`device_outputs`.
+
 ## Options considered
 
+- **One node kind for a physical output and another for a virtual one.**
+  Rejected: the system does not tell them apart, and neither would the
+  code.
 - **An application by process id.** Rejected: it does not survive a
   restart of the application, let alone of the computer.
 - **Polling the processes of the system instead of the audio sessions**,
@@ -128,3 +159,6 @@ more templates now place a mono signal on one side.
   The tests use fake devices; the Windows part that runs without a device
   is the list of executables, the build check and the wait on a process.
 - The node menu's labels are English only, as before.
+- A device output adds the 20 ms its ring holds, as the monitor does, and
+  a device's drift is taken up by a skip or a gap (ADR-0199).
+- **Not verified:** no device output was opened on a real device.

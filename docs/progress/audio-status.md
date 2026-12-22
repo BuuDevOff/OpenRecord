@@ -60,7 +60,7 @@ made and name gaps that the table no longer has.
 | 6.1u robustness tests | Owner or hardware | real devices |
 | 6.1v benchmarks 1 to 16 tracks | Done | real devices and an idle machine not measured |
 | 6.1w documentation | Done in code | |
-| 6.1x real-time routing graph engine | Done in code | sidechain and conditional nodes are in the document and the patchbay (ADR-0323), and the app tells the engine when it records and streams; tap timestamps are not moved back by the common latency; no listening check |
+| 6.1x real-time routing graph engine | Done in code | sidechain and conditional nodes, device outputs (physical or virtual) are in the document and the interface (ADR-0323), and the app tells the engine when it records and streams; the sound of a plugin waits for a plugin protocol that carries samples (section 12); tap timestamps are not moved back by the common latency; no listening check |
 | 6.1y node editor | Lacks code (small), then an owner look | a look on screen; link tap (pre/post) and alignment controls; colour names in English only |
 | 6.1z Simple and Advanced modes | Done in code | sections 7 onwards of the owner's specification were never received |
 | 6.2a WASAPI enumeration and loopback | Done in code | |
@@ -330,7 +330,8 @@ made and name gaps that the table no longer has.
   that follows `Recording` or `Live` through
   `AudioEnginePort::set_condition`, without a new graph), and
   `NetworkInput`, `PhysicalOutput`, `VirtualOutput`, refused by
-  validation as "not available yet". The engine plans the latency
+  validation as "not available yet" ; ADR-0323 made the outputs a bus
+  played on a device. The engine plans the latency
   compensation before every graph it compiles and runs it as delay
   lines on connections and on the outputs (tracks and destination
   mixes, padded to the slowest for their taps only), kept across graph

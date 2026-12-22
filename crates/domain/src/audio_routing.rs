@@ -18,6 +18,8 @@
 //!   apart from the others;
 //! - [`monitoring`]: how each input is monitored, and the inputs that
 //!   must not be (ADR-0154);
+//! - [`device_outputs`]: buses played on a device of their own
+//!   (ADR-0323);
 //! - [`validate()`](validate::validate): the checks that make a document
 //!   safe to run (unique ids, existing references, an acyclic graph,
 //!   channel bounds, limits);
@@ -48,6 +50,7 @@
 
 pub mod commands;
 pub mod defaults;
+pub mod device_outputs;
 pub mod effect_params;
 pub mod effect_preset;
 pub mod effects;
@@ -86,8 +89,8 @@ pub use openrecord_media_core::ChannelLayout;
 pub use outputs::{separation_issues, Output, OutputMix};
 pub use preset::{AudioRoutingState, RoutingPreset};
 pub use routes::{
-    AudioCodecChoice, CustomMixEntry, DestinationMix, MixRef, Monitoring, RecordingTrack, Routes,
-    TrackEncoding,
+    AudioCodecChoice, CustomMixEntry, DestinationMix, DeviceOutput, MixRef, Monitoring,
+    RecordingTrack, Routes, TrackEncoding,
 };
 pub use sends::{AuxSend, SendError, SendSettings};
 pub use validate::{validate, RoutingIssue, ValidatedRouting};

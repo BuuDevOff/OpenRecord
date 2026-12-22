@@ -18,7 +18,7 @@
 use std::collections::BTreeSet;
 
 use openrecord_domain::audio_routing::{
-    InputId, NodeRef, RoutingDocument, TapPoint, ValidatedRouting,
+    BusId, InputId, NodeRef, RoutingDocument, TapPoint, ValidatedRouting,
 };
 
 use super::{build_plan, node_key};
@@ -33,6 +33,14 @@ pub fn heard_on_monitor(routing: &ValidatedRouting) -> Vec<NodeRef> {
     let Some(bus) = document.monitoring_bus().map(|b| b.id) else {
         return Vec::new();
     };
+    heard_on(routing, bus)
+}
+
+/// The nodes whose signal reaches `bus` in the plan of `routing`, in the
+/// document's order; the bus itself is not listed.
+#[must_use]
+pub fn heard_on(routing: &ValidatedRouting, bus: BusId) -> Vec<NodeRef> {
+    let document = routing.document();
     let target = NodeKey::Bus(bus);
     let plan = build_plan(routing);
     let Some(graph) = plan.graph else {

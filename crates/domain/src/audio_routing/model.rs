@@ -251,6 +251,11 @@ pub enum BusKind {
     Aux,
     /// A monitoring bus. Solo acts on monitoring buses only.
     Monitor,
+    /// A device output: a bus played on a playback device of its own,
+    /// physical or virtual, that
+    /// [`Routes::device_outputs`](super::routes::Routes::device_outputs)
+    /// names (ADR-0323).
+    Output,
 }
 
 /// A summing bus.

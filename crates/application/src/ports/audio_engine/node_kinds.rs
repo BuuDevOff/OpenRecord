@@ -1,32 +1,18 @@
 //! Routing node kinds beyond buses and gain stages (ADR-0200): channel
-//! splitters and mergers, sidechain inputs, conditional routing nodes,
-//! and the kinds modelled but not available yet (network inputs,
-//! physical and virtual outputs).
+//! splitters and mergers, sidechain inputs and conditional routing nodes.
+//! A bus played on a device needs no kind of its own: a device stream
+//! reads it (ADR-0323).
 //!
 //! The rules here are the part of [`GraphPlan::validate`] that concerns
 //! these kinds; a plan that breaks one never reaches the engine.
 
 use std::collections::{HashMap, HashSet};
 
-use super::{invalid, AudioEngineError, GraphPlan, NodeKey, NodeKind, NodePlan};
+use super::{invalid, AudioEngineError, GraphPlan, NodeKey, NodeKind};
 
 /// What a [`NodeKind::Conditional`] node follows: the routing document's
 /// own conditions.
 pub use openrecord_domain::audio_routing::RoutingCondition;
-
-/// Refuse the kinds that are modelled but not available yet.
-pub(super) fn check_available(node: &NodePlan) -> Result<(), AudioEngineError> {
-    let what = match node.kind {
-        NodeKind::NetworkInput => "network input",
-        NodeKind::PhysicalOutput => "physical output",
-        NodeKind::VirtualOutput => "virtual output",
-        _ => return Ok(()),
-    };
-    Err(invalid(format!(
-        "node {}: {what} nodes are not available yet",
-        node.key
-    )))
-}
 
 impl GraphPlan {
     /// Each sidechain input and the node it keys, in node order. The

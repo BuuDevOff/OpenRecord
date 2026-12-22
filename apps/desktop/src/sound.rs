@@ -12,7 +12,9 @@
 //!   the shared encoder hub (ADR-0022), or why the recording has no
 //!   sound ([`NoSound`]): the recording then starts without audio.
 //! - The Monitor bus plays on its monitoring device only while the user
-//!   monitors an input, through [`MonitorOutputs`] (ADR-0254): every
+//!   monitors an input, and each device output on the device chosen for
+//!   it while it hears one, through [`MonitorOutputs`] (ADR-0254,
+//!   ADR-0323): every
 //!   plan the routing sends is guarded against feedback first, and the
 //!   output follows the monitoring device and the default device.
 //! - Settings > Audio reads each input's device and sets its buffer size
@@ -56,6 +58,7 @@ use openrecord_application::services::program_output::ProgramAudio;
 use openrecord_application::services::recording_audio::{AudioRecordingPlan, RecordingAudio};
 use openrecord_audio::device_settings::EngineDeviceSettings;
 use openrecord_audio::{AudioEngine, AudioEngineConfig};
+use openrecord_domain::audio_routing::limits::MAX_DEVICE_OUTPUTS;
 use openrecord_domain::audio_routing::{
     default_document, validate, AudioCodecChoice, ValidatedRouting,
 };
@@ -266,9 +269,9 @@ pub fn kept_buffer_sizes() -> Arc<dyn BufferSizeStore> {
 /// The taps the engine needs for `per_pipeline` on every canvas a set
 /// may run at once, each on a pipeline of its own (ADR-0276), on every
 /// stream with an encode of its own (ADR-0321), and one for the monitor
-/// output. A closed tap costs an empty slot.
+/// output and each device output (ADR-0323). A closed tap costs an empty slot.
 fn engine_taps(per_pipeline: usize) -> usize {
-    per_pipeline * (MAX_CANVASES + MAX_STREAMS_BESIDE) + 1
+    per_pipeline * (MAX_CANVASES + MAX_STREAMS_BESIDE) + 1 + MAX_DEVICE_OUTPUTS
 }
 
 /// Encode every streamed mix of `audio`, in AAC or in Opus for WHIP

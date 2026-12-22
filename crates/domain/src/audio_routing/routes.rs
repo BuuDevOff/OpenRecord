@@ -100,6 +100,17 @@ pub struct Monitoring {
     pub device: Option<DeviceRef>,
 }
 
+/// A bus played on a playback device of its own (ADR-0323): speakers, an
+/// interface, or a virtual cable another program listens to. The system
+/// shows them all as playback devices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceOutput {
+    /// The bus. Must be a device output bus.
+    pub bus: BusId,
+    /// The playback device.
+    pub device: DeviceRef,
+}
+
 /// Routes of a document.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Routes {
@@ -114,6 +125,9 @@ pub struct Routes {
     pub vod: Option<AudioTrackId>,
     /// Monitoring.
     pub monitoring: Monitoring,
+    /// The device each device output bus plays on, at most one entry per
+    /// bus. A device output without one plays nowhere.
+    pub device_outputs: Vec<DeviceOutput>,
     /// One mix per destination, at most one entry per destination.
     /// Destinations without an entry receive [`Self::streaming`].
     pub destination_mixes: Vec<(DestinationId, DestinationMix)>,

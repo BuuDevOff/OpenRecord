@@ -90,11 +90,16 @@ In Advanced mode the mixer also has a **Patchbay** tab beside
 them, make links pre- or post-fader, mute or remove links, reset a
 link's gain to 0 dB, and **Fit to view**.
 
-Two kinds of node do more than pass sound:
+Three kinds of node do more than pass sound:
 
 - **Sidechain input**: what you connect to it lowers another strip. Add a
   compressor to that strip, then choose the strip from the sidechain
   input's context menu: your voice then ducks the music.
+- **Device output**: what you connect to it plays on a device of its own,
+  beside the monitor: a second headset, an audio interface, or a virtual
+  cable another program listens to. Choose the device under **Plays on**
+  in its context menu. Up to four can play. A sound the device itself
+  gives back, such as what it plays, is kept off it.
 - **While recording**, **Except while recording**, **While live** and
   **Except while live** let their input through only then.
 

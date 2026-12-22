@@ -447,6 +447,7 @@ fn remove_node(document: &mut RoutingDocument, node: NodeRef) {
         if routes.monitoring.bus == Some(bus) {
             routes.monitoring.bus = None;
         }
+        routes.device_outputs.retain(|output| output.bus != bus);
     }
     routes.destination_mixes.retain_mut(|(_, mix)| match mix {
         DestinationMix::Follow(followed) => !refers_to(*followed, node),

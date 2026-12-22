@@ -2270,6 +2270,12 @@ keys! {
     PatchKeyNothing = "audio.patchbay.key_nothing",
     /// No node has a compressor to key.
     PatchKeyNoCompressor = "audio.patchbay.key_no_compressor",
+    /// The device a device output plays on.
+    PatchPlaysOn = "audio.patchbay.plays_on",
+    /// A device output that plays nowhere.
+    PatchPlaysNowhere = "audio.patchbay.plays_nowhere",
+    /// Where the playback devices go while they cannot be shown.
+    PatchPlaysDevices = "audio.patchbay.plays_devices",
     PatchCurrent = "audio.patchbay.current",
     PatchAddNode = "audio.patchbay.add_node",
     PatchPaste = "audio.patchbay.paste",

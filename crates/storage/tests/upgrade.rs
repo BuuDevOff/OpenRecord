@@ -73,16 +73,17 @@ const PREFERENCES: &[Fixture] = fixtures!("preferences":
 
 const AUDIO_ROUTING: &[Fixture] = fixtures!("audio-routing":
     "v1.json", "v2.json", "v3.json", "v3-effect-presets.json", "v4.json", "v5.json", "v6.json", "v7.json", "v8.json",
-    "v9.json", "v10.json",
+    "v9.json", "v10.json", "v11.json",
 );
 
 const ROUTING_PRESETS: &[Fixture] = fixtures!("audio-routing-preset":
     "v1.json", "v2.json", "v3.json", "v4.json", "v5.json", "v6.json", "v7.json", "v8.json",
-    "v9.json", "v10.json",
+    "v9.json", "v10.json", "v11.json",
 );
 
 const EFFECT_PRESETS: &[Fixture] = fixtures!("effect-preset":
     "v3.json", "v4.json", "v5.json", "v6.json", "v7.json", "v8.json", "v9.json", "v10.json",
+    "v11.json",
 );
 
 const SCENES: &[Fixture] = fixtures!("scenes":

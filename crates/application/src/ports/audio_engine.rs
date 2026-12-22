@@ -352,15 +352,6 @@ pub enum NodeKind {
         /// The value of the condition for which the signal passes.
         pass_when: bool,
     },
-    /// Audio received from the network. Modelled, not available yet:
-    /// [`GraphPlan::validate`] refuses it.
-    NetworkInput,
-    /// A physical output device. Modelled, not available yet:
-    /// [`GraphPlan::validate`] refuses it.
-    PhysicalOutput,
-    /// A virtual output device. Modelled, not available yet:
-    /// [`GraphPlan::validate`] refuses it.
-    VirtualOutput,
 }
 
 /// One node of a [`GraphPlan`].
@@ -714,7 +705,6 @@ impl GraphPlan {
 
     fn check_node(node: &NodePlan) -> Result<(), AudioEngineError> {
         let key = node.key;
-        node_kinds::check_available(node)?;
         let matches = matches!(
             (key, &node.kind),
             (NodeKey::Input(_), NodeKind::Input)

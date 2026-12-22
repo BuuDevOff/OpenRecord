@@ -11,14 +11,13 @@
 //!
 //! Channel splitters and mergers move channels bit for bit, a sidechain
 //! input keys the compressor of the node it targets, and a conditional
-//! node follows a condition without a new graph. Network inputs and
-//! device outputs are refused as not available yet.
+//! node follows a condition without a new graph.
 
 mod support;
 
 use openrecord_application::ports::audio_engine::{
-    AudioEngineError, AudioEnginePort, ConnectionPlan, GraphPlan, MixPlan, NodeKey, NodeKind,
-    NodePlan, RoutingCondition, SourceKey, SourcePlan,
+    AudioEnginePort, ConnectionPlan, GraphPlan, MixPlan, NodeKey, NodeKind, NodePlan,
+    RoutingCondition, SourceKey, SourcePlan,
 };
 use openrecord_audio::effects::chain::{ChainSpec, EffectConfig};
 use openrecord_audio::effects::compressor::{CompressorParams, Detector};
@@ -506,29 +505,4 @@ fn a_conditional_node_follows_its_condition_without_a_new_graph() {
         .iter()
         .zip(&open[0][0])
         .all(|(a, b)| a.to_bits() == b.to_bits()));
-}
-
-#[test]
-fn network_inputs_and_device_outputs_are_refused_and_the_mix_plays_on() {
-    let mut rig = rig(&TONES, &parallel(), false);
-    for kind in [
-        NodeKind::NetworkInput,
-        NodeKind::PhysicalOutput,
-        NodeKind::VirtualOutput,
-    ] {
-        let mut graph = parallel();
-        graph.nodes.push(stereo(processor(9), kind));
-        let refused = rig.engine.apply(MixPlan {
-            sources: sources(),
-            graph: Some(graph),
-            effects: None,
-        });
-        let Err(AudioEngineError::InvalidPlan(message)) = refused else {
-            panic!("expected a refusal, got {refused:?}");
-        };
-        assert!(message.contains("not available yet"), "{message}");
-    }
-    let out = record(&mut rig, &[input(A), master()], 2);
-    let error = error_at(&out[1][0], &out[0][0], 0, 2.0);
-    assert!(error < 1e-6, "the running graph still sums both paths");
 }

@@ -20,8 +20,8 @@ use super::effects::EffectError;
 use super::ids::{BusId, ConnectionId, InputId};
 use super::limits::{
     is_valid_gain, is_valid_name, is_valid_pan, MAX_CONNECTIONS, MAX_DESTINATION_MIXES,
-    MAX_EFFECT_CHAINS, MAX_GAIN, MAX_GROUPS, MAX_INPUTS, MAX_METADATA, MAX_METADATA_VALUE_CHARS,
-    MAX_NODES, MAX_SYNC_OFFSET_MS, MAX_TRACKS,
+    MAX_DEVICE_OUTPUTS, MAX_EFFECT_CHAINS, MAX_GAIN, MAX_GROUPS, MAX_INPUTS, MAX_METADATA,
+    MAX_METADATA_VALUE_CHARS, MAX_NODES, MAX_SYNC_OFFSET_MS, MAX_TRACKS,
 };
 use super::model::{
     BusKind, ChannelRoute, EditorLayout, NodeRef, ProcessorKind, RoutingDocument, Strip, TapPoint,
@@ -142,6 +142,9 @@ pub enum RoutingIssue {
     /// The monitoring route names a bus that is not a monitoring bus.
     #[error("{0} is not a monitoring bus")]
     NotAMonitorBus(BusId),
+    /// A device output names a bus of another kind.
+    #[error("{0} is not a device output")]
+    NotADeviceOutput(BusId),
     /// More than one Master bus.
     #[error("there is more than one Master bus")]
     MoreThanOneMaster,
@@ -315,6 +318,12 @@ fn check_limits(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
         "destination mixes",
         document.routes.destination_mixes.len(),
         MAX_DESTINATION_MIXES,
+    );
+    too_many(
+        issues,
+        "device outputs",
+        document.routes.device_outputs.len(),
+        MAX_DEVICE_OUTPUTS,
     );
     too_many(issues, "groups", document.editor.groups.len(), MAX_GROUPS);
 }
@@ -686,6 +695,25 @@ fn check_routes(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
                 issues.push(RoutingIssue::NotAMonitorBus(bus));
             }
             Some(_) => {}
+        }
+    }
+    let mut played = BTreeSet::new();
+    for output in &routes.device_outputs {
+        match document.bus(output.bus) {
+            None => issues.push(RoutingIssue::UnknownBus {
+                route: "device output",
+                bus: output.bus,
+            }),
+            Some(found) if found.kind != BusKind::Output => {
+                issues.push(RoutingIssue::NotADeviceOutput(output.bus));
+            }
+            Some(_) => {}
+        }
+        if !played.insert(output.bus) {
+            issues.push(RoutingIssue::InvalidValue {
+                subject: output.bus.to_string(),
+                reason: "it is played on two devices",
+            });
         }
     }
     let mut destinations = BTreeSet::new();

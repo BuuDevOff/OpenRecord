@@ -300,7 +300,7 @@ pub(super) fn stream_mixes(document: &RoutingDocument) -> Vec<(MixRef, String)> 
     let buses = document
         .buses
         .iter()
-        .filter(|bus| bus.kind != BusKind::Monitor)
+        .filter(|bus| !matches!(bus.kind, BusKind::Monitor | BusKind::Output))
         .map(|bus| (MixRef::Bus(bus.id), bus.name.clone()));
     let tracks = document
         .tracks

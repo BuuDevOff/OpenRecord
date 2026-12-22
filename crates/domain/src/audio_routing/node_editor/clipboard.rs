@@ -157,7 +157,8 @@ impl Fragment {
     /// becomes a submix when the document already has its Master; tracks
     /// are added unrecorded, so a paste never changes what is recorded. A
     /// monitoring bus becomes the one the user hears when there is none,
-    /// as after a cut.
+    /// as after a cut. A device output plays nowhere until its device is
+    /// chosen: two copies on one device would double the sound.
     // One loop per kind of thing pasted reads better than helpers split
     // by size.
     #[allow(clippy::too_many_lines)]
