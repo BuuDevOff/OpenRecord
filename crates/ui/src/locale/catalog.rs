@@ -1038,6 +1038,46 @@ keys! {
     IndicatorDiskAmple = "production.indicator.disk_ample",
     IndicatorDiskLow = "production.indicator.disk_low",
     IndicatorDiskCritical = "production.indicator.disk_critical",
+    /// The Performance panel's render section title (ADR-0240).
+    StatsRender = "production.stats.render",
+    /// Its dropped frames section title.
+    StatsDropped = "production.stats.dropped",
+    /// Its audio and upload section title.
+    StatsAudioUpload = "production.stats.audio_upload",
+    /// The title over each live channel's upload.
+    StatsUploadByChannel = "production.stats.upload_by_channel",
+    /// The program canvas's time per frame.
+    StatsFrameTime = "production.stats.frame_time",
+    /// From a frame's capture to the composed output.
+    StatsCaptureToOutput = "production.stats.capture_to_output",
+    /// From a frame's capture to the preview on screen.
+    StatsCaptureToPreview = "production.stats.capture_to_preview",
+    /// The encode latency.
+    StatsEncode = "production.stats.encode",
+    /// Frames lost at capture.
+    StatsLostCapture = "production.stats.lost_capture",
+    /// Frames lost by the canvas.
+    StatsLostCanvas = "production.stats.lost_canvas",
+    /// Frames skipped while the encoder was busy.
+    StatsLostEncoder = "production.stats.lost_encoder",
+    /// Frames the destinations dropped.
+    StatsLostNetwork = "production.stats.lost_network",
+    /// Audio blocks filled with silence for want of data.
+    StatsAudioUnderruns = "production.stats.audio_underruns",
+    /// The upload to every destination together.
+    StatsUpload = "production.stats.upload",
+    /// p50, p95 and p99 of a latency, in milliseconds.
+    StatsQuantiles = "production.stats.quantiles",
+    /// A bitrate below 1 Mbit/s.
+    StatsKilobits = "production.stats.kilobits",
+    /// A bitrate from 1 Mbit/s.
+    StatsMegabits = "production.stats.megabits",
+    /// The dropped frames pill when none was lost.
+    StatsNoneLost = "production.stats.none_lost",
+    /// The dropped frames pill for one frame.
+    StatsLostOne = "production.stats.lost_one",
+    /// The dropped frames pill for more frames.
+    StatsLostMany = "production.stats.lost_many",
     // Production: the scenes rail (ADR-0207).
     CollectionBusy = "production.scenes.collection_busy",
     CollectionNameTaken = "production.scenes.collection_name_taken",
