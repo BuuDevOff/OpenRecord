@@ -7,19 +7,20 @@
 //! [`GlobalHotkeys`] port, on its current keys, and its presses reach the
 //! Production view as [`BackgroundPress`] events. When the keys cannot
 //! work in the background, or another program holds them, the page says
-//! so in words and the shortcut keeps working in the window.
+//! so in words.
 //!
 //! One registration holds every shortcut switched on (the port takes one
 //! at a time). A change of a switch or of the keys drops it and registers
-//! the new set on the background executor; a result that a newer change
-//! overtook is dropped. Presses are read from the registration's queue on
+//! the new set on the background executor, under a lock that makes
+//! changes in a row take their turns; a change that a newer one overtook
+//! registers nothing. Presses are read from the registration's queue on
 //! a timer while it is alive.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use gpui::{Action, App, AppContext, Context, Entity, EventEmitter, Global, Task};
+use gpui::{Action, App, AppContext, Context, Entity, EventEmitter, Global};
 use openrecord_application::ports::global_hotkeys::{
     Chord, ChordKey, GlobalHotkeys, HotkeyBinding, HotkeyError, HotkeyId, HotkeyRegistration,
     HotkeyState, Modifiers,
@@ -65,9 +66,7 @@ pub fn attach(cx: &mut Context<'_, ProductionView>) {
 /// Run the action `id`, pressed in the background.
 fn run(view: &mut ProductionView, id: &str, cx: &mut Context<'_, ProductionView>) {
     if id == ToggleRecord::name_for_type() {
-        if let Some(action) = view.record.shortcut_action() {
-            view.run_record(action, cx);
-        }
+        toggle_record(view, cx);
     } else if id == ToggleStudioMode::name_for_type() {
         view.studio.update(cx, StudioBar::toggle_mode);
     } else if id == StudioTransition::name_for_type() {
@@ -77,6 +76,28 @@ fn run(view: &mut ProductionView, id: &str, cx: &mut Context<'_, ProductionView>
     } else if id == StudioCanvas::name_for_type() {
         view.studio.update(cx, StudioBar::cycle_target);
     }
+}
+
+/// Start or stop recording from the recorder's status read now: the
+/// window behind others may not have read it for a while.
+fn toggle_record(view: &ProductionView, cx: &mut Context<'_, ProductionView>) {
+    let recorder = Arc::clone(&cx.global::<UiServices>().recorder);
+    let actions = view.record.actions;
+    cx.spawn(async move |this, cx| {
+        let status = cx
+            .background_executor()
+            .spawn(async move { recorder.status() })
+            .await;
+        let _ = this.update(cx, |view, cx| {
+            if view.record.apply_refresh(actions, status) {
+                view.request_redraw(cx);
+            }
+            if let Some(action) = view.record.shortcut_action() {
+                view.run_record(action, cx);
+            }
+        });
+    })
+    .detach();
 }
 
 /// Why keys cannot work in the background.
@@ -161,13 +182,18 @@ impl Standing {
                 "{keys} cannot work in the background, so {front}. A letter, a digit or F1 to F24 held with Ctrl or Alt can."
             ),
             Self::Unfit(Unfit::WindowsKey) => {
-                format!("{keys} holds the Windows key, which the system keeps, so {front}.")
+                let key = if cfg!(target_os = "macos") {
+                    "Command"
+                } else {
+                    "Windows"
+                };
+                format!("{keys} holds the {key} key, which the system keeps, so {front}.")
             }
             Self::Unfit(Unfit::F12) => {
                 format!("Windows keeps F12 for its debugger, so {front}. Choose other keys.")
             }
             Self::Taken => format!(
-                "Another program uses {keys}, so {front}. Choose other keys, or close that program."
+                "Another program uses {keys}, so Open Record does not get these keys, in front or behind, while that program runs. Choose other keys, or close that program."
             ),
             Self::Refused => format!("The system refused {keys}, so {front}."),
             Self::Failed(error) => format!("{error} It works only while Open Record is in front."),
@@ -191,8 +217,9 @@ pub struct BackgroundShortcuts {
     /// What was asked of the system last: the action of each identifier,
     /// with its chord.
     asked: Vec<(&'static str, Chord)>,
-    /// The registration, while one is alive.
-    live: Option<Live>,
+    /// The registration, shared with the background executor, which
+    /// replaces it one change at a time.
+    held: Arc<Mutex<Held>>,
     /// Counts the registrations asked for; a result for an older one is
     /// dropped.
     generation: u64,
@@ -202,11 +229,24 @@ pub struct BackgroundShortcuts {
     save_error: Option<String>,
 }
 
-/// A live registration and the timer that reads its presses.
-struct Live {
-    registration: HotkeyRegistration,
-    /// Reads the presses while a shortcut is active; dropped with it.
-    _presses: Option<Task<()>>,
+/// The registration alive, if any, and the change that asked for it.
+/// The background executor holds the lock while it drops the old one
+/// and registers the new one, so the port never sees two at once and
+/// changes made in a row take their turns.
+#[derive(Default)]
+struct Held {
+    generation: u64,
+    registration: Option<HotkeyRegistration>,
+}
+
+/// What became of a change's registration.
+enum Outcome {
+    /// A newer change came first; this one asked nothing.
+    Overtaken,
+    /// Registered: what became of each chord.
+    Registered(Vec<(HotkeyId, HotkeyState)>),
+    /// Nothing could be registered.
+    Failed(HotkeyError),
 }
 
 impl EventEmitter<BackgroundPress> for BackgroundShortcuts {}
@@ -245,7 +285,7 @@ impl BackgroundShortcuts {
                 on: BTreeSet::new(),
                 standing: HashMap::new(),
                 asked: Vec::new(),
-                live: None,
+                held: Arc::default(),
                 generation: 0,
                 saving: false,
                 save_error: None,
@@ -362,19 +402,8 @@ impl BackgroundShortcuts {
         self.standing = standing;
         self.generation += 1;
         let generation = self.generation;
-        // The timer goes with it; the registration is dropped off the UI
-        // thread, as its release joins the adapter's thread.
-        let old = self.live.take().map(|live| live.registration);
         self.asked.clone_from(&asked);
         cx.notify();
-        if asked.is_empty() {
-            if let Some(old) = old {
-                cx.background_executor()
-                    .spawn(async move { drop(old) })
-                    .detach();
-            }
-            return;
-        }
         let bindings: Vec<HotkeyBinding> = asked
             .iter()
             .enumerate()
@@ -387,40 +416,28 @@ impl BackgroundShortcuts {
             })
             .collect();
         let hotkeys = Arc::clone(&self.hotkeys);
+        let held = Arc::clone(&self.held);
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let outcome = cx
                 .background_executor()
-                .spawn(async move {
-                    // The port takes one registration at a time: the old one
-                    // goes first.
-                    drop(old);
-                    hotkeys.register(&bindings)
-                })
+                .spawn(async move { replace(&held, generation, &*hotkeys, &bindings) })
                 .await;
-            let _ = this.update(cx, |this, cx| this.registered(generation, result, cx));
+            let _ = this.update(cx, |this, cx| this.registered(generation, outcome, cx));
         })
         .detach();
     }
 
     /// What became of the registration numbered `generation`.
-    fn registered(
-        &mut self,
-        generation: u64,
-        result: Result<HotkeyRegistration, HotkeyError>,
-        cx: &mut Context<'_, Self>,
-    ) {
+    fn registered(&mut self, generation: u64, outcome: Outcome, cx: &mut Context<'_, Self>) {
         if generation != self.generation {
-            // A newer change asked for another set; this one goes.
-            if let Ok(stale) = result {
-                cx.background_executor()
-                    .spawn(async move { drop(stale) })
-                    .detach();
-            }
+            // A newer change asked for another set; its own result says
+            // where things stand.
             return;
         }
-        let registration = match result {
-            Ok(registration) => registration,
-            Err(error) => {
+        let states = match outcome {
+            Outcome::Overtaken => return,
+            Outcome::Registered(states) => states,
+            Outcome::Failed(error) => {
                 for (id, _) in &self.asked {
                     self.standing.insert(id, Standing::Failed(error));
                 }
@@ -430,7 +447,7 @@ impl BackgroundShortcuts {
                 return;
             }
         };
-        for (hotkey, state) in &registration.states {
+        for (hotkey, state) in &states {
             let Some((id, _)) = self.asked.get(usize::from(hotkey.0)) else {
                 continue;
             };
@@ -445,34 +462,77 @@ impl BackgroundShortcuts {
             .standing
             .values()
             .any(|standing| *standing == Standing::Active);
-        let presses = any_active.then(|| {
+        if any_active {
+            // Reads the presses until a newer change replaces the
+            // registration.
             cx.spawn(async move |this, cx| loop {
                 cx.background_executor().timer(POLL).await;
-                if this.update(cx, Self::read_presses).is_err() {
+                let reading = this.update(cx, |this, cx| this.read_presses(generation, cx));
+                if !matches!(reading, Ok(true)) {
                     break;
                 }
             })
-        });
-        self.live = Some(Live {
-            registration,
-            _presses: presses,
-        });
+            .detach();
+        }
         cx.notify();
     }
 
     /// Hand every press queued since the last read to the Production view.
-    fn read_presses(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(live) = &self.live else {
-            return;
+    /// While the background executor replaces the registration, the
+    /// presses wait for the next read. `false` once the registration of
+    /// change `generation` is replaced: nothing more to read.
+    fn read_presses(&mut self, generation: u64, cx: &mut Context<'_, Self>) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        let Ok(held) = self.held.try_lock() else {
+            return true;
         };
-        let pressed: Vec<&'static str> = live
+        let Some(registration) = held
             .registration
+            .as_ref()
+            .filter(|_| held.generation == generation)
+        else {
+            return true;
+        };
+        let pressed: Vec<&'static str> = registration
             .pressed
             .try_iter()
             .filter_map(|hotkey| self.asked.get(usize::from(hotkey.0)).map(|(id, _)| *id))
             .collect();
+        drop(held);
         for id in pressed {
             cx.emit(BackgroundPress(id));
         }
+        true
+    }
+}
+
+/// On the background executor: drop the registration held, then
+/// register `bindings` for the change numbered `generation`, unless a
+/// newer change came first. Nothing is registered for no binding.
+fn replace(
+    held: &Mutex<Held>,
+    generation: u64,
+    hotkeys: &dyn GlobalHotkeys,
+    bindings: &[HotkeyBinding],
+) -> Outcome {
+    let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+    if held.generation > generation {
+        return Outcome::Overtaken;
+    }
+    held.generation = generation;
+    // The port takes one registration at a time: the old one goes first.
+    held.registration = None;
+    if bindings.is_empty() {
+        return Outcome::Registered(Vec::new());
+    }
+    match hotkeys.register(bindings) {
+        Ok(registration) => {
+            let states = registration.states.clone();
+            held.registration = Some(registration);
+            Outcome::Registered(states)
+        }
+        Err(error) => Outcome::Failed(error),
     }
 }

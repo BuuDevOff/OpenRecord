@@ -40,6 +40,15 @@ fn frames(cx: &mut VisualTestContext, count: u32) {
     }
 }
 
+/// Let the clock run without drawing a frame, as for a window behind
+/// others.
+fn undrawn(cx: &mut VisualTestContext, count: u32) {
+    for _ in 0..count {
+        cx.executor().advance_clock(FRAME);
+        cx.run_until_parked();
+    }
+}
+
 fn record_id() -> &'static str {
     ToggleRecord::name_for_type()
 }
@@ -202,7 +211,11 @@ fn every_standing_but_working_is_said_in_words() {
         "{taken}"
     );
     assert!(
-        taken.contains("only while Open Record is in front"),
+        taken.contains("does not get these keys, in front or behind"),
+        "{taken}"
+    );
+    assert!(
+        !taken.contains("only while Open Record is in front"),
         "{taken}"
     );
     for standing in [
@@ -265,6 +278,46 @@ fn a_shortcut_switched_on_is_saved_registered_and_runs_from_the_background() {
         .expect("readable")
         .is_empty());
     assert_eq!(opened.standing(record_id()), None);
+}
+
+#[test]
+fn a_background_press_acts_on_the_recorder_as_it_is_now_without_a_frame() {
+    let mut opened = open();
+    opened.switch(record_id(), true);
+    // Recording starts without the window drawing again: the view has
+    // not read it.
+    opened
+        .recorder
+        .start()
+        .expect("the counting recorder starts");
+    assert!(opened.hotkeys.press(HotkeyId(0)));
+    undrawn(&mut opened.cx, 6);
+    assert_eq!(opened.recorder.stops.load(Ordering::SeqCst), 1, "stopped");
+    assert_eq!(opened.starts(), 1, "not started a second time");
+    assert!(opened.hotkeys.press(HotkeyId(0)));
+    undrawn(&mut opened.cx, 6);
+    assert_eq!(opened.starts(), 2, "started again, still undrawn");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn two_changes_of_keys_in_a_row_leave_the_last_keys_registered() {
+    let mut opened = open();
+    opened.switch(record_id(), true);
+    let mut first = HotkeyOverrides::new();
+    assert!(first.set(record_id(), "ctrl-alt-r"));
+    let mut second = HotkeyOverrides::new();
+    assert!(second.set(record_id(), "ctrl-alt-t"));
+    // Each change is seen before the registration of the first returns.
+    opened.cx.update(|_, cx| set_shortcuts(cx, &first));
+    opened.cx.update(|_, cx| set_shortcuts(cx, &second));
+    assert_eq!(opened.standing(record_id()), Some(Standing::Waiting));
+    frames(&mut opened.cx, 3);
+    assert_eq!(opened.standing(record_id()), Some(Standing::Active));
+    assert!(opened.hotkeys.is_registered());
+    assert!(opened.hotkeys.press(HotkeyId(0)));
+    frames(&mut opened.cx, 4);
+    assert_eq!(opened.starts(), 1, "the last keys work");
 }
 
 #[cfg(not(target_os = "macos"))]

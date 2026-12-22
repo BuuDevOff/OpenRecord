@@ -89,20 +89,26 @@ may be opened; a test never registers a real hotkey.
    entity per app, turns the keys of each shortcut switched on into a
    `Chord` (a letter, a digit or F1 to F24, with the port's guard; Shift
    alone, punctuation, `fn`, the Windows key and F12 cannot), drops the
-   old registration and registers the set on the background executor; a
-   result a newer change overtook is dropped. It registers again when the
+   old registration and registers the set on the background executor,
+   under a lock that makes changes in a row take their turns; a change a
+   newer one overtook registers nothing. It registers again when the
    keys change (the keymap's global), and not when the same chords are
    bound again. While a registration is alive its queue is read every
    40 ms on a timer and each press reaches the Production view as an
-   event, which runs the same code as the key binding. While a shortcut
+   event, which runs the same code as the key binding; Record reads the
+   recorder's status first, as the window behind others may not have
+   read it for a while. While a shortcut
    is registered, Windows takes its keys before the window, so a press
    in Open Record arrives once, through the port.
 7. **Said in words.** Under the row, the page says why a shortcut does
-   not work in the background, each time ending that it works only while
-   Open Record is in front: "Another program uses Ctrl+Alt+R, so it works
-   only while Open Record is in front. Choose other keys, or close that
-   program." Likewise for keys that cannot (with what can), the Windows
-   key, F12, a refusal by the system and a registration that failed.
+   not work in the background. Keys another program registered reach
+   neither the background nor Open Record while that program runs:
+   "Another program uses Ctrl+Alt+R, so Open Record does not get these
+   keys, in front or behind, while that program runs. Choose other keys,
+   or close that program." The other sentences end that the shortcut
+   works only while Open Record is in front: keys that cannot (with what
+   can), the Windows key, F12, a refusal by the system and a
+   registration that failed.
 
 ## Consequences
 
@@ -112,8 +118,9 @@ may be opened; a test never registers a real hotkey.
   that named a default.
 - Record and the studio commands can run from a game. Tests drive it
   with the stand-in: saved, registered, pressed, released when switched
-  off, registered again on new keys, refused in words when another
-  program holds the keys or the keys cannot.
+  off, registered again on new keys (also twice in a row), pressed with
+  no frame drawn, refused in words when another program holds the keys
+  or the keys cannot.
 - `SystemGlobalHotkeys` is tested for its pure parts only (flags,
   virtual keys, refusals, trigger text); the registration with the real
   system is an ignored test that was not run, and no real keyboard was
@@ -123,6 +130,7 @@ may be opened; a test never registers a real hotkey.
   21 of `crates/storage/src/preferences.rs`); a version 20 file reads
   with none switched on.
 - macOS and Linux register nothing (ADR-0065 leaves them for later); the
-  switch there says global shortcuts are not available.
+  switch there says global shortcuts are not available, or, for keys
+  with the Command or Super key, that the system keeps that key.
 - The page's new strings are English literals, as the rest of the
   Hotkeys page is.

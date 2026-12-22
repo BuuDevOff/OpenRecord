@@ -82,6 +82,10 @@ const NOT_COVERED: &[(&str, &str)] = &[
         "still English: a part of Production",
     ),
     (
+        "views/production/hotkeys/background.rs",
+        "still English: a part of Production",
+    ),
+    (
         "views/production/hotkeys/custom.rs",
         "still English: a part of Production",
     ),

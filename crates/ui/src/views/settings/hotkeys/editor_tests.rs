@@ -429,7 +429,7 @@ fn the_background_switch_saves_registers_and_says_when_another_program_holds_the
         .collect();
     assert!(
         said.iter().any(|sentence| sentence.starts_with(
-            "Another program uses Ctrl+Shift+R, so it works only while Open Record is in front."
+            "Another program uses Ctrl+Shift+R, so Open Record does not get these keys, in front or behind, while that program runs."
         )),
         "{said:?}"
     );

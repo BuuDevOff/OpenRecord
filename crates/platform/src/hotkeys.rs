@@ -13,6 +13,9 @@
 //! finds the chords free. macOS and Linux answer
 //! [`HotkeyError::Unavailable`] (ADR-0065 leaves them for later).
 
+// The plan of a registration is used on Windows only, and by the tests.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use std::sync::{Arc, Mutex, PoisonError};
 
 use openrecord_application::ports::global_hotkeys::{
@@ -23,7 +26,6 @@ use openrecord_application::ports::global_hotkeys::{
 mod win32;
 
 /// Presses queued before the oldest is read; later ones are dropped.
-#[cfg_attr(not(windows), allow(dead_code))]
 const PRESS_QUEUE: usize = 32;
 
 /// The highest identifier an application may give `RegisterHotKey`.
@@ -40,7 +42,6 @@ mod modifier {
 
 /// One chord as `RegisterHotKey` takes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
 struct Planned {
     id: HotkeyId,
     /// `MOD_*` flags, with `MOD_NOREPEAT` so that a held key fires once.
@@ -55,7 +56,6 @@ struct Planned {
 /// when it refuses it without asking the system. Refused: a chord the
 /// port does not allow, one with the Windows key, F12 with any modifiers
 /// and an identifier above `0xBFFF`.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn plan(binding: &HotkeyBinding) -> Option<Planned> {
     let chord = binding.chord;
     if !chord.is_allowed()
@@ -129,12 +129,13 @@ impl SystemGlobalHotkeys {
 
 impl GlobalHotkeys for SystemGlobalHotkeys {
     fn register(&self, bindings: &[HotkeyBinding]) -> Result<HotkeyRegistration, HotkeyError> {
-        let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        let busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
         if *busy {
             return Err(HotkeyError::Busy);
         }
         #[cfg(windows)]
         {
+            let mut busy = busy;
             let freed = Arc::clone(&self.busy);
             let registration = win32::register(bindings, move || {
                 *freed.lock().unwrap_or_else(PoisonError::into_inner) = false;
@@ -144,7 +145,7 @@ impl GlobalHotkeys for SystemGlobalHotkeys {
         }
         #[cfg(not(windows))]
         {
-            let _ = bindings;
+            let _ = (bindings, busy);
             Err(HotkeyError::Unavailable)
         }
     }
