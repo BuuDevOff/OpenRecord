@@ -491,3 +491,34 @@ fn kept_settings_hold_on_some_backend() {
         assert!(!broken.is_valid(), "{broken:?}");
     }
 }
+
+#[test]
+fn the_output_encoder_shows_the_saved_settings_or_the_default() {
+    let encoder = OutputEncoder {
+        controls: hardware(),
+        frame_rate: FrameRate::FPS_30,
+    };
+    let default = OutputVideoSettings::stream_default(&encoder.controls);
+    assert_eq!(encoder.settings_or_default(None), default);
+    let saved = OutputVideoSettings {
+        keyframe_seconds: 60,
+        ..default
+    };
+    assert_eq!(encoder.settings_or_default(Some(saved)), saved);
+    // 60 s fits at 30 fps on this backend, and the check runs at its rate.
+    assert_eq!(
+        encoder.check(&OutputForm::from_settings(&saved), &default),
+        Ok(saved)
+    );
+    let software = OutputEncoder {
+        controls: software(),
+        frame_rate: FrameRate::FPS_30,
+    };
+    assert_eq!(
+        software.check(&OutputForm::from_settings(&saved), &default),
+        Err(vec![problem(
+            OutputField::KeyframeInterval,
+            FieldIssue::OutOfRange { min: 1, max: 33 }
+        )])
+    );
+}

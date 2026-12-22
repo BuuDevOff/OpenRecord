@@ -125,6 +125,39 @@ impl EncoderControls {
     }
 }
 
+/// The encoder the Output page sets: the controls of the backend the
+/// recorder and Go Live open, at the frame rate it is fed.
+#[derive(Debug, Clone)]
+pub struct OutputEncoder {
+    /// What the backend offers.
+    pub controls: EncoderControls,
+    /// The frame rate of the pictures it encodes, which turns the
+    /// keyframe interval into frames.
+    pub frame_rate: FrameRate,
+}
+
+impl OutputEncoder {
+    /// The settings shown before the user changed any: `saved`, or the
+    /// backend's [stream default](OutputVideoSettings::stream_default).
+    #[must_use]
+    pub fn settings_or_default(&self, saved: Option<OutputVideoSettings>) -> OutputVideoSettings {
+        saved.unwrap_or_else(|| OutputVideoSettings::stream_default(&self.controls))
+    }
+
+    /// [`OutputForm::check`] on this encoder.
+    ///
+    /// # Errors
+    ///
+    /// Every field problem, each naming its field.
+    pub fn check(
+        &self,
+        form: &OutputForm,
+        saved: &OutputVideoSettings,
+    ) -> Result<OutputVideoSettings, Vec<FieldProblem>> {
+        form.check(&self.controls, self.frame_rate, saved)
+    }
+}
+
 /// The video encoder settings a user picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OutputVideoSettings {
