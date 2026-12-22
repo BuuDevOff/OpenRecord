@@ -217,11 +217,14 @@ manifest without its `entry` and `files`, and one program per system:
 openrecord-plugin-pack new-key publisher.seed
 openrecord-plugin-pack pack plugin.json publisher.seed package target/release/notes.exe
 openrecord-plugin-pack pack plugin.json publisher.seed package windows-x86_64=win/notes.exe linux-x86_64=linux/notes
+openrecord-plugin-pack pack plugin.json publisher.seed package counter.wasm
 ```
 
-It works for a plugin in any language. It hashes the programs, checks the
-manifest as Open Record will and signs it; it never writes over a key or
-a package. It is a binary of `crates/plugins`
+The last line packages a component, whose `plugin.json` has `"kind":
+"component"`: one binary file, for every system. The tool works for a
+plugin in any language. It hashes the programs, checks the manifest, and a
+component's imports and exports, as Open Record will, and signs; it never
+writes over a key or a package. It is a binary of `crates/plugins`
 (`cargo build --release -p openrecord-plugins --bin openrecord-plugin-pack`);
 from Rust, `openrecord_plugins::pack::pack` does the same.
 

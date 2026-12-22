@@ -1,12 +1,14 @@
 //! Packages a plugin for its author (ADR-0306): from a description and
-//! one program per system, the signed folder Open Record installs.
+//! one program per system, or one component for all of them, the signed
+//! folder Open Record installs.
 //!
 //! The description, `plugin.json`, is the manifest without `entry` and
 //! `files`, which are found here: each program becomes
-//! `bin/<system>/<its file name>`, with its size and SHA-256. The result
-//! is read back as Open Record reads it before anything is written, so a
-//! package that leaves here is one Open Record accepts from a publisher
-//! it trusts.
+//! `bin/<system>/<its file name>`, with its size and SHA-256, and a
+//! component `bin/<its file name>` (ADR-0311). The result is read back as
+//! Open Record reads it before anything is written, a component compiled
+//! and its imports checked, so a package that leaves here is one Open
+//! Record accepts from a publisher it trusts.
 
 use std::fs;
 use std::io;
@@ -15,6 +17,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 use thiserror::Error;
 
+use openrecord_domain::plugin::PluginKind;
+
+use crate::component::{self, ComponentError};
 use crate::manifest::{
     decode, ManifestFileError, PackageFile, PackagePath, Target, MAX_MANIFEST_BYTES,
 };
@@ -43,6 +48,12 @@ pub enum PackError {
     /// The same system was given two programs, or no program was given.
     #[error("give one program for each system, and at least one")]
     Programs,
+    /// A component runs on every system: it is one file.
+    #[error("give one file for a component: it runs on every system")]
+    OneComponent,
+    /// Open Record would refuse the component.
+    #[error("the component is refused: {0}")]
+    Component(#[from] ComponentError),
     /// Open Record would refuse the manifest.
     #[error("the manifest is refused: {0}")]
     Manifest(#[from] ManifestFileError),
@@ -68,7 +79,8 @@ pub fn new_seed() -> io::Result<[u8; 32]> {
 
 /// Package the plugin described by the file `description`, with the
 /// `programs` that run it on each system, into the new folder `into`,
-/// signed with `key`.
+/// signed with `key`. When the description's kind is `component`,
+/// `programs` is that component alone, and its system means nothing.
 pub fn pack(
     description: &Path,
     programs: &[(Target, PathBuf)],
@@ -89,6 +101,10 @@ pub fn pack(
         return Err(PackError::Description);
     }
 
+    let component = manifest.get("kind").and_then(Value::as_str) == Some("component");
+    if component && programs.len() > 1 {
+        return Err(PackError::OneComponent);
+    }
     let mut entry = Map::new();
     let mut listed = Vec::new();
     let mut contents = Vec::new();
@@ -97,7 +113,13 @@ pub fn pack(
         let path = program
             .file_name()
             .and_then(|name| name.to_str())
-            .map(|name| format!("bin/{target}/{name}"))
+            .map(|name| {
+                if component {
+                    format!("bin/{name}")
+                } else {
+                    format!("bin/{target}/{name}")
+                }
+            })
             .filter(|path| PackagePath::parse(path).is_ok())
             .ok_or_else(|| PackError::ProgramName(program.clone()))?;
         let file = PackageFile::of(&path, &content)
@@ -107,7 +129,12 @@ pub fn pack(
             "size": file.size,
             "sha256": hex(&file.sha256),
         }));
-        if entry.insert(target.to_string(), json!(path)).is_some() {
+        let system = if component {
+            "any".to_owned()
+        } else {
+            target.to_string()
+        };
+        if entry.insert(system, json!(path)).is_some() {
             return Err(PackError::Programs);
         }
         contents.push((path, content));
@@ -116,7 +143,10 @@ pub fn pack(
     manifest.insert("files".into(), listed.into());
     // Strings, numbers, lists and objects only: serialising cannot fail.
     let manifest = serde_json::to_vec_pretty(&manifest).unwrap_or_default();
-    decode(&manifest)?;
+    let read_back = decode(&manifest)?;
+    if read_back.manifest().kind == PluginKind::Component {
+        component::check(&programs[0].1, read_back.manifest())?;
+    }
 
     if into.exists() {
         return Err(PackError::Exists(into.to_path_buf()));
@@ -229,6 +259,47 @@ mod tests {
             refused(&set("licence", json!("MIT")), &[LINUX]),
             PackError::Manifest(_)
         ));
+    }
+
+    #[test]
+    fn a_component_is_packaged_once_for_every_system() {
+        let scratch = Scratch::new("pack-component");
+        let root = scratch.path();
+        let mut description = description();
+        description["kind"] = json!("component");
+        description["capabilities"] = json!(["notify", {"storage": {"quota_bytes": 64}}]);
+        let file = root.join("plugin.json");
+        fs::write(&file, serde_json::to_vec(&description).unwrap()).unwrap();
+        let program = root.join("counter.wasm");
+        let example = wat::parse_str(include_str!("../components/run_counter.wat")).unwrap();
+        fs::write(&program, &example).unwrap();
+        let key = SigningKey::from_seed(&[1; 32]);
+        let into = root.join("package");
+        let one = [(WINDOWS, program.clone())];
+
+        let two = [(WINDOWS, program.clone()), (LINUX, program.clone())];
+        assert!(matches!(
+            pack(&file, &two, &into, &key),
+            Err(PackError::OneComponent)
+        ));
+        let package = pack(&file, &one, &into, &key).unwrap();
+        let read = decode(&fs::read(package.join(MANIFEST_FILE_NAME)).unwrap()).unwrap();
+        for target in [WINDOWS, LINUX] {
+            let entry = read.entry().for_target(target).map(PackagePath::as_str);
+            assert_eq!(entry, Some("bin/counter.wasm"));
+        }
+        assert_eq!(fs::read(package.join("bin/counter.wasm")).unwrap(), example);
+
+        // One that asks for more than its manifest: its author is told
+        // here, not its users.
+        description["capabilities"] = json!(["notify"]);
+        fs::write(&file, serde_json::to_vec(&description).unwrap()).unwrap();
+        let refused = pack(&file, &one, &root.join("refused"), &key);
+        assert!(matches!(
+            refused,
+            Err(PackError::Component(ComponentError::Gate(_)))
+        ));
+        assert!(!root.join("refused").exists());
     }
 
     #[test]

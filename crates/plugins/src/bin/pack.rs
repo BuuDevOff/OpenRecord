@@ -8,7 +8,8 @@
 //!
 //! `new-key` writes a new secret seed and prints its public key, the one
 //! users put in `plugin-trust.json`. In `pack`, a program is a path, for
-//! this system, or `<system>=<path>`, such as `linux-x86_64=out/notes`.
+//! this system, or `<system>=<path>`, such as `linux-x86_64=out/notes`. A
+//! component plugin has one, its `.wasm` file, for every system.
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -22,7 +23,8 @@ use openrecord_plugins::signature::SigningKey;
 const USAGE: &str = "usage:
   openrecord-plugin-pack new-key <seed file>
   openrecord-plugin-pack pack <plugin.json> <seed file> <package folder> <program>...
-A program is a path, for this system, or <system>=<path>.";
+A program is a path, for this system, or <system>=<path>.
+A plugin whose kind is `component` has one, its component, for every system.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
