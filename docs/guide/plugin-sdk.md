@@ -13,10 +13,14 @@ speaks protocol 1 on its standard input and output. The host checks its
 package, installs it, starts it under a supervisor, answers its
 heartbeats and serves two calls: `notify` and `store`. **No frame, no
 audio sample and no packet crosses to Open Record yet**: the shared
-memory rings that will carry media (ADR-0064) are not built, and the
-desktop app does not create a plugin host yet. The four examples below
-make their media on their own side and report what they made through
-their storage, which the tests read.
+memory rings that will carry media (ADR-0064) are not built. The
+desktop app opens the plugin host, runs the installed plugins the user
+turns on in Settings > Plugins after a permission prompt, and shows
+their notifications (ADR-0256); it does not install packages yet. The
+four examples below make their media on their own side and report what
+they made through their storage, which the tests read. How the host
+works inside the app is in the developer guide's
+[plugins page](../dev/plugins.md).
 
 ## Contents
 
