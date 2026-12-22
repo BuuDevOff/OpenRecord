@@ -399,14 +399,15 @@ impl Notifications {
         }
     }
 
-    /// The window's notifications, over the inbox, the stream status and
-    /// the system notifier of the [`UiServices`] the composition root
-    /// set, when it set them, with the user's switch for system
-    /// notifications as saved.
+    /// The window's notifications, over the inbox, the stream status,
+    /// the plugin catalog's events and the system notifier of the
+    /// [`UiServices`] the composition root set, when it set them, with
+    /// the user's switch for system notifications as saved.
     pub(crate) fn from_services(cx: &mut Context<'_, Self>) -> Self {
         let services = cx.try_global::<UiServices>();
         let inbox = services.and_then(|services| services.notifications.clone());
         let stream = services.map(|services| Arc::clone(&services.stream_status));
+        let plugins = services.and_then(|services| services.plugins.clone());
         let outside = services.map(|services| {
             // Read once, at the window's start; the switch keeps it since.
             let enabled = services.preferences.system_notifications().unwrap_or(true);
@@ -418,6 +419,10 @@ impl Notifications {
         }
         if let Some(stream) = stream {
             notifications.watch_stream(stream, cx);
+        }
+        // Ends with the notifications (ADR-0256).
+        if let Some(plugins) = plugins {
+            super::plugin_watch::watch(plugins, cx).detach();
         }
         notifications
     }
