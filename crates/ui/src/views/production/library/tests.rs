@@ -28,11 +28,16 @@ use crate::views::production::ProductionView;
 use openrecord_application::ports::remux::RemuxError;
 use openrecord_application::services::remux::RemuxFailure;
 
-/// Two recordings: a finished fragmented MP4, then an older Matroska.
+/// Two recordings: a finished fragmented MP4, then a Matroska a minute
+/// older, listed in that order (newest first).
 fn two() -> Arc<FakeLister> {
+    let mut older = entry("Older.mkv", LibraryState::Complete, Container::Mkv);
+    older.modified = older
+        .modified
+        .map(|at| at - std::time::Duration::from_secs(60));
     FakeLister::with(vec![
         entry("Clip.mp4", LibraryState::Complete, Container::FMp4),
-        entry("Older.mkv", LibraryState::Complete, Container::Mkv),
+        older,
     ])
 }
 
@@ -211,6 +216,83 @@ fn open_folder_and_show_in_folder_go_through_the_opener() {
 }
 
 #[test]
+fn show_in_folder_says_when_the_file_is_gone_and_reads_again() {
+    let (media, ports) = all(two());
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    ports
+        .opener
+        .gone
+        .lock()
+        .expect("the files gone")
+        .push(file("Older.mkv"));
+    click(&mut cx, "library-show-1");
+    assert_eq!(ports.opener.files(), Vec::<PathBuf>::new());
+    let library = library(&view, &mut cx);
+    assert_eq!(
+        message(&library, &mut cx).as_deref(),
+        Some("Older.mkv is no longer in its folder.")
+    );
+    assert_eq!(ports.lister.lists().len(), 2, "read again");
+}
+
+#[test]
+fn sort_and_show_change_the_rows_without_reading_the_folder_again() {
+    let mut copy = entry(
+        "Clip.recovered.mp4",
+        LibraryState::RepairedCopy,
+        Container::FMp4,
+    );
+    copy.modified = copy
+        .modified
+        .map(|at| at - std::time::Duration::from_secs(600));
+    let lister = two();
+    lister.entries.lock().expect("the entries").push(copy);
+    let (media, ports) = all(lister);
+    let Opened { mut cx, view } = open(media, None);
+    open_library(&view, &mut cx);
+    let library = library(&view, &mut cx);
+    let names = |library: &Entity<LibraryView>, cx: &mut VisualTestContext| -> Vec<String> {
+        library.read_with(cx, |library, _| {
+            library
+                .model
+                .rows
+                .iter()
+                .map(|row| row.name.to_string())
+                .collect()
+        })
+    };
+    assert_eq!(
+        names(&library, &mut cx),
+        ["Clip.mp4", "Older.mkv", "Clip.recovered.mp4"]
+    );
+    click(&mut cx, "library-order");
+    assert_eq!(
+        names(&library, &mut cx),
+        ["Clip.recovered.mp4", "Older.mkv", "Clip.mp4"],
+        "oldest first"
+    );
+    click(&mut cx, "library-filter");
+    assert_eq!(
+        names(&library, &mut cx),
+        ["Older.mkv", "Clip.mp4"],
+        "finished only"
+    );
+    click(&mut cx, "library-filter");
+    assert_eq!(names(&library, &mut cx), ["Clip.recovered.mp4"]);
+    click(&mut cx, "library-filter");
+    assert_eq!(names(&library, &mut cx), Vec::<String>::new());
+    let placeholder = library.read_with(&cx, |library, _| {
+        library.model.placeholder(Language::English)
+    });
+    assert_eq!(
+        placeholder.as_deref(),
+        Some("No recording here matches the filter.")
+    );
+    assert_eq!(ports.lister.lists().len(), 1, "the folder was read once");
+}
+
+#[test]
 fn convert_copies_the_recording_and_reads_the_folder_again() {
     let (media, ports) = all(two());
     let Opened { mut cx, view } = open(media, None);
@@ -380,7 +462,7 @@ fn delete_after_the_question_removes_the_file_and_lists_again() {
     assert_eq!(ports.files.deleted(), vec![file("Clip.mp4")]);
     assert_eq!(
         message(&library, &mut cx).as_deref(),
-        Some("Deleted Clip.mp4.")
+        Some("Moved Clip.mp4 to the Recycle Bin.")
     );
     let names: Vec<String> = library.read_with(&cx, |library, _| {
         library
@@ -406,9 +488,11 @@ fn tab_walks_every_control_of_the_library_in_order() {
     open_library(&view, &mut cx);
     let library = library(&view, &mut cx);
     focus(&library, &mut cx, |library| &library.stops.refresh);
-    let order: [fn(&LibraryView) -> &gpui::FocusHandle; 9] = [
+    let order: [fn(&LibraryView) -> &gpui::FocusHandle; 11] = [
         |library| &library.stops.open_folder,
         |library| &library.stops.copy_folder,
+        |library| &library.stops.order,
+        |library| &library.stops.filter,
         |library| &library.stops.rows[0].show,
         |library| &library.stops.rows[0].convert,
         |library| &library.stops.rows[0].stems,

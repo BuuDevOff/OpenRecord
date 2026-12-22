@@ -83,12 +83,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryDelete, "Delete"),
     (
         Key::LibraryDeleteHint,
-        "Asks before removing the file from the disk.",
+        "Asks before moving the file to the Recycle Bin.",
     ),
     (Key::LibraryDeleteName, "Delete {name}"),
     (
         Key::LibraryDeleteQuestion,
-        "Delete {name}? The file is removed from the disk and cannot be restored.",
+        "Move {name} to the Recycle Bin? You can restore it from there.",
     ),
     (Key::LibraryKeep, "Keep"),
     (Key::LibraryRecordings, "Recordings"),
@@ -127,7 +127,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LibraryNotConverted,
         "Could not convert {name}: {reason}",
     ),
-    (Key::LibraryDeleted, "Deleted {name}."),
+    (Key::LibraryDeleted, "Moved {name} to the Recycle Bin."),
     (Key::LibraryNotDeleted, "Could not delete {name}: {reason}"),
     (
         Key::LibraryStemsExportedOne,
@@ -146,4 +146,28 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LibraryStemsNotExported,
         "Could not export the stems of {name}: {reason}",
     ),
+    (Key::LibraryMissing, "{name} is no longer in its folder."),
+    // The order and the filter of the list.
+    (Key::LibraryNoMatch, "No recording here matches the filter."),
+    (
+        Key::LibraryTrashUnavailable,
+        "Deleting moves files to the trash, which Open Record does not reach on this system yet.",
+    ),
+    (Key::LibraryOrderName, "Sort: {order}"),
+    (Key::LibraryOrderHint, "Changes the order of the list."),
+    (Key::LibraryOrderNewest, "Newest first"),
+    (Key::LibraryOrderOldest, "Oldest first"),
+    (Key::LibraryOrderByName, "By name"),
+    (Key::LibraryOrderLargest, "Largest first"),
+    (Key::LibraryOrderLongest, "Longest first"),
+    (Key::LibraryFilterName, "Show: {filter}"),
+    (
+        Key::LibraryFilterHint,
+        "Changes which files the list shows.",
+    ),
+    (Key::LibraryFilterAll, "All files"),
+    (Key::LibraryFilterFinished, "Finished"),
+    (Key::LibraryFilterRepaired, "Repaired copies"),
+    (Key::LibraryFilterAttention, "Needs a look"),
+    (Key::LibraryFilterInProgress, "Being recorded"),
 ];

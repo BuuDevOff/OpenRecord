@@ -9,6 +9,7 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recording_library::{Library, LibraryEntry, LibraryState};
 use openrecord_application::ports::recovery::{display_name, plain_bytes, plain_duration};
 use openrecord_application::ports::remux::stems::{StemError, StemsExported};
+use openrecord_application::services::recording_library::{arrange, LibraryFilter, LibraryOrder};
 use openrecord_application::services::remux::stems::StemFailure;
 
 use crate::locale::{fill, text, Key, Language};
@@ -23,10 +24,14 @@ pub const NO_FOLDER: Key = Key::LibraryNoFolder;
 pub const NO_FOLDER_YET: Key = Key::LibraryNoFolderYet;
 /// The folder holds no recording.
 pub const EMPTY: Key = Key::LibraryEmpty;
+/// The folder holds recordings, none of them shown by the filter.
+pub const NO_MATCH: Key = Key::LibraryNoMatch;
 /// Why Convert to MP4 is disabled without a remuxer.
 pub const CONVERT_UNAVAILABLE: Key = Key::LibraryConvertUnavailable;
 /// Why Delete is disabled without a way to delete files.
 pub const DELETE_UNAVAILABLE: Key = Key::LibraryDeleteUnavailable;
+/// Why Delete is disabled where the system's recycle bin is not reached.
+pub const TRASH_UNAVAILABLE: Key = Key::LibraryTrashUnavailable;
 /// Why Delete is disabled on the file being recorded.
 pub const DELETE_RECORDING: Key = Key::LibraryDeleteRecording;
 /// Why Export stems is disabled without an exporter.
@@ -69,7 +74,7 @@ pub enum Outcome {
         /// Why, in the port's words.
         failure: String,
     },
-    /// The file `name` was deleted.
+    /// The file `name` was moved to the recycle bin.
     Deleted {
         /// The file's name.
         name: String,
@@ -93,6 +98,11 @@ pub enum Outcome {
     },
     /// The stem export was cancelled.
     StemsCancelled,
+    /// Show in folder found the file `name` gone.
+    Missing {
+        /// The file's name.
+        name: String,
+    },
     /// The stems of the recording `name` were not exported.
     StemsNotExported {
         /// The recording's name.
@@ -144,6 +154,7 @@ impl Outcome {
                 said
             }
             Self::StemsCancelled => text(Key::LibraryStemsCancelled, language).to_owned(),
+            Self::Missing { name } => fill(Key::LibraryMissing, language, &[("name", name)]),
             Self::StemsNotExported { name, failure } => fill(
                 Key::LibraryStemsNotExported,
                 language,
@@ -217,13 +228,26 @@ impl Allowed {
     }
 }
 
+/// Where Delete sends a file, as the composition root wired it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Deletion {
+    /// No way to delete files in this build.
+    #[default]
+    Unavailable,
+    /// The system's recycle bin, where deleted files go, is not reached
+    /// on this system.
+    NoTrash,
+    /// To the system's recycle bin.
+    ToTrash,
+}
+
 /// What the ports can do, as the composition root wired them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Abilities {
     /// A remuxer that writes classic MP4.
     pub convert: bool,
-    /// A way to delete files.
-    pub delete: bool,
+    /// Where Delete sends a file.
+    pub delete: Deletion,
     /// A stem exporter.
     pub stems: bool,
 }
@@ -233,8 +257,12 @@ pub struct Abilities {
 pub struct LibraryModel {
     /// What the list stands on.
     pub listing: Listing,
-    /// The recordings, newest first.
+    /// The recordings the filter shows, in the order chosen.
     pub rows: Vec<Row>,
+    /// The order of the rows.
+    pub order: LibraryOrder,
+    /// Which recordings the rows show.
+    pub filter: LibraryFilter,
     /// The folder listed, for Open folder.
     pub folder: Option<PathBuf>,
     /// What the ports can do.
@@ -263,6 +291,8 @@ impl Default for LibraryModel {
         Self {
             listing: Listing::NotRead,
             rows: Vec::new(),
+            order: LibraryOrder::default(),
+            filter: LibraryFilter::default(),
             folder: None,
             abilities: Abilities::default(),
             busy: None,
@@ -328,13 +358,30 @@ impl LibraryModel {
                 self.listing = Listing::Problem(Problem::Port(reason.into()));
             }
         }
-        // A question about a file no longer listed goes.
+        self.drop_stale_question();
+        true
+    }
+
+    /// A question about a file no longer shown goes.
+    fn drop_stale_question(&mut self) {
         if let Some(asked) = &self.question {
             if !self.rows.iter().any(|row| &row.path == asked) {
                 self.question = None;
             }
         }
-        true
+    }
+
+    /// Show the rows in the order after the current one.
+    pub fn next_order(&mut self) {
+        self.order = self.order.next();
+        self.say_rows();
+    }
+
+    /// Show the rows of the filter after the current one.
+    pub fn next_filter(&mut self) {
+        self.filter = self.filter.next();
+        self.say_rows();
+        self.drop_stale_question();
     }
 
     /// No lister: the list says so.
@@ -352,11 +399,11 @@ impl LibraryModel {
         }
     }
 
-    /// Make the rows from the entries, in the language of the model.
+    /// Make the rows from the entries the filter shows, in the order and
+    /// the language of the model.
     fn say_rows(&mut self) {
-        self.rows = self
-            .entries
-            .iter()
+        self.rows = arrange(&self.entries, self.order, self.filter)
+            .into_iter()
             .map(|entry| row(entry, self.read_at, self.language))
             .collect();
     }
@@ -375,7 +422,8 @@ impl LibraryModel {
             Listing::Reading if self.rows.is_empty() => said(READING),
             Listing::Problem(Problem::Said(key)) => said(*key),
             Listing::Problem(Problem::Port(reason)) => Some(reason.clone()),
-            Listing::Read if self.rows.is_empty() => said(EMPTY),
+            Listing::Read if self.entries.is_empty() => said(EMPTY),
+            Listing::Read if self.rows.is_empty() => said(NO_MATCH),
             Listing::Reading | Listing::Read => None,
         }
     }
@@ -406,8 +454,10 @@ impl LibraryModel {
 
     /// Whether `row`'s Delete can be pressed.
     pub fn delete(&self, row: &Row) -> Allowed {
-        if !self.abilities.delete {
+        if self.abilities.delete == Deletion::Unavailable {
             Allowed::No(DELETE_UNAVAILABLE)
+        } else if self.abilities.delete == Deletion::NoTrash {
+            Allowed::No(TRASH_UNAVAILABLE)
         } else if row.recording {
             Allowed::No(DELETE_RECORDING)
         } else if self.busy.is_some() {
@@ -694,7 +744,7 @@ mod tests {
 
     const ALL: Abilities = Abilities {
         convert: true,
-        delete: true,
+        delete: Deletion::ToTrash,
         stems: true,
     };
 
@@ -835,7 +885,7 @@ mod tests {
         assert_eq!(model.busy, None);
         assert_eq!(
             model.message(Language::English).as_deref(),
-            Some("Deleted Clip.mp4.")
+            Some("Moved Clip.mp4 to the Recycle Bin.")
         );
     }
 
@@ -1057,5 +1107,83 @@ mod tests {
             "2\u{a0}pistes exportées dans Show stems. Old ignorée\u{a0}: Open Record cannot \
              decode FLAC tracks yet."
         );
+    }
+
+    #[test]
+    fn the_rows_follow_the_order_and_the_filter_chosen() {
+        let mut model = LibraryModel::default();
+        let mut big = entry("b.mp4", LibraryState::Complete, Container::FMp4);
+        big.bytes = Some(900);
+        big.modified = Some(now() - Duration::from_secs(60));
+        let mut copy = entry(
+            "a.recovered.mp4",
+            LibraryState::RepairedCopy,
+            Container::FMp4,
+        );
+        copy.bytes = Some(10);
+        let live = entry("c.mp4", LibraryState::Recording, Container::FMp4);
+        read(&mut model, vec![copy, big, live], ALL);
+        let names = |model: &LibraryModel| -> Vec<String> {
+            model.rows.iter().map(|row| row.name.to_string()).collect()
+        };
+        assert_eq!(names(&model), ["b.mp4", "a.recovered.mp4", "c.mp4"]);
+        model.next_order();
+        assert_eq!(model.order, LibraryOrder::Oldest);
+        assert_eq!(names(&model), ["a.recovered.mp4", "c.mp4", "b.mp4"]);
+
+        let b = model.rows[2].path.clone();
+        assert!(model.ask_delete(&b));
+        model.next_filter();
+        assert_eq!(model.filter, LibraryFilter::Finished);
+        assert_eq!(names(&model), ["b.mp4"]);
+        assert_eq!(
+            model.question,
+            Some(b),
+            "the file asked about is still shown"
+        );
+        model.next_filter();
+        assert_eq!(names(&model), ["a.recovered.mp4"]);
+        assert_eq!(model.question, None, "a question about a hidden file goes");
+        model.next_filter();
+        assert_eq!(model.rows, Vec::new());
+        assert_eq!(
+            model.placeholder(Language::English).as_deref(),
+            Some(text(NO_MATCH, Language::English)),
+            "a filter that hides everything says so, not that the folder is empty"
+        );
+
+        // A new read keeps the order and the filter.
+        read(&mut model, Vec::new(), ALL);
+        assert_eq!(model.filter, LibraryFilter::NeedsAttention);
+        assert_eq!(
+            model.placeholder(Language::English).as_deref(),
+            Some(text(EMPTY, Language::English))
+        );
+    }
+
+    #[test]
+    fn delete_waits_for_a_recycle_bin_on_this_system() {
+        let mut model = LibraryModel::default();
+        read(
+            &mut model,
+            vec![entry("Clip.mp4", LibraryState::Complete, Container::FMp4)],
+            Abilities {
+                delete: Deletion::NoTrash,
+                ..ALL
+            },
+        );
+        let row = model.rows[0].clone();
+        assert_eq!(model.delete(&row), Allowed::No(TRASH_UNAVAILABLE));
+        assert!(!model.ask_delete(&row.path));
+    }
+
+    #[test]
+    fn a_file_gone_from_its_folder_is_said_by_name() {
+        let said = Outcome::Missing {
+            name: "Clip.mp4".to_owned(),
+        }
+        .say(Language::English);
+        assert!(said.contains("Clip.mp4"), "{said}");
+        assert!(!said.contains("Videos"), "{said}");
     }
 }

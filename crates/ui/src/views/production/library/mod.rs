@@ -6,11 +6,17 @@
 //! stays), Export stems for a finished recording with sound (each audio
 //! track to a WAV file named after it, in a folder next to the recording,
 //! with its progress and a Cancel; ADR-0204), and Delete after a question
-//! that names the file.
+//! that names the file. Delete moves the file, with its recovery journal,
+//! to the system's recycle bin, where it can be restored (ADR-0228); where
+//! Open Record does not reach a recycle bin yet, Delete is disabled and
+//! says so. Show in folder says when the file is no longer there.
 //!
 //! Above the list, Refresh reads the folder again, Open folder opens
 //! it in the system's file manager and Copy name puts the folder's name
-//! on the clipboard (ADR-0206). A conversion's result is also kept in
+//! on the clipboard (ADR-0206). Below them, Sort cycles the order of the
+//! list (newest, oldest, name, largest, longest) and Show which files it
+//! shows (all, finished, repaired copies, those that need a look, those
+//! being recorded), without reading the folder again. A conversion's result is also kept in
 //! the notification centre, as it may end while the user looks
 //! elsewhere. The list is read when the dock opens
 //! and after each conversion, export or deletion; the files being
@@ -42,10 +48,11 @@ use openrecord_application::cancellation::{cancellation_pair, Canceller};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::ports::remux::RemuxError;
+use openrecord_application::services::recording_library::{LibraryFilter, LibraryOrder};
 use openrecord_application::services::remux::RemuxFailure;
 
 use self::model::{
-    name_of, stems_message, Abilities, Allowed, LibraryModel, Outcome, ReadAnswer, Row,
+    name_of, stems_message, Abilities, Allowed, Deletion, LibraryModel, Outcome, ReadAnswer, Row,
     CONVERT_HINT, DELETE_LABEL, KEEP_LABEL, STEMS_HINT,
 };
 use super::actions::CloseDrawer;
@@ -124,6 +131,8 @@ struct Stops {
     refresh: FocusHandle,
     open_folder: FocusHandle,
     copy_folder: FocusHandle,
+    order: FocusHandle,
+    filter: FocusHandle,
     /// One set per row, by the row's place in the list.
     rows: Vec<RowStops>,
     /// The question's Keep, then Delete.
@@ -138,6 +147,8 @@ impl Stops {
             refresh: stop(),
             open_folder: stop(),
             copy_folder: stop(),
+            order: stop(),
+            filter: stop(),
             rows: Vec::new(),
             keep: stop(),
             confirm: stop(),
@@ -196,7 +207,11 @@ impl LibraryView {
         let recorder = Arc::clone(&services.recorder);
         let outputs = services.media.in_progress.clone();
         let remux = services.media.remux.clone();
-        let delete = services.media.files.is_some();
+        let delete = match &services.media.files {
+            None => Deletion::Unavailable,
+            Some(files) if files.trash_unsupported() => Deletion::NoTrash,
+            Some(_) => Deletion::ToTrash,
+        };
         let stems = services.media.stems.is_some();
         let read = self.model.begin_read();
         cx.notify();
@@ -274,10 +289,44 @@ impl LibraryView {
         }
     }
 
-    /// Show `path` in its folder.
-    fn show(path: &Path, cx: &App) {
+    /// Show `path` in its folder, once a look on the background executor
+    /// found it there; a file gone is said, and the folder read again.
+    fn show(path: PathBuf, cx: &mut Context<'_, Self>) {
         let opener = Arc::clone(&cx.global::<UiServices>().media.opener);
-        opener.show_file(path, cx);
+        cx.spawn(async move |this, cx| {
+            let (path, there, opener) = cx
+                .background_executor()
+                .spawn(async move {
+                    let there = opener.is_there(&path);
+                    (path, there, opener)
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                if there {
+                    opener.show_file(&path, cx);
+                } else {
+                    view.model.message = Some(Outcome::Missing {
+                        name: name_of(&path),
+                    });
+                    view.reload(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Show the rows in the next order.
+    fn next_order(&mut self, cx: &mut Context<'_, Self>) {
+        self.model.next_order();
+        cx.notify();
+    }
+
+    /// Show the rows of the next filter.
+    fn next_filter(&mut self, cx: &mut Context<'_, Self>) {
+        self.model.next_filter();
+        self.sync_stops(cx);
+        cx.notify();
     }
 
     /// Convert `path` to a classic MP4 next to it.
@@ -601,6 +650,73 @@ impl LibraryView {
             .child(copy)
     }
 
+    /// Sort and Show: the order of the list and which files it shows.
+    fn arrangement(
+        &self,
+        language: Language,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let order_label = order_key(self.model.order);
+        let order = Self::action(
+            Action {
+                id: "library-order".into(),
+                label: order_label,
+                name: Some(
+                    fill(
+                        Key::LibraryOrderName,
+                        language,
+                        &[("order", text(order_label, language))],
+                    )
+                    .into(),
+                ),
+                allowed: Allowed::Yes,
+                focus: &self.stops.order,
+                tip: "library-order-tip".into(),
+                description: Some(Key::LibraryOrderHint),
+                language,
+            },
+            palette,
+            window,
+            cx,
+            |view, _, cx| view.next_order(cx),
+        )
+        .debug_selector(|| "library-order".to_owned());
+        let filter_label = filter_key(self.model.filter);
+        let filter = Self::action(
+            Action {
+                id: "library-filter".into(),
+                label: filter_label,
+                name: Some(
+                    fill(
+                        Key::LibraryFilterName,
+                        language,
+                        &[("filter", text(filter_label, language))],
+                    )
+                    .into(),
+                ),
+                allowed: Allowed::Yes,
+                focus: &self.stops.filter,
+                tip: "library-filter-tip".into(),
+                description: Some(Key::LibraryFilterHint),
+                language,
+            },
+            palette,
+            window,
+            cx,
+            |view, _, cx| view.next_filter(cx),
+        )
+        .debug_selector(|| "library-filter".to_owned());
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(spacing::XS))
+            .child(order)
+            .child(filter)
+    }
+
     /// One recording: its name, its details, where it stands, its
     /// actions, and the question when it is asked about it.
     fn row(
@@ -628,7 +744,7 @@ impl LibraryView {
             palette,
             window,
             cx,
-            move |_, _, cx| Self::show(&path, cx),
+            move |_, _, cx| Self::show(path.clone(), cx),
         )
         .debug_selector(|| format!("library-show-{index}"));
         let convert = row
@@ -821,7 +937,7 @@ impl LibraryView {
     }
 
     /// The question about deleting `row`'s file: it names the file and
-    /// says it cannot be undone. Keep comes first and takes the focus.
+    /// says it goes to the recycle bin, where it can be restored. Keep comes first and takes the focus.
     fn question(
         &self,
         row: &Row,
@@ -887,6 +1003,7 @@ impl Render for LibraryView {
         self.model.speak(language);
         let palette = cx.global::<Appearance>().settings.palette();
         let toolbar = self.toolbar(language, &palette, window, cx);
+        let arrangement = self.arrangement(language, &palette, window, cx);
         let message = self.model.message(language).map(|message| {
             div()
                 .id("library-message")
@@ -923,6 +1040,7 @@ impl Render for LibraryView {
             .gap(px(spacing::S))
             .on_action(cx.listener(Self::on_close))
             .child(toolbar)
+            .child(arrangement)
             .children(message)
             .child(
                 div()
@@ -938,5 +1056,27 @@ impl Render for LibraryView {
                     .children(placeholder)
                     .children(rows),
             )
+    }
+}
+
+/// The label of the Sort control showing `order`.
+fn order_key(order: LibraryOrder) -> Key {
+    match order {
+        LibraryOrder::Newest => Key::LibraryOrderNewest,
+        LibraryOrder::Oldest => Key::LibraryOrderOldest,
+        LibraryOrder::Name => Key::LibraryOrderByName,
+        LibraryOrder::Largest => Key::LibraryOrderLargest,
+        LibraryOrder::Longest => Key::LibraryOrderLongest,
+    }
+}
+
+/// The label of the Show control showing `filter`.
+fn filter_key(filter: LibraryFilter) -> Key {
+    match filter {
+        LibraryFilter::All => Key::LibraryFilterAll,
+        LibraryFilter::Finished => Key::LibraryFilterFinished,
+        LibraryFilter::RepairedCopies => Key::LibraryFilterRepaired,
+        LibraryFilter::NeedsAttention => Key::LibraryFilterAttention,
+        LibraryFilter::InProgress => Key::LibraryFilterInProgress,
     }
 }

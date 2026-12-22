@@ -8,8 +8,8 @@
 //! says why. The library lists through the application's
 //! [`RecordingLibrary`] port (ADR-0228). For the rest the composition root
 //! hands over the application services ([`ScreenshotService`],
-//! [`RemuxService`], [`StemExportService`]), which implement the traits
-//! here, or adapters of its own. Every call but the folder opener's
+//! [`RemuxService`], [`StemExportService`], [`RecordingTrash`]), which
+//! implement the traits here, or adapters of its own. Every call but the folder opener's
 //! blocks on the disk, so the views make them on the background executor.
 //! Paths reach the screen, never the logs.
 
@@ -23,6 +23,7 @@ use openrecord_application::ports::recording_library::RecordingLibrary;
 use openrecord_application::ports::remux::stems::{StemProgress, StemsExported};
 use openrecord_application::ports::remux::Remuxed;
 use openrecord_application::ports::startup_recovery::ActiveOutputs;
+use openrecord_application::services::recording_library::RecordingTrash;
 use openrecord_application::services::remux::stems::{StemExportService, StemFailure};
 use openrecord_application::services::remux::{RemuxFailure, RemuxService};
 use openrecord_application::services::screenshot::{
@@ -124,11 +125,16 @@ impl RecordingStemExporter for StemExportService {
     }
 }
 
-/// Removes a recording the user chose to delete, after the library asked.
+/// Moves a recording the user chose to delete to the system's recycle
+/// bin, after the library asked (ADR-0228).
 pub trait RecordingFiles: Send + Sync {
-    /// Remove the recording at `path` and what only it uses (its recovery
-    /// journal). Never called for a file being recorded. Blocks on the
-    /// disk.
+    /// Whether this system has no recycle bin Open Record reaches: the
+    /// library then keeps Delete disabled and says why.
+    fn trash_unsupported(&self) -> bool;
+
+    /// Move the recording at `path` and what only it uses (its recovery
+    /// journal, its dismissal marker) to the recycle bin. Never called for
+    /// a file being recorded. Blocks on the disk.
     ///
     /// # Errors
     ///
@@ -137,8 +143,19 @@ pub trait RecordingFiles: Send + Sync {
     fn delete(&self, path: &Path) -> Result<(), String>;
 }
 
-/// Shows a folder or a file in the system's file manager. Called on the
-/// UI thread: it hands the request to the platform and returns.
+impl RecordingFiles for RecordingTrash {
+    fn trash_unsupported(&self) -> bool {
+        self.unsupported_on().is_some()
+    }
+
+    fn delete(&self, path: &Path) -> Result<(), String> {
+        self.recycle(path).map_err(|failure| failure.to_string())
+    }
+}
+
+/// Shows a folder or a file in the system's file manager. The two
+/// openers are called on the UI thread: they hand the request to the
+/// platform and return.
 pub trait FolderOpener: Send + Sync {
     /// Open `folder` itself.
     fn open_folder(&self, folder: &Path, cx: &App);
@@ -146,6 +163,10 @@ pub trait FolderOpener: Send + Sync {
     /// Open the folder of `file`, with the file selected where the system
     /// can.
     fn show_file(&self, file: &Path, cx: &App);
+
+    /// Whether `file` is still there, so Show in folder can say when it
+    /// is not. Reads the disk: call it from a background executor.
+    fn is_there(&self, file: &Path) -> bool;
 }
 
 /// The file manager, through GPUI's platform calls.
@@ -159,6 +180,10 @@ impl FolderOpener for SystemFolderOpener {
 
     fn show_file(&self, file: &Path, cx: &App) {
         cx.reveal_path(file);
+    }
+
+    fn is_there(&self, file: &Path) -> bool {
+        file.symlink_metadata().is_ok()
     }
 }
 

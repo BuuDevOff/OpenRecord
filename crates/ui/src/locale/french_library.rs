@@ -98,12 +98,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryDelete, "Supprimer"),
     (
         Key::LibraryDeleteHint,
-        "Demande avant de retirer le fichier du disque.",
+        "Demande avant de mettre le fichier dans la Corbeille.",
     ),
     (Key::LibraryDeleteName, "Supprimer {name}"),
     (
         Key::LibraryDeleteQuestion,
-        "Supprimer {name}\u{a0}? Le fichier est retiré du disque et ne peut pas être restauré.",
+        "Mettre {name} dans la Corbeille\u{a0}? Vous pourrez l’en restaurer.",
     ),
     (Key::LibraryKeep, "Conserver"),
     (Key::LibraryRecordings, "Enregistrements"),
@@ -145,7 +145,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LibraryNotConverted,
         "Impossible de convertir {name}\u{a0}: {reason}",
     ),
-    (Key::LibraryDeleted, "{name} supprimé."),
+    (Key::LibraryDeleted, "{name} mis dans la Corbeille."),
     (
         Key::LibraryNotDeleted,
         "Impossible de supprimer {name}\u{a0}: {reason}",
@@ -167,4 +167,28 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LibraryStemsNotExported,
         "Impossible d’exporter les pistes de {name}\u{a0}: {reason}",
     ),
+    (Key::LibraryMissing, "{name} n’est plus dans son dossier."),
+    // L’ordre et le filtre de la liste.
+    (
+        Key::LibraryNoMatch,
+        "Aucun enregistrement ici ne correspond au filtre.",
+    ),
+    (
+        Key::LibraryTrashUnavailable,
+        "La suppression met les fichiers à la corbeille, qu’Open Record n’atteint pas encore sur ce système.",
+    ),
+    (Key::LibraryOrderName, "Trier\u{a0}: {order}"),
+    (Key::LibraryOrderHint, "Change l’ordre de la liste."),
+    (Key::LibraryOrderNewest, "Plus récents d’abord"),
+    (Key::LibraryOrderOldest, "Plus anciens d’abord"),
+    (Key::LibraryOrderByName, "Par nom"),
+    (Key::LibraryOrderLargest, "Plus lourds d’abord"),
+    (Key::LibraryOrderLongest, "Plus longs d’abord"),
+    (Key::LibraryFilterName, "Afficher\u{a0}: {filter}"),
+    (Key::LibraryFilterHint, "Change les fichiers que la liste affiche."),
+    (Key::LibraryFilterAll, "Tous les fichiers"),
+    (Key::LibraryFilterFinished, "Terminés"),
+    (Key::LibraryFilterRepaired, "Copies réparées"),
+    (Key::LibraryFilterAttention, "À vérifier"),
+    (Key::LibraryFilterInProgress, "En cours d’enregistrement"),
 ];

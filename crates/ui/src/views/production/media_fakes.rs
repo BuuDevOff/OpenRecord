@@ -118,11 +118,13 @@ impl ScreenshotTaker for FakeScreenshot {
     }
 }
 
-/// Records what the library asked the file manager to show.
+/// Records what the library asked the file manager to show; every file
+/// is there but those of `gone`.
 #[derive(Default)]
 pub struct FakeOpener {
     pub folders: Mutex<Vec<PathBuf>>,
     pub files: Mutex<Vec<PathBuf>>,
+    pub gone: Mutex<Vec<PathBuf>>,
 }
 
 impl FakeOpener {
@@ -148,6 +150,15 @@ impl FolderOpener for FakeOpener {
             .lock()
             .expect("the files")
             .push(file.to_path_buf());
+    }
+
+    fn is_there(&self, file: &Path) -> bool {
+        !self
+            .gone
+            .lock()
+            .expect("the files gone")
+            .iter()
+            .any(|gone| gone == file)
     }
 }
 
@@ -307,6 +318,10 @@ impl FakeFiles {
 }
 
 impl RecordingFiles for FakeFiles {
+    fn trash_unsupported(&self) -> bool {
+        false
+    }
+
     fn delete(&self, path: &Path) -> Result<(), String> {
         self.deleted
             .lock()

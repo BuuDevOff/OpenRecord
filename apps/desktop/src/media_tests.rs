@@ -13,7 +13,9 @@ use openrecord_application::ports::remux::RemuxError;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_application::services::remux::stems::StemFailure;
 use openrecord_application::services::remux::RemuxFailure;
+use openrecord_application::stand_ins::InMemoryRecycleBin;
 use openrecord_storage::FsFolderCheck;
+use openrecord_ui::media::RecordingFiles;
 
 use super::*;
 
@@ -301,7 +303,9 @@ impl ActiveOutputs for Writing {
 }
 
 #[test]
-fn a_deleted_recording_takes_its_journal_and_marker_and_nothing_else() {
+fn a_deleted_recording_goes_to_the_bin_with_its_journal_and_marker_only() {
+    // The recycle bin is the in-memory one: no file leaves the scratch
+    // folder, and the operation it was handed is checked instead.
     let scratch = Scratch::new("delete");
     std::fs::create_dir_all(&scratch.0).unwrap();
     for name in [
@@ -310,33 +314,50 @@ fn a_deleted_recording_takes_its_journal_and_marker_and_nothing_else() {
         "clip.mp4.ordismissed",
         "clip.recovered.mp4",
         "other.mp4",
-        "other.mp4.orjournal",
     ] {
         std::fs::write(scratch.0.join(name), name.as_bytes()).unwrap();
     }
-    let deleter = RecordingDeleter::new(Arc::new(Writing(Vec::new())));
-    deleter
+    let bin = Arc::new(InMemoryRecycleBin::new());
+    let files = trash(Arc::clone(&bin) as _, Arc::new(Writing(Vec::new())));
+    assert!(!(&files as &dyn RecordingFiles).trash_unsupported());
+    (&files as &dyn RecordingFiles)
         .delete(&scratch.0.join("clip.mp4"))
-        .expect("deleted");
+        .expect("moved");
     assert_eq!(
-        scratch.names(),
-        ["clip.recovered.mp4", "other.mp4", "other.mp4.orjournal"]
+        bin.recycled(),
+        [vec![
+            scratch.0.join("clip.mp4"),
+            scratch.0.join("clip.mp4.orjournal"),
+            scratch.0.join("clip.mp4.ordismissed"),
+        ]],
+        "one operation, so one undo restores all three"
     );
-    // Gone already: nothing to do, nothing else touched.
-    deleter.delete(&scratch.0.join("clip.mp4")).expect("gone");
-    assert_eq!(scratch.names().len(), 3);
+    assert_eq!(scratch.names().len(), 5, "the stand-in touches no file");
 }
 
 #[test]
-fn a_recording_being_written_is_never_deleted() {
+fn a_recording_being_written_never_reaches_the_bin() {
     let scratch = Scratch::new("delete-busy");
-    std::fs::create_dir_all(&scratch.0).unwrap();
     let busy = scratch.0.join("live.mp4");
-    std::fs::write(&busy, b"recording").unwrap();
-    std::fs::write(scratch.0.join("live.mp4.orjournal"), b"journal").unwrap();
-    let deleter = RecordingDeleter::new(Arc::new(Writing(vec![busy.clone()])));
-    assert_eq!(deleter.delete(&busy), Err(STILL_RECORDING.to_owned()));
-    assert_eq!(scratch.names(), ["live.mp4", "live.mp4.orjournal"]);
+    let bin = Arc::new(InMemoryRecycleBin::new());
+    let files = trash(Arc::clone(&bin) as _, Arc::new(Writing(vec![busy.clone()])));
+    assert_eq!(
+        (&files as &dyn RecordingFiles).delete(&busy),
+        Err("This recording is still being written.".to_owned())
+    );
+    assert_eq!(bin.recycled(), Vec::<Vec<PathBuf>>::new());
+}
+
+#[test]
+fn without_a_recycle_bin_delete_is_refused_by_the_system_name() {
+    let bin = Arc::new(InMemoryRecycleBin::unsupported("Linux"));
+    let files = trash(bin as _, Arc::new(Writing(Vec::new())));
+    let files: &dyn RecordingFiles = &files;
+    assert!(files.trash_unsupported());
+    assert_eq!(
+        files.delete(Path::new("clip.mp4")),
+        Err("Moving files to the trash is not available on Linux yet.".to_owned())
+    );
 }
 
 /// The program of this system, built without probing anything.
