@@ -6,14 +6,19 @@
 //! several scenes and be edited once.
 //!
 //! The kinds are data. Version 1 has six of them, each with a render path
-//! planned for the first compositor; other kinds (game, browser, chat,
-//! alerts, slideshow, media playlist, video file, network, plugin, audio
-//! file) are added with their render path and a schema version bump.
+//! planned for the first compositor; other kinds are added with their
+//! render path and a schema version bump: the slideshow came that way
+//! (ADR-0165), and game, browser, chat, alerts, media playlist, video
+//! file, network, plugin and audio file are still to come.
 //! Kinds that capture something only name their target: the domain never
 //! opens a display, window, device or file.
 
 use crate::canvas::Size;
 use crate::ids::SourceId;
+
+pub mod slideshow;
+
+pub use slideshow::{SlideAt, SlideTransition, Slides, Slideshow, SlideshowEnd};
 
 /// What a capture source points at: an opaque key chosen by the capture
 /// adapter that enumerated it, and a label to show the user.
@@ -80,6 +85,8 @@ pub enum SourceKind {
         /// The line around the glyphs, if any.
         outline: Option<TextOutline>,
     },
+    /// Still images shown one after the other (ADR-0165).
+    Slideshow(Slideshow),
 }
 
 /// A source kind without its settings, for menus and labels.
@@ -97,6 +104,8 @@ pub enum SourceKindTag {
     Color,
     /// [`SourceKind::Text`].
     Text,
+    /// [`SourceKind::Slideshow`].
+    Slideshow,
 }
 
 /// How the lines of a text source line up with each other.
@@ -152,12 +161,13 @@ pub const DEFAULT_TEXT_SIZE_PX: u32 = 64;
 pub const DEFAULT_TEXT_RGBA: u32 = 0xFF_FF_FF_FF;
 
 impl SourceKindTag {
-    /// Every kind of version 1, in the order menus list them.
-    pub const ALL: [Self; 6] = [
+    /// Every kind, in the order menus list them.
+    pub const ALL: [Self; 7] = [
         Self::Display,
         Self::Window,
         Self::VideoDevice,
         Self::Image,
+        Self::Slideshow,
         Self::Color,
         Self::Text,
     ];
@@ -173,6 +183,7 @@ impl SourceKindTag {
             Self::Image => "Image",
             Self::Color => "Color",
             Self::Text => "Text",
+            Self::Slideshow => "Slideshow",
         }
     }
 
@@ -209,6 +220,7 @@ impl SourceKindTag {
                 align: TextAlign::Left,
                 outline: None,
             },
+            Self::Slideshow => SourceKind::Slideshow(Slideshow::default()),
         }
     }
 }
@@ -224,6 +236,7 @@ impl SourceKind {
             Self::Image { .. } => SourceKindTag::Image,
             Self::Color { .. } => SourceKindTag::Color,
             Self::Text { .. } => SourceKindTag::Text,
+            Self::Slideshow(_) => SourceKindTag::Slideshow,
         }
     }
 
@@ -233,7 +246,9 @@ impl SourceKind {
         match self {
             Self::Display { target, .. } | Self::Window { target, .. } => target.as_ref(),
             Self::VideoDevice { device } => device.as_ref(),
-            Self::Image { .. } | Self::Color { .. } | Self::Text { .. } => None,
+            Self::Image { .. } | Self::Color { .. } | Self::Text { .. } | Self::Slideshow(_) => {
+                None
+            }
         }
     }
 
@@ -289,6 +304,7 @@ mod tests {
                 "Window",
                 "Video device",
                 "Image",
+                "Slideshow",
                 "Color",
                 "Text"
             ]
@@ -324,6 +340,7 @@ mod tests {
             SourceKindTag::Window,
             SourceKindTag::VideoDevice,
             SourceKindTag::Image,
+            SourceKindTag::Slideshow,
             SourceKindTag::Text,
         ] {
             assert_eq!(tag.default_kind().intrinsic_size(), None);

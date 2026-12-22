@@ -35,6 +35,19 @@ pub const MAX_TEXT_OUTLINE_PX: u32 = 64;
 /// Longest image path, in UTF-8 bytes.
 pub const MAX_PATH_BYTES: usize = 4096;
 
+/// Most image files a slideshow source lists, or reads from its folder
+/// (ADR-0165).
+pub const MAX_SLIDES: usize = 1000;
+
+/// Shortest time a slideshow shows each image, in milliseconds.
+pub const MIN_SLIDE_MS: u32 = 500;
+
+/// Longest time a slideshow shows each image, in milliseconds: one hour.
+pub const MAX_SLIDE_MS: u32 = 3_600_000;
+
+/// Longest fade between two images of a slideshow, in milliseconds.
+pub const MAX_FADE_MS: u32 = 10_000;
+
 /// Longest capture key, in UTF-8 bytes.
 pub const MAX_CAPTURE_KEY_BYTES: usize = 512;
 

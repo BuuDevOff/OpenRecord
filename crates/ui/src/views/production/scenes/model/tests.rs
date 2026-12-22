@@ -200,6 +200,34 @@ fn captions_say_what_each_kind_is_set_to() {
         source_caption(&SourceKindTag::Image.default_kind()),
         "Image · not chosen"
     );
+    let slideshow = |slides| {
+        let mut show = openrecord_domain::source::Slideshow::default();
+        show.slides = slides;
+        source_caption(&SourceKind::Slideshow(show))
+    };
+    assert_eq!(
+        source_caption(&SourceKindTag::Slideshow.default_kind()),
+        "Slideshow · not chosen"
+    );
+    assert_eq!(
+        slideshow(openrecord_domain::source::Slides::Files(vec![
+            "a.png".into()
+        ])),
+        "Slideshow · 1 image"
+    );
+    assert_eq!(
+        slideshow(openrecord_domain::source::Slides::Files(vec![
+            "a.png".into(),
+            "b.png".into()
+        ])),
+        "Slideshow · 2 images"
+    );
+    assert_eq!(
+        slideshow(openrecord_domain::source::Slides::Folder(
+            r"C:\Pictures\Trip".into()
+        )),
+        "Slideshow · Trip"
+    );
     assert_eq!(
         source_caption(&SourceKind::Color {
             rgba: 0,

@@ -7,7 +7,8 @@
 //! for it, and closed as soon as the active scene stops showing it or the
 //! source goes away. A text source is drawn once into a frame by the
 //! text rasterizer, on a thread of its own, when the inputs were given
-//! one (ADR-0139). The other kinds are reported as not drawn.
+//! one (ADR-0139). A slideshow shows its images in turn, timed by the
+//! inputs' clock (ADR-0165). The other kinds are reported as not drawn.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -18,8 +19,12 @@ use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::SceneCollection;
 use openrecord_domain::source::{CaptureTarget, SourceKind};
-use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp, VideoFrame};
+use openrecord_media_core::{
+    ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, Timestamp, VideoFrame,
+};
 use tracing::warn;
+
+use self::slideshow::Player;
 
 use super::layers::FrameInfo;
 use crate::ports::capture::{
@@ -27,7 +32,7 @@ use crate::ports::capture::{
     VideoCapturePort, VideoCaptureSession, VideoFrameReceiver, VideoFrameReceiverExt,
     VideoSourceKind,
 };
-use crate::ports::program::StillImageLoader;
+use crate::ports::program::{ImageFolderReader, StillImageLoader};
 use crate::ports::text::{TextLayout, TextRasterizer};
 
 /// Side of the uniform frame a colour source is drawn from.
@@ -85,6 +90,8 @@ enum State {
     Waiting(Receiver<Result<Opened, String>>),
     /// A capture delivering frames.
     Live(Box<Live>),
+    /// A slideshow showing its images in turn.
+    Slideshow(Box<Player>),
     /// Not drawn, and why.
     Problem(String),
 }
@@ -103,6 +110,11 @@ pub(crate) struct Inputs {
     ports: InputPorts,
     /// Draws text sources; without it they are reported as not drawn.
     text: Option<Arc<dyn TextRasterizer>>,
+    /// Lists slideshow folders; without it they are reported as not
+    /// drawn.
+    folders: Option<Arc<dyn ImageFolderReader>>,
+    /// Times slideshows.
+    clock: Arc<dyn MediaClock>,
     entries: HashMap<SourceId, Input>,
     /// Grows whenever a frame, a state or the set of inputs changes.
     generation: u64,
@@ -113,9 +125,27 @@ impl Inputs {
         Self {
             ports,
             text: None,
+            folders: None,
+            clock: Arc::new(SystemMediaClock::new()),
             entries: HashMap::new(),
             generation: 0,
         }
+    }
+
+    /// The same inputs, listing slideshow folders with `folders`
+    /// (ADR-0165).
+    #[must_use]
+    pub(crate) fn with_folders(mut self, folders: Option<Arc<dyn ImageFolderReader>>) -> Self {
+        self.folders = folders;
+        self
+    }
+
+    /// The same inputs, timing slideshows by `clock` instead of a clock of
+    /// their own started with them.
+    #[must_use]
+    pub(crate) fn with_clock(mut self, clock: Arc<dyn MediaClock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// The same inputs, drawing text sources with `text` (ADR-0139).
@@ -133,9 +163,10 @@ impl Inputs {
     /// Take what the helper threads and the captures delivered since the
     /// last call.
     pub(crate) fn poll(&mut self) {
+        let now = self.clock.now();
         let mut changed = false;
         for input in self.entries.values_mut() {
-            changed |= input.poll();
+            changed |= input.poll(now);
         }
         if changed {
             self.generation += 1;
@@ -164,7 +195,13 @@ impl Inputs {
             let Some(source) = collection.source(*id) else {
                 continue;
             };
-            let input = Input::open(&source.kind, &self.ports, self.text.as_ref());
+            let opening = Opening {
+                source: *id,
+                text: self.text.as_ref(),
+                folders: self.folders.as_ref(),
+                now: self.clock.now(),
+            };
+            let input = Input::open(&source.kind, &self.ports, &opening);
             self.entries.insert(*id, input);
             changed = true;
         }
@@ -209,6 +246,7 @@ impl Inputs {
             .iter()
             .filter_map(|(id, input)| match &input.state {
                 State::Problem(reason) => Some((*id, reason.as_str())),
+                State::Slideshow(player) => player.problem().map(|reason| (*id, reason)),
                 _ => None,
             })
     }
@@ -228,8 +266,17 @@ impl Drop for Inputs {
     }
 }
 
+/// What an input opens with, besides its settings and the ports.
+struct Opening<'a> {
+    source: SourceId,
+    text: Option<&'a Arc<dyn TextRasterizer>>,
+    folders: Option<&'a Arc<dyn ImageFolderReader>>,
+    /// The clock's time: a slideshow starts here.
+    now: Timestamp,
+}
+
 impl Input {
-    fn open(kind: &SourceKind, ports: &InputPorts, text: Option<&Arc<dyn TextRasterizer>>) -> Self {
+    fn open(kind: &SourceKind, ports: &InputPorts, opening: &Opening<'_>) -> Self {
         let mut input = Self {
             kind: kind.clone(),
             state: State::Ready,
@@ -263,7 +310,7 @@ impl Input {
             SourceKind::VideoDevice { .. } => {
                 State::Problem("Video devices are not available yet.".into())
             }
-            SourceKind::Text { .. } => match (text, TextLayout::of(kind)) {
+            SourceKind::Text { .. } => match (opening.text, TextLayout::of(kind)) {
                 (Some(text), Some(layout)) => {
                     let text = Arc::clone(text);
                     helper("openrecord-preview-text", move || {
@@ -272,14 +319,34 @@ impl Input {
                 }
                 _ => State::Problem("Text is not drawn yet.".into()),
             },
+            SourceKind::Slideshow(show) => {
+                // Each slideshow shuffles its own way, and again each
+                // time it starts.
+                let started = opening.now.as_nanos().unwrap_or(0);
+                let seed = opening.source.get() ^ started.unsigned_abs();
+                State::Slideshow(Box::new(Player::open(
+                    show,
+                    seed,
+                    opening.now,
+                    Arc::clone(&ports.images),
+                    opening.folders,
+                )))
+            }
         };
         input
     }
 
-    /// Take what arrived; `true` when something changed.
-    fn poll(&mut self) -> bool {
+    /// Take what arrived by `now`; `true` when something changed.
+    fn poll(&mut self, now: Timestamp) -> bool {
         match &mut self.state {
             State::Ready | State::Problem(_) => false,
+            State::Slideshow(player) => {
+                let changed = player.poll(now);
+                if changed {
+                    self.frame = player.frame().cloned();
+                }
+                changed
+            }
             State::Waiting(receiver) => match receiver.try_recv() {
                 Err(TryRecvError::Empty) => false,
                 Err(TryRecvError::Disconnected) => {
@@ -472,6 +539,11 @@ fn frame_size(frame: &VideoFrame) -> Size {
     Size::new(width, height)
 }
 
+mod slideshow;
+
+#[cfg(test)]
+#[path = "inputs/slideshow_tests.rs"]
+mod slideshow_tests;
 #[cfg(test)]
 #[path = "inputs/text_tests.rs"]
 mod text_tests;

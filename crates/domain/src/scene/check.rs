@@ -14,15 +14,15 @@ use thiserror::Error;
 use crate::canvas::Size;
 use crate::errors::DomainError;
 use crate::ids::{SceneId, SceneItemId, SourceId};
-use crate::source::{CaptureTarget, Source, SourceKind};
+use crate::source::{CaptureTarget, Slides, Slideshow, Source, SourceKind};
 
 use super::effects::{BlendMode, ChromaKey, ColorCorrection, EffectProblem, SourceFilter};
 use super::item::{ItemContent, Scene, SceneItem};
 use super::limits::{
     MAX_CAPTURE_KEY_BYTES, MAX_CAPTURE_LABEL_BYTES, MAX_EDGE, MAX_FILTERS, MAX_ITEMS,
     MAX_ITEMS_PER_SCENE, MAX_NAME_CHARS, MAX_NESTING_DEPTH, MAX_PATH_BYTES, MAX_POSITION,
-    MAX_ROTATION_DEG, MAX_SCALE, MAX_SCENES, MAX_SOURCES, MAX_TEXT_CHARS, MAX_TEXT_OUTLINE_PX,
-    MAX_TEXT_SIZE_PX,
+    MAX_ROTATION_DEG, MAX_SCALE, MAX_SCENES, MAX_SLIDES, MAX_SOURCES, MAX_TEXT_CHARS,
+    MAX_TEXT_OUTLINE_PX, MAX_TEXT_SIZE_PX,
 };
 use super::transform::{Alignment, Transform, Vec2};
 
@@ -110,6 +110,11 @@ pub enum SourceProblem {
     CaptureControlCharacter,
     /// A colour size is not between 1 and 16384 pixels.
     Size,
+    /// A slideshow lists more than 1000 images.
+    SlideCount,
+    /// A slideshow shows each image for less than half a second or more
+    /// than an hour, or fades for longer than that or than 10 seconds.
+    SlideTiming,
 }
 
 impl fmt::Display for SourceProblem {
@@ -129,6 +134,11 @@ impl fmt::Display for SourceProblem {
             Self::CaptureLabelTooLong => "the capture label is longer than 256 bytes",
             Self::CaptureControlCharacter => "the capture target contains a control character",
             Self::Size => "the size is not between 1 and 16384 pixels",
+            Self::SlideCount => "the slideshow lists more than 1000 images",
+            Self::SlideTiming => {
+                "the slide duration is not between 0.5 seconds and an hour, or the fade is \
+                 longer than it or than 10 seconds"
+            }
         })
     }
 }
@@ -371,6 +381,23 @@ fn image_path(file: &str) -> Result<(), SourceProblem> {
     }
 }
 
+fn slideshow(show: &Slideshow) -> Result<(), SourceProblem> {
+    match &show.slides {
+        Slides::Files(files) => {
+            if files.len() > MAX_SLIDES {
+                return Err(SourceProblem::SlideCount);
+            }
+            files.iter().try_for_each(|file| image_path(file))?;
+        }
+        Slides::Folder(folder) => image_path(folder)?,
+    }
+    if show.timing_is_valid() {
+        Ok(())
+    } else {
+        Err(SourceProblem::SlideTiming)
+    }
+}
+
 /// Check the settings of a source.
 pub(crate) fn source_kind(kind: &SourceKind) -> Result<(), SceneError> {
     let checked = match kind {
@@ -379,6 +406,7 @@ pub(crate) fn source_kind(kind: &SourceKind) -> Result<(), SceneError> {
         }
         SourceKind::VideoDevice { device } => capture_target(device.as_ref()),
         SourceKind::Image { file } => file.as_deref().map_or(Ok(()), image_path),
+        SourceKind::Slideshow(show) => slideshow(show),
         SourceKind::Color { size, .. } => {
             if size_in_range(*size) {
                 Ok(())

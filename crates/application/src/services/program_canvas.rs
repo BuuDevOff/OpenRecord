@@ -42,7 +42,7 @@ use crate::ports::capture::{
 use crate::ports::compositor::{
     CanvasFormat, CompositorError, FrameConverter, Scene, SceneComposer,
 };
-use crate::ports::program::{NotDrawn, StillImageLoader};
+use crate::ports::program::{ImageFolderReader, NotDrawn, StillImageLoader};
 use crate::ports::text::TextRasterizer;
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
@@ -116,6 +116,8 @@ pub struct ProgramCanvas {
     clock: Arc<dyn MediaClock>,
     /// Draws text sources (ADR-0139); without it they are not drawn.
     text: Option<Arc<dyn TextRasterizer>>,
+    /// Lists slideshow folders (ADR-0165); without it they are not drawn.
+    folders: Option<Arc<dyn ImageFolderReader>>,
     shown: Arc<Mutex<CanvasShown>>,
 }
 
@@ -147,6 +149,7 @@ impl ProgramCanvas {
             config,
             clock,
             text: None,
+            folders: None,
             shown: Arc::default(),
         }
     }
@@ -155,6 +158,14 @@ impl ProgramCanvas {
     #[must_use]
     pub fn with_text(mut self, text: Arc<dyn TextRasterizer>) -> Self {
         self.text = Some(text);
+        self
+    }
+
+    /// The same canvas, showing the images of slideshow folders listed by
+    /// `folders` (ADR-0165). Slideshows of files need nothing more.
+    #[must_use]
+    pub fn with_image_folders(mut self, folders: Arc<dyn ImageFolderReader>) -> Self {
+        self.folders = Some(folders);
         self
     }
 
@@ -228,6 +239,7 @@ impl VideoCapturePort for ProgramCanvas {
             frame_rate: config.frame_rate,
             clock: Arc::clone(&self.clock),
             text: self.text.clone(),
+            folders: self.folders.clone(),
             composer,
             frames: frames_tx,
             source: source.id.clone(),
@@ -262,6 +274,7 @@ struct Runner {
     frame_rate: FrameRate,
     clock: Arc<dyn MediaClock>,
     text: Option<Arc<dyn TextRasterizer>>,
+    folders: Option<Arc<dyn ImageFolderReader>>,
     composer: Box<dyn SceneComposer>,
     frames: Sender<CapturedVideoFrame>,
     source: CaptureSourceId,
@@ -340,7 +353,10 @@ impl Runner {
             images: Arc::clone(&self.ports.images),
             frame_rate: self.frame_rate,
         })
-        .with_text(self.text.clone());
+        .with_text(self.text.clone())
+        .with_folders(self.folders.clone())
+        // Slideshows run on the clock that stamps the frames.
+        .with_clock(Arc::clone(&self.clock));
         let interval = frame_interval(self.frame_rate);
         let mut dropped_since_last = 0_u32;
         let mut failed = false;

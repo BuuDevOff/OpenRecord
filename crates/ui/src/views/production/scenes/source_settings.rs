@@ -198,7 +198,7 @@ pub(super) fn settings_lines(
             lines.push(entry("Edit text…", &[], Command::EditText(item.id)));
             lines.extend(text_lines(id, *size_px, *rgba, *align, *outline));
         }
-        SourceKind::VideoDevice { .. } => {
+        SourceKind::VideoDevice { .. } | SourceKind::Slideshow(_) => {
             lines.push(MenuLine::Caption("Not available yet.".into()));
         }
     }

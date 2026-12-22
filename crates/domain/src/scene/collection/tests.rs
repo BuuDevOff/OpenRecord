@@ -416,6 +416,72 @@ fn source_settings_are_checked() {
 }
 
 #[test]
+fn slideshow_settings_are_checked() {
+    use crate::scene::limits::{MAX_FADE_MS, MAX_SLIDES, MAX_SLIDE_MS, MIN_SLIDE_MS};
+    use crate::source::{SlideTransition, Slides, Slideshow};
+
+    let refused = |kind: SourceKind| with(|sources, _| sources[0].kind = kind).unwrap_err();
+    let accepted = |kind: SourceKind| with(|sources, _| sources[0].kind = kind).is_ok();
+    let problem = |p| SceneError::InvalidSource(p);
+    let show = |change: &dyn Fn(&mut Slideshow)| {
+        let mut show = Slideshow::default();
+        change(&mut show);
+        SourceKind::Slideshow(show)
+    };
+    // The default, with no image yet, is valid.
+    assert!(accepted(SourceKindTag::Slideshow.default_kind()));
+    let files = |count: usize| Slides::Files(vec!["slide.png".to_owned(); count]);
+    assert!(accepted(show(&|s| s.slides = files(MAX_SLIDES))));
+    assert_eq!(
+        refused(show(&|s| s.slides = files(MAX_SLIDES + 1))),
+        problem(SourceProblem::SlideCount)
+    );
+    assert_eq!(
+        refused(show(
+            &|s| s.slides = Slides::Files(vec!["a.png".into(), String::new()])
+        )),
+        problem(SourceProblem::PathEmpty)
+    );
+    assert_eq!(
+        refused(show(&|s| s.slides = Slides::Folder("a\u{7}b".into()))),
+        problem(SourceProblem::PathControlCharacter)
+    );
+    assert_eq!(
+        refused(show(&|s| s.slides = Slides::Folder("f".repeat(4097)))),
+        problem(SourceProblem::PathTooLong)
+    );
+    assert!(accepted(show(
+        &|s| s.slides = Slides::Folder("Slides".into())
+    )));
+    for slide_ms in [MIN_SLIDE_MS - 1, MAX_SLIDE_MS + 1] {
+        assert_eq!(
+            refused(show(&|s| {
+                s.slide_ms = slide_ms;
+                s.transition = SlideTransition::Cut;
+            })),
+            problem(SourceProblem::SlideTiming)
+        );
+    }
+    for ms in [0, MIN_SLIDE_MS + 1, MAX_FADE_MS + 1] {
+        assert_eq!(
+            refused(show(&|s| {
+                s.slide_ms = if ms > MAX_FADE_MS {
+                    MAX_SLIDE_MS
+                } else {
+                    MIN_SLIDE_MS
+                };
+                s.transition = SlideTransition::Fade { ms };
+            })),
+            problem(SourceProblem::SlideTiming)
+        );
+    }
+    assert!(accepted(show(&|s| {
+        s.slide_ms = MIN_SLIDE_MS;
+        s.transition = SlideTransition::Fade { ms: MIN_SLIDE_MS };
+    })));
+}
+
+#[test]
 fn counts_are_limited() {
     let scenes: Vec<Scene> = (0..=MAX_SCENES as u64)
         .map(|k| scene(k + 1, &format!("S{k}"), Vec::new()))

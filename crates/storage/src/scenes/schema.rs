@@ -1,10 +1,10 @@
-//! On-disk format of the scene collection, version 4 (ADR-0026,
-//! ADR-0127, ADR-0144, ADR-0139).
+//! On-disk format of the scene collection, version 5 (ADR-0026,
+//! ADR-0127, ADR-0144, ADR-0139, ADR-0165).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 4,
+//!   "version": 5,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -46,8 +46,11 @@
 //!   `video_device` (`device`), `image` (`file`), `color` (`rgba`, `width`,
 //!   `height`) and `text` (`text`, `size_px`, `rgba`, `align` one of
 //!   `left`, `center` and `right`, `outline` `null` or `{ "width_px",
-//!   "rgba" }`). A capture target is `{ "key", "label" }`; colours are
-//!   `"#rrggbbaa"`.
+//!   "rgba" }`), and `slideshow` (`slides` either `{ "type": "files",
+//!   "files": [paths] }` or `{ "type": "folder", "folder": path }`,
+//!   `slide_ms`, `transition` either `{ "type": "cut" }` or `{ "type":
+//!   "fade", "ms" }`, `end` one of `loop` and `stop`, `shuffle`). A
+//!   capture target is `{ "key", "label" }`; colours are `"#rrggbbaa"`.
 //! - Item contents are `source` (`source`), `scene` (`scene`) and `group`
 //!   (`items`, back to front, like a scene's `items`).
 //! - Alignments are `top_left`, `top`, `top_right`, `left`, `center`,
@@ -77,7 +80,9 @@
 //! and its step gives every item `normal` and `[]`; version 2 filters had
 //! no `enabled`, and its step switches every filter on; version 3 text
 //! sources had no `align` and `outline`, and its step aligns them left
-//! without an outline. The types keep the
+//! without an outline; version 4 had no slideshow kind, so its step
+//! changes nothing, and the new version only keeps an older build from
+//! reading a slideshow as a damaged file. The types keep the
 //! suffix of the version that introduced them. They are private so that
 //! the domain stays free of serde.
 
@@ -89,14 +94,17 @@ use openrecord_domain::scene::{
     ImageMask, ItemContent, MaskChannel, Scene, SceneCollection, SceneError, SceneItem,
     SourceFilter, Transform, Vec2,
 };
-use openrecord_domain::source::{CaptureTarget, Source, SourceKind, TextAlign, TextOutline};
+use openrecord_domain::source::{
+    CaptureTarget, SlideTransition, Slides, Slideshow, SlideshowEnd, Source, SourceKind, TextAlign,
+    TextOutline,
+};
 use serde::{Deserialize, Serialize};
 
 /// Value of the `format` field.
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 4;
+pub(super) const VERSION: u64 = 5;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -117,7 +125,7 @@ pub(super) struct Migration {
 
 /// Every migration step, oldest first. There is none from version 0: a
 /// version 0 file is not valid.
-pub(super) const MIGRATIONS: &[Migration] = &[V1_TO_V2, V2_TO_V3, V3_TO_V4];
+pub(super) const MIGRATIONS: &[Migration] = &[V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5];
 
 /// Version 1 to 2: every item, group members included, gets the blend
 /// mode `normal` and no filter (ADR-0127).
@@ -221,6 +229,19 @@ fn v3_to_v4(value: &mut serde_json::Value) -> Result<(), ()> {
     Ok(())
 }
 
+/// Version 4 to 5: nothing to change, since version 4 had no slideshow
+/// source (ADR-0165).
+pub(super) const V4_TO_V5: Migration = Migration {
+    from: 4,
+    apply: v4_to_v5,
+};
+
+// The signature every step shares.
+#[allow(clippy::unnecessary_wraps)]
+fn v4_to_v5(_: &mut serde_json::Value) -> Result<(), ()> {
+    Ok(())
+}
+
 /// A valid file.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Decoded {
@@ -314,6 +335,34 @@ enum KindV1 {
         align: AlignV4,
         outline: Option<OutlineV4>,
     },
+    Slideshow {
+        slides: SlidesV5,
+        slide_ms: u32,
+        transition: SlideTransitionV5,
+        end: SlideshowEndV5,
+        shuffle: bool,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum SlidesV5 {
+    Files { files: Vec<String> },
+    Folder { folder: String },
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum SlideTransitionV5 {
+    Cut,
+    Fade { ms: u32 },
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SlideshowEndV5 {
+    Loop,
+    Stop,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -606,6 +655,26 @@ impl From<&SourceKind> for KindV1 {
                     rgba: format_rgba(line.rgba),
                 }),
             },
+            SourceKind::Slideshow(show) => Self::Slideshow {
+                slides: match &show.slides {
+                    Slides::Files(files) => SlidesV5::Files {
+                        files: files.clone(),
+                    },
+                    Slides::Folder(folder) => SlidesV5::Folder {
+                        folder: folder.clone(),
+                    },
+                },
+                slide_ms: show.slide_ms,
+                transition: match show.transition {
+                    SlideTransition::Cut => SlideTransitionV5::Cut,
+                    SlideTransition::Fade { ms } => SlideTransitionV5::Fade { ms },
+                },
+                end: match show.end {
+                    SlideshowEnd::Loop => SlideshowEndV5::Loop,
+                    SlideshowEnd::Stop => SlideshowEndV5::Stop,
+                },
+                shuffle: show.shuffle,
+            },
         }
     }
 }
@@ -849,6 +918,28 @@ impl SourceV1 {
                     })
                     .transpose()?,
             },
+            KindV1::Slideshow {
+                slides,
+                slide_ms,
+                transition,
+                end,
+                shuffle,
+            } => SourceKind::Slideshow(Slideshow {
+                slides: match slides {
+                    SlidesV5::Files { files } => Slides::Files(files),
+                    SlidesV5::Folder { folder } => Slides::Folder(folder),
+                },
+                slide_ms,
+                transition: match transition {
+                    SlideTransitionV5::Cut => SlideTransition::Cut,
+                    SlideTransitionV5::Fade { ms } => SlideTransition::Fade { ms },
+                },
+                end: match end {
+                    SlideshowEndV5::Loop => SlideshowEnd::Loop,
+                    SlideshowEndV5::Stop => SlideshowEnd::Stop,
+                },
+                shuffle,
+            }),
         };
         Ok(Source::new(SourceId::from_raw(self.id), self.name, kind))
     }
@@ -1033,5 +1124,7 @@ fn parse_rgba(text: &str) -> Result<u32, DecodeError> {
 
 #[cfg(test)]
 mod effects_tests;
+#[cfg(test)]
+mod slideshow_tests;
 #[cfg(test)]
 mod tests;

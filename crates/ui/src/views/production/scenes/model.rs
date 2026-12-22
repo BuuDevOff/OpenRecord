@@ -13,7 +13,7 @@ use openrecord_domain::scene::limits::{MAX_NAME_CHARS, MAX_NESTING_DEPTH};
 use openrecord_domain::scene::{
     ItemContent, ItemLocation, NameProblem, Scene, SceneCollection, SceneError, SceneItem,
 };
-use openrecord_domain::source::{SourceKind, SourceKindTag};
+use openrecord_domain::source::{Slides, SourceKind, SourceKindTag};
 
 use crate::services::ScenePersistence;
 
@@ -252,6 +252,14 @@ pub fn source_caption(kind: &SourceKind) -> String {
                 first.to_owned()
             }
         }
+        SourceKind::Slideshow(show) => match &show.slides {
+            Slides::Files(files) => match files.len() {
+                0 => "not chosen".to_owned(),
+                1 => "1 image".to_owned(),
+                count => format!("{count} images"),
+            },
+            Slides::Folder(folder) => file_name(folder).to_owned(),
+        },
     };
     format!("{label} · {detail}")
 }
