@@ -14,17 +14,18 @@
 //! 4. [`ShutdownPhase::ReleaseDevices`]: the audio engine, capture and
 //!    other devices are let go.
 //!
-//! Each step runs on a thread of its own and is passed the time left in
-//! the budget, less [`STEP_MARGIN`], as the longest it should wait. The
-//! service waits for it until the budget runs out at most. A step that
-//! does not return by then is reported [`StepOutcome::TimedOut`] and left
-//! running (a thread cannot be stopped from outside); a step that fails
-//! or panics is reported too. In every case the next steps still run, so
-//! a stream that hangs does not keep a recording from being finished or
-//! the devices from being released. Steps reached once the budget is
-//! spent are reported [`StepOutcome::Skipped`] and not started: the
-//! process is about to end, and the operating system releases what they
-//! held.
+//! Each step has a limit of its own, and the whole shutdown has one
+//! budget. A step runs on a thread of its own and is passed the smaller
+//! of its limit and the time left in the budget, less [`STEP_MARGIN`], as
+//! the longest it should wait; the service waits for it that smaller time
+//! at most. A step that does not return by then is reported
+//! [`StepOutcome::TimedOut`] and left running (a thread cannot be stopped
+//! from outside); a step that fails or panics is reported too. In every
+//! case the next steps still run, so a stream that hangs past its limit
+//! does not keep a recording from being stopped or the devices from being
+//! released. Steps reached once the budget is spent are reported
+//! [`StepOutcome::Skipped`] and not started: the process is about to end,
+//! and the operating system releases what they held.
 
 use std::fmt;
 use std::sync::mpsc;
@@ -59,7 +60,8 @@ pub enum StepOutcome {
     Failed(String),
     /// It panicked.
     Panicked,
-    /// It did not return within the budget; it may still be running.
+    /// It did not return within its limit or the budget; it may still be
+    /// running.
     TimedOut,
     /// The budget was spent before it started; it never ran.
     Skipped,
@@ -112,6 +114,7 @@ type StepWork = Box<dyn FnOnce(Duration) -> Result<(), String> + Send + 'static>
 struct Step {
     phase: ShutdownPhase,
     name: &'static str,
+    limit: Duration,
     work: StepWork,
 }
 
@@ -130,7 +133,7 @@ impl fmt::Debug for GracefulShutdown {
                 &self
                     .steps
                     .iter()
-                    .map(|step| (step.phase, step.name))
+                    .map(|step| (step.phase, step.name, step.limit))
                     .collect::<Vec<_>>(),
             )
             .finish()
@@ -147,18 +150,21 @@ impl GracefulShutdown {
         }
     }
 
-    /// Add the step `name` to `phase`. `work` is passed the longest it
-    /// should wait and returns whether it did what it had to.
+    /// Add the step `name` to `phase`, waited for `limit` at most. `work`
+    /// is passed the longest it should wait and returns whether it did
+    /// what it had to.
     #[must_use]
     pub fn step(
         mut self,
         phase: ShutdownPhase,
         name: &'static str,
+        limit: Duration,
         work: impl FnOnce(Duration) -> Result<(), String> + Send + 'static,
     ) -> Self {
         self.steps.push(Step {
             phase,
             name,
+            limit,
             work: Box::new(work),
         });
         self
@@ -179,7 +185,7 @@ impl GracefulShutdown {
             let outcome = if left.is_zero() {
                 StepOutcome::Skipped
             } else {
-                run_step(step.name, step.work, left)
+                run_step(step.name, step.work, left.min(step.limit))
             };
             let waited = started.elapsed();
             match &outcome {
@@ -210,10 +216,10 @@ impl GracefulShutdown {
     }
 }
 
-/// Run `work` on a thread of its own, waiting `left` at most.
-fn run_step(name: &'static str, work: StepWork, left: Duration) -> StepOutcome {
+/// Run `work` on a thread of its own, waiting `wait` at most.
+fn run_step(name: &'static str, work: StepWork, wait: Duration) -> StepOutcome {
     let (done, outcome) = mpsc::sync_channel(1);
-    let allowance = left.saturating_sub(STEP_MARGIN);
+    let allowance = wait.saturating_sub(STEP_MARGIN);
     let spawned = std::thread::Builder::new()
         .name(format!("shutdown {name}"))
         .spawn(move || {
@@ -224,7 +230,7 @@ fn run_step(name: &'static str, work: StepWork, left: Duration) -> StepOutcome {
     if let Err(error) = spawned {
         return StepOutcome::Failed(format!("no thread for the step: {error}"));
     }
-    match outcome.recv_timeout(left) {
+    match outcome.recv_timeout(wait) {
         Ok(Ok(())) => StepOutcome::Done,
         Ok(Err(error)) => StepOutcome::Failed(error),
         // The thread ended without sending: the work panicked.
