@@ -1,7 +1,7 @@
 # Scenes and sources
 
 Part of the [Open Record user guide](../user-guide.md). Checked against
-commit `fcf69e45`.
+commit `af471e9c`.
 
 A **scene** is a picture made of items: each item shows a **source** (a
 display, a window, a camera, an image, a text and so on) at a place on
@@ -143,8 +143,10 @@ Studio mode lets you prepare the next scene while another one is on air.
 5. The canvas choice beside them (Ctrl+Shift+K) sets which canvases a
    Transition acts on: **Both canvases**, **PC** or **Mobile**.
 
-Record, Go Live and the virtual camera show the PC canvas's Program, so
-what studio mode puts on air is what gets recorded and streamed. Studio
+Record, Go Live and the virtual camera show the Program, so what studio
+mode puts on air is what gets recorded and streamed: the PC canvas's
+Program, and with NVENC the Mobile canvas's Program for a Mobile
+recording or a destination streamed from the Mobile canvas. Studio
 mode and its Preview and Program are kept in `studio.json` and put back
 at the next start.
 
@@ -153,7 +155,7 @@ Limits in this build:
 - The transition is a 300 ms fade in the Program view. In recordings,
   streams and the virtual camera the change is a cut.
 - No screen chooses another transition (cut, wipe or a stinger).
-- The Mobile canvas's Program is not drawn.
+- The Mobile canvas's Program is not drawn in the window.
 
 Not checked by hand: the Program path of Record and Go Live has not been
 run on NVENC hardware for this guide.

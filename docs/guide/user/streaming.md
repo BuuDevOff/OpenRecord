@@ -1,7 +1,7 @@
 # Streaming and multistream
 
 Part of the [Open Record user guide](../user-guide.md). Checked against
-commit `fcf69e45`.
+commit `af471e9c`.
 
 **What has been tried.** Go Live has been tested against local servers
 only. No stream has been sent to a real platform for this guide.
@@ -65,8 +65,10 @@ Limits in this build:
 - Titles and categories are not sent to the platforms.
 - Go Live can check that the stream fits your upload and send to a relay
   instead, but no screen sets the upload speed or the relay yet.
-- Not checked for this guide: whether a destination whose profile names
-  the Mobile canvas gets the Mobile picture.
+- With NVENC, each destination is streamed from the canvas its profile
+  takes (**Canvas**), each canvas composed on its own pipeline and
+  following its own Program; without NVENC every destination gets the
+  program. Not checked on NVENC hardware for this guide.
 
 ## The chat
 

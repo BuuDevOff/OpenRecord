@@ -1,7 +1,7 @@
 # Instant Delay — user guide
 
 Part of the [Open Record user guide](user-guide.md). Checked against
-commit `fcf69e45`.
+commit `af471e9c`.
 
 Instant Delay holds your stream back by a delay you choose, from 0 to
 20 minutes. It is meant for competitive games (stream sniping, leaked
@@ -9,10 +9,10 @@ positions or voice) and live productions.
 
 > **What the app does today.** The delay you set before going live
 > applies from the next Go Live, to every channel, and stays the same
-> while the stream runs. Changing the delay while live, returning to
-> live, filler while the delay builds up, the leak guard, per-destination
-> delays and sources kept live are built and tested but not connected to
-> Go Live yet. Each section below says which is which. The roadmap is
+> while the stream runs, with a leak guard in front of every channel.
+> Changing the delay while live, returning to live, filler while the
+> delay builds up, per-destination delays and sources kept live are
+> built and tested but not connected to Go Live yet. Each section below says which is which. The roadmap is
 > section 17 of [`TASK.md`](../../TASK.md); the design is
 > [`docs/architecture/instant-delay.md`](../architecture/instant-delay.md).
 
@@ -69,6 +69,15 @@ from the keyboard.
   delay has built up, plus up to one keyframe interval; nothing plays in
   the meantime. The control reads **Protected** only once every channel
   is sending delayed content.
+- **The leak guard.** Every packet is checked just before it goes to a
+  channel, against the clock the capture is stamped on and separately
+  from the part that schedules packets, so a scheduling mistake cannot
+  send something early: such a packet is refused, not sent.
+- **Faults never fall back to live.** When the guard refuses a packet,
+  the encoder restarts behind the delay, or the stored content cannot be
+  read, that channel is suspended until the stream stops and the control
+  says so. No flashback or slate plays in its place in this build, and
+  there is no step back to live.
 - **Fixed while live.** While the stream runs, a change of the delay,
   **Return to live** and **Emergency protection** are refused, with the
   reason in words. To change the delay, end the stream, change it, and
@@ -117,13 +126,10 @@ acts on a stream in this build.
   content viewers have already seen, or the emergency slate (a dark grey
   picture with a pause sign and silent audio). Lowering would apply only
   on your command, asking first for a large drop if the setting is on.
-- **The leak guard.** A check of every packet just before it goes to the
-  connection, separate from the part that schedules packets, so that a
-  scheduling mistake cannot send something early.
-- **Faults never fall back to live.** When the delayed content cannot be
-  used, a destination would play, in this order: the delayed content if
-  it is still valid, an allowed flashback, the emergency slate, or it is
-  suspended.
+- **Fallback content.** When the delayed content cannot be used, a
+  destination would play, in this order: the delayed content if it is
+  still valid, an allowed flashback, the emergency slate, and only then
+  be suspended.
 - **Per-destination delays** and **Competitive Protection** (a minimum
   delay for public destinations, with a warning for each one left below
   it).
@@ -146,7 +152,8 @@ Each rule above comes from the code and its tests: the delay value
 (`crates/domain/src/stream/delay.rs`), the settings
 (`crates/application/src/ports/preferences/delay.rs`, ADR-0225), the
 delay wired into Go Live (ADR-0258, `apps/desktop/src/instant_delay.rs`),
-the controller (ADR-0230), the leak guard, fallback and slate (ADR-0224),
+the controller (ADR-0230), the leak guard, fallback and slate (ADR-0224,
+wired in front of the Go Live lanes by `31e29ed0`),
 the ring file (ADR-0223), its folder (ADR-0242), the quick control and
 its shortcuts (ADR-0236) and sources kept live (ADR-0243). The decision
 records list what each test covers and what is not verified.

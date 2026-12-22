@@ -1,7 +1,7 @@
 # Audio routing and the mixer
 
 Part of the [Open Record user guide](../user-guide.md). Checked against
-commit `fcf69e45`.
+commit `af471e9c`.
 
 Open Record mixes sound in its own real-time engine (WASAPI on Windows).
 The routing (inputs, buses, tracks, effects and how they connect) is
@@ -92,8 +92,8 @@ Besides the routing, Settings > Audio sets:
 - **Stream mix**: what streams carry (the Master mix by default), unless
   a channel has a mix of its own.
 - **Devices**: the **Monitoring device**. The list of input devices and
-  their buffer sizes is not read in this build: the panel says "this
-  build reads no audio devices".
+  their buffer sizes is not read in this build: the panel says "The
+  audio devices cannot be read: this build reads no audio devices."
 
 These settings cannot change while a recording or a stream runs: each
 keeps the tracks and the mix it started with. The page warns when the

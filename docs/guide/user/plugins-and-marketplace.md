@@ -1,7 +1,7 @@
 # Plugins and the marketplace
 
 Part of the [Open Record user guide](../user-guide.md). Checked against
-commit `fcf69e45`.
+commit `af471e9c`.
 
 **In short: there is no way to install a plugin from the app yet, and
 the Marketplace tab cannot browse anything.** Settings > Plugins lists
@@ -48,9 +48,11 @@ a moment; after 4 stops in 10 minutes it is turned off, and you can turn
 it on again on this page.
 
 The plugins and their data live in the `data` folder of your settings
-folder, and the publishers you trust in `plugin-trust.json`. Writing,
-packaging, signing and installing a plugin by hand is described for
-developers in the [plugin SDK guide](../plugin-sdk.md).
+folder, and the publishers you trust in `plugin-trust.json`. Until a
+plugin is installed there the page reads "No plugin is installed.", and
+nothing in the app installs one. Writing, packaging, signing and
+installing a plugin are described for developers in the
+[plugin SDK guide](../plugin-sdk.md).
 
 Not in this build: installing, updating and removing plugins from the
 page.

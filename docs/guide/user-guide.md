@@ -1,7 +1,7 @@
 # Open Record user guide
 
 This guide describes what the app does in the code of `main` as of
-2026-12-22, checked against commit `fcf69e45`. It is split into one page
+2026-12-22, checked against commit `af471e9c`. It is split into one page
 per topic; this page is the index, with what you need before you start
 and a tour of the window.
 
@@ -118,7 +118,8 @@ These are not in the app, or are in the code but not reached by the app.
 Each topic page gives the details.
 
 - Linux and macOS capture, audio devices, recording and streaming.
-- The Mobile canvas in the preview, and recording it.
+- The Mobile canvas in the preview (with NVENC it is recorded and
+  streamed, not drawn in the window).
 - Choosing the studio mode transition, and fades in recordings and
   streams (they cut).
 - Drawing the chat and alert widgets on the canvas; the sound of video

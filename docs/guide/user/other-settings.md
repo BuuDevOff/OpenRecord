@@ -1,7 +1,7 @@
 # Other settings
 
 Part of the [Open Record user guide](../user-guide.md). Checked against
-commit `fcf69e45`.
+commit `af471e9c`.
 
 The pages not covered by the other topics: General, Video, Advanced,
 Privacy and Updates. Settings are saved as versioned JSON files in your
@@ -38,9 +38,12 @@ only**, **PC and Mobile** or **Custom**, each with its **Width**,
 and remove them; **Apply** saves, **Use defaults** goes back. Each canvas
 is drawn in BT.709 SDR; its colour cannot be changed here yet.
 
-With NVENC, Record and Go Live compose at the size and frame rate of the
-first canvas that is on. Only the PC canvas is drawn in the preview and
-recorded in this build.
+With NVENC, Record and Go Live compose the first canvas that is on, and
+every other canvas that is on beside it, each at its own size and frame
+rate; a recording or a destination chooses its canvas
+([Recording](recording-and-library.md#settings--recording),
+[Streaming](streaming.md#destinations)). Without NVENC they capture the
+primary display at 640×360. The preview draws the PC canvas only.
 
 ## Advanced
 

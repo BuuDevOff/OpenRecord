@@ -1,7 +1,7 @@
 # Recording and the library
 
 Part of the [Open Record user guide](../user-guide.md). Checked against
-commit `fcf69e45`.
+commit `af471e9c`.
 
 ## Record
 
@@ -64,9 +64,16 @@ covered by tests.
   and stops the recording, with its file finished, before the disk is
   full; the notice says so.
 - **Canvases and tracks.** **Canvas** (**PC**, **Mobile** or **Both**)
-  and **Every track** or the tracks you pick. In this build only the PC
-  canvas is recorded: a choice that includes Mobile is refused with "This
-  build records the PC canvas only."
+  and **Every track** or the tracks you pick. **Both** records two files
+  from one start, one per canvas; the canvas's name ends each file's name
+  unless the pattern holds `{canvas}`. The canvas must be turned on in
+  Settings > Video (for example **PC and Mobile**). With NVENC, each
+  canvas other than the first is composed on a pipeline of its own,
+  at its own size and frame rate; a canvas with no scene on air there
+  does not start rather than record the display. Without NVENC only the
+  PC canvas is recorded: a choice that includes Mobile is refused with
+  "This build records the PC canvas only." Not checked on NVENC hardware
+  for this guide.
 
 Note: the page's own "In this build" list still says that `{canvas}` and
 `{scene}` stay empty; that line is out of date for `{scene}`.
