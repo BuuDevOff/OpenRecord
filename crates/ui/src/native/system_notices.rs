@@ -34,6 +34,8 @@ pub enum BackgroundEvent {
     /// The automatic conversion of a recording failed: there is no
     /// converted copy.
     RemuxFailed,
+    /// The title of a channel was not set on its platform at Go Live.
+    TitleNotSet,
     /// A live channel dropped: it is reconnecting, or it stopped.
     ChannelDropped,
     /// A recording stopped because the disk was nearly full.
@@ -42,10 +44,11 @@ pub enum BackgroundEvent {
 
 impl BackgroundEvent {
     /// Every event.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::ReplaySaved,
         Self::RemuxFinished,
         Self::RemuxFailed,
+        Self::TitleNotSet,
         Self::ChannelDropped,
         Self::LowSpaceStop,
     ];
@@ -55,7 +58,7 @@ impl BackgroundEvent {
         match self {
             Self::ReplaySaved => NoticeTopic::Replay,
             Self::RemuxFinished | Self::RemuxFailed => NoticeTopic::Recording,
-            Self::ChannelDropped => NoticeTopic::Stream,
+            Self::TitleNotSet | Self::ChannelDropped => NoticeTopic::Stream,
             Self::LowSpaceStop => NoticeTopic::Storage,
         }
     }
@@ -71,6 +74,10 @@ impl BackgroundEvent {
             Self::RemuxFailed => (
                 Key::SystemNoticeRemuxFailed,
                 Key::SystemNoticeRemuxFailedBody,
+            ),
+            Self::TitleNotSet => (
+                Key::SystemNoticeTitleNotSet,
+                Key::SystemNoticeTitleNotSetBody,
             ),
             Self::ChannelDropped => (
                 Key::SystemNoticeChannelDropped,
@@ -100,7 +107,9 @@ impl BackgroundEvent {
         let tone = match self {
             Self::ReplaySaved | Self::RemuxFinished => NotificationTone::Done,
             Self::RemuxFailed => NotificationTone::Failure,
-            Self::ChannelDropped | Self::LowSpaceStop => NotificationTone::Warning,
+            Self::TitleNotSet | Self::ChannelDropped | Self::LowSpaceStop => {
+                NotificationTone::Warning
+            }
         };
         Notification::new(tone, text(title, language))
             .with_body(text(body, language))

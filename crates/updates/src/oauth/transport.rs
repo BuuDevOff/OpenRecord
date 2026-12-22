@@ -48,7 +48,9 @@ impl HttpOAuthTransport {
     /// A transport that speaks HTTPS only.
     #[must_use]
     pub fn new() -> Self {
-        Self { agent: agent(true) }
+        Self {
+            agent: https_agent(true),
+        }
     }
 
     /// A transport that also speaks plain HTTP, for the tests' server on
@@ -56,7 +58,7 @@ impl HttpOAuthTransport {
     #[cfg(test)]
     pub(crate) fn plain_http_for_tests() -> Self {
         Self {
-            agent: agent(false),
+            agent: https_agent(false),
         }
     }
 
@@ -103,7 +105,7 @@ impl HttpOAuthTransport {
 /// and error statuses returned as answers so their OAuth error code can
 /// be read.
 #[allow(deprecated)]
-fn agent(https_only: bool) -> Agent {
+pub(crate) fn https_agent(https_only: bool) -> Agent {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .root_certs(RootCerts::PlatformVerifier)

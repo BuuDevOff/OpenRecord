@@ -158,13 +158,22 @@ impl ProviderSessions for Sessions {
         destination: DestinationId,
         platform: &PlatformId,
     ) -> Option<ProviderSession> {
-        (destination.get() == 1).then(|| ProviderSession {
+        // Destination 3 is signed in as the app does it: the platform is
+        // asked what to change.
+        let known = match destination.get() {
+            1 => true,
+            3 => false,
+            _ => return None,
+        };
+        Some(ProviderSession {
             access_token: Secret::new("loopback-token"),
             client_id: Some("loopbackclient".into()),
-            target: Some(if platform.as_str() == "youtube" {
-                "vid_42".into()
-            } else {
-                "141981764".into()
+            target: known.then(|| {
+                if platform.as_str() == "youtube" {
+                    "vid_42".into()
+                } else {
+                    "141981764".into()
+                }
             }),
         })
     }
@@ -264,6 +273,65 @@ fn youtube_reads_then_writes_back_what_the_user_wrote_there() {
         received[1].body,
         "{\"id\":\"vid_42\",\"snippet\":{\"title\":\"New title\",\"categoryId\":\"20\",\"description\":\"Links é\",\"tags\":[\"one\",\"two\"],\"defaultAudioLanguage\":\"fr\"}}"
     );
+}
+
+const ASKING: DestinationId = DestinationId::from_raw(3);
+
+#[test]
+fn twitch_is_asked_who_is_signed_in_before_the_title_is_set() {
+    let server = Server::start(vec![
+        (200, r#"{"data":[{"id":"8675309","login":"nova"}]}"#),
+        (204, ""),
+    ]);
+    let result = adapter(&server).apply(ASKING, &PlatformId::new("twitch"), &metadata("Late", ""));
+    assert_eq!(result, Ok(()));
+    let received = server.received();
+    assert_eq!(received[0].request_line, "GET /helix/users HTTP/1.1");
+    assert_eq!(received[0].header("Client-Id"), Some("loopbackclient"));
+    assert_eq!(
+        received[1].request_line,
+        "PATCH /helix/channels?broadcaster_id=8675309 HTTP/1.1"
+    );
+    // An answer that names nobody sends no title.
+    let server = Server::start(vec![(200, r#"{"data":[]}"#)]);
+    let result = adapter(&server).apply(ASKING, &PlatformId::new("twitch"), &metadata("Late", ""));
+    assert_eq!(result, Err(MetadataError::Unreachable));
+    assert_eq!(server.received().len(), 1);
+}
+
+#[test]
+fn youtubes_title_goes_to_the_broadcast_waiting_or_live() {
+    let server = Server::start(vec![
+        (200, r#"{"items":[]}"#),
+        (200, r#"{"items":[{"id":"live_7"}]}"#),
+        (
+            200,
+            r#"{"items":[{"id":"live_7","snippet":{"title":"Old","categoryId":"22"}}]}"#,
+        ),
+        (200, "{}"),
+    ]);
+    let youtube = PlatformId::new("youtube");
+    let result = adapter(&server).apply(ASKING, &youtube, &metadata("New", "20"));
+    assert_eq!(result, Ok(()));
+    let lines: Vec<String> = server
+        .received()
+        .iter()
+        .map(|request| request.request_line.clone())
+        .collect();
+    let list = "GET /youtube/v3/liveBroadcasts?part=id&broadcastType=all&broadcastStatus";
+    assert_eq!(
+        lines,
+        [
+            format!("{list}=upcoming HTTP/1.1"),
+            format!("{list}=active HTTP/1.1"),
+            "GET /youtube/v3/videos?part=snippet&id=live_7 HTTP/1.1".to_owned(),
+            "PUT /youtube/v3/videos?part=snippet HTTP/1.1".to_owned(),
+        ]
+    );
+    // No broadcast at all: nothing to put the title on.
+    let server = Server::start(vec![(200, r#"{"items":[]}"#), (200, r#"{"items":[]}"#)]);
+    let result = adapter(&server).apply(ASKING, &youtube, &metadata("New", "20"));
+    assert_eq!(result, Err(MetadataError::Refused));
 }
 
 #[test]

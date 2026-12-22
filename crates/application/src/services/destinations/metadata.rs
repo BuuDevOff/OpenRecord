@@ -205,6 +205,8 @@ pub type MetadataOutcome = (DestinationId, Result<(), MetadataError>);
 pub struct MetadataPublisher {
     destinations: Arc<DestinationService>,
     port: Arc<dyn ProviderMetadata>,
+    /// Called once per publishing that left a title unset.
+    failed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl fmt::Debug for MetadataPublisher {
@@ -217,7 +219,19 @@ impl MetadataPublisher {
     /// A publisher of the metadata `destinations` keeps, through `port`.
     #[must_use]
     pub fn new(destinations: Arc<DestinationService>, port: Arc<dyn ProviderMetadata>) -> Self {
-        Self { destinations, port }
+        Self {
+            destinations,
+            port,
+            failed: None,
+        }
+    }
+
+    /// Call `hook` after each publishing that left a channel's title
+    /// unset on a platform that has an API for it, so the user is told.
+    #[must_use]
+    pub fn when_failed(mut self, hook: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.failed = Some(hook);
+        self
     }
 
     /// Set the metadata of every enabled destination that has some, one
@@ -231,7 +245,7 @@ impl MetadataPublisher {
     /// A storage failure reading the destinations; nothing is sent then.
     pub fn publish_enabled(&self) -> Result<Vec<MetadataOutcome>, DestinationError> {
         let enabled = self.destinations.enabled_metadata()?;
-        Ok(enabled
+        let outcomes: Vec<MetadataOutcome> = enabled
             .into_iter()
             .map(|entry| {
                 let result = self.publish(&entry);
@@ -245,7 +259,13 @@ impl MetadataPublisher {
                 }
                 (entry.destination, result)
             })
-            .collect())
+            .collect();
+        // A platform without an API said so in the form already.
+        let unset = |(_, result): &MetadataOutcome| matches!(result, Err(error) if *error != MetadataError::NoApi);
+        if let Some(failed) = self.failed.as_ref().filter(|_| outcomes.iter().any(unset)) {
+            failed();
+        }
+        Ok(outcomes)
     }
 
     fn publish(&self, entry: &EnabledMetadata) -> Result<(), MetadataError> {

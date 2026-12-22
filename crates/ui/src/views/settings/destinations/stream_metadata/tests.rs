@@ -25,7 +25,7 @@ fn fields_show_only_where_an_api_sets_the_title() {
     for id in ["twitch", "youtube", "kick"] {
         assert!(shows_fields(&info(id)), "{id}");
         assert!(
-            api_note(&info(id)).contains("does not send them yet"),
+            api_note(&info(id)).contains("when you go live, once"),
             "{id}"
         );
     }

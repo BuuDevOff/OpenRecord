@@ -110,7 +110,7 @@ pub(in crate::views::settings) fn api_note(platform: &PlatformInfo) -> String {
     }
     match metadata_api(&platform.platform_id()) {
         Some(_) => format!(
-            "{name}'s API can set these when you go live; this build saves them but does not send them yet."
+            "Set on {name} when you go live, once {name} is connected in Settings > Accounts. Left empty, {name} keeps its own."
         ),
         None => format!(
             "Open Record knows no official API that sets {name}'s title: set it on {name}."

@@ -72,6 +72,12 @@ pub fn remux_failed_notice(inbox: Arc<NotificationInbox>) -> Arc<dyn Fn() + Send
     Arc::new(move || inbox.post_event(BackgroundEvent::RemuxFailed))
 }
 
+/// Post to `inbox` that a channel's title was not set at Go Live
+/// (ADR-0190): the stream goes on, with the title its platform has.
+pub fn title_notice(inbox: Arc<NotificationInbox>) -> Arc<dyn Fn() + Send + Sync> {
+    Arc::new(move || inbox.post_event(BackgroundEvent::TitleNotSet))
+}
+
 /// `services` with the system's notifier as Windows toasts (none
 /// elsewhere) and the global hotkeys of the system. Neither is opened nor
 /// registers anything here.

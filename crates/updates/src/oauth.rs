@@ -26,4 +26,5 @@ mod tests;
 
 pub use entropy::RingOAuthEntropy;
 pub use listener::LoopbackRedirectListener;
+pub(crate) use transport::https_agent;
 pub use transport::HttpOAuthTransport;

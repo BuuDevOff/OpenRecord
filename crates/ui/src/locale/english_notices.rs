@@ -41,6 +41,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeRemuxFailedBody,
         "The recording is kept as it was made. Convert it in the recordings library to see why.",
     ),
+    (Key::SystemNoticeTitleNotSet, "Stream title not set"),
+    (
+        Key::SystemNoticeTitleNotSetBody,
+        "The stream goes on. Connect the account again in Settings > Accounts, or set the \
+         title on the platform.",
+    ),
     (Key::SystemNoticeChannelDropped, "A live channel dropped"),
     (
         Key::SystemNoticeChannelDroppedBody,

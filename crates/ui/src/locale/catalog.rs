@@ -985,6 +985,10 @@ keys! {
     /// Its body.
     SystemNoticeRemuxFailedBody = "notifications.system.remux_failed_body",
     /// What the system shows of a live channel that dropped.
+    /// What the system shows of a title not set at Go Live.
+    SystemNoticeTitleNotSet = "notifications.system.title_not_set",
+    /// Its body.
+    SystemNoticeTitleNotSetBody = "notifications.system.title_not_set_body",
     SystemNoticeChannelDropped = "notifications.system.channel_dropped",
     /// Its body.
     SystemNoticeChannelDroppedBody = "notifications.system.channel_dropped_body",

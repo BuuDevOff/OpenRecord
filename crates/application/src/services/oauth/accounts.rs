@@ -28,6 +28,16 @@ pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 /// Why a platform without a configuration is refused.
 const NOT_SET_UP: &str = "no sign-in is set up for this platform";
 
+/// An account's sign-in for one request to its platform's API. `Debug`
+/// shows no token.
+#[derive(Debug, Clone)]
+pub struct AccountSession {
+    /// The access token.
+    pub access_token: Secret,
+    /// The client identifier of the app's registration.
+    pub client_id: String,
+}
+
 /// The OAuth use cases by destination, over the configurations of the
 /// platforms that offer a sign-in.
 pub struct AccountLinks {
@@ -141,6 +151,27 @@ impl AccountLinks {
     pub fn refresh(&self, destination: &Destination) -> Result<(), OAuthError> {
         let provider = self.provider(&destination.platform)?;
         self.oauth.refresh(destination.id, provider)
+    }
+
+    /// What a request to the API of `platform` for `destination` is signed
+    /// with: a valid access token, refreshed first when it is due, and the
+    /// client identifier it was given to. Blocks on the network when it
+    /// refreshes.
+    ///
+    /// # Errors
+    ///
+    /// [`OAuthError::NotLinked`] without an account, or why its token is
+    /// not valid any more.
+    pub fn session(
+        &self,
+        destination: DestinationId,
+        platform: &PlatformId,
+    ) -> Result<AccountSession, OAuthError> {
+        let provider = self.provider(platform)?;
+        Ok(AccountSession {
+            access_token: self.oauth.access_token(destination, provider)?,
+            client_id: provider.client_id.clone(),
+        })
     }
 
     fn provider(&self, platform: &PlatformId) -> Result<&OAuthProviderConfig, OAuthError> {

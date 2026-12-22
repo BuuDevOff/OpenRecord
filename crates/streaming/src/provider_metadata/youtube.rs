@@ -13,6 +13,12 @@
 //! token needs the `youtube` or `youtube.force-ssl` scope; success is
 //! `200 OK`. Which snippet fields are writable is the part the owner
 //! checks most closely: one left out here would be cleared on YouTube.
+//!
+//! The video is the broadcast the stream goes to, whose ID is its
+//! video's: `GET {base}/youtube/v3/liveBroadcasts?part=id&broadcastType=all
+//! &broadcastStatus=upcoming`, then `active`, answers `{"items": [{"id":
+//! ".."}]}` (to be checked against
+//! <https://developers.google.com/youtube/v3/live/docs/liveBroadcasts/list>).
 
 use openrecord_application::ports::destinations::metadata::MetadataError;
 use openrecord_domain::stream::metadata::StreamMetadata;
@@ -22,6 +28,43 @@ use super::{is_number, json_content, HttpMethod, MetadataRequest, ProviderSessio
 
 /// The catalog identifier.
 pub(super) const PLATFORM: &str = "youtube";
+
+/// The broadcasts looked at, in order: one waiting for the stream that is
+/// starting, then one already live.
+pub(super) const BROADCASTS: [&str; 2] = ["upcoming", "active"];
+
+/// The request that lists the signed-in user's broadcasts of `status`.
+pub(super) fn broadcasts(base: &str, status: &str) -> MetadataRequest {
+    MetadataRequest {
+        method: HttpMethod::Get,
+        url: format!(
+            "{base}/youtube/v3/liveBroadcasts?part=id&broadcastType=all&broadcastStatus={status}"
+        ),
+        headers: Vec::new(),
+        body: None,
+    }
+}
+
+/// The first broadcast in the reply to [`broadcasts`], if any.
+///
+/// # Errors
+///
+/// [`MetadataError::Unreachable`] when the reply cannot be read.
+pub(super) fn first_broadcast(body: &[u8]) -> Result<Option<String>, MetadataError> {
+    let reply = json::parse(body).ok_or(MetadataError::Unreachable)?;
+    let items = reply
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or(MetadataError::Unreachable)?;
+    let Some(first) = items.first() else {
+        return Ok(None);
+    };
+    first
+        .get("id")
+        .and_then(Value::as_str)
+        .map(|id| Some(id.to_owned()))
+        .ok_or(MetadataError::Unreachable)
+}
 
 /// The writable snippet fields an update sends back as they were read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

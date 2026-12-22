@@ -31,6 +31,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeRemuxFailedBody,
         "L’enregistrement est gardé tel quel. Convertissez-le dans la bibliothèque pour savoir pourquoi.",
     ),
+    (Key::SystemNoticeTitleNotSet, "Titre du direct non défini"),
+    (
+        Key::SystemNoticeTitleNotSetBody,
+        "Le direct continue. Reconnectez le compte dans Paramètres > Comptes, ou \
+         définissez le titre sur la plateforme.",
+    ),
     (
         Key::SystemNoticeChannelDropped,
         "Une chaîne en direct a décroché",

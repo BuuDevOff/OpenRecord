@@ -28,6 +28,7 @@ mod github;
 mod http;
 mod installer;
 pub mod oauth;
+pub mod platform_api;
 #[cfg(test)]
 mod test_server;
 

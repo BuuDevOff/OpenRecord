@@ -8,6 +8,11 @@
 //! left out) and `game_id`, the category's ID as a string. The token
 //! needs the `channel:manage:broadcast` scope; success is `204 No
 //! Content`.
+//!
+//! The broadcaster is the signed-in user: `GET {base}/helix/users`
+//! without a parameter answers `{"data": [{"id": "..", ..}]}` for the
+//! user of the token (Get Users, to be checked against
+//! <https://dev.twitch.tv/docs/api/reference/#get-users>).
 
 use openrecord_application::ports::destinations::metadata::MetadataError;
 use openrecord_domain::stream::metadata::StreamMetadata;
@@ -16,6 +21,51 @@ use super::{is_number, json, json_content, HttpMethod, MetadataRequest, Provider
 
 /// The catalog identifier.
 pub(super) const PLATFORM: &str = "twitch";
+
+/// The `Client-Id` header of `session`.
+///
+/// # Errors
+///
+/// [`MetadataError::NotSignedIn`] without a client ID.
+fn client_id(session: &ProviderSession) -> Result<(&'static str, String), MetadataError> {
+    session
+        .client_id
+        .as_deref()
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .map(|id| ("Client-Id", id.to_owned()))
+        .ok_or(MetadataError::NotSignedIn)
+}
+
+/// The request that asks who `session` is signed in as.
+///
+/// # Errors
+///
+/// [`MetadataError::NotSignedIn`] without a client ID.
+pub(super) fn signed_in_user(
+    base: &str,
+    session: &ProviderSession,
+) -> Result<MetadataRequest, MetadataError> {
+    Ok(MetadataRequest {
+        method: HttpMethod::Get,
+        url: format!("{base}/helix/users"),
+        headers: vec![client_id(session)?],
+        body: None,
+    })
+}
+
+/// The user ID in the reply to [`signed_in_user`].
+///
+/// # Errors
+///
+/// [`MetadataError::Unreachable`] when the reply names no user.
+pub(super) fn user_id(body: &[u8]) -> Result<String, MetadataError> {
+    json::parse(body)
+        .as_ref()
+        .and_then(|reply| reply.get("data")?.as_array()?.first()?.get("id")?.as_str())
+        .filter(|id| is_number(id))
+        .map(str::to_owned)
+        .ok_or(MetadataError::Unreachable)
+}
 
 /// The request that sets `metadata` on the broadcaster of `session`.
 ///
@@ -29,11 +79,7 @@ pub(super) fn update(
     session: &ProviderSession,
     metadata: &StreamMetadata,
 ) -> Result<MetadataRequest, MetadataError> {
-    let client_id = session
-        .client_id
-        .as_deref()
-        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
-        .ok_or(MetadataError::NotSignedIn)?;
+    let client_id = client_id(session)?;
     let broadcaster = session
         .target
         .as_deref()
@@ -53,7 +99,7 @@ pub(super) fn update(
     Ok(MetadataRequest {
         method: HttpMethod::Patch,
         url: format!("{base}/helix/channels?broadcaster_id={broadcaster}"),
-        headers: vec![("Client-Id", client_id.to_owned()), json_content()],
+        headers: vec![client_id, json_content()],
         body: Some(format!("{{{}}}", fields.join(","))),
     })
 }

@@ -8,16 +8,18 @@
 //! the whole snippet, so what the user wrote on YouTube is read and sent
 //! back). [`HttpProviderMetadata`] takes a destination's sign-in from
 //! [`ProviderSessions`], builds the requests and hands each to an
-//! [`HttpExchange`], which sends it with the access token.
+//! [`HttpExchange`], which sends it with the access token. A sign-in that
+//! does not name what the request changes is asked first: Twitch for the
+//! signed-in user, YouTube for the broadcast waiting to start or live.
 //!
 //! **To be checked by the owner.** The endpoints, fields, headers and
 //! status codes here follow the API references listed in
 //! `openrecord_application::services::destinations::METADATA_APIS`, as
 //! the author knew them; those pages were not read for this module. Each
-//! must be checked against the official page before an exchange is wired
-//! to a real sign-in. Nothing in this crate sends a request to a
-//! platform: there is no HTTPS exchange here, and the tests send to a
-//! server on the loopback interface.
+//! must be checked against the official page before a platform is set up
+//! for sign-in. Nothing in this crate sends a request to a platform: the
+//! app brings the HTTPS exchange, and the tests send to a server on the
+//! loopback interface.
 //!
 //! No access token, title or server text reaches a log, an error or
 //! `Debug` output: the token travels beside the request, never in it.
@@ -126,8 +128,8 @@ pub struct ProviderSession {
     /// `Client-Id` header.
     pub client_id: Option<String>,
     /// What the request changes: the Twitch broadcaster ID, or the
-    /// YouTube broadcast's video ID. Kick changes the signed-in channel
-    /// and needs none.
+    /// YouTube broadcast's video ID; `None` asks the platform for it. Kick
+    /// changes the signed-in channel and needs none.
     pub target: Option<String>,
 }
 
@@ -229,6 +231,35 @@ impl HttpProviderMetadata {
         status_result(reply.status)?;
         Ok(reply)
     }
+
+    /// `session` naming the Twitch user it is signed in as, asked for when
+    /// it does not say.
+    fn on_twitch(&self, mut session: ProviderSession) -> Result<ProviderSession, MetadataError> {
+        if session.target.is_none() {
+            let ask = twitch::signed_in_user(&self.bases.twitch, &session)?;
+            session.target = Some(twitch::user_id(&self.send(&ask, &session)?.body)?);
+        }
+        Ok(session)
+    }
+
+    /// `session` naming the YouTube broadcast its stream goes to, asked
+    /// for when it does not say: the one waiting to start, or the one
+    /// already live.
+    fn on_youtube(&self, mut session: ProviderSession) -> Result<ProviderSession, MetadataError> {
+        if session.target.is_some() {
+            return Ok(session);
+        }
+        for status in youtube::BROADCASTS {
+            let ask = youtube::broadcasts(&self.bases.youtube, status);
+            let found = youtube::first_broadcast(&self.send(&ask, &session)?.body)?;
+            if found.is_some() {
+                session.target = found;
+                return Ok(session);
+            }
+        }
+        // No broadcast to put the title on.
+        Err(MetadataError::Refused)
+    }
 }
 
 /// What a status code means for the request.
@@ -266,6 +297,7 @@ impl ProviderMetadata for HttpProviderMetadata {
             .ok_or(MetadataError::NotSignedIn)?;
         match platform.as_str() {
             twitch::PLATFORM => {
+                let session = self.on_twitch(session)?;
                 let request = twitch::update(&self.bases.twitch, &session, metadata)?;
                 self.send(&request, &session).map(drop)
             }
@@ -277,6 +309,7 @@ impl ProviderMetadata for HttpProviderMetadata {
                 // Checked before the read, so a title YouTube would refuse
                 // costs no request.
                 youtube::check(metadata)?;
+                let session = self.on_youtube(session)?;
                 let read = youtube::read(&self.bases.youtube, &session)?;
                 let reply = self.send(&read, &session)?;
                 let kept = youtube::kept_snippet(&reply.body)?;

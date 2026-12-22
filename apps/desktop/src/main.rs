@@ -127,6 +127,7 @@ mod scene_audio;
 mod settings_backup;
 mod sound;
 mod stats;
+mod stream_titles;
 mod studio_wiring;
 mod widgets;
 
@@ -552,17 +553,20 @@ fn go_live(
         .then(openrecord_storage::config_dir)
         .flatten();
     let upload = shared_upload(services, upload_dir.as_deref());
-    let live = Arc::new(
-        on_canvases.live(
-            LiveService::new(
-                outputs,
-                streaming,
-                Arc::clone(&services.destination_service),
-            )
-            .with_upload(upload)
-            .with_delay(delay),
-        ),
-    );
+    let live = LiveService::new(
+        outputs,
+        streaming,
+        Arc::clone(&services.destination_service),
+    )
+    .with_upload(upload)
+    .with_delay(delay);
+    // The channels' titles, set on their platforms at Go Live with the
+    // accounts connected in Settings (ADR-0190).
+    let live = match stream_titles::publisher(services) {
+        Some(titles) => live.with_metadata(Arc::new(titles)),
+        None => live,
+    };
+    let live = Arc::new(on_canvases.live(live));
     services.live = Arc::clone(&live) as _;
     live
 }
