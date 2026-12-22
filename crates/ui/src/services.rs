@@ -15,6 +15,7 @@ use openrecord_application::in_memory::{
     UnavailableStartupRecovery, UnavailableVirtualCamera,
 };
 use openrecord_application::ports::audio_engine::AudioMeterSource;
+use openrecord_application::ports::audio_meters::{AudioMeterLevels, NoMeterLevels};
 use openrecord_application::ports::audio_routing::EffectPresetFiles;
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
@@ -102,11 +103,18 @@ pub struct AudioServices {
     /// [`AudioServices::unavailable`]. Every call may write the disk, so
     /// the views make them on the background executor.
     pub routing: Option<Arc<AudioRoutingService>>,
-    /// The running engine's meters, empty until it runs. The mixer reads
-    /// them on the UI thread at display rate: a read never waits for the
-    /// engine's mixer thread (ADR-0019) and allocates nothing when given
-    /// the same buffer.
+    /// The running engine's meters as what happened between two reads,
+    /// empty until it runs: for a reader that keeps its own ballistics.
+    /// The mixer's strips draw [`Self::levels`] instead.
     pub meters: Arc<dyn AudioMeterSource>,
+    /// The running engine's live meter levels (ADR-0109): peak, peak
+    /// hold, RMS and clip latch per channel, run by the engine in sample
+    /// time; empty until it runs ([`NoMeterLevels`] without an engine).
+    /// The mixer reads them on the UI thread at display rate: a read never
+    /// waits for the engine's mixer thread (ADR-0019) and allocates
+    /// nothing when given the same buffer. A strip's clipping indicator
+    /// clears its latch here, for every reader.
+    pub levels: Arc<dyn AudioMeterLevels>,
     /// What the mixer says when there is no routing.
     pub unavailable: String,
     /// Effect preset files the user exports and imports (TASK.md 6.7g).
@@ -120,6 +128,7 @@ impl AudioServices {
         Self {
             routing: None,
             meters: Arc::new(NoAudioMeters),
+            levels: Arc::new(NoMeterLevels),
             unavailable: reason.into(),
             preset_files: Arc::new(UnavailableEffectPresetFiles),
         }

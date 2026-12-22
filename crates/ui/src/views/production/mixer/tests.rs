@@ -1,8 +1,9 @@
 //! The mixer's strips in a headless window (ADR-0040, ADR-0074): the
 //! Production view at 1440 x 900 over in-memory services, an in-memory
-//! audio routing and a meter source the test writes, drawn into memory,
+//! audio routing and meter levels the test writes, drawn into memory,
 //! nothing on screen.
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -10,10 +11,13 @@ use gpui::{
     px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
     MouseUpEvent, Point, TestAppContext, VisualTestContext, Window,
 };
-use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
-use openrecord_application::ports::audio_engine::{
-    AudioMeterSource, MeterReading, MeterTarget, NodeKey, SourceKey, MAX_METER_CHANNELS,
+use openrecord_application::in_memory::{
+    InMemoryAudioRoutingRepository, NoAudioMeters, UnavailablePresetCodec,
 };
+use openrecord_application::ports::audio_engine::{
+    MeterTarget, NodeKey, SourceKey, MAX_METER_CHANNELS,
+};
+use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
 use openrecord_application::ports::audio_routing::EffectPresetFiles;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::ApplicationError;
@@ -33,38 +37,130 @@ use crate::views::production::ProductionView;
 /// One display frame at 60 Hz.
 const FRAME: Duration = Duration::from_micros(16_667);
 
-/// Meter readings the test sets; every read hands out a copy.
+/// Meter levels the test sets, as an engine would show them: every read
+/// hands out a copy and, unless frozen, counts one more block; clearing a
+/// clip clears the stored latch and is recorded.
 #[derive(Debug, Default)]
-struct FakeMeters {
-    readings: Mutex<Vec<MeterReading>>,
+struct FakeLevels {
+    levels: Mutex<Vec<MeterLevels>>,
+    /// Reads so far.
+    reads: AtomicU64,
+    /// The block counts stop moving, as for a node no longer rendered.
+    frozen: AtomicBool,
+    /// The targets whose clip was cleared, in order.
+    cleared: Mutex<Vec<MeterTarget>>,
 }
 
-impl FakeMeters {
-    fn set(&self, readings: Vec<MeterReading>) {
-        *self.readings.lock().unwrap_or_else(PoisonError::into_inner) = readings;
+impl FakeLevels {
+    fn set(&self, levels: Vec<MeterLevels>) {
+        *self.levels.lock().unwrap_or_else(PoisonError::into_inner) = levels;
+    }
+
+    /// Latch the clip of `target`'s channels in `mask`, as a block that
+    /// reached full scale does.
+    fn latch(&self, target: MeterTarget, mask: u8) {
+        for levels in self
+            .levels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter_mut()
+            .filter(|levels| levels.target == target)
+        {
+            levels.clip_mask |= mask;
+        }
+    }
+
+    fn clip_mask(&self, target: MeterTarget) -> Option<u8> {
+        self.levels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|levels| levels.target == target)
+            .map(|levels| levels.clip_mask)
+    }
+
+    fn cleared(&self) -> Vec<MeterTarget> {
+        self.cleared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn reads(&self) -> u64 {
+        self.reads.load(Ordering::Relaxed)
     }
 }
 
-impl AudioMeterSource for FakeMeters {
-    fn read(&self, out: &mut Vec<MeterReading>) {
+impl AudioMeterLevels for FakeLevels {
+    fn levels(&self, out: &mut Vec<MeterLevels>) {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        let mut levels = self.levels.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.frozen.load(Ordering::Relaxed) {
+            for levels in levels.iter_mut() {
+                levels.blocks += 1;
+            }
+        }
         out.clear();
-        out.extend_from_slice(&self.readings.lock().unwrap_or_else(PoisonError::into_inner));
+        out.extend_from_slice(&levels);
+    }
+
+    fn clear_clip(&self, target: MeterTarget) -> bool {
+        self.cleared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(target);
+        let mut found = false;
+        for levels in self
+            .levels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter_mut()
+            .filter(|levels| levels.target == target)
+        {
+            levels.clip_mask = 0;
+            found = true;
+        }
+        found
+    }
+
+    fn clear_all_clips(&self) {
+        for levels in self
+            .levels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter_mut()
+        {
+            levels.clip_mask = 0;
+        }
     }
 }
 
-/// A stereo reading of `target` at `left` and `right` dBFS.
-fn reading(target: MeterTarget, left: f32, right: f32, clipped: u64) -> MeterReading {
-    let mut peak = [f32::NEG_INFINITY; MAX_METER_CHANNELS];
-    peak[0] = left;
-    peak[1] = right;
-    MeterReading {
+/// Stereo levels of `target`: peak, hold and RMS per channel, in dBFS.
+fn stereo(target: MeterTarget, peak: [f32; 2], hold: [f32; 2], rms: [f32; 2]) -> MeterLevels {
+    let mut levels = MeterLevels {
         target,
         channels: 2,
-        peak_dbfs: peak,
-        rms_dbfs: peak,
-        clipped_samples: clipped,
-        blocks: 3,
-    }
+        peak_dbfs: [f32::NEG_INFINITY; MAX_METER_CHANNELS],
+        hold_dbfs: [f32::NEG_INFINITY; MAX_METER_CHANNELS],
+        rms_dbfs: [f32::NEG_INFINITY; MAX_METER_CHANNELS],
+        clip_mask: 0,
+        blocks: 0,
+    };
+    levels.peak_dbfs[..2].copy_from_slice(&peak);
+    levels.hold_dbfs[..2].copy_from_slice(&hold);
+    levels.rms_dbfs[..2].copy_from_slice(&rms);
+    levels
+}
+
+/// Stereo levels of `target` at `left` and `right` dBFS, peak and hold
+/// alike, the RMS 3 dB under.
+fn reading(target: MeterTarget, left: f32, right: f32) -> MeterLevels {
+    stereo(
+        target,
+        [left, right],
+        [left, right],
+        [left - 3.0, right - 3.0],
+    )
 }
 
 /// Preset files kept in memory by path; a path never written reads as
@@ -119,7 +215,7 @@ struct Rig {
     view: Entity<ProductionView>,
     panel: Entity<MixerPanel>,
     routing: Arc<AudioRoutingService>,
-    meters: Arc<FakeMeters>,
+    meters: Arc<FakeLevels>,
     preset_files: Arc<FakePresetFiles>,
 }
 
@@ -149,13 +245,14 @@ fn open(document: RoutingDocument) -> Rig {
         AudioRoutingService::open(repository, Arc::new(UnavailablePresetCodec))
             .expect("the routing opens"),
     );
-    let meters = Arc::new(FakeMeters::default());
+    let meters = Arc::new(FakeLevels::default());
     let preset_files = Arc::new(FakePresetFiles::default());
     let mut app = TestAppContext::single();
     app.set_global(UiServices {
         audio: AudioServices {
             routing: Some(Arc::clone(&routing)),
-            meters: Arc::clone(&meters) as Arc<dyn AudioMeterSource>,
+            meters: Arc::new(NoAudioMeters),
+            levels: Arc::clone(&meters) as Arc<dyn AudioMeterLevels>,
             unavailable: String::new(),
             preset_files: Arc::clone(&preset_files) as _,
         },
@@ -719,7 +816,7 @@ fn a_trim_and_a_fader_change_sent_together_both_land() {
 }
 
 #[test]
-fn a_fake_meter_source_drives_the_peak_hold_and_the_clipping_latch() {
+fn the_engine_s_peak_hold_and_rms_are_drawn_as_given() {
     let mut rig = open(default_document());
     let master = NodeRef::Bus(rig.routing.document().master().expect("a master").id);
     let index = index_of(&rig, master);
@@ -728,45 +825,94 @@ fn a_fake_meter_source_drives_the_peak_hold_and_the_clipping_latch() {
             .read_with(&rig.cx, |panel, _| panel.strips[index].shown)
     };
 
-    rig.meters
-        .set(vec![reading(MeterTarget::Master, -6.0, -12.0, 0)]);
+    rig.meters.set(vec![stereo(
+        MeterTarget::Master,
+        [-6.0, -12.0],
+        [-3.0, -12.0],
+        [-9.0, -18.0],
+    )]);
     ticks(&mut rig.cx, 1);
     let first = shown(&rig);
     assert_eq!(first.channels, 2);
     assert_eq!(first.level, [216, 192]);
-    assert_eq!(first.hold, [216, 192]);
+    assert_eq!(first.hold, [228, 192]);
+    assert_eq!(first.rms, [204, 168]);
+    assert!(!first.clipped);
 
-    // Quiet for one second: the bars fall, the hold marks stay.
-    rig.meters
-        .set(vec![reading(MeterTarget::Master, -50.0, -50.0, 0)]);
+    // The same levels for a second: the strip runs no fall of its own.
     ticks(&mut rig.cx, 30);
-    let quiet = shown(&rig);
-    assert_eq!(quiet.hold, [216, 192]);
-    assert_eq!(quiet.level, [120, 96]);
-    // After the hold time the marks come down to the bars.
-    ticks(&mut rig.cx, 120);
-    let settled = shown(&rig);
-    assert_eq!(settled.level, [40, 40]);
-    assert_eq!(settled.hold, settled.level);
-
-    // A clipped block lights the indicator, which stays lit.
-    rig.meters
-        .set(vec![reading(MeterTarget::Master, 0.0, -3.0, 7)]);
+    assert_eq!(shown(&rig), first);
+    // Lower levels show at once, as the engine gives them.
+    rig.meters.set(vec![stereo(
+        MeterTarget::Master,
+        [-50.0, -50.0],
+        [-20.0, -50.0],
+        [-53.0, -56.0],
+    )]);
     ticks(&mut rig.cx, 1);
-    rig.meters
-        .set(vec![reading(MeterTarget::Master, -40.0, -40.0, 0)]);
-    ticks(&mut rig.cx, 90);
-    assert!(shown(&rig).clipped, "the clipping indicator latches");
+    let lower = shown(&rig);
+    assert_eq!(lower.level, [40, 40]);
+    assert_eq!(lower.hold, [160, 40]);
+    assert_eq!(lower.rms, [28, 16]);
     // Other strips saw nothing.
+    let others = rig.panel.read_with(&rig.cx, |panel, _| {
+        panel
+            .strips
+            .iter()
+            .enumerate()
+            .any(|(at, row)| at != index && row.shown.level != [0, 0])
+    });
+    assert!(!others);
+
+    // Levels whose blocks stop moving are no longer rendered: the bars
+    // drop to the floor after half a second.
+    rig.meters.frozen.store(true, Ordering::Relaxed);
+    ticks(&mut rig.cx, 14);
+    assert_eq!(shown(&rig).level, [40, 40]);
+    ticks(&mut rig.cx, 2);
+    assert_eq!(shown(&rig).level, [0, 0]);
+    rig.meters.frozen.store(false, Ordering::Relaxed);
+    ticks(&mut rig.cx, 1);
+    assert_eq!(shown(&rig).level, [40, 40]);
+
+    // A target the engine stops metering draws an empty meter.
+    rig.meters.set(Vec::new());
+    ticks(&mut rig.cx, 1);
+    assert_eq!(shown(&rig), super::meter::MeterView::default());
+}
+
+#[test]
+fn the_clipping_indicator_shows_the_engine_s_latch_and_a_press_clears_it() {
+    let mut rig = open(default_document());
+    let master = NodeRef::Bus(rig.routing.document().master().expect("a master").id);
+    let index = index_of(&rig, master);
+    assert_eq!(index, 1, "the selectors below name the master's strip");
+    let shown = |rig: &Rig| {
+        rig.panel
+            .read_with(&rig.cx, |panel, _| panel.strips[index].shown)
+    };
+    let input = MeterTarget::Source(SourceKey(rig.routing.document().inputs[0].id.get()));
+    rig.meters.set(vec![
+        reading(MeterTarget::Master, -1.0, -3.0),
+        reading(input, -1.0, -3.0),
+    ]);
+    ticks(&mut rig.cx, 1);
+    assert!(!shown(&rig).clipped);
+
+    // A block at full scale on the right channel latches the master only.
+    rig.meters.latch(MeterTarget::Master, 0b10);
+    ticks(&mut rig.cx, 90);
+    assert!(shown(&rig).clipped, "the indicator stays lit");
     let others_clipped = rig.panel.read_with(&rig.cx, |panel, _| {
         panel
             .strips
             .iter()
             .enumerate()
-            .any(|(at, row)| at != index && (row.shown.clipped || row.shown.level[0] > 0))
+            .any(|(at, row)| at != index && row.shown.clipped)
     });
     assert!(!others_clipped);
-    // A click puts it out.
+
+    // A click clears the engine's latch of that strip, and only it.
     let clip = rig
         .cx
         .debug_bounds("mixer-clip-1")
@@ -774,9 +920,14 @@ fn a_fake_meter_source_drives_the_peak_hold_and_the_clipping_latch() {
     rig.cx.simulate_click(clip.center(), Modifiers::none());
     frames(&mut rig.cx, 1);
     assert!(!shown(&rig).clipped);
-    // So does Enter on it, from the keyboard.
-    rig.meters
-        .set(vec![reading(MeterTarget::Master, 0.0, 0.0, 2)]);
+    assert_eq!(rig.meters.cleared(), vec![MeterTarget::Master]);
+    assert_eq!(rig.meters.clip_mask(MeterTarget::Master), Some(0));
+    ticks(&mut rig.cx, 10);
+    assert!(!shown(&rig).clipped, "the engine's latch stays clear");
+
+    // A new clip lights it again; Enter on it, from the keyboard, clears
+    // it the same way.
+    rig.meters.latch(MeterTarget::Master, 0b1);
     ticks(&mut rig.cx, 1);
     assert!(shown(&rig).clipped);
     let panel = rig.panel.clone();
@@ -784,10 +935,21 @@ fn a_fake_meter_source_drives_the_peak_hold_and_the_clipping_latch() {
         let focus = panel.read_with(cx, |panel, _| panel.strips[index].focus.clip.clone());
         window.focus(&focus, cx);
     });
-    rig.meters.set(Vec::new());
     press(&mut rig.cx, "enter");
     frames(&mut rig.cx, 1);
     assert!(!shown(&rig).clipped);
+    assert_eq!(
+        rig.meters.cleared(),
+        vec![MeterTarget::Master, MeterTarget::Master]
+    );
+    ticks(&mut rig.cx, 3);
+    assert!(!shown(&rig).clipped);
+
+    // A clip that comes back between the press and the next read shows
+    // at that read: the engine's latch is what is drawn.
+    rig.meters.latch(MeterTarget::Master, 0b1);
+    ticks(&mut rig.cx, 1);
+    assert!(shown(&rig).clipped);
 }
 
 #[test]
@@ -798,10 +960,12 @@ fn the_meters_stop_when_the_mixer_folds_and_run_again_when_it_opens() {
     rig.view.update(&mut rig.cx, ProductionView::toggle_mixer);
     frames(&mut rig.cx, 2);
     assert!(!metering(&rig), "a folded mixer reads no meters");
-    // Readings now change nothing that is drawn.
+    // Levels now change nothing that is drawn, and are not even read.
+    let reads = rig.meters.reads();
     rig.meters
-        .set(vec![reading(MeterTarget::Master, -6.0, -6.0, 0)]);
+        .set(vec![reading(MeterTarget::Master, -6.0, -6.0)]);
     ticks(&mut rig.cx, 5);
+    assert_eq!(rig.meters.reads(), reads);
     let level = rig
         .panel
         .read_with(&rig.cx, |panel, _| panel.strips[1].shown.level[0]);

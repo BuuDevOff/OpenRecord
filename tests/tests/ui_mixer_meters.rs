@@ -2,8 +2,8 @@
 //! ADR-0074).
 //!
 //! The shell runs over in-memory services, an in-memory audio routing (the
-//! default one: Desktop Audio, the Master bus and six tracks) and a meter
-//! source that hands out a precomputed reading per tick, in a 1440 x 900
+//! default one: Desktop Audio, the Master bus and six tracks) and meter
+//! levels that hand out a precomputed set per tick, in a 1440 x 900
 //! GPUI test window: drawn into memory, nothing on screen. Time is GPUI's
 //! fake clock, advanced one meter tick at a time.
 //!
@@ -11,8 +11,8 @@
 //! the mixer's strips (`View::MixerPanel`, through the render probe) and
 //! of each whole frame. The test checks that every render while the
 //! meters move allocates exactly the same, whatever the meters read: no
-//! text is formatted and no element is added for a level, a hold mark or
-//! a lit clipping indicator. It also checks that still meters draw
+//! text is formatted and no element is added for a peak, an RMS level, a
+//! hold mark or a lit clipping indicator. It also checks that still meters draw
 //! nothing.
 //!
 //! `cargo test -p openrecord-tests --test ui_mixer_meters -- --nocapture`
@@ -27,10 +27,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{px, size, TestAppContext, VisualTestContext, Window};
-use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
-use openrecord_application::ports::audio_engine::{
-    AudioMeterSource, MeterReading, MeterTarget, SourceKey, MAX_METER_CHANNELS,
+use openrecord_application::in_memory::{
+    InMemoryAudioRoutingRepository, NoAudioMeters, UnavailablePresetCodec,
 };
+use openrecord_application::ports::audio_engine::{MeterTarget, SourceKey, MAX_METER_CHANNELS};
+use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_domain::audio_routing::{default_document, AudioRoutingState};
 use openrecord_ui::probe::{self, Allocations, Snapshot, View};
@@ -99,44 +100,53 @@ const TICK: Duration = Duration::from_micros(33_334);
 /// Ticks measured while the meters move.
 const MOVING_TICKS: usize = 120;
 
-/// A meter source that hands out one precomputed set of readings per
-/// read, then the last one again: reading allocates nothing.
-struct ScriptedMeters {
-    script: Vec<Vec<MeterReading>>,
+/// Meter levels that hand out one precomputed set per read, then the
+/// last one again: reading allocates nothing.
+struct ScriptedLevels {
+    script: Vec<Vec<MeterLevels>>,
     next: AtomicUsize,
 }
 
-impl std::fmt::Debug for ScriptedMeters {
+impl std::fmt::Debug for ScriptedLevels {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ScriptedMeters")
+        f.debug_struct("ScriptedLevels")
             .field("ticks", &self.script.len())
             .finish_non_exhaustive()
     }
 }
 
-impl AudioMeterSource for ScriptedMeters {
-    fn read(&self, out: &mut Vec<MeterReading>) {
+impl AudioMeterLevels for ScriptedLevels {
+    fn levels(&self, out: &mut Vec<MeterLevels>) {
         out.clear();
         let at = self.next.fetch_add(1, Ordering::Relaxed);
-        if let Some(readings) = self.script.get(at.min(self.script.len().saturating_sub(1))) {
-            out.extend_from_slice(readings);
+        if let Some(levels) = self.script.get(at.min(self.script.len().saturating_sub(1))) {
+            out.extend_from_slice(levels);
         }
     }
+
+    fn clear_clip(&self, _target: MeterTarget) -> bool {
+        false
+    }
+
+    fn clear_all_clips(&self) {}
 }
 
-/// A stereo reading of `target`.
-fn reading(target: MeterTarget, left: f32, right: f32, clipped: u64) -> MeterReading {
-    let mut peak = [f32::NEG_INFINITY; MAX_METER_CHANNELS];
-    peak[0] = left;
-    peak[1] = right;
-    MeterReading {
+/// Stereo levels of `target` at block `blocks`: the hold 2 dB over the
+/// peak, the RMS 6 dB under, `clipped` latching the left channel.
+fn reading(target: MeterTarget, left: f32, right: f32, clipped: bool, blocks: u64) -> MeterLevels {
+    let mut levels = MeterLevels {
         target,
         channels: 2,
-        peak_dbfs: peak,
-        rms_dbfs: peak,
-        clipped_samples: clipped,
-        blocks: 3,
-    }
+        peak_dbfs: [f32::NEG_INFINITY; MAX_METER_CHANNELS],
+        hold_dbfs: [f32::NEG_INFINITY; MAX_METER_CHANNELS],
+        rms_dbfs: [f32::NEG_INFINITY; MAX_METER_CHANNELS],
+        clip_mask: u8::from(clipped),
+        blocks,
+    };
+    levels.peak_dbfs[..2].copy_from_slice(&[left, right]);
+    levels.hold_dbfs[..2].copy_from_slice(&[left + 2.0, right + 2.0]);
+    levels.rms_dbfs[..2].copy_from_slice(&[left - 6.0, right - 6.0]);
+    levels
 }
 
 /// `count` as an `f32`, for the small counts of the script.
@@ -144,19 +154,28 @@ fn small(count: usize) -> f32 {
     f32::from(u16::try_from(count).expect("a small count"))
 }
 
-/// The readings of tick `tick`: Desktop Audio, the Master and Track 1
-/// swing between -48 and 0 dBFS out of step, the Master clips every 40
-/// ticks, then everything holds still at the end.
-fn script(input: SourceKey, track: MeterTarget) -> Vec<Vec<MeterReading>> {
+/// The levels of tick `tick`: Desktop Audio, the Master and Track 1
+/// swing between -48 and 0 dBFS out of step, the Master's clip latches
+/// for ten ticks of every 40, the block count moves three blocks a tick;
+/// then everything holds still at the end, and the meters drop to the
+/// floor once their blocks stop.
+fn script(input: SourceKey, track: MeterTarget) -> Vec<Vec<MeterLevels>> {
     (0..MOVING_TICKS)
         .map(|tick| {
             let phase = small(tick % 24) / 24.0;
             let swing = |offset: f32| -48.0 * ((phase + offset) % 1.0);
-            let clipped = u64::from(tick % 40 == 20);
+            let clipped = (20..30).contains(&(tick % 40));
+            let blocks = 3 * tick as u64 + 3;
             vec![
-                reading(MeterTarget::Source(input), swing(0.0), swing(0.3), 0),
-                reading(MeterTarget::Master, swing(0.5), swing(0.7), clipped),
-                reading(track, swing(0.2), swing(0.9), 0),
+                reading(
+                    MeterTarget::Source(input),
+                    swing(0.0),
+                    swing(0.3),
+                    false,
+                    blocks,
+                ),
+                reading(MeterTarget::Master, swing(0.5), swing(0.7), clipped, blocks),
+                reading(track, swing(0.2), swing(0.9), false, blocks),
             ]
         })
         .collect()
@@ -182,7 +201,7 @@ fn the_mixer_draws_moving_meters_with_the_same_allocations_every_frame() {
         )
         .expect("the routing opens"),
     );
-    let meters = Arc::new(ScriptedMeters {
+    let meters = Arc::new(ScriptedLevels {
         script: script(input, track),
         next: AtomicUsize::new(usize::MAX / 2),
     });
@@ -190,7 +209,8 @@ fn the_mixer_draws_moving_meters_with_the_same_allocations_every_frame() {
     app.set_global(UiServices {
         audio: AudioServices {
             routing: Some(routing),
-            meters: Arc::clone(&meters) as Arc<dyn AudioMeterSource>,
+            meters: Arc::new(NoAudioMeters),
+            levels: Arc::clone(&meters) as Arc<dyn AudioMeterLevels>,
             unavailable: String::new(),
             preset_files: Arc::new(openrecord_application::in_memory::UnavailableEffectPresetFiles),
         },

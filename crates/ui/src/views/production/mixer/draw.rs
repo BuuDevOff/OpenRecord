@@ -1,7 +1,8 @@
 //! How the mixer's strips are drawn (TASK.md 6.5, ADR-0074).
 //!
-//! Each strip is a column of glass: its name, the stereo meter with its
-//! hold marks beside the fader, the fader's readout, the mute, solo,
+//! Each strip is a column of glass: its name, the stereo meter (the
+//! engine's peak in a lighter shade behind its RMS, and the hold marks)
+//! beside the fader, the fader's readout, the mute, solo,
 //! clipping and effects buttons, and under them the trim of an input
 //! (ADR-0110) and the pan of a stereo strip. The effects editor of a strip ([`super::draw_effects`]) floats
 //! over what is above the mixer. Every
@@ -70,6 +71,8 @@ const EDITOR_MARGIN: f32 = 8.0;
 const WARN_STEPS: u16 = 192;
 /// Steps of the meter drawn in the clipping colour: full scale.
 const CLIP_STEPS: u16 = super::meter::STEPS;
+/// Opacity of the peak part of a bar, drawn behind the solid RMS part.
+const PEAK_OPACITY: f32 = 0.45;
 
 /// Where the mixer's keys apply: in the mixer, but not in a text field,
 /// whose undo and redo are its own.
@@ -147,8 +150,9 @@ fn bar_color(steps: u16, palette: &Palette) -> Hsla {
     }
 }
 
-/// One bar of a meter, with its hold mark.
-fn bar(level: u16, hold: u16, palette: &Palette) -> Div {
+/// One bar of a meter: the peak `level` in a lighter shade, the `rms`
+/// solid over it, and the hold mark. Always the same three elements.
+fn bar(level: u16, rms: u16, hold: u16, palette: &Palette) -> Div {
     div()
         .relative()
         .w(px(BAR))
@@ -163,7 +167,16 @@ fn bar(level: u16, hold: u16, palette: &Palette) -> Div {
                 .right_0()
                 .bottom_0()
                 .h(relative(MeterView::fraction(level)))
-                .bg(bar_color(level, palette)),
+                .bg(bar_color(level, palette).opacity(PEAK_OPACITY)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(relative(MeterView::fraction(rms)))
+                .bg(bar_color(rms, palette)),
         )
         .child(
             div()
@@ -188,7 +201,12 @@ fn meter(shown: &MeterView, palette: &Palette) -> Div {
         let drawn = usize::from(shown.channels.max(1));
         // A mono meter draws its one channel on both bars.
         let channel = if index < drawn { index } else { 0 };
-        meter = meter.child(bar(shown.level[channel], shown.hold[channel], palette));
+        meter = meter.child(bar(
+            shown.level[channel],
+            shown.rms[channel],
+            shown.hold[channel],
+            palette,
+        ));
     }
     meter
 }

@@ -12,10 +12,11 @@
 //! effects editor of one strip at a time sends its changes the same way
 //! ([`super::editor`]).
 //!
-//! While Production shows it open, the panel reads the engine's meters
-//! every [`METER_PERIOD`] on the UI thread, into a buffer it keeps, and
-//! redraws only when a meter's drawn height, hold mark or clipping
-//! indicator changed. Production starts and stops the loop
+//! While Production shows it open, the panel reads the engine's live
+//! meter levels (ADR-0109) every [`METER_PERIOD`] on the UI thread, into
+//! a buffer it keeps, and redraws only when a meter's drawn peak, RMS,
+//! hold mark or clipping indicator changed. Pressing a clipping indicator
+//! clears the engine's latch for that strip's target. Production starts and stops the loop
 //! ([`MixerPanel::set_metering`]): it runs only while the tab is seen and
 //! the mixer is open.
 
@@ -23,7 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Context, FocusHandle, SharedString, Task, Window};
-use openrecord_application::ports::audio_engine::{AudioMeterSource, MeterReading};
+use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
 use openrecord_application::ports::audio_routing::EffectPresetFiles;
 use openrecord_application::services::audio_routing::{
     AudioRoutingError, AudioRoutingService, EditGesture,
@@ -40,21 +41,19 @@ use crate::services::UiServices;
 /// Time between two meter reads: 30 per second.
 pub const METER_PERIOD: Duration = Duration::from_micros(33_333);
 
-/// [`METER_PERIOD`] in seconds, as the meters advance by it.
-const METER_SECONDS: f32 = 1.0 / 30.0;
-
 /// The mixer's strips.
 pub struct MixerPanel {
     pub(super) routing: Option<Arc<AudioRoutingService>>,
     /// Effect preset files the user exports and imports.
     pub(super) preset_files: Arc<dyn EffectPresetFiles>,
-    meters: Arc<dyn AudioMeterSource>,
+    /// The engine's live meter levels.
+    levels: Arc<dyn AudioMeterLevels>,
     /// Shown instead of strips when there is no routing.
     pub(super) unavailable: SharedString,
     pub(super) strips: Vec<StripRow>,
-    /// The meter readings of the last tick, kept so that reading does not
+    /// The meter levels of the last tick, kept so that reading does not
     /// allocate.
-    readings: Vec<MeterReading>,
+    readings: Vec<MeterLevels>,
     /// Whether the routing was read once.
     pub(super) loaded: bool,
     /// Bumped by each read of the routing; an older answer is dropped.
@@ -98,7 +97,7 @@ impl MixerPanel {
         let mut panel = Self {
             routing: audio.routing,
             preset_files: audio.preset_files,
-            meters: audio.meters,
+            levels: audio.levels,
             unavailable: audio.unavailable.into(),
             strips: Vec::new(),
             readings: Vec::new(),
@@ -182,18 +181,18 @@ impl MixerPanel {
         }));
     }
 
-    /// One tick of the meter loop: read every meter, advance each strip's
-    /// and redraw if what is drawn changed. Allocates nothing once the
-    /// buffer has grown to the number of meters.
+    /// One tick of the meter loop: read every meter's levels, give each
+    /// strip its own and redraw if what is drawn changed. Allocates
+    /// nothing once the buffer has grown to the number of meters.
     pub(super) fn meter_tick(&mut self, cx: &mut Context<'_, Self>) {
-        self.meters.read(&mut self.readings);
+        self.levels.levels(&mut self.readings);
         let mut changed = false;
         for row in &mut self.strips {
             let reading = self
                 .readings
                 .iter()
                 .find(|reading| reading.target == row.target);
-            row.meter.advance(reading, METER_SECONDS);
+            row.meter.advance(reading);
             let shown = row.meter.view();
             if shown != row.shown {
                 row.shown = shown;
@@ -643,11 +642,15 @@ impl MixerPanel {
         self.change_strip(index, strip, None, cx);
     }
 
-    /// Put out the clipping indicator of strip `index`.
+    /// Put out the clipping indicator of strip `index`: clear the
+    /// engine's latch of its target, for every reader, and show it out at
+    /// once. Clearing is a few atomic stores: it never waits for the
+    /// engine.
     pub(super) fn clear_clip(&mut self, index: usize, cx: &mut Context<'_, Self>) {
         let Some(row) = self.strips.get_mut(index) else {
             return;
         };
+        self.levels.clear_clip(row.target);
         row.meter.clear_clip();
         let shown = row.meter.view();
         if shown != row.shown {
