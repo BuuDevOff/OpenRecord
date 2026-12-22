@@ -8,7 +8,9 @@
 //! Tolerance, stated before measuring, as ADR-0017 states it for limited
 //! range:
 //!
-//! - Fit conversion against `CpuConverter`: bit-exact, max |Δ| = 0.
+//! - Fit conversion against `CpuConverter`: bit-exact, max |Δ| = 0, at
+//!   full range and, as a check that the shader change left it alone, at
+//!   limited range.
 //! - A full-canvas scene layer against `CpuConverter`: bit-exact.
 //! - A scene with a background and an axis-aligned layer against
 //!   `CpuSceneCompositor`: max |Δ| ≤ 1 on every sample.
@@ -38,13 +40,23 @@ fn warp() -> Arc<D3d11Device> {
 
 /// A full-range NV12 canvas with `matrix`.
 fn canvas(width: u32, height: u32, matrix: MatrixCoefficients) -> CanvasFormat {
+    canvas_in(width, height, matrix, ColorRange::Full)
+}
+
+/// An NV12 canvas with `matrix` in `range`.
+fn canvas_in(
+    width: u32,
+    height: u32,
+    matrix: MatrixCoefficients,
+    range: ColorRange,
+) -> CanvasFormat {
     CanvasFormat {
         width,
         height,
         pixel_format: PixelFormat::Nv12,
         color_space: ColorSpace {
             matrix,
-            range: ColorRange::Full,
+            range,
             ..ColorSpace::BT709_SDR
         },
     }
@@ -109,6 +121,11 @@ fn on_gpu(device: &D3d11Device, frame: &VideoFrame) -> VideoFrame {
 /// Y, Cb and Cr planes of an NV12 frame, CPU or `"d3d11"`, after checking
 /// that it says it is full range.
 fn planes(device: &D3d11Device, frame: &VideoFrame) -> [Vec<u8>; 3] {
+    planes_in(device, frame, ColorRange::Full)
+}
+
+/// Y, Cb and Cr planes of an NV12 frame that says it is in `range`.
+fn planes_in(device: &D3d11Device, frame: &VideoFrame, range: ColorRange) -> [Vec<u8>; 3] {
     let (width, height) = frame.size();
     let (width, height) = (width as usize, height as usize);
     let (luma, chroma): (Vec<u8>, Vec<u8>) = match frame {
@@ -119,7 +136,7 @@ fn planes(device: &D3d11Device, frame: &VideoFrame) -> [Vec<u8>; 3] {
             ..
         } => {
             assert_eq!(*format, PixelFormat::Nv12);
-            assert_eq!(color_space.range, ColorRange::Full);
+            assert_eq!(color_space.range, range);
             (
                 data[..width * height].to_vec(),
                 data[width * height..width * height * 3 / 2].to_vec(),
@@ -132,7 +149,7 @@ fn planes(device: &D3d11Device, frame: &VideoFrame) -> [Vec<u8>; 3] {
             ..
         } => {
             assert_eq!(*format, PixelFormat::Nv12);
-            assert_eq!(color_space.range, ColorRange::Full);
+            assert_eq!(color_space.range, range);
             let texture = PooledTexture::from_handle(handle, device).expect("texture of device");
             let image = read_texture(&device.lock_context(), texture.texture()).expect("readback");
             let rows = u32::try_from(height).unwrap();
@@ -194,6 +211,39 @@ fn fit_conversion_is_bit_exact_with_the_cpu_converter() {
                 "{matrix:?} {label} CPU input"
             );
             println!("WARP {matrix:?} full range, fit {label}: bit-exact");
+        }
+    }
+}
+
+#[test]
+fn limited_range_fit_conversion_is_still_bit_exact() {
+    let device = warp();
+    let source = image(1280, 720);
+    for matrix in MATRICES {
+        for (width, height) in [(640, 360), (1280, 720)] {
+            let format = canvas_in(width, height, matrix, ColorRange::Limited);
+            let expected = planes_in(
+                &device,
+                &CpuConverter::new(format).unwrap().convert(&source).unwrap(),
+                ColorRange::Limited,
+            );
+            let mut compositor = D3d11Compositor::new(Arc::clone(&device), format).unwrap();
+            let got = planes_in(
+                &device,
+                &compositor.convert(&on_gpu(&device, &source)).unwrap(),
+                ColorRange::Limited,
+            );
+            assert_eq!(
+                max_difference(&got, &expected),
+                0,
+                "{matrix:?} {width}x{height}"
+            );
+            // Limited range keeps black at 16 and white at 235.
+            if (width, height) == source.size() {
+                assert_eq!(got[0].iter().min(), Some(&16));
+                assert_eq!(got[0].iter().max(), Some(&235));
+            }
+            println!("WARP {matrix:?} limited range, fit to {width}x{height}: bit-exact");
         }
     }
 }
