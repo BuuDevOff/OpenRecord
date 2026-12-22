@@ -135,7 +135,7 @@ pub fn serve(
 /// Turn premultiplied BGRA, as the system composes, into the straight
 /// BGRA the scenes draw.
 pub fn straighten(rows: &mut [u8]) {
-    for pixel in rows.chunks_exact_mut(4) {
+    for pixel in rows.as_chunks_mut::<4>().0 {
         let alpha = u16::from(pixel[3]);
         match alpha {
             255 => {}

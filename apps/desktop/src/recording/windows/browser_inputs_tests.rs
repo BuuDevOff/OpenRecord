@@ -96,5 +96,5 @@ fn the_recorded_program_shows_a_page_over_the_scene_with_its_transparency() {
         near(shown.1, 173),
         "the scene behind the clear half: {shown:?}"
     );
-    assert!(canvas.shown().not_drawn.is_empty());
+    assert_eq!(canvas.shown().not_drawn.len(), 0);
 }

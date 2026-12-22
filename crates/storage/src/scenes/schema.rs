@@ -546,6 +546,12 @@ struct RegionV7 {
     height: u32,
 }
 
+impl From<RegionV7> for SourceRegion {
+    fn from(region: RegionV7) -> Self {
+        Self::new(region.x, region.y, region.width, region.height)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum KindV1 {
@@ -1690,9 +1696,7 @@ impl SourceV1 {
             }),
         };
         let mut source = Source::new(SourceId::from_raw(self.id), self.name, kind);
-        source.region = self
-            .region
-            .map(|region| SourceRegion::new(region.x, region.y, region.width, region.height));
+        source.region = self.region.map(SourceRegion::from);
         Ok(source)
     }
 }

@@ -25,6 +25,14 @@ use openrecord_ui::UiServices;
 
 static PAGES: OnceLock<Arc<BrowserPages>> = OnceLock::new();
 
+/// If this program was started to draw a page, draw it until the app that
+/// started it lets go, then exit. Returns in the app itself.
+pub(crate) fn draw_if_asked() {
+    if let Some(code) = openrecord_platform::browser_source::run_host_step() {
+        std::process::exit(code);
+    }
+}
+
 /// `services` with the control of the browser sources, whose table is made
 /// here for the run: turned on or off as the user left them in the config
 /// directory, and off on a safe start. Before the previews are built.

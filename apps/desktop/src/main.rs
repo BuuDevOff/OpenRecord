@@ -212,9 +212,7 @@ const EXIT_WAIT: Duration = Duration::from_secs(60);
 fn main() {
     // Before anything of the app: this program may have been started to
     // draw the page of a browser source, in a job of its own (ADR-0313).
-    if let Some(code) = openrecord_platform::browser_source::run_host_step() {
-        std::process::exit(code);
-    }
+    browser_pages::draw_if_asked();
     // Then: a redacted crash log for every panic, then this start
     // counted before anything opens, safe or not (ADR-0219, ADR-0265).
     let first = lifecycle::crash_logs_first();
@@ -237,9 +235,7 @@ fn main() {
     // Stream profiles are checked against this computer's encoders once
     // a thread of its own has probed them (ADR-0178).
     recording::hand_encoders(Arc::clone(&services.destination_service));
-    let services = with_persistent_preferences(services);
-    let services = lifecycle::with_saved_state(services, run.mode());
-    let services = browser_pages::at_launch(services, run.mode());
+    let services = with_what_was_kept(services, run.mode());
     let (services, studio) = studio_wiring::with_kept_studio(with_program_preview(services));
     run.flush_at_exit("studio mode", studio);
     let mut services = with_video_devices(services);
@@ -969,6 +965,14 @@ const DEBUG_UI_VARIABLES: [&str; 4] = [
     "OPENRECORD_UI_THEME",
     "OPENRECORD_UI_FOCUS",
 ];
+
+/// `services` with what earlier runs left: the preferences, the scenes and
+/// the layout, and whether browser sources are on, each as a start in
+/// `mode` may open it (ADR-0265, ADR-0313).
+fn with_what_was_kept(services: UiServices, mode: StartupMode) -> UiServices {
+    let services = with_persistent_preferences(services);
+    browser_pages::at_launch(lifecycle::with_saved_state(services, mode), mode)
+}
 
 /// Replace the in-memory preferences of `services` with `preferences.json`
 /// in the per-user config directory (see [`with_persistent_destinations`]
