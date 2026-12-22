@@ -37,10 +37,15 @@ use thiserror::Error;
 
 use crate::errors::ApplicationError;
 
+pub mod applications;
 pub mod endpoint_details;
 pub mod render;
 pub mod stream_request;
 
+pub use applications::{
+    application_device, application_endpoint, find_running, is_application_endpoint,
+    RunningApplication,
+};
 pub use endpoint_details::{
     BufferSize, BufferSizeError, BufferSizeRange, EndpointDetails, PhysicalDeviceId,
 };
@@ -594,6 +599,18 @@ pub trait AudioDeviceBackend: Send + Sync + fmt::Debug {
     fn application_sources(
         &self,
     ) -> Result<Vec<crate::ports::capture::AudioCaptureSourceDescriptor>, AudioDeviceError> {
+        Err(AudioDeviceError::Unsupported(format!(
+            "the {} audio backend captures no application",
+            self.backend_id()
+        )))
+    }
+
+    /// The applications playing audio now, one per executable, with what
+    /// [`open_application`](Self::open_application) opens for each
+    /// (ADR-0323). Reads only: no stream is opened. The default, for
+    /// backends that capture no application, fails with
+    /// [`AudioDeviceError::Unsupported`].
+    fn running_applications(&self) -> Result<Vec<RunningApplication>, AudioDeviceError> {
         Err(AudioDeviceError::Unsupported(format!(
             "the {} audio backend captures no application",
             self.backend_id()

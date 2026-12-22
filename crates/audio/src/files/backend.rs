@@ -12,7 +12,8 @@ use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
     AudioEndpointId, AudioEndpointInfo, AudioFlow, AudioInputSink, AudioStreamHandle,
     EndpointDetails, EndpointSelector, EndpointState, PendingAudioRender, PendingAudioStream,
-    RenderFormat, ResolvedEndpoint, SampleEncoding, StreamFormat, StreamMode, StreamRequest,
+    RenderFormat, ResolvedEndpoint, RunningApplication, SampleEncoding, StreamFormat, StreamMode,
+    StreamRequest,
 };
 use openrecord_application::ports::audio_engine::sounds::{DECODED_CHANNELS, DECODED_RATE};
 use openrecord_application::ports::audio_engine::{
@@ -501,6 +502,10 @@ impl AudioDeviceBackend for AudioFileBackend {
 
     fn application_sources(&self) -> Result<Vec<AudioCaptureSourceDescriptor>, AudioDeviceError> {
         self.devices.application_sources()
+    }
+
+    fn running_applications(&self) -> Result<Vec<RunningApplication>, AudioDeviceError> {
+        self.devices.running_applications()
     }
 
     fn open_application(

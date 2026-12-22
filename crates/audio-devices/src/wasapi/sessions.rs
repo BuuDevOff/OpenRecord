@@ -16,6 +16,7 @@ use ::windows::Win32::Media::Audio::{
 use ::windows::Win32::System::Com::{CoTaskMemFree, CLSCTX_ALL};
 use ::windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE,
 };
 use openrecord_application::ports::audio::{AudioDeviceError, AudioEndpointId};
 
@@ -151,8 +152,25 @@ pub(crate) fn executable_of(process_id: u32) -> Option<String> {
     executable_file_name(&String::from_utf16_lossy(&buffer[..len]))
 }
 
+/// A handle that is signalled once process `process_id` exits, `None`
+/// when the process cannot be opened: gone already, or protected.
+pub(super) fn watch_exit(process_id: u32) -> Option<ProcessHandle> {
+    // SAFETY: plain call; the handle is closed when the result is dropped.
+    unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, process_id) }
+        .ok()
+        .map(ProcessHandle)
+}
+
 /// A process handle, closed on drop.
-struct ProcessHandle(HANDLE);
+#[derive(Debug)]
+pub(super) struct ProcessHandle(HANDLE);
+
+impl ProcessHandle {
+    /// The handle, valid while `self` lives.
+    pub(super) fn raw(&self) -> HANDLE {
+        self.0
+    }
+}
 
 impl Drop for ProcessHandle {
     fn drop(&mut self) {
@@ -170,7 +188,32 @@ mod tests {
         PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
     };
 
+    use ::windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use ::windows::Win32::System::Threading::WaitForSingleObject;
+
+    use super::watch_exit;
     use crate::app_audio::{LoopbackMode, ProcessLoopbackTarget};
+
+    /// A child that waits for its input, so it ends when the test says so.
+    #[test]
+    fn the_exit_of_a_watched_process_is_signalled() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/D", "/Q", "/C", "set /p x="])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("a child process");
+        let watched = watch_exit(child.id()).expect("the child can be watched");
+        // SAFETY: the handle lives until the end of the test.
+        let now = unsafe { WaitForSingleObject(watched.raw(), 0) };
+        assert_eq!(now, WAIT_TIMEOUT);
+        drop(child.stdin.take());
+        // SAFETY: as above.
+        let ended = unsafe { WaitForSingleObject(watched.raw(), 60_000) };
+        assert_eq!(ended, WAIT_OBJECT_0);
+        child.wait().expect("the child ended");
+    }
 
     /// The plain bytes `ProcessLoopbackTarget` builds are those of the
     /// Windows structure. Memory only: nothing is activated.

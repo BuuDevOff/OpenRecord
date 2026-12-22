@@ -659,7 +659,13 @@ impl ControlCore {
                                 if let Some(entry) = self.sources.get_mut(&key) {
                                     entry.open_failures += 1;
                                 }
-                                warn!(source = key.0, %error, "audio source open failed");
+                                // Said once; the retries of a device or an
+                                // application that stays away are not.
+                                if matches!(self.state.phase(key), Some(Phase::Waiting { .. })) {
+                                    debug!(source = key.0, %error, "audio source still not open");
+                                } else {
+                                    warn!(source = key.0, %error, "audio source open failed");
+                                }
                                 Input::OpenFailed { key }
                             }
                         };

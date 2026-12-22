@@ -120,8 +120,8 @@ fn listed(names: impl IntoIterator<Item = impl AsRef<str>>) -> String {
 }
 
 /// Whether an input of `kind` is never heard: its kind of capture is not
-/// built. Devices and audio files are played, and so is an audio file
-/// source of a scene, by the input linked to it (ADR-0274).
+/// built. Devices, applications and audio files are played, and so is an
+/// audio file source of a scene, by the input linked to it (ADR-0274).
 fn is_silent(kind: &InputKind) -> bool {
     !kind.is_played() && !matches!(kind, InputKind::SceneSource(_))
 }
@@ -443,6 +443,13 @@ mod tests {
         game.kind = InputKind::Application {
             executable: "game.exe".into(),
         };
+        let mut synth = document.inputs[0].clone();
+        synth.id = InputId::from_raw(document.allocate_id());
+        synth.name = "Synth".into();
+        synth.kind = InputKind::Plugin {
+            plugin: "synth".into(),
+            source: "main".into(),
+        };
         // The engine plays audio files (ADR-0173, ADR-0274).
         let mut music = document.inputs[0].clone();
         music.id = InputId::from_raw(document.allocate_id());
@@ -456,16 +463,18 @@ mod tests {
         jingle.id = InputId::from_raw(document.allocate_id());
         jingle.name = "Jingle".into();
         jingle.kind = InputKind::SceneSource(openrecord_domain::ids::SourceId::from_raw(1));
-        document.inputs.extend([microphone, game, music, jingle]);
+        document
+            .inputs
+            .extend([microphone, game, synth, music, jingle]);
         let page = audio_page(&AudioRouting::Read(&document), Language::English);
         sentences(&page);
         assert_eq!(
             page.now[0],
-            "Inputs: Desktop Audio, Microphone, Game, Music, Jingle."
+            "Inputs: Desktop Audio, Microphone, Game, Synth, Music, Jingle."
         );
         assert_eq!(
             page.now[1],
-            "Silent until their kind of capture is built: Game."
+            "Silent until their kind of capture is built: Synth."
         );
         assert!(!page.now.iter().any(|line| line.contains("game.exe")));
         assert!(!page.now.iter().any(|line| line.contains("music.wav")));

@@ -54,14 +54,15 @@ use crossbeam_channel::Sender;
 use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
     AudioEndpointId, AudioEndpointInfo, BufferSize, EndpointDetails, PendingAudioRender,
-    PendingAudioStream, RealtimeThreads, RenderFormat, StreamMode, StreamRequest,
+    PendingAudioStream, RealtimeThreads, RenderFormat, RunningApplication, StreamMode,
+    StreamRequest,
 };
 use openrecord_application::ports::capture::{AudioCaptureSourceDescriptor, CaptureSourceId};
 use openrecord_media_core::MediaClock;
 
 use crate::app_audio::{
-    group_sessions, offerable_application_sources, process_loopback_gate, ApplicationAudio,
-    ApplicationSourceId,
+    group_sessions, offerable_application_sources, process_loopback_gate, running_applications,
+    ApplicationAudio, ApplicationSourceId,
 };
 use stream::StreamTarget;
 
@@ -187,6 +188,13 @@ impl AudioDeviceBackend for WasapiBackend {
     fn application_sources(&self) -> Result<Vec<AudioCaptureSourceDescriptor>, AudioDeviceError> {
         process_loopback_gate(self.windows_build)?;
         offerable_application_sources(self.windows_build, &self.applications()?)
+    }
+
+    /// The applications an input can name by executable (ADR-0323), once
+    /// the build check lets them through. Reads the audio policy only.
+    fn running_applications(&self) -> Result<Vec<RunningApplication>, AudioDeviceError> {
+        process_loopback_gate(self.windows_build)?;
+        running_applications(self.windows_build, &self.applications()?)
     }
 
     /// Negotiate a process loopback stream for the application capture

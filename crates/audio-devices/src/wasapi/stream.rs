@@ -13,7 +13,9 @@
 //! engine takes, and with the classic `Initialize` on a fresh client when
 //! that fails ([`crate::period`], ADR-0201). A process loopback stream
 //! gets its client from [`super::process_loopback`]; everything after
-//! the client is the same code.
+//! the client is the same code, but that it ends when the process exits:
+//! the virtual device would go on in silence, and the application started
+//! again would not be heard (ADR-0323).
 //!
 //! The drain loop runs in real time: it converts samples into a scratch
 //! buffer sized from `GetBufferSize` once, and does not allocate, lock or
@@ -51,6 +53,7 @@ use super::com::{ComScope, OwnedEvent};
 use super::details::engine_periods;
 use super::enumerate::{create_enumerator, open_device};
 use super::process_loopback;
+use super::sessions::{watch_exit, ProcessHandle};
 use crate::app_audio::ProcessLoopbackTarget;
 use crate::format::{
     convert_to_f32, parse_wave_format, WaveFormat, WAVEFORMATEX_SIZE, WAVE_FORMAT_PCM,
@@ -546,10 +549,16 @@ struct DeviceStream {
     format: StreamFormat,
     wave: WaveFormat,
     scratch: Vec<f32>,
+    /// The process a process loopback reads, to see it exit.
+    process: Option<ProcessHandle>,
 }
 
 impl DeviceStream {
     fn open(endpoint: &AudioEndpointId, target: StreamTarget) -> Result<Self, AudioDeviceError> {
+        let process = match target {
+            StreamTarget::Process(process) => watch_exit(process.process_id),
+            StreamTarget::Endpoint { .. } => None,
+        };
         let Initialised {
             client,
             wave,
@@ -585,23 +594,29 @@ impl DeviceStream {
             format,
             wave,
             scratch,
+            process,
         })
     }
 
     /// Start the client and deliver packets until stopped or lost.
     fn run(&mut self, sink: &mut dyn AudioInputSink, context: &DeviceContext) -> StreamEnd {
         let clock = ClockMap::measure(context.clock.as_ref());
+        let mut handles = vec![self.event.raw(), context.shared.stop.raw()];
+        handles.extend(self.process.as_ref().map(ProcessHandle::raw));
         // SAFETY: initialised client with its event set.
         if let Err(error) = unsafe { self.client.Start() } {
             return stream_end(&error);
         }
-        let handles = [self.event.raw(), context.shared.stop.raw()];
         let stop_signalled = WAIT_EVENT(WAIT_OBJECT_0.0 + 1);
+        let process_exited = WAIT_EVENT(WAIT_OBJECT_0.0 + 2);
         let end = loop {
-            // SAFETY: both handles stay open for the whole loop.
+            // SAFETY: the handles stay open for the whole loop.
             let wait = unsafe { WaitForMultipleObjects(&handles, false, WAIT_TIMEOUT_MS) };
             if wait == stop_signalled {
                 break StreamEnd::Stopped;
+            }
+            if wait == process_exited {
+                break StreamEnd::DeviceLost;
             }
             if wait == WAIT_TIMEOUT {
                 context.shared.wait_timeouts.fetch_add(1, Ordering::Relaxed);

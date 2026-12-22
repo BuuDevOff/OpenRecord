@@ -1,0 +1,130 @@
+# ADR-0323: Sources added in Settings, application audio, and keyed and conditional nodes
+
+- **Status:** proposed
+- **Date:** 2026-12-22
+- **Authors:** BuuDevOff
+- **Related:** `TASK.md` 6.1i and 6.1j (VOD track and a mix per
+  destination), 6.1x (node kinds), 6.2b and 6.2c (microphones and
+  applications), 6.4 (sync offset); ADR-0021 (routing model), ADR-0136
+  (a mix per output), ADR-0137 and ADR-0201 (application sessions and
+  process loopback), ADR-0155 (sync offset), ADR-0173 (audio files as
+  streams behind the device port), ADR-0200 (node kinds of the engine).
+- **Code:** `crates/application/src/ports/audio/applications.rs`,
+  `crates/application/src/ports/audio_inputs.rs`,
+  `crates/application/src/services/audio_inputs.rs`,
+  `crates/application/src/services/audio_routing/inputs.rs`,
+  `crates/audio/src/applications.rs`,
+  `crates/audio-devices/src/app_audio.rs`,
+  `crates/audio-devices/src/wasapi/stream.rs`,
+  `crates/domain/src/audio_routing/model.rs`,
+  `crates/storage/src/audio_routing/schema.rs`,
+  `crates/ui/src/views/settings/audio_inputs.rs`,
+  `crates/ui/src/views/settings/audio_channels.rs`,
+  `crates/ui/src/views/production/mixer/patchbay/menu.rs`.
+- **Supersedes / superseded by:** none
+
+## Context
+
+The engine and the routing model could do more than a user could reach:
+
+- the backend listed and streamed the audio of one application
+  (ADR-0201), and nothing in the app offered or opened one; an
+  application input of the routing was silent;
+- a microphone could only be added from the patchbay, on the default
+  device, and no page listed the devices;
+- a source's sync offset, the VOD track and a destination's own mix were
+  planned, stored and tested, and only editing the routing file set them;
+- the engine ran sidechain inputs and conditional nodes, and the app told
+  it whether it records and streams, but the routing document could hold
+  neither.
+
+## Decision
+
+### 1. An application is named by its executable and opened behind the device port
+
+`InputKind::Application` keeps the executable's file name, as before. The
+plan gives such an input a pseudo-endpoint read in capture mode, as
+ADR-0173 does for files: its identifier is a hash of the name, which logs
+and metrics may show, and the name itself travels in the reference's name
+hint. `ApplicationBackend` (`openrecord-audio`) wraps the platform's
+backend and resolves the pseudo-endpoint through a new port method,
+`AudioDeviceBackend::running_applications`: the applications that have
+audio sessions, one per executable, each with the source
+`open_application` opens. The engine core does not change: an application
+that plays nothing is a device that is not there.
+
+Windows sends no event when an application opens its first session, so
+the control thread looks again at most every second for an application
+(5 s for a device). A source that stays away is logged once, not at
+every retry.
+
+A process loopback goes on in silence after its process exits, and the
+application started again has another process id. The stream therefore
+waits on the process too, and ends as a lost device when it exits; the
+next resolve finds the new process by its executable.
+
+An application is also part of what its playback device plays. Nothing is
+taken out of Desktop Audio: the page says to mute one of the two.
+
+### 2. Sources are listed when asked and added heard
+
+The `AudioInputOffers` port lists what can become an input: the default
+microphone and playback device, each active device, and the applications
+playing. Settings > Audio asks when the user presses **Add a source**,
+never when it is drawn, and listing opens no stream.
+`AudioRoutingService::add_input` adds the input with a link into the
+Master bus as one undo step, refuses what the routing has no room for,
+and adds the same capture once.
+
+The same panel removes an input and moves its sync offset in steps of
+10 ms. A negative offset is still not offered (ADR-0155).
+
+### 3. The VOD track and each channel's mix are chosen beside the stream mix
+
+A channel carries the stream mix, a bus, a track, or a mix of its own: a
+switch and a level per input. They are routes of the document, set as the
+page's other routes are, and not while a recording or a stream runs.
+
+### 4. Sidechain and conditional nodes in the routing document
+
+`ProcessorKind` gains `Sidechain { target }` and `Conditional {
+condition, pass_when }`. `RoutingCondition` moves to the domain and the
+engine port re-exports it. Validation refuses a sidechain that feeds a
+node, keys a missing node, another sidechain or a node already keyed, and
+counts the key as an edge when it looks for loops. A removed target
+leaves the sidechain keying nothing, and undo brings the key back. The
+patchbay's node menu offers a sidechain input and the four conditional
+nodes; the target is chosen from the sidechain's own menu, among the
+nodes whose effects have a compressor.
+
+The routing format moves to version 10, which adds the two kinds;
+earlier files read as they are.
+
+Channel splitters and mergers get no kind of their own in the document:
+the channel map nodes already take one side of a stereo signal, and two
+more templates now place a mono signal on one side.
+
+## Options considered
+
+- **An application by process id.** Rejected: it does not survive a
+  restart of the application, let alone of the computer.
+- **Polling the processes of the system instead of the audio sessions**,
+  to be ready before the first sound. Left out: it needs another Windows
+  API and would offer every process. The first second of an application's
+  sound can be missed.
+- **Taking the application out of Desktop Audio.** Process loopback can
+  exclude one process tree, not several, so it could not hold for two
+  applications.
+- **Drawing the sidechain key as a link.** Left for later: links are
+  connections in the scene model, and a key carries no audio to a node.
+
+## Consequences
+
+- A routing with an application or one of the new nodes is refused by an
+  older build, which says the file is newer.
+- The state of an application in the Devices panel uses the words of a
+  device (disconnected while it plays nothing).
+- **Not verified:** no application was captured and no microphone opened.
+  The tests use fake devices; the Windows part that runs without a device
+  is the list of executables, the build check and the wait on a process.
+- The node menu's labels are English only, as before.

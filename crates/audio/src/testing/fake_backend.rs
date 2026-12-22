@@ -17,9 +17,10 @@ use openrecord_application::ports::audio::{
     AudioEndpointId, AudioEndpointInfo, AudioFlow, AudioInputSink, AudioOutputSource,
     AudioRenderHandle, AudioRenderMetrics, AudioStreamHandle, AudioStreamMetrics, DeviceFormat,
     DeviceRole, EndpointDetails, EndpointState, InputPacket, PendingAudioRender,
-    PendingAudioStream, RenderBuffer, RenderFormat, SampleEncoding, StreamEnd, StreamFormat,
-    StreamMode, StreamRequest,
+    PendingAudioStream, RenderBuffer, RenderFormat, RunningApplication, SampleEncoding, StreamEnd,
+    StreamFormat, StreamMode, StreamRequest,
 };
+use openrecord_application::ports::capture::CaptureSourceId;
 
 /// The default shared-mode format of fake endpoints: 48 kHz stereo float.
 #[must_use]
@@ -48,6 +49,7 @@ struct State {
     streams: Vec<FakeStream>,
     renders: Vec<FakeRender>,
     fail_opens: u32,
+    applications: Vec<(RunningApplication, StreamFormat)>,
 }
 
 /// The fake backend. Clones share their state.
@@ -183,6 +185,31 @@ impl FakeDeviceBackend {
             &state,
             &AudioDeviceEvent::FormatChanged(AudioEndpointId::new(id)),
         );
+    }
+
+    /// An application running `executable` starts to play, in `format`:
+    /// it is captured under `source`. No event says so, as on Windows.
+    pub fn add_application(&self, executable: &str, source: &str, format: StreamFormat) {
+        let running = RunningApplication {
+            executable: executable.to_owned(),
+            name: executable.to_owned(),
+            source: CaptureSourceId::new(source),
+        };
+        self.lock().applications.push((running, format));
+    }
+
+    /// The application captured under `source` exits: its streams end as
+    /// lost.
+    pub fn remove_application(&self, source: &str) {
+        let mut state = self.lock();
+        state
+            .applications
+            .retain(|(running, _)| running.source.as_str() != source);
+        for stream in &state.streams {
+            if stream.endpoint().as_str() == source {
+                stream.end(StreamEnd::DeviceLost);
+            }
+        }
     }
 
     /// Make the next `count` opens fail.
@@ -327,6 +354,29 @@ impl AudioDeviceBackend for FakeDeviceBackend {
         request: StreamRequest,
     ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
         self.open_with(endpoint, mode, request)
+    }
+
+    fn running_applications(&self) -> Result<Vec<RunningApplication>, AudioDeviceError> {
+        let state = self.lock();
+        Ok(state.applications.iter().map(|(a, _)| a.clone()).collect())
+    }
+
+    fn open_application(
+        &self,
+        source: &CaptureSourceId,
+    ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+        let state = self.lock();
+        let (_, format) = state
+            .applications
+            .iter()
+            .find(|(running, _)| &running.source == source)
+            .ok_or(AudioDeviceError::NotFound)?;
+        Ok(Box::new(FakePending {
+            backend: self.clone(),
+            endpoint: AudioEndpointId::new(source.as_str()),
+            mode: StreamMode::Capture,
+            format: *format,
+        }))
     }
 
     /// A render stream in exactly `format`, as a platform that converts

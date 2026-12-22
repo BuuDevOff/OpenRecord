@@ -227,6 +227,7 @@ supersede an earlier one; we never edit history.
 | [0306](0306-pictures-sound-and-streams-for-plugins.md) | Pictures, sound and streams for plugins, on their two pipes | proposed |
 | [0314](0314-one-instance-per-user-and-defaults-the-owner-chose.md) | One instance per user, and defaults the owner chose | proposed |
 | [0315](0315-production-panels-in-windows-of-their-own.md) | Production panels in windows of their own | proposed |
+| [0323](0323-sources-added-in-settings-application-audio-and-keyed-nodes.md) | Sources added in Settings, application audio, and keyed and conditional nodes | proposed |
 | [0325](0325-dependency-audit-test-runner-and-what-a-release-proves.md) | Dependency audit, test runner and what a release proves | proposed |
 | [0326](0326-pinned-obs-baseline-and-the-owners-benchmark-runs.md) | A pinned OBS baseline, and the owner's benchmark runs in one command each | proposed |
 | [0331](0331-chat-and-alert-widgets-on-every-canvas.md) | The chat and alert widgets on every canvas of the app | proposed |

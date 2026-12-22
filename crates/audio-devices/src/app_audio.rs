@@ -22,7 +22,9 @@
 
 use std::cmp::Ordering;
 
-use openrecord_application::ports::audio::{AudioDeviceError, AudioEndpointId};
+use openrecord_application::ports::audio::{
+    find_running, AudioDeviceError, AudioEndpointId, RunningApplication,
+};
 use openrecord_application::ports::capture::{
     AudioCaptureSourceDescriptor, AudioSourceKind, CaptureSourceId,
 };
@@ -435,6 +437,37 @@ pub fn offerable_application_sources(
     Ok(applications.iter().map(application_source).collect())
 }
 
+/// The running applications of `applications` that an input can name by
+/// executable (ADR-0323), one per executable in their order: the process
+/// [`find_application`] picks among several of the same. One whose
+/// executable could not be read is left out.
+///
+/// # Errors
+///
+/// What [`process_loopback_gate`] refuses on Windows build `build`.
+pub fn running_applications(
+    build: Option<u32>,
+    applications: &[ApplicationAudio],
+) -> Result<Vec<RunningApplication>, AudioDeviceError> {
+    process_loopback_gate(build)?;
+    let mut running: Vec<RunningApplication> = Vec::new();
+    for listed in applications {
+        let Some(executable) = &listed.executable else {
+            continue;
+        };
+        if find_running(&running, executable).is_some() {
+            continue;
+        }
+        let picked = find_application(applications, executable).unwrap_or(listed);
+        running.push(RunningApplication {
+            executable: executable.clone(),
+            name: picked.display_name.clone(),
+            source: ApplicationSourceId::of(picked).to_source_id(),
+        });
+    }
+    Ok(running)
+}
+
 /// Bits per sample asked of a process loopback stream: 16-bit PCM, as in
 /// Microsoft's application loopback sample, converted by the engine
 /// (`AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM`).
@@ -774,6 +807,39 @@ mod tests {
         );
         assert!(offerable_application_sources(Some(19_045), &apps).is_err());
         assert!(offerable_application_sources(None, &apps).is_err());
+    }
+
+    #[test]
+    fn an_input_can_name_each_running_executable_once() {
+        // Two processes of the same player: the one playing is captured.
+        let apps = group_sessions(
+            &[
+                row("speakers", 20, SessionState::Active, ""),
+                row("speakers", 10, SessionState::Inactive, ""),
+                row("speakers", 11, SessionState::Active, ""),
+                row("speakers", 99, SessionState::Active, ""),
+            ],
+            0,
+            |pid| match pid {
+                20 => Some("Game.exe".into()),
+                10 => Some("player.EXE".into()),
+                11 => Some("Player.exe".into()),
+                _ => None,
+            },
+        );
+        let running = running_applications(Some(22_631), &apps).unwrap();
+        let listed: Vec<(&str, &str)> = running
+            .iter()
+            .map(|a| (a.executable.as_str(), a.source.as_str()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("Game.exe", "wasapi-process:include:20:Game.exe"),
+                ("Player.exe", "wasapi-process:include:11:Player.exe"),
+            ]
+        );
+        assert!(running_applications(Some(19_045), &apps).is_err());
     }
 
     #[test]

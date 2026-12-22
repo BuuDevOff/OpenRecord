@@ -12,7 +12,9 @@
 //!   default of its flow changes; the new stream opens before the old one
 //!   closes;
 //! - a lost stream (device removed, disabled, invalidated) waits and
-//!   retries with a backoff of 0.25, 0.5, 1, 2 then 5 s;
+//!   retries with a backoff of 0.25, 0.5, 1, 2 then 5 s, and never more
+//!   than 1 s for an application (ADR-0323): no notification says that
+//!   one started to play;
 //! - any endpoint that appears or becomes active retries the waiting
 //!   sources at once;
 //! - a format change of the endpoint in use reopens the stream;
@@ -23,8 +25,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use openrecord_application::ports::audio::{
-    AudioDeviceEvent, AudioEndpointId, AudioFlow, DeviceRole, EndpointSelector, EndpointState,
-    StreamEnd, StreamMode,
+    is_application_endpoint, AudioDeviceEvent, AudioEndpointId, AudioFlow, DeviceRole,
+    EndpointSelector, EndpointState, StreamEnd, StreamMode,
 };
 use openrecord_application::ports::audio_engine::SourceKey;
 
@@ -36,6 +38,9 @@ pub const BACKOFF: [Duration; 5] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
 ];
+
+/// Longest delay between two attempts to open an application.
+pub const APPLICATION_RETRY: Duration = Duration::from_secs(1);
 
 /// Delay before attempt number `attempt` (0-based).
 #[must_use]
@@ -132,6 +137,19 @@ struct Source {
     switch_retry: Option<(u32, Duration)>,
 }
 
+impl Source {
+    /// Delay before attempt number `attempt` to open this source.
+    fn retry_in(&self, attempt: u32) -> Duration {
+        let delay = backoff(attempt);
+        match &self.selector {
+            EndpointSelector::Device(device) if is_application_endpoint(&device.id) => {
+                delay.min(APPLICATION_RETRY)
+            }
+            _ => delay,
+        }
+    }
+}
+
 /// The state machine.
 #[derive(Debug, Default)]
 pub struct ControlState {
@@ -203,18 +221,15 @@ impl ControlState {
                 if let Some(source) = self.sources.get_mut(&key) {
                     if matches!(source.phase, Phase::Running { .. }) {
                         let attempt = source.switch_retry.map_or(0, |(a, _)| a + 1);
-                        source.switch_retry = Some((attempt, now + backoff(attempt)));
+                        source.switch_retry = Some((attempt, now + source.retry_in(attempt)));
                     }
                     source.phase = match source.phase {
                         Phase::Running { .. } => source.phase.clone(),
                         Phase::Waiting { attempt, .. } => Phase::Waiting {
                             attempt: attempt + 1,
-                            retry_at: now + backoff(attempt + 1),
+                            retry_at: now + source.retry_in(attempt + 1),
                         },
-                        Phase::Starting => Phase::Waiting {
-                            attempt: 0,
-                            retry_at: now + backoff(0),
-                        },
+                        Phase::Starting => lost(now),
                     };
                 }
             }
@@ -373,6 +388,32 @@ mod tests {
                 endpoint: id("speakers"),
             },
         );
+    }
+
+    #[test]
+    fn an_application_that_stays_away_is_tried_every_second() {
+        let mut state = ControlState::new();
+        state.handle(
+            ms(0),
+            Input::Upsert {
+                key: KEY,
+                selector: EndpointSelector::Device(
+                    openrecord_application::ports::audio::application_device("game.exe"),
+                ),
+                mode: StreamMode::Capture,
+            },
+        );
+        let mut now = ms(0);
+        for _ in 0..12 {
+            state.handle(now, Input::OpenFailed { key: KEY });
+            let Some(Phase::Waiting { retry_at, .. }) = state.phase(KEY) else {
+                panic!("it waits");
+            };
+            let due = *retry_at;
+            assert!(due <= now + APPLICATION_RETRY, "{due:?} after {now:?}");
+            assert_eq!(state.handle(due, Input::Tick), vec![Action::Open(KEY)]);
+            now = due;
+        }
     }
 
     #[test]

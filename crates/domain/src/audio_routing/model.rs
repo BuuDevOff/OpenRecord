@@ -112,10 +112,11 @@ pub struct DeviceRef {
 
 /// What an input captures.
 ///
-/// The device kinds are captured by the engine today, and media files
-/// are played (ADR-0173). The reserved kinds (application, scene source,
-/// plugin) can be modelled and saved, so the editor can show them, but
-/// the engine keeps them silent until their capture exists.
+/// The device kinds and applications are captured by the engine, and
+/// media files are played (ADR-0173, ADR-0323); a scene source is played
+/// by its scene (ADR-0274). The reserved kind (plugin) can be modelled
+/// and saved, so the editor can show it, but the engine keeps it silent
+/// until its capture exists.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum InputKind {
@@ -128,7 +129,8 @@ pub enum InputKind {
     DefaultCapture,
     /// One recording endpoint.
     Capture(DeviceRef),
-    /// Reserved: the audio of one application.
+    /// The audio of one application and its child processes, while it
+    /// plays (ADR-0323).
     Application {
         /// Executable name, such as `game.exe`.
         executable: String,
@@ -170,10 +172,11 @@ impl InputKind {
     }
 
     /// Whether the engine makes this kind heard today: the device kinds,
-    /// and media files (ADR-0173). The other reserved kinds are silent.
+    /// media files (ADR-0173) and applications (ADR-0323). The other
+    /// kinds are silent on their own.
     #[must_use]
     pub fn is_played(&self) -> bool {
-        self.is_device() || matches!(self, Self::MediaFile { .. })
+        self.is_device() || matches!(self, Self::MediaFile { .. } | Self::Application { .. })
     }
 }
 
@@ -662,7 +665,7 @@ mod tests {
     }
 
     #[test]
-    fn devices_and_media_files_are_played_the_other_kinds_are_not() {
+    fn devices_files_and_applications_are_played_the_other_kinds_are_not() {
         let file = InputKind::MediaFile {
             path: "intro.wav".into(),
             looping: false,
@@ -673,7 +676,12 @@ mod tests {
         let game = InputKind::Application {
             executable: "game.exe".into(),
         };
-        assert!(!game.is_played());
+        assert!(game.is_played() && !game.is_device() && !game.is_capture());
+        let synth = InputKind::Plugin {
+            plugin: "synth".into(),
+            source: "main".into(),
+        };
+        assert!(!synth.is_played());
         assert!(!InputKind::SceneSource(SourceId::from_raw(1)).is_played());
     }
 

@@ -42,6 +42,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod applications;
 pub mod config;
 pub mod control;
 pub mod device_settings;

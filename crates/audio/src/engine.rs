@@ -39,6 +39,7 @@ use openrecord_media_core::MediaClock;
 use rtrb::RingBuffer;
 use tracing::{info, warn};
 
+use crate::applications::ApplicationBackend;
 use crate::config::{
     ns_to_samples_floor, samples_to_ns, AudioEngineConfig, BLOCK_PTS, METER_SLOTS, PARAM_SLOTS,
 };
@@ -136,7 +137,9 @@ fn build(
     pacing: Pacing,
 ) -> Result<Parts, AudioEngineError> {
     config.validate()?;
-    // Audio files play as streams behind the device port (ADR-0173).
+    // Applications and audio files are streams behind the device port
+    // (ADR-0323, ADR-0173).
+    let devices = Arc::new(ApplicationBackend::new(devices));
     let files = Arc::new(AudioFileBackend::new(devices, Arc::clone(&clock), pacing));
     let backend: Arc<dyn AudioDeviceBackend> = Arc::clone(&files) as Arc<dyn AudioDeviceBackend>;
     let (command_tx, command_rx) = RingBuffer::new(COMMAND_CAPACITY);

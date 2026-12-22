@@ -5,9 +5,9 @@
 //!   identifier) and an input node. So does each media file input: its
 //!   source reads the file's pseudo-endpoint in capture mode, and
 //!   [`audio_files`] lists the files behind those endpoints for the
-//!   engine (ADR-0173). Inputs of the other reserved kinds (application,
-//!   scene source, plugin) get an input node without a source: they are
-//!   silent until their capture exists.
+//!   engine (ADR-0173). An application input's source reads its
+//!   application's pseudo-endpoint (ADR-0323). Inputs of the other kinds
+//!   (scene source, plugin) get an input node without a source here.
 //! - Inputs, buses and tracks keep their fader and mute in their node;
 //!   an input's trim (ADR-0110) and sync offset (ADR-0155) become its
 //!   source's trim and sync offset.
@@ -54,7 +54,9 @@ use openrecord_domain::audio_routing::{
 use openrecord_domain::ids::DestinationId;
 use openrecord_media_core::ChannelLayout;
 
-use crate::ports::audio::{AudioEndpointId, AudioFlow, DeviceRef, EndpointSelector, StreamMode};
+use crate::ports::audio::{
+    application_device, AudioEndpointId, AudioFlow, DeviceRef, EndpointSelector, StreamMode,
+};
 use crate::ports::audio_engine::{
     audio_file_endpoint, AudioFileSource, ChainPlan, ConnectionPlan, GraphPlan, MixPlan, NodeKey,
     NodeKind, NodePlan, SourceKey, SourcePlan, TapId,
@@ -121,6 +123,10 @@ fn source_of(input: &openrecord_domain::audio_routing::Input) -> Option<SourcePl
                 id: audio_file_endpoint(SourceKey(input.id.get()), path),
                 name_hint: None,
             }),
+            StreamMode::Capture,
+        ),
+        InputKind::Application { executable } => (
+            EndpointSelector::Device(application_device(executable)),
             StreamMode::Capture,
         ),
         _ => return None,
@@ -615,20 +621,42 @@ mod tests {
     fn reserved_inputs_have_a_node_but_no_source() {
         let mut document = default_document();
         let add = document.add_input_command(
-            "Game",
-            InputKind::Application {
-                executable: "game.exe".into(),
+            "Synth",
+            InputKind::Plugin {
+                plugin: "synth".into(),
+                source: "main".into(),
             },
         );
         add.apply(&mut document).unwrap();
         let plan = plan_of(&document);
         assert_eq!(plan.sources.len(), 1);
-        let game = document.inputs[1].id;
+        let synth = document.inputs[1].id;
         assert!(plan
             .graph
             .unwrap()
-            .node(NodeKey::Input(SourceKey(game.get())))
+            .node(NodeKey::Input(SourceKey(synth.get())))
             .is_some());
+    }
+
+    #[test]
+    fn an_application_input_reads_its_application_in_capture_mode() {
+        let mut document = default_document();
+        let add = document.add_input_command(
+            "Game",
+            InputKind::Application {
+                executable: "Game.exe".into(),
+            },
+        );
+        add.apply(&mut document).unwrap();
+        let plan = plan_of(&document);
+        assert_eq!(plan.sources.len(), 2);
+        let source = &plan.sources[1];
+        assert_eq!(source.key, SourceKey(document.inputs[1].id.get()));
+        assert_eq!(
+            source.endpoint,
+            EndpointSelector::Device(application_device("Game.exe"))
+        );
+        assert_eq!(source.mode, StreamMode::Capture);
     }
 
     #[test]
