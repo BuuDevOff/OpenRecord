@@ -386,6 +386,14 @@ impl AudioEngine {
         self.inner.core().compensation().output_latency
     }
 
+    /// The graph of the plan the engine runs now: what was applied last,
+    /// after any guard of its sender (a feed muted on the Monitor bus,
+    /// ADR-0254, shows here).
+    #[must_use]
+    pub fn running_graph(&self) -> GraphPlan {
+        self.inner.core().graph_plan().clone()
+    }
+
     /// The live levels of every meter, with the engine's ballistics:
     /// falling peak, peak hold, RMS window and clip latch per channel
     /// (TASK.md 6.1q, 6.5). Lock-free; see
