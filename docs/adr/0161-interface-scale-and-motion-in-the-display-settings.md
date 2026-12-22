@@ -16,8 +16,10 @@
   (`SystemMotion`, `FixedMotion`), `crates/platform/src/motion.rs` and
   `motion/win32.rs` (`SystemAnimations`), `crates/storage/src/preferences.rs`
   (format 12), `crates/ui/src/tokens.rs` (`px`, `design`, `ui_scale`),
-  `crates/ui/src/display.rs`, `crates/ui/src/views/settings/appearance.rs`,
-  `crates/ui/src/views/shell.rs`, `shell/ui_scale_tests.rs`.
+  `crates/ui/src/views/shell/display_settings.rs`,
+  `crates/ui/src/views/settings/appearance.rs`,
+  `crates/ui/src/views/shell.rs`, `shell/ui_scale_tests.rs`,
+  `crates/ui/src/views/production/stage/mod.rs` and `stage/overlay.rs`.
 
 ## Context
 
@@ -53,11 +55,12 @@ setting either; its springs and animations check one switch,
    measures (bounds, the window, the pointer) are logical pixels already:
    they are compared with sizes from `tokens::px`, and turned back into
    design pixels with `tokens::design` where a view stores or arranges
-   them: the splitter's pointer, the Production arrangement and the
-   routing matrix's culling. The slider maps the pointer with the thumb
-   at its drawn size. GPUI's display scale still applies on top.
+   them: the splitter's pointer, the Production arrangement, the
+   preview stage's canvases and the routing matrix's culling. The
+   slider maps the pointer with the thumb at its drawn size, and the
+   stage overlay maps the canvas to the screen in logical pixels. GPUI's display scale still applies on top.
 3. **A small window lowers a large scale.** The shell sets the scale
-   first thing in each frame (`display::fit`): a step above 100 % is
+   first thing in each frame (`display_settings::fit`): a step above 100 % is
    lowered, never under 100 %, while the window would give the layout
    less than its smallest room, 960 x 600 design pixels (the window's
    smallest size at 100 %). 1920 x 1080 has room for every step; 1280 x
@@ -75,7 +78,7 @@ setting either; its springs and animations check one switch,
    activated. Choosing Full or Reduced also keeps it in `workspace.json`
    for builds before format 12; without saved display settings, a
    Reduced kept there stays Reduced and Full becomes System.
-5. **One place applies them.** `crate::display` keeps the settings in a
+5. **One place applies them.** `display_settings` keeps the settings in a
    GPUI global, applies a change to every window at once (redrawing
    cached views too) and saves it 400 ms after the last change on the
    background executor, or when the app quits; a failed read or save is
@@ -100,6 +103,11 @@ setting either; its springs and animations check one switch,
   which this decision does not touch.
 - macOS ("Reduce motion") and Linux (the desktop's animation setting) are
   not read.
+- The preview stage's canvases are fitted in design pixels, and its
+  overlay maps the canvas to the screen in logical pixels, only once the
+  change waiting in `stage/mod.rs` and `stage/overlay.rs` lands (those
+  files held other work when this was written); until then, at a scale
+  other than 100 %, the canvases are drawn at the scale twice.
 - The system's animation setting is not watched: a change while the
   window stays in front shows at its next activation.
 - Not looked at in a real window at any scale; the headless tests use
