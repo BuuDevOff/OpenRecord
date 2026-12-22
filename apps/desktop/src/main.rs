@@ -735,8 +735,8 @@ fn with_system_ports(mut services: UiServices) -> UiServices {
     services.resources = Arc::new(SystemResourceMonitor::new());
     services = with_capabilities(services);
     services.window_backdrop = Arc::new(SystemWindowBackdrop::new());
-    // The chat's adapter and time zone; no chat is joined before the user
-    // opens the chat (ADR-0255).
+    // The chat's adapters and time zone; no chat is joined and no key read
+    // before the user opens the chat (ADR-0255, ADR-0305).
     services = chat_wiring::with_chat(services);
     // Its thread and hooks start with the first watched region.
     services.exposure = Arc::new(SystemExposureTracker::new());

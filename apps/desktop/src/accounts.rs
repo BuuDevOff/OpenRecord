@@ -37,7 +37,7 @@ pub(crate) struct SignInPorts {
 
 impl SignInPorts {
     /// The adapters of this system.
-    fn system() -> Self {
+    pub(crate) fn system() -> Self {
         Self {
             transport: Arc::new(OnDemandTransport::default()),
             listener: Arc::new(LoopbackRedirectListener),

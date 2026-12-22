@@ -187,3 +187,106 @@ fn no_picture_is_read_until_the_user_turns_pictures_on() {
     }
     assert_eq!(*fetcher.0.lock().unwrap(), [emote.as_str().to_owned()]);
 }
+
+/// Services with a sign-in set up for `platforms`; no token exists.
+fn signed_up_for(platforms: &[&str]) -> UiServices {
+    use openrecord_application::ports::oauth::{OAuthProviderConfig, RedirectConfig};
+    let providers = platforms
+        .iter()
+        .map(|platform| {
+            let config = OAuthProviderConfig {
+                authorization_endpoint: "https://id.example.test/authorize".into(),
+                token_endpoint: "https://id.example.test/token".into(),
+                revocation_endpoint: None,
+                client_id: "sample-client".into(),
+                client_secret: None,
+                scopes: Vec::new(),
+                extra_authorization_parameters: Vec::new(),
+                redirect: RedirectConfig::default(),
+            };
+            (PlatformId::new(*platform), config)
+        })
+        .collect();
+    crate::accounts::with_accounts_over(
+        UiServices::in_memory(),
+        providers,
+        crate::accounts::SignInPorts::system(),
+    )
+}
+
+#[test]
+fn a_platform_whose_chat_needs_an_account_is_there_once_its_sign_in_is_set_up() {
+    let platforms = |services: UiServices| -> Vec<String> {
+        with_chat(services)
+            .chat_providers
+            .iter()
+            .map(|provider| provider.platform().as_str().to_owned())
+            .collect()
+    };
+    assert_eq!(platforms(signed_up_for(&[])), ["twitch"]);
+    assert_eq!(
+        platforms(signed_up_for(&["youtube"])),
+        ["twitch", "youtube"]
+    );
+    let all = signed_up_for(&["kick", "twitch", "youtube"]);
+    assert_eq!(platforms(all), ["twitch", "youtube", "kick"]);
+    // Set up is not signed in: no channel can be written to yet.
+    let services = with_chat(signed_up_for(&["kick", "twitch"]));
+    services
+        .destinations
+        .upsert(twitch_destination(1, "nova"))
+        .expect("saved");
+    for provider in &services.chat_providers {
+        assert!(!provider.capabilities_in("nova").write);
+    }
+}
+
+/// The stream keys no alert may show are read as the chats are joined,
+/// never as the app is composed.
+#[test]
+fn the_stream_keys_the_alerts_hide_are_read_when_the_chats_are_joined() {
+    use openrecord_application::ports::destinations::Secret;
+    use openrecord_domain::alert::{AlertEvent, AlertKind, MASK};
+    use openrecord_domain::ids::SourceId;
+    use openrecord_domain::source::AlertWidget;
+
+    let services = UiServices::in_memory();
+    let destination = twitch_destination(1, "nova");
+    services
+        .destinations
+        .upsert(destination.clone())
+        .expect("saved");
+    let key = CredentialKey {
+        destination: destination.id,
+        kind: CredentialKind::StreamKey,
+    };
+    services
+        .credentials
+        .store(key, &Secret::new("sample key"))
+        .expect("stored");
+    let services = with_chat_providers(services, Vec::new(), Arc::new(CountingFetcher::default()));
+    let widget = services
+        .alerts
+        .watch(SourceId::from_raw(1), &AlertWidget::default());
+    // Each cheer ten seconds after the one before, which is over by then.
+    let mut now = Duration::ZERO;
+    let mut said = |text: &str| {
+        let kind = AlertKind::Cheer { bits: 1 };
+        let at = UnixMillis::from_millis(0);
+        let cheer = AlertEvent::new(PlatformId::new("twitch"), kind, "nova", at);
+        services.alerts.receive(&cheer.with_message(text));
+        now += Duration::from_secs(10);
+        let _ = widget.shown(now);
+        let (card, _) = widget
+            .shown(now + Duration::from_secs(1))
+            .expect("the cheer is shown");
+        card.message
+    };
+    assert_eq!(
+        said("my sample key").as_deref(),
+        Some("my sample key"),
+        "nothing was read as the app was composed"
+    );
+    services.chat.join_destinations(&[], &[destination]);
+    assert_eq!(said("my sample key"), Some(format!("my {MASK}")));
+}
