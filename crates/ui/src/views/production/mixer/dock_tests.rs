@@ -28,6 +28,7 @@ use super::panel::METER_PERIOD;
 use super::patchbay::{PatchbayView, VIEWPORT_SAVE_DELAY};
 use crate::services::{AudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::surfaces::Drawer;
 use crate::views::production::ProductionView;
 use crate::views::routing_modes::tests::NoRoutingMode;
 use crate::views::RoutingModesView;
@@ -428,4 +429,58 @@ fn the_dock_follows_a_mode_the_preferences_cannot_keep() {
     assert!(modes.read_with(&rig.cx, |view, _| view.problem().is_some()));
     assert_eq!(rig.tab(), MixerTab::Strips);
     assert!(rig.cx.debug_bounds("mixer-tab-patchbay").is_none());
+}
+
+#[test]
+fn the_patchbay_menu_keeps_its_keys_from_production() {
+    let mut rig = open(true);
+    let routing = rig.routing.clone().expect("a routing");
+    let input = routing.draft().inputs[0].id;
+    let muted = |routing: &AudioRoutingService| routing.draft().inputs[0].strip.muted;
+    rig.click("mixer-tab-patchbay");
+    let patchbay = rig.patchbay().expect("the patchbay");
+    // A drawer open, which Production's Escape would close.
+    let view = rig.view.clone();
+    view.update(&mut rig.cx, |view, cx| {
+        view.toggle_drawer(Drawer::Performance, cx);
+    });
+    frames(&mut rig.cx, 2);
+    let drawer_open = |rig: &Rig| {
+        rig.view
+            .read_with(&rig.cx, |v, _| v.surfaces.is_open(Drawer::Performance))
+    };
+    assert!(drawer_open(&rig));
+
+    // The graph takes the keys; everything selected, Shift+F10 opens the
+    // menu of the first box, Desktop Audio, with the focus in it.
+    let bounds = rig.cx.debug_bounds("patchbay").expect("the graph");
+    let empty = gpui::point(bounds.origin.x + px(16.0), bounds.bottom() - px(16.0));
+    rig.cx.simulate_click(empty, Modifiers::none());
+    frames(&mut rig.cx, 2);
+    rig.key("ctrl-a");
+    rig.key("shift-f10");
+    assert!(patchbay.read_with(&rig.cx, |v, _| v.has_menu()));
+    let menu_focus = patchbay.read_with(&rig.cx, |v, _| v.menu_focus_handle());
+    assert!(rig.cx.update(|window, _| menu_focus.is_focused(window)));
+    // Down to Mute, Enter runs it.
+    rig.key("down");
+    rig.key("enter");
+    assert!(muted(&routing), "{input:?} muted from the menu");
+    assert!(!patchbay.read_with(&rig.cx, |v, _| v.has_menu()));
+    let focus = patchbay.read_with(&rig.cx, |v, _| v.focus_handle());
+    assert!(rig.cx.update(|window, _| focus.is_focused(window)));
+
+    // Escape closes the menu, not the drawer.
+    rig.key("shift-f10");
+    rig.key("escape");
+    assert!(!patchbay.read_with(&rig.cx, |v, _| v.has_menu()));
+    assert!(drawer_open(&rig));
+    assert!(rig.cx.update(|window, _| focus.is_focused(window)));
+
+    // Space runs an entry too: Unmute.
+    rig.key("shift-f10");
+    rig.key("down");
+    rig.key("space");
+    assert!(!muted(&routing));
+    assert!(drawer_open(&rig));
 }

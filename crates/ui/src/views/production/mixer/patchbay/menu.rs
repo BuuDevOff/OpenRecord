@@ -16,13 +16,17 @@
 //! with its first available entry highlighted. Up and Down move through
 //! the available entries, Home and End jump, Enter or Space runs one,
 //! Escape or Tab closes the menu and gives the focus back to the graph.
+//! Escape is bound in the menu's own key context ([`MENU_CONTEXT`]):
+//! bindings are dispatched before key-down listeners and a deeper context
+//! sorts first, so it closes the menu before Production's `CloseDrawer`
+//! sees it.
 //! Every entry is one undo step, sent through the routing service as the
 //! keys are; a colour is the node's or the group's own, kept in the
 //! routing document.
 
 use gpui::{
-    anchored, deferred, div, prelude::*, AnyElement, Context, KeyDownEvent, MouseDownEvent, Pixels,
-    Window,
+    anchored, deferred, div, prelude::*, AnyElement, App, Context, KeyBinding, KeyDownEvent,
+    MouseDownEvent, Pixels, Window,
 };
 use openrecord_domain::audio_routing::defaults::{MASTER_COLOR, TRACK_COLORS};
 use openrecord_domain::audio_routing::node_editor::{
@@ -39,6 +43,23 @@ use crate::tokens::px;
 
 /// Room kept between a menu and the window's edges.
 const WINDOW_MARGIN: f32 = 8.0;
+
+/// Key context of the open menu.
+pub(super) const MENU_CONTEXT: &str = "PatchbayMenu";
+
+gpui::actions!(
+    patchbay_menu,
+    [
+        /// Close the patchbay's context menu and give the focus back to
+        /// the graph.
+        CloseMenu,
+    ]
+);
+
+/// Bind Escape in the menu's key context.
+pub(super) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("escape", CloseMenu, Some(MENU_CONTEXT))]);
+}
 
 /// The colours a bus, a track or a group can take, by name: the default
 /// track colours and the Master bus's.
@@ -426,6 +447,18 @@ impl PatchbayView {
         self.menu
     }
 
+    /// Whether a menu is open.
+    #[cfg(test)]
+    pub(crate) fn has_menu(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    /// The focus of the open menu.
+    #[cfg(test)]
+    pub(crate) fn menu_focus_handle(&self) -> gpui::FocusHandle {
+        self.menu_focus.clone()
+    }
+
     /// The lines of the open menu.
     pub(super) fn menu_lines(&self) -> Vec<Line> {
         self.menu.map_or_else(Vec::new, |open| {
@@ -703,6 +736,8 @@ impl PatchbayView {
         let mut panel = menu_panel("patchbay-menu", label, palette)
             .debug_selector(|| "patchbay-menu".to_owned())
             .track_focus(&self.menu_focus)
+            .key_context(MENU_CONTEXT)
+            .on_action(cx.listener(|view, _: &CloseMenu, _, cx| view.close_menu(true, cx)))
             .on_key_down(cx.listener(Self::menu_key))
             .on_mouse_down_out(cx.listener(move |view, _: &MouseDownEvent, _, cx| {
                 if view.menu.is_some_and(|open| open.serial == serial) {

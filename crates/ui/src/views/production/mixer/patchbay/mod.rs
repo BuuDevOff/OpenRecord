@@ -196,6 +196,7 @@ impl PatchbayView {
         meters: Arc<dyn AudioMeterLevels>,
         cx: &mut Context<'_, Self>,
     ) -> Self {
+        menu::bind_keys(cx);
         let mut view = Self {
             routing,
             document: default_document(),
