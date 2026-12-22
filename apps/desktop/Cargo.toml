@@ -41,19 +41,17 @@ openrecord-updates.workspace = true
 openrecord-virtual-camera.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# A block-on executor for the async pipeline start and the scenes' audio,
+# which run on background threads.
+futures.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # The Record control's launcher (ADR-0027): the shared Direct3D 11 device
-# and NVENC for the GPU path, and a block-on executor for the async
-# pipeline start, which the recorder runs on a background thread.
+# and NVENC for the GPU path.
 openrecord-gpu.workspace = true
 openrecord-nvenc.workspace = true
-futures.workspace = true
 
 [dev-dependencies]
-# The pipeline tests start capture ports on every system; the app itself
-# only needs it on Windows (above).
-futures.workspace = true
 # The application-level recording tests (ADR-0074): a synthetic capture
 # source, and the fragmented MP4 reader that checks their files.
 openrecord-tests = { path = "../../tests" }

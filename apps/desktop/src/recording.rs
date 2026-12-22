@@ -1027,7 +1027,7 @@ mod tests {
             Arc::new(openrecord_application::services::scene::SceneService::in_memory()),
             Arc::new(openrecord_capture::ImageFileLoader::new()),
         );
-        let launcher = launcher(clock, sound, &program, SpaceValve::new());
+        let launcher = launcher(clock, sound, &program, SpaceValve::new(), None);
         assert_eq!(launcher.setup(), Err(NOT_ON_THIS_SYSTEM.to_owned()));
         assert!(matches!(
             launcher.launch(std::path::Path::new("clip.mp4")),
