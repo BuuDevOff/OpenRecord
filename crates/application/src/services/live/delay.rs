@@ -200,6 +200,9 @@ impl Drop for Delayed {
 enum Phase {
     /// No stream.
     Idle,
+    /// A stream is starting with this delay, `None` for without one: the
+    /// start has read the setting, so a change would not reach it.
+    Starting(Option<StreamDelay>),
     /// A stream runs without a delay.
     Undelayed,
     /// A stream runs delayed.
@@ -340,6 +343,21 @@ impl InstantDelay {
         *lock(&self.plan) = Some(plan);
     }
 
+    /// A stream is starting: the delay it starts with, read once for the
+    /// whole start. Until the stream ends ([`Self::end`], which the caller
+    /// calls too when the start fails), the quick control changes it no
+    /// more.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::armed`].
+    pub fn begin(&self) -> Result<Option<StreamDelay>, String> {
+        let mut phase = lock(&self.phase);
+        let armed = self.armed()?;
+        *phase = Phase::Starting(armed);
+        Ok(armed)
+    }
+
     /// Whether the storage for `delay` at `video_kbps` could be made now,
     /// before a stream starts: so a full disk refuses Go Live before any
     /// destination connects. Nothing is created.
@@ -369,7 +387,7 @@ impl InstantDelay {
     /// # Errors
     ///
     /// Why the delay could not start, in words; nothing is left running
-    /// and the caller stops the stream.
+    /// and the caller stops the stream, then calls [`Self::end`].
     pub fn start_delayed<L: FedLane + Send + 'static>(
         &self,
         sizing: DelaySizing,
@@ -379,6 +397,7 @@ impl InstantDelay {
         // phase is not held while the medium is made: the quick control
         // reads it meanwhile.
         self.end();
+        *lock(&self.phase) = Phase::Starting(Some(sizing.delay));
         *lock(&self.media.sizing) = Some(sizing);
         let hold = self.hook.hold(Holder::Delay);
         *lock(&self.media.sizing) = None;
@@ -499,30 +518,37 @@ impl Drop for InstantDelay {
     }
 }
 
+/// The readout before a stream runs, with `armed` the delay it starts
+/// with.
+fn armed_readout(armed: Option<StreamDelay>) -> DelayReadout {
+    let Some(target) = armed else {
+        return DelayReadout::OFF;
+    };
+    DelayReadout {
+        state: DelayState {
+            output: OutputState::Armed,
+            protection: ProtectionState::Requested,
+            ..DelayState::OFF
+        },
+        target,
+        ..DelayReadout::OFF
+    }
+}
+
 impl InstantDelayControl for InstantDelay {
     fn readout(&self) -> DelayReadout {
         match &*lock(&self.phase) {
             Phase::Delayed(delayed) => *lock(&delayed.readout),
             Phase::Undelayed => DelayReadout::OFF,
-            Phase::Idle => match self.armed() {
-                Ok(Some(target)) => DelayReadout {
-                    state: DelayState {
-                        output: OutputState::Armed,
-                        protection: ProtectionState::Requested,
-                        ..DelayState::OFF
-                    },
-                    target,
-                    ..DelayReadout::OFF
-                },
-                Ok(None) | Err(_) => DelayReadout::OFF,
-            },
+            Phase::Starting(armed) => armed_readout(*armed),
+            Phase::Idle => armed_readout(self.armed().unwrap_or(None)),
         }
     }
 
     fn destinations(&self) -> Vec<DestinationDelayReadout> {
         let lanes = match &*lock(&self.phase) {
             Phase::Delayed(delayed) => lock(&delayed.lanes).clone(),
-            Phase::Idle | Phase::Undelayed => Vec::new(),
+            Phase::Idle | Phase::Starting(_) | Phase::Undelayed => Vec::new(),
         };
         let Some(plan) = lock(&self.plan).clone() else {
             return lanes;
@@ -569,15 +595,20 @@ impl InstantDelayControl for InstantDelay {
             (Phase::Delayed(delayed), DelayCommand::Target(target)) if target == delayed.delay => {
                 Ok(())
             }
-            (Phase::Delayed(_), _) => refused(CHANGE_WHILE_DELAYED),
-            (Phase::Undelayed, DelayCommand::Target(target)) if !target.is_off() => {
+            (Phase::Starting(Some(delay)), DelayCommand::Target(target)) if target == *delay => {
+                Ok(())
+            }
+            (Phase::Delayed(_) | Phase::Starting(Some(_)), _) => refused(CHANGE_WHILE_DELAYED),
+            (Phase::Undelayed | Phase::Starting(None), DelayCommand::Target(target))
+                if !target.is_off() =>
+            {
                 refused(SET_BEFORE_LIVE)
             }
-            (Phase::Undelayed | Phase::Idle, DelayCommand::ReturnToLive) => {
+            (_, DelayCommand::ReturnToLive) => {
                 drop(phase);
                 self.set_target(StreamDelay::OFF, true)
             }
-            (Phase::Undelayed | Phase::Idle, DelayCommand::Target(target)) => {
+            (_, DelayCommand::Target(target)) => {
                 drop(phase);
                 self.set_target(target, confirmed)
             }

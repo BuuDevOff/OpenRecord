@@ -90,6 +90,7 @@ pub mod upload;
 
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformId, PlatformInfo};
+use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_domain::stream::simultaneous::{self, simultaneous_streams, SimultaneousStreams};
 use openrecord_domain::stream::Destination;
 use tracing::{info, warn};
@@ -375,6 +376,9 @@ impl LiveService {
             }
             Err(error) => {
                 warn!(%error, "could not go live");
+                if let Some(instant) = &self.delay {
+                    instant.end();
+                }
                 *state = State::Idle {
                     problem: Some(format!("Could not go live: {error}")),
                 };
@@ -426,7 +430,8 @@ impl LiveService {
         let profiles = self.stream_profiles()?;
         let resolved = profiles.check(resolved);
         let count = resolved.len();
-        let resolved = self.split_by_canvas(resolved, &profiles)?;
+        let armed = self.armed_delay()?;
+        let resolved = self.split_by_canvas(resolved, &profiles, armed.is_some())?;
         if resolved.is_empty() {
             return Ok(Started {
                 destinations: count,
@@ -439,7 +444,7 @@ impl LiveService {
             platform_gate(target, layout)
         };
         let video = self
-            .start_stream(max_kbps, resolved, &gate)
+            .start_stream(max_kbps, resolved, &gate, armed)
             .inspect_err(|_| self.stop_canvases())?;
         info!(
             destinations = count,
@@ -453,8 +458,18 @@ impl LiveService {
         })
     }
 
+    /// The delay the stream starting now runs with, read once: every
+    /// canvas and the program start from the same answer, whatever is
+    /// saved meanwhile.
+    fn armed_delay(&self) -> Result<Option<StreamDelay>, LiveError> {
+        match &self.delay {
+            Some(instant) => instant.begin().map_err(LiveError::Failed),
+            None => Ok(None),
+        }
+    }
+
     /// Start the stream to `resolved` on the program pipeline, at most
-    /// `max_kbps`. With a delay set, the delay of each destination is
+    /// `max_kbps`. With a delay `armed`, the delay of each destination is
     /// resolved (ADR-0282), every destination with one is handed over to
     /// a cursor of the packet store before any of them connects, then the
     /// delay starts; when it cannot, the stream stops and the start fails
@@ -464,10 +479,11 @@ impl LiveService {
         max_kbps: Option<u32>,
         resolved: Vec<ResolvedTarget>,
         gate: &TargetGate<'_>,
+        armed: Option<StreamDelay>,
     ) -> Result<ProgramVideo, LiveError> {
         let streaming = &self.streaming;
         let armed = match &self.delay {
-            Some(instant) => match instant.armed().map_err(LiveError::Failed)? {
+            Some(instant) => match armed {
                 Some(_) => {
                     let streamed: Vec<StreamedDestination> =
                         resolved.iter().map(streamed_destination).collect();
@@ -613,7 +629,8 @@ impl LiveService {
                 Err(StreamFailure::UnsupportedCodec)
             }
         };
-        let video = self.start_stream(max_kbps, vec![(RELAY_DESTINATION, relay)], &gate)?;
+        let armed = self.armed_delay()?;
+        let video = self.start_stream(max_kbps, vec![(RELAY_DESTINATION, relay)], &gate, armed)?;
         info!(
             codec = ?video.codec,
             bitrate_kbps = video.bitrate_kbps,

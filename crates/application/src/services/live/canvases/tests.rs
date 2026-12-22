@@ -11,7 +11,7 @@ use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_domain::stream::profile::{CanvasChoice, DestinationProfile};
 use openrecord_domain::stream::Protocol;
 
-use super::super::delay::InstantDelay;
+use super::super::delay::{InstantDelay, SET_BEFORE_LIVE};
 use super::super::relay::UploadService;
 use super::super::{LiveService, NOT_IN_STREAM};
 use crate::in_memory::{
@@ -19,6 +19,9 @@ use crate::in_memory::{
 };
 use crate::ports::destinations::{CredentialStore, Secret};
 use crate::ports::encoding::VideoCodec;
+use crate::ports::instant_delay::{
+    DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl,
+};
 use crate::ports::live::upload::{InMemoryUploadSettings, UploadSettingsStore, RELAY_DESTINATION};
 use crate::ports::live::{GoLive, LiveError};
 use crate::ports::muxing::MuxingPort;
@@ -47,8 +50,17 @@ struct Rig {
     streams: Arc<CanvasStreams>,
     upload: Arc<UploadService>,
     preferences: Arc<InMemoryPreferencesStore>,
+    delay: Arc<InstantDelay>,
+    /// Run when the Mobile canvas's launcher is made: in the middle of a
+    /// start.
+    meanwhile: Meanwhile,
     live: LiveService,
 }
+
+type Meanwhile = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+/// A delay, in seconds, whose storage cannot be made.
+const UNSTORABLE: u32 = 7;
 
 /// Delay storage in memory.
 #[derive(Debug)]
@@ -59,7 +71,10 @@ impl DelayStorage for MemoryStorage {
         Ok(())
     }
 
-    fn open(&self, _sizing: &DelaySizing) -> Result<Box<dyn PacketMedium>, MediumError> {
+    fn open(&self, sizing: &DelaySizing) -> Result<Box<dyn PacketMedium>, MediumError> {
+        if sizing.delay.seconds() == UNSTORABLE {
+            return Err(MediumError::Failed("The disk is full.".to_owned()));
+        }
         Ok(Box::new(MemoryMedium::new(8 * 1024 * 1024)))
     }
 }
@@ -74,12 +89,17 @@ fn rig_over(transport: LaneTransport) -> Rig {
     ));
     let made: Made = Arc::default();
     let seen = Arc::clone(&made);
+    let meanwhile = Meanwhile::default();
+    let during = Arc::clone(&meanwhile);
     let pipelines = Arc::new(CanvasPipelines::new(
         Arc::clone(&preferences) as Arc<dyn PreferencesStore>,
         Arc::clone(&primary),
         Arc::clone(&outputs),
         muxing,
         Arc::new(move |canvas: &ConfiguredCanvas| {
+            if let Some(act) = during.lock().unwrap().take() {
+                act();
+            }
             let launcher = Arc::new(FakeLauncher::new(VideoCodec::H264));
             seen.lock()
                 .unwrap()
@@ -115,7 +135,7 @@ fn rig_over(transport: LaneTransport) -> Rig {
     ));
     let live = LiveService::new(outputs, primary_streaming, Arc::clone(&destinations))
         .with_upload(Arc::clone(&upload))
-        .with_delay(delay)
+        .with_delay(Arc::clone(&delay))
         .with_canvases(Arc::clone(&streams));
     Rig {
         primary,
@@ -126,6 +146,8 @@ fn rig_over(transport: LaneTransport) -> Rig {
         streams,
         upload,
         preferences,
+        delay,
+        meanwhile,
         live,
     }
 }
@@ -279,7 +301,10 @@ fn with_a_delay_set_every_destination_streams_the_delayed_program() {
         .unwrap();
     let profiles = StreamProfiles::new(rig.destinations.enabled_profiles().unwrap());
     let resolved = rig.destinations.resolve_enabled().unwrap();
-    let kept = rig.live.split_by_canvas(resolved, &profiles).unwrap();
+    let kept = rig
+        .live
+        .split_by_canvas(resolved, &profiles, rig.delay.begin().unwrap().is_some())
+        .unwrap();
     assert_eq!(kept.len(), 2, "both on the program");
     assert!(rig.made.lock().unwrap().is_empty(), "no Mobile pipeline");
     assert!(!rig.streams.holds(vertical));
@@ -444,4 +469,57 @@ fn a_channel_given_its_key_while_its_canvas_is_off_air_joins_at_the_next_start()
     wait_live(&rig, &[pc, keyless]);
     assert!(rig.streams.holds(keyless));
     assert_eq!(rig.live.stop(), Ok(()));
+}
+
+#[test]
+fn a_delay_set_during_the_start_reaches_no_canvas_and_the_control_refuses_it() {
+    let rig = rig();
+    let pc = add(&rig, "pc", None);
+    let vertical = add(&rig, "vertical", Some(mobile()));
+    let half_a_minute = StreamDelay::from_seconds(30).unwrap();
+    // While the Mobile pipeline opens: from the quick control, and saved
+    // under it, as the settings page does.
+    let answer = Arc::new(Mutex::new(None));
+    let (delay, preferences) = (Arc::clone(&rig.delay), Arc::clone(&rig.preferences));
+    let given = Arc::clone(&answer);
+    *rig.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        let command = DelayCommand::Target(half_a_minute);
+        *given.lock().unwrap() = Some(delay.command(command, false));
+        preferences
+            .save_delay_preferences(&DelayPreferences {
+                target: half_a_minute,
+                ..DelayPreferences::default()
+            })
+            .unwrap();
+    }));
+    assert_eq!(rig.live.start(), Ok(2));
+    assert_eq!(
+        *answer.lock().unwrap(),
+        Some(Err(DelayCommandError::Refused(SET_BEFORE_LIVE.into())))
+    );
+
+    // Neither canvas is delayed, and nothing says one is.
+    assert_eq!(rig.delay.readout(), DelayReadout::OFF);
+    wait_live(&rig, &[pc, vertical]);
+    assert_eq!(rig.primary.capture.feed(4), 4);
+    wait_until("the PC frames at once", || {
+        rig.transport.received(pc.get()).len() == 4
+    });
+    assert_eq!(rig.live.stop(), Ok(()));
+
+    // The next stream is delayed as saved, on the program alone.
+    assert_eq!(rig.live.start(), Ok(2));
+    assert_eq!(rig.delay.readout().target, half_a_minute);
+    assert!(!rig.streams.holds(vertical));
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+#[test]
+fn a_start_that_fails_lets_the_delay_be_changed_again() {
+    let rig = rig();
+    add(&rig, "pc", None);
+    set_delay(&rig, StreamDelay::from_seconds(UNSTORABLE).unwrap());
+    assert!(matches!(rig.live.start(), Err(LiveError::Failed(_))));
+    let command = DelayCommand::Target(StreamDelay::from_seconds(8).unwrap());
+    assert_eq!(rig.delay.command(command, false), Ok(()));
 }

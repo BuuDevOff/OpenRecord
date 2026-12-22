@@ -38,7 +38,8 @@ impl LiveService {
 
     /// Start the streams of the canvases other than the primary one and
     /// return the destinations the program streams; see the module
-    /// documentation. When none is left, the program does not stream:
+    /// documentation. `delayed` when the stream starts with a delay: every
+    /// destination then streams the program. When none is left, the program does not stream:
     /// the stream counts as started without a delay.
     ///
     /// # Errors
@@ -49,17 +50,15 @@ impl LiveService {
         &self,
         resolved: Vec<ResolvedTarget>,
         profiles: &StreamProfiles,
+        delayed: bool,
     ) -> Result<Vec<ResolvedTarget>, LiveError> {
         let Some(canvases) = &self.canvases else {
             return Ok(resolved);
         };
-        if let Some(instant) = &self.delay {
-            // A setting that cannot be read fails the program's start.
-            if !matches!(instant.armed(), Ok(None)) {
-                info!("a delay is set: every destination streams the program, delayed");
-                canvases.leave_out();
-                return Ok(resolved);
-            }
+        if delayed {
+            info!("a delay is set: every destination streams the program, delayed");
+            canvases.leave_out();
+            return Ok(resolved);
         }
         let split = canvases
             .start(resolved, profiles)
