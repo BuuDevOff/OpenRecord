@@ -109,6 +109,7 @@ the Enhanced RTMP v2 text.
 | Then the FourCC (`mp4a` for AAC) and a UI8 track id; OneTrack has no UI24 size | FFmpeg 9.1 output | to check |
 | A stream may send track 0 in legacy tags and later tracks as multitrack | FFmpeg 9.1 does so; whether the specification allows or requires it is not known | to check |
 | Track ids are the track's index, the VOD track being 1 | FFmpeg 9.1 gave its second audio stream track id 1; OBS is believed to send its VOD track as the second track | to check |
+| No MultichannelConfig packet is needed beside the `AudioSpecificConfig` | FFmpeg 9.1 sends one (`95 04 'mp4a' 01 01 01 00 00 00 04` for a mono track) and this transport does not; FFmpeg's demuxer read both tracks without it, but only mono tracks were tried | to check |
 | `capsEx` with the Multitrack bit 0x02, and `audioFourCcInfoMap` with CanEncode 0x02, in `connect` | recollection of the specification only; FFmpeg 9.1's library holds neither name (only `fourCcList`) | to check |
 | Twitch takes the VOD track as a multitrack audio track 1 over RTMP and RTMPS | recollection of what OBS sends; no Twitch page was read and no Twitch ingest was reached | to check |
 
@@ -147,7 +148,11 @@ AMF data messages (not checked).
 
 - A Twitch destination of a routed stream (ADR-0152) publishes its own
   mix and the VOD track; every other destination publishes its own mix
-  alone, with the bytes it sent before.
+  alone, with the bytes it sent before. A destination's second track is
+  only ever the VOD track: `StreamAudio::audio_selection` lists a
+  destination's own mix, then the VOD track unless it is that mix, and a
+  stream that is not routed carries one audio track at most
+  (`ProgramSound` streams `streamed` alone).
 - Adding a platform that takes more tracks is one catalog value.
 - `PublishTransport` has one more method, with a default.
 - The VOD track's share of the upload is not added to the upload
@@ -192,8 +197,9 @@ AMF data messages (not checked).
   the machine it ran on) receives H.264 and two silent AAC tracks of
   48 and 44.1 kHz from a Twitch destination; ffprobe finds two AAC
   streams with those rates, 94 and 87 frames decoded, all that was sent.
-  It is skipped for ffmpeg older than 7.1.
+  It ran on FFmpeg 9.1 only; an older ffmpeg skips it, since which
+  release first reads multitrack FLV audio was not checked.
 - Not verified: a Twitch ingest or any real platform receiving the VOD
-  track; Twitch's handling of `capsEx`; the points of the table above;
+  track; a stereo or 5.1 second track (only mono ones were received); Twitch's handling of `capsEx`; the points of the table above;
   the app's Go Live sending the VOD track (the pipeline wiring of
   ADR-0152 is in place but was not run).
