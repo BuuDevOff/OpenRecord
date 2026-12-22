@@ -17,7 +17,8 @@
 //! ([`SystemToasts`]), the shortcuts that work while the app is in the
 //! background ([`SystemGlobalHotkeys`]), the power request that keeps
 //! the system awake while a recording or a stream runs
-//! ([`SystemKeepAwake`]) and, on Windows, the launcher that confines
+//! ([`SystemKeepAwake`]), whether notifications and global shortcuts are
+//! allowed ([`SystemPermissionsAdapter`]) and, on Windows, the launcher that confines
 //! plugin processes to their limits (`SystemPluginLauncher`, ADR-0269).
 //!
 //! See `TASK.md` sections 3 and 13.
@@ -51,6 +52,7 @@ pub mod hotkeys;
 pub mod keep_awake;
 pub mod languages;
 pub mod motion;
+pub mod permissions;
 #[cfg(windows)]
 pub mod plugin_launcher;
 pub mod recycle_bin;
@@ -65,6 +67,7 @@ pub use hotkeys::SystemGlobalHotkeys;
 pub use keep_awake::SystemKeepAwake;
 pub use languages::SystemDisplayLanguages;
 pub use motion::SystemAnimations;
+pub use permissions::SystemPermissionsAdapter;
 #[cfg(windows)]
 pub use plugin_launcher::SystemPluginLauncher;
 pub use recycle_bin::SystemRecycleBin;

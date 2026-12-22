@@ -231,6 +231,19 @@ fn run<S: ToastSink>(mut sink: S, commands: &Receiver<Command>) {
     }
 }
 
+/// Whether Windows lets [`APP_USER_MODEL_ID`] show toasts now, read from
+/// the system: shows and writes nothing. May take a moment.
+pub(crate) fn allowed() -> Result<(), ToastsUnavailable> {
+    #[cfg(windows)]
+    {
+        winrt::WinRtToasts::open(APP_USER_MODEL_ID, TOAST_GROUP).map(drop)
+    }
+    #[cfg(not(windows))]
+    {
+        Err(ToastsUnavailable::Unsupported)
+    }
+}
+
 /// Make [`APP_USER_MODEL_ID`] the process's app user model id, so that
 /// its windows group on the taskbar with the installer's Start menu
 /// shortcut, which carries the same id (ADR-0247). Call it once, before
