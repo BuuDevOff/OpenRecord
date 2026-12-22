@@ -1,0 +1,226 @@
+use std::io::Cursor;
+
+use super::*;
+
+fn framed(body: &[u8]) -> Vec<u8> {
+    let mut bytes = u32::try_from(body.len()).unwrap().to_le_bytes().to_vec();
+    bytes.extend_from_slice(body);
+    bytes
+}
+
+fn read_plugin(bytes: &[u8]) -> Result<Option<PluginMessage>, ProtocolError> {
+    read_frame(&mut Cursor::new(bytes))
+}
+
+fn read_host(bytes: &[u8]) -> Result<Option<HostMessage>, ProtocolError> {
+    read_frame(&mut Cursor::new(bytes))
+}
+
+#[test]
+fn every_message_survives_a_round_trip() {
+    let host = [
+        HostMessage::Hello {
+            protocol: PROTOCOL_VERSION,
+            host_api: "0.1.0".into(),
+            plugin_id: "org.example.tone".into(),
+            granted: vec!["notify".into(), "storage".into()],
+        },
+        HostMessage::Ping { seq: 7 },
+        HostMessage::Reply {
+            id: 3,
+            outcome: Outcome::Done,
+        },
+        HostMessage::Reply {
+            id: 4,
+            outcome: Outcome::Refused(Refusal::OverQuota),
+        },
+        HostMessage::Shutdown {},
+    ];
+    let plugin = [
+        PluginMessage::Welcome {
+            protocol: PROTOCOL_VERSION,
+            plugin_id: "org.example.tone".into(),
+            plugin_version: "1.0.0".into(),
+        },
+        PluginMessage::Pong { seq: 7 },
+        PluginMessage::Request {
+            id: 1,
+            call: Call::Notify { text: "hi".into() },
+        },
+        PluginMessage::Request {
+            id: 2,
+            call: Call::Store {
+                key: "a.b".into(),
+                value: "c".into(),
+            },
+        },
+        PluginMessage::Log {
+            text: "line".into(),
+        },
+        PluginMessage::Goodbye {},
+    ];
+    let mut bytes = Vec::new();
+    for message in &host {
+        write_frame(&mut bytes, message).unwrap();
+    }
+    let mut cursor = Cursor::new(bytes);
+    for message in &host {
+        assert_eq!(
+            read_frame::<_, HostMessage>(&mut cursor).unwrap().as_ref(),
+            Some(message)
+        );
+    }
+    assert_eq!(read_frame::<_, HostMessage>(&mut cursor), Ok(None));
+
+    let mut bytes = Vec::new();
+    for message in &plugin {
+        write_frame(&mut bytes, message).unwrap();
+    }
+    let mut cursor = Cursor::new(bytes);
+    for message in &plugin {
+        assert_eq!(
+            read_frame::<_, PluginMessage>(&mut cursor)
+                .unwrap()
+                .as_ref(),
+            Some(message)
+        );
+    }
+    assert_eq!(read_frame::<_, PluginMessage>(&mut cursor), Ok(None));
+}
+
+#[test]
+fn the_wire_form_is_the_documented_one() {
+    let mut bytes = Vec::new();
+    write_frame(
+        &mut bytes,
+        &PluginMessage::Request {
+            id: 1,
+            call: Call::Notify { text: "hi".into() },
+        },
+    )
+    .unwrap();
+    let body = br#"{"type":"request","id":1,"call":{"op":"notify","text":"hi"}}"#;
+    assert_eq!(bytes, framed(body));
+
+    let mut bytes = Vec::new();
+    write_frame(
+        &mut bytes,
+        &HostMessage::Reply {
+            id: 1,
+            outcome: Outcome::Refused(Refusal::NotGranted),
+        },
+    )
+    .unwrap();
+    let body = br#"{"type":"reply","id":1,"outcome":{"refused":"not-granted"}}"#;
+    assert_eq!(bytes, framed(body));
+
+    assert_eq!(
+        read_host(&framed(br#"{"type":"shutdown"}"#)),
+        Ok(Some(HostMessage::Shutdown {}))
+    );
+}
+
+#[test]
+fn frames_with_a_bad_length_are_refused_before_the_body_is_read() {
+    assert_eq!(read_plugin(&[]), Ok(None));
+    assert_eq!(read_plugin(&[1, 0]), Err(ProtocolError::Truncated));
+    assert_eq!(read_plugin(&[0, 0, 0, 0]), Err(ProtocolError::Empty));
+    let too_large = u32::try_from(MAX_FRAME_BYTES + 1).unwrap();
+    assert_eq!(
+        read_plugin(&too_large.to_le_bytes()),
+        Err(ProtocolError::TooLarge(too_large))
+    );
+    assert_eq!(
+        read_plugin(&u32::MAX.to_le_bytes()),
+        Err(ProtocolError::TooLarge(u32::MAX))
+    );
+    let mut cut = framed(br#"{"type":"goodbye"}"#);
+    cut.pop();
+    assert_eq!(read_plugin(&cut), Err(ProtocolError::Truncated));
+}
+
+#[test]
+fn a_frame_of_exactly_the_cap_is_read() {
+    let filler = "x".repeat(MAX_FRAME_BYTES - r#"{"type":"log","text":""}"#.len());
+    let body = format!(r#"{{"type":"log","text":"{filler}"}}"#);
+    assert_eq!(body.len(), MAX_FRAME_BYTES);
+    assert_eq!(
+        read_plugin(&framed(body.as_bytes())),
+        Ok(Some(PluginMessage::Log { text: filler }))
+    );
+}
+
+#[test]
+fn a_message_too_large_is_not_written() {
+    let text = "x".repeat(MAX_FRAME_BYTES);
+    let mut bytes = Vec::new();
+    assert!(matches!(
+        write_frame(&mut bytes, &PluginMessage::Log { text }),
+        Err(ProtocolError::TooLarge(_))
+    ));
+    assert_eq!(bytes, Vec::<u8>::new());
+}
+
+#[test]
+fn bodies_outside_protocol_one_are_refused() {
+    let refused: &[&[u8]] = &[
+        b"not json",
+        b"\xEF\xBB\xBF{\"type\":\"goodbye\"}",
+        b"[]",
+        b"{}",
+        br#"{"type":"unknown"}"#,
+        br#"{"type":"ping","seq":1}"#,
+        br#"{"type":"goodbye","extra":1}"#,
+        br#"{"type":"pong"}"#,
+        br#"{"type":"pong","seq":-1}"#,
+        br#"{"type":"pong","seq":1.5}"#,
+        br#"{"type":"pong","seq":"1"}"#,
+        br#"{"type":"pong","seq":1,"seq":2}"#,
+        br#"{"type":"pong","seq":1} {}"#,
+        br#"{"type":"request","id":1,"call":{"op":"delete"}}"#,
+        br#"{"type":"request","id":1,"call":{"op":"notify","text":"a","x":1}}"#,
+        br#"{"type":"welcome","protocol":1,"plugin_id":"a.b"}"#,
+        b"\xFF\xFE",
+    ];
+    for body in refused {
+        assert_eq!(
+            read_plugin(&framed(body)),
+            Err(ProtocolError::Malformed),
+            "{}",
+            String::from_utf8_lossy(body)
+        );
+    }
+}
+
+#[test]
+fn errors_never_repeat_the_frame() {
+    let marker = "secret-marker-in-a-frame";
+    let body = format!(r#"{{"type":"{marker}"}}"#);
+    let error = read_plugin(&framed(body.as_bytes())).unwrap_err();
+    assert!(!error.to_string().contains(marker));
+    assert!(!format!("{error:?}").contains(marker));
+}
+
+#[test]
+fn calls_keep_the_field_rules() {
+    let notify = |text: &str| Call::Notify { text: text.into() };
+    let store = |key: &str| Call::Store {
+        key: key.into(),
+        value: String::new(),
+    };
+    assert!(notify("Scene changed").is_well_formed());
+    assert!(notify(&"é".repeat(MAX_TEXT_CHARS)).is_well_formed());
+    assert!(!notify("").is_well_formed());
+    assert!(!notify(&"a".repeat(MAX_TEXT_CHARS + 1)).is_well_formed());
+    assert!(!notify("two\nlines").is_well_formed());
+    assert!(store("counter.v1_a-b").is_well_formed());
+    assert!(store(&"k".repeat(MAX_KEY_BYTES)).is_well_formed());
+    assert!(!store("").is_well_formed());
+    assert!(!store(&"k".repeat(MAX_KEY_BYTES + 1)).is_well_formed());
+    assert!(!store("Upper").is_well_formed());
+    assert!(!store("../escape").is_well_formed());
+    assert!(!store("a/b").is_well_formed());
+    assert!(!store("..").is_well_formed());
+    assert!(!store(".hidden").is_well_formed());
+    assert!(!store("-flag").is_well_formed());
+}

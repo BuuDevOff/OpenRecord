@@ -25,6 +25,7 @@
 pub mod compatibility;
 pub mod gate;
 pub mod manifest;
+pub mod protocol;
 
 /// Placeholder for the plugin host.
 #[derive(Debug, Default)]
