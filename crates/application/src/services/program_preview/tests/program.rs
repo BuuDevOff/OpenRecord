@@ -1,12 +1,15 @@
-//! A preview that follows a canvas's Program, and the stinger drawn over
-//! a Program change (TASK.md 5.7a, 5.7b; ADR-0141).
+//! A preview that follows a canvas's Program, the stinger drawn over a
+//! Program change, and its fades and wipes drawn mixed (TASK.md 5.7a,
+//! 5.7b; ADR-0141, ADR-0195).
 
 use openrecord_domain::ids::SceneId;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas, Transition};
 use openrecord_media_core::MediaClock;
 
 use super::*;
-use crate::ports::compositor::{BlendMode, StingerMoment, StingerOverlay};
+use crate::ports::compositor::{
+    BlendMode, PreviewTransition, PreviewTransitionRenderer, StingerMoment, StingerOverlay,
+};
 use crate::services::studio::StudioService;
 
 /// Media time set by the test.
@@ -168,5 +171,172 @@ fn the_program_is_shown_and_not_the_active_scene_in_studio_mode() {
     // The Transition sends it to the Program.
     s.service.transition(CanvasTarget::Both).unwrap();
     drawn_from(&s, s.second, 3);
+    s.preview.stop();
+}
+
+/// What one transition frame was asked for: the layer counts of the
+/// outgoing and incoming scenes, the transition, its start and now, the
+/// canvas a wipe crosses, the source count and the preview size.
+type Mixed = (
+    usize,
+    usize,
+    Transition,
+    Timestamp,
+    Timestamp,
+    (u32, u32),
+    usize,
+    (u32, u32),
+);
+
+/// Records the transition frames it is asked to draw; fails them all when
+/// `fail` is set.
+#[derive(Default)]
+struct Mixer {
+    frames: Mutex<Vec<Mixed>>,
+    fail: bool,
+}
+
+impl Mixer {
+    fn count(&self) -> usize {
+        self.frames.lock().unwrap().len()
+    }
+
+    fn last(&self) -> Option<Mixed> {
+        self.frames.lock().unwrap().last().copied()
+    }
+}
+
+impl PreviewTransitionRenderer for Mixer {
+    fn render_transition(
+        &self,
+        frame: &PreviewTransition<'_>,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, CompositorError> {
+        self.frames.lock().unwrap().push((
+            frame.from.layers.len(),
+            frame.to.layers.len(),
+            frame.transition,
+            frame.start,
+            frame.now,
+            frame.canvas,
+            sources.len(),
+            (width, height),
+        ));
+        if self.fail {
+            return Err(CompositorError::Unsupported("no mixing here".into()));
+        }
+        Ok(vec![0; (width * height * 4) as usize])
+    }
+}
+
+/// The studio of `transition` with its preview drawing transitions with
+/// `mixer`.
+fn mixing(transition: Transition, mixer: &Arc<Mixer>) -> Studio {
+    let mut s = studio(transition);
+    s.preview = s
+        .preview
+        .with_transitions(Arc::clone(mixer) as Arc<dyn PreviewTransitionRenderer>);
+    s
+}
+
+#[test]
+fn a_fade_is_drawn_mixed_on_every_tick_then_the_incoming_program_alone() {
+    let fade = Transition::fade(1_000).unwrap();
+    let mixer = Arc::new(Mixer::default());
+    let s = mixing(fade, &mixer);
+    // Taller than the canvas: the canvas is drawn 192 × 108 at the top.
+    s.preview.start(192, 150);
+    drawn_from(&s, s.f.scene, 1);
+    let plain = s.f.renderer.count();
+
+    s.clock.set_ms(10);
+    s.service.pick_scene(CanvasTarget::Both, s.second).unwrap();
+    wait_for("a mixed frame", || mixer.count() > 0);
+    let (from, to, transition, start, now, canvas, sources, size) = mixer.last().unwrap();
+    assert_eq!((from, to), (1, 3), "the outgoing then the incoming Program");
+    assert_eq!(transition, fade);
+    assert_eq!(start, Timestamp::from_nanos(10_000_000));
+    assert_eq!(now, start);
+    assert_eq!(canvas, (192, 108));
+    assert_eq!(sources, 4, "the sources of both scenes, once each");
+    assert_eq!(size, (192, 150));
+    wait_for("the incoming scene published", || {
+        s.preview.drawn().unwrap().scene == Some(s.second)
+    });
+    // Every tick draws while it mixes, though nothing else changes, and
+    // the frozen renderer draws none of it.
+    let count = mixer.count();
+    s.clock.set_ms(510);
+    wait_for("more mixed frames", || mixer.count() >= count + 3);
+    assert_eq!(mixer.last().unwrap().4, Timestamp::from_nanos(510_000_000));
+    assert_eq!(s.f.renderer.count(), plain);
+
+    // Once it ends: the incoming Program alone, drawn once.
+    s.clock.set_ms(1_010);
+    drawn_from(&s, s.second, 3);
+    let count = mixer.count();
+    let drawn = s.f.renderer.count();
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(mixer.count(), count);
+    assert_eq!(s.f.renderer.count(), drawn);
+    s.preview.stop();
+}
+
+#[test]
+fn a_wipe_is_mixed_and_a_stinger_never_is() {
+    let wipe = Transition::wipe(1_000).unwrap();
+    let mixer = Arc::new(Mixer::default());
+    let s = mixing(wipe, &mixer);
+    s.preview.start(192, 108);
+    drawn_from(&s, s.f.scene, 1);
+    s.clock.set_ms(10);
+    s.service.pick_scene(CanvasTarget::Both, s.second).unwrap();
+    wait_for("a mixed frame", || mixer.count() > 0);
+    assert_eq!(mixer.last().unwrap().2, wipe);
+    s.preview.stop();
+
+    // A stinger without frames stays a cut, drawn once.
+    let mixer = Arc::new(Mixer::default());
+    let s = mixing(Transition::stinger(1_000, 500).unwrap(), &mixer);
+    s.preview.start(192, 108);
+    drawn_from(&s, s.f.scene, 1);
+    s.clock.set_ms(10);
+    s.service.pick_scene(CanvasTarget::Both, s.second).unwrap();
+    drawn_from(&s, s.second, 3);
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(mixer.count(), 0);
+    s.preview.stop();
+}
+
+#[test]
+fn a_transition_that_cannot_be_drawn_shows_as_a_cut_and_says_why() {
+    let mixer = Arc::new(Mixer {
+        fail: true,
+        ..Mixer::default()
+    });
+    let s = mixing(Transition::fade(1_000).unwrap(), &mixer);
+    s.preview.start(192, 108);
+    drawn_from(&s, s.f.scene, 1);
+    s.clock.set_ms(10);
+    s.service.pick_scene(CanvasTarget::Both, s.second).unwrap();
+    drawn_from(&s, s.second, 3);
+    assert!(mixer.count() > 0);
+    let PreviewStatus::Running { problem, .. } = s.preview.status() else {
+        panic!("not running");
+    };
+    assert_eq!(
+        problem.as_deref(),
+        Some("The transition could not be drawn.")
+    );
+    // Once it ends, the problem goes with it.
+    s.clock.set_ms(1_010);
+    wait_for("no problem", || {
+        matches!(
+            s.preview.status(),
+            PreviewStatus::Running { problem: None, .. }
+        )
+    });
     s.preview.stop();
 }

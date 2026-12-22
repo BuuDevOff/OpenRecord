@@ -6,15 +6,18 @@
 //! that moment. A stinger (ADR-0141) is drawn as the outputs draw it: the
 //! outgoing scene before the cut point and the incoming one from it on,
 //! with the stinger frame of that moment over the whole canvas. A fade or
-//! a wipe mixes two whole canvases, which the preview renderer port,
-//! taking one scene, cannot do: the preview shows the incoming Program at
-//! once, as a cut, while the outputs draw the transition.
+//! a wipe mixes two whole canvases, which the frozen preview renderer
+//! port, taking one scene, cannot do: a preview given a
+//! [`PreviewTransitionRenderer`](crate::ports::compositor::PreviewTransitionRenderer)
+//! draws both scenes mixed by it on every tick (ADR-0195); one without
+//! shows the incoming Program at once, as a cut, while the outputs draw
+//! the transition.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use openrecord_domain::ids::SceneId;
-use openrecord_domain::studio::{StudioCanvas, TransitionKind};
-use openrecord_media_core::{MediaClock, VideoFrame};
+use openrecord_domain::studio::{StudioCanvas, Transition, TransitionKind};
+use openrecord_media_core::{MediaClock, Timestamp, VideoFrame};
 use tracing::warn;
 
 use crate::ports::compositor::StingerOverlay;
@@ -36,8 +39,24 @@ pub(super) struct Shot {
     pub scene: Option<SceneId>,
     /// A stinger frame drawn over the whole canvas.
     pub overlay: Option<VideoFrame>,
-    /// Whether a stinger is playing, so the next tick draws again.
+    /// Whether a stinger, a fade or a wipe is playing, so the next tick
+    /// draws again.
     pub moving: bool,
+    /// A fade or a wipe from another scene to `scene`.
+    pub mix: Option<Mix>,
+}
+
+/// A fade or a wipe drawn by the preview's transition renderer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Mix {
+    /// The outgoing scene.
+    pub from: SceneId,
+    /// The transition, as the studio holds it.
+    pub transition: Transition,
+    /// Media time of its first frame.
+    pub start: Timestamp,
+    /// Media time of this frame.
+    pub now: Timestamp,
 }
 
 impl ProgramSource {
@@ -49,8 +68,9 @@ impl ProgramSource {
     }
 
     /// What the preview frame drawn now shows, as `track` follows the
-    /// Program.
-    pub(super) fn shot(&self, track: &mut ProgramTrack) -> Shot {
+    /// Program. With `mixing`, a fade or a wipe is drawn mixed; without,
+    /// as a cut.
+    pub(super) fn shot(&self, track: &mut ProgramTrack, mixing: bool) -> Shot {
         let now = self.clock.now();
         match track.frame(&self.studio, now) {
             ProgramFrame::Empty => Shot::default(),
@@ -64,11 +84,26 @@ impl ProgramSource {
                 transition,
                 start,
             } => {
-                // Shown as a cut unless a stinger plays: drawn once.
+                // Shown as a cut unless a stinger plays or the preview
+                // mixes: drawn once.
                 let mut shot = Shot {
                     scene: Some(to),
                     ..Shot::default()
                 };
+                let mixed = matches!(
+                    transition.kind(),
+                    TransitionKind::Fade | TransitionKind::Wipe
+                );
+                if mixing && mixed {
+                    shot.mix = Some(Mix {
+                        from,
+                        transition,
+                        start,
+                        now,
+                    });
+                    shot.moving = true;
+                    return shot;
+                }
                 let stinger = self
                     .stinger()
                     .filter(|_| transition.kind() == TransitionKind::Stinger);

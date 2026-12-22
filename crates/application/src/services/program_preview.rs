@@ -11,7 +11,8 @@
 //! costs nothing after its first frame, and wakes the subscribers of
 //! [`ProgramPreview::subscribe`] with each frame. Captures are opened for
 //! the sources the active scene shows, and closed as soon as it stops
-//! showing them.
+//! showing them. A preview that follows a Program draws its fades and
+//! wipes with a transition renderer when given one (ADR-0195).
 
 mod effects;
 mod masks;
@@ -30,7 +31,8 @@ use crossbeam_channel::Sender;
 use futures::channel::mpsc;
 use futures::{Stream, StreamExt};
 use openrecord_domain::canvas::Size;
-use openrecord_domain::ids::SourceId;
+use openrecord_domain::ids::{SceneId, SourceId};
+use openrecord_domain::scene::SceneCollection;
 use openrecord_domain::source::CaptureTarget;
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_media_core::{FrameRate, MediaClock, VideoFrame};
@@ -38,12 +40,14 @@ use tracing::warn;
 
 use self::effects::{effect_scene, EffectScene};
 use self::masks::Masks;
-use self::program::{ProgramSource, Shot};
+use self::program::{Mix, ProgramSource, Shot};
 use crate::ports::capture::{VideoCapturePort, VideoSourceKind};
-use crate::ports::compositor::{Layer, Rect, Scene, SceneFilterer, StingerOverlay};
+use crate::ports::compositor::{
+    Layer, PreviewTransition, PreviewTransitionRenderer, Rect, Scene, SceneFilterer, StingerOverlay,
+};
 use crate::ports::program::{
-    CaptureTargets, DrawnFrame, FrameSubscription, PreviewFrame, PreviewRenderer, PreviewStatus,
-    ProgramPreview, StillImageLoader,
+    CaptureTargets, DrawnFrame, FrameSubscription, NotDrawn, PreviewFrame, PreviewRenderer,
+    PreviewStatus, ProgramPreview, StillImageLoader,
 };
 use crate::ports::text::TextRasterizer;
 use crate::services::scene::SceneService;
@@ -123,6 +127,9 @@ struct Inner {
     /// Passes layers through their filter chains (ADR-0127); without it
     /// they are drawn unfiltered.
     filters: Option<Arc<dyn SceneFilterer>>,
+    /// Draws the fades and wipes of the Program (ADR-0195); without it
+    /// they are shown as cuts.
+    transitions: Option<Arc<dyn PreviewTransitionRenderer>>,
     /// The Program shown instead of the active scene, if any.
     program: Option<ProgramSource>,
     config: PreviewConfig,
@@ -156,6 +163,7 @@ impl ProgramPreviewService {
                 renderer: ports.renderer,
                 text: None,
                 filters: None,
+                transitions: None,
                 program: None,
                 config,
                 shared: Mutex::new(Shared {
@@ -190,8 +198,9 @@ impl ProgramPreviewService {
     /// The same preview, showing the Program of `canvas` in `studio` and
     /// its transitions, timed on `clock` as the canvas's outputs are,
     /// instead of the active scene. A stinger is drawn once given by
-    /// [`set_stinger`](Self::set_stinger); a fade or a wipe is shown as a
-    /// cut. A running preview is stopped first.
+    /// [`set_stinger`](Self::set_stinger); a fade or a wipe once given a
+    /// renderer by [`with_transitions`](Self::with_transitions), and as a
+    /// cut until then. A running preview is stopped first.
     #[must_use]
     pub fn with_program(
         mut self,
@@ -205,6 +214,15 @@ impl ProgramPreviewService {
             clock,
             stinger: Mutex::new(None),
         });
+        self
+    }
+
+    /// The same preview, drawing the fades and wipes of the Program it
+    /// follows with `transitions`: both scenes, mixed, on every tick until
+    /// the transition ends (ADR-0195). A running preview is stopped first.
+    #[must_use]
+    pub fn with_transitions(mut self, transitions: Arc<dyn PreviewTransitionRenderer>) -> Self {
+        self.inner_mut().transitions = Some(transitions);
         self
     }
 
@@ -413,7 +431,7 @@ impl Inner {
             inputs.poll();
             masks.poll();
             let shot = match (&self.program, &mut track) {
-                (Some(program), Some(track)) => program.shot(track),
+                (Some(program), Some(track)) => program.shot(track, self.transitions.is_some()),
                 _ => Shot {
                     scene: self.scenes.active(),
                     ..Shot::default()
@@ -455,70 +473,57 @@ impl Inner {
     /// revision of the scenes read before this call.
     fn draw(&self, inputs: &mut Inputs, masks: &mut Masks, size: Size, revision: u64, shot: Shot) {
         let collection = self.scenes.snapshot();
-        let mut not_drawn = Vec::new();
         let mut problem = None;
         let scale = scale_of(size, self.config.canvas);
         let mut scene = Scene {
             background: self.config.background,
             layers: Vec::new(),
         };
-        let mut frames = Vec::new();
-        let mut sizes = HashMap::new();
         let active = shot.scene;
-        match active {
-            None => {
-                inputs.reconcile(&collection, &HashSet::new());
-                masks.want(&[]);
-            }
-            Some(active) => {
-                let list = openrecord_domain::scene::render_list_with_effects(
-                    &collection,
-                    active,
-                    self.config.canvas,
-                    &|source| inputs.size_of(source),
-                );
-                match list {
-                    Err(error) => {
-                        warn!(%error, "the active scene could not be laid out");
-                        problem = Some("The scene could not be laid out.".to_owned());
-                    }
-                    Ok((list, effects)) => {
-                        sizes.extend(
-                            list.layers
-                                .iter()
-                                .map(|layer| (layer.source, layer.source_size)),
-                        );
-                        let needed: HashSet<SourceId> = list
-                            .layers
-                            .iter()
-                            .map(|layer| layer.source)
-                            .chain(list.unsized_sources.iter().copied())
-                            .collect();
-                        inputs.reconcile(&collection, &needed);
-                        masks.want(&effects);
-                        let (mut sources, infos) = inputs.frames();
-                        let mask_indices = masks.append(&mut sources);
-                        let built = effect_scene(
-                            &list,
-                            &effects,
-                            scale,
-                            self.config.background,
-                            &|source| infos.get(&source).copied(),
-                            &|path| mask_indices.get(path).copied(),
-                        );
-                        not_drawn = reasons(inputs, &built.skipped);
-                        (scene, frames) = self.filtered(built, sources, &mut problem);
-                    }
-                }
+        // The outgoing scene of a fade or a wipe first, then the one shown.
+        let ids: Vec<_> = shot
+            .mix
+            .filter(|_| active.is_some())
+            .map(|mix| mix.from)
+            .into_iter()
+            .chain(active)
+            .collect();
+        let Prepared {
+            mut scenes,
+            mut frames,
+            sizes,
+            not_drawn,
+        } = self.prepare(inputs, masks, &collection, &ids, scale, &mut problem);
+        // The scene shown, and before it the outgoing one of a mix; a
+        // shown scene that could not be laid out is drawn empty.
+        let mut outgoing = None;
+        if let Some((id, shown)) = scenes.pop() {
+            if Some(id) == active {
+                scene = shown;
+                outgoing = scenes.pop().map(|(_, from)| from);
             }
         }
         if let Some(overlay) = shot.overlay {
             place_overlay(&mut scene, &mut frames, overlay, self.config.canvas, scale);
         }
-        let bgra = match self
-            .renderer
-            .render(&scene, &frames, size.width, size.height)
-        {
+        let mixed = shot.mix.zip(outgoing).and_then(|(mix, outgoing)| {
+            let canvas = drawn_canvas(self.config.canvas, scale, size);
+            self.mix(
+                &mix,
+                (&outgoing, &scene),
+                &frames,
+                size,
+                canvas,
+                &mut problem,
+            )
+        });
+        let drawn = match mixed {
+            Some(bgra) => Ok(bgra),
+            None => self
+                .renderer
+                .render(&scene, &frames, size.width, size.height),
+        };
+        let bgra = match drawn {
             Ok(bgra) => Some(bgra),
             Err(error) => {
                 warn!(%error, "the preview could not be drawn");
@@ -556,6 +561,116 @@ impl Inner {
 }
 
 impl Inner {
+    /// Lay out the scenes `ids` of `collection` on a preview `scale` times
+    /// the canvas, with the newest frame of every source they show: the
+    /// captures and masks of all of them are wanted at once, so none
+    /// closes what another draws. A scene that cannot be laid out is left
+    /// out, and `problem` says so.
+    fn prepare(
+        &self,
+        inputs: &mut Inputs,
+        masks: &mut Masks,
+        collection: &SceneCollection,
+        ids: &[SceneId],
+        scale: f64,
+        problem: &mut Option<String>,
+    ) -> Prepared {
+        let mut laid = Vec::with_capacity(ids.len());
+        for &id in ids {
+            let list = openrecord_domain::scene::render_list_with_effects(
+                collection,
+                id,
+                self.config.canvas,
+                &|source| inputs.size_of(source),
+            );
+            match list {
+                Ok(list) => laid.push((id, list)),
+                Err(error) => {
+                    warn!(%error, "the active scene could not be laid out");
+                    *problem = Some("The scene could not be laid out.".to_owned());
+                }
+            }
+        }
+        let needed: HashSet<SourceId> = laid
+            .iter()
+            .flat_map(|(_, (list, _))| {
+                list.layers
+                    .iter()
+                    .map(|layer| layer.source)
+                    .chain(list.unsized_sources.iter().copied())
+            })
+            .collect();
+        inputs.reconcile(collection, &needed);
+        let effects: Vec<_> = laid
+            .iter()
+            .flat_map(|(_, (_, effects))| effects.iter().cloned())
+            .collect();
+        masks.want(&effects);
+        let mut prepared = Prepared::default();
+        if laid.is_empty() {
+            return prepared;
+        }
+        let (mut sources, infos) = inputs.frames();
+        let mask_indices = masks.append(&mut sources);
+        let mut skipped = Vec::new();
+        for (id, (list, effects)) in &laid {
+            prepared.sizes.extend(
+                list.layers
+                    .iter()
+                    .map(|layer| (layer.source, layer.source_size)),
+            );
+            let mut built = effect_scene(
+                list,
+                effects,
+                scale,
+                self.config.background,
+                &|source| infos.get(&source).copied(),
+                &|path| mask_indices.get(path).copied(),
+            );
+            skipped.append(&mut built.skipped);
+            // Each scene's filtered copies follow the sources the scenes
+            // before it name, which keep their indices.
+            let scene;
+            (scene, sources) = self.filtered(built, sources, problem);
+            prepared.scenes.push((*id, scene));
+        }
+        prepared.not_drawn = reasons(inputs, &skipped);
+        prepared.frames = sources;
+        prepared
+    }
+
+    /// The BGRA rows of the fade or wipe `mix` from `scenes.0` to
+    /// `scenes.1` at `size`, over the `canvas` drawn from the top-left
+    /// corner; `None` when there is no transition renderer or it fails,
+    /// which `problem` then says, so the incoming scene is drawn alone.
+    fn mix(
+        &self,
+        mix: &Mix,
+        (from, to): (&Scene, &Scene),
+        frames: &[VideoFrame],
+        size: Size,
+        canvas: (u32, u32),
+        problem: &mut Option<String>,
+    ) -> Option<Vec<u8>> {
+        let renderer = self.transitions.as_ref()?;
+        let frame = PreviewTransition {
+            from,
+            to,
+            transition: mix.transition,
+            start: mix.start,
+            now: mix.now,
+            canvas,
+        };
+        match renderer.render_transition(&frame, frames, size.width, size.height) {
+            Ok(bgra) => Some(bgra),
+            Err(error) => {
+                warn!(%error, "the preview's transition could not be drawn");
+                *problem = Some("The transition could not be drawn.".to_owned());
+                None
+            }
+        }
+    }
+
     /// The scene of `built` and the sources it names: its layers pointed
     /// at filtered copies of `sources` when a layer has a chain and the
     /// preview has a filterer. When filtering fails the scene is drawn
@@ -578,6 +693,20 @@ impl Inner {
             }
         }
     }
+}
+
+/// The scenes of one preview frame, laid out, and what they are drawn
+/// from.
+#[derive(Default)]
+struct Prepared {
+    /// Each scene laid out, in the order asked.
+    scenes: Vec<(SceneId, Scene)>,
+    /// The sources their layers name.
+    frames: Vec<VideoFrame>,
+    /// The size of every source they show.
+    sizes: HashMap<SourceId, Size>,
+    /// The sources not drawn, and why.
+    not_drawn: Vec<NotDrawn>,
 }
 
 /// Wakes the preview thread through a channel with one slot: wakes that
@@ -671,6 +800,24 @@ fn fit(size: Size, max: Size) -> Size {
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn scaled(value: u32, scale: f64) -> u32 {
     ((f64::from(value) * scale).floor() as u32).max(2)
+}
+
+/// The width and height of a `canvas` drawn `scale` times its size on a
+/// preview of `size`, from its top-left corner: rounded, at least 1, and
+/// no larger than the preview.
+fn drawn_canvas(canvas: Size, scale: f64, size: Size) -> (u32, u32) {
+    let fitted =
+        |extent: u32, preview: u32| rounded(f64::from(extent) * scale).clamp(1, preview.max(1));
+    (
+        fitted(canvas.width, size.width),
+        fitted(canvas.height, size.height),
+    )
+}
+
+/// `value` rounded to the nearest whole number, 0 below zero.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn rounded(value: f64) -> u32 {
+    value.round().max(0.0) as u32
 }
 
 /// How much smaller than the canvas the preview is drawn: the largest
