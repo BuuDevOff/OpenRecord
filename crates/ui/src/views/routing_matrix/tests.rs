@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    point, px, size, Bounds, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Pixels,
-    ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, Window,
+    point, px, size, Bounds, Entity, Modifiers, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, Window,
 };
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
 use openrecord_application::services::audio_routing::AudioRoutingService;
@@ -18,6 +18,7 @@ use openrecord_domain::audio_routing::{
 use super::grid::{self, Cell, CELL_HEIGHT, CELL_WIDTH};
 use super::RoutingMatrixView;
 use crate::services::{AudioServices, UiServices};
+use crate::test_keys::{self, key_down, key_up};
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::settings::SettingsCategory;
 use crate::views::SettingsView;
@@ -100,20 +101,9 @@ fn frames(cx: &mut VisualTestContext, count: u32) {
     }
 }
 
-fn key_down(cx: &mut VisualTestContext, key: &'static str, held: bool) {
-    cx.simulate_event(KeyDownEvent {
-        keystroke: Keystroke::parse(key).expect("a keystroke"),
-        is_held: held,
-        prefer_character_input: false,
-    });
-}
-
 /// Press and release `key`, then draw.
 fn press(cx: &mut VisualTestContext, key: &'static str) {
-    key_down(cx, key, false);
-    cx.simulate_event(KeyUpEvent {
-        keystroke: Keystroke::parse(key).expect("a keystroke"),
-    });
+    test_keys::press(cx, key);
     frames(cx, 1);
 }
 
@@ -213,14 +203,14 @@ fn clicking_a_crosspoint_connects_it_and_each_click_is_one_undo_step() {
     assert_eq!(direct_gain(&rig, 0, 2), None, "disconnected");
 
     // The click focused the grid: its keys undo and redo.
-    press(&mut rig.cx, "ctrl-z");
+    press(&mut rig.cx, "secondary-z");
     frames(&mut rig.cx, 2);
     assert_eq!(direct_gain(&rig, 0, 2), Some(1.0));
-    press(&mut rig.cx, "ctrl-z");
+    press(&mut rig.cx, "secondary-z");
     frames(&mut rig.cx, 2);
     assert_eq!(direct_gain(&rig, 0, 2), None);
     assert!(!rig.routing.can_undo());
-    press(&mut rig.cx, "ctrl-y");
+    press(&mut rig.cx, "secondary-y");
     frames(&mut rig.cx, 2);
     assert_eq!(direct_gain(&rig, 0, 2), Some(1.0));
     let on = rig.view.read_with(&rig.cx, |view, _| {
@@ -246,9 +236,7 @@ fn the_keyboard_moves_connects_and_steps_the_gain_with_one_undo_step_per_held_ke
     for _ in 0..4 {
         key_down(&mut rig.cx, "-", true);
     }
-    rig.cx.simulate_event(KeyUpEvent {
-        keystroke: Keystroke::parse("-").expect("a keystroke"),
-    });
+    key_up(&mut rig.cx, "-");
     frames(&mut rig.cx, 2);
     let gain = direct_gain(&rig, 1, 2).expect("still connected");
     assert!((db(gain) + 5.0).abs() < 1e-3, "{} dB", db(gain));
@@ -270,7 +258,7 @@ fn the_keyboard_moves_connects_and_steps_the_gain_with_one_undo_step_per_held_ke
     // Undo: unity → -4 → -5 → unity (the held key was one step) → off.
     let mut seen = Vec::new();
     for _ in 0..4 {
-        press(&mut rig.cx, "ctrl-z");
+        press(&mut rig.cx, "secondary-z");
         frames(&mut rig.cx, 2);
         seen.push(direct_gain(&rig, 1, 2).map(|g| db(g).round()));
     }
@@ -330,11 +318,11 @@ fn a_large_matrix_scrolls_inside_its_bounds_with_its_headers_held_in_place() {
     assert!(first > 0 && first <= 11 * 16, "{first} crosspoints built");
     assert!(cell_bounds(&mut rig, 31, 15).is_none());
 
-    // Ctrl+End: the last crosspoint comes into view, whole.
+    // Ctrl+End (Cmd+End on macOS): the last crosspoint comes into view, whole.
     focus(&mut rig);
     let column_top = bounds(&mut rig, "matrix-column-15".to_owned()).map(|b| b.top());
     let row_left = bounds(&mut rig, "matrix-row-0".to_owned()).map(|b| b.left());
-    press(&mut rig.cx, "ctrl-end");
+    press(&mut rig.cx, "secondary-end");
     assert_eq!(
         cursor(&rig),
         Cell {
@@ -358,7 +346,7 @@ fn a_large_matrix_scrolls_inside_its_bounds_with_its_headers_held_in_place() {
     assert!(bounds(&mut rig, "matrix-row-0".to_owned()).is_none());
 
     // Ctrl+Home goes back; the wheel scrolls down a row's worth.
-    press(&mut rig.cx, "ctrl-home");
+    press(&mut rig.cx, "secondary-home");
     assert!(cell_bounds(&mut rig, 0, 0).is_some());
     let at = body.center();
     rig.cx.simulate_event(ScrollEvent {
@@ -511,9 +499,7 @@ fn an_edit_made_elsewhere_between_two_repeats_of_a_held_key_splits_its_step() {
         .expect("a mute");
     frames(&mut rig.cx, 2);
     key_down(&mut rig.cx, "-", true);
-    rig.cx.simulate_event(KeyUpEvent {
-        keystroke: Keystroke::parse("-").expect("a keystroke"),
-    });
+    key_up(&mut rig.cx, "-");
     frames(&mut rig.cx, 2);
     assert!((db(direct_gain(&rig, 0, 0).unwrap()) + 2.0).abs() < 1e-3);
     // Three steps: the repeat, the mute, the press; never one step

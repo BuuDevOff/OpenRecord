@@ -121,7 +121,7 @@ fn the_node_menu_mutes_recolours_renames_groups_and_removes() {
     assert_eq!(target(&rig), None);
     assert!(rig.routing.draft().bus(bus).unwrap().strip.muted);
     assert!(patchbay_focused(&mut rig));
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert!(!rig.routing.draft().bus(bus).unwrap().strip.muted);
 
     // Recolour: kept in the routing document, and shown as current.
@@ -129,9 +129,9 @@ fn the_node_menu_mutes_recolours_renames_groups_and_removes() {
     right_click_on(&mut rig, at);
     choose(&mut rig, "Red");
     assert_eq!(rig.routing.draft().bus(bus).unwrap().color, TRACK_COLORS[3]);
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(rig.routing.draft().bus(bus).unwrap().color, first);
-    rig.key("ctrl-y");
+    rig.key("secondary-y");
     assert_eq!(rig.routing.draft().bus(bus).unwrap().color, TRACK_COLORS[3]);
     right_click_on(&mut rig, at);
     assert!(entries(&rig).contains(&("Red".to_owned(), Some("Current".to_owned()), true)));
@@ -144,9 +144,9 @@ fn the_node_menu_mutes_recolours_renames_groups_and_removes() {
     rig.type_text("Effects");
     rig.key("enter");
     assert_eq!(rig.routing.draft().bus(bus).unwrap().name, "Effects");
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(rig.routing.draft().bus(bus).unwrap().name, "Aux");
-    rig.key("ctrl-y");
+    rig.key("secondary-y");
     assert_eq!(rig.routing.draft().bus(bus).unwrap().name, "Effects");
 
     // Group: the selection in a new group.
@@ -155,9 +155,9 @@ fn the_node_menu_mutes_recolours_renames_groups_and_removes() {
     let groups = rig.routing.draft().editor.groups;
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].nodes, vec![node]);
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(rig.routing.draft().editor.groups.len(), 0);
-    rig.key("ctrl-y");
+    rig.key("secondary-y");
     assert_eq!(rig.routing.draft().editor.groups.len(), 1);
 
     // The colour and the name come back after a restart.
@@ -176,7 +176,7 @@ fn the_node_menu_mutes_recolours_renames_groups_and_removes() {
     right_click_on(&mut rig, at);
     choose(&mut rig, "Remove");
     assert!(rig.routing.draft().bus(bus).is_none());
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert!(rig.routing.draft().bus(bus).is_some());
 }
 
@@ -216,9 +216,9 @@ fn an_input_takes_a_colour_and_goes_back_to_none() {
         drawn.1.iter().all(|c| *c == Some(TRACK_COLORS[3])),
         "{drawn:?}"
     );
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(rig.routing.draft().inputs[0].color, None);
-    rig.key("ctrl-y");
+    rig.key("secondary-y");
     assert_eq!(rig.routing.draft().inputs[0].color, Some(TRACK_COLORS[3]));
     right_click_on(&mut rig, at);
     let shown = entries(&rig);
@@ -237,7 +237,7 @@ fn an_input_takes_a_colour_and_goes_back_to_none() {
     right_click_on(&mut rig, at);
     choose(&mut rig, "No colour");
     assert_eq!(rig.routing.draft().inputs[0].color, None);
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(rig.routing.draft().inputs[0].color, Some(TRACK_COLORS[3]));
 
     // F2 renames the one node selected.
@@ -246,7 +246,7 @@ fn an_input_takes_a_colour_and_goes_back_to_none() {
     rig.type_text("Desk");
     rig.key("enter");
     assert_eq!(rig.routing.draft().inputs[0].name, "Desk");
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_ne!(rig.routing.draft().inputs[0].name, "Desk");
 }
 
@@ -358,13 +358,13 @@ fn the_link_menu_resets_the_gain_mutes_and_removes() {
         rig.routing.draft().connection(link).unwrap().gain.to_bits(),
         1.0_f32.to_bits()
     );
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert!(rig.routing.draft().connection(link).unwrap().gain > 1.0);
 
     right_click_on(&mut rig, on_link);
     choose(&mut rig, "Remove");
     assert!(rig.routing.draft().connection(link).is_none());
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert!(rig.routing.draft().connection(link).is_some());
 }
 
@@ -404,20 +404,20 @@ fn the_background_menu_adds_pastes_and_fits() {
         .find(|n| !known.contains(n))
         .expect("a new node");
     assert_eq!(rig.position(added), Some(snap_point(canvas)));
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(rig.routing.draft().nodes().count(), before);
-    rig.key("ctrl-y");
+    rig.key("secondary-y");
     assert_eq!(rig.routing.draft().nodes().count(), before + 1);
 
     // Paste is offered once something was copied.
     let aux = NodeRef::Bus(aux(&rig));
     let at = centre_of(&rig, aux);
     rig.click(at);
-    rig.key("ctrl-c");
+    rig.key("secondary-c");
     right_click(&mut rig, empty);
     choose(&mut rig, "Paste");
     assert_eq!(rig.routing.draft().nodes().count(), before + 2);
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(rig.routing.draft().nodes().count(), before + 1);
 
     // Fit to view brings the graph back after a pan.
@@ -463,7 +463,7 @@ fn the_menu_is_driven_from_the_keyboard() {
     rig.key("escape");
     assert_eq!(target(&rig), None);
     assert!(patchbay_focused(&mut rig));
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert!(!rig.routing.draft().bus(bus).unwrap().strip.muted);
 
     // Tab leaves the menu as Escape does; End and Space run the last.
@@ -560,9 +560,9 @@ fn the_group_menu_collapses_recolours_renames_and_ungroups() {
     // Collapse, one undo step.
     choose(&mut rig, "Collapse");
     assert!(groups(&rig)[0].2);
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert!(!groups(&rig)[0].2);
-    rig.key("ctrl-y");
+    rig.key("secondary-y");
     assert!(groups(&rig)[0].2);
     // On the collapsed box: Expand.
     let boxed = rig
@@ -580,9 +580,9 @@ fn the_group_menu_collapses_recolours_renames_and_ungroups() {
     right_click_on(&mut rig, header);
     choose(&mut rig, "Green");
     assert_eq!(groups(&rig)[0].3, TRACK_COLORS[1]);
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(groups(&rig)[0].3, GROUP_COLOR);
-    rig.key("ctrl-y");
+    rig.key("secondary-y");
 
     // Rename.
     right_click_on(&mut rig, header);
@@ -591,16 +591,16 @@ fn the_group_menu_collapses_recolours_renames_and_ungroups() {
     rig.type_text("Returns");
     rig.key("enter");
     assert_eq!(groups(&rig)[0].1, "Returns");
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(groups(&rig)[0].1, "Group");
-    rig.key("ctrl-y");
+    rig.key("secondary-y");
 
     // Ungroup; the member stays.
     right_click_on(&mut rig, header);
     choose(&mut rig, "Ungroup");
     assert_eq!(groups(&rig), Vec::new());
     assert!(rig.routing.draft().contains(bus));
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(
         groups(&rig),
         vec![(group, "Returns".to_owned(), false, TRACK_COLORS[1])]

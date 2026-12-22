@@ -8,9 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui::{
-    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
-    Window,
+    px, size, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, Window,
 };
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
 use openrecord_application::ports::audio_engine::SourceKey;
@@ -29,6 +28,7 @@ use openrecord_domain::audio_routing::{
 use super::super::panel::METER_PERIOD;
 use super::paint::{MINIMAP, MINIMAP_MARGIN};
 use super::{PatchbayView, VIEWPORT_SAVE_DELAY};
+use crate::test_keys;
 use crate::theme::{Appearance, ThemeSettings};
 
 /// One display frame at 60 Hz.
@@ -278,29 +278,18 @@ impl Rig {
     }
 
     pub(super) fn key(&mut self, key: &'static str) {
-        let keystroke = Keystroke::parse(key).expect("a keystroke");
-        self.cx.simulate_event(KeyDownEvent {
-            keystroke: keystroke.clone(),
-            is_held: false,
-            prefer_character_input: false,
-        });
-        self.cx.simulate_event(KeyUpEvent { keystroke });
+        test_keys::press(&mut self.cx, key);
         frames(&mut self.cx, 1);
     }
 
     /// `key` pressed, then repeated `repeats` times while held, then
     /// released.
     fn hold(&mut self, key: &'static str, repeats: usize) {
-        let keystroke = Keystroke::parse(key).expect("a keystroke");
         for held in std::iter::once(false).chain(std::iter::repeat_n(true, repeats)) {
-            self.cx.simulate_event(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: held,
-                prefer_character_input: false,
-            });
+            test_keys::key_down(&mut self.cx, key, held);
             frames(&mut self.cx, 1);
         }
-        self.cx.simulate_event(KeyUpEvent { keystroke });
+        test_keys::key_up(&mut self.cx, key);
         frames(&mut self.cx, 1);
     }
 
@@ -443,10 +432,10 @@ fn a_node_drag_is_snapped_and_one_undo_step() {
     assert!(rig
         .view
         .read_with(&rig.cx, |v, _| v.selection().has_item(Item::Node(input))));
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(rig.position(input), Some(point(0.0, 0.0)));
     assert!(!rig.routing.can_undo(), "the whole drag was one step");
-    rig.key("ctrl-y");
+    rig.key("secondary-y");
     assert_eq!(rig.position(input), Some(point(96.0, 32.0)));
 }
 
@@ -486,7 +475,7 @@ fn a_link_is_drawn_between_ports_and_a_loop_is_refused() {
         .iter()
         .any(|c| c.from == track && c.to == master));
     // One undo removes the new link.
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(rig.routing.draft().connections.len(), links);
 }
 
@@ -514,8 +503,8 @@ fn a_clicked_link_is_selected_muted_and_deleted() {
     assert_eq!(rig.stats().links, drawn);
     rig.key("delete");
     assert!(rig.routing.draft().connection(link).is_none());
-    rig.key("ctrl-z");
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
+    rig.key("secondary-z");
     let restored = rig.routing.draft();
     assert!(!restored.connection(link).unwrap().muted);
 }
@@ -525,18 +514,18 @@ fn copy_paste_and_duplicate_add_new_nodes() {
     let mut rig = open(document());
     let buses = rig.routing.draft().buses.len();
     rig.click(point(400.0, 30.0));
-    rig.key("ctrl-c");
-    rig.key("ctrl-v");
+    rig.key("secondary-c");
+    rig.key("secondary-v");
     let draft = rig.routing.draft();
     assert_eq!(draft.buses.len(), buses + 1);
     let copy = draft.buses.last().unwrap();
     assert_eq!(copy.kind, BusKind::Submix, "one Master only");
     let selected = rig.view.read_with(&rig.cx, |v, _| v.selection().clone());
     assert!(selected.has_item(Item::Node(NodeRef::Bus(copy.id))));
-    rig.key("ctrl-d");
+    rig.key("secondary-d");
     assert_eq!(rig.routing.draft().buses.len(), buses + 2);
-    rig.key("ctrl-z");
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
+    rig.key("secondary-z");
     assert_eq!(rig.routing.draft().buses.len(), buses);
 }
 
@@ -551,7 +540,7 @@ fn a_rectangle_selects_what_it_touches() {
     assert_eq!(selection.items().len(), 2, "{selection:?}");
     assert_eq!(selection.links().len(), 1);
     // Ctrl+A takes everything.
-    rig.key("ctrl-a");
+    rig.key("secondary-a");
     let all = rig.view.read_with(&rig.cx, |v, _| v.selection().clone());
     assert_eq!(all.items().len(), draft.nodes().count());
 }
@@ -563,7 +552,7 @@ fn l_lays_the_graph_out_in_one_step() {
     rig.key("l");
     let draft = rig.routing.draft();
     assert_eq!(draft.editor.positions, auto_layout(&draft));
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(
         rig.routing.draft().editor.positions,
         document().editor.positions
@@ -748,7 +737,7 @@ fn groups_are_made_collapsed_renamed_and_undone() {
     let master = NodeRef::Bus(draft.master().unwrap().id);
     // Desktop Audio and Master, grouped.
     rig.drag(MouseButton::Left, point(-50.0, -50.0), point(520.0, 80.0));
-    rig.key("ctrl-g");
+    rig.key("secondary-g");
     let made = groups(&rig);
     assert_eq!(made.len(), 1);
     let group = made[0].0;
@@ -777,7 +766,7 @@ fn groups_are_made_collapsed_renamed_and_undone() {
         .read_with(&rig.cx, |v, _| v.scene().frames()[0].header());
     rig.double_click(rig.screen(header.center()));
     assert!(groups(&rig)[0].2);
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert!(!groups(&rig)[0].2, "one undo step");
     // F2 renames the selected group.
     rig.click(header.center());
@@ -789,10 +778,10 @@ fn groups_are_made_collapsed_renamed_and_undone() {
     assert_eq!(groups(&rig)[0].1, "Voice chain");
     // Ctrl+Shift+G removes the group; the members stay where they were.
     rig.click(header.center());
-    rig.key("ctrl-shift-g");
+    rig.key("secondary-shift-g");
     assert_eq!(groups(&rig).len(), 0);
     assert_eq!(rig.position(input), Some(point(0.0, 0.0)));
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(groups(&rig)[0].1, "Voice chain");
 }
 
@@ -801,7 +790,7 @@ fn find_selects_the_matches_and_enter_shows_each() {
     let mut rig = open(document());
     let draft = rig.routing.draft();
     rig.focus();
-    rig.key("ctrl-f");
+    rig.key("secondary-f");
     assert!(rig.prompt_open());
     let field = rig
         .view
@@ -854,7 +843,7 @@ fn the_creation_menu_adds_a_node_where_it_was_opened() {
     assert!(rig
         .view
         .read_with(&rig.cx, |v, _| v.selection().has_item(Item::Node(added))));
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(rig.routing.draft().processors.len(), processors);
     // Shift+A opens it at the centre; a click on an entry adds it;
     // Escape closes it without a change.
@@ -889,8 +878,8 @@ fn positions_and_the_viewport_survive_a_restart() {
     frames(&mut rig.cx, 1);
     let stored = |rig: &Rig| rig.repository.stored().unwrap().document.editor.viewport;
     assert_eq!(stored(&rig), panned);
-    rig.key("ctrl-z");
-    rig.key("ctrl-y");
+    rig.key("secondary-z");
+    rig.key("secondary-y");
     // Hidden, the view keeps a zoom at once.
     rig.key("+");
     let zoomed = rig.camera().viewport;
@@ -928,7 +917,7 @@ fn the_selected_links_gain_steps_in_decibels() {
     assert!((db(&rig) + 6.0).abs() < 1e-3, "{}", db(&rig));
     assert_eq!(rig.stats().gains, 1, "the gain is written on the link");
     // Each press is one undo step.
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert!((db(&rig) + 5.0).abs() < 1e-3, "{}", db(&rig));
     rig.key("0");
     assert!(db(&rig).abs() < 1e-6);
@@ -954,9 +943,9 @@ fn a_held_gain_key_is_one_undo_step() {
     // A second hold is a step of its own.
     rig.hold("[", 2);
     assert!((db(&rig) - 2.0).abs() < 1e-3, "{}", db(&rig));
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert!((db(&rig) - 5.0).abs() < 1e-3, "{}", db(&rig));
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert!(db(&rig).abs() < 1e-6, "{}", db(&rig));
     assert!(!rig.routing.can_undo(), "two holds, two steps");
 }
@@ -987,7 +976,7 @@ fn undoing_a_layout_change_keeps_the_view_where_it_is() {
     let stored = |rig: &Rig| rig.repository.stored().unwrap().document.editor.viewport;
     // A group replaces the whole editor layout, its viewport included.
     rig.drag(MouseButton::Left, point(-50.0, -50.0), point(520.0, 80.0));
-    rig.key("ctrl-g");
+    rig.key("secondary-g");
     assert_eq!(groups(&rig).len(), 1);
     rig.focus();
     rig.key("left");
@@ -997,7 +986,7 @@ fn undoing_a_layout_change_keeps_the_view_where_it_is() {
     assert_eq!(stored(&rig), panned);
     // Its undo brings back the viewport it had then; the view keeps its
     // own and writes it again.
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(groups(&rig).len(), 0);
     assert_ne!(stored(&rig), panned, "the undo restored the old one");
     rig.cx.executor().advance_clock(VIEWPORT_SAVE_DELAY);

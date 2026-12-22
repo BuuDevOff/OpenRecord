@@ -131,7 +131,7 @@ fn the_node_menu_aligns_and_spreads_the_selected_boxes_in_one_undo_step_each() {
         assert_eq!(at.x.to_bits(), left.to_bits(), "{aligned:?}");
         assert_eq!(at.y.to_bits(), was.y.to_bits(), "{aligned:?}");
     }
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(positions(&rig, &boxes), before);
 
     // Spread top to bottom: the middle box halfway between the others.
@@ -145,7 +145,7 @@ fn the_node_menu_aligns_and_spreads_the_selected_boxes_in_one_undo_step_each() {
         ((ys[1] - ys[0]) - (ys[2] - ys[1])).abs() < 1e-3,
         "equal gaps: {ys:?}"
     );
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(positions(&rig, &boxes), before);
     assert_eq!(
         rig.view
@@ -182,9 +182,9 @@ fn the_link_menu_and_p_move_a_link_before_and_after_the_fader() {
     // P with the link selected: back after the fader, one undo step.
     rig.key("p");
     assert_eq!(tap(&rig, link), TapPoint::PostFader);
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(tap(&rig, link), TapPoint::PreFader);
-    rig.key("ctrl-z");
+    rig.key("secondary-z");
     assert_eq!(tap(&rig, link), TapPoint::PostFader);
 }
 

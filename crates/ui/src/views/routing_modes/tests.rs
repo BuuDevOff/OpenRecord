@@ -6,10 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{
-    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
-    VisualTestContext, Window,
-};
+use gpui::{px, size, Entity, Modifiers, TestAppContext, VisualTestContext, Window};
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::in_memory::{
     InMemoryAudioRoutingRepository, InMemoryPreferencesStore, UnavailablePresetCodec,
@@ -28,6 +25,7 @@ use openrecord_domain::naming::FileNameTemplate;
 use super::simple::{gain_of, volume_of, Control, SimpleList, SourceGroup};
 use super::{RoutingModesView, SimpleRoutingView};
 use crate::services::{AudioServices, UiServices};
+use crate::test_keys;
 use crate::theme::{Appearance, Percent, ThemeSettings};
 
 /// One display frame at 60 Hz.
@@ -177,13 +175,7 @@ fn frames(cx: &mut VisualTestContext, count: u32) {
 }
 
 fn press(cx: &mut VisualTestContext, key: &'static str) {
-    let keystroke = Keystroke::parse(key).expect("a keystroke");
-    cx.simulate_event(KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    cx.simulate_event(KeyUpEvent { keystroke });
+    test_keys::press(cx, key);
     frames(cx, 2);
 }
 
@@ -350,9 +342,9 @@ fn a_box_ticked_in_simple_mode_is_the_matrix_crosspoint_and_undoes_there() {
         .expect("the matrix");
     let focus = matrix.read_with(&rig.cx, |matrix, _| matrix.focus_handle().clone());
     rig.cx.update(|window, cx| window.focus(&focus, cx));
-    press(&mut rig.cx, "ctrl-z");
+    press(&mut rig.cx, "secondary-z");
     assert!(connected(&rig.routing, desktop, third));
-    press(&mut rig.cx, "ctrl-z");
+    press(&mut rig.cx, "secondary-z");
     assert!(!connected(&rig.routing, desktop, third));
 
     // Simple mode reads the routing again when shown.

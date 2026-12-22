@@ -6,9 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui::{
-    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
-    Window,
+    px, size, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, Window,
 };
 use openrecord_application::in_memory::{
     InMemoryAudioRoutingRepository, InMemoryPreferencesStore, NoAudioMeters, UnavailablePresetCodec,
@@ -27,6 +26,7 @@ use super::dock::MixerTab;
 use super::panel::METER_PERIOD;
 use super::patchbay::{PatchbayView, VIEWPORT_SAVE_DELAY};
 use crate::services::{AudioServices, UiServices};
+use crate::test_keys;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::surfaces::Drawer;
 use crate::views::production::ProductionView;
@@ -164,13 +164,7 @@ impl Rig {
     }
 
     fn key(&mut self, key: &'static str) {
-        let keystroke = Keystroke::parse(key).expect("a keystroke");
-        self.cx.simulate_event(KeyDownEvent {
-            keystroke: keystroke.clone(),
-            is_held: false,
-            prefer_character_input: false,
-        });
-        self.cx.simulate_event(KeyUpEvent { keystroke });
+        test_keys::press(&mut self.cx, key);
         frames(&mut self.cx, 1);
     }
 
@@ -304,7 +298,7 @@ fn the_mounted_patchbay_takes_the_pointer_the_keys_and_the_meters() {
     assert!(patchbay.read_with(&rig.cx, |v, _| v.viewport().zoom) > zoom);
 
     // Find, then Escape back to the graph.
-    rig.key("ctrl-f");
+    rig.key("secondary-f");
     assert!(patchbay.read_with(&rig.cx, |v, _| v.has_prompt()));
     rig.cx.simulate_input("track");
     frames(&mut rig.cx, 1);
@@ -457,7 +451,7 @@ fn the_patchbay_menu_keeps_its_keys_from_production() {
     let empty = gpui::point(bounds.origin.x + px(16.0), bounds.bottom() - px(16.0));
     rig.cx.simulate_click(empty, Modifiers::none());
     frames(&mut rig.cx, 2);
-    rig.key("ctrl-a");
+    rig.key("secondary-a");
     rig.key("shift-f10");
     assert!(patchbay.read_with(&rig.cx, |v, _| v.has_menu()));
     let menu_focus = patchbay.read_with(&rig.cx, |v, _| v.menu_focus_handle());

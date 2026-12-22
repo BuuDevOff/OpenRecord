@@ -6,10 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{
-    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
-    VisualTestContext, Window,
-};
+use gpui::{px, size, Entity, Modifiers, TestAppContext, VisualTestContext, Window};
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_domain::audio_routing::{
@@ -20,6 +17,7 @@ use super::separation::{leaks, Fed, Leak};
 use super::RoutingMatrixView;
 use crate::locale::Language;
 use crate::services::{AudioServices, UiServices};
+use crate::test_keys;
 use crate::theme::{Appearance, ThemeSettings};
 
 /// One display frame at 60 Hz.
@@ -79,13 +77,7 @@ fn press(rig: &mut Rig, key: &'static str) {
         let focus = view.read_with(cx, |view, _| view.focus.clone());
         window.focus(&focus, cx);
     });
-    let keystroke = Keystroke::parse(key).expect("a keystroke");
-    rig.cx.simulate_event(KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    rig.cx.simulate_event(KeyUpEvent { keystroke });
+    test_keys::press(&mut rig.cx, key);
     frames(&mut rig.cx, 1);
 }
 
@@ -145,9 +137,9 @@ fn m_and_the_mute_button_mute_a_connected_crosspoint_one_undo_step_each() {
     assert_eq!(muted(&rig, 1), Some(false));
 
     // Each was one undo step.
-    press(&mut rig, "ctrl-z");
+    press(&mut rig, "secondary-z");
     assert_eq!(muted(&rig, 1), Some(true));
-    press(&mut rig, "ctrl-z");
+    press(&mut rig, "secondary-z");
     assert_eq!(muted(&rig, 1), Some(false));
     assert!(!rig.routing.can_undo(), "two mutes, two undo steps");
 }

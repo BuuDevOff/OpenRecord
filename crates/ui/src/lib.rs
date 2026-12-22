@@ -27,6 +27,8 @@ mod preview_quality;
 pub mod probe;
 mod services;
 mod startup;
+#[cfg(test)]
+mod test_keys;
 mod theme;
 mod tokens;
 mod views;
