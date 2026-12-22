@@ -62,6 +62,7 @@ use openrecord_application::services::destinations::DestinationService;
 use openrecord_application::services::encoder_settings::output_plan::{
     NoOutputEncoder, OutputEncoderSource,
 };
+use openrecord_application::services::live::relay::UploadService;
 use openrecord_application::services::oauth::accounts::AccountLinks;
 use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::services::scene::{SceneCollections, SceneService};
@@ -508,6 +509,10 @@ pub struct UiServices {
     /// the window draws and announces. `None`: the section says the
     /// policy is not available and nothing adapts.
     pub adaptive: Option<Arc<AdaptiveService>>,
+    /// The upload the user entered and the optional relay (ADR-0179),
+    /// for their section on the Destinations page: the service Go Live
+    /// reads them from. `None`: the section says they cannot be set.
+    pub upload: Option<Arc<UploadService>>,
     /// This start: safe or normal, crash logs, the telemetry consent
     /// (ADR-0265). The in-memory services start normally, write no crash
     /// log and keep the consent, off, in memory.
@@ -591,6 +596,7 @@ impl UiServices {
             settings_archive: Arc::new(UnavailableSettingsArchive),
             accounts: None,
             adaptive: None,
+            upload: None,
             startup: crate::startup::StartupServices::in_memory(),
         }
     }

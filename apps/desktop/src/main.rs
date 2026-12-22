@@ -533,7 +533,7 @@ fn go_live(
     let upload_dir = (services.persistence == Persistence::Saved)
         .then(openrecord_storage::config_dir)
         .flatten();
-    let upload = upload_service(services, upload_dir.as_deref());
+    let upload = shared_upload(services, upload_dir.as_deref());
     let live = Arc::new(
         on_canvases.live(
             LiveService::new(
@@ -560,6 +560,14 @@ fn upload_service(services: &UiServices, dir: Option<&Path>) -> Arc<UploadServic
         Arc::clone(&services.credentials),
         Arc::clone(&services.destination_service),
     ))
+}
+
+/// [`upload_service`] over `services` and `dir`, also given to `services`
+/// for Settings > Destinations, which edits what Go Live reads.
+fn shared_upload(services: &mut UiServices, dir: Option<&Path>) -> Arc<UploadService> {
+    let upload = upload_service(services, dir);
+    services.upload = Some(Arc::clone(&upload));
+    upload
 }
 
 /// The upload settings in `upload.json` of `dir`, or in memory without
@@ -1320,3 +1328,6 @@ fn noting_removed_destinations(services: UiServices) -> UiServices {
 #[cfg(test)]
 #[path = "main_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "upload_tests.rs"]
+mod upload_tests;
