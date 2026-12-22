@@ -44,7 +44,7 @@ use openrecord_application::ports::destinations::Secret;
 use openrecord_application::ports::oauth::{
     OAuthError, OAuthProviderConfig, RedirectConfig, RedirectHost,
 };
-use openrecord_domain::platform::{self, AuthMethod, PlatformId};
+use openrecord_domain::platform::{self, PlatformId, PlatformInfo};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -152,9 +152,7 @@ pub fn parse_oauth_providers(
     let mut providers = BTreeMap::new();
     for (key, entry) in file.providers {
         let id = PlatformId::new(key);
-        let accepts_oauth = platform::find(&id).is_some_and(|info| {
-            matches!(info.auth, AuthMethod::OAuth | AuthMethod::OAuthOrStreamKey)
-        });
+        let accepts_oauth = platform::find(&id).is_some_and(PlatformInfo::offers_sign_in);
         if !accepts_oauth {
             return Err(OAuthProvidersFileError::UnknownPlatform);
         }
@@ -256,6 +254,14 @@ mod tests {
             vec![("access_type".to_owned(), "offline".to_owned())]
         );
         assert!(!format!("{providers:?}").contains("file-secret-value"));
+    }
+
+    /// Kick streams with a key, but its chat is written to with a sign-in.
+    #[test]
+    fn kick_may_be_set_up_for_its_chat() {
+        let kick = SAMPLE.replace("\"youtube\"", "\"kick\"");
+        let providers = parse_oauth_providers(&kick).unwrap();
+        assert!(providers.contains_key(&PlatformId::new("kick")));
     }
 
     #[test]

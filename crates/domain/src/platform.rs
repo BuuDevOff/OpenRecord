@@ -323,6 +323,14 @@ impl PlatformInfo {
         self.id == CUSTOM_ID
     }
 
+    /// Whether an account can be linked to one of its destinations: to
+    /// stream, or, on Kick, which streams with a key only, to write in its
+    /// chat through the platform's public API (ADR-0305).
+    #[must_use]
+    pub fn offers_sign_in(&self) -> bool {
+        self.auth != AuthMethod::StreamKey || self.id == "kick"
+    }
+
     /// Whether the platform documents an ingest over `protocol`, with a
     /// fixed server or with a server issued per account.
     #[must_use]

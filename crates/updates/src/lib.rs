@@ -8,6 +8,8 @@
 //!   because this crate already has the HTTPS client and *ring*.
 //! - [`HttpsPictureFetcher`] reads chat emote pictures and avatars from
 //!   the hosts it is given, once the user turned them on (ADR-0280).
+//! - [`YouTubeChat`] and [`KickChat`] join the chats of the platforms whose
+//!   chat API is HTTPS (ADR-0305).
 //!
 //! The update check's requests send nothing that identifies the user: no
 //! token, no cookie, no version, a fixed user agent. The sign-in's
@@ -17,6 +19,7 @@
 
 #![forbid(unsafe_code)]
 
+mod chat_api;
 mod chat_pictures;
 mod checksums;
 #[cfg(test)]
@@ -28,6 +31,9 @@ pub mod oauth;
 #[cfg(test)]
 mod test_server;
 
+pub use chat_api::{
+    KickChat, YouTubeChat, KICK_CHAT_SCOPES, YOUTUBE_CHAT_SCOPES, YOUTUBE_PICTURE_HOST,
+};
 pub use chat_pictures::HttpsPictureFetcher;
 pub use github::GithubReleases;
 pub use installer::{installed_by_setup, DownloadingInstaller};

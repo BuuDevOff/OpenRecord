@@ -29,12 +29,7 @@ pub(super) fn sign_in_platforms(catalog: &[PlatformInfo]) -> Vec<&PlatformInfo> 
     catalog
         .iter()
         .filter(|platform| !is_custom(platform))
-        .filter(|platform| {
-            matches!(
-                platform.auth,
-                AuthMethod::OAuth | AuthMethod::OAuthOrStreamKey
-            )
-        })
+        .filter(|platform| platform.offers_sign_in())
         .collect()
 }
 
@@ -44,7 +39,9 @@ fn kind_text(platform: &PlatformInfo, language: Language) -> String {
     let auth = if platform.auth == AuthMethod::OAuth {
         text(Key::AccountsSignInOnly, language)
     } else {
-        auth_label(platform.auth, language)
+        // Also a platform that streams with a key and signs in for its
+        // chat (ADR-0305).
+        auth_label(AuthMethod::OAuthOrStreamKey, language)
     };
     fill(
         Key::AccountsKind,
@@ -163,7 +160,7 @@ impl SettingsView {
             .aria_description(why_not)
         });
         let mut actions = div().flex().items_center().gap(px(spacing::S));
-        if platform.auth == AuthMethod::OAuthOrStreamKey {
+        if platform.auth != AuthMethod::OAuth {
             let focus = self.focus.get(
                 "use-stream-key",
                 u64::try_from(index).unwrap_or(u64::MAX),
@@ -274,10 +271,10 @@ mod tests {
         let listed = sign_in_platforms(PLATFORMS);
         assert!(listed
             .iter()
-            .all(|platform| platform.id != CUSTOM_ID && platform.auth != AuthMethod::StreamKey));
+            .all(|platform| platform.id != CUSTOM_ID && platform.offers_sign_in()));
         let expected = PLATFORMS
             .iter()
-            .filter(|platform| platform.auth != AuthMethod::StreamKey)
+            .filter(|platform| platform.offers_sign_in())
             .count();
         assert_eq!(listed.len(), expected);
     }
