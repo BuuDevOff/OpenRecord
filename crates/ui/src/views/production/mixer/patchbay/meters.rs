@@ -1,12 +1,14 @@
 //! The patchbay's activity indicators, from the engine's live meter
 //! levels (ADR-0109).
 //!
-//! Every metered node (inputs, buses, tracks) lights the links that leave
-//! it from its falling peak, the loudest of its channels, through
+//! Every node drawn (inputs, buses, tracks and processors) lights the
+//! links that leave it from its falling peak, the loudest of its
+//! channels, through
 //! [`link_activity`](openrecord_domain::audio_routing::node_editor::link_activity).
 //! The level drawn is rounded to [`LEVEL_STEP_DB`] and anything under
 //! the activity floor is silence, so a steady or silent signal redraws
-//! nothing. Processors have no meter: their links stay idle.
+//! nothing. A processor's meter reads what it passes on, after its own
+//! effects (ADR-0170).
 
 use std::collections::BTreeMap;
 
@@ -26,6 +28,7 @@ pub(super) fn node_of(target: MeterTarget, master: Option<BusId>) -> Option<Node
         MeterTarget::Master => master.map(NodeRef::Bus),
         MeterTarget::Bus(id) => Some(NodeRef::Bus(id)),
         MeterTarget::Track(id) => Some(NodeRef::Track(id)),
+        MeterTarget::Processor(id) => Some(NodeRef::Processor(id)),
         // A destination's mix, or a meter added later.
         _ => None,
     }
@@ -88,7 +91,9 @@ pub(super) fn update(
 #[allow(clippy::float_cmp)]
 mod tests {
     use openrecord_application::ports::audio_engine::MAX_METER_CHANNELS;
-    use openrecord_domain::ids::AudioTrackId;
+    use openrecord_domain::audio_routing::node_editor::{link_activity, Activity};
+    use openrecord_domain::audio_routing::ProcessorId;
+    use openrecord_domain::ids::{AudioTrackId, DestinationId};
 
     use super::*;
 
@@ -122,6 +127,37 @@ mod tests {
         assert_eq!(
             node_of(MeterTarget::Track(track), None),
             Some(NodeRef::Track(track))
+        );
+        let processor = ProcessorId::from_raw(4);
+        assert_eq!(
+            node_of(MeterTarget::Processor(processor), None),
+            Some(NodeRef::Processor(processor))
+        );
+        let stream = DestinationId::from_raw(5);
+        assert_eq!(node_of(MeterTarget::Destination(stream), None), None);
+    }
+
+    #[test]
+    fn a_sounding_processor_lights_the_links_that_leave_it() {
+        let processor = ProcessorId::from_raw(4);
+        let node = NodeRef::Processor(processor);
+        let mut shown = BTreeMap::new();
+        let readings = [levels(MeterTarget::Processor(processor), &[-12.0, -14.0])];
+        assert!(update(&mut shown, &readings, None));
+        let level = shown.get(&node).copied();
+        assert_eq!(level, Some(-12.0));
+        // Through a unity link.
+        assert!(matches!(
+            link_activity(level, 1.0, false),
+            Activity::Active(active) if active > 0.0
+        ));
+        // A muted link out of it stays idle.
+        assert_eq!(link_activity(level, 1.0, true), Activity::Idle);
+        // The processor stops: its links fall idle.
+        assert!(update(&mut shown, &[], None));
+        assert_eq!(
+            link_activity(shown.get(&node).copied(), 1.0, false),
+            Activity::Idle
         );
     }
 
