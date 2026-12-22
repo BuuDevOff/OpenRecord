@@ -4,7 +4,8 @@
 //! engine's peak in a lighter shade behind its RMS, and the hold marks)
 //! beside the fader, the fader's readout, the mute, solo,
 //! clipping and effects buttons, and under them the trim of an input
-//! (ADR-0110) and the pan of a stereo strip. The effects editor of a strip ([`super::draw_effects`]) floats
+//! (ADR-0110) and the pan of a stereo strip; an input's monitoring button
+//! (ADR-0154) sits beside the effects button. The effects editor of a strip ([`super::draw_effects`]) floats
 //! over what is above the mixer. Every
 //! control is a Tab stop with the shared
 //! focus ring. Drawing formats nothing and builds the same elements
@@ -19,6 +20,7 @@ use gpui::{
 
 use super::fader;
 use super::meter::{MeterView, CHANNELS};
+use super::monitor::{self, MenuView};
 use super::pan;
 use super::panel::MixerPanel;
 use super::rows::StripRow;
@@ -808,11 +810,13 @@ fn controls(
 }
 
 /// Strip `index`: its name over its meter, its fader and its controls,
-/// then its trim and its pan.
+/// then its trim and its pan. `menu` is its monitoring menu, when open.
+#[allow(clippy::too_many_arguments)]
 fn strip(
     index: usize,
     row: &StripRow,
     open: bool,
+    menu: Option<&MenuView>,
     keyboard: bool,
     palette: &Palette,
     window: &Window,
@@ -852,7 +856,10 @@ fn strip(
                 )
                 .child(effects_button(
                     index, row, open, keyboard, palette, window, cx,
-                )),
+                ))
+                .children(row.monitor.map(|mode| {
+                    monitor::button(index, row, mode, menu, keyboard, palette, window, cx)
+                })),
         )
         .child(
             div()
@@ -908,7 +915,17 @@ impl Render for MixerPanel {
             .enumerate()
             .map(|(index, row)| {
                 let edited = open == Some(row.node);
-                strip(index, row, edited, keyboard, &palette, window, cx)
+                let menu = self.menu_view(row);
+                strip(
+                    index,
+                    row,
+                    edited,
+                    menu.as_ref(),
+                    keyboard,
+                    &palette,
+                    window,
+                    cx,
+                )
             })
             .collect();
         // The effects editor floats over what is above the mixer, from its

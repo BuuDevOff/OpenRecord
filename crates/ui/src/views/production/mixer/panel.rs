@@ -8,7 +8,8 @@
 //! edit per strip at a time, the latest value winning. The edits of one
 //! fader drag or one held key make one undo step ([`EditGesture`]). An
 //! input's trim (ADR-0110) is sent the same way, through its own queue,
-//! since the service takes it apart from the strip. The
+//! since the service takes it apart from the strip, and so is its
+//! monitoring mode (ADR-0154, [`super::monitor`]). The
 //! effects editor of one strip at a time sends its changes the same way
 //! ([`super::editor`]).
 //!
@@ -33,6 +34,7 @@ use openrecord_domain::audio_routing::{NodeRef, RoutingDocument, Strip};
 
 use super::effects::{EffectQueue, EffectsEditor};
 use super::fader;
+use super::monitor::MonitorMenu;
 use super::pan;
 use super::rows::{self, StripRow};
 use super::trim;
@@ -72,6 +74,10 @@ pub struct MixerPanel {
     pub(super) effects: Option<EffectsEditor>,
     /// The effect edits on their way to the routing.
     pub(super) effect_edits: EffectQueue,
+    /// The monitoring menu of an input's strip, when open (ADR-0154).
+    pub(super) monitor_menu: Option<MonitorMenu>,
+    /// The focus of the monitoring menu while it is open.
+    pub(super) monitor_focus: FocusHandle,
     /// What takes the focus once the next frame is drawn: a field shown
     /// by this event is not drawn yet, and Production claims the focus
     /// on a press before the panel's own claim.
@@ -110,6 +116,8 @@ impl MixerPanel {
             document: None,
             effects: None,
             effect_edits: EffectQueue::default(),
+            monitor_menu: None,
+            monitor_focus: cx.focus_handle(),
             pending_focus: None,
         };
         panel.reload(cx);
@@ -296,7 +304,7 @@ impl MixerPanel {
             || self
                 .strips
                 .iter()
-                .any(|row| row.edits.busy() || row.trim_edits.busy())
+                .any(|row| row.edits.busy() || row.trim_edits.busy() || row.monitor_edits.busy())
     }
 
     /// Show `trim` on the input strip `index` at once and send it to the

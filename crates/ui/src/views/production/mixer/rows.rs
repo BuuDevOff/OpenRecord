@@ -1,6 +1,7 @@
 //! The mixer's strips, one per input, bus and track of the routing
 //! (TASK.md 6.5, ADR-0074), and what each one keeps between frames. An
-//! input's strip also has its trim (ADR-0110).
+//! input's strip also has its trim (ADR-0110) and its monitoring mode
+//! (ADR-0154).
 //!
 //! A strip's texts are built when the routing is read or the strip
 //! changes, never while drawing: the meters redraw the mixer many times a
@@ -13,11 +14,12 @@ use gpui::{App, Bounds, FocusHandle, Hsla, Pixels, SharedString};
 use openrecord_application::ports::audio_engine::{MeterTarget, SourceKey};
 use openrecord_application::services::audio_routing::EditGesture;
 use openrecord_domain::audio_routing::{
-    BusKind, ChannelLayout, NodeRef, Rgb, RoutingDocument, Strip,
+    BusKind, ChannelLayout, MonitorMode, NodeRef, Rgb, RoutingDocument, Strip,
 };
 
 use super::fader;
 use super::meter::{MeterView, StripMeter};
+use super::monitor;
 use super::pan;
 
 /// The Tab stops of one strip, in Tab order.
@@ -37,6 +39,9 @@ pub(super) struct StripFocus {
     pub(super) trim: FocusHandle,
     /// The pan control, drawn on stereo strips only.
     pub(super) pan: FocusHandle,
+    /// The button that opens the monitoring menu, drawn on input strips
+    /// only.
+    pub(super) monitor: FocusHandle,
 }
 
 impl StripFocus {
@@ -50,6 +55,7 @@ impl StripFocus {
             effects: stop(),
             trim: stop(),
             pan: stop(),
+            monitor: stop(),
         }
     }
 }
@@ -80,10 +86,13 @@ pub(super) struct StripTexts {
     pub(super) trim: SharedString,
     /// What a screen reader says of the trim control.
     pub(super) trim_name: SharedString,
+    /// What a screen reader says of the monitoring button, its mode
+    /// included; empty on a strip without one.
+    pub(super) monitor: SharedString,
 }
 
 impl StripTexts {
-    fn new(name: &str, strip: Strip, trim: Option<f32>) -> Self {
+    fn new(name: &str, strip: Strip, trim: Option<f32>, monitor: Option<MonitorMode>) -> Self {
         Self {
             gain: fader::label(strip.gain),
             fader: format!("Fader of {name}").into(),
@@ -96,6 +105,7 @@ impl StripTexts {
             pan_name: format!("Pan of {name}").into(),
             trim: trim.map_or_else(SharedString::default, fader::label),
             trim_name: format!("Trim of {name}").into(),
+            monitor: monitor.map_or_else(SharedString::default, |mode| monitor::spoken(name, mode)),
         }
     }
 }
@@ -155,6 +165,15 @@ pub(super) struct StripRow {
     pub(super) edits: EditQueue,
     /// The trim edits on their way to the routing.
     pub(super) trim_edits: EditQueue<f32>,
+    /// How an input is monitored as shown, the same way; `None` on a
+    /// strip that is not an input.
+    pub(super) monitor: Option<MonitorMode>,
+    /// The monitoring edits on their way to the routing.
+    pub(super) monitor_edits: EditQueue<MonitorMode>,
+    /// Where the monitoring button was laid out in the last frame: a
+    /// press on it is left to its own click, not taken as a press out of
+    /// its menu.
+    pub(super) monitor_button: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The gesture the fader's last edits belong to: a drag, or a key
     /// held down.
     pub(super) gesture: Option<EditGesture>,
@@ -180,6 +199,18 @@ impl StripRow {
         self.strip = strip;
     }
 
+    /// Show `mode` on an input's strip, and rebuild what a screen reader
+    /// says of it. A strip that is not an input keeps none.
+    pub(super) fn show_monitor(&mut self, mode: MonitorMode) {
+        let Some(shown) = self.monitor.as_mut() else {
+            return;
+        };
+        if *shown != mode {
+            *shown = mode;
+            self.texts.monitor = monitor::spoken(&self.name, mode);
+        }
+    }
+
     /// Show `trim` on an input's strip, and rebuild its readout. A strip
     /// that is not an input keeps none.
     pub(super) fn show_trim(&mut self, trim: f32) {
@@ -202,6 +233,7 @@ struct Spec {
     color: Option<Rgb>,
     strip: Strip,
     trim: Option<f32>,
+    monitor: Option<MonitorMode>,
     stereo: bool,
 }
 
@@ -229,6 +261,7 @@ fn specs(document: &RoutingDocument) -> Vec<Spec> {
         color: None,
         strip: input.strip,
         trim: Some(input.trim),
+        monitor: Some(input.monitor),
         // Inputs are mixed in stereo (ADR-0021).
         stereo: true,
     });
@@ -244,6 +277,7 @@ fn specs(document: &RoutingDocument) -> Vec<Spec> {
         color: Some(bus.color),
         strip: bus.strip,
         trim: None,
+        monitor: None,
         stereo: bus.layout == ChannelLayout::Stereo,
     });
     let tracks = document.tracks.iter().map(|track| Spec {
@@ -254,6 +288,7 @@ fn specs(document: &RoutingDocument) -> Vec<Spec> {
         color: Some(track.color),
         strip: track.strip,
         trim: None,
+        monitor: None,
         stereo: track.layout == ChannelLayout::Stereo,
     });
     inputs.chain(buses).chain(tracks).collect()
@@ -280,7 +315,7 @@ pub(super) fn rebuild(
             match kept {
                 Some(mut row) => {
                     if row.name != name {
-                        row.texts = StripTexts::new(&name, row.strip, row.trim);
+                        row.texts = StripTexts::new(&name, row.strip, row.trim, row.monitor);
                         row.name = name;
                     }
                     if !row.edits.busy() {
@@ -289,6 +324,11 @@ pub(super) fn rebuild(
                     if let Some(trim) = spec.trim {
                         if !row.trim_edits.busy() {
                             row.show_trim(trim);
+                        }
+                    }
+                    if let Some(mode) = spec.monitor {
+                        if !row.monitor_edits.busy() {
+                            row.show_monitor(mode);
                         }
                     }
                     row.target = spec.target;
@@ -300,7 +340,7 @@ pub(super) fn rebuild(
                 None => StripRow {
                     node: spec.node,
                     target: spec.target,
-                    texts: StripTexts::new(&name, spec.strip, spec.trim),
+                    texts: StripTexts::new(&name, spec.strip, spec.trim, spec.monitor),
                     name,
                     role: spec.role,
                     color: spec.color.map(swatch),
@@ -312,6 +352,9 @@ pub(super) fn rebuild(
                     focus: StripFocus::new(cx),
                     edits: EditQueue::default(),
                     trim_edits: EditQueue::default(),
+                    monitor: spec.monitor,
+                    monitor_edits: EditQueue::default(),
+                    monitor_button: Rc::new(Cell::new(None)),
                     gesture: None,
                     travel: Rc::new(Cell::new(None)),
                     pan_travel: Rc::new(Cell::new(None)),
@@ -344,5 +387,8 @@ mod tests {
         let trims: Vec<Option<f32>> = specs.iter().map(|spec| spec.trim).collect();
         assert_eq!(trims[0], Some(1.0));
         assert!(trims[1..].iter().all(Option::is_none), "{trims:?}");
+        // Only the input is monitored, and it starts off.
+        assert_eq!(specs[0].monitor, Some(MonitorMode::Off));
+        assert!(specs[1..].iter().all(|spec| spec.monitor.is_none()));
     }
 }
