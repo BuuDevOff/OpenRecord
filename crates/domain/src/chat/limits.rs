@@ -23,6 +23,10 @@ pub const MAX_BADGES: usize = 8;
 /// longer reference is dropped, not cut: half a reference is useless.
 pub const MAX_IMAGE_REF_BYTES: usize = 2048;
 
+/// Most bytes of a provider's message or user identifier. A longer one
+/// is dropped, not cut: half an identifier would match nothing.
+pub const MAX_PROVIDER_ID_BYTES: usize = 128;
+
 /// Most characters of an outgoing message.
 pub const MAX_OUTGOING_CHARS: usize = 500;
 

@@ -3,7 +3,8 @@
 use std::fmt;
 
 use super::limits::{
-    MAX_AUTHOR_CHARS, MAX_BADGES, MAX_IMAGE_REF_BYTES, MAX_MESSAGE_CHARS, MAX_SEGMENTS,
+    MAX_AUTHOR_CHARS, MAX_BADGES, MAX_IMAGE_REF_BYTES, MAX_MESSAGE_CHARS, MAX_PROVIDER_ID_BYTES,
+    MAX_SEGMENTS,
 };
 use crate::platform::PlatformId;
 
@@ -80,6 +81,35 @@ impl fmt::Debug for ImageRef {
     }
 }
 
+/// An identifier a provider gives to a message or a user, such as
+/// Twitch's `id` and `user-id` tags. Opaque data, compared byte for byte;
+/// used to apply the provider's deletions to the history.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ProviderId(String);
+
+impl ProviderId {
+    /// The identifier `value`, or `None` if it is empty or longer than
+    /// [`MAX_PROVIDER_ID_BYTES`].
+    #[must_use]
+    pub fn new(value: impl Into<String>) -> Option<Self> {
+        let value = value.into();
+        (!value.is_empty() && value.len() <= MAX_PROVIDER_ID_BYTES).then_some(Self(value))
+    }
+
+    /// The identifier as received.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for ProviderId {
+    // A user identifier is personal data: show its size only.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ProviderId({} bytes)", self.0.len())
+    }
+}
+
 /// A role a provider shows next to an author's name. Providers' own
 /// badges are mapped onto these; the rest are not kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -100,6 +130,7 @@ pub enum AuthorBadge {
 #[derive(Clone, PartialEq, Eq)]
 pub struct ChatAuthor {
     display_name: String,
+    id: Option<ProviderId>,
     color: Option<u32>,
     avatar: Option<ImageRef>,
     badges: Vec<AuthorBadge>,
@@ -114,10 +145,19 @@ impl ChatAuthor {
         cut_to_chars(&mut display_name, MAX_AUTHOR_CHARS);
         Self {
             display_name,
+            id: None,
             color: None,
             avatar: None,
             badges: Vec::new(),
         }
+    }
+
+    /// The provider's identifier of the author, used to apply a
+    /// provider's "remove this user's messages" (a timeout or a ban).
+    #[must_use]
+    pub fn with_id(mut self, id: ProviderId) -> Self {
+        self.id = Some(id);
+        self
     }
 
     /// The name colour the provider chose, 0xRRGGBB. Bits above the 24
@@ -155,6 +195,12 @@ impl ChatAuthor {
     #[must_use]
     pub fn display_name(&self) -> &str {
         &self.display_name
+    }
+
+    /// The provider's identifier of the author.
+    #[must_use]
+    pub fn id(&self) -> Option<&ProviderId> {
+        self.id.as_ref()
     }
 
     /// The name colour, 0xRRGGBB.
@@ -241,10 +287,12 @@ impl fmt::Debug for Segment {
 #[derive(Clone, PartialEq, Eq)]
 pub struct ChatMessage {
     platform: PlatformId,
+    provider_id: Option<ProviderId>,
     sent_at: UnixMillis,
     author: ChatAuthor,
     segments: Vec<Segment>,
     truncated: bool,
+    deleted: bool,
 }
 
 impl ChatMessage {
@@ -284,11 +332,46 @@ impl ChatMessage {
         }
         Self {
             platform,
+            provider_id: None,
             sent_at,
             author,
             segments: kept,
             truncated,
+            deleted: false,
         }
+    }
+
+    /// The provider's identifier of the message, used to apply the
+    /// provider's deletion of this one message.
+    #[must_use]
+    pub fn with_provider_id(mut self, id: ProviderId) -> Self {
+        self.provider_id = Some(id);
+        self
+    }
+
+    /// The provider's identifier of the message.
+    #[must_use]
+    pub fn provider_id(&self) -> Option<&ProviderId> {
+        self.provider_id.as_ref()
+    }
+
+    /// Whether the provider deleted the message (a moderator removed it,
+    /// or its author was timed out or banned). A deleted message keeps its
+    /// platform, time and author but has no content left.
+    #[must_use]
+    pub fn is_deleted(&self) -> bool {
+        self.deleted
+    }
+
+    /// Mark the message deleted and drop its content. Returns whether it
+    /// was not deleted before.
+    pub(crate) fn delete(&mut self) -> bool {
+        if self.deleted {
+            return false;
+        }
+        self.deleted = true;
+        self.segments = Vec::new();
+        true
     }
 
     /// The platform the message came from: its badge.
@@ -332,10 +415,12 @@ impl fmt::Debug for ChatMessage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ChatMessage")
             .field("platform", &self.platform)
+            .field("provider_id", &self.provider_id)
             .field("sent_at", &self.sent_at)
             .field("author", &self.author)
             .field("segments", &self.segments)
             .field("truncated", &self.truncated)
+            .field("deleted", &self.deleted)
             .finish()
     }
 }
@@ -523,13 +608,42 @@ mod tests {
     }
 
     #[test]
+    fn provider_ids_are_kept_and_capped() {
+        assert!(ProviderId::new("").is_none());
+        assert!(ProviderId::new("a".repeat(MAX_PROVIDER_ID_BYTES + 1)).is_none());
+        let id = ProviderId::new("885196de-cb67-427a-baa8-82f9b0fcd05f").expect("valid");
+        let user = ProviderId::new("1337").expect("valid");
+        let message = ChatMessage::new(
+            twitch(),
+            UnixMillis::from_millis(0),
+            ChatAuthor::new("nova").with_id(user.clone()),
+            [text("hi")],
+        )
+        .with_provider_id(id.clone());
+        assert_eq!(message.provider_id(), Some(&id));
+        assert_eq!(message.author().id(), Some(&user));
+    }
+
+    #[test]
+    fn deleting_drops_the_content_once() {
+        let mut message = message(vec![text("rude words")]);
+        assert!(!message.is_deleted());
+        assert!(message.delete());
+        assert!(message.is_deleted());
+        assert_eq!(message.segments(), []);
+        assert_eq!(message.plain_text(), "");
+        assert_eq!(message.author().display_name(), "nova");
+        assert!(!message.delete());
+    }
+
+    #[test]
     fn debug_output_shows_no_content() {
         let message = ChatMessage::new(
             twitch(),
             UnixMillis::from_millis(0),
-            ChatAuthor::new("secret-name").with_avatar(
-                ImageRef::new("https://example.invalid/secret-avatar").expect("valid"),
-            ),
+            ChatAuthor::new("secret-name")
+                .with_avatar(ImageRef::new("https://example.invalid/secret-avatar").expect("valid"))
+                .with_id(ProviderId::new("secret-user").expect("valid")),
             vec![
                 text("secret-text"),
                 Segment::Emote {
@@ -537,7 +651,8 @@ mod tests {
                     image: None,
                 },
             ],
-        );
+        )
+        .with_provider_id(ProviderId::new("secret-id").expect("valid"));
         let debug = format!("{message:?}");
         assert!(!debug.contains("secret"), "{debug}");
         assert!(debug.contains("twitch"));

@@ -5,7 +5,8 @@ use std::num::NonZeroUsize;
 
 use super::filter::ChatFilter;
 use super::limits::MAX_HISTORY_CAPACITY;
-use super::message::{ChatMessage, ChatMessageId};
+use super::message::{ChatMessage, ChatMessageId, ProviderId};
+use crate::platform::PlatformId;
 
 /// A message in a history, with the identifier the history gave it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,13 +133,45 @@ impl ChatHistory {
     pub fn clear(&mut self) {
         self.entries.clear();
     }
+
+    /// Apply a provider's deletion of one message: the message from
+    /// `platform` with the provider identifier `id` loses its content and
+    /// is marked deleted. Returns how many messages were newly deleted.
+    pub fn delete_message(&mut self, platform: &PlatformId, id: &ProviderId) -> usize {
+        self.delete_where(|message| {
+            message.platform() == platform && message.provider_id() == Some(id)
+        })
+    }
+
+    /// Apply a provider's removal of a user's messages (a timeout or a
+    /// ban): every message from `platform` whose author has the provider
+    /// identifier `author` is deleted. Returns how many were newly
+    /// deleted.
+    pub fn delete_by_author(&mut self, platform: &PlatformId, author: &ProviderId) -> usize {
+        self.delete_where(|message| {
+            message.platform() == platform && message.author().id() == Some(author)
+        })
+    }
+
+    /// Apply a provider's clearing of its whole chat: every message from
+    /// `platform` is deleted. Returns how many were newly deleted.
+    pub fn delete_platform(&mut self, platform: &PlatformId) -> usize {
+        self.delete_where(|message| message.platform() == platform)
+    }
+
+    fn delete_where(&mut self, matches: impl Fn(&ChatMessage) -> bool) -> usize {
+        self.entries
+            .iter_mut()
+            .filter(|entry| matches(&entry.message))
+            .map(|entry| usize::from(entry.message.delete()))
+            .sum()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::chat::{ChatAuthor, Segment, UnixMillis};
-    use crate::platform::PlatformId;
 
     fn capacity(value: usize) -> NonZeroUsize {
         NonZeroUsize::new(value).expect("non-zero")
@@ -250,5 +283,88 @@ mod tests {
             .collect();
         assert_eq!(newest, ["c", "d"]);
         assert_eq!(history.newest(&ChatFilter::default(), 0).len(), 0);
+    }
+
+    fn id(value: &str) -> ProviderId {
+        ProviderId::new(value).expect("valid identifier")
+    }
+
+    fn by(platform: &str, user: &str, message_id: &str, body: &str) -> ChatMessage {
+        ChatMessage::new(
+            PlatformId::new(platform),
+            UnixMillis::from_millis(0),
+            ChatAuthor::new(user).with_id(id(user)),
+            [Segment::Text(body.to_owned())],
+        )
+        .with_provider_id(id(message_id))
+    }
+
+    fn deleted(history: &ChatHistory) -> Vec<bool> {
+        history.iter().map(|e| e.message().is_deleted()).collect()
+    }
+
+    #[test]
+    fn a_deleted_message_stays_in_place_without_content() {
+        let mut history = ChatHistory::new(capacity(10));
+        history.push(by("twitch", "u1", "m1", "a"));
+        history.push(by("twitch", "u1", "m2", "b"));
+        let twitch = PlatformId::new("twitch");
+        assert_eq!(history.delete_message(&twitch, &id("m1")), 1);
+        assert_eq!(deleted(&history), [true, false]);
+        assert_eq!(bodies(&history), ["", "b"]);
+        assert_eq!(history.len(), 2);
+        // Deleting again changes nothing.
+        assert_eq!(history.delete_message(&twitch, &id("m1")), 0);
+    }
+
+    #[test]
+    fn a_deletion_applies_to_its_own_platform_only() {
+        let mut history = ChatHistory::new(capacity(10));
+        history.push(by("twitch", "u1", "same", "a"));
+        history.push(by("kick", "u1", "same", "b"));
+        assert_eq!(
+            history.delete_message(&PlatformId::new("twitch"), &id("same")),
+            1
+        );
+        assert_eq!(deleted(&history), [true, false]);
+        assert_eq!(
+            history.delete_by_author(&PlatformId::new("youtube"), &id("u1")),
+            0
+        );
+    }
+
+    #[test]
+    fn deleting_an_unknown_message_changes_nothing() {
+        let mut history = ChatHistory::new(capacity(10));
+        history.push(by("twitch", "u1", "m1", "a"));
+        history.push(message("twitch", "no identifiers"));
+        let twitch = PlatformId::new("twitch");
+        assert_eq!(history.delete_message(&twitch, &id("m9")), 0);
+        assert_eq!(history.delete_by_author(&twitch, &id("u9")), 0);
+        assert_eq!(deleted(&history), [false, false]);
+    }
+
+    #[test]
+    fn a_timeout_deletes_every_message_of_that_user() {
+        let mut history = ChatHistory::new(capacity(10));
+        history.push(by("twitch", "u1", "m1", "a"));
+        history.push(by("twitch", "u2", "m2", "b"));
+        history.push(by("twitch", "u1", "m3", "c"));
+        assert_eq!(
+            history.delete_by_author(&PlatformId::new("twitch"), &id("u1")),
+            2
+        );
+        assert_eq!(deleted(&history), [true, false, true]);
+    }
+
+    #[test]
+    fn clearing_a_platform_leaves_the_others() {
+        let mut history = ChatHistory::new(capacity(10));
+        history.push(by("twitch", "u1", "m1", "a"));
+        history.push(by("youtube", "u2", "m2", "b"));
+        history.push(message("twitch", "c"));
+        assert_eq!(history.delete_platform(&PlatformId::new("twitch")), 2);
+        assert_eq!(deleted(&history), [true, false, true]);
+        assert_eq!(bodies(&history), ["", "b", ""]);
     }
 }
