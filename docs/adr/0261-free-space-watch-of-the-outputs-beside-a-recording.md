@@ -83,9 +83,9 @@ which stops the recording, the opposite of what the headroom promises.
   (`ReplaySaver::with_space_watch`), the library's remux
   (`RemuxService::with_space_watch`), the stem export
   (`StemExportService::with_space_watch`) and the automatic remux after
-  each recording (`recording::with_auto_remux`, which until now left no
-  headroom; it now keeps the stop level free as the library's remux
-  does). Building it reads nothing.
+  each recording (`recording::with_auto_remux`, which until now kept
+  the default 1 GiB free whatever stop level the settings held; it now
+  keeps the saved stop level free as the library's remux does). Building it reads nothing.
 - **The user is told of the Record control's low-space stop outside the
   status line too.** The composition root hands the views a
   `NotificationInbox` and gives the Record control's space watch a hook
@@ -117,6 +117,13 @@ which stops the recording, the opposite of what the headroom promises.
   (tested in `openrecord-storage`, `stale_reserves_go_and_everything_else_stays`).
 - A remux stopped for space leaves the recording and no copy; the user
   converts it again after freeing space.
+- Every replay save, remux and stem export now starts with
+  `clear_stale` in the recordings folder, as a recording does. The short
+  window ADR-0084 names between a reserve's `create_new` and its lock can
+  therefore be met inside one process, when a Record start and an output
+  start race: the reserve just made could be removed, and its holder's
+  release then finds it gone and succeeds, so the cost is a recording or
+  a save that runs without its reserve.
 
 ## Verification
 
@@ -152,6 +159,11 @@ Not verified: a real disk filling up under any of these outputs, and
 whether deleting the reserve frees its blocks at once there (ADR-0084,
 `TASK.md` 8.8); the automatic remux under its watch (its service is
 the one tested above, built by `with_auto_remux` with no test of its
-own); the notification on screen or as a Windows toast (the hook is
-shown to be called; `NotificationInbox` and its toasts are ADR-0247's
-tests).
+own); the notification on screen or as a Windows toast (the test calls
+a counting hook through `watch_space`, not the app's
+`low_space_notice`; `NotificationInbox` and its toasts are ADR-0247's
+tests); the real `FileRemuxer` and stem exporter cancelled while they
+write (fakes were cancelled mid-write, the real exporter before it
+wrote); and a later split part on a full volume through the launcher of
+a pipeline of its own (rav1e), whose test volume wraps the first file
+only, though its parts go through the same valve.
