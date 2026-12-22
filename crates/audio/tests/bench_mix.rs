@@ -125,6 +125,7 @@ fn sources() -> Vec<SourcePlan> {
             mode: StreamMode::Loopback,
             gain: 1.0,
             muted: false,
+            sync_offset: Duration::ZERO,
         })
         .collect()
 }

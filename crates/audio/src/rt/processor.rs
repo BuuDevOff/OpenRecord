@@ -446,6 +446,11 @@ impl Processor {
                         source.set_gain(gain);
                     }
                 }
+                Command::SetSyncOffset { slot, offset } => {
+                    if let Some(Some(source)) = self.sources.get_mut(slot) {
+                        source.set_sync_offset(offset);
+                    }
+                }
                 Command::SetTap { slot, tap } => {
                     let node = self.graph.as_ref().and_then(|g| g.tap_node(tap.tap()));
                     let entry = TapSlot { writer: tap, node };

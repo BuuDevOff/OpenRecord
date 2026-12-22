@@ -397,9 +397,15 @@ impl ControlCore {
         for (key, source) in wanted {
             let gain = effective_gain(&source);
             if let Some(entry) = self.sources.get_mut(&key) {
-                if effective_gain(&entry.plan).to_bits() != gain.to_bits() {
-                    let slot = entry.slot;
+                let slot = entry.slot;
+                let gain_changed = effective_gain(&entry.plan).to_bits() != gain.to_bits();
+                let offset_changed = entry.plan.sync_offset != source.sync_offset;
+                if gain_changed {
                     self.send(Command::SetGain { slot, gain });
+                }
+                if offset_changed {
+                    let offset = source.sync_offset;
+                    self.send(Command::SetSyncOffset { slot, offset });
                 }
                 let entry = self.sources.get_mut(&key).expect("present");
                 entry.plan = source.clone();
@@ -581,6 +587,8 @@ impl ControlCore {
             Arc::clone(&end),
         )
         .map_err(AudioDeviceError::UnsupportedFormat)?;
+        let mut runtime = runtime;
+        runtime.set_sync_offset(entry.plan.sync_offset);
         if runtime.has_nonstandard_layout() {
             warn!(
                 source = key.0,

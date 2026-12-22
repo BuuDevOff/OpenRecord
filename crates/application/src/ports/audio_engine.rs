@@ -68,6 +68,14 @@ pub struct SourcePlan {
     pub gain: f32,
     /// Whether the trim silences the source (pre-fader sends included).
     pub muted: bool,
+    /// How much later than its capture time the source's audio is mixed
+    /// (ADR-0155), in `0..=MixPlan::MAX_SYNC_OFFSET`: a block at media
+    /// time `t` carries what the device captured at `t - sync_offset`. It
+    /// lines a source up with video that reaches the canvas late (a
+    /// capture card, a network camera). Zero for every plan that does not
+    /// set it; an engine changes it between two blocks and realigns the
+    /// source at once.
+    pub sync_offset: Duration,
 }
 
 /// The effect chain of one node of a plan (ADR-0071). It runs on the
@@ -108,6 +116,9 @@ impl MixPlan {
     /// Highest gain a source may have (+24 dB).
     pub const MAX_GAIN: f32 = MAX_GAIN;
 
+    /// Longest [`SourcePlan::sync_offset`] (ADR-0155).
+    pub const MAX_SYNC_OFFSET: Duration = Duration::from_millis(1_000);
+
     /// The default plan: desktop audio from the default render endpoint,
     /// in loopback. It opens no microphone.
     #[must_use]
@@ -120,6 +131,7 @@ impl MixPlan {
                 mode: StreamMode::Loopback,
                 gain: 1.0,
                 muted: false,
+                sync_offset: Duration::ZERO,
             }],
             graph: None,
             effects: None,
@@ -136,8 +148,9 @@ impl MixPlan {
     }
 
     /// Check the plan before it reaches the engine: unique keys, at most
-    /// [`Self::MAX_SOURCES`], finite gains in `0..=MAX_GAIN`, an endpoint
-    /// flow that matches the mode, a valid graph
+    /// [`Self::MAX_SOURCES`], finite gains in `0..=MAX_GAIN`, sync offsets
+    /// up to [`Self::MAX_SYNC_OFFSET`], an endpoint flow that matches the
+    /// mode, a valid graph
     /// ([`GraphPlan::validate`]), and effect chains on nodes of that
     /// graph, at most one per node and [`MAX_EFFECT_CHAINS`] in all, with
     /// every value in range.
@@ -199,6 +212,14 @@ impl MixPlan {
                     source.key.0,
                     source.gain,
                     Self::MAX_GAIN
+                )));
+            }
+            if source.sync_offset > Self::MAX_SYNC_OFFSET {
+                return Err(AudioEngineError::InvalidPlan(format!(
+                    "source {} sync offset {:?} is beyond {:?}",
+                    source.key.0,
+                    source.sync_offset,
+                    Self::MAX_SYNC_OFFSET
                 )));
             }
             let flow = match &source.endpoint {
@@ -1011,6 +1032,12 @@ mod tests {
         plan.sources[0].gain = f32::NAN;
         assert!(plan.validate().is_err());
         plan.sources[0].gain = 100.0;
+        assert!(plan.validate().is_err());
+
+        let mut plan = MixPlan::desktop_audio();
+        plan.sources[0].sync_offset = MixPlan::MAX_SYNC_OFFSET;
+        assert!(plan.validate().is_ok());
+        plan.sources[0].sync_offset = MixPlan::MAX_SYNC_OFFSET + Duration::from_nanos(1);
         assert!(plan.validate().is_err());
 
         let mut plan = MixPlan::desktop_audio();

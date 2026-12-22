@@ -102,6 +102,7 @@ fn source_of(input: &openrecord_domain::audio_routing::Input) -> Option<SourcePl
         mode,
         gain: input.trim,
         muted: false,
+        sync_offset: std::time::Duration::ZERO,
     })
 }
 

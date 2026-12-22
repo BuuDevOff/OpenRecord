@@ -223,6 +223,7 @@ fn source(key: u64, label: &str, endpoint: EndpointSelector, mode: StreamMode) -
         mode,
         gain: 1.0,
         muted: false,
+        sync_offset: Duration::ZERO,
     }
 }
 

@@ -50,6 +50,14 @@ pub enum Command {
         /// Linear gain.
         gain: f32,
     },
+    /// Mix a source `offset` later than it was captured (ADR-0155); it
+    /// realigns on its next block.
+    SetSyncOffset {
+        /// Source slot.
+        slot: usize,
+        /// The offset, in `0..=MixPlan::MAX_SYNC_OFFSET`.
+        offset: std::time::Duration,
+    },
     /// Install a tap in a slot.
     SetTap {
         /// Tap slot.

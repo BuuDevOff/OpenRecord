@@ -25,6 +25,17 @@
 //! extrapolated from the anchor at the prior rate; when the fit goes away
 //! (its window restarted), from the last reference, so it never jumps.
 //!
+//! # Sync offset (ADR-0155)
+//!
+//! A source may be mixed later than it was captured: with an offset `D`,
+//! the block at `pts` is anchored and steered on the device position
+//! captured at `pts - D` instead of `pts`. Nothing else changes, so drift
+//! correction holds the delayed source on the media clock as it holds any
+//! other. The ring is sized for the longest offset when the stream opens,
+//! so a change never allocates; it realigns the source at the next block
+//! (older audio skipped, or silence in front of it), without counting a
+//! resync.
+//!
 //! # Running dry
 //!
 //! When too few frames are buffered for a block, the source outputs
@@ -39,9 +50,10 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 
 use openrecord_application::ports::audio::{PacketFlags, StreamFormat, StreamMode};
-use openrecord_application::ports::audio_engine::SourceKey;
+use openrecord_application::ports::audio_engine::{MixPlan, SourceKey};
 
 use crate::config::{samples_to_ns, AudioEngineConfig, BLOCK_FRAMES, MIX_CHANNELS, SAMPLE_RATE};
 use crate::dsp::channel_map::ChannelMap;
@@ -58,6 +70,12 @@ const MAX_GAP_DIVISOR: u64 = 10;
 /// Duration of one block, in seconds.
 #[allow(clippy::cast_precision_loss)]
 const BLOCK_SECONDS: f64 = BLOCK_FRAMES as f64 / SAMPLE_RATE as f64;
+
+/// Device frames in [`MixPlan::MAX_SYNC_OFFSET`] at `rate`, rounded up.
+fn offset_frames(rate: u32) -> usize {
+    let nanos = MixPlan::MAX_SYNC_OFFSET.as_nanos() * u128::from(rate);
+    usize::try_from(nanos.div_ceil(1_000_000_000)).unwrap_or(usize::MAX)
+}
 
 /// What [`SourceRuntime::render`] produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,6 +196,9 @@ pub struct SourceRuntime {
     target_gain: f32,
     max_gap_frames: u64,
     max_lead_frames: u64,
+    /// How much later than its capture time the source is mixed, in
+    /// nanoseconds (ADR-0155).
+    sync_offset_ns: i64,
     /// Whether the read rate is steered onto the media clock.
     correcting: bool,
     estimator: DriftEstimator,
@@ -231,8 +252,10 @@ impl SourceRuntime {
         )?;
         let correcting = config.drift_correction && !resampler.is_passthrough();
         let rate = format.sample_rate as usize;
-        // At least one second, and four device buffers.
-        let ring_frames = rate.max(4 * format.buffer_frames as usize);
+        // At least one second, and four device buffers, plus the longest
+        // sync offset, which the ring holds back on top.
+        let held = offset_frames(format.sample_rate);
+        let ring_frames = rate.max(4 * format.buffer_frames as usize) + held;
         let mark_capacity = ring_frames / 32 + 16;
         let (sink, reader) = ring_pair(
             in_channels,
@@ -266,7 +289,9 @@ impl SourceRuntime {
             gain,
             target_gain: gain,
             max_gap_frames: u64::from(format.sample_rate) / MAX_GAP_DIVISOR,
-            max_lead_frames: u64::from(format.sample_rate),
+            max_lead_frames: u64::from(format.sample_rate)
+                + u64::try_from(held).unwrap_or(u64::MAX),
+            sync_offset_ns: 0,
             correcting,
             estimator: DriftEstimator::new(format.sample_rate),
             controller: PhaseController::new(ControllerConfig::default()),
@@ -308,6 +333,28 @@ impl SourceRuntime {
         self.target_gain = gain;
     }
 
+    /// Mix the source `offset` later than it was captured (ADR-0155),
+    /// clamped to [`MixPlan::MAX_SYNC_OFFSET`]. A change realigns the
+    /// source on its next block: no resync is counted, and the
+    /// controller does not slew towards the new position.
+    pub fn set_sync_offset(&mut self, offset: Duration) {
+        let offset = offset.min(MixPlan::MAX_SYNC_OFFSET);
+        // At most one second: fits in i64.
+        let offset_ns = i64::try_from(offset.as_nanos()).unwrap_or(0);
+        if offset_ns != self.sync_offset_ns {
+            self.sync_offset_ns = offset_ns;
+            if self.state != State::Waiting {
+                self.unanchor(Resume::Counted);
+            }
+        }
+    }
+
+    /// The sync offset, in nanoseconds.
+    #[must_use]
+    pub fn sync_offset_ns(&self) -> i64 {
+        self.sync_offset_ns
+    }
+
     /// Forget the position on the timeline, after the mixer jumped ahead;
     /// counted as a resync. The source re-anchors on its next block.
     pub fn reset_timeline(&mut self) {
@@ -320,7 +367,8 @@ impl SourceRuntime {
     /// Render the block whose first sample is `block_pts` (48 kHz grid).
     pub fn render(&mut self, block_pts: i64) -> Rendered {
         self.drain_marks();
-        let block_ns = samples_to_ns(block_pts);
+        // The capture time this block shows (ADR-0155).
+        let block_ns = samples_to_ns(block_pts) - self.sync_offset_ns;
         if self.state == State::Waiting {
             if !self.anchor(block_ns) {
                 self.silence(true);
@@ -1013,5 +1061,119 @@ mod tests {
         // Still measured, never applied.
         assert!((sync.drift_ppm.unwrap() - 500.0).abs() < 0.5);
         assert_eq!(sync.correction_ppm, 0.0);
+    }
+
+    /// Push 10 ms packets of mono frames valued at their position, the
+    /// frame at position `p` captured at `1 s + p / 48 kHz`, from `from`
+    /// to `to` (exclusive).
+    fn push_timeline(rig: &mut Rig, from: u64, to: u64) {
+        let mut position = from;
+        while position < to {
+            push(
+                rig,
+                position,
+                480,
+                1_000_000_000 + ns(position),
+                PacketFlags::NONE,
+            );
+            position += 480;
+        }
+    }
+
+    #[test]
+    fn a_sync_offset_shows_the_frame_captured_that_much_earlier() {
+        let mut rig = rig(StreamMode::Capture, 48_000);
+        // 3 ms: exactly 144 samples at 48 kHz.
+        rig.runtime.set_sync_offset(Duration::from_millis(3));
+        assert_eq!(rig.runtime.sync_offset_ns(), 3_000_000);
+        push_timeline(&mut rig, 0, 4_800);
+        let first = ns_to_samples_floor(1_000_000_000);
+        // The block 1000 samples after the device's first frame shows the
+        // frame captured 144 samples before that block.
+        assert_eq!(rig.runtime.render(first + 1_000), Rendered::Audio);
+        let out = &rig.runtime.output()[0];
+        assert_eq!(out[0], 856.0);
+        assert_eq!(out[479], 1_335.0);
+        // And it keeps reading in device order.
+        assert_eq!(rig.runtime.render(first + 1_480), Rendered::Audio);
+        assert_eq!(rig.runtime.output()[0][0], 1_336.0);
+        assert_eq!(read(&rig.counters.resyncs), 0);
+    }
+
+    #[test]
+    fn an_offset_that_starts_before_the_first_frame_leads_with_silence() {
+        let mut rig = rig(StreamMode::Capture, 48_000);
+        rig.runtime.set_sync_offset(Duration::from_millis(10));
+        push_timeline(&mut rig, 0, 1_920);
+        let first = ns_to_samples_floor(1_000_000_000);
+        // The block at the first frame's capture time shows 480 samples
+        // captured before the device started: silence.
+        assert_eq!(rig.runtime.render(first), Rendered::Audio);
+        assert!(rig.runtime.output()[0].iter().all(|s| *s == 0.0));
+        assert_eq!(rig.runtime.render(first + 480), Rendered::Audio);
+        assert_eq!(rig.runtime.output()[0][0], 0.0);
+        assert_eq!(rig.runtime.output()[0][479], 479.0);
+    }
+
+    #[test]
+    fn changing_the_offset_realigns_at_the_next_block_without_a_resync() {
+        let mut rig = rig(StreamMode::Capture, 48_000);
+        push_timeline(&mut rig, 0, 48_000);
+        let first = ns_to_samples_floor(1_000_000_000);
+        let mut pts = first + 4_800;
+        assert_eq!(rig.runtime.render(pts), Rendered::Audio);
+        assert_eq!(rig.runtime.output()[0][0], 4_800.0);
+        // Delay by 20 ms (960 samples): the next two blocks would show
+        // what was captured 960 samples before them, which has already
+        // played, so they are silent instead of repeating it.
+        rig.runtime.set_sync_offset(Duration::from_millis(20));
+        for _ in 0..2 {
+            pts += 480;
+            assert_eq!(rig.runtime.render(pts), Rendered::Audio);
+            assert!(rig.runtime.output()[0].iter().all(|s| *s == 0.0));
+        }
+        // Then the source continues where it stopped, 960 samples late.
+        pts += 480;
+        assert_eq!(rig.runtime.render(pts), Rendered::Audio);
+        assert_eq!(rig.runtime.output()[0][0], 5_280.0);
+        #[allow(clippy::cast_precision_loss)]
+        let expected = (pts - first - 960) as f32;
+        assert_eq!(rig.runtime.output()[0][0], expected);
+        assert_eq!(rig.runtime.output()[0][479], expected + 479.0);
+        // Back to no offset: 960 frames are skipped at once.
+        rig.runtime.set_sync_offset(Duration::ZERO);
+        pts += 480;
+        assert_eq!(rig.runtime.render(pts), Rendered::Audio);
+        #[allow(clippy::cast_precision_loss)]
+        let expected = (pts - first) as f32;
+        assert_eq!(rig.runtime.output()[0][0], expected);
+        assert_eq!(read(&rig.counters.resyncs), 0);
+        assert_eq!(read(&rig.counters.underrun_blocks), 0);
+    }
+
+    #[test]
+    fn an_offset_is_clamped_to_the_longest_allowed() {
+        let mut rig = rig(StreamMode::Capture, 48_000);
+        rig.runtime.set_sync_offset(Duration::from_secs(5));
+        assert_eq!(rig.runtime.sync_offset_ns(), 1_000_000_000);
+    }
+
+    #[test]
+    fn a_drifting_source_held_back_by_the_longest_offset_is_steered_without_overrun() {
+        let mut rig = rig_with(StreamMode::Capture, 48_000, &AudioEngineConfig::default());
+        rig.runtime.set_sync_offset(MixPlan::MAX_SYNC_OFFSET);
+        let mut device = Drifting {
+            ppm: 500.0,
+            position: 0,
+            time_shift_ns: 0,
+        };
+        let first = ns_to_samples_floor(1_000_000_000);
+        run_blocks(&mut rig, &mut device, first, 1_500);
+        let sync = rig.counters.sync.snapshot();
+        assert!((sync.drift_ppm.unwrap() - 500.0).abs() < 0.5, "{sync:?}");
+        assert!(sync.phase_error_us.abs() < 5.0, "{sync:?}");
+        assert_eq!(read(&rig.counters.overrun_frames), 0);
+        assert_eq!(read(&rig.counters.resyncs), 0);
+        assert_eq!(read(&rig.counters.underrun_blocks), 0);
     }
 }

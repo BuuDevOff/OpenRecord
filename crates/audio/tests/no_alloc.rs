@@ -441,6 +441,7 @@ fn ten_thousand_blocks_allocate_and_free_nothing_on_the_real_time_path() {
         mode: StreamMode::Loopback,
         gain: 1.0,
         muted: false,
+        sync_offset: Duration::ZERO,
     });
     engine.apply(plan.clone()).unwrap();
     let tap = engine

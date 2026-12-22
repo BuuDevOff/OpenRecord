@@ -180,6 +180,7 @@ impl Spec {
             },
             gain: 1.0,
             muted: false,
+            sync_offset: Duration::ZERO,
         }
     }
 }

@@ -46,6 +46,7 @@ pub fn source(key: u64, endpoint: &str) -> SourcePlan {
         mode: StreamMode::Loopback,
         gain: 1.0,
         muted: false,
+        sync_offset: Duration::ZERO,
     }
 }
 
