@@ -1046,7 +1046,12 @@ fn go_live_encodes_the_master_mix_alone_beside_a_recording_with_its_tracks() {
         parts.converter,
     ))
     .expect("the program starts with its sound");
-    std::thread::sleep(RECORD_FOR);
+    // Three seconds of pictures, however late a busy machine starts them.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while pipeline.pacing_metrics().frames_presented < 90 {
+        assert!(Instant::now() < deadline, "{:?}", pipeline.pacing_metrics());
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let report = pipeline.stop();
     let file = recorder.stop().expect("the recording stops");
     assert_eq!(

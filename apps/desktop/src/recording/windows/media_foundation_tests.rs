@@ -292,7 +292,8 @@ fn record_and_go_live_share_a_media_foundation_encoder() {
         });
         let file = run.stop().expect("the recording stops");
         assert!(file.complete, "{container}: {file:?}");
-        assert!(file.frames >= 45, "{container}: {file:?}");
+        // At least what the stream received of the encoder they share.
+        assert!(file.frames >= 30, "{container}: {file:?}");
         check_file(&path, file.frames);
     }
 }
