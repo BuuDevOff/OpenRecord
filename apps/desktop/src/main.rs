@@ -83,6 +83,7 @@ use openrecord_application::services::program_preview::{
     PreviewConfig, PreviewPorts, ProgramPreviewService,
 };
 use openrecord_application::services::recorder::RecorderService;
+use openrecord_application::services::recorder_space::SpaceValve;
 use openrecord_application::services::scene::{SaveState, SceneCollections, SceneService};
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
 use openrecord_application::services::updates::{checks_for_updates, UpdateCheck, UpdatePlatform};
@@ -172,12 +173,21 @@ fn main() {
         Arc::clone(&services.scenes.service),
         Arc::new(ImageFileLoader::new()),
     );
+    // One valve between the recordings' writes and the space watch: a
+    // write that finds the volume full gets the emergency reserve back
+    // and stops the recording (ADR-0084).
+    let valve = SpaceValve::new();
     let recorder = Arc::new(RecorderService::new(
         recovery::track(
             // Each finished recording is also copied to classic MP4 when
             // the preferences ask for it (ADR-0122).
             recording::with_auto_remux(
-                recording::launcher(Arc::clone(&media_clock), Arc::clone(&audio), &program),
+                recording::launcher(
+                    Arc::clone(&media_clock),
+                    Arc::clone(&audio),
+                    &program,
+                    valve.clone(),
+                ),
                 Arc::clone(&services.preferences),
             ),
             &outputs,
@@ -189,6 +199,7 @@ fn main() {
         recorder,
         Arc::clone(&recordings) as _,
         Arc::clone(&services.preferences),
+        valve,
     );
     services.recorder = Arc::clone(&recorder) as _;
     // The outputs beside a recording (TASK.md 8.7): the replay save, the

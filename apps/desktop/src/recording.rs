@@ -70,7 +70,7 @@ use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::program_output::{
     ProgramLauncher, ProgramPipeline, ProgramRate,
 };
-use openrecord_application::services::recorder_space::SpaceWatchedRecorder;
+use openrecord_application::services::recorder_space::{SpaceValve, SpaceWatchedRecorder};
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_application::services::remux::{AutoRemux, RemuxService};
 use openrecord_application::services::replay_buffer::ReplaySettings;
@@ -147,19 +147,25 @@ fn folder_service(
 /// The launcher of this system: on `program`'s pipeline when its encoder
 /// can switch its rate (ADR-0090), otherwise on a pipeline of its own,
 /// the picture stamped on `clock` with the audio of `sound`, whose engine
-/// runs on the same clock.
+/// runs on the same clock. The files and journals of the pipeline of its
+/// own write through `valve`, the one [`watch_space`] gives the recorder
+/// (ADR-0084).
 #[cfg(windows)]
 #[must_use]
 pub fn launcher(
     clock: Arc<dyn MediaClock>,
     sound: Arc<crate::sound::AppAudio>,
     program: &Program,
+    valve: SpaceValve,
 ) -> Arc<dyn RecordingLauncher> {
-    let own = Arc::new(launch::AvLauncher::new(
-        windows::WgcVideo::new(windows::EncoderChoice::Auto),
-        Some(sound),
-        clock,
-    ));
+    let own = Arc::new(
+        launch::AvLauncher::new(
+            windows::WgcVideo::new(windows::EncoderChoice::Auto),
+            Some(sound),
+            clock,
+        )
+        .with_valve(valve),
+    );
     Arc::new(program_record::ProgramRecorder::new(
         Arc::clone(&program.windows),
         Arc::clone(&program.outputs),
@@ -170,12 +176,16 @@ pub fn launcher(
 /// `inner`, stopped before the disk that holds `folder` is full, with
 /// the 256 MiB emergency reserve held while it records (ADR-0084). The
 /// levels are read from `preferences` at each start, the defaults of
-/// ADR-0063 when none are saved or they cannot be read.
+/// ADR-0063 when none are saved or they cannot be read. A write that
+/// finds the volume full through `valve`, the one the launcher passes
+/// its outputs through, gets the reserve back, is written again in its
+/// room and stops the recording, whose file is then finished.
 #[must_use]
 pub fn watch_space(
     inner: Arc<dyn Recorder>,
     folder: Arc<dyn RecordingFolder>,
     preferences: Arc<dyn PreferencesStore>,
+    valve: SpaceValve,
 ) -> Arc<dyn Recorder> {
     let thresholds = move || match preferences.disk_space_limits() {
         Ok(limits) => limits.unwrap_or_default().thresholds(),
@@ -190,7 +200,9 @@ pub fn watch_space(
         DiskSpaceSettings::DEFAULT,
     ) {
         Ok(monitor) => Arc::new(
-            SpaceWatchedRecorder::new(inner, folder, monitor).with_thresholds(Arc::new(thresholds)),
+            SpaceWatchedRecorder::new(inner, folder, monitor)
+                .with_thresholds(Arc::new(thresholds))
+                .with_valve(valve),
         ),
         Err(error) => {
             tracing::warn!(%error, "the disk space watch could not start");
@@ -392,6 +404,7 @@ pub fn launcher(
     _clock: Arc<dyn MediaClock>,
     _sound: Arc<crate::sound::AppAudio>,
     _program: &Program,
+    _valve: SpaceValve,
 ) -> Arc<dyn RecordingLauncher> {
     Arc::new(Unavailable)
 }
@@ -748,7 +761,7 @@ mod tests {
             Arc::new(openrecord_application::services::scene::SceneService::in_memory()),
             Arc::new(openrecord_capture::ImageFileLoader::new()),
         );
-        let launcher = launcher(clock, sound, &program);
+        let launcher = launcher(clock, sound, &program, SpaceValve::new());
         assert_eq!(launcher.setup(), Err(NOT_ON_THIS_SYSTEM.to_owned()));
         assert!(matches!(
             launcher.launch(std::path::Path::new("clip.mp4")),

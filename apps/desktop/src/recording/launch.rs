@@ -26,6 +26,7 @@ use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedFile, RecordingContainer, RecordingLauncher,
     ONLY_FRAGMENTED_MP4,
 };
+use openrecord_application::services::recorder_space::SpaceValve;
 use openrecord_application::services::recording::{
     Recording, RecordingError, RecordingOutput, RecordingPlan, RecordingReport,
 };
@@ -176,10 +177,22 @@ pub struct AvLauncher<V> {
     clock: Arc<dyn MediaClock>,
     /// Identifier of the last recording, for its plan and journal.
     sessions: AtomicU64,
+    /// The space watch's valve: each recording's file and journal write
+    /// on through the emergency reserve's room when the volume is full
+    /// (ADR-0084). `None`: a full write ends the recording.
+    valve: Option<SpaceValve>,
     /// Tests: where the audio report of each stopped recording goes.
     #[cfg(test)]
     audio_reports: Option<std::sync::mpsc::Sender<AudioRecordingReport>>,
+    /// Tests: the volume each recording's file and journal are written
+    /// on, around the files the launch created.
+    #[cfg(test)]
+    volume: Option<TestVolume>,
 }
+
+/// Tests: puts a recording's output on a volume of the test's own.
+#[cfg(test)]
+pub type TestVolume = Box<dyn Fn(RecordingOutput) -> RecordingOutput + Send + Sync>;
 
 impl<V> std::fmt::Debug for AvLauncher<V> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -199,9 +212,29 @@ impl<V: VideoSide> AvLauncher<V> {
             sound,
             clock,
             sessions: AtomicU64::new(0),
+            valve: None,
             #[cfg(test)]
             audio_reports: None,
+            #[cfg(test)]
+            volume: None,
         }
+    }
+
+    /// Pass the file and the journal of each recording through `valve`,
+    /// the one the space watch holds the reserve with
+    /// (`SpaceWatchedRecorder::with_valve`, ADR-0084).
+    #[must_use]
+    pub fn with_valve(mut self, valve: SpaceValve) -> Self {
+        self.valve = Some(valve);
+        self
+    }
+
+    /// Tests: write each recording's file and journal on `volume`.
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_volume(mut self, volume: TestVolume) -> Self {
+        self.volume = Some(volume);
+        self
     }
 
     /// Tests: send the audio report of each stopped recording to
@@ -246,6 +279,15 @@ impl<V: VideoSide> AvLauncher<V> {
         let mut created = Created::default();
         let output = create_output_in(path, session, container.container(), &mut created)
             .map_err(Attempt::Launch)?;
+        #[cfg(test)]
+        let output = match &self.volume {
+            Some(volume) => volume(output),
+            None => output,
+        };
+        let output = match &self.valve {
+            Some(valve) => valve.back(output),
+            None => output,
+        };
         let recording = block_on(Recording::start_with_audio(
             parts.plan,
             audio,
