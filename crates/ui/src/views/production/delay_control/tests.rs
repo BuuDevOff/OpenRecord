@@ -23,6 +23,8 @@ use openrecord_domain::stream::delay::{DelayUnit, StreamDelay};
 use super::*;
 use crate::views::production::ProductionView;
 
+#[path = "marks_tests.rs"]
+mod marks;
 #[path = "running_tests.rs"]
 mod running;
 
@@ -643,7 +645,7 @@ fn a_screen_reader_reads_the_control_and_every_entry_of_its_menu() {
         .iter()
         .filter(|node| node.role == "MenuItemCheckBox")
         .count();
-    assert_eq!(switches, 2, "how the delay goes down");
+    assert_eq!(switches, 5 + 2, "the marks, and how the delay goes down");
 }
 
 #[test]

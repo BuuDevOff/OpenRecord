@@ -25,6 +25,7 @@
 
 mod destinations;
 mod draft;
+mod effects;
 mod folder;
 mod preset_keys;
 mod presets;
@@ -200,6 +201,8 @@ pub(super) struct DelayPage {
     plan: destinations::PlanRow,
     /// How the delayed content is kept (ADR-0302).
     policy: storage::PolicyRow,
+    /// What plays beside the delayed content (ADR-0301).
+    effects: effects::EffectsRow,
 }
 
 impl DelayPage {
@@ -609,6 +612,7 @@ impl SettingsView {
             .child(self.delay_presets_section(palette, cx))
             .child(self.delay_drop_section(palette, cx))
             .child(self.delay_storage_section(palette, cx))
+            .child(self.delay_effects_section(palette, cx))
             .child(self.delay_folder_section(palette, cx))
             .into_any_element()
     }

@@ -41,12 +41,11 @@ pub(super) const PROFILE: &str = "delay-profile";
 /// The focus handle of the storage choice.
 pub(super) const STORAGE: &str = "delay-storage";
 
-/// The profiles the page offers. Cinematic is Balanced with room for
-/// effects no build has yet, so it is not offered; a file that holds it
-/// shows as Balanced and keeps it until the user chooses.
-const OFFERED: [(DelayProfile, Key); 2] = [
+/// The profiles the page offers, the least work first.
+const OFFERED: [(DelayProfile, Key); 3] = [
     (DelayProfile::Competitive, Key::DelayProfileCompetitive),
     (DelayProfile::Balanced, Key::DelayProfileBalanced),
+    (DelayProfile::Cinematic, Key::DelayProfileCinematic),
 ];
 
 /// Which limit a field holds.
@@ -140,6 +139,12 @@ pub(super) struct PolicyRow {
 impl PolicyRow {
     fn needs_read(&self) -> bool {
         self.shown.is_none() && !self.busy && self.problem.is_none()
+    }
+
+    /// The profile shown; the least work before it is read.
+    pub(super) fn profile(&self) -> DelayProfile {
+        self.shown
+            .map_or(DelayProfile::Competitive, |policy| policy.profile)
     }
 
     fn field(&self, limit: Limit) -> Option<&LimitField> {
@@ -271,7 +276,10 @@ impl SettingsView {
                 .children(problem)
                 .child(note(text(Key::DelayReading, language), palette));
         };
-        let offered = usize::from(policy.profile != DelayProfile::Competitive);
+        let offered = OFFERED
+            .iter()
+            .position(|(known, _)| *known == policy.profile)
+            .unwrap_or_default();
         let profile = self.delay_policy_choice(
             PROFILE,
             Key::DelayProfileTitle,
@@ -286,10 +294,10 @@ impl SettingsView {
             palette,
             cx,
         );
-        let about = if offered == 0 {
-            Key::DelayProfileCompetitiveHelp
-        } else {
-            Key::DelayProfileBalancedHelp
+        let about = match policy.profile {
+            DelayProfile::Competitive => Key::DelayProfileCompetitiveHelp,
+            DelayProfile::Balanced => Key::DelayProfileBalancedHelp,
+            DelayProfile::Cinematic => Key::DelayProfileCinematicHelp,
         };
         let mut panel = panel
             .child(profile)

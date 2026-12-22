@@ -17,6 +17,11 @@
 //! stop now and save it (ADR-0300). The transport bar's End stream stops
 //! at once, a stream that plays out included.
 //!
+//! While a stream is delayed the menu also marks what is played now
+//! (TASK.md 17.7a, 17.7c; ADR-0301): a menu, matchmaking, a loading screen
+//! or an absence may be jumped over when the delay goes down little by
+//! little, and what is marked Never replay does not come back in a replay.
+//!
 //! The shortcuts of the Production tab turn the last delay on, turn the
 //! delay off, raise or lower it to the next built-in preset, apply the
 //! next of the user's presets (the built-in ones when there are none),
@@ -46,10 +51,11 @@ use gpui::{
     Task, Toggled, Window,
 };
 use openrecord_application::ports::instant_delay::{
-    DelayCommand, DelayCommandError, DelayReadout, DelayedStop, DestinationDelayReadout,
-    InstantDelayControl, LoweringChoice,
+    DelayCommand, DelayCommandError, DelayMark, DelayReadout, DelayedStop, DestinationDelayReadout,
+    InstantDelayControl, LoweringChoice, OpenMarks,
 };
 use openrecord_application::ports::preferences::DelayPreferences;
+use openrecord_application::services::delay_flashback::spans::MarkKind;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::stream::delay::state::{OutputState, ProtectionState, StorageHealth};
 use openrecord_domain::stream::delay::{DelayPreset, DelayUnit, StreamDelay};
@@ -350,6 +356,8 @@ enum Entry {
     Gradual,
     /// Save what a skip jumps over, or not.
     SaveSkipped,
+    /// Mark what is captured from now on, or end the mark (ADR-0301).
+    Mark(DelayMark),
     /// Play out what waits, then stop the stream.
     Finish,
     /// Stop the stream now and save what waits.
@@ -377,12 +385,41 @@ fn entry_shortcut(entry: Entry) -> Option<Shortcut> {
         | Entry::UserPreset(_)
         | Entry::Gradual
         | Entry::SaveSkipped
+        | Entry::Mark(_)
         | Entry::Finish
         | Entry::SaveAndStop
         | Entry::FinishChannel(_)
         | Entry::SaveChannel(_)
         | Entry::Keep
         | Entry::Lower => None,
+    }
+}
+
+/// The marks the menu offers, in order.
+const MARKS: [DelayMark; 5] = [
+    DelayMark::Skip(MarkKind::Menu),
+    DelayMark::Skip(MarkKind::Matchmaking),
+    DelayMark::Skip(MarkKind::Loading),
+    DelayMark::Skip(MarkKind::Brb),
+    DelayMark::NeverReplay,
+];
+
+/// What `mark` is called.
+const fn mark_key(mark: DelayMark) -> Key {
+    match mark {
+        DelayMark::Skip(MarkKind::Menu) => Key::DelayMarkMenu,
+        DelayMark::Skip(MarkKind::Matchmaking) => Key::DelayMarkMatchmaking,
+        DelayMark::Skip(MarkKind::Loading) => Key::DelayMarkLoading,
+        DelayMark::Skip(MarkKind::Brb) => Key::DelayMarkBrb,
+        DelayMark::NeverReplay => Key::DelayMarkNeverReplay,
+    }
+}
+
+/// Whether `mark` is open in `open`.
+fn is_marked(open: OpenMarks, mark: DelayMark) -> bool {
+    match mark {
+        DelayMark::Skip(kind) => open.skip == Some(kind),
+        DelayMark::NeverReplay => open.never_replay,
     }
 }
 
@@ -404,6 +441,8 @@ pub(super) struct QuickDelay {
     names: Vec<(DestinationId, String)>,
     /// How a lower delay is reached.
     lowering: LoweringChoice,
+    /// The marks open on what is captured now.
+    marks: OpenMarks,
     /// The saved settings: the unit, the user's presets, the target.
     settings: DelayPreferences,
     /// The last delay other than off, for the shortcut that turns it on.
@@ -453,6 +492,9 @@ impl QuickDelay {
             lowering: service
                 .as_ref()
                 .map_or_else(LoweringChoice::default, |service| service.lowering()),
+            marks: service
+                .as_ref()
+                .map_or_else(OpenMarks::default, |service| service.open_marks()),
             service,
             settings: DelayPreferences::default(),
             last: StreamDelay::OFF,
@@ -549,7 +591,9 @@ impl QuickDelay {
         };
         let readout = service.readout();
         let destinations = service.destinations();
-        if readout != self.readout || destinations != self.destinations {
+        let marks = service.open_marks();
+        if readout != self.readout || destinations != self.destinations || marks != self.marks {
+            self.marks = marks;
             self.remember(readout.target);
             self.readout = readout;
             self.destinations = destinations;
@@ -736,7 +780,8 @@ impl QuickDelay {
         if !runs_delayed(self.readout.state.output) {
             return Vec::new();
         }
-        let mut entries = vec![Entry::Gradual, Entry::SaveSkipped];
+        let mut entries: Vec<Entry> = MARKS.into_iter().map(Entry::Mark).collect();
+        entries.extend([Entry::Gradual, Entry::SaveSkipped]);
         if self.readout.countdown.is_none() {
             entries.push(Entry::Finish);
         }
@@ -766,6 +811,32 @@ impl QuickDelay {
             self.lowering = service.lowering();
             cx.notify();
         }
+    }
+
+    /// Begin `mark` on what is captured from now on, or end it: the menu
+    /// stays open, its state beside it.
+    fn toggle_mark(&mut self, mark: DelayMark, cx: &mut Context<'_, Self>) {
+        let Some(service) = &self.service else {
+            return;
+        };
+        match service.mark(mark) {
+            Ok(open) => {
+                self.marks = open;
+                self.notice = None;
+            }
+            Err(DelayCommandError::Refused(reason)) => {
+                self.notice = Some(fill(
+                    Key::DelayQuickRefused,
+                    locale::language(cx),
+                    &[("reason", &reason)],
+                ));
+            }
+            Err(DelayCommandError::NeedsConfirmation | DelayCommandError::Unavailable) => {
+                let language = locale::language(cx);
+                self.notice = Some(text(Key::DelayQuickUnavailable, language).to_owned());
+            }
+        }
+        cx.notify();
     }
 
     /// Stop the stream, or the channel at `channel` of its destinations, as
@@ -843,6 +914,7 @@ impl QuickDelay {
                 },
                 cx,
             ),
+            Entry::Mark(mark) => self.toggle_mark(mark, cx),
             Entry::Finish => self.stop_stream(DelayedStop::Finish, None, window, cx),
             Entry::SaveAndStop => self.stop_stream(DelayedStop::SaveRemaining, None, window, cx),
             Entry::FinishChannel(at) => {
@@ -908,6 +980,7 @@ impl QuickDelay {
             }
             Entry::Gradual => text(Key::DelayQuickGradual, language).to_owned(),
             Entry::SaveSkipped => text(Key::DelayQuickSaveSkipped, language).to_owned(),
+            Entry::Mark(mark) => text(mark_key(mark), language).to_owned(),
             Entry::Finish => text(Key::DelayQuickFinish, language).to_owned(),
             Entry::SaveAndStop => text(Key::DelayQuickSaveAndStop, language).to_owned(),
             Entry::FinishChannel(at) => fill(
@@ -942,6 +1015,7 @@ impl QuickDelay {
             let heading = match entry {
                 Entry::Preset(_) => Some(Key::DelayQuickPresets),
                 Entry::UserPreset(_) => Some(Key::DelayPresetsSection),
+                Entry::Mark(_) => Some(Key::DelayMarksSection),
                 Entry::Gradual | Entry::SaveSkipped => Some(Key::DelayQuickLowerSection),
                 Entry::Finish
                 | Entry::SaveAndStop
@@ -966,6 +1040,7 @@ impl QuickDelay {
             let switched = match entry {
                 Entry::Gradual => Some(self.lowering.gradual),
                 Entry::SaveSkipped => Some(self.lowering.save_skipped),
+                Entry::Mark(mark) => Some(is_marked(self.marks, mark)),
                 _ => None,
             };
             // Its state in words, never by a mark alone.

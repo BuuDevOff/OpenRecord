@@ -521,6 +521,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ServiceTheDelayIsTooLongFor,
         "Le délai est trop long pour son fichier.",
     ),
+    (
+        Key::ServiceMarksAreForADelayedStream,
+        "Les marques sont pour une diffusion retardée\u{a0}: passez en direct avec un délai, puis marquez ce que vous jouez.",
+    ),
     // The replay and screenshots.
     (
         Key::ServiceTheReplayBufferIsOff,

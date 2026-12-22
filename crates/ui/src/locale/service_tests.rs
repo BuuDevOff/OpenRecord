@@ -25,7 +25,24 @@ const CRATES: &[&str] = &[
 
 /// Constants that are sentences but are not handed to the interface as
 /// they are, with the reason.
-const NOT_SHOWN: &[(&str, &str)] = &[];
+const NOT_SHOWN: &[(&str, &str)] = &[
+    (
+        "The scene chosen to fill the delay does not exist any more.",
+        "logged only: the last moments play instead",
+    ),
+    (
+        "The scene chosen to fill the delay could not be drawn.",
+        "logged only: the last moments play instead",
+    ),
+    (
+        "This build cannot draw a scene to fill the delay.",
+        "logged only: the last moments play instead",
+    ),
+    (
+        "Captures are left out of what fills a delay.",
+        "said to the scene's drawing, which leaves the item out",
+    ),
+];
 
 /// The sentences `source` declares: `const NAME: &str = "Words.";`.
 fn sentences(source: &str) -> Vec<String> {

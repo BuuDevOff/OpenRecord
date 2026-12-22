@@ -3,6 +3,10 @@
 
 use super::Key;
 
+/// The keys French spells as English does.
+#[cfg(test)]
+pub(super) const SAME_AS_ENGLISH: &[Key] = &[Key::DelayMarkMenu];
+
 /// The keys of the Instant Delay page with their French text.
 pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::CategoryInstantDelay, "Délai instantané"),
@@ -200,6 +204,44 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayEstimateOver, "Ce délai ne tient pas dans ces limites\u{a0}: le passage en direct refuse de démarrer avec lui."),
     (Key::DelayPolicyNotRead, "Impossible de lire les réglages de stockage\u{a0}: {reason}."),
     (Key::DelayPolicyNotSaved, "Impossible d’enregistrer les réglages de stockage\u{a0}: {reason}."),
+    // Ce qui est joué à côté du contenu retardé (ADR-0301).
+    (Key::DelayEffectsSection, "Pendant que le délai se construit et quand il diminue"),
+    (Key::DelayEffectsCompetitive, "Le profil compétitif rejoue les derniers moments vus par vos spectateurs et ne fait aucun autre travail. Choisissez Équilibré ci-dessus pour une image, une vidéo ou une scène, et Cinématique pour le ralenti."),
+    (Key::DelayEffectsBalanced, "Le profil Cinématique ajoute le ralenti, le signe REPLAY et un rattrapage plus rapide, qui décodent et réencodent la diffusion."),
+    (Key::DelayProfileCinematic, "Cinématique"),
+    (Key::DelayProfileCinematicHelp, "Comme Équilibré, et les reprises et rattrapages peuvent être décodés et réencodés pendant que vous jouez\u{a0}: une deuxième session d’encodage et du temps processeur."),
+    (Key::DelayFiller, "Pendant qu’un délai se construit, montrer"),
+    (Key::DelayFillerReplay, "Derniers moments"),
+    (Key::DelayFillerMedia, "Image ou vidéo"),
+    (Key::DelayFillerScene, "Scène"),
+    (Key::DelayFillerReplayHelp, "Des moments déjà vus par vos spectateurs, que la mémoire de replay garde quand elle est activée. Sans eux, une image simple avec un signe pause est montrée."),
+    (Key::DelayFillerMediaHelp, "Les 30 premières secondes du fichier, en boucle, préparées au début de la diffusion. Il part tout de suite, sans délai\u{a0}: ne choisissez rien de privé."),
+    (Key::DelayFillerSceneHelp, "10 secondes de la scène, en boucle, sans son, préparées au début de la diffusion. Elle part sans délai, donc ses captures, fenêtres et caméras sont laissées de côté."),
+    (Key::DelayFillerChooseFile, "Choisir un fichier…"),
+    (Key::DelayFillerPrompt, "Choisir"),
+    (Key::DelayFillerNoScene, "Vous n’avez pas encore de scène."),
+    (Key::DelayFillerSceneGone, "La scène choisie n’existe plus\u{a0}: les derniers moments sont montrés à la place."),
+    (Key::DelayReplays, "Rejouer un moment au plus"),
+    (Key::DelayReplaysNever, "Jamais"),
+    (Key::DelayReplaysHelp, "Nombre de fois où le même moment peut revenir dans une diffusion. Les moments marqués Ne jamais rejouer ne reviennent pas."),
+    (Key::DelayReplayBroadcastOnly, "Seulement ce que vos spectateurs ont vu"),
+    (Key::DelayReplayBroadcastOnlyHelp, "Désactivé, une reprise peut montrer ce qu’un saut a passé, une fois assez ancien pour le délai."),
+    (Key::DelayReplaySign, "Signe REPLAY sur les reprises"),
+    (Key::DelayReplaySignHelp, "Écrit dans le coin supérieur gauche de l’image. Demande une diffusion H.264."),
+    (Key::DelaySlowMotion, "Jouer les reprises à"),
+    (Key::DelaySlowMotionHelp, "Au ralenti avec le son à sa hauteur d’origine. Demande une diffusion H.264\u{a0}; sinon, les reprises sont jouées à leur vitesse."),
+    (Key::DelayOwnSpeed, "Leur vitesse"),
+    (Key::DelayCatchUp, "Réduire un délai peu à peu"),
+    (Key::DelayCatchUpHelp, "Les images supprimées ne coûtent rien et sont moins fluides. Une lecture plus rapide montre chaque moment, avec le son à sa hauteur d’origine."),
+    (Key::DelayCatchUpDrops, "En supprimant des images"),
+    (Key::DelaySkipMarked, "Passer ce que vous avez marqué"),
+    (Key::DelaySkipMarkedHelp, "Quand un délai diminue peu à peu, les menus, files d’attente et écrans de chargement marqués dans le menu du délai sont passés en premier."),
+    (Key::DelayMarksSection, "Marquer ce que vous jouez maintenant"),
+    (Key::DelayMarkMenu, "Menu"),
+    (Key::DelayMarkMatchmaking, "Recherche de partie"),
+    (Key::DelayMarkLoading, "Chargement"),
+    (Key::DelayMarkBrb, "Absence"),
+    (Key::DelayMarkNeverReplay, "Ne jamais rejouer"),
     // Le délai de chaque chaîne et la protection compétitive (ADR-0282).
     (Key::DelayPlanSection, "Chaînes"),
     (

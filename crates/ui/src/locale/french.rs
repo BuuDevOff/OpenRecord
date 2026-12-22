@@ -73,6 +73,7 @@ pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
     super::french_controls::SAME_AS_ENGLISH,
     super::french_effects::SAME_AS_ENGLISH,
     super::french_inspect::SAME_AS_ENGLISH,
+    super::french_delay::SAME_AS_ENGLISH,
     super::french_studio::SAME_AS_ENGLISH,
 ];
 

@@ -568,6 +568,7 @@ keys! {
     ServiceTheFolderForTheDelayCould = "service.the_folder_for_the_delay_could",
     ServiceTheDelayNeedsGbOnDisk = "service.the_delay_needs_gb_on_disk",
     ServiceTheDelayIsTooLongFor = "service.the_delay_is_too_long_for",
+    ServiceMarksAreForADelayedStream = "service.marks_are_for_a_delayed_stream",
     ServiceTheReplayBufferIsOff = "service.the_replay_buffer_is_off",
     ServiceTheReplayBufferHoldsNothingYet = "service.the_replay_buffer_holds_nothing_yet",
     ServiceTheReplayBufferHoldsNothingTo = "service.the_replay_buffer_holds_nothing_to",
@@ -3656,6 +3657,80 @@ keys! {
     DelayPolicyNotRead = "settings.delay.storage.not_read",
     /// The policy could not be saved; `{reason}` is the port's.
     DelayPolicyNotSaved = "settings.delay.storage.not_saved",
+    /// What plays beside the delayed content (ADR-0301).
+    DelayEffectsSection = "settings.delay.effects.section",
+    /// The Competitive profile plays stored packets alone.
+    DelayEffectsCompetitive = "settings.delay.effects.competitive",
+    /// What only the Cinematic profile plays.
+    DelayEffectsBalanced = "settings.delay.effects.balanced",
+    /// The Cinematic profile.
+    DelayProfileCinematic = "settings.delay.effects.cinematic",
+    /// What the Cinematic profile does.
+    DelayProfileCinematicHelp = "settings.delay.effects.cinematic_help",
+    /// The title of the choice of the filler.
+    DelayFiller = "settings.delay.effects.filler.title",
+    /// The last moments again.
+    DelayFillerReplay = "settings.delay.effects.filler.replay",
+    /// A file of the user.
+    DelayFillerMedia = "settings.delay.effects.filler.media",
+    /// A scene.
+    DelayFillerScene = "settings.delay.effects.filler.scene",
+    /// What the last moments are.
+    DelayFillerReplayHelp = "settings.delay.effects.filler.replay_help",
+    /// What a file does.
+    DelayFillerMediaHelp = "settings.delay.effects.filler.media_help",
+    /// What a scene does.
+    DelayFillerSceneHelp = "settings.delay.effects.filler.scene_help",
+    /// Picks the file.
+    DelayFillerChooseFile = "settings.delay.effects.filler.choose",
+    /// The file dialog's button.
+    DelayFillerPrompt = "settings.delay.effects.filler.prompt",
+    /// There is no scene.
+    DelayFillerNoScene = "settings.delay.effects.filler.no_scene",
+    /// The scene chosen was removed.
+    DelayFillerSceneGone = "settings.delay.effects.filler.scene_gone",
+    /// The title of how often a moment is replayed.
+    DelayReplays = "settings.delay.effects.replays.title",
+    /// Never replay.
+    DelayReplaysNever = "settings.delay.effects.replays.never",
+    /// What the count does.
+    DelayReplaysHelp = "settings.delay.effects.replays.help",
+    /// Replays only what was seen.
+    DelayReplayBroadcastOnly = "settings.delay.effects.replays.seen",
+    /// What it leaves out.
+    DelayReplayBroadcastOnlyHelp = "settings.delay.effects.replays.seen_help",
+    /// The REPLAY sign.
+    DelayReplaySign = "settings.delay.effects.replays.sign",
+    /// What the sign is.
+    DelayReplaySignHelp = "settings.delay.effects.replays.sign_help",
+    /// The title of the replays' speed.
+    DelaySlowMotion = "settings.delay.effects.slow.title",
+    /// What slow motion does.
+    DelaySlowMotionHelp = "settings.delay.effects.slow.help",
+    /// The content's own speed.
+    DelayOwnSpeed = "settings.delay.effects.speed.own",
+    /// The title of the catch-up's speed.
+    DelayCatchUp = "settings.delay.effects.catch_up.title",
+    /// What the catch-up does.
+    DelayCatchUpHelp = "settings.delay.effects.catch_up.help",
+    /// Drops frames.
+    DelayCatchUpDrops = "settings.delay.effects.catch_up.drops",
+    /// Jumps over marked spans.
+    DelaySkipMarked = "settings.delay.effects.skip.title",
+    /// When it does.
+    DelaySkipMarkedHelp = "settings.delay.effects.skip.help",
+    /// The marks of the quick control (ADR-0301).
+    DelayMarksSection = "production.delay.marks.section",
+    /// A menu.
+    DelayMarkMenu = "production.delay.marks.menu",
+    /// Matchmaking.
+    DelayMarkMatchmaking = "production.delay.marks.matchmaking",
+    /// A loading screen.
+    DelayMarkLoading = "production.delay.marks.loading",
+    /// Away.
+    DelayMarkBrb = "production.delay.marks.brb",
+    /// Never replayed.
+    DelayMarkNeverReplay = "production.delay.marks.never",
     /// The section of the delay of each channel (ADR-0282).
     DelayPlanSection = "settings.delay.plan.section",
     /// What Competitive Protection does.
