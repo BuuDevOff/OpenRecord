@@ -174,6 +174,13 @@ it had.
   is read and cited in `DOCUMENTED`.
 - A destination file with a title is format 3, which earlier builds
   refuse.
+- The titles are set on the start path, before the pipeline opens, one
+  request after the other. Once a real exchange is wired, a slow API
+  delays Go Live by up to its timeout per request (two for YouTube), and
+  a title is changed even when the start then fails (a paused recording,
+  a launch failure). Moving the publish after a successful start, or to
+  a thread of its own, is left for the wiring, when the exchange's
+  timeouts are known.
 - Wiring the adapter later needs no change to the application side:
   only a `ProviderSessions`, an `HttpExchange` over HTTPS and
   `LiveService::with_metadata` in the composition root.
