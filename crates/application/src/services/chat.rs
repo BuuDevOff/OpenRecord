@@ -364,6 +364,12 @@ impl ChatService {
                 if message.platform() != platform {
                     return;
                 }
+                // A chat joined anew may give its last messages again, as
+                // YouTube's does. One removed since stays removed.
+                let known = message.provider_id();
+                if known.is_some_and(|id| state.history.holds(platform, id)) {
+                    return;
+                }
                 state.history.push(message);
                 true
             }

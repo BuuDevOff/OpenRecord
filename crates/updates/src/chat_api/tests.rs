@@ -308,6 +308,52 @@ fn a_youtube_chat_waits_for_the_stream_and_renews_a_refused_token() {
     );
 }
 
+/// The first page after a failed request holds messages already read: Chat
+/// Global shows each once.
+#[test]
+fn a_youtube_chat_read_again_after_a_failure_shows_each_message_once() {
+    use openrecord_application::services::chat::ChatService;
+
+    let failed = AtomicUsize::new(0);
+    let server = TestApi::start(move |request: &Request| match request.path.as_str() {
+        path if path.starts_with("/youtube/v3/liveBroadcasts?") => (200, LIVE.to_owned()),
+        PAGE if failed.load(Ordering::SeqCst) == 0 => page(
+            &[written("m-1", "nova", "one"), written("m-2", "luna", "two")],
+            "lost",
+        ),
+        PAGE => page(
+            &[
+                written("m-1", "nova", "one"),
+                written("m-2", "luna", "two"),
+                written("m-3", "nova", "three"),
+            ],
+            "next",
+        ),
+        path if path.ends_with("&pageToken=lost") => {
+            failed.fetch_add(1, Ordering::SeqCst);
+            (503, String::new())
+        }
+        _ => page(&[], "next"),
+    });
+    let chat = Arc::new(ChatService::default());
+    let youtube = YouTubeChat::for_tests(server.base(), Account::with(&YOUTUBE_CHAT_SCOPES));
+    chat.join(&youtube, "Nova").unwrap();
+    let shown = || -> Vec<String> {
+        chat.view(usize::MAX)
+            .entries
+            .iter()
+            .map(|entry| entry.message().plain_text())
+            .collect()
+    };
+    let deadline = Instant::now() + WAIT;
+    while !shown().contains(&"three".to_owned()) {
+        assert!(Instant::now() < deadline, "shown so far: {:?}", shown());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    chat.leave_all();
+    assert_eq!(shown(), ["one", "two", "three"]);
+}
+
 #[test]
 fn a_used_up_quota_and_a_missing_right_stop_a_youtube_chat() {
     for (answer, why) in [

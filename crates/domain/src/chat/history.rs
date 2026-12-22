@@ -100,6 +100,16 @@ impl ChatHistory {
         self.entries.get(index)
     }
 
+    /// Whether a message from `platform` with the provider identifier `id`
+    /// is held, deleted or not.
+    #[must_use]
+    pub fn holds(&self, platform: &PlatformId, id: &ProviderId) -> bool {
+        // Newest first: a message sent again is mostly a recent one.
+        self.entries.iter().rev().any(|entry| {
+            entry.message.provider_id() == Some(id) && entry.message.platform() == platform
+        })
+    }
+
     /// Every message held, oldest first.
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &ChatEntry> + '_ {
         self.entries.iter()

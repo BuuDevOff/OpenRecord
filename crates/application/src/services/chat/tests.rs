@@ -395,6 +395,41 @@ fn two_providers_merge_into_one_history_and_their_deletions_apply() {
 }
 
 #[test]
+fn a_message_given_again_is_shown_once_and_stays_removed() {
+    let chat = Arc::new(ChatService::default());
+    let youtube = FakeProvider::writable("youtube");
+    let kick = FakeProvider::writable("kick");
+    chat.join(&youtube, "nova").expect("joined");
+    chat.join(&kick, "nova").expect("joined");
+    let give = |message_id: &str, body: &str| {
+        let message = by("youtube", "u1", message_id, body);
+        youtube.channel.deliver(ChatEvent::Message(message));
+    };
+    give("m1", "a");
+    give("m2", "b");
+    youtube.channel.deliver(ChatEvent::MessageDeleted(id("m1")));
+
+    // The adapter connects again and gives what it gave before.
+    let before = chat.revision();
+    give("m1", "a");
+    give("m2", "b");
+    assert_eq!(chat.revision(), before, "nothing new to draw");
+    give("m3", "c");
+    // An identifier belongs to its platform.
+    kick.channel
+        .deliver(ChatEvent::Message(by("kick", "u1", "m2", "d")));
+    // Messages without an identifier cannot be told apart: all are kept.
+    for _ in 0..2 {
+        youtube
+            .channel
+            .deliver(ChatEvent::Message(message("youtube", "e")));
+    }
+    let view = chat.view(usize::MAX);
+    assert_eq!(bodies(&view)[1..], ["b", "c", "d", "e", "e"]);
+    assert_eq!(deleted(&view), [true, false, false, false, false, false]);
+}
+
+#[test]
 fn a_message_from_another_platform_is_dropped() {
     let chat = Arc::new(ChatService::default());
     let twitch = FakeProvider::writable("twitch");
