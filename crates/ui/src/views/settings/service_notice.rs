@@ -8,8 +8,8 @@
 //! why in one sentence for the user), or a catalog sentence otherwise.
 //! Pages that already said it in one line under their title keep their
 //! line: Accounts (sign-in is not built) and Destinations (where the
-//! destinations are kept), and Instant Delay (no controller runs the
-//! delay yet). The other pages, Appearance, Video, Virtual camera,
+//! destinations are kept), Instant Delay (no controller runs the delay
+//! yet) and Plugins (no plugin catalog). The other pages, Appearance, Video, Virtual camera,
 //! Hotkeys, Advanced and Privacy, work with what any build has, or say
 //! in their own section what a missing probe leaves out.
 
@@ -105,6 +105,7 @@ pub(super) fn notice(
         | C::Video
         | C::VirtualCamera
         | C::Hotkeys
+        | C::Plugins
         | C::Advanced
         | C::Privacy => None,
     }

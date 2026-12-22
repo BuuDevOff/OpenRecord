@@ -150,6 +150,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     page(C::Audio),
     page(C::VirtualCamera),
     page(C::Hotkeys),
+    page(C::Plugins),
     page(C::Advanced),
     page(C::Privacy),
     page(C::Updates),
@@ -279,6 +280,12 @@ pub(super) const ENTRIES: &[Entry] = &[
     // Virtual camera.
     section(C::VirtualCamera, Text::Key(Key::CameraNameSection), None),
     section(C::VirtualCamera, Text::Key(Key::CameraComponent), None),
+    // Plugins.
+    section(
+        C::Plugins,
+        Text::Key(Key::PluginsInstalled),
+        Some(Key::SearchWordsPlugins),
+    ),
     // Advanced.
     section(
         C::Advanced,

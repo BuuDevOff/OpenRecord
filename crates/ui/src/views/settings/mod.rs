@@ -31,6 +31,7 @@ mod language;
 mod language_tests;
 mod output_encoder;
 mod page;
+mod plugins;
 mod rail;
 mod recording;
 mod recording_names;
@@ -116,6 +117,8 @@ pub struct SettingsView {
     audio_devices: audio_devices::DeviceSection,
     /// The Instant Delay page (ADR-0225).
     delay: delay::DelayPage,
+    /// The Plugins page: the installed plugins, once read (ADR-0233).
+    plugins: plugins::PluginsPage,
     /// The Recovery page: the startup scan switch and Scan now
     /// (ADR-0249).
     recovery: recovery_settings::RecoveryPage,
@@ -162,6 +165,7 @@ impl SettingsView {
             routing_modes: None,
             audio_devices: audio_devices::DeviceSection::default(),
             delay: delay::DelayPage::default(),
+            plugins: plugins::PluginsPage::default(),
             recovery: recovery_settings::RecoveryPage::default(),
             language_save: language::LanguageSave::default(),
             search: search_bar::SearchState::new(cx),
@@ -210,6 +214,10 @@ impl SettingsView {
         }
         if self.category == SettingsCategory::Hotkeys {
             self.hotkeys.leave();
+        }
+        // The installed plugins are read again each time the page opens.
+        if category == SettingsCategory::Plugins {
+            self.read_plugins(cx);
         }
         if self.category == SettingsCategory::InstantDelay {
             self.delay.leave();
@@ -326,6 +334,7 @@ impl SettingsView {
             SettingsCategory::Audio => self.render_audio(palette, cx),
             SettingsCategory::Video => self.render_video(palette, cx),
             SettingsCategory::InstantDelay => self.render_instant_delay(palette, cx),
+            SettingsCategory::Plugins => self.render_plugins(palette, cx),
             SettingsCategory::Recovery => self.render_recovery(palette, cx),
             SettingsCategory::Output => self.render_output(palette, cx),
             category @ (SettingsCategory::General

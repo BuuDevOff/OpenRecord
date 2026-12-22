@@ -31,6 +31,8 @@ pub enum SettingsCategory {
     VirtualCamera,
     /// Keyboard shortcuts.
     Hotkeys,
+    /// Installed plugins, their permissions and state (ADR-0233).
+    Plugins,
     /// Threads, GPU and diagnostics.
     Advanced,
     /// Telemetry and data retention.
@@ -41,7 +43,7 @@ pub enum SettingsCategory {
 
 impl SettingsCategory {
     /// Every category, in rail order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::General,
         Self::Appearance,
         Self::Accounts,
@@ -54,6 +56,7 @@ impl SettingsCategory {
         Self::Audio,
         Self::VirtualCamera,
         Self::Hotkeys,
+        Self::Plugins,
         Self::Advanced,
         Self::Privacy,
         Self::Updates,
@@ -102,6 +105,7 @@ impl SettingsCategory {
             Self::Audio => Key::CategoryAudio,
             Self::VirtualCamera => Key::CategoryVirtualCamera,
             Self::Hotkeys => Key::CategoryHotkeys,
+            Self::Plugins => Key::CategoryPlugins,
             Self::Advanced => Key::CategoryAdvanced,
             Self::Privacy => Key::CategoryPrivacy,
             Self::Updates => Key::CategoryUpdates,
@@ -123,6 +127,7 @@ impl SettingsCategory {
             Self::Audio => Key::CategoryAudioSummary,
             Self::VirtualCamera => Key::CategoryVirtualCameraSummary,
             Self::Hotkeys => Key::CategoryHotkeysSummary,
+            Self::Plugins => Key::CategoryPluginsSummary,
             Self::Advanced => Key::CategoryAdvancedSummary,
             Self::Privacy => Key::CategoryPrivacySummary,
             Self::Updates => Key::CategoryUpdatesSummary,
@@ -145,6 +150,7 @@ impl SettingsCategory {
             Self::Audio => "audio",
             Self::VirtualCamera => "camera",
             Self::Hotkeys => "hotkeys",
+            Self::Plugins => "plugins",
             Self::Advanced => "advanced",
             Self::Privacy => "privacy",
             Self::Updates => "updates",
@@ -191,7 +197,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fifteen_categories_in_rail_order() {
+    fn sixteen_categories_in_rail_order() {
         let labels: Vec<&str> = SettingsCategory::ALL.iter().map(|c| c.label()).collect();
         assert_eq!(
             labels,
@@ -208,6 +214,7 @@ mod tests {
                 "Audio",
                 "Virtual camera",
                 "Hotkeys",
+                "Plugins",
                 "Advanced",
                 "Privacy",
                 "Updates",
