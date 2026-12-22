@@ -16,7 +16,8 @@
 //! override the exposure per destination (a self-hosted server only
 //! friends watch, a public custom server). The local recording is not a
 //! destination of the plan: it records live, never delayed (ADR-0089,
-//! non-goals). The default is a proposal (ADR-0089 open question 8).
+//! non-goals). The owner took this default on 2026-12-22 (ADR-0314; it was
+//! ADR-0089 open question 8).
 //!
 //! **Competitive Protection.** With a minimum `m`, a public destination
 //! asked below `m` plays `m` ([`MinimumNote::Raised`]), unless the user

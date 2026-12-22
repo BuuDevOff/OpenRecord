@@ -8,7 +8,8 @@
 //! - **Competitive Protection.** A public destination asked below the
 //!   minimum plays the minimum, unless the user allowed it below: it then
 //!   plays what was asked and its readout carries the warning.
-//! - **Public or exempt.** By the destination's platform
+//! - **Public or exempt.** As the user said for that destination
+//!   ([`DelayPlanPreferences::protected`], ADR-0314), else by its platform
 //!   ([`Exposure::of_platform`]): only the custom server is exempt. A
 //!   destination whose target could not be read counts as public.
 //! - **The relay.** It forwards to every enabled channel, so it is public
@@ -30,7 +31,7 @@ use crate::services::delay_multistream::{
 pub struct StreamedDestination {
     /// The destination.
     pub destination: DestinationId,
-    /// Whether it is public.
+    /// Whether it is public, by its platform.
     pub exposure: Exposure,
     /// It is the relay, which forwards to every enabled channel.
     pub relay: bool,
@@ -61,7 +62,7 @@ pub fn resolve(
                     exposure: if streamed.relay {
                         Exposure::Public
                     } else {
-                        streamed.exposure
+                        exposure(plan, id, streamed.exposure)
                     },
                     delay: if streamed.relay {
                         longest
@@ -74,6 +75,21 @@ pub fn resolve(
             .collect(),
     }
     .resolve()
+}
+
+/// Whether Competitive Protection covers `destination` under `plan`: as
+/// the user said, else as its platform says.
+#[must_use]
+pub fn exposure(
+    plan: &DelayPlanPreferences,
+    destination: DestinationId,
+    of_platform: Exposure,
+) -> Exposure {
+    match plan.protected(destination) {
+        Some(true) => Exposure::Public,
+        Some(false) => Exposure::Exempt,
+        None => of_platform,
+    }
 }
 
 /// The longest delay of `plan`; [`StreamDelay::OFF`] when every
@@ -140,14 +156,14 @@ mod tests {
             minimum: delay(120),
             destinations: vec![
                 DestinationDelaySetting {
-                    destination: id(1),
                     delay: delay(10),
-                    below_minimum_allowed: false,
+                    ..DestinationDelaySetting::unset(id(1))
                 },
                 DestinationDelaySetting {
                     destination: id(2),
                     delay: delay(5),
                     below_minimum_allowed: true,
+                    protected: None,
                 },
             ],
         };
@@ -176,6 +192,33 @@ mod tests {
     }
 
     #[test]
+    fn the_users_word_on_a_destination_goes_before_its_platforms() {
+        let mut plan = DelayPlanPreferences {
+            minimum: delay(120),
+            ..DelayPlanPreferences::DEFAULT
+        };
+        let destinations = [streamed(1, Exposure::Public), streamed(2, Exposure::Exempt)];
+        let played = |plan: &DelayPlanPreferences| {
+            let resolved = resolve(&target(0), plan, &destinations);
+            [1, 2].map(|raw| resolved.of(id(raw)).unwrap().exposure)
+        };
+        assert_eq!(played(&plan), [Exposure::Public, Exposure::Exempt]);
+        // A self-hosted channel only friends watch, and a custom server
+        // anyone does.
+        for (raw, protected) in [(1, false), (2, true)] {
+            plan.set(DestinationDelaySetting {
+                protected: Some(protected),
+                ..DestinationDelaySetting::unset(id(raw))
+            });
+        }
+        assert_eq!(played(&plan), [Exposure::Exempt, Exposure::Public]);
+        plan.per_destination = true;
+        let resolved = resolve(&target(0), &plan, &destinations);
+        assert_eq!(resolved.of(id(1)).unwrap().target, StreamDelay::OFF);
+        assert_eq!(resolved.of(id(2)).unwrap().target, delay(120));
+    }
+
+    #[test]
     fn the_relay_is_public_and_plays_the_longest_delay_asked() {
         let mut plan = DelayPlanPreferences {
             per_destination: true,
@@ -185,6 +228,12 @@ mod tests {
             destination: id(4),
             delay: delay(300),
             below_minimum_allowed: true,
+            protected: None,
+        });
+        // The user cannot take the relay out: it feeds every channel.
+        plan.set(DestinationDelaySetting {
+            protected: Some(false),
+            ..DestinationDelaySetting::unset(id(9))
         });
         let relay = StreamedDestination {
             destination: id(9),

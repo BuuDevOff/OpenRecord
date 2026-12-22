@@ -16,7 +16,7 @@ use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::delay::{DelayError, StreamDelay};
 use openrecord_domain::stream::{Destination, Protocol};
 
-use super::{large_drop, plan_lines, Listed, Which, ALLOW};
+use super::{large_drop, plan_lines, Listed, Which, ALLOW, COVER};
 use crate::locale::{Language, Locale};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
@@ -55,6 +55,7 @@ fn a_public_channel_allowed_below_the_minimum_is_warned_about_in_words() {
         destination: DestinationId::from_raw(PUBLIC),
         delay: delay(30),
         below_minimum_allowed: true,
+        protected: None,
     });
     let lines = plan_lines(&plan, StreamDelay::OFF, &listed(), Language::English);
     assert_eq!(
@@ -76,6 +77,7 @@ fn a_public_channel_allowed_below_the_minimum_is_warned_about_in_words() {
         destination: DestinationId::from_raw(PUBLIC),
         delay: delay(30),
         below_minimum_allowed: false,
+        protected: None,
     });
     assert_eq!(
         plan_lines(&plan, StreamDelay::OFF, &listed(), Language::English),
@@ -121,6 +123,7 @@ fn the_settings_of_a_removed_channel_are_dropped_when_the_section_reads() {
             destination: DestinationId::from_raw(id),
             delay: delay(30),
             below_minimum_allowed: true,
+            protected: None,
         });
     }
     preferences.save_delay_plan(&plan).unwrap();
@@ -300,6 +303,54 @@ fn the_section_lists_the_channels_and_saves_each_change_at_once() {
         view.read_with(&cx, |view, _| view.delay.plan.problem.clone()),
         None
     );
+}
+
+#[test]
+fn each_channel_can_be_covered_or_left_out_by_the_user() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (mut cx, view) = open(&preferences);
+    // Every channel has the switch, also the custom server.
+    view.read_with(&cx, |view, _| {
+        assert!(view.focus.existing(COVER, PUBLIC).is_some());
+        assert!(view.focus.existing(COVER, CUSTOM).is_some());
+    });
+    submit(&view, &mut cx, Which::Minimum, "120");
+    let (public, custom) = (
+        DestinationId::from_raw(PUBLIC),
+        DestinationId::from_raw(CUSTOM),
+    );
+    let raised = |plan: &DelayPlanPreferences| {
+        plan_lines(plan, StreamDelay::OFF, &listed(), Language::English)
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(raised(&saved(&preferences)).len(), 1, "the platform's only");
+
+    // The custom server covered: raised to the minimum, and it may now be
+    // allowed below it.
+    view.update(&mut cx, |view, cx| view.toggle_plan_cover(custom, cx));
+    frame(&mut cx);
+    frame(&mut cx);
+    assert_eq!(saved(&preferences).protected(custom), Some(true));
+    assert!(raised(&saved(&preferences))[1].starts_with("friends plays 120 s"));
+    view.read_with(&cx, |view, _| {
+        assert!(view.focus.existing(ALLOW, CUSTOM).is_some());
+    });
+    // Back as its platform says.
+    view.update(&mut cx, |view, cx| view.toggle_plan_cover(custom, cx));
+    frame(&mut cx);
+    assert_eq!(saved(&preferences).protected(custom), None);
+
+    // The platform's channel left out: every channel would drop from
+    // 120 s to live, asked first.
+    view.update(&mut cx, |view, cx| view.toggle_plan_cover(public, cx));
+    frame(&mut cx);
+    assert_eq!(saved(&preferences).protected(public), None);
+    view.update(&mut cx, |view, cx| view.answer_plan_question(true, cx));
+    frame(&mut cx);
+    assert_eq!(saved(&preferences).protected(public), Some(false));
+    assert_eq!(raised(&saved(&preferences)), Vec::<String>::new());
 }
 
 #[test]

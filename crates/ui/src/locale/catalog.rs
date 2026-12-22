@@ -3485,6 +3485,15 @@ keys! {
     DelayPlanPublic = "settings.delay.plan.public",
     /// A custom server, in words.
     DelayPlanExempt = "settings.delay.plan.exempt",
+    /// A channel the user covered with Competitive Protection, in words.
+    DelayPlanCovered = "settings.delay.plan.covered",
+    /// A channel the user left out of Competitive Protection, in words.
+    DelayPlanLeftOut = "settings.delay.plan.left_out",
+    /// The accessible name of the switch that covers a channel; `{name}`
+    /// is the channel.
+    DelayPlanCover = "settings.delay.plan.cover",
+    /// The words before that switch.
+    DelayPlanCoverShort = "settings.delay.plan.cover.short",
     /// A channel's delay field; `{name}` is the channel.
     DelayPlanChannelLabel = "settings.delay.plan.channel.label",
     /// The accessible name of a channel's switch; `{name}` is the channel.

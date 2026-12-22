@@ -703,11 +703,13 @@ fn each_destination_plays_its_own_delay_and_one_allowed_below_the_minimum_is_war
         destination: rig.destination,
         delay: StreamDelay::from_seconds(1).unwrap(),
         below_minimum_allowed: false,
+        protected: None,
     });
     plan.set(DestinationDelaySetting {
         destination: public,
         delay: StreamDelay::from_seconds(2).unwrap(),
         below_minimum_allowed: true,
+        protected: None,
     });
     rig.preferences.save_delay_plan(&plan).unwrap();
     // The quick control does not set one delay for all now.

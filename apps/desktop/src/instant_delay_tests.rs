@@ -556,6 +556,7 @@ fn a_delay_plan_saved_in_the_preferences_file_reaches_go_live_and_the_readouts()
     let folder = Scratch::new("plan");
     let file = folder.0.join("preferences.json");
     let channel = openrecord_domain::ids::DestinationId::from_raw(7);
+    let custom = openrecord_domain::ids::DestinationId::from_raw(8);
     let delay = |seconds| StreamDelay::from_seconds(seconds).unwrap();
     {
         let saved = JsonPreferencesStore::open(&file).expect("the file").store;
@@ -571,6 +572,12 @@ fn a_delay_plan_saved_in_the_preferences_file_reaches_go_live_and_the_readouts()
             destination: channel,
             delay: delay(2),
             below_minimum_allowed: true,
+            protected: None,
+        }));
+        // A custom server the user covers with Competitive Protection.
+        assert!(plan.set(DestinationDelaySetting {
+            protected: Some(true),
+            ..DestinationDelaySetting::unset(custom)
         }));
         saved.save_delay_plan(&plan).expect("the plan is saved");
     }
@@ -588,6 +595,18 @@ fn a_delay_plan_saved_in_the_preferences_file_reaches_go_live_and_the_readouts()
         Arc::new(NoClips),
         Arc::new(Counted::default()) as _,
         Arc::new(Counted::default()) as _,
+    );
+    let covered = instant
+        .resolve(&[StreamedDestination {
+            destination: custom,
+            exposure: Exposure::Exempt,
+            relay: false,
+        }])
+        .expect("the plan resolves");
+    assert_eq!(
+        covered.of(custom).expect("planned").target,
+        delay(120),
+        "raised to the minimum, as the user chose"
     );
     let plan = instant
         .resolve(&[StreamedDestination {

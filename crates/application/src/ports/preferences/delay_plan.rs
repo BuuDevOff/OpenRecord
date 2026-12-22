@@ -27,6 +27,25 @@ pub struct DestinationDelaySetting {
     /// The user allowed it below the Competitive Protection minimum: it
     /// plays what was asked and is warned about.
     pub below_minimum_allowed: bool,
+    /// Whether Competitive Protection covers it, when the user said so
+    /// (ADR-0314). `None` follows its platform: every platform of the
+    /// catalog is covered, self-hosted ones included, and only the custom
+    /// server is not.
+    pub protected: Option<bool>,
+}
+
+impl DestinationDelaySetting {
+    /// `destination` with nothing set: no delay of its own, kept to the
+    /// minimum when its platform is covered.
+    #[must_use]
+    pub const fn unset(destination: DestinationId) -> Self {
+        Self {
+            destination,
+            delay: StreamDelay::OFF,
+            below_minimum_allowed: false,
+            protected: None,
+        }
+    }
 }
 
 /// Which delay each destination plays; see the module documentation.
@@ -92,6 +111,13 @@ impl DelayPlanPreferences {
             .is_some_and(|setting| setting.below_minimum_allowed)
     }
 
+    /// Whether Competitive Protection covers `destination`, when the user
+    /// said so; `None` follows its platform.
+    #[must_use]
+    pub fn protected(&self, destination: DestinationId) -> Option<bool> {
+        self.setting(destination)?.protected
+    }
+
     /// The longest delay any destination could play with `target` as the
     /// one target: the delay the storage is sized and checked for before
     /// the destinations are known. [`StreamDelay::OFF`] when none can be
@@ -146,9 +172,8 @@ mod tests {
 
     fn setting(id: u64, seconds: u32) -> DestinationDelaySetting {
         DestinationDelaySetting {
-            destination: DestinationId::from_raw(id),
             delay: delay(seconds),
-            below_minimum_allowed: false,
+            ..DestinationDelaySetting::unset(DestinationId::from_raw(id))
         }
     }
 
@@ -203,6 +228,14 @@ mod tests {
         assert_eq!(plan.destinations.len(), 1);
         assert!(plan.below_minimum_allowed(DestinationId::from_raw(1)));
         assert!(!plan.below_minimum_allowed(DestinationId::from_raw(2)));
+        // Who is covered follows the platform until the user says so.
+        assert_eq!(plan.protected(DestinationId::from_raw(1)), None);
+        assert_eq!(plan.protected(DestinationId::from_raw(2)), None);
+        assert!(plan.set(DestinationDelaySetting {
+            protected: Some(false),
+            ..setting(1, 20)
+        }));
+        assert_eq!(plan.protected(DestinationId::from_raw(1)), Some(false));
         for id in 2..=u64::try_from(MAX_DESTINATION_DELAYS).unwrap() {
             assert!(plan.set(setting(id, 5)));
         }

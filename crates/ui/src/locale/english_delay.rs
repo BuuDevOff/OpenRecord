@@ -197,7 +197,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayPlanSection, "Channels"),
     (
         Key::DelayPlanHelp,
-        "Competitive Protection keeps public channels at least the minimum behind. A custom server may stay at 0.",
+        "Competitive Protection keeps the channels of every platform at least the minimum behind, self-hosted ones included. Only a custom server is left out. Each channel's switch changes that.",
     ),
     (Key::DelayPlanModeTitle, "Delay of the channels"),
     (Key::DelayPlanModeAll, "One delay for all"),
@@ -215,6 +215,19 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Public: Competitive Protection applies.",
     ),
     (Key::DelayPlanExempt, "Custom server: may stay at 0."),
+    (
+        Key::DelayPlanCovered,
+        "Covered by your choice: Competitive Protection applies.",
+    ),
+    (
+        Key::DelayPlanLeftOut,
+        "Left out by your choice: may stay at 0.",
+    ),
+    (
+        Key::DelayPlanCover,
+        "Cover {name} with Competitive Protection",
+    ),
+    (Key::DelayPlanCoverShort, "Competitive Protection"),
     (Key::DelayPlanChannelLabel, "Delay of {name} in seconds"),
     (Key::DelayPlanAllowBelow, "Allow {name} below the minimum"),
     (Key::DelayPlanAllowBelowShort, "Allow below the minimum"),

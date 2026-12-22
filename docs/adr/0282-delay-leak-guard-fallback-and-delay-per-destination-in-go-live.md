@@ -109,8 +109,9 @@ minimum and how many were suspended.
   than live; the platform then sees no data and may drop the
   connection. The emergency slate would keep it fed; it is not prepared
   on this path (17.6c).
-- Exposure cannot be overridden per destination yet: a self-hosted
-  platform only friends watch is public.
+- Each channel's Competitive Protection switch overrides its platform's
+  exposure since ADR-0314: a self-hosted platform only friends watch can
+  be left out, a custom server covered.
 - With no plan saved, Go Live behaves as in ADR-0258.
 - A delay field of the Channels section is saved on Enter.
 - A suspended destination stays silent until the stream stops; there is

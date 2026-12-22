@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 25:
+//! Format, version 26:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 25,
+//!   "version": 26,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -127,7 +127,7 @@
 //!     "per_destination": true,
 //!     "minimum_seconds": 120,
 //!     "destinations": [
-//!       { "id": 3, "seconds": 300, "below_minimum_allowed": false }
+//!       { "id": 3, "seconds": 300, "below_minimum_allowed": false, "protected": null }
 //!     ]
 //!   },
 //!   "delay_policy": {
@@ -152,8 +152,10 @@
 //! `delay_plan` says which delay each destination plays (ADR-0282):
 //! one delay for all (the `instant_delay` target) or one each, the
 //! Competitive Protection minimum for public destinations in whole
-//! seconds (0 when off), and per destination by id its own delay and
-//! whether it may play below the minimum. It is `null` until the user
+//! seconds (0 when off), and per destination by id its own delay, whether
+//! it may play below the minimum and whether Competitive Protection covers
+//! it (`null` as its platform says, ADR-0314). Version 25 is the same
+//! without `protected`, which then reads as `null`. It is `null` until the user
 //! changes it: one delay for all, no minimum. A delay outside 0 to 1200
 //! seconds or a destination listed twice makes the file corrupt. Version
 //! 23 is the same without it, which then reads as `null`.
@@ -254,7 +256,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 25. Every field is read
+//! versions are read and rewritten as version 26. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -336,7 +338,7 @@ use output_video::{decode_output_video, encode_output_video, StoredOutputVideo};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 25;
+const VERSION: u64 = 26;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 /// The largest file read, in bytes: far above what the settings fill, so
@@ -1890,7 +1892,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 25";
+    const CURRENT_VERSION: &str = "\"version\": 26";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();

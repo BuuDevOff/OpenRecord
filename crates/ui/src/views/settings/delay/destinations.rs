@@ -1,8 +1,10 @@
 //! The delay of each channel on the Instant Delay page (`TASK.md` 17.8a,
 //! 17.8b, 17.10b; ADR-0282): one delay for all or one each, the
-//! Competitive Protection minimum, and per channel its delay and whether
-//! it may play below the minimum, with a warning in words for each public
-//! channel that plays below it.
+//! Competitive Protection minimum, and per channel its delay, whether
+//! Competitive Protection covers it and whether it may play below the
+//! minimum, with a warning in words for each public channel that plays
+//! below it. Who is covered follows the platform until the user changes it
+//! (ADR-0314).
 //!
 //! The plan and the channels are read through the preferences and the
 //! destinations ports on the background executor; every change is saved
@@ -25,7 +27,7 @@ use openrecord_application::ports::preferences::{
     DelayPlanPreferences, DelayPreferences, DestinationDelaySetting, PreferencesStore,
 };
 use openrecord_application::services::delay_multistream::{Exposure, MinimumNote, ResolvedPlan};
-use openrecord_application::services::live::delay::plan::{resolve, StreamedDestination};
+use openrecord_application::services::live::delay::plan::{exposure, resolve, StreamedDestination};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::stream::delay::{DelayError, StreamDelay};
 use openrecord_domain::stream::Destination;
@@ -48,6 +50,9 @@ const FIELD_BYTES: usize = 16;
 const MODE: &str = "delay-plan-mode";
 /// The focus handles of the allow-below switches, by destination.
 const ALLOW: &str = "delay-plan-allow";
+/// The focus handles of the switches that cover a channel with Competitive
+/// Protection, by destination.
+const COVER: &str = "delay-plan-cover";
 /// The focus handles of the question's answers: keep, then lower.
 const ANSWER: &str = "delay-plan-answer";
 
@@ -58,7 +63,7 @@ pub(super) struct Listed {
     pub(super) id: DestinationId,
     /// What the user called it.
     pub(super) name: String,
-    /// Whether it is public.
+    /// Whether it is public, by its platform.
     pub(super) exposure: Exposure,
 }
 
@@ -143,6 +148,18 @@ impl PlanRow {
     }
 }
 
+/// One switch of a channel's row.
+struct SwitchOf {
+    /// Its element and focus tag.
+    tag: &'static str,
+    on: bool,
+    /// Its accessible name, with the channel's.
+    label: Key,
+    /// The words before it.
+    short: Key,
+    press: fn(&mut SettingsView, DestinationId, &mut Context<'_, SettingsView>),
+}
+
 /// The plan with `setting` kept for its channel; `None` when the plan
 /// holds too many channels already.
 fn with_setting(
@@ -157,11 +174,7 @@ fn with_setting(
 fn setting_of(plan: &DelayPlanPreferences, id: DestinationId) -> DestinationDelaySetting {
     plan.setting(id)
         .copied()
-        .unwrap_or(DestinationDelaySetting {
-            destination: id,
-            delay: StreamDelay::OFF,
-            below_minimum_allowed: false,
-        })
+        .unwrap_or(DestinationDelaySetting::unset(id))
 }
 
 /// The warning of each public channel `plan` leaves below the minimum
@@ -520,8 +533,9 @@ impl SettingsView {
         )
     }
 
-    /// One channel: its name and whether it is public, its delay when
-    /// each has one, and the switch that allows it below the minimum.
+    /// One channel: its name and whether Competitive Protection covers it,
+    /// its delay when each has one, the switch that covers it, and the one
+    /// that allows it below the minimum.
     fn delay_plan_channel(
         &mut self,
         plan: &DelayPlanPreferences,
@@ -530,9 +544,12 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
-        let exposure = match channel.exposure {
-            Exposure::Public => Key::DelayPlanPublic,
-            Exposure::Exempt => Key::DelayPlanExempt,
+        let covered = exposure(plan, channel.id, channel.exposure);
+        let about_cover = match (covered, covered == channel.exposure) {
+            (Exposure::Public, true) => Key::DelayPlanPublic,
+            (Exposure::Exempt, true) => Key::DelayPlanExempt,
+            (Exposure::Public, false) => Key::DelayPlanCovered,
+            (Exposure::Exempt, false) => Key::DelayPlanLeftOut,
         };
         let about = div()
             .flex_1()
@@ -545,7 +562,7 @@ impl SettingsView {
                     .font_weight(FontWeight::MEDIUM)
                     .child(channel.name.clone()),
             )
-            .child(note(text(exposure, language), palette));
+            .child(note(text(about_cover, language), palette));
         let mut row = div()
             .flex()
             .flex_wrap()
@@ -556,36 +573,68 @@ impl SettingsView {
             row =
                 row.children(self.delay_plan_field(Which::Channel(channel.id), language, palette));
         }
-        if channel.exposure == Exposure::Public {
-            let id = channel.id;
-            let on = plan.below_minimum_allowed(id);
-            let label = fill(
-                Key::DelayPlanAllowBelow,
+        row = row.child(self.delay_plan_switch(
+            channel,
+            &SwitchOf {
+                tag: COVER,
+                on: covered == Exposure::Public,
+                label: Key::DelayPlanCover,
+                short: Key::DelayPlanCoverShort,
+                press: Self::toggle_plan_cover,
+            },
+            language,
+            palette,
+            cx,
+        ));
+        if covered == Exposure::Public {
+            row = row.child(self.delay_plan_switch(
+                channel,
+                &SwitchOf {
+                    tag: ALLOW,
+                    on: plan.below_minimum_allowed(channel.id),
+                    label: Key::DelayPlanAllowBelow,
+                    short: Key::DelayPlanAllowBelowShort,
+                    press: Self::toggle_plan_allow,
+                },
                 language,
-                &[("name", channel.name.as_str())],
-            );
-            let focus = self.focus.get(ALLOW, id.get(), cx);
-            let switch = self
-                .focusable(
-                    toggle((ALLOW, id.get()), on, palette)
-                        .role(Role::Switch)
-                        .aria_label(SharedString::from(label.clone()))
-                        .aria_toggled(if on { Toggled::True } else { Toggled::False }),
-                    &focus,
-                    SWITCH_RADIUS,
-                    palette,
-                )
-                .on_click(cx.listener(move |view, _, _, cx| view.toggle_plan_allow(id, cx)));
-            row = row.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::S))
-                    .child(div().child(text(Key::DelayPlanAllowBelowShort, language)))
-                    .child(switch),
-            );
+                palette,
+                cx,
+            ));
         }
         row
+    }
+
+    /// A switch of `channel`'s row, with its words before it.
+    fn delay_plan_switch(
+        &mut self,
+        channel: &Listed,
+        of: &SwitchOf,
+        language: Language,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let id = channel.id;
+        let label = fill(of.label, language, &[("name", channel.name.as_str())]);
+        let toggled = if of.on { Toggled::True } else { Toggled::False };
+        let focus = self.focus.get(of.tag, id.get(), cx);
+        let press = of.press;
+        let switch = self
+            .focusable(
+                toggle((of.tag, id.get()), of.on, palette)
+                    .role(Role::Switch)
+                    .aria_label(SharedString::from(label))
+                    .aria_toggled(toggled),
+                &focus,
+                SWITCH_RADIUS,
+                palette,
+            )
+            .on_click(cx.listener(move |view, _, _, cx| press(view, id, cx)));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(spacing::S))
+            .child(div().child(text(of.short, language)))
+            .child(switch)
     }
 
     /// Read the plan and the channels on the background executor.
@@ -770,14 +819,46 @@ impl SettingsView {
             return;
         };
         let setting = setting_of(&plan, id);
-        let next = with_setting(
+        self.propose_plan_setting(
             &plan,
             DestinationDelaySetting {
                 below_minimum_allowed: !setting.below_minimum_allowed,
                 ..setting
             },
+            cx,
         );
-        if let Some(next) = next {
+    }
+
+    /// The switch of `id` was pressed: cover it with Competitive
+    /// Protection, or leave it out. Back on what its platform says, it
+    /// follows its platform again.
+    fn toggle_plan_cover(&mut self, id: DestinationId, cx: &mut Context<'_, Self>) {
+        let Some((plan, channels)) = self.delay.plan.shown.clone() else {
+            return;
+        };
+        let Some(channel) = channels.iter().find(|channel| channel.id == id) else {
+            return;
+        };
+        let cover = exposure(&plan, id, channel.exposure) == Exposure::Exempt;
+        let by_platform = channel.exposure == Exposure::Public;
+        self.propose_plan_setting(
+            &plan,
+            DestinationDelaySetting {
+                protected: (cover != by_platform).then_some(cover),
+                ..setting_of(&plan, id)
+            },
+            cx,
+        );
+    }
+
+    /// Save `setting` in `plan`, asked first when it lowers a delay a lot.
+    fn propose_plan_setting(
+        &mut self,
+        plan: &DelayPlanPreferences,
+        setting: DestinationDelaySetting,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(next) = with_setting(plan, setting) {
             self.propose_delay_plan(next, cx);
         } else {
             self.delay.plan.problem =

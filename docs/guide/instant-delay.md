@@ -39,9 +39,11 @@ the same while the stream runs." It keeps:
   keys another shortcut or preset has are refused.
 - **Channels**: one delay for all (the one above) or one each, typed in
   seconds and saved with Enter. **Competitive Protection minimum** keeps
-  every public channel at least that far behind; a custom server may stay
-  at 0. A switch per public channel allows it below the minimum, and the
-  page then warns about it in words. A change that lowers a channel's
+  the channels it covers at least that far behind. It covers every
+  platform, those you host yourself included; only a custom server is
+  left out and may stay at 0. Each channel's **Competitive Protection**
+  switch changes that. **Allow below the minimum** lets a covered channel
+  play less, and the page then warns about it in words. A change that lowers a channel's
   delay a lot asks first. While each channel has its own delay, the quick
   control does not set one for all and says why.
 - **Storage**: the profile, where the delayed stream waits and how much

@@ -23,6 +23,10 @@ struct StoredDestinationDelay {
     id: u64,
     seconds: u32,
     below_minimum_allowed: bool,
+    /// Whether Competitive Protection covers it, `null` as its platform
+    /// says. Missing before version 26.
+    #[serde(default)]
+    protected: Option<bool>,
 }
 
 /// `plan` as stored.
@@ -37,6 +41,7 @@ pub(super) fn encode_delay_plan(plan: &DelayPlanPreferences) -> StoredDelayPlan 
                 id: setting.destination.get(),
                 seconds: setting.delay.seconds(),
                 below_minimum_allowed: setting.below_minimum_allowed,
+                protected: setting.protected,
             })
             .collect(),
     }
@@ -64,6 +69,7 @@ pub(super) fn decode_delay_plan(
                     destination: DestinationId::from_raw(setting.id),
                     delay: delay(setting.seconds)?,
                     below_minimum_allowed: setting.below_minimum_allowed,
+                    protected: setting.protected,
                 })
             })
             .collect::<Result<_, DecodeError>>()?,
@@ -104,11 +110,13 @@ mod tests {
                     destination: DestinationId::from_raw(3),
                     delay: StreamDelay::from_seconds(300).unwrap(),
                     below_minimum_allowed: false,
+                    protected: Some(false),
                 },
                 DestinationDelaySetting {
                     destination: DestinationId::from_raw(7),
                     delay: StreamDelay::OFF,
                     below_minimum_allowed: true,
+                    protected: None,
                 },
             ],
         }
@@ -142,6 +150,8 @@ mod tests {
         );
         assert!(text.contains("\"minimum_seconds\": 120"), "{text}");
         assert!(text.contains("\"below_minimum_allowed\": true"), "{text}");
+        assert!(text.contains("\"protected\": false"), "{text}");
+        assert!(text.contains("\"protected\": null"), "{text}");
     }
 
     #[test]
@@ -175,6 +185,11 @@ mod tests {
                 "{delay_plan}"
             );
         }
+        // Version 25 did not say who is covered: as the platform says.
+        let earlier = r#"{"format":"openrecord.preferences","version":25,"delay_plan":{"per_destination":false,"minimum_seconds":60,"destinations":[{"id":1,"seconds":5,"below_minimum_allowed":true}]}}"#;
+        let earlier = decode(earlier.as_bytes()).unwrap().delay_plan.unwrap();
+        assert_eq!(earlier.destinations[0].protected, None);
+        assert!(earlier.destinations[0].below_minimum_allowed);
         let valid = r#"{"format":"openrecord.preferences","version":24,"delay_plan":{"per_destination":false,"minimum_seconds":1200,"destinations":[]}}"#;
         let saved = decode(valid.as_bytes()).unwrap();
         assert_eq!(

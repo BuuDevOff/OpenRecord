@@ -42,7 +42,8 @@ one-slot mailbox (17.5a), and outputs that share one encode when their
    entries such as Owncast included, since who watches them is not
    known; an id the catalog does not know is public too (fail-closed).
    Only the custom server is exempt by default, as `TASK.md` 17.8b says.
-   The user may override the exposure per destination. The local
+   The user may override the exposure per destination. The owner took this
+   default on 2026-12-22, with the switch that overrides it (ADR-0314). The local
    recording is not in the plan: it records live (ADR-0089 non-goals).
 3. **The minimum raises; the user may keep one below, warned.** A
    public destination asked below the minimum plays the minimum. Only a

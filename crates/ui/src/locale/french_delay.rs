@@ -204,7 +204,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::DelayPlanSection, "Chaînes"),
     (
         Key::DelayPlanHelp,
-        "La protection compétitive garde les chaînes publiques au moins au minimum de retard. Un serveur personnalisé peut rester à 0.",
+        "La protection compétitive garde les chaînes de toutes les plateformes au moins au minimum de retard, y compris celles que vous hébergez. Seul un serveur personnalisé n’est pas couvert. L’interrupteur de chaque chaîne change ce choix.",
     ),
     (Key::DelayPlanModeTitle, "Délai des chaînes"),
     (Key::DelayPlanModeAll, "Un délai pour toutes"),
@@ -225,6 +225,19 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::DelayPlanExempt,
         "Serveur personnalisé\u{a0}: peut rester à 0.",
     ),
+    (
+        Key::DelayPlanCovered,
+        "Couverte par votre choix\u{a0}: la protection compétitive s’applique.",
+    ),
+    (
+        Key::DelayPlanLeftOut,
+        "Non couverte, par votre choix\u{a0}: peut rester à 0.",
+    ),
+    (
+        Key::DelayPlanCover,
+        "Couvrir {name} par la protection compétitive",
+    ),
+    (Key::DelayPlanCoverShort, "Protection compétitive"),
     (Key::DelayPlanChannelLabel, "Délai de {name} en secondes"),
     (Key::DelayPlanAllowBelow, "Autoriser {name} sous le minimum"),
     (Key::DelayPlanAllowBelowShort, "Autoriser sous le minimum"),
