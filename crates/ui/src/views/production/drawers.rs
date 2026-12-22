@@ -5,11 +5,8 @@ use gpui::{div, prelude::*, Context, Div, FontWeight, Role, SharedString};
 
 use super::actions::CLOSE;
 use super::layout::panel_header;
-use super::readout::DASH;
 use super::ProductionView;
-use crate::components::{
-    empty_state, ghost_button, glass_panel, stat_row, status_pill, StatusTone, GHOST_HEIGHT,
-};
+use crate::components::{empty_state, ghost_button, glass_panel, stat_row, GHOST_HEIGHT};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
 
@@ -107,7 +104,12 @@ pub(super) fn performance(
                     palette,
                 )),
         )
-        .child(output_section(palette))
+        .child(view.stats.clone())
+        .child(super::stats::uploads(
+            &view.channels.uploads(),
+            crate::locale::language(cx),
+            palette,
+        ))
         .child(caption(
             "Updated every second. A dash means not measured.",
             palette,
@@ -125,34 +127,6 @@ pub(super) fn performance(
             cx,
         )))
         .child(body)
-}
-
-/// Figures of the stream and recording outputs: none exist yet. The pill
-/// says why every one of them is a dash.
-fn output_section(palette: &Palette) -> Div {
-    let mut section = div().flex().flex_col().child(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .h(px(SECTION_TITLE))
-            .child(section_title("Output", palette))
-            .child(status_pill(
-                "Not available yet",
-                StatusTone::Neutral,
-                palette,
-            )),
-    );
-    for label in [
-        "Dropped frames",
-        "Encoder frame rate",
-        "Render time",
-        "Upload",
-        "Audio underruns",
-    ] {
-        section = section.child(stat_row(label, DASH, palette));
-    }
-    section
 }
 
 fn section(title: &'static str, palette: &Palette) -> Div {

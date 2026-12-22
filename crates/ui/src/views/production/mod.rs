@@ -41,6 +41,7 @@ mod record;
 mod sampling;
 mod scenes;
 mod stage;
+mod stats;
 mod stream_health;
 mod stream_status;
 mod studio;
@@ -84,6 +85,7 @@ use self::record::RecordState;
 use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
 use self::scenes::ScenesRail;
 use self::stage::PreviewStage;
+use self::stats::StatsPanel;
 use self::studio::StudioBar;
 use self::surfaces::{Drawer, Surfaces};
 use self::transport::TransportFocus;
@@ -201,6 +203,8 @@ pub struct ProductionView {
     capture: CaptureState,
     /// The recordings library, in the right rail's dock when open.
     library: Entity<LibraryView>,
+    /// The media figures of the Performance panel (ADR-0240).
+    stats: Entity<StatsPanel>,
     /// The transport control under the pointer.
     hint: Option<Hint>,
     /// The transport bar's Tab stops.
@@ -251,6 +255,7 @@ impl ProductionView {
         let inspector = cx.new(SourceInspector::new);
         let studio = cx.new(StudioBar::new);
         let library = cx.new(LibraryView::new);
+        let stats = cx.new(StatsPanel::new);
         let stage_host = cx.new(|_| StageHost::new(stage.clone(), studio.clone()));
         let workspace = Workspace::new(stage_host, cx);
         // A change that has not been saved yet is saved as the view goes
@@ -290,6 +295,7 @@ impl ProductionView {
             live: LiveState::default(),
             capture: CaptureState::default(),
             library,
+            stats,
             hint: None,
             transport: TransportFocus::new(cx),
             light: PointerLight::default(),

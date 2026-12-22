@@ -19,7 +19,7 @@ use gpui::{
     div, prelude::*, Context, Div, FocusHandle, FontWeight, Hsla, Role, SharedString, Stateful,
     Toggled, Window,
 };
-use openrecord_application::ports::streaming::DestinationStatus;
+use openrecord_application::ports::streaming::{DestinationStatus, LinkStatus};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformInfo};
 use openrecord_domain::stream::{Destination, DestinationState, Protocol};
@@ -398,6 +398,22 @@ impl ChannelList {
         let before = self.shown.clone();
         self.reshow();
         before != self.shown
+    }
+
+    /// The upload of each channel the stream reports live, in the
+    /// user's order: its name and the bitrate measured over the last
+    /// update, in kb/s (the Performance panel, ADR-0240).
+    pub fn uploads(&self) -> Vec<(SharedString, u32)> {
+        self.live
+            .iter()
+            .filter_map(|status| {
+                let LinkStatus::Live { bitrate_kbps, .. } = status.status else {
+                    return None;
+                };
+                let row = self.shown.iter().find(|row| row.id == status.destination)?;
+                Some((row.channel.clone(), bitrate_kbps))
+            })
+            .collect()
     }
 
     /// Say the rows in `language` from now on. Returns whether anything
@@ -1061,7 +1077,7 @@ mod tests {
     /// A live status of `id`: `dropped` frames so far, `dropping` by the
     /// port's flag, live for `seconds`.
     fn live_status(id: u64, dropped: u64, dropping: bool, seconds: u64) -> DestinationStatus {
-        use openrecord_application::ports::streaming::{LinkStatus, OutputCounters};
+        use openrecord_application::ports::streaming::OutputCounters;
         DestinationStatus {
             destination: DestinationId::from_raw(id),
             status: LinkStatus::Live {
@@ -1076,6 +1092,35 @@ mod tests {
             },
             live_for: Some(std::time::Duration::from_secs(seconds)),
         }
+    }
+
+    #[test]
+    fn the_upload_lists_the_live_channels_by_name_in_order() {
+        let mut list = loaded(vec![
+            destination(1, PlatformId::custom(), "main", true),
+            destination(2, PlatformId::custom(), "backup", true),
+            destination(3, PlatformId::custom(), "spare", true),
+        ]);
+        assert!(list.uploads().is_empty(), "nothing live yet");
+        let mut slower = live_status(3, 0, false, 10);
+        slower.status = LinkStatus::Live {
+            bitrate_kbps: 900,
+            dropped_frames: 0,
+            congested: false,
+        };
+        let connecting = DestinationStatus {
+            status: LinkStatus::Connecting,
+            live_for: None,
+            ..live_status(2, 0, false, 0)
+        };
+        list.apply_live(vec![live_status(1, 0, false, 10), connecting, slower], true);
+        assert_eq!(
+            list.uploads(),
+            vec![
+                (SharedString::from("main"), 2_500),
+                (SharedString::from("spare"), 900)
+            ]
+        );
     }
 
     #[test]

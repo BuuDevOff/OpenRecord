@@ -28,7 +28,9 @@ use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
-use openrecord_application::ports::resources::{NoOutputMeters, OutputMeters, ResourceMonitor};
+use openrecord_application::ports::resources::{
+    MediaMeters, NoMediaMeters, NoOutputMeters, OutputMeters, ResourceMonitor,
+};
 use openrecord_application::ports::scenes::SceneCollectionFiles;
 use openrecord_application::ports::source_status::{
     ContentProtectionProbe, NoContentProtectionProbe,
@@ -329,6 +331,10 @@ pub struct UiServices {
     /// indicators: the encoder's load, the frames dropped and the disk
     /// space left (ADR-0162). Sampled with [`UiServices::resources`].
     pub output_meters: Arc<dyn OutputMeters>,
+    /// Render and encode latency, frames lost by stage, audio underruns
+    /// and upload, for the Performance panel (ADR-0240). Sampled while
+    /// the panel is drawn.
+    pub media_meters: Arc<dyn MediaMeters>,
     /// The virtual camera. The views reach it through
     /// [`UiServices::camera`], which also knows its name.
     pub virtual_camera: Arc<dyn VirtualCameraPort>,
@@ -441,6 +447,7 @@ impl UiServices {
             preferences_persistence: Persistence::Memory,
             resources: Arc::new(UnavailableResourceMonitor),
             output_meters: Arc::new(NoOutputMeters),
+            media_meters: Arc::new(NoMediaMeters),
             virtual_camera: Arc::new(UnavailableVirtualCamera::new(
                 "The virtual camera is not available in this build yet.",
             )),
