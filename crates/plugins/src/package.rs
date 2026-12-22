@@ -50,6 +50,7 @@ use openrecord_domain::plugin::{PluginKind, PluginVersion};
 use thiserror::Error;
 
 use crate::compatibility::{check_runtime, entry_to_run, CompatibilityError};
+use crate::durable::write_synced;
 use crate::manifest::{
     decode, ManifestFile, ManifestFileError, PackagePath, Target, MANIFEST_FILE_NAME,
     MAX_MANIFEST_BYTES,
@@ -301,7 +302,9 @@ fn walk(
 }
 
 /// Copy the manifest, the signature and every listed file into
-/// `staging`, hashing each while it is copied.
+/// `staging`, hashing each while it is copied. Each is synced: the state
+/// that names the installed folder is, so a power cut must not leave it
+/// naming a folder whose manifest is empty.
 fn stage(
     folder: &Path,
     staging: &Path,
@@ -309,10 +312,11 @@ fn stage(
     manifest_bytes: &[u8],
     signature_bytes: Option<&[u8]>,
 ) -> Result<(), PackageError> {
-    fs::write(staging.join(MANIFEST_FILE_NAME), manifest_bytes)
+    write_synced(&staging.join(MANIFEST_FILE_NAME), manifest_bytes)
         .map_err(|_| PackageError::Staging)?;
     if let Some(bytes) = signature_bytes {
-        fs::write(staging.join(SIGNATURE_FILE_NAME), bytes).map_err(|_| PackageError::Staging)?;
+        write_synced(&staging.join(SIGNATURE_FILE_NAME), bytes)
+            .map_err(|_| PackageError::Staging)?;
     }
     for listed in checked.file.files() {
         let target = staging.join(listed.path.as_str());
