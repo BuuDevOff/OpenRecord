@@ -405,6 +405,7 @@ fn check_nodes(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
     if masters > 1 {
         issues.push(RoutingIssue::MoreThanOneMaster);
     }
+    let mut keyed = BTreeSet::new();
     for processor in &document.processors {
         let subject = || processor.id.to_string();
         if !is_valid_name(&processor.name) {
@@ -437,8 +438,36 @@ fn check_nodes(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
                 map.output.channel_count(),
                 issues,
             ),
+            ProcessorKind::Sidechain { target: None } | ProcessorKind::Conditional { .. } => {}
+            ProcessorKind::Sidechain {
+                target: Some(target),
+            } => {
+                let reason = if !document.contains(*target) {
+                    Some("it keys a node that does not exist")
+                } else if is_sidechain(document, *target) {
+                    Some("a sidechain input cannot key a sidechain input")
+                } else if !keyed.insert(*target) {
+                    Some("another sidechain input keys the same node")
+                } else {
+                    None
+                };
+                issues.extend(reason.map(|reason| RoutingIssue::InvalidValue {
+                    subject: subject(),
+                    reason,
+                }));
+            }
         }
     }
+}
+
+/// Whether `node` is a sidechain input.
+fn is_sidechain(document: &RoutingDocument, node: NodeRef) -> bool {
+    let NodeRef::Processor(id) = node else {
+        return false;
+    };
+    document
+        .processor(id)
+        .is_some_and(|p| matches!(p.kind, ProcessorKind::Sidechain { .. }))
 }
 
 /// A channel route may invert the phase: its gain is finite and within
@@ -484,6 +513,12 @@ fn check_connections(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>)
                 reason: "an input cannot receive a connection",
             });
         }
+        if is_sidechain(document, connection.from) {
+            issues.push(RoutingIssue::InvalidConnection {
+                connection: id,
+                reason: "a sidechain input feeds no node",
+            });
+        }
         if connection.from == connection.to {
             issues.push(RoutingIssue::InvalidConnection {
                 connection: id,
@@ -526,7 +561,14 @@ fn topological_order(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>)
         .connections
         .iter()
         .filter(|c| c.from != c.to && !matches!(c.to, NodeRef::Input(_)))
-        .filter_map(|c| Some((*index.get(&c.from)?, *index.get(&c.to)?)))
+        .map(|c| (c.from, c.to))
+        // A sidechain input is heard before the node it keys.
+        .chain(document.processors.iter().filter_map(|p| match p.kind {
+            ProcessorKind::Sidechain { target } => Some((NodeRef::Processor(p.id), target?)),
+            _ => None,
+        }))
+        .filter(|(from, to)| from != to)
+        .filter_map(|(from, to)| Some((*index.get(&from)?, *index.get(&to)?)))
         .collect();
     let mut indegree = vec![0_usize; nodes.len()];
     let mut outgoing: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];

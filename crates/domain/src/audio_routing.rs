@@ -78,8 +78,8 @@ pub use ids::{BusId, ConnectionId, EffectPresetId, GroupId, InputId, PresetId, P
 pub use matrix::{MatrixCell, RoutingMatrix};
 pub use model::{
     Bus, BusKind, ChannelMap, ChannelRoute, Connection, DeviceRef, EditorLayout, Input, InputKind,
-    Language, NodeGroup, NodeRef, Point, Processor, ProcessorKind, Rgb, RoutingDocument, Strip,
-    TapPoint, Track, Viewport,
+    Language, NodeGroup, NodeRef, Point, Processor, ProcessorKind, Rgb, RoutingCondition,
+    RoutingDocument, Strip, TapPoint, Track, Viewport,
 };
 pub use monitoring::{monitor_feedback, MonitorError, MonitorFeedback, MonitorMode};
 pub use openrecord_media_core::ChannelLayout;

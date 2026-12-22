@@ -186,6 +186,24 @@ fn processor_plan(processor: &Processor) -> NodePlan {
             },
             1.0,
         ),
+        ProcessorKind::Sidechain {
+            target: Some(target),
+        } => {
+            let target = node_key(*target);
+            (NodeKind::Sidechain { target }, 1.0)
+        }
+        // It keys nothing yet and feeds nothing: a stage nobody hears.
+        ProcessorKind::Sidechain { target: None } => (NodeKind::Gain, 1.0),
+        ProcessorKind::Conditional {
+            condition,
+            pass_when,
+        } => (
+            NodeKind::Conditional {
+                condition: *condition,
+                pass_when: *pass_when,
+            },
+            1.0,
+        ),
     };
     NodePlan {
         key: NodeKey::Processor(processor.id),
@@ -657,6 +675,51 @@ mod tests {
             EndpointSelector::Device(application_device("Game.exe"))
         );
         assert_eq!(source.mode, StreamMode::Capture);
+    }
+
+    #[test]
+    fn sidechain_and_conditional_nodes_reach_the_engines_plan() {
+        use openrecord_domain::audio_routing::RoutingCondition;
+
+        let mut document = default_document();
+        let desktop = NodeRef::Input(document.inputs[0].id);
+        let master = NodeRef::Bus(document.master().unwrap().id);
+        for kind in [
+            ProcessorKind::Sidechain { target: None },
+            ProcessorKind::Conditional {
+                condition: RoutingCondition::Live,
+                pass_when: false,
+            },
+        ] {
+            let add = document.add_processor_command("Node", ChannelLayout::Stereo, kind);
+            add.apply(&mut document).unwrap();
+        }
+        let (key, gate) = (document.processors[0].id, document.processors[1].id);
+        let kind_of = |document: &RoutingDocument, id| {
+            let graph = plan_of(document).graph.unwrap();
+            let node = graph.node(NodeKey::Processor(id)).unwrap();
+            node.kind.clone()
+        };
+        assert_eq!(kind_of(&document, key), NodeKind::Gain);
+        assert_eq!(
+            kind_of(&document, gate),
+            NodeKind::Conditional {
+                condition: RoutingCondition::Live,
+                pass_when: false,
+            }
+        );
+        // `plan_of` checks the plan as the engine does.
+        document.processors[0].kind = ProcessorKind::Sidechain {
+            target: Some(master),
+        };
+        let link = document.connect_command(desktop, NodeRef::Processor(key), TapPoint::PostFader);
+        link.apply(&mut document).unwrap();
+        assert_eq!(
+            kind_of(&document, key),
+            NodeKind::Sidechain {
+                target: node_key(master)
+            }
+        );
     }
 
     #[test]

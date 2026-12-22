@@ -424,6 +424,12 @@ fn remove_node(document: &mut RoutingDocument, node: NodeRef) {
     document
         .connections
         .retain(|c| c.from != node && c.to != node);
+    for processor in &mut document.processors {
+        if let ProcessorKind::Sidechain { target } = &mut processor.kind {
+            // It keys nothing until another node is chosen.
+            *target = target.filter(|keyed| *keyed != node);
+        }
+    }
     let routes = &mut document.routes;
     if let NodeRef::Track(track) = node {
         routes.recording.retain(|r| r.track != track);

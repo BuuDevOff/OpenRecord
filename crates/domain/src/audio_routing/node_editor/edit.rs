@@ -7,13 +7,14 @@ use thiserror::Error;
 use super::geometry::is_finite;
 use super::layout::auto_layout;
 use crate::audio_routing::commands::RoutingCommand;
-use crate::audio_routing::ids::{ConnectionId, GroupId};
+use crate::audio_routing::effects::Effect;
+use crate::audio_routing::ids::{ConnectionId, GroupId, ProcessorId};
 use crate::audio_routing::limits::{
     is_valid_gain, is_valid_name, MAX_CONNECTIONS, MAX_GROUPS, MAX_NAME_CHARS,
 };
 use crate::audio_routing::model::{
-    Bus, Connection, Input, NodeGroup, NodeRef, Point, Processor, Rgb, RoutingDocument, Strip,
-    TapPoint, Track,
+    Bus, Connection, Input, NodeGroup, NodeRef, Point, Processor, ProcessorKind, Rgb,
+    RoutingDocument, Strip, TapPoint, Track,
 };
 use crate::audio_routing::validate::{validate, RoutingIssue};
 
@@ -240,6 +241,63 @@ fn update_connection(
         .clone();
     change(&mut connection);
     Ok(RoutingCommand::UpdateConnection(Box::new(connection)))
+}
+
+/// The nodes the sidechain input `sidechain` can key: those whose effects
+/// have a compressor, which is what listens to a key, and that no other
+/// sidechain input keys; in the document's order.
+#[must_use]
+pub fn sidechain_targets(document: &RoutingDocument, sidechain: ProcessorId) -> Vec<NodeRef> {
+    let taken: Vec<NodeRef> = document
+        .processors
+        .iter()
+        .filter(|p| p.id != sidechain)
+        .filter_map(|p| match p.kind {
+            ProcessorKind::Sidechain { target } => target,
+            _ => None,
+        })
+        .collect();
+    document
+        .nodes()
+        .filter(|node| *node != NodeRef::Processor(sidechain) && !taken.contains(node))
+        .filter(|node| {
+            document.effects.get(node).is_some_and(|chain| {
+                chain
+                    .slots
+                    .iter()
+                    .any(|slot| matches!(slot.effect, Effect::Compressor(_)))
+            })
+        })
+        .collect()
+}
+
+/// Make the sidechain input `sidechain` key `target`, or nothing.
+/// Refused when the routing would not run: a loop, or a node another
+/// sidechain input keys.
+pub fn sidechain_command(
+    document: &RoutingDocument,
+    sidechain: ProcessorId,
+    target: Option<NodeRef>,
+) -> Result<RoutingCommand, EditError> {
+    let node = NodeRef::Processor(sidechain);
+    let processor = document
+        .processor(sidechain)
+        .filter(|p| matches!(p.kind, ProcessorKind::Sidechain { .. }))
+        .ok_or(EditError::UnknownNode(node))?;
+    let command = RoutingCommand::UpdateProcessor(Box::new(Processor {
+        kind: ProcessorKind::Sidechain { target },
+        ..processor.clone()
+    }));
+    let mut trial = document.clone();
+    if command.apply(&mut trial).is_ok() {
+        if let Err(issues) = validate(&trial) {
+            let before = validate(document).err().unwrap_or_default();
+            if let Some(issue) = issues.into_iter().find(|i| !before.contains(i)) {
+                return Err(EditError::Invalid(Box::new(issue)));
+            }
+        }
+    }
+    Ok(command)
 }
 
 /// Set the linear gain of a link.
@@ -769,6 +827,75 @@ mod tests {
             Err(EditError::UnknownGroup(group))
         );
         validate(&document).expect("still valid");
+    }
+
+    #[test]
+    fn a_sidechain_input_keys_one_compressor_and_never_loops() {
+        use crate::audio_routing::effects::{EffectChain, EffectKind};
+
+        let mut document = default_document();
+        let master = NodeRef::Bus(document.master().unwrap().id);
+        let desktop = NodeRef::Input(document.inputs[0].id);
+        let track = NodeRef::Track(document.tracks[1].id);
+        let add = |document: &mut RoutingDocument| {
+            let kind = ProcessorKind::Sidechain { target: None };
+            let add = document.add_processor_command("Voice", ChannelLayout::Stereo, kind);
+            add.apply(document).unwrap();
+            document.processors.last().unwrap().id
+        };
+        let (voice, other) = (add(&mut document), add(&mut document));
+        assert_eq!(sidechain_targets(&document, voice), []);
+        let compressor = EffectChain::of(&[Effect::default_of(EffectKind::Compressor)]);
+        let limiter = EffectChain::of(&[Effect::default_of(EffectKind::Limiter)]);
+        document.effects.insert(master, compressor.clone());
+        document.effects.insert(desktop, compressor);
+        document.effects.insert(track, limiter);
+        assert_eq!(sidechain_targets(&document, voice), [desktop, master]);
+
+        let key = sidechain_command(&document, voice, Some(master)).unwrap();
+        let inverse = key.apply(&mut document).unwrap();
+        validate(&document).unwrap();
+        // It is heard before the node it keys, and no link shows it.
+        let order = validate(&document).unwrap().order().to_vec();
+        let at = |node| order.iter().position(|n| *n == node).unwrap();
+        assert!(at(NodeRef::Processor(voice)) < at(master));
+        let scene = crate::audio_routing::node_editor::Scene::build(&document, &[]);
+        assert!(scene
+            .nodes()
+            .iter()
+            .any(|node| node.title == "Voice \u{2192} Master"));
+
+        // The same node is not offered to another, nor taken by it.
+        assert_eq!(sidechain_targets(&document, other), [desktop]);
+        assert!(sidechain_command(&document, other, Some(master)).is_err());
+        // Master into its own key is a loop; out of a key, nothing goes.
+        let node = NodeRef::Processor(voice);
+        assert!(check_connect(&document, master, node).is_err());
+        assert!(check_connect(&document, node, track).is_err());
+        assert!(check_connect(&document, desktop, node).is_ok());
+
+        // The node removed, it keys nothing; one undo brings both back.
+        let keyed = document.clone();
+        let remove = RoutingCommand::Remove { node: master };
+        let back = remove.apply(&mut document).unwrap();
+        assert_eq!(
+            document.processor(voice).unwrap().kind,
+            ProcessorKind::Sidechain { target: None }
+        );
+        validate(&document).unwrap();
+        back.apply(&mut document).unwrap();
+        assert_eq!(document, keyed);
+        inverse.apply(&mut document).unwrap();
+        assert_eq!(sidechain_targets(&document, other), [desktop, master]);
+        // Only a sidechain input keys.
+        let gain = document.add_processor_command(
+            "Gain",
+            ChannelLayout::Stereo,
+            ProcessorKind::Gain { gain: 1.0 },
+        );
+        gain.apply(&mut document).unwrap();
+        let gain = document.processors.last().unwrap().id;
+        assert!(sidechain_command(&document, gain, Some(master)).is_err());
     }
 
     #[test]

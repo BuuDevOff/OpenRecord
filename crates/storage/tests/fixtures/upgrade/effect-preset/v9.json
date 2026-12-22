@@ -1,0 +1,37 @@
+{
+  "format": "openrecord.effect-preset",
+  "version": 9,
+  "preset": {
+    "id": 2,
+    "name": "Chain 1",
+    "chain": [
+      {
+        "bypass": false,
+        "mix": 0.9,
+        "effect": {
+          "type": "gate",
+          "mode": {
+            "expander": {
+              "ratio": 2.5
+            }
+          },
+          "threshold_db": -52.0,
+          "hysteresis_db": 4.0,
+          "range_db": 35.0,
+          "attack_ms": 0.5,
+          "hold_ms": 75.0,
+          "release_ms": 140.0
+        }
+      },
+      {
+        "bypass": true,
+        "mix": 0.65,
+        "effect": {
+          "type": "denoise",
+          "reduction_db": 14.5,
+          "sensitivity_db": 8.25
+        }
+      }
+    ]
+  }
+}

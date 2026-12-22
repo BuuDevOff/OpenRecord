@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use super::geometry::{point, LinkCurve, Rect};
 use super::layout::{auto_layout, ROW_GAP};
 use crate::audio_routing::ids::{ConnectionId, GroupId};
-use crate::audio_routing::model::{BusKind, NodeRef, Point, Rgb, RoutingDocument, TapPoint};
+use crate::audio_routing::model::{
+    BusKind, NodeRef, Point, Processor, ProcessorKind, Rgb, RoutingDocument, TapPoint,
+};
 
 /// Width of a node box.
 pub const NODE_WIDTH: f32 = 176.0;
@@ -467,6 +469,19 @@ fn node_color(document: &RoutingDocument, node: NodeRef) -> Option<Rgb> {
     document.color(node)
 }
 
+/// The title of a processor: its name, and for a sidechain input the node
+/// it keys, which no link shows.
+fn processor_title(document: &RoutingDocument, processor: &Processor) -> String {
+    let keyed = match processor.kind {
+        ProcessorKind::Sidechain { target } => target.and_then(|node| document.name_of(node)),
+        _ => None,
+    };
+    match keyed {
+        Some(keyed) => format!("{} \u{2192} {keyed}", processor.name),
+        None => processor.name.clone(),
+    }
+}
+
 fn scene_node(document: &RoutingDocument, node: NodeRef, at: Point) -> SceneNode {
     let (title, category) = match node {
         NodeRef::Input(id) => (
@@ -485,7 +500,7 @@ fn scene_node(document: &RoutingDocument, node: NodeRef, at: Point) -> SceneNode
             NodeCategory::Track,
         ),
         NodeRef::Processor(id) => (
-            document.processor(id).map(|p| p.name.clone()),
+            document.processor(id).map(|p| processor_title(document, p)),
             NodeCategory::Processor,
         ),
     };

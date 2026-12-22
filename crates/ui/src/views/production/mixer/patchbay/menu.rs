@@ -5,7 +5,8 @@
 //! - **Node:** rename, mute or unmute its fader, group the selection,
 //!   remove the selection, line up the selected boxes when there are two
 //!   or more ([`arrange`](super::arrange)), and its colour (any node; an
-//!   input or a processor may also have none, ADR-0182).
+//!   input or a processor may also have none, ADR-0182); on a sidechain
+//!   input, the node whose compressor listens to it (ADR-0323).
 //! - **Group** (a collapsed box or a frame's title band): rename,
 //!   collapse or expand, ungroup, and its colour.
 //! - **Link:** its gain back to 0 dB, mute or unmute, read the source
@@ -34,7 +35,8 @@ use openrecord_domain::audio_routing::node_editor::{
     edit, snap_point, Hit, Item, Scene, Selection,
 };
 use openrecord_domain::audio_routing::{
-    ConnectionId, GroupId, NodeRef, Point, Rgb, RoutingCommand, RoutingDocument, TapPoint,
+    ConnectionId, GroupId, NodeRef, Point, ProcessorId, ProcessorKind, Rgb, RoutingCommand,
+    RoutingDocument, TapPoint,
 };
 
 use super::super::label::{NO_COLOR, SWATCHES};
@@ -101,6 +103,8 @@ pub(super) enum Command {
     RemoveSelection,
     NodeColor(NodeRef, Rgb),
     ClearNodeColor(NodeRef),
+    /// Make a sidechain input key this node, or nothing.
+    Key(ProcessorId, Option<NodeRef>),
     RenameGroup(GroupId),
     Collapse(GroupId),
     Ungroup(GroupId),
@@ -356,6 +360,7 @@ fn node_lines(
             Command::RemoveSelection,
         ),
     ];
+    lines.extend(sidechain_lines(document, node, language));
     lines.extend(arrange_lines(scene, selection, language));
     let current = document.color(node);
     lines.extend(swatch_lines(
@@ -374,6 +379,41 @@ fn node_lines(
             command: Command::ClearNodeColor(node),
         }));
     }
+    lines
+}
+
+/// The nodes a sidechain input can key, the one it keys marked; none for
+/// any other node.
+fn sidechain_lines(document: &RoutingDocument, node: NodeRef, language: Language) -> Vec<Line> {
+    let NodeRef::Processor(id) = node else {
+        return Vec::new();
+    };
+    let Some(ProcessorKind::Sidechain { target }) = document.processor(id).map(|p| &p.kind) else {
+        return Vec::new();
+    };
+    let said = |key| text(key, language);
+    let mut lines = vec![Line::Separator, Line::Section(said(Key::PatchKeySection))];
+    let targets = edit::sidechain_targets(document, id);
+    if targets.is_empty() && target.is_none() {
+        lines.push(blocked(
+            entry(said(Key::PatchKeyNothing), None, Command::Key(id, None)),
+            Some(said(Key::PatchKeyNoCompressor).to_owned()),
+        ));
+        return lines;
+    }
+    let choices = std::iter::once(None).chain(targets.into_iter().map(Some));
+    lines.extend(choices.map(|choice| {
+        let label = choice
+            .and_then(|node| document.name_of(node))
+            .unwrap_or_else(|| said(Key::PatchKeyNothing));
+        Line::Entry(Entry {
+            label: label.to_owned(),
+            keys: None,
+            hint: (choice == *target).then_some(said(Key::PatchCurrent)),
+            disabled: None,
+            command: Command::Key(id, choice),
+        })
+    }));
     lines
 }
 
@@ -743,6 +783,15 @@ impl PatchbayView {
             Command::ClearNodeColor(node) => self.request_edit(
                 move |draft| {
                     edit::clear_node_color_command(draft, node)
+                        .map(Some)
+                        .map_err(|e| e.to_string())
+                },
+                false,
+                cx,
+            ),
+            Command::Key(sidechain, target) => self.request_edit(
+                move |draft| {
+                    edit::sidechain_command(draft, sidechain, target)
                         .map(Some)
                         .map_err(|e| e.to_string())
                 },

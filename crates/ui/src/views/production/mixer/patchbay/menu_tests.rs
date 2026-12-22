@@ -11,6 +11,7 @@ use openrecord_domain::audio_routing::node_editor::{
 };
 use openrecord_domain::audio_routing::{
     BusId, ChannelLayout, GroupId, NodeRef, Point, ProcessorKind, Rgb, RoutingCommand,
+    RoutingDocument,
 };
 
 use super::menu::{entry_at, highlight_step, lines, Keys, Line, MenuTarget};
@@ -93,6 +94,69 @@ fn patchbay_focused(rig: &mut Rig) -> bool {
 fn menu_focused(rig: &mut Rig) -> bool {
     let focus = rig.view.read_with(&rig.cx, |v, _| v.menu_focus.clone());
     rig.cx.update(|window, _| focus.is_focused(window))
+}
+
+/// The menu of a sidechain input lists the nodes with a compressor, and
+/// makes it key the one chosen, in one undo step.
+#[gpui::test]
+fn the_menu_of_a_sidechain_input_chooses_what_it_keys() {
+    use openrecord_domain::audio_routing::{Effect, EffectChain, EffectKind};
+
+    let mut document = document();
+    let kind = ProcessorKind::Sidechain { target: None };
+    let add = document.add_processor_command("Key", ChannelLayout::Stereo, kind);
+    add.apply(&mut document).expect("a sidechain input");
+    let id = document.processors.last().expect("it").id;
+    let node = NodeRef::Processor(id);
+    let menu = |document: &RoutingDocument| -> Vec<(String, Option<&'static str>, bool)> {
+        let scene = Scene::build(document, &[]);
+        let target = MenuTarget::Node(node);
+        let all = lines(
+            document,
+            &scene,
+            &Selection::default(),
+            target,
+            false,
+            crate::locale::Language::English,
+        );
+        let from = all
+            .iter()
+            .position(|line| matches!(line, Line::Section("Its sound lowers")))
+            .expect("the section");
+        all.into_iter()
+            .skip(from + 1)
+            .map_while(|line| match line {
+                Line::Entry(e) => Some((e.label, e.hint, e.disabled.is_none())),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(menu(&document), [("Nothing".to_owned(), None, false)]);
+
+    let master = NodeRef::Bus(document.master().expect("a master").id);
+    let chain = EffectChain::of(&[Effect::default_of(EffectKind::Compressor)]);
+    document.effects.insert(master, chain);
+    assert_eq!(
+        menu(&document),
+        [
+            ("Nothing".to_owned(), Some("Current"), true),
+            ("Master".to_owned(), None, true)
+        ]
+    );
+    let mut rig = open(document);
+    let at = centre_of(&rig, node);
+    right_click_on(&mut rig, at);
+    choose(&mut rig, "Master");
+    let keyed = |rig: &Rig| {
+        let draft = rig.routing.draft();
+        draft.processor(id).expect("it").kind.clone()
+    };
+    let master_keyed = ProcessorKind::Sidechain {
+        target: Some(master),
+    };
+    assert_eq!(keyed(&rig), master_keyed);
+    rig.key("secondary-z");
+    assert_eq!(keyed(&rig), ProcessorKind::Sidechain { target: None });
 }
 
 #[gpui::test]

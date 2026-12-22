@@ -1,6 +1,6 @@
-//! On-disk format of the audio routing, version 9 (ADR-0021, ADR-0071,
+//! On-disk format of the audio routing, version 10 (ADR-0021, ADR-0071,
 //! ADR-0074, ADR-0110, ADR-0154, ADR-0155, ADR-0173, ADR-0182,
-//! ADR-0226).
+//! ADR-0226, ADR-0323).
 //!
 //! The routing file holds the current document, the user's presets and
 //! their effect presets:
@@ -8,7 +8,7 @@
 //! ```json
 //! {
 //!   "format": "openrecord.audio-routing",
-//!   "version": 9,
+//!   "version": 10,
 //!   "document": {
 //!     "next_id": 10,
 //!     "inputs": [
@@ -47,7 +47,7 @@
 //! ```
 //!
 //! An exported preset is one file of its own:
-//! `{"format": "openrecord.audio-routing-preset", "version": 9, "preset":
+//! `{"format": "openrecord.audio-routing-preset", "version": 10, "preset":
 //! {"id": 1, "name": "Podcast", "document": {...}}}`.
 //!
 //! # Versions
@@ -83,7 +83,12 @@
 //! - **9** adds the lossless codecs of a recorded track (ADR-0226):
 //!   `"flac_s16"`, `"flac_s24"`, `"pcm_s16"`, `"pcm_s24"` and
 //!   `"pcm_f32"` next to `"aac_lc"`. Earlier files only hold `"aac_lc"`
-//!   and read as they are; writing always produces version 9.
+//!   and read as they are.
+//! - **10** adds the processors `"sidechain"`, with the node it keys or
+//!   `null` in `target`, and `"conditional"`, open while `condition`
+//!   (`"recording"` or `"live"`) is `pass_when` (ADR-0200, ADR-0323).
+//!   Earlier files have none and read as they are; writing always
+//!   produces version 10.
 //!
 //! The types named `...V1` are unchanged since version 1, but for the
 //! fields their comments date.
@@ -105,8 +110,8 @@ use openrecord_domain::audio_routing::{
     ChannelRoute, Connection, ConnectionId, CustomMixEntry, DestinationMix, DeviceRef,
     EditorLayout, EffectPreset, GroupId, Input, InputId, InputKind, Language, MixRef, MonitorMode,
     Monitoring, NodeGroup, NodeRef, Point, PresetId, Processor, ProcessorId, ProcessorKind,
-    RecordingTrack, Rgb, Routes, RoutingDocument, RoutingPreset, Strip, TapPoint, Track,
-    TrackEncoding, Viewport,
+    RecordingTrack, Rgb, Routes, RoutingCondition, RoutingDocument, RoutingPreset, Strip, TapPoint,
+    Track, TrackEncoding, Viewport,
 };
 use openrecord_domain::ids::{AudioTrackId, DestinationId, SourceId};
 use serde::{Deserialize, Serialize};
@@ -123,7 +128,7 @@ pub(super) const PRESET_FORMAT: &str = "openrecord.audio-routing-preset";
 pub(super) const EFFECT_PRESET_FORMAT: &str = "openrecord.effect-preset";
 
 /// The version this build writes, for every format.
-pub(super) const VERSION: u64 = 9;
+pub(super) const VERSION: u64 = 10;
 
 /// The oldest version this build reads.
 const FIRST_VERSION: u64 = 1;
@@ -400,6 +405,22 @@ enum ProcessorKindV1 {
         output: LayoutV1,
         routes: Vec<RouteV1>,
     },
+    /// Since version 10.
+    Sidechain {
+        target: Option<NodeV1>,
+    },
+    /// Since version 10.
+    Conditional {
+        condition: ConditionV10,
+        pass_when: bool,
+    },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum ConditionV10 {
+    Recording,
+    Live,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -795,6 +816,19 @@ fn document_to(document: &RoutingDocument) -> Result<DocumentV1, EncodeError> {
                         output: layout_to(map.output),
                         routes: map.routes.iter().map(|r| route_to(*r)).collect(),
                     },
+                    ProcessorKind::Sidechain { target } => ProcessorKindV1::Sidechain {
+                        target: target.map(node_to),
+                    },
+                    ProcessorKind::Conditional {
+                        condition,
+                        pass_when,
+                    } => ProcessorKindV1::Conditional {
+                        condition: match condition {
+                            RoutingCondition::Recording => ConditionV10::Recording,
+                            RoutingCondition::Live => ConditionV10::Live,
+                        },
+                        pass_when: *pass_when,
+                    },
                 },
                 color: processor.color.map(color_to),
             })
@@ -1090,6 +1124,19 @@ fn document_from(file: DocumentV1) -> Option<RoutingDocument> {
                             routes: routes.into_iter().map(route_from).collect(),
                         })
                     }
+                    ProcessorKindV1::Sidechain { target } => ProcessorKind::Sidechain {
+                        target: target.map(node_from),
+                    },
+                    ProcessorKindV1::Conditional {
+                        condition,
+                        pass_when,
+                    } => ProcessorKind::Conditional {
+                        condition: match condition {
+                            ConditionV10::Recording => RoutingCondition::Recording,
+                            ConditionV10::Live => RoutingCondition::Live,
+                        },
+                        pass_when,
+                    },
                 },
                 color: optional_color_from(processor.color.as_deref())?,
             })
@@ -1633,7 +1680,7 @@ mod tests {
             "\"tap\": \"pre_fader\"",
             "\"follow\": {",
             "\"color\": \"#12abff\"",
-            "\"version\": 9",
+            "\"version\": 10",
             "\"looping\": true",
             "\"trim\": 1.995262",
             "\"sync_offset_ms\": 120",
@@ -1758,12 +1805,12 @@ mod tests {
 
     #[test]
     fn newer_versions_are_reported_with_their_number() {
-        let newer = edit(&state(), |v| v["version"] = 10.into());
-        assert_eq!(decode(&newer), Err(DecodeError::Newer(10)));
-        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":11}}");
+        let newer = edit(&state(), |v| v["version"] = 11.into());
+        assert_eq!(decode(&newer), Err(DecodeError::Newer(11)));
+        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":12}}");
         assert_eq!(
             decode_preset(preset.as_bytes()),
-            Err(DecodeError::Newer(11))
+            Err(DecodeError::Newer(12))
         );
     }
 
@@ -1788,9 +1835,12 @@ mod tests {
             );
             assert_eq!(decode(&bytes).unwrap(), state, "{name}");
         }
-        // A version 8 file holds AAC-LC only and reads as it is.
-        let older = edit(&state(), |v| v["version"] = 8.into());
-        assert_eq!(decode(&older).unwrap(), state());
+        // A version 8 file holds AAC-LC only and reads as it is; so does a
+        // version 9 one, which has no sidechain or conditional node.
+        for version in [8, 9] {
+            let older = edit(&state(), |v| v["version"] = version.into());
+            assert_eq!(decode(&older).unwrap(), state());
+        }
     }
 
     /// A routing file in version 1, written by hand from the version 1
@@ -1851,7 +1901,7 @@ mod tests {
         // Written back, the file is version 8 and reads the same.
         let bytes = encode(&old).unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"version\": 9"), "{text}");
+        assert!(text.contains("\"version\": 10"), "{text}");
         assert!(text.contains("\"sync_offset_ms\": 0"), "{text}");
         assert!(text.contains("\"color\": null"), "{text}");
         assert!(text.contains("\"monitor\": \"off\""), "{text}");
@@ -1905,7 +1955,7 @@ mod tests {
         assert_eq!(preset.name, "Saved");
         assert!(preset.document.effects.is_empty());
         let bytes = encode_preset(&preset).unwrap();
-        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 9"));
+        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 10"));
         assert_eq!(decode_preset(&bytes).unwrap(), preset);
     }
 
@@ -2066,6 +2116,38 @@ mod tests {
             }
         }
         state
+    }
+
+    #[test]
+    fn sidechain_and_conditional_nodes_round_trip() {
+        let mut state = state();
+        let document = &mut state.document;
+        let track = NodeRef::Track(document.tracks[0].id);
+        for kind in [
+            ProcessorKind::Sidechain {
+                target: Some(track),
+            },
+            ProcessorKind::Sidechain { target: None },
+            ProcessorKind::Conditional {
+                condition: RoutingCondition::Recording,
+                pass_when: true,
+            },
+            ProcessorKind::Conditional {
+                condition: RoutingCondition::Live,
+                pass_when: false,
+            },
+        ] {
+            let add = document.add_processor_command("Node", ChannelLayout::Stereo, kind);
+            add.apply(document).unwrap();
+        }
+        let bytes = encode(&state).unwrap();
+        assert_eq!(decode(&bytes).unwrap(), state);
+        // A condition this build does not know makes the file corrupt, as
+        // any unknown variant does.
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains("\"condition\": \"live\""), "{text}");
+        let unknown = text.replace("\"condition\": \"live\"", "\"condition\": \"away\"");
+        assert!(decode(unknown.as_bytes()).is_err());
     }
 
     #[test]

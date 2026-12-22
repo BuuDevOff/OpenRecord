@@ -336,6 +336,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PatchMatches, "{count}\u{a0}résultats"),
     (Key::PatchNothingToAdd, "Rien à ajouter sous ce nom"),
     (Key::PatchPreGain, "Pré {gain}"),
+    (Key::PatchKeySection, "Son son fait baisser"),
+    (Key::PatchKeyNothing, "Rien"),
+    (
+        Key::PatchKeyNoCompressor,
+        "Ajoutez d’abord un compresseur à une tranche",
+    ),
     (Key::PatchSilent, "Silence"),
     // The sources of the Audio page.
     (Key::AudioSourcesTitle, "Sources sonores"),

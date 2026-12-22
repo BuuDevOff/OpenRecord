@@ -18,7 +18,8 @@ use crate::audio_routing::limits::{
     MAX_CONNECTIONS, MAX_EFFECT_CHAINS, MAX_INPUTS, MAX_NODES, MAX_TRACKS,
 };
 use crate::audio_routing::model::{
-    Bus, BusKind, Connection, Input, NodeRef, Point, Processor, RoutingDocument, Track,
+    Bus, BusKind, Connection, Input, NodeRef, Point, Processor, ProcessorKind, RoutingDocument,
+    Track,
 };
 use crate::ids::AudioTrackId;
 
@@ -59,6 +60,32 @@ pub struct Fragment {
     connections: Vec<Connection>,
     effects: Vec<(NodeRef, EffectChain)>,
     positions: Vec<(NodeRef, Point)>,
+}
+
+/// A copy of `processor` under `id`. A sidechain input keys the copy of
+/// its node, if `mapping` has one: the node itself is keyed by the
+/// original already.
+fn pasted_processor(
+    processor: &Processor,
+    id: ProcessorId,
+    mapping: &[(NodeRef, NodeRef)],
+) -> Processor {
+    let kind = match processor.kind {
+        ProcessorKind::Sidechain { target } => ProcessorKind::Sidechain {
+            target: target.and_then(|keyed| {
+                mapping
+                    .iter()
+                    .find(|(old, _)| *old == keyed)
+                    .map(|(_, new)| *new)
+            }),
+        },
+        _ => processor.kind.clone(),
+    };
+    Processor {
+        id,
+        kind,
+        ..processor.clone()
+    }
 }
 
 impl Fragment {
@@ -131,6 +158,9 @@ impl Fragment {
     /// are added unrecorded, so a paste never changes what is recorded. A
     /// monitoring bus becomes the one the user hears when there is none,
     /// as after a cut.
+    // One loop per kind of thing pasted reads better than helpers split
+    // by size.
+    #[allow(clippy::too_many_lines)]
     pub fn paste(
         &self,
         document: &mut RoutingDocument,
@@ -188,14 +218,19 @@ impl Fragment {
                 index: None,
             });
         }
-        for processor in &self.processors {
-            let id = ProcessorId::from_raw(document.allocate_id());
-            mapping.push((NodeRef::Processor(processor.id), NodeRef::Processor(id)));
+        let copies: Vec<(ProcessorId, &Processor)> = self
+            .processors
+            .iter()
+            .map(|p| (ProcessorId::from_raw(document.allocate_id()), p))
+            .collect();
+        mapping.extend(
+            copies
+                .iter()
+                .map(|(id, p)| (NodeRef::Processor(p.id), NodeRef::Processor(*id))),
+        );
+        for (id, processor) in copies {
             commands.push(RoutingCommand::AddProcessor {
-                processor: Processor {
-                    id,
-                    ..processor.clone()
-                },
+                processor: pasted_processor(processor, id, &mapping),
                 index: None,
             });
         }
@@ -310,6 +345,32 @@ mod tests {
         // Input -> Master is inside; Master -> Track 1 is not.
         assert_eq!(fragment.link_count(), 1);
         assert!(Fragment::copy(&document, &[], saved(&document)).is_empty());
+    }
+
+    #[test]
+    fn a_pasted_sidechain_input_keys_the_copy_of_its_node_or_nothing() {
+        let mut document = default_document();
+        let master = NodeRef::Bus(document.master().unwrap().id);
+        let kind = ProcessorKind::Sidechain {
+            target: Some(master),
+        };
+        let add = document.add_processor_command("Key", ChannelLayout::Stereo, kind);
+        add.apply(&mut document).unwrap();
+        let key = NodeRef::Processor(document.processors[0].id);
+        let pasted = |nodes: &[NodeRef]| {
+            let mut document = document.clone();
+            let fragment = Fragment::copy(&document, nodes, saved(&document));
+            let pasted = fragment.paste(&mut document, DUPLICATE_OFFSET).unwrap();
+            pasted.command.apply(&mut document).unwrap();
+            validate(&document).unwrap();
+            let kind = document.processors[1].kind.clone();
+            (kind, pasted.nodes[0])
+        };
+        // Alone: the original keys Master already.
+        let alone = ProcessorKind::Sidechain { target: None };
+        assert_eq!(pasted(&[key]).0, alone);
+        let (kind, copy) = pasted(&[master, key]);
+        assert_eq!(kind, ProcessorKind::Sidechain { target: Some(copy) });
     }
 
     #[test]

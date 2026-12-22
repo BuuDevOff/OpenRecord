@@ -1151,6 +1151,12 @@ keys! {
     LabelMenuName = "audio.label.menu_name",
     LabelRename = "audio.label.rename",
     // Audio: the patchbay's menus, fields and link labels.
+    /// The nodes whose compressor listens to a sidechain input.
+    PatchKeySection = "audio.patchbay.key",
+    /// A sidechain input that no compressor listens to.
+    PatchKeyNothing = "audio.patchbay.key_nothing",
+    /// No node has a compressor to key.
+    PatchKeyNoCompressor = "audio.patchbay.key_no_compressor",
     PatchCurrent = "audio.patchbay.current",
     PatchAddNode = "audio.patchbay.add_node",
     PatchPaste = "audio.patchbay.paste",

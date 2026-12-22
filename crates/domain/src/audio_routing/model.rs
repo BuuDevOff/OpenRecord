@@ -292,6 +292,39 @@ pub struct ChannelMap {
     pub routes: Vec<ChannelRoute>,
 }
 
+/// A state of the application that a conditional node follows
+/// (ADR-0200).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RoutingCondition {
+    /// A recording is running.
+    Recording,
+    /// The program is live on at least one destination.
+    Live,
+}
+
+impl RoutingCondition {
+    /// Every condition, in a fixed order.
+    pub const ALL: [Self; 2] = [Self::Recording, Self::Live];
+
+    /// Position of the condition in [`Self::ALL`].
+    #[must_use]
+    pub fn index(self) -> usize {
+        match self {
+            Self::Recording => 0,
+            Self::Live => 1,
+        }
+    }
+}
+
+impl fmt::Display for RoutingCondition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Recording => "recording",
+            Self::Live => "live",
+        })
+    }
+}
+
 /// What a processing node does.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProcessorKind {
@@ -309,6 +342,23 @@ pub enum ProcessorKind {
     },
     /// A channel matrix.
     ChannelMap(ChannelMap),
+    /// A sidechain input (ADR-0200): the compressors of `target` listen
+    /// to what is connected here instead of to their own signal, so a
+    /// voice ducks the music. It feeds no node.
+    Sidechain {
+        /// The node keyed; `None` until one is chosen, and once it was
+        /// removed. A node has at most one sidechain input.
+        target: Option<NodeRef>,
+    },
+    /// A gate that follows the application (ADR-0200): the signal passes
+    /// while `condition` has the value `pass_when` and is silent
+    /// otherwise.
+    Conditional {
+        /// What it follows.
+        condition: RoutingCondition,
+        /// The value that lets the signal through.
+        pass_when: bool,
+    },
 }
 
 /// A processing node with one input layout.
@@ -611,6 +661,17 @@ impl RoutingDocument {
             NodeRef::Bus(id) => self.bus(id).map(|b| b.strip),
             NodeRef::Track(id) => self.track(id).map(|t| t.strip),
             NodeRef::Processor(_) => None,
+        }
+    }
+
+    /// The name of `node`, if the document has it.
+    #[must_use]
+    pub fn name_of(&self, node: NodeRef) -> Option<&str> {
+        match node {
+            NodeRef::Input(id) => self.input(id).map(|n| n.name.as_str()),
+            NodeRef::Bus(id) => self.bus(id).map(|n| n.name.as_str()),
+            NodeRef::Track(id) => self.track(id).map(|n| n.name.as_str()),
+            NodeRef::Processor(id) => self.processor(id).map(|n| n.name.as_str()),
         }
     }
 

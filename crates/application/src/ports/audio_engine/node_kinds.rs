@@ -7,42 +7,12 @@
 //! these kinds; a plan that breaks one never reaches the engine.
 
 use std::collections::{HashMap, HashSet};
-use std::fmt;
 
 use super::{invalid, AudioEngineError, GraphPlan, NodeKey, NodeKind, NodePlan};
 
-/// A state of the application that a [`NodeKind::Conditional`] node
-/// follows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum RoutingCondition {
-    /// A recording is running.
-    Recording,
-    /// The program is live on at least one destination.
-    Live,
-}
-
-impl RoutingCondition {
-    /// Every condition, in a fixed order.
-    pub const ALL: [Self; 2] = [Self::Recording, Self::Live];
-
-    /// Position of the condition in [`Self::ALL`].
-    #[must_use]
-    pub fn index(self) -> usize {
-        match self {
-            Self::Recording => 0,
-            Self::Live => 1,
-        }
-    }
-}
-
-impl fmt::Display for RoutingCondition {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Recording => "recording",
-            Self::Live => "live",
-        })
-    }
-}
+/// What a [`NodeKind::Conditional`] node follows: the routing document's
+/// own conditions.
+pub use openrecord_domain::audio_routing::RoutingCondition;
 
 /// Refuse the kinds that are modelled but not available yet.
 pub(super) fn check_available(node: &NodePlan) -> Result<(), AudioEngineError> {

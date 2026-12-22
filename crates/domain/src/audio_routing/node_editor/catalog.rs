@@ -1,14 +1,15 @@
 //! The searchable node creation menu, and the search for nodes already
 //! in the graph.
 //!
-//! The menu lists the nodes the routing can run today. Reserved input
-//! kinds (an application, a media file, a plugin) and effects as nodes
-//! are not offered until their engine side exists.
+//! The menu lists the nodes the routing can run without a further
+//! choice. A device, an application and an audio file are added where
+//! they are chosen: in Settings > Audio and in the scenes.
 
 use super::scene::{Item, Scene};
 use crate::audio_routing::commands::RoutingCommand;
 use crate::audio_routing::model::{
-    BusKind, ChannelMap, ChannelRoute, InputKind, NodeRef, Point, ProcessorKind, RoutingDocument,
+    BusKind, ChannelMap, ChannelRoute, InputKind, NodeRef, Point, ProcessorKind, RoutingCondition,
+    RoutingDocument,
 };
 use crate::audio_routing::ChannelLayout;
 
@@ -35,6 +36,14 @@ pub enum TemplateKind {
     LeftChannel,
     /// The right channel of a stereo signal, as mono.
     RightChannel,
+    /// A mono signal on the left of a stereo one.
+    ToLeft,
+    /// A mono signal on the right of a stereo one.
+    ToRight,
+    /// A sidechain input, keying nothing until a node is chosen.
+    Sidechain,
+    /// A stereo gate open while the condition has this value.
+    Conditional(RoutingCondition, bool),
 }
 
 /// An entry of the node creation menu.
@@ -150,6 +159,48 @@ pub const TEMPLATES: &[NodeTemplate] = &[
         "split splitter extract mono",
         TemplateKind::RightChannel,
     ),
+    template(
+        "To the left channel",
+        "Processing",
+        "merge merger combine stereo place",
+        TemplateKind::ToLeft,
+    ),
+    template(
+        "To the right channel",
+        "Processing",
+        "merge merger combine stereo place",
+        TemplateKind::ToRight,
+    ),
+    template(
+        "Sidechain input",
+        "Routing",
+        "duck ducking key compressor voice over music",
+        TemplateKind::Sidechain,
+    ),
+    template(
+        "While recording",
+        "Routing",
+        "conditional condition gate record only",
+        TemplateKind::Conditional(RoutingCondition::Recording, true),
+    ),
+    template(
+        "Except while recording",
+        "Routing",
+        "conditional condition gate record not",
+        TemplateKind::Conditional(RoutingCondition::Recording, false),
+    ),
+    template(
+        "While live",
+        "Routing",
+        "conditional condition gate stream only",
+        TemplateKind::Conditional(RoutingCondition::Live, true),
+    ),
+    template(
+        "Except while live",
+        "Routing",
+        "conditional condition gate stream not",
+        TemplateKind::Conditional(RoutingCondition::Live, false),
+    ),
 ];
 
 /// How well `term` matches an entry, lower is better; `None` when it
@@ -257,6 +308,29 @@ pub fn create_command(
             template.label,
             stereo,
             map(ChannelLayout::Mono, vec![route(1, 0, 1.0)]),
+        ),
+        TemplateKind::ToLeft => document.add_processor_command(
+            template.label,
+            ChannelLayout::Mono,
+            map(stereo, vec![route(0, 0, 1.0)]),
+        ),
+        TemplateKind::ToRight => document.add_processor_command(
+            template.label,
+            ChannelLayout::Mono,
+            map(stereo, vec![route(0, 1, 1.0)]),
+        ),
+        TemplateKind::Sidechain => document.add_processor_command(
+            template.label,
+            stereo,
+            ProcessorKind::Sidechain { target: None },
+        ),
+        TemplateKind::Conditional(condition, pass_when) => document.add_processor_command(
+            template.label,
+            stereo,
+            ProcessorKind::Conditional {
+                condition,
+                pass_when,
+            },
         ),
     };
     let node = match &add {
