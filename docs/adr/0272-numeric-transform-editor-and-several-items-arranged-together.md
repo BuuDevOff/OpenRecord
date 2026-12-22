@@ -45,8 +45,12 @@ would have left two entries, and undoing one would have split the move.
    selected nothing changes from ADR-0029.
 4. **The transform editor.** A panel floating where the source inspector
    floats, opened and closed by Ctrl+E (Cmd+E on macOS, as OBS's "Edit
-   Transform"), which closes the inspector; opening the inspector closes
-   it. It follows the rail's selection and the scene while open.
+   Transform") and opened by "Edit transform…" at the top of an item
+   menu's Transform section; it closes the inspector, and opening the
+   inspector closes it. Opened where no field can be typed in (a locked
+   item, nothing selected), it gives the focus to Close. It is no higher
+   than the window leaves room for, and Tab scrolls the control it
+   reaches into view. It follows the rail's selection and the scene while open.
    - One item: position X and Y, width and height, rotation, the
      alignment that pins the position (nine choices), the crop of each
      edge, the bounds (none, Stretch, Fit, Fill, Fit width, Fit height),
@@ -66,7 +70,8 @@ would have left two entries, and undoing one would have split the move.
      that align them with each other, and Reset.
    - A typed value is applied with Enter, one undo step; an arrow key
      held on a field steps it (1, 10 with Shift; 15 degrees for the
-     rotation) as one step. Escape puts back what was typed, then closes.
+     rotation) as one step. A number typed and left with Tab or a click
+     is applied the same way; a word left so is put back. Escape puts back what was typed, then closes.
      Tab and Shift+Tab go round the panel; the undo keys step the scene's
      history from anywhere in it. A text that is not a number, or a value
      the item cannot take, is refused with a notice and changes nothing.
@@ -79,7 +84,8 @@ would have left two entries, and undoing one would have split the move.
    opens.
 6. **Scale filter: not in this decision.** The scene model has no
    per-item scale filter; the compositors pick area averaging or bilinear
-   sampling themselves. A user's choice would need a field saved in
+   sampling themselves (`LayerFilter::{Area, Bilinear}` in
+   `openrecord-gpu`, mirrored by the CPU reference). A user's choice would need a field saved in
    `scenes.json` (a format change with its fixtures), the choice in the
    CPU reference and in the Direct3D 11 layer shader, and a parity test
    on WARP. The editor shows no control that would change nothing; the
@@ -95,7 +101,10 @@ would have left two entries, and undoing one would have split the move.
 - A stretch of the extent that is not the same on both axes scales a
   turned item along its own axes, so its box is not exactly the stretched
   one; unturned items land exactly.
-- The editor is reached by its key only: no menu entry opens it yet.
+- The editor's values follow the scene and the selection; the source
+  sizes the preview reports are read again only on those changes, so a
+  source whose size arrives after the editor opened shows its size at
+  the next change.
 
 ## Verification
 
@@ -108,12 +117,15 @@ would have left two entries, and undoing one would have split the move.
 - `views::production::stage::herding_tests` (3) and the updated
   `arrange_tests`: drags, Escape and held arrow keys on several items
   through the headless Production window.
-- `views::production::transform::model_tests` (6) and `tests` (9):
+- `views::production::transform::model_tests` (6) and `tests` (14):
   writing and reading numbers in English and French, typed values about
   the position, bounds, a realignment that keeps the box in place, locked
   and hidden items, and through Production: Ctrl+E, typing, Tab, Enter,
   arrow keys held, Escape, the undo keys, several items, presses on the
   alignment, bounds, align and Reset buttons, French, following the
-  selection, and the editor closed with no fields made at startup.
+  selection, the item menu's entry, the focus on Close for a locked item
+  or no selection, a value left with Tab, a short window, a walk of every
+  stop with a screen reader attached, and the editor closed with no
+  fields made at startup.
 - Not verified: a look on screen at 100 and 150 %, a screen reader, and
   macOS (Cmd+E is not compiled here).
