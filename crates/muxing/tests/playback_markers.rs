@@ -753,11 +753,18 @@ fn a_fast_seek_shows_the_keyframe_at_or_before_the_target() {
     }
     // Keyframes are pictures 0, 30 and 60. ffmpeg rounds the target to
     // the nearest tick of the video track, so targets stay more than half
-    // a frame from the next keyframe.
+    // a frame from the next keyframe. The target is a time of the file
+    // (`-seek_timestamp`), not one counted from where ffmpeg says the file
+    // starts: ffmpeg 8.0 counts the AAC priming in Matroska, before the
+    // first picture, and would seek 21 ms early.
     for case in cases() {
         for target in [0.0_f64, 0.5, 0.95, 1.0, 1.4, 2.0, 2.5, 2.95] {
             let at = format!("{target}");
-            let shown = pictures(&case.path, &["-noaccurate_seek", "-ss", &at], &[]);
+            let shown = pictures(
+                &case.path,
+                &["-noaccurate_seek", "-seek_timestamp", "1", "-ss", &at],
+                &[],
+            );
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let keyframe = target.floor() as usize * usize_of(GOP);
             println!(
