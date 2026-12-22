@@ -4,7 +4,12 @@
 //! The UI samples a [`ResourceMonitor`] about once a second and shows the
 //! values in the transport bar. Every value is optional: an adapter
 //! reports only what it actually measured, and the UI shows a dash for the
-//! rest. Nothing may be estimated or made up.
+//! rest. Nothing may be estimated or made up. [`OutputMeters`] reports
+//! the same way for the outputs while they run (ADR-0162).
+
+mod outputs;
+
+pub use outputs::{DroppedFrames, FreeSpace, NoOutputMeters, OutputMeters, OutputSnapshot};
 
 /// One measurement of the machine and of this process.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

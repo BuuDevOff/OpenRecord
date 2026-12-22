@@ -37,6 +37,7 @@ pub use valve::{is_full, SpaceValve};
 use crate::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus, RecordingFolder,
 };
+use crate::ports::resources::FreeSpace;
 use crate::services::disk_space_guard::{SpaceAction, StartDecision};
 use crate::services::disk_space_monitor::DiskSpaceMonitor;
 
@@ -161,6 +162,21 @@ impl SpaceWatchedRecorder {
         valve.bind(Arc::clone(&self.monitor));
         self.valve = Some(valve);
         self
+    }
+
+    /// Free space where the watched recording is written, as the watch
+    /// last read it, for the transport bar's indicator (ADR-0162); `None`
+    /// while no recording is watched. Reads no disk, but may wait for a
+    /// read in progress, so call it off the UI thread.
+    #[must_use]
+    pub fn free_space(&self) -> Option<FreeSpace> {
+        let status = lock(&self.monitor).status();
+        let space = status.space.filter(|_| status.active)?;
+        Some(FreeSpace {
+            available: space.available,
+            total: space.total,
+            level: status.level,
+        })
     }
 
     /// A new recording is about to start: its valve forgets the last one.
@@ -592,6 +608,21 @@ mod tests {
         let asked = rig.probe.asked().len();
         std::thread::sleep(Duration::from_millis(30));
         assert_eq!(rig.probe.asked().len(), asked, "the watch ended");
+    }
+
+    #[test]
+    fn free_space_is_known_while_a_recording_is_watched() {
+        use crate::ports::volume_space::SpaceLevel;
+
+        let rig = rig(3 * GIB);
+        assert_eq!(rig.recorder.free_space(), None, "nothing is watched yet");
+        rig.recorder.start().expect("it starts, warned");
+        let space = rig.recorder.free_space().expect("read before the start");
+        assert_eq!(space.available, 3 * GIB);
+        assert_eq!(space.total, 1024 * GIB);
+        assert_eq!(space.level, SpaceLevel::Low);
+        rig.recorder.stop().expect("it stops");
+        assert_eq!(rig.recorder.free_space(), None, "the watch ended");
     }
 
     #[test]
