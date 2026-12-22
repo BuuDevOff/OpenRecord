@@ -329,11 +329,12 @@ Every item ends in one of four verdicts:
   validation as "not available yet". The engine plans the latency
   compensation before every graph it compiles and runs it as delay
   lines on connections and on the outputs (tracks and destination
-  mixes that feed nothing, padded to the slowest), kept across graph
-  swaps without a copy. Tests: `node_kinds_latency` (8: a bus summing a
+  mixes, padded to the slowest for their taps only), kept across graph
+  swaps without a copy. Tests: `node_kinds_latency` (9: a bus summing a
   limited and a dry copy lands 240 samples late and one sample off
-  already shows; a padded track bit for bit; a ring kept across a new
-  graph; merger and splitter bit for bit; a sidechain ducking by about
+  already shows; a padded track bit for bit, and a track a destination
+  mix follows; a ring kept across a new graph; merger and splitter bit
+  for bit; a sidechain ducking by about
   5.7 dB; a conditional gate ramped over one block with no swap; the
   refused kinds), `node_kinds_no_alloc` (1), `node_kinds` unit tests in
   the port (10), two compiled-graph check tests;
@@ -343,7 +344,10 @@ Every item ends in one of four verdicts:
   (`ProcessorKind`), its storage or the editor, so a user cannot place
   one; nothing in the app calls `set_condition`; the tap timestamps are
   not moved back by the outputs' common latency (ADR-0200,
-  Consequences); a gate keyed by a sidechain; no capture-card input kind.
+  Consequences); the Monitor path latency shown in Settings
+  (`monitor_path_latencies`) does not count the compensation delays
+  into the Monitor bus; a gate keyed by a sidechain; no capture-card
+  input kind.
 - Left (hardware): a listening check on real devices.
 
 ### 6.1y Native GPUI node editor

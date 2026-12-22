@@ -55,8 +55,9 @@ gaps in the graph engine:
   it, after its fader, is the key the compressors of `target`'s effect
   chain detect in place of `target`'s own signal: the voice ducks the
   music. It feeds no other node; it renders before its target (an
-  ordering edge counted by validation, loop detection, the compiler's
-  render order and the latency planner); one per target.
+  ordering edge counted by validation, loop detection and the
+  compiler's render order; the latency planner carries no latency along
+  it); one per target.
 - **`Conditional { condition, pass_when }`**: a gate after the fader
   that passes while a `RoutingCondition` (`Recording`, `Live`) has the
   value `pass_when`, and silences the signal otherwise. The engine is
@@ -95,20 +96,21 @@ latency of every effect chain the engine runs
 (`control/latency.rs`):
 
 - each connection gets the planner's delay;
-- the **outputs**, every track and destination mix that feeds no other
-  node, are padded to the slowest of them (`LatencyPlan::align`). Buses,
-  the Monitor bus among them, are never padded: they should be heard as
-  early as they can. A track or destination that feeds another node is
-  not padded either, because its padding would move the paths it feeds.
+- the **outputs**, every track and destination mix, are padded to the
+  slowest of them (`LatencyPlan::align`). Buses, the Monitor bus among
+  them, are never padded: they should be heard as early as they can.
 
 The compiler stores the delay in each connection and the padding in
 each node; `CompiledGraph` allocates, on the control thread, one planar
 ring of `delay + 480` samples per channel for each. At render, a delayed
 connection writes its source block into its ring and mixes the block
-read `delay` samples back; a padded node delays its post-fader signal in
-place before meters, taps and the nodes it feeds read it. The ring hears
-every block, muted or not, so a connection unmuted later plays what was
-sent then.
+read `delay` samples back. A padded output writes a delayed copy of its
+post-fader signal beside the arena, and that copy is what its taps read
+(`CompiledGraph::post`); its meter and the nodes it feeds read the
+signal as it is. So a track that a destination mix follows feeds the
+mix unpadded, the mix is padded once itself, and the planner's figures
+hold for every path. The ring hears every block, muted or not, so a
+connection unmuted later plays what was sent then.
 
 A connection's delay is part of its identity: when it changes, the
 connection is a new one that ramps in while the old one, with its own
@@ -156,7 +158,9 @@ The engine reports what runs: `AudioEngine::path_latency(node)` and
   `parallel_paths_into_a_bus_meet_aligned_to_the_sample` measures the
   lag of the summed signal (240 samples, and one sample off already
   shows), `tracks_side_by_side_are_padded_to_the_slowest_one` the padded
-  track bit for bit, and
+  track bit for bit,
+  `a_track_a_destination_follows_is_padded_for_its_taps_only` a track
+  and the destination mix following it, and
   `a_delay_line_kept_by_a_new_graph_plays_on_bit_for_bit` the ring kept
   across a new graph.
 - Every output now leaves with the latency of the slowest one: a mix
@@ -168,6 +172,19 @@ The engine reports what runs: `AudioEngine::path_latency(node)` and
   tap's timeline step back when a new plan changes the latency.
 - The sidechain key path is not latency-compensated against its target:
   a key arriving later than the target's audio ducks slightly late.
+- The connection delays also align the paths into the Monitor bus, so a
+  dry input reaches it as late as the slowest path into it (a
+  noise-suppressed microphone makes every input 512 samples later
+  there). The Monitor path latency reported in Settings
+  (`monitor_path_latencies`, ADR-0113) still counts only the chains on
+  each input's own route, so it understates that delay; it is not
+  corrected yet.
+- A refusal by the planner or by the line budget comes at the end of
+  `apply`, after the sources and chains of the new plan were already
+  set: the running graph keeps playing, but with them.
+- When a connection's delay changes, the new connection starts from a
+  silent ring while the old one ramps out over one block; that
+  transient is not measured by a test.
 - The routing document, its storage, the node editor and the matrix do
   not offer the new kinds yet: they exist in the engine port, so a plan
   can carry them, but a user cannot place one. Nothing in the app calls

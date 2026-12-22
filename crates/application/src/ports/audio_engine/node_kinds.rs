@@ -60,8 +60,9 @@ pub(super) fn check_available(node: &NodePlan) -> Result<(), AudioEngineError> {
 
 impl GraphPlan {
     /// Each sidechain input and the node it keys, in node order. The
-    /// sidechain renders first: ordering, loop detection and latency
-    /// planning count these pairs as edges besides the connections.
+    /// sidechain renders first: the render order and loop detection count
+    /// these pairs as edges besides the connections. Latency planning
+    /// carries no latency along them: the key path is not compensated.
     pub fn sidechain_edges(&self) -> impl Iterator<Item = (NodeKey, NodeKey)> + '_ {
         self.nodes.iter().filter_map(|node| match node.kind {
             NodeKind::Sidechain { target } => Some((node.key, target)),
