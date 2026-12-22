@@ -201,16 +201,13 @@ impl<L: FedLane> DelayPumps<L> {
                 return;
             }
         };
-        // Asked by the user already: never a question here. A command
-        // posted since is newer and stays.
-        if !mailbox.pending() {
-            let _ = mailbox.post_target(TargetCommand::to(planned.delay).confirmed());
-        }
         let now_ns = match start {
             Start::WithStream => self.clock.now().as_nanos().unwrap_or(0),
             Start::TakenOver(at) => at,
         };
-        controller.tick(now_ns);
+        // Asked by the user already: never a question here. A target posted
+        // since is newer and wins.
+        controller.arm(now_ns, TargetCommand::to(planned.delay).confirmed());
         match start {
             Start::WithStream => controller.went_live_unseen(now_ns),
             Start::TakenOver(_) => controller.took_over(now_ns),

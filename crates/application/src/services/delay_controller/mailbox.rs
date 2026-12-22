@@ -262,6 +262,11 @@ impl DelayMailbox {
         std::mem::take(&mut self.slots().commands)
     }
 
+    /// The target posted since the last take, if any; a stop stays.
+    pub(super) fn take_target(&self) -> Option<TargetCommand> {
+        self.slots().commands.target.take()
+    }
+
     /// The controller applied `delay`: large drops are measured from it.
     pub(super) fn set_applied(&self, delay: StreamDelay) {
         self.slots().applied = delay;

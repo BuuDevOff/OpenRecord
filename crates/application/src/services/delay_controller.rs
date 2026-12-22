@@ -548,6 +548,15 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         self.publish(now_ns);
     }
 
+    /// Take the target that waits, or `first` when none does, before the
+    /// output runs. A stop that waits stays: it stops an output that runs,
+    /// at its next tick, and would be lost on one that does not.
+    pub fn arm(&mut self, now_ns: i64, first: TargetCommand) {
+        let target = self.mailbox.take_target().unwrap_or(first);
+        self.apply_target(now_ns, target);
+        self.publish(now_ns);
+    }
+
     /// Take the mailbox's commands and play everything due at `now_ns`.
     /// Returns when to call again: `None` when only a command or new data
     /// can change anything.

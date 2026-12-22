@@ -849,6 +849,42 @@ fn a_channel_that_ended_alone_says_nothing_of_the_protection_of_the_others() {
     assert_eq!(readout.state.output, OutputState::Armed);
 }
 
+/// The user stops a channel in the moment before the scheduler takes its
+/// lane in: the channel is behind its delay all the same, and the stop is
+/// not lost.
+#[test]
+fn a_stop_asked_before_a_lane_is_taken_in_ends_it_and_sends_nothing_early() {
+    for stop in [StopChoice::Finish, StopChoice::SaveRemaining] {
+        let lanes = [lane()];
+        let program = Program::new(Format::DEFAULT, CAPACITY, StoreSettings::default());
+        let mut rig = Rig::over(program, Vec::new());
+        rig.seconds(&[], 1);
+        let boundary = rig.now;
+        lanes[0].set_now(boundary);
+        let mailbox = DelayMailbox::new(false);
+        mailbox.post_stop(stop);
+        rig.pumps.add(
+            PlannedLane {
+                destination: DestinationId::from_raw(1),
+                delay: delay(),
+                lane: Arc::clone(&lanes[0]),
+            },
+            Start::TakenOver(boundary),
+            mailbox,
+        );
+        rig.seconds(&lanes, i64::from(DELAY_SECONDS) + 3);
+        for packet in lanes[0].received() {
+            let capture = capture_of(&rig.program, &packet);
+            assert!(
+                capture < boundary || packet.at_ns - capture >= i64::from(DELAY_SECONDS) * SECOND,
+                "{stop:?}: {packet:?} left early"
+            );
+        }
+        assert!(rig.pumps.all_ended(), "{stop:?} was lost");
+        assert_eq!(rig.pumps.take_ended(), [DestinationId::from_raw(1)]);
+    }
+}
+
 /// What the slate's video packets carry in place of a track.
 const SLATE: u8 = 90;
 
