@@ -26,8 +26,11 @@ pub const RING_ROOM: f32 = RING_OFFSET + RING_WIDTH;
 pub fn focus_ring(radius: f32, border: f32, palette: &Palette) -> Div {
     // Offsets count from inside the control's border.
     let outset = px(-(border + RING_ROOM));
-    div()
-        .absolute()
+    let ring = div();
+    // Headless tests find the control the keyboard is on by its ring.
+    #[cfg(test)]
+    let ring = ring.debug_selector(|| "focus-ring".to_owned());
+    ring.absolute()
         .top(outset)
         .left(outset)
         .right(outset)

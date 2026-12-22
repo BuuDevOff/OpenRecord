@@ -6,6 +6,11 @@
 //! test. The Production view runs in GPUI's test window (ADR-0040) at the
 //! smallest tab and at 1080p, over ports that record nothing and stream
 //! nowhere, nothing on screen.
+//!
+//! Tab also walks the audio mixer strip by strip, left to right, each
+//! strip's controls in one fixed order, and Shift+Tab walks them back;
+//! the control the keyboard is on is found by the focus ring drawn around
+//! it.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -13,20 +18,23 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
-    px, size, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
-    VisualTestContext, Window,
+    px, size, Bounds, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, Pixels,
+    TestAppContext, VisualTestContext, Window,
 };
+use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
 use openrecord_application::ports::live::{GoLive, LiveError, LiveStatus};
 use openrecord_application::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus,
 };
+use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::destinations::DestinationDraft;
+use openrecord_domain::audio_routing::{default_document, AudioRoutingState};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::Protocol;
 
 use super::ProductionView;
-use crate::services::UiServices;
+use crate::services::{AudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
 
 /// One display frame at 60 Hz.
@@ -300,5 +308,154 @@ fn record_pause_and_go_live_start_and_stop_from_the_keyboard_alone() {
         // Nothing started twice.
         assert_eq!(fake.starts.load(Ordering::SeqCst), 1, "{case}");
         assert_eq!(fake.live_starts.load(Ordering::SeqCst), 1, "{case}");
+    }
+}
+
+/// The controls a mixer strip may draw, by the name in their debug
+/// selector (`mixer-<kind>-<strip>`).
+const STRIP_CONTROLS: [&str; 7] = ["fader", "mute", "solo", "clip", "effects", "trim", "pan"];
+
+/// The Production view, `width` x `height`, over the default audio
+/// routing kept in memory: Desktop Audio, the microphone, the master and
+/// a track, each with its strip.
+fn open_mixer(width: f32, height: f32) -> VisualTestContext {
+    let repository = Arc::new(InMemoryAudioRoutingRepository::with(AudioRoutingState {
+        document: default_document(),
+        presets: Vec::new(),
+        effect_presets: Vec::new(),
+    }));
+    let routing = AudioRoutingService::open(repository, Arc::new(UnavailablePresetCodec))
+        .expect("the routing opens");
+    let mut audio = AudioServices::unavailable("");
+    audio.routing = Some(Arc::new(routing));
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices {
+        audio,
+        ..UiServices::in_memory()
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(width), px(height)), |_, cx| ProductionView::new(cx));
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    frames(&mut cx, 30);
+    cx
+}
+
+/// Every mixer control drawn now: its strip, its kind and its bounds.
+fn mixer_controls(cx: &mut VisualTestContext) -> Vec<(usize, &'static str, Bounds<Pixels>)> {
+    let mut controls = Vec::new();
+    for strip in 0.. {
+        let mut drawn = false;
+        for kind in STRIP_CONTROLS {
+            // Debug selectors are looked up by `&'static str`.
+            let selector: &'static str =
+                Box::leak(format!("mixer-{kind}-{strip}").into_boxed_str());
+            if let Some(bounds) = cx.debug_bounds(selector) {
+                drawn = true;
+                controls.push((strip, kind, bounds));
+            }
+        }
+        if !drawn {
+            return controls;
+        }
+    }
+    controls
+}
+
+/// The mixer control the focus ring is drawn around, if the keyboard is
+/// on one: the smallest control the ring holds.
+fn ringed_control(cx: &mut VisualTestContext) -> Option<(usize, &'static str)> {
+    let ring = cx.debug_bounds("focus-ring")?;
+    let holds = |part: &Bounds<Pixels>| {
+        part.origin.x >= ring.origin.x
+            && part.origin.y >= ring.origin.y
+            && part.bottom_right().x <= ring.bottom_right().x
+            && part.bottom_right().y <= ring.bottom_right().y
+    };
+    mixer_controls(cx)
+        .into_iter()
+        .filter(|(_, _, part)| holds(part))
+        .min_by(|a, b| {
+            let area =
+                |part: &Bounds<Pixels>| f32::from(part.size.width) * f32::from(part.size.height);
+            area(&a.2).total_cmp(&area(&b.2))
+        })
+        .map(|(strip, kind, _)| (strip, kind))
+}
+
+/// The mixer controls `key` (Tab or Shift+Tab) rings, in order, over one
+/// whole cycle of the tab's stops from the stop after the focus. The
+/// mixer's stops must follow one another, with no other stop among them.
+fn mixer_tab_walk(cx: &mut VisualTestContext, key: &'static str) -> Vec<(usize, &'static str)> {
+    press(cx, key);
+    let start = focused(cx).expect("a stop has the focus");
+    let mut stops = Vec::new();
+    for _ in 0..4 * MOST_STOPS {
+        stops.push(ringed_control(cx));
+        press(cx, key);
+        if focused(cx).as_ref() == Some(&start) {
+            let first = stops.iter().position(Option::is_some);
+            let last = stops.iter().rposition(Option::is_some);
+            if let (Some(first), Some(last)) = (first, last) {
+                assert!(
+                    stops[first..=last].iter().all(Option::is_some),
+                    "{key}: another stop among the mixer's: {stops:?}"
+                );
+            }
+            return stops.into_iter().flatten().collect();
+        }
+    }
+    panic!("{key} did not come back to its start");
+}
+
+/// The order Tab takes through a strip: the effects button in its
+/// header, the fader, the mute, solo and clipping buttons beside it, then
+/// the trim and the pan under them. A strip draws only some of them.
+const STRIP_TAB_ORDER: [&str; 7] = ["effects", "fader", "mute", "solo", "clip", "trim", "pan"];
+
+#[test]
+fn tab_walks_the_mixer_strip_by_strip_and_shift_tab_walks_back() {
+    for (width, height) in SIZES {
+        let case = format!("{width}x{height}");
+        let mut cx = open_mixer(width, height);
+        let controls = mixer_controls(&mut cx);
+        let strips = controls.last().map_or(0, |(strip, _, _)| strip + 1);
+        assert!(strips >= 4, "{case}: {strips} strips drawn");
+        // The strips stand left to right in the order Tab takes them.
+        let lefts: Vec<f32> = (0..strips)
+            .map(|strip| {
+                controls
+                    .iter()
+                    .filter(|(at, _, _)| *at == strip)
+                    .map(|(_, _, part)| f32::from(part.origin.x))
+                    .fold(f32::INFINITY, f32::min)
+            })
+            .collect();
+        assert!(
+            lefts.windows(2).all(|pair| pair[0] < pair[1]),
+            "{case}: strips out of order: {lefts:?}"
+        );
+        let mut expected = Vec::new();
+        for strip in 0..strips {
+            for kind in STRIP_TAB_ORDER {
+                if controls.iter().any(|(at, k, _)| *at == strip && *k == kind) {
+                    expected.push((strip, kind));
+                }
+            }
+        }
+        // An input strip has its trim; a stereo strip its pan.
+        assert!(expected.contains(&(0, "trim")), "{case}: {expected:?}");
+        assert!(expected.contains(&(0, "pan")), "{case}: {expected:?}");
+
+        // Every control once, strip by strip, nothing between two strips.
+        let walk = mixer_tab_walk(&mut cx, "tab");
+        assert_eq!(walk, expected, "{case}: Tab through the mixer");
+
+        // Shift+Tab visits the same controls the other way.
+        let mut back = mixer_tab_walk(&mut cx, "shift-tab");
+        back.reverse();
+        assert_eq!(back, expected, "{case}: Shift+Tab through the mixer");
     }
 }
