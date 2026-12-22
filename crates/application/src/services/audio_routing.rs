@@ -51,8 +51,9 @@ use tracing::{info, warn};
 use crate::errors::ApplicationError;
 use crate::ports::audio_engine::{AudioEngineError, AudioEnginePort, MixPlan, TapId};
 use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
-use crate::services::audio_plan::{build_plan, destination_tap};
+use crate::services::audio_plan::{audio_files, build_plan, destination_tap};
 
+mod audio_files;
 mod effect_presets;
 mod monitoring;
 mod sync_offset;
@@ -227,7 +228,9 @@ impl AudioRoutingService {
     /// on.
     pub fn attach_engine(&self, engine: Arc<dyn AudioEnginePort>) -> Result<(), AudioRoutingError> {
         let mut inner = self.lock();
-        engine.apply(build_plan(&applied(&inner)))?;
+        let valid = applied(&inner);
+        engine.set_audio_files(audio_files(valid.document()));
+        engine.apply(build_plan(&valid))?;
         inner.engine = Some(engine);
         Ok(())
     }
@@ -852,6 +855,8 @@ fn applied(inner: &Inner) -> ValidatedRouting {
 
 fn send(inner: &Inner, valid: &ValidatedRouting) -> Result<(), AudioRoutingError> {
     if let Some(engine) = &inner.engine {
+        // The files first: the plan's file sources resolve to them.
+        engine.set_audio_files(audio_files(valid.document()));
         engine.apply(build_plan(valid))?;
     }
     Ok(())

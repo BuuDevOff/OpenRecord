@@ -2,9 +2,12 @@
 //! (ADR-0021).
 //!
 //! - Each input with a device kind becomes a source (key = the input's
-//!   identifier) and an input node. Inputs of the reserved kinds
-//!   (application, scene source, media file, plugin) get an input node
-//!   without a source: they are silent until their capture exists.
+//!   identifier) and an input node. So does each media file input: its
+//!   source reads the file's pseudo-endpoint in capture mode, and
+//!   [`audio_files`] lists the files behind those endpoints for the
+//!   engine (ADR-0173). Inputs of the other reserved kinds (application,
+//!   scene source, plugin) get an input node without a source: they are
+//!   silent until their capture exists.
 //! - Inputs, buses and tracks keep their fader and mute in their node;
 //!   an input's trim (ADR-0110) and sync offset (ADR-0155) become its
 //!   source's trim and sync offset.
@@ -53,8 +56,8 @@ use openrecord_media_core::ChannelLayout;
 
 use crate::ports::audio::{AudioEndpointId, AudioFlow, DeviceRef, EndpointSelector, StreamMode};
 use crate::ports::audio_engine::{
-    ChainPlan, ConnectionPlan, GraphPlan, MixPlan, NodeKey, NodeKind, NodePlan, SourceKey,
-    SourcePlan, TapId,
+    audio_file_endpoint, AudioFileSource, ChainPlan, ConnectionPlan, GraphPlan, MixPlan, NodeKey,
+    NodeKind, NodePlan, SourceKey, SourcePlan, TapId,
 };
 
 pub mod latency;
@@ -111,6 +114,14 @@ fn source_of(input: &openrecord_domain::audio_routing::Input) -> Option<SourcePl
             StreamMode::Capture,
         ),
         InputKind::Capture(d) => (device(AudioFlow::Capture, d), StreamMode::Capture),
+        InputKind::MediaFile { path } => (
+            EndpointSelector::Device(DeviceRef {
+                flow: AudioFlow::Capture,
+                id: audio_file_endpoint(SourceKey(input.id.get()), path),
+                name_hint: None,
+            }),
+            StreamMode::Capture,
+        ),
         _ => return None,
     };
     Some(SourcePlan {
@@ -177,6 +188,35 @@ fn processor_plan(processor: &Processor) -> NodePlan {
         muted: false,
         pan: 0.0,
     }
+}
+
+/// Whether a media file input starts over at the end of its file. The
+/// routing document keeps no loop setting yet, so every file loops: a
+/// music bed keeps playing, and a jingle starts over when its scene
+/// becomes active ([`AudioEnginePort::restart_audio_file`]).
+///
+/// [`AudioEnginePort::restart_audio_file`]: crate::ports::audio_engine::AudioEnginePort::restart_audio_file
+pub const MEDIA_FILES_LOOP: bool = true;
+
+/// The audio files the plan of `document` reads: one per media file
+/// input, under the pseudo-endpoint its source names. Hand them to the
+/// engine ([`AudioEnginePort::set_audio_files`]) before the plan.
+///
+/// [`AudioEnginePort::set_audio_files`]: crate::ports::audio_engine::AudioEnginePort::set_audio_files
+#[must_use]
+pub fn audio_files(document: &RoutingDocument) -> Vec<AudioFileSource> {
+    document
+        .inputs
+        .iter()
+        .filter_map(|input| match &input.kind {
+            InputKind::MediaFile { path } => Some(AudioFileSource::new(
+                SourceKey(input.id.get()),
+                path.clone(),
+                MEDIA_FILES_LOOP,
+            )),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The plan of `routing`.
@@ -566,6 +606,47 @@ mod tests {
             .unwrap()
             .node(NodeKey::Input(SourceKey(game.get())))
             .is_some());
+    }
+
+    #[test]
+    fn a_media_file_input_reads_its_file_endpoint_in_capture_mode() {
+        let mut document = default_document();
+        let add = document.add_input_command(
+            "Intro",
+            InputKind::MediaFile {
+                path: "music/intro.wav".into(),
+            },
+        );
+        add.apply(&mut document).unwrap();
+        let input = &mut document.inputs[1];
+        input.trim = 0.5;
+        input.sync_offset_ms = 40;
+        let intro = input.id;
+        let key = SourceKey(intro.get());
+        let plan = plan_of(&document);
+        assert_eq!(plan.sources.len(), 2);
+        let source = plan.sources.iter().find(|s| s.key == key).unwrap();
+        let endpoint = audio_file_endpoint(key, "music/intro.wav");
+        assert_eq!(
+            source.endpoint,
+            EndpointSelector::Device(DeviceRef {
+                flow: AudioFlow::Capture,
+                id: endpoint.clone(),
+                name_hint: None,
+            })
+        );
+        assert_eq!(source.mode, StreamMode::Capture);
+        assert!((source.gain - 0.5).abs() < f32::EPSILON);
+        assert_eq!(source.sync_offset, std::time::Duration::from_millis(40));
+        assert!(plan.graph.unwrap().node(NodeKey::Input(key)).is_some());
+
+        let files = audio_files(&document);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].key, key);
+        assert_eq!(files[0].endpoint, endpoint);
+        assert_eq!(files[0].path, "music/intro.wav");
+        assert!(files[0].looping);
+        assert_eq!(audio_files(&default_document()), Vec::new());
     }
 
     #[test]
