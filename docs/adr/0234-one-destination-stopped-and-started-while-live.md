@@ -18,8 +18,9 @@
   (`LiveService::stop_destination`, `start_destination`),
   `crates/application/src/ports/live.rs`
   (`GoLive::stop_destination`, `GoLive::start_destination`),
-  `crates/ui/src/views/production/live.rs` (`switch_on_air`) and the
-  channel switch in `crates/ui/src/views/production/mod.rs`.
+  `crates/ui/src/views/production/live.rs` (`on_air_switch`,
+  `switch_alone`) and the channel switch in
+  `crates/ui/src/views/production/mod.rs` (`toggle_channel`).
 - **Supersedes / superseded by:** none.
 
 ## Context
@@ -76,9 +77,12 @@ the ones the UI shows on each channel's row.
    started for joins at the next Go Live.
 5. **The switch on the row is the control.** In Production, a channel's
    switch still saves whether it goes live with the next stream; while a
-   stream runs, it also stops that channel alone (off) or starts it again
-   (on), on the background executor. Production gains no new control,
-   as `TASK.md` asks ("only linked channels, toggles and compact status").
+   stream runs, once that save succeeded, it also stops that channel
+   alone (off) or starts it again (on), in the same background task, and
+   the switch takes no other press until both returned. A save that
+   fails puts the switch back and leaves the channel as it was in the
+   stream. Production gains no new control, as `TASK.md` asks ("only
+   linked channels, toggles and compact status").
 6. **Canvas, frame rate and audio per destination stay as ADR-0178 left
    them.** The program pipeline still encodes one canvas at one rate and
    each mix at one bitrate. The plan, for a later change:
@@ -116,9 +120,14 @@ the ones the UI shows on each channel's row.
 
 - A channel can leave and rejoin a running stream without touching the
   others, the encoder or a recording.
-- A stop of one channel holds the program outputs for up to the drain
-  time (3 s in the app), as a whole stop does; status reads do not wait
-  for it (`stream_health` reads the last value).
+- A stop of one channel holds the program outputs' lock while that
+  channel drains and its worker is joined: up to the streaming service's
+  drain time (`StreamingConfig::DEFAULT.stop_drain`, 2 s, which the app
+  uses), and longer only while a worker is blocked in name resolution
+  (ADR-0023). A whole stop does not: it releases the lock before its
+  destinations drain. Meanwhile a Record start or stop, End Live, a
+  retry and `ProgramOutputs::stream_bitrate` wait; `stream_health` does
+  not (it reads the last value).
 - A switch flipped while live changes both the saved choice and the
   running stream; one flipped on for a channel the stream was not started
   for changes only the saved choice, and the log says why.
@@ -141,7 +150,8 @@ the ones the UI shows on each channel's row.
   during a connection attempt and during a 30 s backoff returns at once;
   a failed destination stopped reads stopped, a refused start leaves it
   failed, then it connects; the whole stop after them joins nothing
-  twice.
+  twice; a destination stopped while its send is blocked returns after
+  the drain time, never unpublishes, and the other stays live.
 - `crates/application/src/services/streaming/queue.rs`: a reopened queue
   drops what the stopped connection left and waits offline.
 - `crates/streaming/tests/one_destination.rs`, through `RtmpTransport` to
@@ -156,9 +166,9 @@ the ones the UI shows on each channel's row.
   channel stopped, the refusals, a failed channel started with its key
   read again.
 - `crates/ui/src/views/production/transport_tests.rs`, a headless GPUI
-  window over fake ports: the switch of a live channel stops it and then
-  starts it, the other channel untouched; while not live, the switch only
-  saves.
+  window over fake ports: the switch of a live channel is saved, then
+  stops it, then starts it, the other channel untouched; while not live,
+  the switch only saves.
 - Not verified: against a real platform; in the app (the app wiring
   needs no change, since it hands `LiveService` to the UI as `GoLive`);
   the row's wording on screen.
