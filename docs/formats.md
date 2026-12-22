@@ -55,10 +55,53 @@ with AAC in MKV.
 - **WebM** (`.webm`) is the Matroska subset that web browsers play: AV1,
   VP8 or VP9 video and Opus audio.
 
-Recordings are written as fragmented MP4 today; the other formats are
-written by the same muxer and are not offered as recording choices yet.
+A recording is written as fragmented MP4 unless Matroska or WebM is
+chosen in Settings > Recording (ADR-0123, ADR-0149, proposed). Classic
+MP4 and QuickTime are not offered for recordings, since they are not
+crash-safe; a finished fragmented MP4, Matroska or WebM recording can be
+remuxed to classic MP4 without re-encoding (ADR-0177, proposed).
 
 ## What has been checked
+
+### Playback, seeking, A/V sync and metadata
+
+The tests write files with the program's own encoders and muxers in a
+temporary folder and decode them with ffprobe and ffmpeg
+(`crates/muxing/tests/playback_markers.rs` and `playback_ffprobe.rs`,
+ADR-0227, proposed). Every picture of the rav1e AV1 video (90 pictures at
+30 fps, a keyframe every second) shows its own index as a row of black
+and white blocks, three pictures flash white, and every audio track
+clicks on each flash. Measured with ffmpeg 9.1 on Windows 11:
+
+| Check | Fragmented MP4 | MP4 | QuickTime | Matroska | WebM | Remuxed to MP4 (from fMP4, MKV) |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Every picture decodes to its own marker, at its time | yes | yes | yes | yes | yes | yes |
+| Duration within one frame of the video's (3 s) | yes (3.029 s, the AAC priming counted) | yes (3.008 s) | yes (3.008 s) | yes (3.008 s; 3 s with FLAC and PCM) | yes (3 s) | yes (3.008 s) |
+| A fast seek shows the keyframe at or before the target | yes | yes | yes | yes | yes | yes |
+| An accurate seek shows the picture on screen at the target, or the next one | yes | yes | yes | yes | yes | yes |
+| Click within one AAC frame (21.3 ms) of its flash: Media Foundation AAC, ffmpeg AAC | yes (+0.10 ms) | yes (+0.10 ms) | yes (+0.10 ms) | yes (-0.23 ms) | not verified (no Opus encoder) | yes (+0.10 ms) |
+| Click within 1 ms of its flash: FLAC, PCM | not written | not written | not written | yes (-0.25 ms) | not written | not written |
+| Audio starts with the first picture, the priming not played | yes | yes | yes | yes | yes (synthetic Opus silence) | not verified |
+| Track name, language and default flag read back | yes | yes | yes | yes | yes | yes |
+| Creation time read back (`Muxer::with_creation_time`) | yes | yes | yes | yes | yes | yes |
+| Several audio tracks of different layouts (mono, stereo, 5.1) | yes | yes | yes | yes (AAC, FLAC, PCM, Opus) | yes (Opus mono and stereo) | yes (from fMP4) |
+| Decodes to the end without an error | yes | yes | yes | yes | yes | yes |
+
+- Matroska rounds every time to the millisecond, so its pictures sit up
+  to half a millisecond from their MP4 times: hence the -0.23 ms.
+- An accurate seek in ffmpeg starts at the picture on screen at the
+  target or at the next one, depending on how the target rounds to the
+  file's time base; the pictures then follow in order to the end.
+- The application does not pass a creation time yet: recordings say
+  "unknown" until the recording launcher builds its muxer with
+  `Muxer::default().with_creation_time(SystemTime::now())` (ADR-0227).
+- **Not verified:** the Linux CI runner (its ffmpeg is required there
+  but these checks have run on Windows only so far); H.264 and HEVC from
+  NVENC (only rav1e AV1 here; B-frames are not seeked or synced); the
+  A/V sync of WebM, which needs an Opus encoder; files longer than three
+  seconds; other players and editors.
+
+### Decoding by other players
 
 On Windows 11 with Media Foundation: AV1, H.264 and HEVC next to AAC in
 MP4, MOV and MKV, and AV1 in WebM, were decoded back. Other players
