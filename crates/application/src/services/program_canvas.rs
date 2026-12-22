@@ -15,7 +15,15 @@
 //! still missing its sources. When the frame queue is full the
 //! frame is dropped and counted, as a capture does. Stopping the session
 //! ends the thread and closes every input it opened.
+//!
+//! Each layer is drawn in its item's blend mode, and its source passed
+//! through the item's filters first (ADR-0127), as the preview draws them:
+//! the filters go through the [`SceneFilterer`] given with
+//! [`ProgramCanvas::with_filterer`] before the scene is composed. Without
+//! one, or when it fails, the layers are drawn unfiltered, in their blend
+//! modes. Image masks are left out: the layer is drawn unmasked.
 
+mod effects;
 #[cfg(test)]
 mod tests;
 
@@ -40,13 +48,13 @@ use crate::ports::capture::{
     VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 use crate::ports::compositor::{
-    CanvasFormat, CompositorError, FrameConverter, Scene, SceneComposer,
+    CanvasFormat, CompositorError, FrameConverter, LayerFilter, Scene, SceneComposer, SceneFilterer,
 };
 use crate::ports::program::{ImageFolderReader, NotDrawn, StillImageLoader};
 use crate::ports::text::TextRasterizer;
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
-use crate::services::scene_sources::layers::{preview_scene, Skipped};
+use crate::services::scene_sources::layers::Skipped;
 use crate::services::scene_sources::{frame_interval, reasons};
 
 /// Longest the first frame waits for the sources of the scene to deliver
@@ -118,6 +126,9 @@ pub struct ProgramCanvas {
     text: Option<Arc<dyn TextRasterizer>>,
     /// Lists slideshow folders (ADR-0165); without it they are not drawn.
     folders: Option<Arc<dyn ImageFolderReader>>,
+    /// Passes the layers' sources through their filters (ADR-0127);
+    /// without it they are drawn unfiltered.
+    filterer: Option<Arc<dyn SceneFilterer>>,
     shown: Arc<Mutex<CanvasShown>>,
 }
 
@@ -150,8 +161,19 @@ impl ProgramCanvas {
             clock,
             text: None,
             folders: None,
+            filterer: None,
             shown: Arc::default(),
         }
+    }
+
+    /// The same canvas, passing each layer's source through its item's
+    /// filters with `filterer` before composing (ADR-0127). The filtered
+    /// frames must be ones the composer draws: a filterer on the
+    /// composer's device or CPU.
+    #[must_use]
+    pub fn with_filterer(mut self, filterer: Arc<dyn SceneFilterer>) -> Self {
+        self.filterer = Some(filterer);
+        self
     }
 
     /// The same canvas, drawing text sources with `text` (ADR-0139).
@@ -240,6 +262,7 @@ impl VideoCapturePort for ProgramCanvas {
             clock: Arc::clone(&self.clock),
             text: self.text.clone(),
             folders: self.folders.clone(),
+            filterer: self.filterer.clone(),
             composer,
             frames: frames_tx,
             source: source.id.clone(),
@@ -275,6 +298,7 @@ struct Runner {
     clock: Arc<dyn MediaClock>,
     text: Option<Arc<dyn TextRasterizer>>,
     folders: Option<Arc<dyn ImageFolderReader>>,
+    filterer: Option<Arc<dyn SceneFilterer>>,
     composer: Box<dyn SceneComposer>,
     frames: Sender<CapturedVideoFrame>,
     source: CaptureSourceId,
@@ -360,12 +384,13 @@ impl Runner {
         let interval = frame_interval(self.frame_rate);
         let mut dropped_since_last = 0_u32;
         let mut failed = false;
+        let mut filter_failed = false;
         let mut slot = Instant::now();
         let mut holding = Some(slot + FIRST_FRAME_WAIT);
         info!("the program canvas started");
         loop {
             inputs.poll();
-            let (mut scene, mut sources, waiting) = self.lay_out(&mut inputs, holding.is_some());
+            let (mut laid, waiting) = self.lay_out(&mut inputs, holding.is_some());
             if let Some(until) = holding {
                 if waiting > 0 && Instant::now() < until {
                     // The first frame waits for the sources still opening.
@@ -380,10 +405,11 @@ impl Runner {
                     warn!(waiting, "the program canvas starts without every source");
                     // Laid out again, so the missing sources are said not
                     // drawn from the first frame on.
-                    (scene, sources, _) = self.lay_out(&mut inputs, false);
+                    (laid, _) = self.lay_out(&mut inputs, false);
                 }
                 slot = Instant::now();
             }
+            let (scene, sources) = self.filtered(laid, &mut filter_failed);
             let pts = self.clock.now();
             match self.composer.compose(&scene, &sources, pts) {
                 Ok(frame) => {
@@ -430,30 +456,68 @@ impl Runner {
         info!("the program canvas stopped");
     }
 
-    /// The active scene laid out on the canvas, its sources' frames, and
-    /// how many of its sources are still opening. While `holding`, such
-    /// sources are said to be waiting; after, not drawn.
-    fn lay_out(&self, inputs: &mut Inputs, holding: bool) -> (Scene, Vec<VideoFrame>, usize) {
-        let background = Scene {
-            background: self.config.background,
-            layers: Vec::new(),
+    /// `laid` with its layers' sources passed through their filters, or
+    /// unfiltered without a filterer or when it fails; `failed` keeps the
+    /// failure logged once until it filters again.
+    fn filtered(&self, laid: Laid, failed: &mut bool) -> (Scene, Vec<VideoFrame>) {
+        let Laid {
+            scene,
+            chains,
+            sources,
+        } = laid;
+        if chains.is_empty() {
+            return (scene, sources);
+        }
+        let Some(filterer) = &self.filterer else {
+            return (scene, sources);
+        };
+        match filterer.filter_scene(&scene, &chains, &sources) {
+            Ok(drawn) => {
+                *failed = false;
+                drawn
+            }
+            Err(error) => {
+                if !*failed {
+                    warn!(%error, "the program canvas draws its layers unfiltered");
+                }
+                *failed = true;
+                (scene, sources)
+            }
+        }
+    }
+
+    /// The active scene laid out on the canvas with its sources' frames
+    /// and its layers' filters, and how many of its sources are still
+    /// opening. While `holding`, such sources are said to be waiting;
+    /// after, not drawn.
+    fn lay_out(&self, inputs: &mut Inputs, holding: bool) -> (Laid, usize) {
+        let background = Laid {
+            scene: Scene {
+                background: self.config.background,
+                layers: Vec::new(),
+            },
+            chains: Vec::new(),
+            sources: Vec::new(),
         };
         let collection = self.scenes.snapshot();
         let Some(active) = self.scenes.active() else {
             inputs.reconcile(&collection, &HashSet::new());
             *lock(&self.shown) = CanvasShown::default();
-            return (background, Vec::new(), 0);
+            return (background, 0);
         };
         let canvas = Size::new(self.config.canvas.width, self.config.canvas.height);
-        let list = openrecord_domain::scene::render_list(&collection, active, canvas, &|source| {
-            inputs.size_of(source)
-        });
-        let list = match list {
-            Ok(list) => list,
+        let list = openrecord_domain::scene::render_list_with_effects(
+            &collection,
+            active,
+            canvas,
+            &|source| inputs.size_of(source),
+        );
+        let (list, layer_effects) = match list {
+            Ok(laid) => laid,
             Err(error) => {
                 warn!(%error, "the active scene could not be laid out");
                 *lock(&self.shown) = CanvasShown::default();
-                return (background, Vec::new(), 0);
+                return (background, 0);
             }
         };
         let needed: HashSet<SourceId> = list
@@ -464,9 +528,18 @@ impl Runner {
             .collect();
         inputs.reconcile(&collection, &needed);
         let (sources, infos) = inputs.frames();
-        let (scene, skipped) = preview_scene(&list, 1.0, self.config.background, &|source| {
-            infos.get(&source).copied()
-        });
+        let effects::EffectScene {
+            scene,
+            chains,
+            skipped,
+        } = effects::effect_scene(
+            &list,
+            &layer_effects,
+            self.config.background,
+            &|source| infos.get(&source).copied(),
+            // Mask images are not loaded: such layers are drawn unmasked.
+            &|_| None,
+        );
         let mut not_drawn = reasons(inputs, &skipped);
         let not_sized = list.unsized_sources.iter().copied();
         let unframed = skipped
@@ -491,8 +564,24 @@ impl Runner {
             not_drawn,
             waiting: if holding { waiting } else { 0 },
         };
-        (scene, sources, waiting)
+        (
+            Laid {
+                scene,
+                chains,
+                sources,
+            },
+            waiting,
+        )
     }
+}
+
+/// The active scene as laid out for one frame.
+struct Laid {
+    scene: Scene,
+    /// One filter chain per layer of `scene`, or none at all.
+    chains: Vec<Vec<LayerFilter>>,
+    /// The frames the layers name.
+    sources: Vec<VideoFrame>,
 }
 
 /// The program pipeline's converter over the canvas: the frames are

@@ -1,0 +1,240 @@
+//! The blend modes and filter chains of the program canvas's layers
+//! (ADR-0127), as the preview draws them.
+//!
+//! The canvas skips render layers it cannot draw (no frame yet, skewed,
+//! clipped), so a port layer's effects are those of the render layer it
+//! was made from, given to it in the same step as the layer is pushed,
+//! never the effects at the same index of the port scene.
+
+use openrecord_domain::ids::SourceId;
+use openrecord_domain::scene::{LayerEffects, RenderList, SourceFilter};
+
+use crate::ports::compositor::{LayerFilter, Scene};
+use crate::services::scene_sources::layers::{preview_scene, FrameInfo, Skipped};
+
+/// A canvas scene with its layers' effects.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct EffectScene {
+    /// The layers to draw, each in its own blend mode.
+    pub scene: Scene,
+    /// One filter chain per layer of `scene`, in order; empty when no
+    /// layer has a filter, so a plain scene costs no filtering.
+    pub chains: Vec<Vec<LayerFilter>>,
+    /// The render layers not drawn, and why.
+    pub skipped: Vec<(SourceId, Skipped)>,
+}
+
+/// The layers of `list` at the canvas size over `background`, each with
+/// the blend mode and filter chain of `effects`, one per render layer of
+/// `list` in order. `frame_of` finds a source's frame, and `mask_of` the
+/// index among the sources of a mask image by its path; a mask without
+/// one is left out and the layer drawn unmasked, as when its file is
+/// missing.
+pub(super) fn effect_scene(
+    list: &RenderList,
+    effects: &[LayerEffects],
+    background: [u8; 3],
+    frame_of: &dyn Fn(SourceId) -> Option<FrameInfo>,
+    mask_of: &dyn Fn(&str) -> Option<usize>,
+) -> EffectScene {
+    let mut scene = Scene {
+        background,
+        layers: Vec::with_capacity(list.layers.len()),
+    };
+    let mut chains = Vec::with_capacity(list.layers.len());
+    let mut skipped = Vec::new();
+    let plain = LayerEffects::default();
+    for (index, layer) in list.layers.iter().enumerate() {
+        // One render layer at a time, so what it gives is known to be
+        // its own.
+        let single = RenderList {
+            canvas: list.canvas,
+            layers: vec![layer.clone()],
+            unsized_sources: Vec::new(),
+            truncated: false,
+        };
+        let (drawn, mut why) = preview_scene(&single, 1.0, background, frame_of);
+        skipped.append(&mut why);
+        let effects = effects.get(index).unwrap_or(&plain);
+        for mut port_layer in drawn.layers {
+            port_layer.blend = effects.blend.into();
+            scene.layers.push(port_layer);
+            chains.push(
+                effects
+                    .filters
+                    .iter()
+                    .filter_map(|filter| {
+                        LayerFilter::from_scene(filter, mask_index(filter, mask_of))
+                    })
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+    if chains.iter().all(Vec::is_empty) {
+        chains.clear();
+    }
+    EffectScene {
+        scene,
+        chains,
+        skipped,
+    }
+}
+
+/// The index of `filter`'s mask image, if it is an image mask whose image
+/// is among the sources.
+fn mask_index(filter: &SourceFilter, mask_of: &dyn Fn(&str) -> Option<usize>) -> Option<usize> {
+    match filter {
+        SourceFilter::ImageMask(mask) => mask.file.as_deref().and_then(mask_of),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_domain::canvas::Size;
+    use openrecord_domain::ids::SceneItemId;
+    use openrecord_domain::scene::{
+        Affine2, BlendMode as SceneBlend, ChromaKey, ColorCorrection, Crop, ImageMask, MaskChannel,
+        RenderLayer, SourceFilter,
+    };
+
+    use super::*;
+    use crate::ports::compositor::BlendMode;
+
+    fn layer(source: u64) -> RenderLayer {
+        RenderLayer {
+            path: vec![SceneItemId::from_raw(source + 100)],
+            source: SourceId::from_raw(source),
+            source_size: Size::new(10, 10),
+            crop: Crop::NONE,
+            content_size: Size::new(10, 10),
+            transform: Affine2::translation(f64::from(u32::try_from(source).unwrap()), 0.0),
+            clips: Vec::new(),
+        }
+    }
+
+    fn list(layers: Vec<RenderLayer>) -> RenderList {
+        RenderList {
+            canvas: Size::new(1920, 1080),
+            layers,
+            unsized_sources: Vec::new(),
+            truncated: false,
+        }
+    }
+
+    fn frame(source: SourceId) -> Option<FrameInfo> {
+        // Source 2 has no frame yet.
+        (source.get() != 2).then(|| FrameInfo {
+            index: usize::try_from(source.get()).unwrap(),
+            size: Size::new(10, 10),
+            uniform: false,
+        })
+    }
+
+    fn no_mask(_: &str) -> Option<usize> {
+        None
+    }
+
+    fn brighter() -> ColorCorrection {
+        ColorCorrection {
+            brightness: 0.1,
+            ..ColorCorrection::default()
+        }
+    }
+
+    #[test]
+    fn a_layer_keeps_its_own_effects_when_one_before_it_is_skipped() {
+        let effects = [
+            LayerEffects {
+                blend: SceneBlend::Screen,
+                filters: Vec::new(),
+            },
+            LayerEffects {
+                blend: SceneBlend::Additive,
+                filters: vec![SourceFilter::ColorCorrection(ColorCorrection::default())],
+            },
+            LayerEffects {
+                blend: SceneBlend::Multiply,
+                filters: vec![
+                    SourceFilter::ColorCorrection(brighter()),
+                    SourceFilter::ChromaKey(ChromaKey::default()),
+                ],
+            },
+        ];
+        let built = effect_scene(
+            &list(vec![layer(1), layer(2), layer(3)]),
+            &effects,
+            [0, 0, 0],
+            &frame,
+            &no_mask,
+        );
+        assert_eq!(built.skipped, [(SourceId::from_raw(2), Skipped::NoFrame)]);
+        let sources: Vec<usize> = built.scene.layers.iter().map(|l| l.source).collect();
+        assert_eq!(sources, [1, 3]);
+        assert_eq!(built.scene.layers[0].blend, BlendMode::Screen);
+        assert_eq!(built.scene.layers[1].blend, BlendMode::Multiply);
+        assert_eq!(
+            built.chains,
+            [
+                Vec::new(),
+                vec![
+                    LayerFilter::ColorCorrection(brighter()),
+                    LayerFilter::ChromaKey(ChromaKey::default())
+                ]
+            ]
+        );
+    }
+
+    #[test]
+    fn a_plain_scene_has_no_chain_and_a_mask_without_its_image_is_left_out() {
+        let mask = SourceFilter::ImageMask(ImageMask {
+            file: Some("mask.png".into()),
+            channel: MaskChannel::Alpha,
+            invert: false,
+        });
+        let effects = [LayerEffects {
+            blend: SceneBlend::Additive,
+            filters: vec![mask],
+        }];
+        let built = effect_scene(
+            &list(vec![layer(1), layer(3)]),
+            &effects,
+            [1, 2, 3],
+            &frame,
+            &no_mask,
+        );
+        assert_eq!(built.scene.background, [1, 2, 3]);
+        assert_eq!(built.scene.layers.len(), 2);
+        assert_eq!(built.scene.layers[0].blend, BlendMode::Additive);
+        // Missing effects draw the layer plain.
+        assert_eq!(built.scene.layers[1].blend, BlendMode::Normal);
+        assert_eq!(built.chains, Vec::<Vec<LayerFilter>>::new());
+    }
+
+    #[test]
+    fn a_mask_whose_image_is_among_the_sources_is_kept() {
+        let effects = [LayerEffects {
+            blend: SceneBlend::Normal,
+            filters: vec![SourceFilter::ImageMask(ImageMask {
+                file: Some("mask.png".into()),
+                channel: MaskChannel::Luma,
+                invert: true,
+            })],
+        }];
+        let built = effect_scene(
+            &list(vec![layer(1)]),
+            &effects,
+            [0, 0, 0],
+            &frame,
+            &|path| (path == "mask.png").then_some(9),
+        );
+        assert_eq!(
+            built.chains,
+            [vec![LayerFilter::ImageMask {
+                mask: 9,
+                channel: MaskChannel::Luma,
+                invert: true,
+            }]]
+        );
+    }
+}

@@ -653,3 +653,200 @@ mod program {
         );
     }
 }
+
+/// Each scene composed, with its source count.
+type Scenes = Arc<Mutex<Vec<(Scene, usize)>>>;
+
+/// Records the scene of each compose: what blend modes and sources reach
+/// the composer.
+#[derive(Debug)]
+struct SceneRecorder {
+    scenes: Scenes,
+}
+
+impl SceneComposer for SceneRecorder {
+    fn canvas(&self) -> CanvasFormat {
+        CANVAS
+    }
+
+    fn compose(
+        &mut self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        self.scenes
+            .lock()
+            .unwrap()
+            .push((scene.clone(), sources.len()));
+        let size = (CANVAS.width * CANVAS.height * 3 / 2) as usize;
+        Ok(VideoFrame::Cpu {
+            format: CANVAS.pixel_format,
+            width: CANVAS.width,
+            height: CANVAS.height,
+            stride: CANVAS.width,
+            data: Arc::from(vec![128_u8; size].into_boxed_slice()),
+            color_space: CANVAS.color_space,
+            pts,
+        })
+    }
+}
+
+/// Points every layer with a chain at a copy of its source appended to
+/// the sources, as the compositors' filterers do, and says what chains it
+/// was given; or refuses, when `fails`.
+struct ChainFilterer {
+    chains: Arc<Mutex<Vec<Vec<Vec<LayerFilter>>>>>,
+    fails: bool,
+}
+
+impl SceneFilterer for ChainFilterer {
+    fn filter_scene(
+        &self,
+        scene: &Scene,
+        filters: &[Vec<LayerFilter>],
+        sources: &[VideoFrame],
+    ) -> Result<(Scene, Vec<VideoFrame>), CompositorError> {
+        self.chains.lock().unwrap().push(filters.to_vec());
+        if self.fails {
+            return Err(CompositorError::Unsupported("no filters here".into()));
+        }
+        let mut scene = scene.clone();
+        let mut sources = sources.to_vec();
+        for (layer, chain) in scene.layers.iter_mut().zip(filters) {
+            if !chain.is_empty() {
+                sources.push(sources[layer.source].clone());
+                layer.source = sources.len() - 1;
+            }
+        }
+        Ok((scene, sources))
+    }
+}
+
+/// A canvas over an active scene of two colours, the upper one in Screen
+/// with a colour correction, composed through `filterer`.
+fn effects_canvas(filterer: Option<Arc<dyn SceneFilterer>>) -> (Scenes, ProgramCanvas) {
+    use openrecord_domain::scene::{BlendMode as SceneBlend, ColorCorrection, SourceFilter};
+
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("Effects")).unwrap();
+    scenes.set_active(scene).unwrap();
+    scenes
+        .add_source(scene, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+    let (_, upper) = scenes
+        .add_source(scene, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+    scenes
+        .set_item_blend(scene, upper, SceneBlend::Screen)
+        .unwrap();
+    let brighter = ColorCorrection {
+        brightness: 0.2,
+        ..ColorCorrection::default()
+    };
+    scenes
+        .add_item_filter(scene, upper, SourceFilter::ColorCorrection(brighter))
+        .unwrap();
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let made = Arc::clone(&recorded);
+    let canvas = ProgramCanvas::new(
+        scenes,
+        CanvasPorts {
+            capture: None,
+            capture_unavailable: "No capture here.".into(),
+            images: Arc::new(NoImages),
+            composer: Arc::new(move |_| {
+                Ok(Box::new(SceneRecorder {
+                    scenes: Arc::clone(&made),
+                }) as Box<dyn SceneComposer>)
+            }),
+        },
+        CanvasConfig {
+            canvas: CANVAS,
+            background: [0, 0, 0],
+        },
+        Arc::new(SystemMediaClock::new()),
+    );
+    let canvas = match filterer {
+        Some(filterer) => canvas.with_filterer(filterer),
+        None => canvas,
+    };
+    (recorded, canvas)
+}
+
+/// Run `canvas` until it composed a scene of two layers; that scene and
+/// its source count.
+fn first_two_layer_compose(recorded: &Scenes, canvas: &ProgramCanvas) -> (Scene, usize) {
+    let mut opened = block_on(canvas.open(
+        &canvas.descriptor(),
+        config(FrameRate { num: 200, den: 1 }, 512),
+    ))
+    .expect("it opens");
+    opened.session.start().unwrap();
+    wait_for("two layers composed", || {
+        recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(scene, _)| scene.layers.len() == 2)
+    });
+    opened.session.stop().unwrap();
+    let found = recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(scene, _)| scene.layers.len() == 2)
+        .cloned()
+        .unwrap();
+    found
+}
+
+#[test]
+fn layers_are_composed_in_their_blend_modes_through_their_filters() {
+    use crate::ports::compositor::BlendMode;
+    use openrecord_domain::scene::ColorCorrection;
+
+    let chains = Arc::new(Mutex::new(Vec::new()));
+    let filterer = ChainFilterer {
+        chains: Arc::clone(&chains),
+        fails: false,
+    };
+    let (recorded, canvas) = effects_canvas(Some(Arc::new(filterer)));
+    let (scene, sources) = first_two_layer_compose(&recorded, &canvas);
+    assert_eq!(scene.layers[0].blend, BlendMode::Normal);
+    assert_eq!(scene.layers[1].blend, BlendMode::Screen);
+    // The upper layer draws the filtered copy appended after the sources.
+    assert_eq!(sources, 3);
+    assert_eq!(scene.layers[1].source, 2);
+    let given = chains.lock().unwrap()[0].clone();
+    assert_eq!(
+        given,
+        [
+            Vec::new(),
+            vec![LayerFilter::ColorCorrection(ColorCorrection {
+                brightness: 0.2,
+                ..ColorCorrection::default()
+            })]
+        ]
+    );
+    assert_eq!(canvas.shown().not_drawn, Vec::new());
+}
+
+#[test]
+fn without_a_working_filterer_the_layers_keep_their_blend_modes_unfiltered() {
+    use crate::ports::compositor::BlendMode;
+
+    let chains = Arc::new(Mutex::new(Vec::new()));
+    let failing = ChainFilterer {
+        chains: Arc::clone(&chains),
+        fails: true,
+    };
+    for filterer in [None, Some(Arc::new(failing) as Arc<dyn SceneFilterer>)] {
+        let (recorded, canvas) = effects_canvas(filterer);
+        let (scene, sources) = first_two_layer_compose(&recorded, &canvas);
+        assert_eq!(scene.layers[1].blend, BlendMode::Screen);
+        assert_eq!(sources, 2, "drawn from the unfiltered sources");
+        assert!(scene.layers.iter().all(|layer| layer.source < 2));
+    }
+    assert!(!chains.lock().unwrap().is_empty(), "the filterer was asked");
+}
