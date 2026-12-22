@@ -124,7 +124,7 @@ status line shows one sentence in place of the file name, saying why:
 | The engine failed to start | Recording without sound: audio did not start. |
 | The engine was still starting after 5 s | Recording without sound: audio is still starting. |
 | The engine was stopped (exit) | Recording without sound: audio has stopped. |
-| No AAC encoder on this system | Recording without sound: no AAC encoder here. |
+| No AAC encoder on this system, and a track recorded in AAC (ADR-0310) | Recording without sound: no AAC encoder here. |
 | The routing did not give a valid plan, or the engine refused it | Recording without sound: the routing is not valid. |
 | The tracks failed to open or encode at start | Recording without sound: the tracks failed. |
 

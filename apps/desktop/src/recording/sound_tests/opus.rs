@@ -31,12 +31,11 @@ fn choose_opus(routing: &openrecord_application::services::audio_routing::AudioR
         .expect("the routing takes Opus");
 }
 
-/// The app's encoders without an AAC one: a track planned in AAC would
-/// fail to open.
+/// The app's encoders on a system without an AAC one.
 fn encoders() -> AudioEncoders {
     AudioEncoders {
         port: Arc::new(AudioCodecRegistry::new()),
-        aac: Some(BackendId::new("test.no-such-encoder")),
+        aac: None,
     }
 }
 

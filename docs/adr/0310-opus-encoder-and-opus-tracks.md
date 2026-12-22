@@ -147,6 +147,10 @@ before a file is made.
 
 - CMake is needed to build Open Record on every system.
 - A WebM recording can have sound.
+- A Windows without an AAC encoder (without Media Foundation) records with
+  sound once its tracks are in Opus, FLAC or PCM. Its streams have none: their
+  mixes are planned in AAC, the one a WHIP channel gets in Opus included. With
+  a track in AAC the recording still says that the encoder is missing.
 - An older build does not read a routing file of format 11; it says it is
   newer, as for each format before.
 
