@@ -30,6 +30,9 @@
 //!   running when the window closes is ended. The stream service's status
 //!   per destination feeds the Channels panel and the transport bar, and a
 //!   failed destination can be retried alone.
+//! - Wrap the Record launcher with the automatic remux, which copies each
+//!   recording that stopped cleanly into classic MP4 when the preferences
+//!   ask for it (ADR-0122).
 //! - Check the recordings folder for interrupted recordings at startup,
 //!   on a thread of its own, and wire the recovery report that repairs
 //!   them to copies (ADR-0025). The file being recorded is never touched.
@@ -152,7 +155,12 @@ fn main() {
     );
     let recorder = Arc::new(RecorderService::new(
         recovery::track(
-            recording::launcher(Arc::clone(&media_clock), Arc::clone(&audio), &program),
+            // Each finished recording is also copied to classic MP4 when
+            // the preferences ask for it (ADR-0122).
+            recording::with_auto_remux(
+                recording::launcher(Arc::clone(&media_clock), Arc::clone(&audio), &program),
+                Arc::clone(&services.preferences),
+            ),
             &outputs,
         ),
         Arc::clone(&recordings) as _,
