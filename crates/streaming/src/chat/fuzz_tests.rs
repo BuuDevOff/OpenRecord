@@ -4,7 +4,8 @@
 //!
 //! The seeds are lines shaped as Twitch's chat server sends them: tagged
 //! `PRIVMSG`s with emotes and badges, a `/me` action, `CLEARMSG`,
-//! `CLEARCHAT` with and without a user, `PING` and the welcome. Each
+//! `CLEARCHAT` with and without a user, the notices of subscriptions,
+//! gifts and raids, a cheer, `PING` and the welcome. Each
 //! input must be read without a panic or a hang, and:
 //!
 //! - the line reader gives the same lines whether the bytes come at once
@@ -18,6 +19,7 @@
 use openrecord_domain::chat::{Segment, UnixMillis};
 
 use super::irc::{IrcMessage, LineReader, MAX_LINE_BYTES};
+use super::twitch_alerts::{alert_for, Gifts};
 use super::twitch_events::{event_for, TWITCH_PICTURE_HOST};
 use crate::message::fuzz_tests::harness;
 use openrecord_application::ports::chat::ChatEvent;
@@ -38,6 +40,15 @@ fn lines() -> Vec<&'static str> {
         "@ban-duration=600;room-id=1;target-user-id=42;tmi-sent-ts=2 \
          :tmi.twitch.tv CLEARCHAT #channel :someone\r\n",
         "@room-id=1;tmi-sent-ts=3 :tmi.twitch.tv CLEARCHAT #channel\r\n",
+        "@display-name=Nova;login=nova;msg-id=resub;msg-param-cumulative-months=14;\
+         tmi-sent-ts=4;user-id=42 :tmi.twitch.tv USERNOTICE #channel :a year already\r\n",
+        "@display-name=Nova;msg-id=submysterygift;msg-param-mass-gift-count=2;user-id=42 \
+         :tmi.twitch.tv USERNOTICE #channel\r\n",
+        "@display-name=Nova;msg-id=subgift;user-id=42 :tmi.twitch.tv USERNOTICE #channel\r\n",
+        "@login=orion;msg-id=raid;msg-param-displayName=Orion;msg-param-viewerCount=15 \
+         :tmi.twitch.tv USERNOTICE #channel\r\n",
+        "@bits=100;display-name=Nova;room-id=1;source-room-id=1 \
+         :nova!nova@nova PRIVMSG #channel :Cheer100 gg\r\n",
         "PING :tmi.twitch.tv\r\n",
         ":tmi.twitch.tv 001 justinfan12345 :Welcome, GLHF!\r\n",
         ":tmi.twitch.tv CAP * ACK :twitch.tv/tags twitch.tv/commands\r\n",
@@ -62,13 +73,16 @@ fn shown_text(raw: &str) -> &str {
 }
 
 /// Parse `line` and turn it into an event, checking what the event says
-/// against the line.
-fn check_line(line: &str) {
+/// against the line. `gifts` is what the lines before announced.
+fn check_line(line: &str, gifts: &mut Gifts) {
     let Some(message) = IrcMessage::parse(line) else {
         return;
     };
     let _ = message.nick();
     let _ = message.tag("emotes");
+    if let Some(alert) = alert_for(&message, gifts, UnixMillis::from_millis(0)) {
+        assert_eq!(alert.platform().as_str(), "twitch");
+    }
     let Some(event) = event_for(&message, UnixMillis::from_millis(0)) else {
         return;
     };
@@ -104,8 +118,9 @@ fn fuzz_chat_lines_and_events() {
         .collect();
     harness::check("chat lines", seeds, ITERATIONS, |input| {
         let text = String::from_utf8_lossy(input);
+        let mut gifts = Gifts::default();
         for line in text.split('\n') {
-            check_line(line.strip_suffix('\r').unwrap_or(line));
+            check_line(line.strip_suffix('\r').unwrap_or(line), &mut gifts);
         }
     });
 }
@@ -153,7 +168,7 @@ fn fuzz_emote_ranges() {
             let text = texts[rng.below(texts.len())];
             format!("@emotes={tag};id=1 :a!a@a PRIVMSG #c :{text}").into_bytes()
         },
-        |input| check_line(&String::from_utf8_lossy(input)),
+        |input| check_line(&String::from_utf8_lossy(input), &mut Gifts::default()),
     );
 }
 
@@ -179,12 +194,13 @@ fn fuzz_the_line_reader() {
         harness::mutate,
         |input| {
             let whole = read_lines([input]);
+            let mut gifts = Gifts::default();
             for line in &whole {
                 assert!(!line.contains('\n'), "a line holds a line feed");
                 assert!(!line.is_empty(), "an empty line was given");
                 // Each byte replaced by at most one three-byte U+FFFD.
                 assert!(line.len() <= 3 * MAX_LINE_BYTES, "a line past its limit");
-                check_line(line);
+                check_line(line, &mut gifts);
             }
             // The same bytes in pieces cut where the input's own bytes
             // say, so a case replays exactly.

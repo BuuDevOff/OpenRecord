@@ -1,4 +1,4 @@
-//! Twitch chat read anonymously, against an IRC server in this process on
+//! Twitch chat read anonymously and written to with an account, against an IRC server in this process on
 //! the loopback interface, over TLS with a throw-away certificate
 //! authority. No real Twitch server is contacted.
 
@@ -12,11 +12,15 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::chat::{
-    ChatError, ChatEvent, ChatProvider, ChatSink, ChatStatus,
+    ChatError, ChatEvent, ChatProvider, ChatSignIn, ChatSignIns, ChatSink, ChatStatus,
 };
+use openrecord_application::ports::destinations::Secret;
 use openrecord_application::services::chat::ChatService;
+use openrecord_domain::alert::AlertKind;
 use openrecord_domain::chat::{AuthorBadge, ImageRef, ProviderId, Segment};
+use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
+use openrecord_domain::stream::{Destination, Protocol};
 use openrecord_streaming::chat::{TwitchChat, TwitchChatConfig};
 use openrecord_streaming::TlsTrust;
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
@@ -589,4 +593,244 @@ fn the_chat_service_shows_twitch_messages_and_leaves_promptly() {
     );
     assert_eq!(service.channels().len(), 0);
     server.ended(1);
+}
+
+// --- Writing with a linked account ---------------------------------------
+
+/// An account linked to `Nova`, whose tokens are `token-0`, `token-1`,
+/// one more each time the platform refused one.
+#[derive(Default)]
+struct Account {
+    refused: Mutex<usize>,
+}
+
+impl ChatSignIns for Account {
+    fn linked(&self, platform: &PlatformId, channel: &str, scopes: &[&str]) -> bool {
+        platform.as_str() == "twitch" && channel == "Nova" && scopes.contains(&"chat:edit")
+    }
+
+    fn sign_in(&self, _: &PlatformId, channel: &str) -> Option<ChatSignIn> {
+        assert_eq!(channel, "Nova", "asked as the destination names it");
+        Some(ChatSignIn {
+            token: Secret::new(format!("token-{}", self.refused.lock().unwrap())),
+            client_id: "client".to_owned(),
+        })
+    }
+
+    fn refused(&self, _: &PlatformId, _: &str) {
+        *self.refused.lock().unwrap() += 1;
+    }
+}
+
+/// A login refused, as Twitch says it.
+fn refuse(session: &mut Session) {
+    session.expect("NICK ");
+    session.send(":tmi.twitch.tv NOTICE * :Login authentication failed");
+    session.until_closed();
+}
+
+#[test]
+fn a_linked_account_writes_and_sees_its_own_message() {
+    let (server, ca) = server(vec![Box::new(|session: &mut Session| {
+        session.welcome();
+        // Twitch describes the account at the join too: no message yet.
+        session.send("@display-name=Nova;mod=1 :tmi.twitch.tv USERSTATE #nova");
+        session.expect("PRIVMSG");
+        session.send(
+            "@badges=broadcaster/1;color=#1E90FF;display-name=Nova;id=own-1 \
+             :tmi.twitch.tv USERSTATE #nova",
+        );
+        session.expect("PRIVMSG");
+        session.send("@msg-id=msg_duplicate :tmi.twitch.tv NOTICE #nova :identical");
+        session.until_closed();
+    })]);
+    let recorder = Arc::new(Recorder::default());
+    let chat = TwitchChat::new(server.config(TlsTrust::Roots(ca.roots())))
+        .with_sign_ins(Arc::new(Account::default()));
+    assert!(!chat.capabilities_in("someone else").write);
+    let capabilities = chat.capabilities_in("Nova");
+    assert!(capabilities.read && capabilities.write);
+    assert_eq!(capabilities.max_outgoing_chars, 500);
+    let mut connection = chat
+        .join("Nova", Arc::clone(&recorder) as Arc<dyn ChatSink>)
+        .unwrap();
+    recorder.wait(|events| Recorder::statuses(events).contains(&ChatStatus::Joined));
+    connection.send("hello\r\nPRIVMSG #other :x").unwrap();
+    let events = recorder.wait(|events| events.iter().any(|e| matches!(e, ChatEvent::Message(_))));
+    let own = events
+        .iter()
+        .find_map(|event| match event {
+            ChatEvent::Message(message) => Some(message),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(own.author().display_name(), "Nova");
+    assert_eq!(own.author().badges(), &[AuthorBadge::Broadcaster]);
+    assert_eq!(own.provider_id(), Some(&id("own-1")));
+    assert_eq!(own.plain_text(), "hello  PRIVMSG #other :x");
+    // Twitch refuses the next one.
+    connection.send("again").unwrap();
+    let events = recorder.wait(|events| has(events, &ChatEvent::NotSent(ChatError::Refused)));
+    assert_eq!(
+        connection.send(&"x".repeat(501)),
+        Err(ChatError::TooLong { max: 500 })
+    );
+    drop(connection);
+    assert_eq!(
+        Recorder::statuses(&events),
+        [ChatStatus::Connecting, ChatStatus::Joined]
+    );
+    let lines = &server.ended(1)[0].lines;
+    assert_eq!(lines[1], "PASS oauth:token-0");
+    assert_eq!(lines[2], "NICK nova");
+    assert_eq!(
+        lines[4..],
+        [
+            "PRIVMSG #nova :hello  PRIVMSG #other :x",
+            "PRIVMSG #nova :again"
+        ]
+    );
+}
+
+#[test]
+fn a_refused_token_is_renewed_once_and_then_the_chat_is_read_anonymously() {
+    let (server, ca) = server(vec![
+        Box::new(refuse),
+        Box::new(refuse),
+        Box::new(|session: &mut Session| {
+            session.welcome();
+            session.until_closed();
+        }),
+    ]);
+    let recorder = Arc::new(Recorder::default());
+    let mut connection = TwitchChat::new(server.config(TlsTrust::Roots(ca.roots())))
+        .with_sign_ins(Arc::new(Account::default()))
+        .join("Nova", Arc::clone(&recorder) as Arc<dyn ChatSink>)
+        .unwrap();
+    recorder.wait(|events| Recorder::statuses(events).contains(&ChatStatus::Joined));
+    connection.send("hello").unwrap();
+    recorder.wait(|events| has(events, &ChatEvent::NotSent(ChatError::NotSignedIn)));
+    drop(connection);
+    let seen = server.ended(3);
+    assert_eq!(seen[0].lines[1], "PASS oauth:token-0");
+    assert_eq!(seen[1].lines[1], "PASS oauth:token-1");
+    assert!(seen[2].lines[1].starts_with("NICK justinfan"));
+    assert!(seen[2].lines.iter().all(|line| !line.contains("PRIVMSG")));
+}
+
+#[test]
+fn a_chat_without_an_account_takes_no_message() {
+    let (server, ca) = server(vec![Box::new(|session: &mut Session| {
+        session.welcome();
+        session.until_closed();
+    })]);
+    let recorder = Arc::new(Recorder::default());
+    let mut connection = TwitchChat::new(server.config(TlsTrust::Roots(ca.roots())))
+        .join("nova", Arc::clone(&recorder) as Arc<dyn ChatSink>)
+        .unwrap();
+    assert_eq!(connection.send("hello"), Err(ChatError::NotSignedIn));
+    drop(connection);
+}
+
+#[test]
+fn subscriptions_raids_and_cheers_are_alerts() {
+    let (server, ca) = server(vec![Box::new(|session: &mut Session| {
+        session.welcome();
+        session.send(
+            "@display-name=Nova;login=nova;msg-id=resub;msg-param-cumulative-months=3;\
+             user-id=1 :tmi.twitch.tv USERNOTICE #nova :still here",
+        );
+        session.send(
+            "@login=orion;msg-id=raid;msg-param-displayName=Orion;msg-param-viewerCount=15 \
+             :tmi.twitch.tv USERNOTICE #nova",
+        );
+        session.send("@bits=50;display-name=Luna :luna!luna@luna PRIVMSG #nova :Cheer50 gg");
+        session.until_closed();
+    })]);
+    let recorder = Arc::new(Recorder::default());
+    let connection = TwitchChat::new(server.config(TlsTrust::Roots(ca.roots())))
+        .join("nova", Arc::clone(&recorder) as Arc<dyn ChatSink>)
+        .unwrap();
+    let alerts = |events: &[ChatEvent]| -> Vec<(String, AlertKind)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                ChatEvent::Alert(alert) => Some((alert.name().to_owned(), *alert.kind())),
+                _ => None,
+            })
+            .collect()
+    };
+    let events = recorder.wait(|events| alerts(events).len() == 3);
+    drop(connection);
+    let months = 3;
+    assert_eq!(
+        alerts(&events),
+        [
+            (
+                "Nova".to_owned(),
+                AlertKind::Subscription {
+                    months,
+                    gifted: false
+                }
+            ),
+            ("Orion".to_owned(), AlertKind::Raid { viewers: 15 }),
+            ("Luna".to_owned(), AlertKind::Cheer { bits: 50 }),
+        ]
+    );
+    // What the subscriber and the one who cheered wrote is in the chat.
+    let texts: Vec<String> = events
+        .iter()
+        .filter_map(|event| match event {
+            ChatEvent::Message(message) => Some(message.plain_text()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["still here", "Cheer50 gg"]);
+}
+
+/// The destination selector's way: the chat of an enabled destination with
+/// a linked account can be chosen, and what is sent there is in the
+/// history once Twitch took it.
+#[test]
+fn a_message_sent_to_a_chosen_destination_reaches_its_chat_and_the_history() {
+    let (server, ca) = server(vec![Box::new(|session: &mut Session| {
+        session.welcome();
+        session.expect("PRIVMSG");
+        session.send("@display-name=Nova;id=own-1 :tmi.twitch.tv USERSTATE #nova");
+        session.until_closed();
+    })]);
+    let chat = Arc::new(ChatService::default());
+    let provider = TwitchChat::new(server.config(TlsTrust::Roots(ca.roots())))
+        .with_sign_ins(Arc::new(Account::default()));
+    let destination = |id: u64, channel: &str| Destination {
+        id: DestinationId::from_raw(id),
+        platform: PlatformId::new("twitch"),
+        channel: channel.to_owned(),
+        protocol: Protocol::Rtmps,
+        ingest_url: None,
+        enabled: id == 1,
+    };
+    let destinations = [destination(1, "Nova"), destination(2, "luna")];
+    let providers: [Arc<dyn ChatProvider>; 1] = [Arc::new(provider)];
+    assert_eq!(chat.join_destinations(&providers, &destinations).joined, 1);
+    chat.sync_joined_destinations(&destinations);
+    assert!(chat.select_target(DestinationId::from_raw(2)).is_err());
+    chat.select_target(DestinationId::from_raw(1)).unwrap();
+    let outcomes = chat.send("hello from the panel").unwrap();
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].result, Ok(()));
+    let deadline = Instant::now() + WAIT;
+    while chat.view(10).entries.is_empty() {
+        assert!(Instant::now() < deadline, "the message did not come back");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let lines = chat.view(10).lines();
+    assert_eq!(lines[0].author, "Nova");
+    assert_eq!(
+        lines[0].segments,
+        [Segment::Text("hello from the panel".to_owned())]
+    );
+    chat.leave_all();
+    let sent = &server.ended(1)[0].lines;
+    assert_eq!(sent.last().unwrap(), "PRIVMSG #nova :hello from the panel");
 }

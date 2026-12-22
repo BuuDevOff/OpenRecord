@@ -6,7 +6,9 @@
 //! moderator's deletion of one message as `CLEARMSG` (tag
 //! `target-msg-id`), a timeout or ban as `CLEARCHAT #channel :login`
 //! (tag `target-user-id`), and a cleared chat as `CLEARCHAT #channel`
-//! with no user.
+//! with no user. A `USERNOTICE` (a renewed subscription, an announcement)
+//! that carries what its author wrote is a message too; the alert it may
+//! stand for is `super::twitch_alerts`'s.
 //!
 //! The `emotes` tag reads `id:start-end,start-end/id:start-end`, the
 //! positions counting characters (Unicode code points) of the message
@@ -66,6 +68,9 @@ pub(crate) fn emote_picture(id: &str) -> Option<ImageRef> {
 pub(crate) fn event_for(line: &IrcMessage<'_>, received_at: UnixMillis) -> Option<ChatEvent> {
     match line.command {
         "PRIVMSG" => message(line, received_at).map(ChatEvent::Message),
+        "USERNOTICE" if line.param(1).is_some_and(|text| !text.is_empty()) => {
+            message(line, received_at).map(ChatEvent::Message)
+        }
         "CLEARMSG" => line
             .non_empty_tag("target-msg-id")
             .and_then(ProviderId::new)
@@ -85,13 +90,24 @@ pub(crate) fn event_for(line: &IrcMessage<'_>, received_at: UnixMillis) -> Optio
     }
 }
 
+/// The message `text` the signed-in account just sent, as `state`, the
+/// `USERSTATE` that answers it, describes the account.
+pub(crate) fn sent_message(state: &IrcMessage<'_>, text: &str, now: UnixMillis) -> ChatMessage {
+    message_of(state, text, now)
+}
+
 fn message(line: &IrcMessage<'_>, received_at: UnixMillis) -> Option<ChatMessage> {
-    let raw = line.param(1)?;
+    Some(message_of(line, line.param(1)?, received_at))
+}
+
+/// The message `raw` whose author and identifiers are the tags of `line`.
+fn message_of(line: &IrcMessage<'_>, raw: &str, received_at: UnixMillis) -> ChatMessage {
     let text = raw
         .strip_prefix("\u{1}ACTION ")
         .map_or(raw, |action| action.strip_suffix('\u{1}').unwrap_or(action));
     let name = line
         .non_empty_tag("display-name")
+        .or_else(|| line.non_empty_tag("login"))
         .or_else(|| line.nick())
         .unwrap_or_default();
     let mut author = ChatAuthor::new(name.trim()).with_badges(badges(line.tag("badges")));
@@ -114,7 +130,7 @@ fn message(line: &IrcMessage<'_>, received_at: UnixMillis) -> Option<ChatMessage
     if let Some(id) = line.non_empty_tag("id").and_then(ProviderId::new) {
         message = message.with_provider_id(id);
     }
-    Some(message)
+    message
 }
 
 /// `#RRGGBB` as 0xRRGGBB.
@@ -191,7 +207,7 @@ mod tests {
         event_for(&IrcMessage::parse(line).expect("parsed"), NOW)
     }
 
-    fn message_of(line: &str) -> ChatMessage {
+    fn shown(line: &str) -> ChatMessage {
         match event(line) {
             Some(ChatEvent::Message(message)) => message,
             other => panic!("expected a message, got {other:?}"),
@@ -216,7 +232,7 @@ mod tests {
 
     #[test]
     fn a_privmsg_with_tags_becomes_a_message() {
-        let message = message_of(
+        let message = shown(
             "@badge-info=subscriber/8;badges=broadcaster/1,subscriber/6,glhf-pledge/1;\
              color=#1E90FF;display-name=Nova\\sPlays;emotes=25:0-4,12-16/1902:6-10;\
              id=b34ccfc7-4977-403a-8a94-33c6bac34fb8;tmi-sent-ts=1507246572675;\
@@ -272,7 +288,7 @@ mod tests {
         ] {
             assert_eq!(emote_picture(hostile), None, "{hostile:?}");
         }
-        let message = message_of("@emotes=x.y?z:0-4 :a!a@a PRIVMSG #nova :Kappa");
+        let message = shown("@emotes=x.y?z:0-4 :a!a@a PRIVMSG #nova :Kappa");
         assert_eq!(
             message.segments(),
             &[Segment::Emote {
@@ -285,9 +301,8 @@ mod tests {
     #[test]
     fn emote_positions_count_characters_not_bytes() {
         // "é" is two bytes, "😀" four: positions are in characters.
-        let message = message_of(
-            "@emotes=25:6-10;id=x :a!a@a PRIVMSG #nova :\u{e9}t\u{e9} \u{1f600} Kappa !",
-        );
+        let message =
+            shown("@emotes=25:6-10;id=x :a!a@a PRIVMSG #nova :\u{e9}t\u{e9} \u{1f600} Kappa !");
         assert_eq!(
             message.segments(),
             &[text("\u{e9}t\u{e9} \u{1f600} "), emote("Kappa"), text(" !")]
@@ -305,40 +320,54 @@ mod tests {
             ":-",
             "25:0-4,2-6",
         ] {
-            let message = message_of(&format!(
+            let message = shown(&format!(
                 "@emotes={emotes} :a!a@a PRIVMSG #nova :Kappa Keepo"
             ));
             assert_eq!(message.plain_text(), "Kappa Keepo", "{emotes}");
         }
         // An overlapping second range is ignored, the first kept.
-        let message = message_of("@emotes=25:0-4,2-6 :a!a@a PRIVMSG #nova :Kappa Keepo");
+        let message = shown("@emotes=25:0-4,2-6 :a!a@a PRIVMSG #nova :Kappa Keepo");
         assert_eq!(message.segments(), &[emote("Kappa"), text(" Keepo")]);
     }
 
     #[test]
     fn an_action_loses_its_wrapper() {
-        let message =
-            message_of("@emotes=25:6-10 :a!a@a PRIVMSG #nova :\u{1}ACTION waves Kappa\u{1}");
+        let message = shown("@emotes=25:6-10 :a!a@a PRIVMSG #nova :\u{1}ACTION waves Kappa\u{1}");
         assert_eq!(message.segments(), &[text("waves "), emote("Kappa")]);
     }
 
     #[test]
     fn missing_tags_fall_back() {
-        let message = message_of(":viewer!viewer@viewer.tmi.twitch.tv PRIVMSG #nova :hi");
+        let message = shown(":viewer!viewer@viewer.tmi.twitch.tv PRIVMSG #nova :hi");
         assert_eq!(message.author().display_name(), "viewer");
         assert_eq!(message.sent_at(), NOW);
         assert_eq!(message.provider_id(), None);
         assert_eq!(message.author().id(), None);
         assert_eq!(message.author().color(), None);
-        let odd = message_of("@color=red;tmi-sent-ts=soon;display-name= :v!v@v PRIVMSG #nova :hi");
+        let odd = shown("@color=red;tmi-sent-ts=soon;display-name= :v!v@v PRIVMSG #nova :hi");
         assert_eq!(odd.author().color(), None);
         assert_eq!(odd.sent_at(), NOW);
         assert_eq!(odd.author().display_name(), "v");
     }
 
     #[test]
+    fn a_notice_with_its_authors_words_is_a_message() {
+        let message = shown(
+            "@badges=subscriber/12;display-name=Nova;id=n-1;login=nova;msg-id=resub;user-id=1 \
+             :tmi.twitch.tv USERNOTICE #nova :A year already",
+        );
+        assert_eq!(message.plain_text(), "A year already");
+        assert_eq!(message.author().display_name(), "Nova");
+        assert_eq!(message.author().badges(), &[AuthorBadge::Subscriber]);
+        assert_eq!(
+            event("@login=nova;msg-id=sub :tmi.twitch.tv USERNOTICE #nova"),
+            None
+        );
+    }
+
+    #[test]
     fn hostile_text_is_kept_as_data() {
-        let message = message_of(":a!a@a PRIVMSG #nova :<b>\u{202e}hi\u{1b}[0m {0}");
+        let message = shown(":a!a@a PRIVMSG #nova :<b>\u{202e}hi\u{1b}[0m {0}");
         assert_eq!(message.plain_text(), "<b>\u{202e}hi\u{1b}[0m {0}");
     }
 
