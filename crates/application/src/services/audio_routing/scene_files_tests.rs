@@ -4,7 +4,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use openrecord_domain::audio_routing::{InputKind, NodeRef, RoutingCommand};
+use openrecord_domain::audio_routing::limits::MAX_INPUTS;
+use openrecord_domain::audio_routing::{InputKind, NodeRef, RoutingCommand, Strip};
 use openrecord_domain::ids::{SceneId, SourceId};
 use openrecord_domain::source::{AudioFile, SourceKind};
 
@@ -16,6 +17,7 @@ use crate::ports::audio_engine::{
     AudioMeterSource, AudioTapStream, MeterReading, MixPlan, SourceKey, TapConfig, TapId,
 };
 use crate::services::audio_routing::tests::MemoryCodec;
+use crate::services::audio_routing::EditOutcome;
 use crate::services::scene::SceneService;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -315,4 +317,61 @@ fn an_input_the_user_removed_is_not_added_back() {
         .sources
         .iter()
         .all(|source| source.key != key));
+}
+
+/// Mute Desktop Audio as the mixer does, and check that it is applied.
+fn assert_the_mixer_works(rig: &Rig) {
+    let desktop = NodeRef::Input(rig.routing.document().inputs[0].id);
+    let strip = Strip {
+        muted: true,
+        ..rig.routing.document().inputs[0].strip
+    };
+    assert_eq!(
+        rig.routing.set_strip(desktop, strip, None).unwrap(),
+        EditOutcome::Applied
+    );
+}
+
+#[test]
+fn a_source_with_a_name_too_long_for_the_routing_is_heard_and_the_mixer_still_works() {
+    let rig = Rig::new(bed());
+    // The longest name a scene takes; the routing takes 64 characters.
+    let name = format!("{}   {}", "\u{e9}".repeat(63), "x".repeat(34));
+    rig.scenes.rename_source(rig.source, &name).unwrap();
+    rig.follow();
+    let key = rig.key();
+    let document = rig.routing.document();
+    let input = document
+        .inputs
+        .iter()
+        .find(|input| input.id.get() == key.0)
+        .unwrap();
+    assert_eq!(input.name, "\u{e9}".repeat(63));
+    assert_the_mixer_works(&rig);
+}
+
+#[test]
+fn a_source_past_the_last_input_leaves_the_mixer_working_and_is_linked_once_there_is_room() {
+    let rig = Rig::new(bed());
+    while rig.routing.document().inputs.len() < MAX_INPUTS {
+        let add = rig
+            .routing
+            .draft()
+            .add_input_command("Filler", InputKind::DefaultCapture);
+        assert_eq!(rig.routing.edit(&add).unwrap(), EditOutcome::Applied);
+    }
+    rig.follow();
+    assert_eq!(rig.routing.document().inputs.len(), MAX_INPUTS);
+    assert_eq!(rig.routing.draft(), rig.routing.document());
+    assert_the_mixer_works(&rig);
+
+    let last = rig.routing.document().inputs[MAX_INPUTS - 1].id;
+    rig.routing
+        .edit(&RoutingCommand::Remove {
+            node: NodeRef::Input(last),
+        })
+        .unwrap();
+    rig.follow();
+    // The input is there now.
+    rig.key();
 }

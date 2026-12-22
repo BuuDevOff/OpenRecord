@@ -21,13 +21,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use openrecord_domain::audio_routing::limits::MAX_NAME_CHARS;
 use openrecord_domain::audio_routing::{
-    InputKind, NodeRef, RoutingCommand, RoutingDocument, TapPoint,
+    validate, InputKind, NodeRef, RoutingCommand, RoutingDocument, TapPoint,
 };
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SourceId};
 use openrecord_domain::scene::{render_list, SceneCollection};
 use openrecord_domain::source::SourceKind;
+use tracing::warn;
 
 use super::{send, AudioRoutingError, AudioRoutingService};
 use crate::ports::audio::{AudioFlow, DeviceRef, EndpointSelector, StreamMode};
@@ -62,6 +64,13 @@ fn linked_input(document: &RoutingDocument, source: SourceId) -> Option<SourceKe
         .iter()
         .find(|input| input.kind == InputKind::SceneSource(source))
         .map(|input| SourceKey(input.id.get()))
+}
+
+/// The name of the input of a source named `name`: a scene takes longer
+/// names than the routing, so what does not fit is left out.
+fn input_name(name: &str) -> String {
+    let fitted: String = name.trim().chars().take(MAX_NAME_CHARS).collect();
+    fitted.trim_end().to_owned()
 }
 
 impl SceneFiles {
@@ -194,26 +203,41 @@ impl AudioRoutingService {
 
     /// Add an input for `source`, named `name` and sent to the Master
     /// bus, unless the draft has one or one was added in this session.
+    ///
+    /// An input the routing has no room for is not added: it would leave
+    /// the draft invalid, and every later edit of the mixer pending. It
+    /// is tried again when the scenes change.
     fn link(&self, source: SourceId, name: &str) -> Result<(), AudioRoutingError> {
         if self.lock().scene_files.linked.contains(&source) {
             return Ok(());
         }
         self.lock().scene_files.linked.insert(source);
+        let mut full = false;
         self.edit_with(|draft| {
             if linked_input(draft, source).is_some() {
                 return None;
             }
-            let add = draft.add_input_command(name, InputKind::SceneSource(source));
-            let RoutingCommand::AddInput { input, .. } = &add else {
-                return Some(add);
+            let add = draft.add_input_command(&input_name(name), InputKind::SceneSource(source));
+            let master = draft.master().map(|bus| bus.id);
+            let command = match (&add, master) {
+                (RoutingCommand::AddInput { input, .. }, Some(master)) => {
+                    let from = NodeRef::Input(input.id);
+                    let connect =
+                        draft.connect_command(from, NodeRef::Bus(master), TapPoint::PostFader);
+                    RoutingCommand::Batch(vec![add, connect])
+                }
+                _ => add,
             };
-            let from = NodeRef::Input(input.id);
-            let Some(master) = draft.master().map(|bus| bus.id) else {
-                return Some(add);
-            };
-            let connect = draft.connect_command(from, NodeRef::Bus(master), TapPoint::PostFader);
-            Some(RoutingCommand::Batch(vec![add, connect]))
+            // A draft the user left invalid stays pending as it was.
+            let mut with = draft.clone();
+            full = validate(draft).is_ok()
+                && (command.apply(&mut with).is_err() || validate(&with).is_err());
+            (!full).then_some(command)
         })?;
+        if full {
+            self.lock().scene_files.linked.remove(&source);
+            warn!("the audio routing has no room for a scene's audio file: it is not heard");
+        }
         Ok(())
     }
 }
