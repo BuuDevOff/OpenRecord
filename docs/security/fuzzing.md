@@ -59,9 +59,12 @@ does not show that no input can.
 | Recovery scan, repair (both extents) and validation | same | fragmented MP4, multitrack MP4 and Matroska recordings with their journals | no panic or hang; at most 64 MiB; the scan leaves the folder unchanged |
 | Recovery dismissal markers | `openrecord-recovery`, `--lib fuzz` | markers this crate writes | no panic or hang; most cases write the CRC-32 again; what reads writes back the same |
 | Preferences, scene collection, imported scene file, audio routing, routing presets, effect presets, destinations, workspace, upload settings, OAuth providers file, settings archive | `openrecord-storage`, `--test fuzz_stored_files` | every format version in `crates/storage/tests/fixtures/upgrade`, files today's code writes | opened through the app's adapter: loads, set aside or refused; what loads is saved again; no panic or hang; at most 64 MiB |
+| Settings applied at the next start, `apply_pending` | `openrecord-storage`, `--test fuzz_pending_settings` | the requests `FsSettingsArchive::schedule` writes: an import of the export fixture, a reset of every kind; beside a destination list whole or cut | no panic or hang; nothing written outside the settings folder; a damaged or newer request changes no settings file; an applied one is removed; at most 64 MiB + 8 × the request |
 | RTMP chunk stream read as the connection reads it (pieces, Set Chunk Size, Abort) | `openrecord-streaming`, `--lib fuzz` | a server's answers to a connect, written with the crate's chunk and AMF0 writers | no panic or hang (the reader's own caps: 64 chunk streams, 1 MiB per message) |
 | RTMP server messages `message::parse`; AMF0 `Decoder` | same | the same messages; `_result`, `onStatus` | no panic or hang; 100 000 nested objects or arrays and lying array counts refused |
 | Server URLs `Endpoint::parse` | same | RTMP and RTMPS URLs with ports, IPv6, paths and queries | no panic or hang |
+| RTMP handshake and setup end to end, through `RtmpTransport::connect` against a hostile server on `127.0.0.1` | `openrecord-streaming`, `--test fuzz_rtmp_session` | a server's whole answer: S0, S1, S2, window size, peer bandwidth, the `connect` and `createStream` results, `NetStream.Publish.Start` | no panic or hang; connects or refuses; no error holds the stream key; a wrong version refused; a silent server ends in an error at the setup limit |
+| Twitch chat: the line reader, IRC lines with tags, chat events (`crates/streaming/src/chat/`) | `openrecord-streaming`, `--lib fuzz` (`chat::fuzz_tests`) | tagged `PRIVMSG`, `/me`, `CLEARMSG`, `CLEARCHAT`, `PING` and welcome lines; `emotes` tags drawn at random | no panic or hang; segments give the message text back, whole or cut at the limit; emote pictures only on Twitch's host; the same lines whether bytes come at once or in pieces; a line past 16 KiB dropped whole |
 | The platform APIs' own JSON reader (`provider_metadata/json.rs`) | same | replies shaped as YouTube and Twitch send them | no panic or hang; 100 000 nested arrays refused; every string the writer escapes reads back as itself |
 | H.264 and HEVC packet and record parsers (`nal`); AV1 packets and records (`av1`) | same | Annex B and length-prefixed access units, an `avcC`, AV1 temporal units and an `av1C` | no panic or hang; runs stay inside the input |
 | Plugin package manifest `manifest::decode` | `openrecord-plugins`, `--test fuzz_plugin_input` | the two manifests of ADR-0064 | no panic or hang; at most 16 × the manifest limit |
@@ -69,6 +72,8 @@ does not show that no input can.
 | WAV header `read_format` and `decode` | `openrecord-audio`, `--test fuzz_wav` | every sample type, plain and extensible, with a skipped chunk | no panic or hang; at most 1 MiB |
 | AAC `AudioSpecificConfig` `asc::parse` | `openrecord-audio-codecs`, `--test fuzz_asc` | AAC-LC records, an explicit frequency, an escaped object type | no panic or hang |
 | Image file loader (PNG, JPEG, BMP, GIF, WebP) | `openrecord-capture`, `--test fuzz_image_files` | a small picture in each format | no panic or hang; at most the limit the loader gives the decoder (4 bytes × 100 million pixels + 1 MiB) + 16 MiB |
+| Stinger folders: `ImageSequenceLoader` and the compositor's `FolderStingerLoader` | `openrecord-capture`, `--test fuzz_stinger_frames` | a folder of three frames, the second one a small picture in each format; frame rates and cut points including zero and huge ones | no panic or hang; three frames of one size or a refusal naming no folder or file; every stinger moment answered; the image loader's limit + 16 MiB; 1201 frames refused before any decode |
+| Packet store records (`openrecord-application`) | `openrecord-application`, `--lib packet_store::tests::fuzz` | the medium of a full, wrapped store of video, audio and gap records; in half the cases every CRC-32 written again over the damage | each read a record, `Corrupt` or `Overrun`, never a panic or hang; no payload longer than the medium; every record read moves the cursor; appends evict damaged records |
 | GitHub release list, `SHA256SUMS.txt` | `openrecord-updates`, `--lib fuzz_the` | answers shaped as GitHub and `sha256sum` write them | no panic or hang |
 | OAuth callback query, token endpoint answers | `openrecord-updates`, `--lib fuzz_callback` and `fuzz_token` | callbacks with escapes, an error, a doubled code; token answers of several platforms | no panic or hang |
 | OAuth loopback listener, real socket on `127.0.0.1` | `openrecord-updates`, `--lib fuzz_requests` | a browser's callback request | every request gets an `HTTP/1.1` answer; no panic, no time-out |
@@ -137,7 +142,12 @@ scans and 100 000 journals per check, 5 000 stored files per kind,
 cases per check, 1 500 loopback listener requests, 1 000 000 WAV files
 and AAC records, 500 000 dismissal markers, 300 000 server URLs and
 platform replies, 6 000 image files, 100 000 rings
-and 500 000 text cases per check, with no failure.
+and 500 000 text cases per check, with no failure. Added later (list A
+of the release review): 5 000 hostile RTMP sessions, 100 000 chat cases
+per check, 3 000 pending settings requests, 3 000 stinger folders and
+20 000 damaged packet stores, with no failure. The hostile RTMP server,
+the pending requests and the stinger folders also open a socket or
+write files for each case.
 
 To keep a failure, copy the input the test printed into a test of the
 parser's crate, as literal bytes or built from a seed as
@@ -149,20 +159,13 @@ fix the parser, and commit both together.
 - **SRT**: the workspace has no SRT packet parser; SRT is only a
   destination protocol name so far.
 - **FLV**: the workspace only writes FLV tag bodies; it reads none.
-- **RTMP handshake and the connection end to end**: the chunk reader,
-  messages and AMF0 are checked in-process; the handshake bytes read by
-  `link.rs` and a whole session against a hostile server over loopback
-  are not.
-- **Chat providers**: the Twitch IRC and EventSub parsers
-  (`crates/streaming/src/chat/`) were being written by another lane when
-  these tests were; they have no randomized test here.
-- **Settings applied at the next start**: `apply_pending` with a damaged
-  pending file or archive; only the check made before an import is
-  scheduled (`check_import`) is covered.
-- **Image sequences and stingers**: `ImageSequenceLoader`, the stinger
-  folder and the compositor's stinger loader decode with the same
-  `image` crate as the image file loader, through their own code, which
-  these tests do not drive.
+- **RTMP after the setup**: the hostile server test ends at
+  `NetStream.Publish.Start`; server messages while media is sent are
+  only checked in-process (the chunk reader and `message::parse`).
+- **RTMPS**: the hostile server speaks plain RTMP; the TLS layer is
+  rustls's own.
+- **Chat beyond Twitch IRC**: the workspace has no EventSub or other
+  provider parser; only Twitch's IRC lines are read.
 - **Codec configuration records given to the muxer** (`avcC`, `hvcC`,
   `av1C`): they come from this app's encoders, and only reach these tests
   inside recordings the muxer wrote.
@@ -170,9 +173,10 @@ fix the parser, and commit both together.
   not driven; the tests run on Windows.
 - **Media Foundation readers**: video file sources and the AAC decoder go
   through Windows' own parsers, which these tests do not drive.
-- **The packet store's records** (`openrecord-application`): the crate
-  held other lanes' unfinished work while these tests were written, and
-  its records were left out.
+- **The packet store's ring file** (`openrecord-storage`
+  `delay_ring`): the records are checked over a medium the test damages;
+  the ring file's own bookkeeping is driven by its fault injection
+  tests, not by random bytes.
 - **Coverage**: no coverage is measured; nothing says how much of each
   parser the random cases reach.
 
