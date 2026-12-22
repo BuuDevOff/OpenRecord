@@ -57,6 +57,8 @@ mod program_follow_tests;
 #[cfg(test)]
 mod scene_canvas_tests;
 #[cfg(test)]
+mod scene_inputs_tests;
+#[cfg(test)]
 mod scene_shape_tests;
 
 use super::launch::{VideoParts, VideoSide, AUDIO_WAIT};

@@ -274,12 +274,15 @@ pub fn program_on_canvases(
     followed: Option<FollowedProgram>,
     reconnects: Option<Arc<SourceReconnects>>,
 ) -> Program {
-    let scene = SceneInputs {
+    build_program(
+        clock,
+        sound,
         scenes,
         images,
+        Some(preferences),
+        followed,
         reconnects,
-    };
-    build_program(clock, sound, scene, Some(preferences), followed)
+    )
 }
 
 /// [`program_on_canvases`] at the video path's own canvas, for tests.
@@ -291,37 +294,28 @@ pub fn program(
     scenes: Arc<openrecord_application::services::scene::SceneService>,
     images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
 ) -> Program {
-    let scene = SceneInputs {
-        scenes,
-        images,
-        reconnects: None,
-    };
-    build_program(clock, sound, scene, None, None)
-}
-
-/// What the program and the camera compose a scene from.
-struct SceneInputs {
-    scenes: Arc<openrecord_application::services::scene::SceneService>,
-    images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
-    reconnects: Option<Arc<SourceReconnects>>,
+    build_program(clock, sound, scenes, images, None, None, None)
 }
 
 /// The program, at the canvases `canvases` keep when there are some,
-/// composing the Program `followed` when there is one.
+/// composing the Program `followed` when there is one, opening again
+/// the sources asked for through `reconnects`.
 #[cfg(windows)]
 fn build_program(
     clock: Arc<dyn MediaClock>,
     sound: Arc<crate::sound::AppAudio>,
-    scene: SceneInputs,
+    scenes: Arc<openrecord_application::services::scene::SceneService>,
+    images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     canvases: Option<Arc<dyn PreferencesStore>>,
     followed: Option<FollowedProgram>,
+    reconnects: Option<Arc<SourceReconnects>>,
 ) -> Program {
     let mut program =
         windows::WindowsProgram::new(windows::EncoderChoice::Auto, Some(sound), clock).with_scene(
             windows::SceneSource {
-                scenes: scene.scenes,
-                images: scene.images,
-                reconnects: scene.reconnects,
+                scenes,
+                images,
+                reconnects,
             },
         );
     if let Some(canvases) = canvases {
@@ -646,9 +640,11 @@ pub fn launcher(
 fn build_program(
     _clock: Arc<dyn MediaClock>,
     _sound: Arc<crate::sound::AppAudio>,
-    _scene: SceneInputs,
+    _scenes: Arc<openrecord_application::services::scene::SceneService>,
+    _images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     _canvases: Option<Arc<dyn PreferencesStore>>,
     _followed: Option<FollowedProgram>,
+    _reconnects: Option<Arc<SourceReconnects>>,
 ) -> Program {
     let outputs = Arc::new(ProgramOutputs::new(
         Arc::new(Unavailable),
