@@ -1,0 +1,161 @@
+//! How a clip is encoded as the program encodes (TASK.md 17.6c, 17.7b;
+//! ADR-0301): the emergency slate and the fillers of Instant Delay.
+//!
+//! With NVENC, a second session on the program's device, fed by a
+//! compositor of its own that uploads the clip's pictures; rav1e and a CPU
+//! converter otherwise. Nothing opens until a delayed stream asks for a
+//! clip, and everything closes with it.
+
+use std::sync::Arc;
+
+use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter};
+use openrecord_application::ports::encoding::{EncodingPort, VideoEncoderConfig};
+use openrecord_application::services::delay_protection::clip::{ClipVideoFactory, ClipVideoParts};
+use openrecord_compositor::{CpuConverter, D3d11Compositor};
+use openrecord_encoding::Rav1eBackend;
+use openrecord_gpu::d3d11::D3d11Device;
+use openrecord_nvenc::NvencBackend;
+
+/// The canvas `encoder` takes.
+fn canvas_of(encoder: &VideoEncoderConfig) -> CanvasFormat {
+    CanvasFormat {
+        width: encoder.width,
+        height: encoder.height,
+        pixel_format: encoder.input_pixel_format,
+        color_space: encoder.color_space,
+    }
+}
+
+/// The converter of the program's kind: on `device` when it has one, in
+/// CPU memory otherwise.
+fn converter(
+    device: Option<&Arc<D3d11Device>>,
+    canvas: CanvasFormat,
+) -> Result<Box<dyn FrameConverter>, String> {
+    let made = match device {
+        Some(device) => D3d11Compositor::new(Arc::clone(device), canvas)
+            .map(|converter| Box::new(converter) as Box<dyn FrameConverter>),
+        None => CpuConverter::new(canvas)
+            .map(|converter| Box::new(converter) as Box<dyn FrameConverter>),
+    };
+    made.map_err(|error| error.to_string())
+}
+
+/// The parts that encode clips for a program encoding with `encoder` on
+/// `device`, or in software without one.
+pub(super) fn clip_video(
+    device: Option<Arc<D3d11Device>>,
+    encoder: &VideoEncoderConfig,
+) -> ClipVideoFactory {
+    let canvas = canvas_of(encoder);
+    Arc::new(move || {
+        let encoding: Arc<dyn EncodingPort> = match &device {
+            Some(device) => Arc::new(NvencBackend::new(Arc::clone(device))),
+            None => Arc::new(Rav1eBackend),
+        };
+        Ok(ClipVideoParts {
+            encoding,
+            converter: converter(device.as_ref(), canvas)?,
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_application::ports::encoding::{
+        BackendId, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
+    };
+    use openrecord_application::services::delay_protection::clip::{
+        encode_clip, ClipEncoders, ClipMedia,
+    };
+    use openrecord_encoding::RAV1E_BACKEND_ID;
+    use openrecord_gpu::d3d11::AdapterPreference;
+    use openrecord_media_core::{
+        ColorSpace, FrameRate, FrameStorage, PixelFormat, Timestamp, VideoFrame,
+    };
+
+    use super::*;
+
+    fn encoder(codec: VideoCodec, format: PixelFormat) -> VideoEncoderConfig {
+        VideoEncoderConfig {
+            codec,
+            input_pixel_format: format,
+            width: 192,
+            height: 108,
+            frame_rate: FrameRate::FPS_30,
+            color_space: ColorSpace::BT709_SDR,
+            rate_control: RateControlMode::ConstantBitrate {
+                bitrate_kbps: 1_000,
+                buffer_ms: 2_000,
+            },
+            gop: GopConfig {
+                keyframe_interval_frames: 10,
+                max_b_frames: 0,
+                scene_cut_detection: false,
+            },
+            preset: QualityPreset::UltraFast,
+            latency: LatencyMode::LowLatency,
+        }
+    }
+
+    /// A grey picture smaller than the canvas.
+    fn picture() -> VideoFrame {
+        VideoFrame::Cpu {
+            format: PixelFormat::Bgra8,
+            width: 32,
+            height: 18,
+            stride: 128,
+            data: Arc::from(vec![120_u8; 128 * 18]),
+            color_space: ColorSpace::SRGB,
+            pts: Timestamp::new(0, 30),
+        }
+    }
+
+    struct Grey;
+
+    impl ClipMedia for Grey {
+        fn picture(&mut self, _index: u32) -> Result<Option<VideoFrame>, String> {
+            Ok(Some(picture()))
+        }
+    }
+
+    /// The software path, with its real encoder.
+    #[test]
+    fn the_software_path_encodes_a_clip_of_the_length_asked() {
+        let config = encoder(VideoCodec::Av1, PixelFormat::I420);
+        let encoders = ClipEncoders::new(
+            clip_video(None, &config),
+            BackendId::new(RAV1E_BACKEND_ID),
+            config,
+            None,
+        );
+        let studio = encoders.open().expect("a second session opens");
+        let clip = encode_clip(studio, &mut Grey, 10).expect("rav1e encodes the clip");
+        let video = clip.video();
+        assert_eq!(video.packets().len(), 10);
+        assert!(video.packets()[0].is_keyframe);
+        assert!(video.codec_config().is_some());
+    }
+
+    /// The GPU path up to the encoder, on WARP: NVENC itself is not
+    /// opened by a test.
+    #[test]
+    fn the_gpu_path_uploads_a_picture_as_the_encoder_takes_it() {
+        let device = D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
+        let config = encoder(VideoCodec::H264, PixelFormat::Nv12);
+        let mut converter = converter(Some(&device), canvas_of(&config)).unwrap();
+        assert_eq!(converter.canvas(), canvas_of(&config));
+        assert_eq!(
+            converter.output_storage(),
+            FrameStorage::Gpu {
+                backend: openrecord_gpu::d3d11::BACKEND
+            }
+        );
+        let drawn = converter.convert(&picture()).unwrap();
+        assert_eq!(
+            (drawn.size(), drawn.format()),
+            ((192, 108), PixelFormat::Nv12)
+        );
+        assert_eq!(drawn.storage(), converter.output_storage());
+    }
+}

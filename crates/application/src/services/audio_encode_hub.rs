@@ -254,6 +254,13 @@ impl AudioEncodeHub {
         }
     }
 
+    /// Where the encoders come from, for one opened apart from the shared
+    /// streams.
+    #[must_use]
+    pub fn encoding(&self) -> &Arc<dyn EncodingPort> {
+        &self.encoding
+    }
+
     /// Streams running now.
     #[must_use]
     pub fn active_streams(&self) -> usize {

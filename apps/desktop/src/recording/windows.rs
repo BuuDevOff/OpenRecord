@@ -62,6 +62,7 @@ mod camera_steady_tests;
 pub mod canvases;
 #[cfg(test)]
 mod capability_plan_tests;
+mod clips;
 #[cfg(test)]
 mod display_backend_tests;
 mod encoder_fallback;
@@ -940,6 +941,7 @@ impl WindowsProgram {
             },
             |prepared| self.ready(prepared, rate),
         )?;
+        let clip_video = clips::clip_video(prepared.device.clone(), &plan.encoder);
         let encoder = plan.encoder.clone();
         block_on(ProgramPipeline::start_with_audio(
             plan,
@@ -949,6 +951,7 @@ impl WindowsProgram {
             parts.encoding.as_ref(),
             parts.converter,
         ))
+        .map(|pipeline| pipeline.with_clip_video(clip_video))
         .inspect(|pipeline| {
             let plan = slate::SlatePlan::new(encoder, pipeline.sound());
             *self.slate.lock().unwrap_or_else(PoisonError::into_inner) = Some(plan);

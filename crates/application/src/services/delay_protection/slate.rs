@@ -51,7 +51,7 @@ pub const SIGN_LUMA: u8 = 200;
 const NEUTRAL_CHROMA: u8 = 128;
 
 /// Samples per channel in one AAC frame.
-const AAC_FRAME: u32 = 1_024;
+pub(crate) const AAC_FRAME: u32 = 1_024;
 
 /// Silent frames encoded before the ones kept, so that the kept frames
 /// do not carry an encoder's start-up.
@@ -59,7 +59,7 @@ const SILENT_LEAD: u32 = 2;
 
 /// Silent frames encoded after the ones kept, so that a flush cannot
 /// shorten them.
-const SILENT_TAIL: u32 = 2;
+pub(super) const SILENT_TAIL: u32 = 2;
 
 /// Why the slate or its silent audio could not be prepared.
 #[derive(Debug, Clone, Error)]
@@ -120,6 +120,12 @@ pub enum SlateError {
         /// Silent frames the clip needs.
         needed: u32,
     },
+    /// The stream's encoders cannot be used for a clip.
+    #[error("the stream's encoders cannot encode a clip: {0}")]
+    Unavailable(String),
+    /// What a clip shows or plays cannot be read.
+    #[error("the clip cannot be read: {0}")]
+    Media(String),
     /// The encoder failed.
     #[error(transparent)]
     Encoder(#[from] EncoderError),
@@ -230,9 +236,9 @@ pub fn slate_frames(config: &VideoEncoderConfig) -> u32 {
 /// The encoded slate clip.
 #[derive(Debug, Clone)]
 pub struct SlateVideo {
-    config: VideoEncoderConfig,
-    codec_config: Option<Bytes>,
-    packets: Vec<EncodedPacket>,
+    pub(super) config: VideoEncoderConfig,
+    pub(super) codec_config: Option<Bytes>,
+    pub(super) packets: Vec<EncodedPacket>,
 }
 
 impl SlateVideo {
@@ -273,7 +279,7 @@ impl SlateVideo {
 }
 
 /// Feed `frame` to `encoder`, draining while it is busy.
-fn feed_video(
+pub(crate) fn feed_video(
     encoder: &mut dyn VideoEncoder,
     frame: &VideoFrame,
     out: &mut Vec<EncodedPacket>,
@@ -365,7 +371,7 @@ fn encode_clip(
     })
 }
 
-fn check_clip(
+pub(super) fn check_clip(
     config: &VideoEncoderConfig,
     frames: u32,
     packets: &[EncodedPacket],
@@ -401,9 +407,9 @@ fn check_clip(
 /// Silent AAC frames.
 #[derive(Debug, Clone)]
 pub struct SilentAudio {
-    config: AudioEncoderConfig,
-    codec_config: Option<Bytes>,
-    packets: Vec<EncodedPacket>,
+    pub(super) config: AudioEncoderConfig,
+    pub(super) codec_config: Option<Bytes>,
+    pub(super) packets: Vec<EncodedPacket>,
 }
 
 impl SilentAudio {
@@ -605,6 +611,23 @@ impl EmergencySlate {
             });
         }
         Ok(Self { video, audio })
+    }
+
+    /// `video` for a stream without sound.
+    pub(super) fn without_sound(video: SlateVideo) -> Self {
+        Self {
+            video,
+            audio: SilentAudio {
+                config: AudioEncoderConfig {
+                    codec: AudioCodec::Aac,
+                    sample_rate: 0,
+                    channels: 0,
+                    bitrate_kbps: 0,
+                },
+                codec_config: None,
+                packets: Vec::new(),
+            },
+        }
     }
 
     /// The clip.

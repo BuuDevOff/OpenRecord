@@ -904,6 +904,8 @@ pub struct ProgramPipeline {
     audio: Option<AudioRuntime>,
     packet_queue_capacity: usize,
     drain_timeout: Duration,
+    /// How a clip is encoded as this pipeline encodes (ADR-0301).
+    clips: clips::PipelineClips,
 }
 
 impl fmt::Debug for ProgramPipeline {
@@ -1137,6 +1139,7 @@ impl ProgramPipeline {
             }
             return Err(error.into());
         }
+        let clips = clips::PipelineClips::new(&plan, audio.as_ref());
         info!(
             codec = ?video.codec,
             audio_tracks = audio.as_ref().map_or(0, |audio| audio.audio.plan.tracks.len()),
@@ -1164,6 +1167,7 @@ impl ProgramPipeline {
             audio: audio_runtime,
             packet_queue_capacity: plan.packet_queue_capacity,
             drain_timeout: plan.drain_timeout,
+            clips,
         })
     }
 
@@ -2767,6 +2771,9 @@ impl ProgramOutputs {
     }
 }
 
+mod clips;
+#[cfg(test)]
+mod clips_tests;
 mod destination_control;
 
 mod ended;

@@ -11,12 +11,15 @@
 //! - [`slate`]: the emergency slate picture and silent AAC frames,
 //!   encoded with the live stream's settings when the profile is set
 //!   (17.6c).
+//! - [`clip`]: a second session of the running stream's encoders, which
+//!   encodes the slate and the filler clips (17.6c, 17.7b).
 //!
 //! Pure application code: no clock, no thread, no I/O of its own. The
 //! guard and the fallback order sit in front of every lane Go Live feeds
 //! from the store ([`crate::services::live::delay::protected`],
 //! ADR-0282); the composition root does not prepare the slate.
 
+pub mod clip;
 pub mod fallback;
 pub mod guard;
 pub mod slate;

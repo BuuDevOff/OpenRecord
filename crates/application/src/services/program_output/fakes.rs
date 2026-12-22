@@ -50,6 +50,7 @@ use crate::ports::streaming::{
 };
 use crate::services::audio_encode_hub::AudioEncodeHub;
 use crate::services::audio_plan::outputs::StreamAudio;
+use crate::services::delay_protection::clip::ClipVideoParts;
 use crate::services::destinations::PublishTarget;
 use crate::services::recording_audio::AudioTrackPlan;
 use crate::services::streaming::{FixedJitter, StreamingConfig, StreamingService};
@@ -764,6 +765,8 @@ pub(crate) struct FakeLauncher {
     /// The clock its pipelines run on: the system's by default, a manual
     /// one for tests that place a pause on the frames' grid.
     pub(crate) clock: Option<Arc<ManualMediaClock>>,
+    /// Whether its pipelines say how a clip is encoded (ADR-0301).
+    pub(crate) clips: bool,
     /// The hub every pipeline encodes its audio through, as in the app.
     hub: OnceLock<Arc<AudioEncodeHub>>,
 }
@@ -791,6 +794,7 @@ impl FakeLauncher {
             audio: None,
             switches: true,
             clock: None,
+            clips: false,
             hub: OnceLock::new(),
         }
     }
@@ -883,6 +887,18 @@ impl ProgramLauncher for FakeLauncher {
             self.encoding.as_ref(),
             Box::new(PassThrough),
         ))
+        .map(|pipeline| {
+            if !self.clips {
+                return pipeline;
+            }
+            let encoding = Arc::clone(&self.encoding);
+            pipeline.with_clip_video(Arc::new(move || {
+                Ok(ClipVideoParts {
+                    encoding: Arc::clone(&encoding) as Arc<dyn EncodingPort>,
+                    converter: Box::new(PassThrough),
+                })
+            }))
+        })
         .map_err(|error| error.to_string())
     }
 }
