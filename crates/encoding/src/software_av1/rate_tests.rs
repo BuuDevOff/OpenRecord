@@ -289,6 +289,11 @@ fn the_latency_mode_bounds_the_lookahead() {
 /// The most frames rav1e holds before a packet comes out, feeding one
 /// frame at a time and draining after each.
 fn worst_delay(preset: QualityPreset, latency: LatencyMode) -> i64 {
+    worst_delay_over(preset, latency, 40)
+}
+
+/// [`worst_delay`] over `frames` frames.
+fn worst_delay_over(preset: QualityPreset, latency: LatencyMode, frames: i64) -> i64 {
     let mut encoder = Rav1eVideoEncoder::new(VideoEncoderConfig {
         preset,
         latency,
@@ -297,7 +302,7 @@ fn worst_delay(preset: QualityPreset, latency: LatencyMode) -> i64 {
     .unwrap();
     let mut packets = Vec::new();
     let mut worst = 0;
-    for index in 0..40 {
+    for index in 0..frames {
         encoder.feed(&picture(Content::Gradient, index)).unwrap();
         let before = packets.len();
         encoder.drain(&mut packets).unwrap();
@@ -634,4 +639,20 @@ fn the_output_page_s_settings_reach_the_packets() {
         packets.iter().map(|packet| packet.data.clone()).collect()
     };
     assert_eq!(payloads(&packets), payloads(&direct));
+}
+
+/// The encode loop times each picture to its packet while at most
+/// `TIMED_INPUTS` wait (ADR-0245): rav1e's deepest delay, at its slowest
+/// preset looking ahead as far as the preset does, stays below it, so
+/// every packet's latency is measured. Measured: 43 frames.
+#[test]
+fn the_deepest_delay_stays_within_the_timed_inputs() {
+    use openrecord_application::services::encode_loop::TIMED_INPUTS;
+    let worst = worst_delay_over(QualityPreset::Placebo, LatencyMode::Balanced, 60);
+    println!("delay in frames at the Placebo preset, balanced latency: {worst}");
+    assert!(worst > 0, "no packet came out");
+    assert!(
+        usize::try_from(worst).unwrap() < TIMED_INPUTS,
+        "{worst} frames held, {TIMED_INPUTS} timed"
+    );
 }

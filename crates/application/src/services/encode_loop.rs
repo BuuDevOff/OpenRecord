@@ -230,8 +230,11 @@ pub struct EncodeLoopOptions {
 }
 
 /// Inputs timed at once; an input whose packet never comes is forgotten
-/// once this many newer ones are waiting.
-const TIMED_INPUTS: usize = 32;
+/// once this many newer ones are waiting. Above the deepest encoder delay
+/// here, so every packet is timed: rav1e's slowest preset holds 43
+/// pictures before its first packet when it looks ahead as far as its
+/// preset does (ADR-0245); 32 lost the samples of its slower presets.
+pub const TIMED_INPUTS: usize = 64;
 
 /// Run [`run_encode_loop`] on a new named thread.
 pub fn spawn_encode_loop<S>(
@@ -482,6 +485,9 @@ mod tests {
         /// `drain` returns packets only once this many are queued, like an
         /// encoder holding pictures for B-frames; 0 returns them at once.
         group: usize,
+        /// `drain` keeps the newest this many packets back, like an
+        /// encoder that looks ahead; 0 keeps none.
+        lookahead: usize,
     }
 
     fn packet(ticks: i64) -> EncodedPacket {
@@ -509,13 +515,15 @@ mod tests {
                 std::thread::sleep(delay);
             }
             if self.pending.len() >= self.group {
-                out.append(&mut self.pending);
+                let ready = self.pending.len().saturating_sub(self.lookahead);
+                out.extend(self.pending.drain(..ready));
             }
             Ok(())
         }
 
         fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
             self.group = 0;
+            self.lookahead = 0;
             self.drain(out)?;
             out.push(packet(-1));
             Ok(())
@@ -541,6 +549,31 @@ mod tests {
     }
 
     const TIMEOUT: Duration = Duration::from_secs(5);
+
+    /// An encoder that holds 45 pictures, more than rav1e's slowest
+    /// preset, still has each of them timed.
+    #[test]
+    fn every_input_is_timed_behind_a_deep_lookahead() {
+        let (input_tx, input_rx) = unbounded();
+        let (output_tx, output_rx) = unbounded();
+        let (_canceller, token) = cancellation_pair();
+        for index in 0..100 {
+            input_tx.send(index).unwrap();
+        }
+        drop(input_tx);
+        let session = ScriptedSession {
+            lookahead: 45,
+            ..ScriptedSession::default()
+        };
+        const { assert!(45 < TIMED_INPUTS) };
+        let report = run_with_timeout(session, input_rx, output_tx, token)
+            .recv_timeout(TIMEOUT)
+            .unwrap();
+        assert!(matches!(report.exit, EncodeLoopExit::InputClosed));
+        assert_eq!(report.packets_forwarded, 101);
+        assert_eq!(report.feed_to_packet.count(), 100);
+        assert_eq!(output_rx.try_iter().count(), 101);
+    }
 
     #[test]
     fn forwards_every_packet_in_order_and_flushes_when_input_closes() {
