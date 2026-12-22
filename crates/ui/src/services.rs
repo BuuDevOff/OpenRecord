@@ -35,7 +35,7 @@ use openrecord_application::ports::window_backdrop::{ToolkitBackdrop, WindowBack
 use openrecord_application::ports::workspace::WorkspaceStore;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::destinations::DestinationService;
-use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::scene::{SceneCollections, SceneService};
 use openrecord_application::services::updates::UpdateCheck;
 use openrecord_application::services::virtual_camera::VirtualCameraService;
 
@@ -73,6 +73,13 @@ pub struct SceneServices {
     pub files: Arc<dyn SceneCollectionFiles>,
     /// Where `service` saves.
     pub persistence: ScenePersistence,
+    /// The user's scene collections (ADR-0129), when the composition root
+    /// wired a library: the collection menu of the scenes rail lists,
+    /// switches, adds and deletes them. Its service must be `service`
+    /// itself, or the menu stays unavailable. Every call but `service`
+    /// and `open_key` may block on the disk, so the views make them on
+    /// the background executor.
+    pub collections: Option<Arc<SceneCollections>>,
 }
 
 impl SceneServices {
@@ -85,7 +92,31 @@ impl SceneServices {
                 "Importing and exporting scenes is not available in this build.",
             )),
             persistence: ScenePersistence::Memory,
+            collections: None,
         }
+    }
+
+    /// The collections of a library, with `files` for import and export.
+    #[must_use]
+    pub fn from_collections(
+        collections: Arc<SceneCollections>,
+        files: Arc<dyn SceneCollectionFiles>,
+        persistence: ScenePersistence,
+    ) -> Self {
+        Self {
+            service: Arc::clone(collections.service()),
+            files,
+            persistence,
+            collections: Some(collections),
+        }
+    }
+
+    /// The collections, when they edit through [`SceneServices::service`].
+    #[must_use]
+    pub fn library(&self) -> Option<&Arc<SceneCollections>> {
+        self.collections
+            .as_ref()
+            .filter(|collections| Arc::ptr_eq(collections.service(), &self.service))
     }
 }
 
@@ -93,6 +124,7 @@ impl std::fmt::Debug for SceneServices {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SceneServices")
             .field("persistence", &self.persistence)
+            .field("collections", &self.collections.is_some())
             .finish_non_exhaustive()
     }
 }
