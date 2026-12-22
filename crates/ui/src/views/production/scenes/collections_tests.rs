@@ -560,6 +560,26 @@ fn rename_takes_a_free_name_and_says_why_another_is_refused() {
     press(&mut rig.cx, "escape");
 }
 
+/// A rename still running when another collection command starts ends as
+/// usual, and so does the command: the next rename is taken.
+#[test]
+fn a_rename_and_another_command_run_at_once_and_the_next_rename_is_taken() {
+    let mut rig = open();
+    rig.rail.update(&mut rig.cx, |rail, cx| {
+        rail.commit_collection_rename("Morning show".to_owned(), false, cx);
+        rail.duplicate_collection(cx);
+    });
+    frames(&mut rig.cx, 3);
+    assert!(names(&rig).contains(&Some("Morning show".to_owned())));
+    assert_eq!(names(&rig).len(), 3, "the copy was made");
+    rig.rail.update(&mut rig.cx, |rail, cx| {
+        assert!(!rail.collection.busy);
+        rail.commit_collection_rename("Evening show".to_owned(), false, cx);
+    });
+    frames(&mut rig.cx, 3);
+    assert_eq!(open_name(&rig), "Evening show");
+}
+
 #[test]
 fn undo_and_redo_reach_a_rename_but_not_across_a_switch() {
     let mut rig = open();

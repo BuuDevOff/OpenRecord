@@ -64,6 +64,9 @@ pub(super) struct CollectionMenu {
     renaming: bool,
     listing: Option<Task<()>>,
     action: Option<Task<()>>,
+    /// The rename running, apart from `action`: neither ends the other
+    /// before it says it is done.
+    rename: Option<Task<()>>,
 }
 
 impl CollectionMenu {
@@ -78,6 +81,7 @@ impl CollectionMenu {
             renaming: false,
             listing: None,
             action: None,
+            rename: None,
         }
     }
 }
@@ -623,7 +627,7 @@ impl ScenesRail {
         }
         self.collection.renaming = true;
         let key = library.open_key();
-        self.collection.action = Some(cx.spawn(async move |this, cx| {
+        self.collection.rename = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move { library.rename(&key, &text) })
