@@ -31,6 +31,8 @@
 //! - [`node_editor`]: the node editor's geometry, selection, clipboard
 //!   and layout, without a toolkit (ADR-0135);
 //! - [`preset`]: named snapshots;
+//! - [`sends`]: sends to Aux buses, before or after the fader
+//!   (ADR-0184);
 //! - [`defaults`]: the document a new profile starts with.
 //!
 //! # Signal semantics
@@ -59,6 +61,7 @@ pub mod node_editor;
 pub mod outputs;
 pub mod preset;
 pub mod routes;
+pub mod sends;
 pub mod validate;
 
 pub use commands::{CommandError, RoutingCommand};
@@ -86,4 +89,5 @@ pub use routes::{
     AudioCodecChoice, CustomMixEntry, DestinationMix, MixRef, Monitoring, RecordingTrack, Routes,
     TrackEncoding,
 };
+pub use sends::{AuxSend, SendError, SendSettings};
 pub use validate::{validate, RoutingIssue, ValidatedRouting};
