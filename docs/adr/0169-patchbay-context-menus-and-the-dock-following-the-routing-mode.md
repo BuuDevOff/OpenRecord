@@ -52,7 +52,10 @@ a reliable source of the mode in use.
    Down, Home and End move over the available entries, Enter or Space
    runs one, Escape or Tab closes the menu and gives the focus back to
    the graph. The menu takes the focus while it is open and stops the
-   keys it handles, so they do not reach Production's shortcuts.
+   keys it handles. GPUI dispatches key bindings before key-down
+   listeners, so Escape is bound in the menu's own key context
+   (`PatchbayMenu`) to close it: the deeper context wins over
+   Production's `CloseDrawer`, and an open drawer stays open.
 3. **One undo step per entry, through the routing service.** Each entry
    sends the same command its key sends, on the patchbay's queue to the
    routing service (ADR-0151). Two commands are new in the domain:
@@ -104,16 +107,26 @@ a reliable source of the mode in use.
 
 ## Consequences
 
-- Every patchbay action has a visible entry with its keys, readable by
-  assistive technology (`Role::Menu`, `Role::MenuItem`,
-  `aria-keyshortcuts`, a disabled entry's reason as its description).
+- The actions on a node, a group, a link and the background have
+  visible entries with their keys, readable by assistive technology
+  (`Role::Menu`, `Role::MenuItem`, `aria-keyshortcuts`, a disabled
+  entry's reason as its description). Copy, cut, duplicate, undo, redo,
+  find, layout, alignment and the minimap stay on keys only.
+- The menu of an expanded group opens from its frame's title band with
+  the pointer; from the keyboard, Shift+F10 on its members opens the
+  first member's node menu. F2 on the one node selected now renames the
+  node, also when it is the only member of a group.
 - The headless tests open each menu from the pointer and from the keys:
   mute, recolour, rename, group and remove a bus, each one undo step,
-  the colour and the name kept after a restart; an input's and a
+  the colour and the name kept after a restart; a group's collapse,
+  expand, colour, rename and ungroup from its frame and its collapsed
+  box, each one undo step, kept after a restart; an input's and a
   processor's disabled entries and their reasons; a link's gain reset,
   mute and removal; the background's add, paste and fit; a press
   elsewhere closing or moving the menu, and a menu whose node is
-  removed elsewhere closing. The dock's tests switch the mode with the
+  removed elsewhere closing. Mounted in Production with a drawer open,
+  the menu is driven from the keys only and Escape closes the menu, not
+  the drawer. The dock's tests switch the mode with the
   routing modes' own switch: no tab in Simple mode, the patchbay giving
   way and coming back as it was, and a store that cannot keep the mode.
 - Not done: the menus' strings are English only and do not use the
