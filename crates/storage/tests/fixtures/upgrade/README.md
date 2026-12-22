@@ -12,7 +12,8 @@ the way the table below says, and leave the others as they are.
 
 Each file was written by the code of its own version: the tree of the
 commit that introduced the version was taken with `git archive` (never a
-checkout), a test was added to that tree's own test module for the run,
+checkout; where the encoder changed again before the next version, the
+tree of the last commit before it too), a test was added to that tree's own test module for the run,
 and the tree's `cargo test --offline -p openrecord-storage` wrote the file
 with that version's encoder. Nothing of today's code took part.
 
@@ -37,10 +38,11 @@ with that version's encoder. Nothing of today's code took part.
 | preferences | `v3-virtual-camera.json` | 3 | `dfc288e6` |
 | preferences | `v3-update-check.json` | 3 | `2d3cc85b` |
 | preferences | `v3-pointer-light.json` | 3 | `310500f2` |
-| preferences | `v4.json`, `v5.json`, `v6.json` | 4 to 6 | none, see below |
+| preferences | `v4.json`, `v5.json`, `v6.json` | 4 to 6 | `80eb4c7d`, `f4d83f8c`, `98a88fe6` (merges, see below) |
 | preferences | `v7.json` to `v16.json` | 7 to 16 | `d94aac4d`, `f8466268`, `35833286`, `4437f1fa`, `6f7ac590`, `766b74d0`, `ce9fbc83`, `c5745639`, `de5946d5`, `d388854d` |
 | audio-routing, audio-routing-preset | `v1.json` to `v8.json` | 1 to 8 | `fc03908e`, `6f40e861`, `72b9968b`, `f5954d10`, `5732ddbc`, `90dba6fc`, `1e81efd1`, `c2517290` |
-| effect-preset | `v4.json` to `v8.json` | 4 to 8 | `f5954d10`, `5732ddbc`, `90dba6fc`, `1e81efd1`, `c2517290` |
+| audio-routing | `v3-effect-presets.json` | 3 | `eff423e9`, the last commit of version 3 |
+| effect-preset | `v3.json` to `v8.json` | 3 to 8 | `eff423e9`, `f5954d10`, `5732ddbc`, `90dba6fc`, `1e81efd1`, `c2517290` |
 | scenes | `v1.json` to `v8.json` | 1 to 8 | `7d9256fa`, `9ece05bf`, `bc2dd630`, `f63e74e1`, `c966fae6`, `c8529252`, `09a82610`, `49a03be8` |
 | destinations | `v1.json` to `v3.json` | 1 to 3 | `cf5898ed`, `82d9abf6`, `bf676ad0` |
 | workspace | `v1.json`, `v2.json` | 1, 2 | `53120744`, `a106ca0b` |
@@ -50,19 +52,24 @@ Notes:
 
 - **Preferences version 3** was written by four builds of parallel
   branches, each with one more field than version 2 (the recordings
-  folder, the camera name, the update check, the pointer light). The
-  branches were merged and renumbered as versions 4 to 7 in `d94aac4d`,
-  so no build ever wrote versions 4, 5 or 6. Today's reader still accepts
-  them; their files were made from `v7.json` by removing the fields
-  those versions did not have yet, as today's module documentation
-  describes them: version 6 without `file_name_template`, version 5 also
-  without `virtual_camera`, version 4 also without `recordings_folder`.
+  folder, the camera name, the update check, the pointer light). Merging
+  the branches gave versions 4 to 6, written by the merge commits (for
+  version 4 the fix that follows its merge, `80eb4c7d`: the merge itself
+  does not build); their input was version 7's example without the
+  fields those versions did not have yet. Every merge commit of the
+  history was checked for a format version not listed here; there is
+  none.
 - **The recordings folder** in the preferences files is `D:\Recordings`,
   a Windows path. On other systems the test reads it as `/srv/Recordings`,
   since only an absolute path is a valid folder there.
 - **Destinations** are written in the lowest version that holds what they
   carry, so each file is written back in its own version.
-- **Effect presets** became files of their own in routing version 4.
+- **Routing version 3** gained its saved effect presets, and their
+  files, after the commit that introduced it; `v3.json` is without them
+  and `v3-effect-presets.json`, written by the last commit of version 3,
+  has them. Between the other versions of every format the encoder did
+  not change (checked with `git log` over each version's commits), except
+  for refactors that did not touch what is written.
 - **The settings archive** (format version 1, the only one) holds the
   version 1 files of this folder, byte for byte, under their file names,
   as an export does. It was assembled from those files, not exported by a

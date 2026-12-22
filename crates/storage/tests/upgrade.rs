@@ -70,7 +70,7 @@ const PREFERENCES: &[Fixture] = fixtures!("preferences":
 );
 
 const AUDIO_ROUTING: &[Fixture] = fixtures!("audio-routing":
-    "v1.json", "v2.json", "v3.json", "v4.json", "v5.json", "v6.json", "v7.json", "v8.json",
+    "v1.json", "v2.json", "v3.json", "v3-effect-presets.json", "v4.json", "v5.json", "v6.json", "v7.json", "v8.json",
 );
 
 const ROUTING_PRESETS: &[Fixture] = fixtures!("audio-routing-preset":
@@ -78,7 +78,7 @@ const ROUTING_PRESETS: &[Fixture] = fixtures!("audio-routing-preset":
 );
 
 const EFFECT_PRESETS: &[Fixture] = fixtures!("effect-preset":
-    "v4.json", "v5.json", "v6.json", "v7.json", "v8.json",
+    "v3.json", "v4.json", "v5.json", "v6.json", "v7.json", "v8.json",
 );
 
 const SCENES: &[Fixture] = fixtures!("scenes":
@@ -414,6 +414,16 @@ fn every_audio_routing_version_loads_and_keeps_its_values() {
         let state = repository.load().unwrap();
         assert_ne!(state, AudioRoutingState::default(), "{}", fixture.name);
         assert!(!state.presets.is_empty(), "{}", fixture.name);
+        let old = json(fixture.bytes, fixture.name);
+        let saved_effect_presets = old["effect_presets"]
+            .as_array()
+            .is_some_and(|presets| !presets.is_empty());
+        assert_eq!(
+            !state.effect_presets.is_empty(),
+            saved_effect_presets,
+            "{}",
+            fixture.name
+        );
         // A save of what is loaded writes only when the file is gone.
         fs::remove_file(&path).unwrap();
         repository.save(&state).unwrap();
@@ -445,9 +455,9 @@ fn every_exported_routing_preset_version_imports() {
 
 #[test]
 fn every_exported_effect_preset_version_imports() {
-    // Effect presets were first exported as files in routing version 4.
+    // Effect presets were first saved and exported in routing version 3.
     let current = current_routing_version();
-    assert_every_older_version("effect presets", EFFECT_PRESETS, 4, current);
+    assert_every_older_version("effect presets", EFFECT_PRESETS, 3, current);
     let files = JsonEffectPresetFiles;
     for fixture in EFFECT_PRESETS {
         let dir = TempDir::new("effect-preset");
