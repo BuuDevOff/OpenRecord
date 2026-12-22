@@ -21,6 +21,7 @@ pub mod multi_canvas;
 pub mod multitrack_mux;
 pub mod mux_loop;
 pub mod oauth;
+pub mod packet_store;
 pub mod pause;
 pub mod plugin_catalog;
 pub mod program_canvas;

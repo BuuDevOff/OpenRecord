@@ -18,6 +18,7 @@ pub mod live;
 pub mod muxing;
 pub mod notifications;
 pub mod oauth;
+pub mod packet_store;
 pub mod platform;
 pub mod plugin_host;
 pub mod plugins;
