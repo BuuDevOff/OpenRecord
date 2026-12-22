@@ -3,7 +3,9 @@
 //!
 //! Its first argument picks a behaviour: `steady` is a plugin that works;
 //! every other mode breaks one rule, so the tests can watch the host
-//! contain it.
+//! contain it. Started without an argument, as an installed package's
+//! entry is, it reads the mode from the file [`MODE_FILE`] in its working
+//! folder (its data folder), and is `steady` without one.
 //!
 //! | Mode | What it does after the hello |
 //! |---|---|
@@ -29,8 +31,19 @@ const PLUGIN_ID: &str = "org.openrecord.example";
 /// The version in the example's manifest.
 const PLUGIN_VERSION: &str = "1.0.0";
 
+/// The file in the working folder that names the mode when no argument
+/// does.
+const MODE_FILE: &str = "example-mode";
+
 fn main() -> ExitCode {
-    let mode = std::env::args().nth(1).unwrap_or_default();
+    let mode = std::env::args()
+        .nth(1)
+        .or_else(|| {
+            std::fs::read_to_string(MODE_FILE)
+                .ok()
+                .map(|mode| mode.trim().to_owned())
+        })
+        .unwrap_or_default();
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     match read_frame::<_, HostMessage>(&mut input) {

@@ -1,0 +1,349 @@
+//! Runs the plugins the user turned on, inside Open Record (ADR-0256).
+//!
+//! A [`PluginRuntime`] stands in front of a [`PackageHost`] as the
+//! application's plugin host port. It polls the host on a thread of its
+//! own, every [`POLL_EVERY`], only while a plugin is starting, running
+//! or waiting for a restart: the thread starts when the user turns a
+//! plugin on (or when [`PluginRuntime::start_enabled`] starts those the
+//! user turned on before) and ends once none is left to run. Nothing
+//! starts when the runtime is built.
+//!
+//! What the plugins ask passes the supervisor's checks first, then:
+//!
+//! - **notify**: the text becomes a [`PluginEventKind::Said`] event, which
+//!   the interface shows as a notification naming the plugin;
+//! - **store**: the value is written to the file named by its key in the
+//!   `store` folder of the plugin's data folder, through a temporary
+//!   file renamed over it;
+//! - **log lines** are dropped: developer mode, which would keep them, is
+//!   off.
+//!
+//! A state change of a plugin bumps the events' revision, so the Plugins
+//! page reads the list again; a plugin that stopped unexpectedly or was
+//! turned off after too many stops becomes an event the interface tells
+//! the user. Nothing here logs what a plugin says.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use openrecord_application::ports::plugin_host::{
+    InstalledPlugin, PackageReview, PluginHostError, PluginHostPort,
+};
+use openrecord_application::services::plugin_catalog::{
+    PluginEvent, PluginEventKind, PluginEvents,
+};
+use openrecord_domain::plugin::{Capability, PluginId};
+
+use crate::host::{PackageHost, PluginChange};
+use crate::lifecycle::{DisabledBy, PluginState};
+use crate::protocol::{Call, Outcome, Refusal};
+use crate::supervisor::CallHandler;
+
+/// How often the host is polled while a plugin runs.
+pub const POLL_EVERY: Duration = Duration::from_millis(20);
+
+/// The folder inside a plugin's data folder that holds what it stores.
+pub const STORE_FOLDER: &str = "store";
+
+/// The plugin host, polled on a thread of its own while plugins run.
+#[derive(Debug)]
+pub struct PluginRuntime {
+    host: Arc<PackageHost>,
+    events: Arc<PluginEvents>,
+    shared: Arc<Shared>,
+}
+
+#[derive(Debug, Default)]
+struct Shared {
+    /// The polling thread. Locked to decide whether the thread goes on,
+    /// so a plugin turned on as it ends is not missed.
+    thread: Mutex<Polling>,
+    /// Asks the polling thread to end, at exit.
+    stop: AtomicBool,
+    /// Whether the plugins the user turned on before were asked to start.
+    launched: AtomicBool,
+}
+
+/// The polling thread's handle, and whether it goes on.
+#[derive(Debug, Default)]
+struct Polling {
+    handle: Option<JoinHandle<()>>,
+    /// Set as the thread starts, cleared under the lock as it decides to
+    /// end.
+    on: bool,
+}
+
+impl Shared {
+    fn thread(&self) -> MutexGuard<'_, Polling> {
+        self.thread.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl PluginRuntime {
+    /// A runtime over `host`, telling what plugins do to `events`. Starts
+    /// nothing.
+    #[must_use]
+    pub fn new(host: Arc<PackageHost>, events: Arc<PluginEvents>) -> Self {
+        Self {
+            host,
+            events,
+            shared: Arc::new(Shared::default()),
+        }
+    }
+
+    /// The host it runs.
+    #[must_use]
+    pub fn host(&self) -> &Arc<PackageHost> {
+        &self.host
+    }
+
+    /// Whether the polling thread runs.
+    #[must_use]
+    pub fn is_polling(&self) -> bool {
+        self.shared.thread().on
+    }
+
+    /// Whether [`PluginRuntime::start_enabled`] was called.
+    #[must_use]
+    pub fn launched(&self) -> bool {
+        self.shared.launched.load(Ordering::Acquire)
+    }
+
+    /// On a thread of its own, start every plugin the user turned on
+    /// before (their files and signatures are checked again), then poll
+    /// them. Those that cannot start are turned off and told as
+    /// [`PluginEventKind::NotStarted`]. Does nothing when the user turned
+    /// none on, and returns at once.
+    pub fn start_enabled(&self) {
+        if !self.host.any_enabled() {
+            return;
+        }
+        self.shared.launched.store(true, Ordering::Release);
+        let host = Arc::clone(&self.host);
+        let events = Arc::clone(&self.events);
+        let shared = Arc::clone(&self.shared);
+        let started = thread::Builder::new()
+            .name("plugin-start".into())
+            .spawn(move || {
+                let failed = host.start_enabled();
+                if !failed.is_empty() {
+                    let names = names(&host);
+                    for (plugin, error) in failed {
+                        let name = names
+                            .get(&plugin)
+                            .cloned()
+                            .unwrap_or_else(|| plugin.to_string());
+                        events.push(PluginEvent {
+                            plugin,
+                            name,
+                            kind: PluginEventKind::NotStarted(error),
+                        });
+                    }
+                }
+                events.changed();
+                wake(&host, &events, &shared);
+            });
+        if let Err(error) = started {
+            tracing::warn!(%error, "plugins not started: no thread");
+        }
+    }
+
+    /// Stop every running plugin and the polling thread, as Open Record
+    /// exits. What the user turned on is kept for the next launch.
+    pub fn shut_down(&self) {
+        self.shared.stop.store(true, Ordering::Release);
+        let thread = self.shared.thread().handle.take();
+        if let Some(thread) = thread {
+            let _ = thread.join();
+        }
+        self.host.stop_all();
+    }
+
+    /// Start the polling thread if a plugin has something to do.
+    fn wake(&self) {
+        self.events.changed();
+        wake(&self.host, &self.events, &self.shared);
+    }
+}
+
+/// Start the polling thread unless one runs, it is asked to stop, or no
+/// plugin has anything to do.
+fn wake(host: &Arc<PackageHost>, events: &Arc<PluginEvents>, shared: &Arc<Shared>) {
+    let mut thread = shared.thread();
+    if thread.on || shared.stop.load(Ordering::Acquire) || host.is_idle() {
+        return;
+    }
+    let poller = Poller {
+        host: Arc::clone(host),
+        events: Arc::clone(events),
+        shared: Arc::clone(shared),
+    };
+    match thread::Builder::new()
+        .name("plugin-host".into())
+        .spawn(move || poller.run())
+    {
+        Ok(handle) => {
+            // The thread before it, if any, has ended or is ending.
+            thread.handle = Some(handle);
+            thread.on = true;
+        }
+        Err(error) => tracing::warn!(%error, "plugins not polled: no thread"),
+    }
+}
+
+/// The names of the installed plugins whose manifest reads.
+fn names(host: &PackageHost) -> HashMap<PluginId, String> {
+    host.installed()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|plugin| (plugin.manifest.id, plugin.manifest.name))
+        .collect()
+}
+
+/// The polling thread's side.
+struct Poller {
+    host: Arc<PackageHost>,
+    events: Arc<PluginEvents>,
+    shared: Arc<Shared>,
+}
+
+impl Poller {
+    fn run(self) {
+        let mut calls = AppCalls {
+            host: Arc::clone(&self.host),
+            events: Arc::clone(&self.events),
+            names: HashMap::new(),
+        };
+        loop {
+            if self.shared.stop.load(Ordering::Acquire) {
+                self.shared.thread().on = false;
+                return;
+            }
+            let changes = self.host.poll(&mut calls);
+            for change in changes {
+                calls.names.insert(change.id.clone(), change.name.clone());
+                tell(&self.events, change);
+            }
+            {
+                // Under the lock `wake` takes: a plugin turned on now
+                // either keeps this thread going or starts a new one.
+                let mut thread = self.shared.thread();
+                if self.host.is_idle() {
+                    thread.on = false;
+                    return;
+                }
+            }
+            thread::sleep(POLL_EVERY);
+        }
+    }
+}
+
+/// Tell `events` of `change`.
+fn tell(events: &PluginEvents, change: PluginChange) {
+    let kind = match change.after {
+        PluginState::Crashed { faults, .. } => PluginEventKind::Stopped { faults },
+        PluginState::Disabled(DisabledBy::TooManyFaults) => PluginEventKind::TurnedOff,
+        PluginState::Installed
+        | PluginState::Enabled
+        | PluginState::Running
+        | PluginState::Disabled(DisabledBy::User) => return events.changed(),
+    };
+    events.push(PluginEvent {
+        plugin: change.id,
+        name: change.name,
+        kind,
+    });
+}
+
+/// Does what plugins ask, once the supervisor checked it.
+struct AppCalls {
+    host: Arc<PackageHost>,
+    events: Arc<PluginEvents>,
+    /// The names of the plugins that ran, from the changes of the polls.
+    names: HashMap<PluginId, String>,
+}
+
+impl CallHandler for AppCalls {
+    fn call(&mut self, plugin: &PluginId, call: &Call) -> Outcome {
+        match call {
+            Call::Notify { text } => {
+                let name = self
+                    .names
+                    .get(plugin)
+                    .cloned()
+                    .unwrap_or_else(|| plugin.to_string());
+                self.events.push(PluginEvent {
+                    plugin: plugin.clone(),
+                    name,
+                    kind: PluginEventKind::Said(text.clone()),
+                });
+                Outcome::Done
+            }
+            Call::Store { key, value } => {
+                let folder = self.host.data_folder(plugin).join(STORE_FOLDER);
+                if store(&folder, key, value.as_bytes()).is_ok() {
+                    Outcome::Done
+                } else {
+                    tracing::warn!(plugin = %plugin, "plugin data not stored");
+                    Outcome::Refused(Refusal::Failed)
+                }
+            }
+        }
+    }
+
+    fn log(&mut self, _plugin: &PluginId, _text: &str) {}
+}
+
+/// Write `bytes` to `folder/key` through a temporary file renamed over
+/// it. The key was checked by the supervisor: a plain file name.
+fn store(folder: &Path, key: &str, bytes: &[u8]) -> std::io::Result<()> {
+    fs::create_dir_all(folder)?;
+    let target = folder.join(key);
+    let temporary = folder.join(format!("{key}.new"));
+    fs::write(&temporary, bytes)?;
+    fs::rename(&temporary, &target)
+}
+
+impl PluginHostPort for PluginRuntime {
+    fn installed(&self) -> Result<Vec<InstalledPlugin>, PluginHostError> {
+        self.host.installed()
+    }
+
+    fn review(&self, package: &Path) -> Result<PackageReview, PluginHostError> {
+        self.host.review(package)
+    }
+
+    fn install(
+        &self,
+        review: PackageReview,
+        granted: &[Capability],
+    ) -> Result<InstalledPlugin, PluginHostError> {
+        let installed = self.host.install(review, granted);
+        // An update restarts a plugin that was on.
+        self.wake();
+        installed
+    }
+
+    fn set_enabled(&self, id: &PluginId, enabled: bool) -> Result<(), PluginHostError> {
+        let result = self.host.set_enabled(id, enabled);
+        self.wake();
+        result
+    }
+
+    fn roll_back(&self, id: &PluginId) -> Result<InstalledPlugin, PluginHostError> {
+        let rolled = self.host.roll_back(id);
+        self.wake();
+        rolled
+    }
+
+    fn uninstall(&self, id: &PluginId, delete_data: bool) -> Result<(), PluginHostError> {
+        let result = self.host.uninstall(id, delete_data);
+        self.events.changed();
+        result
+    }
+}

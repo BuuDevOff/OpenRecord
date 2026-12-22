@@ -29,7 +29,8 @@
 //! [`signature`], the user's [`trust`] store and the [`registry`] index,
 //! and the [`host::PackageHost`] installs, updates, rolls back,
 //! uninstalls and starts plugins behind the application's plugin host
-//! port.
+//! port. The [`runtime::PluginRuntime`] polls it on a thread of its own
+//! while plugins run, inside Open Record (ADR-0256).
 //!
 //! See `TASK.md` section 12.
 
@@ -46,6 +47,7 @@ pub mod process;
 pub mod protocol;
 pub mod quota;
 pub mod registry;
+pub mod runtime;
 #[cfg(test)]
 mod scratch;
 pub mod sdk;

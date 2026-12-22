@@ -141,6 +141,12 @@ impl Supervisor {
         self
     }
 
+    /// The manifest of the plugin supervised.
+    #[must_use]
+    pub const fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+
     /// Where the plugin stands.
     #[must_use]
     pub const fn state(&self) -> PluginState {

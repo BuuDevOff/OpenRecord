@@ -59,6 +59,7 @@ use thiserror::Error;
 
 use self::state::{Entry, Installed, State, STATE_FILE_NAME};
 use crate::compatibility::HOST_API_VERSION;
+use crate::lifecycle::{DisabledBy, PluginState, RestartPolicy};
 use crate::manifest::{decode, Target, MANIFEST_FILE_NAME};
 use crate::package::{check, CheckedPackage, Checks};
 use crate::process::Launch;
@@ -84,6 +85,9 @@ pub struct HostConfig {
     /// The time, in seconds since 1970 (UTC), for the registry index's
     /// expiry.
     pub clock: fn() -> u64,
+    /// When a plugin that faulted is started again, and when it is
+    /// turned off (ADR-0064's 1, 5 and 30 seconds by default).
+    pub restart: RestartPolicy,
 }
 
 impl HostConfig {
@@ -98,6 +102,7 @@ impl HostConfig {
             host_api: HOST_API_VERSION,
             target: Target::current(),
             clock: unix_now,
+            restart: RestartPolicy::default(),
         }
     }
 }
@@ -119,6 +124,19 @@ pub enum FetchError {
     /// The package fetched was refused.
     #[error(transparent)]
     Package(#[from] PluginHostError),
+}
+
+/// A running plugin whose state changed at a [`PackageHost::poll`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginChange {
+    /// The plugin.
+    pub id: PluginId,
+    /// Its manifest's name, for the user.
+    pub name: String,
+    /// Where it stood before the poll.
+    pub before: PluginState,
+    /// Where it stands now.
+    pub after: PluginState,
 }
 
 /// A package reviewed and staged.
@@ -229,13 +247,77 @@ impl PackageHost {
     }
 
     /// Start, restart and serve every running plugin once, passing its
-    /// calls to `handler`. Call it often (every few tens of milliseconds)
-    /// from a background thread.
-    pub fn poll(&self, handler: &mut dyn CallHandler) {
+    /// calls to `handler`, and return the plugins whose state changed.
+    /// Call it often (every few tens of milliseconds) from a background
+    /// thread. A plugin turned off after too many faults is saved as
+    /// disabled, so it is not started at the next launch either.
+    pub fn poll(&self, handler: &mut dyn CallHandler) -> Vec<PluginChange> {
         let mut inner = self.lock();
-        for supervisor in inner.supervisors.values_mut() {
-            supervisor.poll(handler);
+        let mut changes = Vec::new();
+        for (id, supervisor) in &mut inner.supervisors {
+            let before = supervisor.state();
+            let after = supervisor.poll(handler);
+            if before != after {
+                changes.push(PluginChange {
+                    id: id.clone(),
+                    name: supervisor.manifest().name.clone(),
+                    before,
+                    after,
+                });
+            }
         }
+        let quarantined: Vec<&PluginId> = changes
+            .iter()
+            .filter(|change| change.after == PluginState::Disabled(DisabledBy::TooManyFaults))
+            .map(|change| &change.id)
+            .collect();
+        if !quarantined.is_empty() {
+            let mut next = inner.state.clone();
+            for id in quarantined {
+                tracing::warn!(plugin = %id, "plugin turned off after too many faults");
+                if let Some(entry) = next.entry_mut(id) {
+                    entry.enabled = false;
+                }
+            }
+            if self.save(&next).is_ok() {
+                inner.state = next;
+            }
+        }
+        changes
+    }
+
+    /// Whether the user enabled at least one installed plugin, as saved.
+    /// Reads nothing from the disk.
+    pub fn any_enabled(&self) -> bool {
+        self.lock().state.plugins.iter().any(|entry| entry.enabled)
+    }
+
+    /// Whether no plugin is starting, running or waiting for a restart:
+    /// [`PackageHost::poll`] has nothing to do.
+    pub fn is_idle(&self) -> bool {
+        self.lock().supervisors.values().all(|supervisor| {
+            matches!(
+                supervisor.state(),
+                PluginState::Installed | PluginState::Disabled(_)
+            )
+        })
+    }
+
+    /// Stop every running plugin, as Open Record exits. What is saved is
+    /// left as it is: the plugins the user enabled start again at the
+    /// next launch.
+    pub fn stop_all(&self) {
+        let mut inner = self.lock();
+        let ids: Vec<PluginId> = inner.supervisors.keys().cloned().collect();
+        for id in ids {
+            Self::stop(&mut inner, &id);
+        }
+    }
+
+    /// The folder that holds `id`'s own data, its working folder.
+    #[must_use]
+    pub fn data_folder(&self, id: &PluginId) -> PathBuf {
+        self.config.data_dir.join("plugin-data").join(id.as_str())
     }
 
     /// Fetch the registry's index from `source` and accept it if it
@@ -359,10 +441,6 @@ impl PackageHost {
         self.plugin_folder(id).join(&installed.folder)
     }
 
-    fn data_folder(&self, id: &PluginId) -> PathBuf {
-        self.config.data_dir.join("plugin-data").join(id.as_str())
-    }
-
     fn save(&self, state: &State) -> std::io::Result<()> {
         state.save(&self.config.data_dir.join(STATE_FILE_NAME))
     }
@@ -408,7 +486,8 @@ impl PackageHost {
             .map_err(|error| match error {
                 SupervisorError::Incompatible(error) => error.host_error(),
                 SupervisorError::Gate(error) => error.host_error(),
-            })?;
+            })?
+            .with_policy(self.config.restart.clone());
         // A new supervisor is installed, and may always be enabled.
         let _ = supervisor.enable();
         Ok(supervisor)
