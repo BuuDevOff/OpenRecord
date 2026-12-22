@@ -168,8 +168,8 @@ What the code does today:
 
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|
-| A plugin reads Open Record's memory or secrets. | I, E | No plugin code is loaded into Open Record's process: plugins are separate processes speaking a versioned protocol on standard input and output (`crates/plugins/src/process.rs`, ADR-0215). The process starts with a cleared environment, in its own data folder, with standard error dropped. | A plugin process has the user's full rights: it can read the user's files and the credential store like any program the user runs. There is no job object, AppContainer or WebAssembly sandbox yet (ADR-0064 plans them). |
-| A plugin floods or hangs the host. | D | Frames are capped at `MAX_FRAME_BYTES` (64 KiB) and text fields at fixed sizes (`crates/plugins/src/protocol.rs`); bounded queues, quotas (`quota.rs`) and a supervisor with restarts and back-off (`supervisor.rs`, `lifecycle.rs`). | Memory and CPU limits of the process itself need a job object (not built). |
+| A plugin reads Open Record's memory or secrets. | I, E | No plugin code is loaded into Open Record's process: plugins are separate processes speaking a versioned protocol on standard input and output (`crates/plugins/src/process.rs`, ADR-0215). The process starts with a cleared environment, in its own data folder, with standard error dropped. | A plugin process has the user's full rights: it can read the user's files and the credential store like any program the user runs. On Windows it runs in a job object of its own and inherits only its two pipes (ADR-0269); there is no AppContainer or WebAssembly sandbox yet (ADR-0064 plans them). |
+| A plugin floods or hangs the host. | D | Frames are capped at `MAX_FRAME_BYTES` (64 KiB) and text fields at fixed sizes (`crates/plugins/src/protocol.rs`); bounded queues, quotas (`quota.rs`) and a supervisor with restarts and back-off (`supervisor.rs`, `lifecycle.rs`). On Windows a job object per plugin holds it to its manifest's memory, a hit stopping it as a *limit* fault, caps it at half the processor and ends it with Open Record, crash included (`crates/platform/src/plugin_launcher.rs`, ADR-0269). | No memory or processor limit on Linux or macOS. |
 | A plugin asks for more than the user allowed. | E | The capability gate is checked before each link and call (`crates/plugins/src/gate.rs`); manifests are decoded strictly (`crates/plugins/src/manifest.rs`). | The gate binds the plugin only through the protocol; it does not stop what the process does with its own rights (see the first row). |
 | A tampered or unsigned package is installed. | T, S | None. | Ed25519 package signatures, the trust store and the registry (ADR-0064) are not implemented. No plugin may be offered to users before they are. |
 
@@ -235,7 +235,7 @@ Rules for new code (from the mitigations above):
 5. A new listening socket binds the loopback interface only and is
    added to section 5.9.
 6. A new process gets a cleared environment and only the handles it
-   needs, as `crates/plugins/src/process.rs` does.
+   needs, as the plugin launcher does (`crates/platform/src/plugin_launcher.rs`).
 
 ## 7. Gaps, most serious first
 
@@ -243,8 +243,9 @@ Rules for new code (from the mitigations above):
    `TASK.md` section 14.
 2. The elevated camera setup trusts files in a per-user, user-writable
    install folder (5.8). Owner decision.
-3. Plugin processes have the user's full rights (5.7). ADR-0064's job
-   object and sandbox are not built.
+3. Plugin processes have the user's full rights (5.7). On Windows a job
+   object limits their memory and processor and ends them with Open
+   Record (ADR-0269); ADR-0064's sandbox is not built.
 4. Plain RTMP sends the stream key in clear (5.2, 5.3). Consider a
    warning in the destination form.
 5. A stream key pasted into a server URL is saved in the settings and in
