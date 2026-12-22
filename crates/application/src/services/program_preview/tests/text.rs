@@ -56,28 +56,29 @@ fn a_text_source_is_drawn_with_the_rasterizer_once_and_again_when_edited() {
         .add_source(f.scene, text("Hello", 40), None)
         .unwrap();
     preview.start(1920, 1080);
+    // The frame published, not only drawn: its sizes and the status follow
+    // the renderer's answer.
+    let size = Size::new(5, 40);
     wait_for("the text", || {
-        f.renderer
-            .last()
-            .is_some_and(|(scene, ..)| scene.layers.len() == 1)
+        preview.source_sizes().get(&source) == Some(&size)
     });
     let (scene, ..) = f.renderer.last().unwrap();
+    assert_eq!(scene.layers.len(), 1);
     let rect = scene.layers[0].rect;
     assert!(
         close(rect.width, 5.0) && close(rect.height, 40.0),
         "{rect:?}"
     );
     assert_eq!(not_drawn(&preview), Vec::<String>::new());
-    assert_eq!(preview.source_sizes().get(&source), Some(&Size::new(5, 40)));
 
     // A still text is drawn once; an edit draws it again.
     std::thread::sleep(Duration::from_millis(30));
     assert_eq!(rasterizer.asked.lock().unwrap().len(), 1);
+    let before = f.renderer.count();
     f.scenes
         .set_source_kind(source, text("Hello, world", 40), None)
         .unwrap();
     wait_for("the edited text", || {
-        // Until the new frame is drawn the source may have none.
         f.renderer.last().is_some_and(|(scene, ..)| {
             scene
                 .layers
@@ -85,6 +86,11 @@ fn a_text_source_is_drawn_with_the_rasterizer_once_and_again_when_edited() {
                 .is_some_and(|layer| close(layer.rect.width, 12.0))
         })
     });
+    // Until the new picture is ready the frames keep the former one: none
+    // is drawn without the text.
+    assert!(f.renderer.scenes.lock().unwrap()[before..]
+        .iter()
+        .all(|(scene, ..)| scene.layers.len() == 1));
     let asked = rasterizer.asked.lock().unwrap();
     assert_eq!(asked.len(), 2);
     assert_eq!(asked[1].text, "Hello, world");
