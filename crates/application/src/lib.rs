@@ -22,10 +22,12 @@
 #![deny(missing_docs)]
 
 pub mod cancellation;
+pub mod error_cause;
 pub mod errors;
 pub mod in_memory;
 pub mod ports;
 pub mod services;
 pub mod stand_ins;
 
+pub use error_cause::ErrorCause;
 pub use errors::ApplicationError;
