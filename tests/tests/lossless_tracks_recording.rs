@@ -77,6 +77,9 @@ const RATE: u32 = 48_000;
 const SIZE: (u32, u32) = (160, 90);
 /// Samples per channel of a tap block: 10 ms.
 const BLOCK: i64 = 480;
+/// How far behind the media clock the test engine renders, in samples:
+/// 30 ms, the audio engine's default latency.
+const LATENCY: i64 = 1_440;
 
 /// The recorded tracks: codec and layout, in file order.
 const TRACKS: [(AudioCodecChoice, ChannelLayout); 5] = [
@@ -145,10 +148,10 @@ impl Drop for SignalEngine {
     }
 }
 
-/// Sends one block of the signal from sample `start` each time the
-/// media clock has passed its end, until the tap is closed. `start` is
-/// read when the tap opens: a feeder thread that a slow machine starts
-/// late would otherwise begin its track after the video's first frame.
+/// Sends one block of the signal from sample `start` each time its end
+/// is [`LATENCY`] old, until the tap is closed. `start` is read when the
+/// tap opens: a feeder thread that a slow machine starts late would
+/// otherwise begin its track after the video's first frame.
 fn feed(
     mut start: i64,
     clock: &Arc<dyn MediaClock>,
@@ -158,7 +161,7 @@ fn feed(
 ) {
     let channels = usize::from(layout.channel_count());
     while !stop.load(Ordering::Acquire) {
-        while start + BLOCK <= SignalEngine::now_samples(clock.as_ref()) {
+        while start + BLOCK + LATENCY <= SignalEngine::now_samples(clock.as_ref()) {
             let mut data = Vec::with_capacity(usize::try_from(BLOCK).unwrap() * channels * 4);
             for n in start..start + BLOCK {
                 for channel in 0..channels {
@@ -213,7 +216,12 @@ impl AudioEnginePort for SignalEngine {
         let (sender, frames) = bounded(100_000);
         let clock = Arc::clone(&self.clock);
         let stop = Arc::clone(&self.stop);
-        let start = Self::now_samples(clock.as_ref()) / BLOCK * BLOCK;
+        // As the audio engine does, a tap starts with the block due next,
+        // which began at least the latency before the tap opened. The
+        // video's origin is its first frame's time rounded to the frame
+        // grid, up to half a frame earlier: a tap that started at the
+        // present would miss the origin when the first frame came at once.
+        let start = (Self::now_samples(clock.as_ref()) - LATENCY).div_euclid(BLOCK) * BLOCK;
         self.feeders
             .lock()
             .unwrap()
