@@ -36,11 +36,17 @@
 //! a display source with a region is captured through it, cropped to
 //! that region (ADR-0196); without one such a source is not drawn.
 //!
+//! Given the video device feeds ([`ProgramCanvas::with_video_devices`]),
+//! a camera or capture card source is drawn from its session, shared with
+//! the previews (ADR-0271); without them it is not drawn.
+//!
 //! Given a [`RenderMetrics`] ([`ProgramCanvas::with_render_metrics`]),
 //! the canvas records each frame's frame time, and, once per captured
 //! display or window frame, the time from its capture to the first
 //! composed frame delivered with it (ADR-0240).
 
+#[cfg(test)]
+mod device_tests;
 mod effects;
 #[cfg(test)]
 mod mask_tests;
@@ -97,6 +103,7 @@ use self::mix::{Composer, Other, Outgoing};
 pub use self::program::FollowedProgram;
 use self::program::Shot;
 use crate::services::source_status::{ReconnectCursor, SourceReconnects};
+use crate::services::video_devices::VideoDeviceFeeds;
 
 /// Longest the first frame waits for the sources of the scene to deliver
 /// theirs: a capture opens in well under a second.
@@ -181,6 +188,9 @@ pub struct ProgramCanvas {
     /// Captures the region of a display source (ADR-0196); without it
     /// such a source is not drawn.
     regions: Option<Arc<dyn RegionCapturePort>>,
+    /// Sessions of cameras and capture cards (ADR-0271); without them
+    /// such a source is not drawn.
+    devices: Option<Arc<VideoDeviceFeeds>>,
     /// The Program composed instead of the active scene.
     program: Option<FollowedProgram>,
     /// Makes a composer that mixes fades and wipes (ADR-0260); without
@@ -227,6 +237,7 @@ impl ProgramCanvas {
             transitions: None,
             reconnects: None,
             regions: None,
+            devices: None,
             metrics: Arc::new(NoRenderMetrics),
             shown: Arc::default(),
         }
@@ -296,6 +307,14 @@ impl ProgramCanvas {
     #[must_use]
     pub fn with_region_capture(mut self, regions: Arc<dyn RegionCapturePort>) -> Self {
         self.regions = Some(regions);
+        self
+    }
+
+    /// The same canvas, drawing cameras and capture cards from the
+    /// sessions of `devices`, shared with the other views (ADR-0271).
+    #[must_use]
+    pub fn with_video_devices(mut self, devices: Arc<VideoDeviceFeeds>) -> Self {
+        self.devices = Some(devices);
         self
     }
 
@@ -395,6 +414,7 @@ impl VideoCapturePort for ProgramCanvas {
             program: self.program.clone(),
             reconnects: self.reconnects.as_ref().map(|hub| Mutex::new(hub.cursor())),
             regions: self.regions.clone(),
+            devices: self.devices.clone(),
             metrics: Arc::clone(&self.metrics),
             composer,
             frames: frames_tx,
@@ -437,6 +457,7 @@ struct Runner {
     /// The Reconnect requests this canvas has seen.
     reconnects: Option<Mutex<ReconnectCursor>>,
     regions: Option<Arc<dyn RegionCapturePort>>,
+    devices: Option<Arc<VideoDeviceFeeds>>,
     program: Option<FollowedProgram>,
     metrics: Arc<dyn RenderMetrics>,
     composer: Composer,
@@ -522,6 +543,7 @@ impl Runner {
         .with_folders(self.folders.clone())
         .with_video_files(self.videos.clone())
         .with_regions(self.regions.clone())
+        .with_video_devices(self.devices.clone())
         // Slideshows and videos run on the clock that stamps the frames.
         .with_clock(Arc::clone(&self.clock));
         let mut masks = Masks::new(Arc::clone(&self.ports.images), self.filterer.is_some());
