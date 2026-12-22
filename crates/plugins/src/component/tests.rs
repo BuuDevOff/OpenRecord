@@ -36,6 +36,14 @@ const LOG: &str = r#"
     (export "write" (func (param "text" string)))))
   (core func $write (canon lower (func $log "write") (memory (core memory $m "memory"))))"#;
 
+const STORAGE: &str = r#"
+  (import "openrecord:plugin/storage@0.1.0" (instance $storage
+    (type $r (enum "not-granted" "over-quota" "invalid" "failed"))
+    (export "refusal" (type $refusal (eq $r)))
+    (export "store" (func (param "key" string) (param "value" string)
+      (result (result (error $refusal)))))))
+  (core func $store (canon lower (func $storage "store") (memory (core memory $m "memory"))))"#;
+
 /// A component with one page of memory, holding "hello" at 64, that
 /// imports `imports` and hands `with` to its code. `body` is the core
 /// module's: it exports `init` and `tick`.
@@ -361,6 +369,41 @@ fn a_component_reads_why_the_host_refused() {
 }
 
 #[test]
+fn a_text_too_large_for_a_message_is_refused_and_the_component_goes_on() {
+    // The whole page, as a value then as a log line.
+    let bytes = component(
+        &format!("{STORAGE}{LOG}"),
+        r#"(export "store" (func $store)) (export "write" (func $write))"#,
+        r#"(import "host" "store" (func $store (param i32 i32 i32 i32 i32)))
+           (import "host" "write" (func $write (param i32 i32)))
+           (data (i32.const 64) "hello")
+           (func (export "init")
+             (call $store (i32.const 64) (i32.const 5) (i32.const 0) (i32.const 65536)
+               (i32.const 128))
+             ;; `invalid`, or it traps.
+             (if (i32.ne (i32.load16_u (i32.const 128)) (i32.const 0x0201))
+               (then (unreachable)))
+             (call $write (i32.const 0) (i32.const 65536))
+             (call $write (i32.const 64) (i32.const 5)))
+           (func (export "tick"))"#,
+    );
+    let storage = Capability::Storage {
+        quota_bytes: 1 << 20,
+    };
+    let scratch = Scratch::new("component-too-large");
+    let mut supervisor = supervised(&scratch, &bytes, manifest(&[storage]));
+    let mut handler = Handler::default();
+    poll_until(&mut supervisor, &mut handler, |handler, activity| {
+        activity.faults > 0 || (activity.heartbeats > 1 && !handler.logs.is_empty())
+    });
+    assert_eq!(supervisor.activity().last_fault, None);
+    assert_eq!(
+        (handler.calls, handler.logs),
+        (vec![], vec!["hello".into()])
+    );
+}
+
+#[test]
 fn code_that_never_returns_is_stopped_over_its_call_budget() {
     let mut quick = manifest(&[]);
     quick.limits.call_budget_ms = 1;
@@ -411,10 +454,27 @@ fn a_component_past_its_memory_limit_is_stopped() {
 
 #[test]
 fn a_component_that_traps_or_floods_is_a_fault_like_a_process() {
-    assert_eq!(
-        fault_of("component-trap", &alone("(unreachable)", ""), manifest(&[])),
-        Fault::Exited
-    );
+    // The last three are faults of the processor, which the runtime has to
+    // take before they end Open Record.
+    for (name, code) in [
+        ("unreachable", "(unreachable)"),
+        ("reads-out", "(drop (i32.load (i32.const 65536)))"),
+        ("writes-far-out", "(i32.store (i32.const -4) (i32.const 1))"),
+        (
+            "divides-by-zero",
+            "(drop (i32.div_u (i32.const 1) (i32.load (i32.const 0))))",
+        ),
+    ] {
+        assert_eq!(
+            fault_of(
+                &format!("component-{name}"),
+                &alone(code, ""),
+                manifest(&[])
+            ),
+            Fault::Exited,
+            "{name}"
+        );
+    }
     // Endless recursion: a trap, not an overflow of Open Record's stack.
     let deep = component(
         "",

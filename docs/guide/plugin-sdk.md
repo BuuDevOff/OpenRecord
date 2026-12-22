@@ -167,7 +167,9 @@ The example is
 [`components/run_counter.wat`](../../crates/plugins/components/run_counter.wat),
 written by hand in the WebAssembly text format and built, packaged,
 signed and run by `crates/plugins/tests/component_plugins.rs`. A
-component made by a compiler was not tried.
+component made by a compiler was not tried. A host generated from the
+`.wit` file runs the example too (`tests/component_world.rs`), so the two
+agree.
 
 ## The package
 
