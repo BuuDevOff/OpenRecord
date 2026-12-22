@@ -23,6 +23,7 @@ pub mod ids;
 pub mod naming;
 pub mod platform;
 pub mod plugin;
+pub mod projector;
 pub mod recording;
 pub mod scene;
 pub mod source;
