@@ -1,8 +1,8 @@
 //! Malformed and randomized text for the domain's parsers
 //! (`docs/security/fuzzing.md`): recording file name templates and the
 //! names they render, plugin identifiers, versions and version ranges,
-//! the app's own version, Instant Delay entries and track language
-//! codes. All of them read text a user typed or a file or server gave.
+//! the app's own version, Instant Delay entries, track language codes and
+//! the options of SRT addresses. All of them read text a user typed or a file or server gave.
 //!
 //! Each must parse or refuse without a panic or a hang. Rendered file
 //! names must also keep the promise of `naming.rs` whatever the template
@@ -17,6 +17,9 @@ use openrecord_domain::audio_routing::Language;
 use openrecord_domain::naming::{FileNameTemplate, NameFields};
 use openrecord_domain::plugin::{PluginId, PluginVersion};
 use openrecord_domain::stream::delay::StreamDelay;
+use openrecord_domain::stream::srt::{
+    split_latency, with_latency, SrtOptions, MAX_LATENCY_MS, MIN_LATENCY_MS,
+};
 use openrecord_domain::version::Version;
 
 const ITERATIONS: usize = 20_000;
@@ -109,5 +112,27 @@ fn fuzz_instant_delay_entries_and_language_codes() {
         let _ = StreamDelay::parse_seconds(&text);
         let _ = StreamDelay::parse_minutes_seconds(&text);
         let _ = Language::parse(&text);
+    });
+}
+
+#[test]
+fn fuzz_srt_addresses_and_their_latency() {
+    let seeds = seeds(&[
+        "srt://ingest.example:9000",
+        "srt://ingest.example:9000?latency=200&pbkeylen=16",
+        "srt://[::1]:9000/?mode=caller&transtype=live&latency=20",
+        "srt://ingest.example:9000?passphrase=x&streamid=y",
+    ]);
+    harness::check("srt address", seeds, ITERATIONS, |input| {
+        let url = String::from_utf8_lossy(input);
+        if let Ok(options) = SrtOptions::of_url(&url) {
+            let latency = options.latency_ms.unwrap_or(MIN_LATENCY_MS);
+            assert!((MIN_LATENCY_MS..=MAX_LATENCY_MS).contains(&latency));
+        }
+        // What the destination form writes is what it reads back.
+        let asked = with_latency(&url, 350);
+        let (address, latency) = split_latency(&asked);
+        assert_eq!(latency, Some("350"));
+        assert_eq!(split_latency(&address).1, None);
     });
 }

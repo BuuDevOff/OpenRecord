@@ -64,6 +64,8 @@ does not show that no input can.
 | RTMP server messages `message::parse`; AMF0 `Decoder` | same | the same messages; `_result`, `onStatus` | no panic or hang; 100 000 nested objects or arrays and lying array counts refused |
 | Server URLs `Endpoint::parse` | same | RTMP and RTMPS URLs with ports, IPv6, paths and queries | no panic or hang |
 | RTMP handshake and setup end to end, through `RtmpTransport::connect` against a hostile server on `127.0.0.1` | `openrecord-streaming`, `--test fuzz_rtmp_session` | a server's whole answer: S0, S1, S2, window size, peer bandwidth, the `connect` and `createStream` results, `NetStream.Publish.Start` | no panic or hang; connects or refuses; no error holds the stream key; a wrong version refused; a silent server ends in an error at the setup limit |
+| WHIP: the HTTP answers of the server and the session address they name | `openrecord-streaming`, `--lib fuzz` | created, chunked, interim and empty answers | no panic or hang; the same answer whether bytes come at once or in pieces; bodies within the limit; never from HTTPS to plain HTTP |
+| Addresses of SRT with their options, latencies | `openrecord-domain`, `--test fuzz_text_parsers` | `srt://` addresses with and without options | no panic or hang; a latency put into an address is read back from it |
 | Twitch chat: the line reader, IRC lines with tags, chat events (`crates/streaming/src/chat/`) | `openrecord-streaming`, `--lib fuzz` (`chat::fuzz_tests`) | tagged `PRIVMSG`, `/me`, `CLEARMSG`, `CLEARCHAT`, `PING` and welcome lines; `emotes` tags drawn at random | no panic or hang; segments give the message text back, whole or cut at the limit; emote pictures only on Twitch's host; the same lines whether bytes come at once or in pieces; a line past 16 KiB dropped whole |
 | The platform APIs' own JSON reader (`provider_metadata/json.rs`) | same | replies shaped as YouTube and Twitch send them | no panic or hang; 100 000 nested arrays refused; every string the writer escapes reads back as itself |
 | H.264 and HEVC packet and record parsers (`nal`); AV1 packets and records (`av1`) | same | Annex B and length-prefixed access units, an `avcC`, AV1 temporal units and an `av1C` | no panic or hang; runs stay inside the input |
@@ -158,9 +160,7 @@ fix the parser, and commit both together.
 ## Not covered yet
 
 - **SRT and WHIP** (ADR-0312): packets are parsed by the `srt-protocol`
-  and `str0m` crates, which are not fuzzed here. The workspace's own
-  parsers there, the address options and the HTTP answers, have
-  malformed-input tests but no randomized ones.
+  and `str0m` crates, which are not fuzzed here.
 - **FLV**: the workspace only writes FLV tag bodies; it reads none.
 - **RTMP after the setup**: the hostile server test ends at
   `NetStream.Publish.Start`; server messages while media is sent are

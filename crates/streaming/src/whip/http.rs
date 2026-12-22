@@ -339,6 +339,34 @@ mod tests {
         );
     }
 
+    /// Answers of a hostile or broken server, at random
+    /// (`docs/security/fuzzing.md`): read or refused, without a panic or a
+    /// hang, the same however they arrive, within the size limits; and the
+    /// session address they name never leaves HTTPS, where the token goes.
+    #[test]
+    fn fuzz_answers_and_the_addresses_they_name() {
+        use crate::message::fuzz_tests::harness;
+
+        let seeds = [
+            b"HTTP/1.1 201 Created\r\nLocation: /s/1\r\nContent-Length: 5\r\n\r\nv=0\r\n".as_slice(),
+            b"HTTP/1.1 201 Created\r\nLocation: https://other.example/s?a=b\r\nTransfer-Encoding: chunked\r\n\r\n3;x=y\r\nv=0\r\n2\r\n\r\n\r\n0\r\n\r\n",
+            b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.0 201 Created\r\nLocation: //h:1/s\r\n\r\nv=0\r\n",
+            b"HTTP/1.1 204 No Content\r\n\r\n",
+        ]
+        .map(<[u8]>::to_vec)
+        .to_vec();
+        let address = WhipAddress::parse("https://ingest.example:8443/whip?x=1").unwrap();
+        harness::check("whip answer", seeds, 4000, move |answer| {
+            let whole = read(answer, answer.len().max(1));
+            assert_eq!(read(answer, 3), whole);
+            let Ok(response) = whole else { return };
+            assert!(response.body.len() <= MAX_BODY);
+            if let Some(session) = response.location.and_then(|to| address.join(&to)) {
+                assert!(session.tls, "the token would travel in clear");
+            }
+        });
+    }
+
     #[test]
     fn a_request_carries_the_token_and_the_offer() {
         let address = WhipAddress::parse("https://ingest.example:8443/whip?x=1").unwrap();
