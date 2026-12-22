@@ -11,12 +11,21 @@
 //! call's fields (refused), the capability gate (refused), the storage
 //! quota (refused). Any fault kills the process at once and hands the
 //! plugin to its lifecycle, which restarts it with a back-off or disables
-//! it. A fault never reaches anything but the plugin: the handler is not
+//! it.
+//!
+//! The process runs under the memory limit of its manifest and a share
+//! of the processor ([`PROCESSOR_PERCENT`]), enforced by the system when
+//! its [`PluginLauncher`] can (ADR-0269). A limit hit is checked at every
+//! poll and once more after any fault, when the process is dead: a
+//! plugin that went past its memory limit is stopped and faults with
+//! [`Fault::Limit`], even when the pipe closing was seen first. A fault never reaches anything but the plugin: the handler is not
 //! called for a faulted plugin, and nothing here touches a recording or a
 //! stream.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use openrecord_application::ports::plugin_process::{LimitHit, PluginLauncher, ProcessLimits};
 use openrecord_domain::plugin::{Capability, PluginId, PluginManifest};
 use thiserror::Error;
 
@@ -24,7 +33,9 @@ use crate::compatibility::{check_host_api, check_runtime, CompatibilityError, HO
 use crate::gate::{CapabilityGate, GateError};
 use crate::lifecycle::{Fault, Lifecycle, PluginState, RestartPolicy, TransitionError};
 use crate::manifest::wire::capability_key;
-use crate::process::{Inbound, Launch, PluginProcess, SendError};
+use crate::process::{
+    Inbound, Launch, PluginProcess, SendError, UnconfinedLauncher, PROCESSOR_PERCENT,
+};
 use crate::protocol::{
     is_text, Call, HostMessage, Outcome, PluginMessage, Refusal, PROTOCOL_VERSION,
 };
@@ -83,6 +94,7 @@ pub struct Supervisor {
     manifest: PluginManifest,
     gate: CapabilityGate,
     launch: Launch,
+    launcher: Arc<dyn PluginLauncher>,
     quotas: Quotas,
     lifecycle: Lifecycle,
     session: Option<Session>,
@@ -102,7 +114,9 @@ impl Supervisor {
     /// Supervise the plugin of `manifest`, started by `launch`, with the
     /// capabilities the user `granted`. Refused when this build cannot run
     /// it (its kind, its host API) or when `granted` does not cover what
-    /// it asks for. The plugin starts installed, not enabled.
+    /// it asks for. The plugin starts installed, not enabled, and its
+    /// process is started under no limit until
+    /// [`Supervisor::with_launcher`] says otherwise.
     pub fn new(
         manifest: PluginManifest,
         granted: &[Capability],
@@ -116,6 +130,7 @@ impl Supervisor {
             manifest,
             gate,
             launch,
+            launcher: Arc::new(UnconfinedLauncher),
             lifecycle: Lifecycle::default(),
             session: None,
             activity: Activity::default(),
@@ -131,6 +146,23 @@ impl Supervisor {
             ..quotas
         };
         self
+    }
+
+    /// Start the process through `launcher`, which may confine it.
+    #[must_use]
+    pub fn with_launcher(mut self, launcher: Arc<dyn PluginLauncher>) -> Self {
+        self.launcher = launcher;
+        self
+    }
+
+    /// What the plugin's process may use: its manifest's memory and
+    /// [`PROCESSOR_PERCENT`] of the processor.
+    #[must_use]
+    pub const fn limits(&self) -> ProcessLimits {
+        ProcessLimits {
+            memory_bytes: self.manifest.limits.memory_bytes,
+            processor_percent: PROCESSOR_PERCENT,
+        }
     }
 
     /// Use `policy` instead of the default restarts. Starts over as
@@ -186,7 +218,8 @@ impl Supervisor {
                     }
                 }
             }
-            self.end(session);
+            // Asked to stop: a limit hit as it ends is no fault.
+            let _ = self.end(session);
         }
         Ok(())
     }
@@ -209,7 +242,8 @@ impl Supervisor {
 
     fn start(&mut self) {
         self.activity.starts += 1;
-        let Ok(process) = PluginProcess::spawn(&self.launch) else {
+        let Ok(process) = PluginProcess::spawn(self.launcher.as_ref(), &self.launch, self.limits())
+        else {
             return self.fault(None, Fault::Spawn);
         };
         let hello = HostMessage::Hello {
@@ -268,6 +302,9 @@ impl Supervisor {
         let Some(mut session) = self.session.take() else {
             return self.fault(None, Fault::Exited);
         };
+        if let Some(hit) = session.process.limit_hit() {
+            return self.fault(Some(session), Fault::Limit(hit));
+        }
         let now = Instant::now();
         loop {
             let message = match session.process.receive(Duration::ZERO) {
@@ -356,15 +393,22 @@ impl Supervisor {
         handler.call(&self.manifest.id, call)
     }
 
-    /// Kill the session's process, if any, and keep what it counted.
-    fn end(&mut self, mut session: Session) {
+    /// Kill the session's process, keep what it counted, and say which
+    /// limit it went beyond, if any: asked once it is dead, so a limit hit
+    /// just before it ended is seen.
+    fn end(&mut self, mut session: Session) -> Option<LimitHit> {
         session.process.kill();
         self.activity.logs_dropped += session.meter.logs_dropped();
+        session.process.limit_hit()
     }
 
+    /// Stop the plugin for `fault`, or for the limit its process went
+    /// beyond, which is the cause when there is one.
     fn fault(&mut self, session: Option<Session>, fault: Fault) {
-        if let Some(session) = session {
-            self.end(session);
+        let hit = session.and_then(|session| self.end(session));
+        let fault = hit.map_or(fault, Fault::Limit);
+        if let Fault::Limit(hit) = fault {
+            tracing::warn!(plugin = %self.manifest.id, ?hit, "plugin stopped over its limit");
         }
         self.activity.faults += 1;
         self.activity.last_fault = Some(fault);

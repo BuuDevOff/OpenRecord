@@ -9,16 +9,30 @@
 //! The process starts with a cleared environment, in the folder the host
 //! names, with its standard error dropped, and on Windows without a
 //! console window. It is killed when [`PluginProcess`] is dropped.
+//!
+//! A [`PluginLauncher`] starts it (ADR-0269): Open Record's launcher on
+//! Windows confines it to its memory limit and processor share, ends it
+//! with Open Record and hands it only its pipes. The
+//! [`UnconfinedLauncher`] here starts it with the standard library, under
+//! no limit, where the system has no launcher.
 
 use std::ffi::OsString;
-use std::io::{BufReader, BufWriter};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
 use std::thread;
 use std::time::Duration;
 
+use openrecord_application::ports::plugin_process::{
+    LimitHit, PluginChild, PluginLaunch, PluginLauncher, PluginPipes, ProcessLimits,
+};
+
 use crate::protocol::{read_frame, write_frame, HostMessage, PluginMessage, ProtocolError};
+
+/// The share of the machine's processor time a plugin process may take,
+/// in percent: half, so a plugin that spins cannot starve a recording.
+pub const PROCESSOR_PERCENT: u8 = 50;
 
 /// Messages the reader may hold before the plugin's writes wait.
 const INBOUND_QUEUE: usize = 64;
@@ -63,40 +77,37 @@ pub enum SendError {
 /// A running plugin process.
 #[derive(Debug)]
 pub struct PluginProcess {
-    child: Child,
+    child: Box<dyn PluginChild>,
     inbound: Receiver<Result<PluginMessage, ProtocolError>>,
     outbound: SyncSender<HostMessage>,
 }
 
 impl PluginProcess {
-    /// Start `launch`'s program with piped standard input and output.
-    pub fn spawn(launch: &Launch) -> std::io::Result<Self> {
-        let mut command = Command::new(&launch.program);
-        command
-            .args(&launch.args)
-            .current_dir(&launch.working_dir)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        hide_console(&mut command);
-        let mut child = command.spawn()?;
-        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(std::io::Error::other("the plugin pipes were not created"));
-        };
-        let inbound = start_reader(stdout);
-        let outbound = start_writer(stdin);
-        match (inbound, outbound) {
+    /// Start `launch`'s program through `launcher`, under `limits`, with
+    /// piped standard input and output.
+    pub fn spawn(
+        launcher: &dyn PluginLauncher,
+        launch: &Launch,
+        limits: ProcessLimits,
+    ) -> io::Result<Self> {
+        let PluginPipes {
+            input,
+            output,
+            mut child,
+        } = launcher.launch(&PluginLaunch {
+            program: &launch.program,
+            args: &launch.args,
+            working_dir: &launch.working_dir,
+            limits,
+        })?;
+        match (start_reader(output), start_writer(input)) {
             (Ok(inbound), Ok(outbound)) => Ok(Self {
                 child,
                 inbound,
                 outbound,
             }),
             (Err(error), _) | (_, Err(error)) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                child.kill();
                 Err(error)
             }
         }
@@ -130,10 +141,14 @@ impl PluginProcess {
         }
     }
 
+    /// A limit the process went beyond, if any so far. Never waits.
+    pub fn limit_hit(&mut self) -> Option<LimitHit> {
+        self.child.limit_hit()
+    }
+
     /// Stop the process now and wait for it.
     pub fn kill(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.child.kill();
     }
 }
 
@@ -144,8 +159,8 @@ impl Drop for PluginProcess {
 }
 
 fn start_reader(
-    stdout: ChildStdout,
-) -> std::io::Result<Receiver<Result<PluginMessage, ProtocolError>>> {
+    stdout: Box<dyn Read + Send>,
+) -> io::Result<Receiver<Result<PluginMessage, ProtocolError>>> {
     let (sender, receiver) = mpsc::sync_channel(INBOUND_QUEUE);
     thread::Builder::new()
         .name("plugin-reader".into())
@@ -167,7 +182,7 @@ fn start_reader(
     Ok(receiver)
 }
 
-fn start_writer(stdin: ChildStdin) -> std::io::Result<SyncSender<HostMessage>> {
+fn start_writer(stdin: Box<dyn Write + Send>) -> io::Result<SyncSender<HostMessage>> {
     let (sender, receiver) = mpsc::sync_channel::<HostMessage>(OUTBOUND_QUEUE);
     thread::Builder::new()
         .name("plugin-writer".into())
@@ -180,6 +195,53 @@ fn start_writer(stdin: ChildStdin) -> std::io::Result<SyncSender<HostMessage>> {
             }
         })?;
     Ok(sender)
+}
+
+/// Starts plugin processes with the standard library, under no limit:
+/// the launcher where the system has none of its own, and the tests'.
+/// Only the pipes the standard library opens reach the process, unless
+/// another part of the program made a handle inheritable.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UnconfinedLauncher;
+
+impl PluginLauncher for UnconfinedLauncher {
+    fn launch(&self, launch: &PluginLaunch<'_>) -> io::Result<PluginPipes> {
+        let mut command = Command::new(launch.program);
+        command
+            .args(launch.args)
+            .current_dir(launch.working_dir)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        hide_console(&mut command);
+        let mut child = command.spawn()?;
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::other("the plugin pipes were not created"));
+        };
+        Ok(PluginPipes {
+            input: Box::new(stdin),
+            output: Box::new(stdout),
+            child: Box::new(UnconfinedChild(child)),
+        })
+    }
+}
+
+/// A process the standard library started: it never hits a limit.
+#[derive(Debug)]
+struct UnconfinedChild(Child);
+
+impl PluginChild for UnconfinedChild {
+    fn limit_hit(&mut self) -> Option<LimitHit> {
+        None
+    }
+
+    fn kill(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 #[cfg(windows)]

@@ -19,6 +19,7 @@
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::plugin_host::PluginStatus;
+use openrecord_application::ports::plugin_process::LimitHit;
 use thiserror::Error;
 
 /// Why a running or starting plugin was stopped.
@@ -38,6 +39,9 @@ pub enum Fault {
     Protocol,
     /// The process went beyond a quota the host does not let it exceed.
     Quota,
+    /// The process went beyond a limit the system enforces on it, its
+    /// memory (ADR-0269). The host stopped it, if it had not ended.
+    Limit(LimitHit),
 }
 
 /// Why a plugin is disabled.

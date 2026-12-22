@@ -49,11 +49,12 @@ mod state;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use openrecord_application::ports::plugin_host::{
     InstalledPlugin, PackageReview, PluginHostError, PluginHostPort, PluginStatus, StagedPackage,
 };
+use openrecord_application::ports::plugin_process::PluginLauncher;
 use openrecord_domain::plugin::{Capability, PluginId, PluginManifest, PluginVersion};
 use thiserror::Error;
 
@@ -62,7 +63,7 @@ use crate::compatibility::HOST_API_VERSION;
 use crate::lifecycle::{DisabledBy, PluginState, RestartPolicy};
 use crate::manifest::{decode, Target, MANIFEST_FILE_NAME};
 use crate::package::{check, CheckedPackage, Checks};
-use crate::process::Launch;
+use crate::process::{Launch, UnconfinedLauncher};
 use crate::registry::{
     RegistryError, RegistryIndex, RegistrySource, INDEX_FILE_NAME, INDEX_SIGNATURE_FILE_NAME,
 };
@@ -88,6 +89,9 @@ pub struct HostConfig {
     /// When a plugin that faulted is started again, and when it is
     /// turned off (ADR-0064's 1, 5 and 30 seconds by default).
     pub restart: RestartPolicy,
+    /// What starts plugin processes: the system's, which confines them
+    /// (ADR-0269), or by default the [`UnconfinedLauncher`].
+    pub launcher: Arc<dyn PluginLauncher>,
 }
 
 impl HostConfig {
@@ -103,7 +107,15 @@ impl HostConfig {
             target: Target::current(),
             clock: unix_now,
             restart: RestartPolicy::default(),
+            launcher: Arc::new(UnconfinedLauncher),
         }
+    }
+
+    /// Start plugin processes through `launcher`. Starts nothing now.
+    #[must_use]
+    pub fn with_launcher(mut self, launcher: Arc<dyn PluginLauncher>) -> Self {
+        self.launcher = launcher;
+        self
     }
 }
 
@@ -487,7 +499,8 @@ impl PackageHost {
                 SupervisorError::Incompatible(error) => error.host_error(),
                 SupervisorError::Gate(error) => error.host_error(),
             })?
-            .with_policy(self.config.restart.clone());
+            .with_policy(self.config.restart.clone())
+            .with_launcher(Arc::clone(&self.config.launcher));
         // A new supervisor is installed, and may always be enabled.
         let _ = supervisor.enable();
         Ok(supervisor)
