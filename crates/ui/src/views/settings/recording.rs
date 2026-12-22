@@ -1,7 +1,9 @@
 //! The Recording page of the Settings tab: the folder recordings go to
 //! (ADR-0027). It shows the folder the next recording goes to and which
 //! rule named it, and offers Choose…, Use default and Open folder. The
-//! File names section below it is `recording_names`.
+//! File names section below it is `recording_names`, and the Output
+//! section (the recording format, the replay buffer and the automatic
+//! conversion, ADR-0149) is `recording/output.rs`.
 //!
 //! The folder comes from the recordings folder port as plain values.
 //! Every port call and every look at the disk runs on the background
@@ -33,6 +35,10 @@ use crate::locale::{self, fill, text, Key, Language};
 use crate::services::{Persistence, UiServices};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
+
+mod output;
+#[cfg(test)]
+mod output_tests;
 
 /// What the page says about the recordings in this build. Keep it true.
 const IN_THIS_BUILD: [Key; 4] = [
@@ -132,6 +138,8 @@ pub(super) struct RecordingPage {
     /// Bumped by every read and every action: a read answers only if
     /// nothing was issued after it.
     issued: u64,
+    /// The Output section.
+    output: output::OutputSection,
 }
 
 impl RecordingPage {
@@ -367,6 +375,7 @@ impl SettingsView {
             .child(self.folder_section(palette, cx))
             .child(self.names_section(palette, cx))
             .child(self.space_section(palette, cx))
+            .child(self.output_section(palette, cx))
             .child(fact_list(
                 text(Key::PageInThisBuild, language),
                 &IN_THIS_BUILD.map(|key| text(key, language)),

@@ -201,6 +201,45 @@ keys! {
     SpaceUseDefaults = "settings.recording.space.use_defaults",
     /// The levels were not saved: `{reason}`.
     SpaceNotSaved = "settings.recording.space.not_saved",
+
+    /// The output section's header.
+    OutputSection = "settings.recording.output.section",
+    /// While the output choices are read.
+    OutputReading = "settings.recording.output.reading",
+    /// The recording format's title.
+    OutputContainerLabel = "settings.recording.output.container_label",
+    /// Under the recording format.
+    OutputContainerHelp = "settings.recording.output.container_help",
+    /// Under the recording format, when WebM is chosen.
+    OutputWebmHelp = "settings.recording.output.webm_help",
+    /// After a save.
+    OutputSaved = "settings.recording.output.saved",
+    /// The choice was not saved: `{reason}`.
+    OutputNotSaved = "settings.recording.output.not_saved",
+    /// The replay buffer's title.
+    ReplaySection = "settings.recording.output.replay_section",
+    /// The replay length field's label.
+    ReplaySecondsLabel = "settings.recording.output.replay_seconds_label",
+    /// Under the replay length field.
+    ReplaySecondsHelp = "settings.recording.output.replay_seconds_help",
+    /// The replay memory field's label.
+    ReplayMemoryLabel = "settings.recording.output.replay_memory_label",
+    /// Under the replay memory field.
+    ReplayMemoryHelp = "settings.recording.output.replay_memory_help",
+    /// A replay field holds no whole number.
+    ReplayNotANumber = "settings.recording.output.replay_not_a_number",
+    /// A replay length outside 1 to 1200.
+    ReplaySecondsOutOfRange = "settings.recording.output.replay_seconds_out_of_range",
+    /// A replay memory outside 1 to 4096.
+    ReplayMemoryOutOfRange = "settings.recording.output.replay_memory_out_of_range",
+    /// The automatic conversion's title.
+    RemuxLabel = "settings.recording.output.remux_label",
+    /// Under the automatic conversion.
+    RemuxHelp = "settings.recording.output.remux_help",
+    /// The automatic conversion, off.
+    RemuxOff = "settings.recording.output.remux_off",
+    /// The automatic conversion to classic MP4.
+    RemuxClassicMp4 = "settings.recording.output.remux_classic_mp4",
 }
 
 impl Key {

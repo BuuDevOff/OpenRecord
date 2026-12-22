@@ -209,4 +209,42 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::SpaceUseDefaults, "Use defaults"),
     (Key::SpaceNotSaved, "Could not save the levels: {reason}."),
+    (Key::OutputSection, "Output"),
+    (Key::OutputReading, "Reading the output settings…"),
+    (Key::OutputContainerLabel, "Recording format"),
+    (
+        Key::OutputContainerHelp,
+        "The next recording is written in this format. MP4, MKV and WebM all keep what \
+         was written before a crash.",
+    ),
+    (
+        Key::OutputWebmHelp,
+        "WebM takes neither H.264 picture nor AAC sound, so a recording that uses them \
+         is refused before it starts.",
+    ),
+    (Key::OutputSaved, "Saved."),
+    (Key::OutputNotSaved, "Could not save the choice: {reason}."),
+    (Key::ReplaySection, "Replay buffer"),
+    (Key::ReplaySecondsLabel, "Replay length, in seconds"),
+    (
+        Key::ReplaySecondsHelp,
+        "How many seconds a replay save holds, from 1 to 1200.",
+    ),
+    (Key::ReplayMemoryLabel, "Replay memory, in MB"),
+    (
+        Key::ReplayMemoryHelp,
+        "The most memory the replay keeps, from 1 to 4096 MB. 64 MB holds 15 seconds \
+         at up to about 30 Mbit/s.",
+    ),
+    (Key::ReplayNotANumber, "Type a whole number."),
+    (Key::ReplaySecondsOutOfRange, "Use 1 to 1200 seconds."),
+    (Key::ReplayMemoryOutOfRange, "Use 1 to 4096 MB."),
+    (Key::RemuxLabel, "Convert finished recordings"),
+    (
+        Key::RemuxHelp,
+        "Classic MP4 copies each finished recording into a classic MP4 beside it, when \
+         the disk has room. The recording itself is kept.",
+    ),
+    (Key::RemuxOff, "Off"),
+    (Key::RemuxClassicMp4, "Classic MP4"),
 ];

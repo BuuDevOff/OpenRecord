@@ -240,4 +240,48 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SpaceNotSaved,
         "Impossible d’enregistrer les seuils\u{a0}: {reason}.",
     ),
+    (Key::OutputSection, "Sortie"),
+    (Key::OutputReading, "Lecture des réglages de sortie…"),
+    (Key::OutputContainerLabel, "Format d’enregistrement"),
+    (
+        Key::OutputContainerHelp,
+        "Le prochain enregistrement est écrit dans ce format. MP4, MKV et WebM gardent \
+         tous ce qui était écrit avant un plantage.",
+    ),
+    (
+        Key::OutputWebmHelp,
+        "WebM n’accepte ni l’image H.264 ni le son AAC, donc un enregistrement qui les \
+         utilise est refusé avant de démarrer.",
+    ),
+    (Key::OutputSaved, "Enregistré."),
+    (
+        Key::OutputNotSaved,
+        "Impossible d’enregistrer le choix\u{a0}: {reason}.",
+    ),
+    (Key::ReplaySection, "Mémoire de replay"),
+    (Key::ReplaySecondsLabel, "Durée du replay, en secondes"),
+    (
+        Key::ReplaySecondsHelp,
+        "Le nombre de secondes qu’une sauvegarde de replay contient, de 1 à 1200.",
+    ),
+    (Key::ReplayMemoryLabel, "Mémoire du replay, en Mo"),
+    (
+        Key::ReplayMemoryHelp,
+        "La mémoire maximale que garde le replay, de 1 à 4096 Mo. 64 Mo contiennent 15 \
+         secondes jusqu’à environ 30 Mbit/s.",
+    ),
+    (Key::ReplayNotANumber, "Saisissez un nombre entier."),
+    (
+        Key::ReplaySecondsOutOfRange,
+        "Utilisez de 1 à 1200 secondes.",
+    ),
+    (Key::ReplayMemoryOutOfRange, "Utilisez de 1 à 4096 Mo."),
+    (Key::RemuxLabel, "Convertir les enregistrements terminés"),
+    (
+        Key::RemuxHelp,
+        "MP4 classique copie chaque enregistrement terminé dans un MP4 classique à \
+         côté, si le disque a la place. L’enregistrement lui-même est gardé.",
+    ),
+    (Key::RemuxOff, "Non"),
+    (Key::RemuxClassicMp4, "MP4 classique"),
 ];
