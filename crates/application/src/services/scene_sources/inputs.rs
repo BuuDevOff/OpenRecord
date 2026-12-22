@@ -688,52 +688,56 @@ impl Input {
                     true
                 }
             },
-            State::Live(live) => {
-                let mut ended = false;
-                let mut signal = true;
-                for event in live.events.try_iter() {
-                    match event {
-                        CaptureEvent::SourceClosed | CaptureEvent::DeviceLost => ended = true,
-                        CaptureEvent::SignalLost => signal = false,
-                        CaptureEvent::SignalRestored => signal = true,
-                        _ => {}
-                    }
-                }
-                if ended {
-                    let lost = match self.kind {
-                        SourceKind::Window { .. } => WINDOW.lost,
-                        _ => DISPLAY.lost,
-                    };
-                    self.close();
-                    self.state = State::Problem(lost.into());
-                    return true;
-                }
-                if !signal {
-                    // Nothing is left to show, and the last picture would
-                    // stay on air: a game that was closed.
-                    let _ = live.frames.take();
-                    self.captured = None;
-                    return self.frame.take().is_some();
-                }
-                match live.frames.take() {
-                    Some(captured)
-                        if is_cpu_rgba(&captured.frame)
-                            || (gpu_frames && is_gpu_rgba(&captured.frame)) =>
-                    {
-                        self.frame = Some(captured.frame);
-                        self.captured = Some(captured.capture_pts);
-                        true
-                    }
-                    Some(_) => {
-                        self.close();
-                        self.state = State::Problem(
-                            "The capture delivered frames the preview cannot draw.".into(),
-                        );
-                        true
-                    }
-                    None => false,
-                }
+            State::Live(_) => self.take_live(gpu_frames),
+        }
+    }
+
+    /// [`Self::take`] of a running capture.
+    fn take_live(&mut self, gpu_frames: bool) -> bool {
+        let State::Live(live) = &mut self.state else {
+            return false;
+        };
+        let mut ended = false;
+        let mut signal = true;
+        for event in live.events.try_iter() {
+            match event {
+                CaptureEvent::SourceClosed | CaptureEvent::DeviceLost => ended = true,
+                CaptureEvent::SignalLost => signal = false,
+                CaptureEvent::SignalRestored => signal = true,
+                _ => {}
             }
+        }
+        if ended {
+            let lost = match self.kind {
+                SourceKind::Window { .. } => WINDOW.lost,
+                _ => DISPLAY.lost,
+            };
+            self.close();
+            self.state = State::Problem(lost.into());
+            return true;
+        }
+        if !signal {
+            // Nothing is left to show, and the last picture would
+            // stay on air: a game that was closed.
+            let _ = live.frames.take();
+            self.captured = None;
+            return self.frame.take().is_some();
+        }
+        match live.frames.take() {
+            Some(captured)
+                if is_cpu_rgba(&captured.frame) || (gpu_frames && is_gpu_rgba(&captured.frame)) =>
+            {
+                self.frame = Some(captured.frame);
+                self.captured = Some(captured.capture_pts);
+                true
+            }
+            Some(_) => {
+                self.close();
+                self.state =
+                    State::Problem("The capture delivered frames the preview cannot draw.".into());
+                true
+            }
+            None => false,
         }
     }
 
