@@ -130,6 +130,7 @@ supersede an earlier one; we never edit history.
 | [0168](0168-item-shortcuts-and-overlay-cursors.md) | Item shortcuts in the item menu, and the overlay's cursors | proposed |
 | [0170](0170-processor-meters.md) | Meters on processor nodes | proposed |
 | [0186](0186-routing-views-follow-changes-and-share-gestures.md) | Routing views follow each other's changes and share gesture numbers | proposed |
+| [0189](0189-oauth-sign-in-with-pkce-and-a-loopback-redirect.md) | OAuth sign-in with PKCE and a loopback redirect | proposed |
 
 ## Writing a new ADR
 
