@@ -55,8 +55,10 @@ connection would send:
   stream, or the one the launcher's `rate_control` gives a stream capped
   at the enabled channels' lowest documented limit
   (`ProgramOutputs::planned_stream`). An encoder that cannot switch to a
-  stream's rate (the software AV1 path) does not say it, and the
-  estimate is then unknown.
+  stream's rate (the software AV1 path) says the one it opens a stream
+  with instead (`ProgramLauncher::start_rate`, since 2026-12-22); a
+  bitrate chosen for a channel is only a limit to it. A launcher that
+  says neither leaves the estimate unknown.
 - **The audio**: with a pipeline open (a recording runs), its stream
   tracks' bitrates and what each destination publishes of them; with
   none open, the streaming mix alone at its 160 kb/s, flagged
@@ -135,7 +137,11 @@ relay. Adding a `CredentialKind` variant instead would change
 `CredentialKind::ALL`, which the UI and the storage adapter match
 exhaustively. A new key is stored after the settings that name the
 relay, and the settings are put back when the key cannot be stored; a
-relay is forgotten by deleting its key first. The key is optional, as
+relay is forgotten by deleting its key first. The credential store is
+named by the destination list's profile, so a list never saved is
+written, empty, before the relay's key is stored
+(`DestinationRepository::keep`, since 2026-12-22): the key would
+otherwise be lost at the next start. The key is optional, as
 for a custom server.
 
 ### 5. Storage
@@ -154,10 +160,9 @@ reset copies.
   need more upload than they have, with the numbers to decide.
 - A relay cuts the upload to one copy; the channels' own statuses are
   then the relay's business. The relay's lane reports its status under
-  identifier 0, which no channel row has: what the Channels panel and
-  the Go Live summary make of it is not tested, and the panel's Retry
-  only retries channels it shows, so a failed relay is retried through
-  `GoLive::retry(0)` only (tested in the service, not from the UI).
+  identifier 0, which no channel row has: the summary beside Go Live
+  shows it, and its Retry connects a failed relay again (since
+  2026-12-22).
 - The estimate errs high before the first stream or recording, when the
   audio is assumed and the codec unknown.
 - `GoLive` gains a defaulted method; `ProgramOutputs` gains
@@ -168,24 +173,8 @@ reset copies.
 - **No real `UploadMeter`.** Measuring needs a server to send to and the
   network; no adapter is written and tests use a fake. The check works
   from the entered upload alone.
-- **No Settings page yet** for the entered upload and the relay (URL,
-  key, on/off): `UploadService` is ready for one, but the UI services do
-  not carry it yet.
-- **The app does not wire it yet**: `apps/desktop/src/main.rs` must open
-  `upload.json` (`JsonUploadSettingsStore`), build an `UploadService`
-  over the destinations' credential store and pass it with
-  `LiveService::with_upload`. Until then `upload_check` is `Unknown` and
-  Go Live behaves as before.
-- **A relay key saved before any channel is lost at the next start.**
-  The credential store is named by the destination list's profile
-  identifier, which `destinations.json` only stores once a channel is
-  saved; with no file yet, each start makes a new one. Until the list
-  persists its profile on its own, set the relay's key after adding a
-  channel.
 - **No run against a real relay or platform**; the relay tests use the
   in-process fake transport. The overhead figures are not measured.
-- The software AV1 path gives no bitrate before its pipeline starts, so
-  its estimate is unknown.
 
 ## Alternatives considered
 
