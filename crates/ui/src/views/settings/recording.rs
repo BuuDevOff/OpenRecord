@@ -45,6 +45,9 @@ mod output_tests;
 // on the catalog (ADR-0191).
 #[path = "recording_selection.rs"]
 mod selection;
+/// The title of the canvases and tracks section, which Settings search
+/// finds.
+pub(super) use self::selection::TITLE as SELECTION_TITLE;
 #[cfg(test)]
 #[path = "recording_selection_tests.rs"]
 mod selection_tests;

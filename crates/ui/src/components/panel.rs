@@ -102,15 +102,16 @@ pub fn section_header(
     meta: Option<SharedString>,
     palette: &Palette,
 ) -> Div {
+    let title: SharedString = title.into();
     let row = div().flex().items_center().justify_between().child(
         div()
             .text_size(px(font_size::LABEL))
             .line_height(px(line_height::LABEL))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(palette.text_muted)
-            .child(title.into()),
+            .child(title.clone()),
     );
-    match meta {
+    let row = match meta {
         Some(meta) => row.child(
             div()
                 .text_size(px(font_size::CAPTION))
@@ -119,5 +120,7 @@ pub fn section_header(
                 .child(meta),
         ),
         None => row,
-    }
+    };
+    // Settings search marks the section it found (`find_mark.rs`).
+    super::find_mark::mark(&title, row)
 }

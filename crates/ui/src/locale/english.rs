@@ -10,6 +10,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_settings::TABLE,
     super::english_production::TABLE,
     super::english_audio::TABLE,
+    super::english_search::TABLE,
     super::english_recovery::TABLE,
     super::english_library::TABLE,
     super::english_indicators::TABLE,

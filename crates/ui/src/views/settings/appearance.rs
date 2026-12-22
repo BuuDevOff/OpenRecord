@@ -56,16 +56,17 @@ pub(super) fn saving_note(persistence: Persistence) -> &'static str {
 
 /// A slider of the page: its focus name, label, caption and the setting
 /// it edits.
-struct SliderRow {
+pub(super) struct SliderRow {
     id: &'static str,
-    title: &'static str,
+    /// Its label, which Settings search finds.
+    pub(super) title: &'static str,
     caption: &'static str,
     get: fn(&ThemeSettings) -> Percent,
     set: fn(&mut ThemeSettings, Percent),
 }
 
 /// The sliders, in page order.
-const SLIDERS: [SliderRow; 4] = [
+pub(super) const SLIDERS: [SliderRow; 4] = [
     SliderRow {
         id: "opacity",
         title: "Window opacity",
@@ -98,9 +99,10 @@ const SLIDERS: [SliderRow; 4] = [
 
 /// A switch of the page: its focus name, label, caption and the setting
 /// it flips.
-struct SwitchRow {
+pub(super) struct SwitchRow {
     id: &'static str,
-    title: &'static str,
+    /// Its label, which Settings search finds.
+    pub(super) title: &'static str,
     caption: &'static str,
     get: fn(&ThemeSettings) -> bool,
     flip: fn(&mut ThemeSettings),
@@ -118,8 +120,20 @@ const MOTION_CAPTION_UNREAD: &str = "This computer's animation setting is not re
 /// the palette then follows the system (ADR-0157), and the glass
 /// settings, kept as they are, show again once it is off.
 const HIGH_CONTRAST_NOTE: &str = "High contrast is on in this computer's settings, so Open \
-                                  Record uses its high-contrast colours. The glass settings \
-                                  apply again once you turn it off.";
+                                  Record draws opaque high-contrast colours without lights, and \
+                                  the glass settings below have no effect. They apply again \
+                                  once you turn it off.";
+
+/// The titles of the sections and of the rows that are not sliders or
+/// switches, which Settings search finds (`search.rs`).
+pub(super) const THEME_TITLE: &str = "Theme";
+pub(super) const GLASS_TITLE: &str = "Glass";
+pub(super) const DISPLAY_TITLE: &str = "Display";
+pub(super) const MATERIAL_TITLE: &str = "Blur material";
+pub(super) const SCALE_TITLE: &str = "Interface scale";
+pub(super) const MOTION_TITLE: &str = "Motion";
+pub(super) const PREVIEW_QUALITY_TITLE: &str = "Preview quality";
+pub(super) const LAYOUT_TITLE: &str = "Layout";
 
 /// What the Interface scale row says under its title.
 /// Above 100 %, a small window lowers the scale (`display::fit`).
@@ -155,7 +169,7 @@ fn scale_label(percent: u16) -> &'static str {
 }
 
 /// The switches, in page order.
-const SWITCHES: [SwitchRow; 3] = [
+pub(super) const SWITCHES: [SwitchRow; 3] = [
     SwitchRow {
         id: "opaque",
         title: "Opaque mode",
@@ -254,7 +268,7 @@ impl SettingsView {
             cards = cards.child(card);
         }
         glass_panel(palette)
-            .child(section_header("Theme", None, palette))
+            .child(section_header(THEME_TITLE, None, palette))
             .child(cards)
     }
 
@@ -265,7 +279,7 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
-        let mut section = glass_panel(palette).child(section_header("Glass", None, palette));
+        let mut section = glass_panel(palette).child(section_header(GLASS_TITLE, None, palette));
         if settings.contrast == Contrast::High {
             section = section.child(
                 note(HIGH_CONTRAST_NOTE, palette)
@@ -326,7 +340,7 @@ impl SettingsView {
             "material", &labels, selected, &focus, ringed, palette, &on_select,
         );
         setting_row(
-            "Blur material",
+            MATERIAL_TITLE,
             "Acrylic blurs windows; Mica tints from the wallpaper.",
             choices.into_any_element(),
             palette,
@@ -367,12 +381,12 @@ impl SettingsView {
             );
         }
         glass_panel(palette)
-            .child(section_header("Display", None, palette))
+            .child(section_header(DISPLAY_TITLE, None, palette))
             .child(self.scale_row(palette, cx))
             .child(self.motion_row(palette, cx))
             .child(self.preview_quality_row(palette, cx))
             .child(setting_row(
-                "Layout",
+                LAYOUT_TITLE,
                 LAYOUT_CAPTION,
                 presets.into_any_element(),
                 palette,
@@ -402,7 +416,7 @@ impl SettingsView {
             "ui-scale", &labels, selected, &focus, ringed, palette, &on_select,
         );
         setting_row(
-            "Interface scale",
+            SCALE_TITLE,
             SCALE_CAPTION,
             choices.into_any_element(),
             palette,
@@ -447,7 +461,7 @@ impl SettingsView {
         } else {
             MOTION_CAPTION_UNREAD
         };
-        setting_row("Motion", caption, choices.into_any_element(), palette)
+        setting_row(MOTION_TITLE, caption, choices.into_any_element(), palette)
     }
 
     /// The preview quality, a choice between Full, Balanced and Low,
@@ -481,7 +495,7 @@ impl SettingsView {
             &on_select,
         );
         setting_row(
-            "Preview quality",
+            PREVIEW_QUALITY_TITLE,
             PREVIEW_QUALITY_CAPTION,
             choices.into_any_element(),
             palette,
@@ -553,17 +567,17 @@ fn setting_row(
 }
 
 /// The title of a setting and its one-line caption. Both are static, so
-/// drawing them allocates no text.
+/// drawing them allocates no text. Settings search marks the title it
+/// found.
 fn label(title: &'static str, caption: &'static str, palette: &Palette) -> Div {
+    let name = div()
+        .font_weight(FontWeight::MEDIUM)
+        .line_height(px(line_height::BODY))
+        .child(SharedString::new_static(title));
     div()
         .flex()
         .flex_col()
-        .child(
-            div()
-                .font_weight(FontWeight::MEDIUM)
-                .line_height(px(line_height::BODY))
-                .child(SharedString::new_static(title)),
-        )
+        .child(crate::components::mark(title, name))
         .child(
             div()
                 .text_size(px(font_size::CAPTION))

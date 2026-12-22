@@ -52,7 +52,9 @@ pub(super) fn rail(
         .role(Role::TabList)
         .aria_label(text(Key::SettingsRail, language))
         .track_focus(focus)
-        .flex_none()
+        // It fills the column under the search field.
+        .flex_1()
+        .min_h_0()
         .w(px(WIDTH))
         .gap(px(ROW_GAP))
         .p(px(spacing::S))

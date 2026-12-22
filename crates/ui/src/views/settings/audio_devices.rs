@@ -41,8 +41,8 @@ use crate::tokens::{font_size, line_height, px, spacing};
 /// How often the report is read again while the page is shown.
 pub(super) const DEVICE_POLL: Duration = Duration::from_secs(1);
 
-/// The panel's title.
-const TITLE: &str = "Devices";
+/// The panel's title, which Settings search finds.
+pub(super) const TITLE: &str = "Devices";
 /// Under the title.
 const CAPTION: &str =
     "Each input's device, the buffer it takes and how long its sound takes to reach the monitor.";

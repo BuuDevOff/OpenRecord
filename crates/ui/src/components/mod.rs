@@ -6,6 +6,7 @@
 mod button;
 mod empty_state;
 mod field;
+mod find_mark;
 mod focus_ring;
 mod ghost_button;
 #[cfg(test)]
@@ -29,6 +30,7 @@ mod tooltip;
 pub use button::{button, content_color, icon_only_button, ButtonKind};
 pub use empty_state::empty_state;
 pub use field::{field, FieldMessage};
+pub use find_mark::{mark, marking, FindTarget};
 pub use focus_ring::{focus_ring, RING_ROOM};
 pub use ghost_button::{ghost_button, icon_button, GHOST_HEIGHT, GHOST_LINE_HEIGHT};
 pub use icon::{chevron, icon, IconName};

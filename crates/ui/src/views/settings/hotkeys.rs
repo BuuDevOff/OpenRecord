@@ -28,9 +28,15 @@ const TEXT_KEYS_MAC: &str = "Text fields: Option+arrows move by word; Command+A,
 /// The slider keys, as `components/slider.rs` maps them.
 const SLIDER_KEYS: &str =
     "Sliders: arrows move by 1 %, Page Up and Page Down by 10 %, Home and End to the ends.";
-/// The keys of the Settings tab.
-const SETTINGS_KEYS: &str =
-    "Settings: Up and Down change page in the list; Tab and Shift+Tab move between controls.";
+/// The keys of the Settings tab, as `mod.rs`, `rail.rs` and
+/// `search_bar.rs` map them on Windows and Linux.
+const SETTINGS_KEYS: &str = "Settings: Ctrl+F searches the settings, Up and Down pick a result \
+     and Enter opens it; Up and Down change page in the list; Tab and Shift+Tab move between \
+     controls.";
+/// The same on macOS.
+const SETTINGS_KEYS_MAC: &str = "Settings: Command+F searches the settings, Up and Down pick a \
+     result and Return opens it; Up and Down change page in the list; Tab and Shift+Tab move \
+     between controls.";
 
 /// What the page promises.
 const LATER: [&str; 2] = [
@@ -54,7 +60,11 @@ fn control_keys() -> [&'static str; 4] {
         },
         "Stream keys are never copied or cut.",
         SLIDER_KEYS,
-        SETTINGS_KEYS,
+        if cfg!(target_os = "macos") {
+            SETTINGS_KEYS_MAC
+        } else {
+            SETTINGS_KEYS
+        },
     ]
 }
 

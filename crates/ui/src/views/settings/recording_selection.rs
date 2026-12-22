@@ -41,7 +41,7 @@ pub(in crate::views::settings) const EVERY_TRACK: &str = "recording-every-track"
 pub(in crate::views::settings) const TRACK_SWITCH: &str = "recording-track";
 
 /// The section's title.
-const TITLE: &str = "Canvases and tracks";
+pub(in crate::views::settings) const TITLE: &str = "Canvases and tracks";
 /// What the section is for.
 const HELP: &str = "Choose what Record records. Both records two files from one start, one per \
                     canvas; the canvas's name ends each file's name unless the pattern holds \

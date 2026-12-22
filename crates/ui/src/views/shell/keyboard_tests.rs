@@ -130,10 +130,11 @@ fn the_tab_bar_opens_settings_whose_stops_tab_walks_both_ways() {
     assert_eq!(shell.read_with(&cx, |shell, _| shell.tab), Tab::Settings);
     assert_eq!(focused(&mut cx).as_ref(), Some(&bar));
     // General, the first category, offers the language choice in a test
-    // build, which never looks for updates: the tab bar, the category
-    // rail and the language choice are its stops.
-    assert_eq!(tab_cycle(&mut cx).len(), 3);
-    // Tab to the rail, Down to Appearance.
+    // build, which never looks for updates: the tab bar, the search
+    // field, the category rail and the language choice are its stops.
+    assert_eq!(tab_cycle(&mut cx).len(), 4);
+    // Tab past the search field to the rail, Down to Appearance.
+    press(&mut cx, "tab");
     press(&mut cx, "tab");
     press(&mut cx, "down");
     let stops = tab_cycle(&mut cx);

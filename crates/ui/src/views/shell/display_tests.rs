@@ -451,8 +451,9 @@ fn the_keyboard_opens_settings_and_walks_the_whole_rail_in_the_smallest_window()
     press(&mut cx, "right");
     press(&mut cx, "enter");
     assert_eq!(shell.read_with(&cx, |shell, _| shell.tab), Tab::Settings);
-    // Tab to the rail, then Down through every category: each page is
-    // drawn, and the tab bar stays where it was.
+    // Tab past the search field to the rail, then Down through every
+    // category: each page is drawn, and the tab bar stays where it was.
+    press(&mut cx, "tab");
     press(&mut cx, "tab");
     let rail = focused(&mut cx).expect("the rail has the focus");
     assert_ne!(rail, bar);
@@ -481,7 +482,9 @@ fn the_keyboard_opens_settings_and_walks_the_whole_rail_in_the_smallest_window()
     assert_eq!(category(&shell, &mut cx), SettingsCategory::LAST);
     press(&mut cx, "up");
     assert_eq!(category(&shell, &mut cx), SettingsCategory::LAST.prev());
-    // Shift+Tab goes back to the tab bar; Left then Enter, Production.
+    // Shift+Tab goes back past the search field to the tab bar; Left
+    // then Enter, Production.
+    press(&mut cx, "shift-tab");
     press(&mut cx, "shift-tab");
     assert_eq!(focused(&mut cx), Some(bar));
     press(&mut cx, "left");
@@ -518,12 +521,13 @@ fn the_platform_filter_wraps_inside_the_picker_in_the_smallest_window() {
             Some(SettingsCategory::Destinations),
             &mut cx,
         );
-        // By keyboard: the tab bar, Tab to the rail, Tab to Add
-        // destination, Enter opens the picker on its search; Tab to the
-        // filter.
+        // By keyboard: the tab bar, Tab to the search field, to the rail,
+        // to Add destination, Enter opens the picker on its search; Tab to
+        // the filter.
         let bar = shell.read_with(&cx, |shell, _| shell.tabs_focus.clone());
         cx.update(|window, cx| window.focus(&bar, cx));
         frames(&mut cx, 1);
+        press(&mut cx, "tab");
         press(&mut cx, "tab");
         press(&mut cx, "tab");
         press(&mut cx, "enter");

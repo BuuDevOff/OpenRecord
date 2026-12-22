@@ -801,6 +801,51 @@ keys! {
     PatchNothingToAdd = "audio.patchbay.nothing_to_add",
     PatchPreGain = "audio.patchbay.pre_gain",
     PatchSilent = "audio.patchbay.silent",
+    // Settings search (ADR-0208).
+    /// The search field's placeholder and accessible name.
+    SearchField = "settings.search.field",
+    /// The accessible name of the list of results.
+    SearchResults = "settings.search.results",
+    /// Nothing matches `{query}`.
+    SearchNone = "settings.search.none",
+    /// The keys of the results, under them.
+    SearchKeys = "settings.search.keys",
+    /// Keywords of the Appearance page's Theme section.
+    SearchWordsTheme = "settings.search.words.theme",
+    /// Keywords of the Glass section.
+    SearchWordsGlass = "settings.search.words.glass",
+    /// Keywords of the Display section.
+    SearchWordsDisplay = "settings.search.words.display",
+    /// Keywords of Window opacity.
+    SearchWordsOpacity = "settings.search.words.opacity",
+    /// Keywords of Background blur.
+    SearchWordsBlur = "settings.search.words.blur",
+    /// Keywords of Blur material.
+    SearchWordsMaterial = "settings.search.words.material",
+    /// Keywords of Ambient light.
+    SearchWordsLight = "settings.search.words.light",
+    /// Keywords of Glow.
+    SearchWordsGlow = "settings.search.words.glow",
+    /// Keywords of Opaque mode.
+    SearchWordsOpaque = "settings.search.words.opaque",
+    /// Keywords of Opaque canvases.
+    SearchWordsOpaqueCanvases = "settings.search.words.opaque_canvases",
+    /// Keywords of Pointer light.
+    SearchWordsPointer = "settings.search.words.pointer",
+    /// Keywords of Interface scale.
+    SearchWordsScale = "settings.search.words.scale",
+    /// Keywords of Motion.
+    SearchWordsMotion = "settings.search.words.motion",
+    /// Keywords of Preview quality.
+    SearchWordsPreviewQuality = "settings.search.words.preview_quality",
+    /// Keywords of Layout.
+    SearchWordsLayout = "settings.search.words.layout",
+    /// Keywords of the Recording page's Canvases and tracks section.
+    SearchWordsSelection = "settings.search.words.selection",
+    /// Keywords of the Audio page's Devices section.
+    SearchWordsDevices = "settings.search.words.devices",
+    /// Keywords of the Advanced page's System section.
+    SearchWordsSystem = "settings.search.words.system",
     // The recovery notice and report (ADR-0207).
     RecoveryRefused = "recovery.refused",
     RecoveryScanFailed = "recovery.scan_failed",

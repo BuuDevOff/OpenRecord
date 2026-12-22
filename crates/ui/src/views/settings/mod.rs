@@ -6,9 +6,11 @@
 //! the appearance and the services from GPUI globals, and edits the
 //! appearance through the shell, which owns it.
 //!
-//! A rail of [`SettingsCategory`] entries runs down the left; the page of
-//! the selected category fills the rest and scrolls on its own. Other
-//! views open a category with [`SettingsView::select`].
+//! A search field and a rail of [`SettingsCategory`] entries run down the
+//! left; the page of the selected category fills the rest and scrolls on
+//! its own. While something is typed in the field, its results take the
+//! rail's place (`search_bar.rs`). Other views open a category with
+//! [`SettingsView::select`].
 //! [`SettingsView::leave`] closes an open form and wipes the key typed
 //! into it; the shell calls it when it hides the tab. Tab and Shift+Tab
 //! move between the controls of the tab once focus is inside it.
@@ -31,6 +33,10 @@ mod rail;
 mod recording;
 mod recording_names;
 mod recording_space;
+mod search;
+mod search_bar;
+#[cfg(test)]
+mod search_tests;
 mod service_notice;
 mod status_pages;
 mod system_report;
@@ -58,7 +64,7 @@ use self::destinations::DestinationsPage;
 use self::page::FocusPool;
 use self::recording::RecordingPage;
 use super::{RoutingModesView, Shell};
-use crate::components::{motion, OnChange, RING_ROOM};
+use crate::components::{marking, motion, OnChange, RING_ROOM};
 use crate::theme::Appearance;
 use crate::tokens::{px, spacing};
 
@@ -101,6 +107,8 @@ pub struct SettingsView {
     /// The Audio page: the devices of the inputs and the monitor
     /// (TASK.md 6.10b).
     audio_devices: audio_devices::DeviceSection,
+    /// The search field, its results and the mark it leaves (ADR-0208).
+    search: search_bar::SearchState,
     /// Focus handles of the page controls.
     focus: FocusPool,
     /// Where to move keyboard focus once the frame is drawn: state changes
@@ -138,6 +146,7 @@ impl SettingsView {
             audio_edits: audio_settings::AudioEdits::default(),
             routing_modes: None,
             audio_devices: audio_devices::DeviceSection::default(),
+            search: search_bar::SearchState::new(cx),
             focus: FocusPool::default(),
             pending_focus: None,
             visible_focus: None,
@@ -163,6 +172,8 @@ impl SettingsView {
         if self.category == category {
             return;
         }
+        // The mark of a search result stays on its page.
+        self.search.forget();
         if category != SettingsCategory::Destinations {
             self.destinations.close(cx);
         }
@@ -196,6 +207,7 @@ impl SettingsView {
         self.destinations.close(cx);
         self.camera.leave();
         self.hotkeys.leave();
+        self.search.forget();
         // The device poll starts again when the page is next drawn.
         self.audio_devices.stop();
         cx.notify();
@@ -215,13 +227,18 @@ impl Render for SettingsView {
             .then(|| window.focused(cx))
             .flatten();
         let palette = cx.global::<Appearance>().settings.palette();
+        let language = crate::locale::language(cx);
         let this = cx.entity().downgrade();
         let on_select: OnChange<SettingsCategory> = Rc::new(move |category, _window, cx| {
             // The view only goes away with its window; nothing to do then.
             let _ = this.update(cx, |view, cx| view.select(category, cx));
         });
+        let target = self.find_target(&palette, language);
         let notice = service_notice::current(self.category, cx).map(SharedString::from);
-        let page = page::with_notice(notice, || self.render_page(&palette, cx));
+        let (page, marked) = marking(target, || {
+            page::with_notice(notice, || self.render_page(&palette, cx))
+        });
+        self.reveal_mark(marked, window, cx);
         // The scroller clips, so it reaches out by the room a focus ring
         // takes and pads its content back into place: a control at its
         // edge keeps a whole ring. Its height comes from stretching.
@@ -231,14 +248,20 @@ impl Render for SettingsView {
             .min_w_0()
             .m(px(-RING_ROOM))
             .p(px(RING_ROOM))
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .track_scroll(&self.search.scroll);
         #[cfg(debug_assertions)]
         let scroller = scroller.children(debug_start::banner(&self.debug, &palette));
         div()
             .size_full()
             .flex()
             .gap(px(spacing::L))
-            .on_key_down(|event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if search_bar::is_find_key(event) {
+                    cx.stop_propagation();
+                    window.focus(&view.search_focus(cx), cx);
+                    return;
+                }
                 let keystroke = &event.keystroke;
                 let modifiers = keystroke.modifiers;
                 if keystroke.key != "tab"
@@ -254,15 +277,8 @@ impl Render for SettingsView {
                 } else {
                     window.focus_next(cx);
                 }
-            })
-            .child(rail::rail(
-                self.category,
-                &self.rail_focus,
-                self.visible_focus.as_ref() == Some(&self.rail_focus),
-                &palette,
-                &on_select,
-                crate::locale::language(cx),
-            ))
+            }))
+            .child(self.left_column(&palette, &on_select, language, cx))
             .child(scroller.child(motion::enter(
                 div().w_full().child(page),
                 ("settings-page", self.category.index()),
@@ -295,5 +311,40 @@ impl SettingsView {
             | SettingsCategory::Advanced
             | SettingsCategory::Privacy) => self.render_info_page(category, palette, cx),
         }
+    }
+
+    /// The search field over the category rail, or over the results of
+    /// what is typed in it.
+    fn left_column(
+        &mut self,
+        palette: &crate::theme::Palette,
+        on_select: &OnChange<SettingsCategory>,
+        language: crate::locale::Language,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Div {
+        let query = self.search_query(cx);
+        let field = self.search_field(language, cx);
+        let below = if query.is_empty() {
+            rail::rail(
+                self.category,
+                &self.rail_focus,
+                self.visible_focus.as_ref() == Some(&self.rail_focus),
+                palette,
+                on_select,
+                language,
+            )
+            .into_any_element()
+        } else {
+            self.search_results(&query, language, palette, cx)
+                .into_any_element()
+        };
+        div()
+            .flex_none()
+            .w(px(rail::WIDTH))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::S))
+            .child(field)
+            .child(below)
     }
 }
