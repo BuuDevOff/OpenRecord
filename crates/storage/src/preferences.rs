@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 20:
+//! Format, version 21:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 20,
+//!   "version": 21,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -110,9 +110,16 @@
 //!   },
 //!   "delay_folder": "E:\\Delay",
 //!   "language": "fr",
-//!   "recovery": { "scan_at_start": false }
+//!   "recovery": { "scan_at_start": false },
+//!   "background_hotkeys": ["production::ToggleRecord"]
 //! }
 //! ```
+//!
+//! `background_hotkeys` lists the shortcuts the user lets work while Open
+//! Record is in the background (ADR-0248), by the identifier of their
+//! action, in order; it is `[]` while none is. More than 64, or an
+//! identifier that is not valid (`is_valid_hotkey_action`), make the file
+//! corrupt. Version 20 is the same without it, which then reads as `[]`.
 //!
 //! `language` is the language chosen for the interface (ADR-0249), a
 //! primary BCP 47 language subtag of 2 to 8 lowercase letters; it is
@@ -187,7 +194,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 20. Every field is read
+//! versions are read and rewritten as version 21. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -233,9 +240,9 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{
     is_valid_auto_remux, is_valid_language_tag, is_valid_recordings_folder,
     AdaptivePolicyPreferences, AppearancePreferences, AppearanceTheme, AudioRoutingMode,
-    BackdropMaterial, DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting,
-    HotkeyOverrides, MotionChoice, PreferencesStore, PreviewDetail, RecoveryPreferences,
-    ReplayPreferences, UserDelayPreset, WindowPlacement,
+    BackdropMaterial, BackgroundHotkeys, DelayPreferences, DiskSpaceLimits, DisplaySettings,
+    FileSplitting, HotkeyOverrides, MotionChoice, PreferencesStore, PreviewDetail,
+    RecoveryPreferences, ReplayPreferences, UserDelayPreset, WindowPlacement,
 };
 use openrecord_application::ports::recorder::{
     RecordedCanvases, RecordedTracks, RecordingContainer, RecordingSelection,
@@ -258,7 +265,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 20;
+const VERSION: u64 = 21;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -343,6 +350,7 @@ struct Saved {
     delay_folder: Option<PathBuf>,
     language: Option<String>,
     recovery: Option<RecoveryPreferences>,
+    background_hotkeys: BackgroundHotkeys,
 }
 
 impl Default for Saved {
@@ -369,6 +377,7 @@ impl Default for Saved {
             delay_folder: None,
             language: None,
             recovery: None,
+            background_hotkeys: BackgroundHotkeys::new(),
         }
     }
 }
@@ -829,6 +838,24 @@ impl PreferencesStore for JsonPreferencesStore {
         };
         self.write(&mut current, next)
     }
+
+    fn background_hotkeys(&self) -> Result<BackgroundHotkeys, ApplicationError> {
+        Ok(self.lock().background_hotkeys.clone())
+    }
+
+    fn save_background_hotkeys(&self, hotkeys: &BackgroundHotkeys) -> Result<(), ApplicationError> {
+        if !hotkeys.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "these background shortcuts are not valid".to_owned(),
+            ));
+        }
+        let mut current = self.lock();
+        let next = Saved {
+            background_hotkeys: hotkeys.clone(),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
 }
 
 /// Why a file could not be read.
@@ -858,8 +885,8 @@ struct Envelope {
 /// `file_splitting`, versions 1 to 14 no `recording_selection`,
 /// versions 1 to 15 no `window`, versions 1 to 16 no
 /// `adaptive_policy`, versions 1 to 17 no `instant_delay`, versions 1
-/// to 18 no `delay_folder` and versions 1 to 19 no `language` or
-/// `recovery`.
+/// to 18 no `delay_folder`, versions 1 to 19 no `language` or
+/// `recovery` and versions 1 to 20 no `background_hotkeys`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -926,6 +953,9 @@ struct File {
     /// Missing before version 20: a scan at start.
     #[serde(default)]
     recovery: Option<StoredRecovery>,
+    /// Missing before version 21: none.
+    #[serde(default)]
+    background_hotkeys: Vec<String>,
 }
 
 /// What the startup recovery is told (ADR-0249).
@@ -1177,9 +1207,8 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         delay: file.instant_delay.as_ref().map(decode_delay).transpose()?,
         delay_folder,
         language,
-        recovery: file.recovery.map(|recovery| RecoveryPreferences {
-            scan_at_start: recovery.scan_at_start,
-        }),
+        recovery: file.recovery.as_ref().map(decode_recovery),
+        background_hotkeys: decode_background_hotkeys(&file.background_hotkeys)?,
         window: file.window.map(decode_window).transpose()?,
         recording_selection: file.selection.as_ref().map(decode_selection).transpose()?,
         file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
@@ -1345,6 +1374,25 @@ fn decode_selection(stored: &StoredSelection) -> Result<RecordingSelection, Deco
 
 /// The shortcuts the user changed (ADR-0160): a valid set, or the file
 /// is corrupt.
+/// What the startup recovery is told, as stored.
+fn decode_recovery(stored: &StoredRecovery) -> RecoveryPreferences {
+    RecoveryPreferences {
+        scan_at_start: stored.scan_at_start,
+    }
+}
+
+/// The stored background shortcuts: valid identifiers, at most 64, or the
+/// file is corrupt.
+fn decode_background_hotkeys(stored: &[String]) -> Result<BackgroundHotkeys, DecodeError> {
+    let mut hotkeys = BackgroundHotkeys::new();
+    for action in stored {
+        if !hotkeys.insert(action) {
+            return Err(DecodeError::Corrupt);
+        }
+    }
+    Ok(hotkeys)
+}
+
 fn decode_hotkeys(stored: &BTreeMap<String, String>) -> Result<HotkeyOverrides, DecodeError> {
     let mut hotkeys = HotkeyOverrides::new();
     for (action, keys) in stored {
@@ -1590,6 +1638,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
         recovery: saved.recovery.map(|recovery| StoredRecovery {
             scan_at_start: recovery.scan_at_start,
         }),
+        background_hotkeys: saved.background_hotkeys.iter().map(str::to_owned).collect(),
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -1645,7 +1694,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 20";
+    const CURRENT_VERSION: &str = "\"version\": 21";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
@@ -3278,6 +3327,65 @@ mod tests {
             open(&path).interface_language().unwrap().as_deref(),
             Some("de")
         );
+    }
+
+    #[test]
+    fn a_version_20_file_reads_with_no_background_shortcut_and_keeps_them_once_on() {
+        let dir = TempDir::new("prefs-v20");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":20,"check_for_updates":false,"language":"fr"}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert!(store.background_hotkeys().unwrap().is_empty());
+        let mut on = BackgroundHotkeys::new();
+        assert!(on.insert("production::ToggleRecord"));
+        assert!(on.insert("production::StudioTransition"));
+        store.save_background_hotkeys(&on).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.background_hotkeys().unwrap(), on);
+        assert!(!store.checks_for_updates().unwrap());
+        assert_eq!(store.interface_language().unwrap().as_deref(), Some("fr"));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(CURRENT_VERSION), "{text}");
+        assert!(text.contains("\"production::ToggleRecord\""), "{text}");
+        store
+            .save_background_hotkeys(&BackgroundHotkeys::new())
+            .unwrap();
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains("\"background_hotkeys\": []"));
+    }
+
+    #[test]
+    fn background_shortcuts_that_are_not_valid_make_the_file_corrupt() {
+        let too_many: Vec<String> = (0..65)
+            .map(|n| format!("\"production::Action{n}\""))
+            .collect();
+        for (n, list) in [
+            "[\"production ToggleRecord\"]".to_owned(),
+            "[\"\"]".to_owned(),
+            "[7]".to_owned(),
+            "\"production::ToggleRecord\"".to_owned(),
+            format!("[{}]", too_many.join(",")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let dir = TempDir::new(&format!("prefs-bad-background-{n}"));
+            let path = dir.path().join(PREFERENCES_FILE);
+            let bytes = format!(
+                r#"{{"format":"openrecord.preferences","version":21,"background_hotkeys":{list}}}"#
+            );
+            fs::write(&path, &bytes).unwrap();
+            let opened = JsonPreferencesStore::open(&path).unwrap();
+            let aside = opened.set_aside.expect("set aside");
+            assert_eq!(fs::read(&aside).unwrap(), bytes.as_bytes(), "{list}");
+            assert!(opened.store.background_hotkeys().unwrap().is_empty());
+        }
     }
 
     #[test]
