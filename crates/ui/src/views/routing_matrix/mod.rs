@@ -1,5 +1,7 @@
 //! The routing matrix (TASK.md 6.1a, ADR-0021): audio sources as rows,
 //! output tracks as columns, one crosspoint where they meet.
+//! The Audio page of Settings shows it, under the recorded tracks and
+//! the stream mix.
 //!
 //! A crosspoint is on when a direct connection joins the source to the
 //! track; it shows that connection's gain, and, when it is off, whether

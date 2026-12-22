@@ -38,7 +38,9 @@ mod virtual_camera;
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, Context, FocusHandle, KeyDownEvent, Render, WeakEntity, Window};
+use gpui::{
+    div, prelude::*, Context, Entity, FocusHandle, KeyDownEvent, Render, WeakEntity, Window,
+};
 use openrecord_domain::platform::{PlatformInfo, PLATFORMS};
 
 pub use category::SettingsCategory;
@@ -46,7 +48,7 @@ pub use category::SettingsCategory;
 use self::destinations::DestinationsPage;
 use self::page::FocusPool;
 use self::recording::RecordingPage;
-use super::Shell;
+use super::{RoutingMatrixView, Shell};
 use crate::components::{motion, OnChange, RING_ROOM};
 use crate::theme::Appearance;
 use crate::tokens::{px, spacing};
@@ -78,6 +80,9 @@ pub struct SettingsView {
     /// The Audio page: the edit being applied and why the last one was
     /// not.
     audio_edits: audio_settings::AudioEdits,
+    /// The Audio page: the routing matrix, made when the page is first
+    /// drawn.
+    routing_matrix: Option<Entity<RoutingMatrixView>>,
     /// Focus handles of the page controls.
     focus: FocusPool,
     /// Where to move keyboard focus once the frame is drawn: state changes
@@ -110,6 +115,7 @@ impl SettingsView {
             camera: virtual_camera::CameraPage::default(),
             audio_summary: status_pages::AudioSummary::default(),
             audio_edits: audio_settings::AudioEdits::default(),
+            routing_matrix: None,
             focus: FocusPool::default(),
             pending_focus: None,
             visible_focus: None,
@@ -143,6 +149,10 @@ impl SettingsView {
         }
         if category == SettingsCategory::Audio {
             self.read_audio_routing(cx);
+            // The mixer may have changed the routing since.
+            if let Some(matrix) = &self.routing_matrix {
+                matrix.update(cx, RoutingMatrixView::reload);
+            }
         }
         // The camera page reads its state again each time it is shown.
         if self.category == SettingsCategory::VirtualCamera {

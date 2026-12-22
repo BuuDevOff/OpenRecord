@@ -35,6 +35,7 @@ use crate::components::{
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, line_height, px, radius, spacing};
+use crate::views::RoutingMatrixView;
 
 /// Said instead of the controls while a recording or a stream runs.
 pub(super) const OUTPUTS_RUN: &str = "These settings cannot change while a recording or a \
@@ -50,6 +51,10 @@ pub(super) const STREAM_CAPTION: &str = "What streams carry, unless a channel ha
 /// Under the Default track title.
 pub(super) const DEFAULT_CAPTION: &str = "The track a player selects first when it opens a \
                                           recording.";
+/// Under the Routing matrix title.
+pub(super) const MATRIX_CAPTION: &str = "Which sources feed which tracks directly, and at what \
+                                         gain. A ring marks a source that reaches a track \
+                                         through a bus. Changes apply at once.";
 /// When the routing names no stream mix.
 pub(super) const NO_STREAM_MIX: &str = "No mix is chosen for streams.";
 
@@ -431,7 +436,8 @@ impl SettingsView {
             });
             page = page
                 .child(self.tracks_panel(document, locked, palette, cx))
-                .child(self.stream_panel(document, locked, palette, cx));
+                .child(self.stream_panel(document, locked, palette, cx))
+                .child(self.routing_matrix_panel(palette, cx));
             if locked {
                 page = page.child(note(OUTPUTS_RUN, palette));
             }
@@ -674,6 +680,18 @@ impl SettingsView {
             );
         }
         panel.child(buttons)
+    }
+
+    /// The Routing matrix panel (TASK.md 6.1a): sources by tracks.
+    fn routing_matrix_panel(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let matrix = self
+            .routing_matrix
+            .get_or_insert_with(|| cx.new(RoutingMatrixView::new))
+            .clone();
+        glass_panel(palette)
+            .child(section_header("Routing matrix", None, palette))
+            .child(note(MATRIX_CAPTION, palette))
+            .child(matrix)
     }
 }
 

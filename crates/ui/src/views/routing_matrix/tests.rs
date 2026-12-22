@@ -19,6 +19,8 @@ use super::grid::{self, Cell, CELL_HEIGHT, CELL_WIDTH};
 use super::RoutingMatrixView;
 use crate::services::{AudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::settings::SettingsCategory;
+use crate::views::SettingsView;
 
 /// One display frame at 60 Hz.
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -464,4 +466,63 @@ fn without_a_routing_the_matrix_says_why() {
     let mut cx = VisualTestContext::from_window(window.into(), &app);
     frames(&mut cx, 2);
     assert!(cx.debug_bounds("matrix-grid").is_none());
+}
+
+#[test]
+fn the_audio_settings_page_shows_the_matrix_and_its_clicks_reach_the_routing() {
+    let document = sized(4, 8);
+    let repository = Arc::new(InMemoryAudioRoutingRepository::with(AudioRoutingState {
+        document,
+        presets: Vec::new(),
+        effect_presets: Vec::new(),
+    }));
+    let routing = Arc::new(
+        AudioRoutingService::open(repository, Arc::new(UnavailablePresetCodec))
+            .expect("the routing opens"),
+    );
+    let mut app = TestAppContext::single();
+    app.set_global(services(Some(Arc::clone(&routing))));
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(1280.0), px(800.0)), |_, cx| {
+        let mut view = SettingsView::new(gpui::WeakEntity::new_invalid(), cx);
+        view.select(SettingsCategory::Audio, cx);
+        view
+    });
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    frames(&mut cx, 4);
+    let frame = cx
+        .debug_bounds("matrix-grid")
+        .expect("the matrix is on the page");
+    let page = Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(800.0)));
+    assert!(
+        frame.left() >= page.left() && frame.right() <= page.right(),
+        "{frame:?}"
+    );
+    let cell = cx
+        .debug_bounds("matrix-cell-3-7")
+        .expect("the last crosspoint is drawn");
+    let source = NodeRef::Input(routing.document().inputs[3].id);
+    let track = NodeRef::Track(routing.document().tracks[7].id);
+    // Scroll the page to the crosspoint if it is below the window.
+    if cell.bottom() > page.bottom() {
+        cx.simulate_event(ScrollEvent {
+            position: point(px(640.0), px(400.0)),
+            delta: ScrollDelta::Pixels(point(px(0.0), -(cell.bottom() - page.bottom() + px(40.0)))),
+            modifiers: Modifiers::none(),
+            ..ScrollEvent::default()
+        });
+        frames(&mut cx, 2);
+    }
+    let cell = cx.debug_bounds("matrix-cell-3-7").expect("the crosspoint");
+    assert!(cell.bottom() <= page.bottom(), "{cell:?}");
+    cx.simulate_click(cell.center(), Modifiers::none());
+    frames(&mut cx, 2);
+    let connected = routing
+        .document()
+        .connections
+        .iter()
+        .any(|c| c.from == source && c.to == track);
+    assert!(connected, "the click connected the source to the track");
 }
