@@ -100,6 +100,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
+mod instant_delay;
 mod media;
 mod notices;
 mod plugins;
@@ -298,7 +299,7 @@ fn main() {
     services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
     // The Go Live control (ADR-0072): the enabled destinations of the
     // destination service, over the program pipeline.
-    let live = go_live(&mut services, program.outputs, &audio);
+    let live = go_live(&mut services, program.outputs, &audio, &media_clock);
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio);
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
@@ -460,7 +461,11 @@ fn go_live(
     services: &mut UiServices,
     outputs: Arc<ProgramOutputs>,
     audio: &Arc<sound::AppAudio>,
+    clock: &Arc<dyn MediaClock>,
 ) -> Arc<LiveService> {
+    // Instant Delay on the capture's clock, dormant until a stream
+    // starts with a delay set (ADR-0258).
+    let delay = instant_delay::compose(services, &outputs, Arc::clone(clock));
     let streaming = Arc::new(StreamingService::new(
         Arc::new(RtmpTransport::new(RtmpConfig::default())),
         StreamingConfig::default(),
@@ -480,7 +485,8 @@ fn go_live(
             streaming,
             Arc::clone(&services.destination_service),
         )
-        .with_upload(upload),
+        .with_upload(upload)
+        .with_delay(delay),
     );
     services.live = Arc::clone(&live) as _;
     live
