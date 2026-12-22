@@ -98,6 +98,8 @@ pub enum VideoSourceKind {
     CaptureCard,
     /// Synthetic source for testing.
     SyntheticTest,
+    /// A canvas the scene compositor draws (ADR-0061 section 14).
+    Canvas,
 }
 
 /// Descriptor of a video capture source.

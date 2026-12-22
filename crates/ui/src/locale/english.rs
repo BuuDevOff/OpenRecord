@@ -47,7 +47,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RecordingFactCapture,
-        "Record captures the primary display, video only, on Windows.",
+        "On Windows, Record captures the primary display; with NVENC, the active scene once \
+         it holds a source.",
     ),
     (
         Key::RecordingFactNames,
@@ -56,7 +57,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RecordingFactCanvas,
-        "Record captures no canvas or scene yet, so {canvas} and {scene} stay empty.",
+        "File names do not take the canvas or the scene yet, so {canvas} and {scene} stay \
+         empty.",
     ),
     (
         Key::RecordingFactUnreachable,

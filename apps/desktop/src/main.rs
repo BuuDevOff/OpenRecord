@@ -144,7 +144,12 @@ fn main() {
     // The capture, encoder and audio tracks Go Live streams from, on the
     // engine's clock (ADR-0075). Record runs on them too with NVENC
     // (ADR-0090), on a pipeline of its own with rav1e.
-    let program = recording::program(Arc::clone(&media_clock), Arc::clone(&audio));
+    let program = recording::program(
+        Arc::clone(&media_clock),
+        Arc::clone(&audio),
+        Arc::clone(&services.scenes.service),
+        Arc::new(ImageFileLoader::new()),
+    );
     let recorder = Arc::new(RecorderService::new(
         recovery::track(
             recording::launcher(Arc::clone(&media_clock), Arc::clone(&audio), &program),

@@ -30,7 +30,8 @@ use super::{
 };
 
 /// The permission a source of `kind` needs; `None` for synthetic test
-/// sources, which read nothing of the user's.
+/// sources, which read nothing of the user's, and for a canvas, which is
+/// drawn from sources that were each opened with their own permission.
 #[must_use]
 pub fn permission_for(kind: VideoSourceKind) -> Option<PermissionKind> {
     match kind {
@@ -38,7 +39,7 @@ pub fn permission_for(kind: VideoSourceKind) -> Option<PermissionKind> {
             Some(PermissionKind::ScreenCapture)
         }
         VideoSourceKind::Camera | VideoSourceKind::CaptureCard => Some(PermissionKind::Camera),
-        VideoSourceKind::SyntheticTest => None,
+        VideoSourceKind::SyntheticTest | VideoSourceKind::Canvas => None,
     }
 }
 

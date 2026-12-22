@@ -36,7 +36,7 @@ session's message.
   low" shows under Record, then the recording stops on its own and the
   file plays. ("Free space under the Record control")
 
-## Scenes in Record and Go Live (branch `v1/scene-program`, once merged)
+## Scenes in Record and Go Live (merged without the NVENC hardware run)
 
 - [ ] With no scene, or an empty active scene, Record with NVENC: the
   file shows the primary display, as before.

@@ -17,18 +17,21 @@ use futures::executor::block_on;
 use openrecord_application::ports::capture::{
     VideoCapturePort, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
-use openrecord_application::ports::compositor::FrameConverter;
+use openrecord_application::ports::compositor::{FrameConverter, SceneComposer};
 use openrecord_application::ports::encoding::{EncodingPort, RateControlMode, VideoCodec};
+use openrecord_application::ports::program::StillImageLoader;
 use openrecord_application::ports::recorder::LaunchError;
+use openrecord_application::services::program_canvas::{CanvasConfig, CanvasPorts, ProgramCanvas};
 use openrecord_application::services::program_output::{
     ProgramAudio, ProgramLauncher, ProgramPipeline, ProgramRate,
 };
 use openrecord_application::services::recording::RecordingError;
+use openrecord_application::services::scene::SceneService;
 use openrecord_capture::windows::WindowsCapturePort;
 use openrecord_compositor::{CpuConverter, D3d11Compositor};
 use openrecord_encoding::Rav1eBackend;
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
-use openrecord_media_core::MediaClock;
+use openrecord_media_core::{FrameStorage, MediaClock};
 use openrecord_nvenc::NvencBackend;
 use tracing::{info, warn};
 
@@ -38,6 +41,12 @@ use super::plan::{
     NO_DISPLAY,
 };
 use crate::sound::{AppAudio, NoSound};
+
+/// Under Record when the active scene draws nothing.
+pub const SCENE_EMPTY: &str = "The scene shows nothing: the recording is black.";
+
+/// Under Record when no source of the active scene is drawn.
+pub const SCENE_NOT_DRAWN: &str = "No source of the scene is drawn yet: the recording is black.";
 
 /// Which encoders the launcher may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,7 +153,7 @@ impl VideoSide for WgcVideo {
             assemble(prepared, clock).map_err(|reason| LaunchError::Failed(reason.into()))?;
         Ok(VideoParts {
             plan: plan(prepared.path, session, parts.source),
-            capture: Box::new(parts.capture),
+            capture: parts.capture,
             encoding: parts.encoding,
             converter: parts.converter,
         })
@@ -154,7 +163,7 @@ impl VideoSide for WgcVideo {
 /// The capture, encoder and canvas of `prepared`, stamped on `clock`, and
 /// the display they capture.
 struct Assembly {
-    capture: WindowsCapturePort,
+    capture: Box<dyn VideoCapturePort>,
     encoding: Box<dyn EncodingPort>,
     converter: Box<dyn FrameConverter>,
     source: VideoCaptureSourceDescriptor,
@@ -196,11 +205,67 @@ fn assemble(prepared: &Prepared, clock: &Arc<dyn MediaClock>) -> Result<Assembly
         })
         .ok_or(NO_DISPLAY)?;
     Ok(Assembly {
-        capture,
+        capture: Box::new(capture),
         encoding,
         converter,
         source,
     })
+}
+
+/// The scene the program composes, and what it draws images with.
+#[derive(Clone)]
+pub struct SceneSource {
+    /// The scenes; the active one is composed.
+    pub scenes: Arc<SceneService>,
+    /// Still images of the scene.
+    pub images: Arc<dyn StillImageLoader>,
+}
+
+/// The program canvas on the NVENC device of `prepared`: the active scene
+/// composed there with its sources captured on the same device, handed
+/// to NVENC with no readback (ADR-0061 section 14, step 3).
+fn assemble_scene(
+    prepared: &Prepared,
+    device: &Arc<D3d11Device>,
+    clock: &Arc<dyn MediaClock>,
+    scene: &SceneSource,
+) -> (Assembly, Arc<ProgramCanvas>) {
+    let canvas_format = prepared.path.canvas();
+    let composer_device = Arc::clone(device);
+    let canvas = Arc::new(ProgramCanvas::new(
+        Arc::clone(&scene.scenes),
+        CanvasPorts {
+            capture: Some(Arc::new(WindowsCapturePort::with_gpu(
+                Arc::clone(clock),
+                Arc::clone(device),
+            ))),
+            capture_unavailable: CAPTURE_UNSUPPORTED.to_owned(),
+            images: Arc::clone(&scene.images),
+            composer: Arc::new(move |format| {
+                D3d11Compositor::new(Arc::clone(&composer_device), format)
+                    .map(|composer| Box::new(composer) as Box<dyn SceneComposer>)
+                    .map_err(|error| {
+                        warn!(%error, "the program canvas could not be prepared");
+                        NO_CANVAS.to_owned()
+                    })
+            }),
+        },
+        CanvasConfig {
+            canvas: canvas_format,
+            background: [0, 0, 0],
+        },
+        Arc::clone(clock),
+    ));
+    let converter = canvas.pass_through(FrameStorage::Gpu {
+        backend: openrecord_gpu::d3d11::BACKEND,
+    });
+    let assembly = Assembly {
+        capture: Box::new(ProgramCanvas::clone(&canvas)),
+        encoding: Box::new(NvencBackend::new(Arc::clone(device))),
+        converter: Box::new(converter),
+        source: canvas.descriptor(),
+    };
+    (assembly, canvas)
 }
 
 /// The Windows [`ProgramLauncher`] Go Live streams from: the primary
@@ -213,6 +278,10 @@ pub struct WindowsProgram {
     prepared: OnceLock<Result<Prepared, String>>,
     /// Why the running pipeline has no sound, for a recording on it.
     no_sound: Mutex<Option<NoSound>>,
+    /// The scene composed with NVENC; the primary display without it.
+    scene: Option<SceneSource>,
+    /// The canvas of the pipeline last started, for the note under Record.
+    canvas: Mutex<Option<Arc<ProgramCanvas>>>,
 }
 
 impl std::fmt::Debug for WindowsProgram {
@@ -240,6 +309,53 @@ impl WindowsProgram {
             clock,
             prepared: OnceLock::new(),
             no_sound: Mutex::new(None),
+            scene: None,
+            canvas: Mutex::new(None),
+        }
+    }
+
+    /// Compose the active scene of `scene` with NVENC instead of capturing
+    /// the primary display (ADR-0061 section 14), once there is an active
+    /// scene with at least one item: a new installation, which has no
+    /// scene, keeps recording the display. rav1e keeps the display.
+    #[must_use]
+    pub fn with_scene(mut self, scene: SceneSource) -> Self {
+        self.scene = Some(scene);
+        self
+    }
+
+    /// The scene to compose when the program starts now: with NVENC, and
+    /// an active scene that holds an item.
+    fn scene_in_use(&self, prepared: &Prepared) -> Option<&SceneSource> {
+        prepared.device.as_ref()?;
+        let scene = self.scene.as_ref()?;
+        let active = scene.scenes.active()?;
+        let collection = scene.scenes.snapshot();
+        let holds_items = collection
+            .scene(active)
+            .is_some_and(|scene| !scene.items.is_empty());
+        holds_items.then_some(scene)
+    }
+
+    /// What Record should say of the picture: that the scene shows
+    /// nothing, or which of its sources are not drawn; `None` when every
+    /// source is drawn or the program captures the display.
+    #[must_use]
+    pub fn canvas_note(&self) -> Option<String> {
+        let canvas = self
+            .canvas
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()?;
+        let shown = canvas.shown();
+        match (shown.layers, shown.not_drawn.len()) {
+            // Sources still opening are not a black picture yet.
+            (0, 0) if shown.waiting > 0 => None,
+            (0, 0) => Some(SCENE_EMPTY.to_owned()),
+            (0, _) => Some(SCENE_NOT_DRAWN.to_owned()),
+            (_, 0) => None,
+            (_, 1) => Some("1 source of the scene is not drawn.".to_owned()),
+            (_, count) => Some(format!("{count} sources of the scene are not drawn.")),
         }
     }
 
@@ -270,13 +386,22 @@ impl WindowsProgram {
         rate: ProgramRate,
         audio: Option<ProgramAudio>,
     ) -> Result<ProgramPipeline, String> {
-        let parts = assemble(prepared, &self.clock).map_err(str::to_owned)?;
+        let in_use = self.scene_in_use(prepared);
+        *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let parts = match (&prepared.device, in_use) {
+            (Some(device), Some(scene)) => {
+                let (parts, canvas) = assemble_scene(prepared, device, &self.clock, scene);
+                *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = Some(canvas);
+                parts
+            }
+            _ => assemble(prepared, &self.clock).map_err(str::to_owned)?,
+        };
         let sound = audio.is_some();
         block_on(ProgramPipeline::start_with_audio(
             program_plan(prepared.path, rate, parts.source),
             audio,
             Arc::clone(&self.clock),
-            &parts.capture,
+            parts.capture.as_ref(),
             parts.encoding.as_ref(),
             parts.converter,
         ))
@@ -295,7 +420,13 @@ impl ProgramLauncher for WindowsProgram {
     fn setup(&self) -> Result<String, String> {
         self.prepared()
             .as_ref()
-            .map(|prepared| prepared.path.setup().to_owned())
+            .map(|prepared| {
+                if self.scene_in_use(prepared).is_some() {
+                    prepared.path.scene_setup().to_owned()
+                } else {
+                    prepared.path.setup().to_owned()
+                }
+            })
             .map_err(Clone::clone)
     }
 

@@ -51,7 +51,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RecordingFactCapture,
-        "L’enregistrement capture l’écran principal, en vidéo seule, sous Windows.",
+        "Sous Windows, l’enregistrement capture l’écran principal\u{a0}; avec NVENC, la scène \
+         active dès qu’elle contient une source.",
     ),
     (
         Key::RecordingFactNames,
@@ -60,8 +61,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RecordingFactCanvas,
-        "L’enregistrement ne capture encore ni canevas ni scène\u{a0}: {canvas} et {scene} \
-         restent donc vides.",
+        "Les noms de fichiers ne reprennent pas encore le canevas ni la scène\u{a0}: {canvas} \
+         et {scene} restent donc vides.",
     ),
     (
         Key::RecordingFactUnreachable,
