@@ -32,13 +32,23 @@ fn the_layout_counts_the_video_in_its_stored_time_base_and_the_audio_in_its_time
 }
 
 #[test]
-fn a_stream_whose_audio_is_not_aac_or_has_no_video_first_cannot_be_timed() {
+fn a_stream_with_pcm_or_no_video_first_cannot_be_timed_and_one_with_opus_can() {
     let program = program();
     let mut tracks = Format::DEFAULT.tracks();
-    if let TrackConfig::Audio(audio) = &mut tracks[1] {
-        audio.codec = AudioCodec::Opus;
-    }
-    assert!(timeline_layout(program.epoch, 30, &tracks).is_none());
+    let mut with = |codec, frame_samples| {
+        if let TrackConfig::Audio(audio) = &mut tracks[1] {
+            audio.codec = codec;
+            audio.frame_samples = frame_samples;
+        }
+        timeline_layout(program.epoch, 30, &tracks)
+    };
+    assert!(with(AudioCodec::Flac, 4_096).is_none());
+    // WebRTC destinations take Opus, in frames of 20 ms.
+    let opus = with(AudioCodec::Opus, 960).expect("timed");
+    assert_eq!(
+        opus.audio,
+        [TrackTiming::new(48_000, 960, 48_000).expect("20 ms")]
+    );
     let mut reversed = Format::DEFAULT.tracks();
     reversed.reverse();
     assert!(timeline_layout(program.epoch, 30, &reversed).is_none());

@@ -62,7 +62,7 @@ use crate::ports::capture::{
 };
 use crate::ports::compositor::FrameConverter;
 use crate::ports::encoding::{
-    BackendId, EncodedPacket, EncoderError, EncodingPort, RateControlMode, VideoCodec,
+    AudioCodec, BackendId, EncodedPacket, EncoderError, EncodingPort, RateControlMode, VideoCodec,
     VideoEncoder, VideoEncoderConfig,
 };
 use crate::ports::muxing::{
@@ -72,6 +72,7 @@ use crate::ports::muxing::{
 use crate::ports::recorder::RecordedTracks;
 use crate::ports::streaming::{AudioTrackInfo, NalFraming, StreamLayout, VideoTrackInfo};
 use crate::services::audio_lead::{before, AudioLead};
+use crate::services::audio_plan::opus_outputs::OPUS_FRAME_SAMPLES;
 use crate::services::audio_plan::outputs::StreamAudio;
 use crate::services::canvas_loop::{
     CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMeter, PacingMode,
@@ -1335,8 +1336,12 @@ impl ProgramPipeline {
                     timescale: info.sample_rate,
                     codec_config: Some(info.decoder_config.clone()),
                     priming_samples: 0,
-                    // A streamed track is AAC (ADR-0136).
-                    frame_samples: 1024,
+                    // A streamed track is AAC (ADR-0136), or Opus for the
+                    // destinations that take nothing else.
+                    frame_samples: match info.codec {
+                        AudioCodec::Opus => OPUS_FRAME_SAMPLES,
+                        _ => 1024,
+                    },
                     name: String::new(),
                     language: *b"und",
                     default: false,

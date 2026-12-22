@@ -22,7 +22,8 @@
 //! - **The slate**, when one was prepared for this stream
 //!   ([`StreamLane::with_slate`]), looped at the clock's pace.
 //!
-//! Tracks a lane cannot carry (no video first, audio other than AAC) and a
+//! Tracks a lane cannot carry (no video first, audio other than AAC and
+//! Opus) and a
 //! slate that does not fit stop the lane: it sends nothing more
 //! ([`StreamLane::is_broken`]), never something else.
 
@@ -59,8 +60,9 @@ use openrecord_domain::stream::delay::StreamDelay;
 /// The timing of `configs`, the tracks the store keeps for `epoch`: the
 /// video first, counted in `video_hz` (the time base of its stored
 /// packets, as a stored keyframe carries it), then the audio tracks,
-/// counted in their timescale. `None` when a track is not one a delayed
-/// lane can time (no video first, audio other than AAC).
+/// counted in their timescale, each frame as long as the track says. `None`
+/// when a track is not one a delayed lane can time (no video first, audio
+/// other than AAC and Opus).
 #[must_use]
 pub fn timeline_layout(
     epoch: Epoch,
@@ -74,8 +76,10 @@ pub fn timeline_layout(
     let audio = audio
         .iter()
         .map(|track| match track {
-            TrackConfig::Audio(audio) if audio.codec == AudioCodec::Aac => {
-                TrackTiming::aac(audio.timescale, audio.sample_rate).ok()
+            TrackConfig::Audio(audio)
+                if matches!(audio.codec, AudioCodec::Aac | AudioCodec::Opus) =>
+            {
+                TrackTiming::new(audio.timescale, audio.frame_samples, audio.sample_rate).ok()
             }
             _ => None,
         })
