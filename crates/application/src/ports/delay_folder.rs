@@ -2,7 +2,7 @@
 //! ADR-0242): what the Instant Delay page of Settings shows and changes,
 //! and where the composition root activates the ring.
 //!
-//! The `DelayFolderService` of `services::delay_folder` owns the rule
+//! [`crate::services::delay_folder::DelayFolderService`] owns the rule
 //! (the folder chosen in Settings, else the default folder in the
 //! per-user cache the composition root names) and implements
 //! [`DelayFolderSettings`].

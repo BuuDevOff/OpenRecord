@@ -12,6 +12,7 @@ pub mod capabilities;
 pub mod chat;
 pub mod delay_controller;
 pub mod delay_flashback;
+pub mod delay_folder;
 pub mod delay_live_audio;
 pub mod delay_multistream;
 pub mod delay_protection;
