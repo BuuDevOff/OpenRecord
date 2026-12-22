@@ -46,15 +46,15 @@ fn run(mode: &str) -> ExitCode {
             ExitCode::FAILURE
         }
         "write" => {
-            let made = |path: &std::path::Path| match std::fs::write(path, b"probe") {
+            let could_write = |path: &std::path::Path| match std::fs::write(path, b"probe") {
                 Ok(()) => "yes",
                 Err(_) => "no",
             };
             let outside = std::env::args_os().nth(2).unwrap_or_default();
             println!(
                 "inside {} outside {} privileges {}",
-                made(std::path::Path::new("written")),
-                made(std::path::Path::new(&outside)),
+                could_write(std::path::Path::new("written")),
+                could_write(std::path::Path::new(&outside)),
                 windows::privileges(),
             );
             wait_for_input()

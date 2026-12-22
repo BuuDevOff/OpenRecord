@@ -384,7 +384,10 @@ mod pipeline {
         }
 
         fn primary(&self) -> Option<CanvasId> {
-            CanvasSet::standard().canvases().first().map(|pc| pc.id())
+            CanvasSet::standard()
+                .canvases()
+                .first()
+                .map(openrecord_domain::canvas::ConfiguredCanvas::id)
         }
 
         fn outputs(&self, _canvas: CanvasId) -> Result<Arc<ProgramOutputs>, CanvasRefusal> {

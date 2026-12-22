@@ -69,7 +69,7 @@ fn encoded(format: GUID) -> Option<IMFMediaType> {
     // SAFETY: Media Foundation runs; the collection's elements are live.
     unsafe {
         let types = MFTranscodeGetAudioOutputAvailableTypes(
-            &format,
+            &raw const format,
             MFT_ENUM_FLAG_ALL.0.cast_unsigned(),
             None,
         )

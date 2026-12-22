@@ -287,10 +287,13 @@ pub struct PresetShortcut {
     pub keys: String,
 }
 
+/// An action, by the function that names it, and its spare keys.
+type MovedDefault = (fn() -> &'static str, [&'static str; 4]);
+
 /// The actions whose default keys changed after a build let the user choose
 /// keys, by their GPUI name, each with the spare keys it takes when the user
 /// already has another action on its new default.
-const MOVED_DEFAULTS: [(fn() -> &'static str, [&str; 4]); 1] = [(
+const MOVED_DEFAULTS: [MovedDefault; 1] = [(
     actions::DelayDecrease::name_for_type,
     if cfg!(target_os = "macos") {
         ["cmd-shift-u", "cmd-shift-b", "cmd-shift-y", "f8"]
