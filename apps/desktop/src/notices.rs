@@ -25,7 +25,19 @@ use openrecord_application::ports::notifications::{
     Notice, NoticeTopic, NotifyError, SystemNotifier,
 };
 use openrecord_ui::{BackgroundEvent, NotificationInbox, UiServices};
-use tracing::info;
+use tracing::{info, warn};
+
+/// Take Open Record's app user model id, the one the installer's
+/// shortcuts carry: Windows shows the notifications under it and groups
+/// the window with the pinned shortcut by it (ADR-0247). Call it before
+/// the first window. Whether Windows took it; elsewhere it does nothing.
+pub fn take_app_id() -> bool {
+    let taken = openrecord_platform::toast::adopt_app_user_model_id();
+    if cfg!(windows) && !taken {
+        warn!("Windows did not take the app user model id");
+    }
+    taken
+}
 
 /// Name of the thread that opens the system's notifier.
 pub const OPEN_THREAD: &str = "openrecord-notices-open";

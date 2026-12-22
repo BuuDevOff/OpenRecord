@@ -2,7 +2,9 @@
 //!
 //! Responsibilities:
 //!
-//! - Initialize telemetry (tracing subscribers, structured logs).
+//! - Initialize telemetry (tracing subscribers, structured logs), then
+//!   take the app user model id the installer's shortcuts carry, before
+//!   any window (ADR-0247).
 //! - Apply the settings import or reset scheduled in Settings > Advanced
 //!   before any store opens, and hand the Settings backup section the
 //!   archive over the settings folder (ADR-0159, [`settings_backup`]).
@@ -201,11 +203,7 @@ fn main() {
     if let Some(code) = openrecord_virtual_camera::run_setup_step() {
         std::process::exit(code);
     }
-    init_tracing();
-    info!(
-        version = env!("CARGO_PKG_VERSION"),
-        "openrecord desktop starting"
-    );
+    start_process();
     let run = first.begin_run();
     // Adapters replace the remaining in-memory services as they are wired.
     let (services, persistent) = with_persistent_destinations(UiServices::in_memory());
@@ -337,6 +335,17 @@ fn main() {
     // phases within one budget (ADR-0265).
     run.exit(live, remux_jobs, camera, recorder, saved_scenes, audio);
     info!("openrecord desktop exiting");
+}
+
+/// Open the log, then take the id Windows knows the program by, which
+/// must come before any window (ADR-0247).
+fn start_process() {
+    init_tracing();
+    info!(
+        version = env!("CARGO_PKG_VERSION"),
+        "openrecord desktop starting"
+    );
+    notices::take_app_id();
 }
 
 /// The virtual camera, composing the program of the scenes of

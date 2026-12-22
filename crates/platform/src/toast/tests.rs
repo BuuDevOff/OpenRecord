@@ -190,6 +190,26 @@ fn the_app_id_is_one_windows_accepts() {
     );
 }
 
+/// Windows shows the toasts, and groups the window with the shortcuts,
+/// only when the installer gives them the id the process takes: read from
+/// the installer's script itself.
+#[test]
+fn the_installers_shortcuts_carry_the_app_id() {
+    let script = include_str!("../../../../tools/release/windows/openrecord.iss");
+    let wanted = format!("AppUserModelID: \"{APP_USER_MODEL_ID}\"");
+    let shortcuts: Vec<&str> = script
+        .lines()
+        .skip_while(|line| line.trim() != "[Icons]")
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .filter(|line| line.starts_with("Name:"))
+        .collect();
+    assert_eq!(shortcuts.len(), 2, "the Start menu's and the desktop's");
+    for shortcut in shortcuts {
+        assert!(shortcut.contains(&wanted), "{shortcut}");
+    }
+}
+
 /// Opening only asks Windows about the app id: it shows nothing and
 /// writes nothing. What it answers depends on the machine (an installed
 /// Open Record registers the id); a development machine, where no Start

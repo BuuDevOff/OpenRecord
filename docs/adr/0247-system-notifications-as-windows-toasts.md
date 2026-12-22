@@ -92,22 +92,21 @@ Elsewhere than Windows, `open` answers `Unsupported`.
 
 ### 3. The app user model id comes from the installer
 
-The Inno Setup script must give the Start menu shortcut the id. The
-line to change in `tools/release/windows/openrecord.iss`, `[Icons]`:
+The Inno Setup script gives the Start menu shortcut the id, in
+`tools/release/windows/openrecord.iss`, `[Icons]`:
 
 ```
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "BuuDevOff.OpenRecord"
 ```
 
-and, before the first window, the composition root should call
-`openrecord_platform::toast::adopt_app_user_model_id()`, so that the
-window groups with that shortcut on the taskbar; both changes belong
-together, or the pinned shortcut and the window part on the taskbar.
-Neither is made here: the script and `apps/desktop/src/main.rs` belong
-to the owner and the app-wiring lane. Until the installer carries the
-id, `open` answers `NotRegistered` and Open Record shows its
-notifications in the window only. A development run is always in that
-case.
+and the desktop shortcut the same one. Before the first window the
+composition root calls
+`openrecord_platform::toast::adopt_app_user_model_id()`
+(`notices::take_app_id`), so that the window groups with that shortcut
+on the taskbar; both belong together, or the pinned shortcut and the
+window part on the taskbar. Without an installed shortcut (a portable
+copy, a development run), `open` answers `NotRegistered` and Open Record
+shows its notifications in the window only.
 
 ### 4. Which events leave the window, and when
 
@@ -220,8 +219,12 @@ its own the first time the window posts a notice, keeps what is posted
 meanwhile (at most 16) and answers `Unavailable` once Windows refused.
 So on Windows the General page offers the switch even where Windows
 will refuse the toasts; the "this copy shows notifications in the
-window only" line shows elsewhere. The installer line and
-`adopt_app_user_model_id()` of section 3 are still not made.
+window only" line shows elsewhere. The installer's shortcuts carry the
+id and the process takes it at its start (section 3), in one change:
+`toast::tests::the_installers_shortcuts_carry_the_app_id` reads the
+script, `notices::tests::the_app_takes_its_app_id_before_its_first_window`
+the start, and `check-installer.ps1` reads the id back from the installed
+shortcut on the release runner.
 
 ### Not verified
 
@@ -230,7 +233,6 @@ window only" line shows elsewhere. The installer line and
   registers the id so that `open` succeeds, that the toast shows and is
   silent, and that `RemoveGroupedTagWithId` removes it, were not run;
   whether `open` failed at `CreateToastNotifierWithId` or at `Setting`
-  on the development machine was not told apart. The Inno Setup line was
-  never compiled.
-- The installer line and the composition root's wiring are not made,
-  so no build of Open Record posts a system notice yet.
+  on the development machine was not told apart. The Inno Setup lines
+  were not compiled, nor the check of the installed shortcut run, on a
+  development machine: the release workflow does both.

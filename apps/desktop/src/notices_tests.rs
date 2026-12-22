@@ -47,6 +47,23 @@ fn opener(
     })
 }
 
+/// The process takes the app id, and `main` asks for it before it makes
+/// any window: later, Windows would keep the window apart from the
+/// installer's shortcuts.
+#[test]
+fn the_app_takes_its_app_id_before_its_first_window() {
+    assert_eq!(take_app_id(), cfg!(windows));
+
+    let main = include_str!("main.rs");
+    let body = &main[main.find("\nfn main() {").expect("the entry point")..];
+    let started = body.find("    start_process();").expect("the start");
+    let window = body.find("openrecord_ui::run(").expect("the window");
+    assert!(started < window);
+    let start = &main[main.find("\nfn start_process() {").expect("the start")..];
+    let end = start.find("\n}").expect("its end");
+    assert!(start[..end].contains("notices::take_app_id();"));
+}
+
 #[test]
 fn the_start_opens_no_notifier_and_registers_no_hotkey() {
     let calls = Arc::new(AtomicUsize::new(0));
