@@ -260,11 +260,42 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 /// `default_iterations` (or `OPENRECORD_FUZZ_ITERATIONS`) random
 /// mutations of them. `parse` must return, error or not, for every
 /// input: a panic or a run past the time limit fails the test. Returns
-/// how many inputs were parsed.
+/// how many inputs were parsed. Without seeds, the random inputs are
+/// random bytes.
 pub fn check<F>(name: &str, seeds: Vec<Vec<u8>>, default_iterations: usize, parse: F) -> usize
 where
     F: Fn(&[u8]) + Send + 'static,
 {
+    if seeds.is_empty() {
+        let mut rng = Rng::new(seed_for(name));
+        let total = iterations(default_iterations);
+        return run(
+            name,
+            total,
+            move |_| {
+                let len = rng.below(256);
+                rng.bytes(len)
+            },
+            parse,
+        );
+    }
+    check_with(name, seeds, default_iterations, mutate, parse)
+}
+
+/// [`check`] with the random cases made by `mutate` from a seed chosen
+/// at random, for formats that need mutations of their own.
+pub fn check_with<M, F>(
+    name: &str,
+    seeds: Vec<Vec<u8>>,
+    default_iterations: usize,
+    mut mutate: M,
+    parse: F,
+) -> usize
+where
+    M: FnMut(&mut Rng, &[u8]) -> Vec<u8> + Send + 'static,
+    F: Fn(&[u8]) + Send + 'static,
+{
+    assert!(!seeds.is_empty(), "{name}: no seed");
     let fixed: Vec<Vec<u8>> = seeds
         .iter()
         .flat_map(|input| std::iter::once(input.clone()).chain(truncations(input)))
@@ -274,16 +305,12 @@ where
     run(
         name,
         total,
-        move |case| match fixed.get(case) {
-            Some(input) => input.clone(),
-            None if seeds.is_empty() => {
-                let len = rng.below(256);
-                rng.bytes(len)
+        move |case| {
+            if let Some(input) = fixed.get(case) {
+                return input.clone();
             }
-            None => {
-                let base = &seeds[rng.below(seeds.len())];
-                mutate(&mut rng, base)
-            }
+            let base = &seeds[rng.below(seeds.len())];
+            mutate(&mut rng, base)
         },
         parse,
     )
