@@ -15,6 +15,9 @@
 //!   monitors an input, through [`MonitorOutputs`] (ADR-0254): every
 //!   plan the routing sends is guarded against feedback first, and the
 //!   output follows the monitoring device and the default device.
+//! - Settings > Audio reads each input's device and sets its buffer size
+//!   through [`AppAudio::device_settings`] (ADR-0285): the sizes kept are
+//!   asked of the engine once it runs, before the routing opens a stream.
 //! - [`AppAudio::stop`] closes the monitor output, then stops the engine
 //!   and every device stream, once, at exit, after the last recording
 //!   stopped.
@@ -31,7 +34,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::audio::{AudioDeviceBackend, RealtimeThreads};
-use openrecord_application::ports::audio_device_settings::{NoPlaybackDevices, PlaybackDevices};
+use openrecord_application::ports::audio_device_settings::buffer_sizes::BufferSizeStore;
+use openrecord_application::ports::audio_device_settings::{
+    AudioDeviceSettings, NoAudioDeviceSettings, NoPlaybackDevices, PlaybackDevices,
+};
 use openrecord_application::ports::audio_engine::{
     AudioEnginePort, AudioMeterSource, MeterReading, MeterTarget,
 };
@@ -44,10 +50,12 @@ use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::monitor_output::{BackendPlaybackDevices, MonitorOutputs};
 use openrecord_application::services::program_output::ProgramAudio;
 use openrecord_application::services::recording_audio::{AudioRecordingPlan, RecordingAudio};
+use openrecord_audio::device_settings::EngineDeviceSettings;
 use openrecord_audio::{AudioEngine, AudioEngineConfig};
 use openrecord_domain::audio_routing::{default_document, validate, ValidatedRouting};
 use openrecord_domain::canvas::MAX_CANVASES;
 use openrecord_media_core::MediaClock;
+use openrecord_ui::UiServices;
 use tracing::{info, warn};
 
 /// Why a recording has no sound. Each sentence is shown on the status
@@ -215,6 +223,9 @@ pub struct AppAudio {
     /// The playback devices of the engine's backend, for the choice of
     /// the monitoring device (ADR-0254).
     playback: Arc<dyn PlaybackDevices>,
+    /// What Settings > Audio reads and sets about the devices
+    /// (ADR-0285).
+    devices: Arc<dyn AudioDeviceSettings>,
 }
 
 impl std::fmt::Debug for AppAudio {
@@ -223,6 +234,19 @@ impl std::fmt::Debug for AppAudio {
             .field("encoders", &self.encoders)
             .finish_non_exhaustive()
     }
+}
+
+/// Where the buffer sizes chosen in Settings > Audio are kept: the
+/// per-user config directory, beside the routing (ADR-0285); for this run
+/// only without one. Reads nothing.
+pub fn kept_buffer_sizes() -> Arc<dyn BufferSizeStore> {
+    if let Some(dir) = openrecord_storage::config_dir() {
+        return Arc::new(openrecord_storage::JsonBufferSizeStore::new(
+            dir.join(openrecord_storage::AUDIO_BUFFERS_FILE),
+        ));
+    }
+    warn!("no per-user config directory: audio buffer sizes are kept for this run only");
+    Arc::new(openrecord_application::ports::audio_device_settings::buffer_sizes::InMemoryBufferSizes::default())
 }
 
 /// The taps the engine needs for `per_pipeline` on every canvas a set
@@ -238,18 +262,47 @@ fn default_routing() -> Option<ValidatedRouting> {
 }
 
 impl AppAudio {
-    /// Start the engine of `parts` on a thread of its own and give it
-    /// `routing`, or the default routing when the saved one did not load.
-    /// Returns at once; [`Self::recording_audio`] waits for the start.
+    /// [`Self::start_keeping`] with the buffer sizes kept for this run
+    /// only.
+    #[cfg(test)]
     #[must_use]
     pub fn start(
+        parts: EngineParts,
+        routing: Option<Arc<AudioRoutingService>>,
+        encoders: AudioEncoders,
+    ) -> Self {
+        let sizes = openrecord_application::ports::audio_device_settings::buffer_sizes::InMemoryBufferSizes::default();
+        Self::start_keeping(parts, routing, encoders, Arc::new(sizes))
+    }
+
+    /// Start the engine of `parts` on a thread of its own and give it
+    /// `routing`, or the default routing when the saved one did not load.
+    /// With `routing`, the inputs' buffer sizes chosen in Settings are
+    /// kept in `buffers` and the kept ones asked of the engine before the
+    /// routing opens a stream (ADR-0285). Returns at once;
+    /// [`Self::recording_audio`] waits for the start.
+    #[must_use]
+    pub fn start_keeping(
         mut parts: EngineParts,
         routing: Option<Arc<AudioRoutingService>>,
         encoders: AudioEncoders,
+        buffers: Arc<dyn BufferSizeStore>,
     ) -> Self {
         let max_taps = parts.config.max_taps;
         parts.config.max_taps = engine_taps(max_taps);
         let playback = Arc::new(BackendPlaybackDevices::new(Arc::clone(&parts.devices)));
+        // Reads nothing until the engine runs and the page asks.
+        let settings = routing.as_ref().map(|routing| {
+            Arc::new(EngineDeviceSettings::new(
+                Arc::clone(&parts.devices),
+                Arc::clone(routing),
+                buffers,
+            ))
+        });
+        let devices: Arc<dyn AudioDeviceSettings> = match &settings {
+            Some(settings) => Arc::clone(settings) as Arc<dyn AudioDeviceSettings>,
+            None => Arc::new(NoAudioDeviceSettings),
+        };
         let shared = Arc::new(Shared::new(Slot::Starting));
         let starter = {
             let shared = Arc::clone(&shared);
@@ -257,7 +310,8 @@ impl AppAudio {
             std::thread::Builder::new()
                 .name("openrecord-audio-start".into())
                 .spawn(move || {
-                    let (slot, monitor) = start_engine(parts, routing.as_ref());
+                    let (slot, monitor) =
+                        start_engine(parts, routing.as_ref(), settings.as_deref());
                     *shared
                         .monitor
                         .lock()
@@ -282,6 +336,7 @@ impl AppAudio {
             hold_blocks: None,
             max_taps,
             playback,
+            devices,
         }
     }
 
@@ -298,6 +353,7 @@ impl AppAudio {
             hold_blocks: None,
             max_taps: AudioEngineConfig::default().max_taps,
             playback: Arc::new(NoPlaybackDevices),
+            devices: Arc::new(NoAudioDeviceSettings),
         }
     }
 
@@ -315,6 +371,7 @@ impl AppAudio {
             hold_blocks: None,
             max_taps: AudioEngineConfig::default().max_taps,
             playback: Arc::new(NoPlaybackDevices),
+            devices: Arc::new(NoAudioDeviceSettings),
         }
     }
 
@@ -323,6 +380,21 @@ impl AppAudio {
     #[must_use]
     pub fn playback_devices(&self) -> Arc<dyn PlaybackDevices> {
         Arc::clone(&self.playback)
+    }
+
+    /// What Settings > Audio reads and sets about the devices of the
+    /// engine (ADR-0285); without a saved routing, none.
+    #[must_use]
+    pub fn device_settings(&self) -> Arc<dyn AudioDeviceSettings> {
+        Arc::clone(&self.devices)
+    }
+
+    /// Give Settings > Audio the playback devices the Monitor bus may
+    /// play on (ADR-0254) and what it reads and sets about the inputs'
+    /// devices (ADR-0285). Reads no device.
+    pub fn hand_devices(&self, services: &mut UiServices) {
+        services.playback_devices = self.playback_devices();
+        services.audio_devices = self.device_settings();
     }
 
     /// Let a recording's gate hold up to `blocks` engine blocks per track
@@ -644,10 +716,12 @@ impl AudioMeterLevels for EngineMeterLevels {
 }
 
 /// Start the engine and give it the routing, with the monitor output's
-/// owner for a saved routing. Runs on the start thread.
+/// owner for a saved routing, after `settings` asked it for the buffer
+/// sizes kept. Runs on the start thread.
 fn start_engine(
     parts: EngineParts,
     routing: Option<&Arc<AudioRoutingService>>,
+    settings: Option<&EngineDeviceSettings>,
 ) -> (Slot, Option<MonitorOutputs>) {
     let EngineParts {
         config,
@@ -662,6 +736,10 @@ fn start_engine(
             return (Slot::Unavailable(NoSound::EngineFailed), None);
         }
     };
+    // Before any stream opens, so each input opens once at its size.
+    if let Some(settings) = settings {
+        settings.attach(&engine);
+    }
     // The saved routing can monitor: its plans are guarded and its
     // monitor output owned from the first one. Nothing plays until the
     // user monitors an input.
@@ -703,6 +781,10 @@ fn start_engine(
 #[cfg(test)]
 #[path = "sound_monitor_tests.rs"]
 mod monitor_tests;
+
+#[cfg(test)]
+#[path = "sound_devices_tests.rs"]
+mod devices_tests;
 
 #[cfg(test)]
 mod tests {

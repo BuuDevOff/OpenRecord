@@ -234,8 +234,9 @@ fn main() {
         },
         None => AudioServices::unavailable(lifecycle::routing_unavailable(run.mode())),
     };
-    // The playback devices the Monitor bus may be given (ADR-0254).
-    services.playback_devices = audio.playback_devices();
+    // The playback devices the Monitor bus may be given (ADR-0254), and
+    // each input's device and buffer size in Settings > Audio (ADR-0285).
+    audio.hand_devices(&mut services);
     // The one recordings folder: the Record control writes to it, the
     // Recording page of Settings shows and changes it, and the startup
     // recovery scan reads the folder its `current()` names at startup.
@@ -633,7 +634,7 @@ fn start_audio(
 ) -> sound::AppAudio {
     use openrecord_audio_devices::wasapi::{MmcssThreads, WasapiBackend};
     let realtime = Arc::new(MmcssThreads);
-    sound::AppAudio::start(
+    sound::AppAudio::start_keeping(
         sound::EngineParts {
             config: openrecord_audio::AudioEngineConfig::default(),
             devices: Arc::new(WasapiBackend::new(Arc::clone(clock), realtime.clone())),
@@ -642,6 +643,8 @@ fn start_audio(
         },
         routing,
         sound::AudioEncoders::platform(),
+        // The buffer sizes chosen in Settings > Audio (ADR-0285).
+        sound::kept_buffer_sizes(),
     )
 }
 
