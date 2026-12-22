@@ -551,6 +551,13 @@ impl LaunchedRecording for LiveRecording {
         })
     }
 
+    /// Its file could no longer be written, or its capture or encoder
+    /// ended: the recorder stops it at once with its file kept (TASK.md
+    /// 7.7).
+    fn ended(&self) -> Option<String> {
+        self.recording.ended().map(|end| end.sentence().to_owned())
+    }
+
     fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
         let Self {
             path,

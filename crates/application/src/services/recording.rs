@@ -50,6 +50,7 @@ use crate::services::recording_audio::{
     RecordingAudio,
 };
 
+mod ended;
 mod split;
 
 pub(crate) use split::{spawn_split_mux_loop, KeyframeSignal, SplitSetup};
@@ -259,7 +260,7 @@ pub struct Recording {
     events: Receiver<CaptureEvent>,
     canvas: JoinHandle<CanvasLoopReport>,
     encode: JoinHandle<EncodeLoopReport>,
-    mux: JoinHandle<MuxLoopReport>,
+    mux: ended::MuxThread,
     audio: Option<AudioRuntime>,
     /// The spans the recording was paused for.
     pause: Arc<PauseTimeline>,
@@ -566,7 +567,7 @@ impl Recording {
             events,
             canvas,
             encode,
-            mux,
+            mux: ended::MuxThread::new(mux),
             audio: audio_runtime,
             pause,
             canceller,
