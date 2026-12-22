@@ -1,6 +1,7 @@
 //! A source's settings in its item's menu (ADR-0028): the display or the
 //! window a capture source captures and whether it shows the cursor, the
-//! file of an image source, the color of a color source, and placing an
+//! file of an image source, the color of a color source, the alignment,
+//! size, color and outline of a text source (ADR-0139), and placing an
 //! item on the canvas (ADR-0029). Kinds the preview does not draw yet say
 //! so.
 //!
@@ -18,7 +19,9 @@ use openrecord_domain::ids::{SceneItemId, SourceId};
 use openrecord_domain::scene::{
     Affine2, BoundsFit, ItemContent, SceneCollection, SceneItem, Transform,
 };
-use openrecord_domain::source::{CaptureTarget, SourceKind, DEFAULT_COLOR_RGBA};
+use openrecord_domain::source::{
+    CaptureTarget, SourceKind, TextAlign, TextOutline, DEFAULT_COLOR_RGBA,
+};
 
 use super::menus::{entry, first_available, hinted, Arrangement, Command, MenuKind, MenuLine};
 use super::{Pane, ScenesRail};
@@ -42,6 +45,46 @@ pub(super) const COLORS: [(&str, u32); 6] = [
     ("Chroma green", 0x00_B1_40_FF),
     ("Chroma blue", 0x00_47_BB_FF),
 ];
+
+/// Font sizes offered for text sources, in pixels.
+pub(super) const TEXT_SIZES: [u32; 4] = [32, 64, 96, 128];
+
+/// Colors offered for text, as `0xRRGGBBAA`: white first, the default.
+const TEXT_COLORS: [(&str, u32); 5] = [
+    ("White", 0xFF_FF_FF_FF),
+    ("Black", 0x00_00_00_FF),
+    ("Violet", DEFAULT_COLOR_RGBA),
+    ("Yellow", 0xFA_CC_15_FF),
+    ("Grey", 0x80_80_80_FF),
+];
+
+/// Outlines offered for text sources: none, thin and thick, in black.
+const TEXT_OUTLINES: [(&str, Option<TextOutline>); 3] = [
+    ("No outline", None),
+    (
+        "Thin outline",
+        Some(TextOutline {
+            width_px: 2,
+            rgba: 0x00_00_00_FF,
+        }),
+    ),
+    (
+        "Thick outline",
+        Some(TextOutline {
+            width_px: 6,
+            rgba: 0x00_00_00_FF,
+        }),
+    ),
+];
+
+/// A change to one setting of a text source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TextEdit {
+    Align(TextAlign),
+    Size(u32),
+    Color(u32),
+    Outline(Option<TextOutline>),
+}
 
 /// The displays or the windows as the rail knows them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -142,11 +185,65 @@ pub(super) fn settings_lines(
                 )
             }));
         }
-        SourceKind::VideoDevice { .. } | SourceKind::Text { .. } => {
+        SourceKind::Text {
+            size_px,
+            rgba,
+            align,
+            outline,
+            ..
+        } => lines.extend(text_lines(id, *size_px, *rgba, *align, *outline)),
+        SourceKind::VideoDevice { .. } => {
             lines.push(MenuLine::Caption("Not available yet.".into()));
         }
     }
     lines.push(MenuLine::Separator);
+    lines
+}
+
+/// The alignments, sizes, colors and outlines of a text source, the ones
+/// in use marked.
+fn text_lines(
+    source: SourceId,
+    size_px: u32,
+    rgba: u32,
+    align: TextAlign,
+    outline: Option<TextOutline>,
+) -> Vec<MenuLine> {
+    let choice = |label: String, edit: TextEdit, in_use: bool| {
+        hinted(
+            entry(label, &[], Command::Text(source, edit)),
+            in_use.then_some(IN_USE),
+        )
+    };
+    let mut lines = Vec::new();
+    lines.extend(TextAlign::ALL.iter().map(|&each| {
+        choice(
+            format!("Align {}", each.label().to_lowercase()),
+            TextEdit::Align(each),
+            each == align,
+        )
+    }));
+    lines.push(MenuLine::Section("Text size"));
+    lines.extend(
+        TEXT_SIZES
+            .iter()
+            .map(|&each| choice(format!("{each} px"), TextEdit::Size(each), each == size_px)),
+    );
+    if !TEXT_SIZES.contains(&size_px) {
+        lines.push(MenuLine::Caption(format!("Now {size_px} px.")));
+    }
+    lines.push(MenuLine::Section("Text color"));
+    lines.extend(
+        TEXT_COLORS
+            .iter()
+            .map(|&(name, value)| choice(name.to_owned(), TextEdit::Color(value), value == rgba)),
+    );
+    lines.push(MenuLine::Section("Outline"));
+    lines.extend(
+        TEXT_OUTLINES
+            .iter()
+            .map(|&(name, line)| choice(name.to_owned(), TextEdit::Outline(line), line == outline)),
+    );
     lines
 }
 
@@ -193,6 +290,36 @@ fn target_lines(
         lines.push(MenuLine::Caption(missing.into()));
     }
     lines
+}
+
+/// `kind` with `edit` applied, if it is a text source and `edit` changes
+/// it.
+fn edited_text(kind: &SourceKind, edit: TextEdit) -> Option<SourceKind> {
+    let SourceKind::Text {
+        text,
+        size_px,
+        rgba,
+        align,
+        outline,
+    } = kind
+    else {
+        return None;
+    };
+    let (mut size_px, mut rgba, mut align, mut outline) = (*size_px, *rgba, *align, *outline);
+    match edit {
+        TextEdit::Align(value) => align = value,
+        TextEdit::Size(value) => size_px = value,
+        TextEdit::Color(value) => rgba = value,
+        TextEdit::Outline(value) => outline = value,
+    }
+    let edited = SourceKind::Text {
+        text: text.clone(),
+        size_px,
+        rgba,
+        align,
+        outline,
+    };
+    (edited != *kind).then_some(edited)
 }
 
 /// The last part of `file`, shown in the menu.
@@ -351,6 +478,21 @@ impl ScenesRail {
             if now != rgba {
                 self.set_kind(source, SourceKind::Color { rgba, size }, cx);
             }
+        }
+    }
+
+    /// Change one setting of a text source.
+    pub(super) fn edit_text(
+        &mut self,
+        source: SourceId,
+        edit: TextEdit,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(now) = self.source_kind(source) else {
+            return;
+        };
+        if let Some(kind) = edited_text(&now, edit) {
+            self.set_kind(source, kind, cx);
         }
     }
 
@@ -624,10 +766,94 @@ mod tests {
         assert_eq!(lines[1], "Violet [In use]");
         assert_eq!(lines.len(), COLORS.len() + 2);
 
-        for tag in [SourceKindTag::VideoDevice, SourceKindTag::Text] {
-            let lines = settings(tag, |_, _| {}, &none);
-            assert_eq!(lines[1], "(Not available yet.)");
-        }
+        let lines = settings(SourceKindTag::VideoDevice, |_, _| {}, &none);
+        assert_eq!(lines[1], "(Not available yet.)");
+    }
+
+    #[test]
+    fn a_text_source_offers_its_alignment_size_color_and_outline() {
+        let none = CaptureLists::default();
+        assert_eq!(
+            settings(SourceKindTag::Text, |_, _| {}, &none),
+            [
+                "# Text",
+                "Align left [In use]",
+                "Align center",
+                "Align right",
+                "# Text size",
+                "32 px",
+                "64 px [In use]",
+                "96 px",
+                "128 px",
+                "# Text color",
+                "White [In use]",
+                "Black",
+                "Violet",
+                "Yellow",
+                "Grey",
+                "# Outline",
+                "No outline [In use]",
+                "Thin outline",
+                "Thick outline",
+                "---"
+            ]
+        );
+        let styled = |service: &SceneService, source| {
+            let kind = SourceKind::Text {
+                text: "Live".into(),
+                size_px: 80,
+                rgba: 0x00_00_00_FF,
+                align: TextAlign::Right,
+                outline: TEXT_OUTLINES[2].1,
+            };
+            service.set_source_kind(source, kind, None).unwrap();
+        };
+        let lines = settings(SourceKindTag::Text, styled, &none);
+        let in_use: Vec<&String> = lines.iter().filter(|l| l.ends_with("[In use]")).collect();
+        assert_eq!(
+            in_use,
+            [
+                "Align right [In use]",
+                "Black [In use]",
+                "Thick outline [In use]"
+            ]
+        );
+        assert!(lines.contains(&"(Now 80 px.)".to_owned()));
+    }
+
+    #[test]
+    fn a_text_edit_changes_one_setting_and_only_text_sources() {
+        let kind = SourceKindTag::Text.default_kind();
+        let outline = TEXT_OUTLINES[1].1;
+        let SourceKind::Text {
+            text,
+            size_px,
+            rgba,
+            align,
+            outline: none,
+        } = edited_text(&kind, TextEdit::Outline(outline)).unwrap()
+        else {
+            panic!("a text kind");
+        };
+        assert_eq!((text.as_str(), size_px, rgba), ("Text", 64, 0xFFFF_FFFF));
+        assert_eq!(align, TextAlign::Left);
+        assert_eq!(none, outline);
+        let SourceKind::Text { size_px, .. } = edited_text(&kind, TextEdit::Size(128)).unwrap()
+        else {
+            panic!("a text kind");
+        };
+        assert_eq!(size_px, 128);
+        let SourceKind::Text { align, .. } =
+            edited_text(&kind, TextEdit::Align(TextAlign::Center)).unwrap()
+        else {
+            panic!("a text kind");
+        };
+        assert_eq!(align, TextAlign::Center);
+        // No change, or not a text source: nothing to do.
+        assert_eq!(edited_text(&kind, TextEdit::Color(0xFFFF_FFFF)), None);
+        assert_eq!(edited_text(&kind, TextEdit::Size(64)), None);
+        let color = SourceKindTag::Color.default_kind();
+        assert_eq!(edited_text(&color, TextEdit::Size(32)), None);
     }
 
     #[test]

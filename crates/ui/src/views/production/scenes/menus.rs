@@ -17,7 +17,7 @@ use openrecord_domain::source::SourceKindTag;
 
 use super::keys;
 use super::model::{self, can_group, group_to_ungroup, item_step, nest_choices};
-use super::source_settings::{settings_lines, CaptureLists};
+use super::source_settings::{settings_lines, CaptureLists, TextEdit};
 use super::{Pane, ScenesRail};
 use crate::components::{
     menu_caption, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook,
@@ -94,6 +94,8 @@ pub(super) enum Command {
     SetCursor(SourceId, bool),
     ChooseImage(SourceId),
     SetColor(SourceId, u32),
+    /// Change a setting of a text source (ADR-0139).
+    Text(SourceId, TextEdit),
     Arrange(SceneItemId, Arrangement),
     /// Open the collection listed at `usize`.
     SwitchCollection(usize),

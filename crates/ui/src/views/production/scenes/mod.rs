@@ -997,6 +997,7 @@ impl ScenesRail {
             Command::SetCursor(source, cursor) => self.set_cursor(source, cursor, cx),
             Command::ChooseImage(source) => self.choose_image(source, cx),
             Command::SetColor(source, rgba) => self.set_color(source, rgba, cx),
+            Command::Text(source, edit) => self.edit_text(source, edit, cx),
             Command::Arrange(item, how) => self.arrange_item(item, how, cx),
             Command::SwitchCollection(index) => self.switch_collection(index, cx),
             Command::NewCollection => self.new_collection(cx),
