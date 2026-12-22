@@ -833,6 +833,22 @@ impl StreamSession {
             }
             self.busy.store(false, Ordering::SeqCst);
             info!("stream ended");
+            // Each destination by its number: its name and address stay
+            // out of the log. The benchmark reads these lines (ADR-0326).
+            for status in self.statuses() {
+                let counters = status.counters;
+                info!(
+                    destination = status.destination.get(),
+                    bytes_sent = counters.bytes_sent,
+                    video_frames_sent = counters.video_frames_sent,
+                    dropped_frames = counters.dropped_frames(),
+                    dropped_audio = counters.dropped_audio,
+                    discarded_offline = counters.discarded_offline,
+                    congestion_events = counters.congestion_events,
+                    reconnects = counters.reconnects,
+                    "stream destination counts"
+                );
+            }
         }
         StreamReport {
             destinations: self.statuses(),

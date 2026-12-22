@@ -882,6 +882,31 @@ impl PipelineReport {
                 .as_ref()
                 .is_none_or(AudioRecordingReport::healthy)
     }
+
+    /// What the pipeline counted, on one line: what a user's log shows of
+    /// lost frames, and what the benchmark reads from it (ADR-0326).
+    fn log_counts(&self) {
+        let pacing = self.canvas.pacing;
+        let latency = self.encode.feed_to_packet;
+        let micros = |at: Option<Duration>| at.map_or(0, |at| at.as_micros());
+        info!(
+            healthy = self.healthy(),
+            captured = self.capture.frames_delivered,
+            dropped_at_capture = self.capture.frames_dropped,
+            presented = pacing.frames_presented,
+            repeated = pacing.repeats,
+            late = pacing.frames_late,
+            slots_skipped = pacing.slots_skipped,
+            encoded = self.encode.frames_encoded,
+            skipped_busy = self.encode.frames_skipped_busy,
+            over_budget = self.encode.frames_over_budget,
+            encode_p50_us = micros(latency.quantile(500)),
+            encode_p95_us = micros(latency.quantile(950)),
+            encode_p99_us = micros(latency.quantile(990)),
+            packets = self.fanout.packets,
+            "program pipeline stopped"
+        );
+    }
 }
 
 /// A running capture, canvas, encoder and fan-out; see the module
@@ -1478,11 +1503,7 @@ impl ProgramPipeline {
             keyframe_requests: self.keyframe_requests.load(Ordering::Relaxed),
             audio,
         };
-        info!(
-            healthy = report.healthy(),
-            packets = report.fanout.packets,
-            "program pipeline stopped"
-        );
+        report.log_counts();
         report
     }
 }

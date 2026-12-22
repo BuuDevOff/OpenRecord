@@ -14,6 +14,14 @@
 //!   recording an encoder of its own, and the stream keeps its own.
 #![allow(clippy::too_many_lines)]
 
+// The benchmark reads the app's log for what a run lost (ADR-0326): these
+// tests check it reads the lines the pipeline and the stream really log.
+#[allow(dead_code)]
+#[path = "../../../tests/examples/bench/results.rs"]
+mod results;
+#[allow(dead_code)]
+#[path = "../../../tests/src/bench.rs"]
+mod stats;
 mod support;
 
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
@@ -595,6 +603,36 @@ fn as_vectors(written: &[(bool, Bytes)]) -> Vec<(bool, Vec<u8>)> {
         .collect()
 }
 
+// --- log ------------------------------------------------------------------
+
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// What this thread logs while `run` runs, in the format of the app's
+/// own log.
+fn logged<T>(run: impl FnOnce() -> T) -> (T, String) {
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let out = tracing::subscriber::with_default(subscriber, run);
+    let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    (out, text)
+}
+
 // --- tests ---------------------------------------------------------------
 
 /// Record, then Go Live joins the recording's encoder (switched to the
@@ -645,15 +683,49 @@ fn a_stream_joining_a_recording_sends_the_files_packets_and_stopping_it_keeps_th
     });
 
     // The stream stops; the recording goes on, back at its own rate.
-    let stream = outputs.stop_stream().expect("the stream stops");
+    let (stream, stream_log) = logged(|| outputs.stop_stream());
+    let stream = stream.expect("the stream stops");
     assert!(outputs.is_recording(), "the recording goes on");
     assert_eq!(recording.ended(), None);
     let on_air = muxing.count();
     feed_until(&launcher.capture, "the recording to go on", || {
         muxing.count() >= on_air + 30 && switches.load(Ordering::SeqCst) == 2
     });
-    let report = outputs.stop_recording().expect("the recording stops");
+    let (report, recording_log) = logged(|| outputs.stop_recording());
+    let report = report.expect("the recording stops");
     assert_eq!(report.state, RecordingState::Stopped);
+
+    // What each output did is on its own line of the log, and the
+    // benchmark reads it there.
+    let sent_and_lost = stream.destinations[0].counters;
+    let counts = results::app_log(&(stream_log.clone() + &recording_log));
+    assert_eq!(
+        counts["destinations"].as_array().unwrap().len(),
+        1,
+        "{stream_log}"
+    );
+    assert_eq!(
+        counts["pipelines"].as_array().unwrap().len(),
+        1,
+        "{recording_log}"
+    );
+    let count = |name: &str| counts[name].as_f64().unwrap_or(f64::NAN);
+    #[allow(clippy::cast_precision_loss)] // small counts
+    {
+        assert_eq!(count("bytes_sent"), sent_and_lost.bytes_sent as f64);
+        assert_eq!(
+            count("frames_encoded"),
+            muxing.count() as f64,
+            "{recording_log}"
+        );
+    }
+    assert_eq!(count("frames_dropped_network"), 0.0);
+    assert_eq!(count("frames_skipped_encoding"), 0.0);
+    assert!(count("encode_latency_p99_ms") >= count("encode_latency_p50_ms"));
+    assert!(
+        !stream_log.contains(KEY) && !stream_log.contains("rtmp"),
+        "{stream_log}"
+    );
 
     // One capture and one encoder for both, started by the recording.
     assert_eq!(launcher.capture.opens.load(Ordering::SeqCst), 1);
