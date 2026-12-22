@@ -6,6 +6,8 @@
 //! program pipeline Go Live streams from. Each opens its own capture and
 //! encoder.
 //!
+//! [`camera`] composes the program for the virtual camera.
+//!
 //! The two assemblies are those of the live tests
 //! `tests/tests/gpu_recording_live.rs` (GPU) and
 //! `tests/tests/wgc_recording_live.rs` (CPU). Which one each uses is
@@ -34,6 +36,11 @@ use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
 use openrecord_media_core::{FrameStorage, MediaClock};
 use openrecord_nvenc::NvencBackend;
 use tracing::{info, warn};
+
+// The virtual camera's canvases (ADR-0180): used once the composition
+// root feeds the camera with `camera::fed_camera`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod camera;
 
 use super::launch::{VideoParts, VideoSide, AUDIO_WAIT};
 use super::plan::{

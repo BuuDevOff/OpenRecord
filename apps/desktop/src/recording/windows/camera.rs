@@ -1,0 +1,349 @@
+//! The program composed for the virtual camera (ADR-0180, TASK.md 7.9g).
+//!
+//! [`fed_camera`] gives the camera a feed whose canvases compose the
+//! active scene, as the program pipeline does (ADR-0061 section 14), at
+//! the size and rate the application watching the camera asked for. Each
+//! canvas runs on a Direct3D 11 device of the default adapter, with its
+//! display and window captures on the same device; every composed NV12
+//! frame is read back once (the camera's writer converts and copies on
+//! the CPU), so the camera gets CPU NV12 frames with the GPU's row pitch.
+//! Without a device, the CPU compositor composes instead, slowly.
+//!
+//! The camera's canvas is its own: it opens its own captures and is not
+//! the program pipeline that Record and Go Live run, so the camera shows
+//! the program whether or not they run (ADR-0180 says why).
+
+use std::sync::Arc;
+
+use openrecord_application::ports::compositor::{
+    CanvasFormat, CompositorError, Scene, SceneComposer,
+};
+use openrecord_application::ports::virtual_camera::{CameraFeedFormat, VirtualCameraPort};
+use openrecord_application::services::program_canvas::{CanvasConfig, CanvasPorts, ProgramCanvas};
+use openrecord_application::services::virtual_camera::feed::{CameraCanvas, FedVirtualCamera};
+use openrecord_capture::windows::WindowsCapturePort;
+use openrecord_compositor::{CpuSceneCompositor, D3d11Compositor};
+use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device, PooledTexture};
+use openrecord_media_core::{ColorSpace, MediaClock, PixelFormat, Timestamp, VideoFrame};
+use tracing::{info, warn};
+
+use super::SceneSource;
+use crate::recording::plan::{CAPTURE_UNSUPPORTED, NO_CANVAS};
+
+/// `camera` fed with the active scene of `scene`, composed for it on the
+/// default adapter and stamped on `clock`.
+#[must_use]
+pub fn fed_camera(
+    camera: Arc<dyn VirtualCameraPort>,
+    scene: SceneSource,
+    clock: Arc<dyn MediaClock>,
+) -> Arc<dyn VirtualCameraPort> {
+    Arc::new(FedVirtualCamera::new(
+        camera,
+        camera_canvas(AdapterPreference::Default, scene, clock),
+    ))
+}
+
+/// Makes the camera's canvases on the adapter `preference` picks.
+pub(super) fn camera_canvas(
+    preference: AdapterPreference,
+    scene: SceneSource,
+    clock: Arc<dyn MediaClock>,
+) -> CameraCanvas {
+    Arc::new(move |format: CameraFeedFormat| {
+        let canvas = CanvasFormat {
+            width: format.width,
+            height: format.height,
+            pixel_format: PixelFormat::Nv12,
+            color_space: ColorSpace::BT709_SDR,
+        };
+        let ports = match D3d11Device::create(preference) {
+            Ok(device) => gpu_ports(&device, &scene, &clock),
+            Err(error) => {
+                info!(%error, "no Direct3D 11 device: the camera's canvas composes on the CPU");
+                cpu_ports(&scene, &clock)
+            }
+        };
+        let canvas = ProgramCanvas::new(
+            Arc::clone(&scene.scenes),
+            ports,
+            CanvasConfig {
+                canvas,
+                background: [0, 0, 0],
+            },
+            Arc::clone(&clock),
+        );
+        Ok(Arc::new(canvas) as _)
+    })
+}
+
+/// Captures and a compositor on `device`, read back after each frame.
+fn gpu_ports(
+    device: &Arc<D3d11Device>,
+    scene: &SceneSource,
+    clock: &Arc<dyn MediaClock>,
+) -> CanvasPorts {
+    let composer_device = Arc::clone(device);
+    CanvasPorts {
+        capture: Some(Arc::new(WindowsCapturePort::with_gpu(
+            Arc::clone(clock),
+            Arc::clone(device),
+        ))),
+        capture_unavailable: CAPTURE_UNSUPPORTED.to_owned(),
+        images: Arc::clone(&scene.images),
+        composer: Arc::new(move |format| {
+            D3d11Compositor::new(Arc::clone(&composer_device), format)
+                .map(|inner| Box::new(ReadBack { inner }) as Box<dyn SceneComposer>)
+                .map_err(|error| {
+                    warn!(%error, "the camera's canvas could not be prepared");
+                    NO_CANVAS.to_owned()
+                })
+        }),
+    }
+}
+
+/// CPU captures and the CPU compositor.
+fn cpu_ports(scene: &SceneSource, clock: &Arc<dyn MediaClock>) -> CanvasPorts {
+    CanvasPorts {
+        capture: Some(Arc::new(WindowsCapturePort::new(Arc::clone(clock)))),
+        capture_unavailable: CAPTURE_UNSUPPORTED.to_owned(),
+        images: Arc::clone(&scene.images),
+        composer: Arc::new(|format| {
+            CpuSceneCompositor::new(format)
+                .map(|composer| Box::new(composer) as Box<dyn SceneComposer>)
+                .map_err(|error| {
+                    warn!(%error, "the camera's canvas could not be prepared");
+                    NO_CANVAS.to_owned()
+                })
+        }),
+    }
+}
+
+/// The Direct3D 11 compositor, its frames read back to the CPU.
+#[derive(Debug)]
+struct ReadBack {
+    inner: D3d11Compositor,
+}
+
+impl SceneComposer for ReadBack {
+    fn canvas(&self) -> CanvasFormat {
+        SceneComposer::canvas(&self.inner)
+    }
+
+    fn compose(
+        &mut self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        let frame = SceneComposer::compose(&mut self.inner, scene, sources, pts)?;
+        read_back(self.inner.device(), &frame)
+    }
+}
+
+/// `frame`, an NV12 texture of `device`, copied to the CPU with the
+/// texture's row pitch as stride. A CPU frame is returned as it is.
+fn read_back(device: &D3d11Device, frame: &VideoFrame) -> Result<VideoFrame, CompositorError> {
+    let VideoFrame::Gpu {
+        format,
+        width,
+        height,
+        handle,
+        color_space,
+        pts,
+    } = frame
+    else {
+        return Ok(frame.clone());
+    };
+    let failed = |error: openrecord_gpu::GpuError| {
+        CompositorError::Unsupported(format!("the camera's frame cannot be read: {error}"))
+    };
+    let texture = PooledTexture::from_handle(handle, device).map_err(failed)?;
+    let image = {
+        let guard = device.lock_context();
+        read_texture(&guard, texture.texture()).map_err(failed)?
+    };
+    Ok(VideoFrame::Cpu {
+        format: *format,
+        width: *width,
+        height: *height,
+        stride: image.stride,
+        data: Arc::from(image.data.into_boxed_slice()),
+        color_space: *color_space,
+        pts: *pts,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    //! On WARP, never on a hardware adapter; with a fake camera, so no
+    //! camera is created and no ring is opened.
+
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    use openrecord_application::ports::program::StillImageLoader;
+    use openrecord_application::ports::virtual_camera::{CameraName, VirtualCameraStatus};
+    use openrecord_application::services::scene::SceneService;
+    use openrecord_application::services::virtual_camera::feed::{
+        CameraFeed, FeedStatus, FeedTiming,
+    };
+    use openrecord_application::ApplicationError;
+    use openrecord_media_core::{FrameRate, SystemMediaClock};
+
+    use super::*;
+
+    struct NoImages;
+
+    impl StillImageLoader for NoImages {
+        fn load(&self, _path: &Path) -> Result<VideoFrame, String> {
+            Err("No images here.".into())
+        }
+    }
+
+    /// A camera watched at 640 × 360, 30 frames per second unless
+    /// `unwatched`, that keeps the frames it is given.
+    #[derive(Default)]
+    struct Watched {
+        running: AtomicBool,
+        unwatched: bool,
+        frames: Mutex<Vec<VideoFrame>>,
+    }
+
+    impl VirtualCameraPort for Watched {
+        fn status(&self) -> VirtualCameraStatus {
+            if self.running.load(Ordering::SeqCst) {
+                VirtualCameraStatus::Running
+            } else {
+                VirtualCameraStatus::Ready
+            }
+        }
+
+        fn start(&self, _name: &CameraName) -> Result<(), ApplicationError> {
+            self.running.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn stop(&self) -> Result<(), ApplicationError> {
+            self.running.store(false, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn push_frame(&self, frame: &VideoFrame) -> Result<(), ApplicationError> {
+            self.frames.lock().unwrap().push(frame.clone());
+            Ok(())
+        }
+
+        fn feed_format(&self) -> Option<CameraFeedFormat> {
+            (self.running.load(Ordering::SeqCst) && !self.unwatched).then_some(CameraFeedFormat {
+                width: 640,
+                height: 360,
+                frame_rate: FrameRate::FPS_30,
+            })
+        }
+    }
+
+    /// An empty active scene.
+    fn empty_scene() -> SceneSource {
+        let scenes = Arc::new(SceneService::in_memory());
+        let scene = scenes.add_scene(Some("Main")).unwrap();
+        scenes.set_active(scene).unwrap();
+        SceneSource {
+            scenes,
+            images: Arc::new(NoImages),
+        }
+    }
+
+    #[test]
+    fn the_fed_camera_starts_and_stops_with_its_camera_and_composes_nothing_unwatched() {
+        // Nobody watches, so no device is made on the default adapter.
+        let camera = Arc::new(Watched {
+            unwatched: true,
+            ..Watched::default()
+        });
+        let fed = fed_camera(
+            Arc::clone(&camera) as _,
+            empty_scene(),
+            Arc::new(SystemMediaClock::new()),
+        );
+        assert_eq!(fed.status(), VirtualCameraStatus::Ready);
+        fed.start(&CameraName::default()).unwrap();
+        assert_eq!(fed.status(), VirtualCameraStatus::Running);
+        assert_eq!(fed.feed_format(), None);
+        std::thread::sleep(Duration::from_millis(300));
+        fed.stop().unwrap();
+        assert_eq!(fed.status(), VirtualCameraStatus::Ready);
+        assert!(camera.frames.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_camera_gets_the_program_composed_on_the_gpu_and_read_back() {
+        let source = empty_scene();
+        let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+        let camera = Arc::new(Watched::default());
+        let program_feed = CameraFeed::new(
+            Arc::clone(&camera) as _,
+            camera_canvas(AdapterPreference::Warp, source, clock),
+        )
+        .with_timing(FeedTiming {
+            poll: Duration::from_millis(10),
+            retry: Duration::from_secs(1),
+        });
+        let fed = FedVirtualCamera::with_feed(Arc::clone(&camera) as _, program_feed);
+        fed.start(&CameraName::default()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while camera.frames.lock().unwrap().len() < 3 {
+            assert!(
+                Instant::now() < deadline,
+                "no frames; the feed is {:?}",
+                fed.feed().status()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let status = fed.feed().status();
+        fed.stop().unwrap();
+        assert!(matches!(status, FeedStatus::Feeding { .. }), "{status:?}");
+
+        let frames = camera.frames.lock().unwrap();
+        for frame in frames.iter() {
+            let VideoFrame::Cpu {
+                format,
+                width,
+                height,
+                stride,
+                data,
+                color_space,
+                ..
+            } = frame
+            else {
+                panic!("a GPU frame reached the camera");
+            };
+            assert_eq!((*format, *width, *height), (PixelFormat::Nv12, 640, 360));
+            assert_eq!(*color_space, ColorSpace::BT709_SDR);
+            let stride = *stride as usize;
+            assert!(stride >= 640);
+            assert!(data.len() >= stride * (360 + 180));
+            // An empty scene on black: limited-range black, neutral chroma.
+            for row in 0..360 {
+                let start = row * stride;
+                assert!(
+                    data[start..start + 640].iter().all(|&y| y == 16),
+                    "row {row}"
+                );
+            }
+            for row in 360..540 {
+                let start = row * stride;
+                assert!(
+                    data[start..start + 640].iter().all(|&c| c == 128),
+                    "row {row}"
+                );
+            }
+        }
+        // Frames follow each other in time.
+        for pair in frames.windows(2) {
+            assert!(pair[0].pts().as_nanos().unwrap() <= pair[1].pts().as_nanos().unwrap());
+        }
+    }
+}
