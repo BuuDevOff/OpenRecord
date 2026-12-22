@@ -112,7 +112,7 @@ stamps its frames with.
   file shown; the preview and the program canvas each decode their own
   copy. Hardware decoding to Direct3D 11 textures is left for later.
 - The sound is not played yet (see below), so a video's sound does not
-  reach recordings.
+  reach recordings. (Since ADR-0333, it is.)
 
 ## Not done here
 

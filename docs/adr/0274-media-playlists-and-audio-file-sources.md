@@ -119,7 +119,8 @@ dependency may be added.
 ## Not done here
 
 - The sound of a playlist's videos and of video files: the engine has no
-  Media Foundation audio reader yet (ADR-0193, "Not done here").
+  Media Foundation audio reader yet (ADR-0193, "Not done here"). Done
+  since by ADR-0333.
 - Audio files other than WAV: the engine's file backend reads WAV only
   (ADR-0173). Another file plays as silence and is retried, as a missing
   device is.

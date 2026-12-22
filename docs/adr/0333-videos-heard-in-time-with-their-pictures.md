@@ -118,7 +118,10 @@ ffmpeg.
   seek, each beep is less than a picture from its flash; a gap of three
   seconds in the track moves nothing. An AAC track comes 21 to 23 ms late,
   always the same: the 1024 samples its encoder adds, which Media
-  Foundation leaves in. The hour-long check is run by hand (`--ignored`).
+  Foundation leaves in. The hour-long check is run by hand
+  (`-- --ignored`): on 2026-12-22 the beep of the last seconds was as far
+  from its flash as the first one, to the hundredth of a millisecond, in
+  an MP4 at 44.1 kHz and a Matroska file at 48 kHz.
 - `cargo test -p openrecord-tests --test video_sound`: the program canvas
   and the threaded engine on one clock: the frame that shows a flash and
   the block that holds its beep, through a loop, a pause, Next and

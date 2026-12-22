@@ -208,7 +208,8 @@ fn a_video_without_sound_says_so() {
 }
 
 /// An hour of sound read to its end, as it plays: the last beep is still
-/// with its flash. Minutes of processor time, so asked for by hand:
+/// with its flash. One picture a second is enough to say when it flashes.
+/// Still a minute or so of processor time, so asked for by hand:
 /// `cargo test -p openrecord-capture --test sound_of_videos -- --ignored`.
 #[test]
 #[ignore = "encodes and decodes an hour of video"]
@@ -216,7 +217,7 @@ fn after_an_hour_the_beep_is_still_with_its_flash() {
     let folder = Folder::new("hour-of-sound");
     for (name, rate) in [("hour.mp4", 44_100), ("hour.mkv", 48_000)] {
         let path = folder.0.join(name);
-        let [pictures, sound] = sources(3_600, 30, rate, &[1, 1_800, 3_598]);
+        let [pictures, sound] = sources(3_600, 1, rate, &[1, 1_800, 3_598]);
         let args = [
             "-f",
             "lavfi",
