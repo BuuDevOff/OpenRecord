@@ -74,7 +74,7 @@ impl ChatWidgetRenderer for SystemFontChatWidget {
 }
 
 /// The families tried for `font`, in turn.
-fn families(font: ChatFont) -> &'static str {
+pub(crate) fn families(font: ChatFont) -> &'static str {
     match font {
         ChatFont::Sans => {
             "'Segoe UI', 'Helvetica Neue', Arial, 'DejaVu Sans', 'Liberation Sans', sans-serif"
@@ -87,7 +87,7 @@ fn families(font: ChatFont) -> &'static str {
 /// `n` as a float: sides, sizes and counts here are far below 2^24, so
 /// the value is exact.
 #[allow(clippy::cast_precision_loss)]
-fn float(n: u32) -> f32 {
+pub(crate) fn float(n: u32) -> f32 {
     n as f32
 }
 
@@ -98,7 +98,7 @@ fn nth(n: usize) -> f32 {
 }
 
 /// The badge of `platform`: its brand colour and its initial.
-fn badge(platform: &platform::PlatformId) -> (u32, String) {
+pub(crate) fn badge(platform: &platform::PlatformId) -> (u32, String) {
     let (rgb, name) = platform::find(platform).map_or((UNBRANDED_RGB, platform.as_str()), |info| {
         (info.brand_rgb, info.name)
     });
@@ -110,7 +110,7 @@ fn badge(platform: &platform::PlatformId) -> (u32, String) {
 }
 
 /// Whether `rgb` is light enough to need dark ink.
-fn is_light(rgb: u32) -> bool {
+pub(crate) fn is_light(rgb: u32) -> bool {
     let [_, red, green, blue] = rgb.to_be_bytes();
     // Rec. 709 luma in thousandths.
     u32::from(red) * 2126 + u32::from(green) * 7152 + u32::from(blue) * 722 > 128 * 10_000

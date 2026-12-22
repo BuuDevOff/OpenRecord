@@ -37,12 +37,15 @@
 //!   (ADR-0139).
 //! - [`SystemFontChatWidget`]: chat widget sources drawn into RGBA frames
 //!   the same way (ADR-0232).
+//! - [`SystemFontAlertWidget`]: alert widget sources drawn into RGBA
+//!   frames the same way, one alert at a time (ADR-0239).
 //!
 //! GPU compositing on Linux and macOS is later work (`TASK.md` section 4).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+mod alert_widget;
 mod blend;
 mod chat_widget;
 mod cpu;
@@ -68,6 +71,7 @@ mod stinger_loader;
 mod text;
 mod transition;
 
+pub use alert_widget::SystemFontAlertWidget;
 pub use blend::LayerBlend;
 pub use chat_widget::SystemFontChatWidget;
 pub use cpu::CpuConverter;
