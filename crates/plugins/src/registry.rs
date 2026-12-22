@@ -313,24 +313,25 @@ impl RegistryIndex {
         let Some(plugin) = self.plugins.iter().find(|plugin| plugin.id == *id) else {
             return Vouch::Unlisted;
         };
-        let Some(listed) = plugin
+        // Before the listing: a revocation also covers the versions and
+        // manifests the index does not list.
+        if self.is_revoked(id, version) {
+            return Vouch::Revoked;
+        }
+        let listed = plugin
             .versions
             .iter()
-            .find(|listed| listed.version == version && listed.manifest_sha256 == *manifest_sha256)
-        else {
-            return Vouch::Unlisted;
-        };
-        if plugin.revoked || listed.revoked {
-            Vouch::Revoked
-        } else if key == Some(plugin.publisher_key) {
+            .any(|listed| listed.version == version && listed.manifest_sha256 == *manifest_sha256);
+        if listed && key == Some(plugin.publisher_key) {
             Vouch::Listed
         } else {
             Vouch::Unlisted
         }
     }
 
-    /// Whether `version` of `id` is revoked, whatever its manifest: what a
-    /// refresh checks against installed plugins.
+    /// Whether `version` of `id` is revoked, whatever its manifest: what
+    /// [`Self::vouch`] refuses, and what a refresh checks against
+    /// installed plugins.
     #[must_use]
     pub fn is_revoked(&self, id: &PluginId, version: PluginVersion) -> bool {
         self.plugins
@@ -559,6 +560,29 @@ mod tests {
         let index = RegistryIndex::verify(&bytes, &signature, &trust(), NOW, None).unwrap();
         assert_eq!(index.vouch(&id(), v11, &[0xbb; 32], key), Vouch::Revoked);
         assert!(index.is_revoked(&id(), v11));
+    }
+
+    #[test]
+    fn a_revocation_covers_versions_and_manifests_the_index_does_not_list() {
+        let key = Some(publisher().public_key());
+        let v1 = PluginVersion::new(1, 0, 0);
+        let unlisted = PluginVersion::new(1, 0, 1);
+        // The whole plugin: any version, any manifest.
+        let (bytes, signature) = signed(5, NOW + 60, &plugins(false, true));
+        let index = RegistryIndex::verify(&bytes, &signature, &trust(), NOW, None).unwrap();
+        assert_eq!(
+            index.vouch(&id(), unlisted, &[0xcc; 32], key),
+            Vouch::Revoked
+        );
+        assert_eq!(index.vouch(&id(), v1, &[0xcc; 32], key), Vouch::Revoked);
+        // One version: that version, whatever its manifest.
+        let (bytes, signature) = signed(6, NOW + 60, &plugins(true, false));
+        let index = RegistryIndex::verify(&bytes, &signature, &trust(), NOW, None).unwrap();
+        assert_eq!(index.vouch(&id(), v1, &[0xcc; 32], key), Vouch::Revoked);
+        assert_eq!(
+            index.vouch(&id(), unlisted, &[0xcc; 32], key),
+            Vouch::Unlisted
+        );
     }
 
     #[test]
