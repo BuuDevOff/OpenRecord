@@ -37,10 +37,12 @@ use crate::ports::audio::{
 use crate::ports::capture::AudioFrameReceiver;
 
 pub mod files;
+pub mod node_kinds;
 
 pub use files::{
     audio_file_endpoint, is_audio_file_endpoint, AudioFileSource, AUDIO_FILE_ENDPOINT_PREFIX,
 };
+pub use node_kinds::RoutingCondition;
 
 /// Sample rate of every block the engine produces.
 pub const ENGINE_SAMPLE_RATE: u32 = 48_000;
@@ -313,6 +315,44 @@ pub enum NodeKind {
         /// Non-zero coefficients, from input to output channels.
         routes: Vec<ChannelRoute>,
     },
+    /// A channel splitter (ADR-0200): the fader only, and every
+    /// connection out of it names the channels it reads with an explicit
+    /// map, no two of them reading the same channel (left to one node,
+    /// right to another).
+    Splitter,
+    /// A channel merger (ADR-0200): the fader only, and every connection
+    /// into it names the channels it writes with an explicit map, no two
+    /// of them writing the same channel (one microphone on the left, one
+    /// on the right).
+    Merger,
+    /// A sidechain input (ADR-0200): what is connected to it, after its
+    /// fader, is the key the compressors of `target`'s effect chain
+    /// detect, in place of `target`'s own signal. It feeds no other node
+    /// and is rendered before `target`.
+    Sidechain {
+        /// The node whose compressors it keys.
+        target: NodeKey,
+    },
+    /// A conditional routing node (ADR-0200): the fader, then a gate
+    /// that passes the signal while `condition` is `pass_when` and
+    /// silences it otherwise, ramped over one block. The engine is told
+    /// the conditions ([`AudioEnginePort::set_condition`]); every
+    /// condition starts false.
+    Conditional {
+        /// What it follows.
+        condition: RoutingCondition,
+        /// The value of the condition for which the signal passes.
+        pass_when: bool,
+    },
+    /// Audio received from the network. Modelled, not available yet:
+    /// [`GraphPlan::validate`] refuses it.
+    NetworkInput,
+    /// A physical output device. Modelled, not available yet:
+    /// [`GraphPlan::validate`] refuses it.
+    PhysicalOutput,
+    /// A virtual output device. Modelled, not available yet:
+    /// [`GraphPlan::validate`] refuses it.
+    VirtualOutput,
 }
 
 /// One node of a [`GraphPlan`].
@@ -544,6 +584,13 @@ impl GraphPlan {
             indegree[to] += 1;
             outgoing[from].push(to);
         }
+        self.check_node_kinds(&index)?;
+        // A sidechain input renders before the node it keys.
+        for (from, to) in self.sidechain_edges() {
+            let (from, to) = (index[&from], index[&to]);
+            indegree[to] += 1;
+            outgoing[from].push(to);
+        }
         let mut ready: VecDeque<usize> = (0..self.nodes.len())
             .filter(|&n| indegree[n] == 0)
             .collect();
@@ -621,10 +668,13 @@ impl GraphPlan {
     /// visits are the loop. Nodes only fed by a loop are not on it.
     fn find_loop(&self, index: &HashMap<NodeKey, usize>, left: &[bool]) -> Vec<usize> {
         let mut feeder: Vec<Option<usize>> = vec![None; self.nodes.len()];
-        for connection in &self.connections {
-            if let (Some(&from), Some(&to)) =
-                (index.get(&connection.from), index.get(&connection.to))
-            {
+        let edges = self
+            .connections
+            .iter()
+            .map(|c| (c.from, c.to))
+            .chain(self.sidechain_edges());
+        for (from, to) in edges {
+            if let (Some(&from), Some(&to)) = (index.get(&from), index.get(&to)) {
                 if left[from] && left[to] && feeder[to].is_none() {
                     feeder[to] = Some(from);
                 }
@@ -656,6 +706,7 @@ impl GraphPlan {
 
     fn check_node(node: &NodePlan) -> Result<(), AudioEngineError> {
         let key = node.key;
+        node_kinds::check_available(node)?;
         let matches = matches!(
             (key, &node.kind),
             (NodeKey::Input(_), NodeKind::Input)
@@ -664,7 +715,13 @@ impl GraphPlan {
                 | (NodeKey::Destination(_), NodeKind::Destination)
                 | (
                     NodeKey::Processor(_),
-                    NodeKind::Gain | NodeKind::Balance(_) | NodeKind::ChannelMap { .. }
+                    NodeKind::Gain
+                        | NodeKind::Balance(_)
+                        | NodeKind::ChannelMap { .. }
+                        | NodeKind::Splitter
+                        | NodeKind::Merger
+                        | NodeKind::Sidechain { .. }
+                        | NodeKind::Conditional { .. }
                 )
         );
         if !matches {
@@ -1006,6 +1063,14 @@ pub trait AudioEnginePort: Send + Sync {
     fn restart_audio_file(&self, key: SourceKey) -> bool {
         let _ = key;
         false
+    }
+
+    /// Tell the engine whether `condition` holds now (ADR-0200): every
+    /// [`NodeKind::Conditional`] node following it opens or closes over
+    /// one block, without a new graph. Every condition starts false. The
+    /// default, for an engine without conditional nodes, ignores it.
+    fn set_condition(&self, condition: RoutingCondition, active: bool) {
+        let _ = (condition, active);
     }
 }
 
