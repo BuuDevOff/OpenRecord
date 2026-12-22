@@ -73,6 +73,7 @@ use super::plan::{
     failed_stage, plan, program_plan, start_failure, VideoPath, CAPTURE_UNSUPPORTED, FRAME_RATE,
     NO_CANVAS, NO_DISPLAY,
 };
+use crate::preview_media::devices;
 use crate::sound::{AppAudio, NoSound};
 
 /// Under Record when the active scene draws nothing.
@@ -337,8 +338,9 @@ pub struct SceneSource {
 }
 
 /// `canvas` capturing the region of a display source through `display`'s
-/// region port on `device` (ADR-0196), and opening again the sources
-/// asked for through the reconnects of `scene` (ADR-0197).
+/// region port on `device` (ADR-0196), drawing cameras and capture cards
+/// from the app's shared sessions (ADR-0271), and opening again the
+/// sources asked for through the reconnects of `scene` (ADR-0197).
 fn with_scene_inputs(
     canvas: ProgramCanvas,
     scene: &SceneSource,
@@ -347,6 +349,7 @@ fn with_scene_inputs(
     device: Option<&Arc<D3d11Device>>,
 ) -> ProgramCanvas {
     let canvas = canvas.with_region_capture(display.region_port(clock, device));
+    let canvas = devices::on_canvas(canvas, devices::video_device_feeds());
     match &scene.reconnects {
         Some(reconnects) => canvas.with_reconnects(Arc::clone(reconnects)),
         None => canvas,

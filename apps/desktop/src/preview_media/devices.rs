@@ -10,6 +10,8 @@
 
 use std::sync::{Arc, OnceLock};
 
+#[cfg(windows)]
+use openrecord_application::services::program_canvas::ProgramCanvas;
 use openrecord_application::services::video_devices::VideoDeviceFeeds;
 
 /// The app's video device sessions; `None` where this build has no
@@ -29,6 +31,20 @@ pub(crate) fn video_device_feeds() -> Option<Arc<VideoDeviceFeeds>> {
         .clone()
 }
 
+/// `canvas` drawing cameras and capture cards from `feeds`, when this
+/// build has them: the program recorded, streamed and sent to the virtual
+/// camera reads the sessions the previews read.
+#[cfg(windows)]
+pub(crate) fn on_canvas(
+    canvas: ProgramCanvas,
+    feeds: Option<Arc<VideoDeviceFeeds>>,
+) -> ProgramCanvas {
+    match feeds {
+        Some(feeds) => canvas.with_video_devices(feeds),
+        None => canvas,
+    }
+}
+
 /// Cameras and capture cards through Media Foundation: listed by their
 /// attributes, opened with a source reader.
 #[cfg(windows)]
@@ -42,3 +58,7 @@ fn system_feeds() -> VideoDeviceFeeds {
         Arc::new(MediaFoundationVideoCapture::new()) as Arc<dyn VideoDeviceCapture>,
     )
 }
+
+#[cfg(all(test, windows))]
+#[path = "devices_tests.rs"]
+mod tests;
