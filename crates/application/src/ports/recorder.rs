@@ -12,14 +12,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use openrecord_domain::canvas::CanvasMode;
 use openrecord_domain::naming::FileNameTemplate;
 use thiserror::Error;
 
 use crate::services::recording::SplitLimits;
 
 mod container;
+mod selection;
 
 pub use container::{NotCrashSafe, RecordingContainer};
+pub use selection::{
+    check_tracks, default_canvases, kept_codecs, recorded_canvases, RecordedCanvas,
+    RecordedCanvases, RecordedTracks, RecordingSelection, SelectionProblem,
+};
 
 /// What one recording left on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -275,6 +281,79 @@ pub trait RecordingLauncher: Send + Sync {
         let _ = split;
         self.launch_in(path, container)
     }
+
+    /// Start a recording of `choice` (TASK.md 8.1f, ADR-0191): one
+    /// canvas and the audio tracks chosen, into `path` in `container`,
+    /// split by `split` when it is `Some`. The recorder calls it once per
+    /// canvas recorded, so recording both canvases makes two files from
+    /// one start.
+    ///
+    /// By default a launcher records its own picture, the PC canvas, with
+    /// every track: it launches [`Self::launch_split`] or
+    /// [`Self::launch_in`] for a choice of the PC canvas (or none) and
+    /// every track, and refuses any other choice with [`ONLY_PC_CANVAS`]
+    /// or [`EVERY_TRACK_ONLY`], so that no file ever holds a canvas or a
+    /// track that was not chosen. A wrapper of a launcher forwards it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::launch_in`]; [`LaunchError::Failed`] for a choice this
+    /// launcher cannot record.
+    fn launch_selected(
+        &self,
+        path: &Path,
+        container: RecordingContainer,
+        split: Option<SplitRequest>,
+        choice: &RecordingChoice,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        if !choice.is_own_picture() {
+            return Err(LaunchError::Failed(ONLY_PC_CANVAS.to_owned()));
+        }
+        if !choice.tracks.is_all() {
+            return Err(LaunchError::Failed(EVERY_TRACK_ONLY.to_owned()));
+        }
+        match split {
+            Some(split) => self.launch_split(path, container, split),
+            None => self.launch_in(path, container),
+        }
+    }
+}
+
+/// Why a launcher that records its own picture refused another canvas.
+/// Shown after "Could not start recording: ".
+pub const ONLY_PC_CANVAS: &str = "This build records the PC canvas only.";
+
+/// Why a launcher that records every track refused a choice of tracks.
+/// Shown after "Could not start recording: ".
+pub const EVERY_TRACK_ONLY: &str =
+    "This build records every audio track; choose All tracks on the Recording page.";
+
+/// What one file of a recording records (TASK.md 8.1f, ADR-0191).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RecordingChoice {
+    /// The canvas, or `None` for the launcher's own picture when nothing
+    /// names a canvas.
+    pub canvas: Option<RecordedCanvas>,
+    /// The audio tracks that go into the file.
+    pub tracks: RecordedTracks,
+}
+
+impl RecordingChoice {
+    /// Whether it records the picture a launcher always recorded: no
+    /// canvas named, or the PC canvas.
+    #[must_use]
+    pub fn is_own_picture(&self) -> bool {
+        self.canvas
+            .as_ref()
+            .is_none_or(|canvas| canvas.mode == CanvasMode::Pc)
+    }
+}
+
+/// The scene on air, whose name `{scene}` puts in a recording's file
+/// names (TASK.md 8.1f). Asked once per start.
+pub trait SceneOnAir: Send + Sync {
+    /// The name of the scene on air, or `None` when there is none.
+    fn scene_on_air(&self) -> Option<String>;
 }
 
 /// Told of each later file of a split recording (ADR-0176), with its
@@ -365,5 +444,24 @@ pub trait RecordingFolder: Send + Sync {
     /// does not split, as recordings always were.
     fn split_limits(&self) -> Option<SplitLimits> {
         None
+    }
+
+    /// The canvases the next recording records, one file each, in file
+    /// order (TASK.md 8.1f, ADR-0191). Asked once per start. Empty, the
+    /// default, records the launcher's own picture with no canvas name,
+    /// as recordings always were.
+    ///
+    /// # Errors
+    ///
+    /// Why the chosen canvases cannot be recorded, in one sentence for
+    /// the user; nothing starts.
+    fn recorded_canvases(&self) -> Result<Vec<RecordedCanvas>, String> {
+        Ok(Vec::new())
+    }
+
+    /// The audio tracks the next recording's files hold. Asked once per
+    /// start; the default is every track, as recordings always were.
+    fn recorded_tracks(&self) -> RecordedTracks {
+        RecordedTracks::All
     }
 }

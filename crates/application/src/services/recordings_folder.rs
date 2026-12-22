@@ -33,6 +33,13 @@
 //! from the preferences at every start too; a setting that cannot be read
 //! records one file.
 //!
+//! So are the canvases and audio tracks recorded (ADR-0191): the canvases
+//! chosen are looked up by mode in the saved canvas set (the standard set
+//! when none is saved) and must be enabled, or the start fails with a
+//! sentence; nothing chosen records the first enabled PC canvas, or the
+//! launcher's own picture when none is, and every track. A choice that
+//! cannot be read records as if nothing was chosen.
+//!
 //! Logs say which rule named the folder ("custom folder", "default
 //! folder") and what happened, never the path: it holds the account name.
 //! Nor do they carry the pattern, which the user typed.
@@ -45,7 +52,10 @@ use tracing::{info, warn};
 
 use crate::ports::muxing::Container;
 use crate::ports::preferences::PreferencesStore;
-use crate::ports::recorder::{LocalTime, NotCrashSafe, RecordingContainer, RecordingFolder};
+use crate::ports::recorder::{
+    default_canvases, recorded_canvases, LocalTime, NotCrashSafe, RecordedCanvas, RecordedTracks,
+    RecordingContainer, RecordingFolder, RecordingSelection,
+};
 use crate::ports::recordings_folder::{
     FolderCheck, FolderProblem, FolderSource, RecordingsFolderError, RecordingsFolderSettings,
     RecordingsFolderState,
@@ -283,6 +293,36 @@ impl RecordingFolder for RecordingsFolderService {
             warn!("the file splitting setting could not be read; one file is written");
             None
         }
+    }
+
+    fn recorded_canvases(&self) -> Result<Vec<RecordedCanvas>, String> {
+        let set = self.preferences.canvas_set().unwrap_or_else(|_| {
+            warn!("the canvas set could not be read; the standard canvases name the files");
+            None
+        });
+        let set = set.unwrap_or_default();
+        match self.selection() {
+            Some(selection) => {
+                recorded_canvases(&set, selection.canvases).map_err(|problem| problem.to_string())
+            }
+            None => Ok(default_canvases(&set)),
+        }
+    }
+
+    fn recorded_tracks(&self) -> RecordedTracks {
+        self.selection()
+            .map_or_else(RecordedTracks::default, |selection| selection.tracks)
+    }
+}
+
+impl RecordingsFolderService {
+    /// The canvases and tracks chosen, or `None` when nothing was chosen
+    /// or the choice cannot be read.
+    fn selection(&self) -> Option<RecordingSelection> {
+        self.preferences.recording_selection().unwrap_or_else(|_| {
+            warn!("the recorded canvases and tracks could not be read; the defaults are used");
+            None
+        })
     }
 }
 
@@ -699,6 +739,69 @@ mod tests {
         assert_eq!(settings.save_file_name_template(&default), Ok(default));
         assert_eq!(preferences.file_name_template().unwrap(), None);
         assert!(recorder.file_name_template().is_default());
+    }
+
+    #[test]
+    fn the_saved_canvases_and_tracks_are_read_at_every_start() {
+        use crate::ports::recorder::RecordedCanvases;
+        use openrecord_domain::canvas::{CanvasMode, CanvasSet, CanvasSetup};
+        use openrecord_domain::ids::AudioTrackId;
+
+        let Setup {
+            preferences,
+            service,
+            ..
+        } = setup(Check::default(), Some(absolute("Videos")));
+        let recorder: &dyn RecordingFolder = &service;
+        let names = |recorder: &dyn RecordingFolder| {
+            recorder.recorded_canvases().map(|canvases| {
+                canvases
+                    .into_iter()
+                    .map(|canvas| canvas.name)
+                    .collect::<Vec<_>>()
+            })
+        };
+        // Nothing chosen: the PC canvas of the standard set, every track.
+        assert_eq!(names(recorder), Ok(vec!["PC".to_owned()]));
+        assert!(recorder.recorded_tracks().is_all());
+
+        let tracks = RecordedTracks::only([AudioTrackId::from_raw(3)]);
+        let both = RecordingSelection {
+            canvases: RecordedCanvases::Both,
+            tracks: tracks.clone(),
+        };
+        preferences.save_recording_selection(Some(&both)).unwrap();
+        assert_eq!(
+            names(recorder),
+            Ok(vec!["PC".to_owned(), "Mobile".to_owned()])
+        );
+        assert_eq!(recorder.recorded_tracks(), tracks);
+
+        // The saved canvas set names the files; a Mobile canvas that is
+        // off fails the start with a sentence.
+        let mut set = CanvasSet::standard();
+        let pc = set.canvases()[0].id();
+        set.rename(pc, "Desk").unwrap();
+        preferences.save_canvas_set(Some(&set)).unwrap();
+        assert_eq!(
+            names(recorder),
+            Ok(vec!["Desk".to_owned(), "Mobile".to_owned()])
+        );
+        set.apply_setup(CanvasSetup::PcOnly).unwrap();
+        preferences.save_canvas_set(Some(&set)).unwrap();
+        let refused = names(recorder).unwrap_err();
+        assert!(refused.starts_with("No Mobile canvas is on"), "{refused}");
+
+        // Nothing chosen and no PC canvas on: the launcher's own picture.
+        preferences.save_recording_selection(None).unwrap();
+        set.apply_setup(CanvasSetup::MobileOnly).unwrap();
+        preferences.save_canvas_set(Some(&set)).unwrap();
+        assert_eq!(names(recorder), Ok(Vec::new()));
+        assert!(recorder
+            .recorded_canvases()
+            .unwrap()
+            .iter()
+            .all(|canvas| canvas.mode == CanvasMode::Pc));
     }
 
     #[test]

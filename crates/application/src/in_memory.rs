@@ -34,7 +34,7 @@ use crate::ports::preferences::{
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
-    RecordedFile, Recorder, RecorderError, RecorderStatus, RecordingContainer,
+    RecordedFile, Recorder, RecorderError, RecorderStatus, RecordingContainer, RecordingSelection,
 };
 use crate::ports::recordings_folder::{
     FolderSource, RecordingsFolderError, RecordingsFolderSettings, RecordingsFolderState,
@@ -213,6 +213,7 @@ pub struct InMemoryPreferencesStore {
     recording_container: Mutex<Option<RecordingContainer>>,
     replay: Mutex<Option<ReplayPreferences>>,
     file_splitting: Mutex<Option<FileSplitting>>,
+    recording_selection: Mutex<Option<RecordingSelection>>,
     auto_remux: Mutex<AutoRemux>,
     audio_routing_mode: Mutex<Option<AudioRoutingMode>>,
     display: Mutex<Option<DisplaySettings>>,
@@ -300,6 +301,27 @@ impl PreferencesStore for InMemoryPreferencesStore {
             ));
         }
         *self.file_splitting.lock().map_err(|_| poisoned())? = splitting;
+        Ok(())
+    }
+
+    fn recording_selection(&self) -> Result<Option<RecordingSelection>, ApplicationError> {
+        Ok(self
+            .recording_selection
+            .lock()
+            .map_err(|_| poisoned())?
+            .clone())
+    }
+
+    fn save_recording_selection(
+        &self,
+        selection: Option<&RecordingSelection>,
+    ) -> Result<(), ApplicationError> {
+        if selection.is_some_and(|selection| !selection.is_valid()) {
+            return Err(ApplicationError::Adapter(
+                "the recorded canvases and tracks are not valid".into(),
+            ));
+        }
+        *self.recording_selection.lock().map_err(|_| poisoned())? = selection.cloned();
         Ok(())
     }
 

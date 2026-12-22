@@ -11,7 +11,8 @@
 //! are written in (ADR-0123), the replay buffer's length and memory cap
 //! (ADR-0121) and the automatic remux (ADR-0122). So is the mode the
 //! audio routing is edited in, Simple or Advanced (ADR-0153), and the
-//! keyboard shortcuts the user changed on the Hotkeys page (ADR-0160). The types are
+//! keyboard shortcuts the user changed on the Hotkeys page (ADR-0160),
+//! and the canvases and audio tracks recordings record (ADR-0191). The types are
 //! plain data, so that the storage adapter can validate and version them
 //! without knowing the UI's theme types.
 
@@ -23,7 +24,7 @@ use openrecord_domain::naming::FileNameTemplate;
 
 use crate::errors::ApplicationError;
 use crate::ports::muxing::Container;
-use crate::ports::recorder::RecordingContainer;
+use crate::ports::recorder::{RecordingContainer, RecordingSelection};
 use crate::ports::virtual_camera::CameraName;
 use crate::services::recording::SplitLimits;
 use crate::services::remux::AutoRemux;
@@ -629,6 +630,29 @@ pub trait PreferencesStore: Send + Sync {
     ) -> Result<(), ApplicationError> {
         let _ = splitting;
         Err(ApplicationError::NotImplemented(NOT_KEPT))
+    }
+
+    /// The canvases and audio tracks recordings record (TASK.md 8.1f,
+    /// ADR-0191), or `None` when the user has not chosen: the PC canvas
+    /// and every track. Never an invalid value: an adapter refuses to
+    /// store or return one. A store that does not keep it reads as
+    /// `None`.
+    fn recording_selection(&self) -> Result<Option<RecordingSelection>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `selection`, or go back to the default with `None`. Fails
+    /// without changing anything when it is not
+    /// [valid](RecordingSelection::is_valid), or when the store does not
+    /// keep it.
+    fn save_recording_selection(
+        &self,
+        selection: Option<&RecordingSelection>,
+    ) -> Result<(), ApplicationError> {
+        let _ = selection;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep what recordings record",
+        ))
     }
 
     /// The display settings (ADR-0161), or `None` when the user has not

@@ -16,8 +16,19 @@
 //! then `Ready` with the kept file and why it stopped, without the user
 //! pressing Stop (TASK.md 7.7).
 //!
-//! Logs carry counts and outcomes, never a file name or a folder: both
-//! hold user content (the folder holds the account name).
+//! What a start records comes from the folder too (TASK.md 8.1f,
+//! ADR-0191): the canvases, one file each, launched one after the other
+//! with [`RecordingLauncher::launch_selected`] and driven as one
+//! recording, and the audio tracks each file holds. `{canvas}` is each
+//! file's canvas name and `{scene}` the scene on air at the start
+//! ([`RecorderService::with_scene`]); when several canvases are recorded
+//! and the pattern does not name the canvas, each name ends with it. The
+//! first canvas must start for the recording to start; a later one that
+//! cannot is left out and the recording says why in its note.
+//!
+//! Logs carry counts and outcomes, never a file name, a folder, a canvas
+//! or a scene name: they hold user content (the folder holds the account
+//! name).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -28,8 +39,12 @@ use tracing::{info, warn};
 
 use crate::ports::recorder::{
     LaunchError, LaunchedRecording, LocalTime, RecordedFile, Recorder, RecorderError,
-    RecorderStatus, RecordingContainer, RecordingFolder, RecordingLauncher, SplitRequest,
+    RecorderStatus, RecordingChoice, RecordingContainer, RecordingFolder, RecordingLauncher,
+    SceneOnAir, SplitRequest,
 };
+use crate::services::recording::SplitLimits;
+
+mod canvases;
 
 /// The highest number tried after a taken name (` (2)` up to this) with
 /// the default pattern; other patterns may try more
@@ -94,6 +109,8 @@ enum State {
 pub struct RecorderService {
     launcher: Arc<dyn RecordingLauncher>,
     folder: Arc<dyn RecordingFolder>,
+    /// The scene on air, for `{scene}`.
+    scene: Option<Arc<dyn SceneOnAir>>,
     setup: OnceLock<Result<String, String>>,
     /// Shared with the thread that stops a recording that ended on its
     /// own.
@@ -116,12 +133,21 @@ impl RecorderService {
         Self {
             launcher,
             folder,
+            scene: None,
             setup: OnceLock::new(),
             state: Arc::new(Mutex::new(State::Idle {
                 last: None,
                 problem: None,
             })),
         }
+    }
+
+    /// Name the files after the scene `scene` says is on air at each
+    /// start (`{scene}`); without it, `{scene}` is empty.
+    #[must_use]
+    pub fn with_scene(mut self, scene: Arc<dyn SceneOnAir>) -> Self {
+        self.scene = Some(scene);
+        self
     }
 
     /// What the launcher records with, probed once.
@@ -193,14 +219,29 @@ impl RecorderService {
         }
     }
 
-    /// Launch into the first free name for the current local time, in
-    /// the container the folder chose, whose extension the name takes.
+    /// Launch the canvases the folder chose, each into the first free
+    /// name for the current local time, in the container the folder
+    /// chose, whose extension the names take.
     fn launch(&self) -> Result<(PathBuf, Box<dyn LaunchedRecording>), RecorderError> {
         let directory = self.folder.directory().map_err(RecorderError::Folder)?;
-        let fields = name_fields(self.folder.local_time());
-        let template = self.folder.file_name_template();
+        let time = self.folder.local_time();
+        let canvases = self
+            .folder
+            .recorded_canvases()
+            .map_err(RecorderError::Failed)?;
+        let tracks = self.folder.recorded_tracks();
+        let scene = self.scene.as_ref().and_then(|scene| scene.scene_on_air());
+        let mut template = self.folder.file_name_template();
+        if canvases.len() > 1 {
+            template = template.with_canvas();
+        }
         let container = self.folder.recording_container();
-        info!(container = container.short_name(), "recording container");
+        info!(
+            container = container.short_name(),
+            canvases = canvases.len(),
+            every_track = tracks.is_all(),
+            "recording container and choice"
+        );
         let split = self.folder.split_limits();
         if let Some(limits) = split {
             if self.launcher.splits() {
@@ -210,16 +251,62 @@ impl RecorderService {
             }
         }
         let split = split.filter(|_| self.launcher.splits());
-        for attempt in 1..=template.max_attempts() {
-            let name = template.file_name(&fields, attempt, container.extension());
-            let path = directory.join(name);
-            let launched = match split {
-                Some(limits) => {
-                    self.launcher
-                        .launch_split(&path, container, SplitRequest::new(limits))
+        let choices: Vec<RecordingChoice> = if canvases.is_empty() {
+            vec![RecordingChoice {
+                canvas: None,
+                tracks,
+            }]
+        } else {
+            canvases
+                .into_iter()
+                .map(|canvas| RecordingChoice {
+                    canvas: Some(canvas),
+                    tracks: tracks.clone(),
+                })
+                .collect()
+        };
+        let mut runs = Vec::with_capacity(choices.len());
+        let mut left_out = None;
+        for (at, choice) in choices.iter().enumerate() {
+            let mut fields = name_fields(time);
+            fields.canvas = choice.canvas.as_ref().map(|canvas| canvas.name.as_str());
+            fields.scene = scene.as_deref();
+            match self.launch_one(&directory, &template, &fields, container, split, choice) {
+                Ok(run) => runs.push(run),
+                Err(error) if at == 0 => return Err(error),
+                Err(error) => {
+                    warn!(%error, canvas = at, "a canvas chosen could not be recorded");
+                    let name = choice.canvas.as_ref().map_or("", |canvas| &canvas.name);
+                    left_out.get_or_insert(format!("The {name} canvas is not recorded: {error}"));
                 }
-                None => self.launcher.launch_in(&path, container),
-            };
+            }
+        }
+        if runs.len() == 1 && left_out.is_none() {
+            return Ok(runs.remove(0));
+        }
+        let path = runs[0].0.clone();
+        Ok((path, Box::new(canvases::Several { runs, left_out })))
+    }
+
+    /// Launch `choice` into the first free name `template` gives.
+    fn launch_one(
+        &self,
+        directory: &std::path::Path,
+        template: &FileNameTemplate,
+        fields: &NameFields<'_>,
+        container: RecordingContainer,
+        split: Option<SplitLimits>,
+        choice: &RecordingChoice,
+    ) -> Result<(PathBuf, Box<dyn LaunchedRecording>), RecorderError> {
+        for attempt in 1..=template.max_attempts() {
+            let name = template.file_name(fields, attempt, container.extension());
+            let path = directory.join(name);
+            let launched = self.launcher.launch_selected(
+                &path,
+                container,
+                split.map(SplitRequest::new),
+                choice,
+            );
             match launched {
                 Ok(run) => return Ok((path, run)),
                 Err(LaunchError::FileExists) => {}
