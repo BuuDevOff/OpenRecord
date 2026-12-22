@@ -98,7 +98,8 @@ connect only to 127.0.0.1.
 ## Plugins
 
 - A plugin is a separate process speaking a strict, size-capped protocol
-  ([Plugins](plugins.md#protocol-1)); malformed input stops it.
+  ([Plugins](plugins.md#protocol-1)); a malformed frame stops it, a
+  malformed call is refused.
 - Packages are signed with Ed25519; unsigned packages are refused, a
   publisher key signs only identifiers under its prefix, and files and
   signature are checked again at every start

@@ -17,8 +17,9 @@ most.
 
 ## Logs
 
-The app logs through `tracing` to its standard error. There is **no log
-file**: nothing is written to disk but crash logs.
+The app logs through `tracing` to its standard output (`init_tracing`
+in `apps/desktop/src/main.rs`). There is **no log file**: nothing is
+written to disk but crash logs.
 
 - A **debug build** is a console program: run it from a terminal
   (`cargo run -p openrecord-desktop`) and the log appears there.

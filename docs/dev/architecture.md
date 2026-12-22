@@ -132,9 +132,10 @@ Rules that keep this working:
    `lifecycle::with_saved_state` (scenes and layout),
    `with_program_preview`, `with_video_devices`, `with_system_ports`,
    and the Record, Go Live, virtual camera, plugin and update wiring.
-5. **The window** opens with those services, and the exit runs
-   `lifecycle::exit`, which stops the outputs, finishes the files,
-   flushes the journals and releases the devices within a budget
+5. **The window** opens with those services, and at the end `Run::exit`
+   settles the start and runs `lifecycle::graceful_exit`, which stops the
+   outputs, finishes the files, flushes the journals and releases the
+   devices within a budget
    ([ADR-0265](../adr/0265-crash-logs-safe-mode-and-graceful-exit-in-the-app.md)).
 
 Platform-specific wiring is behind `#[cfg(windows)]`, with a twin for

@@ -85,14 +85,26 @@ mark or anything after the object is refused, and the plugin is stopped.
 | host to plugin | `shutdown` | none |
 | plugin to host | `goodbye` | none, then the plugin exits |
 
-Limits (`quota.rs`, `lifecycle.rs`): the `welcome` within 5 seconds of
-`hello`; a `ping` every second, each `pong` within 2 seconds; at most
-200 messages a second and 60 log lines a minute; texts of 1 to 256
-characters without control characters (`MAX_TEXT_CHARS`); storage keys
-of 1 to 64 bytes (`MAX_KEY_BYTES`); storage within the manifest's quota.
-A plugin that breaks one is stopped. After a fault it is started again
-after 1, 5 and 30 seconds; a fourth fault within 10 minutes turns it
-off.
+Limits (`quota.rs`, `supervisor.rs`, `lifecycle.rs`) and what breaking
+each one does:
+
+- **The plugin is stopped** (a fault) when its `welcome` does not come
+  within 5 seconds of `hello`, a `pong` does not come within 2 seconds
+  of its `ping` (sent every second), it sends more than 200 messages in
+  a second, a frame or message breaks the protocol (malformed, too
+  large, unexpected, a `pong` for another `seq`), its process exits, or
+  it goes beyond its memory limit.
+- **The request is refused** with a reply, and the plugin goes on, when
+  the call is malformed (`invalid`: a text of 1 to 256 characters
+  without control characters, `MAX_TEXT_CHARS`; a storage key of 1 to 64
+  bytes, `MAX_KEY_BYTES`), its capability was not granted
+  (`not-granted`), or a store would go beyond the storage quota
+  (`over-quota`).
+- **The log line is dropped** when its text breaks the text rule or the
+  plugin has sent more than 60 log lines in a minute.
+
+After a fault the plugin is started again after 1, 5 and 30 seconds; a
+fourth fault within 10 minutes turns it off.
 
 The plugin process starts with an empty environment in its data folder
 (`<config>/data/plugin-data/<id>/`). Its standard output carries the
@@ -127,8 +139,8 @@ cargo test -p openrecord-plugins --test fuzz_plugin_input # malformed frames and
 
 `apps/desktop/src/plugins.rs`:
 
-1. **Opening the host** (`with_plugins`): a `PackageHost` on
-   `<config>/data` with the trust store `<config>/plugin-trust.json` (an
+1. **Opening the host** (`with_plugins`, with `host_config`): a
+   `PackageHost` on `<config>/data` with the trust store `<config>/plugin-trust.json` (an
    unreadable store trusts no key), behind a `PluginRuntime`, handed to
    the Plugins page as a `PluginCatalog`. Opening reads `plugins.json`
    and creates the host's folders: no process, no network.
@@ -139,9 +151,9 @@ cargo test -p openrecord-plugins --test fuzz_plugin_input # malformed frames and
    on for the next normal start. The others start on a thread of their
    own after their files and signature are checked again; one that fails
    is turned off and the user is told.
-3. **The launcher** (`host_config`): on Windows each plugin process is
-   started by `SystemPluginLauncher`, suspended, put in a job object of
-   its own and resumed. The job holds the manifest's memory limit, a
+3. **The launcher**: on Windows `host_config` gives the host
+   `SystemPluginLauncher`, so each plugin process is started suspended,
+   put in a job object of its own and resumed. The job holds the manifest's memory limit, a
    hard cap of 50 % of the machine's processor time, ends the plugin and
    its children when Open Record ends (a crash included), and lets the
    process inherit only its two pipes. Elsewhere the standard library
