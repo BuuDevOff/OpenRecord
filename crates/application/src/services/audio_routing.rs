@@ -37,11 +37,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use openrecord_domain::audio_routing::limits::{
     is_valid_gain, is_valid_name, MAX_EFFECT_CHAINS, MAX_PRESETS,
 };
+use openrecord_domain::audio_routing::node_editor::camera::sanitize;
 use openrecord_domain::audio_routing::{
     default_document, validate, AudioRoutingState, CommandError, Connection, ConnectionId,
     DestinationMix, Effect, EffectChain, EffectError, EffectPresetId, EffectSlot, Input, InputId,
     NodeRef, PresetId, RoutingCommand, RoutingDocument, RoutingIssue, RoutingPreset, Strip,
-    ValidatedRouting,
+    ValidatedRouting, Viewport,
 };
 use openrecord_domain::ids::DestinationId;
 use thiserror::Error;
@@ -449,6 +450,27 @@ impl AudioRoutingService {
         inner.gesture = None;
     }
 
+    /// Keep the node editor's viewport (ADR-0135, ADR-0151): stored with
+    /// the applied routing and set in the draft, outside the undo history
+    /// and without a new engine plan, since a pan or a zoom changes no
+    /// sound. A zoom out of the editor's range is clamped and a centre
+    /// that is not finite goes to the origin. Returns whether it was
+    /// written: `false` when both documents already had it.
+    pub fn set_viewport(&self, viewport: Viewport) -> Result<bool, AudioRoutingError> {
+        let viewport = sanitize(viewport);
+        let mut inner = self.lock();
+        if inner.applied.document.editor.viewport == viewport
+            && inner.draft.editor.viewport == viewport
+        {
+            return Ok(false);
+        }
+        let mut state = inner.applied.clone();
+        state.document.editor.viewport = viewport;
+        self.store(&mut inner, state)?;
+        inner.draft.editor.viewport = viewport;
+        Ok(true)
+    }
+
     /// Validate the draft; if it is valid and differs from the applied
     /// routing, store it, then make it the applied one and send its plan.
     fn commit(&self, inner: &mut Inner) -> Result<EditOutcome, AudioRoutingError> {
@@ -843,7 +865,7 @@ pub(crate) mod tests {
 
     use openrecord_domain::audio_routing::{
         BusId, BusKind, CompressorSettings, CustomMixEntry, DelaySettings, EffectKind,
-        GateSettings, InputKind, MixRef, TapPoint,
+        GateSettings, InputKind, MixRef, Point, TapPoint,
     };
     use openrecord_media_core::ChannelLayout;
 
@@ -1011,6 +1033,86 @@ pub(crate) mod tests {
             service.redo(),
             Err(AudioRoutingError::NothingToRedo)
         ));
+    }
+
+    #[test]
+    fn the_viewport_is_stored_outside_the_history_and_survives_a_restart() {
+        let rig = rig();
+        let service = &rig.service;
+        let input = NodeRef::Input(service.document().inputs[0].id);
+        service
+            .edit(&RoutingCommand::MoveNode {
+                node: input,
+                position: Point { x: 96.0, y: 32.0 },
+            })
+            .unwrap();
+        let (saves, plans) = (rig.repository.saves(), rig.engine.count());
+        let viewport = Viewport {
+            center: Point {
+                x: 400.0,
+                y: -120.0,
+            },
+            zoom: 1.5,
+        };
+        assert!(service.set_viewport(viewport).unwrap());
+        assert_eq!(rig.repository.saves(), saves + 1);
+        assert_eq!(rig.engine.count(), plans, "no new plan for a pan");
+        assert_eq!(service.draft().editor.viewport, viewport);
+        assert_eq!(service.document().editor.viewport, viewport);
+        // The same viewport again writes nothing.
+        assert!(!service.set_viewport(viewport).unwrap());
+        assert_eq!(rig.repository.saves(), saves + 1);
+        // Not an undo step: the undo takes back the move only.
+        service.undo().unwrap();
+        let draft = service.draft();
+        assert_eq!(draft.editor.viewport, viewport);
+        assert!(draft
+            .editor
+            .positions
+            .iter()
+            .all(|(n, p)| *n != input || *p == Point { x: 0.0, y: 0.0 }));
+        service.redo().unwrap();
+        // A zoom out of range is clamped, a centre that is not finite
+        // goes to the origin.
+        service
+            .set_viewport(Viewport {
+                center: Point {
+                    x: f32::NAN,
+                    y: 0.0,
+                },
+                zoom: 100.0,
+            })
+            .unwrap();
+        let stored = service.document().editor.viewport;
+        assert_eq!(stored.center, Point { x: 0.0, y: 0.0 });
+        assert!(stored.zoom <= 8.0);
+        service.set_viewport(viewport).unwrap();
+        // Opened again from what was stored: the moved node and the view.
+        let reopened =
+            AudioRoutingService::open(rig.repository.clone(), rig.codec.clone()).unwrap();
+        let document = reopened.document();
+        assert_eq!(document.editor.viewport, viewport);
+        assert!(document
+            .editor
+            .positions
+            .contains(&(input, Point { x: 96.0, y: 32.0 })));
+    }
+
+    #[test]
+    fn a_viewport_that_cannot_be_written_changes_nothing() {
+        let rig = rig();
+        rig.repository.fail_saves(true);
+        let before = rig.service.draft().editor.viewport;
+        let error = rig
+            .service
+            .set_viewport(Viewport {
+                center: Point { x: 10.0, y: 10.0 },
+                zoom: 2.0,
+            })
+            .unwrap_err();
+        assert!(matches!(error, AudioRoutingError::Storage(_)));
+        assert_eq!(rig.service.draft().editor.viewport, before);
+        assert_eq!(rig.service.document().editor.viewport, before);
     }
 
     #[test]
