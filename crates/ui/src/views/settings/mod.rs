@@ -19,6 +19,7 @@ mod account_links;
 mod accounts;
 mod adaptive;
 mod appearance;
+mod audio_channels;
 mod audio_devices;
 mod audio_settings;
 mod backup;
@@ -126,6 +127,8 @@ pub struct SettingsView {
     /// The Audio page: the edit being applied and why the last one was
     /// not.
     audio_edits: audio_settings::AudioEdits,
+    /// The Audio page: the channels whose mixes it sets, once read.
+    audio_channels: audio_channels::ChannelsSection,
     /// The Audio page: the routing in Simple or Advanced mode, made when
     /// the page is first drawn.
     routing_modes: Option<Entity<RoutingModesView>>,
@@ -186,6 +189,7 @@ impl SettingsView {
             accounts: account_links::AccountLinksState::default(),
             audio_summary: status_pages::AudioSummary::default(),
             audio_edits: audio_settings::AudioEdits::default(),
+            audio_channels: audio_channels::ChannelsSection::default(),
             routing_modes: None,
             audio_devices: audio_devices::DeviceSection::default(),
             delay: delay::DelayPage::default(),
@@ -237,6 +241,8 @@ impl SettingsView {
         }
         if category == SettingsCategory::Audio {
             self.read_audio_routing(cx);
+            // A channel may have been added since.
+            self.audio_channels.forget();
             // The mixer may have changed the routing since.
             if let Some(modes) = &self.routing_modes {
                 modes.update(cx, RoutingModesView::reload);

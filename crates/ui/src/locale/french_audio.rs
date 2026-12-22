@@ -337,6 +337,51 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PatchNothingToAdd, "Rien à ajouter sous ce nom"),
     (Key::PatchPreGain, "Pré {gain}"),
     (Key::PatchSilent, "Silence"),
+    // The VOD track and each channel's mix on the Audio page.
+    (Key::AudioChannelsTitle, "Chaînes et VOD"),
+    (
+        Key::AudioChannelsCaption,
+        "Ce qu’envoie chaque chaîne, et la piste gardée pour la rediffusion. La prochaine \
+         diffusion les utilise.",
+    ),
+    (Key::AudioVodTrack, "Piste VOD"),
+    (
+        Key::AudioVodCaption,
+        "Envoyée à côté du son du direct à Twitch, qui la garde pour la vidéo à la demande. \
+         Les autres plateformes ne reçoivent que le son du direct.",
+    ),
+    (Key::AudioVodNone, "Aucune"),
+    (
+        Key::AudioChannelsNone,
+        "Aucune chaîne n’est enregistrée. Ajoutez-en une dans Réglages, Destinations.",
+    ),
+    (
+        Key::AudioChannelsNotRead,
+        "Les chaînes n’ont pas pu être lues\u{a0}: {reason}",
+    ),
+    (Key::AudioMixStream, "Mix de diffusion"),
+    (Key::AudioMixOwn, "Son propre mix"),
+    (Key::AudioMixName, "Mix de {channel}"),
+    (Key::AudioMixCarries, "Porte {mix}."),
+    (
+        Key::AudioMixCarriesOwn,
+        "Porte son propre mix\u{a0}: chaque entrée à son fader, puis au niveau réglé ici.",
+    ),
+    (
+        Key::AudioMixTooWide,
+        "Réglée sur {mix}, qui a plus de deux canaux\u{a0}: le mix de diffusion est envoyé à \
+         la place.",
+    ),
+    (Key::AudioOwnHeard, "{input} dans le mix de {channel}"),
+    (
+        Key::AudioOwnLower,
+        "Baisser {input} de 1\u{a0}dB dans le mix de {channel}",
+    ),
+    (
+        Key::AudioOwnRaise,
+        "Monter {input} de 1\u{a0}dB dans le mix de {channel}",
+    ),
+    (Key::AudioOwnLeftOut, "Absente"),
     // The choice of the monitoring device on the Audio page.
     (Key::MonitorDeviceTitle, "Périphérique de retour"),
     (

@@ -41,6 +41,7 @@ use openrecord_domain::audio_routing::{
 };
 use openrecord_domain::ids::AudioTrackId;
 
+use super::audio_channels::{self, ChannelEdit};
 use super::page::{column, error_note, note, page_header};
 use super::status_pages::{audio_page, facts_panel, routing_service, AudioRouting};
 use super::{service_status, SettingsCategory, SettingsView};
@@ -65,7 +66,7 @@ pub(super) const DEFAULT_CAPTION: Key = Key::AudioDefaultCaption;
 pub(super) const NO_STREAM_MIX: Key = Key::AudioNoStreamMix;
 
 /// One change the page makes to the routes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum AudioEdit {
     /// Record `track`, or stop recording it.
     Record {
@@ -93,6 +94,8 @@ pub(super) enum AudioEdit {
         /// Its new layout.
         layout: ChannelLayout,
     },
+    /// Change the VOD track or a channel's mix (`audio_channels.rs`).
+    Channel(ChannelEdit),
 }
 
 /// The layouts a track can have, in the order the page offers them.
@@ -361,6 +364,7 @@ pub(super) fn edited_routes(document: &RoutingDocument, edit: AudioEdit) -> Opti
             routes.default_playback = Some(track);
         }
         AudioEdit::Layout { .. } => return None,
+        AudioEdit::Channel(edit) => return audio_channels::edited(document, edit),
     }
     Some(routes)
 }
@@ -480,7 +484,7 @@ impl AudioEdits {
 
 /// A row with a title and its caption on the left and `control` on the
 /// right, which moves under the title when the page is too narrow.
-fn control_row(
+pub(super) fn control_row(
     title: impl Into<SharedString>,
     caption: impl Into<SharedString>,
     control: Option<AnyElement>,
@@ -619,6 +623,7 @@ impl SettingsView {
             page = page
                 .child(self.tracks_panel(document, locked, palette, cx))
                 .child(self.stream_panel(document, locked, palette, cx))
+                .child(self.channels_panel(document, locked, palette, cx))
                 .child(self.routing_panel(palette, cx))
                 .child(self.devices_panel(palette, cx));
             if locked {

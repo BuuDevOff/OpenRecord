@@ -290,6 +290,49 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PatchNothingToAdd, "Nothing to add by that name"),
     (Key::PatchPreGain, "Pre {gain}"),
     (Key::PatchSilent, "Silent"),
+    // The VOD track and each channel's mix on the Audio page.
+    (Key::AudioChannelsTitle, "Channels and VOD"),
+    (
+        Key::AudioChannelsCaption,
+        "What each channel sends, and the track kept for the replay. The next stream uses them.",
+    ),
+    (Key::AudioVodTrack, "VOD track"),
+    (
+        Key::AudioVodCaption,
+        "Sent beside the live sound to Twitch, which keeps it for the video on demand. The \
+         other platforms get the live sound only.",
+    ),
+    (Key::AudioVodNone, "None"),
+    (
+        Key::AudioChannelsNone,
+        "No channel is saved yet. Add one in Settings, Destinations.",
+    ),
+    (
+        Key::AudioChannelsNotRead,
+        "The channels could not be read: {reason}",
+    ),
+    (Key::AudioMixStream, "Stream mix"),
+    (Key::AudioMixOwn, "Its own mix"),
+    (Key::AudioMixName, "Mix of {channel}"),
+    (Key::AudioMixCarries, "Carries {mix}."),
+    (
+        Key::AudioMixCarriesOwn,
+        "Carries a mix of its own: each input at its fader, then at the level set here.",
+    ),
+    (
+        Key::AudioMixTooWide,
+        "Set to {mix}, which has more than two channels: the stream mix is sent instead.",
+    ),
+    (Key::AudioOwnHeard, "{input} in the mix of {channel}"),
+    (
+        Key::AudioOwnLower,
+        "Lower {input} in the mix of {channel} by 1 dB",
+    ),
+    (
+        Key::AudioOwnRaise,
+        "Raise {input} in the mix of {channel} by 1 dB",
+    ),
+    (Key::AudioOwnLeftOut, "Left out"),
     // The choice of the monitoring device on the Audio page.
     (Key::MonitorDeviceTitle, "Monitoring device"),
     (

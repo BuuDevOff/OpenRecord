@@ -689,6 +689,41 @@ keys! {
     AudioMonitorFeedsVod = "settings.audio.monitor_feeds_vod",
     AudioMonitorFeedsChannel = "settings.audio.monitor_feeds_channel",
     AudioMonitorFeedsNamedTrack = "settings.audio.monitor_feeds_named_track",
+    /// The panel of the VOD track and the mix of each channel.
+    AudioChannelsTitle = "settings.audio.channels",
+    /// Under its title.
+    AudioChannelsCaption = "settings.audio.channels.caption",
+    /// The choice of the VOD track.
+    AudioVodTrack = "settings.audio.channels.vod",
+    /// Under it.
+    AudioVodCaption = "settings.audio.channels.vod_caption",
+    /// The option that keeps no VOD track.
+    AudioVodNone = "settings.audio.channels.vod_none",
+    /// No channel is saved.
+    AudioChannelsNone = "settings.audio.channels.none",
+    /// The channels could not be read, for `{reason}`.
+    AudioChannelsNotRead = "settings.audio.channels.not_read",
+    /// The option of a channel that carries the stream mix.
+    AudioMixStream = "settings.audio.channels.mix_stream",
+    /// The option of a channel that carries a mix of the inputs.
+    AudioMixOwn = "settings.audio.channels.mix_own",
+    /// What `{channel}`'s mix choice is, for a screen reader.
+    AudioMixName = "settings.audio.channels.mix_name",
+    /// A channel carries the mix `{mix}`.
+    AudioMixCarries = "settings.audio.channels.mix_carries",
+    /// A channel carries a mix of its own.
+    AudioMixCarriesOwn = "settings.audio.channels.mix_carries_own",
+    /// A channel's mix has more than two channels, so it streams the
+    /// stream mix.
+    AudioMixTooWide = "settings.audio.channels.mix_too_wide",
+    /// The switch of `{input}` in the mix of `{channel}`.
+    AudioOwnHeard = "settings.audio.channels.own_heard",
+    /// Lower `{input}` in the mix of `{channel}`.
+    AudioOwnLower = "settings.audio.channels.own_lower",
+    /// Raise `{input}` in the mix of `{channel}`.
+    AudioOwnRaise = "settings.audio.channels.own_raise",
+    /// An input a channel's own mix leaves out.
+    AudioOwnLeftOut = "settings.audio.channels.own_left_out",
     MatrixMute = "audio.matrix.mute",
     MatrixUnmute = "audio.matrix.unmute",
     MatrixMuteName = "audio.matrix.mute_name",

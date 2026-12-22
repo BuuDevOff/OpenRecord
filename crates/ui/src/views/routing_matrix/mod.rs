@@ -63,6 +63,8 @@ use openrecord_domain::audio_routing::{InputId, NodeRef, RoutingCommand, Routing
 use openrecord_domain::ids::AudioTrackId;
 
 use self::grid::{Cell, GainKey, Grid};
+// How a gain is stepped and written, for the channels' mixes of Settings.
+pub(in crate::views) use self::grid::{gain_text, step_gain};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 
