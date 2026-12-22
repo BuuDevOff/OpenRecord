@@ -182,7 +182,7 @@ impl Slideshow {
 /// The play order of loop `cycle` of a shuffled slideshow of `count`
 /// images: a permutation of `0..count` drawn from `seed` and `cycle`. A
 /// loop never starts with the image the previous loop ended with.
-fn shuffled(seed: u64, cycle: u64, count: usize) -> Vec<usize> {
+pub(crate) fn shuffled(seed: u64, cycle: u64, count: usize) -> Vec<usize> {
     if count == 2 {
         // Two images that never repeat across loops alternate: every loop
         // plays the first loop's order.

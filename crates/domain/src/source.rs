@@ -18,13 +18,17 @@ use crate::canvas::{FrameRate, Size};
 use crate::ids::SourceId;
 
 pub mod alert_widget;
+pub mod audio_file;
 pub mod chat_widget;
+pub mod media_playlist;
 pub mod region;
 pub mod slideshow;
 pub mod video_file;
 
 pub use alert_widget::{AlertAnimation, AlertLook, AlertWidget, AlertWidgetProblem};
+pub use audio_file::AudioFile;
 pub use chat_widget::{ChatFont, ChatWidget, ChatWidgetFilter, ChatWidgetProblem};
+pub use media_playlist::{MediaPlaylist, PlaylistChange, PlaylistCue, PlaylistOrder};
 pub use region::{RegionProblem, SourceRegion};
 pub use slideshow::{SlideAt, SlideTransition, Slides, Slideshow, SlideshowEnd};
 pub use video_file::{Playhead, VideoFile};

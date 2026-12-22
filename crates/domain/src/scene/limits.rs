@@ -39,6 +39,9 @@ pub const MAX_PATH_BYTES: usize = 4096;
 /// (ADR-0165).
 pub const MAX_SLIDES: usize = 1000;
 
+/// Most video files a media playlist source lists (ADR-0274).
+pub const MAX_PLAYLIST_FILES: usize = 1000;
+
 /// Shortest time a slideshow shows each image, in milliseconds.
 pub const MIN_SLIDE_MS: u32 = 500;
 
