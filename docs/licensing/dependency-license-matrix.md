@@ -17,6 +17,13 @@ The per-crate data is also in [`dependencies.csv`](dependencies.csv).
   `wf/research-architecture`; `Cargo.toml` and `Cargo.lock` identical to
   that commit), with cargo 1.100.1 and cargo-deny 0.20.2. Every number
   below comes from a command listed under [Commands run](#commands-run).
+- **Since then** (read on 2026-12-22 at `b757f0d5`, the same `cargo tree`
+  commands): 489 crates are linked on at least one target. The four new
+  ones, `ureq` 3.6.0, `ureq-proto` 0.7.2, `httparse` 1.10.1 and
+  `utf8-zero` 0.8.1, are `MIT OR Apache-2.0`; no version of the others
+  changed. The counts and tables below are those of 2026-12-13. Each
+  release carries the exact list for its own commit: the bill of
+  materials of ADR-0325 and `THIRD-PARTY-NOTICES.html`.
 - **Upstreams that are not dependencies** (OBS Studio, FFmpeg, openh264,
   wasmtime, sentry-rust, CPAL): their licence texts and pinned reviewed
   versions are in
@@ -53,10 +60,10 @@ The per-crate data is also in [`dependencies.csv`](dependencies.csv).
   counts are in `Cargo.lock` only and are never built.
 - **wgpu** 31.0.1 (MIT OR Apache-2.0) is already linked on Linux, through
   `gpui_platform_linux` and `gpui_renderer_wgpu`.
-- Not done yet, and open for the owner: a third-party notices file and
-  an SBOM (`TASK.md` 1.9). A binary release today would not carry the
-  licence texts and notices that MIT, BSD, ISC, Apache-2.0, Unicode-3.0,
-  Zlib and MPL-2.0 ask for.
+- The licence texts and notices that MIT, BSD, ISC, Apache-2.0,
+  Unicode-3.0, Zlib and MPL-2.0 ask for go into every package as
+  `THIRD-PARTY-NOTICES.html`, made by the release workflow (ADR-0035),
+  with a bill of materials beside it (ADR-0325).
 
 ## Scope and definitions
 
@@ -725,18 +732,18 @@ evaluates.
 
 ## Owner decisions
 
-- **Third-party notices and SBOM (`TASK.md` 1.9).** A release needs the
+- **Third-party notices and SBOM (`TASK.md` 1.9): settled** by ADR-0035
+  (`cargo-about`) and ADR-0325 (`xtask sbom`). A release needs the
   licence texts and notices of 485 linked crates (MIT, ISC, BSD-2-Clause,
   BSD-3-Clause, Zlib, Apache-2.0, Unicode-3.0, MPL-2.0), the AOMedia
   patent licence for rav1e
   ([codec analysis](codec-patents-and-redistribution.md#av1)) and a
-  source pointer for `option-ext`. Which tool generates them is an owner
-  decision: a new tool or crate needs an ADR.
+  source pointer for `option-ext`: all in `THIRD-PARTY-NOTICES.html`,
+  the last one in `NOTICE` too.
 - **`NOTICE` against `LICENSE` §3.9.** §3.9 says "The NOTICE file lists
   such components and their terms". `NOTICE` lists a handful of
-  components and points to this matrix until
-  `docs/third-party-notices.md` exists; it does not list `ring`,
-  `rustls`, the ICU4X crates or `option-ext`, for example. Whether
+  components and points to `THIRD-PARTY-NOTICES.html` for the rest; it
+  does not list `ring`, `rustls` or the ICU4X crates, for example. Whether
   `NOTICE` lists every component or points to a generated file is for
   the owner. This change corrects `NOTICE` on facts only: GPUI crate
   names, wgpu already in the Linux graph, the AOMedia licence wording,

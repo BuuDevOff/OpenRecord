@@ -183,9 +183,8 @@ these formats is produced.
   contains rav1e, an Encoder, on every target. Our reading of §1.2.1 is
   that a binary release must reproduce the AOMedia licence in its
   documentation or legal notices; counsel to confirm (see "Not legal
-  advice" above). `NOTICE` names
-  the licence but does not reproduce it; the notices file of `TASK.md`
-  1.9 is the natural place.
+  advice" above). `THIRD-PARTY-NOTICES.html`, in every package,
+  reproduces it (`tools/release/about.hbs`).
 - **Sisvel AV1 pool** ("Video Coding Platform: AV1"): royalty-bearing
   licences for "any consumer product" using the AV1 specification, per
   device: EUR 0.32 for display devices (0.24 when compliant) and EUR 0.11

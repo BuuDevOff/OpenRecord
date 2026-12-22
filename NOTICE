@@ -8,9 +8,11 @@ license.
 This project is designed to interoperate with, and in some cases to link
 against, third-party components. Those components remain governed by their
 own licenses, which take precedence over the Open Record license for those
-components. The authoritative dependency list, versions and licenses will
-be maintained in the generated Software Bill of Materials (SBOM) and in
-`docs/third-party-notices.md` (`TASK.md` 1.9). Until those exist,
+components. The complete list for a release is made with it: the file
+THIRD-PARTY-NOTICES.html beside this one holds the license text of every
+component in the program and where its source is, and the release's bill
+of materials (OpenRecord-<version>-<platform>.cdx.json) its versions and
+checksums. In the repository,
 `docs/licensing/dependency-license-matrix.md` lists the dependencies
 Open Record builds, with their versions and licenses.
 
@@ -32,8 +34,7 @@ their copyrights are acknowledged:
   `gpui_util`, `gpui_derive_refineable`, `gpui_http_client`,
   `gpui_refineable`, `gpui_sum_tree` — all distributed under Apache-2.0
   from the same upstream. Per Apache-2.0 §4, redistributions must retain
-  this NOTICE and a copy of the Apache License. A full third-party
-  notices file will be generated from the lockfile (`TASK.md` 1.9).
+  this NOTICE and a copy of the Apache License.
 
 - windows and windows-core — Copyright (c) Microsoft Corporation,
   licensed under MIT OR Apache-2.0. Upstream repository:
@@ -64,8 +65,13 @@ their copyrights are acknowledged:
   Open Record uses `rav1e = "0.8.1"` as its software AV1 encoder
   (ADR-0009). rav1e also ships with the Alliance for Open Media Patent
   License 1.0 (its `PATENTS` file), a royalty-free license to the
-  licensors' patent claims necessary for AV1, with conditions; see
+  licensors' patent claims necessary for AV1, with conditions. It is
+  reproduced in THIRD-PARTY-NOTICES.html; see also
   `docs/licensing/codec-patents-and-redistribution.md`.
+
+- option-ext — by Simon Ochsenreither, licensed under the Mozilla Public
+  License 2.0. Open Record uses version 0.2.0 unmodified; its source is
+  at https://crates.io/crates/option-ext/0.2.0 .
 
 - Zed — Copyright (c) Zed Industries, Inc. and contributors, licensed
   under GPL-3.0-or-later. See https://github.com/zed-industries/zed .
@@ -101,5 +107,4 @@ of Open Record must preserve this NOTICE together with LICENSE and all
 copyright notices.
 
 For questions about third-party notices and license obligations, open an
-issue referencing `docs/third-party-notices.md` once that file is
-introduced.
+issue in the repository.
