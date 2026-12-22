@@ -25,11 +25,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, SharedString};
-use openrecord_application::ports::live::LiveStatus;
+use openrecord_application::ports::live::{LiveHealth, LiveStatus};
 use openrecord_application::ports::streaming::DestinationStatus;
 use openrecord_domain::ids::DestinationId;
 
 use super::controls::{elapsed, GoLiveControl, LiveAction};
+use super::stream_health::{with_health, HealthWatch};
 use super::stream_status::{summary, CongestionWatch, LiveSummary};
 use super::ProductionView;
 use crate::services::UiServices;
@@ -53,6 +54,11 @@ pub(super) struct LiveState {
     summary: Option<LiveSummary>,
     /// Which channels the reads of the statuses count as congested.
     watch: CongestionWatch,
+    /// The program side of the stream at the last read (ADR-0100,
+    /// ADR-0132), and whether it got worse since the read before.
+    health: Option<LiveHealth>,
+    health_watch: HealthWatch,
+    worsening: bool,
     /// The time on air, while the stream runs.
     on_air: Option<OnAir>,
 }
@@ -67,6 +73,9 @@ impl Default for LiveState {
             shown_off: GoLiveControl::from_status(None, None, 0),
             summary: None,
             watch: CongestionWatch::default(),
+            health: None,
+            health_watch: HealthWatch::default(),
+            worsening: false,
             on_air: None,
         }
     }
@@ -164,10 +173,22 @@ impl LiveState {
         }
     }
 
-    /// Sum up `statuses`. Returns whether the summary changed.
+    /// Keep the program side of the stream, read just before the
+    /// statuses; the next [`Self::apply_destinations`] shows it.
+    pub fn apply_health(&mut self, health: Option<LiveHealth>) {
+        self.worsening = self.health_watch.observe(health);
+        self.health = health;
+    }
+
+    /// Sum up `statuses`, with the program side of the stream last kept.
+    /// Returns whether the summary changed.
     pub fn apply_destinations(&mut self, statuses: &[DestinationStatus]) -> bool {
         let congested = self.watch.observe(statuses);
-        let fresh = summary(statuses, &congested);
+        let fresh = with_health(
+            summary(statuses, &congested),
+            self.health.as_ref(),
+            self.worsening,
+        );
         if fresh == self.summary {
             return false;
         }

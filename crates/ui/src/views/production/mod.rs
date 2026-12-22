@@ -33,6 +33,7 @@ mod record;
 mod sampling;
 mod scenes;
 mod stage;
+mod stream_health;
 mod stream_status;
 mod studio;
 #[cfg(test)]
@@ -436,7 +437,7 @@ impl ProductionView {
                 let recorder = Arc::clone(&recorder);
                 let live = Arc::clone(&live);
                 let stream = Arc::clone(&stream);
-                let (snapshot, record, status, statuses) = cx
+                let (snapshot, record, status, statuses, health) = cx
                     .background_executor()
                     .spawn(async move {
                         (
@@ -444,6 +445,7 @@ impl ProductionView {
                             recorder.status(),
                             live.status(),
                             stream.statuses(),
+                            live.health(),
                         )
                     })
                     .await;
@@ -454,6 +456,9 @@ impl ProductionView {
                     // read made after it is newer.
                     let current = view.live.is_current(live_actions);
                     let stream = view.live.apply_refresh(live_actions, status);
+                    if current {
+                        view.live.apply_health(health);
+                    }
                     let destinations = current && view.show_destinations(statuses);
                     let on_air = view.live.count_on_air(cx.background_executor().now());
                     if record || stream || destinations || on_air {
