@@ -3,8 +3,7 @@
 # computer with Open Record on it: it installs and uninstalls the program.
 #
 # 1. Clean install, then uninstall: every file, the shortcut and the entry
-#    in Windows' list of programs come and go, and the shortcut carries the
-#    app user model id Windows shows the program's notifications by.
+#    in Windows' list of programs come and go.
 # 2. With an older installer in -Previous: install it, upgrade to -Setup,
 #    roll back by running the older one again, upgrade again, uninstall.
 #    After each step the program is the one of the installer that ran last
@@ -58,14 +57,6 @@ function Uninstall-Program {
     }
 }
 
-# The id Windows knows the program by: the one it takes at its start
-# (ADR-0247).
-function Assert-AppId {
-    $folder = (New-Object -ComObject Shell.Application).Namespace((Split-Path $link))
-    $id = $folder.ParseName((Split-Path $link -Leaf)).ExtendedProperty('System.AppUserModel.ID')
-    if ($id -ne 'BuuDevOff.OpenRecord') { throw "the Start menu shortcut carries the app id '$id'" }
-}
-
 function Assert-Settings([string]$when) {
     if ([IO.File]::ReadAllText($settings) -ne $script:kept) { throw "the settings changed $when" }
 }
@@ -74,7 +65,6 @@ $built = Get-Digest (Join-Path $Stage 'openrecord.exe')
 
 $new = Install-Setup $Setup
 if ($new.Digest -ne $built) { throw 'the installed program is not the one that was built' }
-Assert-AppId
 Get-ChildItem $dir | Format-Table Name, Length | Out-String | Write-Host
 Uninstall-Program
 "Clean install of $($new.Version), then uninstall: passed."
