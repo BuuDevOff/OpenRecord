@@ -338,7 +338,8 @@ impl Render for RecoveryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let _probe = crate::probe::enter(crate::probe::View::RecoveryView);
         let root = div().flex_none().flex().flex_col();
-        let Some(notice) = self.ui.notice() else {
+        let language = crate::locale::language(cx);
+        let Some(notice) = self.ui.notice(language) else {
             return root;
         };
         self.grow_row_stops(cx);
@@ -347,6 +348,7 @@ impl Render for RecoveryView {
             keyboard: window.last_input_was_keyboard(),
             window,
             palette: &palette,
+            language,
         };
         let root = root
             .gap(px(spacing::S))

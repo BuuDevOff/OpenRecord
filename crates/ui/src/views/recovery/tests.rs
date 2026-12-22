@@ -21,6 +21,7 @@ use openrecord_application::ports::startup_recovery::{
 
 use super::model::RowAction;
 use super::RecoveryView;
+use crate::locale::{Key, Language};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::a11y_audit;
@@ -312,10 +313,10 @@ fn a_whole_recording_is_kept_as_it_is_from_the_keyboard() {
     let mut rig = open();
     rig.view.update(&mut rig.cx, RecoveryView::toggle);
     frame(&mut rig.cx);
-    let row = rig
-        .view
-        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(2));
-    assert_eq!(row.action, Some(RowAction::Repair("Repair to a copy")));
+    let row = rig.view.read_with(&rig.cx, |view, _| {
+        view.ui.rows(Language::English).swap_remove(2)
+    });
+    assert_eq!(row.action, Some(RowAction::Repair(Key::RecoveryRepair)));
     assert_eq!(row.alternative, Some(RowAction::Keep));
     let (repair, keep) = rig.view.read_with(&rig.cx, |view, _| {
         (
@@ -332,9 +333,9 @@ fn a_whole_recording_is_kept_as_it_is_from_the_keyboard() {
     press(&mut rig.cx, "enter");
     assert_eq!(rig.port.keeps.load(Ordering::SeqCst), 1);
     assert_eq!(rig.port.repairs.load(Ordering::SeqCst), 0);
-    let row = rig
-        .view
-        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(2));
+    let row = rig.view.read_with(&rig.cx, |view, _| {
+        view.ui.rows(Language::English).swap_remove(2)
+    });
     assert_eq!(row.state, "Kept as it is. It is a finished recording now.");
     assert_eq!((row.action, row.alternative), (None, None));
     assert_eq!(row.details, Vec::<String>::new());
@@ -352,9 +353,9 @@ fn an_unrecoverable_recording_is_dismissed_from_the_keyboard_after_its_question(
     let mut rig = open();
     rig.view.update(&mut rig.cx, RecoveryView::toggle);
     frame(&mut rig.cx);
-    let row = rig
-        .view
-        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(1));
+    let row = rig.view.read_with(&rig.cx, |view, _| {
+        view.ui.rows(Language::English).swap_remove(1)
+    });
     assert_eq!(row.action, Some(RowAction::Dismiss));
     // Tab reaches it from the interrupted recording's last button.
     let extra = rig
@@ -369,9 +370,9 @@ fn an_unrecoverable_recording_is_dismissed_from_the_keyboard_after_its_question(
     // question and gives the focus back to the row.
     press(&mut rig.cx, "enter");
     assert_eq!(focused(&mut rig), Some("keep"));
-    let asked = rig
-        .view
-        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(1));
+    let asked = rig.view.read_with(&rig.cx, |view, _| {
+        view.ui.rows(Language::English).swap_remove(1)
+    });
     assert!(asked.dismissing);
     assert!(asked
         .question
@@ -393,9 +394,9 @@ fn an_unrecoverable_recording_is_dismissed_from_the_keyboard_after_its_question(
     assert_eq!(focused(&mut rig), Some("remove"));
     press(&mut rig.cx, "enter");
     assert_eq!(rig.port.dismissals.load(Ordering::SeqCst), 1);
-    let row = rig
-        .view
-        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(1));
+    let row = rig.view.read_with(&rig.cx, |view, _| {
+        view.ui.rows(Language::English).swap_remove(1)
+    });
     assert_eq!(
         row.state,
         "Dismissed. It stays on disk as it is and is no longer listed."
@@ -417,10 +418,10 @@ fn the_confirmed_part_alone_is_copied_from_the_keyboard() {
     let mut rig = open();
     rig.view.update(&mut rig.cx, RecoveryView::toggle);
     frame(&mut rig.cx);
-    let row = rig
-        .view
-        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(0));
-    assert_eq!(row.action, Some(RowAction::Repair("Repair to a copy")));
+    let row = rig.view.read_with(&rig.cx, |view, _| {
+        view.ui.rows(Language::English).swap_remove(0)
+    });
+    assert_eq!(row.action, Some(RowAction::Repair(Key::RecoveryRepair)));
     assert_eq!(row.extra, Some(RowAction::RepairConfirmed));
     // Tab goes from its Repair to Copy the confirmed part.
     let repair = rig
@@ -433,9 +434,9 @@ fn the_confirmed_part_alone_is_copied_from_the_keyboard() {
     press(&mut rig.cx, "enter");
     assert_eq!(rig.port.confirmed_repairs.load(Ordering::SeqCst), 1);
     assert_eq!(rig.port.repairs.load(Ordering::SeqCst), 0);
-    let row = rig
-        .view
-        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(0));
+    let row = rig.view.read_with(&rig.cx, |view, _| {
+        view.ui.rows(Language::English).swap_remove(0)
+    });
     assert_eq!(row.action, Some(RowAction::Remove));
     assert_eq!(row.extra, None);
     let RecoveryStatus::Scanned(list) = rig.port.status() else {

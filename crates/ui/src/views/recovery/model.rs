@@ -18,6 +18,7 @@ use openrecord_application::ports::startup_recovery::{
 };
 
 use crate::components::StatusTone;
+use crate::locale::{fill, text, Key, Language};
 
 /// The recovery report as the view knows it.
 #[derive(Debug, Default)]
@@ -45,8 +46,9 @@ pub(super) struct RecoveryUi {
     /// Bumped when a step begins and when it returns. A read remembers
     /// this count, so a read made before or during a step is dropped.
     pub actions: u64,
-    /// Why the last step was refused, as a sentence.
-    pub refusal: Option<String>,
+    /// Why the last step was refused, in the port's words: the sentence
+    /// around it is said in the language of the moment it is drawn.
+    pub refused: Option<String>,
 }
 
 /// The line at the top of the window.
@@ -61,8 +63,9 @@ pub(super) struct Notice {
 /// What a row's button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RowAction {
-    /// Copy the recording to a new file, first or again.
-    Repair(&'static str),
+    /// Copy the recording to a new file, first or again, with the label
+    /// of its key.
+    Repair(Key),
     /// Ask before removing the original.
     Remove,
     /// Keep a whole recording as it is: check it, then remove its journal.
@@ -71,8 +74,9 @@ pub(super) enum RowAction {
     RepairConfirmed,
     /// Ask before dismissing a recording nothing can be recovered from.
     Dismiss,
-    /// A step of this row runs; the button says which and does nothing.
-    Working(&'static str),
+    /// A step of this row runs; the button says which, with the label of
+    /// its key, and does nothing.
+    Working(Key),
 }
 
 /// One recording in the report.
@@ -183,7 +187,7 @@ impl RecoveryUi {
         }
         self.rescanning = true;
         self.drop_questions();
-        self.refusal = None;
+        self.refused = None;
         self.actions += 1;
         true
     }
@@ -214,7 +218,7 @@ impl RecoveryUi {
         self.pending = Some(key);
         self.confirmed_repair = None;
         self.drop_questions();
-        self.refusal = None;
+        self.refused = None;
         self.actions += 1;
         true
     }
@@ -250,7 +254,7 @@ impl RecoveryUi {
         item.step = RecoveryStep::Keeping;
         self.pending = Some(key);
         self.drop_questions();
-        self.refusal = None;
+        self.refused = None;
         self.actions += 1;
         true
     }
@@ -271,7 +275,7 @@ impl RecoveryUi {
         };
         self.drop_questions();
         self.confirming = Some(removal);
-        self.refusal = None;
+        self.refused = None;
         true
     }
 
@@ -294,7 +298,7 @@ impl RecoveryUi {
         };
         self.drop_questions();
         self.dismissing = Some(dismissal);
-        self.refusal = None;
+        self.refused = None;
         true
     }
 
@@ -353,9 +357,14 @@ impl RecoveryUi {
         self.confirmed_repair = None;
         self.rescanning = false;
         self.status = Some(status);
-        self.refusal = result
-            .err()
-            .map(|error| format!("Nothing was done: {error}."));
+        self.refused = result.err().map(|error| error.to_string());
+    }
+
+    /// Why the last step was refused, as a sentence in `language`.
+    pub fn refusal(&self, language: Language) -> Option<String> {
+        self.refused
+            .as_deref()
+            .map(|error| fill(Key::RecoveryRefused, language, &[("error", error)]))
     }
 
     /// Open or close the report.
@@ -386,15 +395,19 @@ impl RecoveryUi {
         false
     }
 
-    /// The notice, when there is anything to say.
-    pub fn notice(&self) -> Option<Notice> {
+    /// The notice, when there is anything to say, in `language`.
+    pub fn notice(&self, language: Language) -> Option<Notice> {
         if self.hidden {
             return None;
         }
         match self.status.as_ref()? {
             RecoveryStatus::ScanFailed { reason } => Some(Notice {
                 tone: StatusTone::Warning,
-                text: format!("Could not check earlier recordings: {reason}."),
+                text: fill(
+                    Key::RecoveryScanFailed,
+                    language,
+                    &[("reason", reason.as_str())],
+                ),
                 review: false,
             }),
             RecoveryStatus::Scanned(list) if !list.recordings.is_empty() => {
@@ -411,28 +424,14 @@ impl RecoveryUi {
                     .recordings
                     .iter()
                     .any(|item| item.step == RecoveryStep::Kept);
-                let (tone, text) = match open {
-                    0 if copied => (
-                        StatusTone::Neutral,
-                        "Recovery is done. The repaired copies are kept.".to_owned(),
-                    ),
-                    0 if kept => (
-                        StatusTone::Neutral,
-                        "Recovery is done. The recordings are kept as they are.".to_owned(),
-                    ),
-                    0 => (
-                        StatusTone::Neutral,
-                        "Recovery is done. Dismissed recordings are no longer listed.".to_owned(),
-                    ),
-                    1 => (
-                        StatusTone::Warning,
-                        "1 earlier recording needs attention.".to_owned(),
-                    ),
-                    count => (
-                        StatusTone::Warning,
-                        format!("{count} earlier recordings need attention."),
-                    ),
+                let (tone, key) = match open {
+                    0 if copied => (StatusTone::Neutral, Key::RecoveryDoneCopies),
+                    0 if kept => (StatusTone::Neutral, Key::RecoveryDoneKept),
+                    0 => (StatusTone::Neutral, Key::RecoveryDoneDismissed),
+                    1 => (StatusTone::Warning, Key::RecoveryNeedsOne),
+                    _ => (StatusTone::Warning, Key::RecoveryNeedsMany),
                 };
+                let text = fill(key, language, &[("count", &open.to_string())]);
                 Some(Notice {
                     tone,
                     text,
@@ -443,8 +442,8 @@ impl RecoveryUi {
         }
     }
 
-    /// The report's rows.
-    pub fn rows(&self) -> Vec<Row> {
+    /// The report's rows, said in `language`.
+    pub fn rows(&self, language: Language) -> Vec<Row> {
         let Some(list) = self.list() else {
             return Vec::new();
         };
@@ -457,18 +456,18 @@ impl RecoveryUi {
                     dismiss: choices.is_some_and(|choices| choices.dismiss),
                     confirmed: self.confirmed_repair == Some(item.key),
                 };
-                let (tone, state, action) = describe(item, offers);
+                let (tone, state, action) = describe(item, offers, language);
                 let removal = self
                     .confirming
                     .as_ref()
                     .filter(|asked| asked.key == item.key)
                     .and_then(|_| checked_copy(&item.step))
-                    .map(|copy| question(&item.name, copy));
+                    .map(|copy| question(&item.name, copy, language));
                 let dismissal = self
                     .dismissing
                     .as_ref()
                     .filter(|asked| asked.key == item.key)
-                    .map(|_| dismissal_question(&item.name));
+                    .map(|_| dismissal_question(&item.name, language));
                 let dismissing = dismissal.is_some();
                 let question = removal.or(dismissal);
                 let confirmed_part =
@@ -546,8 +545,15 @@ fn checked_copy(step: &RecoveryStep) -> Option<&RepairedCopy> {
     }
 }
 
-/// How a row reads at a glance, where it stands, and what it offers.
-fn describe(item: &RecoveryItem, offers: Offers) -> (StatusTone, String, Option<RowAction>) {
+/// How a row reads at a glance, where it stands, and what it offers, in
+/// `language`.
+fn describe(
+    item: &RecoveryItem,
+    offers: Offers,
+    language: Language,
+) -> (StatusTone, String, Option<RowAction>) {
+    let say = |key| text(key, language).to_owned();
+    let reason_in = |key, reason: &str| fill(key, language, &[("reason", reason)]);
     match &item.step {
         RecoveryStep::Found => (
             if item.repairable {
@@ -555,94 +561,90 @@ fn describe(item: &RecoveryItem, offers: Offers) -> (StatusTone, String, Option<
             } else {
                 StatusTone::Neutral
             },
-            found(item.status),
+            found(item.status, language),
             if item.repairable {
-                Some(RowAction::Repair("Repair to a copy"))
+                Some(RowAction::Repair(Key::RecoveryRepair))
             } else {
                 offers.dismiss.then_some(RowAction::Dismiss)
             },
         ),
         RecoveryStep::Repairing if offers.confirmed => (
             StatusTone::Accent,
-            "Copying the part confirmed as saved to disk to a new file and checking it…".to_owned(),
-            Some(RowAction::Working("Repairing…")),
+            say(Key::RecoveryRepairingConfirmed),
+            Some(RowAction::Working(Key::RecoveryRepairing)),
         ),
         RecoveryStep::Repairing => (
             StatusTone::Accent,
-            "Copying the complete part to a new file and checking it…".to_owned(),
-            Some(RowAction::Working("Repairing…")),
+            say(Key::RecoveryRepairingComplete),
+            Some(RowAction::Working(Key::RecoveryRepairing)),
         ),
-        RecoveryStep::Repaired(copy) => {
-            (StatusTone::Neutral, repaired(copy), Some(RowAction::Remove))
-        }
+        RecoveryStep::Repaired(copy) => (
+            StatusTone::Neutral,
+            repaired(copy, language),
+            Some(RowAction::Remove),
+        ),
         RecoveryStep::RepairFailed { reason } => (
             StatusTone::Danger,
-            format!("Could not repair it: {reason}. The original is kept."),
-            Some(RowAction::Repair("Try again")),
+            reason_in(Key::RecoveryRepairFailed, reason),
+            Some(RowAction::Repair(Key::RecoveryTryAgain)),
         ),
         RecoveryStep::Removing(_) => (
             StatusTone::Accent,
-            "Removing the original…".to_owned(),
-            Some(RowAction::Working("Removing…")),
+            say(Key::RecoveryRemovingOriginal),
+            Some(RowAction::Working(Key::RecoveryRemoving)),
         ),
         RecoveryStep::RemoveFailed { copy, reason } => (
             StatusTone::Danger,
-            format!(
-                "Could not remove the original: {reason}. Its copy \"{}\" is kept.",
-                copy.name
+            fill(
+                Key::RecoveryRemoveFailed,
+                language,
+                &[("reason", reason.as_str()), ("copy", copy.name.as_str())],
             ),
             Some(RowAction::Remove),
         ),
         RecoveryStep::Removed { copy } => (
             StatusTone::Neutral,
-            format!("The original was removed. Its copy \"{copy}\" is kept."),
+            fill(Key::RecoveryRemoved, language, &[("copy", copy.as_str())]),
             None,
         ),
         RecoveryStep::Keeping => (
             StatusTone::Accent,
-            "Checking that it is complete, then keeping it as it is…".to_owned(),
-            Some(RowAction::Working("Keeping…")),
+            say(Key::RecoveryKeepingCheck),
+            Some(RowAction::Working(Key::RecoveryKeeping)),
         ),
         RecoveryStep::KeepFailed { reason } => (
             StatusTone::Danger,
-            format!("Could not keep it as it is: {reason}. Nothing was changed."),
+            reason_in(Key::RecoveryKeepFailed, reason),
             item.repairable
-                .then_some(RowAction::Repair("Repair to a copy")),
+                .then_some(RowAction::Repair(Key::RecoveryRepair)),
         ),
-        RecoveryStep::Kept => (
-            StatusTone::Neutral,
-            "Kept as it is. It is a finished recording now.".to_owned(),
-            None,
-        ),
+        RecoveryStep::Kept => (StatusTone::Neutral, say(Key::RecoveryKept), None),
         RecoveryStep::Dismissing => (
             StatusTone::Accent,
-            "Noting that it is dismissed…".to_owned(),
-            Some(RowAction::Working("Dismissing…")),
+            say(Key::RecoveryDismissingNote),
+            Some(RowAction::Working(Key::RecoveryDismissing)),
         ),
         RecoveryStep::DismissFailed { reason } => (
             StatusTone::Danger,
-            format!("Could not dismiss it: {reason}. It is still listed."),
+            reason_in(Key::RecoveryDismissFailed, reason),
             Some(RowAction::Dismiss),
         ),
-        RecoveryStep::Dismissed => (
-            StatusTone::Neutral,
-            "Dismissed. It stays on disk as it is and is no longer listed.".to_owned(),
-            None,
-        ),
+        RecoveryStep::Dismissed => (StatusTone::Neutral, say(Key::RecoveryDismissed), None),
     }
 }
 
-/// What the scan found, as a sentence.
-fn found(status: SessionStatus) -> String {
+/// What the scan found, as a sentence in `language`. A status the view
+/// has no sentence for is said in the port's words.
+fn found(status: SessionStatus, language: Language) -> String {
     match status {
-        SessionStatus::Whole => "Complete, but it was not stopped cleanly.".to_owned(),
-        SessionStatus::Recoverable => {
-            "Interrupted. Its complete part can be copied to a new file.".to_owned()
-        }
-        SessionStatus::Unrecoverable(reason) => format!("Nothing can be recovered: {reason}."),
-        SessionStatus::NewerVersion { .. } => {
-            "Recorded by a newer version of Open Record, so it is left alone.".to_owned()
-        }
+        SessionStatus::Whole => text(Key::RecoveryFoundWhole, language).to_owned(),
+        SessionStatus::Recoverable => text(Key::RecoveryFoundRecoverable, language).to_owned(),
+        SessionStatus::Unrecoverable(reason) => fill(
+            Key::RecoveryFoundUnrecoverable,
+            language,
+            &[("reason", &reason.to_string())],
+        ),
+        SessionStatus::NewerVersion { .. } => text(Key::RecoveryFoundNewer, language).to_owned(),
         other => sentence(&other.to_string()),
     }
 }
@@ -655,55 +657,66 @@ fn sentence(clause: &str) -> String {
     })
 }
 
-/// What a checked copy holds, for its row.
-fn repaired(copy: &RepairedCopy) -> String {
+/// What a checked copy holds, for its row, in `language`.
+fn repaired(copy: &RepairedCopy, language: Language) -> String {
     let kept = plain_duration(copy.kept);
     match &copy.missing {
-        None => format!(
-            "Repaired. Its copy \"{}\" holds all of it: {kept}.",
-            copy.name
+        None => fill(
+            Key::RecoveryRepairedWhole,
+            language,
+            &[("copy", &copy.name), ("kept", &kept)],
         ),
-        Some(missing) => format!(
-            "Repaired. Its copy \"{}\" is partial, shorter than the recording: it keeps \
-             {kept}, and {} is missing.",
-            copy.name,
-            missing_end(missing)
+        Some(missing) => fill(
+            Key::RecoveryRepairedPartial,
+            language,
+            &[
+                ("copy", &copy.name),
+                ("kept", &kept),
+                ("missing", &missing_end(missing, language)),
+            ],
         ),
     }
 }
 
 /// The question asked before the original `name` is removed, saying
-/// plainly when its copy is partial.
-fn question(name: &str, copy: &RepairedCopy) -> String {
+/// plainly when its copy is partial, in `language`.
+fn question(name: &str, copy: &RepairedCopy, language: Language) -> String {
     match &copy.missing {
-        None => format!(
-            "Remove the original \"{name}\"? Its copy \"{}\" holds all of it. This cannot be \
-             undone.",
-            copy.name
+        None => fill(
+            Key::RecoveryRemoveQuestionWhole,
+            language,
+            &[("name", name), ("copy", &copy.name)],
         ),
-        Some(missing) => format!(
-            "Remove the original \"{name}\"? Its copy \"{}\" is partial, shorter than the \
-             recording: it keeps {}, and {} is lost with the original. This cannot be undone.",
-            copy.name,
-            plain_duration(copy.kept),
-            missing_end(missing)
+        Some(missing) => fill(
+            Key::RecoveryRemoveQuestionPartial,
+            language,
+            &[
+                ("name", name),
+                ("copy", &copy.name),
+                ("kept", &plain_duration(copy.kept)),
+                ("missing", &missing_end(missing, language)),
+            ],
         ),
     }
 }
 
-/// The question asked before the recording `name` is dismissed.
-fn dismissal_question(name: &str) -> String {
-    format!(
-        "Dismiss \"{name}\"? Nothing can be recovered from it. Nothing is deleted: it stays on \
-         disk as it is, and it is not listed again unless it changes."
-    )
+/// The question asked before the recording `name` is dismissed, in
+/// `language`.
+fn dismissal_question(name: &str, language: Language) -> String {
+    fill(Key::RecoveryDismissQuestion, language, &[("name", name)])
 }
 
 /// The end a copy lacks, such as "at least 0.3 s at the end (85 KB)".
-fn missing_end(missing: &MissingEnd) -> String {
+fn missing_end(missing: &MissingEnd, language: Language) -> String {
     let what = missing.at_least.map_or_else(
-        || "the cut end".to_owned(),
-        |at_least| format!("at least {} at the end", plain_duration(at_least)),
+        || text(Key::RecoveryCutEnd, language).to_owned(),
+        |at_least| {
+            fill(
+                Key::RecoveryAtLeastEnd,
+                language,
+                &[("duration", &plain_duration(at_least))],
+            )
+        },
     );
     if missing.bytes == 0 {
         what
@@ -783,13 +796,13 @@ mod tests {
     }
 
     fn row(ui: &RecoveryUi, index: usize) -> Row {
-        ui.rows().swap_remove(index)
+        ui.rows(Language::English).swap_remove(index)
     }
 
     #[test]
     fn nothing_found_shows_nothing() {
         let mut ui = RecoveryUi::default();
-        assert_eq!(ui.notice(), None);
+        assert_eq!(ui.notice(Language::English), None);
         for status in [
             RecoveryStatus::Unavailable {
                 reason: "Recovery is not available in this build.".into(),
@@ -799,8 +812,8 @@ mod tests {
             RecoveryStatus::Scanned(RecoveryList::default()),
         ] {
             ui.apply_refresh(ui.actions, status);
-            assert_eq!(ui.notice(), None);
-            assert_eq!(ui.rows(), Vec::new());
+            assert_eq!(ui.notice(Language::English), None);
+            assert_eq!(ui.rows(Language::English), Vec::new());
         }
         assert!(!settled(&RecoveryStatus::Scanning));
         assert!(settled(&RecoveryStatus::Scanned(RecoveryList::default())));
@@ -812,7 +825,7 @@ mod tests {
             reason: "the folder \"Open Record\" could not be read (permission denied)".into(),
         });
         assert_eq!(
-            ui.notice(),
+            ui.notice(Language::English),
             Some(Notice {
                 tone: StatusTone::Warning,
                 text: "Could not check earlier recordings: the folder \"Open Record\" could \
@@ -827,7 +840,7 @@ mod tests {
     fn found_recordings_are_listed_with_their_state() {
         let mut ui = shown(scanned());
         assert_eq!(
-            ui.notice(),
+            ui.notice(Language::English),
             Some(Notice {
                 tone: StatusTone::Warning,
                 text: "2 earlier recordings need attention.".into(),
@@ -842,7 +855,7 @@ mod tests {
             "Interrupted. Its complete part can be copied to a new file."
         );
         assert_eq!(cut.details.len(), 1);
-        assert_eq!(cut.action, Some(RowAction::Repair("Repair to a copy")));
+        assert_eq!(cut.action, Some(RowAction::Repair(Key::RecoveryRepair)));
         assert!(cut.enabled);
         let empty = row(&ui, 1);
         assert_eq!(empty.tone, StatusTone::Neutral);
@@ -856,7 +869,7 @@ mod tests {
         assert!(!ui.open);
         assert!(!ui.escape());
         ui.hide();
-        assert_eq!(ui.notice(), None);
+        assert_eq!(ui.notice(Language::English), None);
     }
 
     #[test]
@@ -866,7 +879,10 @@ mod tests {
         assert!(ui.begin_repair(key(0)));
         let repairing = row(&ui, 0);
         assert_eq!(repairing.tone, StatusTone::Accent);
-        assert_eq!(repairing.action, Some(RowAction::Working("Repairing…")));
+        assert_eq!(
+            repairing.action,
+            Some(RowAction::Working(Key::RecoveryRepairing))
+        );
         assert!(!repairing.enabled);
         assert!(!ui.begin_repair(key(0)));
         // A read made before the repair began is dropped.
@@ -932,7 +948,9 @@ mod tests {
             }),
             ..partial()
         };
-        assert!(question("cut.mp4", &unknown).contains("and the cut end is lost"));
+        assert!(
+            question("cut.mp4", &unknown, Language::English).contains("and the cut end is lost")
+        );
     }
 
     #[test]
@@ -949,7 +967,7 @@ mod tests {
             row.state,
             "Could not repair it: not enough free space. The original is kept."
         );
-        assert_eq!(row.action, Some(RowAction::Repair("Try again")));
+        assert_eq!(row.action, Some(RowAction::Repair(Key::RecoveryTryAgain)));
         assert!(!ui.ask_removal(key(0)));
         assert!(ui.begin_repair(key(0)));
     }
@@ -960,7 +978,7 @@ mod tests {
         ui.begin_repair(key(0));
         ui.finish(Err(RecoveryActionError::InProgress), scanned());
         assert_eq!(
-            ui.refusal.as_deref(),
+            ui.refusal(Language::English).as_deref(),
             Some("Nothing was done: it is being recorded.")
         );
         assert_eq!(
@@ -1001,7 +1019,10 @@ mod tests {
         assert_eq!(ui.confirm_removal(), None);
         let removing = row(&ui, 0);
         assert_eq!(removing.state, "Removing the original…");
-        assert_eq!(removing.action, Some(RowAction::Working("Removing…")));
+        assert_eq!(
+            removing.action,
+            Some(RowAction::Working(Key::RecoveryRemoving))
+        );
         assert!(!ui.ask_removal(key(0)));
         let removed = RecoveryStep::Removed {
             copy: "cut.recovered.mp4".into(),
@@ -1016,7 +1037,7 @@ mod tests {
         assert_eq!(done.details, Vec::<String>::new());
         // The empty recording still needs attention.
         assert_eq!(
-            ui.notice().map(|notice| notice.text),
+            ui.notice(Language::English).map(|notice| notice.text),
             Some("1 earlier recording needs attention.".into())
         );
     }
@@ -1082,7 +1103,7 @@ mod tests {
         assert!(!ui.rescanning);
         assert!(!ui.busy());
         assert!(ui.open, "the report stays open");
-        let rows = ui.rows();
+        let rows = ui.rows(Language::English);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "later.mp4");
         assert!(rows[0].enabled);
@@ -1101,7 +1122,7 @@ mod tests {
         assert!(ui.begin_rescan());
         ui.finish(Err(RecoveryActionError::Busy), scanned());
         assert_eq!(
-            ui.refusal.as_deref(),
+            ui.refusal(Language::English).as_deref(),
             Some("Nothing was done: another recovery step is still running.")
         );
         assert!(ui.can_rescan());
@@ -1120,7 +1141,7 @@ mod tests {
             leftovers: 0,
         });
         assert_eq!(
-            shown(only).notice(),
+            shown(only).notice(Language::English),
             Some(Notice {
                 tone: StatusTone::Neutral,
                 text: "Recovery is done. The repaired copies are kept.".into(),
@@ -1137,13 +1158,16 @@ mod tests {
         });
         let mut ui = shown(whole.clone());
         let offered = row(&ui, 0);
-        assert_eq!(offered.action, Some(RowAction::Repair("Repair to a copy")));
+        assert_eq!(offered.action, Some(RowAction::Repair(Key::RecoveryRepair)));
         assert_eq!(offered.alternative, Some(RowAction::Keep));
         // Not for a recording that is not whole.
         assert!(!shown(scanned()).begin_keep(key(0)));
         assert!(ui.begin_keep(key(0)));
         let keeping = row(&ui, 0);
-        assert_eq!(keeping.action, Some(RowAction::Working("Keeping…")));
+        assert_eq!(
+            keeping.action,
+            Some(RowAction::Working(Key::RecoveryKeeping))
+        );
         assert_eq!(keeping.alternative, None);
         assert!(!keeping.enabled);
         assert!(!ui.begin_repair(key(0)));
@@ -1153,7 +1177,7 @@ mod tests {
             with_step(&whole, 0, RecoveryStep::Found),
         );
         assert_eq!(
-            ui.refusal.as_deref(),
+            ui.refusal(Language::English).as_deref(),
             Some("Nothing was done: another recovery step is still running.")
         );
         let failed = RecoveryStep::KeepFailed {
@@ -1174,7 +1198,7 @@ mod tests {
         assert_eq!((kept.action, kept.alternative), (None, None));
         assert_eq!(kept.details, Vec::<String>::new());
         assert_eq!(
-            ui.notice().map(|notice| notice.text),
+            ui.notice(Language::English).map(|notice| notice.text),
             Some("Recovery is done. The recordings are kept as they are.".into())
         );
     }
@@ -1221,7 +1245,7 @@ mod tests {
         assert!(!ui.ask_dismissal(key(0)));
         assert_eq!(
             row(&ui, 0).action,
-            Some(RowAction::Repair("Repair to a copy"))
+            Some(RowAction::Repair(Key::RecoveryRepair))
         );
 
         // Asked, then kept: nothing to confirm; Escape keeps too.
@@ -1250,7 +1274,10 @@ mod tests {
         );
         assert_eq!(ui.confirm_dismissal(), None);
         let dismissing = row(&ui, 1);
-        assert_eq!(dismissing.action, Some(RowAction::Working("Dismissing…")));
+        assert_eq!(
+            dismissing.action,
+            Some(RowAction::Working(Key::RecoveryDismissing))
+        );
         assert_eq!(dismissing.question, None);
         assert!(ui.busy());
         assert!(!ui.begin_repair(key(0)));
@@ -1265,7 +1292,7 @@ mod tests {
         assert!(!ui.ask_dismissal(key(1)));
         // The interrupted recording still needs attention.
         assert_eq!(
-            ui.notice().map(|notice| notice.text),
+            ui.notice(Language::English).map(|notice| notice.text),
             Some("1 earlier recording needs attention.".into())
         );
     }
@@ -1316,7 +1343,9 @@ mod tests {
             leftovers: 0,
         });
         assert_eq!(
-            shown(only).notice().map(|notice| notice.text),
+            shown(only)
+                .notice(Language::English)
+                .map(|notice| notice.text),
             Some("Recovery is done. Dismissed recordings are no longer listed.".into())
         );
     }
@@ -1328,7 +1357,7 @@ mod tests {
         assert!(!ui.begin_repair_confirmed(key(0)));
         offered(&mut ui, true);
         let cut = row(&ui, 0);
-        assert_eq!(cut.action, Some(RowAction::Repair("Repair to a copy")));
+        assert_eq!(cut.action, Some(RowAction::Repair(Key::RecoveryRepair)));
         assert_eq!(cut.extra, Some(RowAction::RepairConfirmed));
         assert!(!ui.begin_repair_confirmed(key(1)));
         assert!(ui.begin_repair_confirmed(key(0)));
@@ -1354,6 +1383,51 @@ mod tests {
         assert_eq!(
             row(&ui, 0).state,
             "Copying the complete part to a new file and checking it…"
+        );
+    }
+
+    #[test]
+    fn the_notice_the_rows_and_the_questions_speak_french() {
+        let french = Language::French;
+        let ui = shown(scanned());
+        assert_eq!(
+            ui.notice(french).map(|notice| notice.text).as_deref(),
+            Some("2\u{a0}enregistrements précédents demandent votre attention.")
+        );
+        let rows = ui.rows(french);
+        assert_eq!(
+            rows[0].state,
+            "Interrompu. Sa partie complète peut être copiée dans un nouveau fichier."
+        );
+        assert_eq!(rows[0].action, Some(RowAction::Repair(Key::RecoveryRepair)));
+        assert!(rows[1]
+            .state
+            .starts_with("Rien ne peut être récupéré\u{a0}: "));
+        let mut ui = shown(with_step(&scanned(), 0, RecoveryStep::Repaired(partial())));
+        assert!(ui.ask_removal(key(0)));
+        let question = ui.rows(french).swap_remove(0).question.unwrap_or_default();
+        assert!(
+            question.starts_with(
+                "Supprimer l’original «\u{a0}cut.mp4\u{a0}»\u{a0}? Sa copie \
+                 «\u{a0}cut.recovered.mp4\u{a0}» est partielle"
+            ),
+            "{question}"
+        );
+        assert!(question.contains("au moins "), "{question}");
+        assert!(
+            question.ends_with("Cette action est irréversible."),
+            "{question}"
+        );
+        // A refusal keeps the port's words and is said in the language of
+        // the moment it is read.
+        ui.finish(Err(RecoveryActionError::InProgress), scanned());
+        assert_eq!(
+            ui.refusal(french).as_deref(),
+            Some("Rien n’a été fait\u{a0}: it is being recorded.")
+        );
+        assert_eq!(
+            ui.refusal(Language::English).as_deref(),
+            Some("Nothing was done: it is being recorded.")
         );
     }
 }

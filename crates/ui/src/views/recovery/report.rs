@@ -9,6 +9,7 @@ use super::RecoveryView;
 use crate::components::{
     button, focus_ring, ghost_button, glass_panel, rim, section_header, status_dot, ButtonKind,
 };
+use crate::locale::{fill, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -27,6 +28,8 @@ pub(super) struct Ring<'a> {
     pub(super) keyboard: bool,
     pub(super) window: &'a Window,
     pub(super) palette: &'a Palette,
+    /// The language the notice and the report speak.
+    pub(super) language: Language,
 }
 
 impl Ring<'_> {
@@ -52,6 +55,7 @@ impl RecoveryView {
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
         let palette = ring.palette;
+        let language = ring.language;
         let open = self.ui.open;
         let strip = div()
             .id("recovery-notice")
@@ -79,9 +83,9 @@ impl RecoveryView {
                     radius::SM,
                 )
                 .role(Role::Button)
-                .aria_label("Review earlier recordings")
+                .aria_label(text(Key::RecoveryReviewName, language))
                 .aria_expanded(open)
-                .child("Review")
+                .child(text(Key::RecoveryReview, language))
                 .on_click(cx.listener(|view, _, _, cx| view.toggle(cx))),
             )
         } else {
@@ -91,12 +95,15 @@ impl RecoveryView {
         let can_rescan = self.ui.can_rescan();
         let rescan = ghost_button("recovery-rescan", false, !can_rescan, palette)
             .role(Role::Button)
-            .aria_label("Check the recordings folder again")
-            .child(if rescanning {
-                "Checking…"
-            } else {
-                "Check again"
-            });
+            .aria_label(text(Key::RecoveryRescanName, language))
+            .child(text(
+                if rescanning {
+                    Key::RecoveryChecking
+                } else {
+                    Key::RecoveryCheckAgain
+                },
+                language,
+            ));
         let rescan = if can_rescan {
             rescan.on_click(cx.listener(|view, _, _, cx| view.rescan(cx)))
         } else {
@@ -111,8 +118,8 @@ impl RecoveryView {
                     radius::SM,
                 )
                 .role(Role::Button)
-                .aria_label("Hide until Open Record starts again")
-                .child("Hide")
+                .aria_label(text(Key::RecoveryHideName, language))
+                .child(text(Key::RecoveryHide, language))
                 .on_click(cx.listener(|view, _, _, cx| view.hide(cx))),
             )
     }
@@ -121,15 +128,19 @@ impl RecoveryView {
     /// recording.
     pub(super) fn report(&self, ring: &Ring<'_>, cx: &mut Context<'_, Self>) -> Stateful<Div> {
         let palette = ring.palette;
-        let rows = self.ui.rows();
+        let language = ring.language;
+        let rows = self.ui.rows(language);
         let waiting = rows
             .iter()
             .filter(|row| row.action.is_some() || row.question.is_some())
             .count();
         let meta = match waiting {
-            0 => "Nothing left to do".to_owned(),
-            1 => "1 to review".to_owned(),
-            count => format!("{count} to review"),
+            0 => text(Key::RecoveryNothingLeft, language).to_owned(),
+            count => fill(
+                Key::RecoveryToReview,
+                language,
+                &[("count", &count.to_string())],
+            ),
         };
         let caption = |text: String, color| {
             div()
@@ -140,33 +151,30 @@ impl RecoveryView {
         let mut panel = glass_panel(palette)
             .id("recovery-report")
             .role(Role::Dialog)
-            .aria_label("Earlier recordings")
+            .aria_label(text(Key::RecoveryTitle, language))
             .flex_none()
             .child(section_header(
-                "Earlier recordings",
+                text(Key::RecoveryTitle, language),
                 Some(meta.into()),
                 palette,
             ))
             .child(caption(
-                "A repair writes a new copy next to the recording and checks it. The original \
-                 stays until you remove it. A complete recording can also be kept as it is, and \
-                 one nothing can be recovered from can be dismissed: it stays on disk, unlisted."
-                    .to_owned(),
+                text(Key::RecoveryExplain, language).to_owned(),
                 palette.text_muted,
             ));
-        if let Some(refusal) = &self.ui.refusal {
-            panel = panel.child(caption(refusal.clone(), palette.error_text));
+        if let Some(refusal) = self.ui.refusal(language) {
+            panel = panel.child(caption(refusal, palette.error_text));
         }
         if self.ui.busy() {
             panel = panel.child(caption(
-                "One step at a time: the other buttons wait for this one to finish.".to_owned(),
+                text(Key::RecoveryOneStep, language).to_owned(),
                 palette.text_faint,
             ));
         }
         let list = div()
             .id("recovery-list")
             .role(Role::List)
-            .aria_label("Earlier recordings")
+            .aria_label(text(Key::RecoveryTitle, language))
             .flex()
             .flex_col()
             .gap(px(2.0))
@@ -280,37 +288,48 @@ impl RecoveryView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let palette = ring.palette;
+        let language = ring.language;
         let id = u64::from(row.key.index);
         let key = row.key;
         let disabled = !row.enabled;
+        let named = |key| fill(key, language, &[("name", &row.name)]);
         let (name, label, aria) = match action {
             RowAction::Repair(label) => {
-                ("recovery-repair", label, format!("{label}: {}", row.name))
+                let label = text(label, language);
+                (
+                    "recovery-repair",
+                    label,
+                    fill(
+                        Key::RecoveryActionName,
+                        language,
+                        &[("action", label), ("name", &row.name)],
+                    ),
+                )
             }
             RowAction::Remove => (
                 "recovery-remove",
-                "Remove the original…",
-                format!("Remove the original {}", row.name),
+                text(Key::RecoveryRemoveOriginalAsk, language),
+                named(Key::RecoveryRemoveOriginalName),
             ),
             RowAction::Keep => (
                 "recovery-keep-as-is",
-                "Keep as is",
-                format!("Keep {} as it is", row.name),
+                text(Key::RecoveryKeepAsIs, language),
+                named(Key::RecoveryKeepAsIsName),
             ),
             RowAction::RepairConfirmed => (
                 "recovery-repair-confirmed",
-                "Copy the confirmed part",
-                format!(
-                    "Copy only the part of {} confirmed as saved to disk",
-                    row.name
-                ),
+                text(Key::RecoveryCopyConfirmed, language),
+                named(Key::RecoveryCopyConfirmedName),
             ),
             RowAction::Dismiss => (
                 "recovery-dismiss",
-                "Dismiss…",
-                format!("Dismiss {}", row.name),
+                text(Key::RecoveryDismissAsk, language),
+                named(Key::RecoveryDismissName),
             ),
-            RowAction::Working(label) => ("recovery-working", label, label.to_owned()),
+            RowAction::Working(label) => {
+                let label = text(label, language);
+                ("recovery-working", label, label.to_owned())
+            }
         };
         let working = matches!(action, RowAction::Working(_));
         let element = button(
@@ -365,11 +384,19 @@ impl RecoveryView {
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let palette = ring.palette;
+        let language = ring.language;
         let keep = ring
             .on(
                 button(
                     ("recovery-keep", id),
-                    if dismissing { "Keep listed" } else { "Keep" },
+                    text(
+                        if dismissing {
+                            Key::RecoveryKeepListed
+                        } else {
+                            Key::RecoveryKeep
+                        },
+                        language,
+                    ),
                     ButtonKind::Secondary,
                     false,
                     palette,
@@ -382,7 +409,7 @@ impl RecoveryView {
             ring.on(
                 button(
                     ("recovery-confirm-dismiss", id),
-                    "Dismiss",
+                    text(Key::RecoveryDismiss, language),
                     ButtonKind::Primary,
                     !enabled,
                     palette,
@@ -394,7 +421,7 @@ impl RecoveryView {
             ring.on(
                 button(
                     ("recovery-confirm-remove", id),
-                    "Remove original",
+                    text(Key::RecoveryRemoveOriginal, language),
                     ButtonKind::Danger,
                     !enabled,
                     palette,
