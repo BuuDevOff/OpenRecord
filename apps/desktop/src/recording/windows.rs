@@ -68,6 +68,9 @@ mod scene_shape_tests;
 mod studio_canvas;
 #[cfg(test)]
 mod studio_canvas_tests;
+#[cfg(test)]
+mod transition_canvas_tests;
+mod transitions;
 
 use super::launch::{VideoParts, VideoSide, AUDIO_WAIT};
 use super::plan::{
@@ -395,7 +398,7 @@ fn assemble_scene(
 /// The program canvas of `scene` composed on `device` at `shape`, its
 /// sources captured by `capture`, its layers filtered on the same device
 /// (ADR-0127); the Program of `program` rather than the active scene
-/// when given.
+/// when given, its fades and wipes mixed on the device (ADR-0260).
 fn device_canvas(
     device: &Arc<D3d11Device>,
     scene: &SceneSource,
@@ -431,6 +434,7 @@ fn device_canvas(
         Arc::clone(device),
         shape.canvas,
     )))
+    .with_transitions(transitions::composers(device))
 }
 
 /// How large, how fast and in which colour the program composes the
