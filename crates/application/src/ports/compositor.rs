@@ -248,3 +248,52 @@ pub struct Scene {
     /// Layers, back to front.
     pub layers: Vec<Layer>,
 }
+
+/// Passes the sources of a scene's layers through their filter chains, for
+/// a renderer that takes a scene only, such as the program preview's
+/// (ADR-0127). The scene it returns is then drawn as any other.
+pub trait SceneFilterer: Send + Sync {
+    /// `scene` with every layer that has a chain in `filters` pointed at a
+    /// filtered copy of its source, and `sources` with those copies after
+    /// them; the original sources keep their indices, so image masks name
+    /// them. `filters` is empty or holds one chain per layer, in order.
+    ///
+    /// # Errors
+    ///
+    /// A chain count that is neither zero nor the layer count, a layer or
+    /// mask naming a source that is not given, or a source the filters
+    /// cannot read.
+    fn filter_scene(
+        &self,
+        scene: &Scene,
+        filters: &[Vec<LayerFilter>],
+        sources: &[VideoFrame],
+    ) -> Result<(Scene, Vec<VideoFrame>), CompositorError>;
+}
+
+/// What one canvas frame of a stinger transition shows (ADR-0141).
+#[derive(Debug, Clone)]
+pub struct StingerMoment {
+    /// The stinger frame drawn over the whole canvas, stretched to it;
+    /// `None` once the last one has played.
+    pub overlay: Option<VideoFrame>,
+    /// Whether the scene under it is the incoming one: the cut point is
+    /// reached (always so once the stinger has played).
+    pub incoming: bool,
+}
+
+/// The frames of a stinger and when each shows (ADR-0141), for a drawer
+/// that places the overlay itself, such as the program preview.
+pub trait StingerOverlay: Send + Sync {
+    /// What the canvas frame stamped `now` shows, for a stinger that
+    /// started on the frame stamped `start`, from media time alone.
+    ///
+    /// # Errors
+    ///
+    /// A time base of zero.
+    fn moment(
+        &self,
+        start: openrecord_media_core::Timestamp,
+        now: openrecord_media_core::Timestamp,
+    ) -> Result<StingerMoment, CompositorError>;
+}
