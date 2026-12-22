@@ -23,8 +23,10 @@
 //! encoded gives the CPU cost per track as a share of one core in real
 //! time. Memory per track is read after warm-up, with every packet
 //! dropped: the process's private bytes (Windows; "n/a" elsewhere), which
-//! include what Media Foundation allocates for itself, and the live Rust
-//! heap of a counting allocator, which does not. Round 1's `bench_tracks`
+//! include what Media Foundation allocates for itself but also the
+//! committed stack and bookkeeping of the encoder's thread (the PCM rows
+//! show that floor), and the live Rust heap of a counting allocator, which
+//! counts neither, less the benchmark's own packet vector. Round 1's `bench_tracks`
 //! runs the same encoders one after another on one thread instead.
 
 #![allow(unsafe_code)]
@@ -99,6 +101,9 @@ const SECONDS: usize = 30;
 const WARM_UP: usize = 100;
 const TRACKS: [usize; 5] = [1, 2, 6, 8, 16];
 const RUNS: usize = 3;
+/// Capacity of each thread's packet vector: the benchmark's own heap,
+/// taken out of the heap per track.
+const PACKETS_HELD: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Codec {
@@ -224,8 +229,7 @@ fn run(codec: Codec, tracks: usize, seconds: usize, input: &Arc<Vec<Vec<AudioFra
             let (ready, go, done) = (Arc::clone(&ready), Arc::clone(&go), Arc::clone(&done));
             std::thread::spawn(move || {
                 let second = &input[track];
-                let mut per_block_us = Vec::with_capacity(blocks);
-                let mut out: Vec<EncodedPacket> = Vec::with_capacity(64);
+                let mut out: Vec<EncodedPacket> = Vec::with_capacity(PACKETS_HELD);
                 let mut encoder = codec.open();
                 for index in 0..WARM_UP {
                     encoder.feed(&block(second, index)).unwrap();
@@ -234,6 +238,8 @@ fn run(codec: Codec, tracks: usize, seconds: usize, input: &Arc<Vec<Vec<AudioFra
                 }
                 ready.wait();
                 go.wait();
+                // Allocated once memory is read, before the timed blocks.
+                let mut per_block_us = Vec::with_capacity(blocks);
                 let mut bytes = 0;
                 for index in WARM_UP..WARM_UP + blocks {
                     let frame = block(second, index);
@@ -273,7 +279,8 @@ fn run(codec: Codec, tracks: usize, seconds: usize, input: &Arc<Vec<Vec<AudioFra
         .zip(private_before)
         .map(|(after, before)| per(after as f64 - before as f64));
     #[allow(clippy::cast_precision_loss)]
-    let heap_per_track = per((heap_after - heap_before) as f64);
+    let heap_per_track = per((heap_after - heap_before) as f64)
+        - (PACKETS_HELD * std::mem::size_of::<EncodedPacket>()) as f64;
     Run {
         tracks: tracks_measured,
         cpu_s,
