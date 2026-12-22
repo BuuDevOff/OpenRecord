@@ -99,6 +99,34 @@ Constraints:
   and tried again on the next `apply()`; a failed reopen keeps the old
   session at its old rate.
 
+### Saving the set and the Video page (added 2026-12-22)
+
+- The preferences port keeps the set: `canvas_set()` and
+  `save_canvas_set()`, added with defaults, so a store that keeps no
+  canvases reads the standard set (`None`) and refuses a save. `None` is
+  the standard set; the Video page saves the standard set as `None`.
+- Preferences format 9 stores it as `canvases`: each canvas's identifier,
+  name, mode, size, frame rate as a fraction, output color by name and
+  enabled flag, in order, with `next_id`, the identifier the next added
+  canvas gets (`CanvasSet::next_id`, read back with
+  `CanvasSet::from_stored`), so a removed canvas's identifier does not
+  come back after a save. Format 8 files read with none. Canvases that do
+  not make a valid set, or names this build does not know, make the file
+  corrupt, so it is set aside like any other invalid preference.
+- Settings > Video has a Canvases section: the setup (PC only, Mobile
+  only, PC and Mobile, Custom); for each canvas shown its shape (a preset
+  at its standard size, or a custom size), width, height and frame rate
+  (a whole number, a decimal, where 29.97, 23.98 or 23.976 read as the
+  NTSC rate n × 1000/1001, or a fraction), checked as typed with the
+  problem under its field and applied with Enter or Apply. Custom shows
+  every canvas with a switch, Remove and Add canvas. A typed size keeps
+  the canvas's mode: a PC canvas typed taller than wide is refused with a
+  message, not turned into a Mobile one. Output color is not offered on
+  the page; every canvas stays BT.709 SDR there.
+- Every change is saved at once on the background executor; one made
+  during a save is saved after it; a failed save puts back what was
+  saved and says why.
+
 ## Options considered
 
 ### Option A: a canvas set with derived setup, a pure plan and a keyed registry (chosen)
@@ -144,8 +172,8 @@ Constraints:
   that cannot be opened twice (most cameras) fails that reopen and keeps
   its former rate; the adapter for such devices will need a stop-then-open
   path, which is not decided here.
-- Follow-up, not done here: storing the set in the preferences; the
-  canvas settings page; the media pipeline running one canvas thread per
+- Follow-up, not done here: the composition root handing the saved set
+  to the pipeline; the media pipeline running one canvas thread per
   `CanvasRun` (ADR-0061) and the program preview reading
   `SharedCaptures` instead of opening its own captures; per-canvas output
   routing in the destinations page (TASK 9.4b).
