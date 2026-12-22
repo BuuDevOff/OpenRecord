@@ -11,7 +11,7 @@ use openrecord_domain::scene::{
     self, normalize_name, ItemContent, ItemLocation, RenderList, Scene, SceneCollection,
     SceneError, SceneItem, Transform,
 };
-use openrecord_domain::source::{Source, SourceKind};
+use openrecord_domain::source::{Source, SourceKind, SourceRegion};
 
 use super::edit::Edit;
 use super::history::{
@@ -931,6 +931,41 @@ impl SceneService {
         let key = Self::key(CoalesceTarget::Source(source), gesture);
         self.run(EditLabel::EditSource, key, |_, _| {
             Ok((Edit::SetSourceKind { source, kind }, ()))
+        })
+    }
+
+    /// Keep only `region` of the display `source` captures, or the whole
+    /// display with `None` (ADR-0196). Repeated changes with one gesture
+    /// (a rectangle being drawn) merge.
+    pub fn set_source_region(
+        &self,
+        source: SourceId,
+        region: Option<SourceRegion>,
+        gesture: Option<GestureId>,
+    ) -> Result<(), SceneError> {
+        let key = Self::key(CoalesceTarget::Source(source), gesture);
+        self.run(EditLabel::EditSource, key, |_, _| {
+            Ok((Edit::SetSourceRegion { source, region }, ()))
+        })
+    }
+
+    /// Replace the settings of `source` and the region it keeps in one
+    /// undo step: choosing another display drops a region that does not
+    /// fit it (ADR-0196).
+    pub fn set_source_kind_and_region(
+        &self,
+        source: SourceId,
+        kind: SourceKind,
+        region: Option<SourceRegion>,
+    ) -> Result<(), SceneError> {
+        self.run(EditLabel::EditSource, None, |_, _| {
+            Ok((
+                Edit::Batch(vec![
+                    Edit::SetSourceKind { source, kind },
+                    Edit::SetSourceRegion { source, region },
+                ]),
+                (),
+            ))
         })
     }
 

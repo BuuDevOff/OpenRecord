@@ -20,6 +20,7 @@ use crate::ports::scenes::{SceneCollectionRepository, SceneDocument};
 
 mod effects;
 mod random;
+mod region;
 
 fn color() -> SourceKind {
     SourceKindTag::Color.default_kind()

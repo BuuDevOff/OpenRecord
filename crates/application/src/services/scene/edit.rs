@@ -12,7 +12,7 @@ use openrecord_domain::scene::{
     BlendMode, DisabledFilters, Scene, SceneCollection, SceneError, SceneItem, SourceFilter,
     Transform,
 };
-use openrecord_domain::source::{Source, SourceKind};
+use openrecord_domain::source::{Source, SourceKind, SourceRegion};
 
 /// One change to a scene collection.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +73,14 @@ pub enum Edit {
         source: SourceId,
         /// The new settings.
         kind: SourceKind,
+    },
+    /// Keep a region of the display a display source captures, or the
+    /// whole display (ADR-0196).
+    SetSourceRegion {
+        /// The source.
+        source: SourceId,
+        /// The region, or `None` for the whole display.
+        region: Option<SourceRegion>,
     },
     /// Replace every item of a scene.
     ReplaceItems {
@@ -186,6 +194,10 @@ impl Edit {
             Self::SetSourceKind { source, kind } => {
                 let kind = collection.set_source_kind(source, kind)?;
                 Self::SetSourceKind { source, kind }
+            }
+            Self::SetSourceRegion { source, region } => {
+                let region = collection.set_source_region(source, region)?;
+                Self::SetSourceRegion { source, region }
             }
             Self::ReplaceItems { scene, items } => {
                 let items = collection.replace_items(scene, items)?;
@@ -307,6 +319,36 @@ mod tests {
         };
         let inverse = edit.clone().apply(&mut collection).unwrap();
         assert_ne!(collection, original);
+        let redo = inverse.apply(&mut collection).unwrap();
+        assert_eq!(collection, original);
+        assert_eq!(redo, edit);
+    }
+
+    #[test]
+    fn a_region_edit_gives_the_previous_region_back() {
+        let mut collection = SceneCollection::from_parts(
+            "Show".into(),
+            vec![Source::new(
+                SourceId::from_raw(1),
+                "Screen",
+                SourceKindTag::Display.default_kind(),
+            )],
+            Vec::new(),
+        )
+        .unwrap();
+        let original = collection.clone();
+        let edit = Edit::SetSourceRegion {
+            source: SourceId::from_raw(1),
+            region: Some(SourceRegion::new(0, 0, 640, 360)),
+        };
+        let inverse = edit.clone().apply(&mut collection).unwrap();
+        assert_eq!(
+            inverse,
+            Edit::SetSourceRegion {
+                source: SourceId::from_raw(1),
+                region: None
+            }
+        );
         let redo = inverse.apply(&mut collection).unwrap();
         assert_eq!(collection, original);
         assert_eq!(redo, edit);
