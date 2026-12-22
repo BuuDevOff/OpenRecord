@@ -291,9 +291,9 @@ const ALLOWED: &[(&str, &str, &str)] = &[
 /// A string literal of a source: its line and its text, escapes kept as
 /// written.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Literal {
-    line: usize,
-    text: String,
+pub(super) struct Literal {
+    pub(super) line: usize,
+    pub(super) text: String,
 }
 
 /// Where the first inline test module of `source` starts: a
@@ -326,7 +326,7 @@ fn tests_start(source: &str) -> Option<usize> {
 /// module: the tests assert on the text and are not drawn. Handles
 /// escapes, `\` line continuations, raw strings and character literals
 /// (so `'"'` opens no string).
-fn literals(source: &str) -> Vec<Literal> {
+pub(super) fn literals(source: &str) -> Vec<Literal> {
     let source = tests_start(source).map_or(source, |at| &source[..at]);
     let mut lexer = Lexer {
         chars: source.chars().collect(),
@@ -491,7 +491,7 @@ impl Lexer {
 /// `Debug` output) is not words: one identifier with a capital after a
 /// small letter. A single small word (`"frame"`) cannot be told from an
 /// identifier and passes.
-fn looks_like_words(text: &str) -> bool {
+pub(super) fn looks_like_words(text: &str) -> bool {
     let type_name = text.chars().all(|c| c.is_ascii_alphanumeric())
         && text
             .as_bytes()
@@ -547,7 +547,7 @@ fn covered_files() -> Vec<String> {
 }
 
 /// Every `.rs` file under `dir`.
-fn walk(dir: &Path, files: &mut Vec<PathBuf>) {
+pub(super) fn walk(dir: &Path, files: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).expect("a readable folder") {
         let path = entry.expect("a folder entry").path();
         if path.is_dir() {
