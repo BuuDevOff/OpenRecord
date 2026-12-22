@@ -474,7 +474,12 @@ pub trait SystemPermissions: Send + Sync {
 | `GlobalHotkeys` page | `None` | `None` | `None` |
 
 - **Adapter.** `openrecord-platform` adds `SystemPermissionsAdapter`,
-  Windows first, per the table.
+  Windows first, per the table. As built (2026-12-22): the state of
+  `Notifications` on Windows is read from the toast setting ADR-0247
+  found, `Unknown` when Windows does not know the app's id; macOS and
+  Linux answer `Unknown`, and refuse a request as unavailable, until they
+  have an adapter. The General page of Settings says when the system
+  refuses notifications and opens the page that changes it.
 - **Stand-in.** `InMemorySystemPermissions`: states set by the test, and
   a configured answer that `request` turns `NotDetermined` into.
 - The settings pages of capture permissions

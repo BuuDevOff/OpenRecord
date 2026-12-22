@@ -35,6 +35,7 @@ mod info_pages;
 mod language;
 #[cfg(test)]
 mod language_tests;
+mod notice_permission;
 mod output_encoder;
 mod page;
 mod plugins;
@@ -152,6 +153,8 @@ pub struct SettingsView {
     notice_saves: SaveOrder,
     /// The Privacy page: the saves of the telemetry answer.
     consent_saves: SaveOrder,
+    /// The General page: whether the system refuses the notifications.
+    notice_permission: notice_permission::NoticePermission,
     /// The search field, its results and the mark it leaves (ADR-0208).
     search: search_bar::SearchState,
     /// Focus handles of the page controls.
@@ -203,6 +206,7 @@ impl SettingsView {
             language_save: language::LanguageSave::default(),
             notice_saves: SaveOrder::default(),
             consent_saves: SaveOrder::default(),
+            notice_permission: notice_permission::NoticePermission::default(),
             search: search_bar::SearchState::new(cx),
             focus: FocusPool::default(),
             pending_focus: None,
@@ -253,6 +257,10 @@ impl SettingsView {
             if let Some(modes) = &self.routing_modes {
                 modes.update(cx, RoutingModesView::reload);
             }
+        }
+        // The system's notification settings may have changed since.
+        if category == SettingsCategory::General {
+            self.notice_permission = notice_permission::NoticePermission::default();
         }
         if self.category == SettingsCategory::Hotkeys {
             self.hotkeys.leave();

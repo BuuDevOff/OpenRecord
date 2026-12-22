@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use openrecord_application::ports::system_permissions::SystemPermission;
 use openrecord_application::stand_ins::{InMemoryGlobalHotkeys, InMemoryNotifier};
 
 use super::*;
@@ -95,6 +96,14 @@ fn the_app_hands_the_system_adapters_without_opening_or_registering_anything() {
     // and asks Windows nothing; only a notice or a switch would.
     let services = with_system_notices(UiServices::in_memory());
     assert_eq!(services.system_notifier.is_some(), cfg!(windows));
+    // The permissions are the system's: only its adapter names the page.
+    assert_eq!(
+        services
+            .system_permissions
+            .settings_page(SystemPermission::Notifications)
+            .is_some(),
+        cfg!(windows)
+    );
 }
 
 #[test]

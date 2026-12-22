@@ -92,9 +92,10 @@ pub fn delay_clip_notice(inbox: Arc<NotificationInbox>) -> Box<dyn Fn(bool) + Se
 }
 
 /// `services` with the system's notifier as Windows toasts (none
-/// elsewhere) and the global hotkeys of the system. Neither is opened nor
-/// registers anything here.
-pub fn with_system_notices(services: UiServices) -> UiServices {
+/// elsewhere), the global hotkeys of the system and whether it allows
+/// them (ADR-0065). None is opened, registers or reads anything here.
+pub fn with_system_notices(mut services: UiServices) -> UiServices {
+    services.system_permissions = Arc::new(openrecord_platform::SystemPermissionsAdapter);
     let toasts: Option<OpenNotifier> = cfg!(windows).then(|| Box::new(open_toasts) as _);
     with_system_notices_over(
         services,

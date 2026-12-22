@@ -2092,6 +2092,10 @@ keys! {
     GeneralSystemNoticesUnavailable = "settings.general.system_notices_unavailable",
     /// The switch could not be saved: `{reason}`.
     GeneralSystemNoticesNotSaved = "settings.general.system_notices_not_saved",
+    /// Notifications are off in the system's own settings.
+    GeneralSystemNoticesRefused = "settings.general.system_notices_refused",
+    /// The button that opens the system's notification settings.
+    GeneralSystemNoticesOpen = "settings.general.system_notices_open",
     RecordLabel = "production.record.label",
     RecordStopLabel = "production.record.stop_label",
     RecordStopName = "production.record.stop_name",

@@ -98,4 +98,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::GeneralSystemNoticesNotSaved,
         "Could not save the notification setting: {reason}",
     ),
+    (
+        Key::GeneralSystemNoticesRefused,
+        "Notifications from Open Record are off in the system's settings: they show in the \
+         window only.",
+    ),
+    (Key::GeneralSystemNoticesOpen, "Open system settings"),
 ];

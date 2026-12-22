@@ -95,6 +95,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::GeneralSystemNoticesNotSaved,
         "Impossible d’enregistrer le réglage des notifications\u{a0}: {reason}",
     ),
+    (
+        Key::GeneralSystemNoticesRefused,
+        "Les notifications d’Open Record sont désactivées dans les paramètres du système\u{a0}: \
+         elles s’affichent dans la fenêtre seulement.",
+    ),
+    (
+        Key::GeneralSystemNoticesOpen,
+        "Ouvrir les paramètres du système",
+    ),
 ];
 
 /// The keys spelled as in English.

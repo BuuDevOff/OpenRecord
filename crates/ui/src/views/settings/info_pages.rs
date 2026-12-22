@@ -494,6 +494,7 @@ impl SettingsView {
         } else {
             Key::GeneralSystemNoticesUnavailable
         };
+        let refused = self.notice_permission_line(palette, cx);
         glass_panel(palette)
             .child(section_header(
                 text(Key::GeneralNotifications, language),
@@ -529,6 +530,7 @@ impl SettingsView {
                     )
                     .child(switch),
             )
+            .children(refused)
     }
 }
 

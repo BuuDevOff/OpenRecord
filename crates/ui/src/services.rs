@@ -50,6 +50,7 @@ use openrecord_application::ports::streaming::StreamStatusPort;
 use openrecord_application::ports::system_contrast::{FixedContrast, SystemContrast};
 use openrecord_application::ports::system_languages::{FixedLanguages, SystemLanguages};
 use openrecord_application::ports::system_motion::{FixedMotion, SystemMotion};
+use openrecord_application::ports::system_permissions::SystemPermissions;
 use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::ports::video_devices::{NoVideoDevices, VideoDeviceCatalog};
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraSetup};
@@ -73,7 +74,7 @@ use openrecord_application::services::studio::stingers::StudioStingers;
 use openrecord_application::services::studio::StudioService;
 use openrecord_application::services::updates::UpdateCheck;
 use openrecord_application::services::virtual_camera::VirtualCameraService;
-use openrecord_application::stand_ins::UnavailableSettingsArchive;
+use openrecord_application::stand_ins::{InMemorySystemPermissions, UnavailableSettingsArchive};
 
 use crate::media::MediaServices;
 use crate::native::NotificationInbox;
@@ -479,6 +480,11 @@ pub struct UiServices {
     /// as `openrecord_platform::SystemToasts` when Windows knows the
     /// app's id. `None`: they show in the window only.
     pub system_notifier: Option<Arc<dyn SystemNotifier>>,
+    /// Whether the system lets Open Record show notifications (ADR-0065),
+    /// such as `openrecord_platform::SystemPermissionsAdapter`. The
+    /// General page reads it on the background executor when it is
+    /// opened. The in-memory services know nothing.
+    pub system_permissions: Arc<dyn SystemPermissions>,
     /// Registers the shortcuts switched on to work while Open Record is
     /// in the background (ADR-0065, ADR-0248), such as
     /// `openrecord_platform::SystemGlobalHotkeys` on Windows. The
@@ -598,6 +604,7 @@ impl UiServices {
             instant_delay: None,
             plugins: None,
             system_notifier: None,
+            system_permissions: Arc::new(InMemorySystemPermissions::default()),
             global_hotkeys: Arc::new(NoGlobalHotkeys),
             chat: Arc::new(ChatService::default()),
             chat_providers: Vec::new(),
