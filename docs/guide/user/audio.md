@@ -15,15 +15,24 @@ heard on real speakers or with a real microphone for this guide.
 
 - **Desktop Audio** is there by default: what the default playback
   device plays, captured by loopback.
-- **A microphone** is added in the patchbay (**Add a node…**, then
-  **Microphone**); it takes the system's default recording device.
+- **A microphone, another playback device or one application** is added
+  in Settings > Audio > **Sources**: press **Add a source**, then **Add**
+  beside what you want. It feeds the Master bus at once. The default
+  microphone follows the system's choice; a device named in the list
+  stays that device. An application is listed while it plays sound, is
+  remembered by its program name, and is heard again when it comes back
+  (Windows build 20348 or later).
 - **Audio file** sources of your scenes each get an input of their own,
   named after the source and sent to the Master bus. You hear one while
   the active scene shows it; it is muted otherwise. See
   [Scenes and sources](scenes-and-sources.md#adding-a-source).
 
-Not in this build: the sound of one application only (the Simple mode's
-**Applications** group stays empty), and the sound of video files.
+An application is part of Desktop Audio too: mute one of the two to hear
+it once. **Remove** takes a source out; undo in the mixer brings it back.
+
+**Lining sound up with a picture.** Each source has a delay from 0 to
+1000 ms, in steps of 10 ms, beside its name in **Sources**: raise it for
+the microphone when your camera's picture arrives late.
 
 ## The mixer
 
@@ -81,6 +90,14 @@ In Advanced mode the mixer also has a **Patchbay** tab beside
 them, make links pre- or post-fader, mute or remove links, reset a
 link's gain to 0 dB, and **Fit to view**.
 
+Two kinds of node do more than pass sound:
+
+- **Sidechain input**: what you connect to it lowers another strip. Add a
+  compressor to that strip, then choose the strip from the sidechain
+  input's context menu: your voice then ducks the music.
+- **While recording**, **Except while recording**, **While live** and
+  **Except while live** let their input through only then.
+
 ## The Audio page
 
 Besides the routing, Settings > Audio sets:
@@ -91,15 +108,17 @@ Besides the routing, Settings > Audio sets:
 - **Default track**: the track a player selects first.
 - **Stream mix**: what streams carry (the Master mix by default), unless
   a channel has a mix of its own.
-- **Devices**: the **Monitoring device**. The list of input devices and
-  their buffer sizes is not read in this build: the panel says "The
-  audio devices cannot be read: this build reads no audio devices."
+- **Channels and VOD**: what each channel sends (the stream mix, a bus, a
+  track, or **Its own mix** with a switch and a level per source), and the
+  **VOD track** sent beside the live sound to Twitch.
+- **Sources**: the inputs, their delay, and what can be added.
+- **Devices**: the **Monitoring device**, each input's device and state,
+  the buffer size its device takes, and the latency to the monitor.
 
-These settings cannot change while a recording or a stream runs: each
-keeps the tracks and the mix it started with. The page warns when the
+The tracks, the mixes and the VOD track cannot change while a recording
+or a stream runs: each keeps those it started with. The page warns when the
 Monitor bus feeds a track or the stream mix, since solo and the
 monitor's fader would then change what is recorded or streamed.
 
 Not in this build: choosing FLAC or PCM for a track (recordings use
-AAC), a VOD track sent to a platform, and a choice of input device or
-buffer size.
+AAC).

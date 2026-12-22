@@ -30,6 +30,12 @@ part. These figures compare nothing with any other software.
 - Built from `46050ab` on `v1/waves` in a checkout shared with other
   lanes, so their uncommitted edits were in the build.
 
+- **Since these runs the engine compensates the latency** (ADR-0200): the
+  "planned" columns below are now what it does, and
+  `every_path_lands_where_its_chains_put_it` checks on every test run that
+  each click lands there. The CPU and memory figures were not measured
+  again, so they leave the delay lines out.
+
 ## How to rerun
 
 From the repository root, each alone on its test thread:

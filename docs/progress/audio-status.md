@@ -31,6 +31,10 @@ Every item ends in one of four verdicts:
 
 ## Summary
 
+The table was brought up to date on 2026-12-22 after ADR-0254, ADR-0285
+and ADR-0323; the sections below it still describe the audit as it was
+made and name gaps that the table no longer has.
+
 | Item | Verdict | What is left |
 | --- | --- | --- |
 | 6.1a routing matrix | Lacks code (small), then an owner look | a look at 100 and 150 %; the matrix's own strings are English only; no crosspoint mute control |
@@ -41,37 +45,37 @@ Every item ends in one of four verdicts:
 | 6.1f layout per track | Lacks code | a layout picker, the issue shown beside the track |
 | 6.1g per-bus gain, mute, effects | Done in code | |
 | 6.1h pre/post fader | Done in code | |
-| 6.1i separate monitoring, recording, stream, VOD | Lacks code | a playback stream for the Monitor bus; a transport that sends a second (VOD) track; an editor showing a Monitor bus that feeds an output (the service reports it since ee1f9ca) |
-| 6.1j mix per destination | Owner or hardware | a run against a real server |
-| 6.1k multitrack in every container | Owner or hardware | Linux and macOS runs; recordings into MP4 and MOV themselves |
+| 6.1i separate monitoring, recording, stream, VOD | Done in code | the VOD track is chosen in Settings > Audio (ADR-0323); Twitch taking it is not verified |
+| 6.1j mix per destination | Done in code | each channel's mix is chosen in Settings > Audio (ADR-0323); a run against a real server is part of section 9 |
+| 6.1k multitrack in every container | Done in code | recordings into MP4 and MOV are finished in place (ADR-0264) |
 | 6.1l encoder settings per track | Done in code | |
 | 6.1m shared encoded packets | Done in code | |
 | 6.1n sample-accurate sync | Done in code | |
 | 6.1o routing presets | Done in code | |
 | 6.1p persisted routing | Done in code | |
-| 6.1q isolation, solo, meters | Owner decision, then owner look | after-fader listen against solo-in-place; meters looked at on screen |
+| 6.1q isolation, solo, meters | Done in code | solo is after-fader listen (ADR-0021); not looked at on screen |
 | 6.1r Smart Recovery of every track | Done in code | |
 | 6.1s six-track MP4 with ffprobe | Done in code | the CI run id was not checked again here |
 | 6.1t DaVinci Resolve, Premiere Pro, VLC | Owner or hardware | the owner opens the files in those applications |
 | 6.1u robustness tests | Owner or hardware | real devices |
-| 6.1v benchmarks 1 to 16 tracks | Owner or hardware | real devices, an idle machine; the tables re-run now that the engine runs the latency compensation (ADR-0200) |
+| 6.1v benchmarks 1 to 16 tracks | Done | real devices and an idle machine not measured |
 | 6.1w documentation | Done in code | |
-| 6.1x real-time routing graph engine | Lacks code (small), then hardware | since ADR-0200 the engine runs splitter, merger, sidechain and conditional nodes and the latency compensation delays; left: those kinds in the routing document, its storage and the editor, `set_condition` called when a recording or a stream starts, tap timestamps moved back by the common latency; then a listening check |
+| 6.1x real-time routing graph engine | Done in code | sidechain and conditional nodes are in the document and the patchbay (ADR-0323), and the app tells the engine when it records and streams; tap timestamps are not moved back by the common latency; no listening check |
 | 6.1y node editor | Lacks code (small), then an owner look | a look on screen; link tap (pre/post) and alignment controls; colour names in English only |
-| 6.1z Simple and Advanced modes | Owner decision | the rest of the specification (section 6 onwards) |
+| 6.1z Simple and Advanced modes | Done in code | sections 7 onwards of the owner's specification were never received |
 | 6.2a WASAPI enumeration and loopback | Done in code | |
 | 6.2b microphone capture | Owner or hardware | a microphone opened on a real device |
-| 6.2c per-application audio, other platforms | Lacks code | process loopback activated and streamed; the build check called before offering it; PipeWire/PulseAudio; CoreAudio |
+| 6.2c per-application audio, other platforms | Done in code on Windows | listed and added in Settings > Audio, captured through the engine (ADR-0323); never run on a real application; PipeWire/PulseAudio and CoreAudio are after V1 |
 | 6.3a real-time thread | Done in code | |
-| 6.4 parent, 6.4a SRC, layouts, drift, A/V sync | Owner or hardware | an A/V offset measured against ground truth on hardware |
-| 6.5 parent | Lacks code | per-strip monitoring plays nowhere: no playback stream (see 6.1i) |
+| 6.4 parent, 6.4a SRC, layouts, drift, A/V sync | Done in code | the delay of a source is set in Settings > Audio (ADR-0323); no A/V offset measured against ground truth on hardware |
+| 6.5 parent | Done in code | the app plays the Monitor bus since ADR-0254, never on a real device |
 | 6.5a mixer strips | Owner or hardware | a look on screen, real devices |
-| 6.6 buses, sends, matrix, tracks | Lacks code | the Monitor playback output (see 6.1i) |
-| 6.6' mixes per destination, VOD, labels, export | Lacks code | the VOD track sent by a transport |
-| 6.7 parent, 6.7a to 6.7g effects | Owner or hardware | effects on a real device stream; the editor looked at on screen |
+| 6.6 buses, sends, matrix, tracks | Done in code | as 6.5 |
+| 6.6' mixes per destination, VOD, labels, export | Done in code | Export stems (ADR-0204); no real server |
+| 6.7 parent, 6.7a to 6.7g effects | Done in code | not heard on a real device, not looked at on screen |
 | 6.8 VST3 and CLAP evaluation | Done (evaluation) | licence statements for the owner to check |
 | 6.10a hotplug with fakes | Done in code | |
-| 6.10b buffers, monitoring latency, feedback | Lacks code | a buffer size applied to a stream (the stream asks for a fixed 100 ms); the Monitor playback output; hotplug on real hardware |
+| 6.10b buffers, monitoring latency, feedback | Hardware | buffer sizes reach the streams (ADR-0285) and the monitor output is guarded (ADR-0254); hotplug on real hardware is left |
 | 6.11 parent | Owner or hardware | 6.11b |
 | 6.11a simulated coverage | Done in code | |
 | 6.11b long sessions on real devices | Owner or hardware | real devices |
