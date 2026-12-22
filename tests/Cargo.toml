@@ -47,13 +47,17 @@ gpui = { version = "0.3.0", default-features = false, features = [
 # The NVENC live tests compose and encode on the shared Direct3D 11 device,
 # then decode the files with Media Foundation (ADR-0018); the live
 # benchmark reads process and system CPU times; the benchmark harness
-# names the GPUs and their drivers through DXGI (ADR-0221).
+# names the GPUs and their drivers through DXGI (ADR-0221); the delay ring
+# I/O benchmark opens files around the cache, gives a handle a low I/O
+# priority and reads the system file cache's size (ADR-0242).
 openrecord-gpu.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",
     "Win32_Media_MediaFoundation",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_ProcessStatus",
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",
 ] }
