@@ -353,12 +353,17 @@ fn busy_backdrops() -> Vec<Hsla> {
     colors
 }
 
-/// Glass settings across the whole range: window opacity every 5 points
-/// and blur every 10, the other settings at their defaults. The panels
-/// are at their floor below 68 % opacity, the window tint clear at 0 %.
-fn every_glass_setting(theme: ThemeKind) -> Vec<ThemeSettings> {
-    (0..=20_u8)
-        .flat_map(|opacity| (0..=10_u8).map(move |blur| (opacity * 5, blur * 10)))
+/// Glass settings in `theme` at window opacity every `opacity_step`
+/// points and blur every `blur_step` from 0 to 100 %, the other settings
+/// at their defaults.
+fn glass_settings(theme: ThemeKind, opacity_step: usize, blur_step: usize) -> Vec<ThemeSettings> {
+    (0..=100_u8)
+        .step_by(opacity_step)
+        .flat_map(|opacity| {
+            (0..=100_u8)
+                .step_by(blur_step)
+                .map(move |blur| (opacity, blur))
+        })
         .map(|(opacity, blur)| ThemeSettings {
             theme,
             window_opacity: Percent::new(opacity),
@@ -368,36 +373,38 @@ fn every_glass_setting(theme: ThemeKind) -> Vec<ThemeSettings> {
         .collect()
 }
 
-/// The lowest ratio of `color` on the surfaces `on` over every busy
-/// backdrop at every glass setting, and where it falls.
-fn lowest_over_every_setting(
-    theme: ThemeKind,
-    color: PaletteColor,
-    on: &[Surface],
-) -> (f32, String) {
-    let backdrops = busy_backdrops();
-    let mut lowest = (f32::MAX, String::new());
-    for settings in every_glass_setting(theme) {
+/// The lowest ratio of each of `colors` on its surfaces over each of
+/// `backdrops` at each of `settings`, and where it falls. The surfaces of
+/// each setting and backdrop are composited once for every colour.
+fn lowest_on(
+    settings: &[ThemeSettings],
+    backdrops: &[Hsla],
+    colors: &[(PaletteColor, &[Surface])],
+) -> Vec<(f32, String)> {
+    let mut lowest = vec![(f32::MAX, String::new()); colors.len()];
+    for settings in settings {
         let palette = settings.palette();
-        let color = color(&palette);
-        for surface in on {
-            for backdrop in &backdrops {
-                let under = surface.over(&palette, *backdrop);
-                let contrast = ratio(over(color, under), under);
-                if contrast < lowest.0 {
-                    let rgb = Rgba::from(*backdrop);
-                    lowest = (
-                        contrast,
-                        format!(
-                            "on {} at {} % opacity, {} % blur, backdrop {:.0} {:.0} {:.0}",
-                            surface.name(),
-                            settings.window_opacity.get(),
-                            settings.blur.get(),
-                            rgb.r * 255.0,
-                            rgb.g * 255.0,
-                            rgb.b * 255.0,
-                        ),
-                    );
+        for backdrop in backdrops {
+            let unders = Surface::ALL.map(|surface| (surface, surface.over(&palette, *backdrop)));
+            for ((color, on), low) in colors.iter().zip(lowest.iter_mut()) {
+                let color = color(&palette);
+                for (surface, under) in unders.iter().filter(|(s, _)| on.contains(s)) {
+                    let contrast = ratio(over(color, *under), *under);
+                    if contrast < low.0 {
+                        let rgb = Rgba::from(*backdrop);
+                        *low = (
+                            contrast,
+                            format!(
+                                "on {} at {} % opacity, {} % blur, backdrop {:.0} {:.0} {:.0}",
+                                surface.name(),
+                                settings.window_opacity.get(),
+                                settings.blur.get(),
+                                rgb.r * 255.0,
+                                rgb.g * 255.0,
+                                rgb.b * 255.0,
+                            ),
+                        );
+                    }
                 }
             }
         }
@@ -405,25 +412,45 @@ fn lowest_over_every_setting(
     lowest
 }
 
-#[test]
-fn every_panel_colour_meets_wcag_aa_at_every_opacity_and_blur() {
-    // Every pair but those on the bare window: at 0 % opacity the window
-    // tint is clear and nothing lies between that text and the backdrop.
-    let mut failures = Vec::new();
-    for theme in ThemeKind::ALL {
-        println!("{theme:?}, 517 backdrops, every opacity and blur, lowest ratios:");
-        for pair in PAIRS {
-            let on: Vec<Surface> = pair
+/// Every pair on its surfaces but the bare window: at 0 % opacity the
+/// window tint is clear and nothing lies between that text and the
+/// backdrop.
+fn panel_pairs() -> Vec<(PaletteColor, Vec<Surface>)> {
+    PAIRS
+        .iter()
+        .map(|pair| {
+            let on = pair
                 .on
                 .iter()
                 .copied()
                 .filter(|surface| *surface != Surface::Window)
                 .collect();
-            let (lowest, at) = lowest_over_every_setting(theme, pair.color, &on);
-            println!("  {:<15} {lowest:.2}:1 {at}", pair.name);
-            if lowest < pair.minimum {
+            (pair.color, on)
+        })
+        .collect()
+}
+
+/// Checks every pair on its panel surfaces over `backdrops` at
+/// `settings` of each theme, printing the lowest ratios under `title`.
+fn check_panels(
+    title: &str,
+    settings: impl Fn(ThemeKind) -> Vec<ThemeSettings>,
+    backdrops: &[Hsla],
+) {
+    let pairs = panel_pairs();
+    let colors: Vec<(PaletteColor, &[Surface])> = pairs
+        .iter()
+        .map(|(color, on)| (*color, on.as_slice()))
+        .collect();
+    let mut failures = Vec::new();
+    for theme in ThemeKind::ALL {
+        println!("{theme:?}, {title}, lowest ratios:");
+        let lowest = lowest_on(&settings(theme), backdrops, &colors);
+        for (pair, (low, at)) in PAIRS.iter().zip(lowest) {
+            println!("  {:<15} {low:.2}:1 {at}", pair.name);
+            if low < pair.minimum {
                 failures.push(format!(
-                    "{theme:?}: {} at {lowest:.2}:1 {at}, needs {}:1",
+                    "{theme:?}: {} at {low:.2}:1 {at}, needs {}:1",
                     pair.name, pair.minimum
                 ));
             }
@@ -433,25 +460,54 @@ fn every_panel_colour_meets_wcag_aa_at_every_opacity_and_blur() {
 }
 
 #[test]
+fn every_panel_colour_meets_wcag_aa_over_busy_backdrops() {
+    // 517 backdrops, window opacity every 5 points and blur every 10.
+    check_panels(
+        "517 backdrops, opacity every 5 and blur every 10",
+        |theme| glass_settings(theme, 5, 10),
+        &busy_backdrops(),
+    );
+}
+
+#[test]
+fn every_panel_colour_meets_wcag_aa_at_every_whole_opacity_and_blur() {
+    // Every setting the sliders can take (whole percents), over the 27
+    // backdrops: the lowest ratios of the sweep above all fall on black
+    // or white, which these hold.
+    check_panels(
+        "27 backdrops, every opacity and blur",
+        |theme| glass_settings(theme, 1, 1),
+        &backdrops(),
+    );
+}
+
+#[test]
 fn a_lit_control_shows_by_its_outline_where_its_fill_does_not() {
     // The violet of a switch that is on and of a slider's fill, at both
     // ends of their gradients: measured, not required. Where it falls
     // under 3:1 against the panel, the lit outline still shows the
     // control's extent (the pair `lit_edge` above holds it to 3:1).
-    let fills: [(&str, PaletteColor); 3] = [
-        ("accent_bottom", |p| p.shared.accent_bottom),
-        ("accent_top", |p| p.shared.accent_top),
-        ("accent_hover", |p| p.shared.accent_hover),
+    let colors: [(PaletteColor, &[Surface]); 4] = [
+        (|p| p.shared.accent_bottom, PANELS),
+        (|p| p.shared.accent_top, PANELS),
+        (|p| p.shared.accent_hover, PANELS),
+        (|p| p.lit_edge, PANELS),
+    ];
+    let names = [
+        "fill accent_bottom",
+        "fill accent_top",
+        "fill accent_hover",
+        "outline",
     ];
     for theme in ThemeKind::ALL {
-        for (name, fill) in fills {
-            let (lowest, at) = lowest_over_every_setting(theme, fill, PANELS);
-            println!("{theme:?}: lit fill {name} {lowest:.2}:1 {at}");
+        let settings = glass_settings(theme, 5, 10);
+        let lowest = lowest_on(&settings, &busy_backdrops(), &colors);
+        for (name, (low, at)) in names.iter().zip(&lowest) {
+            println!("{theme:?}: lit {name} {low:.2}:1 {at}");
         }
-        let (edge, at) = lowest_over_every_setting(theme, |p| p.lit_edge, PANELS);
-        println!("{theme:?}: lit outline {edge:.2}:1 {at}");
+        let (edge, at) = &lowest[3];
         assert!(
-            edge >= CONTROL,
+            *edge >= CONTROL,
             "{theme:?}: lit outline at {edge:.2}:1 {at}"
         );
     }

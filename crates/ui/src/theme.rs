@@ -220,52 +220,31 @@ const SELECTED_ALPHA: f32 = 0.22;
 
 /// The most of the backdrop that may show through a panel that holds
 /// text: what the window tint and the panel leave. Where the tint is thin
-/// (under 30 % opacity without blur, under 11 % at the default blur),
-/// panels thicken past [`MIN_TEXT_PANEL_ALPHA`] to keep to it, up to 86 %
+/// (under 35 % opacity without blur, under 18 % at the default blur),
+/// panels thicken past [`MIN_TEXT_PANEL_ALPHA`] to keep to it, up to 87 %
 /// with the window clear. At 20 % (an 80 % panel on a clear window) a
-/// hovered raised panel over white let the control outline fall to
-/// 2.78:1 and error text to 4.10:1 on Dark Glass, and a selected row over
-/// black let accent text fall to 4.25:1 on Light Glass.
-pub const MAX_BACKDROP_SHARE: f32 = 0.14;
+/// hovered raised panel over white let muted text fall to 3.71:1, error
+/// text to 4.10:1 and the control outline to 2.78:1 on Dark Glass, and a
+/// selected row over black let accent text fall to 4.25:1 on Light Glass.
+pub const MAX_BACKDROP_SHARE: f32 = 0.13;
 
-/// How the secondary text colours brighten (Dark) or darken (Light) as
-/// more of the backdrop shows through the panels, so that each keeps
-/// 4.5:1 over any backdrop at any window opacity and blur.
-///
-/// Up to `faint_holds` of the backdrop, faint text keeps its own colour;
-/// from there it moves to the muted colour, reached at `muted_holds`.
-/// Up to `muted_holds`, muted text keeps its own colour; from there both
-/// move to the primary text colour, reached at [`MAX_BACKDROP_SHARE`].
-/// The default settings let 4.3 % of the backdrop through, under both
-/// thresholds: there the three colours are the tokens themselves.
-/// `tokens::contrast` sweeps opacity and blur over 517 backdrops.
-#[derive(Clone, Copy)]
-struct TextRamp {
-    faint_holds: f32,
-    muted_holds: f32,
-}
+/// The share of the backdrop up to which Dark Glass faint text
+/// (`INK_400`) keeps 4.5:1 in its own colour: about 6 % of a white
+/// backdrop on a hovered raised panel.
+const DARK_FAINT_HOLDS: f32 = 0.05;
 
-/// Dark Glass: faint text (`INK_400`) holds 4.5:1 up to about 6 % of a
-/// white backdrop on a hovered raised panel, muted text up to about 14 %.
-const DARK_RAMP: TextRamp = TextRamp {
-    faint_holds: 0.05,
-    muted_holds: 0.13,
-};
-
-/// Light Glass: faint text (`SLATE_500`) holds up to about 8 % of a black
-/// backdrop on a selected row, muted text up to about 17 %, past
-/// [`MAX_BACKDROP_SHARE`]: muted text keeps its token.
-const LIGHT_RAMP: TextRamp = TextRamp {
-    faint_holds: 0.07,
-    muted_holds: 0.16,
-};
+/// The share of the backdrop up to which Light Glass faint text
+/// (`SLATE_500`) keeps 4.5:1 in its own colour: about 8 % of a black
+/// backdrop on a selected row.
+const LIGHT_FAINT_HOLDS: f32 = 0.07;
 
 /// Where `share` lies from `from` (0) to `to` (1), clamped: 0 up to
-/// `from`, 1 from `to` on.
+/// `from`, 1 from `to` on (within a rounding error, as a panel thickened
+/// to `to` exactly gives).
 fn ramp(share: f32, from: f32, to: f32) -> f32 {
     if share <= from {
         0.0
-    } else if share >= to {
+    } else if share >= to - 1e-6 {
         1.0
     } else {
         (share - from) / (to - from)
@@ -293,56 +272,34 @@ fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
 }
 
 /// Primary, muted and faint text of `theme` for panels that let `share`
-/// of the backdrop through.
+/// of the backdrop through. Faint text keeps its token up to the share
+/// where it holds 4.5:1, then moves to the muted colour, reached at
+/// [`MAX_BACKDROP_SHARE`]; primary and muted text keep their tokens,
+/// which hold up to it. The default settings let 4.3 % of the backdrop
+/// through: there all three are their tokens. `tokens::contrast` sweeps
+/// every opacity and blur.
 fn text_colors(theme: ThemeKind, share: f32) -> (Hsla, Hsla, Hsla) {
-    let (ramp_at, text, muted, faint) = match theme {
+    let (holds, text, muted, faint) = match theme {
         ThemeKind::DarkGlass => (
-            DARK_RAMP,
+            DARK_FAINT_HOLDS,
             with_alpha(tokens::WHITE, 0.95),
             tokens::INK_200,
             tokens::INK_400,
         ),
         ThemeKind::LightGlass => (
-            LIGHT_RAMP,
+            LIGHT_FAINT_HOLDS,
             with_alpha(tokens::SLATE_900, 1.0),
             tokens::SLATE_700,
             tokens::SLATE_500,
         ),
     };
-    let (muted, faint) = secondary_text(
-        ramp_at,
-        share,
-        text,
-        with_alpha(muted, 1.0),
+    let muted = with_alpha(muted, 1.0);
+    let faint = mix(
         with_alpha(faint, 1.0),
+        muted,
+        ramp(share, holds, MAX_BACKDROP_SHARE),
     );
     (text, muted, faint)
-}
-
-/// Muted and faint text for panels that let `share` of the backdrop
-/// through: the tokens, or moved towards `text` (see [`TextRamp`]).
-fn secondary_text(
-    ramp_at: TextRamp,
-    share: f32,
-    text: Hsla,
-    muted: Hsla,
-    faint: Hsla,
-) -> (Hsla, Hsla) {
-    let lifted = mix(
-        muted,
-        text,
-        ramp(share, ramp_at.muted_holds, MAX_BACKDROP_SHARE),
-    );
-    let faint = mix(
-        faint,
-        muted,
-        ramp(share, ramp_at.faint_holds, ramp_at.muted_holds),
-    );
-    if share > ramp_at.muted_holds {
-        (lifted, lifted)
-    } else {
-        (lifted, faint)
-    }
 }
 
 /// `top` (alpha `top_alpha`) composited over `bottom` (alpha
@@ -1215,8 +1172,8 @@ mod tests {
     #[test]
     fn secondary_text_keeps_its_tokens_at_the_default_settings() {
         let defaults = ThemeSettings::default();
-        assert!(defaults.backdrop_share() < DARK_RAMP.faint_holds);
-        assert!(defaults.backdrop_share() < LIGHT_RAMP.faint_holds);
+        assert!(defaults.backdrop_share() < DARK_FAINT_HOLDS);
+        assert!(defaults.backdrop_share() < LIGHT_FAINT_HOLDS);
         let dark = defaults.palette();
         let light = ThemeSettings {
             theme: ThemeKind::LightGlass,
@@ -1231,8 +1188,13 @@ mod tests {
     }
 
     #[test]
-    fn secondary_text_moves_towards_primary_text_as_the_panels_thin() {
+    fn faint_text_moves_to_the_muted_colour_as_the_panels_thin() {
         for theme in ThemeKind::ALL {
+            let token = ThemeSettings {
+                theme,
+                ..ThemeSettings::default()
+            }
+            .palette();
             for blur in [0, 60, 100] {
                 let at = |opacity| {
                     ThemeSettings {
@@ -1243,25 +1205,30 @@ mod tests {
                     }
                     .palette()
                 };
-                // Faint text never outshines muted text, and muted text
-                // never moves away from primary text as the panels thin.
+                // Primary and muted text keep their tokens; faint text
+                // never outshines muted text, and never moves away from
+                // it as the panels thin.
                 let gap = |a: Hsla, b: Hsla| (a.l - b.l).abs();
-                let opaque_muted = gap(at(100).text_muted, at(100).text);
-                for opacity in 0..=100 {
+                let mut previous = 0.0;
+                for opacity in (0..=100).rev() {
                     let palette = at(opacity);
-                    let faint = gap(palette.text_faint, palette.text);
-                    let muted = gap(palette.text_muted, palette.text);
-                    assert!(faint + 1e-4 >= muted, "{theme:?} {opacity} % {blur} %");
-                    assert!(
-                        muted <= opaque_muted + 1e-4,
-                        "{theme:?} {opacity} % {blur} %"
-                    );
-                }
-                // With the window clear, faint text has left its token.
-                if blur == 0 {
-                    assert_ne!(at(0).text_faint, at(100).text_faint, "{theme:?}");
+                    assert_eq!(palette.text, token.text);
+                    assert_eq!(palette.text_muted, token.text_muted);
+                    let apart = gap(palette.text_faint, palette.text_muted);
+                    assert!(apart <= gap(token.text_faint, token.text_muted) + 1e-4);
+                    assert!(apart >= 0.0 && (opacity == 100 || apart <= previous + 1e-4));
+                    previous = apart;
                 }
             }
+            // With the window clear, faint text is the muted colour.
+            let clear = ThemeSettings {
+                theme,
+                window_opacity: Percent::new(0),
+                blur: Percent::new(0),
+                ..ThemeSettings::default()
+            }
+            .palette();
+            assert_eq!(clear.text_faint, clear.text_muted, "{theme:?}");
         }
     }
 
@@ -1287,9 +1254,9 @@ mod tests {
             blur: Percent::new(blur),
             ..ThemeSettings::default()
         };
-        // A clear window: 86 % panels. The default settings and a clear
+        // A clear window: 87 % panels. The default settings and a clear
         // window at full blur keep the density they had.
-        assert!((at(0, 0).palette().panel.a - 0.86).abs() < 1e-4);
+        assert!((at(0, 0).palette().panel.a - 0.87).abs() < 1e-4);
         assert!((at(70, 60).palette().panel.a - 0.82).abs() < 1e-4);
         assert!((at(0, 100).palette().panel.a - MIN_TEXT_PANEL_ALPHA).abs() < 1e-4);
         let opaque = ThemeSettings {

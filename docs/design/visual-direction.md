@@ -169,29 +169,31 @@ sliders, switches and buttons.
     `docs/benchmarks.md`).
 - **Contrast over any backdrop.** Computed, not captured. Panels never
   get thinner than 80 % (`MIN_TEXT_PANEL_ALPHA`), and where the window
-  tint is thin they thicken until at most 14 % of the backdrop shows
-  through (`MAX_BACKDROP_SHARE`: 86 % panels on a clear window; the
-  default settings let 4.3 % through and keep their 82 % panels). As more
-  of the backdrop shows, muted and faint text move towards the primary
-  text colour: faint text keeps its token up to 5 % (Dark) or 7 % (Light)
-  of the backdrop, then moves to the muted colour, reached at 13 % /
-  16 %; past that Dark muted text moves on towards primary text. At the
-  default settings all three are their tokens.
-  A test (`tokens::contrast`) composites 517 backdrops (an 8 × 8 × 8 RGB
+  tint is thin (under 35 % opacity without blur, under 18 % at the
+  default blur) they thicken until at most 13 % of the backdrop shows
+  through (`MAX_BACKDROP_SHARE`: 87 % panels on a clear window; the
+  default settings let 4.3 % through and keep their 82 % panels). Faint
+  text keeps its token up to 5 % (Dark) or 7 % (Light) of the backdrop,
+  then moves to the muted colour, reached at 13 %; primary and muted
+  text always keep their tokens. At the default settings all three are
+  their tokens.
+  Tests (`tokens::contrast`) composite 517 backdrops (an 8 × 8 × 8 RGB
   grid, black, white and saturated primaries) under the window tint at
-  every window opacity (every 5 points) and blur (every 10), on every
-  panel surface (panel, panel_strong, raised and hovered glass, a
-  selected row on a panel and in a menu, a well on a panel and in a
-  menu), in both themes. Lowest ratios, Dark / Light: text 6.60 / 9.74,
-  muted text 4.71 / 4.96, faint text 4.66 / 4.55, accent text
-  5.11 / 4.78, error text 4.90 / 5.34, control outline 3.11 / 3.41,
-  focus ring 3.84 / 3.78, the knob of a switch that is off 5.49 / 3.29,
-  the lit outline 5.11 / 4.78. `theme::tests::contrast_sweep_over_any_backdrop`
-  keeps the narrower sweep (panel, panel_strong and well at the clearest
-  window, blur off and at the frost limit).
+  window opacity every 5 points and blur every 10, and the 27 backdrops
+  whose channels are 0, 50 % or 100 % at every whole opacity and blur,
+  on every panel surface (panel, panel_strong, raised and hovered glass,
+  a selected row on a panel and in a menu, a well on a panel and in a
+  menu), in both themes. Both sweeps give the same lowest ratios, Dark /
+  Light: text 6.80 / 9.93, muted text 4.57 / 5.05, faint text
+  4.57 / 4.55, accent text 5.26 / 4.88, error text 5.05 / 5.44, control
+  outline 3.17 / 3.44, focus ring 3.96 / 3.86, the knob of a switch that
+  is off 5.61 / 3.36, the lit outline 5.26 / 4.88.
+  `theme::tests::contrast_sweep_over_any_backdrop` keeps the narrower
+  sweep (panel, panel_strong and well at the clearest window, blur off
+  and at the frost limit).
 - **Lit controls.** The violet of a switch that is on and of a slider's
   fill falls under 3:1 against a panel over some backdrops (lowest
-  1.00:1 Dark over white, 1.45:1 Light over black). Both carry the lit
+  1.03:1 Dark over white, 1.48:1 Light over black). Both carry the lit
   outline (`lit_edge`: violet 200 in Dark, 800 in Light, at least 3:1 on
   every panel), so the switch's state shows by its knob's end of an
   outlined track and the slider's rail is outlined end to end, with the
