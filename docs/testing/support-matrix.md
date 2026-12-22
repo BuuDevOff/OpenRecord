@@ -1,0 +1,96 @@
+# Systems and backends: what ran, what did not, what blocks a release
+
+Every operating system and backend Open Record has code for, with the
+strongest evidence there is, for `TASK.md` 15.8. V1 is Windows first
+(owner decision, 2026-12-22): Linux and macOS are under "After V1" in
+`TASK.md` and block no V1 release.
+
+State on 2026-12-22. Update a row in the commit that changes its
+evidence. The commands are in the
+[hardware test plan](hardware-test-plan.md); the measured figures are in
+[`../benchmarks.md`](../benchmarks.md).
+
+**Evidence**, strongest first:
+
+- **run**: ran on real hardware on Windows 11 Pro 10.0.26300 (AMD Ryzen 7
+  7800X3D, NVIDIA RTX 3090 Ti). One machine: every "run" below is that one.
+- **component**: the real Windows component ran in a test, without a
+  device (WARP for Direct3D 11, Microsoft's software codecs, a loopback
+  server).
+- **fakes**: only tested over stand-ins, or compiled and tested in CI.
+- **untested**: the code exists and no test runs it.
+- **none**: no code.
+
+**Blocks** says which release cannot go out with the row as it is: the
+alpha, the beta or the stable of the gates in
+[`../progress/release-review.md`](../progress/release-review.md#release-gates).
+"No" means the row is stated in the release notes instead.
+
+## Operating systems
+
+| System | Evidence | Blocks | What clears it |
+|---|---|---|---|
+| Windows 11 x64 | run | no | – |
+| Windows 10 x64 | untested: named by the release notes and handled in code (capture border, loopback capture below build 20348), never started | beta | one start, one recording and one Go Live on Windows 10 22H2, or Windows 10 removed from the release notes |
+| Windows N editions | untested: no Media Foundation until the Media Feature Pack is installed, so no AAC | no | stated in [the redistribution notes](../licensing/codec-patents-and-redistribution.md#media-foundation-on-windows-n-editions) |
+| Windows on Arm | untested: not built, only its dependencies' licences are checked | no | not offered |
+| Linux x64 (Wayland, X11) | fakes: builds, lints and passes the tests in CI; no window ever opened; no capture, audio device or recording | no (after V1) | `TASK.md` 3.1b and "After V1" |
+| macOS (Apple silicon, Intel) | fakes: the same, on Apple silicon runners only | no (after V1) | `TASK.md` 3.1c and "After V1" |
+
+## Windows: capture
+
+| Backend | Evidence | Blocks | What clears it |
+|---|---|---|---|
+| Windows.Graphics.Capture, displays | run: three displays, GPU textures and CPU copies | no | – |
+| Windows.Graphics.Capture, windows | run: a window of the test's own | alpha | the owner's check "record a window with NVENC, and play the file" (the app's window path was repaired in `6c3a8b7b` and not tried since) |
+| Windows.Graphics.Capture, a region | fakes and component | no | the ignored `wgc_region_live` |
+| Game capture: the full-screen game in front, through Windows.Graphics.Capture | fakes: no game was captured | beta | one full-screen game followed, left and followed again |
+| DXGI Desktop Duplication | run: the primary display; never on a system without WGC | no | – |
+| Cameras and capture cards, Media Foundation | fakes | beta | `mf_video_device_capture_live` with one webcam and one capture card |
+| Hybrid laptops, a display on another adapter than the encoder | component: the bridge between two devices on WARP | no | the bridge test on two adapters |
+
+## Windows: drawing and encoding
+
+| Backend | Evidence | Blocks | What clears it |
+|---|---|---|---|
+| Direct3D 11 compositor and preview, NVIDIA | run, and against the CPU reference on WARP | no | – |
+| Direct3D 11 compositor and preview, AMD and Intel | component (WARP) | beta | the compositor's tests on one GPU of each, or a line in the release notes |
+| CPU compositor and preview | run | no | – |
+| NVENC H.264 | run: RTX 3090 Ti, 1080p60 to 2160p | no | – |
+| NVENC HEVC | run: 1080p60 of a nearly still screen; not under motion | no | `gpu_nvenc_hevc_motion` |
+| NVENC on another NVIDIA generation, or a laptop | untested | no | one recording; the driver's own capabilities decide what is offered |
+| Media Foundation, hardware (AMD AMF, Intel Quick Sync) | untested: no hardware encoder of Media Foundation was opened | beta, for a machine without NVIDIA | one recording on an AMD and on an Intel GPU, or a line in the release notes that hardware encoding is NVIDIA only |
+| Media Foundation, Microsoft's software H.264 | component: encodes and decodes in tests | no | – |
+| Media Foundation, Microsoft's software HEVC | untested: needs the HEVC Video Extensions | no | – |
+| rav1e AV1 (software) | run | no | quality at equal bitrates in [`../benchmarks.md`](../benchmarks.md#quality-at-equal-bitrates-adr-0326) |
+
+## Windows: sound
+
+| Backend | Evidence | Blocks | What clears it |
+|---|---|---|---|
+| WASAPI loopback (what the computer plays) | run | no | – |
+| WASAPI microphones and line inputs | fakes: no microphone was ever opened | alpha | the owner's recording with a microphone |
+| WASAPI, one application (process loopback) | fakes | beta | `wasapi_streams_live` |
+| WASAPI output (monitoring) | fakes | beta | `wasapi_render_live`, then headphones |
+| Media Foundation AAC, stereo to 7.1 | component | no | – |
+| FLAC and PCM | component, read back by FFmpeg | no | – |
+
+## Windows: streaming
+
+| Backend | Evidence | Blocks | What clears it |
+|---|---|---|---|
+| RTMP and Enhanced RTMP | component: to servers on this computer, FFmpeg included | alpha | one Go Live to a test channel of a real platform |
+| RTMPS | component: a server on this computer with a certificate of its own | alpha | the same, on a platform that takes RTMPS |
+| SRT, WHIP | see their own rows in the [README](../../README.md); no real server | no | one session to a real server each, or a line in the release notes |
+| Instant Delay, by encoder | in [`../benchmarks.md`](../benchmarks.md#instant-delay-encoders-and-systems-taskmd-1711c) | beta | one delayed Go Live to a real platform |
+
+## Windows: around the app
+
+| Backend | Evidence | Blocks | What clears it |
+|---|---|---|---|
+| Virtual camera, Windows 11 (`MFCreateVirtualCamera`) | component: the source inside a test process; the install ran on the owner's machine; no application has shown the camera | beta | the camera seen in the Camera app and one meeting application |
+| Virtual camera, Windows 10 | none: Windows 10 has no such interface | no | stated in the app |
+| Credential Manager | fakes: no write to the real store was tested | alpha | one destination saved with a key, then Go Live after a restart |
+| Recycle Bin, notifications, background shortcuts | fakes | no | the owner's checks |
+| Installer and uninstaller | run in CI, on its Windows runner; never on a user's machine | alpha | the owner's install, start and uninstall |
+| Update from one published release to the next | untested: it needs two releases | beta | the update from the alpha |

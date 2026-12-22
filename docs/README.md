@@ -26,6 +26,9 @@ This directory contains all non-code project documentation.
   or decide: runs in the app's window, installs, ADR acceptance.
 - [`benchmarks.md`](benchmarks.md) — benchmark methodology, scenarios
   and the rules for publishing numbers.
+- [`testing/`](testing/) — what ran on which system and backend, and what
+  that blocks ([support matrix](testing/support-matrix.md)); which tests
+  need which hardware ([test plan](testing/hardware-test-plan.md)).
 - [`adr/`](adr/) — Architecture Decision Records.
 - [`formats.md`](formats.md) — which codecs Open Record writes into
   which file format (MP4, MOV, MKV, WebM), and which format to choose.
@@ -43,7 +46,8 @@ This directory contains all non-code project documentation.
   versions and the index of official platform SDK documentation.
 - [`licensing/`](licensing/) — the dependency and licence matrix of the
   shipped graph, and codec patents, redistribution terms and GPL
-  incompatibilities (analysis for the owner, not legal advice).
+  incompatibilities; who owns what, and whether contributors should sign
+  an agreement (analysis for the owner, not legal advice).
 - [`assets/`](assets/) — logos, banners and other long-lived visual
   assets referenced from `README.md`.
 
