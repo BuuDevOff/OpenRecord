@@ -172,6 +172,12 @@ impl PluginProcess {
         self.child.limit_hit()
     }
 
+    /// The code the process ended with, `None` while it runs or when its
+    /// launcher cannot tell. Never waits.
+    pub fn exit_code(&mut self) -> Option<u32> {
+        self.child.exit_code()
+    }
+
     /// Stop the process now and wait for it.
     pub fn kill(&mut self) {
         if let Some(run) = self.media_run.take() {
@@ -283,6 +289,11 @@ struct UnconfinedChild(Child);
 impl PluginChild for UnconfinedChild {
     fn limit_hit(&mut self) -> Option<LimitHit> {
         None
+    }
+
+    fn exit_code(&mut self) -> Option<u32> {
+        let ended = self.0.try_wait().ok()??;
+        ended.code().map(i32::cast_unsigned)
     }
 
     fn kill(&mut self) {

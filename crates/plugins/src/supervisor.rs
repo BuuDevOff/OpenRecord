@@ -292,13 +292,17 @@ impl Supervisor {
     /// at a later poll.
     fn start(&mut self, handler: &mut dyn CallHandler) {
         self.activity.starts += 1;
-        let Ok(process) = PluginProcess::spawn(
+        let process = match PluginProcess::spawn(
             self.launcher.as_ref(),
             &self.launch,
             self.limits(),
             Arc::clone(&self.media),
-        ) else {
-            return self.fault(None, Fault::Spawn);
+        ) {
+            Ok(process) => process,
+            Err(error) => {
+                tracing::warn!(plugin = %self.manifest.id, %error, "plugin not started");
+                return self.fault(None, Fault::Spawn);
+            }
         };
         let hello = HostMessage::Hello {
             protocol: PROTOCOL_VERSION,
@@ -506,7 +510,15 @@ impl Supervisor {
     /// Stop the plugin for `fault`, or for the limit its process went
     /// beyond, which is the cause when there is one.
     fn fault(&mut self, session: Option<Session>, fault: Fault) {
-        let hit = session.and_then(|session| self.end(session));
+        let hit = session.and_then(|mut session| {
+            // Before the kill, which sets a code of its own: a process the
+            // system could not finish starting tells why nowhere else.
+            if let Some(code) = session.process.exit_code() {
+                let code = format_args!("{code:#010x}");
+                tracing::warn!(plugin = %self.manifest.id, code, "plugin ended on its own");
+            }
+            self.end(session)
+        });
         let fault = hit.map_or(fault, Fault::Limit);
         if let Fault::Limit(hit) = fault {
             tracing::warn!(plugin = %self.manifest.id, ?hit, "plugin stopped over its limit");
