@@ -377,4 +377,18 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "S’entend dans la table de mixage tant que sa scène est affichée. Fichiers WAV, MP3, AAC et FLAC.",
     ),
     (Key::MediaChooseAudio, "Choisir un fichier audio…"),
+    (Key::MediaSoundNone, "Ce fichier n’a pas de son."),
+    (
+        Key::MediaSoundFormat,
+        "Ne s’entend pas : cet ordinateur n’a pas de décodeur pour le son de ce fichier.",
+    ),
+    (
+        Key::MediaSoundMissing,
+        "Ne s’entend pas : le fichier est introuvable.",
+    ),
+    (
+        Key::MediaSoundUnreadable,
+        "Ne s’entend pas : le son de ce fichier n’a pas pu être lu.",
+    ),
+    (Key::MediaSoundOfFile, "{name} : {problem}"),
 ];

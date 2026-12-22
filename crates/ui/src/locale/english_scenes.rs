@@ -321,4 +321,15 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Heard through the mixer while its scene is shown. WAV, MP3, AAC and FLAC files.",
     ),
     (Key::MediaChooseAudio, "Choose audio file…"),
+    (Key::MediaSoundNone, "This file has no sound."),
+    (
+        Key::MediaSoundFormat,
+        "Not heard: this computer has no decoder for the sound of this file.",
+    ),
+    (Key::MediaSoundMissing, "Not heard: the file is missing."),
+    (
+        Key::MediaSoundUnreadable,
+        "Not heard: the sound of this file could not be read.",
+    ),
+    (Key::MediaSoundOfFile, "{name}: {problem}"),
 ];

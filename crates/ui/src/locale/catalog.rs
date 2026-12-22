@@ -2917,6 +2917,11 @@ keys! {
     MediaNoAudio = "production.scenes.media_no_audio",
     MediaAudioHeard = "production.scenes.media_audio_heard",
     MediaChooseAudio = "production.scenes.media_choose_audio",
+    MediaSoundNone = "production.scenes.media_sound_none",
+    MediaSoundFormat = "production.scenes.media_sound_format",
+    MediaSoundMissing = "production.scenes.media_sound_missing",
+    MediaSoundUnreadable = "production.scenes.media_sound_unreadable",
+    MediaSoundOfFile = "production.scenes.media_sound_of_file",
     // The scenes rail's menus, rows and source settings (ADR-0294).
     RailRename = "production.rail.rename",
     RailDuplicate = "production.rail.duplicate",

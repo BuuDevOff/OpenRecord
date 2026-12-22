@@ -42,6 +42,9 @@ mod scene_list;
 mod slideshow_settings;
 #[cfg(all(test, debug_assertions))]
 mod slideshow_settings_tests;
+mod sound_notes;
+#[cfg(test)]
+mod sound_notes_tests;
 mod source_settings;
 pub(super) mod source_status;
 #[cfg(test)]
@@ -246,6 +249,8 @@ pub struct ScenesRail {
     detach: Option<AnyView>,
     /// What each source is doing, as last read (ADR-0197).
     statuses: source_status::Statuses,
+    /// Which files of the scenes are not heard, as last read (ADR-0333).
+    sounds: sound_notes::SoundNotes,
     _watch: Task<()>,
     /// Reads the statuses again about once a second.
     _statuses: Task<()>,
@@ -326,6 +331,7 @@ impl ScenesRail {
                 cx.new(|_| PanelLight::default()),
             ],
             statuses: source_status::Statuses::default(),
+            sounds: sound_notes::follow(cx),
             _watch: watch,
             _statuses: source_status::poll(cx, Self::refresh_statuses),
             #[cfg(debug_assertions)]

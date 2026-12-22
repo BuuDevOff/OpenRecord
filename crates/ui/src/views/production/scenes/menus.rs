@@ -575,6 +575,7 @@ impl ScenesRail {
                 let mut lines = self.status_lines(item);
                 lines.extend(self.page_lines(item));
                 lines.extend(self.playing_lines(item));
+                lines.extend(self.sound_lines(item));
                 lines.extend(item_menu(
                     &self.snapshot,
                     scene,

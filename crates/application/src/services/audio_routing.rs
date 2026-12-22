@@ -70,6 +70,7 @@ mod inputs;
 mod monitoring;
 mod plan_guard;
 mod scene_files;
+mod scene_sound;
 mod sync_offset;
 
 pub use changes::{Changed, RoutingWatch};
