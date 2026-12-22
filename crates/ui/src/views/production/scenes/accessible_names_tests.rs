@@ -1,6 +1,8 @@
 //! Production in a headless window (ADR-0040) with the sample scenes:
 //! every button and switch it exposes to screen readers has a name, and
 //! the icon-only controls of the source tree show a tooltip saying it.
+//! With channels too, and with the recordings library open, Tab walks
+//! every stop as a screen reader meets it (`views/a11y_audit.rs`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,10 +11,25 @@ use gpui::{px, size, Modifiers, TestAppContext, VisualTestContext, Window};
 use openrecord_application::in_memory::InMemorySceneRepository;
 use openrecord_application::services::scene::SceneService;
 
+use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
+use openrecord_application::ports::muxing::Container;
+use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_application::services::destinations::DestinationDraft;
+use openrecord_application::services::recording_library::LibraryState;
+use openrecord_domain::audio_routing::{default_document, AudioRoutingState, InputKind};
+use openrecord_domain::platform::PlatformId;
+use openrecord_domain::stream::Protocol;
+
 use super::demo;
+use crate::media::MediaServices;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::tokens::motion;
+use crate::views::a11y_audit;
+use crate::views::production::actions::LIBRARY;
+use crate::views::production::media_fakes::{
+    self, entry, FakeFiles, FakeLister, FakeOpener, FakeRemux, Opened,
+};
 use crate::views::production::ProductionView;
 
 /// One display frame at 60 Hz.
@@ -266,4 +283,91 @@ fn the_eye_of_a_source_shows_its_name_as_a_tooltip() {
     frames(&mut cx, 1);
     let tip = cx.debug_bounds("tooltip").expect("the tooltip shows");
     assert!(tip.top() >= eye.bottom(), "{tip:?} under {eye:?}");
+}
+
+/// Walk every Tab stop of the window from the focus it has, and every
+/// control of the tree, naming what fails in `place`.
+fn screen_reader_problems(cx: &mut VisualTestContext, place: &str) -> Vec<String> {
+    let walk = a11y_audit::walk_tab_stops(cx, place);
+    println!("{place}: {} stops {:?}", walk.stops.len(), walk.stops);
+    let mut problems = walk.problems;
+    problems.extend(
+        a11y_audit::tree(cx)
+            .unnamed_controls()
+            .into_iter()
+            .map(|problem| format!("{place}: {problem}")),
+    );
+    problems
+}
+
+#[test]
+fn every_stop_of_production_with_scenes_and_channels_has_a_role_and_a_name() {
+    let mut app = TestAppContext::single();
+    let repository = Arc::new(InMemorySceneRepository::with(demo::sample()));
+    let service = SceneService::new(repository).expect("the sample scenes load");
+    let mut services = UiServices::in_memory();
+    services.scenes.service = Arc::new(service);
+    // The default routing with a microphone too: strips in the mixer.
+    let mut document = default_document();
+    let add = document.add_input_command("Microphone", InputKind::DefaultCapture);
+    add.apply(&mut document).expect("an input");
+    let repository = Arc::new(InMemoryAudioRoutingRepository::with(AudioRoutingState {
+        document,
+        presets: Vec::new(),
+        effect_presets: Vec::new(),
+    }));
+    let routing = AudioRoutingService::open(repository, Arc::new(UnavailablePresetCodec))
+        .expect("the routing opens");
+    services.audio.routing = Some(Arc::new(routing));
+    for (index, name) in ["Main channel", "Backup channel"].iter().enumerate() {
+        services
+            .destination_service
+            .add(
+                &DestinationDraft {
+                    platform: PlatformId::custom(),
+                    channel: (*name).to_owned(),
+                    protocol: Protocol::Rtmp,
+                    ingest_url: Some("rtmp://127.0.0.1/live".to_owned()),
+                    enabled: index == 0,
+                },
+                None,
+            )
+            .expect("the channel is added");
+    }
+    app.set_global(services);
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| ProductionView::new(cx));
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    cx.simulate_accessibility_activation();
+    frames(&mut cx, 30);
+    cx.update(Window::focus_next);
+    frames(&mut cx, 1);
+    let problems = screen_reader_problems(&mut cx, "Production");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn every_stop_of_the_open_recordings_library_has_a_role_and_a_name() {
+    let lister = FakeLister::with(vec![
+        entry("Clip.mp4", LibraryState::Complete, Container::FMp4),
+        entry("Now.mp4", LibraryState::Recording, Container::FMp4),
+    ]);
+    let media = MediaServices {
+        library: Some(Arc::clone(&lister) as _),
+        remux: Some(Arc::new(FakeRemux::default()) as _),
+        files: Some(FakeFiles::over(&lister) as _),
+        opener: Arc::new(FakeOpener::default()) as _,
+        ..MediaServices::none()
+    };
+    let Opened { mut cx, .. } = media_fakes::open(media, None);
+    cx.simulate_accessibility_activation();
+    cx.simulate_keystrokes(LIBRARY.keys);
+    media_fakes::frames(&mut cx, 3);
+    cx.update(Window::focus_next);
+    media_fakes::frames(&mut cx, 1);
+    let problems = screen_reader_problems(&mut cx, "Recordings library");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
