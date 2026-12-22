@@ -105,6 +105,4 @@ pub use scene::{BlendMode, ClipEdge, Crop, Layer, LayerClip, Rect, Scene};
 pub use stinger::{Stinger, StingerStep};
 pub use stinger_loader::FolderStingerLoader;
 pub use text::{SystemFontText, MAX_TEXT_PIXELS, MAX_TEXT_SIDE};
-pub use transition::{
-    Transition, TransitionKind, WipeDirection, STUDIO_WIPE_DIRECTION, STUDIO_WIPE_SOFTNESS,
-};
+pub use transition::{Transition, TransitionKind, WipeDirection, STUDIO_WIPE_SOFTNESS};

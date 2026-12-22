@@ -1,7 +1,7 @@
 //! The program canvas Record and Go Live encode with NVENC, made as the
-//! program makes it, mixing a studio fade on the device (TASK.md 5.7b,
-//! ADR-0260). On the WARP software rasterizer: no GPU, capture or
-//! encoder. The frame stamped at the fade's midpoint is the CPU
+//! program makes it, mixing a studio fade or wipe on the device (TASK.md
+//! 5.7b, ADR-0260, ADR-0291). On the WARP software rasterizer: no GPU, capture or
+//! encoder. The frame stamped at the midpoint is the CPU
 //! reference's mix of both Programs within 1 on every sample.
 
 use std::sync::{Arc, Mutex};
@@ -16,10 +16,14 @@ use openrecord_application::services::program_canvas::FollowedProgram;
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
 use openrecord_capture::ImageFileLoader;
-use openrecord_compositor::{CpuSceneCompositor, TransitionKind};
+use openrecord_compositor::{
+    CpuSceneCompositor, TransitionKind, WipeDirection, STUDIO_WIPE_SOFTNESS,
+};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::source::SourceKind;
-use openrecord_domain::studio::{CanvasTarget, StudioCanvas, Transition};
+use openrecord_domain::studio::{
+    CanvasTarget, StudioCanvas, Transition, WipeDirection as StudioDirection,
+};
 use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device, PooledTexture};
 use openrecord_media_core::{
     ColorSpace, FrameRate, MediaClock, PixelFormat, Timestamp, VideoFrame,
@@ -99,6 +103,24 @@ fn max_difference(a: &[u8], b: &[u8]) -> u8 {
 
 #[test]
 fn the_device_canvas_mixes_a_studio_fade_on_the_device() {
+    assert_mixed(Transition::fade(1_000).unwrap(), TransitionKind::Fade);
+}
+
+/// The direction chosen for the canvas is the one its output is wiped in.
+#[test]
+fn the_device_canvas_wipes_in_the_direction_chosen() {
+    assert_mixed(
+        Transition::wipe_toward(StudioDirection::Down, 1_000).unwrap(),
+        TransitionKind::Wipe {
+            direction: WipeDirection::Down,
+            softness: STUDIO_WIPE_SOFTNESS,
+        },
+    );
+}
+
+/// The device canvas following a studio whose transition is `studio_transition`
+/// draws its midpoint as the CPU reference draws `kind`.
+fn assert_mixed(studio_transition: Transition, kind: TransitionKind) {
     let device = D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
     let scenes = Arc::new(SceneService::in_memory());
     let first = scenes.add_scene(Some("First")).unwrap();
@@ -111,7 +133,7 @@ fn the_device_canvas_mixes_a_studio_fade_on_the_device() {
         scenes.add_source(second, color(BLUE), None).unwrap();
     }
     let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
-    studio.set_canvas_transition(CanvasTarget::Both, Transition::fade(1_000).unwrap());
+    studio.set_canvas_transition(CanvasTarget::Both, studio_transition);
     let program = FollowedProgram::new(Arc::clone(&studio), StudioCanvas::Pc);
     let source = SceneSource {
         scenes,
@@ -159,14 +181,7 @@ fn the_device_canvas_mixes_a_studio_fade_on_the_device() {
     };
     let pts = Timestamp::new(600, 1_000);
     let mixed = reference
-        .compose_transition(
-            TransitionKind::Fade,
-            0.5,
-            &plain(RED),
-            &plain(BLUE),
-            &[],
-            pts,
-        )
+        .compose_transition(kind, 0.5, &plain(RED), &plain(BLUE), &[], pts)
         .unwrap();
     let difference = max_difference(&midpoint, &samples(&device, &mixed));
     assert!(difference <= 1, "midway: max |Δ| {difference}");

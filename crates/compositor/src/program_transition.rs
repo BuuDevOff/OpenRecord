@@ -66,11 +66,11 @@ mod tests {
     use openrecord_application::ports::compositor::{
         CanvasFormat, Layer, Rect, Scene, SceneComposer,
     };
-    use openrecord_domain::studio::Transition as Studio;
+    use openrecord_domain::studio::{Transition as Studio, WipeDirection as StudioDirection};
     use openrecord_media_core::{ColorSpace, PixelFormat};
 
     use super::*;
-    use crate::{STUDIO_WIPE_DIRECTION, STUDIO_WIPE_SOFTNESS};
+    use crate::{WipeDirection, STUDIO_WIPE_SOFTNESS};
 
     const CANVAS: CanvasFormat = CanvasFormat {
         width: 100,
@@ -165,33 +165,47 @@ mod tests {
     fn a_studio_wipe_crosses_the_canvas_as_the_outputs_draw_it() {
         let mut composer = CpuSceneCompositor::new(CANVAS).unwrap();
         let (from, to) = (scene(0), scene(1));
-        let frame = ProgramTransition {
-            from: &from,
-            to: &to,
-            transition: Studio::wipe(1_000).unwrap(),
-            start: at_ms(0),
-        };
-        let drawn =
-            TransitionComposer::compose_transition(&mut composer, &frame, &sources(), at_ms(500))
-                .unwrap();
-        let reference = CpuSceneCompositor::compose_transition(
-            &composer,
-            TransitionKind::Wipe {
-                direction: STUDIO_WIPE_DIRECTION,
-                softness: STUDIO_WIPE_SOFTNESS,
-            },
-            0.5,
-            &from,
-            &to,
-            &sources(),
-            at_ms(500),
-        )
-        .unwrap();
-        assert_eq!(bytes(&drawn), bytes(&reference));
-        // Midway, neither scene alone.
-        for scene in [&from, &to] {
-            let alone = SceneComposer::compose(&mut composer, scene, &sources(), at_ms(500));
-            assert_ne!(bytes(&drawn), bytes(&alone.unwrap()));
+        let mut seen = Vec::new();
+        for (studio, direction) in [
+            (StudioDirection::Left, WipeDirection::Left),
+            (StudioDirection::Right, WipeDirection::Right),
+            (StudioDirection::Up, WipeDirection::Up),
+            (StudioDirection::Down, WipeDirection::Down),
+        ] {
+            let frame = ProgramTransition {
+                from: &from,
+                to: &to,
+                transition: Studio::wipe_toward(studio, 1_000).unwrap(),
+                start: at_ms(0),
+            };
+            let drawn = TransitionComposer::compose_transition(
+                &mut composer,
+                &frame,
+                &sources(),
+                at_ms(500),
+            )
+            .unwrap();
+            let reference = CpuSceneCompositor::compose_transition(
+                &composer,
+                TransitionKind::Wipe {
+                    direction,
+                    softness: STUDIO_WIPE_SOFTNESS,
+                },
+                0.5,
+                &from,
+                &to,
+                &sources(),
+                at_ms(500),
+            )
+            .unwrap();
+            assert_eq!(bytes(&drawn), bytes(&reference), "{studio:?}");
+            // Midway, neither scene alone, and no direction as another.
+            for scene in [&from, &to] {
+                let alone = SceneComposer::compose(&mut composer, scene, &sources(), at_ms(500));
+                assert_ne!(bytes(&drawn), bytes(&alone.unwrap()), "{studio:?}");
+            }
+            assert!(!seen.contains(&bytes(&drawn)), "{studio:?}");
+            seen.push(bytes(&drawn));
         }
     }
 

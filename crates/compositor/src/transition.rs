@@ -171,18 +171,27 @@ impl Transition {
     }
 }
 
-/// The direction of a studio mode wipe (TASK.md 5.7a), which the studio
-/// model does not carry yet: toward the left, as reading order runs.
-pub const STUDIO_WIPE_DIRECTION: WipeDirection = WipeDirection::Left;
+impl From<openrecord_domain::studio::WipeDirection> for WipeDirection {
+    fn from(studio: openrecord_domain::studio::WipeDirection) -> Self {
+        use openrecord_domain::studio::WipeDirection as Studio;
+        match studio {
+            Studio::Left => Self::Left,
+            Studio::Right => Self::Right,
+            Studio::Up => Self::Up,
+            Studio::Down => Self::Down,
+        }
+    }
+}
+
 /// The soft edge of a studio mode wipe, as a fraction of the canvas along
 /// the wipe, which the studio model does not carry yet.
 pub const STUDIO_WIPE_SOFTNESS: f32 = 0.1;
 
 /// The transition a studio mode Program change asks for (ADR-0078), as
-/// this compositor draws it: the same kind and duration; a wipe goes
-/// toward [`STUDIO_WIPE_DIRECTION`] with a soft edge of
-/// [`STUDIO_WIPE_SOFTNESS`]; a stinger keeps its cut point, and its
-/// frames are drawn with a [`Stinger`](crate::Stinger).
+/// this compositor draws it: the same kind and duration; a wipe keeps its
+/// direction, with a soft edge of [`STUDIO_WIPE_SOFTNESS`]; a stinger
+/// keeps its cut point, and its frames are drawn with a
+/// [`Stinger`](crate::Stinger).
 impl From<openrecord_domain::studio::Transition> for Transition {
     fn from(studio: openrecord_domain::studio::Transition) -> Self {
         use openrecord_domain::studio::TransitionKind as Studio;
@@ -190,7 +199,7 @@ impl From<openrecord_domain::studio::Transition> for Transition {
             Studio::Cut => Self::cut(),
             Studio::Fade => Self::fade(studio.duration()),
             Studio::Wipe => Self::wipe(
-                STUDIO_WIPE_DIRECTION,
+                studio.wipe_direction().unwrap_or_default().into(),
                 STUDIO_WIPE_SOFTNESS,
                 studio.duration(),
             ),
@@ -347,7 +356,7 @@ mod tests {
         assert_eq!(
             Transition::from(Studio::wipe(1_500).unwrap()),
             Transition::wipe(
-                STUDIO_WIPE_DIRECTION,
+                WipeDirection::Left,
                 STUDIO_WIPE_SOFTNESS,
                 Duration::from_millis(1_500)
             )
