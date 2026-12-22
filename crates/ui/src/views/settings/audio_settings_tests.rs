@@ -14,7 +14,8 @@ use openrecord_application::services::audio_routing::{
     AudioRoutingError, AudioRoutingService, EditOutcome,
 };
 use openrecord_domain::audio_routing::{
-    default_document, validate, BusKind, ChannelLayout, MixRef, RoutingDocument, RoutingIssue,
+    default_document, validate, BusKind, ChannelLayout, MixRef, NodeRef, RoutingDocument,
+    RoutingIssue, TapPoint,
 };
 use openrecord_domain::ids::DestinationId;
 
@@ -568,4 +569,188 @@ fn every_control_of_the_page_edits_the_routing_from_the_keyboard() {
     assert_eq!(routes.recording[0].track, first);
     assert_eq!(routes.recording.len(), 6);
     view.read_with(&cx, |view, _| assert_eq!(view.audio_edits.problem(), None));
+}
+
+/// A routing service over the default routing, in memory.
+fn routing_service() -> AudioRoutingService {
+    AudioRoutingService::open(
+        Arc::new(InMemoryAudioRoutingRepository::default()),
+        Arc::new(UnavailablePresetCodec),
+    )
+    .expect("the routing opens")
+}
+
+#[test]
+fn a_layout_is_one_undo_step_and_what_stops_a_recording_shows_beside_the_track() {
+    let routing = routing_service();
+    let third = routing.document().tracks[2].id;
+    let row = |routing: &AudioRoutingService| {
+        track_rows(&routing.document())
+            .into_iter()
+            .find(|row| row.id == third)
+            .expect("the third track")
+    };
+    assert_eq!(
+        edited_routes(
+            &routing.document(),
+            AudioEdit::Layout {
+                track: third,
+                layout: ChannelLayout::Mono
+            }
+        ),
+        None,
+        "a layout is no change of the routes"
+    );
+
+    // Mono: the bitrate follows the layout, in the same step.
+    let mono = AudioEdit::Layout {
+        track: third,
+        layout: ChannelLayout::Mono,
+    };
+    assert_eq!(
+        apply_audio_edit(&routing, mono).expect("the edit applies"),
+        EditOutcome::Applied
+    );
+    let shown = row(&routing);
+    assert_eq!(shown.layout, ChannelLayout::Mono);
+    assert_eq!(shown.problem, None);
+    assert_eq!(track_caption(&shown, Language::English), "Mono, recorded.");
+    assert_eq!(
+        apply_audio_edit(&routing, mono).expect("the edit applies"),
+        EditOutcome::Unchanged
+    );
+
+    // 7.1 is set, and the routing's recording issue shows beside it.
+    let wide = AudioEdit::Layout {
+        track: third,
+        layout: ChannelLayout::SevenPointOne,
+    };
+    assert_eq!(
+        apply_audio_edit(&routing, wide).expect("the edit applies"),
+        EditOutcome::Applied
+    );
+    assert!(matches!(
+        routing.recording_issues().as_slice(),
+        [RoutingIssue::LayoutNotEncodable { track, .. }] if *track == third
+    ));
+    let shown = row(&routing);
+    assert_eq!(shown.problem, Some(EncodingProblem::Layout));
+    assert_eq!(
+        track_caption(&shown, Language::English),
+        "7.1. Recorded, but a recording cannot start: the AAC encoder takes mono, stereo or 5.1."
+    );
+    assert!(track_caption(&shown, Language::French).starts_with("7.1. Enregistrée"));
+
+    // Each undo takes one layout back, its bitrate with it.
+    routing.undo().expect("an undo");
+    assert_eq!(routing.recording_issues(), Vec::<RoutingIssue>::new());
+    assert_eq!(row(&routing).layout, ChannelLayout::Mono);
+    routing.undo().expect("an undo");
+    let back = row(&routing);
+    assert_eq!(back.layout, ChannelLayout::Stereo);
+    assert_eq!(back.bitrate_kbps, Some(160));
+}
+
+#[test]
+fn a_track_not_recorded_has_no_recording_issue_whatever_its_layout() {
+    let routing = routing_service();
+    let last = routing.document().tracks[5].id;
+    let off = AudioEdit::Record {
+        track: last,
+        on: false,
+    };
+    assert_eq!(
+        apply_audio_edit(&routing, off).expect("the edit applies"),
+        EditOutcome::Applied
+    );
+    let wide = AudioEdit::Layout {
+        track: last,
+        layout: ChannelLayout::SevenPointOne,
+    };
+    assert_eq!(
+        apply_audio_edit(&routing, wide).expect("the edit applies"),
+        EditOutcome::Applied
+    );
+    assert_eq!(routing.recording_issues(), Vec::<RoutingIssue>::new());
+    let rows = track_rows(&routing.document());
+    let shown = rows.last().expect("the last track");
+    assert_eq!(shown.problem, None);
+    assert!(!shown.can_flip);
+    assert_eq!(
+        track_caption(shown, Language::English),
+        "7.1. Cannot be recorded: the AAC encoder takes mono, stereo or 5.1."
+    );
+}
+
+#[test]
+fn a_monitoring_bus_that_feeds_what_leaves_the_program_is_said_on_the_page() {
+    let mut document = default_document();
+    let add = document.add_bus_command("Cue", BusKind::Monitor, ChannelLayout::Stereo);
+    add.apply(&mut document).expect("the bus is added");
+    let cue = NodeRef::Bus(document.buses.last().expect("the bus").id);
+    let third = document.tracks[2].id;
+    let master = NodeRef::Bus(document.master().expect("a master").id);
+    assert_eq!(
+        separation_warnings(&document, Language::English),
+        Vec::<String>::new()
+    );
+
+    // Into a recorded track: said beside that track only.
+    let connect = document.connect_command(cue, NodeRef::Track(third), TapPoint::PostFader);
+    connect.apply(&mut document).expect("a link");
+    let rows = track_rows(&document);
+    assert_eq!(rows[2].monitors, ["Cue"]);
+    assert_eq!(
+        track_caption(&rows[2], Language::English),
+        "Stereo, recorded. The monitoring bus Cue feeds it: solo and the monitor's fader would \
+         change what it records."
+    );
+    assert_eq!(rows[0].monitors, Vec::<String>::new());
+    assert_eq!(
+        separation_warnings(&document, Language::English),
+        Vec::<String>::new()
+    );
+
+    // Into Master: Track 1 and the stream mix, which Master feeds; and
+    // the VOD track once it follows the third track.
+    let connect = document.connect_command(cue, master, TapPoint::PostFader);
+    connect.apply(&mut document).expect("a link");
+    document.routes.vod = Some(third);
+    let rows = track_rows(&document);
+    assert_eq!(rows[0].monitors, ["Cue"]);
+    let warnings = separation_warnings(&document, Language::English);
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(warnings[0].contains("feeds the stream mix"), "{warnings:?}");
+    assert!(warnings[1].contains("feeds the VOD track"), "{warnings:?}");
+    let french = separation_warnings(&document, Language::French);
+    assert!(french[0].starts_with("Le bus de retour Cue"), "{french:?}");
+}
+
+#[test]
+fn the_layout_choice_edits_the_routing_from_the_keyboard() {
+    let (view, mut cx, routing, _) = audio_page_with(LiveStatus::Ready { problem: None });
+    let third = routing.document().tracks[2].id;
+
+    // Left on the third track's layouts: from Stereo to Mono.
+    press_on(&view, &mut cx, "audio-layout", third.get(), "left");
+    assert_eq!(
+        routing.document().track(third).map(|t| t.layout),
+        Some(ChannelLayout::Mono)
+    );
+    // End: 7.1, which the encoder cannot take; the page says so.
+    press_on(&view, &mut cx, "audio-layout", third.get(), "end");
+    assert_eq!(
+        routing.document().track(third).map(|t| t.layout),
+        Some(ChannelLayout::SevenPointOne)
+    );
+    view.read_with(&cx, |view, _| {
+        assert_eq!(view.audio_edits.problem(), None);
+        let shown = view.audio_summary.document().expect("the routing is shown");
+        let row = track_rows(shown)
+            .into_iter()
+            .find(|row| row.id == third)
+            .expect("the third track");
+        assert_eq!(row.problem, Some(EncodingProblem::Layout));
+    });
+    assert_eq!(routing.recording_issues().len(), 1);
 }

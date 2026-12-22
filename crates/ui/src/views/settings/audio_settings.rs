@@ -1,28 +1,42 @@
 //! The settings of the Audio page (TASK.md 11.7): which tracks recordings
-//! carry, the AAC bitrate of each, and the mix that streams carry.
+//! carry, the channel layout and the AAC bitrate of each, and the mix
+//! that streams carry.
 //!
-//! Each change is one `SetRoutes` edit of the audio routing's draft
+//! Each change is one undoable edit of the audio routing's draft
 //! (ADR-0021), built from the draft on the background executor, so an
-//! edit the mixer made meanwhile is kept. A routing that validates is
-//! stored and sent to the engine; the next recording or stream reads the
-//! applied routing when it starts (`AudioRecordingPlan::from_routing`).
+//! edit the mixer made meanwhile is kept: a `SetRoutes` edit for the
+//! routes, [`AudioRoutingService::set_track_layout`] for a layout
+//! (TASK.md 6.1f), which also fits the track's connections and bitrate to
+//! it. A routing that validates is stored and sent to the engine; the
+//! next recording or stream reads the applied routing when it starts
+//! (`AudioRecordingPlan::from_routing`).
 //!
-//! Only choices that keep the routing valid and encodable are offered: a
-//! track the AAC encoder cannot take (7.1) is not offered for recording,
-//! the last recorded track cannot be turned off, and each recorded track
-//! offers the bitrates of its layout. Nothing changes while a recording
-//! or a stream runs: Record and Go Live can share one program pipeline
-//! (ADR-0090) that keeps the tracks and the mix it started with.
+//! The routes offered keep the routing valid and encodable: a track the
+//! AAC encoder cannot take (7.1) is not offered for recording, the last
+//! recorded track cannot be turned off, and each recorded track offers
+//! the bitrates of its layout. Every layout is offered, as the routing
+//! service takes every layout: a recorded track given one the encoder
+//! cannot take says beside it that a recording cannot start, from the
+//! routing's own recording issues ([`encoding_issues`], what
+//! [`AudioRoutingService::recording_issues`] reports). A monitoring bus
+//! that feeds a recorded track, the stream mix, the VOD track or a
+//! channel's mix is said there too ([`separation_issues`], TASK.md
+//! 6.1i): solo and the monitor's fader would change what leaves the
+//! program. Nothing changes while a recording or a stream runs: Record
+//! and Go Live can share one program pipeline (ADR-0090) that keeps the
+//! tracks and the mix it started with.
 
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, SharedString, Toggled};
 use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::recorder::RecorderStatus;
-use openrecord_application::services::audio_routing::{AudioRoutingError, EditOutcome};
+use openrecord_application::services::audio_routing::{
+    AudioRoutingError, AudioRoutingService, EditOutcome,
+};
 use openrecord_domain::audio_routing::{
-    BusKind, ChannelLayout, MixRef, RecordingTrack, Routes, RoutingCommand, RoutingDocument,
-    TrackEncoding,
+    encoding_issues, separation_issues, BusId, BusKind, ChannelLayout, MixRef, Output,
+    RecordingTrack, Routes, RoutingCommand, RoutingDocument, RoutingIssue, TrackEncoding,
 };
 use openrecord_domain::ids::AudioTrackId;
 
@@ -70,6 +84,33 @@ pub(super) enum AudioEdit {
     StreamMix(MixRef),
     /// Make `track`, a recorded one, the track players select first.
     DefaultTrack(AudioTrackId),
+    /// Give `track` the channel layout `layout`
+    /// ([`AudioRoutingService::set_track_layout`]).
+    Layout {
+        /// The track.
+        track: AudioTrackId,
+        /// Its new layout.
+        layout: ChannelLayout,
+    },
+}
+
+/// The layouts a track can have, in the order the page offers them.
+pub(super) const LAYOUTS: [ChannelLayout; 4] = [
+    ChannelLayout::Mono,
+    ChannelLayout::Stereo,
+    ChannelLayout::FivePointOne,
+    ChannelLayout::SevenPointOne,
+];
+
+/// Why a recording of a track cannot start, from the routing's recording
+/// issues ([`encoding_issues`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EncodingProblem {
+    /// The encoder does not take the track's layout.
+    Layout,
+    /// The encoder does not take this bitrate, in kbit/s, for the
+    /// track's layout.
+    Bitrate(u32),
 }
 
 /// One track as the page shows it.
@@ -89,6 +130,12 @@ pub(super) struct TrackRow {
     /// Whether its Record switch can be flipped: not for the last
     /// recorded track, nor for a track the encoder cannot take.
     pub can_flip: bool,
+    /// Why a recording cannot start with the track, as the routing
+    /// reports it; `None` for a track that is not recorded.
+    pub problem: Option<EncodingProblem>,
+    /// The names of the monitoring buses that feed the track while it is
+    /// recorded.
+    pub monitors: Vec<String>,
 }
 
 impl TrackRow {
@@ -115,9 +162,18 @@ pub(super) fn layout_name(layout: ChannelLayout, language: Language) -> &'static
     }
 }
 
+/// The name of `bus` in `document`.
+fn bus_name(document: &RoutingDocument, bus: BusId) -> String {
+    document
+        .bus(bus)
+        .map_or_else(|| bus.to_string(), |found| found.name.clone())
+}
+
 /// Every track of `document`, in the order of the mixer.
 pub(super) fn track_rows(document: &RoutingDocument) -> Vec<TrackRow> {
     let recording = &document.routes.recording;
+    let problems = encoding_issues(document);
+    let separation = separation_issues(document);
     document
         .tracks
         .iter()
@@ -135,33 +191,82 @@ pub(super) fn track_rows(document: &RoutingDocument) -> Vec<TrackRow> {
                     Some(_) => recording.len() > 1,
                     None => !bitrates_kbps.is_empty(),
                 },
+                problem: problems.iter().find_map(|issue| match issue {
+                    RoutingIssue::LayoutNotEncodable { track: id, .. } if *id == track.id => {
+                        Some(EncodingProblem::Layout)
+                    }
+                    RoutingIssue::BitrateNotEncodable {
+                        track: id,
+                        bitrate_kbps,
+                        ..
+                    } if *id == track.id => Some(EncodingProblem::Bitrate(*bitrate_kbps)),
+                    _ => None,
+                }),
+                monitors: separation
+                    .iter()
+                    .filter_map(|issue| match issue {
+                        RoutingIssue::MonitorFeedsOutput {
+                            bus,
+                            output: Output::Recording(id),
+                        } if *id == track.id => Some(bus_name(document, *bus)),
+                        _ => None,
+                    })
+                    .collect(),
             }
         })
         .collect()
 }
 
 /// The line under a track's name: its layout and whether it is recorded,
-/// or why it cannot be.
+/// or why a recording of it cannot start, then each monitoring bus that
+/// feeds it.
 pub(super) fn track_caption(row: &TrackRow, language: Language) -> String {
     let layout = ("layout", layout_name(row.layout, language));
-    match row.bitrate_kbps {
-        _ if row.bitrates_kbps.is_empty() => {
-            let key = if row.recorded() {
-                Key::AudioCannotStart
-            } else {
-                Key::AudioCannotRecord
-            };
-            fill(key, language, &[layout])
-        }
-        Some(kbps) if row.bitrate_index().is_none() => fill(
+    let mut caption = match (row.problem, row.bitrate_kbps) {
+        (Some(EncodingProblem::Layout), _) => fill(Key::AudioCannotStart, language, &[layout]),
+        (Some(EncodingProblem::Bitrate(kbps)), _) => fill(
             Key::AudioRateRefused,
             language,
             &[layout, ("kbps", &kbps.to_string())],
         ),
-        Some(_) if !row.can_flip => fill(Key::AudioLastTrack, language, &[layout]),
-        Some(_) => fill(Key::AudioRecorded, language, &[layout]),
-        None => fill(Key::AudioNotRecorded, language, &[layout]),
+        (None, None) if row.bitrates_kbps.is_empty() => {
+            fill(Key::AudioCannotRecord, language, &[layout])
+        }
+        (None, Some(_)) if !row.can_flip => fill(Key::AudioLastTrack, language, &[layout]),
+        (None, Some(_)) => fill(Key::AudioRecorded, language, &[layout]),
+        (None, None) => fill(Key::AudioNotRecorded, language, &[layout]),
+    };
+    for bus in &row.monitors {
+        caption.push(' ');
+        caption.push_str(&fill(
+            Key::AudioMonitorFeedsTrack,
+            language,
+            &[("bus", bus)],
+        ));
     }
+    caption
+}
+
+/// What the page says of each monitoring bus that feeds an output other
+/// than a recorded track: the stream mix, the VOD track or a channel's
+/// own mix ([`separation_issues`]). A recorded track's is said beside the
+/// track ([`track_caption`]).
+pub(super) fn separation_warnings(document: &RoutingDocument, language: Language) -> Vec<String> {
+    separation_issues(document)
+        .iter()
+        .filter_map(|issue| {
+            let RoutingIssue::MonitorFeedsOutput { bus, output } = issue else {
+                return None;
+            };
+            let key = match output {
+                Output::Streaming => Key::AudioMonitorFeedsStream,
+                Output::Vod => Key::AudioMonitorFeedsVod,
+                Output::Destination(_) => Key::AudioMonitorFeedsChannel,
+                Output::Recording(_) | Output::Monitor => return None,
+            };
+            Some(fill(key, language, &[("bus", &bus_name(document, *bus))]))
+        })
+        .collect()
 }
 
 /// The mixes streams can carry: the buses but the monitoring ones, then
@@ -182,7 +287,8 @@ pub(super) fn stream_mixes(document: &RoutingDocument) -> Vec<(MixRef, String)> 
 /// The routes of `document` with `edit` made, or `None` when the edit
 /// changes nothing or is not offered: a track that does not exist, the
 /// last recorded track turned off, a layout or a bitrate the encoder does
-/// not take, a mix streams cannot carry.
+/// not take, a mix streams cannot carry. A layout is no change of the
+/// routes ([`apply_audio_edit`] gives it to the routing service).
 pub(super) fn edited_routes(document: &RoutingDocument, edit: AudioEdit) -> Option<Routes> {
     let mut routes = document.routes.clone();
     match edit {
@@ -253,8 +359,25 @@ pub(super) fn edited_routes(document: &RoutingDocument, edit: AudioEdit) -> Opti
             }
             routes.default_playback = Some(track);
         }
+        AudioEdit::Layout { .. } => return None,
     }
     Some(routes)
+}
+
+/// Make `edit` to `routing` as one undo step: a layout through
+/// [`AudioRoutingService::set_track_layout`], any other edit as the
+/// `SetRoutes` of [`edited_routes`]. Blocking: the routing may write the
+/// disk.
+pub(super) fn apply_audio_edit(
+    routing: &AudioRoutingService,
+    edit: AudioEdit,
+) -> Result<EditOutcome, AudioRoutingError> {
+    match edit {
+        AudioEdit::Layout { track, layout } => routing.set_track_layout(track, layout),
+        _ => routing.edit_with(|draft| {
+            edited_routes(draft, edit).map(|routes| RoutingCommand::SetRoutes(Box::new(routes)))
+        }),
+    }
 }
 
 /// The tracks that can be the default one: the recorded tracks, in file
@@ -404,10 +527,7 @@ impl SettingsView {
             let (result, document) = cx
                 .background_executor()
                 .spawn(async move {
-                    let result = routing.edit_with(|draft| {
-                        edited_routes(draft, edit)
-                            .map(|routes| RoutingCommand::SetRoutes(Box::new(routes)))
-                    });
+                    let result = apply_audio_edit(&routing, edit);
                     (result, routing.document())
                 })
                 .await;
@@ -558,6 +678,7 @@ impl SettingsView {
         let track = row.id;
         let view = cx.entity().downgrade();
         let mut controls = div().flex().flex_wrap().items_center().gap(px(spacing::M));
+        controls = controls.child(self.layout_choice(row, palette, cx));
         if row.recorded() && !row.bitrates_kbps.is_empty() {
             let rates = row.bitrates_kbps;
             let labels: Vec<SharedString> = rates
@@ -653,6 +774,47 @@ impl SettingsView {
         controls.child(switch).into_any_element()
     }
 
+    /// The channel layout choice of one track.
+    fn layout_choice(
+        &mut self,
+        row: &TrackRow,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let language = locale::language(cx);
+        let track = row.id;
+        let labels: Vec<SharedString> = LAYOUTS
+            .iter()
+            .map(|layout| SharedString::from(layout_name(*layout, language)))
+            .collect();
+        let selected = LAYOUTS
+            .iter()
+            .position(|layout| *layout == row.layout)
+            .unwrap_or(0);
+        let view = cx.entity().downgrade();
+        let on_select: OnChange<usize> = Rc::new(move |index: usize, _, cx| {
+            if let Some(layout) = LAYOUTS.get(index).copied() {
+                // The view only goes away with its window.
+                let _ = view.update(cx, |view, cx| {
+                    view.edit_audio(AudioEdit::Layout { track, layout }, cx);
+                });
+            }
+        });
+        let key = row.id.get();
+        let focus = self.focus.get("audio-layout", key, cx);
+        let ringed = self.visible_focus.as_ref() == Some(&focus);
+        segmented(
+            SharedString::from(format!("audio-layout-{key}")),
+            &labels,
+            selected,
+            &focus,
+            ringed,
+            palette,
+            &on_select,
+        )
+        .into_any_element()
+    }
+
     /// The Stream mix panel: a choice of the buses and tracks.
     fn stream_panel(
         &mut self,
@@ -674,6 +836,16 @@ impl SettingsView {
             .child(note(text(STREAM_CAPTION, language), palette));
         if selected.is_none() {
             panel = panel.child(div().child(text(NO_STREAM_MIX, language)));
+        }
+        for (index, warning) in separation_warnings(document, language)
+            .into_iter()
+            .enumerate()
+        {
+            panel = panel.child(error_note(
+                format!("audio-separation-{index}"),
+                warning,
+                palette,
+            ));
         }
         if locked {
             if let Some(index) = selected {
