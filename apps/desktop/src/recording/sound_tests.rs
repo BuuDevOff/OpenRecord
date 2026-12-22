@@ -84,6 +84,9 @@ const MICROPHONE: (&str, f64) = ("microphone", 1_700.0);
 const TONE_LEVEL: f64 = 0.25;
 const RECORD_FOR: Duration = Duration::from_secs(3);
 
+/// Classic MP4 and MOV recordings finished in place (ADR-0264).
+mod finish;
+
 // ---------------------------------------------------------------------------
 // Synthetic devices
 // ---------------------------------------------------------------------------

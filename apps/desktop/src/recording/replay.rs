@@ -749,6 +749,83 @@ mod tests {
         }
     }
 
+    /// A clip the real muxer takes: AV1 OBUs with their record and AAC
+    /// with its configuration, two seconds with a keyframe each second.
+    fn real_clip() -> Arc<ReplayBuffer> {
+        let replay = replay_buffer();
+        let mut tracks = tracks(VideoCodec::Av1);
+        if let TrackConfig::Video(video) = &mut tracks[0] {
+            video.codec_config = Some(vec![0x81, 0x00, 0x0C, 0x00].into());
+        }
+        if let TrackConfig::Audio(audio) = &mut tracks[1] {
+            audio.codec_config = Some(vec![0x11, 0x90].into());
+        }
+        replay.begin(tracks).unwrap();
+        let obu = |kind: u8, payload: &[u8]| {
+            let mut out = vec![(kind << 3) | 0x02, u8::try_from(payload.len()).unwrap()];
+            out.extend_from_slice(payload);
+            out
+        };
+        let mut audio = 0_i64;
+        for frame in 0..60_i64 {
+            let at = Timestamp::new(frame * 3_000, 90_000);
+            let key = frame % 30 == 0;
+            let mut data = obu(2, &[]);
+            if key {
+                data.extend(obu(1, &[0xAA, 0xBB, 0xCC]));
+            }
+            data.extend(obu(6, &[0x5a; 40]));
+            replay.push(
+                0,
+                &EncodedPacket {
+                    video_codec: Some(VideoCodec::Av1),
+                    framing: PacketFraming::Obu,
+                    data: data.into(),
+                    pts: at,
+                    dts: at,
+                    is_keyframe: key,
+                },
+            );
+            while audio * 1_024 * 90_000 <= frame * 3_000 * 48_000 {
+                let at = Timestamp::new(audio * 1_024, 48_000);
+                replay.push(1, &packet(None, at, true));
+                audio += 1;
+            }
+        }
+        replay
+    }
+
+    #[test]
+    fn a_replay_saved_as_classic_mp4_or_mov_is_finished_in_place() {
+        for (container, brand) in [
+            (RecordingContainer::ClassicMp4, b"isom"),
+            (RecordingContainer::Mov, b"qt  "),
+        ] {
+            let scratch = Scratch::new(&format!("classic-{container:?}"));
+            let saver = ReplaySaver::new(
+                outputs_with(Some(real_clip())),
+                folder(&scratch.0, container),
+                space(PLENTY),
+                Arc::new(openrecord_muxing::Muxer::default()),
+            );
+            let written = saver.save().expect("the replay is saved");
+            let name = format!("Replay 2026-12-22 14-03-05.{}", container.extension());
+            assert_eq!(written.path, scratch.0.join(&name));
+            assert_eq!(scratch.files(), vec![name]);
+            let data = fs::read(&written.path).unwrap();
+            assert_eq!(written.bytes, data.len() as u64);
+            assert_eq!(&data[8..12], brand, "{container}");
+            // ftyp, then one mdat over the fragments, then the moov.
+            let ftyp = usize::try_from(u32::from_be_bytes(data[..4].try_into().unwrap())).unwrap();
+            assert_eq!(&data[ftyp + 4..ftyp + 8], b"mdat", "{container}");
+            let mdat = usize::try_from(u64::from_be_bytes(
+                data[ftyp + 8..ftyp + 16].try_into().unwrap(),
+            ))
+            .unwrap();
+            assert_eq!(&data[ftyp + mdat + 4..ftyp + mdat + 8], b"moov");
+        }
+    }
+
     #[test]
     fn a_second_save_in_the_same_second_takes_the_next_name() {
         let scratch = Scratch::new("names");
