@@ -90,18 +90,15 @@ tried" means nobody has done it by hand in the app's window yet.
 - **Studio mode.** A Preview and a Program side by side, with Swap and
   Transition (a 300 ms fade). With an NVIDIA GPU, Record and Go Live take
   the PC canvas's Program.
-- **Projectors.** The Preview, the Program of a canvas or one scene
-  fullscreen on a display you pick, closed with Escape. No real display
-  has been tried.
 - **Recording.** Record writes MP4, classic MP4, MOV, MKV or WebM (a format
   that does not hold the picture's or the sound's codec is refused) with the
   recovery journal, pause and resume, file splitting by time or size, file
   names from a pattern, chosen audio tracks in AAC, a disk space watch with
   an emergency reserve, and an optional copy to classic MP4 after a clean
-  stop. It records the active scene, or studio mode's Program, on the
-  canvases of Settings > Video, one file per canvas chosen: with NVENC
-  (NVIDIA GPU) at each canvas's size, without it in software AV1, a
-  1920×1080 canvas made 640×360. Settings > Output sets the encoder's rate, bitrate and keyframes.
+  stop. With NVENC (NVIDIA GPU) it records the active scene, or studio
+  mode's Program, on the canvases of Settings > Video, one file per canvas
+  chosen; without NVENC it records the primary display in software AV1 at
+  640×360. Settings > Output sets the encoder's rate, bitrate and keyframes.
   A 5 s live test of the recorder passed with NVENC; the scene path and a
   second canvas have not been run on hardware.
 - **Replay, screenshots and library.** Replay saves the last seconds while
@@ -130,16 +127,17 @@ tried" means nobody has done it by hand in the app's window yet.
 - **Instant Delay.** A delay of 0 to 20 minutes set before Go Live, with a
   leak guard, kept in a file while it runs. Tests only.
 - **Chat.** Opening the chat drawer (Ctrl+Shift+C) reads the chat of the
-  enabled Twitch destinations, anonymously. Tested against a local server.
+  enabled Twitch destinations, anonymously, with emote pictures and avatars
+  once you turn them on. Chat and alert widgets are drawn on the canvases, so
+  recordings, streams and the virtual camera show them. Tested against a
+  local server.
 - **Accounts.** Settings > Accounts connects a platform account to a
   destination once `oauth-providers.json` names an application for that
   platform. No real platform has been tried.
-- **Destinations.** A catalog of 23 platforms plus a custom server, and a
-  stream profile per destination: its canvas, codec, bitrate, frame rate
-  and audio, with an encoder of its own when its canvas's does not make
-  them. A stream title and category are set on Twitch, YouTube and Kick at
-  Go Live once an account is connected (tested on loopback only). Stream
-  keys are kept in the operating system's credential store.
+- **Destinations.** A catalog of 23 platforms plus a custom server, a
+  stream profile and a stream title per destination, and stream keys kept
+  in the operating system's credential store (a write to the real Windows
+  store has not been tested).
 - **Virtual camera.** The Virtual camera control of the Production tab
   installs the Windows camera component (one permission prompt); Settings >
   Virtual camera names it and removes it. The camera is fed with
@@ -165,6 +163,9 @@ tried" means nobody has done it by hand in the app's window yet.
 
 Code with tests that the app does not use yet:
 
+- projector windows on another display;
+- sending the stream title and category to the platforms: they are saved
+  with the destination only;
 - the signed plugin registry: the Marketplace tab is a placeholder;
 - pictures and sound from plugins: a plugin that runs can feed none to
   Open Record.
@@ -176,22 +177,15 @@ Code with tests that the app does not use yet:
   them), the Mobile 9:16 canvas in the preview, a choice of transition in
   studio mode, adding a microphone or another audio input from the app,
   sending chat messages.
+- Scenes on the software encoder: without NVENC, Record and Go Live
+  capture the primary display.
 - Installers published as releases.
 
 ## Screenshots
 
-> **Owner: screenshots to take.** No window was opened to write this page,
-> so it has no current screenshot. Suggested captures, each to be labelled
-> with the commit, Windows build and display scale:
->
-> 1. Production in Dark Glass with a scene of a display and a text source.
-> 2. Production in Light Glass with the mixer docked under the preview.
-> 3. Studio mode with the Preview and the Program side by side.
-> 4. Settings > Destinations with the add-destination picker open.
-> 5. Settings > Audio in Advanced mode (routing matrix).
-> 6. The mixer's effects editor on an input strip.
-> 7. The recovery report after an interrupted recording.
-> 8. The Library dock with a few recordings.
+There is no picture of today's window yet: nobody but the owner has opened
+it. The list of the eight to take, how, and the block that goes here are in
+[`docs/assets/screenshots`](docs/assets/screenshots/README.md).
 
 Older captures of the glass shell from 2026-12-12 are in
 [`docs/design/screenshots`](docs/design/screenshots/README.md); they predate
@@ -235,8 +229,8 @@ Where Open Record is heading; these are aims, not features of today's build:
   pkg-config`. CI also installs `ffmpeg`, used by tests that decode the
   files Open Record writes.
 - On Windows, for hardware encoding: an NVIDIA GPU with driver 570 or newer.
-  Without one, Record and Go Live fall back to software AV1, your canvases
-  made smaller (1920×1080 becomes 640×360).
+  Without one, Record and Go Live fall back to software AV1 at 640×360 of
+  the primary display.
 
 **Build the app**
 
@@ -286,8 +280,15 @@ NVIDIA RTX 3090 Ti, release builds:
   screen capture at 59.1 to 60.0 fps, 0 frames dropped, encode latency under
   10 ms at p95. The screen was nearly static in the HEVC runs, so HEVC under
   motion is not measured.
+- **Software encoder (not the app):** rav1e against x264 at equal bitrates,
+  every frame encoded offline: the table is in
+  [`docs/benchmarks.md`](docs/benchmarks.md#quality-at-equal-bitrates-adr-0326).
 
-No comparison with OBS or any other application has been run.
+No comparison with OBS Studio itself has been run. The version, its
+settings and the commands are ready
+([the owner's runs](docs/benchmarks.md#the-owners-runs-adr-0326)).
+What was tried on which system and hardware is in the
+[support matrix](docs/testing/support-matrix.md).
 
 ## Architecture
 
@@ -306,8 +307,7 @@ Hexagonal (ports and adapters), in one Cargo workspace:
 [ADR-0003](docs/adr/0003-cargo-workspace-layout.md),
 [`docs/architecture/threading.md`](docs/architecture/threading.md), the
 [developer guide](docs/dev/README.md) and the
-[ADR index](docs/adr/README.md), which gives each decision's status (many
-are still proposed).
+[ADR index](docs/adr/README.md), which gives each decision's status.
 
 ```text
 /
