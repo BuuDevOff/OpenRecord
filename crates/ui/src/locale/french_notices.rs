@@ -80,6 +80,4 @@ pub(super) const TABLE: &[(Key, &str)] = &[
 
 /// The keys spelled as in English.
 #[cfg(test)]
-pub(super) const SAME_AS_ENGLISH: &[Key] = &[
-    Key::NoticeCentre,
-    Key::GeneralNotifications];
+pub(super) const SAME_AS_ENGLISH: &[Key] = &[Key::NoticeCentre, Key::GeneralNotifications];
