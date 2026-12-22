@@ -124,10 +124,12 @@ plugin, whose prompt also carries the warning:
   use the network. Install it only if you trust its publisher."
 - `plugins.consent.check_box`: "I understand and want to allow this"
 
-The texts are not in the string catalog yet: `crates/ui/src/locale` has
-no plugin screen, and the identifiers above (`plugins.consent.` and the
-capability name with `_` for `-`, as the catalog writes them) are what
-its tables will use. Nothing tests the texts until they are there.
+The capability texts are in the string catalog, in English and French,
+under the identifiers above (`english_plugins.rs`, `french_plugins.rs`;
+a test checks they are the ones `text_id` names), and Settings > Plugins
+shows them for each installed plugin (ADR-0233). The two prompt texts
+(`runs_as_program`, `check_box`) are not, since no install screen shows
+them yet.
 
 ## 4. The host interface: protocol 1 on standard input and output *(built)*
 

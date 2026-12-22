@@ -10,7 +10,9 @@
   supervisor), ADR-0118 (the string catalog).
 - **Code:** `crates/plugins/src/signature.rs`, `trust.rs`,
   `registry.rs`, `package.rs`, `host.rs`, `host/state.rs`, `sdk.rs`,
-  `src/bin/example_*.rs`, `tests/example_plugins.rs`.
+  `src/bin/example_*.rs`, `tests/example_plugins.rs`;
+  `crates/ui/src/views/settings/plugins.rs` and its tests,
+  `crates/ui/src/locale/english_plugins.rs` and `french_plugins.rs`.
 - **Design documents:** [`docs/architecture/plugins.md`](../architecture/plugins.md),
   [`docs/guide/plugin-sdk.md`](../guide/plugin-sdk.md)
 - **Supersedes / superseded by:** none
@@ -124,6 +126,18 @@ destination stub. Since protocol 1 carries no media, each makes its
 media on its own side and reports through `store`; the integration test
 packages, signs, installs, enables and runs each one. The guide
 (`docs/guide/plugin-sdk.md`) holds the templates.
+
+### The Settings page
+
+Settings > Plugins lists every installed plugin from the
+`PluginCatalog` the UI services hold (`UiServices::plugins`), read on
+the background executor each time the page opens: name, state,
+publisher and version, how it runs, the version kept for a rollback,
+and the granted permissions in the words of the permission prompt
+(`plugins.consent.*`, the identifiers `ConsentPrompt` names), storage
+with its size, in English and French. A build without a catalog says
+plugins are not available. The page installs and enables nothing: the
+install and consent screens wait for the desktop to create a host.
 
 ## Consequences
 
