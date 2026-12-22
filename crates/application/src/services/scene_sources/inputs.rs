@@ -393,9 +393,6 @@ impl Input {
             SourceKind::ChatWidget(_) => {
                 State::Problem("The chat widget is not drawn on the canvas yet.".into())
             }
-            SourceKind::AlertWidget(_) => {
-                State::Problem("The alert widget is not drawn on the canvas yet.".into())
-            }
             SourceKind::Slideshow(show) => {
                 // Each slideshow shuffles its own way, and again each
                 // time it starts.
