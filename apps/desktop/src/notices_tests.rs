@@ -137,16 +137,23 @@ fn a_notifier_the_system_refuses_leaves_the_notifications_in_the_window() {
 }
 
 #[test]
-fn a_remux_that_wrote_its_copy_posts_its_event_to_the_window() {
+fn a_remux_that_wrote_its_copy_or_failed_posts_its_event_to_the_window() {
     let mut services = UiServices::in_memory();
     let inbox = hand_inbox(&mut services);
     let taken = services.notifications.expect("the window takes the inbox");
     assert!(Arc::ptr_eq(&taken, &inbox));
     let remuxed = remux_notice(Arc::clone(&inbox));
+    let failed = remux_failed_notice(Arc::clone(&inbox));
     // From another thread, as the remux calls it.
-    thread::spawn(move || remuxed()).join().expect("posted");
+    thread::spawn(move || {
+        remuxed();
+        failed();
+    })
+    .join()
+    .expect("posted");
     // The inbox is read by the window only; its debug form lists what
     // waits for it.
     let waiting = format!("{inbox:?}");
     assert!(waiting.contains("Event(RemuxFinished)"), "{waiting}");
+    assert!(waiting.contains("Event(RemuxFailed)"), "{waiting}");
 }

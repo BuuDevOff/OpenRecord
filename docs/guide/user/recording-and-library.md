@@ -49,7 +49,8 @@ covered by tests.
     **Replay memory, in MB** (1 to 4096).
   - **Convert finished recordings**: **Off** or **Classic MP4**, which
     copies each recording that stopped cleanly into a classic MP4 beside
-    it when the disk has room; the recording itself is kept.
+    it when the disk has room; the recording itself is kept. A
+    notification says when the copy is done or could not be made.
 - **File names.** A **File name pattern** with `{date}`, `{time}`,
   `{canvas}`, `{scene}` and `{counter}`. `{scene}` is the scene on air
   when the recording starts. A name that is taken gets a number; no file

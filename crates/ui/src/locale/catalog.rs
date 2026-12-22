@@ -852,6 +852,10 @@ keys! {
     SystemNoticeRemuxDone = "notifications.system.remux_done",
     /// Its body.
     SystemNoticeRemuxDoneBody = "notifications.system.remux_done_body",
+    /// What the system shows of an automatic conversion that failed.
+    SystemNoticeRemuxFailed = "notifications.system.remux_failed",
+    /// Its body.
+    SystemNoticeRemuxFailedBody = "notifications.system.remux_failed_body",
     /// What the system shows of a live channel that dropped.
     SystemNoticeChannelDropped = "notifications.system.channel_dropped",
     /// Its body.

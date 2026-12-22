@@ -19,7 +19,9 @@
 //!
 //! A remux that ends with its copy written calls the hook given to
 //! [`RemuxJobs::when_remuxed`], on the remux's thread, so that the window
-//! and, while it is behind, the system say so (ADR-0247).
+//! and, while it is behind, the system say so (ADR-0247). One that fails
+//! calls the hook given to [`RemuxJobs::when_failed`] the same way: the
+//! user counts on that copy. A cancelled one calls neither.
 //!
 //! At exit, [`RemuxJobs::cancel_on_exit`] cancels every remux still
 //! running and waits a bounded time for their threads: a cancelled remux
@@ -51,8 +53,8 @@ const CANCEL_THREAD: &str = "openrecord-job-cancel";
 /// What decides, at each stop, whether the recording is remuxed.
 pub type RemuxPolicy = Arc<dyn Fn() -> AutoRemux + Send + Sync>;
 
-/// What a remux that wrote its copy calls, on the remux's thread: it
-/// must only queue, as posting a notification does.
+/// What a remux that wrote its copy, or failed to, calls, on the remux's
+/// thread: it must only queue, as posting a notification does.
 pub type RemuxedHook = Arc<dyn Fn() + Send + Sync>;
 
 /// The automatic remuxes, library conversions and stem exports still
@@ -63,11 +65,29 @@ pub struct RemuxJobs {
     ended: Condvar,
     /// Told of each remux that wrote its copy.
     remuxed: Told,
+    /// Told of each remux that failed.
+    failed: Told,
 }
 
-/// The hook of [`RemuxJobs::when_remuxed`], once given.
+/// A hook of [`RemuxJobs`], once given.
 #[derive(Default)]
 struct Told(OnceLock<RemuxedHook>);
+
+impl Told {
+    /// Keep `hook`, unless one was given already.
+    fn give(&self, hook: RemuxedHook) {
+        if self.0.set(hook).is_err() {
+            warn!("the remux hook was already given; the new one is left out");
+        }
+    }
+
+    /// Call the hook, if one was given.
+    fn tell(&self) {
+        if let Some(hook) = self.0.get() {
+            hook();
+        }
+    }
+}
 
 impl std::fmt::Debug for Told {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -92,16 +112,13 @@ impl RemuxJobs {
     /// Call `hook` each time a remux writes its copy, from now on. Only
     /// the first hook given is kept.
     pub fn when_remuxed(&self, hook: RemuxedHook) {
-        if self.remuxed.0.set(hook).is_err() {
-            warn!("the remux hook was already given; the new one is left out");
-        }
+        self.remuxed.give(hook);
     }
 
-    /// A remux wrote its copy.
-    fn remuxed(&self) {
-        if let Some(hook) = self.remuxed.0.get() {
-            hook();
-        }
+    /// Call `hook` each time a remux fails, from now on; one cancelled is
+    /// not a failure. Only the first hook given is kept.
+    pub fn when_failed(&self, hook: RemuxedHook) {
+        self.failed.give(hook);
     }
 
     /// Register a remux about to start: its identifier and its token, or
@@ -415,13 +432,16 @@ impl LaunchedRecording for Remuxed {
                 match service.after_recording(policy, &source, &cancel) {
                     Ok(Some(remuxed)) => {
                         info!(bytes = remuxed.bytes, "recording remuxed");
-                        running.remuxed();
+                        running.remuxed.tell();
                     }
                     Ok(None) => {}
                     Err(RemuxFailure::Remux(RemuxError::Cancelled)) => {
                         info!("the remux was cancelled; nothing was left behind");
                     }
-                    Err(error) => warn!(%error, "the recording was not remuxed"),
+                    Err(error) => {
+                        warn!(%error, "the recording was not remuxed");
+                        running.failed.tell();
+                    }
                 }
                 running.end(job);
             });
@@ -735,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hook_hears_of_each_copy_written_and_of_nothing_else() {
+    fn one_hook_hears_of_each_copy_written_and_the_other_of_each_failure() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let told = |jobs: &RemuxJobs| {
@@ -746,8 +766,17 @@ mod tests {
             }));
             count
         };
+        let told_failed = |jobs: &RemuxJobs| {
+            let count = Arc::new(AtomicUsize::new(0));
+            let counted = Arc::clone(&count);
+            jobs.when_failed(Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }));
+            count
+        };
         let copying = rig(true, AutoRemux::To(Container::Mp4));
         let count = told(&copying.launcher.jobs());
+        let failures = told_failed(&copying.launcher.jobs());
         for _ in 0..2 {
             let run = copying.launcher.launch(&clip()).unwrap();
             run.stop().unwrap();
@@ -758,17 +787,20 @@ mod tests {
             thread.join().unwrap();
         }
         assert_eq!(count.load(Ordering::SeqCst), 2, "one per copy written");
+        assert_eq!(failures.load(Ordering::SeqCst), 0);
 
-        // Off, an unclean stop and a failed remux tell nothing.
+        // Off and an unclean stop tell nothing; a failed remux is told.
         for (complete, policy) in [
             (true, AutoRemux::Off),
             (false, AutoRemux::To(Container::Mp4)),
         ] {
             let rig = rig(complete, policy);
             let count = told(&rig.launcher.jobs());
+            let failures = told_failed(&rig.launcher.jobs());
             rig.launcher.launch(&clip()).unwrap().stop().unwrap();
             assert!(rig.threads.try_recv().is_err(), "a remux thread started");
             assert_eq!(count.load(Ordering::SeqCst), 0);
+            assert_eq!(failures.load(Ordering::SeqCst), 0);
         }
         let (launcher, _, threads) = launcher_with(
             true,
@@ -776,6 +808,7 @@ mod tests {
             Arc::new(Failing) as Arc<dyn Remuxer>,
         );
         let count = told(&launcher.jobs());
+        let failures = told_failed(&launcher.jobs());
         launcher.launch(&clip()).unwrap().stop().unwrap();
         threads
             .recv_timeout(Duration::from_secs(30))
@@ -783,6 +816,7 @@ mod tests {
             .join()
             .unwrap();
         assert_eq!(count.load(Ordering::SeqCst), 0, "a failed remux");
+        assert_eq!(failures.load(Ordering::SeqCst), 1, "told as a failure");
     }
 
     /// A remuxer that fails every remux.
@@ -889,6 +923,7 @@ mod tests {
             "the remux has begun to write"
         );
 
+        jobs.when_failed(Arc::new(|| panic!("a cancelled remux did not fail")));
         assert!(jobs.cancel_on_exit(Duration::from_secs(10)));
         assert_eq!(jobs.running(), 0);
         assert_eq!(names(&dir), set(&["clip.mp4"]), "nothing is left behind");

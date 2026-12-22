@@ -282,6 +282,7 @@ fn main() {
         studio_wiring::scene_on_air(&services),
         low_space_notice(Arc::clone(&inbox)),
     );
+    remux_jobs.when_failed(notices::remux_failed_notice(Arc::clone(&inbox)));
     remux_jobs.when_remuxed(notices::remux_notice(inbox));
     services.recorder = Arc::clone(&recorder) as _;
     // The disk space left, in the transport bar while recording (ADR-0162).

@@ -18,6 +18,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeRemuxDoneBody,
         "The converted copy is in the recordings library.",
     ),
+    (Key::SystemNoticeRemuxFailed, "Recording not converted"),
+    (
+        Key::SystemNoticeRemuxFailedBody,
+        "The recording is kept as it was made. Convert it in the recordings library to see why.",
+    ),
     (Key::SystemNoticeChannelDropped, "A live channel dropped"),
     (
         Key::SystemNoticeChannelDroppedBody,

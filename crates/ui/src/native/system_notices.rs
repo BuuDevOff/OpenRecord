@@ -1,5 +1,5 @@
 //! Background events told outside the window too (ADR-0247): a replay
-//! saved, a remux finished, a channel that dropped, a recording stopped
+//! saved, a remux finished or failed, a channel that dropped, a recording stopped
 //! for low disk space.
 //!
 //! A notification that carries a [`BackgroundEvent`] is shown in the
@@ -31,6 +31,9 @@ pub enum BackgroundEvent {
     ReplaySaved,
     /// A recording was remuxed (converted) to its final container.
     RemuxFinished,
+    /// The automatic conversion of a recording failed: there is no
+    /// converted copy.
+    RemuxFailed,
     /// A live channel dropped: it is reconnecting, or it stopped.
     ChannelDropped,
     /// A recording stopped because the disk was nearly full.
@@ -39,9 +42,10 @@ pub enum BackgroundEvent {
 
 impl BackgroundEvent {
     /// Every event.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ReplaySaved,
         Self::RemuxFinished,
+        Self::RemuxFailed,
         Self::ChannelDropped,
         Self::LowSpaceStop,
     ];
@@ -50,7 +54,7 @@ impl BackgroundEvent {
     pub(crate) const fn topic(self) -> NoticeTopic {
         match self {
             Self::ReplaySaved => NoticeTopic::Replay,
-            Self::RemuxFinished => NoticeTopic::Recording,
+            Self::RemuxFinished | Self::RemuxFailed => NoticeTopic::Recording,
             Self::ChannelDropped => NoticeTopic::Stream,
             Self::LowSpaceStop => NoticeTopic::Storage,
         }
@@ -64,6 +68,10 @@ impl BackgroundEvent {
                 Key::SystemNoticeReplaySavedBody,
             ),
             Self::RemuxFinished => (Key::SystemNoticeRemuxDone, Key::SystemNoticeRemuxDoneBody),
+            Self::RemuxFailed => (
+                Key::SystemNoticeRemuxFailed,
+                Key::SystemNoticeRemuxFailedBody,
+            ),
             Self::ChannelDropped => (
                 Key::SystemNoticeChannelDropped,
                 Key::SystemNoticeChannelDroppedBody,
@@ -91,6 +99,7 @@ impl BackgroundEvent {
         let (title, body) = self.keys();
         let tone = match self {
             Self::ReplaySaved | Self::RemuxFinished => NotificationTone::Done,
+            Self::RemuxFailed => NotificationTone::Failure,
             Self::ChannelDropped | Self::LowSpaceStop => NotificationTone::Warning,
         };
         Notification::new(tone, text(title, language))

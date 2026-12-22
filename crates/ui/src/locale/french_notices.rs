@@ -14,6 +14,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SystemNoticeRemuxDoneBody,
         "La copie convertie est dans la bibliothèque des enregistrements.",
     ),
+    (Key::SystemNoticeRemuxFailed, "Enregistrement non converti"),
+    (
+        Key::SystemNoticeRemuxFailedBody,
+        "L’enregistrement est gardé tel quel. Convertissez-le dans la bibliothèque pour savoir pourquoi.",
+    ),
     (
         Key::SystemNoticeChannelDropped,
         "Une chaîne en direct a décroché",

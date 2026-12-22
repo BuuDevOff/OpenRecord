@@ -14,7 +14,8 @@
 //!   view asks it for the switches saved, and for none when none is.
 //! - The window's inbox ([`hand_inbox`]) takes what other threads post:
 //!   an automatic remux that wrote its copy posts its event there
-//!   ([`remux_notice`]), as the disk space watch posts its stop.
+//!   ([`remux_notice`]), one that failed too ([`remux_failed_notice`]),
+//!   as the disk space watch posts its stop.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -50,6 +51,13 @@ pub fn hand_inbox(services: &mut UiServices) -> Arc<NotificationInbox> {
 /// window is away. Only queues, as the remux's thread needs.
 pub fn remux_notice(inbox: Arc<NotificationInbox>) -> Arc<dyn Fn() + Send + Sync> {
     Arc::new(move || inbox.post_event(BackgroundEvent::RemuxFinished))
+}
+
+/// Post the failure of an automatic remux to `inbox`, said as
+/// [`remux_notice`] says its end: without it the user would count on a
+/// copy that is not there. Only queues.
+pub fn remux_failed_notice(inbox: Arc<NotificationInbox>) -> Arc<dyn Fn() + Send + Sync> {
+    Arc::new(move || inbox.post_event(BackgroundEvent::RemuxFailed))
 }
 
 /// `services` with the system's notifier as Windows toasts (none

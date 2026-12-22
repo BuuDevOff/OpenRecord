@@ -130,6 +130,9 @@ fn what_the_system_shows_is_short_fixed_text_in_each_language() {
         topics,
         [
             NoticeTopic::Replay,
+            // A conversion that ended, then one that failed: the later news
+            // of the recordings stands.
+            NoticeTopic::Recording,
             NoticeTopic::Recording,
             NoticeTopic::Stream,
             NoticeTopic::Storage,
