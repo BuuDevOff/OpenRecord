@@ -24,7 +24,7 @@ supersede an earlier one; we never edit history.
 | [0014](0014-destinations-platform-catalog-and-credential-storage.md) | Destinations, platform catalog and credential storage | accepted |
 | [0015](0015-resource-monitoring.md) | Resource monitoring with the operating system's own counters | accepted |
 | [0016](0016-virtual-camera.md) | Virtual camera through the OS camera frameworks and a shared frame ring | proposed |
-| [0017](0017-gpu-texture-interop.md) | GPU texture interop: device ownership, texture handles, synchronization, threading | accepted |
+| [0017](0017-gpu-texture-interop.md) | GPU texture interop: device ownership, GpuTextureHandle contract, synchronization, threading | accepted |
 | [0018](0018-nvenc-hardware-encoding.md) | NVENC hardware encoding, and H.264/HEVC in fragmented MP4 | accepted |
 | [0019](0019-real-time-audio-engine-and-threading.md) | Real-time audio engine and threading | accepted |
 | [0020](0020-audio-video-sync-and-drift-correction.md) | Audio/video synchronization and drift correction | accepted |
@@ -56,8 +56,8 @@ supersede an earlier one; we never edit history.
 | [0063](0063-storage-layout-formats-migrations-and-recording-library.md) | Storage layout, formats, migrations and the recording library | proposed |
 | [0064](0064-plugin-abi-manifest-capabilities-and-isolation.md) | Plugin ABI, manifest, capabilities and isolation | proposed |
 | [0065](0065-platform-integration-ports.md) | Platform integration ports | proposed |
-| [0070](0070-classic-mp4-and-mov-writers.md) | Classic MP4, MOV, Matroska and WebM writers, and the codec and container matrix | proposed |
-| [0071](0071-real-time-audio-effects.md) | Real-time audio effects and effect chains | proposed |
+| [0070](0070-classic-mp4-and-mov-writers.md) | Classic MP4, MOV, Matroska and WebM writers | proposed |
+| [0071](0071-real-time-audio-effects.md) | Real-time audio effects | proposed |
 | [0072](0072-go-live-on-the-program-shared-with-the-recording.md) | Go Live on the program shared with the recording | proposed |
 | [0073](0073-salvage-progress-and-fragment-checksums.md) | Salvage past damage, recovery progress and fragment checksums | proposed |
 | [0074](0074-audio-in-the-app.md) | Audio in the app | proposed |
@@ -78,7 +78,7 @@ supersede an earlier one; we never edit history.
 | [0089](0089-dynamic-stream-delay-and-shared-encoded-packet-storage.md) | Dynamic stream delay and shared encoded packet storage | proposed |
 | [0090](0090-record-and-go-live-on-one-encoder.md) | Record and Go Live on one encoder | proposed |
 | [0095](0095-preview-quality-and-interface-scale.md) | Preview quality, and why the interface scale follows the system | proposed |
-| [0097](0097-encoder-settings-check-and-rav1e-rate-mapping.md) | Encoder settings checked by name and mapped to rav1e | proposed |
+| [0097](0097-encoder-settings-check-and-rav1e-rate-mapping.md) | Check encoder settings by name and map them to rav1e | proposed |
 | [0098](0098-flac-and-pcm-in-matroska.md) | FLAC and PCM in Matroska | proposed |
 | [0100](0100-timestamp-guard-before-muxing.md) | Timestamp guard before muxing | proposed |
 | [0103](0103-layer-blend-modes.md) | Layer blend modes in the compositor | proposed |
@@ -126,11 +126,11 @@ supersede an earlier one; we never edit history.
 | [0160](0160-changeable-shortcuts-of-the-production-tab.md) | Changeable shortcuts of the Production tab | proposed |
 | [0161](0161-interface-scale-and-motion-in-the-display-settings.md) | Interface scale and motion in the display settings | proposed |
 | [0162](0162-transport-bar-resource-and-output-indicators.md) | Transport bar resource and output indicators | proposed |
-| [0167](0167-capability-report-and-graceful-fallbacks.md) | Capability report and graceful fallbacks | proposed |
 | [0163](0163-what-the-program-preview-draws.md) | What the program preview draws: effects, text and the Program's stinger | proposed |
 | [0164](0164-video-device-source-settings-and-polled-hotplug.md) | Video device source settings and polled hotplug | proposed |
 | [0165](0165-slideshow-sources.md) | Slideshow sources | proposed |
 | [0166](0166-canvas-preview-switches-and-fullscreen-projectors.md) | Canvas preview switches and fullscreen projectors | proposed |
+| [0167](0167-capability-report-and-graceful-fallbacks.md) | Capability report and graceful fallbacks | proposed |
 | [0168](0168-item-shortcuts-and-overlay-cursors.md) | Item shortcuts in the item menu, and the overlay's cursors | proposed |
 | [0169](0169-patchbay-context-menus-and-the-dock-following-the-routing-mode.md) | Patchbay context menus, and the dock following the routing mode | proposed |
 | [0170](0170-processor-meters.md) | Meters on processor nodes | proposed |
