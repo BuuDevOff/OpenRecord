@@ -333,6 +333,24 @@ impl DestinationService {
         self.resolve_on(&destination, profile, canvases)
     }
 
+    /// What `profile` comes to for a destination on `platform` that is
+    /// not saved yet, as [`Self::check_profile`] says it: check a new
+    /// destination's profile with it before adding the destination.
+    ///
+    /// # Errors
+    ///
+    /// [`DestinationError::UnknownPlatform`],
+    /// [`DestinationError::InvalidProfile`] or
+    /// [`DestinationError::EncoderRefused`].
+    pub fn check_new_profile(
+        &self,
+        platform: &PlatformId,
+        profile: &DestinationProfile,
+        canvases: &CanvasSet,
+    ) -> Result<ResolvedProfile, DestinationError> {
+        self.resolve_for(platform, profile, canvases)
+    }
+
     /// Check `profile` as [`Self::check_profile`] does and save it with
     /// destination `id`. A profile with every choice automatic is saved
     /// as no profile at all.
@@ -408,8 +426,17 @@ impl DestinationService {
         profile: &DestinationProfile,
         canvases: &CanvasSet,
     ) -> Result<ResolvedProfile, DestinationError> {
-        let info = platform::find(&destination.platform)
-            .ok_or_else(|| DestinationError::UnknownPlatform(destination.platform.clone()))?;
+        self.resolve_for(&destination.platform, profile, canvases)
+    }
+
+    fn resolve_for(
+        &self,
+        platform: &PlatformId,
+        profile: &DestinationProfile,
+        canvases: &CanvasSet,
+    ) -> Result<ResolvedProfile, DestinationError> {
+        let info = platform::find(platform)
+            .ok_or_else(|| DestinationError::UnknownPlatform(platform.clone()))?;
         let resolved = profile
             .resolve(info, canvases)
             .map_err(DestinationError::InvalidProfile)?;

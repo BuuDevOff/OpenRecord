@@ -474,3 +474,41 @@ fn a_destination_naming_a_codec_takes_that_codec_only() {
         assert_eq!(profiles.codec_gate(&automatic, &layout(codec)), Ok(()));
     }
 }
+
+#[test]
+fn a_new_destination_profile_is_checked_before_the_destination_exists() {
+    let fixture = fixture();
+    let hevc = DestinationProfile {
+        codec: Some(StreamCodec::Hevc),
+        ..DestinationProfile::default()
+    };
+    let canvases = CanvasSet::standard();
+    assert!(matches!(
+        fixture
+            .service
+            .check_new_profile(&PlatformId::new("youtube"), &hevc, &canvases),
+        Err(DestinationError::InvalidProfile(
+            ProfileError::CodecRefused { .. }
+        ))
+    ));
+    assert!(fixture
+        .service
+        .check_new_profile(&PlatformId::custom(), &hevc, &canvases)
+        .is_ok());
+    assert!(matches!(
+        fixture
+            .service
+            .check_new_profile(&PlatformId::new("gone"), &hevc, &canvases),
+        Err(DestinationError::UnknownPlatform(_))
+    ));
+    fixture
+        .service
+        .set_encoders(vec![encoder(&[VideoCodec::H264], (4096, 4096), 60)]);
+    assert!(matches!(
+        fixture
+            .service
+            .check_new_profile(&PlatformId::custom(), &hevc, &canvases),
+        Err(DestinationError::EncoderRefused(_))
+    ));
+    assert!(fixture.service.list().unwrap().is_empty());
+}
