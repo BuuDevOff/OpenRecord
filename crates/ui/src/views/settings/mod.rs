@@ -35,6 +35,8 @@ mod system_report;
 #[cfg(any(test, debug_assertions))]
 mod test_catalog;
 mod updates;
+#[cfg(test)]
+mod updates_tests;
 mod video;
 #[cfg(test)]
 mod video_tests;
