@@ -53,7 +53,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PluginsLaterMedia,
-        "Des extensions qui envoient images et son à Open Record.",
+        "Des extensions qui ajoutent du son, le traitent ou envoient votre direct ailleurs.",
     ),
     (Key::PluginsSizeBytes, "{count} octets"),
     (Key::PluginsSizeKib, "{count} Kio"),
@@ -188,7 +188,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsDoneUninstalled, "{name} est désinstallée. Les données qu’elle a enregistrées sont gardées."),
     (Key::PluginsDoneUninstalledData, "{name} est désinstallée et les données qu’elle a enregistrées sont supprimées."),
     (Key::PluginsNotUninstalled, "{name} n’a pas pu être retirée entièrement\u{a0}: {reason}"),
-    (Key::PluginsLaterRegistry, "Parcourir un registre en ligne et être averti des mises à jour."),
+    (Key::PluginsLaterRegistry, "Être averti d’une mise à jour ou du retrait d’une extension sans actualiser la liste du registre."),
     (Key::PluginsLaterArchive, "Installer une extension tenue dans un seul fichier."),
     (
         Key::SearchWordsPlugins,

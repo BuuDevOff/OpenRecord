@@ -1188,7 +1188,7 @@ keys! {
     PluginsStateFaulted = "settings.plugins.state.faulted",
     /// A plugin turned off after too many faults.
     PluginsStateQuarantined = "settings.plugins.state.quarantined",
-    /// Coming later: media from plugins.
+    /// Coming later: sound, effects and destinations from plugins.
     PluginsLaterMedia = "settings.plugins.later.media",
     /// A size of `{count}` bytes.
     PluginsSizeBytes = "settings.plugins.size.bytes",
@@ -1380,7 +1380,7 @@ keys! {
     PluginsDoneUninstalledData = "settings.plugins.done.uninstalled_data",
     /// A plugin not removed, or not entirely, `{reason}` why.
     PluginsNotUninstalled = "settings.plugins.not_uninstalled",
-    /// Coming later: an online registry.
+    /// Coming later: news of updates and withdrawals from the registry.
     PluginsLaterRegistry = "settings.plugins.later.registry",
     /// Coming later: packages in one file.
     PluginsLaterArchive = "settings.plugins.later.archive",

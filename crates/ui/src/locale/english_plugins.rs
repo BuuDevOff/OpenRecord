@@ -74,7 +74,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::PluginsLaterMedia,
-        "Plugins that send pictures and sound to Open Record.",
+        "Plugins that add sound, process it or send your stream elsewhere.",
     ),
     (Key::PluginsSizeBytes, "{count} bytes"),
     (Key::PluginsSizeKib, "{count} KiB"),
@@ -206,7 +206,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsDoneUninstalled, "{name} is uninstalled. The data it saved is kept."),
     (Key::PluginsDoneUninstalledData, "{name} is uninstalled and the data it saved is deleted."),
     (Key::PluginsNotUninstalled, "{name} could not be removed entirely: {reason}"),
-    (Key::PluginsLaterRegistry, "Browsing an online registry, and being told of updates."),
+    (Key::PluginsLaterRegistry, "Being told that a plugin has an update or was withdrawn without refreshing the registry’s list."),
     (Key::PluginsLaterArchive, "Installing a plugin packed in a single file."),
     (
         Key::SearchWordsPlugins,
