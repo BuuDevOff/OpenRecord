@@ -15,6 +15,10 @@
 //! [`pcm`] turns timestamped frames into the gap-free sample stream the
 //! encoders need.
 //!
+//! [`stems::StemCodecs`] decodes the audio tracks of a recording for the
+//! stem export (ADR-0204): PCM copied as it is, AAC-LC through Media
+//! Foundation on Windows, any other codec refused by name.
+//!
 //! As in `openrecord-capture` and `openrecord-audio-devices`, unsafe
 //! code is denied at the crate root and allowed only inside the Windows
 //! FFI module, with a `// SAFETY:` comment on every block.
@@ -28,6 +32,7 @@ pub mod lpcm;
 #[cfg(windows)]
 mod mf;
 pub mod pcm;
+pub mod stems;
 
 use std::fmt;
 
