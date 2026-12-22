@@ -1,9 +1,10 @@
-//! On-disk format of the destination list, version 1 (ADR-0014).
+//! On-disk format of the destination list, versions 1 and 2 (ADR-0014,
+//! ADR-0178).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.destinations",
-//!   "version": 1,
+//!   "version": 2,
 //!   "profile": "3f9c0a7d12b4e8a1",
 //!   "destinations": [
 //!     {
@@ -12,11 +13,29 @@
 //!       "channel": "nova_plays",
 //!       "protocol": "rtmps",
 //!       "ingest_url": null,
-//!       "enabled": true
+//!       "enabled": true,
+//!       "stream": {
+//!         "canvas": 2,
+//!         "codec": "h264",
+//!         "video_kbps": 4500,
+//!         "frame_rate": 30,
+//!         "audio_kbps": 160,
+//!         "audio_channels": 2
+//!       }
 //!     }
 //!   ]
 //! }
 //! ```
+//!
+//! Version 2 adds `stream`, the destination's stream profile (ADR-0178):
+//! `null` in `canvas`, `codec`, `video_kbps` or `frame_rate` leaves that
+//! choice automatic, and a destination without `stream` has every choice
+//! automatic. A file is written in version 1 while no destination has a
+//! profile, so a build that reads only version 1 still opens it; once
+//! one has, it is written in version 2, which such a build refuses
+//! rather than dropping the profiles. A `stream` this build cannot read
+//! (an unknown codec, a missing field) leaves its destination automatic
+//! instead of setting the whole list aside.
 //!
 //! The file never holds a secret. Unknown fields are ignored when reading,
 //! and are lost when the file is written again: any change that adds a
@@ -24,24 +43,33 @@
 //! file instead of silently dropping the field. These types are private so
 //! that the domain types stay free of serde.
 
-use openrecord_domain::ids::DestinationId;
+use openrecord_domain::ids::{CanvasId, DestinationId};
 use openrecord_domain::platform::PlatformId;
+use openrecord_domain::stream::profile::{
+    AudioChannels, AudioProfile, CanvasChoice, DestinationProfile, StreamCodec,
+};
 use openrecord_domain::stream::{Destination, Protocol};
 use serde::{Deserialize, Serialize};
 
 /// Value of the `format` field.
 pub(super) const FORMAT: &str = "openrecord.destinations";
 
-/// The version this build reads and writes.
-pub(super) const VERSION: u64 = 1;
+/// The newest version this build reads and writes.
+pub(super) const VERSION: u64 = 2;
+
+/// The version written while no destination has a stream profile.
+const VERSION_WITHOUT_PROFILES: u64 = 1;
+
+/// A destination and the stream profile saved with it.
+pub(super) type Record = (Destination, Option<DestinationProfile>);
 
 /// The contents of a valid file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Contents {
     /// Namespace of this profile's secrets in the credential store.
     pub(super) profile: String,
-    /// The destinations, in the user's order.
-    pub(super) destinations: Vec<Destination>,
+    /// The destinations, in the user's order, with their profiles.
+    pub(super) destinations: Vec<Record>,
 }
 
 /// Why a file could not be read.
@@ -61,21 +89,34 @@ struct Envelope {
 }
 
 #[derive(Serialize, Deserialize)]
-struct FileV1 {
+struct FileV2 {
     format: String,
     version: u64,
     profile: String,
-    destinations: Vec<DestinationV1>,
+    destinations: Vec<DestinationV2>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct DestinationV1 {
+struct DestinationV2 {
     id: u64,
     platform: String,
     channel: String,
     protocol: String,
     ingest_url: Option<String>,
     enabled: bool,
+    /// Read loosely: see [`parse_stream`]. Never written in version 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stream: Option<serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StreamV2 {
+    canvas: Option<u64>,
+    codec: Option<String>,
+    video_kbps: Option<u32>,
+    frame_rate: Option<u32>,
+    audio_kbps: u32,
+    audio_channels: u8,
 }
 
 /// Parse a destination list.
@@ -84,29 +125,40 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Contents, DecodeError> {
     if envelope.format != FORMAT {
         return Err(DecodeError::Corrupt);
     }
-    match envelope.version {
-        VERSION => {}
+    let version = envelope.version;
+    match version {
+        VERSION_WITHOUT_PROFILES | VERSION => {}
         newer if newer > VERSION => return Err(DecodeError::Newer(newer)),
         _ => return Err(DecodeError::Corrupt),
     }
-    let file: FileV1 = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
+    let file: FileV2 = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
     if !is_profile_id(&file.profile) {
         return Err(DecodeError::Corrupt);
     }
-    let mut destinations: Vec<Destination> = Vec::with_capacity(file.destinations.len());
+    let mut destinations: Vec<Record> = Vec::with_capacity(file.destinations.len());
     for entry in file.destinations {
-        if destinations.iter().any(|d| d.id.get() == entry.id) || !is_platform_id(&entry.platform) {
+        if destinations.iter().any(|(d, _)| d.id.get() == entry.id)
+            || !is_platform_id(&entry.platform)
+        {
             return Err(DecodeError::Corrupt);
         }
         let protocol = parse_protocol(&entry.protocol).ok_or(DecodeError::Corrupt)?;
-        destinations.push(Destination {
-            id: DestinationId::from_raw(entry.id),
-            platform: PlatformId::new(entry.platform),
-            channel: entry.channel,
-            protocol,
-            ingest_url: entry.ingest_url,
-            enabled: entry.enabled,
-        });
+        // Version 1 has no profiles: a `stream` there is an unknown field.
+        let profile = entry
+            .stream
+            .filter(|_| version >= VERSION)
+            .and_then(parse_stream);
+        destinations.push((
+            Destination {
+                id: DestinationId::from_raw(entry.id),
+                platform: PlatformId::new(entry.platform),
+                channel: entry.channel,
+                protocol,
+                ingest_url: entry.ingest_url,
+                enabled: entry.enabled,
+            },
+            profile,
+        ));
     }
     Ok(Contents {
         profile: file.profile,
@@ -114,27 +166,95 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Contents, DecodeError> {
     })
 }
 
-/// Serialise a destination list: pretty-printed, with a final newline.
-pub(super) fn encode(profile: &str, destinations: &[Destination]) -> serde_json::Result<Vec<u8>> {
-    let file = FileV1 {
+/// Serialise a destination list: pretty-printed, with a final newline,
+/// in version 1 while no destination has a profile.
+pub(super) fn encode(profile: &str, destinations: &[Record]) -> serde_json::Result<Vec<u8>> {
+    let profiles = destinations.iter().any(|(_, profile)| profile.is_some());
+    let file = FileV2 {
         format: FORMAT.to_owned(),
-        version: VERSION,
+        version: if profiles {
+            VERSION
+        } else {
+            VERSION_WITHOUT_PROFILES
+        },
         profile: profile.to_owned(),
         destinations: destinations
             .iter()
-            .map(|d| DestinationV1 {
-                id: d.id.get(),
-                platform: d.platform.as_str().to_owned(),
-                channel: d.channel.clone(),
-                protocol: protocol_tag(d.protocol).to_owned(),
-                ingest_url: d.ingest_url.clone(),
-                enabled: d.enabled,
+            .map(|(d, profile)| {
+                Ok(DestinationV2 {
+                    id: d.id.get(),
+                    platform: d.platform.as_str().to_owned(),
+                    channel: d.channel.clone(),
+                    protocol: protocol_tag(d.protocol).to_owned(),
+                    ingest_url: d.ingest_url.clone(),
+                    enabled: d.enabled,
+                    stream: profile
+                        .as_ref()
+                        .map(|profile| serde_json::to_value(stream_of(profile)))
+                        .transpose()?,
+                })
             })
-            .collect(),
+            .collect::<serde_json::Result<_>>()?,
     };
     let mut bytes = serde_json::to_vec_pretty(&file)?;
     bytes.push(b'\n');
     Ok(bytes)
+}
+
+fn stream_of(profile: &DestinationProfile) -> StreamV2 {
+    StreamV2 {
+        canvas: match profile.canvas {
+            CanvasChoice::Automatic => None,
+            CanvasChoice::Canvas(id) => Some(id.get()),
+        },
+        codec: profile.codec.map(|codec| codec_tag(codec).to_owned()),
+        video_kbps: profile.video_kbps,
+        frame_rate: profile.frame_rate,
+        audio_kbps: profile.audio.bitrate_kbps,
+        audio_channels: profile.audio.channels.count(),
+    }
+}
+
+/// The profile in `value`, or `None` when it is not one this build reads.
+/// The values are checked when the profile is used, not here.
+fn parse_stream(value: serde_json::Value) -> Option<DestinationProfile> {
+    let stream: StreamV2 = serde_json::from_value(value).ok()?;
+    let canvas = match stream.canvas {
+        None => CanvasChoice::Automatic,
+        Some(0) => return None,
+        Some(id) => CanvasChoice::Canvas(CanvasId::from_raw(id)),
+    };
+    let codec = match stream.codec.as_deref() {
+        None => None,
+        Some(tag) => Some(parse_codec(tag)?),
+    };
+    let channels = AudioChannels::ALL
+        .into_iter()
+        .find(|channels| channels.count() == stream.audio_channels)?;
+    Some(DestinationProfile {
+        canvas,
+        codec,
+        video_kbps: stream.video_kbps,
+        frame_rate: stream.frame_rate,
+        audio: AudioProfile {
+            bitrate_kbps: stream.audio_kbps,
+            channels,
+        },
+    })
+}
+
+fn codec_tag(codec: StreamCodec) -> &'static str {
+    match codec {
+        StreamCodec::H264 => "h264",
+        StreamCodec::Hevc => "hevc",
+        StreamCodec::Av1 => "av1",
+    }
+}
+
+fn parse_codec(tag: &str) -> Option<StreamCodec> {
+    StreamCodec::ALL
+        .into_iter()
+        .find(|codec| codec_tag(*codec) == tag)
 }
 
 /// Whether `id` is a profile identifier: 16 lower-case hex digits.
@@ -192,13 +312,104 @@ mod tests {
         ]
     }
 
+    fn records(destinations: Vec<Destination>) -> Vec<Record> {
+        destinations.into_iter().map(|d| (d, None)).collect()
+    }
+
     #[test]
     fn encode_then_decode_round_trips() {
-        let bytes = encode("0123456789abcdef", &sample()).unwrap();
+        let bytes = encode("0123456789abcdef", &records(sample())).unwrap();
         assert_eq!(bytes.last(), Some(&b'\n'));
         let contents = decode(&bytes).unwrap();
         assert_eq!(contents.profile, "0123456789abcdef");
-        assert_eq!(contents.destinations, sample());
+        assert_eq!(contents.destinations, records(sample()));
+    }
+
+    fn version_of(bytes: &[u8]) -> u64 {
+        serde_json::from_slice::<serde_json::Value>(bytes).unwrap()["version"]
+            .as_u64()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_list_without_profiles_is_written_in_version_1_without_stream() {
+        let bytes = encode("0123456789abcdef", &records(sample())).unwrap();
+        assert_eq!(version_of(&bytes), 1);
+        assert!(!String::from_utf8(bytes).unwrap().contains("stream"));
+    }
+
+    #[test]
+    fn profiles_round_trip_in_version_2() {
+        let custom = DestinationProfile {
+            canvas: CanvasChoice::Canvas(CanvasId::from_raw(2)),
+            codec: Some(StreamCodec::Av1),
+            video_kbps: Some(4500),
+            frame_rate: Some(30),
+            audio: AudioProfile {
+                bitrate_kbps: 128,
+                channels: AudioChannels::Mono,
+            },
+        };
+        let automatic_audio = DestinationProfile {
+            audio: AudioProfile {
+                bitrate_kbps: 320,
+                channels: AudioChannels::Stereo,
+            },
+            ..DestinationProfile::default()
+        };
+        let mut list = records(sample());
+        list[0].1 = Some(automatic_audio);
+        list[1].1 = Some(custom);
+        let bytes = encode("0123456789abcdef", &list).unwrap();
+        assert_eq!(version_of(&bytes), 2);
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            value["destinations"][1]["stream"],
+            serde_json::json!({
+                "canvas": 2,
+                "codec": "av1",
+                "video_kbps": 4500,
+                "frame_rate": 30,
+                "audio_kbps": 128,
+                "audio_channels": 1
+            })
+        );
+        assert_eq!(
+            value["destinations"][0]["stream"]["canvas"],
+            serde_json::Value::Null
+        );
+        assert_eq!(decode(&bytes).unwrap().destinations, list);
+        for codec in StreamCodec::ALL {
+            assert_eq!(parse_codec(codec_tag(codec)), Some(codec));
+        }
+    }
+
+    #[test]
+    fn a_stream_this_build_cannot_read_leaves_its_destination_automatic() {
+        let stream = "\"stream\":{\"canvas\":null,\"codec\":null,\"video_kbps\":null,\"frame_rate\":null,\"audio_kbps\":160,\"audio_channels\":2}";
+        let good = ENTRY.replace("\"enabled\"", &format!("{stream},\"enabled\""));
+        let v2 = |body: &str| {
+            String::from_utf8(file(body))
+                .unwrap()
+                .replace("\"version\":1", "\"version\":2")
+                .into_bytes()
+        };
+        let read = decode(&v2(&good)).unwrap();
+        assert_eq!(read.destinations[0].1, Some(DestinationProfile::default()));
+        for broken in [
+            good.replace("\"codec\":null", "\"codec\":\"vvc\""),
+            good.replace("\"canvas\":null", "\"canvas\":0"),
+            good.replace("\"audio_channels\":2", "\"audio_channels\":6"),
+            good.replace(",\"audio_kbps\":160", ""),
+            good.replace(stream, "\"stream\":\"fast\""),
+        ] {
+            let read = decode(&v2(&broken)).unwrap();
+            assert_eq!(read.destinations.len(), 1, "{broken}");
+            assert_eq!(read.destinations[0].1, None, "{broken}");
+        }
+        // In version 1, `stream` is an unknown field and is not read.
+        let read = decode(&file(&good)).unwrap();
+        assert_eq!(read.destinations[0].1, None);
     }
 
     #[test]
@@ -223,6 +434,10 @@ mod tests {
     fn unknown_fields_are_ignored() {
         let body = ENTRY.replace("\"enabled\"", "\"colour\":\"red\",\"enabled\"");
         assert_eq!(decode(&file(&body)).unwrap().destinations.len(), 1);
+        let v2 = String::from_utf8(file(&body))
+            .unwrap()
+            .replace("\"version\":1", "\"version\":2");
+        assert_eq!(decode(v2.as_bytes()).unwrap().destinations.len(), 1);
     }
 
     #[test]
@@ -272,8 +487,8 @@ mod tests {
 
     #[test]
     fn newer_versions_are_reported_with_their_number() {
-        let bytes = b"{\"format\":\"openrecord.destinations\",\"version\":2,\"profile\":7}";
-        assert_eq!(decode(bytes), Err(DecodeError::Newer(2)));
+        let bytes = b"{\"format\":\"openrecord.destinations\",\"version\":3,\"profile\":7}";
+        assert_eq!(decode(bytes), Err(DecodeError::Newer(3)));
     }
 
     #[test]

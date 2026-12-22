@@ -37,12 +37,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::destinations::DestinationRepository;
 use openrecord_domain::ids::DestinationId;
+use openrecord_domain::stream::profile::DestinationProfile;
 use openrecord_domain::stream::Destination;
+use openrecord_domain::DomainError;
 use thiserror::Error;
 
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
 use crate::claim::{set_aside, unix_seconds, PathClaim};
-use schema::{Contents, DecodeError};
+use schema::{Contents, DecodeError, Record};
 
 /// Why a destination file could not be opened or written.
 #[derive(Debug, Error)]
@@ -101,7 +103,7 @@ pub struct Opened {
 pub struct JsonDestinationRepository {
     path: PathBuf,
     profile: String,
-    destinations: Mutex<Vec<Destination>>,
+    destinations: Mutex<Vec<Record>>,
     _claim: PathClaim,
 }
 
@@ -169,7 +171,7 @@ impl JsonDestinationRepository {
         &self.profile
     }
 
-    fn lock(&self) -> MutexGuard<'_, Vec<Destination>> {
+    fn lock(&self) -> MutexGuard<'_, Vec<Record>> {
         // Memory changes only after a successful write, so a panic while
         // the lock was held left the list consistent with the file.
         self.destinations
@@ -178,7 +180,7 @@ impl JsonDestinationRepository {
     }
 
     /// Write `destinations` to the file.
-    fn persist(&self, destinations: &[Destination]) -> Result<(), DestinationFileError> {
+    fn persist(&self, destinations: &[Record]) -> Result<(), DestinationFileError> {
         let io_error = |source| DestinationFileError::Io {
             path: self.path.clone(),
             source,
@@ -196,15 +198,16 @@ fn adapter(error: &DestinationFileError) -> ApplicationError {
 
 impl DestinationRepository for JsonDestinationRepository {
     fn list(&self) -> Result<Vec<Destination>, ApplicationError> {
-        Ok(self.lock().clone())
+        Ok(self.lock().iter().map(|(d, _)| d.clone()).collect())
     }
 
     fn upsert(&self, destination: Destination) -> Result<(), ApplicationError> {
         let mut current = self.lock();
         let mut next = current.clone();
-        match next.iter_mut().find(|d| d.id == destination.id) {
-            Some(existing) => *existing = destination,
-            None => next.push(destination),
+        match next.iter_mut().find(|(d, _)| d.id == destination.id) {
+            // The profile saved with it stays.
+            Some((existing, _)) => *existing = destination,
+            None => next.push((destination, None)),
         }
         self.persist(&next).map_err(|error| adapter(&error))?;
         *current = next;
@@ -213,10 +216,44 @@ impl DestinationRepository for JsonDestinationRepository {
 
     fn remove(&self, id: DestinationId) -> Result<(), ApplicationError> {
         let mut current = self.lock();
-        if !current.iter().any(|d| d.id == id) {
+        if !current.iter().any(|(d, _)| d.id == id) {
             return Ok(());
         }
-        let next: Vec<Destination> = current.iter().filter(|d| d.id != id).cloned().collect();
+        let next: Vec<Record> = current
+            .iter()
+            .filter(|(d, _)| d.id != id)
+            .cloned()
+            .collect();
+        self.persist(&next).map_err(|error| adapter(&error))?;
+        *current = next;
+        Ok(())
+    }
+
+    fn profile(&self, id: DestinationId) -> Result<Option<DestinationProfile>, ApplicationError> {
+        Ok(self
+            .lock()
+            .iter()
+            .find(|(d, _)| d.id == id)
+            .and_then(|(_, profile)| *profile))
+    }
+
+    fn set_profile(
+        &self,
+        id: DestinationId,
+        profile: Option<DestinationProfile>,
+    ) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        let mut next = current.clone();
+        let Some((_, saved)) = next.iter_mut().find(|(d, _)| d.id == id) else {
+            return Err(ApplicationError::Domain(DomainError::NotFound(format!(
+                "destination {}",
+                id.get()
+            ))));
+        };
+        if *saved == profile {
+            return Ok(());
+        }
+        *saved = profile;
         self.persist(&next).map_err(|error| adapter(&error))?;
         *current = next;
         Ok(())
@@ -438,15 +475,15 @@ mod tests {
     fn a_newer_format_is_refused_and_left_untouched() {
         let dir = TempDir::new("repo-newer");
         let path = dir.path().join(DESTINATIONS_FILE);
-        let newer = b"{\"format\":\"openrecord.destinations\",\"version\":2,\"profile\":\"0123456789abcdef\",\"destinations\":[],\"groups\":[]}\n";
+        let newer = b"{\"format\":\"openrecord.destinations\",\"version\":3,\"profile\":\"0123456789abcdef\",\"destinations\":[],\"groups\":[]}\n";
         fs::write(&path, newer).unwrap();
         let error = JsonDestinationRepository::open(&path).unwrap_err();
         assert!(
             matches!(
                 error,
                 DestinationFileError::NewerSchema {
-                    found: 2,
-                    supported: 1,
+                    found: 3,
+                    supported: 2,
                     ..
                 }
             ),
@@ -619,5 +656,70 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains(DESTINATIONS_FILE), "{message}");
         assert!(!message.contains("live_secret"), "{message}");
+    }
+
+    fn version_on_disk(path: &Path) -> u64 {
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        value["version"].as_u64().unwrap()
+    }
+
+    #[test]
+    fn a_profile_is_saved_with_its_destination_and_survives_a_reopen() {
+        use openrecord_domain::stream::profile::{CanvasChoice, StreamCodec};
+
+        let dir = TempDir::new("repo-profiles");
+        let path = dir.path().join(DESTINATIONS_FILE);
+        let profile = DestinationProfile {
+            canvas: CanvasChoice::Canvas(openrecord_domain::ids::CanvasId::from_raw(2)),
+            codec: Some(StreamCodec::H264),
+            video_kbps: Some(4500),
+            ..DestinationProfile::default()
+        };
+        let id = DestinationId::from_raw(1);
+        {
+            let repository = open(&path);
+            repository.upsert(destination(1, "a")).unwrap();
+            repository.upsert(destination(2, "b")).unwrap();
+            assert_eq!(version_on_disk(&path), 1, "no profile yet");
+            repository.set_profile(id, Some(profile)).unwrap();
+            assert_eq!(version_on_disk(&path), 2);
+            // A rename keeps the profile.
+            repository.upsert(destination(1, "renamed")).unwrap();
+            assert_eq!(repository.profile(id).unwrap(), Some(profile));
+        }
+        let reopened = open(&path);
+        assert_eq!(channels(&reopened), ["renamed", "b"]);
+        assert_eq!(reopened.profile(id).unwrap(), Some(profile));
+        assert_eq!(reopened.profile(DestinationId::from_raw(2)).unwrap(), None);
+
+        // Removing the destination forgets its profile: the file goes back
+        // to version 1, and an identifier used again starts automatic.
+        reopened.remove(id).unwrap();
+        assert_eq!(version_on_disk(&path), 1);
+        reopened.upsert(destination(1, "again")).unwrap();
+        assert_eq!(reopened.profile(id).unwrap(), None);
+        drop(reopened);
+        assert_eq!(open(&path).profile(id).unwrap(), None);
+    }
+
+    #[test]
+    fn a_profile_needs_its_destination_and_none_forgets_it() {
+        let dir = TempDir::new("repo-profile-none");
+        let path = dir.path().join(DESTINATIONS_FILE);
+        let repository = open(&path);
+        let id = DestinationId::from_raw(7);
+        assert!(repository
+            .set_profile(id, Some(DestinationProfile::default()))
+            .is_err());
+        assert!(!path.exists(), "nothing written");
+        repository.upsert(destination(7, "g")).unwrap();
+        repository
+            .set_profile(id, Some(DestinationProfile::default()))
+            .unwrap();
+        assert_eq!(version_on_disk(&path), 2);
+        repository.set_profile(id, None).unwrap();
+        assert_eq!(repository.profile(id).unwrap(), None);
+        assert_eq!(version_on_disk(&path), 1);
     }
 }
