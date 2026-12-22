@@ -516,7 +516,7 @@ impl PackageHost {
         let manifest = self.manifest_of(&entry.id, &entry.active)?;
         let status = match inner.supervisors.get(&entry.id) {
             Some(supervisor) => supervisor.state().status(),
-            None if entry.enabled => PluginStatus::Starting,
+            None if entry.enabled => PluginStatus::NotStarted,
             None => PluginStatus::Disabled,
         };
         Some(InstalledPlugin {

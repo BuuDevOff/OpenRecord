@@ -52,6 +52,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsPermissions, "Permissions"),
     (Key::PluginsNoPermissions, "No permission."),
     (Key::PluginsStateOff, "Off"),
+    (
+        Key::PluginsStateNotStarted,
+        "On, starts at the next normal launch",
+    ),
     (Key::PluginsStateStarting, "Starting"),
     (Key::PluginsStateRunning, "Running"),
     (

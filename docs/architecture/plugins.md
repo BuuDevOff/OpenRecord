@@ -269,7 +269,8 @@ plugin's effect (ADR-0064: placeholder source, bypassed effect,
 unchanged frame).
 
 The states map to the port's `PluginStatus`: `Installed` and
-`Disabled(User)` are `Disabled`, `Enabled` is `Starting`, `Crashed` is
+`Disabled(User)` are `Disabled`, a plugin turned on that no supervisor
+runs (safe mode) is `NotStarted`, `Enabled` is `Starting`, `Crashed` is
 `Faulted { faults }`, `Disabled(TooManyFaults)` is `Quarantined`.
 
 ## 7. Resource quotas *(built; memory and processor on Windows)*

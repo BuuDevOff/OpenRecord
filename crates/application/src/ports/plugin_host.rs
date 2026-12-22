@@ -64,6 +64,9 @@ pub struct PackageReview {
 pub enum PluginStatus {
     /// Installed and not running.
     Disabled,
+    /// Turned on, and not started in this run, such as in safe mode: it
+    /// starts at the next normal launch.
+    NotStarted,
     /// Enabled, being loaded.
     Starting,
     /// Loaded and running.

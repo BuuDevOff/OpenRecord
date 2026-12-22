@@ -312,7 +312,9 @@ fn at_start_a_changed_plugin_is_disabled_and_reported() {
     rig.install(0);
     rig.host.set_enabled(&id(), true).unwrap();
     rig.reopen(trust());
-    assert_eq!(rig.only().status, PluginStatus::Starting);
+    // Still on, but nothing starts it until `start_enabled`, which a safe
+    // start never calls.
+    assert_eq!(rig.only().status, PluginStatus::NotStarted);
     fs::write(rig.version_folder("1.0.0").join("bin/notes"), b"x").unwrap();
     assert_eq!(
         rig.host.start_enabled(),

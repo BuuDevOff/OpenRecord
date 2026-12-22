@@ -136,6 +136,7 @@ fn states_are_said_in_each_language() {
         PluginStatus::Running,
         PluginStatus::Faulted { faults: 2 },
         PluginStatus::Quarantined,
+        PluginStatus::NotStarted,
     ];
     for language in Language::ALL {
         let said: Vec<String> = statuses

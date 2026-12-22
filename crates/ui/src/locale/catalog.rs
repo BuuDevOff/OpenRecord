@@ -326,6 +326,8 @@ keys! {
     PluginsNoPermissions = "settings.plugins.no_permissions",
     /// A plugin that is installed and not running.
     PluginsStateOff = "settings.plugins.state.off",
+    /// A plugin turned on that this run did not start, as in safe mode.
+    PluginsStateNotStarted = "settings.plugins.state.not_started",
     /// A plugin enabled and being started.
     PluginsStateStarting = "settings.plugins.state.starting",
     /// A plugin running.
