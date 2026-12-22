@@ -26,6 +26,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_widgets::TABLE,
     super::french_notices::TABLE,
     super::french_output::TABLE,
+    super::french_plugins::TABLE,
 ];
 
 /// The keys spelled as in English of the areas with their own lists, beside

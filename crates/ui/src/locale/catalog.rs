@@ -300,6 +300,80 @@ keys! {
     CategoryPrivacySummary = "settings.category.privacy_summary",
     CategoryUpdates = "settings.category.updates",
     CategoryUpdatesSummary = "settings.category.updates_summary",
+    /// The Plugins category in the rail and its page title.
+    CategoryPlugins = "settings.category.plugins",
+    /// What the Plugins page covers.
+    CategoryPluginsSummary = "settings.category.plugins_summary",
+    /// The line under the title of a build without a plugin catalog.
+    PluginsUnavailable = "settings.plugins.unavailable",
+    /// The title of the list of installed plugins.
+    PluginsInstalled = "settings.plugins.installed",
+    /// The list while it is read.
+    PluginsReading = "settings.plugins.reading",
+    /// The list when no plugin is installed.
+    PluginsNone = "settings.plugins.none",
+    /// The list when the catalog could not read it.
+    PluginsNotRead = "settings.plugins.not_read",
+    /// Who publishes a plugin, `{publisher}`, and its `{version}`.
+    PluginsBy = "settings.plugins.by",
+    /// A process plugin: it runs with the user's rights.
+    PluginsRunsAsProgram = "settings.plugins.runs_as_program",
+    /// A component plugin: it runs in the sandbox.
+    PluginsRunsSandboxed = "settings.plugins.runs_sandboxed",
+    /// The `{version}` a rollback returns to.
+    PluginsRollback = "settings.plugins.rollback",
+    /// The title of a plugin's granted permissions.
+    PluginsPermissions = "settings.plugins.permissions",
+    /// A plugin granted no permission.
+    PluginsNoPermissions = "settings.plugins.no_permissions",
+    /// A plugin that is installed and not running.
+    PluginsStateOff = "settings.plugins.state.off",
+    /// A plugin enabled and being started.
+    PluginsStateStarting = "settings.plugins.state.starting",
+    /// A plugin running.
+    PluginsStateRunning = "settings.plugins.state.running",
+    /// A plugin stopped by a fault, `{faults}` within 10 minutes.
+    PluginsStateFaulted = "settings.plugins.state.faulted",
+    /// A plugin turned off after too many faults.
+    PluginsStateQuarantined = "settings.plugins.state.quarantined",
+    /// Coming later: managing plugins from the page.
+    PluginsLaterInstall = "settings.plugins.later.install",
+    /// Coming later: media from plugins.
+    PluginsLaterMedia = "settings.plugins.later.media",
+    /// A size of `{count}` bytes.
+    PluginsSizeBytes = "settings.plugins.size.bytes",
+    /// A size of `{count}` KiB.
+    PluginsSizeKib = "settings.plugins.size.kib",
+    /// A size of `{count}` MiB.
+    PluginsSizeMib = "settings.plugins.size.mib",
+    /// A size of `{count}` GiB.
+    PluginsSizeGib = "settings.plugins.size.gib",
+    /// Permission `read-scenes`.
+    PluginsConsentReadScenes = "plugins.consent.read_scenes",
+    /// Permission `switch-scenes`.
+    PluginsConsentSwitchScenes = "plugins.consent.switch_scenes",
+    /// Permission `read-output-state`.
+    PluginsConsentReadOutputState = "plugins.consent.read_output_state",
+    /// Permission `control-outputs`.
+    PluginsConsentControlOutputs = "plugins.consent.control_outputs",
+    /// Permission `read-chat`.
+    PluginsConsentReadChat = "plugins.consent.read_chat",
+    /// Permission `send-chat`.
+    PluginsConsentSendChat = "plugins.consent.send_chat",
+    /// Permission `notify`.
+    PluginsConsentNotify = "plugins.consent.notify",
+    /// Permission `storage`, up to `{size}`.
+    PluginsConsentStorage = "plugins.consent.storage",
+    /// Permission `video-source`.
+    PluginsConsentVideoSource = "plugins.consent.video_source",
+    /// Permission `audio-source`.
+    PluginsConsentAudioSource = "plugins.consent.audio_source",
+    /// Permission `audio-effect`.
+    PluginsConsentAudioEffect = "plugins.consent.audio_effect",
+    /// Permission `video-filter`.
+    PluginsConsentVideoFilter = "plugins.consent.video_filter",
+    /// Search words for the Plugins page.
+    SearchWordsPlugins = "settings.search.words.plugins",
     // Settings > General.
     PageThisBuild = "settings.page.this_build",
     PageVersion = "settings.page.version",
