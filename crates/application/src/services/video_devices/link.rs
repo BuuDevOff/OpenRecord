@@ -12,6 +12,12 @@
 //! tried a bounded number of times; the caller's poll interval paces the
 //! tries. A refusal by the system's privacy settings stops at once, since
 //! trying again cannot help.
+//!
+//! An open only counts as a success once the session has proved itself
+//! ([`VideoDeviceLink::on_session_stable`], after its first frames): a
+//! device that opens and loses its session at once counts as a failed
+//! attempt, so it is not retried without bound (ADR-0164). Losing the
+//! device itself (an unplug) is never counted.
 
 use crate::ports::video_devices::{
     VideoDeviceError, VideoDeviceEvent, VideoDeviceId, VideoDeviceInfo, VideoDeviceMode,
@@ -107,6 +113,8 @@ pub struct VideoDeviceLink {
     state: LinkState,
     failures: u32,
     max_attempts: u32,
+    /// Whether the running session has proved itself since it opened.
+    stable: bool,
 }
 
 impl VideoDeviceLink {
@@ -118,6 +126,7 @@ impl VideoDeviceLink {
             state: LinkState::Idle,
             failures: 0,
             max_attempts: DEFAULT_MAX_ATTEMPTS,
+            stable: false,
         }
     }
 
@@ -140,7 +149,7 @@ impl VideoDeviceLink {
         &self.state
     }
 
-    /// Failed opens in a row since the last success.
+    /// Failed attempts in a row since the last stable session.
     #[must_use]
     pub const fn failures(&self) -> u32 {
         self.failures
@@ -172,6 +181,7 @@ impl VideoDeviceLink {
         let close_current = self.has_session();
         let id = device.id.clone();
         self.failures = 0;
+        self.stable = false;
         self.state = LinkState::Opening {
             device,
             mode: chosen.mode,
@@ -189,6 +199,7 @@ impl VideoDeviceLink {
         let close = self.has_session();
         self.state = LinkState::Idle;
         self.failures = 0;
+        self.stable = false;
         if close {
             LinkAction::Close
         } else {
@@ -196,13 +207,25 @@ impl VideoDeviceLink {
         }
     }
 
-    /// The session asked for by the last [`LinkAction::Open`] runs.
+    /// The session asked for by the last [`LinkAction::Open`] runs. The
+    /// failure count stays until [`VideoDeviceLink::on_session_stable`].
     pub fn on_opened(&mut self) -> LinkAction {
         if let LinkState::Opening { device, mode } = &self.state {
             self.state = LinkState::Active {
                 device: device.clone(),
                 mode: *mode,
             };
+            self.stable = false;
+        }
+        LinkAction::Nothing
+    }
+
+    /// The running session delivers frames: the open was a success, and
+    /// the failure count starts again from zero. The caller says so after
+    /// the session's first frames.
+    pub fn on_session_stable(&mut self) -> LinkAction {
+        if matches!(self.state, LinkState::Active { .. }) {
+            self.stable = true;
             self.failures = 0;
         }
         LinkAction::Nothing
@@ -218,7 +241,20 @@ impl VideoDeviceLink {
     }
 
     /// The running session reported the device lost or the source closed.
+    /// A session lost before it was stable counts as a failed attempt.
     pub fn on_session_lost(&mut self) -> LinkAction {
+        if let LinkState::Active { device, mode } = &self.state {
+            if !self.stable {
+                let (device, mode) = (device.clone(), *mode);
+                self.fail(device, mode, &VideoDeviceError::NotFound);
+                return LinkAction::Close;
+            }
+        }
+        self.lose()
+    }
+
+    /// The session ends because the device went away; never counted.
+    fn lose(&mut self) -> LinkAction {
         match &self.state {
             LinkState::Opening { device, mode } | LinkState::Active { device, mode } => {
                 self.state = LinkState::Lost {
@@ -234,7 +270,7 @@ impl VideoDeviceLink {
     /// A device appeared or disappeared.
     pub fn on_device_event(&mut self, event: &VideoDeviceEvent) -> LinkAction {
         match event {
-            VideoDeviceEvent::Removed(id) if self.follows(id) => self.on_session_lost(),
+            VideoDeviceEvent::Removed(id) if self.follows(id) => self.lose(),
             VideoDeviceEvent::Added(id) if self.follows(id) => self.on_device_back(),
             _ => LinkAction::Nothing,
         }
@@ -247,7 +283,7 @@ impl VideoDeviceLink {
         };
         match devices.iter().find(|d| d.id == followed) {
             None => match self.state {
-                LinkState::Opening { .. } | LinkState::Active { .. } => self.on_session_lost(),
+                LinkState::Opening { .. } | LinkState::Active { .. } => self.lose(),
                 _ => LinkAction::Nothing,
             },
             Some(seen) => {
@@ -284,6 +320,7 @@ impl VideoDeviceLink {
                 }
             }
         };
+        self.stable = false;
         self.state = LinkState::Opening {
             device: device.clone(),
             mode,
@@ -368,6 +405,7 @@ impl VideoDeviceLink {
         last_mode: VideoDeviceMode,
         error: &VideoDeviceError,
     ) {
+        self.stable = false;
         if *error == VideoDeviceError::AccessDenied {
             self.state = LinkState::Stopped {
                 device,
@@ -427,11 +465,12 @@ mod tests {
         ]
     }
 
-    /// A link running `cam("a")` in 1080p30 Motion JPEG.
+    /// A link running `cam("a")` in 1080p30 Motion JPEG, stable.
     fn active() -> VideoDeviceLink {
         let mut link = VideoDeviceLink::new(ModeRequest::default());
         link.select(cam("a"), &modes()).unwrap();
         link.on_opened();
+        link.on_session_stable();
         link
     }
 
@@ -626,7 +665,7 @@ mod tests {
     }
 
     #[test]
-    fn a_success_resets_the_failure_count() {
+    fn a_stable_session_resets_the_failure_count() {
         let mut link = active();
         link.on_session_lost();
         link.on_modes(&id("a"), &modes());
@@ -634,7 +673,74 @@ mod tests {
         assert_eq!(link.failures(), 1);
         link.on_modes(&id("a"), &modes());
         link.on_opened();
+        // Opening alone is not a success yet.
+        assert_eq!(link.failures(), 1);
+        link.on_session_stable();
         assert_eq!(link.failures(), 0);
+    }
+
+    #[test]
+    fn a_session_lost_right_after_opening_is_bounded() {
+        let mut link = VideoDeviceLink::new(ModeRequest::default()).with_max_attempts(3);
+        link.select(cam("a"), &modes()).unwrap();
+        for attempt in 1..=3 {
+            assert_eq!(link.on_opened(), LinkAction::Nothing);
+            assert_eq!(link.on_session_lost(), LinkAction::Close);
+            assert_eq!(link.failures(), attempt);
+            if attempt < 3 {
+                assert_eq!(
+                    link.on_device_list(&[cam("a")]),
+                    LinkAction::ReadModes(id("a"))
+                );
+                assert!(matches!(
+                    link.on_modes(&id("a"), &modes()),
+                    LinkAction::Open { .. }
+                ));
+            }
+        }
+        assert!(matches!(
+            link.state(),
+            LinkState::Stopped {
+                problem: LinkProblem::TooManyFailures { attempts: 3 },
+                ..
+            }
+        ));
+        assert_eq!(link.on_device_list(&[cam("a")]), LinkAction::Nothing);
+    }
+
+    #[test]
+    fn a_stable_session_lost_later_is_not_a_failure() {
+        let mut link = active().with_max_attempts(1);
+        assert_eq!(link.on_session_lost(), LinkAction::Close);
+        assert_eq!(link.failures(), 0);
+        assert!(matches!(link.state(), LinkState::Lost { .. }));
+    }
+
+    #[test]
+    fn an_unplug_right_after_opening_is_not_a_failure() {
+        let mut link = VideoDeviceLink::new(ModeRequest::default()).with_max_attempts(1);
+        link.select(cam("a"), &modes()).unwrap();
+        link.on_opened();
+        assert_eq!(
+            link.on_device_event(&VideoDeviceEvent::Removed(id("a"))),
+            LinkAction::Close
+        );
+        assert_eq!(link.failures(), 0);
+        assert!(matches!(link.state(), LinkState::Lost { .. }));
+        link.on_device_event(&VideoDeviceEvent::Added(id("a")));
+        link.on_modes(&id("a"), &modes());
+        link.on_opened();
+        assert_eq!(link.on_device_list(&[cam("b")]), LinkAction::Close);
+        assert_eq!(link.failures(), 0);
+    }
+
+    #[test]
+    fn stability_before_opening_changes_nothing() {
+        let mut link = VideoDeviceLink::new(ModeRequest::default());
+        link.select(cam("a"), &modes()).unwrap();
+        link.on_open_failed(&VideoDeviceError::Busy);
+        assert_eq!(link.on_session_stable(), LinkAction::Nothing);
+        assert_eq!(link.failures(), 1);
     }
 
     #[test]
