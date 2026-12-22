@@ -21,6 +21,8 @@ mod collections_tests;
 #[cfg(debug_assertions)]
 pub(super) mod demo;
 mod files;
+#[cfg(all(test, debug_assertions))]
+mod keyboard_tests;
 pub(super) mod keys;
 mod menus;
 mod model;

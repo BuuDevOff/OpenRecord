@@ -2,8 +2,9 @@
 //! the scene list and the source tree; the arrow keys, Home and End move
 //! through them; the rail's shortcuts rename, move, undo, open the
 //! context menu and remove after the question; Left and Right fold and
-//! open a group. After each step the focus is checked to be where the
-//! keyboard can go on. No pointer event is sent and no focus set by the
+//! open a group; the Add source menu adds a source and the item menu
+//! hides and locks it, its entries reached with Down. After each step the
+//! focus is checked to be where the keyboard can go on. No pointer event is sent and no focus set by the
 //! test. Production runs in GPUI's test window (ADR-0040) at the smallest
 //! tab and at 1440 x 900, over the sample scenes kept in memory, nothing
 //! on screen.
@@ -18,7 +19,9 @@ use gpui::{
 use openrecord_application::in_memory::InMemorySceneRepository;
 use openrecord_application::services::scene::SceneService;
 use openrecord_domain::ids::{SceneId, SceneItemId};
+use openrecord_domain::source::SourceKindTag;
 
+use super::menus::{entry_at, Command};
 use super::model::{item_name, source_rows};
 use super::{demo, keys, ScenesRail};
 use crate::services::UiServices;
@@ -419,5 +422,107 @@ fn the_source_tree_is_walked_folded_renamed_and_edited_from_the_keyboard_alone()
         fold_and_select(&mut opened, &rows, &case);
         rename_the_camera(&mut opened, &case);
         remove_the_camera(&mut opened, &rows, &case);
+    }
+}
+
+/// The command of the menu entry the keyboard is on, if a menu is open.
+fn highlighted(rail: &Entity<ScenesRail>, cx: &VisualTestContext) -> Option<Command> {
+    rail.read_with(cx, |rail, _| {
+        let open = rail.menu.as_ref()?;
+        let lines = rail.menu_lines(open.kind);
+        entry_at(&lines, open.highlighted?).map(|entry| entry.command)
+    })
+}
+
+/// Press Down in the open menu until `wanted` is highlighted, then Enter.
+fn run_from_menu(
+    rail: &Entity<ScenesRail>,
+    cx: &mut VisualTestContext,
+    wanted: impl Fn(Command) -> bool,
+    what: &str,
+) {
+    for _ in 0..40 {
+        if highlighted(rail, cx).is_some_and(&wanted) {
+            press(cx, "enter");
+            assert!(!menu_open(rail, cx), "Enter on {what} closes the menu");
+            return;
+        }
+        press(cx, "down");
+    }
+    panic!("Down never reached {what}");
+}
+
+/// Whether `item` of "Main camera" is shown, and whether it is locked.
+fn shown_and_locked(service: &SceneService, item: SceneItemId) -> (bool, bool) {
+    let snapshot = service.snapshot();
+    let found = snapshot.item(MAIN_CAMERA, item).expect("the item");
+    (found.visible, found.locked)
+}
+
+#[test]
+fn a_source_is_added_hidden_locked_and_moved_from_the_keyboard_alone() {
+    for (width, height) in SIZES {
+        let case = format!("{width}x{height}");
+        let Opened {
+            mut cx,
+            rail,
+            service,
+        } = open(width, height);
+        let cx = &mut cx;
+        let rows = tree(&rail, cx);
+
+        // Add source: Tab to the button, Enter opens its menu, Down to
+        // Color and Enter adds one in front, selected, with the focus on
+        // the tree.
+        tab_to(
+            &rail,
+            cx,
+            |rail| rail.focus.add_source.clone(),
+            "Add source",
+        );
+        press(cx, "enter");
+        assert!(menu_open(&rail, cx), "{case}: Enter opens Add source");
+        assert_eq!(focus_on(&rail, cx), "menu", "{case}");
+        run_from_menu(
+            &rail,
+            cx,
+            |command| command == Command::AddSource(SourceKindTag::Color),
+            "Color",
+        );
+        let now = tree(&rail, cx);
+        assert_eq!(now.len(), rows.len() + 1, "{case}: a source added");
+        let added = now[0];
+        assert!(!rows.contains(&added), "{case}: the new item is in front");
+        assert_eq!(selected(&rail, cx), [added], "{case}");
+        assert_eq!(focus_on(&rail, cx), "sources", "{case}: after adding");
+
+        // Its menu hides it, then locks it.
+        assert_eq!(shown_and_locked(&service, added), (true, false), "{case}");
+        press(cx, keys::MENU_KEYS[0]);
+        run_from_menu(
+            &rail,
+            cx,
+            |command| matches!(command, Command::SetVisible(_, false)),
+            "Hide",
+        );
+        assert_eq!(shown_and_locked(&service, added), (false, false), "{case}");
+        assert_eq!(focus_on(&rail, cx), "sources", "{case}: after Hide");
+        press(cx, keys::MENU_KEYS[0]);
+        run_from_menu(
+            &rail,
+            cx,
+            |command| matches!(command, Command::SetLocked(_, true)),
+            "Lock",
+        );
+        assert_eq!(shown_and_locked(&service, added), (false, true), "{case}");
+        assert_eq!(focus_on(&rail, cx), "sources", "{case}: after Lock");
+
+        // Alt+Down moves it back one place, Alt+Up to the front again.
+        press(cx, keys::MOVE_DOWN_KEYS[0]);
+        assert_ne!(tree(&rail, cx)[0], added, "{case}: Alt+Down");
+        press(cx, keys::MOVE_UP_KEYS[0]);
+        assert_eq!(tree(&rail, cx)[0], added, "{case}: Alt+Up");
+        assert_eq!(selected(&rail, cx), [added], "{case}");
+        assert_eq!(focus_on(&rail, cx), "sources", "{case}");
     }
 }
