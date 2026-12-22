@@ -13,8 +13,10 @@
 //!   of its frames is pushed to the camera. A new format closes it and
 //!   opens another.
 //!
-//! A canvas that cannot be opened, or that ends, is reported in the
-//! status and tried again after [`FeedTiming::retry`]. The feed never
+//! A canvas that cannot be opened, that ends, or that sends no frame for
+//! a while (its graphics device was reset, so nothing composes on it any
+//! more) is reported in the status and tried again after
+//! [`FeedTiming::retry`], on whatever a new canvas is made with. The feed never
 //! waits for the camera: `push_frame` only offers the frame to the
 //! camera's writer, which drops it when busy.
 //!
@@ -88,6 +90,14 @@ impl FeedTiming {
     };
 }
 
+/// How long an open canvas may send no frame before it is made again. A
+/// canvas sends one per slot, a still scene included, and waits a few
+/// seconds at most for its first.
+const DEFAULT_SILENCE: Duration = Duration::from_secs(10);
+
+/// Slots an open canvas may miss in a row, whatever the rate.
+const SILENT_SLOTS: u32 = 4;
+
 /// Frames in flight between the canvas and the feed: the newest is
 /// wanted, so the canvas drops frames rather than queue them.
 const QUEUE: usize = 2;
@@ -115,6 +125,7 @@ pub struct CameraFeed {
     camera: Arc<dyn VirtualCameraPort>,
     canvas: CameraCanvas,
     timing: FeedTiming,
+    silence: Duration,
     shared: Arc<Shared>,
     /// The thread, and the sender whose drop stops it.
     worker: Mutex<Option<(Sender<()>, JoinHandle<()>)>>,
@@ -136,6 +147,7 @@ impl CameraFeed {
             camera,
             canvas,
             timing: FeedTiming::DEFAULT,
+            silence: DEFAULT_SILENCE,
             shared: Arc::new(Shared {
                 status: Mutex::new(FeedStatus::Stopped),
                 sent: AtomicU64::new(0),
@@ -149,6 +161,14 @@ impl CameraFeed {
     #[must_use]
     pub fn with_timing(mut self, timing: FeedTiming) -> Self {
         self.timing = timing;
+        self
+    }
+
+    /// The same feed, making a canvas that sent no frame for `silence`
+    /// again (never sooner than a few frames of its rate).
+    #[must_use]
+    pub fn with_silence_limit(mut self, silence: Duration) -> Self {
+        self.silence = silence;
         self
     }
 
@@ -167,6 +187,7 @@ impl CameraFeed {
             camera: Arc::clone(&self.camera),
             canvas: Arc::clone(&self.canvas),
             timing: self.timing,
+            silence: self.silence,
             shared: Arc::clone(&self.shared),
             open: None,
             retry: None,
@@ -235,9 +256,19 @@ struct Open {
     _port: Arc<dyn VideoCapturePort>,
     session: Box<dyn VideoCaptureSession>,
     frames: Receiver<CapturedVideoFrame>,
+    /// When it last sent a frame, or was opened.
+    heard: Instant,
 }
 
 impl Open {
+    /// Whether it sent nothing for `silence`, and for a few slots.
+    fn is_silent(&self, silence: Duration) -> bool {
+        let rate = self.format.frame_rate;
+        let slots =
+            Duration::from_secs(u64::from(rate.den) * u64::from(SILENT_SLOTS)) / rate.num.max(1);
+        self.heard.elapsed() >= silence.max(slots)
+    }
+
     fn close(mut self) {
         if let Err(error) = self.session.stop() {
             warn!(%error, "the camera's canvas did not stop cleanly");
@@ -250,6 +281,7 @@ struct Runner {
     camera: Arc<dyn VirtualCameraPort>,
     canvas: CameraCanvas,
     timing: FeedTiming,
+    silence: Duration,
     shared: Arc<Shared>,
     open: Option<Open>,
     /// The format that failed and when it may be tried again.
@@ -342,6 +374,7 @@ impl Runner {
             _port: port,
             session: opened.session,
             frames: opened.frames,
+            heard: Instant::now(),
         })
     }
 
@@ -354,7 +387,7 @@ impl Runner {
                 Ok(()) | Err(TryRecvError::Disconnected) => return false,
             }
             let left = until.saturating_duration_since(Instant::now());
-            let Some(open) = &self.open else {
+            let Some(open) = &mut self.open else {
                 return !matches!(
                     stop.recv_timeout(left),
                     Ok(()) | Err(RecvTimeoutError::Disconnected)
@@ -366,17 +399,31 @@ impl Runner {
             // Wakes for a frame, or within a few milliseconds of a stop.
             let wait = left.min(STOP_CHECK);
             match open.frames.recv_timeout(wait) {
-                Ok(captured) => self.push(&captured.frame),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => {
-                    let format = open.format;
-                    if let Some(open) = self.open.take() {
-                        open.close();
+                Ok(captured) => {
+                    open.heard = Instant::now();
+                    self.push(&captured.frame);
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    if open.is_silent(self.silence) {
+                        warn!("the virtual camera's canvas sends no frame");
+                        self.end();
                     }
+                }
+                Err(RecvTimeoutError::Disconnected) => {
                     warn!("the virtual camera's canvas ended");
-                    self.fail(format, CANVAS_ENDED.to_owned());
+                    self.end();
                 }
             }
+        }
+    }
+
+    /// Close a canvas that sends nothing any more and say so; another one
+    /// is made after the retry time.
+    fn end(&mut self) {
+        if let Some(open) = self.open.take() {
+            let format = open.format;
+            open.close();
+            self.fail(format, CANVAS_ENDED.to_owned());
         }
     }
 

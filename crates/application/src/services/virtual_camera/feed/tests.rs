@@ -447,3 +447,33 @@ fn the_default_format_is_the_camera_s_default_type_while_it_runs() {
         }
     );
 }
+
+#[test]
+fn a_canvas_that_goes_silent_is_said_failed_and_made_again() {
+    let camera = Arc::new(FakeCamera::default());
+    let canvases = Arc::new(Canvases::default());
+    let made = Arc::clone(&canvases);
+    let canvas: CameraCanvas = Arc::new(move |format| {
+        Ok(Arc::new(FakeCanvas {
+            format,
+            canvases: Arc::clone(&made),
+        }) as Arc<dyn VideoCapturePort>)
+    });
+    let program_feed = CameraFeed::new(Arc::clone(&camera) as _, canvas)
+        .with_timing(FAST)
+        .with_silence_limit(Duration::from_millis(50));
+    let fed = FedVirtualCamera::with_feed(Arc::clone(&camera) as _, program_feed);
+    camera.watched_at(Some(HD));
+    fed.start(&CameraName::default()).unwrap();
+    // As after a graphics reset: the canvas keeps its channel open and
+    // composes nothing.
+    wait_until("the failure", || {
+        fed.feed().status()
+            == FeedStatus::Failed {
+                reason: CANVAS_ENDED.to_owned(),
+            }
+    });
+    assert!(canvases.stopped(0));
+    wait_until("another canvas", || canvases.count() >= 2);
+    fed.stop().unwrap();
+}

@@ -66,7 +66,8 @@ size and rate the watching application asked for (1920 x 1080, 1280 x
      `CameraCanvas` factory) is opened at that size and rate with a
      two-frame queue, and each of its frames is pushed to the camera;
      another format closes it and opens a new one.
-   A canvas that cannot be opened, or that ends, is reported as
+   A canvas that cannot be opened, that ends, or that sends no frame
+   for ten seconds (its graphics device was reset) is reported as
    `FeedStatus::Failed` with a sentence for the user and opened again
    after 2 s. `FeedStatus` is `Stopped`, `Idle`, `Feeding { format }` or
    `Failed { reason }`; frames handed and frames refused are counted.
