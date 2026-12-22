@@ -36,7 +36,7 @@ pub(super) struct Shot {
     pub scene: Option<SceneId>,
     /// A stinger frame drawn over the whole canvas.
     pub overlay: Option<VideoFrame>,
-    /// Whether a transition is drawing, so the next tick draws again.
+    /// Whether a stinger is playing, so the next tick draws again.
     pub moving: bool,
 }
 
@@ -64,10 +64,10 @@ impl ProgramSource {
                 transition,
                 start,
             } => {
+                // Shown as a cut unless a stinger plays: drawn once.
                 let mut shot = Shot {
                     scene: Some(to),
-                    overlay: None,
-                    moving: true,
+                    ..Shot::default()
                 };
                 let stinger = self
                     .stinger()
@@ -77,6 +77,7 @@ impl ProgramSource {
                         Ok(moment) => {
                             shot.scene = Some(if moment.incoming { to } else { from });
                             shot.overlay = moment.overlay;
+                            shot.moving = true;
                         }
                         Err(error) => warn!(%error, "the stinger could not be placed"),
                     }

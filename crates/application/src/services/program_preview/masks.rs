@@ -30,6 +30,8 @@ enum Entry {
 pub(super) struct Masks {
     images: Arc<dyn StillImageLoader>,
     waker: Waker,
+    /// Whether masks are drawn at all; when not, none is loaded.
+    enabled: bool,
     entries: HashMap<String, Entry>,
     /// Grows whenever a mask is loaded or found unreadable.
     generation: u64,
@@ -37,11 +39,12 @@ pub(super) struct Masks {
 
 impl Masks {
     /// No mask yet; images are decoded by `images`, and `waker` is woken
-    /// when one is done.
-    pub(super) fn new(images: Arc<dyn StillImageLoader>, waker: Waker) -> Self {
+    /// when one is done. Unless `enabled`, no image is ever loaded.
+    pub(super) fn new(images: Arc<dyn StillImageLoader>, waker: Waker, enabled: bool) -> Self {
         Self {
             images,
             waker,
+            enabled,
             entries: HashMap::new(),
             generation: 0,
         }
@@ -79,6 +82,7 @@ impl Masks {
     /// Load the mask images `effects` use, if not loaded yet, and forget
     /// those they no longer use.
     pub(super) fn want(&mut self, effects: &[LayerEffects]) {
+        let effects = if self.enabled { effects } else { &[] };
         let wanted: Vec<&String> = effects
             .iter()
             .flat_map(|effects| &effects.filters)

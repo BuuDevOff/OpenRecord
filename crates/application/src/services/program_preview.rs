@@ -362,7 +362,7 @@ struct Drawn {
     masks: u64,
     /// The scene shown.
     scene: Option<openrecord_domain::ids::SceneId>,
-    /// Whether a transition was drawing: its last frame is drawn again
+    /// Whether a stinger was playing: the frame after it is drawn again
     /// without it.
     moving: bool,
 }
@@ -374,7 +374,7 @@ impl Inner {
 
     /// The preview thread: draw what changed, then wait for the next tick
     /// of the frame rate or a change of the scenes, until told to stop.
-    /// While a transition draws, every tick draws.
+    /// While a stinger plays, every tick draws.
     fn run(&self, stop: &crossbeam_channel::Receiver<()>) {
         let mut inputs = Inputs::new(InputPorts {
             capture: self.capture.clone(),
@@ -387,7 +387,12 @@ impl Inner {
         let (wake, woken) = crossbeam_channel::bounded(1);
         let waker = Waker::from(Arc::new(ChannelWaker(wake)));
         let mut context = Context::from_waker(&waker);
-        let mut masks = Masks::new(Arc::clone(&self.images), waker.clone());
+        // Masks are loaded only for a preview that filters.
+        let mut masks = Masks::new(
+            Arc::clone(&self.images),
+            waker.clone(),
+            self.filters.is_some(),
+        );
         let mut changes = scene_changes(&self.scenes);
         let mut studio_changes = self
             .program

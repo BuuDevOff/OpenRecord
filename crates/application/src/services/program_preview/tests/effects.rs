@@ -157,6 +157,9 @@ fn without_a_filterer_the_filters_are_left_out() {
     f.scenes
         .add_item_filter(f.scene, item, SourceFilter::ColorCorrection(warm()))
         .unwrap();
+    f.scenes
+        .add_item_filter(f.scene, item, mask("ok.png"))
+        .unwrap();
     f.preview.start(192, 108);
     wait_for("the layer", || {
         f.renderer
@@ -165,6 +168,9 @@ fn without_a_filterer_the_filters_are_left_out() {
     });
     let (_, sources, ..) = f.renderer.last().unwrap();
     assert_eq!(sources, 1);
+    // Nor is a mask image loaded for nothing.
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(f.images.loads.load(Ordering::SeqCst), 0);
     f.preview.stop();
 }
 
