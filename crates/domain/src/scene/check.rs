@@ -14,7 +14,9 @@ use thiserror::Error;
 use crate::canvas::Size;
 use crate::errors::DomainError;
 use crate::ids::{SceneId, SceneItemId, SourceId};
-use crate::source::{CaptureTarget, Slides, Slideshow, Source, SourceKind, VideoModeChoice};
+use crate::source::{
+    CaptureTarget, Slides, Slideshow, Source, SourceKind, SourceRegion, VideoModeChoice,
+};
 
 use super::effects::{BlendMode, ChromaKey, ColorCorrection, EffectProblem, SourceFilter};
 use super::item::{ItemContent, Scene, SceneItem};
@@ -118,6 +120,11 @@ pub enum SourceProblem {
     /// A video device's chosen size is not between 1 and 16384 pixels, or
     /// its frame rate is not valid or above 1000 frames per second.
     VideoMode,
+    /// A display region is empty, has an edge on an odd pixel or reaches
+    /// past 16384 pixels (ADR-0196).
+    Region,
+    /// A source other than a display has a region (ADR-0196).
+    RegionNotDisplay,
 }
 
 impl fmt::Display for SourceProblem {
@@ -146,6 +153,8 @@ impl fmt::Display for SourceProblem {
                 "the video mode is not 1 to 16384 pixels on each side at 1000 frames per \
                  second at most"
             }
+            Self::Region => "the display region is empty, not on even pixels or past 16384 pixels",
+            Self::RegionNotDisplay => "only a display source can keep a region",
         })
     }
 }
@@ -458,10 +467,28 @@ pub(crate) fn source_kind(kind: &SourceKind) -> Result<(), SceneError> {
     checked.map_err(SceneError::InvalidSource)
 }
 
+/// Check the region of a source of `kind` (ADR-0196).
+pub(crate) fn source_region(
+    kind: &SourceKind,
+    region: Option<SourceRegion>,
+) -> Result<(), SceneError> {
+    let Some(region) = region else {
+        return Ok(());
+    };
+    if !matches!(kind, SourceKind::Display { .. }) {
+        return Err(SceneError::InvalidSource(SourceProblem::RegionNotDisplay));
+    }
+    match region.problem() {
+        None => Ok(()),
+        Some(_) => Err(SceneError::InvalidSource(SourceProblem::Region)),
+    }
+}
+
 /// Check a source on its own.
 pub(crate) fn source(source: &Source) -> Result<(), SceneError> {
     stored_name(&source.name)?;
-    source_kind(&source.kind)
+    source_kind(&source.kind)?;
+    source_region(&source.kind, source.region)
 }
 
 /// What the item checks need to know about the rest of the collection.

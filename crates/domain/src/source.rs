@@ -16,8 +16,10 @@
 use crate::canvas::{FrameRate, Size};
 use crate::ids::SourceId;
 
+pub mod region;
 pub mod slideshow;
 
+pub use region::{RegionProblem, SourceRegion};
 pub use slideshow::{SlideAt, SlideTransition, Slides, Slideshow, SlideshowEnd};
 
 /// What a capture source points at: an opaque key chosen by the capture
@@ -297,6 +299,9 @@ pub struct Source {
     pub name: String,
     /// Kind and settings.
     pub kind: SourceKind,
+    /// The part of the display a display source keeps, or `None` for the
+    /// whole display. Only display sources have one (ADR-0196).
+    pub region: Option<SourceRegion>,
 }
 
 impl Source {
@@ -308,6 +313,7 @@ impl Source {
             id,
             name: name.into(),
             kind,
+            region: None,
         }
     }
 }

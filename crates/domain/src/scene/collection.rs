@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::ids::{SceneId, SceneItemId, SourceId};
-use crate::source::{Source, SourceKind};
+use crate::source::{Source, SourceKind, SourceRegion};
 
 use super::check::{self, SceneError};
 use super::effects::{BlendMode, DisabledFilters, EffectProblem, SourceFilter};
@@ -305,6 +305,19 @@ impl SceneCollection {
         Ok(std::mem::replace(&mut self.sources[index].kind, kind))
     }
 
+    /// Keep only `region` of the display the source `id` captures, or the
+    /// whole display with `None` (ADR-0196). Only a display source can
+    /// keep a region. Returns the previous region.
+    pub fn set_source_region(
+        &mut self,
+        id: SourceId,
+        region: Option<SourceRegion>,
+    ) -> Result<Option<SourceRegion>, SceneError> {
+        let index = self.source_index(id).ok_or(SceneError::UnknownSource(id))?;
+        check::source_region(&self.sources[index].kind, region)?;
+        Ok(std::mem::replace(&mut self.sources[index].region, region))
+    }
+
     /// Replace every item of the scene `scene`; returns the previous
     /// items. This is how items are added, removed, reordered, grouped
     /// and ungrouped.
@@ -471,5 +484,7 @@ fn find_mut(items: &mut [SceneItem], id: SceneItemId) -> Option<&mut SceneItem> 
     None
 }
 
+#[cfg(test)]
+mod region_tests;
 #[cfg(test)]
 mod tests;
