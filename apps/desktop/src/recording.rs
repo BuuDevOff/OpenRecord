@@ -20,7 +20,8 @@
 //! [`Program::follow_replay_settings`] gives it the settings again each
 //! time they change in Settings. [`with_auto_remux`]
 //! copies each finished recording into classic MP4 when the preferences
-//! ask for it (ADR-0122).
+//! ask for it (ADR-0122), and hands back the [`RemuxJobs`] the app
+//! cancels at exit (ADR-0177).
 //!
 //! [`recordings_folder`] builds the one recordings folder the recorder,
 //! the Recording page of Settings and the startup recovery scanner share
@@ -78,6 +79,8 @@ use openrecord_media_core::MediaClock;
 use openrecord_muxing::{FileRemuxer, Muxer};
 use openrecord_storage::{FsEmergencyReserve, FsFolderCheck, FsVolumeSpace};
 use replay::ReplaySaver;
+
+pub use auto_remux::RemuxJobs;
 
 /// How often a stop at exit asks again while a start or stop is in flight.
 const BUSY_RETRY: Duration = Duration::from_millis(50);
@@ -369,15 +372,26 @@ impl Drop for ReplaySettingsWatch {
 
 /// `inner`, whose recordings are copied into classic MP4 after a clean
 /// stop when `preferences` ask for it (ADR-0122), on a thread of their
-/// own after a free-space check. The policy is read at each stop; one
-/// that cannot be read, or is not valid, leaves recordings as they are.
-// Used once the composition root wraps the launcher with it.
-#[cfg_attr(not(test), allow(dead_code))]
+/// own after a free-space check, and the remuxes it runs. The policy is
+/// read at each stop; one that cannot be read, or is not valid, leaves
+/// recordings as they are. At exit, [`RemuxJobs::cancel_on_exit`] starts
+/// no remux from then on and cancels the ones running, which remove what
+/// they began to write (ADR-0177).
 #[must_use]
 pub fn with_auto_remux(
     inner: Arc<dyn RecordingLauncher>,
     preferences: Arc<dyn PreferencesStore>,
-) -> Arc<dyn RecordingLauncher> {
+) -> (Arc<dyn RecordingLauncher>, Arc<RemuxJobs>) {
+    let service = RemuxService::new(Arc::new(FileRemuxer), Arc::new(FsVolumeSpace));
+    auto_remux_with(inner, preferences, service)
+}
+
+/// [`with_auto_remux`] through `service`.
+fn auto_remux_with(
+    inner: Arc<dyn RecordingLauncher>,
+    preferences: Arc<dyn PreferencesStore>,
+    service: RemuxService,
+) -> (Arc<dyn RecordingLauncher>, Arc<RemuxJobs>) {
     let policy = move || match preferences.auto_remux() {
         Ok(policy) if is_valid_auto_remux(policy) => policy,
         Ok(_) => {
@@ -389,12 +403,9 @@ pub fn with_auto_remux(
             AutoRemux::Off
         }
     };
-    let service = RemuxService::new(Arc::new(FileRemuxer), Arc::new(FsVolumeSpace));
-    Arc::new(auto_remux::AutoRemuxLauncher::new(
-        inner,
-        Arc::new(service),
-        Arc::new(policy),
-    ))
+    let launcher = auto_remux::AutoRemuxLauncher::new(inner, Arc::new(service), Arc::new(policy));
+    let jobs = launcher.jobs();
+    (Arc::new(launcher), jobs)
 }
 
 /// The launcher of this system, which says recording is not available.
@@ -895,7 +906,7 @@ mod tests {
                 openrecord_application::ports::muxing::Container::Mp4,
             ))
             .unwrap();
-        let launcher = with_auto_remux(Arc::clone(&inner) as _, preferences);
+        let (launcher, _jobs) = with_auto_remux(Arc::clone(&inner) as _, preferences);
         assert_eq!(launcher.setup(), Ok("asked".to_owned()));
         let refused = launcher
             .launch_in(
@@ -906,5 +917,123 @@ mod tests {
             .unwrap_err();
         assert_eq!(refused, LaunchError::Failed("launch_in".into()));
         assert_eq!(*inner.0.lock().unwrap(), vec![RecordingContainer::Matroska]);
+    }
+
+    /// A launcher whose recordings stop cleanly.
+    struct Clean;
+
+    /// A recording of [`Clean`].
+    struct CleanRun(PathBuf);
+
+    impl openrecord_application::ports::recorder::LaunchedRecording for CleanRun {
+        fn recorded(&self) -> Duration {
+            Duration::from_secs(1)
+        }
+
+        fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
+            Ok(RecordedFile {
+                path: self.0,
+                ..stopped()
+            })
+        }
+    }
+
+    impl RecordingLauncher for Clean {
+        fn setup(&self) -> Result<String, String> {
+            Ok("clean".into())
+        }
+
+        fn launch(
+            &self,
+            path: &std::path::Path,
+        ) -> Result<
+            Box<dyn openrecord_application::ports::recorder::LaunchedRecording>,
+            openrecord_application::ports::recorder::LaunchError,
+        > {
+            Ok(Box::new(CleanRun(path.to_owned())))
+        }
+    }
+
+    /// A remuxer that waits for its cancellation, then says it was
+    /// cancelled, counting its remuxes.
+    #[derive(Default)]
+    struct WaitsForCancel(AtomicUsize);
+
+    impl openrecord_application::ports::remux::Remuxer for WaitsForCancel {
+        fn targets(&self) -> Vec<openrecord_application::ports::muxing::Container> {
+            vec![openrecord_application::ports::muxing::Container::Mp4]
+        }
+
+        fn plan(
+            &self,
+            source: &std::path::Path,
+            target: openrecord_application::ports::muxing::Container,
+        ) -> Result<
+            openrecord_application::ports::remux::RemuxPlan,
+            openrecord_application::ports::remux::RemuxError,
+        > {
+            Ok(openrecord_application::ports::remux::RemuxPlan {
+                source: source.to_owned(),
+                target,
+                output_len: 1_000,
+                tracks: 1,
+                samples: 30,
+                duration: Duration::from_secs(1),
+            })
+        }
+
+        fn remux(
+            &self,
+            _plan: &openrecord_application::ports::remux::RemuxPlan,
+            cancel: &openrecord_application::cancellation::CancellationToken,
+        ) -> Result<
+            openrecord_application::ports::remux::Remuxed,
+            openrecord_application::ports::remux::RemuxError,
+        > {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            while !cancel.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(openrecord_application::ports::remux::RemuxError::Cancelled)
+        }
+    }
+
+    #[test]
+    fn the_remux_jobs_handed_back_cancel_the_launchers_remux_at_exit() {
+        use openrecord_application::ports::volume_space::VolumeSpace;
+        use openrecord_application::stand_ins::InMemoryVolumeSpace;
+        let remuxer = Arc::new(WaitsForCancel::default());
+        let space = InMemoryVolumeSpace::new(Ok(VolumeSpace {
+            available: 1 << 40,
+            total: 1 << 41,
+        }));
+        let preferences = preferences();
+        preferences
+            .save_auto_remux(AutoRemux::To(
+                openrecord_application::ports::muxing::Container::Mp4,
+            ))
+            .unwrap();
+        let (launcher, jobs) = auto_remux_with(
+            Arc::new(Clean),
+            preferences,
+            RemuxService::new(Arc::clone(&remuxer) as _, Arc::new(space)),
+        );
+        // Never written: the remuxer is a stand-in.
+        let path = std::path::Path::new("videos/clip.mp4");
+        let file = launcher.launch(path).unwrap().stop().unwrap();
+        assert!(file.complete);
+        wait_for("the remux to start", || {
+            remuxer.0.load(Ordering::SeqCst) == 1
+        });
+        assert_eq!(jobs.running(), 1);
+        // The app's exit: the remux in flight is cancelled and waited for.
+        assert!(jobs.cancel_on_exit(Duration::from_secs(5)));
+        assert_eq!(jobs.running(), 0);
+        // A Stop after it, such as the exit's own, starts no remux.
+        let file = launcher.launch(path).unwrap().stop().unwrap();
+        assert!(file.complete);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(remuxer.0.load(Ordering::SeqCst), 1);
+        assert_eq!(jobs.running(), 0);
     }
 }

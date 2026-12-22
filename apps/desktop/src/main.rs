@@ -35,7 +35,9 @@
 //!   failed destination can be retried alone.
 //! - Wrap the Record launcher with the automatic remux, which copies each
 //!   recording that stopped cleanly into classic MP4 when the preferences
-//!   ask for it (ADR-0122).
+//!   ask for it (ADR-0122). At exit no remux starts from the exit's own
+//!   Stop, and one still running is cancelled and removes its files
+//!   (ADR-0177).
 //! - Hand the Production tab the outputs beside a recording (ADR-0121,
 //!   ADR-0122, [`media`]): the replay save, screenshots of the program
 //!   preview, and the recordings library with its conversion to classic
@@ -75,6 +77,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use openrecord_application::ports::capture::VideoCapturePort;
+use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::ports::recorder::{Recorder, RecordingLauncher};
 use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::destination_audio_sync::RoutingAwareDestinations;
@@ -84,6 +88,7 @@ use openrecord_application::services::program_preview::{
 };
 use openrecord_application::services::recorder::RecorderService;
 use openrecord_application::services::recorder_space::SpaceValve;
+use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_application::services::scene::{SaveState, SceneCollections, SceneService};
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
 use openrecord_application::services::updates::{checks_for_updates, UpdateCheck, UpdatePlatform};
@@ -177,28 +182,16 @@ fn main() {
     // write that finds the volume full gets the emergency reserve back
     // and stops the recording (ADR-0084).
     let valve = SpaceValve::new();
-    let recorder = Arc::new(RecorderService::new(
-        recovery::track(
-            // Each finished recording is also copied to classic MP4 when
-            // the preferences ask for it (ADR-0122).
-            recording::with_auto_remux(
-                recording::launcher(
-                    Arc::clone(&media_clock),
-                    Arc::clone(&audio),
-                    &program,
-                    valve.clone(),
-                ),
-                Arc::clone(&services.preferences),
-            ),
-            &outputs,
+    let (recorder, remux_jobs) = record_control(
+        recording::launcher(
+            Arc::clone(&media_clock),
+            Arc::clone(&audio),
+            &program,
+            valve.clone(),
         ),
-        Arc::clone(&recordings) as _,
-    ));
-    // Stops before the disk is full, and says when space is low (ADR-0084).
-    let recorder = recording::watch_space(
-        recorder,
-        Arc::clone(&recordings) as _,
-        Arc::clone(&services.preferences),
+        &services.preferences,
+        &recordings,
+        &outputs,
         valve,
     );
     services.recorder = Arc::clone(&recorder) as _;
@@ -245,11 +238,42 @@ fn main() {
     // Skipped when the operating system ends the process instead. The
     // stream ends first: it takes at most its drain time.
     recording::stop_live_on_exit(live.as_ref(), EXIT_WAIT);
+    // No automatic remux starts from the exit's Stop; one still running
+    // is cancelled and removes its files.
+    remux_jobs.cancel_on_exit(EXIT_WAIT);
     stop_media_on_exit(recorder.as_ref(), &audio, EXIT_WAIT);
     if let Some(scenes) = saved_scenes {
         flush_scenes_on_exit(&scenes);
     }
     info!("openrecord desktop exiting");
+}
+
+/// The Record control (ADR-0027) over `launcher`, writing into
+/// `recordings` with each file listed in `outputs` while it is written
+/// (ADR-0025). Each finished recording is also copied to classic MP4 when
+/// `preferences` ask for it (ADR-0122), and the remuxes it runs are
+/// returned for the exit to cancel (ADR-0177). The recorder stops before
+/// the disk is full and says when space is low, the space watch holding
+/// `valve`, the one `launcher` writes through (ADR-0084).
+fn record_control(
+    launcher: Arc<dyn RecordingLauncher>,
+    preferences: &Arc<dyn PreferencesStore>,
+    recordings: &Arc<RecordingsFolderService>,
+    outputs: &Arc<recovery::OutputsInUse>,
+    valve: SpaceValve,
+) -> (Arc<dyn Recorder>, Arc<recording::RemuxJobs>) {
+    let (launcher, remux_jobs) = recording::with_auto_remux(launcher, Arc::clone(preferences));
+    let recorder = Arc::new(RecorderService::new(
+        recovery::track(launcher, outputs),
+        Arc::clone(recordings) as _,
+    ));
+    let recorder = recording::watch_space(
+        recorder,
+        Arc::clone(recordings) as _,
+        Arc::clone(preferences),
+        valve,
+    );
+    (recorder, remux_jobs)
 }
 
 /// The audio routing kept in `path` (`audio-routing.json`, ADR-0021). An

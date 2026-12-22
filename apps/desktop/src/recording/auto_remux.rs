@@ -77,7 +77,7 @@ impl RemuxJobs {
     }
 
     /// How many remuxes run now.
-    // Used once the composition root cancels them at exit.
+    // Read by the tests only.
     #[cfg_attr(not(test), allow(dead_code))]
     #[must_use]
     pub fn running(&self) -> usize {
@@ -92,7 +92,6 @@ impl RemuxJobs {
     /// wait up to `wait` for their threads to remove what they began to
     /// write. Returns whether every one ended in time; one that did not
     /// may leave its files behind when the process ends.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn cancel_on_exit(&self, wait: Duration) -> bool {
         let deadline = Instant::now() + wait;
         let mut jobs = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -163,8 +162,6 @@ impl AutoRemuxLauncher {
     }
 
     /// The remuxes it runs, for the app to cancel at exit.
-    // Used once the composition root cancels them at exit.
-    #[cfg_attr(not(test), allow(dead_code))]
     #[must_use]
     pub fn jobs(&self) -> Arc<RemuxJobs> {
         Arc::clone(&self.jobs)
