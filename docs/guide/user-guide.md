@@ -92,6 +92,15 @@ by name, renames them (F2) and deletes them after a question.
 Ctrl+Shift+F shows the preview alone; Esc brings the layout back. The
 layout is kept in `workspace.json` in your settings folder.
 
+The scenes, the channels, the mixer, the chat, the performance panel and
+the recordings can each move to a window of their own, on another display
+for instance: press the arrow leaving a frame in the panel's header. The
+panel returns to the main window when you close its window, press its
+return button, reset the layout or unplug its display. The panels that
+were out open in their windows again at the next start; a chat opened
+that way waits for "Join the chats". In safe mode everything stays in the
+main window.
+
 Ctrl+Shift+P opens the performance panel: render times, dropped frames
 by stage (capture, canvas, encoder, network), audio underruns and the
 upload of each channel. Ctrl+Shift+C opens the chat drawer

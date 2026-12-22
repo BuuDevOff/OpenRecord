@@ -238,6 +238,7 @@ supersede an earlier one; we never edit history.
 | [0313](0313-browser-sources-through-the-systems-webview2.md) | Browser sources through the system's WebView2, in a process of their own | proposed |
 | [0314](0314-one-instance-per-user-and-defaults-the-owner-chose.md) | One instance per user, and defaults the owner chose | proposed |
 | [0315](0315-production-panels-in-windows-of-their-own.md) | Production panels in windows of their own | proposed |
+| [0315](0315-production-panels-in-windows-of-their-own.md) | Production panels in windows of their own | proposed |
 | [0320](0320-browsing-the-plugin-registry-in-the-marketplace.md) | Browsing the plugin registry in the Marketplace | Proposed |
 | [0321](0321-scenes-on-the-software-encoder-and-encodes-per-destination.md) | Scenes on the software encoder, and an encode per destination that asks for one | proposed |
 | [0322](0322-library-index-in-the-data-folder.md) | The recordings library keeps an index in the data folder | proposed |
