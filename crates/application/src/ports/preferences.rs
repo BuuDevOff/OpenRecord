@@ -35,11 +35,17 @@ use crate::services::remux::AutoRemux;
 use crate::services::replay_buffer::ReplaySettings;
 
 mod delay;
+mod delay_effects;
 mod delay_plan;
 mod delay_policy;
 mod startup;
 
 pub use startup::{is_valid_language_tag, RecoveryPreferences, MAX_LANGUAGE_TAG};
+
+pub use delay_effects::{
+    DelayEffectsPreferences, DelayFiller, MAX_CATCH_UP, MAX_REPLAYS, MAX_SLOW_MOTION, MIN_CATCH_UP,
+    MIN_SLOW_MOTION,
+};
 
 pub use delay_plan::{DelayPlanPreferences, DestinationDelaySetting, MAX_DESTINATION_DELAYS};
 
@@ -971,6 +977,28 @@ pub trait PreferencesStore: Send + Sync {
         let _ = policy;
         Err(ApplicationError::NotImplemented(
             "this preferences store does not keep how the delay is stored",
+        ))
+    }
+
+    /// What Instant Delay plays while the delayed content does not, and how
+    /// it moves inside that content (ADR-0301), or `None` when the user has
+    /// not changed it: [`DelayEffectsPreferences::DEFAULT`]. Never invalid
+    /// ones: an adapter refuses to store or return them. A store that does
+    /// not keep them reads as `None`.
+    fn delay_effects(&self) -> Result<Option<DelayEffectsPreferences>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `effects`. Fails without changing anything when they are not
+    /// [valid](DelayEffectsPreferences::is_valid), or when the store does
+    /// not keep them.
+    fn save_delay_effects(
+        &self,
+        effects: &DelayEffectsPreferences,
+    ) -> Result<(), ApplicationError> {
+        let _ = effects;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep what the delay plays",
         ))
     }
 

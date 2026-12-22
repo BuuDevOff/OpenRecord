@@ -30,9 +30,9 @@ use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
     is_valid_auto_remux, is_valid_language_tag, is_valid_recordings_folder,
     AdaptivePolicyPreferences, AppearancePreferences, AudioRoutingMode, BackgroundHotkeys,
-    DelayPlanPreferences, DelayPolicyPreferences, DelayPreferences, DiskSpaceLimits,
-    DisplaySettings, FileSplitting, HotkeyOverrides, PreferencesStore, RecoveryPreferences,
-    ReplayPreferences, WindowPlacement,
+    DelayEffectsPreferences, DelayPlanPreferences, DelayPolicyPreferences, DelayPreferences,
+    DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides, PreferencesStore,
+    RecoveryPreferences, ReplayPreferences, WindowPlacement,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -228,6 +228,7 @@ pub struct InMemoryPreferencesStore {
     delay_folder: Mutex<Option<PathBuf>>,
     delay_plan: Mutex<Option<DelayPlanPreferences>>,
     delay_policy: Mutex<Option<DelayPolicyPreferences>>,
+    delay_effects: Mutex<Option<DelayEffectsPreferences>>,
     language: Mutex<Option<String>>,
     recovery: Mutex<Option<RecoveryPreferences>>,
     /// `None` until the user changes it: on.
@@ -315,6 +316,23 @@ impl PreferencesStore for InMemoryPreferencesStore {
             ));
         }
         *self.delay_policy.lock().map_err(|_| poisoned())? = Some(policy);
+        Ok(())
+    }
+
+    fn delay_effects(&self) -> Result<Option<DelayEffectsPreferences>, ApplicationError> {
+        Ok(self.delay_effects.lock().map_err(|_| poisoned())?.clone())
+    }
+
+    fn save_delay_effects(
+        &self,
+        effects: &DelayEffectsPreferences,
+    ) -> Result<(), ApplicationError> {
+        if !effects.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "what the delay plays is not valid".to_owned(),
+            ));
+        }
+        *self.delay_effects.lock().map_err(|_| poisoned())? = Some(effects.clone());
         Ok(())
     }
 

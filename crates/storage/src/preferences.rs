@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 26:
+//! Format, version 27:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 26,
+//!   "version": 27,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -135,9 +135,30 @@
 //!     "storage": "hybrid",
 //!     "memory_mib": 256,
 //!     "disk_gib": 4
+//!   },
+//!   "delay_effects": {
+//!     "filler": { "kind": "scene", "id": 5 },
+//!     "smart_replays": true,
+//!     "broadcast_only": true,
+//!     "max_replays": 2,
+//!     "replay_sign": true,
+//!     "slow_motion_percent": 50,
+//!     "catch_up_percent": 125,
+//!     "skip_marked": true
 //!   }
 //! }
 //! ```
+//!
+//! `delay_effects` says what plays beside the delayed content (ADR-0301):
+//! the filler while a delay builds (`"replay"`, `"media"` with the full
+//! path of its `file`, or `"scene"` with its `id`), whether the moments
+//! replayed are chosen, whether only what the viewers saw is replayed, how
+//! often a moment is (0 to 10), the REPLAY sign, the speed of replays (25 to
+//! 90, `null` for their own) and of a gradual catch-up (105 to 200, `null`
+//! to drop packets), and whether marked spans are jumped over. It is `null`
+//! until the user changes it. An unknown kind, a value out of bounds or a
+//! relative path makes the file corrupt. Version 26 is the same without
+//! it, which then reads as `null`.
 //!
 //! `delay_policy` says how the delayed content is kept (ADR-0302): the
 //! profile (`"competitive"`, `"balanced"` or `"cinematic"`), where the
@@ -256,7 +277,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 26. Every field is read
+//! versions are read and rewritten as version 27. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -303,10 +324,10 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{
     is_valid_auto_remux, is_valid_language_tag, is_valid_recordings_folder,
     AdaptivePolicyPreferences, AppearancePreferences, AppearanceTheme, AudioRoutingMode,
-    BackdropMaterial, BackgroundHotkeys, DelayPlanPreferences, DelayPolicyPreferences,
-    DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides,
-    MotionChoice, PreferencesStore, PreviewDetail, RecoveryPreferences, ReplayPreferences,
-    UserDelayPreset, WindowPlacement,
+    BackdropMaterial, BackgroundHotkeys, DelayEffectsPreferences, DelayPlanPreferences,
+    DelayPolicyPreferences, DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting,
+    HotkeyOverrides, MotionChoice, PreferencesStore, PreviewDetail, RecoveryPreferences,
+    ReplayPreferences, UserDelayPreset, WindowPlacement,
 };
 use openrecord_application::ports::recorder::{
     RecordedCanvases, RecordedTracks, RecordingContainer, RecordingSelection,
@@ -327,10 +348,12 @@ use thiserror::Error;
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
 use crate::claim::{set_aside, unix_seconds};
 
+mod delay_effects;
 mod delay_plan;
 mod delay_policy;
 mod output_video;
 
+use delay_effects::{decode_delay_effects, encode_delay_effects, StoredDelayEffects};
 use delay_plan::{decode_delay_plan, encode_delay_plan, StoredDelayPlan};
 use delay_policy::{decode_delay_policy, encode_delay_policy, StoredDelayPolicy};
 use output_video::{decode_output_video, encode_output_video, StoredOutputVideo};
@@ -338,7 +361,7 @@ use output_video::{decode_output_video, encode_output_video, StoredOutputVideo};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 26;
+const VERSION: u64 = 27;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 /// The largest file read, in bytes: far above what the settings fill, so
@@ -446,6 +469,7 @@ struct Saved {
     output_video: Option<OutputVideoSettings>,
     delay_plan: Option<DelayPlanPreferences>,
     delay_policy: Option<DelayPolicyPreferences>,
+    delay_effects: Option<DelayEffectsPreferences>,
 }
 
 impl Default for Saved {
@@ -477,6 +501,7 @@ impl Default for Saved {
             output_video: None,
             delay_plan: None,
             delay_policy: None,
+            delay_effects: None,
         }
     }
 }
@@ -915,6 +940,27 @@ impl PreferencesStore for JsonPreferencesStore {
         self.write(&mut current, next)
     }
 
+    fn delay_effects(&self) -> Result<Option<DelayEffectsPreferences>, ApplicationError> {
+        Ok(self.lock().delay_effects.clone())
+    }
+
+    fn save_delay_effects(
+        &self,
+        effects: &DelayEffectsPreferences,
+    ) -> Result<(), ApplicationError> {
+        if !effects.is_valid() || encode_delay_effects(effects).is_none() {
+            return Err(ApplicationError::Adapter(
+                "what the delay plays is not valid".to_owned(),
+            ));
+        }
+        let mut current = self.lock();
+        let next = Saved {
+            delay_effects: Some(effects.clone()),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
+
     fn delay_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
         Ok(self.lock().delay_folder.clone())
     }
@@ -1137,6 +1183,9 @@ struct File {
     /// Missing before version 25: Competitive, on the disk.
     #[serde(default)]
     delay_policy: Option<StoredDelayPolicy>,
+    /// Missing before version 27: the last moments, twice at most.
+    #[serde(default)]
+    delay_effects: Option<StoredDelayEffects>,
 }
 
 /// What the startup recovery is told (ADR-0249).
@@ -1387,6 +1436,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         output_video: decode_output_video(file.output_video.as_ref())?,
         delay_plan: decode_delay_plan(file.delay_plan.as_ref())?,
         delay_policy: decode_delay_policy(file.delay_policy.as_ref())?,
+        delay_effects: decode_delay_effects(file.delay_effects.as_ref())?,
         window: file.window.map(decode_window).transpose()?,
         recording_selection: file.selection.as_ref().map(decode_selection).transpose()?,
         file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
@@ -1837,6 +1887,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
         output_video: saved.output_video.as_ref().map(encode_output_video),
         delay_plan: saved.delay_plan.as_ref().map(encode_delay_plan),
         delay_policy: saved.delay_policy.map(encode_delay_policy),
+        delay_effects: saved.delay_effects.as_ref().and_then(encode_delay_effects),
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -1892,7 +1943,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 26";
+    const CURRENT_VERSION: &str = "\"version\": 27";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();

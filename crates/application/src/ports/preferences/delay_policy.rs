@@ -31,6 +31,20 @@ impl DelayProfile {
         !matches!(self, Self::Competitive)
     }
 
+    /// Whether this profile plays content chosen by the user, encoded
+    /// before it is needed (ADR-0301).
+    #[must_use]
+    pub const fn allows_clips(self) -> bool {
+        !matches!(self, Self::Competitive)
+    }
+
+    /// Whether this profile may decode and encode the stream again while
+    /// live (ADR-0301).
+    #[must_use]
+    pub const fn allows_composition(self) -> bool {
+        matches!(self, Self::Cinematic)
+    }
+
     /// Whether this profile lets the user choose where the delayed
     /// content waits.
     #[must_use]
