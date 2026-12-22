@@ -148,6 +148,7 @@ supersede an earlier one; we never edit history.
 | [0189](0189-oauth-sign-in-with-pkce-and-a-loopback-redirect.md) | OAuth sign-in with PKCE and a loopback redirect | proposed |
 | [0190](0190-stream-titles-and-simultaneous-stream-terms.md) | Stream titles per destination, and platform terms on simultaneous streams | proposed |
 | [0191](0191-canvas-and-track-selection-of-a-recording.md) | Which canvases and audio tracks a recording records | proposed |
+| [0194](0194-studio-program-view-shared-captures-and-stingers.md) | The Program view of studio mode, its shared captures and its stingers | proposed |
 | [0195](0195-fades-and-wipes-in-the-program-preview.md) | Fades and wipes in the program preview | proposed |
 | [0196](0196-display-regions-and-the-display-picker.md) | Display regions and the display picker | proposed |
 | [0198](0198-cheaper-cpu-source-filters-and-kept-filtered-copies.md) | Cheaper CPU source filters, and filtered copies kept between preview frames | proposed |
