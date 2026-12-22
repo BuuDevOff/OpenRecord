@@ -28,7 +28,7 @@ use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::StudioService;
 use openrecord_domain::ids::{DestinationId, SceneId};
 use openrecord_domain::source::CaptureTarget;
-use openrecord_domain::studio::StudioCanvas;
+use openrecord_domain::studio::{CanvasTarget, StudioCanvas};
 
 use super::super::actions::{STUDIO_MODE, TRANSITION};
 use super::super::ProductionView;
@@ -391,6 +391,50 @@ fn the_program_view_stops_its_preview_while_its_well_cannot_be_seen() {
         assert!(o.program.running());
     }
     // Nothing recorded or streamed meanwhile.
+    assert_eq!(o.outputs.record_starts.load(Ordering::SeqCst), 0);
+    assert_eq!(o.outputs.live_starts.load(Ordering::SeqCst), 0);
+}
+
+/// Studio mode put back at startup (ADR-0273): a shared studio already in
+/// studio mode when the window opens shows the Program view at once and
+/// each canvas's Preview and Program as they were kept, and nothing
+/// records or streams.
+#[test]
+fn a_studio_put_back_in_studio_mode_shows_its_program_view_at_once() {
+    let (width, height) = SIZES[1];
+    let mut o = open(width, height, |scenes| {
+        let studio = Arc::new(StudioService::new(Arc::clone(scenes)));
+        let next = scenes
+            .snapshot()
+            .scenes()
+            .iter()
+            .find(|scene| scene.name == "Next")
+            .map(|scene| scene.id)
+            .expect("the Next scene");
+        // What restoring the kept studio does.
+        studio.enter();
+        studio
+            .set_preview(CanvasTarget::One(StudioCanvas::Pc), next)
+            .expect("a known scene");
+        Some(studio)
+    });
+    frames(&mut o.cx, 2);
+    assert!(o.cx.debug_bounds("program-well").is_some());
+    assert_eq!(o.program.counts(), [1, 0]);
+    let lines = o.view.read_with(&o.cx, |view, cx| {
+        let bar = view.studio.read(cx);
+        [
+            bar.canvas_line(StudioCanvas::Pc),
+            bar.canvas_line(StudioCanvas::Mobile),
+        ]
+    });
+    assert_eq!(
+        lines,
+        [
+            "PC: Preview Next, Program Live",
+            "Mobile: Preview Live, Program Live"
+        ]
+    );
     assert_eq!(o.outputs.record_starts.load(Ordering::SeqCst), 0);
     assert_eq!(o.outputs.live_starts.load(Ordering::SeqCst), 0);
 }
