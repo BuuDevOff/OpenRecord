@@ -16,6 +16,8 @@
 - **Supersedes / superseded by:** none. Decisions 1, 3 and 4 were
   revised on 2026-12-22 when the buffer moved onto the packet store of
   ADR-0212 (17.2d): see "Revision: a cursor of the packet store" below.
+- **Amended by:** ADR-0340 (if accepted, decision 5 of the revision: audio
+  ahead of the video waits, so a window never misses its first sound).
 
 ## Context
 

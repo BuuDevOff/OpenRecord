@@ -16,7 +16,9 @@
   `apps/desktop/src/recording/windows.rs` (`WindowsProgram`).
 - **Supersedes / superseded by:** none.
 - **Amended by:** ADR-0090 (if accepted, section 5: Record and Go Live
-  share one encoder on the program pipeline).
+  share one encoder on the program pipeline); ADR-0340 (if accepted,
+  section 2: from which packet a recording takes its audio, and up to
+  which when it stops while live).
 
 ## Context
 
