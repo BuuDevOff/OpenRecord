@@ -48,6 +48,7 @@
 mod atomic;
 pub mod audio_buffers;
 pub mod audio_routing;
+pub mod browser_switch;
 mod claim;
 pub mod credentials;
 pub mod delay_ring;
@@ -73,6 +74,7 @@ pub use audio_routing::{
     AudioRoutingFileError, JsonAudioPresetCodec, JsonAudioRoutingRepository, JsonEffectPresetFiles,
     OpenedAudioRouting, AUDIO_ROUTING_FILE,
 };
+pub use browser_switch::{JsonBrowserSwitch, BROWSER_SWITCH_FILE};
 pub use credentials::OsCredentialStore;
 pub use destinations::{DestinationFileError, JsonDestinationRepository, Opened};
 pub use emergency_reserve::FsEmergencyReserve;
