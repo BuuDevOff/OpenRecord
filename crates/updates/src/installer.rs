@@ -190,6 +190,18 @@ impl UpdateInstaller for DownloadingInstaller {
     }
 }
 
+/// Whether the release's Windows setup installed `program`: it puts its
+/// uninstaller beside the program, and the portable archive has none.
+///
+/// The setup only replaces a copy it installed. Started from a portable
+/// copy, it would install a second Open Record and leave that one old.
+#[must_use]
+pub fn installed_by_setup(program: &Path) -> bool {
+    program
+        .parent()
+        .is_some_and(|folder| folder.join("unins000.exe").is_file())
+}
+
 /// The SHA-256 of a file.
 fn sha256_of_file(path: &Path) -> io::Result<[u8; 32]> {
     let mut file = File::open(path)?;
@@ -620,6 +632,22 @@ mod tests {
             }
             assert_eq!(opened.exists(), reopens, "{arguments}");
         }
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_portable_copy_is_not_one_the_setup_installed() {
+        let folder =
+            std::env::temp_dir().join(format!("openrecord-update-portable-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("openrecord.exe");
+        for file in ["openrecord.exe", "LICENSE", "THIRD-PARTY-NOTICES.html"] {
+            fs::write(folder.join(file), b"").unwrap();
+        }
+        assert!(!installed_by_setup(&program), "unpacked from the archive");
+        fs::write(folder.join("unins000.exe"), b"").unwrap();
+        assert!(installed_by_setup(&program), "installed");
         let _ = fs::remove_dir_all(&folder);
     }
 

@@ -20,11 +20,12 @@ pub const CHECKSUMS_FILE: &str = "SHA256SUMS.txt";
 /// Which installer installs an update here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdatePlatform {
-    /// Windows on x64: the release's setup program, which replaces the
-    /// installed program and starts it again.
+    /// Windows on x64, installed by the release's setup program, which
+    /// replaces the installed program and starts it again.
     WindowsX64,
-    /// A platform that does not install updates from the app: the user
-    /// downloads them from the release page.
+    /// A platform that does not install updates from the app, or a
+    /// portable copy, which no setup replaces: the user downloads them
+    /// from the release page.
     DownloadPage,
 }
 

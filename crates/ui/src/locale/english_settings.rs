@@ -251,8 +251,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::UpdatesDownloadPage,
-        "On this system, Download opens the release page; install the new version from \
-         there.",
+        "Download opens the release page; get the new version from there.",
     ),
     (
         Key::UpdatesNeverChecks,

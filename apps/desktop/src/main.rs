@@ -182,7 +182,7 @@ use openrecord_ui::{
     AudioServices, BackgroundEvent, NotificationInbox, Persistence, ScenePersistence,
     SceneServices, UiServices, UpdateServices,
 };
-use openrecord_updates::{DownloadingInstaller, GithubReleases};
+use openrecord_updates::{installed_by_setup, DownloadingInstaller, GithubReleases};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -668,7 +668,8 @@ fn start_audio(
 /// The update check and installer (ADR-0036). A development build and
 /// the `0.0.0` placeholder version never look for updates. On Windows x64
 /// the release's setup program is downloaded into the temporary folder and
-/// started; elsewhere the release page opens.
+/// started, for a copy it installed; elsewhere, and for a portable copy,
+/// the release page opens.
 fn update_services() -> UpdateServices {
     let version = env!("CARGO_PKG_VERSION");
     let current = match version.parse::<Version>() {
@@ -681,13 +682,14 @@ fn update_services() -> UpdateServices {
     if !checks_for_updates(&current, cfg!(debug_assertions)) {
         return UpdateServices::none(version);
     }
-    let windows_x64 = cfg!(all(target_os = "windows", target_arch = "x86_64"));
-    let platform = if windows_x64 {
+    let installed_here = cfg!(all(target_os = "windows", target_arch = "x86_64"))
+        && std::env::current_exe().is_ok_and(|program| installed_by_setup(&program));
+    let platform = if installed_here {
         UpdatePlatform::WindowsX64
     } else {
         UpdatePlatform::DownloadPage
     };
-    let installer = windows_x64.then(|| {
+    let installer = installed_here.then(|| {
         Arc::new(DownloadingInstaller::windows_setup(
             std::env::temp_dir().join("OpenRecord-update"),
         )) as Arc<dyn UpdateInstaller>

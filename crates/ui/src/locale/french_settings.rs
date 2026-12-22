@@ -278,8 +278,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::UpdatesDownloadPage,
-        "Sur ce système, Télécharger ouvre la page de la version\u{a0}; installez la \
-         nouvelle version depuis celle-ci.",
+        "Télécharger ouvre la page de la version\u{a0}; prenez-y la nouvelle version.",
     ),
     (
         Key::UpdatesNeverChecks,

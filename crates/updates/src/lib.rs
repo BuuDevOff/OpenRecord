@@ -30,4 +30,4 @@ mod test_server;
 
 pub use chat_pictures::HttpsPictureFetcher;
 pub use github::GithubReleases;
-pub use installer::DownloadingInstaller;
+pub use installer::{installed_by_setup, DownloadingInstaller};
