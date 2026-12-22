@@ -189,7 +189,7 @@ for ([Benchmark harness](#benchmark-harness-adr-0221)).
 | S-06 | 4K60 recording (hardware-dependent)        | 3840×2160  | 60  | 300 s    |
 | S-07 | Multistream to 3 local sinks               | 1920×1080  | 60  | 300 s    |
 | S-08 | Long soak (resource growth check)          | 1920×1080  | 60  | 4 h      |
-| S-09 | Instant Delay: protocol B1 to B13 of [`architecture/instant-delay.md`](architecture/instant-delay.md) § 15 | 1920×1080  | 60  | per scenario |
+| S-09 | Instant Delay: B1 to B13, step by step in [`benchmarks/instant-delay.md`](benchmarks/instant-delay.md) | 1920×1080  | 60  | per scenario |
 | S-10 | Mobile canvas only, recording              | 1080×1920  | 60  | 300 s    |
 
 ## Instant Delay: encoders and systems (TASK.md 17.11c)
