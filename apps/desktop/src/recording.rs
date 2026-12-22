@@ -182,7 +182,8 @@ pub fn launcher(
 ) -> Arc<dyn RecordingLauncher> {
     let own = Arc::new(
         launch::AvLauncher::new(
-            windows::WgcVideo::new(windows::EncoderChoice::Auto),
+            windows::WgcVideo::new(windows::EncoderChoice::Auto)
+                .with_output_settings(program.windows.preferences()),
             Some(sound),
             clock,
         )

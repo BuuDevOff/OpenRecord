@@ -56,6 +56,7 @@ fn the_software_path_assembles_on_the_duplication() {
         path: VideoPath::SoftwareAv1,
         device: None,
         display: DisplayBackend::Duplication,
+        nvenc: None,
     };
     // The capture is built and its displays listed; nothing is opened.
     match assemble(&prepared, &clock) {

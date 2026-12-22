@@ -25,6 +25,7 @@ use openrecord_application::ports::encoding::{EncodingPort, RateControlMode, Vid
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::StillImageLoader;
 use openrecord_application::ports::recorder::LaunchError;
+use openrecord_application::services::encoder_settings::output::EncoderControls;
 use openrecord_application::services::program_canvas::{
     CanvasConfig, CanvasPorts, FollowedProgram, ProgramCanvas,
 };
@@ -52,6 +53,9 @@ mod display_backend_tests;
 mod filterer;
 #[cfg(test)]
 mod filterer_tests;
+mod output_settings;
+#[cfg(test)]
+mod output_settings_tests;
 #[cfg(test)]
 mod program_follow_tests;
 #[cfg(test)]
@@ -97,6 +101,8 @@ struct Prepared {
     device: Option<Arc<D3d11Device>>,
     /// What captures the displays.
     display: DisplayBackend,
+    /// What NVENC offers on that device (ADR-0245), from its probe.
+    nvenc: Option<EncoderControls>,
 }
 
 /// What captures the displays (ADR-0140).
@@ -176,6 +182,8 @@ impl DisplayBackend {
 pub struct WgcVideo {
     choice: EncoderChoice,
     prepared: OnceLock<Prepared>,
+    /// Where the saved encoder settings are read at each start (ADR-0263).
+    output: output_settings::SavedSettings,
 }
 
 impl WgcVideo {
@@ -186,6 +194,7 @@ impl WgcVideo {
         Self {
             choice,
             prepared: OnceLock::new(),
+            output: output_settings::SavedSettings::default(),
         }
     }
 
@@ -200,9 +209,9 @@ fn prepare(choice: EncoderChoice) -> Prepared {
     if backend == DisplayBackend::Duplication {
         info!("Windows.Graphics.Capture is not supported: displays are captured through DXGI Desktop Duplication");
     }
-    let device = match choice {
-        EncoderChoice::Auto => nvenc_h264_device(),
-        EncoderChoice::Software => None,
+    let (device, nvenc) = match choice {
+        EncoderChoice::Auto => nvenc_h264_device().unzip(),
+        EncoderChoice::Software => (None, None),
     };
     let path = VideoPath::choose(device.is_some());
     info!(
@@ -214,11 +223,13 @@ fn prepare(choice: EncoderChoice) -> Prepared {
         path,
         device,
         display: backend,
+        nvenc,
     }
 }
 
-/// The first NVIDIA device, when NVENC encodes H.264 on it.
-fn nvenc_h264_device() -> Option<Arc<D3d11Device>> {
+/// The first NVIDIA device, when NVENC encodes H.264 on it, and what
+/// NVENC offers there.
+fn nvenc_h264_device() -> Option<(Arc<D3d11Device>, EncoderControls)> {
     let device = match D3d11Device::create(AdapterPreference::Vendor(NVIDIA_VENDOR_ID)) {
         Ok(device) => device,
         Err(error) => {
@@ -238,7 +249,8 @@ fn nvenc_h264_device() -> Option<Arc<D3d11Device>> {
     if !h264 {
         info!("NVENC does not encode H.264 here: recordings use the software encoder");
     }
-    h264.then_some(device)
+    h264.then(|| openrecord_nvenc::controls(&probe).map(|controls| (device, controls)))
+        .flatten()
 }
 
 impl VideoSide for WgcVideo {
@@ -255,7 +267,7 @@ impl VideoSide for WgcVideo {
         let parts =
             assemble(prepared, clock).map_err(|reason| LaunchError::Failed(reason.into()))?;
         Ok(VideoParts {
-            plan: plan(prepared.path, session, parts.source),
+            plan: self.settled(prepared, plan(prepared.path, session, parts.source))?,
             capture: parts.capture,
             encoding: parts.encoding,
             converter: parts.converter,
@@ -729,8 +741,13 @@ impl WindowsProgram {
             ),
         };
         let sound = audio.is_some();
-        block_on(ProgramPipeline::start_with_audio(
+        let plan = self.settled(
+            prepared,
             shape.apply(program_plan(prepared.path, rate, parts.source)),
+            rate,
+        )?;
+        block_on(ProgramPipeline::start_with_audio(
+            plan,
             audio,
             Arc::clone(&self.clock),
             parts.capture.as_ref(),
@@ -795,7 +812,7 @@ impl ProgramLauncher for WindowsProgram {
     /// a stream never joins its constant quality.
     fn rate_control(&self, rate: ProgramRate) -> Option<RateControlMode> {
         let prepared = self.prepared();
-        (prepared.path == VideoPath::NvencH264).then(|| prepared.path.rate_control(rate))
+        (prepared.path == VideoPath::NvencH264).then(|| self.settled_rate(prepared, rate))
     }
 }
 
