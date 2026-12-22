@@ -9,9 +9,11 @@
 //! - [`set`] holds the canvases of a profile, which of them are enabled
 //!   and the setup that makes (ADR-0130).
 
-use openrecord_media_core::FrameRate;
-
 use crate::ids::CanvasId;
+
+/// The frame rate and output color of a canvas's settings, so that callers
+/// of the canvas set need not depend on the media core themselves.
+pub use openrecord_media_core::{ColorSpace, FrameRate};
 
 pub mod format;
 pub mod set;
