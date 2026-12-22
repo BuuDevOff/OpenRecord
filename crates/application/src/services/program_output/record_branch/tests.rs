@@ -44,12 +44,24 @@ impl FanOut {
     /// Attach a recording of the first track alone; its counters and its
     /// queues, which nothing is sent to here.
     fn record(&self) -> (Arc<BranchCounters>, [Receiver<EncodedPacket>; 2]) {
+        self.record_after(0)
+    }
+
+    /// [`Self::record`], the track's encoder with a delay of `priming`
+    /// samples.
+    fn record_after(&self, priming: u32) -> (Arc<BranchCounters>, [Receiver<EncodedPacket>; 2]) {
         let (sender, packets) = bounded(1);
         let (sound, heard) = bounded(1);
         let counters = Arc::<BranchCounters>::default();
         let branch = RecordBranch::new(
             sender,
-            vec![Some(sound), None],
+            vec![
+                Some(TrackQueue {
+                    sender: sound,
+                    priming,
+                }),
+                None,
+            ],
             FrameRate::FPS_30,
             Arc::clone(&counters),
             Duration::from_secs(3),
@@ -140,6 +152,30 @@ fn a_recording_joining_late_starts_at_a_keyframe_with_the_sound_ahead_of_it() {
     assert_eq!(fanout.audio(0, &audio(486_720)), [(true, 3_520)]);
     assert_eq!(fanout.audio(1, &audio(486_720)), []);
     assert_eq!(load(&counters.audio_lost_at_start), 0);
+}
+
+/// Opus stamps its first packet 312 samples before its first sample
+/// (ADR-0310): the file needs it to start with its picture.
+#[test]
+fn the_packet_that_holds_the_encoder_delay_is_recorded() {
+    // The keyframe first, then the sound, or the sound first.
+    for sound_first in [false, true] {
+        let fanout = FanOut::new();
+        let (counters, _queues) = fanout.record_after(312);
+        let sound = || -> Vec<(bool, i64)> {
+            [160_000 - 312 - 960, 160_000 - 312, 160_000 + 648]
+                .into_iter()
+                .flat_map(|at| fanout.audio(0, &audio(at)))
+                .collect()
+        };
+        let mut given = if sound_first { sound() } else { Vec::new() };
+        given.extend(fanout.video(&video(100, true)));
+        if !sound_first {
+            given.extend(sound());
+        }
+        assert_eq!(given, [(false, 0), (true, -312), (true, 648)]);
+        assert_eq!(load(&counters.audio_before_start), 1);
+    }
 }
 
 #[test]

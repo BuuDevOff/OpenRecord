@@ -2430,12 +2430,15 @@ impl ProgramOutputs {
             policy: sync_policy,
             journal,
         };
-        let mut audio_senders: Vec<Option<Sender<EncodedPacket>>> =
-            vec![None; sound.recorded.len()];
+        let mut audio_queues: Vec<Option<TrackQueue>> =
+            sound.recorded.iter().map(|_| None).collect();
         let mut audio_inputs = Vec::with_capacity(kept.len());
         for (order, &at) in kept.iter().enumerate() {
             let (sender, packets) = bounded(pipeline.packet_queue_capacity);
-            audio_senders[at] = Some(sender);
+            audio_queues[at] = Some(TrackQueue {
+                sender,
+                priming: sound.recorded[at].priming_samples,
+            });
             audio_inputs.push((order + 1, packets));
         }
         let guard = TimestampGuard::default();
@@ -2473,7 +2476,7 @@ impl ProgramOutputs {
         let counters = Arc::new(BranchCounters::default());
         let branch = RecordBranch::new(
             sender,
-            audio_senders,
+            audio_queues,
             pipeline.video().frame_rate,
             Arc::clone(&counters),
             self.recording_stall,
@@ -2792,7 +2795,7 @@ mod planned;
 pub use planned::PlannedStream;
 
 mod record_branch;
-use record_branch::{BranchCounters, Delivery, RecordBranch};
+use record_branch::{BranchCounters, Delivery, RecordBranch, TrackQueue};
 
 mod stream_branch;
 pub use stream_branch::StreamHealth;

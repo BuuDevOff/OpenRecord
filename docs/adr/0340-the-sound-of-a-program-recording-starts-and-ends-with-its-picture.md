@@ -39,7 +39,9 @@ Neither was counted or said.
    newest video packet, whether or not a recording is attached: a
    keyframe may be in the encoder already when a recording or a replay
    joins, and its sound past the fan-out. A recording's first keyframe
-   is followed by the kept audio that plays from it on. Video that is
+   is followed by the kept audio that plays from it on, an encoder's
+   first packet included when only its delay comes before the keyframe:
+   the file has players skip that delay (Opus, 312 samples). Video that is
    not a keyframe lets go of the audio it passes, so what is kept is only
    the lead of the audio over the video.
 2. At most **two seconds** and **512 packets** are kept per track. The

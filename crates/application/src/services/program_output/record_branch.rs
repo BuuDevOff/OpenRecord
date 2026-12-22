@@ -58,9 +58,19 @@ pub(super) struct Delivery {
     pub(super) stall_limit: Option<Duration>,
 }
 
+/// The muxer's queue of one audio track, as a branch is given it.
+pub(super) struct TrackQueue {
+    pub(super) sender: Sender<EncodedPacket>,
+    /// The encoder delay the file says for the track, in its samples:
+    /// what a player skips at its start.
+    pub(super) priming: u32,
+}
+
 /// One audio track of the recording.
 struct Sound {
     sender: Sender<EncodedPacket>,
+    /// See [`TrackQueue::priming`].
+    priming: u32,
     /// Presentation time of the last packet it sent.
     newest: Option<Timestamp>,
 }
@@ -96,18 +106,19 @@ impl RecordBranch {
     /// A branch to the muxer's queues, that starts at the next keyframe.
     pub(super) fn new(
         sender: Sender<EncodedPacket>,
-        audio: Vec<Option<Sender<EncodedPacket>>>,
+        audio: Vec<Option<TrackQueue>>,
         frame_rate: FrameRate,
         counters: Arc<BranchCounters>,
         stall_limit: Duration,
     ) -> Self {
-        let sound = |sender| Sound {
-            sender,
+        let sound = |queue: TrackQueue| Sound {
+            sender: queue.sender,
+            priming: queue.priming,
             newest: None,
         };
         Self {
             sender,
-            audio: audio.into_iter().map(|sender| sender.map(sound)).collect(),
+            audio: audio.into_iter().map(|queue| queue.map(sound)).collect(),
             frame_rate,
             video_end: None,
             ending: None,
@@ -164,9 +175,10 @@ impl RecordBranch {
     }
 
     /// Add what the muxer gets of `packet` of audio track `track` to
-    /// `deliveries`: nothing presented before the branch's first keyframe
-    /// nor of a track it leaves out, the rest on the video's timeline from
-    /// zero. While that keyframe has not come, the fan-out keeps it.
+    /// `deliveries`: nothing presented before the branch's first keyframe,
+    /// the encoder delay a player skips aside, nor of a track it leaves
+    /// out, the rest on the video's timeline from zero. While that
+    /// keyframe has not come, the fan-out keeps it.
     pub(super) fn offer_audio(
         &mut self,
         track: usize,
@@ -180,7 +192,7 @@ impl RecordBranch {
         let Some(origin) = self.origin else {
             return;
         };
-        if starts_before(packet, origin) {
+        if starts_before(packet, sound.priming, origin) {
             self.counters
                 .audio_before_start
                 .fetch_add(1, Ordering::Relaxed);
@@ -283,11 +295,13 @@ impl RecordBranch {
 }
 
 /// Whether audio `packet` is presented before `origin`, in its own time
-/// base.
-fn starts_before(packet: &EncodedPacket, origin: Timestamp) -> bool {
+/// base, by more than the `priming` samples of its track: the first packet
+/// of an encoder with a delay is stamped that much before its first sample,
+/// and the muxers place it before the first picture for players to skip.
+fn starts_before(packet: &EncodedPacket, priming: u32, origin: Timestamp) -> bool {
     origin
         .rescale(packet.pts.time_base_hz)
-        .is_ok_and(|origin| packet.pts.ticks < origin.ticks)
+        .is_ok_and(|origin| packet.pts.ticks.saturating_add(i64::from(priming)) < origin.ticks)
 }
 
 /// `packet` with `origin` taken off both timestamps.
