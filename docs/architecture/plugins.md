@@ -252,6 +252,7 @@ no.
 | `Handshake` | `welcome` named another protocol, identifier or version |
 | `Protocol` | a frame outside protocol 1, or a message out of turn (a second `welcome`, an unexpected `pong`) |
 | `Quota` | more than 200 messages in one second |
+| `Limit(Memory)` | the process went past its memory limit (Windows job object, ADR-0269); it wins over the fault seen first, such as `Exited` when a refused allocation aborted it |
 
 A fault kills the process at once, and the plugin is started again after
 1, 5, then 30 seconds. The fourth fault within 10 minutes disables it
@@ -266,7 +267,7 @@ The states map to the port's `PluginStatus`: `Installed` and
 `Disabled(User)` are `Disabled`, `Enabled` is `Starting`, `Crashed` is
 `Faulted { faults }`, `Disabled(TooManyFaults)` is `Quarantined`.
 
-## 7. Resource quotas *(built, except memory and processor time)*
+## 7. Resource quotas *(built; memory and processor on Windows)*
 
 `crates/plugins/src/quota.rs`. Every limit is checked on the host's side
 of the pipe.
@@ -279,7 +280,8 @@ of the pipe.
 | Storage | the quota granted (at most 1 GiB) | the store is refused |
 | Handshake | 5 s | *unresponsive* fault |
 | Heartbeat answer | 2 s | *unresponsive* fault |
-| Memory, processor time | the manifest's `memory_bytes` | **not enforced**: needs a job object (below) |
+| Memory | the manifest's `memory_bytes`, for the process and its children | the allocation is refused; the plugin is stopped with a *limit* fault (Windows job object, ADR-0269) |
+| Processor | half the machine (`PROCESSOR_PERCENT`) | the process is made to wait (Windows job object's hard cap) |
 
 The storage ledger counts the bytes stored during a session; the bytes
 already on disk from earlier sessions are not counted yet, since nothing
@@ -377,10 +379,10 @@ sandboxed); a future component (sandboxed).
 | Malformed or hostile frames (huge lengths, deep JSON, duplicate fields to confuse two readers) | Length checked before reading, 64 KiB cap, serde_json's depth limit of 128, strict decoding, errors without content | built; fuzzing not done (`TASK.md` 13.6) |
 | A plugin floods, hangs or stops reading | Bounded queues, message rate quota, handshake and heartbeat deadlines, kill and back-off, disabled after 4 faults in 10 minutes | built |
 | A crash takes Open Record down | No plugin code in Open Record's process; a fault reaches only the plugin | built |
-| Memory or processor exhaustion by a process | A job object with memory and process limits and kill-on-close (ADR-0064) | **not built**: needs `unsafe` in a separate crate |
-| A plugin outlives Open Record | Dropping a supervisor kills its process; a job object with kill-on-close would cover a crash of Open Record itself | partly built |
+| Memory or processor exhaustion by a process | A job object per plugin with a memory limit and a processor cap; a memory limit hit stops the plugin as a *limit* fault (ADR-0269, `crates/platform/src/plugin_launcher.rs`) | built on Windows, once the app gives the host the system's launcher; not on Linux or macOS |
+| A plugin outlives Open Record | Dropping a supervisor kills its process; the job's kill-on-close ends the plugin and its children when Open Record's process ends, crash included (ADR-0269) | built on Windows |
 | Secrets leak to a plugin through its environment | Environment cleared at start; no credential is ever passed | built |
-| Inherited handles give a plugin access to Open Record's files or pipes | Rust's standard library opens its own files and pipes non-inheritable; on Windows `Command` does not restrict inheritance to a list of handles, so a handle another library marks inheritable would reach the plugin | not verified; a handle list needs `unsafe` (the job-object crate) |
+| Inherited handles give a plugin access to Open Record's files or pipes | The system's launcher names the plugin's two pipes in an explicit handle list; nothing else is inherited, tested with a handle marked inheritable (ADR-0269) | built on Windows; the standard library's launcher, used elsewhere, hands over any handle marked inheritable |
 | A plugin escapes its storage with a crafted key | Keys refuse `/`, `\`, `..`, a leading or trailing `.` and Windows device names | key rules built; no storage is written to disk yet |
 | A plugin pollutes logs with user content or floods them | Log lines kept only in developer mode, 60 per minute, the rest counted | rate built; developer mode not built |
 | A console window or a window spoofing Open Record | `CREATE_NO_WINDOW` for the process; a process plugin can still open windows on its own | partly built |
@@ -425,7 +427,7 @@ Built and tested for packages (ADR-0233, `TASK.md` 12.4 and 12.5):
   sample or packet reaches the host: protocol 1 has no message for them.
 
 Not built: single-file packages (a zip or tar reader needs the owner's
-approval), a network registry, the shared memory rings, job objects, a
-WebAssembly runtime, the install and consent screens, a plugin crate
+approval), a network registry, the shared memory rings, job objects on
+Linux and macOS, a WebAssembly runtime, the install and consent screens, a plugin crate
 apart from the host, fuzzing of the package reader (13.6), and any
 wiring into the application.
