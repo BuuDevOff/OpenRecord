@@ -16,8 +16,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, AnyElement, Context, Div, KeyDownEvent, Role, SharedString, Stateful, Toggled,
-    Window,
+    div, prelude::*, AnyElement, Context, Div, KeyDownEvent, Role, SharedString, Stateful,
+    Subscription, Toggled, Window,
 };
 use openrecord_application::ports::preferences::HotkeyOverrides;
 
@@ -63,6 +63,11 @@ pub(in crate::views::settings) struct HotkeysPage {
     pub(in crate::views::settings) saving: bool,
     /// Whether the page redraws when the background shortcuts change.
     observing: bool,
+    /// The background shortcuts are held back for the recording.
+    holding: bool,
+    /// Stops recording when the window goes behind another, while keys are
+    /// recorded.
+    in_front: Option<Subscription>,
 }
 
 impl HotkeysPage {
@@ -386,8 +391,38 @@ impl SettingsView {
     ) {
         self.hotkeys.recording = Some(id);
         self.hotkeys.said = None;
+        self.hotkeys.holding = true;
+        BackgroundShortcuts::get(cx).update(cx, |shortcuts, cx| shortcuts.hold_back(true, cx));
         self.pending_focus = Some(self.focus.get("hotkey-capture", slot, cx));
         cx.notify();
+    }
+
+    /// Hold the background shortcuts back exactly while keys are recorded
+    /// on the page shown. Called at each draw, and as the tab is left.
+    pub(in crate::views::settings) fn sync_hotkey_capture(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.hotkeys.recording.is_none() {
+            self.hotkeys.in_front = None;
+            if std::mem::take(&mut self.hotkeys.holding) {
+                BackgroundShortcuts::get(cx)
+                    .update(cx, |shortcuts, cx| shortcuts.hold_back(false, cx));
+            }
+            return;
+        }
+        if self.hotkeys.in_front.is_none() {
+            self.hotkeys.in_front = window.map(|window| {
+                cx.observe_window_activation(window, |view, window, cx| {
+                    if !window.is_window_active() {
+                        // The shortcuts work in the background again.
+                        view.hotkeys.recording = None;
+                        cx.notify();
+                    }
+                })
+            });
+        }
     }
 
     /// Stop recording, changing nothing, and give the focus back to

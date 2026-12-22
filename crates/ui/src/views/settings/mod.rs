@@ -256,6 +256,7 @@ impl SettingsView {
         self.hotkeys.leave();
         self.delay.leave();
         self.accounts.leave();
+        self.sync_hotkey_capture(None, cx);
         self.search.forget();
         // The device poll starts again when the page is next drawn.
         self.audio_devices.stop();
@@ -271,6 +272,7 @@ impl Render for SettingsView {
         }
         #[cfg(debug_assertions)]
         debug_start::finish(self, window, cx);
+        self.sync_hotkey_capture(Some(&mut *window), cx);
         self.visible_focus = window
             .last_input_was_keyboard()
             .then(|| window.focused(cx))

@@ -253,6 +253,9 @@ pub struct BackgroundShortcuts {
     saving: bool,
     /// Why the last switch could not be saved.
     save_error: Option<String>,
+    /// The Hotkeys page is recording keys: nothing is registered, so that
+    /// the keys pressed reach the window.
+    held_back: bool,
 }
 
 /// The registration alive, if any, and the change that asked for it.
@@ -315,6 +318,7 @@ impl BackgroundShortcuts {
                 generation: 0,
                 saving: false,
                 save_error: None,
+                held_back: false,
             };
             shortcuts.on = table(cx)
                 .rows()
@@ -397,9 +401,30 @@ impl BackgroundShortcuts {
         .detach();
     }
 
+    /// While `hold` is true, give every key back to the window: the system
+    /// hands a registered chord to its registration alone, so the Hotkeys
+    /// page would never see it, and its shortcut would run instead. The
+    /// shortcuts are registered again once `hold` is false.
+    pub fn hold_back(&mut self, hold: bool, cx: &mut Context<'_, Self>) {
+        if self.held_back == hold {
+            return;
+        }
+        self.held_back = hold;
+        if !hold {
+            self.refresh(cx);
+        } else if !self.asked.is_empty() {
+            // The rows keep what they say meanwhile.
+            self.asked.clear();
+            self.register(cx);
+        }
+    }
+
     /// Register the shortcuts switched on, on their keys now, unless the
-    /// system already holds exactly those.
+    /// system already holds exactly those or they are held back.
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
+        if self.held_back {
+            return;
+        }
         let keys = table(cx);
         let mut standing = HashMap::new();
         let mut asked = Vec::new();
@@ -426,11 +451,18 @@ impl BackgroundShortcuts {
             standing.insert(*id, Standing::Waiting);
         }
         self.standing = standing;
+        self.asked = asked;
+        cx.notify();
+        self.register(cx);
+    }
+
+    /// Replace what the system holds by what is asked now, on the
+    /// background executor.
+    fn register(&mut self, cx: &mut Context<'_, Self>) {
         self.generation += 1;
         let generation = self.generation;
-        self.asked.clone_from(&asked);
-        cx.notify();
-        let bindings: Vec<HotkeyBinding> = asked
+        let bindings: Vec<HotkeyBinding> = self
+            .asked
             .iter()
             .enumerate()
             .filter_map(|(index, (id, chord))| {
@@ -484,10 +516,9 @@ impl BackgroundShortcuts {
             };
             self.standing.insert(id, standing);
         }
-        let any_active = self
-            .standing
-            .values()
-            .any(|standing| *standing == Standing::Active);
+        let any_active = states
+            .iter()
+            .any(|(_, state)| matches!(state, HotkeyState::Active { .. }));
         if any_active {
             // Reads the presses until a newer change replaces the
             // registration.

@@ -492,3 +492,48 @@ fn settings_search_opens_the_first_row_with_a_background_switch() {
         super::FIRST_BACKGROUND_ROW
     );
 }
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn recording_keys_holds_the_background_shortcuts_back_until_it_ends() {
+    let hotkeys = Arc::new(InMemoryGlobalHotkeys::default());
+    let (view, mut cx) = page_with_hotkeys(Arc::new(InMemoryPreferencesStore::default()), &hotkeys);
+    let record = slot(&mut cx, RECORD);
+    let chat = slot(&mut cx, CHAT);
+    press(&view, &mut cx, "hotkey-background", record);
+    assert!(hotkeys.is_registered());
+
+    // The keys of Record reach the field, which names their action.
+    press(&view, &mut cx, "hotkey-change", chat);
+    assert!(!hotkeys.is_registered(), "the keys go to the window");
+    keys(&mut cx, "ctrl-shift-r");
+    assert!(
+        matches!(said(&view, &cx), Some(Said::Refused(_))),
+        "{:?}",
+        said(&view, &cx)
+    );
+    keys(&mut cx, "escape");
+    keys(&mut cx, "a");
+    assert_eq!(recording(&view, &cx), None);
+    assert!(hotkeys.is_registered(), "registered again after Escape");
+    assert_eq!(background_standing(&mut cx, RECORD), Some(Standing::Active));
+
+    // Leaving the tab ends a recording too, with no later draw.
+    press(&view, &mut cx, "hotkey-change", chat);
+    assert!(!hotkeys.is_registered());
+    view.update(&mut cx, SettingsView::leave);
+    cx.run_until_parked();
+    assert!(hotkeys.is_registered(), "registered again after the tab");
+
+    // So does the window going behind another.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    press(&view, &mut cx, "hotkey-change", chat);
+    assert!(!hotkeys.is_registered());
+    cx.deactivate_window();
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+    cx.run_until_parked();
+    assert_eq!(recording(&view, &cx), None);
+    assert!(hotkeys.is_registered(), "registered again behind");
+}
