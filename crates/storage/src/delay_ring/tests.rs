@@ -3,6 +3,7 @@
 //! activation and a disk that fills up. The medium itself is tested in
 //! `ring`, through the packet store in `store`.
 
+mod faults;
 mod ring;
 mod store;
 
