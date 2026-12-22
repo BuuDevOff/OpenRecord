@@ -49,7 +49,9 @@
 //! **Cost.** With the manual driver, `run_block` (the mixer thread's
 //! work) is timed alone and with `pump_taps` (the tap thread's); a
 //! counting allocator checks that `run_block` allocates nothing and
-//! reads the live Rust heap after warm-up. With the threaded engine, the
+//! reads the Rust heap the engine, its taps and its simulated devices
+//! hold after warm-up (the benchmark's own records are allocated before
+//! the baseline). With the threaded engine, the
 //! process's CPU time over the measured window, as a share of one core,
 //! and its private bytes (Windows; "n/a" elsewhere). The feeder thread is
 //! part of that process; its own share is measured alone first.
@@ -534,7 +536,18 @@ struct ManualRun {
 
 #[allow(clippy::too_many_lines)]
 fn manual_run(tracks: u64, blocks: usize) -> ManualRun {
+    // The benchmark's own records come first, so the heap read after
+    // warm-up, less this baseline, is the engine's with its simulated
+    // devices and taps. One vector per tap, each with room for every
+    // click (one per 25.37 blocks): `vec![v; n]` would clone `v` without
+    // its capacity, and the growth would show as heap growth.
+    let mut seen: Vec<Vec<Seen>> = (0..taps(tracks).len())
+        .map(|_| Vec::with_capacity((WARM_UP + blocks) / 20))
+        .collect();
+    let mut mix_us = Vec::with_capacity(blocks);
+    let mut total_us = Vec::with_capacity(blocks);
     let specs = specs();
+    let baseline = LIVE_BYTES.load(Ordering::Relaxed);
     let mut h = Harness::new(&engine_config(), &specs);
     h.apply(&sources(), &graph(tracks));
     let chain = set_chains(&h.engine, tracks);
@@ -543,20 +556,12 @@ fn manual_run(tracks: u64, blocks: usize) -> ManualRun {
         .into_iter()
         .map(|(path, id, tap)| (path, id, h.engine.open_tap(tap, tap_config).unwrap()))
         .collect();
-    // One vector per tap, each with room for every click (one per 25.37
-    // blocks): `vec![v; n]` would clone `v` without its capacity, and the
-    // growth would show as heap growth.
-    let mut seen: Vec<Vec<Seen>> = (0..streams.len())
-        .map(|_| Vec::with_capacity((WARM_UP + blocks) / 20))
-        .collect();
-    let mut mix_us = Vec::with_capacity(blocks);
-    let mut total_us = Vec::with_capacity(blocks);
     let mut heap_after_warm_up = 0;
     for iteration in 0..WARM_UP + blocks {
         let timed = iteration >= WARM_UP;
         if iteration == WARM_UP {
             TIMED_ALLOCATIONS.store(0, Ordering::Relaxed);
-            heap_after_warm_up = LIVE_BYTES.load(Ordering::Relaxed);
+            heap_after_warm_up = LIVE_BYTES.load(Ordering::Relaxed) - baseline;
         }
         let mut mix = 0.0;
         let mut total = 0.0;
@@ -587,7 +592,7 @@ fn manual_run(tracks: u64, blocks: usize) -> ManualRun {
             total_us.push(total);
         }
     }
-    let heap_at_end = LIVE_BYTES.load(Ordering::Relaxed);
+    let heap_at_end = LIVE_BYTES.load(Ordering::Relaxed) - baseline;
     let metrics = h.engine.metrics();
     for source in &metrics.sources {
         assert!(source.sync.corrected, "{source:?}");
@@ -958,7 +963,7 @@ fn latency_per_path_cpu_and_memory_per_track_count() {
         cost,
         "\n| tracks | taps | `run_block` median µs | `run_block` p95 µs | with `pump_taps` median µs | \
          mean, % of real time | allocations in `run_block` | preallocated bytes | graph bytes | \
-         live heap after warm-up | heap growth | threaded: process CPU, % of one core | \
+         engine heap after warm-up | heap growth | threaded: process CPU, % of one core | \
          threaded: net of the feeder | threaded: private bytes | late blocks | tap overflows |"
     )
     .unwrap();
