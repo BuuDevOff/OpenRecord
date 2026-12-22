@@ -162,6 +162,7 @@ supersede an earlier one; we never edit history.
 | [0213](0213-delayed-output-timeline-in-whole-frames.md) | The delayed output timeline in whole frames, and audio at splices | proposed |
 | [0214](0214-chat-providers-moderation-sanitizing-and-rate-limits.md) | Chat providers, moderation, sanitizing and rate limits | proposed |
 | [0215](0215-plugin-host-interface-over-stdio.md) | The plugin host interface, a versioned protocol on standard input and output | proposed |
+| [0219](0219-graceful-shutdown-crash-logs-safe-mode-and-telemetry-consent.md) | Graceful shutdown, redacted crash logs, safe mode and the telemetry consent | proposed |
 | [0216](0216-upgrade-fixtures-soak-tests-and-the-hardware-test-plan.md) | Upgrade fixtures, soak and leak tests, and the hardware test plan | proposed |
 
 ## Writing a new ADR
