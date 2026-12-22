@@ -193,6 +193,7 @@ supersede an earlier one; we never edit history.
 | [0260](0260-fades-and-wipes-on-the-program-canvas.md) | Fades and wipes on the program canvas, for Record and Go Live | proposed |
 | [0261](0261-free-space-watch-of-the-outputs-beside-a-recording.md) | A free-space watch for each output written beside a recording | proposed |
 | [0262](0262-record-placed-by-the-sharing-check-and-told-while-live.md) | Record placed by the sharing check, and told which while live | proposed |
+| [0263](0263-saved-encoder-settings-reach-record-and-go-live.md) | Saved encoder settings reach Record and Go Live | proposed |
 | [0267](0267-stats-panel-fed-in-the-app.md) | The Stats panel fed by the app's own producers | proposed |
 
 ## Writing a new ADR
