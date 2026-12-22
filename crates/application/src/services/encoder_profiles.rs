@@ -22,10 +22,22 @@
 //!   not lower the others' quality.
 //! - A [`Delivery::Reliable`] output (a recording) gets every packet from
 //!   its first keyframe on; while its queue is full the encode waits for
-//!   it, as a recording's muxer always held its encoder.
+//!   it, as a recording's muxer always held its encoder. With a stall
+//!   limit ([`PacketFanOut::with_stall_limit`], ADR-0246) it waits at
+//!   most that long while another output shares the encode: past it the
+//!   reliable output is cut off, its queue ends after the packets it
+//!   holds, it reads [`OutputEnd::Stalled`], and the others go on. A
+//!   reliable output alone waits as long as it takes.
 //! - An output that joins a running encode starts at a keyframe, which
 //!   the hub asks the encoder for at once; the packets before it are
 //!   counted as skipped.
+//!
+//! Every output learns how it ended ([`OutputTap::end`]): the encode's
+//! pictures ended and the encoder's last packets were flushed to it, the
+//! encoder failed (which ends every output of that encode and no other),
+//! or it was cut off. An output that leaves drops its receiver: a send
+//! waiting on its queue returns at once, so leaving never holds the
+//! others.
 //!
 //! Audio packets carry no video codec and are independent, so an output
 //! takes any of them; the fan-out works for an audio encode as well.
@@ -36,9 +48,10 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use bytes::Bytes;
-use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
+use crossbeam_channel::{bounded, Receiver, SendTimeoutError, Sender, TrySendError};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp};
 use tracing::{debug, warn};
 
@@ -49,7 +62,9 @@ use crate::ports::encoding::{
     RateControlMode, VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
 pub use crate::services::audio_encode_hub::Delivery;
-use crate::services::encode_loop::{spawn_encode_loop, EncodeLoopReport, EncodeSession};
+use crate::services::encode_loop::{
+    spawn_encode_loop, EncodeLoopExit, EncodeLoopReport, EncodeSession,
+};
 
 #[cfg(test)]
 mod tests;
@@ -171,6 +186,20 @@ pub struct OutputStats {
     pub skipped: u64,
 }
 
+/// How an output's queue ended.
+#[derive(Debug, Clone)]
+pub enum OutputEnd {
+    /// The encode's pictures ended: the encoder was flushed and the
+    /// output got every packet up to its last.
+    Finished,
+    /// A reliable output took no packet for the stall limit while
+    /// another output shared the encode, and was cut off so that the
+    /// others go on. Its queue ended after the packets it held.
+    Stalled,
+    /// The encoder failed; every output of this encode ended with it.
+    Encoder(EncoderError),
+}
+
 #[derive(Debug, Default)]
 struct OutputCounters {
     delivered: AtomicU64,
@@ -178,6 +207,8 @@ struct OutputCounters {
     skipped: AtomicU64,
     /// Its next video packet must be a keyframe.
     awaiting_keyframe: AtomicBool,
+    /// How its queue ended, once it has.
+    end: Mutex<Option<OutputEnd>>,
 }
 
 impl OutputCounters {
@@ -187,6 +218,11 @@ impl OutputCounters {
             dropped: self.dropped.load(Ordering::Relaxed),
             skipped: self.skipped.load(Ordering::Relaxed),
         }
+    }
+
+    /// Say how the queue ended, unless it already did.
+    fn ended(&self, end: OutputEnd) {
+        lock(&self.end).get_or_insert(end);
     }
 }
 
@@ -220,6 +256,8 @@ pub struct PacketFanOut {
     closed: AtomicBool,
     packets: AtomicU64,
     keyframe_wanted: Arc<AtomicBool>,
+    /// How long a reliable output may hold the others back.
+    stall_limit: Option<Duration>,
 }
 
 impl std::fmt::Debug for PacketFanOut {
@@ -249,7 +287,18 @@ impl PacketFanOut {
             closed: AtomicBool::new(false),
             packets: AtomicU64::new(0),
             keyframe_wanted: Arc::new(AtomicBool::new(false)),
+            stall_limit: None,
         }
+    }
+
+    /// This fan-out with a stall limit: a reliable output whose queue
+    /// stays full for `limit` while another output is attached is cut off
+    /// ([`OutputEnd::Stalled`]). Without one, a reliable output holds the
+    /// others for as long as it takes.
+    #[must_use]
+    pub fn with_stall_limit(mut self, limit: Duration) -> Self {
+        self.stall_limit = Some(limit);
+        self
     }
 
     /// The flag set when an output joined after packets had gone out and
@@ -289,9 +338,11 @@ impl PacketFanOut {
     }
 
     /// Hand `packet` to every output: a lossy one drops it when its queue
-    /// is full, a reliable one waits for room. Outputs whose receiver has
-    /// gone are removed. Returns how many outputs remain; when none does,
-    /// the fan-out closes and takes no more outputs.
+    /// is full, a reliable one waits for room, up to the stall limit when
+    /// there is one and another output is attached. Outputs whose receiver
+    /// has gone, and reliable outputs past the stall limit, are removed.
+    /// Returns how many outputs remain; when none does, the fan-out closes
+    /// and takes no more outputs.
     pub fn offer(&self, packet: &EncodedPacket) -> usize {
         self.packets.fetch_add(1, Ordering::AcqRel);
         let mut targets = lock(&self.scratch);
@@ -304,8 +355,9 @@ impl PacketFanOut {
             gone: false,
         }));
         let mut gone = false;
+        let stall_limit = self.stall_limit.filter(|_| targets.len() > 1);
         for target in targets.iter_mut() {
-            target.gone = !deliver(target, packet);
+            target.gone = !deliver(target, packet, stall_limit);
             gone |= target.gone;
         }
         let mut outputs = lock(&self.outputs);
@@ -333,6 +385,17 @@ impl PacketFanOut {
         outputs.clear();
     }
 
+    /// [`Self::close`], telling every output still attached how it
+    /// ended before its queue ends.
+    fn close_with(&self, end: &OutputEnd) {
+        let mut outputs = lock(&self.outputs);
+        self.closed.store(true, Ordering::Release);
+        for output in outputs.iter() {
+            output.counters.ended(end.clone());
+        }
+        outputs.clear();
+    }
+
     /// Outputs attached now.
     #[must_use]
     pub fn outputs(&self) -> usize {
@@ -352,9 +415,10 @@ impl PacketFanOut {
     }
 }
 
-/// Put `packet` in `target`'s queue as its delivery says; false when the
-/// output's receiver has gone.
-fn deliver(target: &Target, packet: &EncodedPacket) -> bool {
+/// Put `packet` in `target`'s queue as its delivery says, a reliable
+/// output waiting at most `stall_limit` when one is given; false when the
+/// output's receiver has gone or it was cut off.
+fn deliver(target: &Target, packet: &EncodedPacket, stall_limit: Option<Duration>) -> bool {
     let counters = &target.counters;
     let video = packet.video_codec.is_some();
     if video && !packet.is_keyframe && counters.awaiting_keyframe.load(Ordering::Relaxed) {
@@ -362,7 +426,18 @@ fn deliver(target: &Target, packet: &EncodedPacket) -> bool {
         return true;
     }
     let sent = match target.delivery {
-        Delivery::Reliable => target.sender.send(packet.clone()).is_ok(),
+        Delivery::Reliable => match stall_limit {
+            None => target.sender.send(packet.clone()).is_ok(),
+            Some(limit) => match target.sender.send_timeout(packet.clone(), limit) {
+                Ok(()) => true,
+                Err(SendTimeoutError::Timeout(_)) => {
+                    warn!("a reliable output stalled; cut off so the others go on");
+                    counters.ended(OutputEnd::Stalled);
+                    return false;
+                }
+                Err(SendTimeoutError::Disconnected(_)) => false,
+            },
+        },
         Delivery::Lossy => match target.sender.try_send(packet.clone()) {
             Ok(()) => true,
             Err(TrySendError::Full(_)) => {
@@ -396,6 +471,13 @@ impl OutputTap {
     #[must_use]
     pub fn stats(&self) -> OutputStats {
         self.counters.stats()
+    }
+
+    /// How its queue ended; `None` while it runs, and for an output that
+    /// left on its own.
+    #[must_use]
+    pub fn end(&self) -> Option<OutputEnd> {
+        lock(&self.counters.end).clone()
     }
 }
 
@@ -485,6 +567,12 @@ impl VideoOutputHandle {
         self.tap.stats()
     }
 
+    /// How this output's queue ended; see [`OutputTap::end`].
+    #[must_use]
+    pub fn end(&self) -> Option<OutputEnd> {
+        self.tap.end()
+    }
+
     /// The profile of the encode this output reads.
     #[must_use]
     pub fn profile(&self) -> &VideoProfile {
@@ -521,6 +609,8 @@ impl VideoOutputHandle {
 pub struct VideoEncodeHub {
     encoding: Arc<dyn EncodingPort>,
     encodes: Mutex<HashMap<VideoProfile, Weak<SharedEncode>>>,
+    /// The stall limit of every encode it starts.
+    stall_limit: Option<Duration>,
 }
 
 impl std::fmt::Debug for VideoEncodeHub {
@@ -538,7 +628,16 @@ impl VideoEncodeHub {
         Self {
             encoding,
             encodes: Mutex::new(HashMap::new()),
+            stall_limit: None,
         }
+    }
+
+    /// This hub with a stall limit on every encode it starts; see
+    /// [`PacketFanOut::with_stall_limit`].
+    #[must_use]
+    pub fn with_stall_limit(mut self, limit: Duration) -> Self {
+        self.stall_limit = Some(limit);
+        self
     }
 
     /// Encoders running now.
@@ -599,10 +698,14 @@ impl VideoEncodeHub {
             .open_video_encoder(&profile.backend, profile.config())
             .await?;
         let frames = open_input()?;
+        let fan = match self.stall_limit {
+            Some(limit) => PacketFanOut::new().with_stall_limit(limit),
+            None => PacketFanOut::new(),
+        };
         let encode = Arc::new(SharedEncode {
             profile: profile.clone(),
             codec_config: encoder.codec_config(),
-            fan: PacketFanOut::new(),
+            fan,
             keyframe_requests: Arc::new(AtomicU64::new(0)),
             report: Mutex::new(None),
         });
@@ -644,7 +747,8 @@ impl VideoEncodeHub {
 }
 
 /// Offer every packet of the encode to its outputs until the pictures end
-/// or no output is left, then stop the encoder and close every queue.
+/// or no output is left, then stop the encoder and close every queue,
+/// telling each output still attached how the encode ended.
 fn run_fan_out(
     encode: &SharedEncode,
     packets: Receiver<EncodedPacket>,
@@ -662,11 +766,25 @@ fn run_fan_out(
     canceller.cancel();
     // The encode loop may be waiting for room in this queue.
     drop(packets);
-    if let Ok(report) = encode_thread.join() {
+    let end = if let Ok(report) = encode_thread.join() {
         debug!(abandoned, ?report, "shared video encoder stopped");
+        let end = match &report.exit {
+            EncodeLoopExit::InputClosed => Some(OutputEnd::Finished),
+            EncodeLoopExit::Failed(error) => Some(OutputEnd::Encoder(error.clone())),
+            // Nobody reads any more.
+            EncodeLoopExit::OutputClosed | EncodeLoopExit::Cancelled => None,
+        };
         *lock(&encode.report) = Some(report);
+        end
     } else {
         warn!("shared video encode thread panicked");
+        Some(OutputEnd::Encoder(EncoderError::BackendError {
+            backend: encode.profile.backend.clone(),
+            message: "the encode thread panicked".into(),
+        }))
+    };
+    match end {
+        Some(end) => encode.fan.close_with(&end),
+        None => encode.fan.close(),
     }
-    encode.fan.close();
 }

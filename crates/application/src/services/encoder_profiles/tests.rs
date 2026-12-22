@@ -18,17 +18,24 @@ use crate::ports::encoding::{
 const GOP: i64 = 10;
 
 /// One packet per frame, each payload its own allocation; a keyframe every
-/// [`GOP`] frames and on request.
+/// [`GOP`] frames and on request. It keeps its last `hold` packets until
+/// the flush, as an encoder with lookahead does, and fails on the frame
+/// after `fail_after` when that is set.
 #[derive(Debug)]
 struct FakeEncoder {
     config: VideoEncoderConfig,
     pending: Vec<EncodedPacket>,
     frames: i64,
     requested: bool,
+    hold: usize,
+    fail_after: Option<i64>,
 }
 
 impl VideoEncoder for FakeEncoder {
     fn feed(&mut self, frame: &VideoFrame) -> Result<(), EncoderError> {
+        if self.fail_after.is_some_and(|after| self.frames >= after) {
+            return Err(EncoderError::DeviceLost);
+        }
         let keyframe = self.frames % GOP == 0 || self.requested;
         self.requested = false;
         self.frames += 1;
@@ -44,12 +51,14 @@ impl VideoEncoder for FakeEncoder {
     }
 
     fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
-        out.append(&mut self.pending);
+        let ready = self.pending.len().saturating_sub(self.hold);
+        out.extend(self.pending.drain(..ready));
         Ok(())
     }
 
     fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
-        self.drain(out)
+        out.append(&mut self.pending);
+        Ok(())
     }
 
     fn request_keyframe(&mut self) {
@@ -70,6 +79,10 @@ impl VideoEncoder for FakeEncoder {
 struct FakePort {
     opened: AtomicUsize,
     rates: Mutex<Vec<RateControlMode>>,
+    /// Packets each encoder keeps until its flush.
+    hold: usize,
+    /// An encoder of this rate fails after this many frames.
+    failing: Option<(RateControlMode, i64)>,
 }
 
 #[async_trait]
@@ -85,11 +98,17 @@ impl EncodingPort for FakePort {
     ) -> Result<Box<dyn VideoEncoder + Send>, EncoderError> {
         self.opened.fetch_add(1, Ordering::SeqCst);
         self.rates.lock().unwrap().push(config.rate_control);
+        let fail_after = self
+            .failing
+            .filter(|(rate, _)| *rate == config.rate_control)
+            .map(|(_, after)| after);
         Ok(Box::new(FakeEncoder {
             config,
             pending: Vec::new(),
             frames: 0,
             requested: false,
+            hold: self.hold,
+            fail_after,
         }))
     }
 
@@ -519,4 +538,173 @@ fn a_closed_fan_out_takes_no_more_outputs() {
     assert_eq!(fan.offer(&video(0, true)), 0);
     assert!(fan.is_closed());
     assert!(fan.join(Delivery::Lossy, 4).is_none());
+}
+
+/// A short stall limit: a cut-off never depends on it being met in time,
+/// only on the stalled output never reading.
+const STALL: Duration = Duration::from_millis(50);
+
+#[test]
+fn a_stalled_reliable_output_is_cut_off_and_the_others_go_on() {
+    let fan = PacketFanOut::new().with_stall_limit(STALL);
+    let (recording, recording_tap) = fan.join(Delivery::Reliable, 1).unwrap();
+    let (stream, stream_tap) = fan.join(Delivery::Lossy, 64).unwrap();
+    // The recording's queue holds one packet and nobody reads it: the
+    // second offer waits the stall limit, then cuts it off.
+    assert_eq!(fan.offer(&video(0, true)), 2);
+    assert_eq!(fan.offer(&video(1, false)), 1);
+    for index in 2..20 {
+        assert_eq!(fan.offer(&video(index, false)), 1);
+    }
+    assert!(matches!(recording_tap.end(), Some(OutputEnd::Stalled)));
+    assert_eq!(stream_tap.end().map(|_| ()), None, "the stream runs on");
+    assert_eq!(indexes(&collect(&recording)), [0], "its queue ended");
+    let streamed: Vec<_> = stream.try_iter().collect();
+    assert_eq!(indexes(&streamed), (0..20).collect::<Vec<_>>());
+    assert_eq!(stream_tap.stats().dropped, 0);
+}
+
+#[test]
+fn a_reliable_output_alone_waits_past_the_stall_limit() {
+    let fan = Arc::new(PacketFanOut::new().with_stall_limit(STALL));
+    let (recording, tap) = fan.join(Delivery::Reliable, 1).unwrap();
+    assert_eq!(fan.offer(&video(0, true)), 1);
+    let offering = Arc::clone(&fan);
+    let second = std::thread::spawn(move || offering.offer(&video(1, false)));
+    std::thread::sleep(STALL * 4);
+    assert!(!second.is_finished(), "nobody else waits: it holds on");
+    assert_eq!(recording.recv().unwrap().pts.ticks, 0);
+    assert_eq!(second.join().unwrap(), 1);
+    assert_eq!(recording.recv().unwrap().pts.ticks, 1);
+    assert_eq!(tap.end().map(|_| ()), None);
+}
+
+#[test]
+fn an_output_that_leaves_frees_an_offer_waiting_on_it() {
+    let fan = Arc::new(PacketFanOut::new());
+    let (recording, recording_tap) = fan.join(Delivery::Reliable, 1).unwrap();
+    let (stream, _) = fan.join(Delivery::Lossy, 64).unwrap();
+    assert_eq!(fan.offer(&video(0, true)), 2);
+    let offering = Arc::clone(&fan);
+    // Without a stall limit this offer waits for the recording's room.
+    let second = std::thread::spawn(move || offering.offer(&video(1, false)));
+    drop(recording);
+    assert_eq!(second.join().unwrap(), 1, "only the stream is left");
+    assert_eq!(recording_tap.end().map(|_| ()), None, "it left on its own");
+    assert_eq!(fan.offer(&video(2, false)), 1);
+    let streamed: Vec<_> = stream.try_iter().collect();
+    assert_eq!(indexes(&streamed), [0, 1, 2]);
+}
+
+#[test]
+fn the_encoders_last_packets_reach_every_output_when_the_pictures_end() {
+    let port = Arc::new(FakePort {
+        hold: 3,
+        ..FakePort::default()
+    });
+    let hub =
+        VideoEncodeHub::new(Arc::clone(&port) as Arc<dyn EncodingPort>).with_stall_limit(STALL);
+    let (input, frames) = bounded(64);
+    let recording = block_on(hub.subscribe(
+        profile("program", STREAM),
+        Delivery::Reliable,
+        64,
+        || Ok(frames),
+    ))
+    .unwrap();
+    let stream = block_on(
+        hub.subscribe(profile("program", STREAM), Delivery::Lossy, 64, || {
+            panic!("a running encode is joined")
+        }),
+    )
+    .unwrap();
+    feed(&input, 0..30);
+    // The pictures end: the encoder gives the three it held back.
+    drop(input);
+    let recorded = collect(&recording.packets);
+    let streamed = collect(&stream.packets);
+    assert_eq!(indexes(&recorded), (0..30).collect::<Vec<_>>());
+    assert_eq!(indexes(&streamed), indexes(&recorded));
+    assert!(matches!(recording.handle.end(), Some(OutputEnd::Finished)));
+    assert!(matches!(stream.handle.end(), Some(OutputEnd::Finished)));
+    let report = recording.handle.encode_report().expect("the encode ended");
+    assert!(matches!(report.exit, EncodeLoopExit::InputClosed));
+}
+
+#[test]
+fn an_encoder_failure_ends_its_own_outputs_and_no_other_encode() {
+    let port = Arc::new(FakePort {
+        failing: Some((RECORDING, 10)),
+        ..FakePort::default()
+    });
+    let hub = VideoEncodeHub::new(Arc::clone(&port) as Arc<dyn EncodingPort>);
+    let (record_input, record_frames) = bounded(64);
+    let (stream_input, stream_frames) = bounded(64);
+    let recording = block_on(hub.subscribe(
+        profile("program", RECORDING),
+        Delivery::Reliable,
+        64,
+        || Ok(record_frames),
+    ))
+    .unwrap();
+    let stream = block_on(
+        hub.subscribe(profile("program", STREAM), Delivery::Lossy, 64, || {
+            Ok(stream_frames)
+        }),
+    )
+    .unwrap();
+    feed(&record_input, 0..30);
+    feed(&stream_input, 0..15);
+    // The recording's encoder fails at its eleventh frame: its output
+    // ends with what came before and says why.
+    assert_eq!(
+        indexes(&collect(&recording.packets)),
+        (0..10).collect::<Vec<_>>()
+    );
+    assert!(matches!(
+        recording.handle.end(),
+        Some(OutputEnd::Encoder(EncoderError::DeviceLost))
+    ));
+    // The stream's encoder never noticed.
+    assert_eq!(stream.handle.end().map(|_| ()), None);
+    assert_eq!(hub.active_encoders(), 1);
+    feed(&stream_input, 15..30);
+    drop(stream_input);
+    assert_eq!(
+        indexes(&collect(&stream.packets)),
+        (0..30).collect::<Vec<_>>()
+    );
+    assert!(matches!(stream.handle.end(), Some(OutputEnd::Finished)));
+    drop(record_input);
+}
+
+#[test]
+fn a_hub_cuts_off_a_stalled_recording_and_the_stream_keeps_every_packet() {
+    let port = Arc::new(FakePort::default());
+    let hub =
+        VideoEncodeHub::new(Arc::clone(&port) as Arc<dyn EncodingPort>).with_stall_limit(STALL);
+    let (input, frames) = bounded(64);
+    let stream = block_on(
+        hub.subscribe(profile("program", STREAM), Delivery::Lossy, 64, || {
+            Ok(frames)
+        }),
+    )
+    .unwrap();
+    // The recording shares the stream's encode, as Record does while
+    // live (ADR-0090), and its disk takes two packets, then nothing.
+    let recording = block_on(hub.subscribe(
+        profile("program", STREAM),
+        Delivery::Reliable,
+        2,
+        || panic!("a running encode is joined"),
+    ))
+    .unwrap();
+    feed(&input, 0..30);
+    drop(input);
+    let streamed = collect(&stream.packets);
+    assert_eq!(indexes(&streamed), (0..30).collect::<Vec<_>>());
+    assert_eq!(stream.handle.stats().dropped, 0);
+    assert!(matches!(stream.handle.end(), Some(OutputEnd::Finished)));
+    assert!(matches!(recording.handle.end(), Some(OutputEnd::Stalled)));
+    assert_eq!(indexes(&collect(&recording.packets)), [0, 1]);
 }
