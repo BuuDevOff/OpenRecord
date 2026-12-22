@@ -46,6 +46,9 @@ use crate::services::scene::SceneService;
 mod frozen;
 #[cfg(test)]
 mod frozen_tests;
+pub mod saved;
+#[cfg(test)]
+mod saved_tests;
 pub mod shared_capture;
 pub mod stingers;
 mod track;
