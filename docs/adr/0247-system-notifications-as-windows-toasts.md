@@ -10,7 +10,9 @@
   installer); ADR-0118 (localization).
 - **Code:** `crates/application/src/ports/notifications.rs`
   (`NoticeTopic::Replay`), `crates/application/src/ports/preferences.rs`
-  (`system_notifications`), `crates/platform/src/toast.rs` with
+  (`system_notifications`), `crates/application/src/services/recorder_space.rs`
+  (`with_space_stop_hook`), `crates/storage/src/preferences.rs`
+  (format 22), `crates/platform/src/toast.rs` with
   `toast/winrt.rs` and `toast/win32.rs`, `crates/ui/src/native/system_notices.rs`,
   `crates/ui/src/native/notifications.rs`,
   `crates/ui/src/views/settings/info_pages.rs`,
@@ -34,9 +36,11 @@ An unpackaged Win32 program shows toasts through WinRT's
 `ToastNotificationManager.CreateToastNotifierWithId(id)`. Windows shows
 them only for an app user model id it knows: one carried by a Start
 menu shortcut (`System.AppUserModel.ID`), or registered under the key
-above. For any other id, reading `ToastNotifier.Setting` fails
-(Microsoft documents it as failing for an app that is not registered;
-not run here).
+above. For any other id, reading the notifier's `Setting` fails: on
+the development machine of this work, where no shortcut carries the
+id, `SystemToasts::open` answers `NotRegistered`
+(`toast::tests::opening_asks_windows_and_answers_in_time`, which shows
+and writes nothing).
 
 ## Decision
 
@@ -47,7 +51,14 @@ them. `NoticeTopic` gains `Replay` (tag `replay`), so that a saved
 replay replaces an earlier replay's notice and not a recording's.
 `PreferencesStore` gains `system_notifications` (on by default, and for
 a store that does not keep it) and `save_system_notifications`; the
-in-memory store keeps it.
+in-memory store keeps it, and the JSON store keeps it as
+`system_notifications` in preferences format 22 (version 21 reads it as
+on).
+
+`SpaceWatchedRecorder::with_space_stop_hook` calls a hook, on the
+watch's thread, each time the disk space watch stops a recording and
+kept its file (never for the user's stop), so that the composition root
+can post the low-space stop.
 
 ### 2. A Windows adapter of its own, in `openrecord-platform`
 
@@ -160,18 +171,22 @@ section says that this copy shows notifications in the window only.
 
 ## Consequences
 
-- The composition root (`apps/desktop/src/main.rs`, app-wiring lane)
-  must, off the UI thread at startup:
-  `let system_notifier = openrecord_platform::SystemToasts::open().ok().map(|t| Arc::new(t) as Arc<dyn SystemNotifier>);`
-  and set `UiServices::system_notifier` to it; call
-  `adopt_app_user_model_id()` before the first window together with
-  the installer line above; post
-  `BackgroundEvent::RemuxFinished` to the inbox when the automatic
-  remux ends, and `BackgroundEvent::LowSpaceStop` when the disk space
-  guard stops a recording. Until then no event reaches the system, and
-  the automatic remux and the low-space stop are not posted at all.
-- The preferences file keeps the switch (`system_notifications`); see
-  the storage format note in `crates/storage/src/preferences.rs`.
+- The composition root (`apps/desktop`, app-wiring lane) must:
+  - make the inbox and the notifier before `openrecord_ui::run`:
+    `let inbox = Arc::new(openrecord_ui::NotificationInbox::default());`,
+    `services.notifications = Some(Arc::clone(&inbox));` and
+    `services.system_notifier = openrecord_platform::SystemToasts::open().ok().map(|toasts| Arc::new(toasts) as _);`
+    (`UiServices::notifications` is not set today either, so nothing
+    posted from other threads reaches the window yet);
+  - call `openrecord_platform::toast::adopt_app_user_model_id();` before
+    the first window, in the same release as the installer line above;
+  - in `recording/auto_remux.rs`, on `Ok(Some(remuxed))`, call
+    `inbox.post_event(openrecord_ui::BackgroundEvent::RemuxFinished)`;
+  - in `recording.rs` (`watch_space`), add
+    `.with_space_stop_hook(Arc::new(move || inbox.post_event(openrecord_ui::BackgroundEvent::LowSpaceStop)))`
+    to the `SpaceWatchedRecorder`.
+  Until then no event reaches the system, and the automatic remux and
+  the low-space stop are not posted at all.
 - The switch is not in the Settings search index yet
   (`views/settings/search.rs`).
 - macOS and Linux have no adapter: `open` answers `Unsupported` and the
@@ -196,9 +211,11 @@ section says that this copy shows notifications in the window only.
 ### Not verified
 
 - No toast was shown: the live test (`toast::tests::live_toast`) is
-  `#[ignore]` and was not run. That `ToastNotifier.Setting` fails for
-  an id no shortcut carries, that a shortcut with `AppUserModelID`
-  registers it, and that `RemoveGroupedTagWithId` removes a shown
-  toast, come from Microsoft's documentation, not from a run.
+  `#[ignore]` and was not run. That a shortcut with `AppUserModelID`
+  registers the id so that `open` succeeds, that the toast shows and is
+  silent, and that `RemoveGroupedTagWithId` removes it, were not run;
+  whether `open` failed at `CreateToastNotifierWithId` or at `Setting`
+  on the development machine was not told apart. The Inno Setup line was
+  never compiled.
 - The installer line and the composition root's wiring are not made,
   so no build of Open Record posts a system notice yet.
