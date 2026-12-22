@@ -164,7 +164,11 @@ fn a_media_plugin_reads_with_its_targets_in_order() {
 fn every_kind_capability_and_target_has_its_written_name() {
     for capability in wire::NAMED_CAPABILITIES {
         let name = wire::capability_name(capability).unwrap();
-        let file = edited(media(), |m| set(m, "/capabilities", json!([name]))).unwrap();
+        let file = edited(media(), |m| {
+            set(m, "/version", json!(MANIFEST_VERSION));
+            set(m, "/capabilities", json!([name]));
+        })
+        .unwrap();
         assert_eq!(file.manifest().capabilities, vec![capability], "{name}");
     }
     assert_eq!(
@@ -188,7 +192,8 @@ fn every_kind_capability_and_target_has_its_written_name() {
             "video-source",
             "audio-source",
             "audio-effect",
-            "video-filter"
+            "video-filter",
+            "stream-output"
         ]
     );
     for os in wire::OSES {
@@ -343,7 +348,7 @@ fn the_envelope_is_checked_first() {
         Err(ManifestFileError::UnsupportedVersion { version: 0 })
     );
     // A newer manifest is refused as newer, whatever else it holds.
-    for version in [2, u64::MAX] {
+    for version in [3, u64::MAX] {
         assert_eq!(
             edited(component(), |m| {
                 set(m, "/version", json!(version));
@@ -887,4 +892,34 @@ fn every_error_is_an_invalid_package_for_the_port() {
     ] {
         assert_eq!(error.host_error(), PluginHostError::Invalid);
     }
+}
+
+#[test]
+fn a_capability_of_format_2_needs_a_manifest_of_format_2() {
+    let asks = |version: u64| {
+        edited(media(), |m| {
+            set(m, "/version", json!(version));
+            set(m, "/capabilities", json!(["stream-output"]));
+        })
+    };
+    assert_eq!(
+        asks(1),
+        Err(ManifestFileError::UnknownCapability(item(
+            "capabilities[]",
+            0
+        )))
+    );
+    let file = asks(2).unwrap();
+    assert_eq!(file.manifest().capabilities, [Capability::StreamOutput]);
+
+    // A manifest is written in the oldest format that can say it.
+    let version = |capabilities: Vec<Capability>| {
+        let mut manifest = file.manifest().clone();
+        manifest.capabilities = capabilities;
+        let bytes = encode(&manifest, file.entry(), file.files());
+        assert_eq!(decode(&bytes).unwrap().manifest(), &manifest);
+        serde_json::from_slice::<Value>(&bytes).unwrap()["version"].clone()
+    };
+    assert_eq!(version(vec![Capability::StreamOutput]), json!(2));
+    assert_eq!(version(vec![Capability::VideoSource]), json!(1));
 }

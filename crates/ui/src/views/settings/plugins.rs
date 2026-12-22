@@ -529,6 +529,7 @@ pub(super) const fn consent_key(capability: Capability) -> Key {
         Capability::AudioSource => Key::PluginsConsentAudioSource,
         Capability::AudioEffect => Key::PluginsConsentAudioEffect,
         Capability::VideoFilter => Key::PluginsConsentVideoFilter,
+        Capability::StreamOutput => Key::PluginsConsentStreamOutput,
     }
 }
 

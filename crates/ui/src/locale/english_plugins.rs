@@ -115,6 +115,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Process the video of a source",
     ),
     (
+        Key::PluginsConsentStreamOutput,
+        "Receive your live stream, picture and sound, and send it elsewhere",
+    ),
+    (
         Key::PluginsConsentRunsAsProgram,
         "This plugin runs as a program on this computer with your rights. It can read and change your files and use the network. Install it only if you trust its publisher.",
     ),

@@ -53,6 +53,9 @@ pub enum Capability {
     AudioEffect,
     /// Process a video frame (media plugins only).
     VideoFilter,
+    /// Receive the encoded stream, to send it to a destination of its own
+    /// (media plugins only).
+    StreamOutput,
 }
 
 impl Capability {
@@ -70,7 +73,8 @@ impl Capability {
             | Self::VideoSource
             | Self::AudioSource
             | Self::AudioEffect
-            | Self::VideoFilter => CapabilityRisk::Elevated,
+            | Self::VideoFilter
+            | Self::StreamOutput => CapabilityRisk::Elevated,
         }
     }
 
@@ -80,7 +84,11 @@ impl Capability {
     pub fn allowed_for(&self, kind: PluginKind) -> bool {
         let media_only = matches!(
             self,
-            Self::VideoSource | Self::AudioSource | Self::AudioEffect | Self::VideoFilter
+            Self::VideoSource
+                | Self::AudioSource
+                | Self::AudioEffect
+                | Self::VideoFilter
+                | Self::StreamOutput
         );
         !media_only || kind == PluginKind::MediaProcess
     }
@@ -125,6 +133,7 @@ mod tests {
         Capability::AudioSource,
         Capability::AudioEffect,
         Capability::VideoFilter,
+        Capability::StreamOutput,
     ];
 
     #[test]
@@ -163,6 +172,7 @@ mod tests {
                 Capability::AudioSource,
                 Capability::AudioEffect,
                 Capability::VideoFilter,
+                Capability::StreamOutput,
             ]
         );
     }

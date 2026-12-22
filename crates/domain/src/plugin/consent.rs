@@ -92,6 +92,7 @@ pub const fn text_id(capability: Capability) -> &'static str {
         Capability::AudioSource => "plugins.consent.audio_source",
         Capability::AudioEffect => "plugins.consent.audio_effect",
         Capability::VideoFilter => "plugins.consent.video_filter",
+        Capability::StreamOutput => "plugins.consent.stream_output",
     }
 }
 

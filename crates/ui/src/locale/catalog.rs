@@ -380,6 +380,8 @@ keys! {
     PluginsConsentAudioEffect = "plugins.consent.audio_effect",
     /// Permission `video-filter`.
     PluginsConsentVideoFilter = "plugins.consent.video_filter",
+    /// Permission: receive the encoded stream.
+    PluginsConsentStreamOutput = "plugins.consent.stream_output",
     /// The warning of the permission prompt of a plugin that runs as a program.
     PluginsConsentRunsAsProgram = "plugins.consent.runs_as_program",
     /// The check box of the permission prompt.

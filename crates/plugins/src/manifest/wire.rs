@@ -34,7 +34,18 @@ pub(super) const fn capability_name(capability: Capability) -> Option<&'static s
         Capability::AudioSource => "audio-source",
         Capability::AudioEffect => "audio-effect",
         Capability::VideoFilter => "video-filter",
+        Capability::StreamOutput => "stream-output",
     })
+}
+
+/// The manifest format that first named `capability`. A manifest names
+/// only those of its own format, so an older build is told that the
+/// format is newer rather than meeting a name it does not know.
+pub(super) const fn capability_format(capability: Capability) -> u64 {
+    match capability {
+        Capability::StreamOutput => 2,
+        _ => 1,
+    }
 }
 
 /// The name of a capability's kind: its string, or `storage` for the
@@ -60,6 +71,7 @@ pub(super) const NAMED_CAPABILITIES: [Capability; 11] = [
     Capability::AudioSource,
     Capability::AudioEffect,
     Capability::VideoFilter,
+    Capability::StreamOutput,
 ];
 
 /// The key of the storage capability's object.

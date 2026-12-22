@@ -103,6 +103,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Traiter la vidéo d’une source",
     ),
     (
+        Key::PluginsConsentStreamOutput,
+        "Recevoir votre direct, image et son, et l’envoyer ailleurs",
+    ),
+    (
         Key::PluginsConsentRunsAsProgram,
         "Cette extension s’exécute comme un programme sur cet ordinateur, avec vos droits. Elle peut lire et modifier vos fichiers et utiliser le réseau. Ne l’installez que si vous faites confiance à son éditeur.",
     ),

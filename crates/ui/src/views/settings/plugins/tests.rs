@@ -174,6 +174,7 @@ fn permissions_are_the_prompts_lines_with_their_size() {
         Capability::AudioSource,
         Capability::AudioEffect,
         Capability::VideoFilter,
+        Capability::StreamOutput,
     ];
     for capability in every {
         // The identifiers the domain's permission prompt names.

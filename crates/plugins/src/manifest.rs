@@ -84,8 +84,9 @@ pub const MANIFEST_FILE_NAME: &str = "openrecord-plugin.json";
 /// The envelope's `format`.
 pub const MANIFEST_FORMAT: &str = "openrecord.plugin";
 
-/// The manifest format version this build reads.
-pub const MANIFEST_VERSION: u64 = 1;
+/// The newest manifest format version this build reads, format 1 included.
+/// Format 2 adds the `stream-output` capability (ADR-0306).
+pub const MANIFEST_VERSION: u64 = 2;
 
 /// Largest manifest, in bytes (ADR-0064).
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
@@ -325,7 +326,8 @@ pub enum ManifestFileError {
         /// The version read.
         version: u64,
     },
-    /// `version` is above 1: written for a newer Open Record.
+    /// `version` is above [`MANIFEST_VERSION`]: written for a newer Open
+    /// Record.
     #[error("the manifest is in format version {version}, newer than this build reads")]
     Newer {
         /// The version read.
@@ -447,7 +449,7 @@ pub fn decode(bytes: &[u8]) -> Result<ManifestFile, ManifestFileError> {
     let license = string(top.required(Field::top("license"))?, Field::top("license"))?;
     let kind = kind(top.required(Field::top("kind"))?)?;
     let host_api = VersionRange::compatible_with(version_field(&mut top, Field::top("host_api"))?);
-    let capabilities = capabilities(top.required(Field::top("capabilities"))?)?;
+    let capabilities = capabilities(top.required(Field::top("capabilities"))?, version)?;
     let limits = match top.take("limits") {
         Some(value) => limits(value)?,
         None => PluginLimits::DEFAULT,
@@ -554,23 +556,24 @@ fn kind(value: Json) -> Result<PluginKind, ManifestFileError> {
         .ok_or(ManifestFileError::UnknownKind)
 }
 
-fn capabilities(value: Json) -> Result<Vec<Capability>, ManifestFileError> {
+fn capabilities(value: Json, format: u64) -> Result<Vec<Capability>, ManifestFileError> {
     let Json::Array(items) = value else {
         return Err(ManifestFileError::WrongType(Field::top("capabilities")));
     };
     items
         .into_iter()
         .enumerate()
-        .map(|(index, item)| capability(item, index))
+        .map(|(index, item)| capability(item, index, format))
         .collect()
 }
 
-fn capability(value: Json, index: usize) -> Result<Capability, ManifestFileError> {
+fn capability(value: Json, index: usize, format: u64) -> Result<Capability, ManifestFileError> {
     let at = Field::item("capabilities[]", index);
     match value {
         Json::String(name) => wire::NAMED_CAPABILITIES
             .into_iter()
             .find(|&capability| wire::capability_name(capability) == Some(name.as_str()))
+            .filter(|&capability| wire::capability_format(capability) <= format)
             .ok_or(ManifestFileError::UnknownCapability(at)),
         Json::Object(fields) => {
             let mut object = Object::new(fields, at);
@@ -755,9 +758,16 @@ pub fn encode(manifest: &PluginManifest, entry: &Entry, files: &[PackageFile]) -
             })
         })
         .collect();
+    // The oldest format that can say it, so older builds read it too.
+    let format = manifest
+        .capabilities
+        .iter()
+        .map(|&capability| wire::capability_format(capability))
+        .max()
+        .unwrap_or(1);
     let mut out = json!({
         "format": MANIFEST_FORMAT,
-        "version": MANIFEST_VERSION,
+        "version": format,
         "id": manifest.id.as_str(),
         "name": manifest.name,
         "plugin_version": manifest.version.to_string(),

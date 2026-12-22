@@ -76,7 +76,8 @@ impl HostInterface {
             Capability::VideoSource
             | Capability::AudioSource
             | Capability::AudioEffect
-            | Capability::VideoFilter => None,
+            | Capability::VideoFilter
+            | Capability::StreamOutput => None,
         }
     }
 }
