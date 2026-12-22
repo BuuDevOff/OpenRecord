@@ -8,11 +8,12 @@ the rest of Open Record is in [`threat-model.md`](threat-model.md).
 
 **Where things stand (2026-12-22).** Open Record installs signed packages
 the user already has as files (ADR-0290). It ships no plugin, trusts no
-publisher and connects to no registry: the Marketplace tab says so. The
-registry index, its signature, its expiry and its revocations are built
-and tested against a mirror in a folder (ADR-0233). No registry exists,
-so the rules of the last section but one are requirements for whoever
-runs one, not a description.
+publisher and names no registry. The Marketplace browses one only when the
+user names its `https` address and key in `plugin-trust.json`, and reads
+it only when they press a button there (ADR-0320); this was tested with a
+mirror in a folder and a server on the loopback interface, never over the
+Internet. Open Record runs no registry, so the rules of the last section
+but one are requirements for whoever runs one, not a description.
 
 ## The chain
 
@@ -50,8 +51,8 @@ The tests named are in `crates/plugins` (`src/host/tests.rs`,
 | Version | An old version with a known hole is offered as an update | The question says that it replaces a newer version (`InstallChange::Older`) | A user can agree. A registry revokes the old version |
 | Update | An update asks for more than the version it replaces | It needs every permission again, the added ones marked as new, and nothing updates by itself (`a_running_plugin_is_updated_from_its_row_with_its_new_permissions_marked`, UI) | None known |
 | Registry index | It is forged, or signed by a publisher's key | Only a registry key of the user's trust file signs an index, in a context of its own, so a signature cannot move from a manifest to an index (`an_old_expired_or_foreign_index_is_refused`, `a_signature_verifies_only_its_document_and_context`) | The registry key itself (below) |
-| Registry index | An old index is served, to hide a revocation | The sequence only grows, and an index expires: past that it vouches for nothing new, while the revocations already seen still count (`a_refresh_that_revokes_disables_the_plugin_and_an_old_index_is_refused`) | A user kept from the registry learns of a revocation only when the index expires: its life is the longest delay |
-| Hosting | The server or the network changes a package | The index names the manifest's SHA-256, and the package is checked as any other (`the_registry_vouches_for_fetched_packages_and_is_kept_across_starts`) | The host sees who downloads what |
+| Registry index | An old index is served, to hide a revocation | The sequence only grows, and an index expires: past that it vouches for nothing new, while the revocations already seen still count (`a_refresh_that_revokes_disables_the_plugin_and_an_old_index_is_refused`) | The list is read only when the user presses Read the list or Refresh the list, so a plugin withdrawn since goes on running until they do: nothing refreshes by itself, and an expired index stops new installs only |
+| Hosting | The server or the network changes a package | The index names the manifest's SHA-256, and the package is checked as any other (`the_registry_vouches_for_fetched_packages_and_is_kept_across_starts`) | The host sees the address of who downloads what. The app follows no redirect and sends no cookie, token or version (`a_file_is_read_under_the_address_within_its_size`, `crates/updates`) |
 | Installed files | They are changed on the disk | They are hashed and their signature checked each time the plugin is turned on and at each launch (`at_start_a_changed_plugin_is_disabled_and_reported`); a program plugin cannot write there on Windows | A restart after a crash, within seconds, does not hash them again. Whoever can write there as the user can already run programs as the user |
 | Trust file | A program adds its own key to `plugin-trust.json` | Nothing: same user | Same answer. It is not a boundary |
 
@@ -68,13 +69,20 @@ and the permissions first. Four callers reach it:
 | `install` of another version | The plugin was on, and the user allowed the new version's permissions | `a_running_plugin_is_stopped_first_and_the_version_in_its_place_runs`, `an_update_on_a_safe_start_does_not_start_the_plugin` |
 | `roll_back` | The plugin was on, and the user agreed. A version that needs a permission the newer one did not comes back off | `an_update_keeps_one_version_to_roll_back_to`, `going_back_asks_first_and_says_when_the_plugin_stays_off` (UI) |
 
+A component's code runs inside Open Record, in its sandbox, from the same
+place (ADR-0311). It is compiled when its package is checked, once the
+signature and hashes are good, and not run.
+
 A new plugin is installed off
 (`a_reviewed_package_installs_disabled_and_is_remembered`), so installing
-one starts nothing. There is no install from a link, a file association
-or the command line, no automatic update, and no package scripts: a
+one starts nothing. Install and Update in the Marketplace download the
+package and ask the same question as a file
+(`a_plugin_from_the_registry_is_asked_about_in_settings_before_it_is_installed`,
+UI). There is no install from a web link, a file association or the
+command line, no automatic update, and no package scripts: a
 package holds files, and nothing in it runs because it was installed.
 
-## What a registry has to do before Open Record connects to one
+## What a registry has to do before Open Record names one
 
 Requirements for the operator, to be settled by the owner, who names it:
 
@@ -85,8 +93,9 @@ Requirements for the operator, to be settled by the owner, who names it:
 2. **Ship the key with Open Record**, in a release, and never fetch it:
    whoever could change a fetched key would own every index.
 3. **Give an index a short life**, seven days at most, and sign one at
-   least every two days, revocations or not. That is the longest a user
-   who is kept from the registry goes without learning of one.
+   least every two days, revocations or not. That bounds how old a list
+   new installs rely on can be. It does not reach a plugin already
+   installed until the user refreshes the list.
 4. **Bind an identifier to one publisher key on admission**, after the
    publisher shows control of the domain or account it is named after.
    An identifier is never given to another publisher, even abandoned.
