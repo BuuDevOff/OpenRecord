@@ -50,6 +50,7 @@ use openrecord_application::ports::video_devices::{NoVideoDevices, VideoDeviceCa
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraSetup};
 use openrecord_application::ports::window_backdrop::{ToolkitBackdrop, WindowBackdrop};
 use openrecord_application::ports::workspace::WorkspaceStore;
+use openrecord_application::services::alerts::AlertService;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::capabilities::CapabilityService;
 use openrecord_application::services::chat::ChatService;
@@ -454,6 +455,9 @@ pub struct UiServices {
     /// The time zone the chat's timestamps are drawn in; one that knows
     /// none draws them in UTC, said so.
     pub local_clock: Arc<dyn LocalClock>,
+    /// The alerts of the alert widgets (ADR-0239): the views queue test
+    /// alerts there, and whoever draws the canvas reads the alert shown.
+    pub alerts: Arc<AlertService>,
     /// The video encoder Settings > Output sets (ADR-0245): what the
     /// encoder the recorder and Go Live open offers, at the frame rate it
     /// is fed. `None`: the page says the build does not name it.
@@ -527,6 +531,7 @@ impl UiServices {
             global_hotkeys: Arc::new(NoGlobalHotkeys),
             chat: Arc::new(ChatService::default()),
             local_clock: Arc::new(UnknownLocalClock),
+            alerts: Arc::new(AlertService::new()),
             output_encoder: None,
         }
     }

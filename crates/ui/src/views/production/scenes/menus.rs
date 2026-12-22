@@ -11,6 +11,7 @@ use gpui::{
     KeyDownEvent, Pixels, Point, SharedString,
 };
 use openrecord_application::services::scene::EditLabel;
+use openrecord_domain::alert::AlertKindTag;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{ItemContent, Scene, SceneCollection};
 use openrecord_domain::source::{SourceKindTag, VideoModeChoice};
@@ -125,6 +126,13 @@ pub(super) enum Command {
     ChatWidget(SourceId, ChatWidgetEdit),
     /// Change a setting of an alert widget source (ADR-0239).
     AlertWidget(SourceId, AlertWidgetEdit),
+    /// Queue a test alert of this kind on an alert widget only
+    /// (ADR-0239).
+    TestAlert(SourceId, AlertKindTag),
+    /// End the alert an alert widget shows.
+    SkipAlert(SourceId),
+    /// Forget the alerts an alert widget shows and keeps waiting.
+    ClearAlerts(SourceId),
     Arrange(SceneItemId, Arrangement),
     /// Open the collection listed at `usize`.
     SwitchCollection(usize),

@@ -1,6 +1,7 @@
 //! The chat and alert widget editors driven from their item's menu
 //! (ADR-0232, ADR-0239): each entry changes one setting through the scene
-//! service as one undo step. Production runs in GPUI's test window
+//! service as one undo step, and a test alert reaches the alert service
+//! for the widget tested only. Production runs in GPUI's test window
 //! (ADR-0040) over the sample scenes kept in memory, nothing on screen.
 
 use std::sync::Arc;
@@ -8,13 +9,16 @@ use std::time::Duration;
 
 use gpui::{px, size, Entity, TestAppContext, VisualTestContext};
 use openrecord_application::in_memory::InMemorySceneRepository;
+use openrecord_application::services::alerts::AlertService;
 use openrecord_application::services::scene::SceneService;
+use openrecord_domain::alert::{AlertKindTag, AlertPhrases};
 use openrecord_domain::ids::{SceneId, SourceId};
 use openrecord_domain::source::{AlertWidget, ChatWidget, SourceKind, SourceKindTag};
 
 use super::menus::{Command, MenuLine};
-use super::widget_settings::{alert_widget_lines, chat_widget_lines};
+use super::widget_settings::{alert_phrases, alert_widget_lines, chat_widget_lines};
 use super::{demo, ScenesRail};
+use crate::locale::Language;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::ProductionView;
@@ -59,6 +63,7 @@ fn commands(lines: Vec<MenuLine>, keep: fn(&Command) -> bool) -> Vec<Command> {
 
 struct Rig {
     service: Arc<SceneService>,
+    alerts: Arc<AlertService>,
     chat: SourceId,
     alert: SourceId,
     other_alert: SourceId,
@@ -81,7 +86,9 @@ impl Rig {
         let chat = add(SourceKindTag::ChatWidget, "Chat");
         let alert = add(SourceKindTag::AlertWidget, "Alerts");
         let other_alert = add(SourceKindTag::AlertWidget, "More alerts");
+        let alerts = Arc::new(AlertService::new());
         let mut services = UiServices::in_memory();
+        services.alerts = Arc::clone(&alerts);
         services.scenes.service = Arc::clone(&service);
         let mut app = TestAppContext::single();
         app.set_global(services);
@@ -99,6 +106,7 @@ impl Rig {
         let rail = view.read_with(&cx, |view, _| view.scenes.clone());
         Self {
             service,
+            alerts,
             chat,
             alert,
             other_alert,
@@ -113,6 +121,12 @@ impl Rig {
             rail.run_command(command, window, cx);
         });
         frames(&mut self.cx, 2);
+    }
+
+    fn notice(&mut self) -> Option<String> {
+        self.rail.read_with(&self.cx, |rail, _| {
+            rail.notice.as_ref().map(|(_, text)| text.to_string())
+        })
     }
 }
 
@@ -184,4 +198,52 @@ fn each_alert_widget_entry_changes_one_setting_as_one_undo_step() {
     assert!(after.kinds.is_empty());
     // The other widget did not change.
     assert_eq!(alert(&rig.service, rig.other_alert), AlertWidget::default());
+}
+
+#[test]
+fn a_test_alert_reaches_the_widget_tested_only() {
+    let mut rig = Rig::new();
+    rig.run(Command::TestAlert(rig.alert, AlertKindTag::Raid));
+    assert_eq!(
+        rig.notice().as_deref(),
+        Some("Test alert queued on this widget.")
+    );
+    let now = rig.alerts.clock();
+    let (card, _) = rig.alerts.shown(rig.alert, now).expect("the test alert");
+    assert!(card.test);
+    assert_eq!(card.headline, "Test viewer is raiding with 42 viewers");
+    assert_eq!(rig.alerts.shown(rig.other_alert, now), None);
+
+    // Skip ends it; Clear forgets the ones waiting.
+    rig.run(Command::SkipAlert(rig.alert));
+    assert_eq!(rig.alerts.shown(rig.alert, rig.alerts.clock()), None);
+    rig.run(Command::TestAlert(rig.alert, AlertKindTag::Follow));
+    rig.run(Command::TestAlert(rig.alert, AlertKindTag::Cheer));
+    assert_eq!(
+        rig.alerts.backlog(rig.alert).map(|(waiting, _)| waiting),
+        Some(2)
+    );
+    rig.run(Command::ClearAlerts(rig.alert));
+    assert_eq!(rig.alerts.backlog(rig.alert), Some((0, 0)));
+}
+
+#[test]
+fn a_test_alert_on_a_removed_widget_says_so() {
+    let mut rig = Rig::new();
+    rig.run(Command::TestAlert(
+        SourceId::from_raw(9999),
+        AlertKindTag::Follow,
+    ));
+    assert_eq!(
+        rig.notice().as_deref(),
+        Some("This alert widget is not in the scenes.")
+    );
+}
+
+#[test]
+fn the_alert_sentences_follow_the_language() {
+    let french = alert_phrases(Language::French);
+    assert_eq!(french.follow, "{name} suit la chaîne");
+    assert_eq!(french.test_name, "Spectateur test");
+    assert_eq!(alert_phrases(Language::English), AlertPhrases::english());
 }

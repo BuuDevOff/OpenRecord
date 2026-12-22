@@ -5,20 +5,32 @@
 //! source's settings, each entry shows the setting in use and moves to
 //! the next value offered, so that the menu stays short; each change is
 //! one undo step of the scene service.
+//!
+//! The alert widget's menu also sends test alerts: they go to the alert
+//! service, to this widget only, and never to a platform.
+
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::Context;
+use openrecord_application::services::alerts::TestAlertRefused;
 use openrecord_application::services::program_preview::PreviewConfig;
-use openrecord_domain::alert::AlertKindTag;
+use openrecord_domain::alert::{AlertKindTag, AlertPhrases};
 use openrecord_domain::canvas::Size;
-use openrecord_domain::chat::LinkFilter;
+use openrecord_domain::chat::{LinkFilter, UnixMillis};
 use openrecord_domain::ids::SourceId;
+use openrecord_domain::platform::PlatformId;
+use openrecord_domain::scene::SceneCollection;
 use openrecord_domain::source::{
     AlertAnimation, AlertWidget, ChatFont, ChatWidget, SourceKind, DEFAULT_COLOR_RGBA,
 };
 
 use super::menus::{entry, entry_unless, hinted, Command, MenuLine};
 use super::{Pane, ScenesRail};
-use crate::locale::{current, fill, text, Key};
+use crate::locale::{current, fill, text, Key, Language};
+use crate::services::UiServices;
+
+/// The platform a test alert shows when the widget names none.
+const TEST_PLATFORM: &str = "twitch";
 
 /// The text of `key` in the language of the moment.
 fn say(key: Key) -> &'static str {
@@ -351,7 +363,8 @@ pub(super) fn chat_widget_lines(source: SourceId, widget: &ChatWidget) -> Vec<Me
     lines
 }
 
-/// The settings lines of the alert widget `source`.
+/// The settings lines of the alert widget `source`, then its test
+/// alerts.
 pub(super) fn alert_widget_lines(source: SourceId, widget: &AlertWidget) -> Vec<MenuLine> {
     let command = |edit| Command::AlertWidget(source, edit);
     let (font, next_font) = step_named(&FONTS, widget.font);
@@ -433,6 +446,25 @@ pub(super) fn alert_widget_lines(source: SourceId, widget: &AlertWidget) -> Vec<
     lines.extend(layout_lines(widget.size, true, |size| {
         command(AlertWidgetEdit::Size(size))
     }));
+    lines.push(MenuLine::Section(say(Key::AlertWidgetTestSection)));
+    lines.push(MenuLine::Caption(
+        say(Key::AlertWidgetTestCaption).to_owned(),
+    ));
+    lines.extend(AlertKindTag::ALL.into_iter().map(|tag| {
+        entry(
+            fill(Key::AlertWidgetTest, current(), &[("kind", kind_name(tag))]),
+            &[],
+            Command::TestAlert(source, tag),
+        )
+    }));
+    lines.extend([
+        entry(say(Key::AlertWidgetSkip), &[], Command::SkipAlert(source)),
+        entry(
+            say(Key::AlertWidgetClear),
+            &[],
+            Command::ClearAlerts(source),
+        ),
+    ]);
     lines
 }
 
@@ -488,6 +520,86 @@ pub(super) fn edited_alert_widget(kind: &SourceKind, edit: AlertWidgetEdit) -> O
         AlertWidgetEdit::Size(size) => edited.size = size,
     }
     (edited != *widget).then_some(SourceKind::AlertWidget(edited))
+}
+
+/// The sentences alerts are drawn with, in `language`.
+pub(crate) fn alert_phrases(language: Language) -> AlertPhrases {
+    let say = |key| text(key, language).to_owned();
+    AlertPhrases {
+        follow: say(Key::AlertPhraseFollow),
+        follows: say(Key::AlertPhraseFollows),
+        subscription: say(Key::AlertPhraseSubscription),
+        resubscription: say(Key::AlertPhraseResubscription),
+        gifted_subscription: say(Key::AlertPhraseGiftedSubscription),
+        gifted_subscriptions: say(Key::AlertPhraseGiftedSubscriptions),
+        raid: say(Key::AlertPhraseRaid),
+        cheer: say(Key::AlertPhraseCheer),
+        donation: say(Key::AlertPhraseDonation),
+        test_name: say(Key::AlertTestName),
+        test_message: say(Key::AlertTestMessage),
+    }
+}
+
+/// Every alert widget source of `collection`, with its settings.
+pub(super) fn alert_widgets(collection: &SceneCollection) -> Vec<(SourceId, AlertWidget)> {
+    collection
+        .sources()
+        .iter()
+        .filter_map(|source| match &source.kind {
+            SourceKind::AlertWidget(widget) => Some((source.id, widget.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+impl ScenesRail {
+    /// Queue a test alert of `tag` on the alert widget `source` only: the
+    /// alert service learns the widgets of the scenes and the sentences of
+    /// the interface's language first. Nothing reaches a platform.
+    pub(super) fn test_alert(
+        &mut self,
+        source: SourceId,
+        tag: AlertKindTag,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let widgets = alert_widgets(&self.snapshot);
+        let platform = widgets
+            .iter()
+            .find(|(id, _)| *id == source)
+            .and_then(|(_, widget)| widget.platforms.first().cloned())
+            .unwrap_or_else(|| PlatformId::new(TEST_PLATFORM));
+        let alerts = &cx.global::<UiServices>().alerts;
+        alerts.set_phrases(alert_phrases(current()));
+        alerts.set_widgets(widgets);
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| {
+                i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+            });
+        let key = match alerts.test(source, tag, platform, UnixMillis::from_millis(millis)) {
+            Ok(()) => Key::AlertTestQueued,
+            Err(TestAlertRefused::QueueFull) => Key::AlertTestQueueFull,
+            Err(TestAlertRefused::NoWidget) => Key::AlertTestNoWidget,
+        };
+        self.pane = Pane::Sources;
+        self.notice = Some((Pane::Sources, say(key).into()));
+        cx.notify();
+    }
+
+    /// End the alert the widget `source` shows.
+    pub(super) fn skip_alert(&mut self, source: SourceId, cx: &mut Context<'_, Self>) {
+        let alerts = &cx.global::<UiServices>().alerts;
+        alerts.skip(source, alerts.clock());
+        self.pane = Pane::Sources;
+        cx.notify();
+    }
+
+    /// Forget the alerts the widget `source` shows and keeps waiting.
+    pub(super) fn clear_alerts(&mut self, source: SourceId, cx: &mut Context<'_, Self>) {
+        cx.global::<UiServices>().alerts.clear(source);
+        self.pane = Pane::Sources;
+        cx.notify();
+    }
 }
 
 impl ScenesRail {
@@ -591,7 +703,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_alert_widget_shows_its_settings_and_kinds() {
+    fn a_new_alert_widget_shows_its_settings_kinds_and_tests() {
         let source = SourceId::from_raw(9);
         let lines = alert_widget_lines(source, &alert());
         let shown = labels(&lines);
@@ -616,8 +728,21 @@ mod tests {
                 "Subscriptions [Shown]",
             ]
         );
-        assert_eq!(shown.len(), 23);
         assert_eq!(shown[22], "Size for a portrait canvas");
+        assert_eq!(shown[23], "# Test alerts");
+        assert!(shown.contains(&"Test: Raids".to_owned()));
+        let tests: Vec<Command> = lines
+            .iter()
+            .filter_map(|line| match line {
+                MenuLine::Entry(entry) => Some(entry.command),
+                _ => None,
+            })
+            .filter(|command| matches!(command, Command::TestAlert(..)))
+            .collect();
+        assert_eq!(
+            tests,
+            AlertKindTag::ALL.map(|tag| Command::TestAlert(source, tag))
+        );
     }
 
     #[test]

@@ -1071,6 +1071,9 @@ impl ScenesRail {
             Command::VideoFile(source, edit) => self.edit_video_file(source, edit, cx),
             Command::ChatWidget(source, edit) => self.edit_chat_widget(source, edit, cx),
             Command::AlertWidget(source, edit) => self.edit_alert_widget(source, edit, cx),
+            Command::TestAlert(source, tag) => self.test_alert(source, tag, cx),
+            Command::SkipAlert(source) => self.skip_alert(source, cx),
+            Command::ClearAlerts(source) => self.clear_alerts(source, cx),
             Command::EditText(item) => {
                 if let Some(scene) = self.active {
                     self.pane = Pane::Sources;
