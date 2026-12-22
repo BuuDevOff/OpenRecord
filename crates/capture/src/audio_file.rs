@@ -6,7 +6,9 @@
 //! resampler, whatever the file holds, so a stream has one format for its
 //! whole life. The first frame given is the one at the time asked: what a
 //! decoder gives before it is dropped, and a track that starts later
-//! begins with silence.
+//! begins with silence. The frames after it stay on the file's
+//! timestamps: a gap in the track is silence as long as itself, so the
+//! sound never leaves the picture (`timing`, ADR-0333).
 //!
 //! COM and Media Foundation calls need `unsafe`; every block states why it
 //! is sound.
@@ -17,7 +19,7 @@
 use std::path::{Path, PathBuf};
 
 use openrecord_application::ports::audio_engine::sounds::{DECODED_CHANNELS, DECODED_RATE};
-use openrecord_application::ports::audio_engine::{AudioFileDecoder, DecodedAudio};
+use openrecord_application::ports::audio_engine::{AudioFileDecoder, DecodedAudio, SoundProblem};
 use tracing::warn;
 use windows::core::{HRESULT, HSTRING};
 use windows::Win32::Media::MediaFoundation::{
@@ -30,6 +32,8 @@ use windows::Win32::Media::MediaFoundation::{
 };
 
 use crate::video_file::{refusal, set_position, MfRuntime};
+
+mod timing;
 
 const CHANNELS: usize = DECODED_CHANNELS as usize;
 
@@ -51,7 +55,7 @@ impl MediaFoundationAudioFiles {
 impl AudioFileDecoder for MediaFoundationAudioFiles {
     fn open(&self, path: &Path) -> Result<Box<dyn DecodedAudio>, String> {
         match std::fs::metadata(path) {
-            Err(_) => return Err("The audio file is missing.".to_owned()),
+            Err(_) => return Err(SoundProblem::Missing.reason().to_owned()),
             Ok(meta) if meta.is_dir() => {
                 return Err("This is a folder, not an audio file.".to_owned())
             }
@@ -65,7 +69,8 @@ impl AudioFileDecoder for MediaFoundationAudioFiles {
             held: Vec::new(),
             taken: 0,
             silence: 0,
-            wanted: Some(0),
+            next: 0,
+            sought: true,
             ended: false,
             _runtime: runtime,
         }))
@@ -82,8 +87,10 @@ struct MfAudio {
     taken: usize,
     /// Frames of silence to give before them.
     silence: u64,
-    /// After a seek: the frame the next sample given must be.
-    wanted: Option<u64>,
+    /// The frame of the file after what is held.
+    next: u64,
+    /// Opened or sought: the next samples start at `next` exactly.
+    sought: bool,
     ended: bool,
     // Dropped after the reader, which needs Media Foundation running.
     _runtime: MfRuntime,
@@ -101,7 +108,7 @@ fn stream_index() -> u32 {
 
 fn failed(code: HRESULT, doing: &'static str) -> String {
     warn!(%code, doing, "reading the sound of a file failed");
-    "The sound of the file could not be read.".to_owned()
+    SoundProblem::Unreadable.reason().to_owned()
 }
 
 /// The type every file is brought to: stereo floats at the engine's rate.
@@ -141,7 +148,7 @@ fn open_reader(path: &Path) -> Result<IMFSourceReader, String> {
     }
     .map_err(|error| {
         if error.code() == MF_E_INVALIDSTREAMNUMBER {
-            "This file has no sound.".to_owned()
+            SoundProblem::NoSound.reason().to_owned()
         } else {
             failed(error.code(), "select")
         }
@@ -149,7 +156,7 @@ fn open_reader(path: &Path) -> Result<IMFSourceReader, String> {
     let wanted = output_type().map_err(|error| failed(error.code(), "type"))?;
     // SAFETY: the reader and the type are live.
     unsafe { reader.SetCurrentMediaType(stream, None, &wanted) }
-        .map_err(|_| "Windows has no decoder for the sound of this file.".to_owned())?;
+        .map_err(|_| SoundProblem::Format.reason().to_owned())?;
     Ok(reader)
 }
 
@@ -205,7 +212,7 @@ impl MfAudio {
             }
             .map_err(|error| failed(error.code(), "read"))?;
             if flags & MF_SOURCE_READERF_ERROR.0.cast_unsigned() != 0 {
-                return Err("The sound of the file could not be read.".to_owned());
+                return Err(SoundProblem::Unreadable.reason().to_owned());
             }
             self.ended = flags & MF_SOURCE_READERF_ENDOFSTREAM.0.cast_unsigned() != 0;
             let Some(sample) = sample else {
@@ -213,19 +220,17 @@ impl MfAudio {
             };
             samples(&sample, &mut self.held).map_err(|error| failed(error.code(), "sample"))?;
             self.taken = 0;
-            if let Some(wanted) = self.wanted {
-                let starts = frame_of(time);
-                let frames = (self.held.len() / CHANNELS) as u64;
-                if starts + frames <= wanted {
-                    continue;
-                }
-                self.wanted = None;
-                self.silence = starts.saturating_sub(wanted);
-                self.taken = usize::try_from(wanted.saturating_sub(starts)).unwrap_or(0) * CHANNELS;
+            let frames = (self.held.len() / CHANNELS) as u64;
+            let placed = timing::place(self.next, frame_of(time), frames, self.sought);
+            if placed.skip >= frames {
+                self.taken = self.held.len();
+                continue;
             }
-            if self.taken < self.held.len() {
-                return Ok(true);
-            }
+            self.sought = false;
+            self.silence = placed.silence;
+            self.taken = usize::try_from(placed.skip).unwrap_or(0) * CHANNELS;
+            self.next += placed.silence + frames - placed.skip;
+            return Ok(true);
         }
         Ok(false)
     }
@@ -267,7 +272,8 @@ impl DecodedAudio for MfAudio {
         self.held.clear();
         self.taken = 0;
         self.silence = 0;
-        self.wanted = Some(frame);
+        self.next = frame;
+        self.sought = true;
         self.ended = false;
         Ok(())
     }
