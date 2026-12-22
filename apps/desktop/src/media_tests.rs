@@ -9,6 +9,7 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus};
 use openrecord_application::ports::recorder::LocalTime;
 use openrecord_application::ports::remux::RemuxError;
+use openrecord_application::services::recording_library::LibraryState;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_application::services::remux::stems::StemFailure;
 use openrecord_application::services::remux::RemuxFailure;
@@ -241,6 +242,13 @@ fn stems_are_exported_next_to_the_recording_once_they_fit() {
     let source = scratch.0.join("clip.mkv");
     let samples = pcm_recording(&source);
     let (_keep, cancel) = cancellation_pair();
+    // The real library offers it: finished, Matroska, with sound.
+    let listed = library().list(&scratch.0, &[]).expect("listed");
+    assert_eq!(listed.entries.len(), 1);
+    let entry = &listed.entries[0];
+    assert_eq!(entry.state, LibraryState::Complete);
+    assert_eq!(entry.container, Some(Container::Mkv));
+    assert_eq!(entry.audio_tracks, 1);
 
     let short = stems(u64::MAX / 2).export(&source, &mut |_| {}, &cancel);
     assert!(
@@ -259,6 +267,10 @@ fn stems_are_exported_next_to_the_recording_once_they_fit() {
     let wav = std::fs::read(&done.files[0]).unwrap();
     assert_eq!(&wav[..4], b"RIFF");
     assert_eq!(&wav[44..], &samples[..], "the samples as recorded");
+    // The stems are not listed as recordings.
+    let listed = library().list(&scratch.0, &[]).expect("listed");
+    let names: Vec<&str> = listed.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["clip.mkv"]);
 }
 
 #[test]
