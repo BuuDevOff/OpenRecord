@@ -2,6 +2,7 @@
 //! adapters. Each submodule mirrors one adapter crate.
 
 pub mod audio;
+pub mod audio_device_settings;
 pub mod audio_engine;
 pub mod audio_meters;
 pub mod audio_routing;
