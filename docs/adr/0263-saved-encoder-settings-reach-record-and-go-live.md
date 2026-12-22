@@ -75,7 +75,18 @@ Two facts shape how the settings reach the encoders:
    on the display path). Asked before any start, it starts the choice on
    a thread of its own and answers at a later look. The in-memory
    services name none.
-6. **Media Foundation's controls** (`openrecord_encoding::media_foundation::controls`):
+6. **Encoder latency while it runs.** The program pipeline runs its
+   encode loop metered (`EncodeMeter`): the loop publishes its
+   feed-to-packet histogram each time a drain timed a packet, and
+   `ProgramOutputs::pipeline_encode_latency` reads the running
+   pipeline's without waiting (`None` while a start, a stop or a rate
+   switch holds the outputs). The Stats panel's reader adds it to the
+   stopped pipelines' figures at each sample without keeping it
+   (`MediaMeterReader::with_live_encode`); the stop report adds the
+   same packets for good once the running reading has ended, so none is
+   counted twice. The desktop hands it over with the panel's other
+   producers (ADR-0267).
+7. **Media Foundation's controls** (`openrecord_encoding::media_foundation::controls`):
    its descriptor, the bounds every MFT takes, two B-frames where the
    backend reorders frames (the count the software H.264 tests decode),
    and each preset as its `CODECAPI_AVEncCommonQualityVsSpeed` value. The
@@ -117,9 +128,9 @@ without the user asking. Rejected.
   fields changed.
 - `Prepared` (the desktop's chosen path) keeps NVENC's controls from the
   probe that chose it: no second probe.
-- The Stats panel's encode latency is the encode loop's `feed_to_packet`
-  histogram merged from stopped pipelines (ADR-0240, ADR-0267); a figure
-  that moves while a pipeline runs is not done here.
+- The Stats panel's encode latency moves while a stream or a recording
+  on the program pipeline runs. A recording on a pipeline of its own
+  (rav1e, Record alone) still adds its encode latency at its stop only.
 - Not done: Media Foundation as an encoder the app opens, AMF, Quick
   Sync, VA-API and VideoToolbox (`TASK.md` 7.2b); moving NVENC's own
   validation onto the shared check (its controls and refusals agree,
@@ -144,6 +155,11 @@ ADR-0237 records them.
 - Encoding: `media_foundation::controls` (4 tests, no MFT opened): 160
   form cases reach the `ICodecAPI` values, a stream's limit, B-frames
   refused on the hardware backend.
+- Encode latency: `encode_loop` (a metered loop publishes while it runs
+  and ends equal to its report), `program_output::stats_feed_tests`
+  (a recording's latency read while it runs, none once stopped),
+  telemetry `media::reader` (the running figure added, unchanged on a
+  second read, equal once the report replaced it).
 - UI: the Output section names an encoder once its source knows it.
 - Desktop: `recording::windows::output_settings_tests` (7 tests, no GPU):
   nothing saved changes nothing, rav1e opens with saved settings, NVENC's
