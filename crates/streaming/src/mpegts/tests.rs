@@ -232,3 +232,33 @@ fn what_the_stream_cannot_hold_is_refused() {
         Err(TsError::Invalid)
     );
 }
+
+/// Go Live compares what a stream uploads with the user's upload before it
+/// starts: what this protocol adds must be in that figure.
+#[test]
+fn the_upload_estimate_covers_what_the_transport_stream_adds() {
+    use openrecord_application::services::live::upload::overhead_percent;
+    use openrecord_domain::stream::Protocol;
+
+    // Two seconds of 4500 kbit/s at 50 frames per second, and AAC at 160.
+    let mut muxer = TsMuxer::new(&layout(VideoCodec::H264, 1), 1).unwrap();
+    let packets = (0..100)
+        .map(|index| video(index * 20, index * 20, index % 100 == 0, 11_250))
+        .chain((0..94).map(|index| audio(0, index * 1_024 / 48, 427)));
+    let (mut media, mut sent) = (0, 0);
+    let mut out = Vec::new();
+    for packet in packets {
+        media += packet.packet.data.len();
+        out.clear();
+        muxer.write(&packet, &mut out).unwrap();
+        // Seven transport packets to a datagram: 16 bytes of SRT, 8 of
+        // UDP and 20 of IP around them.
+        sent += out.len() + out.len().div_ceil(7 * TS_PACKET) * 44;
+    }
+    let added = (sent - media) * 1_000 / media;
+    let counted = usize::try_from(overhead_percent(Protocol::Srt)).unwrap() * 10;
+    assert!(
+        (counted - 30..=counted).contains(&added),
+        "{added} in a thousand added, {counted} counted"
+    );
+}

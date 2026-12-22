@@ -49,18 +49,28 @@ pub const RTMP_OVERHEAD_PERCENT: u32 = 4;
 /// What TLS adds for RTMPS, in percent, rounded up.
 pub const TLS_OVERHEAD_PERCENT: u32 = 1;
 
+/// Overhead of SRT on the media, in percent, rounded up (ADR-0312): the
+/// 4 bytes in 188 of an MPEG transport stream and what fills its last
+/// packets, then 44 bytes of SRT, UDP and IP around seven of them. Measured
+/// on a stream of 4.5 Mbit/s with sound.
+pub const SRT_OVERHEAD_PERCENT: u32 = 10;
+
+/// Overhead of WHIP on the media, in percent, rounded up (ADR-0312): about
+/// 70 bytes of RTP, its extensions, its authentication, UDP and IP around
+/// at most 1.1 kB of media. Worked out, not measured.
+pub const WHIP_OVERHEAD_PERCENT: u32 = 8;
+
 /// Share of the upload kept free, in percent.
 pub const MARGIN_PERCENT: u32 = 25;
 
-/// The overhead of `protocol`, in percent. Protocols the transport does
-/// not carry yet count as RTMPS, the larger.
+/// The overhead of `protocol`, in percent.
 #[must_use]
 pub const fn overhead_percent(protocol: Protocol) -> u32 {
     match protocol {
         Protocol::Rtmp => RTMP_OVERHEAD_PERCENT,
-        Protocol::Rtmps | Protocol::Srt | Protocol::Whip => {
-            RTMP_OVERHEAD_PERCENT + TLS_OVERHEAD_PERCENT
-        }
+        Protocol::Rtmps => RTMP_OVERHEAD_PERCENT + TLS_OVERHEAD_PERCENT,
+        Protocol::Srt => SRT_OVERHEAD_PERCENT,
+        Protocol::Whip => WHIP_OVERHEAD_PERCENT,
     }
 }
 
