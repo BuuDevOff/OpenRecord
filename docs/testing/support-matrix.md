@@ -59,8 +59,8 @@ alpha, the beta or the stable of the gates in
 | NVENC H.264 | run: RTX 3090 Ti, 1080p60 to 2160p | no | – |
 | NVENC HEVC | run: 1080p60 of a nearly still screen; not under motion | no | `gpu_nvenc_hevc_motion` |
 | NVENC on another NVIDIA generation, or a laptop | untested | no | one recording; the driver's own capabilities decide what is offered |
-| Media Foundation, hardware (AMD AMF, Intel Quick Sync) | untested: no hardware encoder of Media Foundation was opened | beta, for a machine without NVIDIA | one recording on an AMD and on an Intel GPU, or a line in the release notes that hardware encoding is NVIDIA only |
-| Media Foundation, Microsoft's software H.264 | component: encodes and decodes in tests | no | – |
+| Media Foundation, hardware (AMD AMF, Intel Quick Sync) | untested: written, but the app does not offer it yet, and no hardware encoder of Media Foundation was opened: without NVIDIA the app encodes AV1 in software | beta, for a machine without NVIDIA | one recording on an AMD and on an Intel GPU, or a line in the release notes that hardware encoding is NVIDIA only |
+| Media Foundation, Microsoft's software H.264 | component: encodes and decodes in tests; the app does not offer it yet | no | – |
 | Media Foundation, Microsoft's software HEVC | untested: needs the HEVC Video Extensions | no | – |
 | rav1e AV1 (software) | run | no | quality at equal bitrates in [`../benchmarks.md`](../benchmarks.md#quality-at-equal-bitrates-adr-0326) |
 
@@ -82,7 +82,9 @@ alpha, the beta or the stable of the gates in
 |---|---|---|---|
 | RTMP and Enhanced RTMP | component: to servers on this computer, FFmpeg included | alpha | one Go Live to a test channel of a real platform |
 | RTMPS | component: a server on this computer with a certificate of its own | alpha | the same, on a platform that takes RTMPS |
-| SRT, WHIP | see their own rows in the [README](../../README.md); no real server | no | one session to a real server each, or a line in the release notes |
+| SRT | component: servers on this computer, FFmpeg's libsrt included (`srt_publish`); no real server | no | one session to a real server, or a line in the release notes |
+| WHIP | component: a server of the test's own on this computer (`whip_publish`); no other WebRTC software | no | the same |
+| Twitch chat | component: a server on this computer (`twitch_chat`); never Twitch itself | no | the owner's check of a real channel |
 | Instant Delay, by encoder | in [`../benchmarks.md`](../benchmarks.md#instant-delay-encoders-and-systems-taskmd-1711c) | beta | one delayed Go Live to a real platform |
 
 ## Windows: around the app
@@ -92,6 +94,8 @@ alpha, the beta or the stable of the gates in
 | Virtual camera, Windows 11 (`MFCreateVirtualCamera`) | component: the source inside a test process; the install ran on the owner's machine; no application has shown the camera | beta | the camera seen in the Camera app and one meeting application |
 | Virtual camera, Windows 10 | none: Windows 10 has no such interface | no | stated in the app |
 | Credential Manager | fakes: no write to the real store was tested | alpha | one destination saved with a key, then Go Live after a restart |
+| Video files, Media Foundation's decoders | component: files the workspace writes, and HDR10 ones (`video_file_source`, `hdr_video_file`) | no | a decoder the system lacks is refused by name |
+| Plugins in a process of their own | component: the example plugin, started and supervised by tests (`process_plugin`, `plugin_launcher`) | no | the owner's check with an installed plugin |
 | Recycle Bin, notifications, background shortcuts | fakes | no | the owner's checks |
 | Installer and uninstaller | run in CI, on its Windows runner; never on a user's machine | alpha | the owner's install, start and uninstall |
 | Update from one published release to the next | untested: it needs two releases | beta | the update from the alpha |

@@ -141,9 +141,10 @@ cargo test -p openrecord-desktop --bin openrecord -- --ignored recording::progra
 tests that read them need no GPU (section 1). `recording::program_live` also needs an interactive desktop
 (section 7).
 
-**AMD (AMF)**: none yet; there is no AMD encoder backend.
-
-**Intel (Quick Sync)**: none yet; there is no Intel encoder backend.
+**AMD (AMF) and Intel (Quick Sync)**: through Media Foundation's hardware
+encoders (`openrecord-encoding`), which the app does not offer yet. No test
+opens one and none has run on either: once the app offers them, what shows
+it is one recording on an AMD and one on an Intel GPU.
 
 **A hardware Direct3D 11 adapter** of any vendor:
 
