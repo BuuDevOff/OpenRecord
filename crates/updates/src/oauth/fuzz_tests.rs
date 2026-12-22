@@ -71,16 +71,15 @@ fn fuzz_token_answers() {
 }
 
 /// Connect to `port`, send `request`, close the sending side and read
-/// the answer. Errors are expected: the listener may close first.
-fn send(port: u16, request: &[u8]) {
-    let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
-        return;
-    };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let _ = stream.write_all(request);
-    let _ = stream.shutdown(Shutdown::Write);
+/// the answer to the end.
+fn send(port: u16, request: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    stream.write_all(request)?;
+    stream.shutdown(Shutdown::Write)?;
     let mut answer = Vec::new();
-    let _ = stream.read_to_end(&mut answer);
+    stream.read_to_end(&mut answer)?;
+    Ok(answer)
 }
 
 #[test]
@@ -120,8 +119,9 @@ fn fuzz_requests_to_the_loopback_listener() {
             let request = input.to_vec();
             let (canceller, token) = cancellation_pair();
             let client = thread::spawn(move || {
-                send(port, &request);
+                let answer = send(port, &request);
                 canceller.cancel();
+                answer
             });
             let outcome = pending.wait(
                 &Secret::new(STATE.to_owned()),
@@ -129,9 +129,14 @@ fn fuzz_requests_to_the_loopback_listener() {
                 Some(&token),
             );
             drop(pending);
-            client.join().unwrap();
-            // The listener answers every request: a time-out would mean
-            // it stopped reading.
+            let answer = client.join().unwrap().expect("the listener answers");
+            // Every request gets an HTTP answer: 200 or 400 for a
+            // callback, 400, 404 or 405 for anything else.
+            assert!(
+                answer.starts_with(b"HTTP/1.1 "),
+                "not an HTTP answer: {} bytes",
+                answer.len()
+            );
             assert!(
                 !matches!(
                     outcome,
