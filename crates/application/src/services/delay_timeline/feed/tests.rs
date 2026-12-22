@@ -307,6 +307,16 @@ fn the_lane_starts_at_the_latest_keyframe_old_enough_and_keeps_the_delay() {
         let age = Duration::from_nanos(u64::try_from(seen.at_ns - captured).unwrap());
         assert!(age >= Duration::from_secs(3) && age < Duration::from_secs(3) + gop);
     }
+    // The audio too, including the frames stored ahead of the keyframe
+    // and captured after it: none leaves before it is the delay old.
+    let sounds = audio(&received);
+    assert!(sounds.iter().any(|seen| seen.content.1 > 0));
+    for (index, seen) in sounds.iter().enumerate() {
+        assert_eq!(seen.content, (1, i64::try_from(index).unwrap()));
+        let captured = ORIGIN_NS + audio_time_ns(seen.content.1);
+        let age = Duration::from_nanos(u64::try_from(seen.at_ns - captured).unwrap());
+        assert!(age >= Duration::from_secs(3), "audio {index}: {age:?}");
+    }
     // The first segment keeps the encoder's timestamps.
     assert_eq!(frames[5].dts, Timestamp::new(5 * FRAME_TICKS, 90_000));
     let effective = feed.effective_delay().expect("spliced");
@@ -525,6 +535,44 @@ fn a_new_epoch_behind_the_delay_holds_the_feed() {
     assert!(video(&lane.received())
         .iter()
         .all(|seen| seen.content.1 < 3 * GOP));
+}
+
+#[test]
+fn at_an_epoch_first_keyframe_the_audio_stored_before_it_is_sent() {
+    let mut source = Source::new(8 * 1024 * 1024);
+    for _ in 0..(3 * GOP - 10) {
+        source.step();
+    }
+    // A new encoder session from frame 80; its first keyframe is frame
+    // 90, at 3 s, with its audio stored a little ahead of it. The
+    // keyframe before is frame 60, of the old session.
+    let next = source.writer.begin_epoch(tracks()).expect("epoch");
+    let lane = FakeLane::default();
+    let mut feed =
+        CursorFeed::new(&source.store, next, layout(next), delay(1), &lane).expect("feed");
+    let mut seek = None;
+    for _ in 0..(3 * GOP) {
+        let pumped = tick(&mut source, &mut feed, &lane);
+        seek = seek.or(pumped.seek);
+    }
+    let seek = seek.expect("a seek");
+    assert_eq!(seek.keyframe.epoch, next);
+    assert_eq!(seek.keyframe.capture.ticks, source.captures[90]);
+    let received = lane.received();
+    assert_eq!(lane.rejected(), 0);
+    let frames = video(&received);
+    assert_eq!(frames[0].content, (0, 90));
+    assert!(frames.iter().all(|seen| seen.content.1 >= 90));
+    // The frame covering 3 s (frame 140 starts at 2.987 s) was stored
+    // before the keyframe and is the first audio sent, right after it.
+    let sounds = audio(&received);
+    assert_eq!(sounds[0].content, (1, 140));
+    assert_eq!(received[1], sounds[0]);
+    for (seen, index) in sounds.iter().zip(140..) {
+        assert_eq!(seen.content, (1, index));
+        let captured = ORIGIN_NS + audio_time_ns(index);
+        assert!(seen.at_ns - captured >= 1_000_000_000);
+    }
 }
 
 #[test]

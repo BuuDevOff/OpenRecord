@@ -367,17 +367,19 @@ impl<L: FedLane> CursorFeed<L> {
             return Ok(None);
         };
         // Read from the keyframe before, for the audio that covers the
-        // splice; from the keyframe itself when there is none.
+        // splice. At the epoch's first keyframe that is the keyframe
+        // before of any epoch, or the oldest record held, and what is not
+        // of this epoch is passed over.
         let before = Timestamp::from_nanos(key.capture.ticks.saturating_sub(1));
-        let from = self
-            .store
-            .keyframe_at_or_before(before, Some(self.epoch))
-            .map_or(key.position, |entry| entry.position);
-        let Some(start) = self.cursor.seek_keyframe_from(from, Some(self.epoch)) else {
-            self.state = FeedState::NoKeyframe;
-            return Ok(None);
+        let start = if let Some(entry) = self.store.keyframe_at_or_before(before, None) {
+            self.cursor
+                .seek_keyframe_from(entry.position, None)
+                .map(|start| start.position)
+        } else {
+            self.cursor.seek_oldest();
+            Some(self.cursor.position())
         };
-        if start.position > key.position {
+        if start.is_none_or(|start| start > key.position) {
             // The keyframe was let go meanwhile: try again next time.
             self.state = FeedState::NoKeyframe;
             return Ok(None);
@@ -423,6 +425,8 @@ impl<L: FedLane> CursorFeed<L> {
                 None => match self.cursor.next(&mut self.buffer)? {
                     Read::Pending => return Ok(()),
                     Read::Epoch(epoch) if epoch == self.epoch => continue,
+                    // Before the segment's keyframe, read for its audio.
+                    Read::Epoch(_) if self.pending.is_some() => continue,
                     Read::Epoch(next) => {
                         self.state = FeedState::EpochEnded { next };
                         return Ok(());
@@ -441,6 +445,9 @@ impl<L: FedLane> CursorFeed<L> {
             let preroll = self
                 .pending
                 .is_some_and(|pending| record.position < pending.key.position);
+            if preroll && record.epoch != self.epoch {
+                continue;
+            }
             if record.capture.ticks > due && !preroll {
                 self.held = Some(record);
                 return Ok(());
