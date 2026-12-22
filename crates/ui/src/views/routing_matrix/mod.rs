@@ -33,6 +33,9 @@
 
 mod draw;
 mod grid;
+mod rename;
+#[cfg(test)]
+mod rename_tests;
 #[cfg(test)]
 mod tests;
 
@@ -100,6 +103,9 @@ pub struct RoutingMatrixView {
     gesture: Option<EditGesture>,
     /// Why the last change was not applied, until the next one.
     error: Option<SharedString>,
+    /// A track's name being edited, and the renames on their way
+    /// (ADR-0182).
+    rename: rename::RenameState,
 }
 
 impl std::fmt::Debug for RoutingMatrixView {
@@ -134,6 +140,7 @@ impl RoutingMatrixView {
             watching: None,
             gesture: None,
             error: None,
+            rename: rename::RenameState::default(),
         };
         view.follow(cx);
         view.reload(cx);
@@ -215,7 +222,7 @@ impl RoutingMatrixView {
 
     /// Whether a change, an undo or a redo is on its way.
     fn busy(&self) -> bool {
-        self.in_flight || !self.queue.is_empty() || self.history_busy
+        self.in_flight || !self.queue.is_empty() || self.history_busy || self.rename.busy()
     }
 
     /// Move the cursor to `at` and scroll it into view.

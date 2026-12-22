@@ -26,7 +26,7 @@ use crate::tokens::{font_size, line_height, px, radius, spacing};
 
 /// What the hint under the grid says.
 pub(super) const HINT: &str = "Arrow keys move, Space connects or disconnects, + and - change \
-                               the gain, 0 resets it, Ctrl+Z undoes.";
+                               the gain, 0 resets it, F2 renames the track, Ctrl+Z undoes.";
 
 /// The width of the coloured bar over a track's name.
 const SWATCH: f32 = 3.0;
@@ -64,6 +64,7 @@ impl Render for RoutingMatrixView {
         self.clamp_offset();
         let focused = self.focus.is_focused(window);
         root.child(self.grid_frame(focused, &palette, window, cx))
+            .children(self.rename_row(&palette))
             .child(self.footer(&palette, cx))
     }
 }
@@ -114,7 +115,7 @@ impl RoutingMatrixView {
             }
         }
 
-        let [top, left, corner] = self.headers(shown_rows, shown_columns, cursor, palette);
+        let [top, left, corner] = self.headers(shown_rows, shown_columns, cursor, palette, cx);
 
         div()
             .id("routing-matrix")
@@ -140,10 +141,16 @@ impl RoutingMatrixView {
             })
             .bg(palette.well)
             .overflow_hidden()
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let keystroke = &event.keystroke;
                 let modifiers = keystroke.modifiers;
                 if modifiers.alt || modifiers.function {
+                    return;
+                }
+                // F2 renames the cursor's track (ADR-0182).
+                if keystroke.key == "f2" && !modifiers.modified() {
+                    view.start_rename(view.cursor.column, window, cx);
+                    cx.stop_propagation();
                     return;
                 }
                 let secondary = modifiers.secondary(cx);
@@ -184,6 +191,7 @@ impl RoutingMatrixView {
         shown_columns: Range<usize>,
         cursor: Option<Cell>,
         palette: &Palette,
+        cx: &mut Context<'_, Self>,
     ) -> [Div; 3] {
         let mut top = div()
             .absolute()
@@ -196,7 +204,7 @@ impl RoutingMatrixView {
             .border_b_1()
             .border_color(palette.border);
         for column in shown_columns {
-            top = top.child(self.column_header(column, cursor, palette));
+            top = top.child(self.column_header(column, cursor, palette, cx));
         }
         let mut left = div()
             .absolute()
@@ -327,12 +335,14 @@ impl RoutingMatrixView {
         element
     }
 
-    /// The name of track `column`, under its colour.
+    /// The name of track `column`, under its colour; a double click
+    /// renames the track.
     fn column_header(
         &self,
         column: usize,
         cursor: Option<Cell>,
         palette: &Palette,
+        cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
         let track = &self.grid.columns[column];
         let current = cursor.is_some_and(|at| at.column == column);
@@ -342,6 +352,12 @@ impl RoutingMatrixView {
             .role(Role::ColumnHeader)
             .aria_label(track.name.clone())
             .aria_column_index(column + 1)
+            .aria_keyshortcuts("F2")
+            .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                if event.click_count() >= 2 {
+                    view.start_rename(column, window, cx);
+                }
+            }))
             .absolute()
             .left(px(grid::start(column, CELL_WIDTH) - self.offset.0))
             .top(px(0.0))
