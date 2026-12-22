@@ -22,6 +22,7 @@ use super::media_settings::{
 };
 use super::menus::{Command, MenuKind, MenuLine};
 use super::{demo, ScenesRail};
+use crate::locale::{choose, Language, LanguageChoice};
 use crate::native::file_dialog::{FakeFileDialogs, OpenRequest, Picked};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
@@ -125,6 +126,12 @@ impl Rig {
         self.dialogs
             .answer_open(Picked::Chosen(paths.iter().map(PathBuf::from).collect()));
         self.run(Command::AddPlaylistVideos(self.source));
+    }
+
+    /// Speak `language` on this test's thread.
+    fn speak(&mut self, language: Language) {
+        self.cx
+            .update(|_, cx| choose(LanguageChoice::Fixed(language), cx));
     }
 
     fn playing(&self, position: u64, item: usize) {
@@ -327,4 +334,48 @@ fn an_audio_file_is_chosen_and_switched_as_undo_steps() {
     let lines = labels(&audio_file_lines(rig.source, &chosen));
     assert_eq!(lines[0], "(bed.wav)");
     assert!(lines.contains(&"When shown [Play on]".to_owned()));
+}
+
+#[test]
+fn both_menus_and_their_dialogs_speak_french() {
+    let mut rig = Rig::new(SourceKindTag::MediaPlaylist);
+    rig.speak(Language::French);
+    let empty = rig.menu();
+    for line in [
+        "(Aucune vidéo choisie.)",
+        "Ajouter des vidéos…",
+        "Pause [En lecture]",
+    ] {
+        assert!(empty.contains(&line.to_owned()), "{line} in {empty:?}");
+    }
+    rig.add(&["clips/a.mp4", "clips/b.mp4"]);
+    assert_eq!(rig.dialogs.opened(), vec![OpenRequest::files("Ajouter")]);
+    rig.playing(3, 1);
+    let menu = rig.menu();
+    for line in [
+        "(Lecture de 2 sur 2\u{a0}: b.mp4)",
+        "Précédente",
+        "Suivante",
+        "À la fin [Boucler]",
+        "Ordre [Dans l’ordre]",
+        "À l’affichage [Recommencer]",
+        "# Vidéos",
+        "1. a.mp4",
+        "Retirer la vidéo en lecture",
+    ] {
+        assert!(menu.contains(&line.to_owned()), "{line} in {menu:?}");
+    }
+    let lines = labels(&audio_file_lines(rig.source, &AudioFile::default()));
+    assert_eq!(
+        lines,
+        [
+            "(Aucun fichier audio choisi.)",
+            "(S’entend dans la table de mixage tant que sa scène est affichée. Fichiers WAV.)",
+            "Choisir un fichier audio…",
+            "À la fin [Boucler]",
+            "À l’affichage [Recommencer]",
+        ]
+    );
+    // Leave the thread in English for the next test.
+    rig.speak(Language::English);
 }

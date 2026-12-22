@@ -21,6 +21,7 @@ use openrecord_domain::source::{AudioFile, MediaPlaylist, PlaylistOrder, SourceK
 
 use super::menus::{entry, entry_unless, hinted, Command, MenuLine};
 use super::{Pane, ScenesRail};
+use crate::locale::{current, fill, text, Key};
 use crate::native::file_dialog::{pick_path, pick_paths, OpenRequest, Picked};
 
 /// Most files the menu lists; the others play through Next.
@@ -68,67 +69,103 @@ fn file_name(path: &str) -> String {
     )
 }
 
-/// The settings lines of the media playlist `source`.
+/// The settings lines of the media playlist `source`, in the language of
+/// the moment.
 pub(super) fn playlist_lines(source: SourceId, playlist: &MediaPlaylist) -> Vec<MenuLine> {
+    let language = current();
+    let say = |key| text(key, language);
     let command = |edit| Command::Playlist(source, edit);
-    let empty = playlist.is_empty().then(|| "Add videos first".to_owned());
+    let empty = playlist
+        .is_empty()
+        .then(|| say(Key::MediaAddVideosFirst).to_owned());
     let mut lines = vec![
-        entry("Add videos…", &[], Command::AddPlaylistVideos(source)),
+        entry(
+            say(Key::MediaAddVideos),
+            &[],
+            Command::AddPlaylistVideos(source),
+        ),
         hinted(
             entry_unless(
-                if playlist.paused { "Play" } else { "Pause" },
+                say(if playlist.paused {
+                    Key::MediaPlay
+                } else {
+                    Key::MediaPause
+                }),
                 &[],
                 command(PlaylistEdit::Paused(!playlist.paused)),
                 empty.clone(),
             ),
-            Some(if playlist.paused { "Paused" } else { "Playing" }),
+            Some(say(if playlist.paused {
+                Key::MediaPaused
+            } else {
+                Key::MediaPlaying
+            })),
         ),
         entry_unless(
-            "Previous",
+            say(Key::MediaPrevious),
             &[],
             command(PlaylistEdit::Previous),
             empty.clone(),
         ),
-        entry_unless("Next", &[], command(PlaylistEdit::Next), empty.clone()),
-        hinted(
-            entry(
-                "At the end",
-                &[],
-                command(PlaylistEdit::Looping(!playlist.looping)),
-            ),
-            Some(if playlist.looping { "Loop" } else { "Stop" }),
+        entry_unless(
+            say(Key::MediaNext),
+            &[],
+            command(PlaylistEdit::Next),
+            empty.clone(),
         ),
         hinted(
             entry(
-                "Order",
+                say(Key::SlideshowAtTheEnd),
+                &[],
+                command(PlaylistEdit::Looping(!playlist.looping)),
+            ),
+            Some(say(if playlist.looping {
+                Key::SlideshowLoop
+            } else {
+                Key::SlideshowStop
+            })),
+        ),
+        hinted(
+            entry(
+                say(Key::MediaOrder),
                 &[],
                 command(PlaylistEdit::Shuffled(
                     playlist.order == PlaylistOrder::InOrder,
                 )),
             ),
-            Some(match playlist.order {
-                PlaylistOrder::InOrder => "In order",
-                PlaylistOrder::Shuffled { .. } => "Shuffled",
-            }),
+            Some(say(match playlist.order {
+                PlaylistOrder::InOrder => Key::MediaInOrder,
+                PlaylistOrder::Shuffled { .. } => Key::MediaShuffled,
+            })),
         ),
         hinted(
             entry(
-                "When shown",
+                say(Key::MediaWhenShown),
                 &[],
                 command(PlaylistEdit::Restart(!playlist.restart_on_activate)),
             ),
-            Some(if playlist.restart_on_activate {
-                "Restart"
+            Some(say(if playlist.restart_on_activate {
+                Key::MediaRestart
             } else {
-                "Resume"
-            }),
+                Key::MediaResume
+            })),
         ),
     ];
     if playlist.is_empty() {
-        lines.push(MenuLine::Caption("No video chosen.".to_owned()));
+        lines.push(MenuLine::Caption(say(Key::MediaNoVideo).to_owned()));
         return lines;
     }
-    lines.push(MenuLine::Section("Videos"));
+    lines.extend(video_lines(source, playlist));
+    lines
+}
+
+/// The videos of the media playlist `source`, and what is done to the one
+/// playing.
+fn video_lines(source: SourceId, playlist: &MediaPlaylist) -> Vec<MenuLine> {
+    let language = current();
+    let say = |key| text(key, language);
+    let command = |edit| Command::Playlist(source, edit);
+    let mut lines = vec![MenuLine::Section(say(Key::MediaVideos))];
     lines.extend(
         playlist
             .files
@@ -144,47 +181,53 @@ pub(super) fn playlist_lines(source: SourceId, playlist: &MediaPlaylist) -> Vec<
             }),
     );
     if playlist.len() > LISTED {
-        lines.push(MenuLine::Caption(format!(
-            "And {} more.",
-            playlist.len() - LISTED
+        lines.push(MenuLine::Caption(fill(
+            Key::MediaMoreVideos,
+            language,
+            &[("count", &(playlist.len() - LISTED).to_string())],
         )));
     }
-    let alone = (playlist.len() < 2).then(|| "The list has one video".to_owned());
+    let alone = (playlist.len() < 2).then(|| say(Key::MediaOneVideo).to_owned());
     lines.push(MenuLine::Separator);
     lines.push(entry_unless(
-        "Move the video playing earlier",
+        say(Key::MediaPlayingEarlier),
         &[],
         command(PlaylistEdit::PlayingEarlier),
         alone.clone(),
     ));
     lines.push(entry_unless(
-        "Move the video playing later",
+        say(Key::MediaPlayingLater),
         &[],
         command(PlaylistEdit::PlayingLater),
         alone,
     ));
     lines.push(entry(
-        "Remove the video playing",
+        say(Key::MediaRemovePlaying),
         &[],
         command(PlaylistEdit::RemovePlaying),
     ));
     lines
 }
 
-/// What the playlist plays, for the top of its menu.
+/// What the playlist plays, for the top of its menu, in the language of
+/// the moment.
 pub(super) fn playing_caption(playlist: &MediaPlaylist, playing: Option<NowPlaying>) -> String {
+    let language = current();
     match playing.and_then(|playing| {
         let file = playlist.files.get(playing.item)?;
         Some((playing.item, file))
     }) {
-        Some((item, file)) => format!(
-            "Playing {} of {}: {}",
-            item + 1,
-            playlist.len(),
-            file_name(file)
+        Some((item, file)) => fill(
+            Key::MediaPlayingFile,
+            language,
+            &[
+                ("number", &(item + 1).to_string()),
+                ("count", &playlist.len().to_string()),
+                ("name", &file_name(file)),
+            ],
         ),
-        None if playlist.is_empty() => "No video chosen.".to_owned(),
-        None => "Not playing: the playlist plays while its scene is shown.".to_owned(),
+        None if playlist.is_empty() => text(Key::MediaNoVideo, language).to_owned(),
+        None => text(Key::MediaNotPlaying, language).to_owned(),
     }
 }
 
@@ -232,48 +275,55 @@ pub(super) fn with_playlist_videos(
         .into_iter()
         .map(|path| path.into_os_string().into_string())
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| "A file's path cannot be used.".to_owned())?;
+        .map_err(|_| text(Key::MediaVideoBadPath, current()).to_owned())?;
     match playlist.with_files_added(files) {
         Some(edited) => Ok(Some(SourceKind::MediaPlaylist(edited))),
-        None if !playlist.is_empty() => {
-            Err("The playlist already lists as many videos as it can.".to_owned())
-        }
+        None if !playlist.is_empty() => Err(text(Key::MediaPlaylistFull, current()).to_owned()),
         None => Ok(None),
     }
 }
 
-/// The settings lines of the audio file `source`.
+/// The settings lines of the audio file `source`, in the language of the
+/// moment.
 pub(super) fn audio_file_lines(source: SourceId, audio: &AudioFile) -> Vec<MenuLine> {
+    let language = current();
+    let say = |key| text(key, language);
     let command = |edit| Command::AudioFile(source, edit);
     let caption = audio
         .file
         .as_deref()
-        .map_or_else(|| "No audio file chosen.".to_owned(), file_name);
+        .map_or_else(|| say(Key::MediaNoAudio).to_owned(), file_name);
     vec![
         MenuLine::Caption(caption),
-        MenuLine::Caption(
-            "Heard through the mixer while its scene is shown. WAV files.".to_owned(),
+        MenuLine::Caption(say(Key::MediaAudioHeard).to_owned()),
+        entry(
+            say(Key::MediaChooseAudio),
+            &[],
+            Command::ChooseAudioFile(source),
         ),
-        entry("Choose audio file…", &[], Command::ChooseAudioFile(source)),
         hinted(
             entry(
-                "At the end",
+                say(Key::SlideshowAtTheEnd),
                 &[],
                 command(AudioFileEdit::Looping(!audio.looping)),
             ),
-            Some(if audio.looping { "Loop" } else { "Stop" }),
+            Some(say(if audio.looping {
+                Key::SlideshowLoop
+            } else {
+                Key::SlideshowStop
+            })),
         ),
         hinted(
             entry(
-                "When shown",
+                say(Key::MediaWhenShown),
                 &[],
                 command(AudioFileEdit::Restart(!audio.restart_on_activate)),
             ),
-            Some(if audio.restart_on_activate {
-                "Restart"
+            Some(say(if audio.restart_on_activate {
+                Key::MediaRestart
             } else {
-                "Play on"
-            }),
+                Key::MediaPlayOn
+            })),
         ),
     ]
 }
@@ -304,7 +354,7 @@ pub(super) fn with_audio_file(
     let file = path
         .into_os_string()
         .into_string()
-        .map_err(|_| "This file's path cannot be used.".to_owned())?;
+        .map_err(|_| text(Key::SlideshowBadPath, current()).to_owned())?;
     Ok(Some(SourceKind::AudioFile(AudioFile {
         file: Some(file),
         ..audio.clone()
@@ -364,15 +414,17 @@ impl ScenesRail {
     /// Ask for videos to add to a media playlist.
     pub(super) fn add_playlist_videos(&mut self, source: SourceId, cx: &mut Context<'_, Self>) {
         self.pane = Pane::Sources;
-        let picked = pick_paths(OpenRequest::files("Add"), cx);
+        let picked = pick_paths(OpenRequest::files(text(Key::MediaAddPrompt, current())), cx);
         cx.spawn(async move |this, cx| {
             let paths = match picked.await {
                 Picked::Chosen(paths) => paths,
                 Picked::Cancelled => return,
                 Picked::Failed => {
                     this.update(cx, |rail, cx| {
-                        rail.notice =
-                            Some((Pane::Sources, "The system file dialog did not open.".into()));
+                        rail.notice = Some((
+                            Pane::Sources,
+                            text(Key::SlideshowNoDialog, current()).into(),
+                        ));
                         cx.notify();
                     })
                     .ok();
@@ -420,15 +472,20 @@ impl ScenesRail {
     /// Ask for the file of an audio file source.
     pub(super) fn choose_audio_file(&mut self, source: SourceId, cx: &mut Context<'_, Self>) {
         self.pane = Pane::Sources;
-        let picked = pick_path(OpenRequest::file("Choose"), cx);
+        let picked = pick_path(
+            OpenRequest::file(text(Key::SlideshowChoosePrompt, current())),
+            cx,
+        );
         cx.spawn(async move |this, cx| {
             let path = match picked.await {
                 Picked::Chosen(path) => path,
                 Picked::Cancelled => return,
                 Picked::Failed => {
                     this.update(cx, |rail, cx| {
-                        rail.notice =
-                            Some((Pane::Sources, "The system file dialog did not open.".into()));
+                        rail.notice = Some((
+                            Pane::Sources,
+                            text(Key::SlideshowNoDialog, current()).into(),
+                        ));
                         cx.notify();
                     })
                     .ok();

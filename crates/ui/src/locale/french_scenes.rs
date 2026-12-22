@@ -9,6 +9,7 @@ pub(super) const SAME_AS_ENGLISH: &[Key] = &[
     Key::SourceKindImage,
     Key::DeviceFormat,
     Key::SlideshowTransition,
+    Key::MediaPause,
 ];
 
 /// The keys of the scenes rail with their French text.
@@ -308,4 +309,50 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::SlideshowNoDialog,
         "La boîte de dialogue des fichiers du système ne s’est pas ouverte.",
     ),
+    // A media playlist's and an audio file's settings.
+    (Key::MediaAddVideosFirst, "Ajoutez d’abord des vidéos"),
+    (Key::MediaAddVideos, "Ajouter des vidéos…"),
+    (Key::MediaAddPrompt, "Ajouter"),
+    (Key::MediaPlay, "Lire"),
+    (Key::MediaPause, "Pause"),
+    (Key::MediaPlaying, "En lecture"),
+    (Key::MediaPaused, "En pause"),
+    (Key::MediaPrevious, "Précédente"),
+    (Key::MediaNext, "Suivante"),
+    (Key::MediaOrder, "Ordre"),
+    (Key::MediaInOrder, "Dans l’ordre"),
+    (Key::MediaShuffled, "Aléatoire"),
+    (Key::MediaWhenShown, "À l’affichage"),
+    (Key::MediaRestart, "Recommencer"),
+    (Key::MediaResume, "Reprendre"),
+    (Key::MediaPlayOn, "Continuer"),
+    (Key::MediaNoVideo, "Aucune vidéo choisie."),
+    (Key::MediaVideos, "Vidéos"),
+    (Key::MediaMoreVideos, "Et {count}\u{a0}de plus."),
+    (Key::MediaOneVideo, "La liste n’a qu’une vidéo"),
+    (Key::MediaPlayingEarlier, "Monter la vidéo en lecture"),
+    (Key::MediaPlayingLater, "Descendre la vidéo en lecture"),
+    (Key::MediaRemovePlaying, "Retirer la vidéo en lecture"),
+    (
+        Key::MediaPlayingFile,
+        "Lecture de {number} sur {count}\u{a0}: {name}",
+    ),
+    (
+        Key::MediaNotPlaying,
+        "Pas de lecture\u{a0}: la playlist est lue tant que sa scène est affichée.",
+    ),
+    (
+        Key::MediaVideoBadPath,
+        "Le chemin d’un fichier ne peut pas être utilisé.",
+    ),
+    (
+        Key::MediaPlaylistFull,
+        "La playlist contient déjà autant de vidéos que possible.",
+    ),
+    (Key::MediaNoAudio, "Aucun fichier audio choisi."),
+    (
+        Key::MediaAudioHeard,
+        "S’entend dans la table de mixage tant que sa scène est affichée. Fichiers WAV.",
+    ),
+    (Key::MediaChooseAudio, "Choisir un fichier audio…"),
 ];
