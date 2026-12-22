@@ -443,8 +443,11 @@ and `production::indicators::tests` (present).
   `notices::tests::the_start_opens_no_notifier_and_registers_no_hotkey`).
   Settings search finds the "In background" switch (`a51ba239`).
   Left: the live registration test is ignored and was not run, and no
-  real keyboard was used; macOS and Linux register nothing; the Instant
-  Delay shortcuts have no switch.
+  real keyboard was used; macOS and Linux register nothing. The seven
+  Instant Delay shortcuts have the switch too
+  (`production::hotkeys::background_delay_tests`); a refusal pressed in
+  the background is shown only in the quick control's menu, with no
+  system notification.
 
 ### 4.2 Not written, or not compiled
 

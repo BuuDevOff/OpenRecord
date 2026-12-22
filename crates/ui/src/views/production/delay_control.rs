@@ -449,21 +449,53 @@ impl QuickDelay {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.service.is_none() {
-            return;
+        if let Some(command) = self.shortcut_command(shortcut, cx) {
+            self.send(command, false, window, cx);
         }
+    }
+
+    /// Run `shortcut`, pressed while Open Record is in the background
+    /// (ADR-0248): the command goes to the delay as from the window. A
+    /// command taken closes the menu without moving the focus of a window
+    /// that is behind; a refusal or a large drop opens the menu on what to
+    /// do, where the user finds it on coming back. A large drop is never
+    /// confirmed for the user.
+    pub(super) fn background_shortcut(
+        &mut self,
+        shortcut: DelayShortcut,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(command) = self.shortcut_command(shortcut, cx) else {
+            return;
+        };
+        if self.answer(command, false, cx) && self.open {
+            self.open = false;
+            self.question = None;
+            self.pending_focus = None;
+            cx.notify();
+        }
+    }
+
+    /// What `shortcut` sends now; `None` when no delay runs here, or when
+    /// there is nothing to send, which opens the menu on why.
+    fn shortcut_command(
+        &mut self,
+        shortcut: DelayShortcut,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<DelayCommand> {
+        self.service.as_ref()?;
         let presets: Vec<StreamDelay> = self
             .settings
             .presets
             .iter()
             .map(|preset| preset.delay)
             .collect();
-        if let Some(command) = command_for(shortcut, self.readout.target, self.last, &presets) {
-            self.send(command, false, window, cx);
-        } else {
+        let command = command_for(shortcut, self.readout.target, self.last, &presets);
+        if command.is_none() {
             self.notice = Some(text(Key::DelayQuickNoDelay, locale::language(cx)).to_owned());
             self.open_menu(cx);
         }
+        command
     }
 
     /// Send `command`; a refusal opens the menu on what to do.
@@ -474,39 +506,54 @@ impl QuickDelay {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        if self.answer(command, confirmed, cx) {
+            self.close_menu(window, cx);
+        }
+    }
+
+    /// Send `command` and keep what the delay answered: whether it was
+    /// taken. A refusal opens the menu on what to do.
+    fn answer(
+        &mut self,
+        command: DelayCommand,
+        confirmed: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
         let Some(service) = self.service.clone() else {
-            return;
+            return false;
         };
         let language = locale::language(cx);
-        match service.command(command, confirmed) {
+        let refusal = match service.command(command, confirmed) {
             Ok(()) => {
                 if let DelayCommand::Target(delay) = command {
                     self.remember(delay);
                 }
                 self.question = None;
                 self.notice = None;
-                self.close_menu(window, cx);
                 self.refresh(cx);
+                cx.notify();
+                return true;
             }
-            Err(DelayCommandError::NeedsConfirmation) => {
+            Err(error) => error,
+        };
+        match refusal {
+            DelayCommandError::NeedsConfirmation => {
                 self.question = Some(command);
                 self.notice = None;
-                self.open_menu(cx);
             }
-            Err(DelayCommandError::Unavailable) => {
+            DelayCommandError::Unavailable => {
                 self.notice = Some(text(Key::DelayQuickUnavailable, language).to_owned());
-                self.open_menu(cx);
             }
-            Err(DelayCommandError::Refused(reason)) => {
+            DelayCommandError::Refused(reason) => {
                 self.notice = Some(fill(
                     Key::DelayQuickRefused,
                     language,
                     &[("reason", &reason)],
                 ));
-                self.open_menu(cx);
             }
         }
-        cx.notify();
+        self.open_menu(cx);
+        false
     }
 
     fn open_menu(&mut self, cx: &mut Context<'_, Self>) {

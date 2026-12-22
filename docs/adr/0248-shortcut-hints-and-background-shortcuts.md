@@ -76,9 +76,13 @@ may be opened; a test never registers a real hotkey.
    a time (`Busy`). Other systems answer `Unavailable`.
 4. **Which shortcuts may work in the background.** Those the tab runs
    without its window: Record, studio mode, Transition, Swap and the
-   canvas choice. The panels and preview only change a window that is
-   behind, and the Instant Delay shortcuts run in another lane's view,
-   so they get no switch yet.
+   canvas choice, and the seven Instant Delay shortcuts (TASK.md
+   17.10d). The panels and preview only change a window that is
+   behind. A delay shortcut pressed in the background sends the same
+   command as in the window; a large drop is never confirmed for the
+   user, and a refusal or the question waits in the quick control's
+   menu, drawn when the window is seen again
+   (`production/hotkeys/background_delay_tests.rs`).
 5. **The switch.** Each of those rows on the Hotkeys page has an "In
    background" switch. A change is saved first, off the UI thread,
    through `PreferencesStore::save_background_hotkeys`

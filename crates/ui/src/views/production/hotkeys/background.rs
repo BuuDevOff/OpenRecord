@@ -2,7 +2,8 @@
 //! background (ADR-0248, on top of ADR-0065 and ADR-0160).
 //!
 //! The Hotkeys page has a switch for each shortcut the tab can run with
-//! its window behind others: Record and the studio commands. A shortcut
+//! its window behind others: Record, the studio commands and the Instant
+//! Delay shortcuts (TASK.md 17.10d). A shortcut
 //! switched on is registered with the system through the
 //! [`GlobalHotkeys`] port, on its current keys, and its presses reach the
 //! Production view as [`BackgroundPress`] events. When the keys cannot
@@ -32,8 +33,10 @@ use super::keymap::{on_change, table};
 use super::shortcut_label;
 use crate::services::UiServices;
 use crate::views::production::actions::{
-    StudioCanvas, StudioSwap, StudioTransition, ToggleRecord, ToggleStudioMode,
+    DelayDecrease, DelayEmergency, DelayIncrease, DelayOff, DelayOn, DelayPresetNext,
+    DelayReturnToLive, StudioCanvas, StudioSwap, StudioTransition, ToggleRecord, ToggleStudioMode,
 };
+use crate::views::production::delay_control::DelayShortcut;
 use crate::views::production::studio::StudioBar;
 use crate::views::production::ProductionView;
 
@@ -41,8 +44,9 @@ use crate::views::production::ProductionView;
 const POLL: Duration = Duration::from_millis(40);
 
 /// The shortcuts the tab can run in the background: they act without
-/// the window (Record and the studio commands). The panels and the
-/// preview-only layout change the window, which is behind.
+/// the window (Record, the studio commands and the Instant Delay
+/// shortcuts). The panels and the preview-only layout change the window,
+/// which is behind.
 pub fn offered(id: &str) -> bool {
     [
         ToggleRecord::name_for_type(),
@@ -52,6 +56,25 @@ pub fn offered(id: &str) -> bool {
         StudioCanvas::name_for_type(),
     ]
     .contains(&id)
+        || delay_shortcut(id).is_some()
+}
+
+/// The Instant Delay shortcut of the action `id`, if it is one.
+fn delay_shortcut(id: &str) -> Option<DelayShortcut> {
+    [
+        (DelayOn::name_for_type(), DelayShortcut::On),
+        (DelayOff::name_for_type(), DelayShortcut::Off),
+        (DelayIncrease::name_for_type(), DelayShortcut::Increase),
+        (DelayDecrease::name_for_type(), DelayShortcut::Decrease),
+        (DelayPresetNext::name_for_type(), DelayShortcut::Preset),
+        (DelayEmergency::name_for_type(), DelayShortcut::Emergency),
+        (
+            DelayReturnToLive::name_for_type(),
+            DelayShortcut::ReturnToLive,
+        ),
+    ]
+    .into_iter()
+    .find_map(|(name, shortcut)| (name == id).then_some(shortcut))
 }
 
 /// Let the Production view run the shortcuts pressed while Open Record is
@@ -75,6 +98,9 @@ fn run(view: &mut ProductionView, id: &str, cx: &mut Context<'_, ProductionView>
         view.studio.update(cx, StudioBar::swap);
     } else if id == StudioCanvas::name_for_type() {
         view.studio.update(cx, StudioBar::cycle_target);
+    } else if let Some(shortcut) = delay_shortcut(id) {
+        view.delay
+            .update(cx, |control, cx| control.background_shortcut(shortcut, cx));
     }
 }
 

@@ -12,6 +12,8 @@
 
 mod background;
 #[cfg(test)]
+mod background_delay_tests;
+#[cfg(test)]
 mod background_tests;
 mod custom;
 #[cfg(test)]
