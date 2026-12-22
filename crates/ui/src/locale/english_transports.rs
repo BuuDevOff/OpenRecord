@@ -38,7 +38,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::TransportWhipCarries,
-        "WHIP carries H.264 video and Opus audio. The sound is encoded in Opus for it when \
-         you go live.",
+        "WHIP carries H.264 video and Opus audio. Keep B-frames at 0 in Settings > Output, \
+         and turn this destination on before you start a recording: its sound is encoded \
+         apart.",
     ),
 ];

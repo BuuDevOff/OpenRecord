@@ -76,8 +76,10 @@ Limits in this build:
 - SRT carries H.264 or HEVC video and AAC audio, not AV1.
 - WHIP carries H.264 video, and its sound is encoded in Opus. A WHIP
   destination turned on while you record has no sound to stream until the
-  recording stops: Go Live then says "Codec not accepted" for it. An
-  Instant Delay is not available with it.
+  recording stops: Go Live then says "Codec not accepted" for it. It says
+  the same when **B-frames** is not 0 in Settings > Output: WHIP shows
+  pictures in the order they arrive. Under an Instant Delay, the emergency
+  picture plays without sound on it.
 - SRT and WHIP were tested against servers on this computer only, not
   yet against a platform.
 - Titles and categories need a platform account, and no platform is set

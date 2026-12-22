@@ -267,6 +267,22 @@ mod tests {
         }
     }
 
+    /// Reordered pictures and a pipeline that already runs end in "codec
+    /// not accepted" at Go Live: what to do is said here, in the words of
+    /// Settings > Output.
+    #[test]
+    fn what_whip_needs_is_said_in_the_words_of_the_output_page() {
+        for (language, recording) in [
+            (Language::English, "recording"),
+            (Language::French, "enregistrement"),
+        ] {
+            let carries = text(Key::TransportWhipCarries, language).to_lowercase();
+            let b_frames = text(Key::OutputEncoderBFrames, language).to_lowercase();
+            assert!(carries.contains(&b_frames), "{carries}");
+            assert!(carries.contains(recording), "{carries}");
+        }
+    }
+
     #[test]
     fn options_a_caller_cannot_honour_are_said_in_both_languages() {
         for language in [Language::English, Language::French] {

@@ -40,7 +40,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::TransportWhipCarries,
-        "WHIP transporte la vidéo H.264 et le son Opus. Le son est encodé en Opus pour lui \
-         quand vous passez en direct.",
+        "WHIP transporte la vidéo H.264 et le son Opus. Laissez les images B à 0 dans \
+         Paramètres > Sortie, et activez cette destination avant de lancer un \
+         enregistrement\u{a0}: son audio est encodé à part.",
     ),
 ];
