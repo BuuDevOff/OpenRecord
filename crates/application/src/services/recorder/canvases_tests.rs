@@ -508,3 +508,61 @@ fn the_scene_service_says_the_active_scenes_name() {
     scenes.set_active(other).unwrap();
     assert_eq!(scenes.scene_on_air().as_deref(), Some("Gameplay"));
 }
+
+/// A recording whose stop says so, then waits to hear of the other's.
+struct Meeting {
+    path: PathBuf,
+    stopping: std::sync::mpsc::Sender<()>,
+    other: std::sync::mpsc::Receiver<()>,
+}
+
+impl LaunchedRecording for Meeting {
+    fn recorded(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn ended(&self) -> Option<String> {
+        None
+    }
+
+    fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
+        let _ = self.stopping.send(());
+        self.other
+            .recv_timeout(Duration::from_secs(20))
+            .map_err(|_| "the other file still records".to_owned())?;
+        Ok(RecordedFile {
+            path: self.path,
+            recorded: Duration::ZERO,
+            bytes: 10,
+            frames: 1,
+            dropped: 0,
+            complete: true,
+        })
+    }
+}
+
+#[test]
+fn a_stop_reaches_every_canvas_before_the_first_file_is_closed() {
+    let (pc, hears_pc) = std::sync::mpsc::channel();
+    let (mobile, hears_mobile) = std::sync::mpsc::channel();
+    let run = |name: &str, stopping, other| {
+        let path = PathBuf::from(name);
+        let run: Box<dyn LaunchedRecording> = Box::new(Meeting {
+            path: path.clone(),
+            stopping,
+            other,
+        });
+        (path, run)
+    };
+    let several = Several {
+        runs: vec![
+            run("pc.mp4", pc, hears_mobile),
+            run("mobile.mp4", mobile, hears_pc),
+        ],
+        left_out: None,
+    };
+    let file = Box::new(several).stop().expect("both stop at once");
+    assert_eq!(file.path, PathBuf::from("pc.mp4"));
+    assert_eq!(file.bytes, 20);
+    assert!(file.complete);
+}

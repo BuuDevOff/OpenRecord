@@ -7,6 +7,8 @@
 //! that ends on its own ends them all, as one recording would.
 
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+use std::thread;
 use std::time::Duration;
 
 use openrecord_domain::scene::SceneCollection;
@@ -14,6 +16,9 @@ use tracing::warn;
 
 use crate::ports::recorder::{LaunchedRecording, RecordedFile, SceneOnAir};
 use crate::services::scene::SceneService;
+
+/// Name of the thread that stops a canvas's file beside the first's.
+const STOP_THREAD: &str = "openrecord-canvas-stop";
 
 /// The files of one start, the first canvas's first.
 pub(super) struct Several {
@@ -80,7 +85,9 @@ impl LaunchedRecording for Several {
         self.runs.iter().find_map(|(_, run)| run.ended())
     }
 
-    /// Stop every file. The first canvas's file is the one reported, with
+    /// Stop every file at once, so that none goes on recording while
+    /// another drains and closes: each beside the first's on a thread of
+    /// its own. The first canvas's file is the one reported, with
     /// the bytes and dropped frames of all of them; it is complete when
     /// every file is. A file that did not stop cleanly is kept and
     /// counted incomplete; only the first's failure fails the stop.
@@ -89,12 +96,35 @@ impl LaunchedRecording for Several {
         let (_, first) = runs
             .next()
             .expect("a recording of several canvases has one");
-        let first = first.stop();
+        let others: Vec<_> = runs.map(|(_, run)| Mutex::new(Some(run))).collect();
+        let (first, others) = thread::scope(|scope| {
+            let stopping: Vec<_> = others
+                .iter()
+                .map(|run| {
+                    thread::Builder::new()
+                        .name(STOP_THREAD.to_owned())
+                        .spawn_scoped(scope, || stop_held(run))
+                })
+                .collect();
+            let first = first.stop();
+            let others: Vec<_> = stopping
+                .into_iter()
+                .zip(&others)
+                .map(|(stopping, run)| match stopping {
+                    Ok(thread) => thread
+                        .join()
+                        .unwrap_or_else(|_| Err("its stop panicked".to_owned())),
+                    // No thread: stopped here, after the first.
+                    Err(_) => stop_held(run),
+                })
+                .collect();
+            (first, others)
+        });
         let mut bytes = 0;
         let mut dropped = 0;
         let mut complete = true;
-        for (_, run) in runs {
-            match run.stop() {
+        for stopped in others {
+            match stopped {
                 Ok(file) => {
                     bytes += file.bytes;
                     dropped += file.dropped;
@@ -112,6 +142,15 @@ impl LaunchedRecording for Several {
         file.complete &= complete;
         Ok(file)
     }
+}
+
+/// Stop the recording `run` holds, once.
+fn stop_held(run: &Mutex<Option<Box<dyn LaunchedRecording>>>) -> Result<RecordedFile, String> {
+    let run = run.lock().unwrap_or_else(PoisonError::into_inner).take();
+    run.map_or_else(
+        || Err("it was stopped already".to_owned()),
+        |run| run.stop(),
+    )
 }
 
 /// The name of the scene shown in Production, which is on air outside
