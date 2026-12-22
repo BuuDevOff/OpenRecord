@@ -44,6 +44,9 @@ use tracing::{info, warn};
 // root feeds the camera with `camera::fed_camera`.
 #[cfg_attr(not(test), allow(dead_code))]
 pub mod camera;
+mod filterer;
+#[cfg(test)]
+mod filterer_tests;
 #[cfg(test)]
 mod scene_canvas_tests;
 #[cfg(test)]
@@ -244,15 +247,38 @@ fn assemble_scene(
     scene: &SceneSource,
     shape: SceneShape,
 ) -> (Assembly, Arc<ProgramCanvas>) {
-    let canvas_format = shape.canvas;
+    let capture = Arc::new(WindowsCapturePort::with_gpu(
+        Arc::clone(clock),
+        Arc::clone(device),
+    ));
+    let canvas = Arc::new(device_canvas(device, scene, Some(capture), shape, clock));
+    let converter = canvas.pass_through(FrameStorage::Gpu {
+        backend: openrecord_gpu::d3d11::BACKEND,
+    });
+    let assembly = Assembly {
+        capture: Box::new(ProgramCanvas::clone(&canvas)),
+        encoding: Box::new(NvencBackend::new(Arc::clone(device))),
+        converter: Box::new(converter),
+        source: canvas.descriptor(),
+    };
+    (assembly, canvas)
+}
+
+/// The program canvas of `scene` composed on `device` at `shape`, its
+/// sources captured by `capture`, its layers filtered on the same device
+/// (ADR-0127).
+fn device_canvas(
+    device: &Arc<D3d11Device>,
+    scene: &SceneSource,
+    capture: Option<Arc<dyn VideoCapturePort>>,
+    shape: SceneShape,
+    clock: &Arc<dyn MediaClock>,
+) -> ProgramCanvas {
     let composer_device = Arc::clone(device);
-    let canvas = Arc::new(scene_canvas(
+    scene_canvas(
         Arc::clone(&scene.scenes),
         CanvasPorts {
-            capture: Some(Arc::new(WindowsCapturePort::with_gpu(
-                Arc::clone(clock),
-                Arc::clone(device),
-            ))),
+            capture,
             capture_unavailable: CAPTURE_UNSUPPORTED.to_owned(),
             images: Arc::clone(&scene.images),
             composer: Arc::new(move |format| {
@@ -265,21 +291,15 @@ fn assemble_scene(
             }),
         },
         CanvasConfig {
-            canvas: canvas_format,
+            canvas: shape.canvas,
             background: [0, 0, 0],
         },
         Arc::clone(clock),
-    ));
-    let converter = canvas.pass_through(FrameStorage::Gpu {
-        backend: openrecord_gpu::d3d11::BACKEND,
-    });
-    let assembly = Assembly {
-        capture: Box::new(ProgramCanvas::clone(&canvas)),
-        encoding: Box::new(NvencBackend::new(Arc::clone(device))),
-        converter: Box::new(converter),
-        source: canvas.descriptor(),
-    };
-    (assembly, canvas)
+    )
+    .with_filterer(Arc::new(filterer::D3d11Filterer::new(
+        Arc::clone(device),
+        shape.canvas,
+    )))
 }
 
 /// How large, how fast and in which colour the program composes the
