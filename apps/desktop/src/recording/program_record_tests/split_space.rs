@@ -3,7 +3,8 @@
 //! written. That part's write gets the reserve back through the same
 //! valve as the first file, the watch stops the recording, and every
 //! part, the one written when the disk filled up included, is finished
-//! and reads back whole.
+//! and reads back whole. The hook the app tells the user through is
+//! called once.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -78,8 +79,18 @@ fn a_later_part_on_a_full_volume_gets_the_reserve_back_and_every_part_is_whole()
     let folder = Arc::new(SplitFolder(dir.clone()));
     let service = RecorderService::new(Arc::new(launcher), Arc::clone(&folder) as _);
     let preferences = Arc::new(InMemoryPreferencesStore::default());
-    let (recorder, _) =
-        super::super::watch_space(Arc::new(service), folder as _, preferences, valve.clone());
+    // Told once the watch stops it, as the app posts its notification.
+    let stops = Arc::new(AtomicU64::new(0));
+    let told = Arc::clone(&stops);
+    let (recorder, _) = super::super::watch_space(
+        Arc::new(service),
+        folder as _,
+        preferences,
+        valve.clone(),
+        Some(Arc::new(move || {
+            told.fetch_add(1, Ordering::SeqCst);
+        })),
+    );
 
     let first = recorder.start().expect("the split recording starts");
     assert_eq!(reserves_in(&dir).len(), 1, "the reserve is held");
@@ -101,6 +112,11 @@ fn a_later_part_on_a_full_volume_gets_the_reserve_back_and_every_part_is_whole()
     );
     assert!(refused.load(Ordering::SeqCst) >= 1, "no write was refused");
     assert!(valve.opened(), "the reserve was not given back");
+    assert!(
+        wait_until(Duration::from_secs(30), || stops.load(Ordering::SeqCst)
+            == 1),
+        "the user was not told"
+    );
     let file = recorder.stop().expect("the user's stop gets the file");
     assert_eq!(file.path, first);
     assert!(file.complete, "{file:?}");

@@ -390,6 +390,7 @@ fn the_record_control_hands_its_free_space_to_the_transport_bar() {
         &Arc::new(recovery::OutputsInUse::default()),
         SpaceValve::new(),
         Arc::new(SceneService::in_memory()),
+        Arc::new(|| {}),
     );
     let meters = meters.expect("the space watch gives the output meters");
     assert_eq!(meters.sample().free_space, None, "nothing is recorded yet");
@@ -495,6 +496,7 @@ fn the_record_control_names_files_after_the_scene_on_air() {
         &Arc::new(recovery::OutputsInUse::default()),
         SpaceValve::new(),
         Arc::clone(&scenes) as _,
+        Arc::new(|| {}),
     );
     let path = control.recorder.start().expect("the recording starts");
     assert_eq!(
@@ -535,6 +537,7 @@ fn the_record_control_hands_the_chosen_tracks_to_the_launcher() {
         &outputs,
         SpaceValve::new(),
         Arc::new(SceneService::in_memory()),
+        Arc::new(|| {}),
     );
     let path = control.recorder.start().expect("the recording starts");
     let chosen = launcher.chosen.lock().unwrap().clone();

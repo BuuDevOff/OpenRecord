@@ -1612,8 +1612,13 @@ fn a_full_volume_gives_the_reserve_back_and_the_watch_stops_the_recording() {
     let preferences = Arc::new(InMemoryPreferencesStore::default());
     let folder = folder_service(Arc::clone(&preferences) as _, Some(dir.clone()), None);
     let service = RecorderService::new(Arc::new(launcher), Arc::clone(&folder) as _);
-    let (recorder, meters) =
-        super::watch_space(Arc::new(service), folder as _, preferences, valve.clone());
+    let (recorder, meters) = super::watch_space(
+        Arc::new(service),
+        folder as _,
+        preferences,
+        valve.clone(),
+        None,
+    );
 
     let media = recorder.start().expect("the recording starts");
     assert_eq!(reserves_in(&dir).len(), 1, "the reserve is held");

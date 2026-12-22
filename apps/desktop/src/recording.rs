@@ -83,7 +83,9 @@ use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::program_output::{
     ProgramLauncher, ProgramPipeline, ProgramRate,
 };
-use openrecord_application::services::recorder_space::{SpaceValve, SpaceWatchedRecorder};
+use openrecord_application::services::recorder_space::{
+    SpaceStopHook, SpaceValve, SpaceWatchedRecorder,
+};
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_application::services::remux::{AutoRemux, RemuxService};
 use openrecord_application::services::replay_buffer::ReplaySettings;
@@ -203,13 +205,16 @@ pub fn launcher(
 /// room and stops the recording, whose file is then finished.
 ///
 /// The watch's free space is also given as the transport bar's output
-/// meters (ADR-0162), `None` when the watch could not start.
+/// meters (ADR-0162), `None` when the watch could not start. Each time
+/// the watch stops a recording, `on_space_stop` is called on its thread,
+/// for the user to be told outside the window (ADR-0247).
 #[must_use]
 pub fn watch_space(
     inner: Arc<dyn Recorder>,
     folder: Arc<dyn RecordingFolder>,
     preferences: Arc<dyn PreferencesStore>,
     valve: SpaceValve,
+    on_space_stop: Option<SpaceStopHook>,
 ) -> (Arc<dyn Recorder>, Option<Arc<dyn OutputMeters>>) {
     let thresholds = move || match preferences.disk_space_limits() {
         Ok(limits) => limits.unwrap_or_default().thresholds(),
@@ -224,11 +229,13 @@ pub fn watch_space(
         DiskSpaceSettings::DEFAULT,
     ) {
         Ok(monitor) => {
-            let watched = Arc::new(
-                SpaceWatchedRecorder::new(inner, folder, monitor)
-                    .with_thresholds(Arc::new(thresholds))
-                    .with_valve(valve),
-            );
+            let watched = SpaceWatchedRecorder::new(inner, folder, monitor)
+                .with_thresholds(Arc::new(thresholds))
+                .with_valve(valve);
+            let watched = Arc::new(match on_space_stop {
+                Some(hook) => watched.with_space_stop_hook(hook),
+                None => watched,
+            });
             (Arc::clone(&watched) as _, Some(watched as _))
         }
         Err(error) => {
@@ -581,7 +588,9 @@ impl Drop for ReplaySettingsWatch {
 
 /// `inner`, whose recordings are copied into classic MP4 after a clean
 /// stop when `preferences` ask for it (ADR-0122), on a thread of their
-/// own after a free-space check, and the remuxes it runs. The policy is
+/// own after a free-space check that leaves the stop level of the disk
+/// space settings free, watched while they write (ADR-0261), and the
+/// remuxes it runs. The policy is
 /// read at each stop; one that cannot be read, or is not valid, leaves
 /// recordings as they are. At exit, [`RemuxJobs::cancel_on_exit`] starts
 /// no remux from then on and cancels the ones running, which remove what
@@ -591,7 +600,9 @@ pub fn with_auto_remux(
     inner: Arc<dyn RecordingLauncher>,
     preferences: Arc<dyn PreferencesStore>,
 ) -> (Arc<dyn RecordingLauncher>, Arc<RemuxJobs>) {
-    let service = RemuxService::new(Arc::new(FileRemuxer), Arc::new(FsVolumeSpace));
+    let service = RemuxService::new(Arc::new(FileRemuxer), Arc::new(FsVolumeSpace))
+        .with_headroom(crate::media::headroom(preferences.as_ref()))
+        .with_space_watch(crate::media::output_space_watch(Arc::clone(&preferences)));
     auto_remux_with(inner, preferences, service)
 }
 
