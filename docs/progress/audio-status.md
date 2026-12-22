@@ -33,7 +33,7 @@ Every item ends in one of four verdicts:
 
 | Item | Verdict | What is left |
 | --- | --- | --- |
-| 6.1a routing matrix | Owner or hardware, small code gaps | a look at 100 and 150 %; the matrix's own strings are English only; no crosspoint mute control |
+| 6.1a routing matrix | Lacks code (small), then an owner look | a look at 100 and 150 %; the matrix's own strings are English only; no crosspoint mute control |
 | 6.1b six tracks by default | Done in code | |
 | 6.1c many-to-many | Done in code | |
 | 6.1d names, order, colours, metadata | Done in code | |
@@ -41,7 +41,7 @@ Every item ends in one of four verdicts:
 | 6.1f layout per track | Lacks code | a layout picker, the issue shown beside the track |
 | 6.1g per-bus gain, mute, effects | Done in code | |
 | 6.1h pre/post fader | Done in code | |
-| 6.1i separate monitoring, recording, stream, VOD | Lacks code | a playback stream for the Monitor bus; a transport that sends a second (VOD) track; the editor showing a Monitor bus that feeds an output |
+| 6.1i separate monitoring, recording, stream, VOD | Lacks code | a playback stream for the Monitor bus; a transport that sends a second (VOD) track; an editor showing a Monitor bus that feeds an output (the service reports it since ee1f9ca) |
 | 6.1j mix per destination | Owner or hardware | a run against a real server |
 | 6.1k multitrack in every container | Owner or hardware | Linux and macOS runs; recordings into MP4 and MOV themselves |
 | 6.1l encoder settings per track | Done in code | |
@@ -57,21 +57,23 @@ Every item ends in one of four verdicts:
 | 6.1v benchmarks 1 to 16 tracks | Owner or hardware | real devices, an idle machine; the planned latency compensation is computed, not run |
 | 6.1w documentation | Done in code | |
 | 6.1x real-time routing graph engine | Lacks code | the node kinds of the specification not modelled yet; latency compensation delays computed but not run by the engine |
-| 6.1y node editor | Owner or hardware, small code gaps | a look on screen; link tap (pre/post) and alignment controls; colour names in English only |
+| 6.1y node editor | Lacks code (small), then an owner look | a look on screen; link tap (pre/post) and alignment controls; colour names in English only |
 | 6.1z Simple and Advanced modes | Owner decision | the rest of the specification (section 6 onwards) |
 | 6.2a WASAPI enumeration and loopback | Done in code | |
 | 6.2b microphone capture | Owner or hardware | a microphone opened on a real device |
-| 6.2c per-application audio, other platforms | Lacks code | process loopback activated and streamed; PipeWire/PulseAudio; CoreAudio |
+| 6.2c per-application audio, other platforms | Lacks code | process loopback activated and streamed; the build check called before offering it; PipeWire/PulseAudio; CoreAudio |
 | 6.3a real-time thread | Done in code | |
 | 6.4 parent, 6.4a SRC, layouts, drift, A/V sync | Owner or hardware | an A/V offset measured against ground truth on hardware |
-| 6.5 parent, 6.5a mixer strips | Lacks code | per-strip monitoring plays nowhere: no playback stream (see 6.1i) |
+| 6.5 parent | Lacks code | per-strip monitoring plays nowhere: no playback stream (see 6.1i) |
+| 6.5a mixer strips | Owner or hardware | a look on screen, real devices |
 | 6.6 buses, sends, matrix, tracks | Lacks code | the Monitor playback output (see 6.1i) |
 | 6.6' mixes per destination, VOD, labels, export | Lacks code | the VOD track sent by a transport |
 | 6.7 parent, 6.7a to 6.7g effects | Owner or hardware | effects on a real device stream; the editor looked at on screen |
 | 6.8 VST3 and CLAP evaluation | Done (evaluation) | licence statements for the owner to check |
 | 6.10a hotplug with fakes | Done in code | |
 | 6.10b buffers, monitoring latency, feedback | Lacks code | a buffer size applied to a stream (the stream asks for a fixed 100 ms); the Monitor playback output; hotplug on real hardware |
-| 6.11 parent, 6.11a simulated coverage | Done in code | |
+| 6.11 parent | Owner or hardware | 6.11b |
+| 6.11a simulated coverage | Done in code | |
 | 6.11b long sessions on real devices | Owner or hardware | real devices |
 
 ## 6.1 Advanced audio track mapping
@@ -91,7 +93,8 @@ Every item ends in one of four verdicts:
 - Closed since TASK.md was written: "following edits made elsewhere"
   is covered by `a_change_made_elsewhere_shows_on_reload_…`.
 - Gap (code): a crosspoint's mute is drawn (`grid.rs` reads
-  `Connection::muted`) but the matrix has no control to set it; the
+  `Connection::muted`) but the matrix has no control to set it (a click
+  connects or disconnects and clears the mute, `routing_matrix/mod.rs`); the
   gain buttons' tooltips and the cell descriptions in `draw.rs` (the
   "Raise the crosspoint's gain by 1 dB" family and the "connected at …,
   muted" line) are literal English, not locale keys. Both are UI work in
@@ -179,7 +182,10 @@ Every item ends in one of four verdicts:
     (`crates/streaming/src/transport.rs`), so the planned VOD track is
     never sent; `over_a_transport_of_one_track_each_destination_publishes_its_own_mix_alone`
     shows the fallback.
-  - No editor shows `separation_issues` yet.
+  - No editor shows a Monitor bus that feeds an output yet. Since
+    ee1f9ca the routing service reports it
+    (`AudioRoutingService::separation_issues`,
+    `a_monitoring_bus_feeding_a_recorded_track_is_reported_apart_from_validation`).
 
 ### 6.1j An independent mix per streaming destination
 
@@ -190,7 +196,9 @@ Every item ends in one of four verdicts:
   and `mixes_past_the_engine_taps_fall_back_to_the_streaming_mix_for_everyone`
   (`apps/desktop/src/sound.rs`); commit 8cb5888, ADR-0152.
 - Closed since TASK.md was written: `ProgramAudio` and the fan-out encode
-  those tracks; Go Live hands each destination its own selection.
+  those tracks; Go Live calls `StreamingService::start_routed`
+  (`crates/application/src/services/live.rs`) and hands each destination
+  its own selection.
 - Left (hardware): a run against a real ingest server. Only in-process
   receivers were used.
 
@@ -283,6 +291,9 @@ Every item ends in one of four verdicts:
 - Closed since TASK.md was written: "crash recovery beyond an engine
   rebuilt from its plan" is covered for recordings by a killed process
   (0423de9).
+- Limits stated by `killed_multitrack.rs` itself: its AAC packets are
+  synthetic bytes that nothing decodes, and the app's own recording path
+  above the mux loop is not part of it.
 - Left (hardware): the same on real devices.
 
 ### 6.1v Benchmarks with 1, 2, 6, 8 and 16 tracks
@@ -354,10 +365,11 @@ Every item ends in one of four verdicts:
   same stream code as loopback; no microphone has been opened.
 - **6.2c** (lacks code): `WasapiBackend::applications()` lists sessions
   (778baae) and builds the process loopback parameters
-  (`app_audio.rs`, `PROCESS_LOOPBACK_MIN_BUILD = 20_348`), but nothing
-  calls `ActivateAudioInterfaceAsync`, no Windows build check runs before
-  offering it, and no PipeWire, PulseAudio or CoreAudio backend exists
-  (`unsupported.rs` on other systems).
+  (`app_audio.rs`), and `process_loopback_documented` checks a build
+  number against `PROCESS_LOOPBACK_MIN_BUILD = 20_348`; but nothing
+  calls `ActivateAudioInterfaceAsync`, nothing calls that build check
+  before offering an application, and no PipeWire, PulseAudio or
+  CoreAudio backend exists (`unsupported.rs` on other systems).
 
 ## 6.3 Real-time audio thread
 
@@ -443,24 +455,45 @@ ADR-0169 and ADR-0173 exist as files but have no row in
 
 ## Done in code, waiting only for the owner or hardware
 
-6.1a (look), 6.1j (real server), 6.1k (other systems), 6.1t (other
-applications), 6.1u, 6.1v (real devices, idle machine), 6.2b, 6.4 and
-6.4a, 6.7 and 6.7a to 6.7g, 6.10a, 6.11b; and 6.1q and 6.1z once the
-owner decides.
+Each item below has its code and its tests; what is left is a look by
+the owner, a run on real hardware or with other software, or an owner's
+decision.
+
+- 6.1j: a run against a real ingest server.
+- 6.1k: runs on Linux and macOS.
+- 6.1q: the owner's choice of solo mode, then a look at the meters.
+- 6.1t: the files opened in DaVinci Resolve, Premiere Pro and VLC.
+- 6.1u: the same tests on real devices.
+- 6.1v: the benchmarks on real devices and an idle machine.
+- 6.1z: the rest of the specification from the owner.
+- 6.2b: a microphone opened on a real device.
+- 6.4 and 6.4a: an A/V offset measured against ground truth.
+- 6.5a: a look on screen and real devices.
+- 6.7 and 6.7a to 6.7g: effects on a real device stream, the editor on
+  screen.
+- 6.11 and 6.11b: long sessions on real devices.
 
 ## Still lacking code
 
+Items that also wait for a look are listed here only.
+
+- 6.1a: a crosspoint mute control; the matrix's strings in the locale
+  catalogue. Then a look at 100 and 150 %.
 - 6.1f: the layout picker and the issue shown beside the track.
 - 6.1i, 6.5, 6.6, 6.10b: a playback stream for the Monitor bus.
 - 6.1i, 6.6': a transport that sends a second audio track (VOD).
 - 6.1i: an editor showing a Monitor bus that feeds an output.
 - 6.1x: the other node kinds of the specification; the engine running
-  the planned latency compensation delays.
-- 6.1y: link tap and alignment controls; localized colour names.
-- 6.1a: a crosspoint mute control; localized strings.
-- 6.2c: process loopback activated, the Windows build check,
+  the planned latency compensation delays. Then a listening check.
+- 6.1y: link tap and alignment controls; localized colour names. Then a
+  look in the app's window.
+- 6.2c: process loopback activated, the build check called,
   PipeWire/PulseAudio and CoreAudio.
-- 6.10b: a buffer size applied to a stream.
+- 6.10b: a buffer size applied to a stream. Then hotplug on real
+  hardware.
+
+Done in code with nothing left: 6.1b to 6.1e, 6.1g, 6.1h, 6.1l to 6.1p,
+6.1r, 6.1s, 6.1w, 6.2a, 6.3a, 6.8, 6.10a, 6.11a.
 
 ## Re-run for this audit
 
@@ -473,11 +506,11 @@ passed:
 | --- | --- | --- |
 | `cargo test -p openrecord-domain audio_routing` | 95 | 0 |
 | `cargo test -p openrecord-storage audio_routing` | 32 | 0 |
-| `cargo test -p openrecord-application audio` | 165 | 0 |
+| `cargo test -p openrecord-application audio` | 165 (with ee1f9ca's new test) | 0 |
 | `cargo test -p openrecord-audio --lib` | 117 | 0 |
 | `--release --test no_alloc`, `effects_no_alloc`, `graph_fade_no_alloc` | 1, 1, 1 | 0 |
 | `--release --test robustness` | 8 | 0 |
-| `--release --test drift_sim` | 24 | 0 |
+| `--release --test drift_sim` | 24 (8 `#[test]` items, cases made by a macro; `-- --list` gives 24) | 0 |
 | `--release --test drift_two_clocks` | 1 | 1 (the hour) |
 | `--release --test long_session` | 1 | 1 (the three hours) |
 | `--release --test output_mixes`, `monitoring`, `source_monitoring` | 3, 3, 3 | 0 |
