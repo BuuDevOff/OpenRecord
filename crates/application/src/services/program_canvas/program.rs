@@ -23,7 +23,7 @@ use tracing::warn;
 
 use super::lock;
 use crate::ports::compositor::StingerOverlay;
-use crate::services::studio::{ProgramFrame, ProgramTrack, StudioService};
+use crate::services::studio::{CollectionOnAir, ProgramFrame, ProgramTrack, StudioService};
 
 /// The Program of one studio canvas, for a program canvas to compose
 /// instead of the active scene, with the stinger played over its stinger
@@ -116,6 +116,18 @@ impl FollowedProgram {
     /// A track of this canvas's Program as it is now.
     pub(super) fn track(&self) -> ProgramTrack {
         ProgramTrack::new(self.canvas, &self.studio)
+    }
+
+    /// [`shot`](Self::shot) with the collection its scenes are of, the
+    /// studio following a collection switch first.
+    pub(super) fn on_air(
+        &self,
+        track: &mut ProgramTrack,
+        now: Timestamp,
+        mixes: bool,
+    ) -> (Shot, CollectionOnAir) {
+        self.studio
+            .on_air(self.canvas, || self.shot(track, now, mixes))
     }
 
     /// What the frame stamped `now` shows, as `track` follows the

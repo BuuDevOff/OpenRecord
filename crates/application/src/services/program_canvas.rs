@@ -73,6 +73,7 @@ use async_trait::async_trait;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
+use openrecord_domain::scene::SceneCollection;
 use openrecord_media_core::{FrameRate, MediaClock, Timestamp, VideoFrame};
 use tracing::{info, warn};
 
@@ -96,6 +97,7 @@ use crate::services::scene_sources::inputs::chat_widget::{system_wall_clock, Cha
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::layers::Skipped;
 use crate::services::scene_sources::{frame_interval, reasons};
+use crate::services::studio::CollectionOnAir;
 
 use self::masks::Masks;
 pub use self::mix::TransitionComposerFactory;
@@ -565,13 +567,17 @@ impl Runner {
             inputs.poll();
             masks.poll();
             let pts = self.clock.now();
-            let showing = match (&self.program, track.as_mut()) {
-                (Some(program), Some(track)) => program.shot(track, pts, self.composer.mixes()),
-                _ => Shot::of(self.scenes.active()),
+            let (showing, collection) = match (&self.program, track.as_mut()) {
+                (Some(program), Some(track)) => program.on_air(track, pts, self.composer.mixes()),
+                _ => (
+                    Shot::of(self.scenes.active()),
+                    CollectionOnAir::live(&self.scenes),
+                ),
             };
-            inputs.follow_collection(self.scenes.opened());
+            inputs.follow_collection(collection.opened);
+            let shown = (&showing, &*collection.scenes);
             let (mut laid, waiting) =
-                self.lay_out(&mut inputs, &mut masks, holding.is_some(), &showing);
+                self.lay_out(&mut inputs, &mut masks, holding.is_some(), shown);
             if let Some(until) = holding {
                 if waiting > 0 && Instant::now() < until {
                     // The first frame waits for the sources still opening.
@@ -586,7 +592,7 @@ impl Runner {
                     warn!(waiting, "the program canvas starts without every source");
                     // Laid out again, so the missing sources are said not
                     // drawn from the first frame on.
-                    (laid, _) = self.lay_out(&mut inputs, &mut masks, false, &showing);
+                    (laid, _) = self.lay_out(&mut inputs, &mut masks, false, shown);
                 }
                 slot = Instant::now();
             }
@@ -704,19 +710,19 @@ impl Runner {
         (scene, sources)
     }
 
-    /// The scene of `shot` laid out on the canvas with its sources' frames
-    /// and its layers' filters, the mask images `masks` holds appended to
-    /// the sources, and how many of its sources are still opening. While
-    /// `holding`, such sources are said to be waiting; after, not drawn.
-    /// The sources of the other scene of a stinger playing stay open; the
-    /// outgoing scene of a fade or a wipe is laid out too, over the same
-    /// sources.
+    /// The scene of `shot`, one of `collection`, laid out on the canvas
+    /// with its sources' frames and its layers' filters, the mask images
+    /// `masks` holds appended to the sources, and how many of its sources
+    /// are still opening. While `holding`, such sources are said to be
+    /// waiting; after, not drawn. The sources of the other scene of a
+    /// stinger playing stay open; the outgoing scene of a fade or a wipe is
+    /// laid out too, over the same sources.
     fn lay_out(
         &self,
         inputs: &mut Inputs,
         masks: &mut Masks,
         holding: bool,
-        shot: &Shot,
+        (shot, collection): (&Shot, &SceneCollection),
     ) -> (Laid, usize) {
         let background = Laid {
             scene: Scene {
@@ -727,21 +733,14 @@ impl Runner {
             sources: Vec::new(),
             outgoing: None,
         };
-        // In studio mode, the Program's own copy: edits made in the
-        // Preview stay off it until a transition (ADR-0273).
-        let collection = self
-            .program
-            .as_ref()
-            .and_then(FollowedProgram::scenes)
-            .unwrap_or_else(|| self.scenes.snapshot());
         let Some(active) = shot.scene else {
-            inputs.reconcile(&collection, &HashSet::new());
+            inputs.reconcile(collection, &HashSet::new());
             *lock(&self.shown) = CanvasShown::default();
             return (background, 0);
         };
         let canvas = Size::new(self.config.canvas.width, self.config.canvas.height);
         let list = openrecord_domain::scene::render_list_with_effects(
-            &collection,
+            collection,
             active,
             canvas,
             &|source| inputs.size_of(source),
@@ -760,13 +759,13 @@ impl Runner {
             .map(|layer| layer.source)
             .chain(list.unsized_sources.iter().copied())
             .collect();
-        let other = Other::of(&collection, shot, canvas, &|source| inputs.size_of(source));
+        let other = Other::of(collection, shot, canvas, &|source| inputs.size_of(source));
         needed.extend(other.iter().flat_map(Other::sources));
         if let Some(reconnects) = &self.reconnects {
             // Closed here, opened again just below.
-            lock(reconnects).close_asked(inputs, &collection, &needed);
+            lock(reconnects).close_asked(inputs, collection, &needed);
         }
-        inputs.reconcile(&collection, &needed);
+        inputs.reconcile(collection, &needed);
         let (mut sources, infos) = inputs.frames();
         masks.want(&Other::masked(other.as_ref(), &layer_effects));
         let mask_indices = masks.append(&mut sources);

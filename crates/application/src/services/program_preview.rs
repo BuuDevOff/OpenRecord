@@ -65,7 +65,7 @@ use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::{frame_interval, reasons};
 use crate::services::source_status::SourceReconnects;
-use crate::services::studio::{ProgramTrack, StudioService};
+use crate::services::studio::{CollectionOnAir, ProgramTrack, StudioService};
 use crate::services::video_devices::VideoDeviceFeeds;
 
 /// How the preview draws.
@@ -538,32 +538,40 @@ impl Inner {
             let asked: HashSet<SourceId> = reconnects
                 .as_mut()
                 .map_or_default(|cursor| cursor.take().into_iter().collect());
-            let shot = match (&self.program, &mut track) {
-                (Some(program), Some(track)) => program.shot(track, self.transitions.is_some()),
-                _ => Shot {
-                    scene: self.scenes.active(),
-                    ..Shot::default()
-                },
+            // Before what they count is read: a change in between is drawn
+            // at the next tick rather than missed.
+            let revision = self.scenes.revision();
+            let studio = self
+                .program
+                .as_ref()
+                .map_or(0, |program| program.studio.revision());
+            let (shot, collection) = match (&self.program, &mut track) {
+                (Some(program), Some(track)) => program.on_air(track, self.transitions.is_some()),
+                _ => (
+                    Shot {
+                        scene: self.scenes.active(),
+                        ..Shot::default()
+                    },
+                    CollectionOnAir::live(&self.scenes),
+                ),
             };
             let wanted = Drawn {
-                revision: self.scenes.revision(),
+                revision,
                 size: self.shared().size,
                 generation: inputs.generation(),
                 masks: masks.generation(),
                 scene: shot.scene,
                 moving: shot.moving,
-                studio: self
-                    .program
-                    .as_ref()
-                    .map_or(0, |program| program.studio.revision()),
+                studio,
             };
             if shot.moving || !asked.is_empty() || drawn != Some(wanted) {
                 let frame = Frame {
                     size: wanted.size,
                     revision: wanted.revision,
                     asked: &asked,
+                    collection: &collection.scenes,
                 };
-                inputs.follow_collection(self.scenes.opened());
+                inputs.follow_collection(collection.opened);
                 self.draw(&mut inputs, &mut masks, &frame, shot);
                 drawn = Some(Drawn {
                     generation: inputs.generation(),
@@ -593,14 +601,8 @@ impl Inner {
             size,
             revision,
             asked,
+            collection,
         } = *frame;
-        // The Program's own copy in studio mode: edits made in the
-        // Preview stay off it until a transition (ADR-0273).
-        let collection = self
-            .program
-            .as_ref()
-            .and_then(|program| program.studio.program_scenes(program.canvas))
-            .unwrap_or_else(|| self.scenes.snapshot());
         let mut problem = None;
         let scale = scale_of(size, self.config.canvas);
         let mut scene = Scene {
@@ -624,7 +626,7 @@ impl Inner {
         } = self.prepare(
             inputs,
             masks,
-            (&collection, &ids, asked),
+            (collection, &ids, asked),
             scale,
             &mut problem,
         );
@@ -681,7 +683,7 @@ impl Inner {
                     bgra: Arc::from(bgra.into_boxed_slice()),
                     sequence: shared.sequence,
                 }),
-                collection,
+                collection: Arc::clone(collection),
                 scene: active,
                 sizes,
                 revision,
@@ -844,6 +846,10 @@ struct Frame<'a> {
     revision: u64,
     /// The sources asked to reconnect since the previous frame.
     asked: &'a HashSet<SourceId>,
+    /// The scenes to draw from: in studio mode the Program's own copy,
+    /// so edits made in the Preview stay off it until a transition
+    /// (ADR-0273).
+    collection: &'a Arc<SceneCollection>,
 }
 
 /// The scenes of one preview frame, laid out, and what they are drawn

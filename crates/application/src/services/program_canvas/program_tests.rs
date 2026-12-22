@@ -120,7 +120,13 @@ struct Rig {
 /// them with `transition`, and a canvas following the PC canvas's
 /// Program.
 fn rig(transition: Transition) -> Rig {
-    let scenes = Arc::new(SceneService::in_memory());
+    let (scenes, first, second) = two_scenes();
+    rig_over(Arc::new(scenes), (first, second), transition)
+}
+
+/// An active scene of one colour and a second scene of three.
+fn two_scenes() -> (SceneService, SceneId, SceneId) {
+    let scenes = SceneService::in_memory();
     let color = SourceKindTag::Color.default_kind();
     let first = scenes.add_scene(Some("First")).unwrap();
     scenes.set_active(first).unwrap();
@@ -129,6 +135,14 @@ fn rig(transition: Transition) -> Rig {
     for _ in 0..3 {
         scenes.add_source(second, color.clone(), None).unwrap();
     }
+    (scenes, first, second)
+}
+
+fn rig_over(
+    scenes: Arc<SceneService>,
+    (first, second): (SceneId, SceneId),
+    transition: Transition,
+) -> Rig {
     let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
     studio.set_canvas_transition(CanvasTarget::Both, transition);
     let program = FollowedProgram::new(Arc::clone(&studio), StudioCanvas::Pc);
@@ -312,6 +326,49 @@ fn outside_studio_mode_the_program_moves_with_a_pick_not_with_the_active_scene_a
         .unwrap();
     composed_with(&rig, 3);
     assert_eq!(next_layers(&rig), 3);
+    opened.session.stop().unwrap();
+}
+
+/// Identifiers are per collection (ADR-0129): from the first slot after a
+/// switch on, before anything else brings the studio to the new
+/// collection, the canvas composes its active scene, and never the scene
+/// that has the number of the one that was on air.
+#[test]
+fn a_collection_switch_never_composes_the_scene_with_the_former_program_number() {
+    use crate::in_memory::InMemorySceneLibrary;
+    use crate::ports::scenes::SceneCollectionLibrary;
+    use crate::services::scene::SceneCollections;
+
+    let (scenes, first, second) = two_scenes();
+    scenes.set_active(second).unwrap();
+    let library = Arc::new(InMemorySceneLibrary::default());
+    library.create(&scenes.document()).unwrap();
+    // The other collection: the same scenes, the first one active, and
+    // two more layers in the scene that has the Program's number.
+    let color = SourceKindTag::Color.default_kind();
+    for _ in 0..2 {
+        scenes.add_source(second, color.clone(), None).unwrap();
+    }
+    scenes.set_active(first).unwrap();
+    let other = library.create(&scenes.document()).unwrap();
+    let collections = SceneCollections::open(library).unwrap().collections;
+    let scenes = Arc::clone(collections.service());
+    let rig = rig_over(scenes, (first, second), Transition::CUT);
+    let mut opened = open(&rig);
+    composed_with(&rig, 3);
+
+    rig.composed.lock().unwrap().clear();
+    collections.switch(&other).unwrap();
+    composed_with(&rig, 1);
+    let layers: Vec<usize> = rig
+        .composed
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(scene, _)| scene.layers.len())
+        .collect();
+    assert!(!layers.contains(&5), "a scene never put on air: {layers:?}");
+    assert_eq!(rig.studio.program(StudioCanvas::Pc), Some(rig.first));
     opened.session.stop().unwrap();
 }
 

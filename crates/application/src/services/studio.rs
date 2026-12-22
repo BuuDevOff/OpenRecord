@@ -91,6 +91,28 @@ pub struct LastChange {
     pub change: ProgramChange,
 }
 
+/// The collection a frame of a Program is drawn from.
+#[derive(Debug, Clone)]
+pub(crate) struct CollectionOnAir {
+    /// The scenes: the Program's own copy in studio mode, the live
+    /// collection otherwise (ADR-0273).
+    pub scenes: Arc<SceneCollection>,
+    /// The scene service's [`SceneService::opened`] they go with.
+    pub opened: u64,
+}
+
+impl CollectionOnAir {
+    /// The live collection of `scenes`, for a frame of its active scene.
+    pub(crate) fn live(scenes: &SceneService) -> Self {
+        // Before the snapshot: see `SceneService::opened`.
+        let opened = scenes.opened();
+        Self {
+            scenes: scenes.snapshot(),
+            opened,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct State {
     studio: Studio,
@@ -200,6 +222,35 @@ impl StudioService {
     /// [`revision`](Self::revision).
     pub fn program_scenes(&self, canvas: StudioCanvas) -> Option<Arc<SceneCollection>> {
         self.state().frozen.get(canvas)
+    }
+
+    /// What a loop drawing `canvas`'s Program reads for one frame: what
+    /// `read` says of the studio, with the collection to draw it from.
+    ///
+    /// Identifiers are per collection (ADR-0129) and a collection switch
+    /// happens on another thread than the one that repairs the studio, so
+    /// the studio is brought to the open collection first, and both are
+    /// read again when a switch came in between: a scene of the former
+    /// collection is never drawn as the one of the new collection that has
+    /// its number.
+    pub(crate) fn on_air<T>(
+        &self,
+        canvas: StudioCanvas,
+        mut read: impl FnMut() -> T,
+    ) -> (T, CollectionOnAir) {
+        loop {
+            let opened = self.scenes.opened();
+            if self.state().opened != opened {
+                self.reconcile();
+            }
+            let value = read();
+            let scenes = self
+                .program_scenes(canvas)
+                .unwrap_or_else(|| self.scenes.snapshot());
+            if self.state().opened == opened && self.scenes.opened() == opened {
+                return (value, CollectionOnAir { scenes, opened });
+            }
+        }
     }
 
     /// A counter that grows with every change. Lock-free, so a canvas

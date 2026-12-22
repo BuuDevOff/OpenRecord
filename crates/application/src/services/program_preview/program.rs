@@ -21,7 +21,7 @@ use openrecord_media_core::{MediaClock, Timestamp, VideoFrame};
 use tracing::warn;
 
 use crate::ports::compositor::StingerOverlay;
-use crate::services::studio::{ProgramFrame, ProgramTrack, StudioService};
+use crate::services::studio::{CollectionOnAir, ProgramFrame, ProgramTrack, StudioService};
 
 /// The Program a preview follows.
 pub(super) struct ProgramSource {
@@ -65,6 +65,12 @@ impl ProgramSource {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// [`shot`](Self::shot) with the collection its scenes are of, the
+    /// studio following a collection switch first.
+    pub(super) fn on_air(&self, track: &mut ProgramTrack, mixing: bool) -> (Shot, CollectionOnAir) {
+        self.studio.on_air(self.canvas, || self.shot(track, mixing))
     }
 
     /// What the preview frame drawn now shows, as `track` follows the
