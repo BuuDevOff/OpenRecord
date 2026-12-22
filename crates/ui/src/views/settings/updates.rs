@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, Subscription, Toggled};
 
-use super::page::{column, error_note, fact_list, note, page_header};
+use super::page::{column, error_note, fact_list, note, page_header, said};
 use super::SettingsView;
 use crate::components::{button, glass_panel, section_header, toggle, ButtonKind};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -21,7 +22,8 @@ const SWITCH_RADIUS: f32 = 11.0;
 pub(super) struct UpdatesPage {
     /// The switch as the user set it, until the store has saved it.
     pending: Option<bool>,
-    /// Why the switch could not be saved.
+    /// Why the switch could not be saved: the store's reason, said in a
+    /// sentence of the language of the frame ([`Self::error_text`]).
     pub(super) error: Option<String>,
     /// Redraws the page when the check or the update moves on.
     observing: Option<Subscription>,
@@ -36,25 +38,33 @@ impl std::fmt::Debug for UpdatesPage {
     }
 }
 
+impl UpdatesPage {
+    /// Why the switch could not be saved, in a sentence of `language`.
+    pub(super) fn error_text(&self, language: Language) -> Option<String> {
+        self.error
+            .as_ref()
+            .map(|reason| fill(Key::UpdatesNotSaved, language, &[("reason", reason)]))
+    }
+}
+
 /// How updates come, on a platform that installs them from the app.
-const HOW_INSTALLED: &[&str] = &[
-    "Open Record asks GitHub for the list of its releases. The request carries no account, token or identifier.",
-    "Update downloads the installer, checks its SHA-256 against SHA256SUMS.txt of the same release and starts it. Open Record closes, and the installer opens it again.",
-    "Releases are not signed yet: the checksum shows the file is the one the release lists, not who published it.",
-    "A test build, such as 1.0.0-rc.1, is offered only to someone who runs one.",
-    "Nothing is installed while a recording runs.",
+const HOW_INSTALLED: &[Key] = &[
+    Key::UpdatesAsksGithub,
+    Key::UpdatesInstaller,
+    Key::UpdatesNotSigned,
+    Key::UpdatesTestBuilds,
+    Key::UpdatesNotWhileRecording,
 ];
 
 /// How updates come, elsewhere.
-const HOW_DOWNLOADED: &[&str] = &[
-    "Open Record asks GitHub for the list of its releases. The request carries no account, token or identifier.",
-    "On this system, Download opens the release page; install the new version from there.",
-    "A test build, such as 1.0.0-rc.1, is offered only to someone who runs one.",
+const HOW_DOWNLOADED: &[Key] = &[
+    Key::UpdatesAsksGithub,
+    Key::UpdatesDownloadPage,
+    Key::UpdatesTestBuilds,
 ];
 
 /// What a build that never checks says, here and on the General page.
-pub(super) const NEVER_CHECKS: &str =
-    "This build does not look for updates: it is a development build, or its version is not a release.";
+pub(super) const NEVER_CHECKS: Key = Key::UpdatesNeverChecks;
 
 impl SettingsView {
     /// The Updates page.
@@ -77,39 +87,48 @@ impl SettingsView {
         });
         let checks = services.updates.check.is_some();
         let installs = services.updates.installer.is_some();
+        let language = locale::language(cx);
 
         let mut build = glass_panel(palette)
-            .child(section_header("This build", None, palette))
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(format!("Open Record {}", services.updates.version)),
-            );
+            .child(section_header(
+                text(Key::PageThisBuild, language),
+                None,
+                palette,
+            ))
+            .child(div().font_weight(FontWeight::MEDIUM).child(fill(
+                Key::PageVersion,
+                language,
+                &[("version", &services.updates.version)],
+            )));
         if checks {
             build = build
                 .child(self.startup_switch(&services, palette, cx))
                 .child(self.check_row(&state, handle.as_ref(), installs, palette, cx));
         } else {
-            build = build.child(note(NEVER_CHECKS, palette));
+            build = build.child(note(text(NEVER_CHECKS, language), palette));
         }
-        if let Some(error) = &self.updates.error {
-            build = build.child(error_note("updates-error", error.clone(), palette));
+        if let Some(error) = self.updates.error_text(language) {
+            build = build.child(error_note("updates-error", error, palette));
         }
+        let category = super::SettingsCategory::Updates;
 
         column()
             .child(page_header(
-                "Updates",
-                super::SettingsCategory::Updates.summary(),
+                category.label_in(language),
+                category.summary_in(language),
                 palette,
             ))
             .child(build)
             .child(fact_list(
-                "How updates come",
-                if installs {
-                    HOW_INSTALLED
-                } else {
-                    HOW_DOWNLOADED
-                },
+                text(Key::UpdatesHow, language),
+                &said(
+                    if installs {
+                        HOW_INSTALLED
+                    } else {
+                        HOW_DOWNLOADED
+                    },
+                    language,
+                ),
                 palette,
             ))
             .into_any_element()
@@ -123,6 +142,7 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
+        let language = locale::language(cx);
         let saved = services.preferences.checks_for_updates().unwrap_or(true);
         let on = self.updates.pending.unwrap_or(saved);
         let focus = self.focus.get("updates-switch", 0, cx);
@@ -131,7 +151,7 @@ impl SettingsView {
             .focusable(
                 toggle("updates-at-startup", on, palette)
                     .role(Role::Switch)
-                    .aria_label("Look for a newer version when Open Record starts")
+                    .aria_label(text(Key::UpdatesAtStartupName, language))
                     .aria_toggled(if on { Toggled::True } else { Toggled::False }),
                 &focus,
                 SWITCH_RADIUS,
@@ -149,9 +169,7 @@ impl SettingsView {
                         .await;
                     let _ = this.update(cx, |view, cx| {
                         view.updates.pending = None;
-                        view.updates.error = result
-                            .err()
-                            .map(|error| format!("Could not save the update setting: {error}."));
+                        view.updates.error = result.err().map(|error| error.to_string());
                         cx.notify();
                     });
                 })
@@ -173,13 +191,13 @@ impl SettingsView {
                     .child(
                         div()
                             .font_weight(FontWeight::MEDIUM)
-                            .child("Look for updates when Open Record starts"),
+                            .child(text(Key::UpdatesAtStartup, language)),
                     )
                     .child(
                         div()
                             .text_size(px(font_size::CAPTION))
                             .text_color(palette.text_faint)
-                            .child("Once per start, off the screen; a failed check shows nothing."),
+                            .child(text(Key::UpdatesAtStartupHelp, language)),
                     ),
             )
             .child(switch)
@@ -194,6 +212,7 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Div {
+        let language = locale::language(cx);
         let busy = matches!(state, UpdateState::Checking | UpdateState::Installing(_));
         let check_focus = self.focus.get("updates-check", 0, cx);
         let entity = handle.map(|handle| handle.0.clone());
@@ -202,13 +221,13 @@ impl SettingsView {
             .focusable(
                 button(
                     "updates-check-now",
-                    "Check now",
+                    text(Key::UpdatesCheckNow, language),
                     ButtonKind::Secondary,
                     busy,
                     palette,
                 )
                 .role(Role::Button)
-                .aria_label("Look for a newer version now"),
+                .aria_label(text(Key::UpdatesCheckNowName, language)),
                 &check_focus,
                 radius::MD,
                 palette,
@@ -229,11 +248,13 @@ impl SettingsView {
             .child(check);
         if let (Some(update), Some(entity)) = (state.update(), entity) {
             let installing = matches!(state, UpdateState::Installing(_));
-            let label = if installs && update.package.is_some() {
-                "Update"
+            let (label, name) = if installs && update.package.is_some() {
+                (Key::UpdatesUpdate, Key::UpdatesUpdateName)
             } else {
-                "Download"
+                (Key::UpdatesDownload, Key::UpdatesDownloadName)
             };
+            let name = fill(name, language, &[("version", &update.version.to_string())]);
+            let label = text(label, language);
             let update_focus = self.focus.get("updates-update", 0, cx);
             row = row.child(
                 self.focusable(
@@ -245,7 +266,7 @@ impl SettingsView {
                         palette,
                     )
                     .role(Role::Button)
-                    .aria_label(format!("{label} Open Record {}", update.version)),
+                    .aria_label(name),
                     &update_focus,
                     radius::MD,
                     palette,
@@ -276,20 +297,41 @@ mod tests {
 
     #[test]
     fn every_fact_is_a_sentence() {
-        for fact in HOW_INSTALLED
-            .iter()
-            .chain(HOW_DOWNLOADED)
-            .chain([&NEVER_CHECKS])
-        {
-            assert!(fact.ends_with('.'), "{fact}");
-            assert!(fact.starts_with(char::is_uppercase), "{fact}");
+        for language in Language::ALL {
+            for fact in said(HOW_INSTALLED, language)
+                .into_iter()
+                .chain(said(HOW_DOWNLOADED, language))
+                .chain([text(NEVER_CHECKS, language)])
+            {
+                assert!(fact.ends_with('.'), "{fact}");
+                assert!(fact.starts_with(char::is_uppercase), "{fact}");
+            }
         }
     }
 
     #[test]
     fn the_pages_say_what_the_checksum_does_not_prove() {
-        assert!(HOW_INSTALLED.iter().any(|fact| fact.contains("not signed")));
-        assert!(HOW_INSTALLED.iter().any(|fact| fact.contains("recording")));
-        assert!(!HOW_DOWNLOADED.iter().any(|fact| fact.contains("installer")));
+        let installed = said(HOW_INSTALLED, Language::English);
+        let downloaded = said(HOW_DOWNLOADED, Language::English);
+        assert!(installed.iter().any(|fact| fact.contains("not signed")));
+        assert!(installed.iter().any(|fact| fact.contains("recording")));
+        assert!(!downloaded.iter().any(|fact| fact.contains("installer")));
+    }
+
+    #[test]
+    fn a_save_error_is_said_in_the_language_of_the_frame() {
+        let page = UpdatesPage {
+            error: Some("disk full".to_owned()),
+            ..UpdatesPage::default()
+        };
+        assert_eq!(
+            page.error_text(Language::English).as_deref(),
+            Some("Could not save the update setting: disk full.")
+        );
+        assert_eq!(
+            page.error_text(Language::French).as_deref(),
+            Some("Impossible d’enregistrer le réglage des mises à jour\u{a0}: disk full.")
+        );
+        assert_eq!(UpdatesPage::default().error_text(Language::French), None);
     }
 }

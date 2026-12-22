@@ -49,8 +49,9 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::LanguageScope,
-        "Traduit pour l’instant\u{a0}: cette section et la page Enregistrement. Les autres pages \
-         sont en anglais.",
+        "Traduit pour l’instant\u{a0}: les catégories des paramètres et les pages Général, \
+         Comptes, Sortie, Enregistrement, Récupération, Audio, Avancé, Confidentialité et \
+         Mises à jour. Le reste est en anglais.",
     ),
     (
         Key::LanguageMemory,

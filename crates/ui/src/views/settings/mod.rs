@@ -252,6 +252,7 @@ impl Render for SettingsView {
                 self.visible_focus.as_ref() == Some(&self.rail_focus),
                 &palette,
                 &on_select,
+                crate::locale::language(cx),
             ))
             .child(scroller.child(motion::enter(
                 div().w_full().child(page),

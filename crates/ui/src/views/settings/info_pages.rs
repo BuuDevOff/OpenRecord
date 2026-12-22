@@ -7,16 +7,17 @@
 //! and Open Record has no telemetry to turn off. Each says what is true
 //! of this build, following the adapters the composition root wired
 //! ([`Wiring`]); every statement was checked against the code, so keep
-//! them true when the features land.
+//! them true when the features land. The statements are catalog keys
+//! (ADR-0118), said in the language of the frame that draws them.
 
 use gpui::{div, prelude::*, AnyElement, App, Context, FontWeight};
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::ports::startup_recovery::RecoveryStatus;
 
-use super::page::{column, fact_list, note, page_header};
-use super::updates::NEVER_CHECKS;
+use super::page::{column, fact_list, note, page_header, said};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{glass_panel, section_header};
+use crate::locale::{self, fill, text, Key};
 use crate::services::{Persistence, ScenePersistence, UiServices};
 use crate::theme::Palette;
 
@@ -102,124 +103,84 @@ impl Wiring {
 }
 
 /// What the General page says about startup, after its switch.
-pub(super) fn startup_facts(wiring: Wiring) -> Vec<&'static str> {
+pub(super) fn startup_facts(wiring: Wiring) -> Vec<Key> {
     let mut facts = Vec::new();
     if wiring.recovery {
-        facts.push(
-            "Open Record looks for recordings cut short and offers to repair them; the \
-             Recovery page says what it found.",
-        );
+        facts.push(Key::GeneralRecovery);
     }
     facts.push(match wiring.preferences {
-        Persistence::Saved => {
-            "The appearance and the other preferences are read from your settings folder."
-        }
-        Persistence::Memory => {
-            "Preferences are not saved in this session, so Open Record starts with the defaults."
-        }
+        Persistence::Saved => Key::GeneralPrefsSaved,
+        Persistence::Memory => Key::GeneralPrefsMemory,
     });
     facts
 }
 
 /// What Open Record sends from this computer, and when.
-pub(super) fn network_facts(wiring: Wiring) -> Vec<&'static str> {
-    let mut facts = vec![
-        "Open Record collects no telemetry: it sends no usage data, crash report or log anywhere.",
-    ];
+pub(super) fn network_facts(wiring: Wiring) -> Vec<Key> {
+    let mut facts = vec![Key::PrivacyNoTelemetry];
     facts.push(match wiring.updates {
-        UpdateChecks::Never => {
-            "This build never looks for updates, so it opens no connection on its own."
-        }
-        UpdateChecks::AtStartup => {
-            "When it starts, Open Record asks GitHub for its list of releases, with no account, \
-             token or identifier. The General and Updates pages turn this off."
-        }
-        UpdateChecks::OnRequest => {
-            "Open Record does not look for updates when it starts; Check now on the Updates \
-             page asks GitHub once, with no account, token or identifier."
-        }
+        UpdateChecks::Never => Key::PrivacyUpdatesNever,
+        UpdateChecks::AtStartup => Key::PrivacyUpdatesAtStartup,
+        UpdateChecks::OnRequest => Key::PrivacyUpdatesOnRequest,
     });
     if wiring.installs_updates {
-        facts.push("An installer is downloaded only when you press Update.");
+        facts.push(Key::PrivacyInstaller);
     }
-    facts.push(
-        "Streams go only to the channels you turn on, and only once you press Go Live; a \
-         stream key is sent only to its own server.",
-    );
+    facts.push(Key::PrivacyStreams);
     facts
 }
 
 /// What Open Record keeps on this computer, and where.
-pub(super) fn storage_facts(wiring: Wiring) -> Vec<&'static str> {
+pub(super) fn storage_facts(wiring: Wiring) -> Vec<Key> {
     let mut facts = vec![match wiring.destinations {
-        Persistence::Saved => {
-            "Destinations are saved in destinations.json in your settings folder, stream keys \
-             in the system credential store."
-        }
-        Persistence::Memory => "Destinations and stream keys are lost when Open Record closes.",
+        Persistence::Saved => Key::PrivacyDestinationsSaved,
+        Persistence::Memory => Key::PrivacyDestinationsMemory,
     }];
     facts.push(match wiring.preferences {
-        Persistence::Saved => {
-            "Preferences, such as the appearance and the recordings folder, are saved in \
-             preferences.json in your settings folder."
-        }
-        Persistence::Memory => "Preferences reset when Open Record closes.",
+        Persistence::Saved => Key::PrivacyPrefsSaved,
+        Persistence::Memory => Key::PrivacyPrefsMemory,
     });
     facts.push(match wiring.scenes {
-        ScenePersistence::Saved => "Scenes are saved in scenes.json in your settings folder.",
-        ScenePersistence::Memory => "Scenes are lost when Open Record closes.",
+        ScenePersistence::Saved => Key::PrivacyScenesSaved,
+        ScenePersistence::Memory => Key::PrivacyScenesMemory,
     });
     if wiring.preferences == Persistence::Saved {
         // The layout's file is opened beside the preferences, and only
         // then; it can still fail to open on its own.
-        facts.push(
-            "The layout of the Production tab is saved in workspace.json in your settings \
-             folder, unless that file could not be opened.",
-        );
+        facts.push(Key::PrivacyLayoutSaved);
     }
     if wiring.audio_routing == Persistence::Saved {
-        facts.push("The audio routing is saved in audio-routing.json in your settings folder.");
+        facts.push(Key::PrivacyRoutingSaved);
     }
     if wiring.records {
-        facts.push(
-            "Recordings go to the folder shown on the Recording page; a recovery journal is \
-             written beside each one so that a recording cut short can be repaired.",
-        );
+        facts.push(Key::PrivacyRecordings);
     }
-    facts.extend([
-        "Stream keys stay hidden until you press Show and are never copied.",
-        "Logs go to standard output only: Open Record writes no log file.",
-    ]);
+    facts.extend([Key::PrivacyKeysHidden, Key::PrivacyNoLogFile]);
     facts
 }
 
 /// Where the settings folder is on this system.
-pub(super) const SETTINGS_FOLDER: &str = if cfg!(windows) {
-    "Your settings folder is %LOCALAPPDATA%\\OpenRecord; the OPENRECORD_CONFIG_DIR variable \
-     replaces it."
+pub(super) const SETTINGS_FOLDER: Key = if cfg!(windows) {
+    Key::AdvancedFolderWindows
 } else if cfg!(target_os = "macos") {
-    "Your settings folder is ~/Library/Application Support/OpenRecord; the \
-     OPENRECORD_CONFIG_DIR variable replaces it."
+    Key::AdvancedFolderMacos
 } else {
-    "Your settings folder is $XDG_CONFIG_HOME/openrecord, or ~/.config/openrecord; the \
-     OPENRECORD_CONFIG_DIR variable replaces it."
+    Key::AdvancedFolderXdg
 };
 
 /// What the Advanced page says.
-pub(super) const ADVANCED_FACTS: &[&str] = &[
-    "Logs go to standard output. RUST_LOG sets their level: info, and debug for Open Record, \
-     when it is not set.",
-    "A Windows release build has no console, so its logs are not shown.",
+pub(super) const ADVANCED_FACTS: &[Key] = &[
+    Key::AdvancedLogs,
+    Key::AdvancedNoConsole,
     SETTINGS_FOLDER,
-    "The capture, the encoder and the frame size are chosen for this computer; the Output and \
-     Video pages say which.",
+    Key::AdvancedChosen,
 ];
 
 /// What the Advanced page will hold.
-pub(super) const ADVANCED_LATER: &[&str] = &["Threads, a choice of GPU and diagnostics."];
+pub(super) const ADVANCED_LATER: &[Key] = &[Key::AdvancedLater];
 
 /// What the Privacy page will hold.
-pub(super) const PRIVACY_LATER: &[&str] = &["Opt-in crash reports and data retention."];
+pub(super) const PRIVACY_LATER: &[Key] = &[Key::PrivacyLater];
 
 impl SettingsView {
     /// The General, Advanced or Privacy page; empty for the others.
@@ -230,26 +191,45 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let wiring = Wiring::of(cx);
-        let header = page_header(category.label(), category.summary(), palette);
+        let language = locale::language(cx);
+        let header = page_header(
+            category.label_in(language),
+            category.summary_in(language),
+            palette,
+        );
+        let in_this_build = text(Key::PageInThisBuild, language);
+        let coming_later = text(Key::PageComingLater, language);
         let page = match category {
             SettingsCategory::General => return self.render_general(wiring, palette, cx),
             SettingsCategory::Advanced => column()
                 .child(header)
-                .child(fact_list("In this build", ADVANCED_FACTS, palette))
-                .child(fact_list("Coming later", ADVANCED_LATER, palette)),
+                .child(fact_list(
+                    in_this_build,
+                    &said(ADVANCED_FACTS, language),
+                    palette,
+                ))
+                .child(fact_list(
+                    coming_later,
+                    &said(ADVANCED_LATER, language),
+                    palette,
+                )),
             SettingsCategory::Privacy => column()
                 .child(header)
                 .child(fact_list(
-                    "Sent from this computer",
-                    &network_facts(wiring),
+                    text(Key::PrivacySent, language),
+                    &said(&network_facts(wiring), language),
                     palette,
                 ))
                 .child(fact_list(
-                    "Kept on this computer",
-                    &storage_facts(wiring),
+                    text(Key::PrivacyKept, language),
+                    &said(&storage_facts(wiring), language),
                     palette,
                 ))
-                .child(fact_list("Coming later", PRIVACY_LATER, palette)),
+                .child(fact_list(
+                    coming_later,
+                    &said(PRIVACY_LATER, language),
+                    palette,
+                )),
             _ => div(),
         };
         page.into_any_element()
@@ -264,35 +244,55 @@ impl SettingsView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let category = SettingsCategory::General;
+        let language = locale::language(cx);
         let services = cx.try_global::<UiServices>().cloned();
-        let mut startup = glass_panel(palette).child(section_header("At startup", None, palette));
+        let mut startup = glass_panel(palette).child(section_header(
+            text(Key::GeneralAtStartup, language),
+            None,
+            palette,
+        ));
         match &services {
             Some(services) if wiring.updates != UpdateChecks::Never => {
                 startup = startup.child(self.startup_switch(services, palette, cx));
             }
-            _ => startup = startup.child(note(NEVER_CHECKS, palette)),
+            _ => {
+                startup = startup.child(note(text(Key::UpdatesNeverChecks, language), palette));
+            }
         }
         if let Some(error) = &self.updates.error {
+            let error = fill(Key::UpdatesNotSaved, language, &[("reason", error)]);
             startup = startup.child(super::page::error_note(
                 "general-updates-error",
-                error.clone(),
+                error,
                 palette,
             ));
         }
         for fact in startup_facts(wiring) {
-            startup = startup.child(div().child(fact));
+            startup = startup.child(div().child(text(fact, language)));
         }
-        let version = services
-            .as_ref()
-            .map(|services| format!("Open Record {}", services.updates.version));
+        let version = services.as_ref().map(|services| {
+            fill(
+                Key::PageVersion,
+                language,
+                &[("version", &services.updates.version)],
+            )
+        });
         let mut page = column()
-            .child(page_header(category.label(), category.summary(), palette))
+            .child(page_header(
+                category.label_in(language),
+                category.summary_in(language),
+                palette,
+            ))
             .child(self.language_section(palette, cx))
             .child(startup);
         if let Some(version) = version {
             page = page.child(
                 glass_panel(palette)
-                    .child(section_header("This build", None, palette))
+                    .child(section_header(
+                        text(Key::PageThisBuild, language),
+                        None,
+                        palette,
+                    ))
                     .child(div().font_weight(FontWeight::MEDIUM).child(version)),
             );
         }

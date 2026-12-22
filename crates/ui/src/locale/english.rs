@@ -33,7 +33,9 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::LanguageScope,
-        "Translated so far: this section and the Recording page. Other pages are in English.",
+        "Translated so far: the Settings categories and the General, Accounts, Output, \
+         Recording, Recovery, Audio, Advanced, Privacy and Updates pages. The rest is in \
+         English.",
     ),
     (
         Key::LanguageMemory,

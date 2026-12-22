@@ -8,6 +8,7 @@ use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::preferences::PreferencesStore;
 
 use super::*;
+use crate::locale::Language;
 use crate::theme::{Appearance, ThemeSettings};
 
 /// Every wiring the composition root can hand over.
@@ -51,30 +52,31 @@ fn sentence(fact: &str) {
 #[test]
 fn every_fact_of_every_page_is_a_sentence() {
     for wiring in wirings() {
-        for fact in startup_facts(wiring)
+        for fact in said(&startup_facts(wiring), Language::English)
             .into_iter()
-            .chain(network_facts(wiring))
-            .chain(storage_facts(wiring))
+            .chain(said(&network_facts(wiring), Language::English))
+            .chain(said(&storage_facts(wiring), Language::English))
         {
             sentence(fact);
         }
     }
-    for fact in ADVANCED_FACTS
-        .iter()
-        .chain(ADVANCED_LATER)
-        .chain(PRIVACY_LATER)
-    {
-        sentence(fact);
+    for language in Language::ALL {
+        for fact in [ADVANCED_FACTS, ADVANCED_LATER, PRIVACY_LATER]
+            .into_iter()
+            .flat_map(|facts| said(facts, language))
+        {
+            sentence(fact);
+        }
     }
 }
 
 #[test]
 fn the_privacy_page_says_no_telemetry_whatever_the_wiring() {
     for wiring in wirings() {
-        let network = network_facts(wiring);
+        let network = said(&network_facts(wiring), Language::English);
         assert!(network[0].contains("no telemetry"));
         assert!(network.iter().any(|fact| fact.contains("Go Live")));
-        let storage = storage_facts(wiring);
+        let storage = said(&storage_facts(wiring), Language::English);
         assert!(storage.iter().any(|fact| fact.contains("never copied")));
         assert!(storage.iter().any(|fact| fact.contains("no log file")));
     }
@@ -83,7 +85,7 @@ fn the_privacy_page_says_no_telemetry_whatever_the_wiring() {
 #[test]
 fn the_privacy_page_names_the_update_check_only_when_this_build_makes_it() {
     for wiring in wirings() {
-        let network = network_facts(wiring).join(" ");
+        let network = said(&network_facts(wiring), Language::English).join(" ");
         if wiring.updates == UpdateChecks::Never {
             assert!(!network.contains("GitHub"), "{network}");
             assert!(network.contains("never looks for updates"));
@@ -107,7 +109,7 @@ fn the_privacy_page_names_the_update_check_only_when_this_build_makes_it() {
 #[test]
 fn the_privacy_page_says_where_each_store_keeps_its_data() {
     for wiring in wirings() {
-        let storage = storage_facts(wiring).join(" ");
+        let storage = said(&storage_facts(wiring), Language::English).join(" ");
         assert_eq!(
             storage.contains("destinations.json"),
             wiring.destinations == Persistence::Saved
@@ -147,7 +149,7 @@ fn the_privacy_page_says_where_each_store_keeps_its_data() {
 #[test]
 fn the_general_page_mentions_recovery_only_when_it_is_wired() {
     for wiring in wirings() {
-        let facts = startup_facts(wiring).join(" ");
+        let facts = said(&startup_facts(wiring), Language::English).join(" ");
         assert_eq!(facts.contains("repair"), wiring.recovery, "{facts}");
         assert_eq!(
             facts.contains("settings folder"),
@@ -165,10 +167,15 @@ fn the_advanced_page_names_this_system_s_settings_folder() {
     } else {
         ".config/openrecord"
     };
-    assert!(SETTINGS_FOLDER.contains(expected), "{SETTINGS_FOLDER}");
-    assert!(SETTINGS_FOLDER.contains("OPENRECORD_CONFIG_DIR"));
+    for language in Language::ALL {
+        let folder = text(SETTINGS_FOLDER, language);
+        assert!(folder.contains(expected), "{folder}");
+        assert!(folder.contains("OPENRECORD_CONFIG_DIR"));
+        assert!(said(ADVANCED_FACTS, language)
+            .iter()
+            .any(|fact| fact.contains("RUST_LOG")));
+    }
     assert!(ADVANCED_FACTS.contains(&SETTINGS_FOLDER));
-    assert!(ADVANCED_FACTS.iter().any(|fact| fact.contains("RUST_LOG")));
 }
 
 #[test]

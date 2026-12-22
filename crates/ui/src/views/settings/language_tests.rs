@@ -167,3 +167,13 @@ fn the_language_is_chosen_from_the_keyboard_and_applies_at_once() {
         ["File name pattern", "Say space is low under", "Stop under"]
     );
 }
+
+#[test]
+fn every_settings_page_draws_in_french() {
+    for category in SettingsCategory::ALL {
+        let (mut cx, view) = open_on(&["fr-FR"], category);
+        cx.update(|_, cx| assert_eq!(locale::language(cx), Language::French));
+        view.read_with(&cx, |view, _| assert_eq!(view.category(), category));
+        assert_ne!(category.label_in(Language::French), category.slug());
+    }
+}

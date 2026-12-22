@@ -11,6 +11,7 @@ use gpui::{
 use super::category::SettingsCategory;
 use super::page::CONTROL_BORDER;
 use crate::components::{focus_ring, glass_panel, motion, OnChange};
+use crate::locale::{text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -43,12 +44,13 @@ pub(super) fn rail(
     ringed: bool,
     palette: &Palette,
     on_select: &OnChange<SettingsCategory>,
+    language: Language,
 ) -> impl IntoElement {
     let on_key = on_select.clone();
     let mut rail = glass_panel(palette)
         .id("settings-rail")
         .role(Role::TabList)
-        .aria_label("Settings categories")
+        .aria_label(text(Key::SettingsRail, language))
         .track_focus(focus)
         .flex_none()
         .w(px(WIDTH))
@@ -66,7 +68,13 @@ pub(super) fn rail(
             }
         });
     for category in SettingsCategory::ALL {
-        rail = rail.child(row(category, category == selected, palette, on_select));
+        rail = rail.child(row(
+            category,
+            category == selected,
+            palette,
+            on_select,
+            language,
+        ));
     }
     if ringed {
         rail = rail.child(focus_ring(radius::LG, CONTROL_BORDER, palette));
@@ -80,12 +88,13 @@ fn row(
     is_selected: bool,
     palette: &Palette,
     on_select: &OnChange<SettingsCategory>,
+    language: Language,
 ) -> impl IntoElement {
     let on_select = on_select.clone();
     let row = div()
         .id(ElementId::named_usize("settings-category", category.index()))
         .role(Role::Tab)
-        .aria_label(category.label())
+        .aria_label(category.label_in(language))
         .aria_selected(is_selected)
         .relative()
         .flex()
@@ -97,7 +106,7 @@ fn row(
         // One weight for every state, so selecting never shifts the text.
         .font_weight(FontWeight::MEDIUM)
         .on_click(move |_, window, cx| on_select(category, window, cx))
-        .child(category.label());
+        .child(category.label_in(language));
     if is_selected {
         // The highlight fades in and the streak grows from its middle when
         // the category is picked.

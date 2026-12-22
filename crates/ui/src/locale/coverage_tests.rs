@@ -17,13 +17,16 @@ const COVERED: &[&str] = &[
     "views/settings/accounts.rs",
     "views/settings/audio_settings.rs",
     "views/settings/category.rs",
+    "views/settings/info_pages.rs",
     "views/settings/language.rs",
     "views/settings/page.rs",
+    "views/settings/rail.rs",
     "views/settings/recording.rs",
     "views/settings/recording",
     "views/settings/recording_names.rs",
     "views/settings/recording_space.rs",
     "views/settings/status_pages.rs",
+    "views/settings/updates.rs",
 ];
 
 /// Files under a covered folder that are not covered, with the reason.
