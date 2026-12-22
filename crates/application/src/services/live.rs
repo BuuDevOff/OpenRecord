@@ -40,6 +40,16 @@
 //! destination receives the program canvas. Through a relay, the
 //! profiles are not read.
 //!
+//! # One channel stopped and started alone (ADR-0234)
+//!
+//! While live, [`GoLive::stop_destination`] stops one channel: it sends
+//! what is queued and unpublishes, the others and a recording go on, and
+//! the stream stays live even when no channel is left on, so the user
+//! can start one again. [`GoLive::start_destination`] connects a stopped
+//! or failed channel again from the beginning, with its key, server and
+//! profile read again, as a retry does; a channel the stream was not
+//! started for joins at the next Go Live.
+//!
 //! # Relay and upload (ADR-0179)
 //!
 //! With an [`UploadService`] ([`LiveService::with_upload`]), Go Live sends
@@ -109,6 +119,20 @@ pub const RETRY_FAILED: &str = "The channel could not be connected again.";
 /// Why the relay settings could not be read. Shown after "Could not go
 /// live: ".
 pub const RELAY_UNREADABLE: &str = "The relay settings could not be read.";
+
+/// Why a channel could not be started alone: it is connecting, live or
+/// reconnecting already.
+pub const ALREADY_ON: &str = "That channel is already on.";
+
+/// Why a channel could not be stopped or started alone: the stream was
+/// not started for it (it was off, added later, or the stream goes
+/// through the relay). It joins at the next Go Live.
+pub const NOT_IN_STREAM: &str =
+    "That channel is not part of this stream; it joins at the next Go Live.";
+
+/// Why a channel could not be stopped alone, when nothing more precise
+/// applies.
+pub const STOP_ONE_FAILED: &str = "The channel could not be stopped.";
 
 /// Whether `platform` takes video in `codec`, as the catalog documents
 /// it: H.264 everywhere, any codec the transport carries on a custom
@@ -400,6 +424,36 @@ impl LiveService {
         })
     }
 
+    /// What `destination` of the running stream connects to again, for a
+    /// retry or a start of one channel, with its profile read again: the
+    /// relay's target for the relay's lane. Read before the outputs' lock:
+    /// it can wait on the credential store.
+    fn target_again(
+        &self,
+        destination: DestinationId,
+    ) -> Result<(Result<PublishTarget, DestinationError>, StreamProfiles), LiveError> {
+        let State::Live { relayed, .. } = *self.lock() else {
+            return Err(LiveError::NotLive);
+        };
+        if relayed && destination == RELAY_DESTINATION {
+            // The relay turned off since the start keeps its lane: it
+            // fails as one with no server.
+            let relay = self
+                .relay()?
+                .unwrap_or(Err(DestinationError::NotFound(RELAY_DESTINATION)));
+            return Ok((relay, StreamProfiles::default()));
+        }
+        // A profile that cannot be read connects as automatic; a
+        // destination removed meanwhile fails to resolve anyway.
+        let profile = self.destinations.profile(destination).unwrap_or_default();
+        let profiles = StreamProfiles::one(destination, profile);
+        let resolved = self
+            .destinations
+            .resolve_publish_target(destination)
+            .and_then(|target| profiles.check_target(target));
+        Ok((resolved, profiles))
+    }
+
     /// The saved stream profiles of the enabled destinations (ADR-0178).
     fn stream_profiles(&self) -> Result<StreamProfiles, LiveError> {
         self.destinations
@@ -593,26 +647,7 @@ impl GoLive for LiveService {
     }
 
     fn retry(&self, destination: DestinationId) -> Result<(), LiveError> {
-        let State::Live { relayed, .. } = *self.lock() else {
-            return Err(LiveError::NotLive);
-        };
-        // Read before the outputs' lock: it can wait on the credential
-        // store.
-        let mut profiles = StreamProfiles::default();
-        let resolved = if relayed && destination == RELAY_DESTINATION {
-            // The relay turned off since the start keeps its lane: it
-            // fails as one with no server.
-            self.relay()?
-                .unwrap_or(Err(DestinationError::NotFound(RELAY_DESTINATION)))
-        } else {
-            // A profile that cannot be read retries as automatic; a
-            // destination removed meanwhile fails to resolve anyway.
-            let profile = self.destinations.profile(destination).unwrap_or_default();
-            profiles = StreamProfiles::one(destination, profile);
-            self.destinations
-                .resolve_publish_target(destination)
-                .and_then(|target| profiles.check_target(target))
-        };
+        let (resolved, profiles) = self.target_again(destination)?;
         let gate = |target: &PublishTarget, layout: &StreamLayout| {
             profiles.codec_gate(target, layout)?;
             platform_gate(target, layout)
@@ -626,6 +661,51 @@ impl GoLive for LiveService {
                 OutputError::Retry(RetryError::NotFailed) => LiveError::NotFailed,
                 other => {
                     warn!(error = %other, "a channel could not be retried");
+                    LiveError::Failed(RETRY_FAILED.to_owned())
+                }
+            })
+    }
+
+    fn stop_destination(&self, destination: DestinationId) -> Result<(), LiveError> {
+        if !matches!(*self.lock(), State::Live { .. }) {
+            return Err(LiveError::NotLive);
+        }
+        self.outputs
+            .stop_stream_destination(destination)
+            .map_err(|error| match error {
+                OutputError::NotStreaming | OutputError::Retry(RetryError::Ended) => {
+                    LiveError::NotLive
+                }
+                OutputError::Retry(RetryError::UnknownDestination(_)) => {
+                    LiveError::Failed(NOT_IN_STREAM.to_owned())
+                }
+                other => {
+                    warn!(error = %other, "a channel could not be stopped alone");
+                    LiveError::Failed(STOP_ONE_FAILED.to_owned())
+                }
+            })
+    }
+
+    fn start_destination(&self, destination: DestinationId) -> Result<(), LiveError> {
+        let (resolved, profiles) = self.target_again(destination)?;
+        let gate = |target: &PublishTarget, layout: &StreamLayout| {
+            profiles.codec_gate(target, layout)?;
+            platform_gate(target, layout)
+        };
+        self.outputs
+            .start_stream_destination(destination, resolved, &gate)
+            .map_err(|error| match error {
+                OutputError::NotStreaming | OutputError::Retry(RetryError::Ended) => {
+                    LiveError::NotLive
+                }
+                OutputError::Retry(RetryError::NotFailed) => {
+                    LiveError::Failed(ALREADY_ON.to_owned())
+                }
+                OutputError::Retry(RetryError::UnknownDestination(_)) => {
+                    LiveError::Failed(NOT_IN_STREAM.to_owned())
+                }
+                other => {
+                    warn!(error = %other, "a channel could not be started alone");
                     LiveError::Failed(RETRY_FAILED.to_owned())
                 }
             })

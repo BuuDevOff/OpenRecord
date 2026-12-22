@@ -710,3 +710,7 @@ fn a_destination_asking_for_another_codec_fails_alone_without_network_io() {
     assert_eq!(rig.transport.connects(hevc.get()), 0);
     assert_eq!(rig.live.stop(), Ok(()));
 }
+
+// ----- one channel stopped and started alone (ADR-0234) ------------------------
+
+mod one_channel;

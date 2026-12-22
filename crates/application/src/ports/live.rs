@@ -8,7 +8,10 @@
 //! destinations, starts or joins the program pipeline and fans its
 //! packets out to every destination, or to the user's relay
 //! ([`upload`], ADR-0179). Before a start, the UI can ask whether the
-//! stream fits the upload ([`GoLive::upload_check`]).
+//! stream fits the upload ([`GoLive::upload_check`]). While live, one
+//! channel can be stopped and started again alone
+//! ([`GoLive::stop_destination`], [`GoLive::start_destination`],
+//! ADR-0234).
 
 pub mod upload;
 
@@ -99,6 +102,10 @@ pub enum LiveError {
     NotFailed,
 }
 
+/// Why a stop or a start of one channel is refused by an implementation
+/// that cannot do it.
+pub const ONE_CHANNEL_UNSUPPORTED: &str = "This stream cannot stop or start one channel alone.";
+
 /// The Go Live control's port.
 ///
 /// `start` and `stop` block (opening the encoder, draining the
@@ -120,6 +127,37 @@ pub trait GoLive: Send + Sync {
     /// credential store, so callers on a UI thread run it on a background
     /// executor too.
     fn retry(&self, destination: DestinationId) -> Result<(), LiveError>;
+
+    /// Stop `destination` alone while the stream runs: it sends what is
+    /// queued and unpublishes; the other destinations, and a recording,
+    /// go on untouched. It stays part of the stream, stopped, until
+    /// [`Self::start_destination`] or the end of the stream. Blocks while
+    /// it drains, so callers on a UI thread run it on a background
+    /// executor.
+    ///
+    /// # Errors
+    ///
+    /// [`LiveError::NotLive`] while no stream runs; by default,
+    /// [`LiveError::Failed`] with [`ONE_CHANNEL_UNSUPPORTED`].
+    fn stop_destination(&self, destination: DestinationId) -> Result<(), LiveError> {
+        let _ = destination;
+        Err(LiveError::Failed(ONE_CHANNEL_UNSUPPORTED.to_owned()))
+    }
+
+    /// Start `destination` again while the stream runs, after
+    /// [`Self::stop_destination`] stopped it or after it failed: it
+    /// connects from the beginning, with its key, server and stream
+    /// profile read again, and starts at a keyframe. Can block on the
+    /// credential store, like [`Self::retry`].
+    ///
+    /// # Errors
+    ///
+    /// [`LiveError::NotLive`] while no stream runs; by default,
+    /// [`LiveError::Failed`] with [`ONE_CHANNEL_UNSUPPORTED`].
+    fn start_destination(&self, destination: DestinationId) -> Result<(), LiveError> {
+        let _ = destination;
+        Err(LiveError::Failed(ONE_CHANNEL_UNSUPPORTED.to_owned()))
+    }
 
     /// How the program side of the running stream fares; `None` while
     /// no stream runs, or when the implementation cannot tell. Never
