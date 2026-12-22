@@ -13,6 +13,7 @@
 
 use std::ffi::c_void;
 
+use openrecord_application::ports::capture::DesktopRect;
 use openrecord_application::services::window_keys::WindowIdentity;
 use windows::core::{BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
@@ -25,7 +26,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
     GetWindowTextW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, GWL_EXSTYLE, GWL_STYLE,
-    WS_CHILD, WS_EX_TOOLWINDOW,
+    WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MAXIMIZE,
 };
 
 /// One top-level window.
@@ -74,6 +75,16 @@ impl Facts {
 
 /// The capturable top-level windows, front to back.
 pub(super) fn enumerate() -> Vec<TopWindow> {
+    let own = std::process::id();
+    let mut images = ImageNames::default();
+    handles()
+        .into_iter()
+        .filter_map(|handle| listed(handle, own, &mut images))
+        .collect()
+}
+
+/// Every top-level window, front to back; none when they cannot be listed.
+fn handles() -> Vec<isize> {
     let mut handles: Vec<isize> = Vec::new();
     // SAFETY: `collect` only runs during this call and writes through the
     // pointer to `handles`, which outlives the enumeration.
@@ -86,12 +97,58 @@ pub(super) fn enumerate() -> Vec<TopWindow> {
     if enumerated.is_err() {
         return Vec::new();
     }
+    handles
+}
+
+/// The front-most window a user could pick that covers one of `displays`
+/// whole: a game, or any program, in full screen. Without a frame or the
+/// maximized style, and not the desktop itself, which covers every
+/// display.
+pub(super) fn front_covering(displays: &[DesktopRect]) -> Option<TopWindow> {
     let own = std::process::id();
     let mut images = ImageNames::default();
-    handles
+    handles()
         .into_iter()
-        .filter_map(|handle| listed(handle, own, &mut images))
-        .collect()
+        .filter(|&handle| {
+            let hwnd = hwnd(handle);
+            // SAFETY: plain queries on a window handle.
+            let (style, ex_style) = unsafe {
+                (
+                    GetWindowLongW(hwnd, GWL_STYLE).cast_unsigned(),
+                    GetWindowLongW(hwnd, GWL_EXSTYLE).cast_unsigned(),
+                )
+            };
+            takes_the_screen(style, ex_style)
+                && frame_rect(hwnd).is_some_and(|frame| covers(frame, displays))
+                && !is_desktop(&class_name(hwnd))
+        })
+        .find_map(|handle| listed(handle, own, &mut images))
+}
+
+/// Whether a window of these styles can be a program in full screen: no
+/// title bar, not maximized, and not an overlay, which lets clicks through
+/// or never takes the focus.
+fn takes_the_screen(style: u32, ex_style: u32) -> bool {
+    let framed = style & WS_CAPTION.0 == WS_CAPTION.0 || style & WS_MAXIMIZE.0 != 0;
+    let overlay = ex_style & (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) != 0;
+    !framed && !overlay
+}
+
+/// Whether `frame` fills one of `displays`.
+fn covers(frame: RECT, displays: &[DesktopRect]) -> bool {
+    displays.iter().any(|display| {
+        let end = |start: i32, size: u32| start.saturating_add_unsigned(size);
+        display.width > 0
+            && frame.left <= display.x
+            && frame.top <= display.y
+            && frame.right >= end(display.x, display.width)
+            && frame.bottom >= end(display.y, display.height)
+    })
+}
+
+/// Whether `class` is one of the windows Explorer draws the desktop in.
+fn is_desktop(class: &str) -> bool {
+    matches!(class, "Progman" | "WorkerW")
 }
 
 /// Image file names by process id, read once per process during one
@@ -295,9 +352,17 @@ fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
-/// Size of the visible frame (without the invisible resize borders), or of
-/// the window rectangle when DWM cannot tell.
+/// Size of the visible frame.
 fn frame_size(hwnd: HWND) -> Option<(u32, u32)> {
+    let rect = frame_rect(hwnd)?;
+    let width = u32::try_from(rect.right.checked_sub(rect.left)?).ok()?;
+    let height = u32::try_from(rect.bottom.checked_sub(rect.top)?).ok()?;
+    Some((width, height))
+}
+
+/// The visible frame (without the invisible resize borders), or the window
+/// rectangle when DWM cannot tell.
+fn frame_rect(hwnd: HWND) -> Option<RECT> {
     let mut rect = RECT::default();
     // SAFETY: DWMWA_EXTENDED_FRAME_BOUNDS writes one RECT into `rect`,
     // whose size is passed.
@@ -313,13 +378,13 @@ fn frame_size(hwnd: HWND) -> Option<(u32, u32)> {
         // SAFETY: `rect` is valid for one write.
         unsafe { GetWindowRect(hwnd, &raw mut rect) }.ok()?;
     }
-    let width = u32::try_from(rect.right.checked_sub(rect.left)?).ok()?;
-    let height = u32::try_from(rect.bottom.checked_sub(rect.top)?).ok()?;
-    Some((width, height))
+    Some(rect)
 }
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::WindowsAndMessaging::{WS_POPUP, WS_VISIBLE};
+
     use super::*;
 
     const LISTED: Facts = Facts {
@@ -331,6 +396,42 @@ mod tests {
         has_title: true,
         has_area: true,
     };
+
+    #[test]
+    fn a_full_screen_program_fills_a_display_without_a_frame() {
+        // Two displays side by side, the second to the left of the first.
+        let displays = [
+            DesktopRect::new(0, 0, 2560, 1440),
+            DesktopRect::new(-1920, 180, 1920, 1080),
+        ];
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        assert!(covers(rect(0, 0, 2560, 1440), &displays));
+        assert!(covers(rect(-1920, 180, 0, 1260), &displays));
+        assert!(covers(rect(-1920, 0, 2560, 1440), &displays), "over both");
+        // The taskbar shows, or the window is elsewhere.
+        assert!(!covers(rect(0, 0, 2560, 1400), &displays));
+        assert!(!covers(rect(-1920, 0, 0, 1080), &displays));
+        assert!(!covers(rect(0, 0, 0, 0), &[]));
+
+        let popup = WS_POPUP.0 | WS_VISIBLE.0;
+        assert!(takes_the_screen(popup, 0));
+        assert!(!takes_the_screen(popup | WS_CAPTION.0, 0));
+        assert!(!takes_the_screen(popup | WS_MAXIMIZE.0, 0));
+        assert!(!takes_the_screen(popup, WS_EX_TRANSPARENT.0));
+        assert!(!takes_the_screen(popup, WS_EX_NOACTIVATE.0));
+        assert!(is_desktop("Progman") && is_desktop("WorkerW") && !is_desktop("Game"));
+    }
+
+    /// Asks the machine's own desktop, whatever it shows.
+    #[test]
+    fn no_display_has_no_full_screen_window() {
+        assert!(front_covering(&[]).is_none());
+    }
 
     #[test]
     fn only_visible_uncloaked_titled_windows_of_other_processes_are_listed() {

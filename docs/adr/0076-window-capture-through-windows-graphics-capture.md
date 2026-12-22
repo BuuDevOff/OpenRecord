@@ -99,6 +99,31 @@ thread, and shown as "The window was closed." when it closes.
   state for the callback, and a separate wait on the process for a crash.
   The 100 ms check of two user32 queries is simpler and covers both.
 
+## Amendment, 2026-12-22: the full-screen game
+
+A game is a poor window source: its window changes at every start, its
+title and class say little, and a streamer changes games. ADR-0132 rules
+out the other way to capture one, code loaded into its process. So the
+port lists one more source, of kind `Game`, between the displays and the
+windows (`GAME_SOURCE_ID`, `crates/capture/src/windows/game.rs`):
+
+- It follows the front-most window of another program that covers a whole
+  display, has no title bar and is not maximized. Overlays, which let
+  clicks through or never take the focus, and the desktop's own windows
+  are left out. It is looked for twice a second.
+- That window is captured as any window is. While it lasts it stays the
+  source, so leaving a game for the desktop does not empty it; another
+  full-screen program in front takes its place.
+- When it closes, the session stays open and reports `SignalLost`, and the
+  scene shows nothing there instead of the last picture; the next game
+  brings `SignalRestored`.
+- It opens through `open_with_consent` as a screen capture, like the
+  displays and windows.
+
+It is chosen in a window source's menu, so the scene file does not change.
+A browser or a player in full screen is followed too: nothing tells one
+from a game without looking into its process.
+
 ## Consequences
 
 - Window sources work in the program preview when a scene carries a
@@ -126,7 +151,10 @@ thread, and shown as "The window was closed." when it closes.
 - Verified live on a window of the test's own, off the desktop, delivered
   on a WARP device: grown, shrunk, then closed while captured
   (`wgc_window`, run by default).
-- Not verified live: `Closed` for another process's window.
+- Not verified live: `Closed` for another process's window, and any real
+  game. The rules of the full-screen source are tested on sizes and
+  styles, its session over fake captures. A game in exclusive full screen
+  that bypasses the desktop compositor is expected to come out black.
 
 ## Compliance and license notes
 

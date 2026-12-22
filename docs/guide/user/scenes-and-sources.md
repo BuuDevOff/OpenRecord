@@ -47,7 +47,7 @@ What each kind does in this build:
 | Kind | Shown | How you set it |
 |------|-------|----------------|
 | **Display** | Preview, Record, Go Live | Its menu lists the displays and shows or hides the cursor. **Display and area…** opens a picker where you choose the whole display or a part of it; only that part is shown. |
-| **Window** | Preview, Record, Go Live | Its menu lists the open windows. Needs Windows.Graphics.Capture; a system without it captures displays only. A window that protects its content shows black ("Protected"), and one that asks to be left out shows nothing ("Excluded"). |
+| **Window** | Preview, Record, Go Live | Its menu lists the open windows, after **Full-screen game**, which follows the program covering a whole display, whatever it is, and shows nothing once it closes. Not tried with real games. Needs Windows.Graphics.Capture; a system without it captures displays only. A window that protects its content shows black ("Protected"), and one that asks to be left out shows nothing ("Excluded"). |
 | **Video device** | Preview, Record, Go Live | A camera or capture card. Its menu lists the devices, then **Format** with **Automatic** or one of the device's modes. If camera access is off in the Windows privacy settings, the source says so. Not tried with a real camera by the app. |
 | **Image** | Preview, Record, Go Live | **Choose image…** opens the file dialog. PNG and BMP have been tried; JPEG, GIF and WebP are accepted. |
 | **Slideshow** | Preview, Record, Go Live | **Choose images…** or **Choose folder…**, a **Duration** per image, a **Transition** (**Cut** or **Fade**), **At the end** (**Loop** or **Stop**) and **Shuffle**. |

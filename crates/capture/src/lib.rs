@@ -29,6 +29,8 @@
 #![deny(missing_docs)]
 
 mod fixture;
+#[cfg(any(target_os = "windows", test))]
+mod follow;
 mod image_folder;
 mod image_sequence;
 pub mod region;

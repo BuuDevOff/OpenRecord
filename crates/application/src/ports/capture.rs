@@ -104,6 +104,11 @@ pub enum VideoSourceKind {
     Canvas,
 }
 
+/// Identifier of the source that follows the full-screen game in front,
+/// where a backend has one: a source of kind [`VideoSourceKind::Game`]
+/// that names no window, so it outlives every one it shows.
+pub const GAME_SOURCE_ID: &str = "game:full-screen";
+
 /// Descriptor of a video capture source.
 #[derive(Debug, Clone)]
 pub struct VideoCaptureSourceDescriptor {

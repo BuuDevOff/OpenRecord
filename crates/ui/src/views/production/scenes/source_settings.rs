@@ -14,6 +14,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui::Context;
+use openrecord_application::ports::capture::GAME_SOURCE_ID;
 use openrecord_application::services::program_preview::PreviewConfig;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::SceneError;
@@ -29,6 +30,7 @@ use super::menus::{
     entry, entry_unless, first_available, hinted, Arrangement, Command, MenuKind, MenuLine,
 };
 use super::{Pane, ScenesRail};
+use crate::locale::{current, text, Key};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::UiServices;
 use crate::views::production::arrange;
@@ -340,7 +342,7 @@ pub(super) fn target_lines(
         .map(|(index, target)| {
             hinted(
                 entry(
-                    target.label.clone(),
+                    target_label(target),
                     &[],
                     Command::ChooseTarget(source, index),
                 ),
@@ -360,6 +362,16 @@ pub(super) fn target_lines(
         lines.push(MenuLine::Caption(missing.into()));
     }
     lines
+}
+
+/// How `target` reads in the menu: its own label, or for the source that
+/// follows the full-screen game a name in the interface's language.
+fn target_label(target: &CaptureTarget) -> String {
+    if target.key == GAME_SOURCE_ID {
+        text(Key::SourceFullScreenGame, current()).to_owned()
+    } else {
+        target.label.clone()
+    }
 }
 
 /// The text of the text source `item` of `scene` shows, if it shows one.
@@ -861,6 +873,34 @@ mod tests {
         };
         let lines = settings(SourceKindTag::Display, |_, _| {}, &failed);
         assert_eq!(lines[1], "(Not on this system.)");
+    }
+
+    #[test]
+    fn a_window_source_offers_the_full_screen_game_before_the_windows() {
+        let listed = CaptureLists {
+            windows: Targets::Listed(vec![
+                target(GAME_SOURCE_ID, "what the adapter calls it"),
+                target("w1", "Editor"),
+            ]),
+            ..CaptureLists::default()
+        };
+        let choose = |service: &SceneService, source| {
+            let kind = SourceKind::Window {
+                target: Some(target(GAME_SOURCE_ID, "saved")),
+                cursor: true,
+            };
+            service.set_source_kind(source, kind, None).unwrap();
+        };
+        assert_eq!(
+            settings(SourceKindTag::Window, choose, &listed),
+            [
+                "# Window",
+                "Full-screen game [In use]",
+                "Editor",
+                "Hide cursor",
+                "---"
+            ]
+        );
     }
 
     #[test]

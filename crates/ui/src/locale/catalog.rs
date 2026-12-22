@@ -1424,6 +1424,7 @@ keys! {
     ScenesExportFailed = "production.scenes.scenes_export_failed",
     SourceKindDisplay = "production.scenes.source_kind_display",
     SourceKindWindow = "production.scenes.source_kind_window",
+    SourceFullScreenGame = "production.scenes.source_full_screen_game",
     SourceKindVideoDevice = "production.scenes.source_kind_video_device",
     SourceKindImage = "production.scenes.source_kind_image",
     SourceKindColor = "production.scenes.source_kind_color",

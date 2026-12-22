@@ -23,7 +23,7 @@
 //! Window titles are user content: they become the descriptors' display
 //! names and are never logged or put in errors.
 //!
-//! Game capture comes later; see ADR-0008.
+//! One more source follows the full-screen game in front (`game`).
 //!
 //! This is the only module of the crate that may use `unsafe`: COM and
 //! Direct3D 11 calls require it. Every `unsafe` block states why it is
@@ -37,6 +37,7 @@ mod d3d;
 pub mod device_capture;
 mod displays;
 pub mod duplication;
+mod game;
 mod gpu_delivery;
 mod hdr_display;
 mod monitors;
@@ -53,7 +54,7 @@ use crossbeam_channel::bounded;
 use openrecord_application::ports::capture::{
     CaptureError, CaptureRegion, CaptureSourceId, DisplayLayout, PermissionKind, PermissionState,
     RegionCapturePort, VideoCaptureConfig, VideoCaptureOpenResult, VideoCapturePort,
-    VideoCaptureSourceDescriptor, VideoSourceKind,
+    VideoCaptureSourceDescriptor, VideoSourceKind, GAME_SOURCE_ID,
 };
 use openrecord_application::services::window_keys::{self, WindowIdentity};
 use openrecord_application::ApplicationError;
@@ -218,10 +219,11 @@ impl WindowsCapturePort {
         GraphicsCaptureSession::IsSupported().unwrap_or(false)
     }
 
-    /// Displays first (primary first), then the capturable windows, front
-    /// to back.
+    /// Displays first (primary first), then the full-screen game, then the
+    /// capturable windows, front to back.
     fn descriptors() -> Vec<VideoCaptureSourceDescriptor> {
         let mut sources = Self::display_descriptors();
+        sources.push(game::descriptor());
         sources.extend(top_windows::enumerate().into_iter().map(window_descriptor));
         sources
     }
@@ -505,6 +507,9 @@ impl VideoCapturePort for WindowsCapturePort {
         source: &VideoCaptureSourceDescriptor,
         config: VideoCaptureConfig,
     ) -> Result<VideoCaptureOpenResult, CaptureError> {
+        if source.id.as_str() == GAME_SOURCE_ID {
+            return game::open(self, config);
+        }
         self.open_with_stats(source, &config)
             .map(|(opened, _stats)| opened)
     }

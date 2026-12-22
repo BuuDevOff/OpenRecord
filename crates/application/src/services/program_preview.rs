@@ -497,7 +497,11 @@ impl ProgramPreviewService {
         })?;
         Ok(sources
             .into_iter()
-            .filter(|source| source.kind == kind)
+            .filter(|source| {
+                // A window source may also follow the full-screen game.
+                source.kind == kind
+                    || (kind == VideoSourceKind::Window && source.kind == VideoSourceKind::Game)
+            })
             .map(|source| CaptureTarget {
                 key: source.id.as_str().to_owned(),
                 label: source.display_name,

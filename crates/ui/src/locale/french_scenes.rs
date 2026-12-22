@@ -136,6 +136,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     // The kinds of source.
     (Key::SourceKindDisplay, "Écran"),
     (Key::SourceKindWindow, "Fenêtre"),
+    (Key::SourceFullScreenGame, "Jeu en plein écran"),
     (Key::SourceKindVideoDevice, "Périphérique vidéo"),
     (Key::SourceKindImage, "Image"),
     (Key::SourceKindColor, "Couleur"),

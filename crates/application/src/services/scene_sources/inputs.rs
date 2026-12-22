@@ -689,9 +689,16 @@ impl Input {
                 }
             },
             State::Live(live) => {
-                let ended = live.events.try_iter().any(|event| {
-                    matches!(event, CaptureEvent::SourceClosed | CaptureEvent::DeviceLost)
-                });
+                let mut ended = false;
+                let mut signal = true;
+                for event in live.events.try_iter() {
+                    match event {
+                        CaptureEvent::SourceClosed | CaptureEvent::DeviceLost => ended = true,
+                        CaptureEvent::SignalLost => signal = false,
+                        CaptureEvent::SignalRestored => signal = true,
+                        _ => {}
+                    }
+                }
                 if ended {
                     let lost = match self.kind {
                         SourceKind::Window { .. } => WINDOW.lost,
@@ -700,6 +707,13 @@ impl Input {
                     self.close();
                     self.state = State::Problem(lost.into());
                     return true;
+                }
+                if !signal {
+                    // Nothing is left to show, and the last picture would
+                    // stay on air: a game that was closed.
+                    let _ = live.frames.take();
+                    self.captured = None;
+                    return self.frame.take().is_some();
                 }
                 match live.frames.take() {
                     Some(captured)

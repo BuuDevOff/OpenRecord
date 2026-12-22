@@ -153,13 +153,21 @@ pub fn find_window<'a>(
 
 /// The window source among `sources` that `key` names, found by
 /// [`find_window`] with `title_hint` (the title saved with the key) among
-/// the sources of kind [`VideoSourceKind::Window`].
+/// the sources of kind [`VideoSourceKind::Window`], or the source that
+/// follows the full-screen game ([`VideoSourceKind::Game`]) when `key` is
+/// its own.
 #[must_use]
 pub fn find_window_source<'a>(
     sources: &'a [VideoCaptureSourceDescriptor],
     key: &str,
     title_hint: &str,
 ) -> Option<&'a VideoCaptureSourceDescriptor> {
+    let game = |source: &&VideoCaptureSourceDescriptor| {
+        source.kind == VideoSourceKind::Game && source.id.as_str() == key
+    };
+    if let Some(game) = sources.iter().find(game) {
+        return Some(game);
+    }
     let windows: Vec<&VideoCaptureSourceDescriptor> = sources
         .iter()
         .filter(|source| source.kind == VideoSourceKind::Window)
