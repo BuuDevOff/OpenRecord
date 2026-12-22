@@ -40,6 +40,8 @@
 //!   system fonts (ADR-0139), each layer's filters applied on the CPU
 //!   (ADR-0127), and the Direct3D 11 preview renderer on
 //!   Windows or the CPU one (ADR-0028, ADR-0030).
+//! - Give the fullscreen projectors their pictures: the Program of a
+//!   canvas, the Preview or one scene (ADR-0334, [`projectors`]).
 //! - Wire the Record control (ADR-0027): on Windows the primary display,
 //!   NVENC H.264 or the software AV1 encoder, with the routed audio tracks
 //!   in AAC (ADR-0074), into the folder chosen in Settings or the user's
@@ -117,6 +119,7 @@ mod notices;
 mod plugins;
 mod preview;
 mod preview_media;
+mod projectors;
 mod recording;
 mod recovery;
 mod saves;
@@ -1069,7 +1072,8 @@ fn with_scene_library(mut services: UiServices, dir: &Path) -> UiServices {
 /// through one [`SharedCapturePort`], so a source both show is captured
 /// once (ADR-0194). Their renders are timed on the capture's clock and
 /// summarised in the debug log (ADR-0030). Call it once the scene service
-/// is final: the studio is over it.
+/// is final: the studio is over it. The projectors draw through the same
+/// captures, once one is opened ([`projectors`]).
 fn with_program_preview(mut services: UiServices) -> UiServices {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let (capture, capture_unavailable) = display_capture(&clock);
@@ -1083,7 +1087,7 @@ fn with_program_preview(mut services: UiServices) -> UiServices {
     services.source_reconnects = Some(reconnects);
     let capture =
         capture.map(|port| Arc::new(SharedCapturePort::new(port)) as Arc<dyn VideoCapturePort>);
-    let ports = |renderer| PreviewPorts {
+    let ports = move |renderer| PreviewPorts {
         capture: capture.clone(),
         capture_unavailable: capture_unavailable.clone(),
         images: Arc::new(ImageFileLoader::new()),
@@ -1101,7 +1105,9 @@ fn with_program_preview(mut services: UiServices) -> UiServices {
     services.capture_targets = Arc::clone(&preview) as _;
     services.preview = preview;
     let program = ports(preview::renderer(Arc::clone(&clock)));
-    with_studio(services, program, clock, &media)
+    let services = with_studio(services, program, Arc::clone(&clock), &media);
+    // The projector menus open windows on the user's click (ADR-0334).
+    projectors::with_projectors(services, clock, Box::new(ports), media)
 }
 
 /// One studio over the scene service of `services` (TASK.md 5.7a,
