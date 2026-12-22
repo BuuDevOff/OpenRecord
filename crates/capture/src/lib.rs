@@ -17,7 +17,8 @@
 //!
 //! [`ImageFileLoader`] decodes the still images of image sources
 //! (ADR-0028), [`ImageSequenceLoader`] the folder of frames of a
-//! stinger transition (ADR-0141), and [`ImageFolderLister`] lists the
+//! stinger transition (ADR-0141), the studio's `StingerFrames`
+//! (ADR-0194), and [`ImageFolderLister`] lists the
 //! images of a slideshow folder (ADR-0165). [`region`] crops captured frames to a region of their
 //! source (ADR-0107).
 
@@ -30,6 +31,7 @@ mod image_sequence;
 pub mod region;
 mod shared;
 mod still_image;
+mod stinger_folder;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
