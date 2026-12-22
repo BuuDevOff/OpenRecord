@@ -678,11 +678,11 @@ fn level_1(scan: &mut MatroskaScan, id: u32, value: &[u8], base: usize) -> Resul
                 match id {
                     TIMESTAMP_SCALE => scan.timestamp_scale_ns = unsigned(value)?,
                     DURATION => scan.duration_ticks = Some(float(value)?),
+                    // A date of another size than 8 bytes says nothing.
                     DATE_UTC => {
-                        let nanos: [u8; 8] = value
-                            .try_into()
-                            .map_err(|_| malformed("DateUTC not of 8 bytes"))?;
-                        scan.created = time_of_date_utc(i64::from_be_bytes(nanos));
+                        scan.created = <[u8; 8]>::try_from(value)
+                            .ok()
+                            .and_then(|nanos| time_of_date_utc(i64::from_be_bytes(nanos)));
                     }
                     _ => {}
                 }
