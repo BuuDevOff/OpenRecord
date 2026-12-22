@@ -21,8 +21,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Div, FontWeight, PathPromptOptions, Role,
-    SharedString, Stateful,
+    div, prelude::*, AnyElement, App, Context, Div, FontWeight, Role, SharedString, Stateful,
 };
 use openrecord_application::ports::recordings_folder::{
     FolderProblem, FolderSource, RecordingsFolderError, RecordingsFolderSettings,
@@ -34,6 +33,7 @@ use super::page::{column, error_note, fact_list, note, page_header};
 use super::SettingsView;
 use crate::components::{button, glass_panel, section_header, ButtonKind};
 use crate::locale::{self, fill, text, Key, Language};
+use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
 use crate::services::{Persistence, UiServices};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -522,18 +522,23 @@ impl SettingsView {
             return;
         }
         cx.notify();
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(text(Key::FolderPrompt, locale::language(cx)).into()),
-        });
+        let picked = pick_path(
+            OpenRequest::folder(text(Key::FolderPrompt, locale::language(cx))),
+            cx,
+        );
         cx.spawn(async move |this, cx| {
             let folder = match picked.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Picked::Chosen(folder) => folder,
                 // Cancelled, or the dialog went away with the window.
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(_)) => {
+                Picked::Cancelled => {
+                    this.update(cx, |view, cx| {
+                        view.recording.cancelled();
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+                Picked::Failed => {
                     this.update(cx, |view, cx| {
                         view.recording.dialog_failed();
                         cx.notify();
@@ -541,14 +546,6 @@ impl SettingsView {
                     .ok();
                     return;
                 }
-            };
-            let Some(folder) = folder else {
-                this.update(cx, |view, cx| {
-                    view.recording.cancelled();
-                    cx.notify();
-                })
-                .ok();
-                return;
             };
             let result = cx
                 .background_executor()
