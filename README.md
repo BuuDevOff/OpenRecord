@@ -128,8 +128,9 @@ tried" means nobody has done it by hand in the app's window yet.
   Destinations keeps the upload speed, checked before Go Live, and an
   optional relay of yours. Tested against local servers only; no real
   platform has been tried.
-- **Instant Delay.** A delay of 0 to 20 minutes set before Go Live, with a
-  leak guard, kept in a file while it runs. Tests only.
+- **Instant Delay.** A delay of 0 to 20 minutes, set before Go Live or
+  changed while the stream runs, with a leak guard, kept in a file
+  meanwhile. Tests only.
 - **Chat.** Opening the chat drawer (Ctrl+Shift+C) reads the chat of the
   enabled Twitch destinations, anonymously, with emote pictures and avatars
   once you turn them on. Chat and alert widgets are drawn on the canvases, so

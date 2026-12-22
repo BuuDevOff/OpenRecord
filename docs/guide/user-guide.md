@@ -130,8 +130,7 @@ Each topic page gives the details.
   screen for the upload speed and the stream relay.
 - An online plugin registry for the Marketplace tab, and plugins that add
   an audio effect or a destination.
-- In Instant Delay: changing the delay while live, filler during the
-  build-up, per-destination delays and sources kept live
+- In Instant Delay: emergency protection and sources kept live
   ([Instant Delay](instant-delay.md#built-not-in-the-app-yet)).
 
 ## Screenshots to add
