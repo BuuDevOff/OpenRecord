@@ -136,8 +136,9 @@ publisher and version, how it runs, the version kept for a rollback,
 and the granted permissions in the words of the permission prompt
 (`plugins.consent.*`, the identifiers `ConsentPrompt` names), storage
 with its size, in English and French. A build without a catalog says
-plugins are not available. The page installs and enables nothing: the
-install and consent screens wait for the desktop to create a host.
+plugins are not available. The page installs nothing: the install
+screen is still to come. Turning a plugin on after a permission prompt,
+and turning it off, came with ADR-0256.
 
 ## Consequences
 
