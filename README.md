@@ -30,101 +30,143 @@ Electron, no Tauri, no web shell.
 
 ## Status
 
-**Pre-alpha: usable on Windows for the features below, not yet stable.** The
-app opens, arranges scenes, records the screen with its sound to MP4, streams
-it to RTMP destinations and recovers recordings left by a crash. Settings files and interfaces can still change, and there
-are no releases or installers yet: build from source.
-Do not rely on it for recordings you cannot afford to lose.
+**Pre-alpha. Windows only for now, and not yet stable.** Do not rely on it
+for recordings you cannot afford to lose. Settings files and interfaces can
+still change. There is no published release yet (the workspace version is
+`0.0.0`): build from source.
 
-- The app has been run and checked on **Windows 11 only**. Linux and macOS are
-  built and tested in CI, but the app has not been run on them.
-- Evidence for every feature (commits, tests, what was and was not checked) is
-  in [`docs/progress.md`](docs/progress.md). The roadmap is
-  [`TASK.md`](TASK.md): a ticked box has evidence, an open box is still a
-  requirement.
+- The app has been opened and run on **one Windows 11 machine** (NVIDIA RTX
+  3090 Ti). Most features below are covered by automated tests, many of them
+  headless or with simulated devices; few have been tried by hand in the
+  app's window. Each feature says what was and was not checked.
+- Linux and macOS are built, linted and tested in CI, but the app has never
+  been run on them, and capture, audio devices and recording are not wired
+  there.
+- Evidence for every feature (commits, tests, what was not checked) is in
+  [`docs/progress.md`](docs/progress.md). The roadmap is [`TASK.md`](TASK.md):
+  a ticked box has evidence, an open box is still a requirement.
 
-## What works today
+How to use what exists today: the [user guide](docs/guide/user-guide.md).
+How the code is organised and how to change it: the
+[developer guide](docs/guide/developer-guide.md).
 
-On Windows 11, from a source build of `main`:
+## What the app does today
 
-- **Window and tabs.** A native GPUI window with its own title bar: logo,
-  pre-alpha label, the Production, Settings and Marketplace tabs and themed
-  window buttons.
-- **Glass appearance.** Dark Glass and Light Glass themes with window opacity,
-  background blur, glow, opaque mode, opaque canvases and an optional pointer
-  light, in Settings > Appearance; saved and restored at the next start.
-- **Workspace layout.** Resizable rails and mixer (pointer or keyboard),
-  panels that hide or fold, the mixer docked under the preview or in the
-  right rail, up to 8 saved layouts and a preview-only view
-  (Ctrl+Shift+F); kept in `workspace.json`. Checked with headless tests, not
-  yet looked at on screen.
-- **Keyboard.** Every Production control is a Tab stop with a focus ring and
-  tooltips; Ctrl+Shift+R starts or stops a recording; Settings > Hotkeys
-  lists the shortcuts.
-- **Scenes and sources.** Scene list and source tree with nested scenes,
-  groups, visibility and lock, rename, duplicate, reorder, context menus and
-  undo/redo; saved to `scenes.json`.
-- **Program preview.** The PC canvas draws the active scene's display sources
-  (choice of display, cursor on or off), image sources (PNG, JPEG, BMP, GIF or
-  WebP from a file dialog; only BMP and PNG tried so far) and color sources,
-  drawn with Direct3D 11 (the CPU as fallback), and only while it can be seen.
-- **Arranging sources on the canvas.** Click to select, drag to move, eight
-  resize handles, snapping with guides, arrow-key nudges, one undo step per
-  drag, and Fit, Stretch, Center and Reset in the item menu.
-- **Recording to MP4.** The Record button records the primary display at
-  30 fps into a fragmented MP4 in the folder chosen in Settings > Recording
-  (`Videos\Open Record` by default), with the NVIDIA hardware encoder (NVENC
-  H.264, 1920×1080) when an NVIDIA GPU offers it, otherwise software AV1 at
-  640×360, and the tracks of the audio routing in AAC beside it (Desktop Audio
-  by default). Without sound it still records and says why. The timer beside
-  Record pauses and resumes it: the file plays on without a gap. Show in
-  folder opens the saved file's folder.
-- **Mixer and effects.** One strip per input, bus and track with a fader,
-  mute, solo, pan, a stereo meter with peak hold and a clipping indicator;
-  the FX button edits the strip's effect chain (EQ, compressor, limiter, gate
-  and expander, delay, reverb, noise suppression) with undo, and saves,
-  applies and deletes effect presets. Checked with headless tests, not yet
-  looked at on screen.
-- **Recovery at startup.** The app scans its recordings folder at start; a
-  report lists recordings left by a crash, repairs one to a checked copy on
-  request, and removes an original only after a confirmation that says when
-  the copy is partial. It keeps the whole fragments after a damaged one,
-  checks each fragment against its checksum in the journal, repairs Matroska
-  and WebM files too, and works from the keyboard.
-- **Destinations.** Settings > Destinations adds, edits, switches and removes
-  streaming destinations from a catalog of 23 platforms plus a custom server,
-  with a masked stream key kept in the operating system's credential store
-  (not yet checked against the real store); Production lists them as
-  channels.
-- **Performance readout.** Process and system CPU, GPU, memory and video
-  memory in the transport bar and a Performance panel.
-- **Virtual camera status.** The camera control in Production reads the real
-  status of the Windows virtual camera (not installed, ready or running).
+On Windows 11, from a source build. "Tests" means automated tests; "not
+tried" means nobody has done it by hand in the app's window yet.
+
+- **Window, tabs and appearance.** A native window with its own title bar
+  and the Production, Settings and Marketplace tabs. Dark Glass and Light
+  Glass themes with opacity, blur, glow, opaque modes, an interface scale of
+  80 to 150 % and a preview quality, all saved. The palette follows the
+  system's high-contrast setting and the motion follows its animation
+  setting. Seen on screen on Windows for the glass shell; the later controls
+  are covered by headless tests.
+- **Workspace.** Resizable rails and mixer, panels that hide or fold, up to
+  8 saved layouts and a preview-only view (Ctrl+Shift+F), saved in
+  `workspace.json`. Every Production control is reachable from the keyboard
+  and named for screen readers; the shortcuts of the Production tab can be
+  changed in Settings > Hotkeys. Headless tests; no screen reader tried.
+- **Scenes and sources.** Scene collections (open, create, duplicate,
+  rename, remove, import, export), nested scenes, groups, visibility, lock,
+  reorder and undo/redo. Sources: display, window, image, color, text and
+  slideshow are drawn in the preview. Items are moved, resized, rotated and
+  snapped on the PC canvas.
+- **Studio mode.** A Preview and a Program side by side, with Swap and
+  Transition (a 300 ms fade). With an NVIDIA GPU, Record and Go Live take
+  the PC canvas's Program.
+- **Recording.** Record writes fragmented MP4, MKV or WebM with the
+  recovery journal, pause and resume, file splitting by time or size, file
+  names from a pattern, chosen audio tracks in AAC, a disk space watch with
+  an emergency reserve, and an optional copy to classic MP4 after a clean
+  stop. With NVENC (NVIDIA GPU) it records the active scene, or studio
+  mode's Program, at the first canvas of Settings > Video (the PC canvas by
+  default); without NVENC it records the primary display in software AV1 at
+  640×360. A 5 s live test
+  of the recorder passed with NVENC; the scene path has not been run on
+  hardware.
+- **Replay, screenshots and library.** Replay saves the last seconds while
+  a recording or stream runs; Screenshot saves the preview as PNG; the
+  Library (Ctrl+Shift+L) lists recordings, converts them to classic MP4,
+  exports their audio tracks as WAV and deletes them after a question.
+- **Recovery.** At start the app scans the recordings folder, lists
+  recordings left by a crash, repairs one to a checked copy on request
+  (fragmented MP4, MKV and WebM), and removes an original only after a
+  confirmation.
+- **Audio.** A real-time engine (WASAPI) with Desktop Audio by default, a
+  mixer strip per input, bus and track (fader, mute, solo, pan, trim,
+  meters), effect chains (EQ, compressor, limiter, gate, expander, delay,
+  reverb, noise suppression) with presets, Aux sends, a routing matrix and a
+  patchbay. Tests with simulated devices; no microphone has been opened and
+  no recording with sound has been made from the app's window.
+- **Go Live.** Streams the program (the same picture and encoder as Record)
+  with the routed sound to every enabled destination over RTMP or RTMPS,
+  with each channel's status and a Retry per channel. Tested against local
+  servers only; no real platform has been tried.
+- **Destinations.** A catalog of 23 platforms plus a custom server, a
+  stream profile and a stream title per destination, and stream keys kept
+  in the operating system's credential store (a write to the real Windows
+  store has not been tested).
+- **Virtual camera.** Settings > Virtual camera installs the Windows camera
+  component (one permission prompt) and names it; the camera is fed with
+  the active scene while another application watches it. The install ran
+  on the owner's machine; the camera has not yet been seen in another
+  application.
+- **Readouts.** Process and system CPU, GPU, memory and video memory, and
+  the free disk space while recording. Settings > Advanced reports what this
+  computer offers (GPU adapters, capture APIs, NVENC driver).
+- **Updates.** Settings > Updates checks the GitHub releases; a development
+  build or version `0.0.0` never checks, so no update has been offered yet.
+
+### Built, not yet reached by the app
+
+Code with tests that the app does not use yet:
+
+- the source inspector, which edits each item's blend mode and filters;
+  no other screen edits them;
+- video file and camera sources: they can be added and set up (the menu
+  lists the cameras and capture cards), but neither is drawn yet;
+- the monitoring output (the Mon buttons exist, nothing is heard);
+- Settings > Audio's device list and buffer sizes;
+- a screen for the upload speed and the stream relay: Go Live checks the
+  upload and sends to the relay as `upload.json` says, but nothing in the
+  app sets them;
+- settings backup and reset;
+- projector windows on another display;
+- the OAuth sign-in service (Settings > Accounts keeps Connect disabled), so
+  stream titles are kept but not sent to the platforms;
+- the plugin host (process supervision, quotas, protocol); the Marketplace
+  tab is a placeholder;
+- the global chat model; the chat drawer (Ctrl+Shift+C) is empty.
 
 ### Not there yet
 
-- **Going live.** Go Live streams the primary display with the routed sound
-  (the Master mix by default) to every enabled destination over RTMP or RTMPS, with each channel's status and a
-  Retry for a failed one. Tested against local servers only; no real platform
-  has been tried. Recording and streaming at the same time use two captures
-  and two encoders.
-- **Audio in the app.** Recording with sound is covered by tests with
-  simulated devices; no recording with sound has been made from the app's
-  window yet, no microphone has been opened, no stream with sound has been sent.
-- **Recording the scene.** Record captures the display, not the composed
-  scene; no splitting or choice of encoder. Pause is covered by tests and
-  has not been pressed in the app's window yet.
-- **More sources and canvases.** Window, camera and text sources are not drawn;
-  the Mobile 9:16 canvas is empty; no rotation handles.
-- **Virtual camera output.** The app installs its component through one
-  Windows permission prompt and lets you name the camera (Settings > Virtual
-  camera), but this install has never run for real, the release package does
-  not ship the component yet, and nothing feeds the camera frames.
-- **Linux and macOS.** No display capture or recording there yet.
-- Chat, alerts and widgets, plugins and the Marketplace (a placeholder tab),
-  replay buffer, screenshots, platform sign-in, releases and installers.
+- Linux and macOS capture, audio devices, recording and streaming.
+- SRT and WHIP sending (destinations can be saved; the transport refuses
+  them), the Mobile 9:16 canvas in the preview, recording more than one
+  canvas, a choice of transition in studio mode, global shortcuts, system
+  notifications.
+- The Instant Delay engine ([`TASK.md`](TASK.md) section 17), alerts and
+  widgets, plugins, the marketplace, installers published as releases.
 
-See [`TASK.md`](TASK.md) for the full roadmap.
+## Screenshots
+
+> **Owner: screenshots to take.** No window was opened to write this page,
+> so it has no current screenshot. Suggested captures, each to be labelled
+> with the commit, Windows build and display scale:
+>
+> 1. Production in Dark Glass with a scene of a display and a text source.
+> 2. Production in Light Glass with the mixer docked under the preview.
+> 3. Studio mode with the Preview and the Program side by side.
+> 4. Settings > Destinations with the add-destination picker open.
+> 5. Settings > Audio in Advanced mode (routing matrix).
+> 6. The mixer's effects editor on an input strip.
+> 7. The recovery report after an interrupted recording.
+> 8. The Library dock with a few recordings.
+
+Older captures of the glass shell from 2026-12-12 are in
+[`docs/design/screenshots`](docs/design/screenshots/README.md); they predate
+the current palette and controls.
 
 ## Goals
 
@@ -145,55 +187,63 @@ Where Open Record is heading; these are aims, not features of today's build:
 
 ## Platforms
 
-| OS | App run and checked | CI: build, clippy, tests | Notes |
-|----|---------------------|--------------------------|-------|
-| Windows 11 | yes (one machine, NVIDIA RTX 3090 Ti) | yes | Display capture (Windows.Graphics.Capture) and NVENC in the app; the app starts WASAPI loopback, AAC recording with sound tested with simulated devices |
-| Linux | no | yes (`ubuntu-latest`) | No window opened yet; display capture and recording not wired |
-| macOS | no | yes (`macos-latest`) | No window opened yet; display capture and recording not wired |
+| OS | App run | CI: build, clippy, tests | What the app can do there |
+|----|---------|--------------------------|---------------------------|
+| Windows 11 | yes, one machine (NVIDIA RTX 3090 Ti) | yes (`windows-latest`) | Everything listed above |
+| Linux | no | yes (`ubuntu-latest`) | Builds; no capture, audio devices, recording or streaming wired |
+| macOS | no | yes (`macos-latest`) | Builds; no capture, audio devices, recording or streaming wired |
 
-## Build and run
+## Build
 
 **Prerequisites**
 
 - Rust through [rustup](https://rustup.rs). [`rust-toolchain.toml`](rust-toolchain.toml)
   pins Rust 1.100.1 (GPUI 0.3.0 needs it) with rustfmt and clippy; rustup
   installs it on the first `cargo` command.
-- Linux only, the system packages CI installs to build GPUI and run the tests
-  (the app itself has not been run on Linux):
-  `build-essential libfontconfig-dev libwayland-dev libx11-xcb-dev
+- Linux only, the system packages CI installs to build GPUI and run the
+  tests: `build-essential libfontconfig-dev libwayland-dev libx11-xcb-dev
   libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev
-  pkg-config`. CI also installs `ffmpeg`, used by the tests that decode the
+  pkg-config`. CI also installs `ffmpeg`, used by tests that decode the
   files Open Record writes.
 - On Windows, for hardware encoding: an NVIDIA GPU with driver 570 or newer.
-  Without one, recording falls back to software AV1.
+  Without one, Record and Go Live fall back to software AV1 at 640×360 of
+  the primary display.
 
-**Run the app**
+**Build the app**
 
 ```sh
 git clone https://github.com/BuuDevOff/OpenRecord.git
 cd OpenRecord
-cargo run -p openrecord-desktop --release
+cargo build -p openrecord-desktop --release
 ```
 
-The binary is `openrecord` (`target/release/openrecord.exe` on Windows). Use a
-release build: in a debug build the software AV1 encoder falls behind and
-loses frames.
+The binary is `openrecord` (`target/release/openrecord.exe` on Windows); run
+it with `cargo run -p openrecord-desktop --release`. Use a release build to
+record: in a debug build the software AV1 encoder falls behind and loses
+frames. A debug `cargo build -p openrecord-desktop` was run on Windows 11 for
+this page; the release build and the app were not run for it.
 
-Settings, destinations and scenes are versioned JSON files in
-`%LOCALAPPDATA%\OpenRecord` on Windows (`~/Library/Application Support/OpenRecord`
-on macOS, `~/.config/openrecord` on Linux). Stream keys are not stored in
-these files. Recordings go to `Open Record` in your Videos folder.
+Settings, destinations, scenes, the audio routing and the workspace layout
+are versioned JSON files in `%LOCALAPPDATA%\OpenRecord` on Windows
+(`~/Library/Application Support/OpenRecord` on macOS, `~/.config/openrecord`
+on Linux), or in the folder named by `OPENRECORD_CONFIG_DIR`. Stream keys are
+not stored in these files. Recordings go to `Open Record` in your Videos
+folder unless Settings > Recording names another.
 
-**Checks** (the same gate as CI; `cargo deny` needs
-[cargo-deny](https://github.com/EmbarkStudios/cargo-deny)):
+**Checks.** CI runs, on Windows, Linux and macOS:
 
 ```sh
 cargo fmt --all -- --check
+cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo run -p xtask -- check-architecture
-cargo deny check
+cargo run -p xtask --locked -- check-architecture
+cargo test --workspace --no-fail-fast
 ```
+
+and `cargo deny check` in its own workflow
+([cargo-deny](https://github.com/EmbarkStudios/cargo-deny)). The
+[developer guide](docs/guide/developer-guide.md) explains the tests that need
+hardware and are left out of CI.
 
 ## Measured so far
 
@@ -217,17 +267,18 @@ Hexagonal (ports and adapters), in one Cargo workspace:
 - `crates/domain` holds the pure model (no I/O, no platform APIs) and
   `crates/application` the services and the ports they need.
 - Adapter crates implement those ports: capture, compositor, encoding, NVENC,
-  muxing, audio, streaming, recovery, storage, platform, virtual camera.
+  muxing, audio, streaming, recovery, storage, platform, updates, plugins,
+  virtual camera.
 - `crates/ui` is the only crate that uses GPUI; `apps/desktop` is the
   composition root that wires adapters into the app.
 
 `cargo run -p xtask -- check-architecture` enforces these rules in CI. See
 [ADR-0002](docs/adr/0002-hexagonal-architecture.md),
 [ADR-0003](docs/adr/0003-cargo-workspace-layout.md),
-[`docs/architecture/threading.md`](docs/architecture/threading.md) and the
-[ADR index](docs/adr/README.md). Most ADRs are accepted; ADR-0016, ADR-0023,
-ADR-0026 to ADR-0036, ADR-0040, ADR-0041, ADR-0050 to ADR-0053, ADR-0060 to
-ADR-0065, ADR-0070 and ADR-0071 are still proposed.
+[`docs/architecture/threading.md`](docs/architecture/threading.md), the
+[developer guide](docs/guide/developer-guide.md) and the
+[ADR index](docs/adr/README.md), which gives each decision's status (many
+are still proposed).
 
 ```text
 /
@@ -237,28 +288,28 @@ ADR-0065, ADR-0070 and ADR-0071 are still proposed.
 │   ├── application/               # Services and ports
 │   ├── media-core/                # Media clock, timestamps, formats, frames
 │   ├── gpu/                       # Shared Direct3D 11 device and texture pools
-│   ├── capture/                   # Display capture (Windows.Graphics.Capture)
-│   ├── compositor/                # CPU and Direct3D 11 compositors
+│   ├── capture/                   # Display, window and file capture (Windows)
+│   ├── compositor/                # CPU and Direct3D 11 compositors, text, filters
 │   ├── encoding/                  # Encoder port and rav1e (software AV1)
 │   ├── nvenc/                     # NVENC H.264 and HEVC
 │   ├── muxing/                    # MP4, fragmented MP4, MOV, Matroska and WebM writers
 │   ├── audio/                     # Real-time audio engine, routing graph and effects
 │   ├── audio-devices/             # WASAPI devices
-│   ├── audio-codecs/              # Media Foundation AAC
+│   ├── audio-codecs/              # Media Foundation AAC, FLAC and PCM
 │   ├── streaming/                 # RTMP/RTMPS client and fan-out
 │   ├── recovery/                  # Recovery scanner, repair and validation
 │   ├── storage/                   # Settings files and credential store
-│   ├── updates/                   # Update check (GitHub releases) and installer download
+│   ├── updates/                   # Update check, installer download, OAuth transport
 │   ├── platform/                  # OS integration and resource monitor
+│   ├── plugins/                   # Plugin manifests and process host (not in the app yet)
 │   ├── virtual-camera/            # Virtual camera backends
 │   ├── virtual-camera-source/     # Windows camera media source DLL
 │   ├── ui/                        # GPUI views, components and themes
-│   ├── plugins/                   # Placeholder (TASK.md section 12)
 │   └── telemetry/                 # Placeholder
 ├── tests/                         # Workspace integration tests
-├── xtask/                         # Architecture check and progress treemap
-├── tools/virtual-camera/          # Virtual camera status script and notes (Windows)
-├── docs/                          # ADRs, progress log, benchmarks, design
+├── xtask/                         # Architecture check, progress treemap, camera component build
+├── tools/                         # Release staging and virtual camera scripts
+├── docs/                          # Guides, ADRs, progress log, benchmarks, design
 └── TASK.md                        # Roadmap and checklist
 ```
 
