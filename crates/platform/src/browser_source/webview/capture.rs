@@ -11,7 +11,7 @@
 
 use ::windows::core::{w, IUnknown, Interface, Result};
 use ::windows::Graphics::Capture::{
-    Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
 };
 use ::windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use ::windows::Graphics::DirectX::DirectXPixelFormat;
@@ -41,8 +41,9 @@ use ::windows::UI::Composition::{Compositor, ContainerVisual};
 
 use super::super::host::straighten;
 
-/// Pictures the system may have ready before they are taken.
-const BUFFERS: i32 = 2;
+/// Pictures the system may have ready: the newest is held until the turn
+/// ends, and one more may come while the last is being looked at.
+const BUFFERS: i32 = 3;
 
 /// The visual of a page, and its capture. Dropping it ends both.
 pub(super) struct Visual {
@@ -142,17 +143,15 @@ impl Visual {
         &self.page
     }
 
-    /// Put the newest picture in `rows` as straight BGRA; `false` when the
-    /// page did not change since the last one.
-    pub(super) fn take(&self, rows: &mut Vec<u8>) -> Result<bool> {
-        let mut newest = None;
+    /// The next picture the system has ready, if any. It keeps one of the
+    /// pool's buffers until it is dropped.
+    pub(super) fn next(&self) -> Option<Direct3D11CaptureFrame> {
         // No picture left is said as an error without a code.
-        while let Ok(frame) = self.pool.TryGetNextFrame() {
-            newest = Some(frame);
-        }
-        let Some(frame) = newest else {
-            return Ok(false);
-        };
+        self.pool.TryGetNextFrame().ok()
+    }
+
+    /// Put `frame` in `rows` as straight BGRA.
+    pub(super) fn read(&self, frame: &Direct3D11CaptureFrame, rows: &mut Vec<u8>) -> Result<()> {
         let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
         // SAFETY: the surface wraps a texture of the pool's device.
         let texture: ID3D11Texture2D = unsafe { access.GetInterface() }?;
@@ -187,7 +186,7 @@ impl Visual {
         // SAFETY: mapped above, once; no line of it is held any more.
         unsafe { self.context.Unmap(&self.staging, 0) };
         straighten(rows);
-        Ok(true)
+        Ok(())
     }
 }
 

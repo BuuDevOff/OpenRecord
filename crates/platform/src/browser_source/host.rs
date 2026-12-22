@@ -40,6 +40,37 @@ pub trait PageView {
     fn reload(&mut self);
 }
 
+/// How often the pictures of a page are looked at: less than a frame of a
+/// 120 Hz display.
+const LOOK: Duration = Duration::from_millis(8);
+
+/// The newest of the pictures `next` gives until `until`, the last one
+/// looked for at the very end. `wait` lets the page run until the time it
+/// is given.
+///
+/// The system keeps a few pictures only and drops those of a page that
+/// moves on: looked at once per turn, a page drawn a few times a second
+/// would show the first pictures of a movement, and stay on them when it
+/// ends.
+pub fn newest_until<T>(
+    until: Instant,
+    mut wait: impl FnMut(Instant),
+    mut next: impl FnMut() -> Option<T>,
+) -> Option<T> {
+    let mut newest = None;
+    loop {
+        let look = until.min(Instant::now() + LOOK);
+        wait(look);
+        while let Some(picture) = next() {
+            // The one before goes back to the system at once.
+            newest = Some(picture);
+        }
+        if look >= until {
+            return newest;
+        }
+    }
+}
+
 /// Opens the page of an opening, or says why not.
 pub type OpenPage<'a> = dyn FnMut(&Opening) -> Result<Box<dyn PageView>, HostProblem> + 'a;
 
@@ -280,6 +311,39 @@ mod tests {
         let mut asked = Vec::new();
         ToHost::Reload.write(&mut asked).unwrap();
         assert!(serve(io::Cursor::new(asked), io::sink(), &mut never).is_err());
+    }
+
+    #[test]
+    fn a_page_drawn_slowly_shows_the_end_of_a_movement() {
+        // As the system keeps them: two at most, a later one is dropped.
+        let kept = std::cell::RefCell::new(std::collections::VecDeque::new());
+        let painted = std::cell::Cell::new(0);
+        let newest = newest_until(
+            Instant::now() + LOOK * 10,
+            |until| {
+                let asked = until.saturating_duration_since(Instant::now());
+                thread::sleep(asked);
+                // The movement: a picture each time as long as a look, six
+                // in all, then the page is still.
+                for _ in 0..asked.as_nanos().div_ceil(LOOK.as_nanos()).max(1) {
+                    if painted.get() < 6 {
+                        painted.set(painted.get() + 1);
+                        if kept.borrow().len() < 2 {
+                            kept.borrow_mut().push_back(painted.get());
+                        }
+                    }
+                }
+            },
+            || kept.borrow_mut().pop_front(),
+        );
+        // However late the thread ran, nothing painted was left behind.
+        assert!(painted.get() > 0);
+        assert_eq!(newest, Some(painted.get()));
+        assert_eq!(
+            newest_until(Instant::now(), |_| (), || None::<u32>),
+            None,
+            "a still page has no picture"
+        );
     }
 
     #[test]

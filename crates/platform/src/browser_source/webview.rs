@@ -30,7 +30,7 @@ use openrecord_application::ports::browser_page::BrowserPage;
 
 use self::capture::Visual;
 use self::com::{Called, Color, Handler, Iid, Object, Slot};
-use super::host::{PageNews, PageView};
+use super::host::{newest_until, PageNews, PageView};
 use super::policy::{local_page, may_load, style_script, LOCAL_HOST};
 use super::protocol::{HostProblem, Opening};
 
@@ -401,13 +401,18 @@ struct WebViewPage {
 
 impl PageView for WebViewPage {
     fn turn(&mut self, until: Instant, rows: &mut Vec<u8>, news: &mut Vec<PageNews>) -> bool {
-        runtime::run_messages(until);
+        let visual = &self.page.visual;
+        let newest = newest_until(until, runtime::run_messages, || visual.next());
         news.append(&mut self.page.news.borrow_mut());
-        self.page.visual.take(rows).unwrap_or_else(|_| {
+        let Some(frame) = newest else {
+            return false;
+        };
+        let read = visual.read(&frame, rows);
+        if read.is_err() {
             // The graphics device is lost: a new process opens another.
             news.push(PageNews::Ended);
-            false
-        })
+        }
+        read.is_ok()
     }
 
     fn reload(&mut self) {
