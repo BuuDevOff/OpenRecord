@@ -32,6 +32,7 @@ pub(in crate::views::settings) const UNKNOWN_PLATFORM: PlatformInfo = PlatformIn
     limits: None,
     orientation: CUSTOM.orientation,
     restrictions: "",
+    rtmp_audio_tracks: CUSTOM.rtmp_audio_tracks,
     docs_url: "",
 };
 
