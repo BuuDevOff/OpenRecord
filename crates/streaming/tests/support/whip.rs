@@ -30,6 +30,8 @@ pub struct Behavior {
     pub ask_keyframe_at: Vec<usize>,
     /// Hang up after this many pictures.
     pub close_after: Option<usize>,
+    /// Send a datagram no network packet holds after this many pictures.
+    pub huge_datagram_after: Option<usize>,
 }
 
 /// One HTTP request.
@@ -282,6 +284,7 @@ fn receive(mut rtc: Rtc, socket: &UdpSocket, behavior: &Behavior, index: usize, 
     let local: SocketAddr = socket.local_addr().unwrap();
     let mut buffer = [0; 2048];
     let mut pictures = 0;
+    let mut client = None;
     while !shared.stop.load(Ordering::SeqCst) && rtc.is_alive() {
         loop {
             match rtc.poll_output().unwrap() {
@@ -304,6 +307,10 @@ fn receive(mut rtc: Rtc, socket: &UdpSocket, behavior: &Behavior, index: usize, 
                                 .request_keyframe(None, KeyframeRequestKind::Pli)
                                 .unwrap();
                         }
+                        if behavior.huge_datagram_after == Some(pictures) {
+                            let client = client.expect("a client that sent");
+                            socket.send_to(&vec![0xFF; 20_000], client).unwrap();
+                        }
                         if behavior.close_after == Some(pictures) {
                             rtc.close().unwrap();
                         }
@@ -313,6 +320,7 @@ fn receive(mut rtc: Rtc, socket: &UdpSocket, behavior: &Behavior, index: usize, 
             }
         }
         if let Ok((len, from)) = socket.recv_from(&mut buffer) {
+            client = Some(from);
             if let Ok(receive) = Receive::new(Protocol::Udp, from, local, &buffer[..len]) {
                 rtc.handle_input(Input::Receive(Instant::now(), receive))
                     .unwrap();

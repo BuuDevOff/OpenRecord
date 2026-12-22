@@ -358,6 +358,34 @@ fn a_media_server_out_of_reach_times_out_and_an_abort_does_not_wait() {
     });
 }
 
+/// Anyone who can reach the socket may send it anything of any size.
+#[test]
+fn a_datagram_of_any_size_does_not_end_the_session() {
+    let server = WhipServer::start(
+        vec![Behavior {
+            huge_datagram_after: Some(3),
+            ..Behavior::default()
+        }],
+        None,
+    );
+    let mut connection = plain()
+        .connect(
+            &target(Protocol::Whip, &server.url(), Some(KEY)),
+            &layout(false),
+            &AbortSignal::new(),
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut index = 0;
+    while of(&server.sessions()[0].frames, Codec::H264).len() < 30 {
+        connection.send(&picture(index)).unwrap();
+        index += 1;
+        assert!(Instant::now() < deadline, "{index} pictures sent");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    connection.finish().unwrap();
+}
+
 #[test]
 fn a_keyframe_the_server_asks_for_is_passed_on_once_in_a_while() {
     let server = WhipServer::start(

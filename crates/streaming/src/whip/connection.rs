@@ -29,8 +29,9 @@ use crate::link::{aborted, deadline_after, io_failure, resolve};
 
 /// Pause between two looks at the sockets.
 const PAUSE: Duration = Duration::from_millis(1);
-/// Largest datagram read.
-const DATAGRAM: usize = 2048;
+/// Room for the largest datagram there is. Anyone who reaches the socket
+/// may send one, and Windows fails the read of one that does not fit.
+const DATAGRAM: usize = 65_535;
 /// How long the media server is left to finish the handshake on its side.
 const SETTLE: Duration = Duration::from_millis(50);
 /// Payload types offered: video, its retransmissions. Opus takes str0m's.
@@ -376,8 +377,8 @@ impl WhipConnection {
                 Ok((len, from)) => return Ok(Some((from, len))),
                 Err(error) => match error.kind() {
                     ErrorKind::WouldBlock => return Ok(None),
-                    // An earlier datagram was refused or too long: ICE
-                    // finds out which ways are open.
+                    // An earlier datagram was refused: ICE finds out which
+                    // ways are open.
                     ErrorKind::Interrupted
                     | ErrorKind::ConnectionReset
                     | ErrorKind::ConnectionRefused => {}
