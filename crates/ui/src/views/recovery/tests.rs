@@ -23,6 +23,7 @@ use super::model::RowAction;
 use super::RecoveryView;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
+use crate::views::a11y_audit;
 
 const CUT: RecordingKey = RecordingKey { scan: 1, index: 0 };
 const EMPTY: RecordingKey = RecordingKey { scan: 1, index: 1 };
@@ -444,4 +445,45 @@ fn the_confirmed_part_alone_is_copied_from_the_keyboard() {
         list.recordings[usize::try_from(CUT.index).expect("an index")].step,
         RecoveryStep::Repaired(_)
     ));
+}
+
+/// Walk every Tab stop of the view as a screen reader meets it, and
+/// every control of the tree, naming what fails in `place`.
+fn screen_reader_problems(rig: &mut Rig, place: &str) -> Vec<String> {
+    let walk = a11y_audit::walk_tab_stops(&mut rig.cx, place);
+    println!("{place}: {} stops {:?}", walk.stops.len(), walk.stops);
+    let mut problems = walk.problems;
+    problems.extend(
+        a11y_audit::tree(&mut rig.cx)
+            .unnamed_controls()
+            .into_iter()
+            .map(|problem| format!("{place}: {problem}")),
+    );
+    problems
+}
+
+#[test]
+fn a_screen_reader_reads_every_control_of_the_notice_and_the_report() {
+    let mut rig = open();
+    rig.cx.simulate_accessibility_activation();
+    frame(&mut rig.cx);
+    let view = rig.view.clone();
+    let review = view.read_with(&rig.cx, |view, _| view.stops.review.clone());
+    rig.cx.update(|window, cx| window.focus(&review, cx));
+    frame(&mut rig.cx);
+    let mut problems = screen_reader_problems(&mut rig, "Recovery notice");
+    // The report, open: Check again, Hide, and each recording's buttons.
+    press(&mut rig.cx, "enter");
+    assert!(view.read_with(&rig.cx, |view, _| view.ui.open));
+    problems.extend(screen_reader_problems(&mut rig, "Recovery report"));
+    // The question that removing an original asks, after a repair.
+    view.update(&mut rig.cx, |view, cx| view.repair(CUT, cx));
+    frame(&mut rig.cx);
+    rig.cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.ask_removal(CUT, window, cx));
+    });
+    frame(&mut rig.cx);
+    assert!(view.read_with(&rig.cx, |view, _| view.ui.confirming.is_some()));
+    problems.extend(screen_reader_problems(&mut rig, "Recovery question"));
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
