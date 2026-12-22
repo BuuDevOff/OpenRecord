@@ -28,6 +28,8 @@ mod backend;
 #[cfg(windows)]
 mod com;
 #[cfg(windows)]
+mod decoder;
+#[cfg(windows)]
 mod encoder;
 #[cfg(windows)]
 mod enumerate;
@@ -50,6 +52,8 @@ pub use timeline::{Timeline, TimelineError, HNS_PER_SECOND};
 
 #[cfg(windows)]
 pub use backend::MediaFoundationBackend;
+#[cfg(windows)]
+pub use decoder::MediaFoundationDecoding;
 #[cfg(windows)]
 pub use encoder::MfVideoEncoder;
 #[cfg(windows)]

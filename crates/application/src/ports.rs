@@ -12,6 +12,7 @@ pub mod browser_page;
 pub mod capture;
 pub mod chat;
 pub mod compositor;
+pub mod decoding;
 pub mod delay_folder;
 pub mod destinations;
 pub mod emergency_reserve;

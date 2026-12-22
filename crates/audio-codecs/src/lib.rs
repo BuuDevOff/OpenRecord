@@ -32,6 +32,8 @@ pub mod flac;
 pub mod lpcm;
 #[cfg(windows)]
 mod mf;
+#[cfg(windows)]
+mod mf_decoding;
 pub mod opus;
 pub mod pcm;
 pub mod stems;
@@ -51,6 +53,8 @@ use crate::opus::{OpusEncoder, OPUS_BACKEND, OPUS_FRAME_SAMPLES};
 
 #[cfg(windows)]
 pub use mf::{MfAacDecoder, MfAacEncoder};
+#[cfg(windows)]
+pub use mf_decoding::MfAacDecoding;
 
 /// Backend identifier of the Media Foundation AAC encoder.
 pub const MF_AAC_BACKEND: &str = "windows.mf.aac";

@@ -17,13 +17,18 @@ use std::process::Command;
 use std::sync::Arc;
 
 use futures::executor::block_on;
+use openrecord_application::ports::decoding::{DecodedVideo, VideoDecoding};
 use openrecord_application::ports::encoding::{
     BackendId, BackendKind, EncodedPacket, EncoderError, EncodingPort, GopConfig, LatencyMode,
     PacketFraming, QualityPreset, RateControlMode, VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
+use openrecord_application::services::delay_protection::slate::{
+    on_sign, prepare_slate_video, BACKGROUND_LUMA, SIGN_LUMA,
+};
 use openrecord_encoding::media_foundation::{
-    hardware_choice, software_choice, MediaFoundationBackend, MftEntry, MF_CODECS,
-    MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID, VENDOR_AMD, VENDOR_INTEL, VENDOR_NVIDIA,
+    hardware_choice, software_choice, MediaFoundationBackend, MediaFoundationDecoding, MftEntry,
+    MF_CODECS, MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID, VENDOR_AMD, VENDOR_INTEL,
+    VENDOR_NVIDIA,
 };
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::bitstream::{
@@ -940,6 +945,106 @@ fn frames_the_session_cannot_read_and_configs_it_cannot_honour_are_refused() {
         encoder.feed(&frame(1, WIDTH)),
         Err(EncoderError::InvalidFrame(_))
     ));
+}
+
+/// The emergency slate of Instant Delay (TASK.md 17.6c, ADR-0301) on the
+/// Microsoft software H.264 encoder: the same `avcC` as a live session with
+/// the same settings, and a decoder that got the live session's headers
+/// decodes the slate spliced after live pictures.
+#[test]
+fn the_slate_of_an_h264_stream_plays_on_the_live_streams_headers() {
+    let test = "the_slate_of_an_h264_stream_plays_on_the_live_streams_headers";
+    if software_present(test, VideoCodec::H264).is_none() {
+        return;
+    }
+    let config = config(
+        VideoCodec::H264,
+        RateControlMode::ConstantBitrate {
+            bitrate_kbps: 1_500,
+            buffer_ms: 1_000,
+        },
+    );
+    let mut live = open(config.clone()).expect("the live session opens");
+    let live_packets = encode(live.as_mut(), FPS, WIDTH, &[]);
+    let mut second = open(config).expect("a second session opens beside it");
+    let slate = prepare_slate_video(second.as_mut()).expect("the slate encodes");
+    assert_eq!(slate.packets().len(), FPS as usize);
+    assert!(slate.packets()[0].is_keyframe);
+    assert_eq!(slate.codec_config(), live.codec_config().as_ref());
+    assert!(slate.codec_config().is_some());
+
+    if !tools_present(test) {
+        return;
+    }
+    let spliced: Vec<_> = live_packets
+        .iter()
+        .chain(slate.packets())
+        .cloned()
+        .collect();
+    let decoded = decode(VideoCodec::H264, &spliced, "slate");
+    assert_eq!(decoded.len(), 2 * FPS as usize);
+    for (index, picture) in decoded[FPS as usize..].iter().enumerate() {
+        for (x, y) in [(10, 10), (WIDTH / 2, HEIGHT / 2), (WIDTH - 10, 200)] {
+            assert!(!on_sign(WIDTH, HEIGHT, x, y));
+            let luma = picture[(y * WIDTH + x) as usize];
+            assert!(
+                luma.abs_diff(BACKGROUND_LUMA) <= 6,
+                "slate picture {index} has luma {luma} at {x},{y}"
+            );
+        }
+        let sign = picture[(HEIGHT / 2 * WIDTH + WIDTH / 2 - HEIGHT / 16) as usize];
+        assert!(
+            sign.abs_diff(SIGN_LUMA) <= 12,
+            "slate picture {index} has luma {sign} on its sign"
+        );
+    }
+}
+
+#[test]
+fn stored_h264_decodes_to_its_pictures_at_their_own_times() {
+    let test = "stored_h264_decodes_to_its_pictures_at_their_own_times";
+    if software_present(test, VideoCodec::H264).is_none() {
+        return;
+    }
+    let config = config(
+        VideoCodec::H264,
+        RateControlMode::ConstantBitrate {
+            bitrate_kbps: 1_500,
+            buffer_ms: 1_000,
+        },
+    );
+    let mut live = open(config).expect("the live session opens");
+    let packets = encode(live.as_mut(), 3 * FPS, WIDTH, &[]);
+    // From the second keyframe on, as a catch-up starts.
+    let stored = &packets[FPS as usize..];
+    assert!(stored[0].is_keyframe);
+    let mut decoder = MediaFoundationDecoding
+        .open(&DecodedVideo {
+            codec: VideoCodec::H264,
+            width: WIDTH,
+            height: HEIGHT,
+            frame_rate: FrameRate { num: FPS, den: 1 },
+            color_space: ColorSpace::BT709_SDR,
+            codec_config: live.codec_config(),
+        })
+        .expect("the decoder opens");
+    let mut pictures = Vec::new();
+    for packet in stored {
+        decoder.feed(packet).expect("a stored packet decodes");
+        decoder.drain(&mut pictures).expect("drain");
+    }
+    decoder.flush(&mut pictures).expect("flush");
+    assert_eq!(pictures.len(), stored.len());
+    for (picture, packet) in pictures.iter().zip(stored) {
+        assert_eq!(picture.pts(), packet.pts);
+        assert_eq!(picture.size(), (WIDTH, HEIGHT));
+        assert_eq!(picture.format(), PixelFormat::Nv12);
+    }
+    let VideoFrame::Cpu { data, .. } = &pictures[0] else {
+        panic!("a CPU picture")
+    };
+    let db = psnr(data, &self::picture(FPS, WIDTH));
+    assert!(db > 25.0, "{db:.1} dB");
 }
 
 /// Whether a VP8 or VP9 frame says it is a keyframe: the first bit of a
