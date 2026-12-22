@@ -2,6 +2,7 @@
 //! temporary folders: nothing here opens a window, a device or the
 //! user's config directory.
 
+use openrecord_application::ports::system_contrast::SystemContrast;
 use openrecord_application::ports::system_languages::SystemLanguages;
 
 use super::*;
@@ -18,6 +19,22 @@ fn the_interface_follows_the_languages_the_system_prefers() {
     }
     let none: Vec<String> = Vec::new();
     assert_eq!(UiServices::in_memory().system_languages.preferred(), none);
+}
+
+#[test]
+fn the_palette_follows_the_high_contrast_setting_of_the_system() {
+    let services = with_system_contrast(UiServices::in_memory());
+    // What the machine running the test has set is not known: the wired
+    // port answers what the system adapter reads.
+    assert_eq!(
+        services.system_contrast.high_contrast(),
+        SystemHighContrast.high_contrast()
+    );
+    // Nothing else is replaced.
+    assert_eq!(services.persistence, Persistence::Memory);
+    // The in-memory services answer the standard palette whatever the
+    // system says.
+    assert!(!UiServices::in_memory().system_contrast.high_contrast());
 }
 
 /// The preview's capture comes from the port that falls back to DXGI

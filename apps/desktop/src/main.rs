@@ -55,7 +55,9 @@
 //! - Wire the platform's exposure tracker, which tells the views whether a
 //!   part of the window can be seen (ADR-0034).
 //! - Wire the display languages the system prefers, which the interface
-//!   follows unless the user picks one in Settings (ADR-0118).
+//!   follows unless the user picks one in Settings (ADR-0118), and the
+//!   system's high-contrast setting, which the palette follows
+//!   (ADR-0157).
 //! - Wire the platform's virtual camera backend (ADR-0016), fed with the
 //!   active scene while an application watches it (ADR-0180), and the
 //!   install and removal of its component (ADR-0033). A camera still
@@ -108,7 +110,8 @@ use openrecord_compositor::SystemFontText;
 use openrecord_domain::version::Version;
 use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_platform::{
-    SystemDisplayLanguages, SystemExposureTracker, SystemResourceMonitor, SystemWindowBackdrop,
+    SystemDisplayLanguages, SystemExposureTracker, SystemHighContrast, SystemResourceMonitor,
+    SystemWindowBackdrop,
 };
 use openrecord_storage::paths::{
     DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE, SCENE_COLLECTIONS_DIR,
@@ -230,6 +233,7 @@ fn main() {
     // Its thread and hooks start with the first watched region.
     services.exposure = Arc::new(SystemExposureTracker::new());
     services = with_system_languages(services);
+    services = with_system_contrast(services);
     // The camera composes the program while an application watches it
     // (ADR-0180).
     let camera = recording::fed_camera(
@@ -468,6 +472,16 @@ fn update_services() -> UpdateServices {
 fn with_system_languages(services: UiServices) -> UiServices {
     UiServices {
         system_languages: Arc::new(SystemDisplayLanguages),
+        ..services
+    }
+}
+
+/// The system's high-contrast setting (ADR-0157): the palette turns to
+/// its high-contrast form while it is on. The shell reads it when the
+/// window opens, is activated or changes appearance.
+fn with_system_contrast(services: UiServices) -> UiServices {
+    UiServices {
+        system_contrast: Arc::new(SystemHighContrast),
         ..services
     }
 }
