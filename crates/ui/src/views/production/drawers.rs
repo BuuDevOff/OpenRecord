@@ -34,7 +34,12 @@ pub(super) fn chat(
             cx,
         )))
         // Under the header, like every other empty panel.
-        .child(empty_state("No chat yet", "Not available yet.", palette))
+        .child(empty_state(
+            "No chat yet",
+            "Messages from your live channels will appear here. This build does not read \
+             chat yet.",
+            palette,
+        ))
 }
 
 /// Render the recordings library's dock: its header and close button,

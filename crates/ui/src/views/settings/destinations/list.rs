@@ -109,11 +109,10 @@ impl SettingsView {
         let panel = if destinations.is_empty() {
             glass_panel(palette)
                 .child(section_header("Your destinations", None, palette))
-                .child(
-                    div()
-                        .text_color(palette.text_muted)
-                        .child("No destinations yet."),
-                )
+                .child(div().text_color(palette.text_muted).child(
+                    "No destinations yet. Add one for each platform or server you \
+                     stream to; it appears here and as a channel in Production.",
+                ))
                 .child(div().flex().child(self.add_button(palette, cx)))
         } else {
             let enabled = destinations.iter().filter(|d| d.enabled).count();

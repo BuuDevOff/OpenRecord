@@ -143,7 +143,12 @@ impl ScenesRail {
     }
 
     fn no_scenes(palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
-        empty_state("No scenes yet", "A scene arranges your sources.", palette).child(
+        empty_state(
+            "No scenes yet",
+            "Your scenes will appear here. Add one, then put your sources in it.",
+            palette,
+        )
+        .child(
             div().pt(px(spacing::S)).child(
                 button(
                     "scene-rail-first-scene",

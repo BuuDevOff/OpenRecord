@@ -47,11 +47,10 @@ pub fn render(palette: &Palette) -> AnyElement {
             glass_panel(palette)
                 .max_w(px(640.0))
                 .child(section_header("Not available yet", None, palette))
-                .child(
-                    div()
-                        .text_color(palette.text_muted)
-                        .child("Nothing can be browsed or installed yet."),
-                )
+                .child(div().text_color(palette.text_muted).child(
+                    "Plugins for these categories will be listed here to browse, \
+                     install and update. This build cannot browse or install them yet.",
+                ))
                 .child(
                     div()
                         .p(px(spacing::S))
