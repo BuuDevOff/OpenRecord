@@ -1,0 +1,158 @@
+//! What a recording gets of the packets the fan-out receives, packet by
+//! packet.
+
+use std::sync::{Mutex, PoisonError};
+
+use bytes::Bytes;
+use crossbeam_channel::{bounded, Receiver};
+
+use super::*;
+use crate::ports::encoding::{PacketFraming, VideoCodec};
+use crate::services::program_output::{fan_audio, fan_video, AudioRoutes, Branches, FanOutReport};
+
+fn video(ticks: i64, is_keyframe: bool) -> EncodedPacket {
+    EncodedPacket {
+        video_codec: Some(VideoCodec::H264),
+        framing: PacketFraming::LengthPrefixed4,
+        data: Bytes::from_static(b"x"),
+        pts: Timestamp::new(ticks, 30),
+        dts: Timestamp::new(ticks, 30),
+        is_keyframe,
+    }
+}
+
+/// Ten milliseconds of sound from sample `ticks` on.
+fn audio(ticks: i64) -> EncodedPacket {
+    EncodedPacket {
+        video_codec: None,
+        framing: PacketFraming::Raw,
+        data: Bytes::from_static(b"y"),
+        pts: Timestamp::new(ticks, 48_000),
+        dts: Timestamp::new(ticks, 48_000),
+        is_keyframe: true,
+    }
+}
+
+/// The fan-out's branches, two audio tracks recorded.
+struct FanOut(Mutex<Branches>);
+
+impl FanOut {
+    fn new() -> Self {
+        Self(Mutex::default())
+    }
+
+    /// Attach a recording of the first track alone; its counters and its
+    /// queues, which nothing is sent to here.
+    fn record(&self) -> (Arc<BranchCounters>, [Receiver<EncodedPacket>; 2]) {
+        let (sender, packets) = bounded(1);
+        let (sound, heard) = bounded(1);
+        let counters = Arc::<BranchCounters>::default();
+        let branch = RecordBranch::new(
+            sender,
+            vec![Some(sound), None],
+            Arc::clone(&counters),
+            Duration::from_secs(3),
+        );
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recording = Some(branch);
+        (counters, [packets, heard])
+    }
+
+    fn video(&self, packet: &EncodedPacket) -> Vec<(bool, i64)> {
+        let mut deliveries = Vec::new();
+        let mut report = FanOutReport::default();
+        let keyframe = AtomicBool::new(false);
+        fan_video(packet, &self.0, &keyframe, &mut report, &mut deliveries);
+        given(&deliveries)
+    }
+
+    fn audio(&self, track: usize, packet: &EncodedPacket) -> Vec<(bool, i64)> {
+        let mut deliveries = Vec::new();
+        let mut report = FanOutReport::default();
+        let routes = AudioRoutes::new(2, 2, &[]);
+        fan_audio(
+            track,
+            packet,
+            &routes,
+            &self.0,
+            &mut report,
+            &mut deliveries,
+        );
+        given(&deliveries)
+    }
+}
+
+/// Whether each delivery is audio, and its time.
+fn given(deliveries: &[Delivery]) -> Vec<(bool, i64)> {
+    deliveries
+        .iter()
+        .map(|delivery| (delivery.is_audio, delivery.packet.dts.ticks))
+        .collect()
+}
+
+fn load(counter: &AtomicU64) -> u64 {
+    counter.load(Ordering::Relaxed)
+}
+
+#[test]
+fn packets_are_rebased_in_their_own_time_base() {
+    let packet = EncodedPacket {
+        pts: Timestamp::new(302, 30),
+        ..video(301, false)
+    };
+    let moved = rebased(&packet, Timestamp::new(300, 30));
+    assert_eq!(moved.pts, Timestamp::new(2, 30));
+    assert_eq!(moved.dts, Timestamp::new(1, 30));
+    // Another time base: the origin is rescaled to the packet's.
+    let moved = rebased(&packet, Timestamp::new(10_000_000_000, 1_000_000_000));
+    assert_eq!(moved.dts, Timestamp::new(1, 30));
+}
+
+#[test]
+fn a_recording_joining_late_starts_at_a_keyframe_with_the_sound_ahead_of_it() {
+    let fanout = FanOut::new();
+    // The sound of frames 300 to 303, while the encoder holds them; the
+    // recording joins half way.
+    for at in (480_000..483_360).step_by(480) {
+        assert_eq!(fanout.audio(0, &audio(at)), []);
+    }
+    let (counters, _queues) = fanout.record();
+    for at in (483_360..486_720).step_by(480) {
+        assert_eq!(fanout.audio(0, &audio(at)), []);
+        assert_eq!(fanout.audio(1, &audio(at)), [], "a track left out");
+    }
+    // Not a keyframe: the first keyframe comes after it, and so does the
+    // sound of the recording.
+    assert_eq!(fanout.video(&video(301, false)), []);
+    assert_eq!(load(&counters.skipped), 1);
+    assert_eq!(load(&counters.audio_before_start), 4);
+    // The keyframe, then what plays from it on: 483,200 is frame 302.
+    let first = fanout.video(&video(302, true));
+    assert_eq!(first[0], (false, 0));
+    let sound: Vec<i64> = first[1..].iter().map(|&(_, at)| at).collect();
+    assert_eq!(sound, [160, 640, 1_120, 1_600, 2_080, 2_560, 3_040]);
+    assert_eq!(load(&counters.audio_before_start), 7);
+    // Then every packet at once.
+    assert_eq!(fanout.video(&video(303, false)), [(false, 1)]);
+    assert_eq!(fanout.audio(0, &audio(486_720)), [(true, 3_520)]);
+    assert_eq!(fanout.audio(1, &audio(486_720)), []);
+    assert_eq!(load(&counters.audio_lost_at_start), 0);
+}
+
+#[test]
+fn a_keyframe_later_than_the_bound_costs_the_oldest_sound_and_says_so() {
+    let fanout = FanOut::new();
+    let (counters, _queues) = fanout.record();
+    // Three seconds of sound before the keyframe of its first sample.
+    for at in (0..144_000).step_by(480) {
+        fanout.audio(0, &audio(at));
+        fanout.audio(1, &audio(at));
+    }
+    let first = fanout.video(&video(0, true));
+    // Two seconds of it are kept.
+    assert_eq!(first[1], (true, 47_520));
+    assert_eq!(first.last(), Some(&(true, 143_520)));
+    assert_eq!(load(&counters.audio_lost_at_start), 99);
+}

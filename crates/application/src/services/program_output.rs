@@ -71,6 +71,7 @@ use crate::ports::muxing::{
 };
 use crate::ports::recorder::RecordedTracks;
 use crate::ports::streaming::{AudioTrackInfo, NalFraming, StreamLayout, VideoTrackInfo};
+use crate::services::audio_lead::{before, AudioLead};
 use crate::services::audio_plan::outputs::StreamAudio;
 use crate::services::canvas_loop::{
     CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMeter, PacingMode,
@@ -410,98 +411,14 @@ impl EncodeSession for OnRequest {
     }
 }
 
-/// What a recording branch did, shared between the fan-out and the
-/// recording that owns the branch.
-#[derive(Debug, Default)]
-struct BranchCounters {
-    /// Packets discarded before the first keyframe: the recording joined
-    /// a running pipeline.
-    skipped: AtomicU64,
-    /// Packets handed to the muxer.
-    sent: AtomicU64,
-    /// Audio packets handed to the muxer.
-    audio_sent: AtomicU64,
-    /// Audio packets presented before the branch's first keyframe.
-    audio_before_start: AtomicU64,
-    /// The muxer went away before the branch was detached.
-    lost_muxer: AtomicBool,
-    /// The muxer took no packet for the stall limit while a stream was
-    /// attached, and the fan-out cut the branch off (ADR-0246).
-    stalled: AtomicBool,
-}
-
-/// The recording side of the fan-out.
-struct RecordBranch {
-    sender: Sender<EncodedPacket>,
-    /// The muxer's queue of each recorded audio track, `None` for a
-    /// track this recording leaves out (ADR-0191).
-    audio: Vec<Option<Sender<EncodedPacket>>>,
-    /// Decode time of the first packet sent, subtracted from every packet.
-    origin: Option<Timestamp>,
-    counters: Arc<BranchCounters>,
-    /// How long a packet may wait for room in its queues while a stream
-    /// is attached.
-    stall_limit: Duration,
-}
-
-impl RecordBranch {
-    /// The packet to send for `packet`, once a keyframe has started the
-    /// branch; its timestamps start at zero.
-    fn take(&mut self, packet: &EncodedPacket) -> Option<EncodedPacket> {
-        let origin = match self.origin {
-            Some(origin) => origin,
-            None if packet.is_keyframe => *self.origin.insert(packet.dts),
-            None => {
-                self.counters.skipped.fetch_add(1, Ordering::Relaxed);
-                return None;
-            }
-        };
-        Some(rebased(packet, origin))
-    }
-
-    /// The packet to send for audio `packet`: none before the branch's
-    /// first keyframe, nor one presented before it; on the video's
-    /// timeline from zero.
-    fn take_audio(&self, packet: &EncodedPacket) -> Option<EncodedPacket> {
-        let origin = self.origin?;
-        let origin_here = if origin.time_base_hz == packet.pts.time_base_hz {
-            origin
-        } else {
-            origin.rescale(packet.pts.time_base_hz).ok()?
-        };
-        if packet.pts.ticks < origin_here.ticks {
-            self.counters
-                .audio_before_start
-                .fetch_add(1, Ordering::Relaxed);
-            return None;
-        }
-        Some(rebased(packet, origin))
-    }
-}
-
-/// `packet` with `origin` taken off both timestamps.
-fn rebased(packet: &EncodedPacket, origin: Timestamp) -> EncodedPacket {
-    let shift = |at: Timestamp| {
-        let origin = if origin.time_base_hz == at.time_base_hz {
-            Some(origin)
-        } else {
-            origin.rescale(at.time_base_hz).ok()
-        };
-        origin.map_or(at, |origin| {
-            Timestamp::new(at.ticks.saturating_sub(origin.ticks), at.time_base_hz)
-        })
-    };
-    EncodedPacket {
-        pts: shift(packet.pts),
-        dts: shift(packet.dts),
-        ..packet.clone()
-    }
-}
-
 /// The outputs the fan-out serves.
 #[derive(Default)]
 struct Branches {
     recording: Option<RecordBranch>,
+    /// The recorded tracks' audio that plays after the newest video
+    /// packet: an output that joins at a keyframe the encoder already
+    /// holds starts with it (ADR-0340).
+    ahead: AudioLead,
     /// The stream, behind its own timestamp guard (ADR-0100).
     stream: Option<StreamBranch>,
     /// The replay buffer (TASK.md 8.3, ADR-0121): fed the video and the
@@ -516,6 +433,27 @@ struct Branches {
 }
 
 impl Branches {
+    /// Keep `packet` of recorded track `track` until the video comes to
+    /// it.
+    fn hold_ahead(&mut self, track: usize, packet: &EncodedPacket) {
+        let lost = self.ahead.hold(track, packet.clone()).len();
+        if let Some(recording) = &self.recording {
+            recording.audio_lost(track, lost);
+        }
+    }
+
+    /// Let go of the audio that plays no later than `at`, the decode time
+    /// of a video packet: a later keyframe comes after it.
+    fn pass_ahead(&mut self, at: Timestamp) {
+        for track in 0..self.ahead.tracks() {
+            while self.ahead.take_if(track, |pts| !before(at, pts)).is_some() {
+                if let Some(recording) = &self.recording {
+                    recording.audio_passed(track);
+                }
+            }
+        }
+    }
+
     /// Take the stream off the fan-out and publish its guard's report.
     fn end_stream(&mut self) {
         if let Some(stream) = self.stream.take() {
@@ -589,37 +527,6 @@ enum Source {
     Audio(usize),
 }
 
-/// What to send to a recording's muxer, outside the branches' lock.
-struct Delivery {
-    sender: Sender<EncodedPacket>,
-    counters: Arc<BranchCounters>,
-    packet: EncodedPacket,
-    is_audio: bool,
-    /// How long to wait for room in the queue before cutting the
-    /// recording off: `Some` while a stream, whose destinations (delayed
-    /// ones included) would wait with it, is attached.
-    stall_limit: Option<Duration>,
-}
-
-impl RecordBranch {
-    /// A delivery of `packet` through `sender`.
-    fn delivery(
-        &self,
-        sender: Sender<EncodedPacket>,
-        packet: EncodedPacket,
-        is_audio: bool,
-        others_live: bool,
-    ) -> Delivery {
-        Delivery {
-            sender,
-            counters: Arc::clone(&self.counters),
-            packet,
-            is_audio,
-            stall_limit: others_live.then_some(self.stall_limit),
-        }
-    }
-}
-
 /// How a send to a recording's queue ended.
 enum Sent {
     Taken,
@@ -688,6 +595,8 @@ fn run_fanout(
     let mut video_open = true;
     let mut audio: Vec<Option<Receiver<EncodedPacket>>> = audio.into_iter().map(Some).collect();
     let mut sources = Vec::with_capacity(audio.len() + 1);
+    // What the packet received gives the recording; kept between packets.
+    let mut deliveries = Vec::new();
     loop {
         if !video_open && audio.iter().all(Option::is_none) {
             break;
@@ -712,55 +621,64 @@ fn run_fanout(
             report.cancelled = true;
             break;
         }
-        let delivery = match sources[index] {
+        match sources[index] {
             Source::Video => {
                 let received = operation.recv(input);
                 video_open = received.is_ok();
-                received
-                    .ok()
-                    .and_then(|packet| fan_video(&packet, branches, keyframe, &mut report))
+                if let Ok(packet) = received {
+                    fan_video(&packet, branches, keyframe, &mut report, &mut deliveries);
+                }
             }
             Source::Audio(track) => {
                 let Some(packets) = audio[track].as_ref() else {
                     continue;
                 };
                 let received = operation.recv(packets);
-                if received.is_err() {
+                if let Ok(packet) = received {
+                    fan_audio(
+                        track,
+                        &packet,
+                        routes,
+                        branches,
+                        &mut report,
+                        &mut deliveries,
+                    );
+                } else {
                     audio[track] = None;
                 }
-                received
-                    .ok()
-                    .and_then(|packet| fan_audio(track, &packet, routes, branches, &mut report))
             }
-        };
+        }
         // Sent without the lock, so detaching never waits on the muxer.
-        let Some(delivery) = delivery else {
-            continue;
-        };
-        let (counters, is_audio) = (Arc::clone(&delivery.counters), delivery.is_audio);
-        match send_to_recording(delivery, cancel) {
-            Sent::Taken if is_audio => {
-                counters.audio_sent.fetch_add(1, Ordering::Relaxed);
-                report.audio_recorded += 1;
+        for delivery in deliveries.drain(..) {
+            let (counters, is_audio) = (Arc::clone(&delivery.counters), delivery.is_audio);
+            match send_to_recording(delivery, cancel) {
+                Sent::Taken if is_audio => {
+                    counters.audio_sent.fetch_add(1, Ordering::Relaxed);
+                    report.audio_recorded += 1;
+                    continue;
+                }
+                Sent::Taken => {
+                    counters.sent.fetch_add(1, Ordering::Relaxed);
+                    report.recorded += 1;
+                    continue;
+                }
+                Sent::Lost => {
+                    counters.lost_muxer.store(true, Ordering::Release);
+                    warn!("the recording's muxer stopped; the other outputs go on");
+                    cut_recording(branches, &counters);
+                }
+                Sent::Stalled => {
+                    counters.stalled.store(true, Ordering::Release);
+                    warn!("the recording's muxer stalled; cut off so the stream goes on");
+                    cut_recording(branches, &counters);
+                }
+                Sent::Cancelled => report.cancelled = true,
             }
-            Sent::Taken => {
-                counters.sent.fetch_add(1, Ordering::Relaxed);
-                report.recorded += 1;
-            }
-            Sent::Lost => {
-                counters.lost_muxer.store(true, Ordering::Release);
-                warn!("the recording's muxer stopped; the other outputs go on");
-                cut_recording(branches, &counters);
-            }
-            Sent::Stalled => {
-                counters.stalled.store(true, Ordering::Release);
-                warn!("the recording's muxer stalled; cut off so the stream goes on");
-                cut_recording(branches, &counters);
-            }
-            Sent::Cancelled => {
-                report.cancelled = true;
-                break;
-            }
+            // The rest is for the same recording.
+            break;
+        }
+        if report.cancelled {
+            break;
         }
     }
     let mut branches = lock(branches);
@@ -773,13 +691,16 @@ fn run_fanout(
     report
 }
 
-/// Offer video `packet` to the stream; what to send to the recording.
+/// Offer video `packet` to the stream; adds what to send to the
+/// recording to `deliveries`: the audio that came before its first
+/// keyframe follows that keyframe.
 fn fan_video(
     packet: &EncodedPacket,
     branches: &Mutex<Branches>,
     keyframe: &AtomicBool,
     report: &mut FanOutReport,
-) -> Option<Delivery> {
+    deliveries: &mut Vec<Delivery>,
+) {
     report.packets += 1;
     let mut branches = lock(branches);
     if let Some(stream) = &mut branches.stream {
@@ -802,24 +723,26 @@ fn fan_video(
         }
     }
     let others_live = branches.stream.is_some();
-    branches.recording.as_mut().and_then(|branch| {
-        branch.take(packet).map(|packet| {
-            let sender = branch.sender.clone();
-            branch.delivery(sender, packet, false, others_live)
-        })
-    })
+    let Branches {
+        recording, ahead, ..
+    } = &mut *branches;
+    if let Some(branch) = recording {
+        branch.offer_video(packet, ahead, others_live, deliveries);
+    }
+    branches.pass_ahead(packet.dts);
 }
 
 /// Offer audio `packet` of `track` to the stream, under the stream's
-/// index of the track, when it carries that track; what to send to the
-/// recording when it records it.
+/// index of the track, when it carries that track; adds what to send to
+/// the recording, when it records it, to `deliveries`.
 fn fan_audio(
     track: usize,
     packet: &EncodedPacket,
     routes: &AudioRoutes,
     branches: &Mutex<Branches>,
     report: &mut FanOutReport,
-) -> Option<Delivery> {
+    deliveries: &mut Vec<Delivery>,
+) {
     report.audio_packets += 1;
     let mut branches = lock(branches);
     if let Some(index) = routes.stream_index(track) {
@@ -833,18 +756,16 @@ fn fan_audio(
         }
     }
     if track >= routes.recorded {
-        return None;
+        return;
     }
     if let Some(replay) = &branches.replay {
         replay.push(track + 1, packet);
     }
     let others_live = branches.stream.is_some();
-    branches.recording.as_ref().and_then(|branch| {
-        let sender = branch.audio.get(track)?.as_ref()?.clone();
-        branch
-            .take_audio(packet)
-            .map(|packet| branch.delivery(sender, packet, true, others_live))
-    })
+    if let Some(branch) = branches.recording.as_mut() {
+        branch.offer_audio(track, packet, others_live, deliveries);
+    }
+    branches.hold_ahead(track, packet);
 }
 
 /// What a stopped pipeline did.
@@ -1284,7 +1205,8 @@ impl ProgramPipeline {
     /// (TASK.md 8.3, ADR-0121). It lets go of what it held, as that came
     /// from another encoder session, and starts at the next keyframe,
     /// which is asked for at once. `false` when the fan-out has ended.
-    /// Costs the fan-out one check per packet while nothing is attached.
+    /// Costs the fan-out nothing but the references to the audio ahead of
+    /// the video while nothing is attached.
     pub fn attach_replay(&self, replay: &Arc<ReplayBuffer>) -> bool {
         let mut branches = lock(&self.branches);
         if branches.closed {
@@ -1292,6 +1214,10 @@ impl ProgramPipeline {
         }
         if replay.begin(self.replay_tracks()).is_err() {
             return false;
+        }
+        // The next keyframe may be in the encoder already.
+        for (track, packet) in branches.ahead.iter() {
+            replay.push(track + 1, packet);
         }
         branches.replay = Some(Arc::clone(replay));
         self.keyframe.store(true, Ordering::Release);
@@ -1724,6 +1650,11 @@ pub struct ProgramRecordingReport {
     pub audio_sent: u64,
     /// Audio packets presented before its first keyframe, not recorded.
     pub audio_before_start: u64,
+    /// Audio packets let go because more than two seconds of a track
+    /// waited for its first keyframe: every track that lost some starts
+    /// late by as much, at most. Zero unless the encoder holds more
+    /// than that (ADR-0340).
+    pub audio_lost_at_start: u64,
     /// Frames dropped at the capture while it ran.
     pub capture_dropped: u64,
     /// The spans cut out by its pauses, oldest first.
@@ -1804,6 +1735,7 @@ impl AttachedRecording {
             sent: self.counters.sent.load(Ordering::Relaxed),
             audio_sent: self.counters.audio_sent.load(Ordering::Relaxed),
             audio_before_start: self.counters.audio_before_start.load(Ordering::Relaxed),
+            audio_lost_at_start: self.counters.audio_lost_at_start.load(Ordering::Relaxed),
             capture_dropped: capture_dropped_now.saturating_sub(self.capture_dropped_at_start),
             pauses: self.pause.spans().split_off(self.earlier_pauses),
             timestamps: self.timestamps.get(),
@@ -2341,13 +2273,12 @@ impl ProgramOutputs {
         }
         .map_err(|error| RecordingError::Thread(error.to_string()))?;
         let counters = Arc::new(BranchCounters::default());
-        let branch = RecordBranch {
+        let branch = RecordBranch::new(
             sender,
-            audio: audio_senders,
-            origin: None,
-            counters: Arc::clone(&counters),
-            stall_limit: self.recording_stall,
-        };
+            audio_senders,
+            Arc::clone(&counters),
+            self.recording_stall,
+        );
         let capture_dropped_at_start = pipeline.capture_metrics().frames_dropped;
         if !pipeline.attach_recording(branch) {
             // The queue's sender is gone with the branch: the muxer ends.
@@ -2432,6 +2363,7 @@ impl ProgramOutputs {
             state = ?report.state,
             sent = report.sent,
             joined_after = report.joined_after,
+            audio_lost_at_start = report.audio_lost_at_start,
             timestamps_rejected = report.timestamps.rejected(),
             "recording stopped"
         );
@@ -2653,6 +2585,9 @@ pub use ended::RecordingEnd;
 mod planned;
 pub use planned::PlannedStream;
 
+mod record_branch;
+use record_branch::{BranchCounters, Delivery, RecordBranch};
+
 mod stream_branch;
 pub use stream_branch::StreamHealth;
 
@@ -2668,6 +2603,8 @@ mod stats_feed;
 pub use stats_feed::PipelineReports;
 use stats_feed::StoppedPipelines;
 
+#[cfg(test)]
+mod audio_edges_tests;
 #[cfg(test)]
 mod chosen_tracks_tests;
 #[cfg(test)]

@@ -239,6 +239,8 @@ struct FakeEncoder {
     repeat_time_at: Option<i64>,
     /// Time of the last packet it made.
     last_time: Option<Timestamp>,
+    /// Newest packets it keeps until it is flushed or fed more.
+    held: usize,
 }
 
 /// A rate switch a fake encoder made: before frame `frame`, to `mode`.
@@ -283,7 +285,8 @@ impl VideoEncoder for FakeEncoder {
     }
 
     fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
-        out.append(&mut self.pending);
+        let ready = self.pending.len().saturating_sub(self.held);
+        out.extend(self.pending.drain(..ready));
         Ok(())
     }
 
@@ -336,6 +339,11 @@ pub(crate) struct FakeEncoding {
     pub(crate) repeat_time_at: Mutex<Option<i64>>,
     /// Audio encoders opened.
     pub(crate) audio_opens: AtomicUsize,
+    /// Frames the video encoders opened from now on hold, as one with a
+    /// lookahead or several frames in flight does; none by default.
+    pub(crate) held_frames: AtomicUsize,
+    /// Blocks the audio encoders opened from now on hold.
+    pub(crate) held_blocks: AtomicUsize,
 }
 
 impl FakeEncoding {
@@ -367,6 +375,7 @@ impl EncodingPort for FakeEncoding {
             refuses_switch: self.refuse_switch.load(Ordering::SeqCst),
             repeat_time_at: *self.repeat_time_at.lock().unwrap(),
             last_time: None,
+            held: self.held_frames.load(Ordering::SeqCst),
         }))
     }
 
@@ -379,6 +388,7 @@ impl EncodingPort for FakeEncoding {
         Ok(Box::new(EchoAudio {
             config,
             pending: Vec::new(),
+            held: self.held_blocks.load(Ordering::SeqCst),
         }))
     }
 }
@@ -390,6 +400,8 @@ impl EncodingPort for FakeEncoding {
 struct EchoAudio {
     config: AudioEncoderConfig,
     pending: Vec<EncodedPacket>,
+    /// Newest packets it keeps until it is flushed or fed more.
+    held: usize,
 }
 
 impl AudioEncoder for EchoAudio {
@@ -408,12 +420,14 @@ impl AudioEncoder for EchoAudio {
     }
 
     fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
-        out.append(&mut self.pending);
+        let ready = self.pending.len().saturating_sub(self.held);
+        out.extend(self.pending.drain(..ready));
         Ok(())
     }
 
     fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
-        self.drain(out)
+        out.append(&mut self.pending);
+        Ok(())
     }
 
     fn config(&self) -> &AudioEncoderConfig {

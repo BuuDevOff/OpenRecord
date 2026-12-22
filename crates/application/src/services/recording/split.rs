@@ -55,6 +55,7 @@ use crate::ports::muxing::{
     AudioTrackConfig, Container, ContainerWriter, MuxError, MuxSummary, MuxingPort, TrackConfig,
     TrackIndex,
 };
+use crate::services::audio_lead::before;
 use crate::services::mux_loop::timestamp_guard::TimestampGuard;
 use crate::services::mux_loop::{
     Durability, DurabilityStats, Durable, MuxLoopExit, MuxLoopReport, SyncPolicy,
@@ -195,12 +196,6 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 // ---------------------------------------------------------------------------
 // Time
 // ---------------------------------------------------------------------------
-
-/// `a` is presented before `b`, exactly, whatever their time bases.
-fn before(a: Timestamp, b: Timestamp) -> bool {
-    i128::from(a.ticks) * i128::from(b.time_base_hz)
-        < i128::from(b.ticks) * i128::from(a.time_base_hz)
-}
 
 /// At least `limit` lies between `start` and `at`, exactly.
 fn reaches(start: Timestamp, at: Timestamp, limit: Duration) -> bool {

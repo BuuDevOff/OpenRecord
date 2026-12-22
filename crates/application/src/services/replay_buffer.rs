@@ -28,12 +28,13 @@
 //! and the buffer waits for the next keyframe (counted as oversized).
 //!
 //! Audio belongs to the window when it plays at or after the window's
-//! keyframe; audio that plays before the first keyframe is left out.
-//! Audio pushed a little before the window's keyframe is kept only while
-//! the store still holds the GOP before that keyframe, which retention
-//! usually lets go: the window's audio then starts at the first frame
-//! pushed after its keyframe, up to the audio's lead later, as the
-//! buffer's own ring did before it moved onto the store.
+//! keyframe; audio that plays before the first keyframe is left out. The
+//! encoder may hold video frames whose audio is already encoded, so audio
+//! is pushed ahead of the video it plays with: it waits, at most two
+//! seconds of each track beside the cap ([`AudioLead`], ADR-0340), and is
+//! stored behind that video. A window's audio is thus never stored before
+//! its keyframe, whose GOP before retention lets go. A save writes the
+//! audio still waiting too.
 //!
 //! A save reads the window out of the store without the buffer's lock,
 //! so pushes go on meanwhile, then writes it through the [`MuxingPort`]
@@ -59,6 +60,7 @@ use crate::ports::encoding::EncodedPacket;
 use crate::ports::muxing::{
     Container, MuxError, MuxSink, MuxSummary, MuxingPort, TrackConfig, TrackIndex,
 };
+use crate::services::audio_lead::AudioLead;
 use crate::services::packet_store::{StoreError, StoredPacket, HEADER_LEN};
 
 use session::{Refused, Session, Visited};
@@ -198,6 +200,11 @@ struct Measure {
     gops: usize,
 }
 
+/// What a video frame's end is brought forward by, in nanoseconds: the
+/// next frame's time may be rounded down by one, and audio that plays
+/// from that frame on is stored behind it.
+const ROUNDING: i64 = 1_000;
+
 /// A window's packets: decoding time in ns, track and packet.
 type Gathered = Vec<(i64, TrackIndex, EncodedPacket)>;
 
@@ -211,6 +218,8 @@ struct Feed {
     session: Option<Session>,
     last_video: Option<i64>,
     last_audio: Vec<Option<i64>>,
+    /// Audio ahead of the newest video packet, by its track less one.
+    lead: AudioLead,
     skipped: u64,
     oversized: u64,
     resets: u64,
@@ -226,6 +235,7 @@ impl Feed {
             session: None,
             last_video: None,
             last_audio: Vec::new(),
+            lead: AudioLead::default(),
             skipped: 0,
             oversized: 0,
             resets: 0,
@@ -259,39 +269,75 @@ impl Feed {
             // A new encoder session: its packets cannot follow the old
             // ones in one file.
             session.restart(tracks, at, self.frame);
+            self.audio_dropped += self.lead.iter().count() as u64;
+            self.lead.clear();
             self.last_audio.iter_mut().for_each(|last| *last = None);
             self.resets += 1;
         }
         self.last_video = Some(at);
-        if !packet.is_keyframe && !session.has_gop() {
+        if packet.is_keyframe || session.has_gop() {
+            let capture = session.video_capture(at);
+            if let Err(Refused::Oversized) = session.append(0, packet, capture) {
+                self.oversized += 1;
+            }
+        } else {
             self.skipped += 1;
+        }
+        // The video passed the audio that waited for it.
+        for track in 0..self.lead.tracks() {
+            while let Some(audio) = self.lead.take_if(track, |pts| {
+                pts.as_nanos().is_ok_and(|pts| pts < passed(at, self.frame))
+            }) {
+                self.store_audio(track + 1, &audio);
+            }
+        }
+    }
+
+    /// Store audio the video has passed, or that can wait no longer.
+    fn store_audio(&mut self, track: TrackIndex, packet: &EncodedPacket) {
+        let (Ok(presented), Some(session)) = (packet.pts.as_nanos(), self.session.as_mut()) else {
+            self.audio_dropped += 1;
+            return;
+        };
+        if !session.takes_audio(presented) {
+            self.audio_dropped += 1;
             return;
         }
-        let capture = session.video_capture(at);
-        if let Err(Refused::Oversized) = session.append(0, packet, capture) {
+        let capture = session.audio_capture();
+        if let Err(Refused::Oversized) = session.append(track, packet, capture) {
             self.oversized += 1;
         }
     }
 
     fn push_audio(&mut self, track: TrackIndex, packet: &EncodedPacket) {
-        let (Ok(presented), Ok(at), Some(session)) = (
-            packet.pts.as_nanos(),
-            packet.dts.as_nanos(),
-            self.session.as_mut(),
-        ) else {
+        let (Ok(presented), Ok(at)) = (packet.pts.as_nanos(), packet.dts.as_nanos()) else {
             self.audio_dropped += 1;
             return;
         };
         let last = &mut self.last_audio[track - 1];
-        if last.is_some_and(|last| at <= last) || !session.takes_audio(presented) {
+        if last.is_some_and(|last| at <= last) {
             self.audio_dropped += 1;
             return;
         }
         *last = Some(at);
-        let capture = session.audio_capture();
-        if let Err(Refused::Oversized) = session.append(track, packet, capture) {
-            self.oversized += 1;
+        if self
+            .last_video
+            .is_some_and(|video| presented < passed(video, self.frame))
+        {
+            self.store_audio(track, packet);
+            return;
         }
+        for over in self.lead.hold(track - 1, packet.clone()) {
+            self.store_audio(track, &over);
+        }
+    }
+
+    /// The audio still ahead of the video, with its track in the file.
+    fn ahead(&self) -> Vec<(TrackIndex, EncodedPacket)> {
+        self.lead
+            .iter()
+            .map(|(track, packet)| (track + 1, packet.clone()))
+            .collect()
     }
 
     /// Change the settings. A new cap moves the window into a store of
@@ -367,6 +413,20 @@ impl Feed {
     }
 }
 
+/// Audio that plays before this time plays with the video frame decoded
+/// at `video` or before it, not with a later one.
+fn passed(video: i64, frame: i64) -> i64 {
+    video.saturating_add(frame).saturating_sub(ROUNDING)
+}
+
+/// Whether `packet` plays at or after `key`, a window's keyframe.
+fn plays_from(packet: &EncodedPacket, key: Timestamp) -> bool {
+    match (packet.pts.as_nanos(), key.as_nanos()) {
+        (Ok(at), Ok(key)) => at >= key,
+        _ => false,
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Every critical section leaves valid state before anything that can
     // panic.
@@ -438,6 +498,7 @@ impl ReplayBuffer {
         feed.frame = frame.map_or(0, |frame| i64::try_from(frame.as_nanos()).unwrap_or(0));
         feed.last_video = None;
         feed.last_audio = vec![None; tracks.len() - 1];
+        feed.lead.clear();
         feed.tracks = Some(tracks);
         Ok(())
     }
@@ -449,6 +510,7 @@ impl ReplayBuffer {
         feed.tracks = None;
         feed.last_video = None;
         feed.last_audio.clear();
+        feed.lead.clear();
     }
 
     /// Hold a copy of `packet` of track `track` (0 for the video), in
@@ -461,9 +523,9 @@ impl ReplayBuffer {
     /// What the buffer holds now: the window a save would write, measured
     /// from its records' headers without the buffer's lock.
     pub fn status(&self) -> ReplayStatus {
-        let (status, view) = {
+        let (status, view, ahead) = {
             let feed = lock(&self.feed);
-            (feed.counters(), feed.view())
+            (feed.counters(), feed.view(), feed.ahead())
         };
         let Some(view) = view else {
             return status;
@@ -481,13 +543,21 @@ impl ReplayBuffer {
             }
         });
         match measured {
-            Ok(Some(window)) => ReplayStatus {
-                bytes: window.gathered.bytes,
-                packets: window.gathered.packets,
-                gops: window.gathered.gops,
-                span: window.span,
-                ..status
-            },
+            Ok(Some(mut window)) => {
+                for (_, packet) in &ahead {
+                    if plays_from(packet, window.key.dts) {
+                        window.gathered.bytes += PACKET_OVERHEAD + packet.data.len() as u64;
+                        window.gathered.packets += 1;
+                    }
+                }
+                ReplayStatus {
+                    bytes: window.gathered.bytes,
+                    packets: window.gathered.packets,
+                    gops: window.gathered.gops,
+                    span: window.span,
+                    ..status
+                }
+            }
             _ => status,
         }
     }
@@ -501,10 +571,10 @@ impl ReplayBuffer {
     /// [`ReplayError::Empty`] while nothing is held;
     /// [`ReplayError::Store`] when the window could not be read.
     pub fn snapshot(&self) -> Result<ReplayClip, ReplayError> {
-        let (tracks, view) = {
+        let (tracks, view, ahead) = {
             let feed = lock(&self.feed);
             match (feed.tracks.clone(), feed.view()) {
-                (Some(tracks), Some(view)) => (tracks, view),
+                (Some(tracks), Some(view)) => (tracks, view, feed.ahead()),
                 _ => return Err(ReplayError::Empty),
             }
         };
@@ -518,6 +588,11 @@ impl ReplayBuffer {
             .ok_or(ReplayError::Empty)?;
         let origin = window.key.dts;
         let mut held = window.gathered;
+        for (track, packet) in ahead {
+            if let (true, Ok(at)) = (plays_from(&packet, origin), packet.dts.as_nanos()) {
+                held.push((at, track, packet));
+            }
+        }
         // Stable: each track keeps its own order.
         held.sort_by_key(|(at, _, _)| *at);
         let packets = held

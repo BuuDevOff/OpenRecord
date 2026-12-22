@@ -286,9 +286,9 @@ fn audio_goes_with_the_gop_it_plays_in_and_starts_with_the_video() {
     buffer
         .begin(vec![video_track(), audio_track()])
         .expect("tracks");
-    // Audio before any keyframe has no GOP.
+    // Audio ahead of the first keyframe waits for it.
     buffer.push(1, &aac(0));
-    assert_eq!(buffer.status().audio_dropped, 1);
+    assert_eq!(buffer.status().audio_dropped, 0);
 
     // Ten seconds, with audio pushed a few packets late, as the fan-out
     // may receive it after the next video frames.
@@ -305,7 +305,7 @@ fn audio_goes_with_the_gop_it_plays_in_and_starts_with_the_video() {
     }
     // Out of order: refused.
     buffer.push(1, &aac(next_audio - 2));
-    assert_eq!(buffer.status().audio_dropped, 2);
+    assert_eq!(buffer.status().audio_dropped, 1);
 
     let clip = buffer.snapshot().expect("held");
     let video = times(&clip, 0);

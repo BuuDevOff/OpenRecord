@@ -128,9 +128,11 @@ fn a_replay_holds_the_recorded_audio_tracks_beside_the_video() {
     }
     wait_until("60 recorded packets", || muxing.len(0) == 60);
     wait_until("audio in the replay", || {
-        replay
-            .snapshot()
-            .is_ok_and(|clip| clip.packets().iter().any(|(track, _)| *track == 2))
+        replay.snapshot().is_ok_and(|clip| {
+            [1, 2]
+                .iter()
+                .all(|track| clip.packets().iter().any(|(at, _)| at == track))
+        })
     });
     outputs
         .save_replay(Container::FMp4, Box::new(Vec::<u8>::new()))

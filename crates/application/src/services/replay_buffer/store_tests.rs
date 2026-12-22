@@ -170,29 +170,27 @@ fn leading_audio(frames: i64) -> ReplayBuffer {
 }
 
 #[test]
-fn audio_pushed_ahead_of_the_window_keyframe_is_kept_while_its_gop_is() {
+fn audio_pushed_ahead_of_the_window_keyframe_belongs_to_the_window() {
     for frames in 120..=135 {
         let buffer = leading_audio(frames);
         let clip = buffer.snapshot().expect("held");
         assert!(clip.packets()[0].1.is_keyframe);
+        let pictures = clip.packets().iter().filter(|(t, _)| *t == 0).count();
         let audio: Vec<i64> = clip
             .packets()
             .iter()
             .filter(|(track, _)| *track == 1)
             .map(|(_, packet)| packet.pts.ticks)
             .collect();
-        // Never before the keyframe, every frame once, and at most the
-        // audio's lead after it: 50 ms past the end of the frame pushed
-        // with it, under four AAC frames.
-        assert!((0..4 * 1024).contains(&audio[0]), "{frames}: {audio:?}");
+        // From the first AAC frame at or after the keyframe on, every
+        // frame once, whether the store still holds the GOP before.
+        assert!((0..1024).contains(&audio[0]), "{frames}: {audio:?}");
         for pair in audio.windows(2) {
             assert_eq!(pair[1], pair[0] + 1024);
         }
-        if frames == 120 {
-            // The store still holds the GOP before the window's keyframe:
-            // the frame pushed before it and playing at it is kept.
-            assert!((0..1024).contains(&audio[0]), "{audio:?}");
-        }
+        // What is still ahead of the newest video frame is saved too.
+        let end = audio[audio.len() - 1] + 1024;
+        assert!(end >= i64::try_from(pictures).unwrap() * 1_600, "{end}");
         // The same window measured without the payloads.
         let status = buffer.status();
         assert_eq!(status.packets, clip.packets().len());

@@ -649,54 +649,6 @@ fn nothing_starts_when_the_launcher_has_nothing_to_capture() {
     assert_eq!(launcher.launches(), Vec::<ProgramRate>::new());
 }
 
-#[test]
-fn a_recording_joining_late_skips_to_the_next_keyframe_and_rebases() {
-    let origin = Timestamp::new(300, 30);
-    let packet = EncodedPacket {
-        video_codec: Some(VideoCodec::H264),
-        framing: crate::ports::encoding::PacketFraming::LengthPrefixed4,
-        data: Bytes::from_static(b"x"),
-        pts: Timestamp::new(302, 30),
-        dts: Timestamp::new(301, 30),
-        is_keyframe: false,
-    };
-    let rebased = rebased(&packet, origin);
-    assert_eq!(rebased.pts, Timestamp::new(2, 30));
-    assert_eq!(rebased.dts, Timestamp::new(1, 30));
-    // Another time base: the origin is rescaled to the packet's.
-    let rebased = super::rebased(&packet, Timestamp::new(10_000_000_000, 1_000_000_000));
-    assert_eq!(rebased.dts, Timestamp::new(1, 30));
-
-    let (sender, packets) = bounded(4);
-    let mut branch = RecordBranch {
-        sender,
-        audio: Vec::new(),
-        origin: None,
-        counters: Arc::default(),
-        stall_limit: RECORDING_STALL_LIMIT,
-    };
-    assert!(branch.take(&packet).is_none(), "not a keyframe");
-    let key = EncodedPacket {
-        is_keyframe: true,
-        pts: Timestamp::new(303, 30),
-        dts: Timestamp::new(303, 30),
-        ..packet.clone()
-    };
-    let first = branch.take(&key).expect("a keyframe starts the branch");
-    assert_eq!(first.dts, Timestamp::new(0, 30));
-    let next = EncodedPacket {
-        pts: Timestamp::new(304, 30),
-        dts: Timestamp::new(304, 30),
-        ..packet
-    };
-    assert_eq!(
-        branch.take(&next).expect("then every packet").dts,
-        Timestamp::new(1, 30)
-    );
-    assert_eq!(branch.counters.skipped.load(Ordering::Relaxed), 1);
-    drop(packets);
-}
-
 /// Wait until the pipeline has ended on its own.
 fn wait_pipeline_ended(rig: &Rig) {
     wait_until("the pipeline to end on its own", || {
