@@ -21,12 +21,16 @@ mod json;
 use std::io::Cursor;
 
 use harness::Rng;
+use openrecord_domain::plugin::PluginVersion;
 use openrecord_plugins::manifest::{decode, MAX_MANIFEST_BYTES};
 use openrecord_plugins::protocol::media::{StreamAudio, StreamVideo};
 use openrecord_plugins::protocol::{
     read_frame, write_frame, Call, HostMessage, Outcome, PluginMessage, Refusal, MAX_FRAME_BYTES,
     PROTOCOL_VERSION,
 };
+use openrecord_plugins::registry::RegistryIndex;
+use openrecord_plugins::signature::{Signed, SigningKey};
+use openrecord_plugins::trust::{Registry, TrustStore};
 
 #[global_allocator]
 static ALLOCATOR: alloc::Counting = alloc::Counting;
@@ -300,4 +304,53 @@ fn a_frame_announcing_more_than_the_limit_is_refused_from_its_header() {
     alloc::bounded("a lying frame", 1024, || {
         assert!(read_frame::<_, PluginMessage>(&mut Cursor::new(&input[..])).is_err());
     });
+}
+
+/// A registry's index as its own key signs it, so that every case is read
+/// past the signature: what a registry, or whoever took its key, can send.
+#[test]
+fn fuzz_a_signed_registry_index() {
+    const NOW: u64 = 1_800_000_000;
+    let key = SigningKey::from_seed(&[1; 32]);
+    let trust = TrustStore::new(
+        Some(Registry {
+            url: "https://plugins.example.org/".into(),
+            keys: vec![key.public_key()],
+        }),
+        Vec::new(),
+    )
+    .expect("a trust store");
+    let digest = "a".repeat(64);
+    let publisher = SigningKey::from_seed(&[2; 32]).public_key().to_hex();
+    let index = serde_json::json!({
+        "format": "openrecord.plugin-index", "version": 1, "sequence": 5, "expires": NOW + 60,
+        "plugins": [
+            {"id": "org.example.notes", "publisher_key": publisher, "name": "Notes",
+             "publisher": "Example", "summary": "Shows notes.", "category": "widget",
+             "versions": [{"version": "1.0.0", "manifest_sha256": digest, "revoked": true},
+                          {"version": "1.1.0", "manifest_sha256": digest}]},
+            {"id": "org.example.other", "publisher_key": publisher, "revoked": true,
+             "versions": []}
+        ]
+    });
+    let index = serde_json::to_vec(&index).expect("an index");
+    let read = move |bytes: &[u8]| {
+        let signature = key.sign(Signed::Index, bytes).encode();
+        RegistryIndex::verify(bytes, &signature, &trust, NOW, None)
+    };
+    assert_eq!(read(&index).expect("the seed").plugins().len(), 2);
+    json::check(
+        "registry index",
+        vec![index],
+        ITERATIONS / 4,
+        move |input| {
+            if let Ok(index) = read(input) {
+                assert!(index.expires() > NOW);
+                for (plugin, listing) in index.browsed() {
+                    let _ = index.is_revoked(&plugin.id, PluginVersion::new(1, 0, 0));
+                    assert!(!listing.name.chars().any(char::is_control));
+                }
+            }
+        },
+    );
 }

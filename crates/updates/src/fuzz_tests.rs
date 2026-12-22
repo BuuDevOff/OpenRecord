@@ -12,6 +12,8 @@ pub(crate) mod harness;
 #[path = "../../../tests/fuzz/json.rs"]
 pub(crate) mod json;
 
+use openrecord_application::services::chat::pictures::{ChatPicture, MAX_PICTURE_SIDE};
+
 use crate::checksums::sha256_of;
 use crate::github::parse;
 
@@ -61,6 +63,34 @@ fn fuzz_the_checksum_list() {
             let text = String::from_utf8_lossy(input);
             let _ = sha256_of(&text, name);
             let _ = sha256_of(&text, "OpenRecord-0.2.0-linux-x64.AppImage");
+        },
+    );
+}
+
+/// The header check of a chat picture, before anything decodes it: what
+/// passes has the sides it says, within the cap.
+#[test]
+fn fuzz_the_header_of_a_chat_picture() {
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    png.extend([0, 0, 0, 28, 0, 0, 0, 28, 8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    // Start of image, a comment of four bytes, then a frame of 32 by 32.
+    let jpeg = [
+        0xFF, 0xD8, 0xFF, 0xFE, 0, 6, 1, 2, 3, 4, 0xFF, 0xC0, 0, 11, 8, 0, 32, 0, 32, 1, 1, 0x11, 0,
+    ]
+    .to_vec();
+    for seed in [&png, &jpeg] {
+        assert!(ChatPicture::check(seed.clone()).is_ok());
+    }
+    harness::check(
+        "chat picture headers",
+        vec![png, jpeg],
+        ITERATIONS,
+        |input| {
+            if let Ok(picture) = ChatPicture::check(input.to_vec()) {
+                let sides = 1..=MAX_PICTURE_SIDE;
+                assert!(sides.contains(&picture.width()) && sides.contains(&picture.height()));
+                assert_eq!(picture.bytes(), input);
+            }
         },
     );
 }

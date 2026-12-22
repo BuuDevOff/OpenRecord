@@ -551,4 +551,45 @@ mod tests {
             assert_eq!(events(&item, true), [], "{item}");
         }
     }
+
+    /// Randomized items (`docs/security/fuzzing.md`): what an item says is
+    /// read or left out, never a panic or a hang.
+    #[test]
+    fn fuzz_the_items_of_a_page() {
+        let author = json!({ "channelId": "UC1", "displayName": "Ana", "isChatOwner": true,
+            "isVerified": false, "profileImageUrl": "https://yt3.ggpht.com/a" });
+        let seeds: Vec<Vec<u8>> = [
+            json!({ "type": "textMessageEvent", "publishedAt": "2023-11-14T22:13:20.12+01:00",
+                "textMessageDetails": { "messageText": "hello" } }),
+            json!({ "type": "superChatEvent", "publishedAt": "2023-11-14T22:13:20Z",
+                "superChatDetails": { "amountMicros": "5000000", "currency": "EUR",
+                    "userComment": "thanks" } }),
+            json!({ "type": "memberMilestoneChatEvent",
+                "memberMilestoneChatDetails": { "memberMonth": 7, "userComment": "again" } }),
+            json!({ "type": "membershipGiftingEvent",
+                "membershipGiftingDetails": { "giftMembershipsCount": 5 } }),
+            json!({ "type": "messageDeletedEvent",
+                "messageDeletedDetails": { "deletedMessageId": "m1" } }),
+            json!({ "type": "userBannedEvent",
+                "userBannedDetails": { "bannedUserDetails": { "channelId": "UC2" } } }),
+        ]
+        .into_iter()
+        .map(|snippet| {
+            let item = json!({ "id": "m0", "snippet": snippet, "authorDetails": author });
+            assert!(!events(&item, true).is_empty(), "{item}");
+            serde_json::to_vec(&item).expect("an item")
+        })
+        .collect();
+        crate::fuzz_tests::json::check("youtube chat items", seeds, 4000, |input| {
+            if let Ok(item) = serde_json::from_slice::<Value>(input) {
+                assert!(events(&item, true).len() <= 2, "a message and its alert");
+                assert!(events(&item, false).len() <= 1, "no alert asked for");
+            }
+        });
+        let times = ["2023-11-14T22:13:20.123456Z", "2024-02-29T00:00:00-00:30"];
+        let seeds = times.map(|time| time.as_bytes().to_vec()).to_vec();
+        crate::fuzz_tests::harness::check("youtube chat times", seeds, 4000, |input| {
+            let _ = rfc3339_millis(&String::from_utf8_lossy(input));
+        });
+    }
 }

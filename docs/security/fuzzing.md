@@ -77,6 +77,10 @@ does not show that no input can.
 | Stinger folders: `ImageSequenceLoader` and the compositor's `FolderStingerLoader` | `openrecord-capture`, `--test fuzz_stinger_frames` | a folder of three frames, the second one a small picture in each format; frame rates and cut points including zero and huge ones | no panic or hang; three frames of one size or a refusal naming no folder or file; every stinger moment answered; the image loader's limit + 16 MiB; 1201 frames refused before any decode |
 | Video files, through Media Foundation's source reader and the system's decoders on the CPU (Windows) | `openrecord-capture`, `--test fuzz_video_files` | H.264 in fragmented MP4, AV1 with AAC in MP4 and Matroska | no panic or hang; every picture whole and of the size it says; no refusal names the file; the good file still plays in the same process afterwards |
 | Packet store records (`openrecord-application`) | `openrecord-application`, `--lib packet_store::tests::fuzz` | the medium of a full, wrapped store of video, audio and gap records; in half the cases every CRC-32 written again over the damage | each read a record, `Corrupt` or `Overrun`, never a panic or hang; no payload longer than the medium; every record read moves the cursor; appends evict damaged records |
+| Browser source pipes, both directions (`browser_source/protocol.rs`, ADR-0313) | `openrecord-platform`, `--test fuzz_browser_protocol` | every message a page's process and the app write | no panic or hang; a picture only of the size asked for; at most two message limits and 64 × the input held; an order read writes and reads back the same |
+| Plugin registry index `RegistryIndex::verify` | `openrecord-plugins`, `--test fuzz_plugin_input` | an index with every field, each case signed again by the registry's key | no panic or hang; an index taken has not expired and shows no control character |
+| YouTube chat items and their times | `openrecord-updates`, `--lib fuzz_the_items` | one item of each kind the adapter reads | no panic or hang; at most a message and its alert, no alert when none was asked for |
+| Chat picture header, before a decoder runs | `openrecord-updates`, `--lib fuzz_the_header` | a PNG and a JPEG | no panic or hang; what passes has the sides within the cap |
 | GitHub release list, `SHA256SUMS.txt` | `openrecord-updates`, `--lib fuzz_the` | answers shaped as GitHub and `sha256sum` write them | no panic or hang |
 | OAuth callback query, token endpoint answers | `openrecord-updates`, `--lib fuzz_callback` and `fuzz_token` | callbacks with escapes, an error, a doubled code; token answers of several platforms | no panic or hang |
 | OAuth loopback listener, real socket on `127.0.0.1` | `openrecord-updates`, `--lib fuzz_requests` | a browser's callback request | every request gets an `HTTP/1.1` answer; no panic, no time-out |
@@ -167,9 +171,8 @@ fix the parser, and commit both together.
   only checked in-process (the chunk reader and `message::parse`).
 - **RTMPS**: the hostile server speaks plain RTMP; the TLS layer is
   rustls's own.
-- **Chat beyond Twitch IRC**: YouTube's and Kick's answers are JSON read
-  by `serde_json`; what is taken from an item is tested on hostile values
-  by hand only (`crates/updates/src/chat_api/youtube.rs`).
+- **Kick's answers**: JSON read by `serde_json`, of which the adapter
+  takes one number and one identifier.
 - **Codec configuration records given to the muxer** (`avcC`, `hvcC`,
   `av1C`): they come from this app's encoders, and only reach these tests
   inside recordings the muxer wrote.
