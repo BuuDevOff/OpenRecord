@@ -503,7 +503,7 @@ Planned, not implemented (owner request, 2026-12-21). A broadcast delay changed 
   - [ ] 17.11a Benchmark protocol of the specification (§ 15, scenarios B1 to B13) run on Windows reference machines, raw results in `bench-results/` and a section in `docs/benchmarks.md`; the budgets confirmed or revised from the evidence.
   - [ ] 17.11b Long sessions of 2, 8 and 24 h with a 20-minute delay: no memory growth, no drift, many ring wraps, hundreds of delay changes.
   - [ ] 17.11c Linux and macOS, and NVIDIA, AMD, Intel and software encoders, each verified or marked untested.
-  - [ ] 17.11d User guide: what the protection covers and what it cannot (data already sent, platform buffers, lowered delays, destinations at 0).
+  - [x] 17.11d User guide: what the protection covers and what it cannot (data already sent, platform buffers, lowered delays, destinations at 0). Done (2026-12-22): `docs/guide/instant-delay.md` covers what the protection covers and cannot (data already sent, platform buffers, lowered delays, destinations at 0) and says plainly what is not wired; update it when the delay reaches Go Live.
 
 ## Task completion evidence template
 
