@@ -96,6 +96,8 @@ pub(super) enum Command {
     SetColor(SourceId, u32),
     /// Change a setting of a text source (ADR-0139).
     Text(SourceId, TextEdit),
+    /// Edit the text of the text source the item shows.
+    EditText(SceneItemId),
     Arrange(SceneItemId, Arrangement),
     /// Open the collection listed at `usize`.
     SwitchCollection(usize),

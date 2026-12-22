@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use gpui::{Context, PathPromptOptions};
 use openrecord_application::services::program_preview::PreviewConfig;
-use openrecord_domain::ids::{SceneItemId, SourceId};
+use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
+use openrecord_domain::scene::SceneError;
 use openrecord_domain::scene::{
     Affine2, BoundsFit, ItemContent, SceneCollection, SceneItem, Transform,
 };
@@ -191,7 +192,10 @@ pub(super) fn settings_lines(
             align,
             outline,
             ..
-        } => lines.extend(text_lines(id, *size_px, *rgba, *align, *outline)),
+        } => {
+            lines.push(entry("Edit text…", &[], Command::EditText(item.id)));
+            lines.extend(text_lines(id, *size_px, *rgba, *align, *outline));
+        }
         SourceKind::VideoDevice { .. } => {
             lines.push(MenuLine::Caption("Not available yet.".into()));
         }
@@ -290,6 +294,61 @@ fn target_lines(
         lines.push(MenuLine::Caption(missing.into()));
     }
     lines
+}
+
+/// The text of the text source `item` of `scene` shows, if it shows one.
+pub(super) fn item_text(
+    collection: &SceneCollection,
+    scene: SceneId,
+    item: SceneItemId,
+) -> Option<String> {
+    let ItemContent::Source(source) = collection.item(scene, item)?.content else {
+        return None;
+    };
+    match &collection.source(source)?.kind {
+        SourceKind::Text { text, .. } => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// `text` for the one-line field: a line break is written `\n` and a
+/// backslash `\\`, so that the field gives back exactly the same text.
+pub(super) fn escape_text(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+/// The text typed in the one-line field: `\n` is a line break and `\\`
+/// a backslash; any other backslash stays as typed.
+pub(super) fn unescape_text(typed: &str) -> String {
+    let mut text = String::with_capacity(typed.len());
+    let mut chars = typed.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.peek() {
+                Some('n') => {
+                    chars.next();
+                    text.push('\n');
+                    continue;
+                }
+                Some('\\') => {
+                    chars.next();
+                    text.push('\\');
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        text.push(c);
+    }
+    text
 }
 
 /// `kind` with `edit` applied, if it is a text source and `edit` changes
@@ -479,6 +538,40 @@ impl ScenesRail {
                 self.set_kind(source, SourceKind::Color { rgba, size }, cx);
             }
         }
+    }
+
+    /// Show `text` in the text source `item` of `scene` shows.
+    pub(super) fn set_item_text(
+        &mut self,
+        scene: SceneId,
+        item: SceneItemId,
+        text: String,
+    ) -> Result<(), SceneError> {
+        let Some(ItemContent::Source(source)) = self
+            .snapshot
+            .item(scene, item)
+            .map(|found| found.content.clone())
+        else {
+            return Ok(());
+        };
+        let Some(SourceKind::Text {
+            size_px,
+            rgba,
+            align,
+            outline,
+            ..
+        }) = self.source_kind(source)
+        else {
+            return Ok(());
+        };
+        let kind = SourceKind::Text {
+            text,
+            size_px,
+            rgba,
+            align,
+            outline,
+        };
+        self.service().set_source_kind(source, kind, None)
     }
 
     /// Change one setting of a text source.
@@ -777,6 +870,7 @@ mod tests {
             settings(SourceKindTag::Text, |_, _| {}, &none),
             [
                 "# Text",
+                "Edit text…",
                 "Align left [In use]",
                 "Align center",
                 "Align right",
@@ -819,6 +913,27 @@ mod tests {
             ]
         );
         assert!(lines.contains(&"(Now 80 px.)".to_owned()));
+    }
+
+    #[test]
+    fn the_text_field_gives_back_exactly_the_text() {
+        for text in [
+            "",
+            "Live",
+            "Line one\nLine two",
+            "\n\nend",
+            "C:\\shows\\new",
+            "a\\nb",
+            "trailing\\",
+            "😀 é\n\\\\",
+        ] {
+            assert_eq!(unescape_text(&escape_text(text)), text, "{text:?}");
+            assert!(!escape_text(text).contains('\n'));
+        }
+        assert_eq!(escape_text("a\nb\\c"), "a\\nb\\\\c");
+        // Typed by hand: a lone backslash stays.
+        assert_eq!(unescape_text("50\\% \\t"), "50\\% \\t");
+        assert_eq!(unescape_text("one\\ntwo"), "one\ntwo");
     }
 
     #[test]

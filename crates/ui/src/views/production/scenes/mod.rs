@@ -29,6 +29,8 @@ mod model;
 mod scene_list;
 mod source_settings;
 mod source_tree;
+#[cfg(all(test, debug_assertions))]
+mod text_edit_tests;
 mod widgets;
 
 use std::collections::HashSet;
@@ -52,7 +54,7 @@ use self::keys::{
 };
 use self::menus::{first_available, Command, MenuAnchor, MenuKind, OpenMenu};
 use self::model::{describe, item_drop, item_step, scene_step_index, Selection};
-use self::source_settings::CaptureLists;
+use self::source_settings::{escape_text, unescape_text, CaptureLists};
 use super::light::PanelLight;
 use crate::components::{FieldState, TextInput, TextInputEvent};
 use crate::services::{SceneServices, UiServices};
@@ -64,6 +66,9 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// Bytes a name field accepts: more than the 100 characters a name may
 /// have, so an over-long paste is reported rather than cut short.
 const NAME_FIELD_BYTES: usize = 1024;
+/// Bytes the text field of a text source accepts: its longest text, each
+/// character four bytes, every one a written line break (ADR-0139).
+const TEXT_FIELD_BYTES: usize = openrecord_domain::scene::limits::MAX_TEXT_CHARS * 8;
 
 /// Which panel the keyboard works in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +84,8 @@ enum RenameTarget {
     Item(SceneId, SceneItemId),
     /// The open scene collection's name (ADR-0129).
     Collection,
+    /// The text of the text source an item shows (ADR-0139).
+    Text(SceneId, SceneItemId),
 }
 
 /// An open rename field.
@@ -314,7 +321,7 @@ impl ScenesRail {
             let alive = match rename.target {
                 RenameTarget::Scene(id) => scene_exists(id),
                 RenameTarget::Collection => true,
-                RenameTarget::Item(scene, item) => {
+                RenameTarget::Item(scene, item) | RenameTarget::Text(scene, item) => {
                     Some(scene) == self.active && item_exists(scene, item)
                 }
             };
@@ -676,6 +683,10 @@ impl ScenesRail {
                 .item(scene, item)
                 .map(|found| model::item_name(&self.snapshot, found)),
             RenameTarget::Collection => self.library().map(|_| self.snapshot.name().to_owned()),
+            RenameTarget::Text(scene, item) => {
+                source_settings::item_text(&self.snapshot, scene, item)
+                    .map(|text| escape_text(&text))
+            }
         };
         let Some(current) = current else {
             return;
@@ -686,9 +697,14 @@ impl ScenesRail {
             RenameTarget::Scene(_) => "Scene name",
             RenameTarget::Item(..) => "Source name",
             RenameTarget::Collection => "Collection name",
+            RenameTarget::Text(..) => "Source text, \\n for a new line",
+        };
+        let (placeholder, limit) = match target {
+            RenameTarget::Text(..) => ("Text", TEXT_FIELD_BYTES),
+            _ => ("Name", NAME_FIELD_BYTES),
         };
         let input = cx.new(|cx| {
-            TextInput::plain("Name", aria, NAME_FIELD_BYTES, cx)
+            TextInput::plain(placeholder, aria, limit, cx)
                 .with_text(&current)
                 .with_all_selected()
         });
@@ -745,6 +761,10 @@ impl ScenesRail {
                 .item(scene, item)
                 .is_some_and(|found| model::item_name(&self.snapshot, found) == text),
             RenameTarget::Collection => true,
+            RenameTarget::Text(scene, item) => {
+                source_settings::item_text(&self.snapshot, scene, item)
+                    .is_some_and(|now| now == unescape_text(&text))
+            }
         };
         let result = if unchanged {
             Ok(())
@@ -755,6 +775,9 @@ impl ScenesRail {
                     self.service().rename_item(scene, item, Some(&text))
                 }
                 RenameTarget::Collection => Ok(()),
+                RenameTarget::Text(scene, item) => {
+                    self.set_item_text(scene, item, unescape_text(&text))
+                }
             }
         };
         match result {
@@ -782,7 +805,16 @@ impl ScenesRail {
                 self.rename = None;
                 self.notice = Some((
                     self.pane,
-                    format!("Name not changed. {}", describe(&error)).into(),
+                    format!(
+                        "{} not changed. {}",
+                        if matches!(target, RenameTarget::Text(..)) {
+                            "Text"
+                        } else {
+                            "Name"
+                        },
+                        describe(&error)
+                    )
+                    .into(),
                 ));
                 cx.notify();
             }
@@ -998,6 +1030,12 @@ impl ScenesRail {
             Command::ChooseImage(source) => self.choose_image(source, cx),
             Command::SetColor(source, rgba) => self.set_color(source, rgba, cx),
             Command::Text(source, edit) => self.edit_text(source, edit, cx),
+            Command::EditText(item) => {
+                if let Some(scene) = self.active {
+                    self.pane = Pane::Sources;
+                    self.start_rename(RenameTarget::Text(scene, item), window, cx);
+                }
+            }
             Command::Arrange(item, how) => self.arrange_item(item, how, cx),
             Command::SwitchCollection(index) => self.switch_collection(index, cx),
             Command::NewCollection => self.new_collection(cx),

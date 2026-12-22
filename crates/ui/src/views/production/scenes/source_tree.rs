@@ -299,9 +299,13 @@ impl ScenesRail {
             .into_any_element()
     }
 
-    /// The rename field in place of `row`, if it is being renamed.
+    /// The rename field in place of `row`, if it is being renamed or its
+    /// text is being edited.
     fn item_rename_field(&self, row: &SourceRow, palette: &Palette) -> Option<Div> {
-        let field = self.rename_field(RenameTarget::Item(self.active?, row.item), palette)?;
+        let scene = self.active?;
+        let field = self
+            .rename_field(RenameTarget::Item(scene, row.item), palette)
+            .or_else(|| self.rename_field(RenameTarget::Text(scene, row.item), palette))?;
         let inset = if row.group.is_some() {
             MEMBER_INSET
         } else {
