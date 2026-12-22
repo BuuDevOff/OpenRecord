@@ -23,7 +23,7 @@ use openrecord_application::ports::encoding::{
 };
 use openrecord_encoding::media_foundation::{
     hardware_choice, software_choice, MediaFoundationBackend, MftEntry, MF_HARDWARE_BACKEND_ID,
-    MF_SOFTWARE_BACKEND_ID,
+    MF_SOFTWARE_BACKEND_ID, VENDOR_AMD, VENDOR_INTEL, VENDOR_NVIDIA,
 };
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::bitstream::{
@@ -443,6 +443,22 @@ fn the_hardware_mfts_that_would_be_chosen_are_reported_without_opening_them() {
         match hardware_choice(&entries, codec, None) {
             Some(entry) => println!("{codec:?} would run on hardware MFT {}", entry.name),
             None => println!("{codec:?}: no hardware MFT is registered"),
+        }
+        for vendor in [VENDOR_NVIDIA, VENDOR_AMD[0], VENDOR_INTEL] {
+            if let Some(entry) = hardware_choice(&entries, codec, Some(vendor)) {
+                println!(
+                    "{codec:?} on a {vendor:04X} adapter would run on {}",
+                    entry.name
+                );
+                let listed = entries.iter().any(|other| {
+                    other.hardware && other.codec == codec && other.vendor_id == Some(vendor)
+                });
+                assert_eq!(
+                    entry.vendor_id == Some(vendor),
+                    listed,
+                    "the adapter's vendor wins"
+                );
+            }
         }
         match backend.choice(&entries, codec) {
             Some((id, entry)) => {
