@@ -23,6 +23,7 @@ mod effects;
 mod media;
 mod program;
 mod text;
+mod timings;
 
 const DISPLAY_KEY: &str = "display:one";
 

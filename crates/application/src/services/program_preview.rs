@@ -26,6 +26,7 @@ mod masks;
 mod program;
 #[cfg(test)]
 mod tests;
+mod timings;
 
 use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
@@ -48,6 +49,7 @@ use tracing::warn;
 use self::effects::{effect_scene, EffectScene};
 use self::masks::Masks;
 use self::program::{Mix, ProgramSource, Shot};
+use self::timings::PreviewTimings;
 use crate::ports::capture::{RegionCapturePort, VideoCapturePort, VideoSourceKind};
 use crate::ports::compositor::{
     Layer, PreviewTransition, PreviewTransitionRenderer, Rect, Scene, SceneFilterer, StingerOverlay,
@@ -56,6 +58,7 @@ use crate::ports::program::{
     CaptureTargets, DrawnFrame, FrameSubscription, ImageFolderReader, NotDrawn, PreviewFrame,
     PreviewRenderer, PreviewStatus, ProgramPreview, StillImageLoader, VideoFileReader,
 };
+use crate::ports::resources::RenderMetrics;
 use crate::ports::text::TextRasterizer;
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
@@ -150,6 +153,9 @@ struct Inner {
     reconnects: Option<Arc<SourceReconnects>>,
     /// The Program shown instead of the active scene, if any.
     program: Option<ProgramSource>,
+    /// Where capture to preview is recorded (ADR-0240); nowhere by
+    /// default.
+    timings: PreviewTimings,
     config: PreviewConfig,
     shared: Mutex<Shared>,
 }
@@ -187,6 +193,7 @@ impl ProgramPreviewService {
                 regions: None,
                 reconnects: None,
                 program: None,
+                timings: PreviewTimings::default(),
                 config,
                 shared: Mutex::new(Shared {
                     status: PreviewStatus::Stopped,
@@ -280,6 +287,21 @@ impl ProgramPreviewService {
     #[must_use]
     pub fn with_reconnects(mut self, reconnects: Arc<SourceReconnects>) -> Self {
         self.inner_mut().reconnects = Some(reconnects);
+        self
+    }
+
+    /// The same preview, recording into `metrics` the time from the
+    /// capture of each display or window frame to the first preview
+    /// frame published that shows it, read on `clock`, the clock that
+    /// stamps the preview's captures (ADR-0240). A running preview is
+    /// stopped first.
+    #[must_use]
+    pub fn with_render_metrics(
+        mut self,
+        metrics: Arc<dyn RenderMetrics>,
+        clock: Arc<dyn MediaClock>,
+    ) -> Self {
+        self.inner_mut().timings = PreviewTimings::new(metrics, clock);
         self
     }
 
@@ -637,6 +659,7 @@ impl Inner {
         shared.status = PreviewStatus::Running { not_drawn, problem };
         if published {
             wake_subscribers(&mut shared.subscribers);
+            self.timings.published(inputs);
         }
     }
 }
