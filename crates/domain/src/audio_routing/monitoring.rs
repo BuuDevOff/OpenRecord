@@ -24,7 +24,9 @@
 //! document alone can tell (ADR-0113 resolves the rest against the
 //! devices present). [`RoutingDocument::monitor_command`] refuses to
 //! monitor them, and creates the monitoring bus a document lacks in the
-//! same undo step.
+//! same undo step. [`RoutingDocument::monitoring_device_command`] chooses
+//! the device the monitoring bus plays on (ADR-0199) and refuses one
+//! that a monitored input records.
 
 use std::fmt;
 
@@ -33,7 +35,7 @@ use thiserror::Error;
 
 use super::commands::RoutingCommand;
 use super::ids::{BusId, InputId};
-use super::model::{Bus, BusKind, Input, InputKind, Rgb, RoutingDocument, Strip};
+use super::model::{Bus, BusKind, DeviceRef, Input, InputKind, Rgb, RoutingDocument, Strip};
 use super::routes::Routes;
 
 /// Colour of a monitoring bus created for per-source monitoring.
@@ -218,6 +220,40 @@ impl RoutingDocument {
     }
 }
 
+impl RoutingDocument {
+    /// A command making `device` the device the monitoring bus plays on
+    /// (`None`: the default playback device), as one undo step, or
+    /// `None` when it already is (ADR-0199).
+    ///
+    /// # Errors
+    ///
+    /// [`MonitorError::Feedback`] for the first monitored input that
+    /// would then record the monitoring device ([`monitor_feedback`]):
+    /// its monitoring must be turned off first. Nothing changes then.
+    pub fn monitoring_device_command(
+        &self,
+        device: Option<DeviceRef>,
+    ) -> Result<Option<RoutingCommand>, MonitorError> {
+        if self.routes.monitoring.device == device {
+            return Ok(None);
+        }
+        let mut routes: Routes = self.routes.clone();
+        routes.monitoring.device = device;
+        let mut after = self.clone();
+        after.routes = routes.clone();
+        for input in self.inputs.iter().filter(|i| i.monitor.is_monitored()) {
+            if let Some(reason) = monitor_feedback(&after, input) {
+                return Err(MonitorError::Feedback {
+                    input: input.id,
+                    name: input.name.clone(),
+                    reason,
+                });
+            }
+        }
+        Ok(Some(RoutingCommand::SetRoutes(Box::new(routes))))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,5 +422,69 @@ mod tests {
             document.monitor_command(unknown, MonitorMode::MonitorOnly),
             Err(MonitorError::UnknownInput(unknown))
         );
+    }
+
+    #[test]
+    fn the_monitoring_device_is_one_undo_step_and_never_one_a_monitored_input_records() {
+        let mut document = default_document();
+        let headset = add_input(&mut document, InputKind::Loopback(device("headset")));
+        let set = document
+            .monitor_command(headset, MonitorMode::MonitorAndOutput)
+            .unwrap()
+            .unwrap();
+        set.apply(&mut document).unwrap();
+        let before = document.clone();
+
+        // Speakers: nothing monitored records them.
+        let command = document
+            .monitoring_device_command(Some(device("speakers")))
+            .unwrap()
+            .unwrap();
+        let inverse = command.apply(&mut document).unwrap();
+        assert_eq!(document.routes.monitoring.device, Some(device("speakers")));
+        assert!(validate(&document).is_ok());
+        assert_eq!(
+            document
+                .monitoring_device_command(Some(device("speakers")))
+                .unwrap(),
+            None
+        );
+        inverse.apply(&mut document).unwrap();
+        assert_eq!(document.routes, before.routes);
+
+        // The headset is what a monitored input records: refused, and
+        // the document is unchanged.
+        let refused = document
+            .monitoring_device_command(Some(device("headset")))
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            MonitorError::Feedback {
+                input: headset,
+                name: "Source".into(),
+                reason: MonitorFeedback::LoopbackOfMonitorDevice,
+            }
+        );
+        assert_eq!(document, before);
+
+        // Back to the default playback device: Desktop Audio is not
+        // monitored, so it is accepted; once it is, the default is
+        // refused.
+        let command = document
+            .monitoring_device_command(Some(device("speakers")))
+            .unwrap()
+            .unwrap();
+        command.apply(&mut document).unwrap();
+        assert!(document.monitoring_device_command(None).unwrap().is_some());
+        let desktop = document.inputs[0].id;
+        let monitored = document
+            .monitor_command(desktop, MonitorMode::MonitorOnly)
+            .unwrap()
+            .unwrap();
+        monitored.apply(&mut document).unwrap();
+        assert!(matches!(
+            document.monitoring_device_command(None),
+            Err(MonitorError::Feedback { input, .. }) if input == desktop
+        ));
     }
 }

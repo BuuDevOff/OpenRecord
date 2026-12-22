@@ -1,8 +1,11 @@
 //! Per-input monitoring (ADR-0154): the mode of each input, set as one
-//! undoable edit, and the monitoring buses that feed an output which
-//! leaves the program (ADR-0136).
+//! undoable edit, the device the monitoring bus plays on (ADR-0199), and
+//! the monitoring buses that feed an output which leaves the program
+//! (ADR-0136).
 
-use openrecord_domain::audio_routing::{separation_issues, InputId, MonitorMode, RoutingIssue};
+use openrecord_domain::audio_routing::{
+    separation_issues, DeviceRef, InputId, MonitorMode, RoutingIssue,
+};
 
 use super::{AudioRoutingError, AudioRoutingService, EditOutcome};
 
@@ -31,6 +34,37 @@ impl AudioRoutingService {
             Err(error) => {
                 refused = Some(error);
                 None
+            }
+        })?;
+        match refused {
+            Some(error) => Err(error.into()),
+            None => Ok(outcome),
+        }
+    }
+
+    /// Make `device` the device the monitoring bus plays on (`None`: the
+    /// default playback device), as one undoable edit (ADR-0199). The
+    /// same device again changes nothing. The plan does not change: the
+    /// owner of the monitor output reopens it on the new device
+    /// ([`monitor_output_request`](crate::services::audio_plan::monitoring::monitor_output_request)).
+    ///
+    /// # Errors
+    ///
+    /// [`AudioRoutingError::Monitor`] for a device that a monitored
+    /// input records, which would feed back; nothing changes then. The
+    /// other errors of an edit (storage, engine).
+    pub fn set_monitoring_device(
+        &self,
+        device: Option<&DeviceRef>,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        let mut refused = None;
+        let outcome = self.edit_in(None, |draft| {
+            match draft.monitoring_device_command(device.cloned()) {
+                Ok(command) => command,
+                Err(error) => {
+                    refused = Some(error);
+                    None
+                }
             }
         })?;
         match refused {
@@ -192,5 +226,46 @@ mod tests {
         // Undone, monitoring is apart again.
         service.undo().unwrap();
         assert_eq!(service.separation_issues(), Vec::<RoutingIssue>::new());
+    }
+
+    #[test]
+    fn the_monitoring_device_is_stored_as_one_undo_step_and_a_feedback_one_is_refused() {
+        let rig = rig();
+        let service = &rig.service;
+        let phones = DeviceRef {
+            endpoint_id: "phones".into(),
+            name_hint: Some("Headphones".into()),
+            stable_id: None,
+        };
+        let saves = rig.repository.saves();
+        assert_eq!(
+            service.set_monitoring_device(Some(&phones)).unwrap(),
+            EditOutcome::Applied
+        );
+        assert_eq!(
+            service.document().routes.monitoring.device,
+            Some(phones.clone())
+        );
+        assert_eq!(rig.repository.saves(), saves + 1);
+        assert_eq!(
+            service.set_monitoring_device(Some(&phones)).unwrap(),
+            EditOutcome::Unchanged
+        );
+        service.undo().unwrap();
+        assert_eq!(service.document().routes.monitoring.device, None);
+        service.redo().unwrap();
+
+        // Desktop Audio monitored on the headphones; back on the default
+        // playback device, which it records, would feed back.
+        let desktop = service.document().inputs[0].id;
+        service
+            .set_input_monitoring(desktop, MonitorMode::MonitorOnly)
+            .unwrap();
+        let document = service.document();
+        assert!(matches!(
+            service.set_monitoring_device(None),
+            Err(AudioRoutingError::Monitor(MonitorError::Feedback { input, .. })) if input == desktop
+        ));
+        assert_eq!(service.document(), document);
     }
 }

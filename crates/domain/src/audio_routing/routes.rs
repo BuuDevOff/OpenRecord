@@ -80,8 +80,8 @@ pub enum DestinationMix {
 pub struct Monitoring {
     /// The monitoring bus. Must be a monitoring bus.
     pub bus: Option<BusId>,
-    /// Device the monitoring bus plays on. Kept for later: the engine has
-    /// no playback output yet.
+    /// Device the monitoring bus plays on; the default playback device
+    /// when `None` (ADR-0199).
     pub device: Option<DeviceRef>,
 }
 
