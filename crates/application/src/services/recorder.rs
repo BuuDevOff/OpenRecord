@@ -28,7 +28,7 @@ use tracing::{info, warn};
 
 use crate::ports::recorder::{
     LaunchError, LaunchedRecording, LocalTime, RecordedFile, Recorder, RecorderError,
-    RecorderStatus, RecordingContainer, RecordingFolder, RecordingLauncher,
+    RecorderStatus, RecordingContainer, RecordingFolder, RecordingLauncher, SplitRequest,
 };
 
 /// The highest number tried after a taken name (` (2)` up to this) with
@@ -214,7 +214,10 @@ impl RecorderService {
             let name = template.file_name(&fields, attempt, container.extension());
             let path = directory.join(name);
             let launched = match split {
-                Some(limits) => self.launcher.launch_split(&path, container, limits),
+                Some(limits) => {
+                    self.launcher
+                        .launch_split(&path, container, SplitRequest::new(limits))
+                }
                 None => self.launcher.launch_in(&path, container),
             };
             match launched {
@@ -1170,12 +1173,13 @@ mod tests {
             &self,
             path: &Path,
             _container: RecordingContainer,
-            limits: crate::services::recording::SplitLimits,
+            split: SplitRequest,
         ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            assert!(split.before_part.is_none(), "nothing to tell of the parts");
             self.asked
                 .lock()
                 .unwrap()
-                .push((path.to_owned(), Some(limits)));
+                .push((path.to_owned(), Some(split.limits)));
             self.inner.launch(path)
         }
     }

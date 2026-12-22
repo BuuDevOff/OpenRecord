@@ -9,6 +9,7 @@
 //! [`RecordingFolder`] (where files go and what time it is there).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use openrecord_domain::naming::FileNameTemplate;
@@ -255,10 +256,12 @@ pub trait RecordingLauncher: Send + Sync {
     }
 
     /// [`Self::launch_in`] into consecutive files: `path` is the first,
-    /// and once a file reaches one of `limits` the recording goes on at
-    /// the next video keyframe in a new file next to it, named after it
-    /// with a part number, never over an existing file. By default, for a
-    /// launcher that does not [split](Self::splits), one file.
+    /// and once a file reaches one of `split.limits` the recording goes on
+    /// at the next video keyframe in a new file next to it, named after it
+    /// with a part number, never over an existing file;
+    /// `split.before_part` is told of each such name before the file is
+    /// created. By default, for a launcher that does not
+    /// [split](Self::splits), one file.
     ///
     /// # Errors
     ///
@@ -267,10 +270,46 @@ pub trait RecordingLauncher: Send + Sync {
         &self,
         path: &Path,
         container: RecordingContainer,
-        limits: SplitLimits,
+        split: SplitRequest,
     ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
-        let _ = limits;
+        let _ = split;
         self.launch_in(path, container)
+    }
+}
+
+/// Told of each later file of a split recording (ADR-0176), with its
+/// path, before the file is created, on the recording's mux thread: the
+/// recovery scan then leaves it alone while it is written. A name tried
+/// and found taken is told too.
+pub type BeforePart = Arc<dyn Fn(&Path) + Send + Sync>;
+
+/// How a launched recording is split into files (ADR-0176).
+#[derive(Clone)]
+pub struct SplitRequest {
+    /// When the recording moves on to its next file.
+    pub limits: SplitLimits,
+    /// Told of each later file before it is created; a wrapper of a
+    /// launcher may chain its own before the one it was given.
+    pub before_part: Option<BeforePart>,
+}
+
+impl SplitRequest {
+    /// Split by `limits`, telling no one of the parts.
+    #[must_use]
+    pub fn new(limits: SplitLimits) -> Self {
+        Self {
+            limits,
+            before_part: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for SplitRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SplitRequest")
+            .field("limits", &self.limits)
+            .field("before_part", &self.before_part.is_some())
+            .finish()
     }
 }
 
