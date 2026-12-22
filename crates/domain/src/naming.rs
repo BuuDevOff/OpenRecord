@@ -217,6 +217,25 @@ impl FileNameTemplate {
         self.segments.contains(&Segment::Token(token))
     }
 
+    /// This template, ending with ` {canvas}` when it does not hold that
+    /// token (ADR-0191): when one start records several canvases, their
+    /// files' names then differ by the canvas's name instead of by a
+    /// number. The text may exceed [`MAX_TEMPLATE_CHARS`]; it is never
+    /// saved.
+    #[must_use]
+    pub fn with_canvas(&self) -> Self {
+        if self.has(Token::Canvas) {
+            return self.clone();
+        }
+        let mut segments = self.segments.clone();
+        segments.push(Segment::Text(" ".to_owned()));
+        segments.push(Segment::Token(Token::Canvas));
+        Self {
+            text: format!("{} {}", self.text, Token::Canvas.as_str()),
+            segments,
+        }
+    }
+
     /// How many names the recorder may try before it gives up:
     /// [`TIMED_ATTEMPTS`] when the names carry the time, else
     /// [`UNTIMED_ATTEMPTS`].
@@ -461,6 +480,37 @@ fn is_bidi_control(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn several_canvases_name_their_files_by_canvas() {
+        let fields = |canvas| NameFields {
+            year: 2026,
+            month: 12,
+            day: 13,
+            hour: 14,
+            minute: 5,
+            second: 9,
+            canvas: Some(canvas),
+            scene: Some("Intro"),
+        };
+        let default = FileNameTemplate::default().with_canvas();
+        assert_eq!(default.as_str(), "Open Record {date} {time} {canvas}");
+        assert_eq!(
+            default.file_name(&fields("PC"), 1, "mp4"),
+            "Open Record 2026-12-13 14-05-09 PC.mp4"
+        );
+        assert_eq!(
+            default.file_name(&fields("Mobile"), 1, "mp4"),
+            "Open Record 2026-12-13 14-05-09 Mobile.mp4"
+        );
+        // A pattern that names the canvas already is kept as it is.
+        let named = FileNameTemplate::parse("{canvas} - {scene} {counter}").unwrap();
+        assert_eq!(named.with_canvas(), named);
+        assert_eq!(
+            named.file_name(&fields("Mobile"), 2, "mkv"),
+            "Mobile - Intro 002.mkv"
+        );
+    }
 
     const FIELDS: NameFields<'static> = NameFields {
         year: 2026,
