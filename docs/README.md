@@ -7,6 +7,9 @@ This directory contains all non-code project documentation.
 - [`guide/developer-guide.md`](guide/developer-guide.md) — crates and
   layers, ports and adapters, adding a source kind, an output or a
   setting, tests and the gate, ADRs, security model and troubleshooting.
+- [`guide/plugin-sdk.md`](guide/plugin-sdk.md) — writing, packaging,
+  signing and installing a plugin: protocol 1, the four example plugins
+  and templates.
 - [`progress.md`](progress.md) — per-task evidence log. Every TASK.md
   checkbox gets an entry here before it is marked complete.
 - [`owner-checks.md`](owner-checks.md) — what only the owner can check

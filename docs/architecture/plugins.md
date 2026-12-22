@@ -15,14 +15,18 @@ signing, the port),
 [ADR-0086](../adr/0086-plugin-manifest-file-and-capability-gate.md) (how
 the manifest file is read, the capability gate),
 [ADR-0156](../adr/0156-third-party-audio-plugins-out-of-process.md)
-(VST3 and CLAP in a bridge process) and
+(VST3 and CLAP in a bridge process),
 [ADR-0215](../adr/0215-plugin-host-interface-over-stdio.md) (the host
-interface of this document). All are proposed.
+interface of this document) and
+[ADR-0233](../adr/0233-plugin-packages-trust-and-registry.md) (packages,
+the trust store, the registry index, the package host). All are
+proposed. How to write a plugin: [the plugin SDK guide](../guide/plugin-sdk.md).
 
 **Status of this document.** What is built and tested is marked
 *(built)*; everything else is design. No plugin runs in the application
-yet: nothing in `apps/desktop` creates a supervisor, and no package is
-read from disk.
+yet: nothing in `apps/desktop` creates a package host or a supervisor.
+Packages are read, verified, installed and run in tests only, in
+temporary folders.
 
 ## 1. Two kinds of plugin, one rule
 
@@ -182,8 +186,10 @@ period.
 **The plugin side.** `write_frame` and `read_frame` with the message
 types are the whole kit a Rust plugin needs; the example plugin
 (`crates/plugins/src/bin/example_plugin.rs`) is 130 lines with its
-failure modes. An SDK crate and templates for other languages are
-`TASK.md` 12.5.
+failure modes. `sdk::PluginSession` wraps them for Rust plugins, and
+four example plugins use it (ADR-0233, the SDK guide). A crate for
+plugins apart from the host's, and templates tested in other languages,
+are not built.
 
 **Frames and samples** do not go through these pipes: ADR-0064's shared
 memory rings carry them, with the audio thread never waiting for a
@@ -360,10 +366,10 @@ sandboxed); a future component (sandboxed).
 
 | Threat | Mitigation | State |
 |---|---|---|
-| Arbitrary silent code execution: a plugin runs without the user knowing | Nothing installs, updates or enables itself; a supervisor starts a process only after `enable`, which follows a user action; no install from web links (ADR-0064) | built for the supervisor; installation not built |
+| Arbitrary silent code execution: a plugin runs without the user knowing | Nothing installs, updates or enables itself; a supervisor starts a process only after `enable`, which follows a user action; a new plugin installs disabled; at start only plugins the user enabled start again, after their files are hashed; no install from web links (ADR-0064, ADR-0233) | built in `crates/plugins` (`host.rs`); the desktop does not create a host yet |
 | A plugin does more than it was allowed through Open Record | Capability gate checked on every request; grants all or nothing; held capabilities limited to what the manifest asked | built |
-| A process plugin reads files, opens sockets, starts programs on its own | **Not prevented**: a process is not a sandbox. Process plugins need a trusted signature, an explicit check box and the "runs with your rights" warning; control-plane work should move to sandboxed components when a runtime is accepted | prompt model built; signatures not built |
-| A malicious or compromised publisher, a tampered or replayed package or index | Ed25519 signatures over the manifest, SHA-256 of every file, a signed registry index with growing sequence numbers and an expiry, files hashed before every load (ADR-0064) | not built (`TASK.md` 12.4) |
+| A process plugin reads files, opens sockets, starts programs on its own | **Not prevented**: a process is not a sandbox. Process plugins need a trusted signature, an explicit check box and the "runs with your rights" warning; control-plane work should move to sandboxed components when a runtime is accepted | prompt model and signatures built (an unsigned process plugin is refused, developer mode included); the prompt's screen not built |
+| A malicious or compromised publisher, a tampered or replayed package or index | Ed25519 signatures over the manifest with a context prefix, SHA-256 of every file, nothing unlisted and no link in a package, a signed registry index with growing sequence numbers and an expiry whose revocations win, files hashed before every start (ADR-0064, ADR-0233) | built for folder packages and a mirror folder; no network registry, no single-file archive, no key shipped (owner decisions) |
 | An update quietly adds powers | `added_since`: an update's new capabilities need consent again; the prompt shows only those | built (model) |
 | A look-alike name or publisher | Format characters refused in names; identifier, publisher and signature state shown; registry admission is the owner's | partly built |
 | Malformed or hostile frames (huge lengths, deep JSON, duplicate fields to confuse two readers) | Length checked before reading, 64 KiB cap, serde_json's depth limit of 128, strict decoding, errors without content | built; fuzzing not done (`TASK.md` 13.6) |
@@ -401,7 +407,23 @@ Built and tested in `crates/plugins` and `crates/domain`:
   silent plugin, a bad frame, a wrong protocol and a wrong identifier, a
   flood, a missing executable, and plugins refused before they start.
 
-Not built: reading packages and signatures (12.4), the shared memory
-rings, job objects, a WebAssembly runtime, the plugin screen and its
-strings, the SDK crate and templates (12.5), fuzzing (13.6), and any
+Built and tested for packages (ADR-0233, `TASK.md` 12.4 and 12.5):
+
+- signatures and hashes through `ring` (`signature.rs`; FIPS 180-4 and
+  RFC 8032 vectors), the trust store (`trust.rs`), the registry index
+  and its sources (`registry.rs`), the package reader (`package.rs`);
+- the package host (`host.rs`), which implements `PluginHostPort`:
+  review into staging, install, update with one version kept, rollback,
+  uninstall keeping data, enable after hashing again, start of enabled
+  plugins, registry refresh with revocation, fetch, offline behaviour,
+  all in temporary folders;
+- the plugin side of protocol 1 (`sdk.rs`) and four example plugins (a
+  source, an audio effect, a widget, a destination stub) packaged,
+  signed, installed and run by `tests/example_plugins.rs`. No frame,
+  sample or packet reaches the host: protocol 1 has no message for them.
+
+Not built: single-file packages (a zip or tar reader needs the owner's
+approval), a network registry, the shared memory rings, job objects, a
+WebAssembly runtime, the install and consent screens, a plugin crate
+apart from the host, fuzzing of the package reader (13.6), and any
 wiring into the application.
