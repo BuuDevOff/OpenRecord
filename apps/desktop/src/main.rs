@@ -26,7 +26,9 @@
 //!   Program view draws the PC canvas's Program through the preview's
 //!   captures, a stinger read from its folder played over its Program
 //!   changes (ADR-0194). Record and Go Live compose that Program with
-//!   NVENC (TASK.md 5.7b).
+//!   NVENC (TASK.md 5.7b), and a recording's `{scene}` names it. Studio
+//!   mode is put back as the last run left it (ADR-0273,
+//!   [`studio_wiring`]).
 //! - Draw the active scene for the preview stage, with display capture on
 //!   Windows (Windows.Graphics.Capture, or DXGI Desktop Duplication where
 //!   the system lacks it, ADR-0140), still images, text drawn with the
@@ -99,6 +101,7 @@ mod recording;
 mod recovery;
 mod settings_backup;
 mod sound;
+mod studio_wiring;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -190,7 +193,7 @@ fn main() {
     let services = with_persistent_preferences(services);
     let services = with_persistent_workspace(services);
     let services = with_persistent_scenes(services);
-    let services = with_program_preview(services);
+    let (services, _studio) = studio_wiring::with_kept_studio(with_program_preview(services));
     let mut services = with_video_devices(services);
     // One clock for the audio engine and the recordings: the engine's
     // blocks and the captured frames share one timeline (ADR-0007,
@@ -256,7 +259,7 @@ fn main() {
         &recordings,
         &outputs,
         valve,
-        Arc::clone(&services.scenes.service) as _,
+        studio_wiring::scene_on_air(&services),
         low_space_notice(inbox),
     );
     services.recorder = Arc::clone(&recorder) as _;
