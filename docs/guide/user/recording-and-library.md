@@ -36,7 +36,10 @@ On Windows, Open Record uses the first of these that works:
 4. software AV1, made smaller, if there is none of them (Windows N without
    the Media Feature Pack).
 
-The Record hint and Settings > Output name the one in use. The encoders
+The Record hint and Settings > Output name the one in use, and Settings >
+Output says why each one before it is not used. If the second or the third
+does not open when you record or go live, the next one takes its place
+until you start Open Record again, and Record says so. The encoders
 of AMD and Intel have not been tried on their hardware yet, and the
 software H.264 encoder uses the processor: if frames are lost, choose a
 smaller canvas or 30 fps in Settings > Video.

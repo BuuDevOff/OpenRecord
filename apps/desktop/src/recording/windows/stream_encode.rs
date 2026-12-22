@@ -58,6 +58,7 @@ impl WindowsProgram {
                 device: None,
                 display: prepared.display,
                 encoder: None,
+                passed: Vec::new(),
                 scene_device: prepared
                     .device
                     .as_ref()

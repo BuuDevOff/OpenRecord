@@ -3,6 +3,11 @@
 //! first (AMD AMF, Intel Quick Sync and any other the driver registers),
 //! then Microsoft's software one.
 //!
+//! A card's encoder runs on the card's own Direct3D 11 device, which also
+//! composes the program: the composed textures go to it as they are
+//! ([`super::encoder_textures`], ADR-0330). Microsoft's reads frames copied
+//! to the CPU.
+//!
 //! The program names the first encoder listed: listing reads the system's
 //! registry of encoders and opens none. A driver registers its encoder
 //! whether or not it takes the program's settings, so the first start
@@ -16,24 +21,30 @@ use std::sync::Arc;
 use openrecord_application::ports::encoding::{
     BackendDescriptor, BackendId, EncoderError, RateControlMode, VideoCodec, VideoEncoderConfig,
 };
+use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
 use openrecord_application::services::encoder_settings::output::EncoderControls;
 use openrecord_application::services::program_output::ProgramRate;
 use openrecord_encoding::media_foundation::controls;
-use openrecord_encoding::MediaFoundationBackend;
-use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
+use openrecord_encoding::{MediaFoundationBackend, MF_HARDWARE_BACKEND_ID};
+use openrecord_gpu::d3d11::{enumerate_adapters, AdapterInfo, AdapterPreference, D3d11Device};
 use tracing::info;
 
 use super::super::plan::VideoPath;
 use super::prepared::SceneDevice;
-use super::Prepared;
+use super::{encoder_textures, Prepared};
 
-/// The Media Foundation backends of the program composed on `device`: the
-/// encoder of that adapter's vendor before any other's.
-pub(super) fn backend(device: &D3d11Device) -> MediaFoundationBackend {
-    match u16::try_from(device.adapter().vendor_id) {
-        Ok(vendor) => MediaFoundationBackend::for_vendor(vendor),
-        // The basic render driver and WARP have no encoder.
-        Err(_) => MediaFoundationBackend::new(),
+const HARDWARE: VideoPath = VideoPath::MediaFoundationH264 { hardware: true };
+const SOFTWARE: VideoPath = VideoPath::MediaFoundationH264 { hardware: false };
+
+/// The Media Foundation backend of a program composed on `device`: its
+/// adapter's own encoder reading the composed textures when `hardware`,
+/// Microsoft's reading CPU frames otherwise (ADR-0330).
+pub(super) fn backend(device: &Arc<D3d11Device>, hardware: bool) -> MediaFoundationBackend {
+    let backend = MediaFoundationBackend::on_adapter(device.adapter().luid);
+    if hardware {
+        encoder_textures::reading(backend, device)
+    } else {
+        backend
     }
 }
 
@@ -41,58 +52,136 @@ pub(super) fn backend(device: &D3d11Device) -> MediaFoundationBackend {
 type Candidate = (VideoPath, EncoderControls);
 
 /// The path of the first Media Foundation H.264 encoder listed, the
-/// default adapter's device to compose on and what the encoder offers;
-/// `None` when there is no device or no such encoder.
-pub(super) fn h264_device() -> Option<(VideoPath, Arc<D3d11Device>, EncoderControls)> {
+/// device to compose on and what the encoder offers: a graphics card's on
+/// that card's own device, then Microsoft's on the default adapter's;
+/// `None` when there is no device or no such encoder. Why each one before
+/// it is not used is added to `passed`.
+pub(super) fn h264_device(
+    passed: &mut Vec<PassedOver>,
+) -> Option<(VideoPath, Arc<D3d11Device>, EncoderControls)> {
+    let adapters = enumerate_adapters().unwrap_or_else(|error| {
+        info!(%error, "the graphics adapters are not listed");
+        Vec::new()
+    });
+    let hardware = first_card(
+        &adapters,
+        |adapter| candidate(adapter.luid, true),
+        |adapter| {
+            D3d11Device::create(AdapterPreference::Video(adapter.luid))
+                .inspect_err(|error| info!(%error, "no Direct3D 11 device on the encoder's card"))
+                .ok()
+        },
+        passed,
+    );
+    if let Some((device, controls)) = hardware {
+        return Some((HARDWARE, device, controls));
+    }
     let device = D3d11Device::create(AdapterPreference::Default)
         .inspect_err(|error| {
             info!(%error, "no Direct3D 11 device: Media Foundation does not encode the recordings");
         })
         .ok()?;
-    let (path, controls) = candidates(&offered(&device)).into_iter().next()?;
-    Some((path, device, controls))
+    let Some(controls) = candidate(device.adapter().luid, false) else {
+        passed.push(PassedOver::NoMicrosoftEncoder);
+        return None;
+    };
+    Some((SOFTWARE, device, controls))
+}
+
+/// The first graphics card of `adapters`, the default one first, for which
+/// `encoder` lists an H.264 encoder and `open` makes a device. Why there is
+/// none, or why an earlier one is not used, is added to `passed`.
+pub(super) fn first_card<D>(
+    adapters: &[AdapterInfo],
+    encoder: impl Fn(&AdapterInfo) -> Option<EncoderControls>,
+    open: impl Fn(&AdapterInfo) -> Option<D>,
+    passed: &mut Vec<PassedOver>,
+) -> Option<(D, EncoderControls)> {
+    let before = passed.len();
+    for adapter in adapters.iter().filter(|adapter| !adapter.software) {
+        let Some(controls) = encoder(adapter) else {
+            continue;
+        };
+        match open(adapter) {
+            Some(device) => return Some((device, controls)),
+            None => passed.push(PassedOver::HardwareNoDevice(controls.descriptor.kind)),
+        }
+    }
+    if passed.len() == before {
+        passed.push(PassedOver::NoHardwareEncoder);
+    }
+    None
 }
 
 /// What the first start records with instead of `prepared` when its Media
 /// Foundation encoder fails its trial: the next encoder that passes one,
 /// or rav1e; `None` when `prepared` stands.
 pub(super) fn proven(prepared: &Prepared) -> Option<Prepared> {
-    let VideoPath::MediaFoundationH264 { .. } = prepared.path else {
-        return None;
-    };
+    working(prepared, true)
+}
+
+/// What later starts record with once the encoder of `prepared` did not
+/// open: the next one that passes its trial, or rav1e; `None` when nothing
+/// comes after it.
+pub(super) fn after_refusal(prepared: &Prepared) -> Option<Prepared> {
+    working(prepared, false)
+}
+
+/// The first encoder that passes its trial, from the one of `prepared` on
+/// when `with_itself`, after it otherwise; `None` when that is the one of
+/// `prepared`, or when no other comes after it.
+fn working(prepared: &Prepared, with_itself: bool) -> Option<Prepared> {
+    let refusal = prepared.in_use().refusal()?;
     let device = prepared.device.as_ref()?;
-    let backend = backend(device);
-    // Only the one in use and those after it: never back to an encoder
-    // that was not chosen.
-    let left: Vec<Candidate> = candidates(&offered(device))
+    // Never back to an encoder that was not chosen.
+    let left: Vec<Candidate> = candidates(&offered(device.adapter().luid))
         .into_iter()
-        .skip_while(|(path, _)| *path != prepared.path)
+        .filter(|(path, _)| {
+            (with_itself && *path == prepared.path)
+                || (prepared.path == HARDWARE && *path == SOFTWARE)
+        })
         .collect();
-    let working = first_working(left, |id, config, then| backend.trial(id, config, then));
-    match working {
-        Some((path, _)) if path == prepared.path => None,
-        Some((path, controls)) => Some(Prepared {
-            path,
-            device: Some(Arc::clone(device)),
-            display: prepared.display,
-            encoder: Some(controls),
-            scene_device: SceneDevice::default(),
-        }),
-        None => Some(Prepared {
+    let microsoft_listed = left.iter().any(|(path, _)| *path == SOFTWARE);
+    let found = first_working(left, |id, config, then| {
+        backend(device, id.as_str() == MF_HARDWARE_BACKEND_ID).trial(id, config, then)
+    });
+    if matches!(&found, Some((path, _)) if *path == prepared.path) {
+        return None;
+    }
+    let mut passed = prepared.passed.clone();
+    passed.push(refusal);
+    let Some((path, controls)) = found else {
+        if prepared.path == HARDWARE {
+            passed.push(if microsoft_listed {
+                PassedOver::MicrosoftNotOpened
+            } else {
+                PassedOver::NoMicrosoftEncoder
+            });
+        }
+        return Some(Prepared {
             path: VideoPath::SoftwareAv1,
             device: None,
             display: prepared.display,
             encoder: None,
             // rav1e's scenes stay where the captures are.
             scene_device: SceneDevice::holding(Arc::clone(device)),
-        }),
-    }
+            passed,
+        });
+    };
+    Some(Prepared {
+        path,
+        device: Some(Arc::clone(device)),
+        display: prepared.display,
+        encoder: Some(controls),
+        scene_device: SceneDevice::default(),
+        passed,
+    })
 }
 
-/// The Media Foundation backends of this system, seen from `device`'s
-/// adapter; none when they cannot be listed.
-fn offered(device: &D3d11Device) -> Vec<BackendDescriptor> {
-    let backend = backend(device);
+/// The Media Foundation backends of this system, the hardware ones those
+/// of the adapter `luid`; none when they cannot be listed.
+fn offered(luid: i64) -> Vec<BackendDescriptor> {
+    let backend = MediaFoundationBackend::on_adapter(luid);
     match backend.inventory() {
         Ok(entries) => backend.descriptors(&entries),
         Err(error) => {
@@ -100,6 +189,29 @@ fn offered(device: &D3d11Device) -> Vec<BackendDescriptor> {
             Vec::new()
         }
     }
+}
+
+/// What the H.264 encoder of the adapter `luid` offers when `hardware`,
+/// what Microsoft's offers otherwise; `None` when it is not listed.
+fn candidate(luid: i64, hardware: bool) -> Option<EncoderControls> {
+    candidates(&offered(luid))
+        .into_iter()
+        .find_map(|(path, controls)| {
+            (path == VideoPath::MediaFoundationH264 { hardware }).then_some(controls)
+        })
+}
+
+/// The Media Foundation backends the program would open here, listed
+/// without a device: those of the first graphics card with an H.264
+/// encoder, Microsoft's alone when no card has one.
+pub fn listed_backend() -> MediaFoundationBackend {
+    /// No adapter has this identifier.
+    const NO_CARD: i64 = 0;
+    let card = enumerate_adapters()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|adapter| !adapter.software && candidate(adapter.luid, true).is_some());
+    MediaFoundationBackend::on_adapter(card.map_or(NO_CARD, |adapter| adapter.luid))
 }
 
 /// The H.264 encoders of `offered`, the GPU's first.

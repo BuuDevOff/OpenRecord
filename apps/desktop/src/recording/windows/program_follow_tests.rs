@@ -123,6 +123,7 @@ fn the_scene_is_composed_once_the_program_holds_an_item() {
         display: DisplayBackend::Wgc,
         encoder: None,
         scene_device: SceneDevice::on(AdapterPreference::Warp),
+        passed: Vec::new(),
     };
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let source = SceneSource {

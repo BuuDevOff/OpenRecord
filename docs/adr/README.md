@@ -247,6 +247,7 @@ supersede an earlier one; we never edit history.
 | [0324](0324-media-foundation-encoders-in-the-app-and-vp8-vp9.md) | The Media Foundation encoders in the app, and VP8 and VP9 | proposed |
 | [0325](0325-dependency-audit-test-runner-and-what-a-release-proves.md) | Dependency audit, test runner and what a release proves | proposed |
 | [0326](0326-pinned-obs-baseline-and-the-owners-benchmark-runs.md) | A pinned OBS baseline, and the owner's benchmark runs in one command each | proposed |
+| [0330](0330-a-graphics-cards-encoder-reads-the-composed-textures.md) | A graphics card's encoder reads the composed textures, and gives way with words | proposed |
 | [0331](0331-chat-and-alert-widgets-on-every-canvas.md) | The chat and alert widgets on every canvas of the app | proposed |
 | [0332](0332-one-set-of-scene-inputs-for-every-canvas.md) | One set of scene inputs for every canvas | proposed |
 | [0334](0334-projectors-opened-from-the-canvas-and-scene-menus.md) | Projectors opened from the canvas and scene menus | proposed |

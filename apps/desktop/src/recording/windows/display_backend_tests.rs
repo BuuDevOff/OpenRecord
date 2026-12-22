@@ -60,6 +60,7 @@ fn the_software_path_assembles_on_the_duplication() {
         display: DisplayBackend::Duplication,
         encoder: None,
         scene_device: SceneDevice::on(AdapterPreference::Warp),
+        passed: Vec::new(),
     };
     // The capture is built and its displays listed; nothing is opened.
     match assemble(&prepared, &clock) {

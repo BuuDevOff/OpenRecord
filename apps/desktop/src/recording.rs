@@ -431,7 +431,7 @@ pub fn hand_encoders(
 ) {
     let spawned = std::thread::Builder::new()
         .name("openrecord-encoder-probe".to_owned())
-        .spawn(move || hand_over_encoders(&destinations, &windows_encoders()));
+        .spawn(move || hand_over_encoders(&destinations, windows_encoders()));
     if let Err(error) = spawned {
         tracing::warn!(%error, "the encoders were not probed; stream profiles are not checked against them");
     }
@@ -445,21 +445,32 @@ pub fn hand_encoders(
 ) {
 }
 
-/// The video encoder ports of this computer: NVENC on the first NVIDIA
-/// adapter, when there is one, the Media Foundation encoders Windows and
-/// the drivers register, listed and not opened, and the software AV1
-/// encoder.
+/// The video encoder ports of this computer, each looked for when it is
+/// reached: NVENC on the first NVIDIA adapter, when there is one, the
+/// software AV1 encoder, and the Media Foundation encoders the program
+/// opens without NVENC, listed and not opened.
 #[cfg(windows)]
-fn windows_encoders() -> Vec<Box<dyn openrecord_application::ports::encoding::EncodingPort>> {
+fn windows_encoders(
+) -> impl Iterator<Item = Box<dyn openrecord_application::ports::encoding::EncodingPort>> {
+    use openrecord_application::ports::encoding::EncodingPort;
     use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
-    let mut ports: Vec<Box<dyn openrecord_application::ports::encoding::EncodingPort>> = Vec::new();
-    match D3d11Device::create(AdapterPreference::Vendor(NVIDIA_VENDOR_ID)) {
-        Ok(device) => ports.push(Box::new(openrecord_nvenc::NvencBackend::new(device))),
-        Err(error) => tracing::info!(%error, "no NVIDIA device: NVENC is not offered for streams"),
-    }
-    ports.push(Box::new(openrecord_encoding::MediaFoundationBackend::new()));
-    ports.push(Box::new(openrecord_encoding::Rav1eBackend));
-    ports
+    let nvenc = || match D3d11Device::create(AdapterPreference::Vendor(NVIDIA_VENDOR_ID)) {
+        Ok(device) => {
+            Some(Box::new(openrecord_nvenc::NvencBackend::new(device)) as Box<dyn EncodingPort>)
+        }
+        Err(error) => {
+            tracing::info!(%error, "no NVIDIA device: NVENC is not offered for streams");
+            None
+        }
+    };
+    std::iter::once_with(nvenc)
+        .flatten()
+        .chain(std::iter::once_with(|| {
+            Box::new(openrecord_encoding::Rav1eBackend) as Box<dyn EncodingPort>
+        }))
+        .chain(std::iter::once_with(|| {
+            Box::new(windows::listed_backend()) as Box<dyn EncodingPort>
+        }))
 }
 
 /// Give `destinations` what `ports` describe. A port that cannot say, or
@@ -468,12 +479,26 @@ fn windows_encoders() -> Vec<Box<dyn openrecord_application::ports::encoding::En
 #[cfg(windows)]
 fn hand_over_encoders(
     destinations: &openrecord_application::services::destinations::DestinationService,
-    ports: &[Box<dyn openrecord_application::ports::encoding::EncodingPort>],
+    ports: impl IntoIterator<Item = Box<dyn openrecord_application::ports::encoding::EncodingPort>>,
 ) -> usize {
-    let mut encoders = Vec::new();
+    use openrecord_application::ports::encoding::{BackendDescriptor, VideoCodec};
+    let mut encoders: Vec<BackendDescriptor> = Vec::new();
     for port in ports {
         match futures::executor::block_on(port.describe_backends()) {
-            Ok(found) => encoders.extend(found),
+            Ok(found) => {
+                encoders.extend(windows::launched(found));
+                // Record and Go Live open one H.264 encoder, the first
+                // there is, and the AV1 one: with both, no other is opened,
+                // nor looked for.
+                let known = |codec| {
+                    encoders
+                        .iter()
+                        .any(|found| found.supports_video_codec(codec))
+                };
+                if known(VideoCodec::H264) && known(VideoCodec::Av1) {
+                    break;
+                }
+            }
             Err(error) => {
                 tracing::warn!(%error, "an encoder could not be described; stream profiles are not checked against the encoders");
                 return 0;
@@ -1446,7 +1471,7 @@ mod tests {
         // The software encoder, as on a computer without NVENC.
         let destinations = destination_service();
         let ports: Vec<Box<dyn EncodingPort>> = vec![Box::new(openrecord_encoding::Rav1eBackend)];
-        assert_eq!(hand_over_encoders(&destinations, &ports), 1);
+        assert_eq!(hand_over_encoders(&destinations, ports), 1);
         let handed = destinations
             .encoders()
             .expect("the encoders were handed over");
@@ -1469,10 +1494,10 @@ mod tests {
             Box::new(openrecord_encoding::Rav1eBackend),
             Box::new(Unanswering),
         ];
-        assert_eq!(hand_over_encoders(&destinations, &ports), 0);
+        assert_eq!(hand_over_encoders(&destinations, ports), 0);
         assert!(destinations.encoders().is_none(), "nothing was handed");
         // No port at all: nothing either.
-        assert_eq!(hand_over_encoders(&destinations, &[]), 0);
+        assert_eq!(hand_over_encoders(&destinations, Vec::new()), 0);
         assert!(destinations.encoders().is_none(), "nothing was handed");
     }
 

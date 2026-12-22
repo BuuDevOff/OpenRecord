@@ -22,6 +22,7 @@ use std::sync::Arc;
 use openrecord_application::ports::encoding::{EncoderError, RateControlMode, VideoEncoderConfig};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::LaunchError;
+use openrecord_application::services::encoder_settings::encoder_choice::EncoderChoice;
 use openrecord_application::services::encoder_settings::output::{
     EncoderControls, OutputEncoder, OutputVideoSettings,
 };
@@ -279,5 +280,9 @@ impl OutputEncoderSource for ProgramEncoder {
 
     fn program_facts(&self) -> Option<ProgramFacts> {
         self.program.facts_now()
+    }
+
+    fn encoder_choice(&self) -> Option<EncoderChoice> {
+        self.program.choice_now()
     }
 }

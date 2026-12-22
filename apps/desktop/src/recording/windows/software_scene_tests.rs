@@ -83,6 +83,7 @@ fn software() -> Prepared {
         device: None,
         display: DisplayBackend::Duplication,
         encoder: None,
+        passed: Vec::new(),
         scene_device: SceneDevice::on(AdapterPreference::Warp),
     }
 }

@@ -1,0 +1,261 @@
+//! A Media Foundation encoder reading the program's textures (ADR-0330),
+//! on WARP and with Microsoft's software encoder: the MFT locks each
+//! texture where a graphics card's reads it. The hardware encoders have
+//! the ignored test at the end, for a computer that has one.
+
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::executor::block_on;
+use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter};
+use openrecord_application::ports::encoding::{
+    BackendId, EncodedPacket, EncoderError, EncodingPort, RateControlMode, VideoCodec,
+    VideoEncoder, VideoEncoderConfig,
+};
+use openrecord_application::ports::recorder::{RecordingContainer, RecordingLauncher};
+use openrecord_application::services::encoder_settings::encoder_choice::EncoderInUse;
+use openrecord_application::services::program_output::{
+    ProgramLauncher, ProgramOutputs, ProgramRate,
+};
+use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
+use openrecord_compositor::D3d11Compositor;
+use openrecord_encoding::{MediaFoundationBackend, MF_SOFTWARE_BACKEND_ID};
+use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, BACKEND};
+use openrecord_media_core::{ColorSpace, FrameStorage, PixelFormat, Timestamp, VideoFrame};
+
+use super::super::program_live::{target, Sink};
+use super::super::program_record::ProgramRecorder;
+use super::super::stamp::stamped_muxer;
+use super::encoder_textures::reading;
+use super::media_foundation_tests::{check_file, program, wait_for, Never, Scratch, SOFTWARE};
+use super::readback::ReadBack;
+
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 360;
+
+fn warp() -> Arc<D3d11Device> {
+    D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows")
+}
+
+fn canvas() -> CanvasFormat {
+    CanvasFormat {
+        width: WIDTH,
+        height: HEIGHT,
+        pixel_format: PixelFormat::Nv12,
+        color_space: ColorSpace::BT709_SDR,
+    }
+}
+
+/// The settings a recording has on Microsoft's encoder, at the test's size.
+fn config() -> (BackendId, VideoEncoderConfig) {
+    let (backend, mut config) = SOFTWARE.encoder(ProgramRate::Recording);
+    (config.width, config.height) = (WIDTH, HEIGHT);
+    (backend, config)
+}
+
+/// Picture `index`: blocks that move, so that no two frames are alike.
+fn picture(index: u32) -> VideoFrame {
+    let mut data = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let block = ((x + index * 7) / 32 * 53 + (y + index * 3) / 24 * 97) % 256;
+            let shade = u8::try_from(block).unwrap_or(0);
+            data.extend_from_slice(&[shade, 255 - shade, shade / 2, 255]);
+        }
+    }
+    VideoFrame::Cpu {
+        format: PixelFormat::Bgra8,
+        width: WIDTH,
+        height: HEIGHT,
+        stride: WIDTH * 4,
+        data: Arc::from(data.into_boxed_slice()),
+        color_space: ColorSpace::BT709_SDR,
+        pts: Timestamp::new(i64::from(index), 30),
+    }
+}
+
+/// Whether Microsoft's H.264 encoder is there; prints `SKIPPED` otherwise.
+fn microsoft_is_here(test: &str) -> bool {
+    let here = block_on(MediaFoundationBackend::new().describe_backends())
+        .expect("described")
+        .iter()
+        .any(|found| {
+            found.id.as_str() == MF_SOFTWARE_BACKEND_ID
+                && found.supports_video_codec(VideoCodec::H264)
+        });
+    if !here {
+        println!("SKIPPED {test}: no Microsoft software H.264 encoder");
+    }
+    here
+}
+
+fn encode(encoder: &mut Box<dyn VideoEncoder + Send>, frame: &VideoFrame) {
+    // A texture is refused with `EncoderBusy` only by an asynchronous MFT.
+    encoder.feed(frame).expect("the frame is encoded");
+}
+
+/// The frames a graphics card would read give, byte for byte, what the
+/// same frames copied to the CPU give, and every texture goes back to its
+/// pool once the encoder let go of it.
+#[test]
+fn textures_are_encoded_as_their_copies_and_given_back() {
+    if !microsoft_is_here("textures_are_encoded_as_their_copies_and_given_back") {
+        return;
+    }
+    let device = warp();
+    let (id, config) = config();
+    let backend = reading(MediaFoundationBackend::new(), &device);
+    let mut textures =
+        block_on(backend.open_video_encoder(&id, config.clone())).expect("reading textures");
+    let mut copies = block_on(MediaFoundationBackend::new().open_video_encoder(&id, config))
+        .expect("reading CPU frames");
+    assert_eq!(
+        textures.input_storage(),
+        FrameStorage::Gpu { backend: BACKEND }
+    );
+    assert_eq!(copies.input_storage(), FrameStorage::Cpu);
+    let mut on_device = D3d11Compositor::new(Arc::clone(&device), canvas()).unwrap();
+    let mut read_back = ReadBack::new(&device, canvas()).unwrap();
+    let (mut from_textures, mut from_copies) = (Vec::new(), Vec::new());
+    // More frames than the pool holds at once: a texture kept too long
+    // would run it dry.
+    for index in 0..60 {
+        let picture = picture(index);
+        encode(&mut textures, &on_device.convert(&picture).unwrap());
+        encode(&mut copies, &read_back.convert(&picture).unwrap());
+        textures.drain(&mut from_textures).unwrap();
+        copies.drain(&mut from_copies).unwrap();
+    }
+    textures.flush(&mut from_textures).unwrap();
+    copies.flush(&mut from_copies).unwrap();
+    assert_eq!(from_textures.len(), 60);
+    let bytes = |packets: &[EncodedPacket]| -> Vec<_> {
+        packets
+            .iter()
+            .map(|packet| (packet.pts, packet.is_keyframe, packet.data.clone()))
+            .collect()
+    };
+    assert!(
+        bytes(&from_textures) == bytes(&from_copies),
+        "the same pictures give the same stream"
+    );
+    drop(textures);
+    wait_for("the textures to come back", || {
+        on_device.output_stats().in_use == 0
+    });
+}
+
+/// The trial of the first start draws its own grey frames on the device
+/// and switches the rate, as Go Live joining a recording does.
+#[test]
+fn a_session_reading_textures_passes_the_trial() {
+    if !microsoft_is_here("a_session_reading_textures_passes_the_trial") {
+        return;
+    }
+    let (id, config) = config();
+    reading(MediaFoundationBackend::new(), &warp())
+        .trial(
+            &id,
+            config,
+            RateControlMode::ConstantBitrate {
+                bitrate_kbps: 2_500,
+                buffer_ms: 1_000,
+            },
+        )
+        .expect("encodes grey textures at both rates");
+}
+
+#[test]
+fn frames_of_another_device_or_on_the_cpu_are_refused() {
+    if !microsoft_is_here("frames_of_another_device_or_on_the_cpu_are_refused") {
+        return;
+    }
+    let (id, config) = config();
+    let device = warp();
+    let mut encoder =
+        block_on(reading(MediaFoundationBackend::new(), &device).open_video_encoder(&id, config))
+            .unwrap();
+    let mut elsewhere = D3d11Compositor::new(warp(), canvas()).unwrap();
+    let mut read_back = ReadBack::new(&device, canvas()).unwrap();
+    for frame in [
+        elsewhere.convert(&picture(0)).unwrap(),
+        read_back.convert(&picture(0)).unwrap(),
+    ] {
+        let refused = encoder.feed(&frame);
+        assert!(
+            matches!(refused, Err(EncoderError::InvalidFrame(_))),
+            "{refused:?}"
+        );
+    }
+}
+
+/// The whole path on a computer with an AMD or Intel graphics card and no
+/// NVENC: its encoder is chosen, passes its trial on the composed
+/// textures, records five seconds of a scene, and carries a stream that
+/// joins and leaves. Nothing of the screen is captured and the stream
+/// goes nowhere.
+#[test]
+#[ignore = "opens the graphics card's encoder; run by hand on an AMD or Intel computer: \
+            cargo test -p openrecord-desktop -- --ignored --nocapture a_graphics_card_encodes_the_program"]
+fn a_graphics_card_encodes_the_program() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("info,openrecord=debug")
+        .with_test_writer()
+        .try_init();
+    let Some(program) = program("a_graphics_card_encodes_the_program") else {
+        return;
+    };
+    let mut passed = Vec::new();
+    let found = super::media_foundation::h264_device(&mut passed);
+    println!("found: {found:?}\npassed over: {passed:?}");
+    let (path, device, controls) = found.expect("an H.264 encoder");
+    program.prepared.keep(super::Prepared {
+        path,
+        device: Some(device),
+        display: super::DisplayBackend::Duplication,
+        encoder: Some(controls),
+        passed,
+        scene_device: super::prepared::SceneDevice::on(AdapterPreference::Warp),
+    });
+    let outputs = Arc::new(ProgramOutputs::new(
+        Arc::clone(&program) as Arc<dyn ProgramLauncher>,
+        Arc::new(stamped_muxer()),
+    ));
+    let recorder = ProgramRecorder::new(
+        Arc::clone(&program),
+        Arc::clone(&outputs),
+        Arc::new(Never) as _,
+    );
+    let scratch = Scratch::new("card");
+    let file = scratch.0.join("card.mp4");
+    let run = recorder
+        .launch_in(&file, RecordingContainer::FragmentedMp4)
+        .expect("the recording starts");
+    wait_for("two seconds recorded", || {
+        run.recorded() >= Duration::from_secs(2)
+    });
+    let sink = Arc::new(Sink::default());
+    let received = Arc::clone(&sink.received);
+    let streaming = StreamingService::new(sink, StreamingConfig::DEFAULT);
+    outputs
+        .start_stream(Some(6_000), |layout| {
+            streaming.start(vec![target()], layout)
+        })
+        .expect("the stream joins the recording");
+    wait_for("a second of stream", || {
+        received.video.load(Ordering::Relaxed) >= 30
+    });
+    outputs.stop_stream().expect("the stream leaves");
+    wait_for("five seconds recorded", || {
+        run.recorded() >= Duration::from_secs(5)
+    });
+    let written = run.stop().expect("the recording stops");
+    let choice = program.choice_now().expect("chosen");
+    println!("{choice:?}\n{written:?}");
+    check_file(&file, written.frames);
+    assert!(
+        matches!(choice.encoder, EncoderInUse::HardwareH264(_)),
+        "the card's encoder did not hold: {choice:?}"
+    );
+}

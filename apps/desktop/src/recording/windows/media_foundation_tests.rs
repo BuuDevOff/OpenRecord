@@ -40,8 +40,8 @@ use super::media_foundation::{candidates, first_working};
 use super::prepared::SceneDevice;
 use super::{DisplayBackend, EncoderChoice, Prepared, ProgramEncoder, SceneSource, WindowsProgram};
 
-const HARDWARE: VideoPath = VideoPath::MediaFoundationH264 { hardware: true };
-const SOFTWARE: VideoPath = VideoPath::MediaFoundationH264 { hardware: false };
+pub(super) const HARDWARE: VideoPath = VideoPath::MediaFoundationH264 { hardware: true };
+pub(super) const SOFTWARE: VideoPath = VideoPath::MediaFoundationH264 { hardware: false };
 
 /// The backends of a computer whose GPU driver registers an H.264
 /// encoder, described from their names: nothing is listed or opened.
@@ -95,10 +95,10 @@ fn an_encoder_that_fails_its_trial_is_left_for_the_next() {
 }
 
 /// A scratch folder, removed when the test ends.
-struct Scratch(PathBuf);
+pub(super) struct Scratch(pub(super) PathBuf);
 
 impl Scratch {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let path =
             std::env::temp_dir().join(format!("openrecord-mf-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
@@ -114,7 +114,7 @@ impl Drop for Scratch {
 }
 
 /// The launcher Record would use beside the program: never asked here.
-struct Never;
+pub(super) struct Never;
 
 impl RecordingLauncher for Never {
     fn setup(&self) -> Result<String, String> {
@@ -130,7 +130,7 @@ impl RecordingLauncher for Never {
 /// GPU encoder: the active scene, one colour, on a 640×360 canvas at
 /// 30 fps, composed on WARP. `None` (with `SKIPPED` printed) where
 /// Windows has no software H.264 encoder.
-fn program(test: &str) -> Option<Arc<WindowsProgram>> {
+pub(super) fn program(test: &str) -> Option<Arc<WindowsProgram>> {
     let backend = MediaFoundationBackend::new();
     let descriptor = futures::executor::block_on(backend.describe_backends())
         .expect("described")
@@ -176,12 +176,13 @@ fn program(test: &str) -> Option<Arc<WindowsProgram>> {
         display: DisplayBackend::Duplication,
         encoder: Some(controls(descriptor)),
         scene_device: SceneDevice::on(AdapterPreference::Warp),
+        passed: Vec::new(),
     });
     Some(Arc::new(program))
 }
 
 /// Wait until `done`, for a program slowed by the machine's load.
-fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !done() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
@@ -200,7 +201,7 @@ fn tools_present() -> bool {
 
 /// ffprobe names the picture and counts its packets, and ffmpeg decodes
 /// every frame without an error.
-fn check_file(path: &Path, frames: u64) {
+pub(super) fn check_file(path: &Path, frames: u64) {
     if !tools_present() {
         println!("SKIPPED the external decode: ffprobe or ffmpeg is not on PATH");
         return;

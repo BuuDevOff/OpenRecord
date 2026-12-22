@@ -4,7 +4,8 @@
 //! sequence headers of the connection describe it.
 //!
 //! The picture reaches the encoder as the canvas does: through the GPU
-//! compositor for NVENC, converted in memory for the others. Whether NVENC gives
+//! compositor for an encoder that reads textures, converted in memory for the
+//! others. Whether NVENC gives
 //! a second session the same headers is not checked here: the delayed lane
 //! compares them and plays no slate that differs.
 
@@ -52,7 +53,7 @@ impl SlatePlan {
         Self { video, audio }
     }
 
-    /// Encode it with the encoder of `path`, on `device` for NVENC. Blocks
+    /// Encode it with the encoder of `path`, on the program's `device`. Blocks
     /// while a group of frames is encoded.
     pub(super) fn make(
         &self,
@@ -66,7 +67,7 @@ impl SlatePlan {
             color_space: self.video.color_space,
         };
         let mut converter: Box<dyn FrameConverter> = match (path, device) {
-            (VideoPath::NvencH264, Some(device)) => {
+            (path, Some(device)) if path.reads_textures() => {
                 Box::new(D3d11Compositor::new(Arc::clone(device), canvas)?)
             }
             _ => Box::new(CpuConverter::new(canvas)?),

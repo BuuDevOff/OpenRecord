@@ -79,6 +79,7 @@ fn probed_with_nvenc(program: &WindowsProgram) -> Arc<D3d11Device> {
         display: DisplayBackend::Duplication,
         encoder: None,
         scene_device: SceneDevice::on(AdapterPreference::Warp),
+        passed: Vec::new(),
     };
     program.prepared.keep(prepared);
     device
@@ -183,6 +184,7 @@ fn a_canvas_beside_the_program_shares_its_device_and_capture_at_its_own_shape() 
         display: DisplayBackend::Duplication,
         encoder: None,
         scene_device: SceneDevice::on(AdapterPreference::Warp),
+        passed: Vec::new(),
     });
     let prepared = beside.prepared.get().expect("shared with the program");
     assert!(Arc::ptr_eq(prepared.device.as_ref().unwrap(), &replacement));
@@ -233,6 +235,7 @@ fn without_nvenc_a_canvas_beside_the_program_is_encoded_small() {
         display: DisplayBackend::Duplication,
         encoder: None,
         scene_device: SceneDevice::on(AdapterPreference::Warp),
+        passed: Vec::new(),
     });
     let set = CanvasSet::standard();
     let beside = program.beside(mobile(&set)).expect("composed by Direct3D");
@@ -288,6 +291,7 @@ fn assembling_the_canvases_probes_nothing_and_opens_nothing() {
         display: DisplayBackend::Duplication,
         encoder: None,
         scene_device: SceneDevice::on(AdapterPreference::Warp),
+        passed: Vec::new(),
     });
     let mobile_id = CanvasSet::standard().canvases()[1].id();
     assert!(pipelines.outputs(mobile_id).is_ok());

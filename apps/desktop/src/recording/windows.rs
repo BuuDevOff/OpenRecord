@@ -32,6 +32,7 @@ use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::StillImageLoader;
 use openrecord_application::ports::recorder::{LaunchError, RecordedTracks};
 use openrecord_application::services::delay_protection::slate::EmergencySlate;
+use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
 use openrecord_application::services::encoder_settings::output::EncoderControls;
 use openrecord_application::services::multi_canvas::StreamEncode;
 use openrecord_application::services::program_canvas::{
@@ -63,6 +64,12 @@ pub mod canvases;
 mod capability_plan_tests;
 #[cfg(test)]
 mod display_backend_tests;
+mod encoder_fallback;
+#[cfg(test)]
+mod encoder_fallback_tests;
+mod encoder_textures;
+#[cfg(test)]
+mod encoder_textures_tests;
 mod filterer;
 #[cfg(test)]
 mod filterer_tests;
@@ -119,8 +126,11 @@ use crate::preview_media::devices;
 use crate::scene_inputs::SceneInputs;
 use crate::sound::{AppAudio, NoSound};
 use crate::widgets::Widgets;
+use encoder_fallback::NotReady;
 use prepared::{PreparedSlot, SceneDevice};
 
+pub use encoder_fallback::launched;
+pub use media_foundation::listed_backend;
 pub use output_settings::ProgramEncoder;
 pub use stream_encode::stream_launchers;
 
@@ -148,7 +158,8 @@ pub enum EncoderChoice {
 struct Prepared {
     path: VideoPath,
     /// The device that captures and composes: the NVIDIA one, which also
-    /// encodes, for [`VideoPath::NvencH264`], the default adapter's for
+    /// encodes, for [`VideoPath::NvencH264`]; the graphics card's whose
+    /// encoder runs, else the default adapter's, for
     /// [`VideoPath::MediaFoundationH264`].
     device: Option<Arc<D3d11Device>>,
     /// What captures the displays.
@@ -156,6 +167,8 @@ struct Prepared {
     /// What the H.264 encoder of the path offers (ADR-0245), read when it
     /// was chosen.
     encoder: Option<EncoderControls>,
+    /// Why each encoder before this path's is not used (ADR-0330).
+    passed: Vec<PassedOver>,
     /// What composes the scenes [`VideoPath::SoftwareAv1`] encodes
     /// (ADR-0321).
     scene_device: SceneDevice,
@@ -288,10 +301,15 @@ fn prepare(choice: EncoderChoice) -> Prepared {
     if backend == DisplayBackend::Duplication {
         info!("Windows.Graphics.Capture is not supported: displays are captured through DXGI Desktop Duplication");
     }
+    let mut passed = Vec::new();
     let found = match choice {
-        EncoderChoice::Auto => nvenc_h264_device()
-            .map(|(device, controls)| (VideoPath::NvencH264, device, controls))
-            .or_else(media_foundation::h264_device),
+        EncoderChoice::Auto => match nvenc_h264_device() {
+            Ok((device, controls)) => Some((VideoPath::NvencH264, device, controls)),
+            Err(reason) => {
+                passed.push(reason);
+                media_foundation::h264_device(&mut passed)
+            }
+        },
         EncoderChoice::Software => None,
     };
     let (path, device, encoder) = match found {
@@ -308,25 +326,30 @@ fn prepare(choice: EncoderChoice) -> Prepared {
         device,
         display: backend,
         encoder,
+        passed,
         scene_device: SceneDevice::default(),
     }
 }
 
 /// The first NVIDIA device, when NVENC encodes H.264 on it, and what
 /// NVENC offers there.
-fn nvenc_h264_device() -> Option<(Arc<D3d11Device>, EncoderControls)> {
+///
+/// # Errors
+///
+/// Why NVENC is not used.
+fn nvenc_h264_device() -> Result<(Arc<D3d11Device>, EncoderControls), PassedOver> {
     let device = match D3d11Device::create(AdapterPreference::Vendor(NVIDIA_VENDOR_ID)) {
         Ok(device) => device,
         Err(error) => {
             info!(%error, "no NVIDIA device: NVENC does not encode the recordings");
-            return None;
+            return Err(PassedOver::NoNvidia);
         }
     };
     let probe = match NvencBackend::new(Arc::clone(&device)).probe() {
         Ok(probe) => probe,
         Err(error) => {
             info!(%error, "NVENC is not offered: it does not encode the recordings");
-            return None;
+            return Err(PassedOver::NvencNotOffered);
         }
     };
     let h264 = openrecord_nvenc::descriptor(&probe)
@@ -336,6 +359,7 @@ fn nvenc_h264_device() -> Option<(Arc<D3d11Device>, EncoderControls)> {
     }
     h264.then(|| openrecord_nvenc::controls(&probe).map(|controls| (device, controls)))
         .flatten()
+        .ok_or(PassedOver::NvencNotOffered)
 }
 
 impl VideoSide for WgcVideo {
@@ -385,13 +409,15 @@ fn assemble(prepared: &Prepared, clock: &Arc<dyn MediaClock>) -> Result<Assembly
     let capture = prepared.display.port(clock, prepared.device.as_ref());
     let encoding = prepared.path.encoding(prepared.device.as_ref());
     // CPU frames of the duplication are uploaded to the device.
-    let converter: Result<Box<dyn FrameConverter>, _> = match (&prepared.device, prepared.path) {
-        (Some(device), VideoPath::NvencH264) => D3d11Compositor::new(Arc::clone(device), canvas)
-            .map(|converter| Box::new(converter) as _),
-        (Some(device), _) => {
+    let converter: Result<Box<dyn FrameConverter>, _> = match &prepared.device {
+        Some(device) if prepared.path.reads_textures() => {
+            D3d11Compositor::new(Arc::clone(device), canvas)
+                .map(|converter| Box::new(converter) as _)
+        }
+        Some(device) => {
             readback::ReadBack::new(device, canvas).map(|converter| Box::new(converter) as _)
         }
-        (None, _) => CpuConverter::new(canvas).map(|converter| Box::new(converter) as _),
+        None => CpuConverter::new(canvas).map(|converter| Box::new(converter) as _),
     };
     let converter = converter.map_err(|error| {
         warn!(%error, "the canvas could not be prepared");
@@ -415,15 +441,27 @@ fn assemble(prepared: &Prepared, clock: &Arc<dyn MediaClock>) -> Result<Assembly
 }
 
 impl VideoPath {
+    /// Whether this path's encoder reads the composed textures as they
+    /// are, NVENC as a graphics card's own encoder (ADR-0330); the others
+    /// read frames copied to the CPU.
+    const fn reads_textures(self) -> bool {
+        matches!(
+            self,
+            Self::NvencH264 | Self::MediaFoundationH264 { hardware: true }
+        )
+    }
+
     /// The port of this path's encoder, on the device it composes on.
     fn encoding(self, device: Option<&Arc<D3d11Device>>) -> Box<dyn EncodingPort> {
         match (self, device) {
             (Self::NvencH264, Some(device)) => Box::new(NvencBackend::new(Arc::clone(device))),
-            (Self::MediaFoundationH264 { .. }, Some(device)) => Box::new(software_scene::bound_to(
-                media_foundation::backend(device),
-                device,
-            )),
+            (Self::MediaFoundationH264 { hardware }, Some(device)) => Box::new(
+                software_scene::bound_to(media_foundation::backend(device, hardware), device),
+            ),
             (Self::MediaFoundationH264 { .. }, None) => Box::new(MediaFoundationBackend::new()),
+            (Self::SoftwareAv1, Some(device)) => {
+                Box::new(software_scene::bound_to(Rav1eBackend, device))
+            }
             (Self::NvencH264 | Self::SoftwareAv1, _) => Box::new(Rav1eBackend),
         }
     }
@@ -466,10 +504,11 @@ fn with_scene_inputs(
     .apply(canvas)
 }
 
-/// The program canvas on the NVENC device of `prepared`: the active scene
-/// composed there with its sources captured on the same device (uploaded
-/// to it from the duplication), handed to NVENC with no readback
-/// (ADR-0061 section 14, step 3). What the device moved while it ran is
+/// The program canvas on the device of an encoder that reads textures: the
+/// active scene composed there with its sources captured on the same
+/// device (uploaded to it from the duplication), handed to NVENC or to the
+/// card's Media Foundation encoder with no readback (ADR-0061 section 14,
+/// step 3, ADR-0330). What the device moved while it ran is
 /// logged at its stop (ADR-0128).
 fn assemble_scene(
     device: &Arc<D3d11Device>,
@@ -832,11 +871,17 @@ impl WindowsProgram {
         holds_items.then_some(scene)
     }
 
-    /// What Record should say of the picture: that the scene shows
-    /// nothing, or which of its sources are not drawn; `None` when every
-    /// source is drawn or the program captures the display.
+    /// What Record should say of the picture: what [`Self::picture_note`]
+    /// says, or that another encoder replaces the one that did not open.
     #[must_use]
     pub fn canvas_note(&self) -> Option<String> {
+        self.picture_note().or_else(|| self.fallback_note())
+    }
+
+    /// That the scene shows nothing, or which of its sources are not
+    /// drawn; `None` when every source is drawn or the program captures
+    /// the display.
+    fn picture_note(&self) -> Option<String> {
         let canvas = self
             .canvas
             .lock()
@@ -877,30 +922,23 @@ impl WindowsProgram {
         *self.no_sound.lock().unwrap_or_else(PoisonError::into_inner) = reason;
     }
 
-    /// Start the pipeline with `audio` on parts assembled for it.
+    /// Start the pipeline with `audio` on parts assembled for it. An
+    /// encoder that does not open is replaced by the next one, once
+    /// (ADR-0330).
     fn start(
         &self,
-        prepared: &Prepared,
+        prepared: &Arc<Prepared>,
         rate: ProgramRate,
         audio: Option<ProgramAudio>,
-    ) -> Result<ProgramPipeline, String> {
-        *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = None;
-        let (parts, shape) = if let Some((parts, canvas, shape)) = self.compose(prepared) {
-            *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = Some(canvas);
-            (parts, shape)
-        } else {
-            self.refuses_display(prepared)?;
-            (
-                assemble(prepared, &self.clock).map_err(str::to_owned)?,
-                self.slowed(SceneShape::of_path(prepared.path)),
-            )
-        };
+    ) -> Result<ProgramPipeline, NotReady> {
         let sound = audio.is_some();
-        let plan = self.own_encode(
-            prepared.path,
-            shape.apply(program_plan(prepared.path, rate, parts.source)),
-            |plan| self.settled(prepared, plan, rate),
-            rate,
+        let (parts, plan) = encoder_fallback::once_more(
+            prepared,
+            |refused| {
+                self.prepared
+                    .replace(refused, media_foundation::after_refusal)
+            },
+            |prepared| self.ready(prepared, rate),
         )?;
         let encoder = plan.encoder.clone();
         block_on(ProgramPipeline::start_with_audio(
@@ -917,8 +955,44 @@ impl WindowsProgram {
         })
         .map_err(|error| {
             log_start_failure(&error, sound);
-            start_failure(&error).to_owned()
+            NotReady::Said(start_failure(&error).to_owned())
         })
+    }
+
+    /// The parts of a pipeline on `prepared` and its plan. An encoder that
+    /// another one replaces is opened here; one of a codec a stream asks
+    /// for is not, as its failure says nothing of the program's.
+    fn ready(
+        &self,
+        prepared: &Arc<Prepared>,
+        rate: ProgramRate,
+    ) -> Result<(Assembly, ProgramPlan), NotReady> {
+        *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let (mut parts, shape) = if let Some((parts, canvas, shape)) = self.compose(prepared) {
+            *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = Some(canvas);
+            (parts, shape)
+        } else {
+            self.refuses_display(prepared).map_err(NotReady::Said)?;
+            (
+                assemble(prepared, &self.clock)
+                    .map_err(|reason| NotReady::Said(reason.to_owned()))?,
+                self.slowed(SceneShape::of_path(prepared.path)),
+            )
+        };
+        let plan = self
+            .own_encode(
+                prepared.path,
+                shape.apply(program_plan(prepared.path, rate, parts.source.clone())),
+                |plan| self.settled(prepared, plan, rate),
+                rate,
+            )
+            .map_err(NotReady::Said)?;
+        if prepared.falls_back() && plan.encoder.codec == VideoCodec::H264 {
+            parts.encoding =
+                encoder_fallback::opened(parts.encoding, &plan.encoder_backend, &plan.encoder)
+                    .map_err(NotReady::Encoder)?;
+        }
+        Ok((parts, plan))
     }
 
     /// The scene in use composed on `prepared`'s path, its canvas and its
@@ -933,14 +1007,16 @@ impl WindowsProgram {
         );
         let followed = self.followed();
         let (clock, followed) = (&self.clock, followed.as_ref());
-        let (parts, canvas) = match prepared.path {
-            VideoPath::NvencH264 => assemble_scene(device, capture, clock, scene, followed, shape),
-            path => {
-                let (parts, canvas) =
-                    software_scene::assemble(device, capture, clock, scene, followed, shape);
-                let encoding = path.encoding(Some(device));
-                (Assembly { encoding, ..parts }, canvas)
-            }
+        let path = prepared.path;
+        let assemble = if path.reads_textures() {
+            assemble_scene
+        } else {
+            software_scene::assemble
+        };
+        let (parts, canvas) = assemble(device, capture, clock, scene, followed, shape);
+        let parts = Assembly {
+            encoding: path.encoding(Some(device)),
+            ..parts
         };
         Some((parts, canvas, shape))
     }
@@ -994,15 +1070,21 @@ impl ProgramLauncher for WindowsProgram {
             }
         };
         if audio.is_none() {
-            return self.start(&prepared, rate, None);
+            return self.start(&prepared, rate, None).map_err(NotReady::words);
         }
         // The picture matters more than the sound: once more without
-        // the tracks when the pipeline refused them.
-        self.start(&prepared, rate, audio).or_else(|_| {
-            warn!("the program starts again without sound");
-            self.set_no_sound(Some(NoSound::TracksFailed));
-            self.start(&prepared, rate, None)
-        })
+        // the tracks when the pipeline refused them, which an encoder that
+        // did not open says nothing about.
+        self.start(&prepared, rate, audio)
+            .or_else(|error| {
+                if matches!(error, NotReady::Encoder(_)) {
+                    return Err(error);
+                }
+                warn!("the program starts again without sound");
+                self.set_no_sound(Some(NoSound::TracksFailed));
+                self.start(&self.prepared(), rate, None)
+            })
+            .map_err(NotReady::words)
     }
 
     fn slate(&self) -> Option<EmergencySlate> {

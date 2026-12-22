@@ -29,6 +29,7 @@ fn with_nvenc(scene: SceneSource) -> (Arc<WindowsProgram>, Arc<D3d11Device>) {
         device: Some(Arc::clone(&device)),
         display: DisplayBackend::Duplication,
         encoder: None,
+        passed: Vec::new(),
         scene_device: SceneDevice::on(AdapterPreference::Warp),
     });
     (program, device)

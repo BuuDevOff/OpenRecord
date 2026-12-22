@@ -150,11 +150,30 @@ impl PreparedSlot {
         }
         warn!("the GPU device was lost: this start makes a new one");
         let fresh = prepare();
-        if kept.device.is_some() && (fresh.device.is_none() || fresh.path != kept.path) {
+        // An encoder left out because it did not open gets another trial
+        // on the new device.
+        let another = fresh.path != kept.path && kept.choice().after_refusal().is_none();
+        if kept.device.is_some() && (fresh.device.is_none() || another) {
             warn!("the GPU encoder in use cannot be opened again yet");
             return kept;
         }
+        self.0.proven.store(false, Ordering::Release);
         self.keep(fresh)
+    }
+
+    /// Replace `refused`, whose encoder did not open, by what `next` gives
+    /// instead, for this start and every later one. A canvas that replaced
+    /// it meanwhile is followed.
+    pub(super) fn replace(
+        &self,
+        refused: &Arc<Prepared>,
+        next: impl FnOnce(&Prepared) -> Option<Prepared>,
+    ) -> Option<Arc<Prepared>> {
+        let _probing = lock(&self.0.probing);
+        match self.get() {
+            Some(kept) if !Arc::ptr_eq(&kept, refused) => Some(kept),
+            _ => next(refused).map(|other| self.keep(other)),
+        }
     }
 }
 
@@ -182,6 +201,7 @@ mod tests {
             display: DisplayBackend::Duplication,
             encoder: None,
             scene_device: SceneDevice::on(AdapterPreference::Warp),
+            passed: Vec::new(),
         }
     }
 
@@ -192,6 +212,7 @@ mod tests {
             display: DisplayBackend::Duplication,
             encoder: None,
             scene_device: SceneDevice::on(AdapterPreference::Warp),
+            passed: Vec::new(),
         }
     }
 
