@@ -43,12 +43,14 @@
 //!   in AAC (ADR-0074), into the folder chosen in Settings or the user's
 //!   Videos folder; elsewhere the control says recording is not available
 //!   yet. A recording still running when the window closes is stopped.
-//! - Wire the Go Live control (ADR-0072): a capture and an encoder of its
-//!   own, fanned out by the stream service over the RTMP and RTMPS adapter
-//!   (ADR-0023) to every enabled destination. Video only. A stream still
-//!   running when the window closes is ended. The stream service's status
-//!   per destination feeds the Channels panel and the transport bar, and a
-//!   failed destination can be retried alone. Before a start the upload is
+//! - Wire the Go Live control (ADR-0072): the program pipeline, whose
+//!   capture and encoder Record shares with NVENC (ADR-0090), fanned out
+//!   by the stream service over the RTMP and RTMPS adapter (ADR-0023) to
+//!   every enabled destination, with the routed stream mix (ADR-0075). A
+//!   stream still running when the window closes is ended. The
+//!   stream service's status per destination feeds the Channels panel and
+//!   the transport bar, and a failed destination can be retried alone.
+//!   Before a start the upload is
 //!   checked against the upload the user entered, and Go Live sends to the
 //!   user's relay instead when one is on (ADR-0179); both are kept in
 //!   `upload.json` beside the saved destination list. Each destination's

@@ -7,10 +7,10 @@
 //!   routing records in AAC next to it into a fragmented MP4 with its
 //!   recovery journal; without sound the recording still starts and says
 //!   why. Go Live captures and encodes it on the program pipeline
-//!   ([`program`]) and sends the packets to every enabled destination,
-//!   video only. Recording and streaming at the same time run two
-//!   captures and two encoders until the recording's tracks can ride the
-//!   program pipeline.
+//!   ([`program`]) and sends the packets, with the routed sound, to every
+//!   enabled destination. With NVENC, Record runs on that same capture and
+//!   encoder (ADR-0090); with rav1e, whose rate cannot change while it
+//!   runs, it keeps a pipeline of its own.
 //! - Elsewhere it reports that recording and streaming are not available
 //!   on this system yet.
 //!

@@ -138,7 +138,8 @@ pub trait RecordingFiles: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Why the file is still there, as one sentence for the user's screen
+    /// Why the file is still there, or that the system removed it for good
+    /// instead of recycling it, as one sentence for the user's screen
     /// without a path.
     fn delete(&self, path: &Path) -> Result<(), String>;
 }
