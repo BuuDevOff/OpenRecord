@@ -240,7 +240,11 @@ own latency:
   carry the same latency (a chain runs before both);
 - no delay may exceed one second (`MAX_COMPENSATION_FRAMES`), so delay
   lines can be sized before the graph reaches the mixer; a plan that
-  needs more is refused with the connection named.
+  needs more is refused with the connection named. A node's own latency
+  is not capped by the planner: a path with no parallel path needs no
+  delay line. The bridge is to refuse, at activation, a plugin that
+  reports more than one second, so an absurd latency never becomes the
+  shift of a recording's timestamps.
 
 `LatencyPlan::align` pads outputs read side by side (the tracks of one
 recording) to the slowest of them and reports that common latency; the

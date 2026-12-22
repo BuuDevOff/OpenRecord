@@ -139,7 +139,9 @@ off the real-time thread:
 of one recording or one stream) to the slowest and returns that common
 latency, by which their timestamps are moved back. The Monitor bus is
 not padded. A plugin's own latency in this plan is its reported latency
-plus 480 samples. During a recording or a stream the aligned latency
+plus 480 samples; the bridge refuses at activation a plugin that reports
+more than one second, since the planner caps delays, not a node's own
+latency. During a recording or a stream the aligned latency
 only grows: a smaller one is padded back, a larger one shifts the
 outputs once and is logged.
 
