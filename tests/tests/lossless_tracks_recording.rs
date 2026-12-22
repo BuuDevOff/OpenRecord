@@ -146,15 +146,17 @@ impl Drop for SignalEngine {
 }
 
 /// Sends one block of the signal from sample `start` each time the
-/// media clock has passed its end, until the tap is closed.
+/// media clock has passed its end, until the tap is closed. `start` is
+/// read when the tap opens: a feeder thread that a slow machine starts
+/// late would otherwise begin its track after the video's first frame.
 fn feed(
+    mut start: i64,
     clock: &Arc<dyn MediaClock>,
     layout: ChannelLayout,
     sender: &Sender<CapturedAudioFrame>,
     stop: &AtomicBool,
 ) {
     let channels = usize::from(layout.channel_count());
-    let mut start = SignalEngine::now_samples(clock.as_ref()) / BLOCK * BLOCK;
     while !stop.load(Ordering::Acquire) {
         while start + BLOCK <= SignalEngine::now_samples(clock.as_ref()) {
             let mut data = Vec::with_capacity(usize::try_from(BLOCK).unwrap() * channels * 4);
@@ -211,11 +213,12 @@ impl AudioEnginePort for SignalEngine {
         let (sender, frames) = bounded(100_000);
         let clock = Arc::clone(&self.clock);
         let stop = Arc::clone(&self.stop);
+        let start = Self::now_samples(clock.as_ref()) / BLOCK * BLOCK;
         self.feeders
             .lock()
             .unwrap()
             .push(std::thread::spawn(move || {
-                feed(&clock, layout, &sender, &stop);
+                feed(start, &clock, layout, &sender, &stop);
             }));
         Ok(AudioTapStream {
             tap,
