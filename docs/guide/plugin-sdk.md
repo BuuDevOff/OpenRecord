@@ -138,6 +138,36 @@ after a fourth fault within 10 minutes. Texts are 1 to 256 characters
 without control characters; storage keys 1 to 64 bytes of `a-z`, `0-9`,
 `-`, `_`, `.`, starting with a letter or a digit.
 
+### A component instead of a program
+
+A plugin that needs only `notify` and `storage` can be a WebAssembly
+component (ADR-0311). It runs inside Open Record in a sandbox: it gets
+the interfaces its permissions justify and nothing else, so its user is
+asked to trust much less. Its manifest has `"kind": "component"` and
+`"entry": {"any": "plugin.wasm"}`, one file for every system, and may set
+`"limits": {"memory_bytes": 67108864, "call_budget_ms": 50}`.
+
+The world is
+[`wit/openrecord-plugin.wit`](../../crates/plugins/wit/openrecord-plugin.wit):
+
+- `init` is called once, then `tick` about once a second;
+- `log.write`, always there; `notify.show` with `notify`;
+  `storage.store` and `storage.load` with `storage`.
+
+There is no protocol to speak: Open Record answers the heartbeats. There
+is no WASI, so no file, socket, clock, random number or standard output;
+a component that imports WASI (as one built for `wasm32-wasip2` does) is
+refused, as is one that imports an interface its manifest asks no
+permission for, or one over 8 MiB. A call that outlives `call_budget_ms`,
+memory past `memory_bytes` or a trap stops the plugin, which is started
+again as a program would be.
+
+The example is
+[`components/run_counter.wat`](../../crates/plugins/components/run_counter.wat),
+written by hand in the WebAssembly text format and built, packaged,
+signed and run by `crates/plugins/tests/component_plugins.rs`. A
+component made by a compiler was not tried.
+
 ## The package
 
 A package is a folder (a single-file archive waits for the owner's
@@ -220,8 +250,8 @@ configuration folder:
 
 A publisher key signs only packages whose identifier starts with its
 `id_prefix`; a registry key signs only the index. Unsigned packages are
-refused, except a component in developer mode, and this build runs no
-components. Open Record ships no key: who holds the registry's key is
+refused, except a component in developer mode, which the app does not
+offer. Open Record ships no key: who holds the registry's key is
 the owner's decision (ADR-0064).
 
 ## The registry

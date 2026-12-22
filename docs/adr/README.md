@@ -232,6 +232,7 @@ supersede an earlier one; we never edit history.
 | [0305](0305-chat-written-to-its-alerts-and-the-widgets-motion.md) | Chats written to, their alerts, and the chat widget's motion and tall-canvas layout | proposed |
 | [0306](0306-pictures-sound-and-streams-for-plugins.md) | Pictures, sound and streams for plugins, on their two pipes | proposed |
 | [0310](0310-opus-encoder-and-opus-tracks.md) | An Opus encoder, and Opus tracks in recordings | proposed |
+| [0311](0311-component-plugins-in-a-wasmtime-sandbox.md) | Component plugins run in a wasmtime sandbox, under the same supervisor | proposed |
 | [0312](0312-srt-and-whip-publishing.md) | SRT and WHIP publishing | proposed |
 | [0314](0314-one-instance-per-user-and-defaults-the-owner-chose.md) | One instance per user, and defaults the owner chose | proposed |
 | [0315](0315-production-panels-in-windows-of-their-own.md) | Production panels in windows of their own | proposed |

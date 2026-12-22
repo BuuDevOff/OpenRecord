@@ -36,7 +36,7 @@ maintained, and what role it has, or may have, in Open Record.
 | wgpu | `v31.0.1` | 2026-12-05 | `c1581b33f57e9fa48a2fa9dcaa2f7d367abd4951` | MIT OR Apache-2.0 | yes, 31.0.1, built on Linux only, through GPUI | GPUI's Linux renderer; rejected for the Windows interop path (ADR-0017) |
 | CPAL | `v0.18.2` | 2026-08-16 | `e1612d5d98152f8dc2a62e1b51ef7cbf4f7f26b7` | Apache-2.0 | no | candidate audio backend for Linux and macOS (ADR-0019) |
 | openh264 | `v2.7.0` | 2026-10-22 | `1bca62311e447fd9c39fc93de2c4b96cd5ce971c` | BSD-2-Clause (source); Cisco's binary licence for Cisco's builds | no | none decided; distribution is an owner decision |
-| wasmtime | `v51.0.1` | 2026-12-04 | `af889753ac9218cb98eb0ed3ffd5e26ee8650c3e` | Apache-2.0 WITH LLVM-exception | no | candidate plugin sandbox (ADR-0064) |
+| wasmtime | `v51.0.1` | 2026-12-04 | `af889753ac9218cb98eb0ed3ffd5e26ee8650c3e` | Apache-2.0 WITH LLVM-exception | yes, 48.0.12, the long-term-support line | the sandbox of component plugins (ADR-0311) |
 | sentry-rust | `0.49.6` | 2026-11-16 | `a852ff97dc6b6219942e772792618a2adfd8e8e3` | MIT | no | optional opt-in diagnostics, off by default (`TASK.md` 13.4); adoption is an owner decision |
 
 Already audited elsewhere, not re-audited here:

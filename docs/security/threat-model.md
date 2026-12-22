@@ -191,7 +191,7 @@ What the code does today:
 
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|
-| A plugin reads Open Record's memory or secrets. | I, E | No plugin code is loaded into Open Record's process: plugins are separate processes speaking a versioned protocol on standard input and output (`crates/plugins/src/process.rs`, ADR-0215). The process starts with a cleared environment, in its own data folder, with standard error dropped. | On Windows a plugin process runs in a job object of its own, inherits only its two pipes and holds a lowered token: no privilege, no administrator, low integrity, so it writes in its own data folder only and cannot reach into the user's other programs (`crates/platform/src/plugin_launcher/rights.rs`, ADR-0269). It can still read what the user can read. There is no AppContainer or WebAssembly sandbox yet (ADR-0064 plans them). |
+| A plugin reads Open Record's memory or secrets. | I, E | No native plugin code is loaded into Open Record's process. A component plugin runs there in wasmtime's sandbox, linked only to the interfaces it was granted, with no file, network or clock (`crates/plugins/src/component.rs`, ADR-0311). Other plugins are separate processes speaking a versioned protocol on standard input and output (`crates/plugins/src/process.rs`, ADR-0215). The process starts with a cleared environment, in its own data folder, with standard error dropped. | On Windows a plugin process runs in a job object of its own, inherits only its two pipes and holds a lowered token: no privilege, no administrator, low integrity, so it writes in its own data folder only and cannot reach into the user's other programs (`crates/platform/src/plugin_launcher/rights.rs`, ADR-0269). It can still read what the user can read. There is no AppContainer. A flaw in wasmtime would expose Open Record's own memory to a component: its advisories have to be followed. |
 | A plugin floods or hangs the host. | D | Frames are capped at `MAX_FRAME_BYTES` (64 KiB) and text fields at fixed sizes (`crates/plugins/src/protocol.rs`); bounded queues, quotas (`quota.rs`) and a supervisor with restarts and back-off (`supervisor.rs`, `lifecycle.rs`). On Windows a job object per plugin holds it to its manifest's memory, a hit stopping it as a *limit* fault, caps it at half the processor and ends it with Open Record, crash included (`crates/platform/src/plugin_launcher.rs`, ADR-0269). | No memory or processor limit on Linux or macOS. |
 | A plugin asks for more than the user allowed. | E | The capability gate is checked before each link and call (`crates/plugins/src/gate.rs`); manifests are decoded strictly (`crates/plugins/src/manifest.rs`). | The gate binds the plugin only through the protocol; it does not stop what the process does with its own rights (see the first row). |
 | A tampered or unsigned package is installed. | T, S | A package is installed only when its manifest is signed (Ed25519) by a key of the user's `plugin-trust.json`, for the identifiers that key may sign, and every file has its size and SHA-256 (`crates/plugins/src/package.rs`, ADR-0233). It is checked and shown before anything is written, checked again as it is copied, refused if it is no longer the one shown (ADR-0290), and checked at every start. | No registry exists, so nothing withdraws a bad version, and the user judges a publisher's key alone, by editing the trust file. Whoever can write that file can already run programs as the user. |
@@ -241,7 +241,7 @@ What each part runs with, on Windows:
 | `openrecord.exe` | The signed-in user, medium integrity | Capture, audio, files, network. |
 | Camera setup step (`openrecord.exe --vcam-install` / `--vcam-uninstall`) | Administrator, once per change, after the system prompt | Writes `HKLM` and `Program Files` (ADR-0033). |
 | Camera media source DLL | Loaded by Frame Server (LOCAL SERVICE) | Windows' virtual camera design. |
-| Plugin processes (only those the user turned on) | The signed-in user, low integrity, no privilege | ADR-0256, ADR-0269; reads as the user, writes in its data folder only. |
+| Plugin processes (only those the user turned on) | The signed-in user, low integrity, no privilege | ADR-0256, ADR-0269; reads as the user, writes in its data folder only. A component plugin starts no process: it runs in a sandbox (ADR-0311). |
 | The release installer | The user, or administrator when an all-users install is chosen | `tools/release/windows/openrecord.iss`. |
 
 Rules for new code (from the mitigations above):
@@ -270,8 +270,8 @@ Rules for new code (from the mitigations above):
    install folder (5.8). Owner decision.
 3. Plugin processes read what the user can read (5.7). On Windows they
    run at low integrity in a job object that limits their memory and
-   processor and ends them with Open Record (ADR-0269); ADR-0064's
-   sandbox is not built.
+   processor and ends them with Open Record (ADR-0269). Only component
+   plugins run in a sandbox (ADR-0311).
 4. Plain RTMP sends the stream key in clear (5.2, 5.3); the destination
    form warns of it. Some services offer nothing else.
 5. A stream key pasted into a server URL is saved in the settings and in

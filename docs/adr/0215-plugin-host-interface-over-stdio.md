@@ -14,7 +14,8 @@
   (`check_runtime`), `src/bin/example_plugin.rs`,
   `tests/process_plugin.rs`; `crates/domain/src/plugin/consent.rs`.
 - **Design document:** [`docs/architecture/plugins.md`](../architecture/plugins.md)
-- **Supersedes / superseded by:** none
+- **Supersedes / superseded by:** decision 7 is replaced by ADR-0311:
+  component plugins run
 
 ## Context
 

@@ -9,11 +9,19 @@ has nothing to browse.**
 
 ## What a plugin is
 
-A plugin is a separate program that Open Record starts and talks to. It
-runs as a program on your computer, with your rights: it can read and
-change your files and use the network. Install one only if you trust its
-publisher. Open Record checks each plugin's files and its publisher's
-signature before it starts it, and on Windows runs it with a memory
+There are two kinds, and Open Record says which before it runs one:
+
+- Most plugins are separate programs that Open Record starts and talks
+  to. Such a plugin runs on your computer with your rights: it can read
+  your files and use the network. Install one only if you trust
+  its publisher.
+- Some **run in a sandbox** inside Open Record. Such a plugin can do only
+  what its permissions say, such as showing notifications. It cannot read
+  your files or use the network, and Open Record stops it when it takes
+  too much time or memory.
+
+Open Record checks each plugin's files and its publisher's
+signature before it starts it, and on Windows runs a program with a memory
 limit and a share of the processor, ended with Open Record.
 
 A plugin that provides a video source, a picture or a text, is shown in a

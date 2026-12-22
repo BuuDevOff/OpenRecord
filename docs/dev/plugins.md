@@ -24,8 +24,10 @@ object) and
 ## What exists
 
 - A plugin is **a separate program** that speaks protocol 1 over its
-  standard input and output. There is no in-process plugin and no shared
-  library loading.
+  standard input and output, or a **WebAssembly component** that runs
+  inside Open Record in a sandbox
+  ([ADR-0311](../adr/0311-component-plugins-in-a-wasmtime-sandbox.md)).
+  There is no shared library loading.
 - The shipped app **opens the plugin host**, lists installed plugins in
   Settings > Plugins, turns them on and off after a permission prompt,
   and starts those the user turned on at the next launch.
@@ -72,6 +74,7 @@ The modules of `openrecord-plugins`:
 | `runtime` | `PluginRuntime`: polls the host on a thread of its own while a plugin runs |
 | `media` | `PluginMedia`: pictures, sound and streams exchanged with a running plugin, shared by its supervisor and its users |
 | `pack` | Packages and signs a plugin for its author; `openrecord-plugin-pack` on the command line |
+| `component` | Runs a component plugin on wasmtime: `ComponentLauncher` speaks protocol 1 for it, so the supervisor treats it as a process; the sandbox, its limits and the check of its imports |
 | `sdk` | `PluginSession`, the plugin side of the protocol for plugins written in Rust |
 
 ## Protocol 1
@@ -190,7 +193,8 @@ machine, since no window was opened for these tests.
 
 ## Security
 
-A plugin runs as a program with the user's rights: the job object limits
+A component plugin runs in a sandbox and reaches only what it was
+granted. Any other plugin runs as a program with the user's rights: the job object limits
 memory and processor time and ties the plugin's life to Open Record's,
 but it is not a sandbox, and the user is told so in the permission
 prompt. Unsigned packages are refused; a publisher key signs only

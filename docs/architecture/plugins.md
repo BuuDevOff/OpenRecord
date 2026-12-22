@@ -35,12 +35,13 @@ real publisher.
 |---|---|---|
 | For | control-plane work: widget data, chat filters, automation | sources, audio effects, video filters, and control-plane work until components can run |
 | Runs as | a WebAssembly component inside Open Record | a separate native process |
-| Boundary | the WIT world `openrecord:plugin@0.1.0` | protocol 1 on standard input and output *(built)*, plus shared memory rings for frames and samples (ADR-0064, not built) |
+| Boundary | the WIT world `openrecord:plugin@0.1.0` *(built)* | protocol 1 on standard input and output *(built)*, plus shared memory rings for frames and samples (ADR-0064, not built) |
 | Isolation | a sandbox with no ambient authority | a process boundary; **not a sandbox** |
-| In this build | refused: no WebAssembly runtime *(built: `compatibility::check_runtime`)* | runs under a supervisor *(built)* |
+| In this build | runs in the sandbox under the same supervisor *(built, ADR-0311)* | runs under a supervisor *(built)* |
 
-The rule both share: **Open Record never loads a plugin's code into its
-own process.** There is no Rust ABI between Open Record and a plugin —
+The rule both share: **Open Record never loads a plugin's native code
+into its own process.** A component's code runs there, compiled by
+wasmtime, inside its sandbox. There is no Rust ABI between Open Record and a plugin —
 Rust has none that is stable across compiler versions — and no C ABI
 either. The only binary contracts are documents this project versions:
 the manifest format, protocol 1, and later the WIT world and the ring
@@ -270,7 +271,8 @@ no.
 | `Handshake` | `welcome` named another protocol, identifier or version |
 | `Protocol` | a frame outside protocol 1, or a message out of turn (a second `welcome`, an unexpected `pong`) |
 | `Quota` | more than 200 messages in one second |
-| `Limit(Memory)` | the process went past its memory limit (Windows job object, ADR-0269); it wins over the fault seen first, such as `Exited` when a refused allocation aborted it |
+| `Limit(CallTime)` | one call into a component outlived its `call_budget_ms` (ADR-0311) |
+| `Limit(Memory)` | a component asked for more than its memory limit, or the process went past its memory limit (Windows job object, ADR-0269); it wins over the fault seen first, such as `Exited` when a refused allocation aborted it |
 
 A fault kills the process at once, and the plugin is started again after
 1, 5, then 30 seconds. The fourth fault within 10 minutes disables it
@@ -312,8 +314,9 @@ shrink a value.
 
 Before a plugin is started, in this order:
 
-1. its kind has a runtime in this build (`check_runtime`): process
-   plugins yes, components no (section 9);
+1. a component compiles, imports only what its capabilities justify and
+   has the shape of the world (`component::check`, ADR-0311), checked
+   before it is shown to the user and again as it starts;
 2. its `host_api` range contains this build's host API
    (`check_host_api`): too old a host says which version it needs, too
    new a host says the plugin was built for an older one;
@@ -322,11 +325,19 @@ Before a plugin is started, in this order:
 4. the grants cover every capability (`CapabilityGate::new`);
 5. at start, the handshake's protocol, identifier and version.
 
-Steps 1, 2 and 4 are refused by `Supervisor::new`; each maps to a
+Steps 2 and 4 are refused by `Supervisor::new`; each maps to a
 `PluginHostError` the interface can show (`Incompatible`, `WrongSystem`,
 `NotGranted`).
 
 ## 9. Evaluation: a WebAssembly sandbox for control-plane plugins (`TASK.md` 12.2)
+
+**Built since** *(ADR-0311, 2026-12-22)*. The owner allowed wasmtime, and
+component plugins run on its long-term-support line (48.x), in
+`crates/plugins/src/component.rs`: the interfaces `log`, `notify` and
+`storage` of `crates/plugins/wit/openrecord-plugin.wit` and nothing else,
+the manifest's memory limit and call budget, and the supervisor, gate,
+quotas and restarts of process plugins. What it costs is measured in the
+ADR. The rest of this section is the evaluation as it was written before.
 
 **What exists.** No WebAssembly runtime is in the workspace: `Cargo.lock`
 holds no `wasmtime`, `wasmi` or `wasmer`; the `wasm-bindgen` crates it
@@ -420,7 +431,7 @@ with a lowered token on Windows; not a sandbox); a future component (sandboxed).
 | A plugin escapes its storage with a crafted key | Keys refuse `/`, `\`, `..`, a leading or trailing `.` and Windows device names | built; each value is a file of the plugin's `store` folder (ADR-0256) |
 | A plugin pollutes logs with user content or floods them | Log lines kept only in developer mode, 60 per minute, the rest counted | rate built; developer mode not built |
 | A console window or a window spoofing Open Record | `CREATE_NO_WINDOW` for the process; a process plugin can still open windows on its own | partly built |
-| A sandbox escape through a runtime bug (components) | LTS line, advisories watched, no ambient authority, plugin thread apart from real-time work (ADR-0064) | no runtime yet |
+| A sandbox escape through a runtime bug (components) | LTS line, advisories watched, no ambient authority, a thread per plugin apart from real-time work (ADR-0064) | built (ADR-0311); a bug of the runtime would still be one of Open Record's, and its advisories have to be followed |
 
 **Residual risks the owner should know.** A process plugin is trusted
 code. The defences above make it visible (prompt), accountable
