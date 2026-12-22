@@ -24,7 +24,9 @@ use openrecord_domain::source::{
     CaptureTarget, SourceKind, TextAlign, TextOutline, DEFAULT_COLOR_RGBA,
 };
 
-use super::menus::{entry, first_available, hinted, Arrangement, Command, MenuKind, MenuLine};
+use super::menus::{
+    entry, entry_unless, first_available, hinted, Arrangement, Command, MenuKind, MenuLine,
+};
 use super::{Pane, ScenesRail};
 use crate::services::UiServices;
 use crate::views::production::arrange;
@@ -47,8 +49,8 @@ pub(super) const COLORS: [(&str, u32); 6] = [
     ("Chroma blue", 0x00_47_BB_FF),
 ];
 
-/// Font sizes offered for text sources, in pixels.
-pub(super) const TEXT_SIZES: [u32; 4] = [32, 64, 96, 128];
+/// Font sizes Larger and Smaller step through, in pixels.
+pub(super) const TEXT_SIZES: [u32; 8] = [16, 24, 32, 48, 64, 96, 128, 192];
 
 /// Colors offered for text, as `0xRRGGBBAA`: white first, the default.
 const TEXT_COLORS: [(&str, u32); 5] = [
@@ -61,16 +63,16 @@ const TEXT_COLORS: [(&str, u32); 5] = [
 
 /// Outlines offered for text sources: none, thin and thick, in black.
 const TEXT_OUTLINES: [(&str, Option<TextOutline>); 3] = [
-    ("No outline", None),
+    ("None", None),
     (
-        "Thin outline",
+        "Thin",
         Some(TextOutline {
             width_px: 2,
             rgba: 0x00_00_00_FF,
         }),
     ),
     (
-        "Thick outline",
+        "Thick",
         Some(TextOutline {
             width_px: 6,
             rgba: 0x00_00_00_FF,
@@ -204,8 +206,9 @@ pub(super) fn settings_lines(
     lines
 }
 
-/// The alignments, sizes, colors and outlines of a text source, the ones
-/// in use marked.
+/// The settings of a text source in a few lines, so that its menu stays
+/// as short as a color source's: each entry shows the setting in use and
+/// moves to the next one, and two entries step the size.
 fn text_lines(
     source: SourceId,
     size_px: u32,
@@ -213,42 +216,54 @@ fn text_lines(
     align: TextAlign,
     outline: Option<TextOutline>,
 ) -> Vec<MenuLine> {
-    let choice = |label: String, edit: TextEdit, in_use: bool| {
+    let command = |edit| Command::Text(source, edit);
+    let next_align = TextAlign::ALL[(TextAlign::ALL
+        .iter()
+        .position(|&each| each == align)
+        .unwrap_or(0)
+        + 1)
+        % TextAlign::ALL.len()];
+    let color = TEXT_COLORS.iter().position(|&(_, value)| value == rgba);
+    let next_color = TEXT_COLORS[color.map_or(0, |at| (at + 1) % TEXT_COLORS.len())].1;
+    let line = TEXT_OUTLINES.iter().position(|&(_, each)| each == outline);
+    let next_outline = TEXT_OUTLINES[line.map_or(0, |at| (at + 1) % TEXT_OUTLINES.len())].1;
+    let larger = TEXT_SIZES.iter().copied().find(|&each| each > size_px);
+    let smaller = TEXT_SIZES
+        .iter()
+        .rev()
+        .copied()
+        .find(|&each| each < size_px);
+    vec![
         hinted(
-            entry(label, &[], Command::Text(source, edit)),
-            in_use.then_some(IN_USE),
-        )
-    };
-    let mut lines = Vec::new();
-    lines.extend(TextAlign::ALL.iter().map(|&each| {
-        choice(
-            format!("Align {}", each.label().to_lowercase()),
-            TextEdit::Align(each),
-            each == align,
-        )
-    }));
-    lines.push(MenuLine::Section("Text size"));
-    lines.extend(
-        TEXT_SIZES
-            .iter()
-            .map(|&each| choice(format!("{each} px"), TextEdit::Size(each), each == size_px)),
-    );
-    if !TEXT_SIZES.contains(&size_px) {
-        lines.push(MenuLine::Caption(format!("Now {size_px} px.")));
-    }
-    lines.push(MenuLine::Section("Text color"));
-    lines.extend(
-        TEXT_COLORS
-            .iter()
-            .map(|&(name, value)| choice(name.to_owned(), TextEdit::Color(value), value == rgba)),
-    );
-    lines.push(MenuLine::Section("Outline"));
-    lines.extend(
-        TEXT_OUTLINES
-            .iter()
-            .map(|&(name, line)| choice(name.to_owned(), TextEdit::Outline(line), line == outline)),
-    );
-    lines
+            entry("Alignment", &[], command(TextEdit::Align(next_align))),
+            Some(align.label()),
+        ),
+        MenuLine::Caption(format!("Size: {size_px} px")),
+        entry_unless(
+            "Larger text",
+            &[],
+            command(TextEdit::Size(larger.unwrap_or(size_px))),
+            larger
+                .is_none()
+                .then(|| "It is the largest size offered.".to_owned()),
+        ),
+        entry_unless(
+            "Smaller text",
+            &[],
+            command(TextEdit::Size(smaller.unwrap_or(size_px))),
+            smaller
+                .is_none()
+                .then(|| "It is the smallest size offered.".to_owned()),
+        ),
+        hinted(
+            entry("Text color", &[], command(TextEdit::Color(next_color))),
+            Some(color.map_or("Other", |at| TEXT_COLORS[at].0)),
+        ),
+        hinted(
+            entry("Outline", &[], command(TextEdit::Outline(next_outline))),
+            Some(line.map_or("Other", |at| TEXT_OUTLINES[at].0)),
+        ),
+    ]
 }
 
 /// One entry per display or window, the one in use marked; a note when
@@ -694,6 +709,7 @@ mod tests {
     use openrecord_domain::source::SourceKindTag;
 
     use super::*;
+    use crate::views::production::scenes::menus::MenuEntry;
 
     fn labels(lines: &[MenuLine]) -> Vec<String> {
         lines
@@ -871,48 +887,101 @@ mod tests {
             [
                 "# Text",
                 "Edit text…",
-                "Align left [In use]",
-                "Align center",
-                "Align right",
-                "# Text size",
-                "32 px",
-                "64 px [In use]",
-                "96 px",
-                "128 px",
-                "# Text color",
-                "White [In use]",
-                "Black",
-                "Violet",
-                "Yellow",
-                "Grey",
-                "# Outline",
-                "No outline [In use]",
-                "Thin outline",
-                "Thick outline",
+                "Alignment [Left]",
+                "(Size: 64 px)",
+                "Larger text",
+                "Smaller text",
+                "Text color [White]",
+                "Outline [None]",
                 "---"
             ]
         );
-        let styled = |service: &SceneService, source| {
-            let kind = SourceKind::Text {
-                text: "Live".into(),
-                size_px: 80,
-                rgba: 0x00_00_00_FF,
-                align: TextAlign::Right,
-                outline: TEXT_OUTLINES[2].1,
-            };
-            service.set_source_kind(source, kind, None).unwrap();
+    }
+
+    /// The text settings of a source styled as `kind`, as entries.
+    fn text_entries(kind: SourceKind) -> Vec<MenuEntry> {
+        let service = SceneService::in_memory();
+        let scene = service.add_scene(Some("Main")).unwrap();
+        let (_, item) = service.add_source(scene, kind, Some("Text")).unwrap();
+        let snapshot = service.snapshot();
+        let found = snapshot.scene(scene).unwrap().item(item).unwrap();
+        settings_lines(&snapshot, found, &CaptureLists::default())
+            .into_iter()
+            .filter_map(|line| match line {
+                MenuLine::Entry(entry) => Some(entry),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn text(size_px: u32, rgba: u32, align: TextAlign, outline: Option<TextOutline>) -> SourceKind {
+        SourceKind::Text {
+            text: "Live".into(),
+            size_px,
+            rgba,
+            align,
+            outline,
+        }
+    }
+
+    #[test]
+    fn each_text_entry_moves_its_setting_to_the_next_one() {
+        let edits = |entries: &[MenuEntry]| -> Vec<Option<TextEdit>> {
+            entries
+                .iter()
+                .map(|entry| match entry.command {
+                    Command::Text(_, edit) => Some(edit),
+                    _ => None,
+                })
+                .collect()
         };
-        let lines = settings(SourceKindTag::Text, styled, &none);
-        let in_use: Vec<&String> = lines.iter().filter(|l| l.ends_with("[In use]")).collect();
+        let plain = text_entries(text(64, 0xFFFF_FFFF, TextAlign::Left, None));
         assert_eq!(
-            in_use,
+            edits(&plain),
             [
-                "Align right [In use]",
-                "Black [In use]",
-                "Thick outline [In use]"
+                None,
+                Some(TextEdit::Align(TextAlign::Center)),
+                Some(TextEdit::Size(96)),
+                Some(TextEdit::Size(48)),
+                Some(TextEdit::Color(0x0000_00FF)),
+                Some(TextEdit::Outline(TEXT_OUTLINES[1].1)),
             ]
         );
-        assert!(lines.contains(&"(Now 80 px.)".to_owned()));
+        assert!(plain.iter().all(|entry| entry.disabled.is_none()));
+
+        // The last of each list goes back to the first; a size between two
+        // steps to its neighbours.
+        let last = text_entries(text(80, 0x8080_80FF, TextAlign::Right, TEXT_OUTLINES[2].1));
+        assert_eq!(
+            edits(&last)[1..],
+            [
+                Some(TextEdit::Align(TextAlign::Left)),
+                Some(TextEdit::Size(96)),
+                Some(TextEdit::Size(64)),
+                Some(TextEdit::Color(0xFFFF_FFFF)),
+                Some(TextEdit::Outline(None)),
+            ]
+        );
+        assert_eq!(last[4].hint, Some("Grey"));
+        assert_eq!(last[5].hint, Some("Thick"));
+
+        // A colour or an outline from elsewhere says so and starts the
+        // list again.
+        let custom = Some(TextOutline {
+            width_px: 9,
+            rgba: 0xFF00_00FF,
+        });
+        let other = text_entries(text(192, 0x1234_56FF, TextAlign::Center, custom));
+        assert_eq!(other[4].hint, Some("Other"));
+        assert_eq!(other[5].hint, Some("Other"));
+        assert_eq!(edits(&other)[4], Some(TextEdit::Color(0xFFFF_FFFF)));
+        assert_eq!(edits(&other)[5], Some(TextEdit::Outline(None)));
+        // At either end of the sizes, one step is unavailable.
+        assert!(other[2].disabled.is_some(), "no size past 192 px");
+        assert!(other[3].disabled.is_none());
+        let tiny = text_entries(text(16, 0xFFFF_FFFF, TextAlign::Left, None));
+        assert!(tiny[2].disabled.is_none());
+        assert!(tiny[3].disabled.is_some(), "no size under 16 px");
     }
 
     #[test]
