@@ -78,12 +78,10 @@ keys! {
     RecordingFactCapture = "settings.recording.fact_capture",
     /// A fact: how recordings are named.
     RecordingFactNames = "settings.recording.fact_names",
-    /// A fact: canvas and scene stay empty.
+    /// A fact: what `{canvas}` and `{scene}` hold in a file name.
     RecordingFactCanvas = "settings.recording.fact_canvas",
     /// A fact: a missing folder stops the start.
     RecordingFactUnreachable = "settings.recording.fact_unreachable",
-    /// What the page will hold.
-    RecordingLater = "settings.recording.later",
 
     /// The folder section's header.
     FolderSection = "settings.recording.folder.section",
@@ -792,7 +790,7 @@ keys! {
     VideoSizeHelp = "settings.video.size_help",
     VideoRateHelp = "settings.video.rate_help",
     VideoReading = "settings.video.reading",
-    VideoNotUsedYet = "settings.video.not_used_yet",
+    VideoUsedAtStart = "settings.video.used_at_start",
     VideoPcOnly = "settings.video.pc_only",
     VideoMobileOnly = "settings.video.mobile_only",
     VideoDual = "settings.video.dual",

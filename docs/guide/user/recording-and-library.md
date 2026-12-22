@@ -75,8 +75,6 @@ covered by tests.
   "This build records the PC canvas only." Not checked on NVENC hardware
   for this guide.
 
-Note: the page's own "In this build" list still says that `{canvas}` and
-`{scene}` stay empty; that line is out of date for `{scene}`.
 
 ## Settings > Output: the video encoder
 

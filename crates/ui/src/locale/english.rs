@@ -99,20 +99,19 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RecordingFactNames,
-        "Recordings are MP4 files named by the pattern under File names, by default after \
-         the date and time they start.",
+        "Recordings are named by the pattern under File names, by default after the date \
+         and time they start.",
     ),
     (
         Key::RecordingFactCanvas,
-        "File names do not take the canvas or the scene yet, so {canvas} and {scene} stay \
-         empty.",
+        "In a file name, {canvas} is the canvas recorded and {scene} the scene on air when \
+         the recording starts.",
     ),
     (
         Key::RecordingFactUnreachable,
         "If the chosen folder cannot be reached, recording does not start; nothing is \
          written elsewhere.",
     ),
-    (Key::RecordingLater, "Containers and splitting."),
     (Key::FolderSection, "Folder"),
     (Key::FolderLabel, "Recordings folder"),
     (Key::FolderReading, "Reading the folder setting…"),

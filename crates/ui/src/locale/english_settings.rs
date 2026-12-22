@@ -699,9 +699,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::VideoRateHelp, "Frames a second, such as 30 or 59.94."),
     (Key::VideoReading, "Reading the canvases…"),
     (
-        Key::VideoNotUsedYet,
-        "Record and Go Live still draw the canvas chosen for this computer: they do not \
-         read these canvases yet.",
+        Key::VideoUsedAtStart,
+        "With NVENC, Record and Go Live draw these canvases, read each time they start; \
+         without it, they keep the canvas chosen for this computer.",
     ),
     (Key::VideoPcOnly, "PC only"),
     (Key::VideoMobileOnly, "Mobile only"),

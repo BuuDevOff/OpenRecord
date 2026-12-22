@@ -21,9 +21,9 @@ use openrecord_domain::ids::CanvasId;
 use super::video::{
     canvas_summary, parse_canvas, parse_rate, parse_size, rate_text, refusal, setup_label,
     shape_index, CanvasField, CanvasNotice, CanvasProblem, CanvasSection, ADD_FOCUS, APPLY_FOCUS,
-    CUSTOM_SHAPE, DEFAULTS_FOCUS, NOT_A_RATE, NOT_PIXELS, NOT_SQUARE, NOT_TALL, NOT_USED_YET,
-    NOT_WIDE, ODD, RATE_DENOMINATOR, RATE_HELP, RATE_OUT_OF_RANGE, READING, REMOVE_FOCUS, SETUPS,
-    SETUP_FOCUS, SHAPE_FOCUS, SIZE_HELP, SWITCH_FOCUS, TOO_LARGE, TOO_MANY_PIXELS, TOO_SMALL,
+    CUSTOM_SHAPE, DEFAULTS_FOCUS, NOT_A_RATE, NOT_PIXELS, NOT_SQUARE, NOT_TALL, NOT_WIDE, ODD,
+    RATE_DENOMINATOR, RATE_HELP, RATE_OUT_OF_RANGE, READING, REMOVE_FOCUS, SETUPS, SETUP_FOCUS,
+    SHAPE_FOCUS, SIZE_HELP, SWITCH_FOCUS, TOO_LARGE, TOO_MANY_PIXELS, TOO_SMALL, USED_AT_START,
 };
 use crate::locale::{text, Key, Language};
 use crate::services::UiServices;
@@ -63,7 +63,7 @@ fn the_messages_state_the_domain_limits() {
         SIZE_HELP,
         RATE_HELP,
         READING,
-        NOT_USED_YET,
+        USED_AT_START,
     ] {
         for language in Language::ALL {
             let line = text(line, language);

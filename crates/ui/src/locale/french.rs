@@ -124,20 +124,19 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RecordingFactNames,
-        "Les enregistrements sont des fichiers MP4 nommés selon le modèle de Noms de \
-         fichiers, par défaut d’après la date et l’heure de leur début.",
+        "Les enregistrements sont nommés selon le modèle de Noms de fichiers, par défaut \
+         d’après la date et l’heure de leur début.",
     ),
     (
         Key::RecordingFactCanvas,
-        "Les noms de fichiers ne reprennent pas encore le canevas ni la scène\u{a0}: {canvas} \
-         et {scene} restent donc vides.",
+        "Dans un nom de fichier, {canvas} est le canevas enregistré et {scene} la scène à \
+         l’antenne au début de l’enregistrement.",
     ),
     (
         Key::RecordingFactUnreachable,
         "Si le dossier choisi est inaccessible, l’enregistrement ne démarre pas\u{a0}; rien \
          n’est écrit ailleurs.",
     ),
-    (Key::RecordingLater, "Conteneurs et découpage."),
     (Key::FolderSection, "Dossier"),
     (Key::FolderLabel, "Dossier des enregistrements"),
     (Key::FolderReading, "Lecture du réglage du dossier…"),

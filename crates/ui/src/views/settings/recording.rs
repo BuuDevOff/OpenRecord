@@ -62,8 +62,6 @@ const IN_THIS_BUILD: [Key; 4] = [
     Key::RecordingFactCanvas,
     Key::RecordingFactUnreachable,
 ];
-/// What the page will hold.
-const LATER: [Key; 1] = [Key::RecordingLater];
 
 /// A button of the page: what it does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -400,11 +398,6 @@ impl SettingsView {
             .child(fact_list(
                 text(Key::PageInThisBuild, language),
                 &IN_THIS_BUILD.map(|key| text(key, language)),
-                palette,
-            ))
-            .child(fact_list(
-                text(Key::PageComingLater, language),
-                &LATER.map(|key| text(key, language)),
                 palette,
             ))
             .into_any_element()
@@ -828,7 +821,6 @@ mod tests {
         for language in Language::ALL {
             let lines = IN_THIS_BUILD
                 .iter()
-                .chain(&LATER)
                 .chain(&[
                     Key::FolderDefaultNotMade,
                     Key::FolderChosenMissing,

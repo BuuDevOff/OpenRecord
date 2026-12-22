@@ -778,9 +778,9 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::VideoRateHelp, "Images par seconde, comme 30 ou 59.94."),
     (Key::VideoReading, "Lecture des canevas…"),
     (
-        Key::VideoNotUsedYet,
-        "L’enregistrement et le direct dessinent encore le canevas choisi pour cet \
-         ordinateur\u{a0}: ils ne lisent pas encore ces canevas.",
+        Key::VideoUsedAtStart,
+        "Avec NVENC, l’enregistrement et le direct dessinent ces canevas, lus à chaque \
+         démarrage\u{a0}; sans NVENC, ils gardent le canevas choisi pour cet ordinateur.",
     ),
     (Key::VideoPcOnly, "PC seul"),
     (Key::VideoMobileOnly, "Mobile seul"),

@@ -22,8 +22,8 @@ use super::super::{SettingsCategory, SettingsView};
 use super::{
     canvas_summary, free_name, parse_canvas, rate_text, setup_label, shape_label, CanvasField,
     CanvasFields, CanvasNotice, CanvasProblem, ADD_FOCUS, APPLY_FOCUS, CUSTOM_SHAPE,
-    DEFAULTS_FOCUS, FIELD_BYTES, NOT_USED_YET, RATE_HELP, READING, REMOVE_FOCUS, SETUPS,
-    SETUP_FOCUS, SHAPE_FOCUS, SIZE_HELP, SWITCH_FOCUS,
+    DEFAULTS_FOCUS, FIELD_BYTES, RATE_HELP, READING, REMOVE_FOCUS, SETUPS, SETUP_FOCUS,
+    SHAPE_FOCUS, SIZE_HELP, SWITCH_FOCUS, USED_AT_START,
 };
 use crate::components::{
     button, field, glass_panel, section_header, segmented, toggle, ButtonKind, FieldMessage,
@@ -266,7 +266,7 @@ impl SettingsView {
                     .flex_col()
                     .gap(px(spacing::S))
                     .child(recorder)
-                    .child(text(NOT_USED_YET, language))
+                    .child(text(USED_AT_START, language))
                     .child(text(Key::VideoColour, language)),
             );
         column()
