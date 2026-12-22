@@ -1264,9 +1264,7 @@ fn with_content_protection(services: UiServices) -> UiServices {
 #[cfg(windows)]
 fn with_video_devices(services: UiServices) -> UiServices {
     UiServices {
-        video_devices: Arc::new(
-            openrecord_capture::windows::video_devices::MediaFoundationVideoDevices::new(),
-        ),
+        video_devices: preview_media::devices::video_device_catalog(),
         ..services
     }
 }

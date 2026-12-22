@@ -10,6 +10,8 @@
 
 use std::sync::{Arc, OnceLock};
 
+#[cfg(windows)]
+use openrecord_application::ports::video_devices::{NoVideoDevices, VideoDeviceCatalog};
 #[cfg(all(test, windows))]
 use openrecord_application::services::program_canvas::ProgramCanvas;
 use openrecord_application::services::video_devices::VideoDeviceFeeds;
@@ -35,6 +37,18 @@ pub(crate) fn video_device_feeds() -> Option<Arc<VideoDeviceFeeds>> {
         .clone()
 }
 
+/// The cameras and capture cards the settings of a source list, with
+/// their modes. They come through the app's sessions, so a device that
+/// runs is not opened a second time to list its modes (ADR-0296).
+/// Nothing is listed or opened until a menu asks.
+#[cfg(windows)]
+pub(crate) fn video_device_catalog() -> Arc<dyn VideoDeviceCatalog> {
+    match video_device_feeds() {
+        Some(feeds) => feeds,
+        None => Arc::new(NoVideoDevices),
+    }
+}
+
 /// `canvas` drawing cameras and capture cards from `feeds` instead of the
 /// app's, through the inputs every canvas of the app is given.
 #[cfg(all(test, windows))]
@@ -50,7 +64,6 @@ pub(crate) fn on_canvas(
 #[cfg(windows)]
 fn system_feeds() -> VideoDeviceFeeds {
     use openrecord_application::ports::video_devices::capture::VideoDeviceCapture;
-    use openrecord_application::ports::video_devices::VideoDeviceCatalog;
     use openrecord_capture::windows::device_capture::MediaFoundationVideoCapture;
     use openrecord_capture::windows::video_devices::MediaFoundationVideoDevices;
     VideoDeviceFeeds::new(
@@ -62,3 +75,7 @@ fn system_feeds() -> VideoDeviceFeeds {
 #[cfg(all(test, windows))]
 #[path = "devices_tests.rs"]
 mod tests;
+
+#[cfg(all(test, windows))]
+#[path = "one_camera_tests.rs"]
+mod one_camera_tests;
