@@ -36,6 +36,14 @@ use crate::services::delay_timeline::feed::{CursorFeed, FedLane, FeedError, Feed
 use crate::services::delay_timeline::{TimelineLayout, TrackTiming};
 use crate::services::packet_store::{Cursor, Epoch, PacketStore};
 
+/// How long content may be due and not stored before its lane is
+/// suspended: the store stopped receiving (the pipeline ended, the
+/// writer died or the disk refuses writes). As
+/// [`ControllerSettings::stall`] by default.
+///
+/// [`ControllerSettings::stall`]: crate::services::delay_controller::ControllerSettings::stall
+pub const STALL: Duration = Duration::from_secs(2);
+
 /// The timing of `configs`, the tracks the store keeps for `epoch`: the
 /// video first, counted in `video_hz` (the time base of its stored
 /// packets, as a stored keyframe carries it), then the stream's audio
@@ -261,6 +269,9 @@ impl<L: FedLane> DelayPumps<L> {
                         // The connection's sequence headers no longer
                         // describe what the store holds.
                         feed.lane().fault(Fault::ProfileChanged);
+                    } else if feed.overdue(now) >= STALL {
+                        warn!("the delay store stopped receiving: a delayed channel ran dry");
+                        feed.lane().fault(Fault::WorkerCrashed);
                     }
                 }
                 Err(FeedError::Store(error)) => {
@@ -342,7 +353,10 @@ impl<L: FedLane> DelayPumps<L> {
         }
         let degraded = self.feeds.iter().any(|feed| {
             let stats = feed.stats();
-            stats.gaps > 0 || stats.overruns > 0 || stats.corrupt > 0
+            stats.gaps > 0
+                || stats.overruns > 0
+                || stats.corrupt > 0
+                || feed.lane().suspended() == Some(Fault::WorkerCrashed)
         });
         if degraded {
             StorageHealth::Degraded

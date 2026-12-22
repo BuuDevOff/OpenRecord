@@ -496,3 +496,56 @@ fn every_one_of_many_channels_is_fed_at_the_same_delay() {
         assert_ne!(lane.received().len(), 0, "a channel got nothing");
     }
 }
+
+#[test]
+fn a_store_that_stops_receiving_plays_what_it_holds_then_says_nothing_is_sent() {
+    const SECOND: i64 = 1_000_000_000;
+    let mut program = Program::new(Format::DEFAULT, CAPACITY, StoreSettings::default());
+    let lane = Arc::new(FakeLane::default());
+    let clock = Clock::new();
+    let mut pumps = DelayPumps::new(
+        program.store.clone(),
+        planned(vec![Arc::clone(&lane)]),
+        &clock.dyn_clock(),
+    );
+    let mut now = 0;
+    for _ in 0..(i64::from(DELAY_SECONDS + 2) * Format::DEFAULT.gop) {
+        now = program.step();
+        lane.set_now(now);
+        pumps.step(clock.at(now));
+    }
+    // The writer stops for good; only the clock goes on.
+    let newest = program.video - 1;
+    let lag = pumps.feeds()[0].effective_delay().expect("spliced");
+    let dry = program.video_capture(newest) + i64::try_from(lag.as_nanos()).expect("lag");
+    let mut failed_at = None;
+    while now < dry + 4 * SECOND {
+        now += 20_000_000;
+        lane.set_now(now);
+        let readout = pumps.step(clock.at(now));
+        match readout.state.output {
+            OutputState::Delayed => {
+                assert_eq!(readout.state.storage, StorageHealth::Healthy);
+                assert!(failed_at.is_none(), "protected again without content");
+            }
+            OutputState::Failed => {
+                assert_eq!(readout.state.storage, StorageHealth::Degraded);
+                assert_eq!(readout.current, Duration::ZERO);
+                failed_at.get_or_insert(now);
+            }
+            other => panic!("unexpected output {other:?}"),
+        }
+    }
+    let failed_at = failed_at.expect("the readout never said that nothing is sent");
+    assert!(failed_at >= dry + SECOND, "said before the content ran out");
+    assert_eq!(
+        pumps.suspended().collect::<Vec<_>>(),
+        [Fault::WorkerCrashed]
+    );
+    // Everything stored was played first, none of it early.
+    assert!(lane
+        .received()
+        .iter()
+        .any(|packet| packet.content == (0, newest)));
+    assert_never_early(&program, &lane);
+}

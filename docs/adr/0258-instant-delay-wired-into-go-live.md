@@ -84,8 +84,10 @@ requested while a delay is set and no stream runs; `Priming` with the
 time left to build once the stream started; `Delayed` and protected
 only once every destination's feed spliced at a keyframe the delay old;
 `Failed` when the stream's tracks cannot be timed or its encoder session
-ended (nothing is sent then). The storage health follows the feeds'
-gaps, overruns, damaged records and store failures.
+ended (nothing is sent then), or when a feed played everything stored
+and the next content is 2 s overdue: the store stopped receiving, and
+the lane is suspended until the stream stops. The storage health follows
+the feeds' gaps, overruns, damaged records and store failures.
 
 **Fixed while live.** A change of the delay, Return to live, or a delay
 asked while a stream runs without one is refused in words; emergency

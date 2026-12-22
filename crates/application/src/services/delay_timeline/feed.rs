@@ -193,6 +193,8 @@ pub struct CursorFeed<L> {
     seek_wanted: bool,
     /// The effective delay in ns, fixed at the last splice.
     lag: Option<i64>,
+    /// Capture time (ns) of the newest record read since the last splice.
+    read_ns: Option<i64>,
     /// The segment's keyframe while audio stored before it is read.
     pending: Option<Pending>,
     /// Audio mapped before the segment's keyframe was sent, with its
@@ -260,6 +262,7 @@ impl<L: FedLane> CursorFeed<L> {
             state: FeedState::NoKeyframe,
             seek_wanted: true,
             lag: None,
+            read_ns: None,
             pending: None,
             preroll: Vec::new(),
             held: None,
@@ -285,6 +288,22 @@ impl<L: FedLane> CursorFeed<L> {
         self.lag
             .and_then(|lag| u64::try_from(lag).ok())
             .map(std::time::Duration::from_nanos)
+    }
+
+    /// How long the content after the last record read has been due at
+    /// `now` without being stored: 0 while the feed reads ahead of what is
+    /// due, or waits for a seek. A store that receives holds content
+    /// within a frame of its capture, so a feed at least a second behind
+    /// is overdue only when the store stopped receiving.
+    pub fn overdue(&self, now: Timestamp) -> std::time::Duration {
+        if self.state != FeedState::Feeding {
+            return std::time::Duration::ZERO;
+        }
+        let (Some(lag), Some(read), Ok(now)) = (self.lag, self.read_ns, now.as_nanos()) else {
+            return std::time::Duration::ZERO;
+        };
+        let late = now.saturating_sub(lag).saturating_sub(read);
+        std::time::Duration::from_nanos(u64::try_from(late).unwrap_or(0))
     }
 
     /// What the feed is doing.
@@ -405,6 +424,7 @@ impl<L: FedLane> CursorFeed<L> {
         )?;
         self.timeline.splice(&packet)?;
         self.lag = Some(now.saturating_sub(key.capture.ticks));
+        self.read_ns = Some(key.capture.ticks);
         self.pending = Some(Pending { key });
         self.preroll.clear();
         self.held = None;
@@ -441,12 +461,16 @@ impl<L: FedLane> CursorFeed<L> {
                         self.state = FeedState::EpochEnded { next };
                         return Ok(());
                     }
-                    Read::Gap(_) => {
+                    Read::Gap(gap) => {
+                        self.read_ns = self.read_ns.max(Some(gap.capture.ticks));
                         self.stats.gaps += 1;
                         self.awaiting_key = true;
                         continue;
                     }
-                    Read::Packet(record) => record,
+                    Read::Packet(record) => {
+                        self.read_ns = self.read_ns.max(Some(record.capture.ticks));
+                        record
+                    }
                 },
             };
             // What is stored before the segment's keyframe is read with

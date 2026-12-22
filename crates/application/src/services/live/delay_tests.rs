@@ -479,3 +479,28 @@ fn each_destination_plays_its_own_delay_and_one_allowed_below_the_minimum_is_war
     assert_eq!(custom.below_minimum, None, "the custom server is exempt");
     assert_eq!(rig.live.stop(), Ok(()));
 }
+
+#[test]
+fn a_program_that_stops_sending_frames_is_told_without_waiting_for_one() {
+    let rig = rig(MemoryStorage::default());
+    rig.set_delay(1);
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    for _ in 0..5 {
+        rig.feed(15);
+    }
+    wait_until("the readout to say protected", || {
+        rig.delay.readout().state.output == OutputState::Delayed
+    });
+    // No frame any more: only the clock goes on, past everything stored.
+    // It goes on until the end, as the last frames may still be on their
+    // way to the store and are stamped when they reach it.
+    let at = std::cell::Cell::new(rig.launcher.capture.next_index());
+    wait_until("the readout to say nothing is sent", || {
+        at.set(at.get() + 3);
+        rig.clock.set(FrameRate::FPS_30.pts(at.get())).unwrap();
+        rig.delay.readout().state.output == OutputState::Failed
+    });
+    assert_eq!(rig.live.stop(), Ok(()));
+    assert!(!rig.delay.hook().status().active);
+}
