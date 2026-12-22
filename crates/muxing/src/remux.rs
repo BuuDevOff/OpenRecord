@@ -542,11 +542,18 @@ fn single_edit(elst: &[u8]) -> Result<i64> {
 }
 
 /// Read the runs of one `moof` starting at `moof_at`.
+/// `samples_left` is how many more samples the file may describe: one
+/// per byte of the file, as every sample a recording holds takes at
+/// least a byte. A track run whose count is past it is refused before
+/// any of its samples is read, so a lying count (a run without
+/// per-sample fields describes 2^32 - 1 samples in 20 bytes) cannot
+/// make the plan hold more samples than the file has bytes.
 fn read_fragment(
     payload: &[u8],
     moof_at: u64,
     tracks: &mut [Track],
     runs: &mut Vec<Run>,
+    samples_left: &mut u64,
 ) -> Result<()> {
     let mut previous_end = moof_at;
     for traf in children(payload)?
@@ -627,6 +634,7 @@ fn read_fragment(
                     size,
                     flags: sample_flags,
                 },
+                samples_left,
             )?;
             next = run.source + run.len;
             if run.count > 0 {
@@ -645,10 +653,17 @@ fn read_run(
     base: u64,
     follows: u64,
     defaults: Defaults,
+    samples_left: &mut u64,
 ) -> Result<Run> {
     let signed = trun.first() == Some(&1);
     let flags = u32_at(trun, 0)? & 0x00FF_FFFF;
     let count = u32_at(trun, 4)?;
+    *samples_left =
+        samples_left
+            .checked_sub(u64::from(count))
+            .ok_or(DefragmentError::Malformed(
+                "more samples than the file has bytes",
+            ))?;
     let mut at = 8;
     let source = if flags & 0x1 != 0 {
         let offset = i64::from(i32::from_be_bytes(u32_at(trun, at)?.to_be_bytes()));
@@ -716,6 +731,7 @@ pub fn plan_defragment<R: Read + Seek>(input: &mut R) -> Result<Defragmented> {
     let mut runs = Vec::new();
     let mut mdats: Vec<(u64, u64)> = Vec::new();
     let mut fragments = 0_u64;
+    let mut samples_left = file_len;
     let mut at = 0;
     while at < file_len {
         let top = read_top(input, at, file_len)?;
@@ -730,7 +746,7 @@ pub fn plan_defragment<R: Read + Seek>(input: &mut R) -> Result<Defragmented> {
                     .ok_or(DefragmentError::Malformed("a fragment before the moov"))?
                     .tracks;
                 let payload = read_payload(input, &top, MAX_FRAGMENT_BOX)?;
-                read_fragment(&payload, top.at, tracks, &mut runs)?;
+                read_fragment(&payload, top.at, tracks, &mut runs, &mut samples_left)?;
                 fragments += 1;
             }
             b"mdat" => mdats.push((top.at + top.header_len, top.at + top.size)),

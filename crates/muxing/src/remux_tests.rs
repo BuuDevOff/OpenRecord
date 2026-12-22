@@ -441,6 +441,27 @@ fn files_it_cannot_remux_are_refused() {
     assert!(plan_defragment(&mut Cursor::new(b"not an mp4 at all".to_vec())).is_err());
 }
 
+/// Found by `tests/fuzz_readers.rs`: a track run without per-sample
+/// fields describes any number of samples in 8 bytes. With its count
+/// set to 2^32 - 1 the planner pushed a sample for each, gigabytes for
+/// a file of a few kilobytes; it now refuses a run of more samples than
+/// the file has bytes before reading any.
+#[test]
+fn a_track_run_of_more_samples_than_the_file_has_bytes_is_refused() {
+    let mut file = av1_file();
+    let trun = file
+        .windows(4)
+        .position(|window| window == b"trun")
+        .unwrap();
+    // Version 0, no flags: no data offset and no per-sample field.
+    file[trun + 4..trun + 8].fill(0);
+    file[trun + 8..trun + 12].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert_eq!(
+        plan_defragment(&mut Cursor::new(&file)).unwrap_err(),
+        DefragmentError::Malformed("more samples than the file has bytes")
+    );
+}
+
 #[test]
 fn a_fragment_that_leaves_time_out_is_a_gap() {
     let mut file = av1_file();
