@@ -1610,6 +1610,78 @@ fn a_transport_with_one_audio_track_publishes_only_the_destination_mix() {
     );
 }
 
+/// The mock, carrying two audio tracks to destination 1 only, as RTMP
+/// does for a platform that takes a second track (ADR-0181).
+#[derive(Debug, Default)]
+struct SecondTrackForOne {
+    mock: Arc<Mock>,
+}
+
+impl PublishTransport for SecondTrackForOne {
+    fn capabilities(&self, protocol: Protocol) -> Option<TransportCaps> {
+        self.mock.capabilities(protocol)
+    }
+
+    fn target_capabilities(&self, target: &PublishTarget) -> Option<TransportCaps> {
+        let caps = self.capabilities(target.protocol)?;
+        Some(if target.destination.get() == 1 {
+            TransportCaps {
+                max_audio_tracks: 2,
+                ..caps
+            }
+        } else {
+            caps
+        })
+    }
+
+    fn connect(
+        &self,
+        target: &PublishTarget,
+        layout: &StreamLayout,
+        abort: &AbortSignal,
+    ) -> Result<Box<dyn PublishConnection>, PublishError> {
+        self.mock.connect(target, layout, abort)
+    }
+}
+
+#[test]
+fn each_destination_is_planned_with_what_the_transport_carries_to_it() {
+    let transport = Arc::new(SecondTrackForOne::default());
+    let service = StreamingService::new(
+        Arc::clone(&transport) as Arc<dyn PublishTransport>,
+        config(),
+    )
+    .with_jitter(Arc::new(FixedJitter(0)));
+    let updates = service.subscribe();
+    let session = service
+        .start_routed(
+            vec![rtmp(1), rtmp(2)],
+            three_tracks(),
+            &per_destination(),
+            ACCEPT_ALL,
+        )
+        .unwrap();
+    all_until(&updates, &[1, 2], is_live);
+    push_every_track(&session);
+    let report = session.stop();
+    // Destination 1 is carried its mix and the VOD track, destination 2
+    // over the same protocol its mix alone.
+    assert_eq!(
+        transport.mock.sent(1),
+        [
+            (1, Track::Video, 0, true),
+            (1, Track::Audio(0), 1, true),
+            (1, Track::Audio(1), 2, true),
+        ]
+    );
+    assert_eq!(
+        transport.mock.sent(2),
+        [(1, Track::Video, 0, true), (1, Track::Audio(0), 0, true)]
+    );
+    assert_eq!(status_of(&report, 1).counters.audio_packets_sent, 2);
+    assert_eq!(status_of(&report, 2).counters.audio_packets_sent, 1);
+}
+
 #[test]
 fn a_selection_of_a_missing_track_is_refused_before_anything_runs() {
     let mock = Arc::new(Mock::default());

@@ -358,7 +358,7 @@ fn plan_target(
 ) -> Result<(PublishTarget, usize), StreamFailure> {
     let target = resolved.map_err(|_| StreamFailure::NotConfigured)?;
     let caps = transport
-        .capabilities(target.protocol)
+        .target_capabilities(&target)
         .ok_or(StreamFailure::UnsupportedProtocol)?;
     caps.check(layout)?;
     gate(&target, layout)?;

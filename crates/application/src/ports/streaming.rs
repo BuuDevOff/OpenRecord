@@ -566,6 +566,15 @@ pub trait PublishTransport: Send + Sync + fmt::Debug {
     /// does not implement the protocol.
     fn capabilities(&self, protocol: Protocol) -> Option<TransportCaps>;
 
+    /// What the transport can carry to `target`. By default what it
+    /// carries over the target's protocol; a transport whose reach
+    /// depends on the platform behind the target narrows or widens it
+    /// here, as RTMP does for the audio tracks a platform takes
+    /// (ADR-0181). The streaming service plans each destination with this.
+    fn target_capabilities(&self, target: &PublishTarget) -> Option<TransportCaps> {
+        self.capabilities(target.protocol)
+    }
+
     /// Connect to `target` and complete the protocol's setup, so the
     /// returned connection is ready for media. Blocks the calling thread;
     /// returns early with an error once `abort` is aborted.
