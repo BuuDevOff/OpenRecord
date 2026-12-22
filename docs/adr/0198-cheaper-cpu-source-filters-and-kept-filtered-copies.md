@@ -65,10 +65,13 @@ Constraints:
    transition filters its two scenes in two calls per frame
    (ADR-0195), and both stay kept.
 4. **A new source reuses a free buffer.** When a chain meets a source it
-   has not kept, it takes the oldest copy of the same chain not used in
-   this call and writes into its buffer if that buffer has the right
-   size and nothing else (a renderer still drawing it) holds it;
-   otherwise it allocates.
+   has not kept, it takes the oldest copy of the same chain that was not
+   used in this call, whose source is not among this call's sources (a
+   still image another layer or the other scene of a transition still
+   shows) and whose pixels nothing else (a renderer still drawing them)
+   holds, and writes into its buffer if the size fits; otherwise it
+   allocates. The Direct3D 11 preview renderer holds the frames it
+   uploaded, so their buffers are not reused while it keeps them.
 5. **No parallelism.** Row-parallel filtering would need a library the
    workspace does not have; it is left out.
 
@@ -104,8 +107,14 @@ Constraints:
   around every code boundary; the kept copy returned for the same
   buffers with the new timestamp, a new copy for another buffer, chain
   or mask buffer, copies dropped after two unused calls while two
-  alternating scenes stay kept, a freed buffer reused, and the same
-  errors as without the cache.
+  alternating scenes stay kept, a freed buffer reused, a still source
+  kept beside a live one on the same chain and in both scenes of a
+  transition, and the same errors as without the cache.
+- `cargo test -p openrecord-compositor --test kept_filter_copies`: a
+  live source on a new buffer every frame (keyed and corrected) and a
+  still one masked by a still image, drawn by the CPU preview renderer
+  and by the Direct3D 11 one on WARP with the kept copies and with
+  copies filtered afresh: the same bytes on all eight frames.
 - Unchanged and passing: the `d3d11_filters`, `d3d11_scene_filters`,
   `preview_effects`, `d3d11_preview_effects`, `scene_effects_pipeline`
   and `cpu_stinger` targets (Direct3D 11 on WARP only).
@@ -113,4 +122,6 @@ Constraints:
   --ignored --nocapture` checks every row's bytes against the first
   implementation at 720p, 1080p and 1440p before timing them.
 - Not verified: the preview's own frame time with live captures, the
-  memory held, any other CPU, anything on screen.
+  memory held, any other CPU, anything on screen. Only tests build a
+  `CpuSceneFilterer`; nothing here shows the app handing one to the
+  preview.

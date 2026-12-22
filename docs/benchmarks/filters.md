@@ -43,7 +43,7 @@ the median of 15 runs after one to warm up, in milliseconds per frame.
 
 - AMD Ryzen 7 7800X3D, release build, one thread (the workspace has no
   data-parallel library and none was added).
-- **The machine was not idle.** Other agents' builds and tests shared it;
+- **The machine was not idle.** Other builds and tests shared it;
   Windows reported a CPU load between 40 % and 76 % around the runs.
   Read the times as upper figures for this machine; compare the two
   columns of one run rather than runs with each other.
@@ -53,8 +53,9 @@ the median of 15 runs after one to warm up, in milliseconds per frame.
 Run 1, built from `bc2e38ab` with only the benchmark added, before any
 change to the filters: "Now" was the code the preview ran, the same
 loop as the reference. The reference is up to a fifth slower (the chroma
-key most): it calls the per-pixel functions from another crate, where
-they are not inlined. So the fair before figure is this run's "Now"
+key most), likely because it calls the per-pixel functions from another
+crate, where they may not be inlined; that cause was not checked. So
+the fair before figure is this run's "Now"
 column, and the summary under "After" compares it with run 2's "Now";
 the speed-ups printed beside run 2 flatter the chroma key a little.
 
@@ -107,7 +108,9 @@ row was added after run 1.
 | Same scene, same frames again | 1440p | 215.69 / 243.75 | 0.0006 / 0.0007 | no filtering |
 | Same scene, a new frame each time | 1440p | 198.60 / 214.21 | 48.8884 / 51.9458 | 4.1x |
 
-Median before (run 1, "Now") against median after (run 2, "Now"):
+Median before (run 1, "Now") against median after (run 2, "Now").
+The two runs met different loads, so this table carries that
+difference as well as the change:
 
 | Filter | 720p | 1080p | 1440p |
 |---|---|---|---|
@@ -137,7 +140,7 @@ See ADR-0198 for the decision. In short:
 - `CpuSceneFilterer` keeps, for each chain, the buffers it read and the
   copy it made: the same chain on the same buffers returns that copy,
   and a chain on a new source writes into the buffer of its oldest copy
-  nobody holds any more.
+  whose source is gone and which nobody holds any more.
 
 ## Same results
 
@@ -150,12 +153,17 @@ rules, `quantize` against `floor` over a spread of every `f32` bit
 pattern and around every code boundary, and the kept copies), and the
 `d3d11_filters`, `d3d11_scene_filters`, `preview_effects`,
 `d3d11_preview_effects`, `scene_effects_pipeline` and `cpu_stinger`
-targets (the Direct3D 11 ones on WARP).
+targets (the Direct3D 11 ones on WARP). `kept_filter_copies` draws a
+changing live source and a masked still one through the CPU and the
+WARP preview renderers with kept and with fresh copies, and finds the
+same frames.
 
 ## Not measured
 
 - The preview itself: these are the filters alone, not a preview tick
-  with captures, layout and drawing.
+  with captures, layout and drawing. Nothing here shows the app giving
+  the preview a `CpuSceneFilterer` (`with_filters`); only tests build
+  one, so the gain in the running app is not verified.
 - How often a live capture hands the preview the same buffer twice: the
   third row of each size is the worst case, where it never does.
 - Memory: a kept copy and the source it came from live until two calls
