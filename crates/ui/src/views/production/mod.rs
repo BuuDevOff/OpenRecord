@@ -26,6 +26,7 @@ mod demo;
 mod drawers;
 pub(super) mod hotkeys;
 mod indicators;
+mod inspector;
 #[cfg(test)]
 mod keyboard_flow_tests;
 mod layout;
@@ -73,6 +74,7 @@ use self::capture::CaptureState;
 use self::channels::ChannelList;
 use self::controls::{CameraAction, Hint};
 use self::indicators::{IndicatorState, Sampling};
+use self::inspector::SourceInspector;
 use self::library::LibraryView;
 use self::light::PointerLight;
 use self::live::LiveState;
@@ -165,6 +167,8 @@ pub struct ProductionView {
     mixer: Entity<MixerPanel>,
     /// The mixer dock's tab and its patchbay (ADR-0151).
     mixer_dock: mixer::DockTabs,
+    /// The blend mode and filters of the selected item (ADR-0144).
+    inspector: Entity<SourceInspector>,
     /// The layout of the tab: splits, folded panels, the mixer's dock,
     /// preview only and saved layouts (ADR-0041).
     workspace: Workspace,
@@ -244,6 +248,7 @@ impl ProductionView {
         let scenes = cx.new(ScenesRail::new);
         let stage = cx.new(|cx| PreviewStage::new(scenes.clone(), cx));
         let mixer = cx.new(MixerPanel::new);
+        let inspector = cx.new(SourceInspector::new);
         let studio = cx.new(StudioBar::new);
         let library = cx.new(LibraryView::new);
         let stage_host = cx.new(|_| StageHost::new(stage.clone(), studio.clone()));
@@ -268,6 +273,7 @@ impl ProductionView {
             studio,
             mixer,
             mixer_dock: mixer::DockTabs::default(),
+            inspector,
             workspace,
             channels: ChannelList::default(),
             channel_focus: HashMap::new(),
@@ -756,6 +762,14 @@ impl Render for ProductionView {
                 view.toggle_drawer(Drawer::Library, cx);
             }))
             .on_action(cx.listener(|view, _: &ToggleMixer, _, cx| view.toggle_mixer(cx)))
+            // Alt+Enter (Cmd+I on macOS) inspects the selected item.
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if inspector::is_inspect_key(&event.keystroke)
+                    && inspector::inspect_selection(&view.inspector, &view.scenes, window, cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(|view, _: &TogglePreviewOnly, _, cx| {
                 view.toggle_preview_only(cx);
             }))
@@ -807,6 +821,7 @@ impl Render for ProductionView {
                 cx,
             ))
             .children(lit.then(|| light::tracker(cx.weak_entity())))
+            .children(inspector::overlay(&self.inspector, cx))
             .child(Exposed::probe(&self.exposed))
     }
 }

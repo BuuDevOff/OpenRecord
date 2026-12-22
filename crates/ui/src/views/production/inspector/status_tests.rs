@@ -226,6 +226,6 @@ fn reconnect_shows_for_a_lost_source_and_asks_for_it_again() {
     assert_eq!(seen.take(), [rig.source]);
     // Closing the inspector forgets the status.
     rig.inspector
-        .update(&mut rig.cx, |inspector, cx| inspector.close(cx));
+        .update(&mut rig.cx, super::SourceInspector::close);
     assert_eq!(rig.line(), None);
 }

@@ -725,7 +725,7 @@ mod tests {
         assert_eq!(mask.file_name.as_deref(), Some("oval.png"));
         assert_eq!(mask.channel, MaskChannel::Luma);
         assert!(mask.invert);
-        assert!(rows[2].knobs.is_empty());
+        assert_eq!(rows[2].knobs.len(), 0);
     }
 
     #[test]

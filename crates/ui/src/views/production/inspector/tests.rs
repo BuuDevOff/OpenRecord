@@ -122,7 +122,7 @@ fn open() -> Rig {
     let host = window
         .root(&mut app)
         .expect("the window's root is the host");
-    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    let cx = VisualTestContext::from_window(window.into(), &app);
     let inspector = host.read_with(&cx, |host, _| host.inspector.clone());
     cx.run_until_parked();
     let mut rig = Rig {
@@ -508,7 +508,7 @@ fn every_control_is_reached_with_tab_and_works_from_the_keyboard() {
     press(&mut rig, "tab");
     assert_eq!(focused(&mut rig), Some(Stop::Remove(0)));
     press(&mut rig, "enter");
-    assert!(item(&rig).filters.is_empty());
+    assert_eq!(item(&rig).filters.len(), 0);
     assert_eq!(
         focused(&mut rig),
         Some(Stop::Add(FilterKind::ColorCorrection))
