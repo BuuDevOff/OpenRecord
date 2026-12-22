@@ -591,10 +591,10 @@ impl Runner {
             let pts = self.clock.now();
             let (showing, collection) = match (&self.program, track.as_mut()) {
                 (Some(program), Some(track)) => program.on_air(track, pts, self.composer.mixes()),
-                _ => (
-                    Shot::of(self.scenes.active()),
-                    CollectionOnAir::live(&self.scenes),
-                ),
+                _ => {
+                    let (active, collection) = CollectionOnAir::live(&self.scenes);
+                    (Shot::of(active), collection)
+                }
             };
             inputs.follow_collection(collection.opened);
             let shown = (&showing, &*collection.scenes);

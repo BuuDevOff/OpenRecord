@@ -423,3 +423,28 @@ fn the_follower_of_the_mobile_canvas_follows_the_mobile_program_and_its_stinger(
     rig.studio.enter();
     assert!(mobile.scenes().is_some());
 }
+
+/// Removing the scene on air puts the active scene in its place in the
+/// same frame: nothing else has to repair the studio first.
+#[test]
+fn removing_the_scene_on_air_never_leaves_a_frame_without_a_scene() {
+    let rig = rig(Transition::CUT);
+    rig.studio
+        .pick_scene(CanvasTarget::Both, rig.second)
+        .unwrap();
+    let mut opened = open(&rig);
+    composed_with(&rig, 3);
+    rig.composed.lock().unwrap().clear();
+    rig.scenes.remove_scene(rig.second).unwrap();
+    composed_with(&rig, 1);
+    let empty = rig
+        .composed
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(scene, _)| scene.layers.is_empty())
+        .count();
+    assert_eq!(empty, 0, "frames without a scene");
+    assert_eq!(rig.studio.program(StudioCanvas::Pc), Some(rig.first));
+    opened.session.stop().unwrap();
+}

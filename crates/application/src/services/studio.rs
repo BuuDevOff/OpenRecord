@@ -104,14 +104,11 @@ pub(crate) struct CollectionOnAir {
 }
 
 impl CollectionOnAir {
-    /// The live collection of `scenes`, for a frame of its active scene.
-    pub(crate) fn live(scenes: &SceneService) -> Self {
-        // Before the snapshot: see `SceneService::opened`.
-        let opened = scenes.opened();
-        Self {
-            scenes: scenes.snapshot(),
-            opened,
-        }
+    /// The active scene of `scenes` and its live collection, for a frame
+    /// of that scene.
+    pub(crate) fn live(scenes: &SceneService) -> (Option<SceneId>, Self) {
+        let (active, scenes, opened) = scenes.on_air();
+        (active, Self { scenes, opened })
     }
 }
 
@@ -246,12 +243,14 @@ impl StudioService {
     /// the studio is brought to the open collection first, and both are
     /// read again when a switch came in between: a scene of the former
     /// collection is never drawn as the one of the new collection that has
-    /// its number.
+    /// its number. So it is when the scene on air was just removed, which
+    /// would leave the outputs without a scene until the repair.
     pub(crate) fn on_air<T>(
         &self,
         canvas: StudioCanvas,
         mut read: impl FnMut() -> T,
     ) -> (T, CollectionOnAir) {
+        let mut repaired = false;
         loop {
             let opened = self.scenes.opened();
             if self.opened() != opened {
@@ -261,6 +260,12 @@ impl StudioService {
             let scenes = self
                 .program_scenes(canvas)
                 .unwrap_or_else(|| self.scenes.snapshot());
+            let removed = |scene| scenes.scene(scene).is_none();
+            if !repaired && self.program(canvas).is_some_and(removed) {
+                self.reconcile();
+                repaired = true;
+                continue;
+            }
             if self.opened() == opened && self.scenes.opened() == opened {
                 return (value, CollectionOnAir { scenes, opened });
             }

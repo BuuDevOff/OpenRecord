@@ -214,6 +214,14 @@ impl SceneService {
         self.state().active
     }
 
+    /// The active scene, the collection it is one of and
+    /// [`opened`](Self::opened), read as one: the scene of one collection
+    /// is never looked up in another.
+    pub(crate) fn on_air(&self) -> (Option<SceneId>, Arc<SceneCollection>, u64) {
+        let state = self.state();
+        (state.active, Arc::clone(&state.collection), state.opened)
+    }
+
     /// A number that grows with every change of the collection or the
     /// active scene. Lock-free, so a compositor can poll it to keep a
     /// cached render list.

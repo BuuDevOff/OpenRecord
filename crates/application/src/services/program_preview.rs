@@ -592,13 +592,14 @@ impl Inner {
                 .map_or(0, |program| program.studio.revision());
             let (shot, collection) = match (&self.program, &mut track) {
                 (Some(program), Some(track)) => program.on_air(track, self.transitions.is_some()),
-                _ => (
-                    Shot {
-                        scene: self.scenes.active(),
+                _ => {
+                    let (scene, collection) = CollectionOnAir::live(&self.scenes);
+                    let shot = Shot {
+                        scene,
                         ..Shot::default()
-                    },
-                    CollectionOnAir::live(&self.scenes),
-                ),
+                    };
+                    (shot, collection)
+                }
             };
             let wanted = Drawn {
                 revision,
