@@ -154,6 +154,10 @@ const NOT_COVERED: &[(&str, &str)] = &[
         "still English: the scenes rail and the source settings",
     ),
     (
+        "views/production/scenes/media_settings.rs",
+        "still English: the scenes rail and the source settings",
+    ),
+    (
         "views/production/scenes/menus.rs",
         "still English: the scenes rail and the source settings",
     ),
