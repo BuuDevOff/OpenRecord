@@ -373,3 +373,128 @@ fn the_menu_keys_open_the_menu_of_the_selected_item_or_of_the_canvas() {
     frames(&mut opened.cx, 2);
     assert!(opened.safe_areas());
 }
+
+// ---------------------------------------------------------------------
+// Turning by the knob and snapping to the safe areas, with the pointer
+// ---------------------------------------------------------------------
+
+impl Opened {
+    /// Screen pixels per canvas pixel, as the overlay last drew the PC
+    /// canvas.
+    fn scale(&mut self) -> f64 {
+        let origin = self.on_screen(0.0, 0.0);
+        let far = self.on_screen(1000.0, 0.0);
+        f64::from((far.x - origin.x).as_f32()) / 1000.0
+    }
+
+    fn press_at(&mut self, x: f64, y: f64) {
+        let at = self.on_screen(x, y);
+        self.cx
+            .simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        frames(&mut self.cx, 1);
+    }
+
+    fn drag_to(&mut self, x: f64, y: f64, modifiers: gpui::Modifiers) {
+        let at = self.on_screen(x, y);
+        self.cx
+            .simulate_mouse_move(at, Some(gpui::MouseButton::Left), modifiers);
+        frames(&mut self.cx, 2);
+    }
+
+    fn release_at(&mut self, x: f64, y: f64) {
+        let at = self.on_screen(x, y);
+        self.cx
+            .simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        frames(&mut self.cx, 2);
+    }
+
+    /// The centre of `item`'s box on the canvas, from its transform: a
+    /// colour's box is its size, turned about its top-left position.
+    fn centre(&self, item: SceneItemId, half: (f64, f64)) -> (f64, f64) {
+        let transform = self.transform(item);
+        let (sin, cos) = f64::from(transform.rotation_deg).to_radians().sin_cos();
+        (
+            f64::from(transform.position.x) + cos * half.0 - sin * half.1,
+            f64::from(transform.position.y) + sin * half.0 + cos * half.1,
+        )
+    }
+}
+
+/// Where the knob of FIRST is, unturned: above the middle of its top
+/// edge, and the point a quarter turn clockwise from it about the
+/// centre, (300, 200).
+fn knob_and_quarter(opened: &mut Opened) -> ((f64, f64), (f64, f64)) {
+    let offset = super::super::arrange::KNOB_OFFSET / opened.scale();
+    let knob = (300.0, 100.0 - offset);
+    let quarter = (300.0 + 100.0 + offset, 200.0);
+    (knob, quarter)
+}
+
+#[test]
+fn dragging_the_knob_turns_the_item_about_its_centre_as_one_entry() {
+    let mut opened = open();
+    opened.select(&[FIRST]);
+    let ((kx, ky), (qx, qy)) = knob_and_quarter(&mut opened);
+    opened.press_at(kx, ky);
+    opened.drag_to(
+        f64::midpoint(kx, qx) + 30.0,
+        f64::midpoint(ky, qy) - 30.0,
+        gpui::Modifiers::none(),
+    );
+    opened.drag_to(qx, qy, gpui::Modifiers::none());
+    opened.release_at(qx, qy);
+    let turned = opened.transform(FIRST).rotation_deg;
+    // The pointer lands on whole screen pixels.
+    assert!((turned - 90.0).abs() < 2.0, "turned {turned}");
+    let (cx, cy) = opened.centre(FIRST, (200.0, 100.0));
+    assert!((cx - 300.0).abs() < 0.01 && (cy - 200.0).abs() < 0.01);
+    assert_eq!(opened.service.undo_depth(), 1);
+    tap(&mut opened.cx, UNDO_KEYS[0]);
+    assert_eq!(opened.transform(FIRST).rotation_deg, 0.0);
+    assert_eq!(opened.position(FIRST), (100.0, 100.0));
+}
+
+#[test]
+fn shift_turns_by_steps_and_escape_undoes_the_turn() {
+    let mut opened = open();
+    opened.select(&[FIRST]);
+    let ((kx, ky), (qx, qy)) = knob_and_quarter(&mut opened);
+    opened.press_at(kx, ky);
+    opened.drag_to(qx, qy + 5.0, gpui::Modifiers::shift());
+    assert_eq!(opened.transform(FIRST).rotation_deg, 90.0);
+    let (cx, cy) = opened.centre(FIRST, (200.0, 100.0));
+    assert!((cx - 300.0).abs() < 0.01 && (cy - 200.0).abs() < 0.01);
+    tap(&mut opened.cx, "escape");
+    frames(&mut opened.cx, 2);
+    assert_eq!(opened.transform(FIRST).rotation_deg, 0.0);
+    assert_eq!(opened.position(FIRST), (100.0, 100.0));
+    assert_eq!(opened.service.undo_depth(), 0);
+    opened.release_at(qx, qy);
+    assert_eq!(opened.service.undo_depth(), 0);
+}
+
+#[test]
+fn a_drag_snaps_to_title_safe_only_while_the_safe_areas_are_shown() {
+    let mut opened = open();
+    opened.select(&[FIRST]);
+    // FIRST's left edge from 100 to 98.5, by its middle: no line within
+    // reach, so it lands where it is dragged.
+    opened.press_at(300.0, 200.0);
+    opened.drag_to(298.5, 200.0, gpui::Modifiers::none());
+    opened.release_at(298.5, 200.0);
+    let unsnapped = opened.position(FIRST).0;
+    assert!(unsnapped < 100.0 && unsnapped > 96.0, "{unsnapped}");
+    tap(&mut opened.cx, UNDO_KEYS[0]);
+
+    // Shown, title safe's left edge, at 96, is within reach.
+    opened.right_click(800.0, 1000.0);
+    tap(&mut opened.cx, "down");
+    tap(&mut opened.cx, "enter");
+    frames(&mut opened.cx, 2);
+    assert!(opened.safe_areas());
+    opened.select(&[FIRST]);
+    opened.press_at(300.0, 200.0);
+    opened.drag_to(298.5, 200.0, gpui::Modifiers::none());
+    opened.release_at(298.5, 200.0);
+    assert_eq!(opened.position(FIRST), (96.0, 100.0));
+}
