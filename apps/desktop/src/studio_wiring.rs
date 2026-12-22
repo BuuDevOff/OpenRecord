@@ -4,13 +4,17 @@
 //!
 //! - [`scene_on_air`]: a recording's `{scene}` names the PC canvas's
 //!   Program, which Record and Go Live compose, in studio mode or not.
-//! - [`with_kept_studio`]: studio mode, each canvas's Program, Preview and
-//!   transition are put back at startup from [`STUDIO_STATE_FILE`] in the
-//!   per-user config directory, and written there after every change, on
-//!   a thread of their own. Only while the scenes themselves are kept on
-//!   disk: a session whose scenes live in memory neither reads nor
-//!   writes the file. Startup only reads that small file: no device, no
-//!   capture and no GPU is opened for it.
+//! - [`with_mobile_program`]: the Mobile canvas's Program drawn beside the
+//!   PC one (ADR-0291).
+//! - [`with_kept_studio`]: studio mode, each canvas's Program, Preview,
+//!   transition, stinger and preview switch are put back at startup from
+//!   [`STUDIO_STATE_FILE`] in the per-user config directory, and written
+//!   there after every change, on a thread of their own. A stinger's
+//!   images are read then, on another thread, only when one was chosen.
+//!   Only while the scenes themselves are kept on disk: a session whose
+//!   scenes live in memory neither reads nor writes the file. Startup
+//!   waits for that small file alone: no device, no capture and no GPU is
+//!   opened for it.
 //!
 //! Logs carry counts, never a scene's name, the collection's key or a
 //! path.
@@ -19,14 +23,59 @@ use std::path::Path;
 use std::sync::Arc;
 
 use openrecord_application::ports::recorder::SceneOnAir;
+use openrecord_application::services::program_preview::PreviewPorts;
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::studio::saved::{
-    OpenCollection, StudioSaver, StudioStateStore,
+    OpenCollection, SavedStudio, StudioSaver, StudioStateStore,
 };
+use openrecord_application::services::studio::stingers::StudioStingers;
 use openrecord_application::services::studio::StudioService;
+use openrecord_compositor::CpuPreviewRenderer;
+use openrecord_domain::canvas::Size;
+use openrecord_domain::studio::StudioCanvas;
+use openrecord_media_core::MediaClock;
 use openrecord_storage::{JsonStudioStateStore, STUDIO_STATE_FILE};
 use openrecord_ui::{ScenePersistence, UiServices};
 use tracing::{info, warn};
+
+use crate::preview_media::PreviewMedia;
+
+/// `services` with the Mobile canvas's Program of the shared studio drawn
+/// through `ports` for a view of its own beside the PC one (ADR-0291), its
+/// fades and wipes mixed on the CPU (ADR-0195), timed on `clock`, and the
+/// stinger read for the Mobile canvas played over its Program changes. It
+/// has a thread only while its view shows it, and reads its captures
+/// through the ports it is given, so a source the other views show is
+/// captured once. As `services` were without a shared studio.
+pub(crate) fn with_mobile_program(
+    mut services: UiServices,
+    ports: PreviewPorts,
+    clock: Arc<dyn MediaClock>,
+    media: &PreviewMedia,
+) -> UiServices {
+    let scenes = Arc::clone(&services.scenes.service);
+    let Some(studio) = services.studio.shared(&scenes).cloned() else {
+        return services;
+    };
+    let program = Arc::new(
+        // The standard Mobile canvas, as the PC view has the standard PC one.
+        crate::program_preview(scenes, ports, media)
+            .with_canvas(Size::new(1080, 1920))
+            .with_program(studio, StudioCanvas::Mobile, clock)
+            .with_transitions(Arc::new(CpuPreviewRenderer::new())),
+    );
+    if let Some(stingers) = &services.studio.stingers {
+        let view = Arc::clone(&program);
+        // Called under the stingers' lock: it only hands the stinger over.
+        stingers.connect(Arc::new(move |canvas, stinger| {
+            if canvas == StudioCanvas::Mobile {
+                view.set_stinger(stinger);
+            }
+        }));
+    }
+    services.studio.mobile_program = Some(program);
+    services
+}
 
 /// What a recording's `{scene}` names (TASK.md 8.1f): the PC canvas's
 /// Program of the studio the studio row drives, which Record and Go Live
@@ -115,7 +164,15 @@ fn keep_studio_in(services: &UiServices, dir: &Path) -> Option<KeptStudio> {
             "studio mode put back"
         );
     }
-    let saver = Arc::new(StudioSaver::new(studio, store, open, loaded));
+    let stingers = services.studio.stingers.as_ref();
+    if let (Some(stingers), Some(saved)) = (stingers, &loaded) {
+        put_back_stingers(stingers, saved);
+    }
+    let saver = StudioSaver::new(studio, store, open, loaded);
+    let saver = Arc::new(match stingers {
+        Some(stingers) => saver.with_stingers(stingers),
+        None => saver,
+    });
     let running = Arc::clone(&saver);
     let spawned = std::thread::Builder::new()
         .name("openrecord-studio-save".to_owned())
@@ -125,6 +182,32 @@ fn keep_studio_in(services: &UiServices, dir: &Path) -> Option<KeptStudio> {
     }
     Some(KeptStudio { saver })
 }
+
+/// Take back the stingers of `saved`, and read their images on a thread of
+/// its own; no thread and no read when none was chosen.
+fn put_back_stingers(stingers: &Arc<StudioStingers>, saved: &SavedStudio) {
+    stingers.keep(&saved.stingers);
+    if !StudioCanvas::ALL
+        .iter()
+        .any(|canvas| saved.stingers.get(*canvas).is_some())
+    {
+        return;
+    }
+    let reading = Arc::clone(stingers);
+    let spawned = std::thread::Builder::new()
+        .name("openrecord-stingers".to_owned())
+        .spawn(move || {
+            let read = reading.read_kept();
+            info!(canvases = read, "stingers read");
+        });
+    if let Err(error) = spawned {
+        warn!(%error, "the stingers kept are not read; they are drawn as cuts");
+    }
+}
+
+#[cfg(test)]
+#[path = "studio_transitions_tests.rs"]
+mod transitions_tests;
 
 #[cfg(test)]
 #[path = "studio_wiring_tests.rs"]

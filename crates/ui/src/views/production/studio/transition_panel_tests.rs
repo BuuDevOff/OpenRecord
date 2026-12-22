@@ -1,0 +1,469 @@
+//! The transition settings, the Mobile Program view and the preview
+//! switches from the Production tab (TASK.md 5.7, 5.7b, ADR-0291), with
+//! the keyboard: what is chosen reaches the shared studio every output
+//! draws from, a stinger is read off the UI thread from the folder the
+//! dialog gave, and a preview turned off is stopped and never asked for a
+//! frame. Fake ports; the view runs in GPUI's test window (ADR-0040),
+//! nothing on screen.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use gpui::{px, size, Entity, FocusHandle, Focusable, TestAppContext, VisualTestContext, Window};
+use openrecord_application::ports::live::GoLive;
+use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
+use openrecord_application::ports::recorder::Recorder;
+use openrecord_application::services::studio::stingers::in_memory::InMemoryStingerLoader;
+use openrecord_application::services::studio::stingers::{StingerLoader, StudioStingers};
+use openrecord_application::services::studio::StudioService;
+use openrecord_domain::canvas::FrameRate;
+use openrecord_domain::studio::{
+    CanvasTarget, StudioCanvas, Transition, TransitionKind, WipeDirection,
+};
+
+use super::super::actions::STUDIO_MODE;
+use super::super::ProductionView;
+use super::program_view_tests::{frames, press, CountingPreview, Outputs};
+use super::transition_panel::{Number, TransitionPanel};
+use crate::locale::{self, Language, LanguageChoice};
+use crate::native::file_dialog::{FakeFileDialogs, OpenRequest, Picked};
+use crate::services::{StudioServices, UiServices};
+use crate::theme::{Appearance, ThemeSettings};
+
+const PC: StudioCanvas = StudioCanvas::Pc;
+const MOBILE: StudioCanvas = StudioCanvas::Mobile;
+/// The tab's room at the smallest window and at a 1920 x 1080 window
+/// (see `keyboard_flow_tests.rs`).
+const SIZES: [(f32, f32); 2] = [(926.0, 540.0), (1886.0, 1020.0)];
+/// More Tab presses than the tab has stops.
+const MOST_STOPS: usize = 100;
+
+struct Rig {
+    cx: VisualTestContext,
+    view: Entity<ProductionView>,
+    studio: Arc<StudioService>,
+    stage: Arc<CountingPreview>,
+    pc: Arc<CountingPreview>,
+    mobile: Arc<CountingPreview>,
+    outputs: Arc<Outputs>,
+    loader: Arc<InMemoryStingerLoader>,
+    dialogs: Rc<FakeFileDialogs>,
+}
+
+/// The Production view with a shared studio of one scene, both Program
+/// previews and its stingers, in a window `width` x `height`.
+fn open(width: f32, height: f32) -> Rig {
+    let [stage, pc, mobile] = [(); 3].map(|()| Arc::new(CountingPreview::default()));
+    let outputs = Arc::new(Outputs::default());
+    let loader = Arc::new(InMemoryStingerLoader::default());
+    let mut services = UiServices {
+        preview: Arc::clone(&stage) as Arc<dyn ProgramPreview>,
+        capture_targets: Arc::clone(&stage) as Arc<dyn CaptureTargets>,
+        recorder: Arc::clone(&outputs) as Arc<dyn Recorder>,
+        live: Arc::clone(&outputs) as Arc<dyn GoLive>,
+        ..UiServices::in_memory()
+    };
+    let scenes = Arc::clone(&services.scenes.service);
+    scenes.add_scene(Some("Live")).expect("a scene");
+    let studio = Arc::new(StudioService::new(scenes));
+    services.studio = StudioServices {
+        service: Some(Arc::clone(&studio)),
+        program: Arc::clone(&pc) as Arc<dyn ProgramPreview>,
+        mobile_program: Some(Arc::clone(&mobile) as Arc<dyn ProgramPreview>),
+        stingers: Some(Arc::new(StudioStingers::new(
+            Arc::clone(&studio),
+            Arc::clone(&loader) as Arc<dyn StingerLoader>,
+        ))),
+    };
+    let mut app = TestAppContext::single();
+    app.set_global(services);
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let dialogs = app.update(FakeFileDialogs::install);
+    let window = app.open_window(size(px(width), px(height)), |_, cx| ProductionView::new(cx));
+    let view = window
+        .root(&mut app)
+        .expect("the window's root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    // GPUI tells a focus leaving only in an active window.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    frames(&mut cx, 30);
+    Rig {
+        cx,
+        view,
+        studio,
+        stage,
+        pc,
+        mobile,
+        outputs,
+        loader,
+        dialogs,
+    }
+}
+
+impl Rig {
+    fn panel(&self) -> Entity<TransitionPanel> {
+        self.view
+            .read_with(&self.cx, |view, cx| view.studio.read(cx).settings.clone())
+    }
+
+    fn is_open(&self) -> bool {
+        self.panel().read_with(&self.cx, |panel, _| panel.is_open())
+    }
+
+    fn focused(&mut self) -> Option<FocusHandle> {
+        self.cx.update(|window, cx| window.focused(cx))
+    }
+
+    /// Press Tab until the stop `pick` gives has the focus.
+    fn tab_to(&mut self, pick: impl Fn(&TransitionPanel) -> FocusHandle, what: &str) {
+        let target = self.panel().read_with(&self.cx, |panel, _| pick(panel));
+        self.tab_to_handle(&target, what);
+    }
+
+    fn tab_to_handle(&mut self, target: &FocusHandle, what: &str) {
+        for _ in 0..MOST_STOPS {
+            if self.focused().as_ref() == Some(target) {
+                return;
+            }
+            press(&mut self.cx, "tab");
+        }
+        panic!("Tab never reached {what} in {MOST_STOPS} presses");
+    }
+
+    fn tab_to_number(&mut self, number: Number) {
+        let target = self
+            .panel()
+            .read_with(&self.cx, |panel, cx| panel.input(number).focus_handle(cx));
+        self.tab_to_handle(&target, "a number");
+    }
+
+    /// Replace the text of the focused field by `typed`.
+    fn type_over(&mut self, typed: &str) {
+        press(
+            &mut self.cx,
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+        );
+        self.cx.simulate_input(typed);
+        frames(&mut self.cx, 2);
+    }
+
+    fn number(&self, number: Number) -> String {
+        self.panel().read_with(&self.cx, |panel, cx| {
+            panel.input(number).read(cx).text().to_owned()
+        })
+    }
+
+    fn said(&self, language: Language) -> Option<(String, bool)> {
+        self.panel().read_with(&self.cx, |panel, _| {
+            panel
+                .said(language)
+                .map(|(said, problem)| (said.to_string(), problem))
+        })
+    }
+
+    fn transitions(&self) -> [Transition; 2] {
+        StudioCanvas::ALL.map(|canvas| self.studio.transition_for(canvas))
+    }
+
+    fn open_settings(&mut self) {
+        self.tab_to(|panel| panel.focus.opener.clone(), "the settings");
+        press(&mut self.cx, "enter");
+        assert!(self.is_open());
+        let kind = self
+            .panel()
+            .read_with(&self.cx, |panel, _| panel.focus.kind.clone());
+        assert_eq!(self.focused(), Some(kind), "the kinds take the focus");
+    }
+
+    fn assert_no_output(&self) {
+        assert_eq!(self.outputs.record_starts.load(Ordering::SeqCst), 0);
+        assert_eq!(self.outputs.live_starts.load(Ordering::SeqCst), 0);
+    }
+}
+
+/// Out of studio mode as well, since a scene picked there goes on air with
+/// the transition: the kind, the duration and the direction, for both
+/// canvases, then for Mobile alone, with the keyboard only.
+#[test]
+fn the_keyboard_chooses_the_kind_the_duration_and_the_direction_of_each_canvas() {
+    for (width, height) in SIZES {
+        let case = format!("{width}x{height}");
+        let mut rig = open(width, height);
+        assert!(rig.cx.debug_bounds("studio-settings").is_none(), "{case}");
+        rig.open_settings();
+        assert!(rig.cx.debug_bounds("studio-settings").is_some(), "{case}");
+        assert_eq!(rig.number(Number::Duration), "300", "{case}");
+
+        // Fade to Wipe: the same duration, toward the left.
+        press(&mut rig.cx, "right");
+        assert_eq!(
+            rig.transitions(),
+            [Transition::wipe(300).unwrap(); 2],
+            "{case}"
+        );
+        rig.tab_to(|panel| panel.focus.direction.clone(), "the direction");
+        press(&mut rig.cx, "end");
+        let down = |ms| Transition::wipe_toward(WipeDirection::Down, ms).unwrap();
+        assert_eq!(rig.transitions(), [down(300); 2], "{case}");
+
+        // Typed and taken with Enter; stepped with the arrows.
+        rig.tab_to_number(Number::Duration);
+        rig.type_over("900");
+        press(&mut rig.cx, "enter");
+        assert_eq!(rig.transitions(), [down(900); 2], "{case}");
+        press(&mut rig.cx, "up");
+        assert_eq!(rig.transitions(), [down(950); 2], "{case}");
+        press(&mut rig.cx, "shift-down");
+        assert_eq!(rig.transitions(), [down(450); 2], "{case}");
+        assert_eq!(rig.number(Number::Duration), "450", "{case}");
+
+        // A number it does not take changes nothing; Escape puts the old
+        // one back and leaves the panel open.
+        rig.type_over("5");
+        press(&mut rig.cx, "enter");
+        assert_eq!(rig.transitions(), [down(450); 2], "{case}");
+        assert_eq!(rig.number(Number::Duration), "5", "{case}");
+        press(&mut rig.cx, "escape");
+        assert_eq!(rig.number(Number::Duration), "450", "{case}");
+        assert!(rig.is_open(), "{case}");
+        // Leaving the field takes what was typed.
+        rig.type_over("700");
+        press(&mut rig.cx, "tab");
+        assert_eq!(rig.transitions(), [down(700); 2], "{case}");
+
+        // Mobile alone: a cut, then back with the duration it had.
+        rig.tab_to(|panel| panel.focus.target.clone(), "the canvases");
+        press(&mut rig.cx, "end");
+        rig.tab_to(|panel| panel.focus.kind.clone(), "the kinds");
+        press(&mut rig.cx, "home");
+        assert_eq!(rig.transitions(), [down(700), Transition::CUT], "{case}");
+        press(&mut rig.cx, "right");
+        assert_eq!(
+            rig.transitions(),
+            [down(700), Transition::fade(700).unwrap()],
+            "{case}"
+        );
+
+        // Escape closes the panel and gives its button the focus back.
+        press(&mut rig.cx, "escape");
+        assert!(!rig.is_open(), "{case}");
+        let opener = rig
+            .panel()
+            .read_with(&rig.cx, |panel, _| panel.focus.opener.clone());
+        assert_eq!(rig.focused(), Some(opener), "{case}");
+        rig.assert_no_output();
+    }
+}
+
+/// Stinger asks for a folder and changes nothing until its images are
+/// read; the rate and the cut point read it again.
+#[test]
+fn a_stinger_is_read_from_the_folder_chosen_then_played_at_the_rate_chosen() {
+    let mut rig = open(SIZES[1].0, SIZES[1].1);
+    rig.open_settings();
+    press(&mut rig.cx, "end");
+    assert_eq!(rig.transitions(), [Transition::DEFAULT; 2]);
+    let (said, problem) = rig.said(Language::English).expect("it asks for the folder");
+    assert!(
+        said.starts_with("Choose the folder of the stinger"),
+        "{said}"
+    );
+    assert!(!problem);
+
+    // Cancelled, then a folder without images: the fade stays.
+    rig.tab_to(|panel| panel.focus.folder.clone(), "the folder");
+    press(&mut rig.cx, "enter");
+    assert_eq!(rig.dialogs.opened(), [OpenRequest::folder("Choose")]);
+    assert_eq!(rig.transitions(), [Transition::DEFAULT; 2]);
+    rig.dialogs
+        .answer_open(Picked::Chosen(vec![PathBuf::from("stingers/empty")]));
+    press(&mut rig.cx, "enter");
+    assert_eq!(rig.transitions(), [Transition::DEFAULT; 2]);
+    let (said, problem) = rig.said(Language::English).expect("why");
+    assert_eq!(
+        said,
+        "The stinger was not used: The stinger folder holds no image."
+    );
+    assert!(problem);
+
+    // Ten images at 30 per second last 334 ms, cut halfway.
+    rig.dialogs
+        .answer_open(Picked::Chosen(vec![PathBuf::from("stingers/swoosh")]));
+    press(&mut rig.cx, "enter");
+    let stinger = |ms, cut| Transition::stinger(ms, cut).unwrap();
+    assert_eq!(rig.transitions(), [stinger(334, 167); 2]);
+    assert_eq!(rig.said(Language::English), None);
+    assert_eq!(rig.number(Number::CutPoint), "167");
+
+    // Twice as fast: the cut stays on its image. One read for both
+    // canvases.
+    let read = rig.loader.asked().len();
+    rig.tab_to(|panel| panel.focus.rate.clone(), "the rate");
+    press(&mut rig.cx, "end");
+    assert_eq!(rig.transitions(), [stinger(167, 83); 2]);
+    let asked = rig.loader.asked();
+    assert_eq!(
+        asked[read..],
+        [(
+            PathBuf::from("stingers/swoosh"),
+            FrameRate { num: 60, den: 1 }
+        )]
+    );
+
+    // The cut point on Mobile alone; past the end it is refused.
+    rig.tab_to(|panel| panel.focus.target.clone(), "the canvases");
+    press(&mut rig.cx, "end");
+    rig.tab_to_number(Number::CutPoint);
+    rig.type_over("20");
+    press(&mut rig.cx, "enter");
+    assert_eq!(rig.transitions(), [stinger(167, 83), stinger(167, 20)]);
+    rig.type_over("168");
+    press(&mut rig.cx, "enter");
+    assert_eq!(rig.transitions(), [stinger(167, 83), stinger(167, 20)]);
+    press(&mut rig.cx, "escape");
+
+    // Another kind, then Stinger again: nothing is read again.
+    let read = rig.loader.asked().len();
+    rig.tab_to(|panel| panel.focus.kind.clone(), "the kinds");
+    press(&mut rig.cx, "home");
+    assert_eq!(rig.transitions()[1], Transition::CUT);
+    press(&mut rig.cx, "end");
+    assert_eq!(rig.transitions(), [stinger(167, 83), stinger(167, 20)]);
+    assert_eq!(rig.loader.asked().len(), read);
+    rig.assert_no_output();
+}
+
+/// The Mobile Program stands right of the PC one, 9:16, only in studio
+/// mode; each canvas's switch stops its own previews, which are then
+/// neither started nor read, and starts them again.
+#[test]
+fn the_mobile_program_stands_beside_the_pc_one_and_a_switch_stops_a_preview() {
+    for (width, height) in SIZES {
+        let case = format!("{width}x{height}");
+        let mut rig = open(width, height);
+        assert!(rig.stage.running(), "{case}");
+        assert_eq!(rig.mobile.counts(), [0, 0], "{case}");
+        assert!(rig.cx.debug_bounds("program-well-mobile").is_none());
+        press(&mut rig.cx, STUDIO_MODE.keys);
+        let pc = rig.cx.debug_bounds("program-well").expect("the PC well");
+        let mobile = rig
+            .cx
+            .debug_bounds("program-well-mobile")
+            .expect("the Mobile well");
+        assert!(
+            mobile.origin.x >= pc.origin.x + pc.size.width,
+            "{case}: {mobile:?} beside {pc:?}"
+        );
+        let ratio = mobile.size.width / mobile.size.height;
+        assert!((ratio - 9.0 / 16.0).abs() < 0.05, "{case}: {ratio}");
+        assert_eq!(rig.pc.counts(), [1, 0], "{case}");
+        assert_eq!(rig.mobile.counts(), [1, 0], "{case}");
+
+        // Mobile off, with the keyboard: its preview stops, the others go
+        // on.
+        let switch = rig.view.read_with(&rig.cx, |view, cx| {
+            let programs = &view.studio.read(cx).programs;
+            programs[1].read(cx).switch.clone()
+        });
+        rig.tab_to_handle(&switch, "the Mobile preview's switch");
+        press(&mut rig.cx, "space");
+        assert!(!rig.studio.is_preview_on(MOBILE), "{case}");
+        assert_eq!(rig.mobile.counts(), [1, 1], "{case}: stopped");
+        let read = rig.mobile.reads();
+        frames(&mut rig.cx, 60);
+        assert_eq!(rig.mobile.counts(), [1, 1], "{case}: stays stopped");
+        assert_eq!(rig.mobile.reads(), read, "{case}: never asked for a frame");
+        assert!(rig.pc.running() && rig.stage.running(), "{case}");
+        assert!(rig.cx.debug_bounds("program-well-mobile").is_some());
+
+        // PC off: the stage's preview and the PC Program's.
+        let click = rig
+            .cx
+            .debug_bounds("preview-switch-pc")
+            .expect("the PC switch")
+            .center();
+        rig.cx.simulate_click(click, gpui::Modifiers::default());
+        frames(&mut rig.cx, 6);
+        assert!(!rig.studio.is_preview_on(PC), "{case}");
+        assert_eq!(rig.stage.counts(), [1, 1], "{case}");
+        assert_eq!(rig.pc.counts(), [1, 1], "{case}");
+        let read = [rig.stage.reads(), rig.pc.reads()];
+        frames(&mut rig.cx, 60);
+        assert_eq!([rig.stage.reads(), rig.pc.reads()], read, "{case}");
+
+        // Both on again.
+        rig.studio.set_preview_on(PC, true);
+        rig.studio.set_preview_on(MOBILE, true);
+        frames(&mut rig.cx, 6);
+        for (what, preview) in [
+            ("stage", &rig.stage),
+            ("PC", &rig.pc),
+            ("Mobile", &rig.mobile),
+        ] {
+            assert_eq!(preview.counts(), [2, 1], "{case}: {what}");
+        }
+
+        // Leaving studio mode stops the Program views, not the stage.
+        press(&mut rig.cx, STUDIO_MODE.keys);
+        assert_eq!(rig.mobile.counts(), [2, 2], "{case}");
+        assert!(rig.stage.running(), "{case}");
+        rig.assert_no_output();
+    }
+}
+
+/// A canvas whose preview was off when the last run ended starts off: its
+/// port is never started.
+#[test]
+fn a_preview_put_back_off_never_starts() {
+    let mut rig = open(SIZES[1].0, SIZES[1].1);
+    rig.studio.set_preview_on(MOBILE, false);
+    press(&mut rig.cx, STUDIO_MODE.keys);
+    frames(&mut rig.cx, 30);
+    assert_eq!(rig.mobile.counts(), [0, 0]);
+    assert_eq!(rig.mobile.reads(), 0);
+    assert_eq!(rig.pc.counts(), [1, 0]);
+}
+
+/// The row, the settings and the kinds follow the language chosen.
+#[test]
+fn studio_mode_speaks_french() {
+    let mut rig = open(SIZES[1].0, SIZES[1].1);
+    rig.studio.set_canvas_transition(
+        CanvasTarget::One(MOBILE),
+        Transition::wipe_toward(WipeDirection::Up, 900).unwrap(),
+    );
+    rig.studio.enter();
+    rig.cx.update(|window, cx| {
+        locale::choose(LanguageChoice::Fixed(Language::French), cx);
+        Window::refresh(window);
+    });
+    frames(&mut rig.cx, 4);
+    let panel = rig.panel();
+    let lines = rig.view.read_with(&rig.cx, |view, cx| {
+        let bar = view.studio.read(cx);
+        [
+            bar.canvas_line(PC),
+            panel.read(cx).canvas_line(PC, cx),
+            panel.read(cx).canvas_line(MOBILE, cx),
+        ]
+    });
+    assert_eq!(
+        lines,
+        [
+            "PC\u{a0}: aperçu Live, programme Live",
+            "PC\u{a0}: Fondu, 300\u{a0}ms",
+            "Mobile\u{a0}: Volet, 900\u{a0}ms · Vers le haut",
+        ]
+    );
+    let kind = panel.read_with(&rig.cx, |panel, _| panel.kind());
+    assert_eq!(kind, TransitionKind::Fade);
+}

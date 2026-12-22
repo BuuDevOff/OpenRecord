@@ -1,0 +1,372 @@
+//! How the transition settings and the button that opens them are drawn.
+
+use std::rc::Rc;
+
+use gpui::{
+    div, prelude::*, App, Context, Div, Entity, FocusHandle, KeyDownEvent, Role, SharedString,
+    Stateful, Window,
+};
+use openrecord_domain::studio::{StudioCanvas, TransitionKind, WipeDirection};
+
+use super::super::super::transport::reachable;
+use super::super::transition_model::{
+    direction_key, kind_key, range_text, summary, target_key, KINDS, RATES,
+};
+use super::super::{StudioBar, TARGETS};
+use super::{Number, Shown, TransitionPanel, KEY_CONTEXT};
+use crate::components::{button, field, segmented, ButtonKind, FieldMessage, OnChange};
+use crate::locale::{self, fill, text, Key};
+use crate::theme::{Appearance, Palette};
+use crate::tokens::{font_size, px, radius, spacing};
+
+/// Width of a number field.
+const NUMBER_WIDTH: f32 = 120.0;
+
+/// A choice of the panel, drawn as a segmented control.
+struct Choice<'a> {
+    id: &'static str,
+    name: Key,
+    labels: Vec<SharedString>,
+    /// The place of the option in use.
+    selected: usize,
+    focus: &'a FocusHandle,
+    /// Called with the place picked.
+    pick: fn(&mut TransitionPanel, usize, &mut Context<'_, TransitionPanel>),
+}
+
+fn caption(said: impl Into<SharedString>, palette: &Palette) -> Div {
+    div()
+        .text_size(px(font_size::CAPTION))
+        .text_color(palette.text_muted)
+        .child(said.into())
+}
+
+impl TransitionPanel {
+    fn choice(
+        choice: Choice<'_>,
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<'_, Self>,
+    ) -> Div {
+        let Choice {
+            id,
+            name,
+            labels,
+            selected,
+            focus,
+            pick,
+        } = choice;
+        let panel = cx.weak_entity();
+        let on_select: OnChange<usize> = Rc::new(move |index, _, cx| {
+            // The panel goes away only with its view.
+            let _ = panel.update(cx, |panel, cx| pick(panel, index, cx));
+        });
+        let ringed = focus.is_focused(window) && window.last_input_was_keyboard();
+        let name = text(name, locale::language(cx));
+        let control =
+            segmented(id, &labels, selected, focus, ringed, palette, &on_select).aria_label(name);
+        field(name, control, FieldMessage::None, palette)
+            .flex_none()
+            .debug_selector(move || id.to_owned())
+    }
+
+    /// The field of `number` with its range under it.
+    fn number(&self, number: Number, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let language = locale::language(cx);
+        let (min, max) = self.range(number);
+        let help = match number {
+            Number::Duration => Key::StudioRange,
+            Number::CutPoint => Key::StudioStingerCutHelp,
+        };
+        let message = if self.refused == Some(number) {
+            FieldMessage::Error(range_text(Key::StudioNotInRange, min, max, language).into())
+        } else {
+            FieldMessage::Help(range_text(help, min, max, language).into())
+        };
+        let id = match number {
+            Number::Duration => "studio-duration",
+            Number::CutPoint => "studio-cut-point",
+        };
+        let control = div()
+            .id(id)
+            .debug_selector(move || id.to_owned())
+            .w(px(NUMBER_WIDTH))
+            .capture_key_down(cx.listener(move |panel, event: &KeyDownEvent, _, cx| {
+                let modifiers = event.keystroke.modifiers;
+                let up = match event.keystroke.key.as_str() {
+                    "up" => true,
+                    "down" => false,
+                    _ => return,
+                };
+                if modifiers.control || modifiers.alt || modifiers.platform {
+                    return;
+                }
+                cx.stop_propagation();
+                panel.step_number(number, up, modifiers.shift, cx);
+            }))
+            .child(self.input(number).clone());
+        field(text(number.label(), language), control, message, palette)
+    }
+
+    /// The controls of a stinger: its folder, its rate and its cut point.
+    fn stinger_controls(
+        &self,
+        palette: &Palette,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Vec<Div> {
+        let language = locale::language(cx);
+        let choose = button(
+            "studio-stinger-folder",
+            text(Key::StudioStingerChoose, language),
+            ButtonKind::Secondary,
+            self.reading,
+            palette,
+        )
+        .role(Role::Button)
+        .debug_selector(|| "studio-stinger-folder".to_owned());
+        let mut choose = reachable(choose, &self.focus.folder, radius::MD, palette, window);
+        if !self.reading {
+            choose = choose.on_click(cx.listener(|panel, _, _, cx| panel.choose_folder(cx)));
+        }
+        let stinger = self.stinger();
+        // The folder's own name, for the user who chose it: drawn, never
+        // logged.
+        let folder = stinger
+            .as_ref()
+            .and_then(|stinger| stinger.folder().file_name())
+            .map(|name| {
+                fill(
+                    Key::StudioStingerFolder,
+                    language,
+                    &[("folder", &name.to_string_lossy())],
+                )
+            });
+        let chosen = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(spacing::XS))
+            .child(choose)
+            .children(folder.map(|folder| caption(folder, palette)));
+        let rates = Choice {
+            id: "studio-stinger-rate",
+            name: Key::StudioStingerRate,
+            labels: RATES.iter().map(|fps| fps.to_string().into()).collect(),
+            selected: self.shown_rate(),
+            focus: &self.focus.rate,
+            pick: Self::set_rate,
+        };
+        let mut controls = vec![chosen, Self::choice(rates, palette, window, cx)];
+        if stinger.is_some() && self.current().kind() == TransitionKind::Stinger {
+            controls.push(self.number(Number::CutPoint, palette, cx));
+        }
+        controls
+    }
+
+    /// Which canvases the settings are for, and the kind.
+    fn first_choices(
+        &self,
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<'_, Self>,
+    ) -> [Div; 2] {
+        let language = locale::language(cx);
+        let kind = self.kind();
+        let targets = Choice {
+            id: "studio-settings-canvas",
+            name: Key::StudioSettingsFor,
+            labels: TARGETS
+                .iter()
+                .map(|target| text(target_key(*target), language).into())
+                .collect(),
+            selected: TARGETS
+                .iter()
+                .position(|target| *target == self.target)
+                .unwrap_or_default(),
+            focus: &self.focus.target,
+            pick: |panel, index, cx| {
+                if let Some(target) = TARGETS.get(index) {
+                    panel.set_target(*target, cx);
+                }
+            },
+        };
+        let kinds = Choice {
+            id: "studio-kind",
+            name: Key::StudioKind,
+            labels: self
+                .kinds()
+                .iter()
+                .map(|kind| text(kind_key(*kind), language).into())
+                .collect(),
+            selected: KINDS
+                .iter()
+                .position(|offered| *offered == kind)
+                .unwrap_or_default(),
+            focus: &self.focus.kind,
+            pick: |panel, index, cx| {
+                if let Some(kind) = KINDS.get(index) {
+                    panel.set_kind(*kind, cx);
+                }
+            },
+        };
+        [
+            Self::choice(targets, palette, window, cx),
+            Self::choice(kinds, palette, window, cx),
+        ]
+    }
+
+    /// Where a wipe goes.
+    fn directions(&self, palette: &Palette, window: &Window, cx: &Context<'_, Self>) -> Div {
+        let language = locale::language(cx);
+        let now = self.current().wipe_direction();
+        let directions = Choice {
+            id: "studio-direction",
+            name: Key::StudioDirection,
+            labels: WipeDirection::ALL
+                .iter()
+                .map(|direction| text(direction_key(*direction), language).into())
+                .collect(),
+            selected: WipeDirection::ALL
+                .iter()
+                .position(|direction| Some(*direction) == now)
+                .unwrap_or_default(),
+            focus: &self.focus.direction,
+            pick: |panel, index, cx| {
+                if let Some(direction) = WipeDirection::ALL.get(index) {
+                    panel.set_direction(*direction, cx);
+                }
+            },
+        };
+        Self::choice(directions, palette, window, cx)
+    }
+
+    /// The transition of `canvas` in one line: "PC: Fade, 300 ms".
+    pub(in super::super) fn canvas_line(&self, canvas: StudioCanvas, cx: &App) -> String {
+        let language = locale::language(cx);
+        fill(
+            Key::StudioSettingsLine,
+            language,
+            &[
+                ("canvas", text(target_key(canvas.into()), language)),
+                (
+                    "transition",
+                    &summary(self.service.transition_for(canvas), language),
+                ),
+            ],
+        )
+    }
+}
+
+impl Render for TransitionPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let palette = cx.global::<Appearance>().settings.palette();
+        let language = locale::language(cx);
+        self.wire_window(window, cx);
+        if self.shown == Shown::Opening {
+            self.shown = Shown::Open;
+            let focus = self.focus.kind.clone();
+            // Production takes the focus back once a control drawn for the
+            // first time is drawn; this runs after it.
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+        let kind = self.kind();
+        let mut controls = div()
+            .flex()
+            .flex_wrap()
+            .items_start()
+            .gap(px(spacing::M))
+            .children(self.first_choices(&palette, window, cx));
+        if matches!(kind, TransitionKind::Fade | TransitionKind::Wipe) {
+            controls = controls.child(self.number(Number::Duration, &palette, cx));
+        }
+        if kind == TransitionKind::Wipe {
+            controls = controls.child(self.directions(&palette, window, cx));
+        }
+        if kind == TransitionKind::Stinger {
+            controls = controls.children(self.stinger_controls(&palette, window, cx));
+        }
+        let lines = StudioCanvas::ALL.map(|canvas| caption(self.canvas_line(canvas, cx), &palette));
+        let mut root = div()
+            .id("studio-settings")
+            .key_context(KEY_CONTEXT)
+            .on_action(cx.listener(Self::escape))
+            .role(Role::Group)
+            .aria_label(text(Key::StudioSettings, language))
+            .debug_selector(|| "studio-settings".to_owned())
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::S))
+            .child(controls)
+            .child(div().flex().flex_wrap().gap(px(spacing::M)).children(lines));
+        if let Some((said, problem)) = self.said(language) {
+            let (color, role) = if problem {
+                (palette.error_text, Role::Alert)
+            } else {
+                (palette.text_muted, Role::Status)
+            };
+            root = root.child(
+                div()
+                    .id("studio-settings-said")
+                    .text_size(px(font_size::CAPTION))
+                    .text_color(color)
+                    .role(role)
+                    .child(said),
+            );
+        }
+        root
+    }
+}
+
+impl StudioBar {
+    /// The button that says which transition is used and opens its
+    /// settings.
+    pub(in super::super) fn settings_button(
+        &self,
+        palette: &Palette,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let language = locale::language(cx);
+        let [pc, mobile] = StudioCanvas::ALL.map(|canvas| self.service.transition_for(canvas));
+        let label: SharedString = if pc == mobile {
+            let transition = summary(pc, language);
+            fill(
+                Key::StudioSettingsOne,
+                language,
+                &[("transition", &transition)],
+            )
+            .into()
+        } else {
+            text(Key::StudioSettingsEach, language).into()
+        };
+        let panel = self.settings.read(cx);
+        let open = panel.is_open();
+        let focus = panel.focus.opener.clone();
+        let element = button(
+            "studio-settings-button",
+            label,
+            ButtonKind::Secondary,
+            false,
+            palette,
+        )
+        .role(Role::Button)
+        .aria_expanded(open)
+        .debug_selector(|| "studio-settings-button".to_owned());
+        reachable(element, &focus, radius::MD, palette, window).on_click(cx.listener(
+            |bar, _, window, cx| {
+                bar.settings
+                    .update(cx, |panel, cx| panel.toggle(window, cx));
+            },
+        ))
+    }
+
+    /// The settings under the row, while they are open.
+    pub(in super::super) fn settings_shown(&self, cx: &App) -> Option<Entity<TransitionPanel>> {
+        self.settings
+            .read(cx)
+            .is_open()
+            .then(|| self.settings.clone())
+    }
+}

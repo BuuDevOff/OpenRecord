@@ -175,6 +175,10 @@ pub struct StudioServices {
     /// shared with [`UiServices::preview`]'s. The view starts it only
     /// while studio mode is on and it is on screen.
     pub program: Arc<dyn ProgramPreview>,
+    /// The Mobile canvas's Program, drawn as [`StudioServices::program`]
+    /// is, for its own Program view (ADR-0291); `None` shows the PC one
+    /// alone.
+    pub mobile_program: Option<Arc<dyn ProgramPreview>>,
     /// The canvases' stingers, read from their folders, which the
     /// Program view plays over a Program change. Setting one blocks on
     /// the disk, so the views call it on the background executor.
@@ -191,6 +195,7 @@ impl StudioServices {
             program: Arc::new(UnavailableProgramPreview::new(
                 "The Program view is not available in this build.",
             )),
+            mobile_program: None,
             stingers: None,
         }
     }
@@ -219,6 +224,7 @@ impl UiServices {
             studio: StudioServices {
                 service: Some(studio),
                 program,
+                mobile_program: None,
                 stingers: Some(stingers),
             },
             ..self

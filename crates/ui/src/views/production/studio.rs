@@ -2,34 +2,41 @@
 //! ADR-0078): a row above the preview stage with the Studio mode switch
 //! and, while it is on, the canvases a Transition acts on (both by
 //! default, or PC 16:9 or Mobile 9:16 alone), the Preview and the Program
-//! of each canvas, Swap and Transition.
+//! of each canvas, Swap and Transition. A button says which transition
+//! the next Program change uses, in studio mode or not, and opens its
+//! settings under the row ([`TransitionPanel`], ADR-0291).
 //!
 //! [`StudioBar`] drives the one [`StudioService`] of the run, from
 //! [`UiServices::studio`], when it is over the scene service of
-//! [`UiServices`]; otherwise it keeps one of its own (ADR-0194). With the
-//! shared one it also owns the [`ProgramView`], which the stage host
-//! shows beside the Preview while studio mode is on. Picking a scene in
-//! the scenes rail makes it the active scene, which the stage draws and
-//! the user edits; the bar follows it: in studio mode it becomes the
-//! Preview of the chosen canvases, out of it it goes on air on both with
-//! the current transition. Transition sends each chosen canvas's Preview
-//! to its Program; Swap does too and puts the former Program in the
-//! Preview, which then becomes the active scene so the stage shows what
-//! the Preview holds. Turning studio mode off keeps every Program on air
-//! and makes the PC canvas's the active scene, so the stage shows what is
-//! on air; the canvas choice, shown in studio mode only, goes back to
-//! both canvases.
+//! [`UiServices`]; otherwise it keeps one of its own (ADR-0194). With
+//! the shared one it also owns the [`ProgramView`] of each canvas,
+//! which the stage host shows beside the Preview while studio mode is
+//! on. Picking a scene in the scenes rail makes it the active scene,
+//! which the stage draws and the user edits; the bar follows it: in
+//! studio mode it becomes the Preview of the chosen canvases, out of it
+//! it goes on air on both with the current transition. Transition sends
+//! each chosen canvas's Preview to its Program; Swap does too and puts
+//! the former Program in the Preview, which then becomes the active
+//! scene so the stage shows what the Preview holds. Turning studio mode
+//! off keeps every Program on air and makes the PC canvas's the active
+//! scene, so the stage shows what is on air; the canvas choice, shown
+//! in studio mode only, goes back to both canvases.
 //!
 //! Studio mode is state only: no command here starts a capture, a
 //! recording, a stream or the preview (the headless tests count them);
-//! the Program view starts its own preview, whose captures are shared
-//! with the stage's.
+//! each Program view starts a preview of its own, whose captures are
+//! shared with the stage's.
 //! The bar's commands lock the studio service briefly and never wait on a
 //! port, so they run on the UI thread.
 
+pub(super) mod preview_switch;
 pub(super) mod program_view;
 #[cfg(test)]
 mod program_view_tests;
+mod transition_model;
+mod transition_panel;
+#[cfg(test)]
+mod transition_panel_tests;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -44,6 +51,7 @@ use openrecord_domain::ids::SceneId;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas, StudioError};
 
 use self::program_view::ProgramView;
+use self::transition_panel::TransitionPanel;
 use super::actions::{CANVAS, STUDIO_MODE, SWAP, TRANSITION};
 use super::hotkeys::{observe_shortcuts, shown_shortcut};
 use super::transport::reachable;
@@ -73,6 +81,14 @@ const fn canvas_name(canvas: StudioCanvas) -> Key {
     match canvas {
         StudioCanvas::Pc => Key::SelectionPc,
         StudioCanvas::Mobile => Key::SelectionMobile,
+    }
+}
+
+/// The place of `canvas` in per-canvas arrays, PC first.
+const fn canvas_index(canvas: StudioCanvas) -> usize {
+    match canvas {
+        StudioCanvas::Pc => 0,
+        StudioCanvas::Mobile => 1,
     }
 }
 
@@ -116,8 +132,11 @@ pub(super) struct StudioBar {
     /// Why the last command was refused, until the next one.
     error: Option<Reason>,
     pub(super) focus: StudioFocus,
-    /// The Program view, with the shared studio only.
-    pub(super) program: Option<Entity<ProgramView>>,
+    /// The Program view of each canvas drawn, PC first, with the shared
+    /// studio only.
+    pub(super) programs: Vec<Entity<ProgramView>>,
+    /// The settings of the transitions.
+    settings: Entity<TransitionPanel>,
     _watch: [Task<()>; 2],
 }
 
@@ -132,11 +151,31 @@ impl StudioBar {
         let services = cx.global::<UiServices>();
         let scenes = Arc::clone(&services.scenes.service);
         let shared = services.studio.shared(&scenes).cloned();
-        let program_preview = Arc::clone(&services.studio.program);
-        let program = shared
-            .is_some()
-            .then(|| cx.new(|_| ProgramView::new(program_preview)));
+        let stingers = services
+            .studio
+            .stingers
+            .clone()
+            .filter(|_| shared.is_some());
+        let previews = [
+            (StudioCanvas::Pc, Some(Arc::clone(&services.studio.program))),
+            (StudioCanvas::Mobile, services.studio.mobile_program.clone()),
+        ];
+        let mut programs = Vec::new();
+        if let Some(studio) = &shared {
+            for (canvas, preview) in previews {
+                if let Some(preview) = preview {
+                    let studio = Arc::clone(studio);
+                    programs.push(cx.new(|cx| ProgramView::new(preview, canvas, studio, cx)));
+                }
+            }
+        }
         let service = shared.unwrap_or_else(|| Arc::new(StudioService::new(Arc::clone(&scenes))));
+        let settings = {
+            let service = Arc::clone(&service);
+            cx.new(|cx| TransitionPanel::new(service, stingers, cx))
+        };
+        // The row makes room for the settings, and its button says them.
+        cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         let mut scene_changes = scenes.subscribe();
         let scenes_watch = cx.spawn(async move |this, cx| {
             while scene_changes.changed().await.is_some() {
@@ -160,7 +199,8 @@ impl StudioBar {
             target: CanvasTarget::Both,
             error: None,
             focus: StudioFocus::new(cx),
-            program,
+            programs,
+            settings,
             _watch: [scenes_watch, studio_watch],
         };
         bar.show_program(cx);
@@ -171,23 +211,27 @@ impl StudioBar {
     /// studio.
     fn studio_changed(&mut self, cx: &mut Context<'_, Self>) {
         self.show_program(cx);
+        self.settings.update(cx, TransitionPanel::sync);
         cx.notify();
     }
 
-    /// Show the Program view while studio mode is on; off, it stops.
+    /// Show the Program views while studio mode is on; off, they stop. A
+    /// view whose canvas's preview is switched off stops too, still shown.
     fn show_program(&self, cx: &mut App) {
         let on = self.service.is_enabled();
-        if let Some(program) = &self.program {
+        for program in &self.programs {
             program.update(cx, |view, cx| view.set_on(on, cx));
         }
     }
 
-    /// The Program view, while it is shown beside the Preview.
-    pub(super) fn program_shown(&self, cx: &App) -> Option<Entity<ProgramView>> {
-        self.program
-            .as_ref()
+    /// The Program views, PC first, while they are shown beside the
+    /// Preview.
+    pub(super) fn programs_shown(&self, cx: &App) -> Vec<Entity<ProgramView>> {
+        self.programs
+            .iter()
             .filter(|program| program.read(cx).is_on())
             .cloned()
+            .collect()
     }
 
     /// The scene collection changed: drop references to removed scenes,
@@ -294,7 +338,7 @@ impl StudioBar {
         }
     }
 
-    /// The name of `scene`, or a dash.
+    /// The name of `scene`, or that there is none.
     fn scene_name(&self, scene: Option<SceneId>) -> String {
         scene
             .and_then(|scene| {
@@ -332,8 +376,12 @@ impl Render for StudioBar {
             .pb(px(spacing::S))
             .debug_selector(|| "studio-bar".to_owned())
             .child(self.mode_switch(enabled, &palette, window, cx));
+        let settings = self.settings_shown(cx);
         if !enabled {
-            return row;
+            // A scene picked goes on air with the transition too.
+            return row
+                .child(self.settings_button(&palette, window, cx))
+                .children(settings);
         }
         row = row.child(self.canvas_choice(&palette, window, cx));
         for canvas in [StudioCanvas::Pc, StudioCanvas::Mobile] {
@@ -354,6 +402,7 @@ impl Render for StudioBar {
         }
         row = row
             .child(self.command_button(Command::Swap, &palette, window, cx))
+            .child(self.settings_button(&palette, window, cx))
             .child(self.command_button(Command::Transition, &palette, window, cx));
         if let Some(error) = self.error.as_ref().map(ToString::to_string) {
             row = row.child(
@@ -365,7 +414,8 @@ impl Render for StudioBar {
                     .child(error),
             );
         }
-        row
+        // On a line of its own: it is as wide as the row.
+        row.children(settings)
     }
 }
 

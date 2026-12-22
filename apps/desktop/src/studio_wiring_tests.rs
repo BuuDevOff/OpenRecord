@@ -23,13 +23,13 @@ use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_storage::STUDIO_STATE_FILE;
 use openrecord_ui::{ScenePersistence, UiServices};
 
-use super::{keep_studio_in, on_air_of, scene_on_air};
+use super::{keep_studio_in, on_air_of, scene_on_air, with_mobile_program};
 use crate::{preview_media, with_scene_library, with_studio};
 
 /// Counts every call: the studio must not list, ask for or open a
 /// capture at startup.
 #[derive(Default)]
-struct CountedCapture {
+pub(super) struct CountedCapture {
     calls: AtomicUsize,
 }
 
@@ -61,10 +61,10 @@ impl VideoCapturePort for CountedCapture {
 }
 
 /// A folder under the system's temporary directory, removed on drop.
-struct Scratch(std::path::PathBuf);
+pub(super) struct Scratch(pub(super) std::path::PathBuf);
 
 impl Scratch {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!(
             "openrecord-desktop-studio-{name}-{}",
             std::process::id()
@@ -83,24 +83,21 @@ impl Drop for Scratch {
 
 /// `services` with the studio the app shares with the studio row, its
 /// Program view on the CPU, capturing through `capture`.
-fn studied(services: UiServices, capture: &Arc<CountedCapture>) -> UiServices {
+pub(super) fn studied(services: UiServices, capture: &Arc<CountedCapture>) -> UiServices {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let media = preview_media::PreviewMedia::new(&clock, Arc::new(SourceReconnects::new()));
-    with_studio(
-        services,
-        PreviewPorts {
-            capture: Some(Arc::clone(capture) as _),
-            capture_unavailable: "No capture in this test.".to_owned(),
-            images: Arc::new(ImageFileLoader::new()),
-            renderer: Arc::new(openrecord_compositor::CpuPreviewRenderer::new()),
-        },
-        clock,
-        &media,
-    )
+    let ports = || PreviewPorts {
+        capture: Some(Arc::clone(capture) as _),
+        capture_unavailable: "No capture in this test.".to_owned(),
+        images: Arc::new(ImageFileLoader::new()),
+        renderer: Arc::new(openrecord_compositor::CpuPreviewRenderer::new()),
+    };
+    let services = with_studio(services, ports(), Arc::clone(&clock), &media);
+    with_mobile_program(services, ports(), clock, &media)
 }
 
 /// Wait, generously for a loaded machine, for `done`.
-fn wait_for(what: &str, done: impl Fn() -> bool) {
+pub(super) fn wait_for(what: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(30);
     while !done() {
         assert!(Instant::now() < deadline, "timed out: {what}");

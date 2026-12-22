@@ -304,7 +304,8 @@ fn the_shortcuts_run_studio_mode_on_both_canvases_and_open_nothing() {
         assert_eq!(state.programs, [other, live], "{case}");
         assert_eq!(state.previews, [other, next], "{case}");
         assert_eq!(scenes.service.active(), Some(scenes.next), "{case}");
-        let mobile_line = view.read_with(&cx, |view, cx| view.studio.read(cx).canvas_line(MOBILE));
+        let mobile_line =
+            view.read_with(&cx, |view, cx| view.studio.read(cx).canvas_line(MOBILE));
         assert_eq!(mobile_line, "Mobile: Preview Next, Program Live", "{case}");
 
         // Back to both, then off: both Programs stay on air.

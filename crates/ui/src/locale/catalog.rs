@@ -4185,6 +4185,78 @@ keys! {
     /// The recording follows the stream's bitrate.
     AdaptiveRecordingFollows = "notice.adaptive.recording_follows",
 
+    // The transition settings and the preview switches (ADR-0291).
+    /// The button that opens the settings, naming the `{transition}`.
+    StudioSettingsOne = "production.studio.settings.one",
+    /// The same button, when the canvases differ.
+    StudioSettingsEach = "production.studio.settings.each",
+    /// The panel of settings.
+    StudioSettings = "production.studio.settings.title",
+    /// The canvases the settings are for.
+    StudioSettingsFor = "production.studio.settings.for",
+    /// The `{transition}` of `{canvas}`.
+    StudioSettingsLine = "production.studio.settings.line",
+    /// The kind of transition.
+    StudioKind = "production.studio.settings.kind",
+    /// The new scene at once.
+    StudioKindCut = "production.studio.settings.kind.cut",
+    /// The new scene fades in.
+    StudioKindFade = "production.studio.settings.kind.fade",
+    /// The new scene slides over.
+    StudioKindWipe = "production.studio.settings.kind.wipe",
+    /// Images played over the change.
+    StudioKindStinger = "production.studio.settings.kind.stinger",
+    /// A `{kind}` lasting `{ms}` milliseconds.
+    StudioTimed = "production.studio.settings.timed",
+    /// The same going `{direction}`.
+    StudioWiped = "production.studio.settings.wiped",
+    /// The direction of a wipe.
+    StudioDirection = "production.studio.settings.direction",
+    /// A wipe from right to left.
+    StudioWipeLeft = "production.studio.settings.direction.left",
+    /// A wipe from left to right.
+    StudioWipeRight = "production.studio.settings.direction.right",
+    /// A wipe from bottom to top.
+    StudioWipeUp = "production.studio.settings.direction.up",
+    /// A wipe from top to bottom.
+    StudioWipeDown = "production.studio.settings.direction.down",
+    /// The duration's field.
+    StudioDuration = "production.studio.settings.duration",
+    /// A number a field takes, `{min}` to `{max}`.
+    StudioRange = "production.studio.settings.range",
+    /// A number a field refused.
+    StudioNotInRange = "production.studio.settings.not_in_range",
+
+    /// Opens the folder dialog.
+    StudioStingerChoose = "production.studio.stinger.choose",
+    /// No folder was chosen yet.
+    StudioStingerNone = "production.studio.stinger.none",
+    /// The name of the `{folder}` chosen.
+    StudioStingerFolder = "production.studio.stinger.folder",
+    /// While the images are read.
+    StudioStingerReading = "production.studio.stinger.reading",
+    /// The rate the images play at.
+    StudioStingerRate = "production.studio.stinger.rate",
+    /// The cut point's field.
+    StudioStingerCut = "production.studio.stinger.cut",
+    /// What the cut point is, up to `{max}`.
+    StudioStingerCutHelp = "production.studio.stinger.cut_help",
+    /// The folder was refused, for `{reason}`.
+    StudioStingerRefused = "production.studio.stinger.refused",
+    /// A stinger too short or too long.
+    StudioStingerLength = "production.studio.stinger.length",
+    /// The stinger kept cannot be read, for `{reason}`.
+    StudioStingerNotReady = "production.studio.stinger.not_ready",
+
+    /// In the corner of the Mobile Program well.
+    StudioMobileProgram = "production.studio.program.mobile_chip",
+    /// The Mobile Program well, read by a screen reader.
+    StudioProgramMobile = "production.studio.program.mobile_well",
+    /// The switch of a canvas's previews.
+    StudioPreviewSwitch = "production.studio.preview.switch",
+    /// A canvas's previews are switched off.
+    StudioPreviewOff = "production.studio.preview.off",
+
     // SRT and WHIP in the destination form (ADR-0312).
     /// The label of the SRT latency.
     TransportLatency = "settings.destinations.transport.latency",

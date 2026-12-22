@@ -46,6 +46,7 @@ mod latency;
 mod overlay;
 #[cfg(test)]
 mod overlay_tests;
+mod power;
 #[cfg(test)]
 mod quality_tests;
 
@@ -71,6 +72,7 @@ use self::gate::{ShowGate, POLL_PERIOD};
 use self::keys::{Cancel, OpenMenu, Redo, Undo, KEY_CONTEXT};
 use self::latency::DragLatency;
 use self::overlay::{Outline, Overlay, Reach, View};
+use self::power::Power;
 use super::arrange::{self, Action, Drag, Guide, Herd, Layout, Placed, Press, SafeArea};
 use super::layout::{header_meta, panel_header};
 use super::sampling::Tick;
@@ -116,6 +118,8 @@ pub struct PreviewStage {
     /// Whether the PC canvas can be seen (ADR-0034): the preview also
     /// stops while other windows cover all of it.
     exposed: Entity<Exposed>,
+    /// The PC canvas's preview switch (ADR-0291): off, the preview stops.
+    power: Power,
     /// The polling loop; dropping it cancels the loop.
     poller: Option<Task<()>>,
     /// The preview being stopped, which the next start waits for.
@@ -258,6 +262,7 @@ impl PreviewStage {
         Self {
             gate: ShowGate::default(),
             exposed,
+            power: Power::new(cx),
             poller: None,
             stopping: None,
             well: Rc::new(Cell::new(None)),
@@ -646,10 +651,10 @@ impl PreviewStage {
         cx.notify();
     }
 
-    /// Whether the preview may run now: the window is shown and the PC
-    /// canvas can be seen, or the platform cannot tell.
+    /// Whether the preview may run now: it is switched on, the window is
+    /// shown and the PC canvas can be seen, or the platform cannot tell.
     fn shows(&self, window: &Window, cx: &App) -> bool {
-        self.exposed.read(cx).shows(window)
+        self.power.is_on() && self.exposed.read(cx).shows(window)
     }
 
     /// Observe the shell, whose every change may hide or show the stage,
@@ -891,6 +896,7 @@ impl Render for PreviewStage {
             );
         }
         header = header.children(self.projector.clone());
+        let header = self.with_power(header, &palette, window, cx);
         let panel = glass_panel(&palette)
             .track_focus(&self.focus)
             .key_context(KEY_CONTEXT)

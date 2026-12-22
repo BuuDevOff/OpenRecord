@@ -1,7 +1,8 @@
-//! The Program view of studio mode (TASK.md 5.7a, ADR-0194): the PC
-//! canvas's Program, the scene on air, drawn beside the Preview stage.
+//! A Program view of studio mode (TASK.md 5.7a, ADR-0194, ADR-0291): the
+//! Program of the PC or of the Mobile canvas, the scene on air there,
+//! drawn beside the Preview stage.
 //!
-//! It draws the frames of the Program preview of
+//! It draws the frames of its canvas's Program preview of
 //! [`StudioServices`](crate::services::StudioServices), a program preview
 //! that follows the shared studio's Program and whose captures are shared
 //! with the stage's (ADR-0194), so it opens no capture the stage holds
@@ -17,9 +18,11 @@
 //! the preview wait for its thread, so they run on the background
 //! executor.
 //!
-//! The view takes no input and no Tab stop: its frames are read through
-//! the status line of the studio row by assistive technology, and the
-//! well is labelled.
+//! It stops as well while its canvas's previews are switched off
+//! ([`preview_switch`]): the view then stays, saying so. The Mobile view
+//! holds the Mobile canvas's switch, its one Tab stop; the PC canvas's is
+//! in the stage's header. The frames are read through the status line of
+//! the studio row by assistive technology, and the well is labelled.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -28,12 +31,15 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     container_query, div, img, linear_color_stop, linear_gradient, prelude::*, App, Context, Div,
-    Entity, FutureExt as _, ImageSource, RenderImage, Role, SharedString, Subscription, Task,
-    Window,
+    Entity, FocusHandle, FutureExt as _, ImageSource, RenderImage, Role, SharedString,
+    Subscription, Task, Window,
 };
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
+use openrecord_application::services::studio::StudioService;
+use openrecord_domain::studio::StudioCanvas;
 
 use super::super::layout::{header_meta, panel_header};
+use super::preview_switch::preview_switch;
 use crate::components::glass_panel;
 use crate::exposure::Exposed;
 use crate::locale::{say, say_with, service_words, Key};
@@ -42,8 +48,14 @@ use crate::theme::{Appearance, Palette};
 use crate::tokens::{design, font_size, px, radius, spacing, ui_scale};
 use crate::views::shell::Shell;
 
-/// Width over height of the PC canvas.
-const PC_ASPECT: f32 = 16.0 / 9.0;
+/// Width over height of `canvas`.
+const fn aspect_of(canvas: StudioCanvas) -> f32 {
+    match canvas {
+        StudioCanvas::Pc => 16.0 / 9.0,
+        StudioCanvas::Mobile => 9.0 / 16.0,
+    }
+}
+
 /// Longest time between two polls of the preview. A new frame wakes the
 /// view sooner.
 const POLL_PERIOD: Duration = Duration::from_millis(33);
@@ -67,6 +79,11 @@ struct Polled {
 /// The Program view. See the module documentation.
 pub(in crate::views::production) struct ProgramView {
     preview: Arc<dyn ProgramPreview>,
+    canvas: StudioCanvas,
+    /// The studio, for the switch of the canvas's previews.
+    studio: Arc<StudioService>,
+    /// The switch's Tab stop.
+    pub(in crate::views::production) switch: FocusHandle,
     /// Whether studio mode is on.
     on: bool,
     /// Whether the polling loop runs.
@@ -89,10 +106,19 @@ pub(in crate::views::production) struct ProgramView {
 }
 
 impl ProgramView {
-    /// A view of `preview`'s frames, off until studio mode turns on.
-    pub(in crate::views::production) fn new(preview: Arc<dyn ProgramPreview>) -> Self {
+    /// A view of the frames of `preview`, the Program of `canvas` in
+    /// `studio`, off until studio mode turns on.
+    pub(in crate::views::production) fn new(
+        preview: Arc<dyn ProgramPreview>,
+        canvas: StudioCanvas,
+        studio: Arc<StudioService>,
+        cx: &App,
+    ) -> Self {
         Self {
             preview,
+            canvas,
+            studio,
+            switch: cx.focus_handle().tab_stop(true),
             on: false,
             running: false,
             unanswered_since: None,
@@ -108,18 +134,20 @@ impl ProgramView {
         }
     }
 
+    /// The canvas whose Program it shows.
+    pub(in crate::views::production) const fn canvas(&self) -> StudioCanvas {
+        self.canvas
+    }
+
     /// Whether studio mode is on, so the view is shown.
     pub(in crate::views::production) fn is_on(&self) -> bool {
         self.on
     }
 
-    /// Studio mode turned on or off. Off, the polling loop stops the
-    /// preview at its next tick, after any start it made, closing the
-    /// captures only it read.
+    /// Studio mode turned on or off, or the canvas's previews did. Off,
+    /// the polling loop stops the preview at its next tick, after any
+    /// start it made, closing the captures only it read.
     pub(in crate::views::production) fn set_on(&mut self, on: bool, cx: &mut Context<'_, Self>) {
-        if self.on == on {
-            return;
-        }
         self.on = on;
         cx.notify();
     }
@@ -159,9 +187,13 @@ impl ProgramView {
         self.exposed = Some(exposed);
     }
 
-    /// Whether the well can be seen in `window`: the window is shown and
-    /// the exposure tracker says the well can be seen or cannot tell.
+    /// Whether the well is drawn in `window`: the canvas's previews are
+    /// on, the window is shown and the exposure tracker says the well can
+    /// be seen or cannot tell.
     fn shows(&self, window: &Window, cx: &App) -> bool {
+        if !self.studio.is_preview_on(self.canvas) {
+            return false;
+        }
         self.exposed.as_ref().map_or_else(
             || window.is_visible(),
             |exposed| exposed.read(cx).shows(window),
@@ -326,6 +358,7 @@ impl Render for ProgramView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         self.unanswered_since = None;
         let palette = cx.global::<Appearance>().settings.palette();
+        let canvas = self.canvas;
         if !self.on {
             return div().debug_selector(|| "program-view-off".to_owned());
         }
@@ -334,7 +367,12 @@ impl Render for ProgramView {
             self.running = true;
             self.poller = Some(self.spawn_poller(window, cx));
         }
-        let mut header = panel_header(say(Key::PanelProgram), &palette);
+        // The Mobile view is narrow: its title is the canvas.
+        let title = match canvas {
+            StudioCanvas::Pc => Key::PanelProgram,
+            StudioCanvas::Mobile => Key::SelectionMobile,
+        };
+        let mut header = panel_header(say(title), &palette);
         if let Some(note) = note(self.status.as_ref()) {
             header = header.child(
                 header_meta(note, &palette)
@@ -343,41 +381,52 @@ impl Render for ProgramView {
                     .truncate(),
             );
         }
+        if canvas == StudioCanvas::Mobile {
+            header = header.child(preview_switch(
+                &self.studio,
+                canvas,
+                &self.switch,
+                &palette,
+                window,
+                cx,
+            ));
+        }
+        let off = (!self.studio.is_preview_on(canvas)).then(|| say(Key::StudioPreviewOff));
         let well = Rc::clone(&self.well);
         let image = self.shown.as_ref().map(|shown| Arc::clone(&shown.image));
         let quality = PreviewQuality::drawn(cx);
         let exposed = self.exposed.clone();
         glass_panel(&palette)
-            .debug_selector(|| "program-view".to_owned())
+            .debug_selector(move || match canvas {
+                StudioCanvas::Pc => "program-view".to_owned(),
+                StudioCanvas::Mobile => "program-view-mobile".to_owned(),
+            })
             .flex_1()
             .min_w(px(0.0))
             .min_h(px(0.0))
             .child(header)
             .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .relative()
-                    .child(
-                        container_query(move |size, window, _| {
-                            let height = design(size.height)
-                                .min(design(size.width) / PC_ASPECT)
-                                .floor()
-                                .max(0.0);
-                            let scale = quality.frame_scale(window.scale_factor()) * ui_scale();
-                            well.set(physical(
-                                (height * PC_ASPECT).floor() - 2.0,
-                                height - 2.0,
-                                scale,
-                            ));
-                            program_well(height, image.clone(), &palette)
-                        })
-                        .absolute()
-                        .top_0()
-                        .left_0(),
-                    )
-                    // Last, over the well's room: whether it can be seen.
-                    .children(exposed.as_ref().map(Exposed::probe)),
+                div().flex_1().min_h(px(0.0)).relative().child(
+                    container_query(move |size, window, _| {
+                        let aspect = aspect_of(canvas);
+                        let height = design(size.height)
+                            .min(design(size.width) / aspect)
+                            .floor()
+                            .max(0.0);
+                        let scale = quality.frame_scale(window.scale_factor()) * ui_scale();
+                        well.set(physical(
+                            (height * aspect).floor() - 2.0,
+                            height - 2.0,
+                            scale,
+                        ));
+                        program_well(canvas, height, image.clone(), off, &palette)
+                    })
+                    .absolute()
+                    .top_0()
+                    .left_0(),
+                )
+                // Last, over the well's room: whether it can be seen.
+                .children(exposed.as_ref().map(Exposed::probe)),
             )
     }
 }
@@ -391,15 +440,29 @@ fn physical(width: f32, height: f32, scale: f32) -> Option<(u32, u32)> {
     (width >= 2.0 && height >= 2.0).then_some((width as u32, height as u32))
 }
 
-/// The PC Program well, `height` pixels tall and centred, showing `image`
-/// when there is one.
-fn program_well(height: f32, image: Option<Arc<RenderImage>>, palette: &Palette) -> Div {
+/// The Program well of `canvas`, `height` pixels tall and centred, showing
+/// `image` when there is one, or that its preview is `off`.
+fn program_well(
+    canvas: StudioCanvas,
+    height: f32,
+    image: Option<Arc<RenderImage>>,
+    off: Option<&'static str>,
+    palette: &Palette,
+) -> Div {
+    let (id, name, chip) = match canvas {
+        StudioCanvas::Pc => ("program-well", Key::PanelProgramPc, Key::PanelPcProgram),
+        StudioCanvas::Mobile => (
+            "program-well-mobile",
+            Key::StudioProgramMobile,
+            Key::StudioMobileProgram,
+        ),
+    };
     let mut well = div()
-        .id("program-well")
+        .id(id)
         .relative()
         .flex_none()
         .overflow_hidden()
-        .w(px((height * PC_ASPECT).floor()))
+        .w(px((height * aspect_of(canvas)).floor()))
         .h(px(height))
         .rounded(px(radius::MD))
         .border_1()
@@ -410,8 +473,16 @@ fn program_well(height: f32, image: Option<Arc<RenderImage>>, palette: &Palette)
             linear_color_stop(palette.canvas_deep, 1.0),
         ))
         .role(Role::Image)
-        .aria_label(say(Key::PanelProgramPc))
-        .debug_selector(|| "program-well".to_owned());
+        .aria_label(say(name))
+        .debug_selector(move || id.to_owned());
+    if let Some(off) = off {
+        well = well.flex().items_center().justify_center().child(
+            div()
+                .text_size(px(font_size::CAPTION))
+                .text_color(palette.text_muted)
+                .child(off),
+        );
+    }
     if let Some(image) = image {
         well = well.child(
             img(ImageSource::Render(image))
@@ -434,7 +505,7 @@ fn program_well(height: f32, image: Option<Arc<RenderImage>>, palette: &Palette)
             .border_color(palette.border)
             .text_size(px(font_size::CAPTION))
             .text_color(palette.text_muted)
-            .child(say(Key::PanelPcProgram)),
+            .child(say(chip)),
     );
     div()
         .size_full()

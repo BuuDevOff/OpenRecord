@@ -42,24 +42,30 @@ const FRAME: Duration = Duration::from_micros(16_667);
 /// (see `keyboard_flow_tests.rs`).
 const SIZES: [(f32, f32); 2] = [(926.0, 540.0), (1886.0, 1020.0)];
 
-/// A preview that counts its starts and stops, and has one 4 x 2 frame.
+/// A preview that counts its starts, its stops and the times its frame
+/// was asked for, and has one 4 x 2 frame.
 #[derive(Default)]
-struct CountingPreview {
+pub(super) struct CountingPreview {
     running: AtomicBool,
     /// Starts of a stopped preview, which open its captures.
     opens: AtomicUsize,
     stops: AtomicUsize,
+    reads: AtomicUsize,
 }
 
 impl CountingPreview {
-    fn counts(&self) -> [usize; 2] {
+    pub(super) fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn counts(&self) -> [usize; 2] {
         [
             self.opens.load(Ordering::SeqCst),
             self.stops.load(Ordering::SeqCst),
         ]
     }
 
-    fn running(&self) -> bool {
+    pub(super) fn running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
     }
 }
@@ -89,6 +95,7 @@ impl ProgramPreview for CountingPreview {
     }
 
     fn latest(&self) -> Option<Arc<PreviewFrame>> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
         self.running().then(|| {
             Arc::new(PreviewFrame {
                 width: 4,
@@ -112,9 +119,9 @@ impl CaptureTargets for CountingPreview {
 
 /// A recorder and a stream that count their starts.
 #[derive(Default)]
-struct Outputs {
-    record_starts: AtomicUsize,
-    live_starts: AtomicUsize,
+pub(super) struct Outputs {
+    pub(super) record_starts: AtomicUsize,
+    pub(super) live_starts: AtomicUsize,
 }
 
 impl Recorder for Outputs {
@@ -206,6 +213,7 @@ fn open(
     services.studio = StudioServices {
         service: shared.clone(),
         program: Arc::clone(&program) as Arc<dyn ProgramPreview>,
+        mobile_program: None,
         stingers: None,
     };
     let mut app = TestAppContext::single();
@@ -234,7 +242,7 @@ fn open(
     }
 }
 
-fn frames(cx: &mut VisualTestContext, count: u32) {
+pub(super) fn frames(cx: &mut VisualTestContext, count: u32) {
     for _ in 0..count {
         cx.executor().advance_clock(FRAME);
         cx.run_until_parked();
@@ -244,7 +252,7 @@ fn frames(cx: &mut VisualTestContext, count: u32) {
 }
 
 /// Press and release `keys`, as a keyboard does, then draw.
-fn press(cx: &mut VisualTestContext, keys: &'static str) {
+pub(super) fn press(cx: &mut VisualTestContext, keys: &'static str) {
     let keystroke = Keystroke::parse(keys).expect("a key name");
     cx.simulate_event(KeyDownEvent {
         keystroke: keystroke.clone(),
