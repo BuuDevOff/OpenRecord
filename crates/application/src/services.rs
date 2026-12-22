@@ -12,6 +12,7 @@ pub mod destination_audio_sync;
 pub mod destinations;
 pub mod disk_space_guard;
 pub mod disk_space_monitor;
+pub mod display_pictures;
 pub mod encode_loop;
 pub mod encoder_profiles;
 pub mod encoder_settings;
