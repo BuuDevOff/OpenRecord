@@ -11,9 +11,10 @@
 //! ([`SystemDisplayLanguages`]), the system's high-contrast setting
 //! ([`SystemHighContrast`]), its animation setting
 //! ([`SystemAnimations`]), the system's version and window
-//! transparency for the capability report ([`SystemPlatformCapabilities`])
-//! and the recycle bin the recordings library deletes to
-//! ([`SystemRecycleBin`]).
+//! transparency for the capability report ([`SystemPlatformCapabilities`]),
+//! the recycle bin the recordings library deletes to
+//! ([`SystemRecycleBin`]) and system notifications as Windows toasts
+//! ([`SystemToasts`]).
 //!
 //! See `TASK.md` sections 3 and 13.
 //!
@@ -24,10 +25,11 @@
 //! languages (`languages/win32.rs`), of the high-contrast setting
 //! (`contrast/win32.rs`), of the animation setting (`motion/win32.rs`),
 //! of the capability probe (`capabilities/win32.rs`) and of the recycle
-//! bin (`recycle_bin/win32.rs` with its `volume.rs` and `sink.rs`) allow
-//! it, with `clippy::undocumented_unsafe_blocks` enabled (ADR-0015,
-//! ADR-0027, ADR-0032, ADR-0034, ADR-0118, ADR-0157, ADR-0161, ADR-0167,
-//! ADR-0228, ADR-0241, same policy as ADR-0008 for the capture crate).
+//! bin (`recycle_bin/win32.rs` with its `volume.rs` and `sink.rs`) and
+//! of the toasts' app id (`toast/win32.rs`) allow it, with
+//! `clippy::undocumented_unsafe_blocks` enabled (ADR-0015, ADR-0027,
+//! ADR-0032, ADR-0034, ADR-0118, ADR-0157, ADR-0161, ADR-0167, ADR-0228,
+//! ADR-0241, ADR-0247, same policy as ADR-0008 for the capture crate).
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
@@ -41,6 +43,7 @@ pub mod languages;
 pub mod motion;
 pub mod recycle_bin;
 pub mod resources;
+pub mod toast;
 
 pub use backdrop::SystemWindowBackdrop;
 pub use capabilities::SystemPlatformCapabilities;
@@ -50,6 +53,7 @@ pub use languages::SystemDisplayLanguages;
 pub use motion::SystemAnimations;
 pub use recycle_bin::SystemRecycleBin;
 pub use resources::SystemResourceMonitor;
+pub use toast::SystemToasts;
 
 #[cfg(target_os = "windows")]
 pub mod windows;

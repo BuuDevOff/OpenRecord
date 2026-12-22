@@ -24,7 +24,11 @@ tracing.workspace = true
 # (ADR-0034). The shell's file operation and COM for the recycle bin the
 # recordings library deletes to (ADR-0228); the volume, its drive type and
 # the bin's settings, read before a delete so none is for good (ADR-0241).
+# WinRT toasts, their XML and the process's app user model id for system
+# notifications (ADR-0247).
 windows = { version = "0.101", features = [
+    "Data_Xml_Dom",
+    "UI_Notifications",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi",
