@@ -23,7 +23,7 @@ use openrecord_domain::audio_routing::node_editor::{
 };
 use openrecord_domain::audio_routing::{
     default_document, AudioRoutingState, BusKind, ChannelLayout, GroupId, NodeRef, Point,
-    RoutingDocument,
+    ProcessorKind, RoutingDocument, TapPoint,
 };
 
 use super::super::panel::METER_PERIOD;
@@ -629,6 +629,52 @@ fn links_light_up_from_the_engine_meters() {
     rig.ticks(3);
     assert_eq!(rig.stats().active, 0);
     assert!(!rig.view.read_with(&rig.cx, |v, _| v.is_metering()));
+}
+
+#[gpui::test]
+fn links_leaving_a_processor_light_up_from_its_meter() {
+    // A gain processor at (160, 400) into the auxiliary bus.
+    let mut document = document();
+    document
+        .add_processor_command(
+            "Gain",
+            ChannelLayout::Stereo,
+            ProcessorKind::Gain { gain: 1.0 },
+        )
+        .apply(&mut document)
+        .expect("a processor");
+    let processor = document.processors.last().expect("the processor").id;
+    let aux = document
+        .buses
+        .iter()
+        .find(|b| b.kind == BusKind::Aux)
+        .expect("the aux")
+        .id;
+    document
+        .connect_command(
+            NodeRef::Processor(processor),
+            NodeRef::Bus(aux),
+            TapPoint::PostFader,
+        )
+        .apply(&mut document)
+        .expect("a link");
+    document
+        .editor
+        .positions
+        .push((NodeRef::Processor(processor), point(160.0, 400.0)));
+    let mut rig = open(document);
+    rig.view
+        .update(&mut rig.cx, |v, cx| v.set_metering(true, cx));
+    // Only the processor sounds: only its link is lit.
+    rig.meters
+        .set(&[(MeterTarget::Processor(processor), -12.0)]);
+    rig.ticks(3);
+    assert_eq!(rig.stats().active, 1, "{:?}", rig.stats());
+    // Silent, its link goes out.
+    rig.meters
+        .set(&[(MeterTarget::Processor(processor), -90.0)]);
+    rig.ticks(2);
+    assert_eq!(rig.stats().active, 0, "{:?}", rig.stats());
 }
 
 /// The ids of the draft's groups, with whether each is collapsed.
