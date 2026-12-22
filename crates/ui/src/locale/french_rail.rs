@@ -93,6 +93,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailEditEditFilter, "la modification du filtre"),
     (Key::RailEditEnableFilter, "l’activation du filtre"),
     (Key::RailEditDisableFilter, "la désactivation du filtre"),
+    (Key::RailEditScaleItem, "le changement de filtre d’échelle"),
     // A video file's settings; the rest is said as for a media playlist.
     (Key::RailChooseVideo, "Choisir une vidéo…"),
     // The settings of a display, window, image, color or text source.

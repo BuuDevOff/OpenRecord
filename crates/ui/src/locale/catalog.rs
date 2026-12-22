@@ -2822,6 +2822,7 @@ keys! {
     RailEditEditFilter = "production.rail.edit_edit_filter",
     RailEditEnableFilter = "production.rail.edit_enable_filter",
     RailEditDisableFilter = "production.rail.edit_disable_filter",
+    RailEditScaleItem = "production.rail.edit_scale_item",
     RailChooseVideo = "production.rail.choose_video",
     RailInUse = "production.rail.in_use",
     RailBlack = "production.rail.black",

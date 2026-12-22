@@ -34,6 +34,7 @@ pub(super) const FRAGMENTS: &[Key] = &[
     Key::RailEditEditFilter,
     Key::RailEditEnableFilter,
     Key::RailEditDisableFilter,
+    Key::RailEditScaleItem,
 ];
 
 /// The keys of the scenes rail's menus, rows and source settings with their English text.
@@ -117,6 +118,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::RailEditEditFilter, "edit filter"),
     (Key::RailEditEnableFilter, "turn filter on"),
     (Key::RailEditDisableFilter, "turn filter off"),
+    (Key::RailEditScaleItem, "change scale filter"),
     // A video file's settings; the rest is said as for a media playlist.
     (Key::RailChooseVideo, "Choose video…"),
     // The settings of a display, window, image, color or text source.
