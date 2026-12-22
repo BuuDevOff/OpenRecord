@@ -13,7 +13,8 @@
 //! - a post-fader send follows them: the Post bus is the signal times
 //!   the fader, panned, and silent while the microphone is muted;
 //! - each send's level and mute act on that send alone;
-//! - the input trim is applied before both taps, so both follow it.
+//! - the input trim is applied before both taps, so both follow it;
+//! - an input monitored only sends nothing (ADR-0154).
 
 mod support;
 
@@ -21,7 +22,8 @@ use openrecord_application::ports::audio_engine::{AudioEnginePort, MixPlan, Sour
 use openrecord_application::services::audio_plan::{build_plan, node_key};
 use openrecord_domain::audio_routing::{
     default_document, validate, BusId, BusKind, ChannelLayout, ConnectionId, DeviceRef, InputId,
-    InputKind, NodeRef, RoutingCommand, RoutingDocument, SendSettings, Strip, TapPoint,
+    InputKind, MonitorMode, NodeRef, RoutingCommand, RoutingDocument, SendSettings, Strip,
+    TapPoint,
 };
 use support::rig::{Rig, Tone};
 
@@ -341,4 +343,42 @@ fn a_pre_fader_send_holds_still_while_the_fader_ramps() {
     assert!(post
         .iter()
         .all(|c| c.last().is_some_and(|s| s.abs() < 1e-3)));
+}
+
+#[test]
+fn a_monitored_only_input_sends_nothing() {
+    // ADR-0154: monitored only, an input reaches the monitoring bus and
+    // nothing else, its sends included, since an Aux bus may feed a
+    // recording or a stream. The sends stay in the document.
+    let mut routing = routing();
+    let mut rig = start(&routing);
+    let command = routing
+        .document
+        .monitor_command(routing.mic, MonitorMode::MonitorOnly)
+        .unwrap()
+        .expect("a new mode");
+    edit(&rig, &mut routing, &command);
+    let block = settle(&mut rig, &routing);
+    assert!(peak(&block.mic) > 0.39);
+    assert!(block.pre.iter().flatten().all(|s| s.to_bits() == 0));
+    assert!(block.post.iter().flatten().all(|s| s.to_bits() == 0));
+    let monitor = routing.document.monitoring_bus().unwrap().id;
+    let heard = rig.output(node_key(NodeRef::Bus(monitor)));
+    assert_eq!(bits(&heard), bits(&block.mic));
+    assert_eq!(
+        routing.document.sends_of(NodeRef::Input(routing.mic)).len(),
+        2
+    );
+
+    // Back to off: both sends carry the microphone again.
+    let command = routing
+        .document
+        .monitor_command(routing.mic, MonitorMode::Off)
+        .unwrap()
+        .expect("a new mode");
+    edit(&rig, &mut routing, &command);
+    rig.run(3);
+    let block = settle(&mut rig, &routing);
+    assert_eq!(bits(&block.pre), bits(&block.mic));
+    assert_eq!(bits(&block.post), bits(&block.mic));
 }
