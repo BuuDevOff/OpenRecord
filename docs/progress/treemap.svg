@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960.00" height="760.00" viewBox="0 0 960.00 760.00" role="img" aria-labelledby="treemap-title treemap-desc" font-family="'Segoe UI', Inter, 'Helvetica Neue', Arial, sans-serif">
-<title id="treemap-title">Open Record progress: 208 of 459 checklist items done (45.3 %)</title>
+<title id="treemap-title">Open Record progress: 213 of 459 checklist items done (46.4 %)</title>
 <desc id="treemap-desc">Treemap of TASK.md. Each tile is a section, sized by its checklist items (sub-items included) and coloured by the share of them checked.</desc>
 <rect width="960.00" height="760.00" rx="12" fill="#0A080A"/>
 <text x="24.00" y="46" font-size="22" font-weight="700" fill="#F4F1FA">Open Record progress</text>
-<text x="24.00" y="74" font-size="14" fill="#A39CB4">208 of 459 checklist items done · 45.3 %</text>
+<text x="24.00" y="74" font-size="14" fill="#A39CB4">213 of 459 checklist items done · 46.4 %</text>
 <defs><linearGradient id="treemap-ramp"><stop offset="0" stop-color="#2B2833"/><stop offset="0.5" stop-color="#7C3AED"/><stop offset="1" stop-color="#A78BFA"/></linearGradient></defs>
 <text x="936.00" y="34" font-size="11" fill="#A39CB4" text-anchor="end">Completion</text>
 <rect x="736.00" y="44" width="200" height="10" rx="3" fill="url(#treemap-ramp)" stroke="#FFFFFF" stroke-opacity="0.14"/>
@@ -157,13 +157,13 @@
 </g>
 </g>
 <g>
-<title>14. Testing and CI/CD: 6 of 16 items done (37 %)</title>
+<title>14. Testing and CI/CD: 8 of 16 items done (50 %)</title>
 <clipPath id="tile-14"><rect x="619.59" y="422.18" width="115.92" height="161.42"/></clipPath>
-<rect x="619.59" y="422.18" width="115.92" height="161.42" rx="6" fill="#6836BF" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<rect x="619.59" y="422.18" width="115.92" height="161.42" rx="6" fill="#7C3AED" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-14)" fill="#FFFFFF">
 <text x="629.59" y="444.18" font-size="12.00" font-weight="600">14. Testing</text>
 <text x="629.59" y="459.18" font-size="12.00" font-weight="600">and CI/CD</text>
-<text x="629.59" y="476.18" font-size="12.00" fill-opacity="0.85">6/16 · 37 %</text>
+<text x="629.59" y="476.18" font-size="12.00" fill-opacity="0.85">8/16 · 50 %</text>
 </g>
 </g>
 <g>
@@ -188,13 +188,13 @@
 </g>
 </g>
 <g>
-<title>17. Instant Delay Engine: 0 of 52 items done (0 %)</title>
+<title>17. Instant Delay Engine: 3 of 52 items done (5 %)</title>
 <clipPath id="tile-17"><rect x="264.43" y="412.97" width="204.63" height="305.03"/></clipPath>
-<rect x="264.43" y="412.97" width="204.63" height="305.03" rx="6" fill="#2B2833" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<rect x="264.43" y="412.97" width="204.63" height="305.03" rx="6" fill="#342A48" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-17)" fill="#FFFFFF">
 <text x="274.43" y="436.97" font-size="14.00" font-weight="600">17. Instant Delay</text>
 <text x="274.43" y="454.97" font-size="14.00" font-weight="600">Engine</text>
-<text x="274.43" y="472.97" font-size="12.00" fill-opacity="0.85">0/52 · 0 %</text>
+<text x="274.43" y="472.97" font-size="12.00" fill-opacity="0.85">3/52 · 5 %</text>
 </g>
 </g>
 <text x="24.00" y="746.00" font-size="11" fill="#A39CB4">Generated from TASK.md by cargo run -p xtask -- treemap. Area: checklist items, sub-items included. Colour: share of them checked.</text>
