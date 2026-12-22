@@ -215,9 +215,11 @@ supersede an earlier one; we never edit history.
 | [0273](0273-studio-mode-in-the-app.md) | Studio mode in the app: Preview edits kept off the Program, the state kept between runs, and what follows the Program | accepted |
 | [0274](0274-media-playlists-and-audio-file-sources.md) | Media playlists and audio file sources | accepted |
 | [0276](0276-a-pipeline-per-running-canvas.md) | A program pipeline per running canvas | accepted |
+| [0280](0280-chat-pictures-and-the-chat-widget-platform-filter.md) | Chat pictures, and the chat widget's platform filter | proposed |
 | [0281](0281-benchmark-scenario-matrix-and-streaming-harness.md) | The benchmark's scenario matrix, its streaming harness and the OBS baseline protocol | accepted |
 | [0282](0282-delay-leak-guard-fallback-and-delay-per-destination-in-go-live.md) | The leak guard, the fallback order and a delay per destination in Go Live | accepted |
 | [0284](0284-mirrored-items-drawn-as-mirrored-layers.md) | Mirrored items drawn as mirrored layers | proposed |
+| [0285](0285-audio-buffer-sizes-applied-in-the-app.md) | Audio buffer sizes applied in the app | accepted |
 | [0292](0292-settings-sentences-follow-the-wiring.md) | Settings says what the wiring does, and offers nothing it ignores | accepted |
 | [0303](0303-hdr-sources-brought-down-to-the-sdr-program.md) | HDR sources brought down to the SDR program | proposed |
 | [0325](0325-dependency-audit-test-runner-and-what-a-release-proves.md) | Dependency audit, test runner and what a release proves | proposed |
