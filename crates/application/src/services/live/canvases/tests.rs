@@ -271,3 +271,48 @@ fn with_a_delay_set_every_destination_streams_the_delayed_program() {
     assert!(rig.made.lock().unwrap().is_empty(), "no Mobile pipeline");
     assert!(!rig.streams.holds(vertical));
 }
+
+/// The destinations the interface lists, in its order.
+fn listed(rig: &Rig) -> Vec<DestinationId> {
+    rig.statuses
+        .statuses()
+        .iter()
+        .map(|status| status.destination)
+        .collect()
+}
+
+fn set_delay(rig: &Rig, target: StreamDelay) {
+    rig.preferences
+        .save_delay_preferences(&DelayPreferences {
+            target,
+            ..DelayPreferences::default()
+        })
+        .unwrap();
+}
+
+#[test]
+fn the_statuses_are_those_of_the_running_stream_alone() {
+    let rig = rig();
+    let pc = add(&rig, "pc", None);
+    let vertical = add(&rig, "vertical", Some(mobile()));
+    // Delayed, both go out through the program.
+    set_delay(&rig, StreamDelay::from_seconds(5).unwrap());
+    assert_eq!(rig.live.start(), Ok(2));
+    wait_live(&rig, &[pc, vertical]);
+    assert_eq!(rig.live.stop(), Ok(()));
+
+    // Then the Mobile canvas alone: nothing of the first stream shows.
+    set_delay(&rig, StreamDelay::OFF);
+    rig.destinations.set_enabled(pc, false).unwrap();
+    assert_eq!(rig.live.start(), Ok(1));
+    assert_eq!(listed(&rig), [vertical]);
+    wait_live(&rig, &[vertical]);
+    assert_eq!(rig.live.stop(), Ok(()));
+
+    // Then delayed again: the Mobile stream's status is gone.
+    set_delay(&rig, StreamDelay::from_seconds(5).unwrap());
+    assert_eq!(rig.live.start(), Ok(1));
+    assert_eq!(listed(&rig), [vertical]);
+    wait_live(&rig, &[vertical]);
+    assert_eq!(rig.live.stop(), Ok(()));
+}

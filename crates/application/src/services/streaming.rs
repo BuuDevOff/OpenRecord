@@ -228,6 +228,15 @@ impl StreamingService {
         self.busy.load(Ordering::SeqCst)
     }
 
+    /// Show no destination until the next start: the stream that starts
+    /// now does not go through this service. Does nothing while a session
+    /// runs.
+    pub fn forget_statuses(&self) {
+        if !self.is_streaming() {
+            self.hub.replace(Vec::new());
+        }
+    }
+
     /// Start streaming `layout` to `resolved`, in its order.
     ///
     /// Each destination that resolved, whose protocol the transport

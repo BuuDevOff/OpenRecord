@@ -57,6 +57,7 @@ impl LiveService {
             // A setting that cannot be read fails the program's start.
             if !matches!(instant.armed(), Ok(None)) {
                 info!("a delay is set: every destination streams the program, delayed");
+                canvases.leave_out();
                 return Ok(resolved);
             }
         }
@@ -64,6 +65,9 @@ impl LiveService {
             .start(resolved, profiles)
             .map_err(LiveError::Failed)?;
         if split.here.is_empty() {
+            // The program's service does not start: what it shows is of
+            // an earlier stream.
+            self.streaming.forget_statuses();
             if let Some(instant) = &self.delay {
                 instant.start_undelayed();
             }

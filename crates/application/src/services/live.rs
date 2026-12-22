@@ -589,6 +589,9 @@ impl LiveService {
         &self,
         relay: Result<PublishTarget, DestinationError>,
     ) -> Result<Started, LiveError> {
+        if let Some(canvases) = &self.canvases {
+            canvases.leave_out();
+        }
         let platforms: Vec<PlatformId> = self
             .enabled()?
             .into_iter()

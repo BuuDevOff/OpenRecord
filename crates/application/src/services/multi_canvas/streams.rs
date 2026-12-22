@@ -134,7 +134,7 @@ impl CanvasStreams {
         resolved: Vec<ResolvedTarget>,
         profiles: &StreamProfiles,
     ) -> Result<CanvasSplit, String> {
-        self.stop();
+        self.leave_out();
         let (Some(set), Some(primary)) = (self.canvases.canvas_set(), self.canvases.primary())
         else {
             return Ok(CanvasSplit {
@@ -258,6 +258,14 @@ impl CanvasStreams {
         let count = state.running.len();
         stop_all(&mut state);
         count
+    }
+
+    /// A stream starts without the other canvases: stop what runs on
+    /// them and show none of their statuses any more, as those are of an
+    /// earlier stream.
+    pub fn leave_out(&self) {
+        self.stop();
+        *self.lock() = State::default();
     }
 
     /// Whether a stream of another canvas holds `destination`.
