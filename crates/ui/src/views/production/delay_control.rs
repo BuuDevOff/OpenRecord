@@ -492,16 +492,18 @@ impl QuickDelay {
     }
 
     /// Run `shortcut`, pressed while Open Record is in the background
-    /// (ADR-0248): the command goes to the delay as from the window. A
-    /// command taken closes the menu without moving the focus of a window
-    /// that is behind; a refusal or a large drop opens the menu on what to
-    /// do, where the user finds it on coming back. A large drop is never
-    /// confirmed for the user.
+    /// (ADR-0248): the command goes to the delay as from the window, from
+    /// the delay read now (a window behind others may not have read it
+    /// for a while). A command taken closes the menu without moving the
+    /// focus of a window that is behind; a refusal or a large drop opens
+    /// the menu on what to do, where the user finds it on coming back. A
+    /// large drop is never confirmed for the user.
     pub(super) fn background_shortcut(
         &mut self,
         shortcut: DelayShortcut,
         cx: &mut Context<'_, Self>,
     ) {
+        self.refresh(cx);
         let Some(command) = self.shortcut_command(shortcut, cx) else {
             return;
         };

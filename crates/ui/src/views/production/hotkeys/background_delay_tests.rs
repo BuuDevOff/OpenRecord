@@ -4,6 +4,7 @@
 //! and a fake Instant Delay: offered, sent to the delay as from the
 //! window, and a large drop never confirmed for the user.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -56,10 +57,12 @@ fn seconds(value: u32) -> StreamDelay {
 }
 
 /// A delay protecting at 90 s that keeps every command it takes and
-/// asks for a confirmation before any lowering.
+/// asks for a confirmation before any lowering; or refuses everything
+/// while `refusing`.
 struct FakeDelay {
     readout: Mutex<DelayReadout>,
     sent: Mutex<Vec<(DelayCommand, bool)>>,
+    refusing: AtomicBool,
 }
 
 impl FakeDelay {
@@ -76,7 +79,14 @@ impl FakeDelay {
                 build_left: None,
             }),
             sent: Mutex::new(Vec::new()),
+            refusing: AtomicBool::new(false),
         })
+    }
+
+    /// The target changes behind the interface's back, as when Settings
+    /// saved another delay.
+    fn set_target(&self, target: StreamDelay) {
+        self.readout.lock().expect("the lock").target = target;
     }
 
     fn sent(&self) -> Vec<(DelayCommand, bool)> {
@@ -90,6 +100,11 @@ impl InstantDelayControl for FakeDelay {
     }
 
     fn command(&self, command: DelayCommand, confirmed: bool) -> Result<(), DelayCommandError> {
+        if self.refusing.load(Ordering::SeqCst) {
+            return Err(DelayCommandError::Refused(
+                "the delay is fixed while live".into(),
+            ));
+        }
         let mut readout = self.readout.lock().expect("the lock");
         let to = match command {
             DelayCommand::Target(delay) => delay,
@@ -127,6 +142,19 @@ impl Opened {
 
     fn quick(&mut self) -> Entity<QuickDelay> {
         self.view.read_with(&self.cx, |view, _| view.delay.clone())
+    }
+
+    /// Whether the quick control's menu is open, the question it asks and
+    /// its notice.
+    fn menu(&mut self) -> (bool, Option<DelayCommand>, Option<String>) {
+        let quick = self.quick();
+        quick.read_with(&self.cx, |control, _| {
+            (
+                control.is_open(),
+                control.question(),
+                control.notice().map(str::to_owned),
+            )
+        })
     }
 }
 
@@ -236,4 +264,60 @@ fn a_large_drop_pressed_in_the_background_is_asked_never_confirmed() {
         seconds(90),
         "the delay is unchanged"
     );
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_background_press_reads_the_delay_as_it_is_now_without_a_frame() {
+    let mut opened = open();
+    opened.switch_on(DelayIncrease::name_for_type());
+    // Settings raised the delay to 120 s; the window behind others drew
+    // no frame and its poll has not run since.
+    opened.delay.set_target(seconds(120));
+    assert!(opened.hotkeys.press(HotkeyId(0)));
+    undrawn(&mut opened.cx, 3);
+    assert_eq!(
+        opened.delay.sent(),
+        vec![(DelayCommand::Target(seconds(180)), false)],
+        "the next built-in preset above 120 s, not above 90 s"
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_refusal_pressed_in_the_background_waits_in_the_menu_in_words() {
+    let mut opened = open();
+    opened.switch_on(DelayIncrease::name_for_type());
+    opened.delay.refusing.store(true, Ordering::SeqCst);
+    assert!(opened.hotkeys.press(HotkeyId(0)));
+    undrawn(&mut opened.cx, 6);
+    assert_eq!(opened.delay.sent(), Vec::new(), "nothing taken");
+    let (open, question, notice) = opened.menu();
+    assert!(open, "the menu waits open");
+    assert_eq!(question, None);
+    let notice = notice.expect("the reason in words");
+    assert!(notice.contains("the delay is fixed while live"), "{notice}");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_command_taken_in_the_background_closes_the_question_left_open() {
+    let mut opened = open();
+    opened.switch_on(DelayReturnToLive::name_for_type());
+    opened.switch_on(DelayIncrease::name_for_type());
+    // Sorted by name: DelayIncrease is 0, DelayReturnToLive is 1.
+    assert!(opened.hotkeys.press(HotkeyId(1)));
+    undrawn(&mut opened.cx, 6);
+    assert_eq!(opened.menu().1, Some(DelayCommand::ReturnToLive));
+
+    assert!(opened.hotkeys.press(HotkeyId(0)));
+    undrawn(&mut opened.cx, 6);
+    assert_eq!(
+        opened.delay.sent(),
+        vec![(DelayCommand::Target(seconds(120)), false)]
+    );
+    let (open, question, notice) = opened.menu();
+    assert!(!open, "the menu closed");
+    assert_eq!(question, None);
+    assert_eq!(notice, None);
 }
