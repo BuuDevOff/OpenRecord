@@ -486,8 +486,10 @@ impl SettingsView {
                 palette.error_text,
             ));
         } else {
-            let sandboxed = text(Key::PluginsConsentRunsSandboxed, language);
-            body = body.child(note(sandboxed, palette));
+            let sandboxed = note(text(Key::PluginsConsentRunsSandboxed, language), palette);
+            #[cfg(test)]
+            let sandboxed = sandboxed.debug_selector(|| "plugin-question-sandboxed".to_owned());
+            body = body.child(sandboxed);
         }
         if prompt.needs_check_box {
             let label = text(Key::PluginsConsentCheckBox, language);

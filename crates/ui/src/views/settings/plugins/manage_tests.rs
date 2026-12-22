@@ -13,7 +13,7 @@ use openrecord_application::ports::plugin_host::{
     InstalledPlugin, PluginHostError, PluginStatus, PluginTrust, SignatureState,
 };
 use openrecord_application::stand_ins::InMemoryPluginHost;
-use openrecord_domain::plugin::{Capability, PluginId, PluginManifest, PluginVersion};
+use openrecord_domain::plugin::{Capability, PluginId, PluginKind, PluginManifest, PluginVersion};
 
 use super::manage::{package_why_text, Outcome, Question};
 use super::manage_panels::{review_lines, UPDATE_FOCUS};
@@ -145,6 +145,29 @@ fn a_plugin_is_installed_only_after_it_is_shown_and_allowed() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].status, PluginStatus::Disabled);
     assert_eq!(rig.host.calls().enables, 0, "installing turns nothing on");
+}
+
+#[test]
+fn a_sandboxed_plugin_says_so_before_it_is_installed_and_needs_no_box() {
+    let mut rig = Rig::new(&[]);
+    // A program first, which does not say it.
+    rig.offer(manifest(0, &[Capability::Notify]));
+    rig.click("plugin-install");
+    assert!(rig.drawn("plugin-question"));
+    assert!(!rig.drawn("plugin-question-sandboxed"));
+    rig.click("plugin-question-cancel");
+
+    let sandboxed = PluginManifest {
+        kind: PluginKind::Component,
+        ..manifest(0, &[Capability::Notify])
+    };
+    rig.host.replace_package(PACKAGE, &sandboxed);
+    rig.pick();
+    rig.click("plugin-install");
+    assert!(rig.drawn("plugin-question-sandboxed"));
+    rig.click("plugin-question-confirm");
+    assert_eq!(rig.host.calls().installs, 1);
+    assert_eq!(rig.listed()[0].manifest.kind, PluginKind::Component);
 }
 
 #[test]
