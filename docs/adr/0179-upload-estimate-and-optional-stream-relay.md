@@ -129,8 +129,9 @@ The relay's stream key goes to the **same credential store as the
 channels' keys**, under `CredentialKey { destination: 0, kind:
 StreamKey }` (`RELAY_CREDENTIAL`). The destination service numbers
 channels from 1, so no channel gets 0; only a hand-edited destinations
-file can, and then the relay refuses to store or use a key, so the two
-never share one. Adding a `CredentialKind` variant instead would change
+file can, and then the relay refuses to store, use or delete a key, so
+the two never share one and the channel's key is never deleted for the
+relay. Adding a `CredentialKind` variant instead would change
 `CredentialKind::ALL`, which the UI and the storage adapter match
 exhaustively. A new key is stored after the settings that name the
 relay, and the settings are put back when the key cannot be stored; a
@@ -152,8 +153,11 @@ reset copies.
 - The user is told before going live when the channels they turned on
   need more upload than they have, with the numbers to decide.
 - A relay cuts the upload to one copy; the channels' own statuses are
-  then the relay's business, and the Channels panel shows the relay's
-  lane under an identifier no channel has (not looked at on screen).
+  then the relay's business. The relay's lane reports its status under
+  identifier 0, which no channel row has: what the Channels panel and
+  the Go Live summary make of it is not tested, and the panel's Retry
+  only retries channels it shows, so a failed relay is retried through
+  `GoLive::retry(0)` only (tested in the service, not from the UI).
 - The estimate errs high before the first stream or recording, when the
   audio is assumed and the codec unknown.
 - `GoLive` gains a defaulted method; `ProgramOutputs` gains
@@ -172,6 +176,12 @@ reset copies.
   over the destinations' credential store and pass it with
   `LiveService::with_upload`. Until then `upload_check` is `Unknown` and
   Go Live behaves as before.
+- **A relay key saved before any channel is lost at the next start.**
+  The credential store is named by the destination list's profile
+  identifier, which `destinations.json` only stores once a channel is
+  saved; with no file yet, each start makes a new one. Until the list
+  persists its profile on its own, set the relay's key after adding a
+  channel.
 - **No run against a real relay or platform**; the relay tests use the
   in-process fake transport. The overhead figures are not measured.
 - The software AV1 path gives no bitrate before its pipeline starts, so
