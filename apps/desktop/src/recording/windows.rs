@@ -32,6 +32,7 @@ use openrecord_application::services::program_output::{
 };
 use openrecord_application::services::recording::RecordingError;
 use openrecord_application::services::scene::SceneService;
+use openrecord_capture::video_file::MediaFoundationVideoFiles;
 use openrecord_capture::windows::WindowsCapturePort;
 use openrecord_capture::ImageFolderLister;
 use openrecord_compositor::{CpuConverter, D3d11Compositor, SystemFontText};
@@ -418,7 +419,8 @@ fn fps_text(rate: FrameRate) -> String {
 
 /// The program canvas composing the active scene of `scenes` with
 /// `ports`, as the preview draws it: text sources with the system fonts
-/// (ADR-0139) and slideshow folders listed from the disk (ADR-0165). With
+/// (ADR-0139), slideshow folders listed from the disk (ADR-0165) and
+/// video files read through Media Foundation (ADR-0193). With
 /// `program`, the Program of that studio canvas instead, its stinger
 /// played over its stinger transitions (ADR-0141).
 fn scene_canvas(
@@ -430,7 +432,8 @@ fn scene_canvas(
 ) -> ProgramCanvas {
     let canvas = ProgramCanvas::new(scenes, ports, config, clock)
         .with_text(Arc::new(SystemFontText::new()))
-        .with_image_folders(Arc::new(ImageFolderLister::new()));
+        .with_image_folders(Arc::new(ImageFolderLister::new()))
+        .with_video_files(Arc::new(MediaFoundationVideoFiles::new()));
     match program {
         Some(program) => canvas.with_program(program.clone()),
         None => canvas,

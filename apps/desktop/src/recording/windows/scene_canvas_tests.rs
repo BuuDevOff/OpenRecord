@@ -1,7 +1,7 @@
 //! The program canvas the app records and streams draws the sources the
-//! preview draws: a text source with the system fonts (ADR-0139) and a
-//! slideshow of a folder (ADR-0165). Composed on the CPU reference at a
-//! small size, with no capture, GPU or encoder.
+//! preview draws: a text source with the system fonts (ADR-0139), a
+//! slideshow of a folder (ADR-0165) and a video file (ADR-0193). Composed
+//! on the CPU reference at a small size, with no capture, GPU or encoder.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use openrecord_application::services::program_canvas::{
 use openrecord_application::services::scene::SceneService;
 use openrecord_capture::ImageFileLoader;
 use openrecord_compositor::CpuSceneCompositor;
-use openrecord_domain::source::{Slides, Slideshow, SourceKind, SourceKindTag};
+use openrecord_domain::source::{Slides, Slideshow, SourceKind, SourceKindTag, VideoFile};
 use openrecord_media_core::{ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock};
 
 use super::scene_canvas;
@@ -157,4 +157,62 @@ fn the_program_canvas_draws_text_and_a_slideshow_folder() {
     let shown = shown_after_first_frame(&bare);
     assert_eq!(shown.layers, 0, "{shown:?}");
     assert_eq!(shown.not_drawn.len(), 2, "{shown:?}");
+}
+
+/// The reason the canvas gives for its one source once it gives one.
+fn reason_given(canvas: &ProgramCanvas) -> String {
+    let config = VideoCaptureConfig {
+        frame_rate: FrameRate::FPS_30,
+        frame_queue_capacity: 64,
+        ..VideoCaptureConfig::default()
+    };
+    let mut opened = block_on(canvas.open(&canvas.descriptor(), config)).expect("it opens");
+    opened.session.start().unwrap();
+    // The file is opened on a thread of its own: wait for its answer.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let reason = loop {
+        let _ = opened.frames.recv_timeout(Duration::from_millis(100));
+        let shown = canvas.shown();
+        if let Some(entry) = shown.not_drawn.first() {
+            break entry.reason.clone();
+        }
+        assert!(Instant::now() < deadline, "no reason given: {shown:?}");
+    };
+    opened.session.stop().unwrap();
+    reason
+}
+
+#[test]
+fn the_program_canvas_opens_video_files_with_the_system_reader() {
+    // A file that is not there: the reader answers from the file system
+    // alone, before Media Foundation is started.
+    let missing = std::env::temp_dir().join(format!(
+        "openrecord-scene-canvas-video-{}.mp4",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&missing);
+    let scenes = || {
+        let scenes = Arc::new(SceneService::in_memory());
+        let scene = scenes.add_scene(Some("Video test")).unwrap();
+        scenes.set_active(scene).unwrap();
+        let video = VideoFile {
+            file: Some(missing.to_string_lossy().into_owned()),
+            ..VideoFile::default()
+        };
+        scenes
+            .add_source(scene, SourceKind::VideoFile(video), None)
+            .unwrap();
+        scenes
+    };
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+
+    let canvas = scene_canvas(scenes(), None, ports(), CONFIG, Arc::clone(&clock));
+    assert_eq!(reason_given(&canvas), "The video file is missing.");
+
+    // Without the app's reader the canvas cannot play it at all.
+    let bare = ProgramCanvas::new(scenes(), ports(), CONFIG, clock);
+    assert_eq!(
+        reason_given(&bare),
+        "Video files are not played in this build."
+    );
 }
