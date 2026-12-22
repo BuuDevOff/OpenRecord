@@ -89,9 +89,11 @@ fn run(_mode: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+#[cfg(windows)]
 const MIB: usize = 1024 * 1024;
 
 /// Stop asking past this, so a probe run without a limit stays small.
+#[cfg(windows)]
 const CAP: usize = 1024 * MIB;
 
 /// Allocate and touch 1 MiB blocks until one is refused.
