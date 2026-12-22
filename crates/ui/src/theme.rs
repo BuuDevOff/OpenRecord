@@ -4,7 +4,8 @@
 //! [`ThemeSettings`] is what the Appearance page of Settings edits. It resolves into a
 //! [`Palette`] for the views and a [`WindowBackgroundAppearance`] for the
 //! window, and is kept through the preferences port as
-//! [`AppearancePreferences`].
+//! [`AppearancePreferences`]. Its [`Contrast`] follows the system's
+//! high-contrast setting instead (ADR-0157) and is never saved.
 
 use gpui::{Global, Hsla, Pixels, Rgba, WindowBackgroundAppearance};
 use openrecord_application::ports::preferences::{
@@ -65,6 +66,19 @@ impl BlurMaterial {
             Self::Mica => "Mica",
         }
     }
+}
+
+/// How strongly the palette sets text and controls apart from their
+/// surfaces: the system's high-contrast setting, followed (ADR-0157).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Contrast {
+    /// The Glass palette, held to WCAG AA.
+    #[default]
+    Standard,
+    /// The high-contrast variant of the theme: opaque surfaces, no lights
+    /// or glow, text held to 7:1 and outlines and the focus ring to 4.5:1
+    /// (WCAG AAA for text, 1.4.6).
+    High,
 }
 
 /// A whole percentage, always within 0..=100.
@@ -128,6 +142,13 @@ pub struct ThemeSettings {
     /// (`components::pointer_sheen`), besides their fixed sheen. Off by
     /// default.
     pub pointer_sheen: bool,
+    /// The system's high-contrast setting, which the shell follows
+    /// (ADR-0157). Not a choice of the Appearance page and never saved:
+    /// [`ThemeSettings::to_preferences`] leaves it out and
+    /// [`ThemeSettings::from_preferences`] starts at
+    /// [`Contrast::Standard`]. It changes the palette only, never the
+    /// backdrop the window asks for.
+    pub contrast: Contrast,
 }
 
 impl Default for ThemeSettings {
@@ -142,12 +163,15 @@ impl Default for ThemeSettings {
             opaque: false,
             opaque_canvases: true,
             pointer_sheen: false,
+            contrast: Contrast::Standard,
         }
     }
 }
 
 impl ThemeSettings {
-    /// The settings `saved` describes. Percentages above 100 are clamped.
+    /// The settings `saved` describes. Percentages above 100 are clamped;
+    /// the contrast is [`Contrast::Standard`] until the shell reads the
+    /// system's.
     #[must_use]
     pub fn from_preferences(saved: AppearancePreferences) -> Self {
         Self {
@@ -166,10 +190,12 @@ impl ThemeSettings {
             opaque: saved.opaque,
             opaque_canvases: saved.opaque_canvases,
             pointer_sheen: saved.pointer_sheen,
+            contrast: Contrast::Standard,
         }
     }
 
-    /// The settings as the preferences port keeps them.
+    /// The settings as the preferences port keeps them, without the
+    /// contrast, which is the system's.
     #[must_use]
     pub fn to_preferences(self) -> AppearancePreferences {
         AppearancePreferences {
@@ -350,6 +376,10 @@ impl ThemeSettings {
     /// the window tint and the panel over it leave. 0 in opaque mode;
     /// at most [`MAX_BACKDROP_SHARE`].
     pub fn backdrop_share(&self) -> f32 {
+        if self.contrast == Contrast::High {
+            // The high-contrast window is opaque.
+            return 0.0;
+        }
         (1.0 - self.window_alpha()) * (1.0 - self.panel_alpha())
     }
 
@@ -392,6 +422,14 @@ impl ThemeSettings {
 
     /// Colors resolved for the current settings.
     pub fn palette(&self) -> Palette {
+        match self.contrast {
+            Contrast::Standard => self.glass_palette(),
+            Contrast::High => high_contrast_palette(self.theme, self.opaque_canvases),
+        }
+    }
+
+    /// The Glass palette of the current settings.
+    fn glass_palette(&self) -> Palette {
         let opacity = self.effective_opacity();
         let frost = self.frost_alpha();
         let panel = self.panel_alpha();
@@ -496,6 +534,110 @@ impl ThemeSettings {
                     ],
                     shared,
                 }
+            }
+        }
+    }
+}
+
+/// The high-contrast variant of `theme` (ADR-0157): every surface opaque,
+/// so no backdrop shows whatever the window opacity and blur; no coloured
+/// lights, sheen or glow; one text colour for primary text and one for
+/// muted and faint text, each at least 7:1 on every surface; outlines,
+/// the lit edge and the focus ring at least 4.5:1; accent and Danger
+/// fills under white text at least 7:1 (`tokens::contrast`).
+fn high_contrast_palette(theme: ThemeKind, opaque_canvases: bool) -> Palette {
+    let solid = |hex| with_alpha(hex, 1.0);
+    let (accent_hover, accent_edge) = match theme {
+        ThemeKind::DarkGlass => (tokens::VIOLET_300, tokens::VIOLET_300),
+        ThemeKind::LightGlass => (tokens::VIOLET_700, tokens::VIOLET_800),
+    };
+    let shared = Shared {
+        accent: solid(tokens::VIOLET_800),
+        accent_hover: solid(accent_hover),
+        accent_top: solid(tokens::VIOLET_700),
+        accent_bottom: solid(tokens::VIOLET_800),
+        accent_edge: solid(accent_edge),
+        accent_rim: with_alpha(tokens::WHITE, 0.0),
+        on_accent: solid(tokens::WHITE),
+        glow: with_alpha(tokens::VIOLET_600, 0.0),
+        glow_radius: tokens::px(0.0),
+        drop: with_alpha(tokens::BLACK, 0.40),
+        danger: solid(tokens::RED_800),
+        danger_bottom: solid(tokens::RED_900),
+        danger_pressed: solid(tokens::RED_900),
+        knob_top: solid(tokens::WHITE),
+        knob_bottom: solid(tokens::PEARL_300),
+        meter_ok: solid(tokens::METER_OK),
+        meter_warn: solid(tokens::METER_WARN),
+        meter_clip: solid(tokens::METER_CLIP),
+    };
+    let none = |hex| with_alpha(hex, 0.0);
+    match theme {
+        ThemeKind::DarkGlass => {
+            let well = solid(tokens::BLACK);
+            let (canvas, canvas_deep) = canvas_stops(opaque_canvases, well);
+            Palette {
+                window: solid(tokens::BLACK),
+                panel: solid(tokens::TINT_950),
+                panel_strong: solid(tokens::GRAPHITE_800),
+                border: with_alpha(tokens::WHITE, 0.55),
+                control_border: solid(tokens::WHITE),
+                text: solid(tokens::WHITE),
+                text_muted: solid(tokens::INK_200),
+                text_faint: solid(tokens::INK_200),
+                error_text: solid(tokens::RED_200),
+                accent_text: solid(tokens::VIOLET_200),
+                lit_edge: solid(tokens::VIOLET_200),
+                focus_ring: solid(tokens::VIOLET_300),
+                selected: with_alpha(tokens::VIOLET_800, 0.55),
+                track: with_alpha(tokens::WHITE, 0.30),
+                well,
+                well_shade: none(tokens::BLACK),
+                canvas,
+                canvas_deep,
+                raised: with_alpha(tokens::WHITE, 0.10),
+                raised_hover: with_alpha(tokens::WHITE, 0.16),
+                specular: none(tokens::WHITE),
+                sheen: none(tokens::WHITE),
+                edge: with_alpha(tokens::WHITE, 0.55),
+                knob_off: solid(tokens::PEARL_300),
+                lights: [none(tokens::VIOLET_600), none(tokens::INDIGO_600)],
+                shared,
+            }
+        }
+        ThemeKind::LightGlass => {
+            let well = with_alpha(tokens::SLATE_900, 0.07);
+            let (canvas, canvas_deep) = canvas_stops(opaque_canvases, well);
+            Palette {
+                window: solid(tokens::WHITE),
+                panel: solid(tokens::WHITE),
+                // Menus and tooltips stay white: their outline sets them
+                // apart, and a tint would take muted text under 7:1 on a
+                // selected row.
+                panel_strong: solid(tokens::WHITE),
+                border: with_alpha(tokens::SLATE_900, 0.55),
+                control_border: solid(tokens::SLATE_900),
+                text: solid(tokens::SLATE_900),
+                text_muted: solid(tokens::SLATE_700),
+                text_faint: solid(tokens::SLATE_700),
+                error_text: solid(tokens::RED_900),
+                accent_text: solid(tokens::VIOLET_800),
+                lit_edge: solid(tokens::VIOLET_800),
+                focus_ring: solid(tokens::VIOLET_800),
+                selected: with_alpha(tokens::VIOLET_600, 0.12),
+                track: with_alpha(tokens::SLATE_900, 0.30),
+                well,
+                well_shade: none(tokens::SLATE_900),
+                canvas,
+                canvas_deep,
+                raised: with_alpha(tokens::SLATE_900, 0.04),
+                raised_hover: with_alpha(tokens::SLATE_900, 0.08),
+                specular: none(tokens::WHITE),
+                sheen: none(tokens::WHITE),
+                edge: with_alpha(tokens::SLATE_900, 0.55),
+                knob_off: solid(tokens::SLATE_700),
+                lights: [none(tokens::VIOLET_400), none(tokens::ORCHID_300)],
+                shared,
             }
         }
     }
@@ -668,6 +810,7 @@ mod tests {
             opaque: true,
             opaque_canvases: false,
             pointer_sheen: true,
+            contrast: Contrast::Standard,
         };
         for each in [settings, ThemeSettings::default()] {
             let saved = each.to_preferences();
@@ -682,6 +825,100 @@ mod tests {
             ThemeSettings::from_preferences(out_of_range).glow,
             Percent::new(100)
         );
+    }
+
+    #[test]
+    fn high_contrast_comes_from_the_system_and_is_never_saved() {
+        let high = ThemeSettings {
+            theme: ThemeKind::LightGlass,
+            glow: Percent::new(80),
+            contrast: Contrast::High,
+            ..ThemeSettings::default()
+        };
+        let saved = high.to_preferences();
+        assert_eq!(
+            saved,
+            ThemeSettings {
+                contrast: Contrast::Standard,
+                ..high
+            }
+            .to_preferences()
+        );
+        let restored = ThemeSettings::from_preferences(saved);
+        assert_eq!(restored.contrast, Contrast::Standard);
+        assert_eq!(
+            restored,
+            ThemeSettings {
+                contrast: Contrast::Standard,
+                ..high
+            }
+        );
+        assert_eq!(ThemeSettings::default().contrast, Contrast::Standard);
+    }
+
+    #[test]
+    fn high_contrast_is_opaque_and_unlit_whatever_the_glass_settings() {
+        for theme in ThemeKind::ALL {
+            for (opacity, blur, glow, light, opaque) in [
+                (0, 0, 100, 100, false),
+                (0, 100, 100, 100, false),
+                (70, 60, 20, 50, false),
+                (100, 0, 0, 0, true),
+            ] {
+                let standard = ThemeSettings {
+                    theme,
+                    window_opacity: Percent::new(opacity),
+                    blur: Percent::new(blur),
+                    glow: Percent::new(glow),
+                    light: Percent::new(light),
+                    opaque,
+                    ..ThemeSettings::default()
+                };
+                let high = ThemeSettings {
+                    contrast: Contrast::High,
+                    ..standard
+                };
+                let palette = high.palette();
+                let case = format!("{theme:?} {opacity} {blur} {glow} {light} {opaque}");
+                for (name, color) in [
+                    ("window", palette.window),
+                    ("panel", palette.panel),
+                    ("panel_strong", palette.panel_strong),
+                    ("text", palette.text),
+                    ("control_border", palette.control_border),
+                    ("focus_ring", palette.focus_ring),
+                ] {
+                    assert!((color.a - 1.0).abs() < f32::EPSILON, "{case}: {name}");
+                }
+                for (name, color) in [
+                    ("light 0", palette.lights[0]),
+                    ("light 1", palette.lights[1]),
+                    ("sheen", palette.sheen),
+                    ("specular", palette.specular),
+                    ("glow", palette.shared.glow),
+                ] {
+                    assert!(color.a.abs() < f32::EPSILON, "{case}: {name}");
+                }
+                assert!(high.backdrop_share().abs() < f32::EPSILON, "{case}");
+                // The palette only: the window keeps the backdrop it asked
+                // for, which the high-contrast window covers.
+                assert_eq!(
+                    high.background_appearance(),
+                    standard.background_appearance(),
+                    "{case}"
+                );
+            }
+            // A dark theme stays dark and a light one light.
+            let high = ThemeSettings {
+                theme,
+                contrast: Contrast::High,
+                ..ThemeSettings::default()
+            }
+            .palette();
+            let window = Rgba::from(high.window);
+            let dark = window.r + window.g + window.b < 1.5;
+            assert_eq!(dark, theme == ThemeKind::DarkGlass, "{theme:?}");
+        }
     }
 
     #[test]

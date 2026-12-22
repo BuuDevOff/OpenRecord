@@ -7,12 +7,17 @@
 //! large enough for 3:1, so every text colour is held to 4.5:1); control
 //! outlines, the focus ring, the knob of a switch and the outline of a
 //! lit control need 3:1 (1.4.11).
+//!
+//! The high-contrast palette (ADR-0157) is held higher: every text colour
+//! to 7:1 (1.4.6, level AAA) and every identifying control colour to
+//! 4.5:1, on every surface, the bare window included, at every window
+//! opacity and blur.
 //! `cargo test -p openrecord-ui --lib tokens::contrast -- --nocapture`
 //! prints the lowest ratio of each pair.
 
 use gpui::{Hsla, Rgba};
 
-use crate::theme::{Palette, Percent, ThemeKind, ThemeSettings};
+use crate::theme::{Contrast, Palette, Percent, ThemeKind, ThemeSettings};
 use crate::tokens::with_alpha;
 
 /// WCAG 2.2 minimum for text (1.4.3, level AA).
@@ -20,6 +25,12 @@ const TEXT: f32 = 4.5;
 /// WCAG 2.2 minimum for the parts that identify a control and its state
 /// (1.4.11, level AA).
 const CONTROL: f32 = 3.0;
+/// WCAG 2.2 enhanced minimum for text (1.4.6, level AAA): the
+/// high-contrast palette holds every text colour to it.
+const TEXT_HIGH: f32 = 7.0;
+/// What the high-contrast palette holds outlines, the lit edge, the knob
+/// and the focus ring to: the AA minimum for text, above 1.4.11's 3:1.
+const CONTROL_HIGH: f32 = 4.5;
 
 /// WCAG 2.2 relative luminance of an opaque sRGB colour
 /// (<https://www.w3.org/TR/WCAG22/#dfn-relative-luminance>).
@@ -527,4 +538,119 @@ fn the_check_catches_a_colour_that_fails() {
     assert!(lowest < 1.1, "{lowest}");
     // Once opaque, and once over each of the 27 backdrops as glass.
     assert_eq!(failures.len(), 1 + backdrops().len(), "{failures:?}");
+}
+
+/// The ratio the high-contrast palette holds `pair` to.
+fn high_minimum(pair: &Pair) -> f32 {
+    if pair.minimum >= TEXT {
+        TEXT_HIGH
+    } else {
+        CONTROL_HIGH
+    }
+}
+
+/// The high-contrast settings of `theme`: glass at window opacity every
+/// 5 points and blur every 10, and opaque.
+fn high_contrast_settings(theme: ThemeKind) -> Vec<ThemeSettings> {
+    let mut settings = glass_settings(theme, 5, 10);
+    settings.push(ThemeSettings {
+        theme,
+        opaque: true,
+        ..ThemeSettings::default()
+    });
+    settings
+        .into_iter()
+        .map(|settings| ThemeSettings {
+            contrast: Contrast::High,
+            ..settings
+        })
+        .collect()
+}
+
+#[test]
+fn the_high_contrast_palette_meets_wcag_aaa_on_every_surface() {
+    // Every pair on every surface it is drawn on, the bare window
+    // included, over the 517 backdrops at every opacity and blur step:
+    // the high-contrast window is opaque, so none of them shows.
+    let colors: Vec<(PaletteColor, &[Surface])> =
+        PAIRS.iter().map(|pair| (pair.color, pair.on)).collect();
+    let mut failures = Vec::new();
+    for theme in ThemeKind::ALL {
+        println!("{theme:?}, high contrast, lowest ratios:");
+        let lowest = lowest_on(&high_contrast_settings(theme), &busy_backdrops(), &colors);
+        for (pair, (low, at)) in PAIRS.iter().zip(lowest) {
+            let minimum = high_minimum(pair);
+            println!("  {:<15} {low:.2}:1 {at}", pair.name);
+            if low < minimum {
+                failures.push(format!(
+                    "{theme:?} high contrast: {} at {low:.2}:1 {at}, needs {minimum}:1",
+                    pair.name
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn text_on_lit_fills_meets_wcag_aaa_in_high_contrast() {
+    for theme in ThemeKind::ALL {
+        let shared = ThemeSettings {
+            theme,
+            contrast: Contrast::High,
+            ..ThemeSettings::default()
+        }
+        .palette()
+        .shared;
+        let fills = [
+            ("accent", shared.accent),
+            ("accent_top", shared.accent_top),
+            ("accent_bottom", shared.accent_bottom),
+            ("danger", shared.danger),
+            ("danger_bottom", shared.danger_bottom),
+            ("danger_pressed", shared.danger_pressed),
+        ];
+        for (name, fill) in fills {
+            let text = ratio(shared.on_accent, fill);
+            assert!(
+                text >= TEXT_HIGH,
+                "{theme:?}: on_accent on {name} at {text:.2}:1"
+            );
+        }
+        for knob in [shared.knob_top, shared.knob_bottom] {
+            for track in [shared.accent_top, shared.accent_bottom] {
+                let contrast = ratio(knob, track);
+                assert!(
+                    contrast >= CONTROL_HIGH,
+                    "{theme:?}: knob at {contrast:.2}:1"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_high_contrast_palette_is_above_the_standard_one() {
+    // On the surface where each pair is weakest, the high-contrast
+    // palette never does worse than the standard one at its defaults.
+    for theme in ThemeKind::ALL {
+        let standard = ThemeSettings {
+            theme,
+            ..ThemeSettings::default()
+        };
+        let high = ThemeSettings {
+            contrast: Contrast::High,
+            ..standard
+        };
+        for pair in PAIRS {
+            let colors: [(PaletteColor, &[Surface]); 1] = [(pair.color, pair.on)];
+            let (low_standard, _) = lowest_on(&[standard], &backdrops(), &colors)[0].clone();
+            let (low_high, at) = lowest_on(&[high], &backdrops(), &colors)[0].clone();
+            assert!(
+                low_high + 0.01 >= low_standard.min(TEXT_HIGH),
+                "{theme:?}: {} {low_high:.2}:1 {at}, standard {low_standard:.2}:1",
+                pair.name
+            );
+        }
+    }
 }
