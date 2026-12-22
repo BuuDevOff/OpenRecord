@@ -215,6 +215,7 @@ supersede an earlier one; we never edit history.
 | [0273](0273-studio-mode-in-the-app.md) | Studio mode in the app: Preview edits kept off the Program, the state kept between runs, and what follows the Program | proposed |
 | [0274](0274-media-playlists-and-audio-file-sources.md) | Media playlists and audio file sources | proposed |
 | [0276](0276-a-pipeline-per-running-canvas.md) | A program pipeline per running canvas | proposed |
+| [0281](0281-benchmark-scenario-matrix-and-streaming-harness.md) | The benchmark's scenario matrix, its streaming harness and the OBS baseline protocol | proposed |
 
 ## Writing a new ADR
 
