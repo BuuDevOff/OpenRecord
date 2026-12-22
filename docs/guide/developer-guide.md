@@ -1,7 +1,7 @@
 # Open Record developer guide
 
 How the code is organised, how to change it, and how changes are checked.
-Written against the code of `main` as of 2026-12-22 (commit `47b61e7`).
+Written against the code of `main` as of 2026-12-22 (commit `d114e74`).
 Read [CONTRIBUTING.md](../../CONTRIBUTING.md) first: it holds the ground
 rules (English everywhere, no fabricated results, no OBS code, no secrets
 in Git, no history rewriting) and the commit and pull request process.
@@ -104,9 +104,9 @@ implements `PublishTransport` with `RtmpTransport`.
 
 Rules that keep this working:
 
-- A port that the UI already uses is treated as frozen: add new items
-  (a new trait method with a default body, a new type) instead of
-  changing existing ones, so every adapter and fake keeps compiling.
+- Prefer additive changes to a port that is already used: a new trait
+  method with a default body or a new type keeps every adapter and fake
+  compiling.
 - When a trait method without a default or an enum variant is added,
   every use in the workspace is updated in the same commit.
 - Messages that can reach a log never carry a path, a window title, a
@@ -133,7 +133,7 @@ the startup recovery, the audio engine and the preview renderer.
 So a feature can be finished in its crates and still not be **reached by
 the app**: its `UiServices` field may still hold the stand-in. When you add
 a port the UI reads, say in your change whether `main.rs` wires it, and
-give the exact lines when it does not. As of `47b61e7`, for example,
+give the exact lines when it does not. As of `d114e74`, for example,
 `display_pictures`, `audio_devices` and `notifications` are not set by
 `main.rs`. [`docs/progress/ui-status.md`](../progress/ui-status.md) and
 [`docs/progress/audio-status.md`](../progress/audio-status.md) audit what
@@ -191,8 +191,7 @@ container offered to the user is a `RecordingContainer`
 (`ports/recorder/container.rs`), saved in the preferences and refused by
 name when it cannot take the program's codecs. Containers are tested by
 decoding the written file with ffprobe in the integration tests
-(`tests/tests/`). `muxing.rs` is a frozen port: a new container is an
-additive change and needs an ADR.
+(`tests/tests/`). A new container needs an ADR.
 
 **A stream transport.** `PublishTransport` and `PublishConnection` in
 `ports/streaming.rs` are the transport side of the stream service; RTMP
@@ -241,8 +240,7 @@ per area (`english*.rs`, `french*.rs`). Tests check that every key has
 both texts and that French spacing rules hold;
 `coverage_tests.rs` checks that the views it lists use no literal string.
 Much of the Production tab is still literal English: new code should use
-the catalog. The locale files are shared by many changes at once, so keep
-edits to them small and commit them quickly.
+the catalog.
 
 ## Tests and the gate
 
@@ -292,7 +290,7 @@ done when the gate passes and its evidence is written down.
 | `OPENRECORD_REQUIRE_FFPROBE=1` | Container tests fail instead of skipping when ffprobe is missing (set on Linux CI). |
 | `OPENRECORD_REQUIRE_FFMPEG=1` | RTMP receiver tests fail instead of skipping when ffmpeg is missing (set on Linux CI). |
 | `OPENRECORD_REQUIRE_MF=1` | Media Foundation tests fail instead of skipping where Media Foundation is missing. |
-| `OPENRECORD_KEEP_MEDIA` | Keep the media files some tests write, for a look afterwards. |
+| `OPENRECORD_KEEP_MEDIA=1` | Keep the media files some tests write, for a look afterwards. |
 
 Benchmarks and soak tests read more variables (`OPENRECORD_BENCH_*`,
 `OPENRECORD_SOAK_*`); each is documented in its test module.
@@ -311,8 +309,7 @@ Architecture decisions are recorded in [`docs/adr/`](../adr/README.md).
 
 1. Copy [`0000-adr-template.md`](../adr/0000-adr-template.md) to
    `NNNN-short-title.md` with the next free number (check the index and
-   open pull requests, as numbers are sometimes reserved for work in
-   progress).
+   the open pull requests for numbers already taken).
 2. Fill in the context, the decision, the options considered with their
    licences, the consequences and what is not done. Status: **proposed**.
 3. Add its row to the index in [`docs/adr/README.md`](../adr/README.md), in
@@ -384,10 +381,9 @@ Report vulnerabilities privately as [SECURITY.md](../../SECURITY.md) says.
 - **The virtual camera cannot be installed.** The camera component DLL
   must sit next to `openrecord.exe`; build it with
   `cargo run -p xtask -- camera-source --next-to <the executable>`.
-- **A build fails in a crate you did not touch** while several changes
-  land at once: check `git status` for files still being edited, and build
-  a clean copy of the commit (`git archive`) to tell your change from
-  theirs.
+- **A build fails in a crate you did not touch.** Check `git status` for
+  half-finished local edits, or build a clean copy of the commit
+  (`git archive HEAD`) to tell a local change from a broken commit.
 
 ## API documentation
 

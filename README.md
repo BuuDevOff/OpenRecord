@@ -42,6 +42,7 @@ still change. There is no published release yet (the workspace version is
 - Linux and macOS are built, linted and tested in CI, but the app has never
   been run on them, and capture, audio devices and recording are not wired
   there.
+- This page was checked against the code of commit `d114e74` (2026-12-22).
 - Evidence for every feature (commits, tests, what was not checked) is in
   [`docs/progress.md`](docs/progress.md). The roadmap is [`TASK.md`](TASK.md):
   a ticked box has evidence, an open box is still a requirement.
@@ -66,7 +67,8 @@ tried" means nobody has done it by hand in the app's window yet.
   8 saved layouts and a preview-only view (Ctrl+Shift+F), saved in
   `workspace.json`. Every Production control is reachable from the keyboard
   and named for screen readers; the shortcuts of the Production tab can be
-  changed in Settings > Hotkeys. Headless tests; no screen reader tried.
+  changed in Settings > Hotkeys. Settings can be searched (Ctrl+F).
+  Headless tests; no screen reader tried.
 - **Scenes and sources.** Scene collections (open, create, duplicate,
   rename, remove, import, export), nested scenes, groups, visibility, lock,
   reorder and undo/redo. Sources: display, window, image, color, text and
@@ -75,7 +77,7 @@ tried" means nobody has done it by hand in the app's window yet.
 - **Studio mode.** A Preview and a Program side by side, with Swap and
   Transition (a 300 ms fade). With an NVIDIA GPU, Record and Go Live take
   the PC canvas's Program.
-- **Recording.** Record writes fragmented MP4, MKV or WebM with the
+- **Recording.** Record writes fragmented MP4 (or MKV with NVENC) with the
   recovery journal, pause and resume, file splitting by time or size, file
   names from a pattern, chosen audio tracks in AAC, a disk space watch with
   an emergency reserve, and an optional copy to classic MP4 after a clean
@@ -99,7 +101,7 @@ tried" means nobody has done it by hand in the app's window yet.
   reverb, noise suppression) with presets, Aux sends, a routing matrix and a
   patchbay. Tests with simulated devices; no microphone has been opened and
   no recording with sound has been made from the app's window.
-- **Go Live.** Streams the program (the same picture and encoder as Record)
+- **Go Live.** Streams the program (the same picture as Record)
   with the routed sound to every enabled destination over RTMP or RTMPS,
   with each channel's status and a Retry per channel. Tested against local
   servers only; no real platform has been tried.

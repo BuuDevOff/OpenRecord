@@ -1,7 +1,7 @@
 # Open Record user guide
 
 This guide describes what the app does in the code of `main` as of
-2026-12-22 (checked against commit `47b61e7`). Open Record is pre-alpha: it
+2026-12-22 (checked against commit `d114e74`). Open Record is pre-alpha: it
 runs on Windows only, most of what is described here is covered by
 automated tests rather than tried by hand, and each section says what has
 not been checked. Where a feature is not there yet, the guide says so
@@ -61,6 +61,10 @@ The window has its own title bar with three tabs:
   Destinations, Output, Recording, Recovery, Video, Audio, Virtual camera,
   Hotkeys, Advanced, Privacy and Updates.
 - **Marketplace**, a placeholder: nothing can be browsed or installed.
+
+In the Settings tab, Ctrl+F moves to the search field above the rail: it
+finds pages, their sections and the settings of the Appearance page, and
+Enter opens the result with it marked.
 
 The Production tab holds:
 
@@ -248,11 +252,14 @@ What gets recorded:
   start and nothing is written elsewhere.
 - **Output.** The format: MP4 (fragmented MP4), MKV or WebM. A format
   that cannot hold the video or sound is refused by name before anything
-  is written (WebM takes neither H.264 nor AAC). Also the replay buffer's
+  is written. In this build, with NVENC, MP4 and MKV work and WebM is
+  refused (it takes neither H.264 nor AAC); without NVENC only MP4 is
+  recorded. Also the replay buffer's
   length and memory, and whether each recording that stopped cleanly is
   copied to classic MP4.
-- **File names.** A pattern with `{date}`, `{time}`, `{canvas}`,
-  `{scene}` (the scene on air when the recording starts) and
+- **File names.** A pattern with `{date}`, `{time}`, `{canvas}` (the
+  recorded canvas, when one is chosen under Canvases and tracks, otherwise
+  nothing), `{scene}` (the scene on air when the recording starts) and
   `{counter}`.
 - **File splitting.** A new file every so many minutes or so much size;
   each part has its own recovery journal.
@@ -317,11 +324,12 @@ Destinations:
 Destinations can be edited, switched on or off, and removed. Each enabled
 destination is a row in the Channels panel of the Production tab.
 
-**Go Live** streams the program (the same picture and encoder as Record:
-see [Recording](#recording)) with the stream mix to every enabled
-destination at once, over RTMP or RTMPS. Each channel shows its status,
-how long it has been on air, and whether it is congested; a failed
-channel can be retried alone, and one failing does not stop the others.
+**Go Live** streams the program (the same picture as Record: see
+[Recording](#recording)) with the stream mix to every enabled
+destination at once, over RTMP or RTMPS. Each channel shows its status
+and whether it is congested, and the transport bar shows how long the
+stream has been on air; a failed channel can be retried alone, and one
+failing does not stop the others.
 A destination whose profile asks for a codec the program does not encode
 fails alone.
 
@@ -413,6 +421,8 @@ In the scenes rail and on the canvas (Windows keys):
 | Ctrl+F | Fit it to the canvas |
 | Ctrl+R | Reset its position, size, rotation and crop |
 | Arrow keys, Shift+arrow keys | Move the selected item by 1 or 10 pixels |
+
+In the Settings tab, Ctrl+F moves to the search field.
 
 Known gaps: after you change a shortcut, some tooltips still name the
 default keys; shortcuts work only while the window has the focus (no
