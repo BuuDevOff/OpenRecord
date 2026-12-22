@@ -143,8 +143,9 @@ already playing without reopening it.
   source kind to link to a routing input.
 - A way to add a media file input from the app, with a file picker.
 - FLAC, MP3 and other compressed formats; RF64 files over 4 GiB.
-- Listening on a real device; the threaded pacer is tested on the system
-  clock for 300 ms only.
+- Listening on a real device. The threaded path is tested on the system
+  clock only: a stream for 300 ms, and the engine playing a file into
+  its master tap for two seconds.
 
 ## Verification
 
