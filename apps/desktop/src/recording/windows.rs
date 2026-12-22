@@ -303,16 +303,12 @@ fn prepare(choice: EncoderChoice) -> Prepared {
         info!("Windows.Graphics.Capture is not supported: displays are captured through DXGI Desktop Duplication");
     }
     let mut passed = Vec::new();
-    let found = match choice {
-        EncoderChoice::Auto => match nvenc_h264_device() {
-            Ok((device, controls)) => Some((VideoPath::NvencH264, device, controls)),
-            Err(reason) => {
-                passed.push(reason);
-                media_foundation::h264_device(&mut passed)
-            }
-        },
-        EncoderChoice::Software => None,
-    };
+    let found = first_path(
+        choice,
+        nvenc_h264_device,
+        media_foundation::h264_device,
+        &mut passed,
+    );
     let (path, device, encoder) = match found {
         Some((path, device, controls)) => (path, Some(device), Some(controls)),
         None => (VideoPath::SoftwareAv1, None, None),
@@ -329,6 +325,28 @@ fn prepare(choice: EncoderChoice) -> Prepared {
         encoder,
         passed,
         scene_device: SceneDevice::default(),
+    }
+}
+
+/// The first H.264 path `choice` allows that is there: what `nvenc` finds,
+/// then what `media_foundation` does; `None` for rav1e. Why each one before
+/// it is not used is added to `passed`. The capability report plans the
+/// same order (ADR-0167).
+fn first_path<D, C>(
+    choice: EncoderChoice,
+    nvenc: impl FnOnce() -> Result<(D, C), PassedOver>,
+    media_foundation: impl FnOnce(&mut Vec<PassedOver>) -> Option<(VideoPath, D, C)>,
+    passed: &mut Vec<PassedOver>,
+) -> Option<(VideoPath, D, C)> {
+    match choice {
+        EncoderChoice::Auto => match nvenc() {
+            Ok((device, controls)) => Some((VideoPath::NvencH264, device, controls)),
+            Err(reason) => {
+                passed.push(reason);
+                media_foundation(passed)
+            }
+        },
+        EncoderChoice::Software => None,
     }
 }
 

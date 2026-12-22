@@ -12,7 +12,9 @@ use openrecord_application::services::capabilities::{
 };
 use openrecord_gpu::d3d11::NVIDIA_VENDOR_ID;
 
-use super::DisplayBackend;
+use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
+
+use super::{first_path, DisplayBackend, EncoderChoice};
 use crate::recording::plan::VideoPath;
 
 fn found(there: bool) -> Availability {
@@ -63,19 +65,29 @@ fn the_launchers_take_the_paths_the_report_plans() {
         };
         assert_eq!(planned.capture, capture, "wgc {wgc}");
 
-        // `nvenc_h264_device`: a Direct3D 11 device on an NVIDIA adapter,
-        // then the driver's answer on it. `media_foundation::h264_device`
-        // without it: any Direct3D 11 device, WARP's included.
-        let path = if nvidia && device && driver {
-            VideoPath::NvencH264
-        } else {
-            VideoPath::MediaFoundationH264 { hardware: device }
+        // The order is the launchers' own. What each finder answers here:
+        // `nvenc_h264_device` needs a Direct3D 11 device on an NVIDIA
+        // adapter and the driver on it; `media_foundation::h264_device`
+        // takes any device, WARP's without a graphics card
+        // (`without_a_graphics_card_microsofts_encoder_runs_on_warp`).
+        let mut passed = Vec::new();
+        let found = first_path(
+            EncoderChoice::Auto,
+            || {
+                (nvidia && device && driver)
+                    .then_some(((), ()))
+                    .ok_or(PassedOver::NoNvidia)
+            },
+            |_| Some((VideoPath::MediaFoundationH264 { hardware: device }, (), ())),
+            &mut passed,
+        );
+        let encoder = match found.map(|(path, (), ())| path) {
+            Some(VideoPath::NvencH264) => EncoderPath::Nvenc,
+            Some(VideoPath::MediaFoundationH264 { .. }) => EncoderPath::Windows,
+            Some(VideoPath::SoftwareAv1) | None => EncoderPath::Software,
         };
-        let encoder = match path {
-            VideoPath::NvencH264 => EncoderPath::Nvenc,
-            VideoPath::MediaFoundationH264 { .. } => EncoderPath::Windows,
-            VideoPath::SoftwareAv1 => EncoderPath::Software,
-        };
+        // Settings > Output says why NVENC is not used, when it is not.
+        assert_eq!(passed.is_empty(), encoder == EncoderPath::Nvenc);
         assert_eq!(
             planned.encoder, encoder,
             "nvidia {nvidia}, device {device}, driver {driver}"

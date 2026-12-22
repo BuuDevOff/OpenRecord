@@ -62,9 +62,11 @@ offer H.264, the program is composed on the default adapter's Direct3D 11
 device as ADR-0321 composes it for rav1e, each frame read back once, and
 encoded at its canvas's own size and rate. Record and Go Live share the
 encoder, and a canvas or a destination that asks for its own encode gets
-one, HEVC included where the GPU's encoder makes it. rav1e stays for a computer with no
-Direct3D 11 device or no H.264 encoder (Windows N without the Media
-Feature Pack).
+one, HEVC included where the GPU's encoder makes it. A computer with no
+graphics card composes on WARP, as the capability report says (ADR-0167),
+and Microsoft's encoder encodes. rav1e stays for a computer where Direct3D
+11 makes no device at all, or with no H.264 encoder (Windows N without the
+Media Feature Pack).
 
 The status line and the Output page name the first encoder listed, the
 adapter's vendor first, then the software one; listing opens nothing. A

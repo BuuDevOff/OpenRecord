@@ -30,7 +30,7 @@ use openrecord_gpu::d3d11::{enumerate_adapters, AdapterInfo, AdapterPreference, 
 use tracing::info;
 
 use super::super::plan::VideoPath;
-use super::prepared::SceneDevice;
+use super::prepared::{device_or_warp, SceneDevice};
 use super::{encoder_textures, Prepared};
 
 const HARDWARE: VideoPath = VideoPath::MediaFoundationH264 { hardware: true };
@@ -53,7 +53,8 @@ type Candidate = (VideoPath, EncoderControls);
 
 /// The path of the first Media Foundation H.264 encoder listed, the
 /// device to compose on and what the encoder offers: a graphics card's on
-/// that card's own device, then Microsoft's on the default adapter's;
+/// that card's own device, then Microsoft's on the default adapter's, or
+/// on WARP's when there is no graphics card;
 /// `None` when there is no device or no such encoder. Why each one before
 /// it is not used is added to `passed`.
 pub(super) fn h264_device(
@@ -76,11 +77,17 @@ pub(super) fn h264_device(
     if let Some((device, controls)) = hardware {
         return Some((HARDWARE, device, controls));
     }
-    let device = D3d11Device::create(AdapterPreference::Default)
-        .inspect_err(|error| {
-            info!(%error, "no Direct3D 11 device: Media Foundation does not encode the recordings");
-        })
-        .ok()?;
+    microsofts(AdapterPreference::Default, passed)
+}
+
+/// Microsoft's encoder and the device its scenes are composed on: that of
+/// `adapter`, WARP's when it makes none. Added to `passed` when it is not
+/// listed.
+pub(super) fn microsofts(
+    adapter: AdapterPreference,
+    passed: &mut Vec<PassedOver>,
+) -> Option<(VideoPath, Arc<D3d11Device>, EncoderControls)> {
+    let device = device_or_warp(adapter)?;
     let Some(controls) = candidate(device.adapter().luid, false) else {
         passed.push(PassedOver::NoMicrosoftEncoder);
         return None;

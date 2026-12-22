@@ -18,6 +18,7 @@ use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordingContainer, RecordingLauncher,
 };
+use openrecord_application::services::encoder_settings::encoder_choice::PassedOver;
 use openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource;
 use openrecord_application::services::program_output::{
     ProgramLauncher, ProgramOutputs, ProgramRate,
@@ -36,8 +37,8 @@ use super::super::plan::VideoPath;
 use super::super::program_live::{target, Sink};
 use super::super::program_record::ProgramRecorder;
 use super::super::stamp::stamped_muxer;
-use super::media_foundation::{candidates, first_working};
-use super::prepared::SceneDevice;
+use super::media_foundation::{candidates, first_working, microsofts};
+use super::prepared::{device_or_warp, SceneDevice};
 use super::{DisplayBackend, EncoderChoice, Prepared, ProgramEncoder, SceneSource, WindowsProgram};
 
 pub(super) const HARDWARE: VideoPath = VideoPath::MediaFoundationH264 { hardware: true };
@@ -68,6 +69,29 @@ fn the_gpus_encoder_is_taken_once_it_passed_its_trial() {
     .expect("an encoder");
     assert_eq!(path, HARDWARE);
     assert_eq!(controls.descriptor.id.as_str(), MF_HARDWARE_BACKEND_ID);
+}
+
+/// A computer with no graphics card records in H.264 too, as the
+/// capability report says: the scenes are composed by WARP.
+#[test]
+fn without_a_graphics_card_microsofts_encoder_runs_on_warp() {
+    // No adapter has this vendor: making its device fails.
+    let missing = AdapterPreference::Vendor(0);
+    assert!(D3d11Device::create(missing).is_err());
+    let warp = D3d11Device::create(AdapterPreference::Warp).expect("WARP ships with Windows");
+    let device = device_or_warp(missing).expect("WARP's device");
+    assert_eq!(device.adapter().description, warp.adapter().description);
+
+    let mut passed = Vec::new();
+    match microsofts(missing, &mut passed) {
+        Some((path, device, _)) => {
+            assert_eq!(path, SOFTWARE);
+            assert_eq!(device.adapter().description, warp.adapter().description);
+            assert_eq!(passed, []);
+        }
+        // An N edition of Windows without the media pack has no encoder.
+        None => assert_eq!(passed, [PassedOver::NoMicrosoftEncoder]),
+    }
 }
 
 #[test]
