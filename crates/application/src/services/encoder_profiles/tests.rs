@@ -76,8 +76,8 @@ impl VideoEncoder for FakeEncoder {
 
 /// Opens fake encoders and remembers the rate of each.
 #[derive(Debug, Default)]
-struct FakePort {
-    opened: AtomicUsize,
+pub(super) struct FakePort {
+    pub(super) opened: AtomicUsize,
     rates: Mutex<Vec<RateControlMode>>,
     /// Packets each encoder keeps until its flush.
     hold: usize,
@@ -121,17 +121,17 @@ impl EncodingPort for FakePort {
     }
 }
 
-fn block_on<F: std::future::Future>(future: F) -> F::Output {
+pub(super) fn block_on<F: std::future::Future>(future: F) -> F::Output {
     futures::executor::block_on(future)
 }
 
-const RECORDING: RateControlMode = RateControlMode::ConstantQuality { quality: 23 };
-const STREAM: RateControlMode = RateControlMode::ConstantBitrate {
+pub(super) const RECORDING: RateControlMode = RateControlMode::ConstantQuality { quality: 23 };
+pub(super) const STREAM: RateControlMode = RateControlMode::ConstantBitrate {
     bitrate_kbps: 6000,
     buffer_ms: 1000,
 };
 
-fn profile(source: &str, rate_control: RateControlMode) -> VideoProfile {
+pub(super) fn profile(source: &str, rate_control: RateControlMode) -> VideoProfile {
     let config = VideoEncoderConfig {
         codec: VideoCodec::H264,
         input_pixel_format: PixelFormat::Bgra8,
@@ -165,14 +165,14 @@ fn frame(index: i64) -> CapturedVideoFrame {
     }
 }
 
-fn feed(input: &Sender<CapturedVideoFrame>, frames: std::ops::Range<i64>) {
+pub(super) fn feed(input: &Sender<CapturedVideoFrame>, frames: std::ops::Range<i64>) {
     for index in frames {
         input.send(frame(index)).unwrap();
     }
 }
 
 /// Every packet of `packets` until it closes, failing after five seconds.
-fn collect(packets: &Receiver<EncodedPacket>) -> Vec<EncodedPacket> {
+pub(super) fn collect(packets: &Receiver<EncodedPacket>) -> Vec<EncodedPacket> {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut out = Vec::new();
     loop {
@@ -195,7 +195,7 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-fn indexes(packets: &[EncodedPacket]) -> Vec<i64> {
+pub(super) fn indexes(packets: &[EncodedPacket]) -> Vec<i64> {
     packets
         .iter()
         // At 30/1 the time base is 30 and one frame is one tick.

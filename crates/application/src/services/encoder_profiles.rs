@@ -66,6 +66,11 @@ use crate::services::encode_loop::{
     spawn_encode_loop, EncodeLoopExit, EncodeLoopReport, EncodeSession,
 };
 
+mod sharing;
+pub use sharing::{recording_encode, RecordingEncode, RecordingVideo, SharingMismatch};
+
+#[cfg(test)]
+mod sharing_tests;
 #[cfg(test)]
 mod tests;
 
