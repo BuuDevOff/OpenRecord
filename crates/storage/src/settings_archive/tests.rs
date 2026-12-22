@@ -27,6 +27,7 @@ use super::*;
 use crate::audio_routing::AUDIO_ROUTING_FILE;
 use crate::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE, SCENE_COLLECTIONS_DIR};
 use crate::scenes::JsonSceneLibrary;
+use crate::studio_state::STUDIO_STATE_FILE;
 use crate::test_support::TempDir;
 use crate::workspace::{JsonWorkspaceStore, WORKSPACE_FILE};
 use crate::{
@@ -717,6 +718,50 @@ fn an_import_whose_keys_cannot_be_deleted_reads_none_of_them() {
     assert_ne!(opened.repository.profile_id(), profile);
     let imported = opened.repository.list().unwrap();
     assert_eq!(imported[0].ingest_url.as_deref(), Some(url));
+}
+
+#[test]
+fn a_saved_studio_mode_goes_aside_with_the_scenes_it_names() {
+    let source = Rig::new("archive-studio-source");
+    let to = exported(&source);
+    for import in [true, false] {
+        let rig = Rig::new("archive-studio");
+        seed(&rig.config);
+        let studio = rig.config.join(STUDIO_STATE_FILE);
+        fs::write(&studio, "the studio of the scenes here").unwrap();
+        let request = if import {
+            PendingSettings::Import { from: to.clone() }
+        } else {
+            PendingSettings::Reset(SettingsFile::ALL.to_vec())
+        };
+        rig.archive().schedule(&request).unwrap();
+        let applied = apply_pending(&rig.config, &no_secrets).unwrap().unwrap();
+
+        assert!(!studio.exists(), "import: {import}");
+        let label = if import { "import" } else { "reset" };
+        let copy = applied
+            .copies
+            .iter()
+            .find(|copy| {
+                copy.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(&format!("{STUDIO_STATE_FILE}.{label}-"))
+            })
+            .expect("a copy of the studio state");
+        assert_eq!(fs::read(copy).unwrap(), b"the studio of the scenes here");
+    }
+
+    // A change that leaves the scene collections leaves it too.
+    let rig = Rig::new("archive-studio-kept");
+    seed(&rig.config);
+    let studio = rig.config.join(STUDIO_STATE_FILE);
+    fs::write(&studio, "kept").unwrap();
+    rig.archive()
+        .schedule(&PendingSettings::Reset(vec![SettingsFile::Preferences]))
+        .unwrap();
+    apply_pending(&rig.config, &no_secrets).unwrap();
+    assert!(studio.exists());
 }
 
 #[test]

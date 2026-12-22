@@ -137,7 +137,10 @@ time. Startup only reads that small file.
   a stinger is read (the folder is not saved here: TASK.md 5.7b's
   stinger setting).
 - `studio.json` is not part of the settings archive of Settings >
-  Advanced yet.
+  Advanced yet. An import or a reset that replaces the scene collections
+  moves it aside as a copy, as it does theirs: collection keys and scene
+  identifiers start again from 1, so the saved Program would name another
+  scene of the new collections.
 
 ## Not done here
 

@@ -4,7 +4,9 @@
 //! `<file>.import-<unix seconds>[-n]` or `<file>.reset-<unix seconds>[-n]`
 //! beside it: that copy is the backup, never deleted by Open Record. Then
 //! an import writes its files atomically, a reset leaves the folder empty
-//! of that kind so the defaults apply. The request file is removed last,
+//! of that kind so the defaults apply. The saved studio mode names scenes
+//! by collection key and scene identifier (ADR-0273), which other scene
+//! collections use again: it is moved aside with them. The request file is removed last,
 //! so a start cut short part way applies it again at the next start, which
 //! ends in the same files.
 
@@ -33,6 +35,7 @@ use crate::atomic::{
 use crate::claim::{set_aside, unix_seconds};
 use crate::destinations::{under_new_profile, JsonDestinationRepository};
 use crate::paths::DESTINATIONS_FILE;
+use crate::studio_state::STUDIO_STATE_FILE;
 use crate::upload_settings::UPLOAD_SETTINGS_FILE;
 
 /// The credential store of a destination list, from its profile
@@ -248,8 +251,9 @@ fn forget_secrets(path: &Path, secrets: SecretsOf<'_>) -> usize {
     left
 }
 
-/// Move every file of `kind` in `dir` to a free `.<label>-<seconds>[-n]`
-/// name beside it; the names they went to.
+/// Move every file of `kind` in `dir`, and the studio mode saved with the
+/// scene collections, to a free `.<label>-<seconds>[-n]` name beside it;
+/// the names they went to.
 pub(super) fn move_kind_aside(
     dir: &Path,
     kind: SettingsFile,
@@ -257,6 +261,12 @@ pub(super) fn move_kind_aside(
     seconds: u64,
 ) -> io::Result<Vec<PathBuf>> {
     let mut moved = Vec::new();
+    if kind == SettingsFile::SceneCollections {
+        let studio = dir.join(STUDIO_STATE_FILE);
+        if fs::symlink_metadata(&studio).is_ok() {
+            moved.push(move_aside(&studio, label, seconds)?);
+        }
+    }
     for name in names_in(dir, kind)? {
         moved.push(move_aside(&path_of(dir, &name), label, seconds)?);
     }
