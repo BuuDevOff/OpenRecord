@@ -334,6 +334,9 @@ pub(in crate::views::settings) struct FormModel {
     pub key_cleared: bool,
     /// The SRT passphrase field.
     pub passphrase: PassphraseState,
+    /// The SRT latency saved with the address, as its field starts
+    /// (ADR-0312).
+    pub latency: String,
     /// The Stream section (ADR-0178).
     pub stream: StreamChoices,
     /// The Title section (ADR-0190).
@@ -370,6 +373,7 @@ impl FormModel {
             key_saved: false,
             key_cleared: false,
             passphrase: PassphraseState::default(),
+            latency: String::new(),
             stream: StreamChoices::new(DestinationProfile::default()),
             metadata: MetadataChoices::default(),
         }
@@ -399,6 +403,7 @@ impl FormModel {
             key_saved,
             key_cleared: false,
             passphrase: PassphraseState::default(),
+            latency: String::new(),
             stream: StreamChoices::new(DestinationProfile::default()),
             metadata: MetadataChoices::default(),
         };

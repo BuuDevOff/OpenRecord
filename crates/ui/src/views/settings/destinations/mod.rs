@@ -26,6 +26,7 @@ mod form_view;
 mod keyboard_tests;
 mod list;
 mod picker;
+mod srt_latency;
 mod stream_metadata;
 mod stream_profile;
 #[cfg(test)]
@@ -174,6 +175,8 @@ struct Form {
     key: Entity<TextInput>,
     /// The SRT passphrase, shown for SRT only.
     passphrase: Entity<TextInput>,
+    /// The latency, shown for SRT only (ADR-0312).
+    latency: srt_latency::Latency,
     /// The video bitrate of the Stream section, empty for automatic.
     video_kbps: Entity<TextInput>,
     /// The stream title of the Title section (ADR-0190).
@@ -477,7 +480,9 @@ impl SettingsView {
             .copied()
             .unwrap_or(UNKNOWN_PLATFORM);
         self.destinations.close(cx);
-        let (mut model, url) = FormModel::edit(destination, &platform, key_saved);
+        let (shown, latency) = srt_latency::taken_out(destination, &platform);
+        let (mut model, url) = FormModel::edit(&shown, &platform, key_saved);
+        model.latency = latency;
         model.passphrase.saved = passphrase_saved;
         model.stream = stream_profile::StreamChoices::new(profile);
         model.metadata = stream_metadata::MetadataChoices::new(metadata);
@@ -541,11 +546,13 @@ impl SettingsView {
             .with_text(&saved_kbps)
         });
         let (title, category) = stream_metadata::inputs(&model.metadata.saved, cx);
+        let latency = srt_latency::Latency::new(&model.latency, crate::locale::language(cx), cx);
         let events = [
             &channel,
             &url,
             &key,
             &passphrase,
+            &latency.input,
             &video_kbps,
             &title,
             &category,
@@ -567,6 +574,7 @@ impl SettingsView {
             url,
             key,
             passphrase,
+            latency,
             video_kbps,
             title,
             category,
@@ -713,6 +721,7 @@ impl SettingsView {
                 model.validate_with_passphrase(&channel, &url, key, passphrase, existing)
             })
         });
+        let latency = form.latency.validate(model, &url, cx);
         let video_kbps = form.video_kbps.read(cx).text().to_owned();
         let platform = model.platform;
         let stream = model.stream.check(&platform, &video_kbps);
@@ -735,7 +744,9 @@ impl SettingsView {
         for input in [&form.title, &form.category] {
             input.update(cx, |input, cx| input.set_state(state, cx));
         }
-        Some((result.ok()?, stream.ok()?.0, metadata.ok()?))
+        let mut valid = result.ok()?;
+        valid.ingest_url = srt_latency::put_back(valid.ingest_url, latency.ok()?, &platform);
+        Some((valid, stream.ok()?.0, metadata.ok()?))
     }
 
     /// Validate the form and, if it is valid, save it on the background

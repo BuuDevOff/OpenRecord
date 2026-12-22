@@ -17,6 +17,7 @@ use super::form::{
     endpoint_of, key_label, protocol_label, EndpointChoice, FormMode, FormModel, KeyNeed,
 };
 use super::list::transparent;
+use super::srt_latency;
 use super::Flow;
 use crate::components::{
     button, field, glass_panel, platform_badge, segmented, ButtonKind, FieldMessage, OnChange,
@@ -157,6 +158,7 @@ impl SettingsView {
         let form_saving = form.saving;
         let (channel, url, key) = (form.channel.clone(), form.url.clone(), form.key.clone());
         let passphrase = form.passphrase.clone();
+        let latency = form.latency.shown();
         let video_kbps = form.video_kbps.clone();
         let (title, category) = (form.title.clone(), form.category.clone());
         let adding = model.mode == FormMode::Add;
@@ -231,6 +233,13 @@ impl SettingsView {
                 palette,
             ));
         panel = panel.child(self.server_field(&model, url, palette, cx));
+        let language = crate::locale::language(cx);
+        panel = panel.children(srt_latency::section(
+            model.protocol,
+            latency,
+            language,
+            palette,
+        ));
         panel = secret_fields(panel, &model, key, passphrase, palette);
         if model.passphrase_removable() {
             panel = panel.child(self.passphrase_removal(model.passphrase.remove, palette, cx));

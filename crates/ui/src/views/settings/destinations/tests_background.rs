@@ -586,6 +586,60 @@ fn an_srt_passphrase_is_saved_kept_on_edit_and_dropped_when_srt_is_left() {
 }
 
 #[test]
+fn an_srt_latency_is_saved_with_the_address_and_shown_in_its_field() {
+    let recorder = Arc::new(Recorder::default());
+    let (mut cx, view) = open(&recorder);
+    view.update(&mut cx, |view, cx| {
+        view.open_form(
+            FormModel::add(&CUSTOM),
+            "Sample SRT feed",
+            "srt://srt.example.invalid:9000",
+            cx,
+        );
+        view.set_form_protocol(Protocol::Srt, cx);
+    });
+    // In microseconds, as other programs write it: refused, not saved.
+    retype(&mut cx, &view, |form| form.latency.input.clone(), "200000");
+    view.update(&mut cx, SettingsView::save_form);
+    frame(&mut cx);
+    let error = view.read_with(&cx, |view, _| match &view.destinations.flow {
+        Flow::Form(form) => form.latency.error.clone(),
+        _ => panic!("the form is open"),
+    });
+    assert!(error.is_some_and(|error| error.contains("8000")));
+
+    retype(&mut cx, &view, |form| form.latency.input.clone(), "250");
+    view.update(&mut cx, SettingsView::save_form);
+    frame(&mut cx);
+    assert!(!form_open(&cx, &view));
+    let saved = |cx: &gpui::VisualTestContext| listed(cx, &view)[0].clone();
+    let destination = saved(&cx);
+    assert_eq!(
+        destination.ingest_url.as_deref(),
+        Some("srt://srt.example.invalid:9000?latency=250")
+    );
+
+    // On an edit each is back in its own field, and an empty latency
+    // takes it out of the address.
+    view.update(&mut cx, |view, cx| view.open_edit(destination.id, cx));
+    frame(&mut cx);
+    let texts = view.read_with(&cx, |view, cx| match &view.destinations.flow {
+        Flow::Form(form) => {
+            [&form.url, &form.latency.input].map(|input| input.read(cx).text().to_owned())
+        }
+        _ => panic!("the form is open"),
+    });
+    assert_eq!(texts, ["srt://srt.example.invalid:9000", "250"]);
+    retype(&mut cx, &view, |form| form.latency.input.clone(), "");
+    view.update(&mut cx, SettingsView::save_form);
+    frame(&mut cx);
+    assert_eq!(
+        saved(&cx).ingest_url.as_deref(),
+        Some("srt://srt.example.invalid:9000")
+    );
+}
+
+#[test]
 fn a_saved_srt_passphrase_can_be_removed_from_the_form() {
     let recorder = Arc::new(Recorder::default());
     let (mut cx, view) = open(&recorder);

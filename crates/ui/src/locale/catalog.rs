@@ -2738,6 +2738,26 @@ keys! {
     /// The recording follows the stream's bitrate.
     AdaptiveRecordingFollows = "notice.adaptive.recording_follows",
 
+    // SRT and WHIP in the destination form (ADR-0312).
+    /// The label of the SRT latency.
+    TransportLatency = "settings.destinations.transport.latency",
+    /// The SRT latency nobody typed.
+    TransportLatencyAutomatic = "settings.destinations.transport.latency_automatic",
+    /// What the latency is for; `{default}` milliseconds without one.
+    TransportLatencyHelp = "settings.destinations.transport.latency_help",
+    /// A latency that is no number from `{min}` to `{max}`.
+    TransportLatencyWrong = "settings.destinations.transport.latency_wrong",
+    /// An SRT key length that does not exist.
+    TransportSrtKeyLength = "settings.destinations.transport.srt_key_length",
+    /// An SRT address that asks for another mode than calling live.
+    TransportSrtMode = "settings.destinations.transport.srt_mode",
+    /// An SRT address that carries a secret.
+    TransportSrtSecret = "settings.destinations.transport.srt_secret",
+    /// What SRT carries.
+    TransportSrtCarries = "settings.destinations.transport.srt_carries",
+    /// What WHIP carries.
+    TransportWhipCarries = "settings.destinations.transport.whip_carries",
+
     // The upload and the relay on the Destinations page (ADR-0179).
     /// The section's title.
     UploadSection = "settings.destinations.upload.section",

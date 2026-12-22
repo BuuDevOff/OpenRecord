@@ -37,6 +37,7 @@ mod english_shell;
 mod english_startup;
 mod english_stats;
 mod english_transform;
+mod english_transports;
 mod english_upload;
 mod english_widgets;
 mod french;
@@ -61,6 +62,7 @@ mod french_shell;
 mod french_startup;
 mod french_stats;
 mod french_transform;
+mod french_transports;
 mod french_upload;
 mod french_widgets;
 #[cfg(test)]
