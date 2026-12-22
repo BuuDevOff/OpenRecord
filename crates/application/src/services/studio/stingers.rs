@@ -2,7 +2,9 @@
 //! ADR-0141, ADR-0194).
 //!
 //! A [`StingerSettings`] says where a canvas's stinger frames are and how
-//! they play; [`StudioStingers`] reads them through a [`StingerLoader`],
+//! they play; [`StudioStingers`] reads them through a [`StingerLoader`]
+//! (in the adapters, the compositor's stinger over the frames a
+//! [`StingerFrames`] decodes from the folder),
 //! the frames decoded once, when the stinger is chosen, so nothing reads
 //! the disk while a transition is on air. Once read, the stinger becomes
 //! the transition of its canvases in the [`StudioService`], with the
@@ -25,7 +27,7 @@ use openrecord_domain::studio::{
     CanvasStingers, CanvasTarget, StingerSettings, StudioCanvas, StudioError, Transition,
     TransitionKind,
 };
-use openrecord_media_core::FrameRate;
+use openrecord_media_core::{FrameRate, VideoFrame};
 use thiserror::Error;
 
 use super::StudioService;
@@ -48,8 +50,20 @@ impl std::fmt::Debug for LoadedStinger {
     }
 }
 
-/// Reads the frames of a stinger from its folder: the image sequence
-/// loader joined to the compositor's stinger, in the adapters.
+/// Decodes the frames of a stinger from its folder, in play order: the
+/// image sequence loader, in the adapters.
+pub trait StingerFrames: Send + Sync {
+    /// The frames of the stinger in `folder`: CPU frames of one size,
+    /// with straight alpha.
+    ///
+    /// # Errors
+    ///
+    /// A sentence for the user that names no file.
+    fn read(&self, folder: &Path) -> Result<Vec<VideoFrame>, String>;
+}
+
+/// Reads a stinger from its folder: the frames of a [`StingerFrames`]
+/// played by the compositor's stinger, in the adapters.
 pub trait StingerLoader: Send + Sync {
     /// The stinger whose frames are the images of `folder`, played at
     /// `frame_rate` and cutting to the incoming scene `cut_point` after

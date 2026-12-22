@@ -24,7 +24,8 @@
 //!   mirror (ADR-0079); and the [`Stinger`], frames with alpha over the
 //!   switch with a cut point, drawn by
 //!   [`CpuSceneCompositor::compose_stinger`] and on Direct3D 11 as one
-//!   more layer (ADR-0141).
+//!   more layer (ADR-0141), and made of a folder's frames by
+//!   [`FolderStingerLoader`] (ADR-0194).
 //!
 //! - [`filters`]: color correction, chroma key and image mask on one
 //!   source image, the CPU reference of `D3d11SourceFilters` (Windows),
@@ -60,6 +61,7 @@ mod preview_timing;
 mod recovering_preview;
 mod scene;
 mod stinger;
+mod stinger_loader;
 mod text;
 mod transition;
 
@@ -88,6 +90,7 @@ pub use recovering_preview::D3d11PreviewFactory;
 pub use recovering_preview::{RecoveringPreviewRenderer, RecoveryStats};
 pub use scene::{BlendMode, Crop, Layer, Rect, Scene};
 pub use stinger::{Stinger, StingerStep};
+pub use stinger_loader::FolderStingerLoader;
 pub use text::{SystemFontText, MAX_TEXT_PIXELS, MAX_TEXT_SIDE};
 pub use transition::{
     Transition, TransitionKind, WipeDirection, STUDIO_WIPE_DIRECTION, STUDIO_WIPE_SOFTNESS,
