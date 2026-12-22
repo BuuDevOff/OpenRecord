@@ -9,7 +9,8 @@
   ADR-0078 (studio mode), ADR-0127 (blend modes and source filters in
   scenes), ADR-0139 (text sources), ADR-0141 (stinger transitions).
 - **Code:** `crates/application/src/services/program_preview.rs`,
-  `program_preview/effects.rs`, `program_preview/program.rs`,
+  `program_preview/effects.rs`, `program_preview/masks.rs`,
+  `program_preview/program.rs`,
   `crates/application/src/ports/compositor.rs` (`SceneFilterer`,
   `StingerOverlay`, `StingerMoment`),
   `crates/compositor/src/preview_effects.rs` (`CpuSceneFilterer`, the
@@ -56,9 +57,14 @@ shape how it can draw them:
    drawn."; a preview without a filterer draws unfiltered.
    `CpuSceneFilterer` is the adapter. The preview's sources are CPU frames,
    so filtering on the CPU serves the Direct3D 11 renderer too.
-3. **Image masks** are left out in the preview: their image is not loaded
-   from its path by any adapter yet, so the layer is drawn unmasked, as
-   ADR-0127 does for a missing mask file.
+3. **Image masks.** The preview loads each mask image a shown scene's
+   filters name, once, on a helper thread, with the still image loader
+   image sources use, and wakes when it is ready; the loaded images are
+   appended to the sources before filtering and each mask names its own.
+   Until an image is ready, and when it cannot be read, the layer is drawn
+   unmasked, as ADR-0127 does for a missing mask file. Images no longer
+   named are forgotten; an unreadable one is tried again only once its
+   filter has left the scene. Paths are never logged.
 4. **Text.** `with_text` hands the rasterizer to the preview's inputs
    (ADR-0139).
 5. **The Program and its stinger.** `with_program(studio, canvas, clock)`
@@ -95,14 +101,17 @@ shape how it can draw them:
 - `cargo test -p openrecord-application --lib program_preview`: the join
   of effects with a skipped layer before the filtered one; no chain for a
   plain scene or one with only a mask; modes and chains reaching a fake
-  renderer and filterer through the service; a failing filterer; text
+  renderer and filterer through the service; a failing filterer; a mask
+  image loaded once and named by its mask, and an unreadable one leaving
+  the layer unmasked; text
   drawn once and again when edited; a stinger over the outgoing then the
   incoming Program, the overlay over the whole canvas, the frame after it
   drawn without it; a fade and a stinger without frames as cuts; the
   Program, not the active scene, in studio mode.
 - `cargo test -p openrecord-compositor --test preview_effects`: the real
   service with `CpuPreviewRenderer` and `CpuSceneFilterer` draws a
-  Multiply layer at 200 x 128 / 255 and a chroma key taking a layer out;
+  Multiply layer at 200 x 128 / 255, a chroma key taking a layer out and
+  an image mask loaded from its path hiding the left half of a layer;
   with a real `Stinger`, white over the left half with the outgoing
   colour on the right before the cut point, the incoming one after it,
   and the incoming one alone once played.
