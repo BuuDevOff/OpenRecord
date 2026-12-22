@@ -28,6 +28,9 @@ pub(crate) struct PreviewMedia {
     regions: Option<Arc<dyn RegionCapturePort>>,
     /// Where Reconnect is asked.
     reconnects: Arc<SourceReconnects>,
+    /// The app's camera and capture card sessions; `None` where this
+    /// build has no camera capture.
+    devices: Option<Arc<VideoDeviceFeeds>>,
 }
 
 impl PreviewMedia {
@@ -44,6 +47,7 @@ impl PreviewMedia {
         Self {
             regions,
             reconnects,
+            devices: devices::video_device_feeds(),
         }
     }
 
@@ -54,23 +58,14 @@ impl PreviewMedia {
         let preview = with_video_files(preview)
             .with_image_folders(Arc::new(ImageFolderLister::new()))
             .with_reconnects(Arc::clone(&self.reconnects));
-        let preview = with_devices(preview, devices::video_device_feeds());
+        let preview = match &self.devices {
+            Some(feeds) => preview.with_video_devices(Arc::clone(feeds)),
+            None => preview,
+        };
         match &self.regions {
             Some(regions) => preview.with_region_capture(Arc::clone(regions)),
             None => preview,
         }
-    }
-}
-
-/// `preview` showing cameras and capture cards through `feeds`, when
-/// this build has them.
-fn with_devices(
-    preview: ProgramPreviewService,
-    feeds: Option<Arc<VideoDeviceFeeds>>,
-) -> ProgramPreviewService {
-    match feeds {
-        Some(feeds) => preview.with_video_devices(feeds),
-        None => preview,
     }
 }
 

@@ -279,7 +279,12 @@ fn a_camera_source_reaches_the_sessions_the_previews_are_given() {
         Arc::new(NoDevicesListed),
         Arc::new(NoVideoDeviceCapture),
     ));
-    let preview = super::with_devices(cpu_preview(&scenes), Some(Arc::clone(&feeds)));
+    let media = |devices| PreviewMedia {
+        regions: None,
+        reconnects: Arc::new(SourceReconnects::new()),
+        devices,
+    };
+    let preview = media(Some(Arc::clone(&feeds))).apply(cpu_preview(&scenes));
     preview.start(192, 108);
     wait_for("the reason", || !reasons(&preview).is_empty());
     assert_eq!(reasons(&preview), [DeviceProblem::NotConnected.reason()]);
@@ -287,7 +292,7 @@ fn a_camera_source_reaches_the_sessions_the_previews_are_given() {
     preview.stop();
     wait_for("the session closed", || feeds.open_sessions() == 0);
 
-    let without = super::with_devices(cpu_preview(&scenes), None);
+    let without = media(None).apply(cpu_preview(&scenes));
     without.start(192, 108);
     wait_for("the reason", || !reasons(&without).is_empty());
     assert_eq!(
