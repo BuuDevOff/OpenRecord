@@ -15,9 +15,11 @@
 //! The code reads an abstract [`TimelinePacket`] (timestamps, track,
 //! keyframe flag, epoch, capture time), not the store's records, so it
 //! does not depend on how the store lays them out. Pure: no clock, no
-//! thread, no I/O.
+//! thread, no I/O. [`feed`] is the cursor that reads the store through
+//! a timeline and feeds one destination's lane (TASK.md 17.4c).
 
 mod exact;
+pub mod feed;
 mod output;
 mod packet;
 pub mod splice;
