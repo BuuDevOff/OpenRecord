@@ -343,16 +343,53 @@ fn whole_fps(rate: FrameRate) -> u32 {
 }
 
 impl DestinationProfile {
-    /// Check the profile against `platform` and `canvases`, and say what
-    /// it comes to. The rules, in order:
+    /// Check the rules of the profile that need no canvas set, against
+    /// `platform`, in order:
     ///
-    /// - the chosen canvas must be in the set and turned on;
     /// - a codec must be one the platform takes ([`platform_takes_codec`]);
     /// - a video bitrate must be from [`MIN_VIDEO_KBPS`] to
     ///   [`MAX_VIDEO_KBPS`] and at most the platform's documented maximum;
-    /// - a frame rate must be from 1 to [`MAX_STREAM_FPS`], at most the
-    ///   platform's documented maximum and at most the canvas's;
+    /// - a frame rate must be from 1 to [`MAX_STREAM_FPS`] and at most the
+    ///   platform's documented maximum;
     /// - the audio bitrate must be one of [`AUDIO_BITRATES_KBPS`].
+    ///
+    /// # Errors
+    ///
+    /// The first rule broken, as a [`ProfileError`].
+    pub fn check_for_platform(&self, platform: &PlatformInfo) -> Result<(), ProfileError> {
+        if let Some(codec) = self.codec {
+            if !platform_takes_codec(platform, codec) {
+                return Err(ProfileError::CodecRefused {
+                    platform: platform.name,
+                    codec,
+                });
+            }
+        }
+        if let Some(kbps) = self.video_kbps {
+            check_video_kbps(platform, kbps)?;
+        }
+        if let Some(fps) = self.frame_rate {
+            if fps == 0 || fps > MAX_STREAM_FPS {
+                return Err(ProfileError::FrameRateOutOfRange(fps));
+            }
+            if let Some(limits) = platform.limits.filter(|limits| fps > limits.max_fps) {
+                return Err(ProfileError::FrameRateAbovePlatform {
+                    platform: platform.name,
+                    fps,
+                    max_fps: limits.max_fps,
+                });
+            }
+        }
+        if !AUDIO_BITRATES_KBPS.contains(&self.audio.bitrate_kbps) {
+            return Err(ProfileError::AudioBitrateRefused(self.audio.bitrate_kbps));
+        }
+        Ok(())
+    }
+
+    /// Check the profile against `platform` and `canvases`, and say what
+    /// it comes to: the chosen canvas must be in the set and turned on,
+    /// the rules of [`Self::check_for_platform`] must hold, and a frame
+    /// rate must be at most the canvas's.
     ///
     /// # Errors
     ///
@@ -376,23 +413,10 @@ impl DestinationProfile {
             });
         }
         let settings = canvas.settings();
-        if let Some(codec) = self.codec {
-            if !platform_takes_codec(platform, codec) {
-                return Err(ProfileError::CodecRefused {
-                    platform: platform.name,
-                    codec,
-                });
-            }
-        }
+        self.check_for_platform(platform)?;
         let limits = platform.limits;
-        if let Some(kbps) = self.video_kbps {
-            check_video_kbps(platform, kbps)?;
-        }
         let mut notes = Vec::new();
         let frame_rate = self.frame_rate_on(platform, canvas, &mut notes)?;
-        if !AUDIO_BITRATES_KBPS.contains(&self.audio.bitrate_kbps) {
-            return Err(ProfileError::AudioBitrateRefused(self.audio.bitrate_kbps));
-        }
         note_frame(platform, settings.size, &mut notes);
         Ok(ResolvedProfile {
             canvas: canvas_id,
@@ -407,8 +431,8 @@ impl DestinationProfile {
         })
     }
 
-    /// The frame rate streamed from `canvas` to `platform`, checked as
-    /// [`Self::resolve`] says.
+    /// The frame rate streamed from `canvas` to `platform`, once
+    /// [`Self::check_for_platform`] passed.
     fn frame_rate_on(
         &self,
         platform: &PlatformInfo,
@@ -431,16 +455,6 @@ impl DestinationProfile {
                 },
             );
         };
-        if fps == 0 || fps > MAX_STREAM_FPS {
-            return Err(ProfileError::FrameRateOutOfRange(fps));
-        }
-        if let Some(max_fps) = max_fps.filter(|&max| fps > max) {
-            return Err(ProfileError::FrameRateAbovePlatform {
-                platform: platform.name,
-                fps,
-                max_fps,
-            });
-        }
         let canvas_fps = whole_fps(canvas_rate);
         if fps > canvas_fps {
             return Err(ProfileError::FrameRateAboveCanvas {

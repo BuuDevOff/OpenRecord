@@ -409,3 +409,46 @@ fn refusals_name_no_channel_url_or_key() {
         assert!(!text.contains("://"), "{text}");
     }
 }
+
+#[test]
+fn the_platform_rules_are_checked_without_a_canvas_set() {
+    let twitch = platform("twitch");
+    assert_eq!(
+        DestinationProfile::default().check_for_platform(twitch),
+        Ok(())
+    );
+    let hevc = DestinationProfile {
+        codec: Some(StreamCodec::Hevc),
+        ..DestinationProfile::default()
+    };
+    assert_eq!(
+        hevc.check_for_platform(twitch),
+        Err(ProfileError::CodecRefused {
+            platform: "Twitch",
+            codec: StreamCodec::Hevc
+        })
+    );
+    assert_eq!(hevc.check_for_platform(&CUSTOM), Ok(()));
+    let fast = DestinationProfile {
+        frame_rate: Some(120),
+        ..DestinationProfile::default()
+    };
+    assert_eq!(
+        fast.check_for_platform(twitch),
+        Err(ProfileError::FrameRateAbovePlatform {
+            platform: "Twitch",
+            fps: 120,
+            max_fps: 60
+        })
+    );
+    // A canvas rate is not known here: 120 passes on a custom server.
+    assert_eq!(fast.check_for_platform(&CUSTOM), Ok(()));
+    let loud = DestinationProfile {
+        video_kbps: Some(7000),
+        ..DestinationProfile::default()
+    };
+    assert!(matches!(
+        loud.check_for_platform(twitch),
+        Err(ProfileError::VideoBitrateAbovePlatform { .. })
+    ));
+}
