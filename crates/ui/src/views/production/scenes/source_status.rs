@@ -19,6 +19,7 @@ use openrecord_application::ports::source_status::{SourceStatus, SourceStatusPor
 use openrecord_application::services::source_status::PreviewSourceStatus;
 #[cfg(test)]
 use openrecord_application::services::source_status::SourceReconnects;
+use openrecord_application::services::video_devices::ModeChoice;
 use openrecord_domain::ids::{SceneItemId, SourceId};
 use openrecord_domain::scene::ItemContent;
 
@@ -28,6 +29,7 @@ use super::plugin_settings::plugin_reason;
 use super::widgets::{ICON, ROW_BUTTON};
 use super::ScenesRail;
 use crate::components::{icon, pointer_tooltip, IconName};
+use crate::locale::{current, fill, text, Key};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{px, radius};
@@ -110,6 +112,15 @@ pub(in crate::views::production) fn words(status: &SourceStatus) -> StatusWords 
              plugged in again."
                 .into(),
         ),
+        SourceStatus::OtherFormat { running } => (
+            text(Key::DeviceOtherFormat, current()),
+            fill(
+                Key::DeviceOtherFormatSentence,
+                current(),
+                &[("mode", &ModeChoice::from(*running).label())],
+            )
+            .into(),
+        ),
         SourceStatus::Lost { reason } => ("Lost", reason.clone().into()),
         SourceStatus::NotDrawn { reason } => (
             "Not shown",
@@ -126,6 +137,7 @@ pub(in crate::views::production) fn status_icon(
 ) -> (IconName, Hsla) {
     match status {
         SourceStatus::Open | SourceStatus::Waiting => (IconName::Info, palette.text_faint),
+        SourceStatus::OtherFormat { .. } => (IconName::Info, palette.text_muted),
         SourceStatus::Lost { .. } => (IconName::Warning, palette.error_text),
         SourceStatus::Protected
         | SourceStatus::Excluded

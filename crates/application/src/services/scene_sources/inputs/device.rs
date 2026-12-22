@@ -48,4 +48,10 @@ impl DeviceInput {
     pub(super) fn problem(&self) -> Option<&'static str> {
         self.feed.problem().map(DeviceProblem::reason)
     }
+
+    /// The format of the frame, when another source has the device open
+    /// in it and this one asks for another (ADR-0296).
+    pub(super) fn other_format(&self) -> Option<VideoModeChoice> {
+        self.feed.other_format().map(VideoModeChoice::from)
+    }
 }

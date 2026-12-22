@@ -44,7 +44,7 @@ use futures::{Stream, StreamExt};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SourceId};
 use openrecord_domain::scene::SceneCollection;
-use openrecord_domain::source::CaptureTarget;
+use openrecord_domain::source::{CaptureTarget, VideoModeChoice};
 use openrecord_domain::studio::StudioCanvas;
 use openrecord_media_core::{FrameRate, MediaClock, VideoFrame};
 use tracing::warn;
@@ -127,6 +127,8 @@ struct Shared {
     status: PreviewStatus,
     /// The newest frame and what it was drawn from.
     drawn: Option<DrawnFrame>,
+    /// The cameras drawn in the format of another source (ADR-0296).
+    other_formats: HashMap<SourceId, VideoModeChoice>,
     size: Size,
     sequence: u64,
     /// Woken with every frame published.
@@ -226,6 +228,7 @@ impl ProgramPreviewService {
                 shared: Mutex::new(Shared {
                     status: PreviewStatus::Stopped,
                     drawn: None,
+                    other_formats: HashMap::new(),
                     size: Size::new(0, 0),
                     sequence: 0,
                     subscribers: Vec::new(),
@@ -461,6 +464,7 @@ impl ProgramPreview for ProgramPreviewService {
         let mut shared = self.inner.shared();
         shared.status = PreviewStatus::Stopped;
         shared.drawn = None;
+        shared.other_formats.clear();
         drop(shared);
         drop(worker);
     }
@@ -483,6 +487,10 @@ impl ProgramPreview for ProgramPreviewService {
 
     fn drawn(&self) -> Option<DrawnFrame> {
         self.inner.shared().drawn.clone()
+    }
+
+    fn other_formats(&self) -> HashMap<SourceId, VideoModeChoice> {
+        self.inner.shared().other_formats.clone()
     }
 
     fn subscribe(&self) -> FrameSubscription {
@@ -767,6 +775,7 @@ impl Inner {
             });
         }
         shared.status = PreviewStatus::Running { not_drawn, problem };
+        shared.other_formats = inputs.other_formats();
         if published {
             wake_subscribers(&mut shared.subscribers);
             self.timings.published(inputs);

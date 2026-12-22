@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 
 use openrecord_domain::ids::SourceId;
+use openrecord_domain::source::VideoModeChoice;
 
 /// What one source is doing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +32,14 @@ pub enum SourceStatus {
     /// session failed: it is opened again by itself as soon as the device
     /// is back (ADR-0164).
     AwaitingDevice,
+    /// A camera or capture card, drawn in another format than its source
+    /// asks for: Open Record already has the device open in that format
+    /// for another source, and a device runs in one format at a time
+    /// (ADR-0296).
+    OtherFormat {
+        /// The format the device runs in.
+        running: VideoModeChoice,
+    },
     /// Gone, or could not be opened: a window closed, a display or a
     /// device lost, a device that stopped being retried. Reconnect tries
     /// to open it again.

@@ -43,7 +43,7 @@ use crossbeam_channel::{Receiver, TryRecvError};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::scene::SceneCollection;
-use openrecord_domain::source::{CaptureTarget, SourceKind, SourceRegion};
+use openrecord_domain::source::{CaptureTarget, SourceKind, SourceRegion, VideoModeChoice};
 use openrecord_media_core::{
     ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, Timestamp, VideoFrame,
 };
@@ -531,6 +531,18 @@ impl Inputs {
         self.entries
             .iter()
             .filter_map(|(id, input)| Some((*id, input.reason()?)))
+    }
+
+    /// The cameras and capture cards drawn in the format another source
+    /// runs them in, and that format (ADR-0296).
+    pub(crate) fn other_formats(&self) -> HashMap<SourceId, VideoModeChoice> {
+        self.entries
+            .iter()
+            .filter_map(|(id, input)| match &input.state {
+                State::Device(device) => Some((*id, device.other_format()?)),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Close every capture.

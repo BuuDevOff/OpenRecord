@@ -21,7 +21,7 @@ use futures::StreamExt;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SourceId};
 use openrecord_domain::scene::SceneCollection;
-use openrecord_domain::source::CaptureTarget;
+use openrecord_domain::source::{CaptureTarget, VideoModeChoice};
 use openrecord_media_core::VideoFrame;
 
 use crate::ports::compositor::{CompositorError, Scene};
@@ -167,6 +167,14 @@ pub trait ProgramPreview: Send + Sync {
     /// frames tells it.
     fn drawn(&self) -> Option<DrawnFrame> {
         None
+    }
+
+    /// The cameras and capture cards drawn in another format than the one
+    /// their source asks for, because Open Record already has the device
+    /// open in it for another source, and that format (ADR-0296). None by
+    /// default.
+    fn other_formats(&self) -> HashMap<SourceId, VideoModeChoice> {
+        HashMap::new()
     }
 
     /// Wakes whenever a frame is published, so that it can be shown at

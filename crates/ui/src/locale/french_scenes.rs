@@ -290,6 +290,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Le format choisi n’est pas proposé\u{a0}: le plus proche est utilisé.",
     ),
     (Key::DeviceRunsIn, "Fonctionne en {mode}, {format}."),
+    (Key::DeviceOtherFormat, "Autre format"),
+    (
+        Key::DeviceOtherFormatSentence,
+        "Open Record utilise déjà ce périphérique en {mode}. En attendant, cette source montre \
+         cette image.",
+    ),
     // A slideshow source's settings.
     (Key::SlideshowNoImage, "Aucune image choisie."),
     (Key::SlideshowOneImage, "{count}\u{a0}image"),

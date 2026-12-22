@@ -176,13 +176,19 @@ impl SourceStatusPort for PreviewSourceStatus {
         };
         let collection = self.scenes.snapshot();
         let sizes = self.preview.source_sizes();
-        statuses_of(
+        let mut statuses = statuses_of(
             &collection,
             active,
             &sizes,
             &not_drawn,
             self.protection.as_ref(),
-        )
+        );
+        for (source, running) in self.preview.other_formats() {
+            if let Some(status @ SourceStatus::Open) = statuses.get_mut(&source) {
+                *status = SourceStatus::OtherFormat { running };
+            }
+        }
+        statuses
     }
 
     fn can_reconnect(&self) -> bool {

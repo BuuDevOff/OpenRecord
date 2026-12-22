@@ -16,13 +16,14 @@ use openrecord_application::ports::source_status::{
 };
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::source_status::SourceReconnects;
-use openrecord_domain::canvas::Size;
+use openrecord_domain::canvas::{FrameRate, Size};
 use openrecord_domain::ids::{SceneItemId, SourceId};
-use openrecord_domain::source::{CaptureTarget, SourceKind};
+use openrecord_domain::source::{CaptureTarget, SourceKind, VideoModeChoice};
 
 use super::menus::{Command, MenuKind, MenuLine};
 use super::source_status::{TestWiring, STATUS_INTERVAL};
 use super::ScenesRail;
+use crate::locale::{choose, Language, LanguageChoice};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::tokens::motion;
@@ -36,6 +37,7 @@ const FRAME: Duration = Duration::from_micros(16_667);
 struct FakePreview {
     not_drawn: Mutex<Vec<NotDrawn>>,
     sizes: Mutex<HashMap<SourceId, Size>>,
+    other_formats: Mutex<HashMap<SourceId, VideoModeChoice>>,
 }
 
 impl FakePreview {
@@ -66,6 +68,10 @@ impl ProgramPreview for FakePreview {
 
     fn source_sizes(&self) -> Arc<HashMap<SourceId, Size>> {
         Arc::new(self.sizes.lock().unwrap().clone())
+    }
+
+    fn other_formats(&self) -> HashMap<SourceId, VideoModeChoice> {
+        self.other_formats.lock().unwrap().clone()
     }
 }
 
@@ -282,6 +288,45 @@ fn a_waiting_source_and_a_protected_window_say_so() {
         f.menu(display_item),
         ["(Waiting: Waiting for its first picture.)"]
     );
+}
+
+#[test]
+fn a_camera_already_used_in_another_format_says_so_and_in_which() {
+    let mut f = open(None);
+    // The status is the same whatever the source: the preview names it.
+    let (source, item) = f.window;
+    let running = VideoModeChoice {
+        width: 1280,
+        height: 720,
+        frame_rate: FrameRate::FPS_30,
+    };
+    f.preview.set(Vec::new(), &[source]);
+    *f.preview.other_formats.lock().unwrap() = HashMap::from([(source, running)]);
+    f.next_read();
+    assert!(f.badge(item).is_some(), "the row shows it");
+    // Its picture is drawn: nothing to reconnect.
+    assert_eq!(
+        f.menu(item),
+        [
+            "(Other format: Open Record already uses this device in 1280×720, 30 fps. \
+          This source shows that picture meanwhile.)"
+        ]
+    );
+    f.cx.update(|_, cx| choose(LanguageChoice::Fixed(Language::French), cx));
+    let french = f.menu(item);
+    f.cx.update(|_, cx| choose(LanguageChoice::Fixed(Language::English), cx));
+    assert_eq!(
+        french,
+        [
+            "(Autre format: Open Record utilise déjà ce périphérique en 1280×720, 30 fps. \
+          En attendant, cette source montre cette image.)"
+        ]
+    );
+
+    // The other source goes: the camera runs as this one asks.
+    f.preview.other_formats.lock().unwrap().clear();
+    f.next_read();
+    assert!(f.badge(item).is_none());
 }
 
 #[test]

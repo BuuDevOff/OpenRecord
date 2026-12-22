@@ -1610,6 +1610,8 @@ keys! {
     DeviceMoreNotListed = "production.scenes.device_more_not_listed",
     DeviceClosestFormat = "production.scenes.device_closest_format",
     DeviceRunsIn = "production.scenes.device_runs_in",
+    DeviceOtherFormat = "production.scenes.device_other_format",
+    DeviceOtherFormatSentence = "production.scenes.device_other_format_sentence",
     SlideshowNoImage = "production.scenes.slideshow_no_image",
     SlideshowOneImage = "production.scenes.slideshow_one_image",
     SlideshowImages = "production.scenes.slideshow_images",
