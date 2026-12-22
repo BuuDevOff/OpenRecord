@@ -12,22 +12,41 @@
 //! which frame shows and which scene is under it, with its exact media
 //! time arithmetic.
 
+use std::sync::{Mutex, PoisonError};
+
 use openrecord_application::ports::compositor::{
     CompositorError, LayerFilter, Scene, SceneFilterer, StingerMoment, StingerOverlay,
 };
 use openrecord_media_core::{Timestamp, VideoFrame};
 
+use crate::filters::FilterCache;
 use crate::Stinger;
 
 /// Filters the program preview's layers on the CPU.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct CpuSceneFilterer;
+///
+/// It keeps the copies it filtered in its last calls (ADR-0198): a chain
+/// that meets the same source and mask buffers again, as a still image or
+/// a capture between two of its frames gives them, returns its copy
+/// instead of filtering it again, and a new copy reuses the buffer of an
+/// old one nothing else holds. The bytes are the ones
+/// [`filter_scene`](crate::filters::filter_scene) gives.
+#[derive(Debug, Default)]
+pub struct CpuSceneFilterer {
+    cache: Mutex<FilterCache>,
+}
 
 impl CpuSceneFilterer {
-    /// A filterer.
+    /// A filterer with nothing kept.
     #[must_use]
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+}
+
+impl Clone for CpuSceneFilterer {
+    /// Another filterer, with nothing kept.
+    fn clone(&self) -> Self {
+        Self::new()
     }
 }
 
@@ -38,7 +57,11 @@ impl SceneFilterer for CpuSceneFilterer {
         filters: &[Vec<LayerFilter>],
         sources: &[VideoFrame],
     ) -> Result<(Scene, Vec<VideoFrame>), CompositorError> {
-        crate::filters::filter_scene(scene, filters, sources)
+        // A panic while filtering leaves only whole entries behind.
+        self.cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .filter_scene(scene, filters, sources)
     }
 }
 

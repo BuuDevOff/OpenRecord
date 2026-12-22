@@ -18,6 +18,7 @@
 //! port's `LayerFilter`s per layer (ADR-0127). Not here yet: the source
 //! inspector that edits them.
 
+mod cache;
 mod chroma_key;
 mod color;
 mod layer;
@@ -30,6 +31,7 @@ use openrecord_media_core::{PixelFormat, VideoFrame};
 
 use crate::cpu_scene::{RgbaImage, ALPHA_SCALE};
 
+pub(crate) use cache::FilterCache;
 pub use chroma_key::{chroma_key, key_pixel, ChromaKey, ChromaKeyConstants};
 pub use color::{color_correct, correct_color, ColorConstants, ColorCorrection};
 pub use layer::{apply_layer_filter, filter_scene};
