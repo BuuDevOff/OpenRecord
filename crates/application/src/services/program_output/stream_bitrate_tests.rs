@@ -232,6 +232,28 @@ fn with_leave_the_recording_follows_the_lowered_stream() {
 }
 
 #[test]
+fn a_leave_taken_back_before_a_recording_joins_restores_the_stream_first() {
+    let rig = Rig::new();
+    rig.go_live();
+    rig.while_feeding(|| rig.outputs.set_stream_percent(70, true))
+        .expect("the stream is lowered with leave");
+    // The same share again, now without leave: nothing switches, but the
+    // leave is no longer there for a recording that joins.
+    assert_eq!(
+        rig.outputs
+            .set_stream_percent(70, false)
+            .map(|bitrate| bitrate.current_kbps),
+        Ok(3_150)
+    );
+    assert_eq!(rig.modes(), [cbr(3_150)]);
+    rig.while_feeding(|| rig.record())
+        .expect("the recording starts");
+    assert_eq!(rig.modes(), [cbr(3_150), cbr(CONFIGURED)]);
+    rig.outputs.stop_recording().expect("the recording stops");
+    rig.outputs.stop_stream().expect("the stream stops");
+}
+
+#[test]
 fn a_new_stream_starts_at_its_configured_bitrate() {
     let rig = Rig::new();
     rig.go_live();

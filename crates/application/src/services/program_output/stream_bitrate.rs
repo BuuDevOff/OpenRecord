@@ -125,6 +125,11 @@ impl ProgramOutputs {
             current_kbps: kbps,
         };
         if current.unwrap_or(configured) == kbps {
+            // The same bitrate: only the leave may have changed, and a
+            // recording that joins later must find the one given now.
+            if let Some(lowered) = outputs.lowered.as_mut() {
+                lowered.recording_allowed = recording_allowed;
+            }
             return Ok(bitrate);
         }
         let pipeline = outputs
