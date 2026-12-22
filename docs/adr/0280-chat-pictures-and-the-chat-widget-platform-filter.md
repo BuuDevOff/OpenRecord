@@ -110,15 +110,15 @@ not editable from its menu.
 
 - In the shipped app today: the chat holds the pictures, the
   composition root gives it the fetcher for Twitch's emote host, Twitch
-  emotes reference their pictures, and the chat widget's platform
-  filter is in its menu. Nothing reads a picture yet, because the
-  panel's two switches (decisions 1 and 8) are not committed: the
-  localization catalog they need three keys in was held by other
-  changes for the whole of this work. They were built and tested on a
-  copy of the tree (the switches, emote pictures drawn in a headless
-  window with a fake provider's PNG through GPUI's image type, the bytes
-  decoding with the decoder GPUI uses, the code coming back when turned
-  off) and wait for that catalog.
+  emotes reference their pictures, the panel draws the pictures it holds
+  (decision 8), and the chat widget's platform filter is in its menu.
+  Nothing reads a picture yet, because the panel's two switches
+  (decision 1) are not committed: the localization catalog they need
+  three keys in was held by other changes for the whole of this work.
+  The drawing is tested in a headless window with the pictures turned
+  on through the service (a fake provider's PNG through GPUI's image
+  type, the bytes decoding with the decoder GPUI uses, the codes back
+  once turned off); the switches were tested on a copy of the tree.
 - Nothing was read from Twitch's server for this change.
 - Avatars are drawn when a provider references one, but none does yet:
   Twitch's anonymous IRC carries no avatar, and an avatar needs a
@@ -139,6 +139,7 @@ not editable from its menu.
 - `cargo test -p openrecord-streaming --lib chat` and
   `--test twitch_chat` (emote references).
 - `cargo test -p openrecord-ui --lib widget_settings` (the widget
-  menu); `chat::pictures_tests` once the panel's switches land.
+  menu) and `chat::pictures_tests` (the panel's pictures in a headless
+  window).
 - `cargo test -p openrecord-desktop --bin openrecord chat_wiring`
   (composition: nothing read at start).
