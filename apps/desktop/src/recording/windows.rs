@@ -76,6 +76,8 @@ use super::plan::{
 use crate::preview_media::devices;
 use crate::sound::{AppAudio, NoSound};
 
+pub use output_settings::ProgramEncoder;
+
 /// Under Record when the active scene draws nothing.
 pub const SCENE_EMPTY: &str = "The scene shows nothing: the recording is black.";
 

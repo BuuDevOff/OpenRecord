@@ -4,6 +4,9 @@
 //! is saved, and a refused setting named and not opened. No GPU, no
 //! capture.
 
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use futures::executor::block_on;
 use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::encoding::{
@@ -14,13 +17,18 @@ use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::services::encoder_settings::output::{
     EncoderControls, OutputVideoSettings, CBR_BUFFER_MS,
 };
+use openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource;
 use openrecord_application::services::encoder_settings::EncoderLimits;
 use openrecord_application::services::program_output::ProgramRate;
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
+use openrecord_media_core::SystemMediaClock;
 use openrecord_nvenc::config::{settings as nvenc_settings, RateControl as NvencRate, Tuning};
 
-use super::super::plan::VideoPath;
-use super::output_settings::{path_controls, saved, settle, switched_rate, SETTING_REFUSED};
+use super::super::plan::{VideoPath, FRAME_RATE};
+use super::output_settings::{
+    path_controls, saved, settle, switched_rate, ProgramEncoder, SETTING_REFUSED,
+};
+use super::{EncoderChoice, WindowsProgram};
 
 /// NVENC's controls as `openrecord_nvenc::controls` gives them for a GPU
 /// with H.264 and HEVC and up to 4 B-frames, without a probe.
@@ -236,4 +244,25 @@ fn the_saved_settings_are_read_from_the_store() {
     assert_eq!(saved(Some(&store)), None);
     store.save_output_video(kept()).unwrap();
     assert_eq!(saved(Some(&store)), Some(kept()));
+}
+
+#[test]
+fn the_output_page_learns_the_encoder_once_the_program_chose_it() {
+    let clock: Arc<dyn openrecord_media_core::MediaClock> = Arc::new(SystemMediaClock::new());
+    let program = Arc::new(WindowsProgram::new(EncoderChoice::Software, None, clock));
+    let source = ProgramEncoder::new(Arc::clone(&program));
+    // The first look starts the choice on a thread of its own.
+    let started = Instant::now();
+    let named = loop {
+        if let Some(named) = source.output_encoder() {
+            break named;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(120),
+            "the encoder was never named"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(named.controls.descriptor.id.as_str(), RAV1E_BACKEND_ID);
+    assert_eq!(named.frame_rate, FRAME_RATE);
 }

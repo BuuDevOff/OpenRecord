@@ -372,6 +372,26 @@ pub fn fed_camera(
     camera
 }
 
+/// The encoder Settings > Output sets (ADR-0263): the one `program`
+/// opens, named once the program has chosen it. Nothing is probed at
+/// startup.
+#[cfg(windows)]
+#[must_use]
+pub fn output_encoder(
+    program: &Program,
+) -> Arc<dyn openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource> {
+    Arc::new(windows::ProgramEncoder::new(Arc::clone(&program.windows)))
+}
+
+/// No encoder is named on this system: it records nothing yet.
+#[cfg(not(windows))]
+#[must_use]
+pub fn output_encoder(
+    _program: &Program,
+) -> Arc<dyn openrecord_application::services::encoder_settings::output_plan::OutputEncoderSource> {
+    Arc::new(openrecord_application::services::encoder_settings::output_plan::NoOutputEncoder)
+}
+
 /// Hand `destinations` the video encoders of this computer (ADR-0178), on
 /// a thread of its own so the window never waits for the probe: NVENC on
 /// the first NVIDIA adapter when it offers it, and the software AV1

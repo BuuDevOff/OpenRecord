@@ -10,7 +10,13 @@
 //! config the encoder's own check still refuses is not opened: the log
 //! names each refused setting and Record or Go Live says
 //! [`SETTING_REFUSED`].
+//!
+//! [`ProgramEncoder`] names the encoder to the Output page once the
+//! program knows it. It never probes at startup: the first page that
+//! asks before Record or Go Live did starts the probe on a thread of its
+//! own and is answered at a later look.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use openrecord_application::ports::encoding::{EncoderError, RateControlMode, VideoEncoderConfig};
@@ -19,7 +25,9 @@ use openrecord_application::ports::recorder::LaunchError;
 use openrecord_application::services::encoder_settings::output::{
     EncoderControls, OutputEncoder, OutputVideoSettings,
 };
-use openrecord_application::services::encoder_settings::output_plan::rate_control_for;
+use openrecord_application::services::encoder_settings::output_plan::{
+    rate_control_for, OutputEncoderSource,
+};
 use openrecord_application::services::encoder_settings::refusal_error;
 use openrecord_application::services::program_output::{ProgramPlan, ProgramRate};
 use openrecord_application::services::recording::RecordingPlan;
@@ -210,5 +218,60 @@ impl WindowsProgram {
             rate,
             prepared.path.rate_control(rate),
         )
+    }
+
+    /// The encoder Record and Go Live open now, at the frame rate it is
+    /// fed, if the program has chosen it; never waits.
+    fn output_encoder_now(&self) -> Option<OutputEncoder> {
+        let prepared = self.prepared.get()?;
+        let controls = prepared.controls()?;
+        let frame_rate = if self.scene_in_use(prepared).is_some() {
+            self.scene_shape(prepared.path).frame_rate
+        } else {
+            FRAME_RATE
+        };
+        Some(OutputEncoder {
+            controls,
+            frame_rate,
+        })
+    }
+}
+
+/// The encoder the Output page sets: the program's, once it has chosen
+/// one.
+pub struct ProgramEncoder {
+    program: Arc<WindowsProgram>,
+    probing: AtomicBool,
+}
+
+impl ProgramEncoder {
+    /// The encoder `program` opens.
+    #[must_use]
+    pub fn new(program: Arc<WindowsProgram>) -> Self {
+        Self {
+            program,
+            probing: AtomicBool::new(false),
+        }
+    }
+}
+
+impl OutputEncoderSource for ProgramEncoder {
+    fn output_encoder(&self) -> Option<OutputEncoder> {
+        if let Some(encoder) = self.program.output_encoder_now() {
+            return Some(encoder);
+        }
+        if self.program.prepared.get().is_none() && !self.probing.swap(true, Ordering::AcqRel) {
+            let program = Arc::clone(&self.program);
+            let spawned = std::thread::Builder::new()
+                .name("openrecord-output-encoder".to_owned())
+                .spawn(move || {
+                    program.prepared();
+                });
+            if let Err(error) = spawned {
+                warn!(%error, "the output encoder was not probed");
+                self.probing.store(false, Ordering::Release);
+            }
+        }
+        None
     }
 }

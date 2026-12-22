@@ -132,7 +132,6 @@ use openrecord_application::services::destination_audio_sync::RoutingAwareDestin
 use openrecord_application::services::live::relay::UploadService;
 use openrecord_application::services::live::LiveService;
 use openrecord_application::services::program_canvas::FollowedProgram;
-use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::program_preview::{
     PreviewConfig, PreviewPorts, ProgramPreviewService,
 };
@@ -300,7 +299,7 @@ fn main() {
     services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
     // The Go Live control (ADR-0072): the enabled destinations of the
     // destination service, over the program pipeline.
-    let live = go_live(&mut services, program.outputs.clone(), &audio, &media_clock);
+    let live = go_live(&mut services, &program, &audio, &media_clock);
     let conditions = routing_conditions(&mut services, &recorder, &live, &audio);
     let adaptive = adaptive::start(&mut services, program.outputs);
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
@@ -453,18 +452,21 @@ fn routing_conditions(
     watch
 }
 
-/// The Go Live control (ADR-0072) over `outputs`: the enabled
+/// The Go Live control (ADR-0072) over the outputs of `program`: the enabled
 /// destinations of the destination service of `services`, over RTMP and
 /// RTMPS (ADR-0023). Its status per destination goes to `services` for
 /// the Channels panel and the transport bar. Before a start the upload is
 /// checked, and it streams to the relay when one is on (ADR-0179), as
-/// [`upload_service`] keeps them.
+/// [`upload_service`] keeps them. Settings > Output sets the encoder
+/// `program` opens for Go Live and Record (ADR-0263).
 fn go_live(
     services: &mut UiServices,
-    outputs: Arc<ProgramOutputs>,
+    program: &recording::Program,
     audio: &Arc<sound::AppAudio>,
     clock: &Arc<dyn MediaClock>,
 ) -> Arc<LiveService> {
+    services.output_encoder = recording::output_encoder(program);
+    let outputs = Arc::clone(&program.outputs);
     // Instant Delay on the capture's clock, dormant until a stream
     // starts with a delay set (ADR-0258).
     let delay = instant_delay::compose(services, &outputs, Arc::clone(clock));
