@@ -118,10 +118,4 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     // The chat widget source.
     (Key::SourceKindChatWidget, "Widget de chat"),
-    (
-        Key::ChatWidgetSettingsSaved,
-        "Sa police, ses couleurs, son opacité, ses espacements, ses badges, la durée des \
-         messages et ses filtres sont enregistrés avec la scène. Leur modification arrive \
-         dans une prochaine version.",
-    ),
 ];

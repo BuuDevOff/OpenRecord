@@ -109,9 +109,4 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     // The chat widget source.
     (Key::SourceKindChatWidget, "Chat widget"),
-    (
-        Key::ChatWidgetSettingsSaved,
-        "Its font, colours, opacity, spacing, badges, message lifetime and filters are \
-         saved with the scene. Editing them comes in a later version.",
-    ),
 ];

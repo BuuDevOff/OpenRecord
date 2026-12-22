@@ -1318,7 +1318,6 @@ keys! {
     ChatReasonInvalidChannel = "production.chat.reason_invalid_channel",
     ChatTimeUtc = "production.chat.time_utc",
     ChatMessageLabel = "production.chat.message_label",
-    ChatWidgetSettingsSaved = "production.chat.widget_settings_saved",
     // The chat and alert widget editors, and the alerts drawn on the
     // canvas (ADR-0239).
     SourceKindAlertWidget = "production.scenes.source_kind_alert_widget",
