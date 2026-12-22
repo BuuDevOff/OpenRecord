@@ -24,6 +24,10 @@
 //! Nothing here logs what a notice says: only its topic, and the code of
 //! a failure.
 
+// The queue, the thread and the sink are reached only through the
+// Windows adapter; elsewhere they are compiled for their tests alone.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use std::fmt;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::thread;

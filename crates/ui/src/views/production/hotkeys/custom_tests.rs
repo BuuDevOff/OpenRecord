@@ -2,6 +2,9 @@
 //! keymap, checked with keystrokes sent to a headless window
 //! (ADR-0160).
 
+// Some helpers serve only the tests that macOS leaves out (its keys differ).
+#![cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
+
 use std::sync::Arc;
 
 use gpui::{

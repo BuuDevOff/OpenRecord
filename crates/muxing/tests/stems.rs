@@ -34,7 +34,7 @@ use openrecord_application::ports::muxing::{
 };
 use openrecord_application::ports::remux::stems::{
     StemCodec, StemDecoder, StemDecoders, StemError, StemExporter, StemProgress, StemRefusal,
-    StemSample, StemTrack,
+    StemSample,
 };
 use openrecord_audio_codecs::flac::{FlacDepth, FlacEncoder, FLAC_BLOCK_SAMPLES};
 use openrecord_audio_codecs::lpcm::{PcmEncoder, PcmFormat, PCM_PACKET_SAMPLES};
@@ -801,7 +801,12 @@ fn aac_tracks_decode_to_their_own_tones_in_every_container_that_takes_aac() {
             &[voice.clone(), game.clone()],
         );
         let plan = exporter().plan(&source).expect("plan");
-        assert!(plan.tracks.iter().all(StemTrack::is_exported), "{label}");
+        assert!(
+            plan.tracks
+                .iter()
+                .all(openrecord_application::ports::remux::stems::StemTrack::is_exported),
+            "{label}"
+        );
         let (_keep, cancel) = cancellation_pair();
         let done = exporter()
             .export(&plan, &mut |_| {}, &cancel)

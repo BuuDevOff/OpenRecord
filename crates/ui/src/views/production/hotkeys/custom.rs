@@ -296,7 +296,7 @@ impl ShortcutTable {
     }
 
     /// The changes, as the preferences keep them.
-    #[cfg(test)]
+    #[cfg(all(test, not(target_os = "macos")))]
     #[must_use]
     pub fn overrides(&self) -> &HotkeyOverrides {
         &self.overrides

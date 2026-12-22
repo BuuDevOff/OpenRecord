@@ -2,6 +2,9 @@
 //! recorded from the keyboard, refused with the name of the action that
 //! holds them, saved through the preferences port and reset (ADR-0160).
 
+// Some helpers serve only the tests that macOS leaves out (its keys differ).
+#![cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

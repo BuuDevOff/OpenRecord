@@ -148,7 +148,7 @@ fn open_handles() -> Option<u64> {
 /// the one the listing itself opens.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn descriptors_in(dir: &str) -> Option<u64> {
-    let entries = std::fs::read_dir(dir).ok()?.filter(Result::is_ok).count();
+    let entries = std::fs::read_dir(dir).ok()?.flatten().count();
     u64::try_from(entries).ok()?.checked_sub(1)
 }
 

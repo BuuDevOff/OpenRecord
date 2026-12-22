@@ -3,6 +3,9 @@
 //! with the system: switched on, saved, registered on the keys bound now,
 //! pressed, and refused in words.
 
+// Some helpers serve only the tests that macOS leaves out (its keys differ).
+#![cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
