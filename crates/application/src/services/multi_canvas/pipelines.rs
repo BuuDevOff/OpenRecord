@@ -11,6 +11,11 @@
 //! recording or a stream starts on them, so a canvas that nothing reads
 //! draws, captures and encodes nothing.
 //!
+//! A pipeline composes the canvas it was launched for until it stops,
+//! whatever the user turns on or off meanwhile: while the program runs,
+//! the primary canvas stays the one it was launched with, and every other
+//! enabled canvas, the first one too, runs beside it.
+//!
 //! A canvas that is not in the set or is turned off is refused
 //! ([`CanvasRefusal`]), never swapped for another one. When the launcher
 //! factory makes nothing for a canvas, this build composes one canvas
@@ -88,7 +93,9 @@ pub trait CanvasOutputs: Send + Sync {
     /// `None` when it cannot be read.
     fn canvas_set(&self) -> Option<CanvasSet>;
 
-    /// The canvas the primary program composes: the first enabled one.
+    /// The canvas the primary program composes: the one it runs with, or
+    /// the first enabled one while it is idle. Waits while a start or a
+    /// stop holds the program's outputs.
     fn primary(&self) -> Option<CanvasId>;
 
     /// The outputs of `canvas`.
@@ -113,6 +120,8 @@ pub struct CanvasPipelines<L> {
     muxing: Arc<dyn MuxingPort>,
     make: LauncherFactory<L>,
     others: Mutex<BTreeMap<CanvasId, Kept<L>>>,
+    /// The canvas the primary program was last launched with.
+    launched: Arc<Mutex<Option<CanvasId>>>,
 }
 
 impl<L> fmt::Debug for CanvasPipelines<L> {
@@ -145,6 +154,11 @@ impl<L: ProgramLauncher + 'static> CanvasPipelines<L> {
         muxing: Arc<dyn MuxingPort>,
         make: LauncherFactory<L>,
     ) -> Self {
+        let launched: Arc<Mutex<Option<CanvasId>>> = Arc::default();
+        let (saved, noted) = (Arc::clone(&preferences), Arc::clone(&launched));
+        primary_outputs.note_launches(move || {
+            *lock(&noted) = saved_set(saved.as_ref()).as_ref().and_then(primary_of);
+        });
         Self {
             preferences,
             primary_launcher,
@@ -152,7 +166,18 @@ impl<L: ProgramLauncher + 'static> CanvasPipelines<L> {
             muxing,
             make,
             others: Mutex::new(BTreeMap::new()),
+            launched,
         }
+    }
+
+    /// The canvas the program composes, with `set` saved now.
+    fn primary_on(&self, set: &CanvasSet) -> Option<CanvasId> {
+        if busy(&self.primary_outputs) {
+            if let Some(launched) = *lock(&self.launched) {
+                return Some(launched);
+            }
+        }
+        primary_of(set)
     }
 
     /// The pipeline of `canvas`: the primary program for the primary
@@ -167,7 +192,7 @@ impl<L: ProgramLauncher + 'static> CanvasPipelines<L> {
         if !configured.enabled() {
             return Err(CanvasRefusal::Disabled);
         }
-        if primary_of(&set) == Some(canvas) {
+        if self.primary_on(&set) == Some(canvas) {
             return Ok(CanvasPipeline {
                 canvas,
                 launcher: Arc::clone(&self.primary_launcher),
@@ -221,19 +246,24 @@ fn primary_of(set: &CanvasSet) -> Option<CanvasId> {
     set.enabled().next().map(ConfiguredCanvas::id)
 }
 
+/// The set `preferences` keep, the standard one when none is saved.
+fn saved_set(preferences: &dyn PreferencesStore) -> Option<CanvasSet> {
+    match preferences.canvas_set() {
+        Ok(set) => Some(set.unwrap_or_else(CanvasSet::standard)),
+        Err(error) => {
+            warn!(%error, "the canvases could not be read");
+            None
+        }
+    }
+}
+
 impl<L: ProgramLauncher + 'static> CanvasOutputs for CanvasPipelines<L> {
     fn canvas_set(&self) -> Option<CanvasSet> {
-        match self.preferences.canvas_set() {
-            Ok(set) => Some(set.unwrap_or_else(CanvasSet::standard)),
-            Err(error) => {
-                warn!(%error, "the canvases could not be read");
-                None
-            }
-        }
+        saved_set(self.preferences.as_ref())
     }
 
     fn primary(&self) -> Option<CanvasId> {
-        self.canvas_set().as_ref().and_then(primary_of)
+        self.canvas_set().and_then(|set| self.primary_on(&set))
     }
 
     fn outputs(&self, canvas: CanvasId) -> Result<Arc<ProgramOutputs>, CanvasRefusal> {

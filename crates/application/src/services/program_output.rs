@@ -41,7 +41,7 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -1828,6 +1828,8 @@ pub struct ProgramOutputs {
     recording_stall: Duration,
     /// Where the report of each pipeline stopped goes (ADR-0267).
     stopped: StoppedPipelines,
+    /// Called just before each pipeline launches.
+    before_launch: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl fmt::Debug for ProgramOutputs {
@@ -1848,6 +1850,16 @@ impl ProgramOutputs {
             last_health: Mutex::new(None),
             recording_stall: RECORDING_STALL_LIMIT,
             stopped: StoppedPipelines::default(),
+            before_launch: OnceLock::new(),
+        }
+    }
+
+    /// Call `note` just before each pipeline launches, so that whoever
+    /// keeps these outputs knows which settings it launched with. Set
+    /// once; `note` runs under the outputs' lock and must not use them.
+    pub(crate) fn note_launches(&self, note: impl Fn() + Send + Sync + 'static) {
+        if self.before_launch.set(Box::new(note)).is_err() {
+            warn!("these outputs already note their launches");
         }
     }
 
@@ -2068,6 +2080,9 @@ impl ProgramOutputs {
         }
         if outputs.pipeline.is_none() {
             self.launcher.setup().map_err(OutputError::Unavailable)?;
+            if let Some(note) = self.before_launch.get() {
+                note();
+            }
             let pipeline = self.launcher.launch(rate).map_err(OutputError::Launch)?;
             outputs.rate = Some((rate, pipeline.video().bitrate_kbps));
             if let Some(replay) = &outputs.replay {

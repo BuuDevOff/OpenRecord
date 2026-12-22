@@ -206,3 +206,40 @@ fn an_idle_canvas_whose_mode_changed_is_made_again_a_busy_one_is_kept() {
     assert!(!Arc::ptr_eq(&remade.outputs, &second.outputs));
     assert_eq!(rig.made.lock().unwrap().len(), 3);
 }
+
+#[test]
+fn a_canvas_turned_off_while_the_program_runs_leaves_the_next_one_beside_it() {
+    let rig = rig();
+    let (pc, mobile) = ids();
+    // The program runs, composing the PC canvas.
+    rig.primary_outputs.start_recording(target()).unwrap();
+    let mut set = CanvasSet::standard();
+    set.set_enabled(pc, false).unwrap();
+    rig.preferences.save_canvas_set(Some(&set)).unwrap();
+    assert_eq!(rig.pipelines.primary(), Some(pc), "it still composes it");
+    let beside = rig.pipelines.pipeline(mobile).unwrap();
+    assert!(
+        !Arc::ptr_eq(&beside.outputs, &rig.primary_outputs),
+        "the Mobile canvas never records the PC picture"
+    );
+    assert_eq!(
+        rig.pipelines.pipeline(pc).unwrap_err(),
+        CanvasRefusal::Disabled
+    );
+
+    // Idle again, the program follows the saved set.
+    rig.primary.capture.feed(2);
+    rig.primary_outputs.stop_recording().unwrap();
+    assert_eq!(rig.pipelines.primary(), Some(mobile));
+    let pipeline = rig.pipelines.pipeline(mobile).unwrap();
+    assert!(Arc::ptr_eq(&pipeline.outputs, &rig.primary_outputs));
+
+    // The other way: a canvas turned on before the running one.
+    rig.primary_outputs.start_recording(target()).unwrap();
+    rig.preferences.save_canvas_set(None).unwrap();
+    assert_eq!(rig.pipelines.primary(), Some(mobile));
+    let beside = rig.pipelines.pipeline(pc).unwrap();
+    assert!(!Arc::ptr_eq(&beside.outputs, &rig.primary_outputs));
+    rig.primary.capture.feed(2);
+    rig.primary_outputs.stop_recording().unwrap();
+}
