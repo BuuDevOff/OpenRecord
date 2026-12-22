@@ -555,20 +555,20 @@ pub(super) fn render(
 fn empty(palette: &Palette, cx: &mut Context<'_, ProductionView>) -> Div {
     empty_state(
         "No channels yet",
-        "Add the channels you stream to.",
+        "Each destination you add in Settings is listed here as a channel.",
         palette,
     )
     .child(
         div().pt(px(spacing::S)).child(
             button(
                 "channels-add",
-                "Add a channel",
+                "Add a destination",
                 ButtonKind::Primary,
                 false,
                 palette,
             )
             .role(Role::Button)
-            .aria_label("Add a channel in Settings")
+            .aria_label("Add a destination in Settings")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ProductionEvent::OpenDestinationSettings))),
         ),
     )

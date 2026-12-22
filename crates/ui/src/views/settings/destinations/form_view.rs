@@ -460,7 +460,7 @@ impl SettingsView {
                     "save-destination-form",
                     match (saving, adding) {
                         (true, _) => "Saving…",
-                        (false, true) => "Add destination",
+                        (false, true) => "Add a destination",
                         (false, false) => "Save changes",
                     },
                     ButtonKind::Primary,

@@ -1,7 +1,7 @@
 //! Adding a destination from the keyboard alone (TASK.md 11.10): from the
-//! category rail, Down to Destinations, Tab to Add destination, Enter,
+//! category rail, Down to Destinations, Tab to Add a destination, Enter,
 //! type to search the platforms, Tab to a tile, Enter, fill the form by
-//! typing and Tab, then Enter on Add destination. No pointer event is
+//! typing and Tab, then Enter on Add a destination. No pointer event is
 //! sent and no handler is called directly. The Settings tab runs in GPUI's
 //! test window (ADR-0040) at the smallest tab and at 1080p, over
 //! in-memory ports, nothing on screen.
@@ -237,7 +237,7 @@ fn assert_saved(
 }
 
 /// From General with the rail focused: Down three times to
-/// Destinations, Tab to Add destination, Enter. The picker opens with
+/// Destinations, Tab to Add a destination, Enter. The picker opens with
 /// its search focused.
 fn open_the_picker_from_the_rail(
     case: &str,
@@ -257,8 +257,8 @@ fn open_the_picker_from_the_rail(
     );
     assert_eq!(flow_name(view, cx), "list", "{case}");
     let add = control(view, cx, "add-destination");
-    let presses = tab_to(cx, &add, "Add destination");
-    assert_eq!(presses, 1, "{case}: Add destination follows the rail");
+    let presses = tab_to(cx, &add, "Add a destination");
+    assert_eq!(presses, 1, "{case}: Add a destination follows the rail");
     press(cx, "enter");
     assert_eq!(flow_name(view, cx), "picker", "{case}");
     let search = search_field(view, cx);
@@ -316,10 +316,10 @@ fn a_destination_is_added_from_the_keyboard_alone_at_the_smallest_and_a_large_wi
         type_text(&mut cx, KEY);
         assert_fits(&format!("{case}, filled form"), width, &CONTROLS, &mut cx);
 
-        // Tab to Add destination and press Enter: saved, and the list is
+        // Tab to Add a destination and press Enter: saved, and the list is
         // back with the focus on its Add button.
         let save = control(&view, &cx, "save-destination-form");
-        tab_to(&mut cx, &save, "the form's Add destination");
+        tab_to(&mut cx, &save, "the form's Add a destination");
         press(&mut cx, "enter");
         frame(&mut cx);
         assert_eq!(flow_name(&view, &cx), "list", "{case}: the form closed");
@@ -327,7 +327,7 @@ fn a_destination_is_added_from_the_keyboard_alone_at_the_smallest_and_a_large_wi
         assert_eq!(
             focused(&mut cx),
             Some(control(&view, &cx, "add-destination")),
-            "{case}: the focus is back on Add destination"
+            "{case}: the focus is back on Add a destination"
         );
         assert_eq!(
             view.read_with(&cx, |view, _| view.destinations.listed().len()),
@@ -354,7 +354,7 @@ fn escape_leaves_the_picker_and_the_form_and_the_focus_returns_to_add() {
     let add = control(&view, &cx, "add-destination");
 
     // Space works as Enter on the button.
-    tab_to(&mut cx, &add, "Add destination");
+    tab_to(&mut cx, &add, "Add a destination");
     press(&mut cx, "space");
     assert_eq!(flow_name(&view, &cx), "picker");
     press(&mut cx, "escape");

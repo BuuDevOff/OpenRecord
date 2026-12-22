@@ -53,13 +53,13 @@ impl SettingsView {
         }
     }
 
-    /// The Add destination button, the page's main action.
+    /// The Add a destination button, the page's main action.
     fn add_button(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Stateful<Div> {
         let focus = self.focus.get("add-destination", 0, cx);
         self.focusable(
             button(
                 "add-destination",
-                "Add destination",
+                "Add a destination",
                 ButtonKind::Primary,
                 false,
                 palette,
