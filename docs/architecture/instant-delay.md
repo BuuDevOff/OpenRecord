@@ -846,6 +846,18 @@ NVENC and Media Foundation H.264 slates, a real full or removed drive
 (the faults are injected below the ring file), and a reader thread
 that dies (in release builds a panic aborts the app).
 
+As wired in Go Live (ADR-0282, proposed): every lane the delay
+scheduler feeds sits behind a `ProtectedLane`, a leak guard of the
+lane's delay whose boundary is before anything stored (nothing of a
+delayed stream went out live) and which reads the media clock itself,
+never the scheduler's `now`. The feed hands each packet over with its
+capture time (`FedLane::push_captured`). A guard refusal, a new epoch
+behind the delay and a failed store go through `fallback::decide`; no
+flashback or slate is prepared there, so the destination is suspended
+until the stream stops and reads as failed. Verified at a loopback RTMP
+server: time-marked frames through a dropped connection and an encoder
+restart, none earlier than the delay and none of the new configuration.
+
 ## 9. Multistream
 
 ```mermaid
@@ -867,6 +879,16 @@ never block the store, the other cursors, the encoder or the audio; a
 cursor that falls behind retention is overrun and goes to its fallback.
 A destination enabled while protection is on starts behind its cursor
 at a stored keyframe, never at live.
+
+As wired in Go Live (ADR-0282, proposed): the plan is saved with the
+preferences (format 24); Go Live resolves it over the destinations it starts, hands only those
+above 0 to cursors and lets the others stream live, makes each lane's
+feed once the first stored keyframe is its own delay old, and sizes the
+storage for the longest delay. The relay is public and plays the
+longest delay asked. A plan that delays none of the starting channels
+leaves each on its own canvas. No view sets the plan yet, exposure
+cannot be overridden per destination, and the quick control does not
+show the warnings.
 
 ## 10. Audio
 
