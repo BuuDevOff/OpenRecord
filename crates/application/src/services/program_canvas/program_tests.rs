@@ -314,3 +314,55 @@ fn outside_studio_mode_the_program_moves_with_a_pick_not_with_the_active_scene_a
     assert_eq!(next_layers(&rig), 3);
     opened.session.stop().unwrap();
 }
+
+/// In studio mode an edit of the scene on air, made in the Preview (the
+/// stage edits the active scene, which a Transition leaves on air too),
+/// reaches the composed Program with the next Transition only, and an
+/// edit made then goes on air when studio mode is left (ADR-0273).
+#[test]
+fn an_edit_made_in_the_preview_reaches_the_program_with_the_transition_only() {
+    let rig = rig(Transition::CUT);
+    let mut opened = open(&rig);
+    composed_with(&rig, 1);
+    rig.studio.enter();
+    let color = SourceKindTag::Color.default_kind();
+    rig.scenes
+        .add_source(rig.first, color.clone(), None)
+        .unwrap();
+    rig.studio.reconcile();
+    assert_eq!(next_layers(&rig), 1, "the edit stays off the Program");
+    rig.studio.transition(CanvasTarget::Both).unwrap();
+    composed_with(&rig, 2);
+    assert_eq!(next_layers(&rig), 2, "the Transition took the edit");
+    rig.scenes.add_source(rig.first, color, None).unwrap();
+    assert_eq!(next_layers(&rig), 2);
+    rig.studio.leave();
+    composed_with(&rig, 3);
+    opened.session.stop().unwrap();
+}
+
+/// A follower of the other canvas shares the studio and the stingers but
+/// follows that canvas's Program, with its own stinger: a 9:16 canvas
+/// composes the Mobile Program (TASK.md 5.7a).
+#[test]
+fn the_follower_of_the_mobile_canvas_follows_the_mobile_program_and_its_stinger() {
+    let rig = rig(Transition::CUT);
+    let mobile = rig.program.on(StudioCanvas::Mobile);
+    assert_eq!(mobile.canvas(), StudioCanvas::Mobile);
+    rig.studio
+        .pick_scene(CanvasTarget::One(StudioCanvas::Mobile), rig.second)
+        .unwrap();
+    assert_eq!(mobile.scene(), Some(rig.second));
+    assert_eq!(rig.program.scene(), Some(rig.first));
+    rig.program.set_stinger(Some(Arc::new(Stinger)));
+    assert!(format!("{:?}", rig.program).contains("stinger: true"));
+    assert!(format!("{mobile:?}").contains("stinger: false"));
+    // Set through a later follower of the same canvas, it reaches this one.
+    rig.program
+        .on(StudioCanvas::Mobile)
+        .set_stinger(Some(Arc::new(Stinger)));
+    assert!(format!("{mobile:?}").contains("stinger: true"));
+    // In studio mode each canvas has its own copy of the collection.
+    rig.studio.enter();
+    assert!(mobile.scenes().is_some());
+}

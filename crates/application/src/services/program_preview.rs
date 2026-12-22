@@ -476,6 +476,10 @@ struct Drawn {
     /// Whether a stinger was playing: the frame after it is drawn again
     /// without it.
     moving: bool,
+    /// The revision of the studio followed: a Transition that sends the
+    /// scene already on air takes the Preview's edits without changing
+    /// the scene (ADR-0273).
+    studio: u64,
 }
 
 impl Inner {
@@ -547,6 +551,10 @@ impl Inner {
                 masks: masks.generation(),
                 scene: shot.scene,
                 moving: shot.moving,
+                studio: self
+                    .program
+                    .as_ref()
+                    .map_or(0, |program| program.studio.revision()),
             };
             if shot.moving || !asked.is_empty() || drawn != Some(wanted) {
                 let frame = Frame {
@@ -584,7 +592,13 @@ impl Inner {
             revision,
             asked,
         } = *frame;
-        let collection = self.scenes.snapshot();
+        // The Program's own copy in studio mode: edits made in the
+        // Preview stay off it until a transition (ADR-0273).
+        let collection = self
+            .program
+            .as_ref()
+            .and_then(|program| program.studio.program_scenes(program.canvas))
+            .unwrap_or_else(|| self.scenes.snapshot());
         let mut problem = None;
         let scale = scale_of(size, self.config.canvas);
         let mut scene = Scene {

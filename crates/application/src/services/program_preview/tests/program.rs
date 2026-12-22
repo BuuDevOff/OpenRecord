@@ -373,3 +373,26 @@ fn the_outgoing_scenes_capture_stays_open_while_it_is_mixed() {
     assert_eq!(s.f.capture.opened(), 1);
     s.preview.stop();
 }
+
+/// In studio mode the Program view draws the Program as it was taken:
+/// an edit of the scene on air, made in the Preview, shows with the next
+/// Transition only, though that Transition changes no scene (ADR-0273).
+#[test]
+fn an_edit_made_in_the_preview_shows_in_the_program_with_the_transition_only() {
+    let s = studio(Transition::CUT);
+    s.preview.start(192, 108);
+    drawn_from(&s, s.f.scene, 1);
+    s.service.enter();
+    let color = SourceKindTag::Color.default_kind();
+    s.f.scenes.add_source(s.f.scene, color, None).unwrap();
+    let edited = s.f.scenes.revision();
+    wait_for("the edit seen", || {
+        s.preview
+            .drawn()
+            .is_some_and(|drawn| drawn.revision == edited)
+    });
+    assert_eq!(s.f.renderer.last().unwrap().0.layers.len(), 1);
+    s.service.transition(CanvasTarget::Both).unwrap();
+    drawn_from(&s, s.f.scene, 2);
+    s.preview.stop();
+}

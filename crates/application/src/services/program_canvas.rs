@@ -674,7 +674,13 @@ impl Runner {
             sources: Vec::new(),
             outgoing: None,
         };
-        let collection = self.scenes.snapshot();
+        // In studio mode, the Program's own copy: edits made in the
+        // Preview stay off it until a transition (ADR-0273).
+        let collection = self
+            .program
+            .as_ref()
+            .and_then(FollowedProgram::scenes)
+            .unwrap_or_else(|| self.scenes.snapshot());
         let Some(active) = shot.scene else {
             inputs.reconcile(&collection, &HashSet::new());
             *lock(&self.shown) = CanvasShown::default();
