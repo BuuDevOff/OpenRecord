@@ -200,6 +200,7 @@ supersede an earlier one; we never edit history.
 | [0264](0264-classic-mp4-and-mov-recordings-finished-in-place.md) | Classic MP4 and MOV recordings, finished in place | proposed |
 | [0267](0267-stats-panel-fed-in-the-app.md) | The Stats panel fed by the app's own producers | proposed |
 | [0269](0269-plugin-processes-in-a-job-object.md) | Plugin processes in a job object, with their limits and only their pipes | proposed |
+| [0271](0271-camera-and-capture-card-capture-sessions.md) | Camera and capture card capture sessions, shared by every view | proposed |
 | [0272](0272-numeric-transform-editor-and-several-items-arranged-together.md) | Numeric transform editor, and several items arranged together | proposed |
 | [0273](0273-studio-mode-in-the-app.md) | Studio mode in the app: Preview edits kept off the Program, the state kept between runs, and what follows the Program | proposed |
 
