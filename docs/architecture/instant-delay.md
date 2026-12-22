@@ -520,16 +520,16 @@ Not verified:
 Code: `crates/application/src/services/delay_timeline/feed.rs`
 (`CursorFeed`, `FedLane`) and
 `crates/application/src/services/streaming/cursor_lane.rs`
-(`StreamSession::cursor_lane`, `CursorLane`), ADR-0231 (proposed).
+(`StreamingService::start_fed`, `CursorLane`), ADR-0231 (proposed).
 
 - **One feed per destination.** A `CursorFeed` owns a cursor of the
   store, the connection's `OutputTimeline` and one lane. `pump(now)`
   does the work due at `now` on the caller's thread and never waits;
   the delay scheduler of 17.5 is to drive it. Nothing in the app drives
   it yet.
-- **Seek instead of asking the encoder.** `StreamSession::cursor_lane`
-  hands a destination's lane over before the producers' first packet.
-  From then on the producers' pushes leave it out, and its go-live,
+- **Seek instead of asking the encoder.** `StreamingService::start_fed`
+  hands the delayed destinations' lanes over before any worker starts.
+  The producers' pushes leave them out, and a lane's go-live,
   reconnection and resync raise its own seek flag instead of the
   session's keyframe flag. The feed answers with the latest keyframe of
   the connection's epoch captured at or before `now − delay`, and also
@@ -542,8 +542,11 @@ Code: `crates/application/src/services/delay_timeline/feed.rs`
 - **The cursor's duties of § 5.1.** (1) Each track is fed in stored
   order. (2) The covering audio frame: the feed reads from the keyframe
   before the splice, keeps the audio the timeline maps (the covering
-  frame and later ones) and pushes it right after the keyframe, because
-  the lane's queue drops everything before its first keyframe. (3) The
+  frame and later ones) and pushes it after the keyframe, because the
+  lane's queue drops everything before its first keyframe; audio
+  captured after the keyframe waits until due. At an epoch's first
+  keyframe it reads from the keyframe before of any epoch, or the oldest
+  record, and passes over the other epoch's records. (3) The
   old segment's audio is not read past the cut: every splice the feed
   makes today follows a lane that discarded its queue or a cursor that
   lost its place. Instant Skip on a live lane (17.5c) will need it.

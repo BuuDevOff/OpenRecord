@@ -12,7 +12,7 @@
   § 5.2 and § 16.
 - **Code:** `crates/application/src/services/delay_timeline/feed.rs`
   (`CursorFeed`, `FedLane`), `crates/application/src/services/streaming/cursor_lane.rs`
-  (`CursorLane`, `StreamSession::cursor_lane`), the lane and worker
+  (`CursorLane`, `StreamingService::start_fed`), the lane and worker
   changes in `crates/application/src/services/streaming/`; tests in
   `delay_timeline/feed/tests.rs`, `streaming/cursor_lane/tests.rs` and
   `crates/streaming/tests/delayed_lane.rs`.
@@ -67,7 +67,11 @@ the cut.
    covers the splice and skips older ones) and pushes it right after the
    keyframe. A lane's queue drops everything before its first keyframe,
    so the order across tracks matters; each track keeps its own order.
-   Those records go with the keyframe whatever their capture time.
+   Audio stored before the keyframe but captured after it waits after
+   the keyframe until due, so no audio leaves before its capture time
+   plus the effective delay. At an epoch's first keyframe the feed reads
+   from the keyframe before of any epoch, or the oldest record held,
+   and passes over what is of another epoch.
 5. **The old segment's audio.** Every splice the feed makes follows a
    lane that discarded its queue (going live, a resync) or a cursor
    that lost its place (an overrun), so the old segment's tail is
@@ -78,14 +82,14 @@ the cut.
    more (the fallback of ADR-0224 decides). A gap makes it skip video
    until the next keyframe. A record the timeline refuses is counted and
    left out.
-7. **A lane of a running session.** `StreamSession::cursor_lane`
-   hands a lane over to a cursor: the producers' `StreamSink::push`
-   leaves it out from then on (checked under the lane's queue lock), and
-   the lane's go-live and resync raise its own seek flag. A lane is
-   handed over once, and only before any producer's packet reached its
-   queue: the queue would refuse the feed's older decode times, and a
-   connection that sent live content must not go back to delayed
-   content (that is activation, 17.5b). Otherwise `None`.
+7. **Handed over at start.** `StreamingService::start_fed` takes the
+   destinations to feed from cursors and hands their lanes over before
+   any worker starts, returning one `CursorLane` each with the session:
+   the producers' `StreamSink::push` leaves those lanes out, and their
+   go-live, reconnection and resync raise their own seek flag. A lane
+   handed over later could go live first and ask the encoder, and its
+   queue would refuse the feed's older decode times after a producer's
+   packet; moving a live lane to delayed content is activation (17.5b).
 
 ## Options considered
 
@@ -111,26 +115,28 @@ the cut.
   queues, and reads one GOP more per splice.
 - The lane's DTS check holds across splices without any change to the
   queue's rule.
-- A destination must be handed over before the producers' first packet,
-  which the composition root controls: it starts the session, hands the
-  delayed destinations over, then gives the sink to the fan-out.
+- A destination is delayed from the start of its stream: the
+  composition root names it to `start_fed`, then gives the session's
+  sink to the fan-out and drives each feed's `pump`.
 
 ## Verification
 
 - `delay_timeline/feed/tests.rs`: a real store and a fake lane with a
   strict DTS check. The first seek waits for a keyframe old enough and
   every frame leaves at least the delay and less than the delay plus a
-  GOP after its capture; a lane's seek splices at a stored keyframe with
-  DTS one frame after the last one sent; the covering audio frame,
-  stored before its keyframe, is sent right after it; a splice back
+  GOP after its capture, and every audio frame at least the delay; a
+  lane's seek splices at a stored keyframe with DTS one frame after the
+  last one sent; the covering audio frame, stored before its keyframe,
+  is sent right after it, also at a new encoder session's first
+  keyframe with the old session's records before it; a splice back
   releases one frame per step; no keyframe old enough or only another
   epoch's sends nothing; a new epoch holds the feed; a gap skips video
   to the next keyframe; a stalled feed overrun by the writer seeks again.
 - `streaming/cursor_lane/tests.rs`: a lane handed over to a cursor is
   left out by the producers while another lane of the session gets
   them; its go-live, its reconnection and a resync raise its seek flag
-  and never the session's keyframe flag; it is handed over once, and not
-  after a producer's packet reached it.
+  and never the session's keyframe flag; it is handed over once, and a
+  destination not in the stream gets none.
 - `crates/streaming/tests/delayed_lane.rs`: `StreamingService` and
   `RtmpTransport` to an in-process RTMP server on loopback that drops
   the first connection mid-stream. Both connections start with the
