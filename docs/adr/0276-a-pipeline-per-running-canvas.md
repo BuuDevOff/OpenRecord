@@ -69,7 +69,12 @@ canvas at 30 fps would open a source twice, which a camera refuses.
    raises every open to the frame rate of the fastest enabled canvas
    before it reaches a `SharedCapturePort`, so every canvas showing a
    source reads one session, opened once; a slower canvas takes the
-   newest frame on each of its slots. In `SharedCaptures`, a video
+   newest frame on each of its slots. In the app this port carries the
+   display and window captures of the program and of every canvas beside
+   it. Cameras and capture cards do not go through it: every canvas
+   draws them from the app's one table of device sessions (ADR-0271),
+   one session per device and mode, so a camera two canvases show is
+   opened once whatever their frame rates. In `SharedCaptures`, a video
    device is never reopened at a lower rate, and is closed before it is
    opened again faster (opened again at its former rate when that
    fails).
@@ -118,4 +123,7 @@ The second canvas on NVENC or any hardware encoder, frames of a real
 GPU capture shared between two compositions, a real camera, a real
 server, and the second canvas's sound are not run by any test: the
 tests use fake launchers and encoders, rav1e on paced CPU patterns,
-the WARP device for planning, and fakes of the stream transport.
+the WARP device for planning, and fakes of the stream transport. No
+test launches a canvas beside the program: that path runs on NVENC
+only. The program's own display captures now go through the shared
+port at every start, which no test runs on a real display either.
