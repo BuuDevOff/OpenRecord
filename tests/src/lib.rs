@@ -10,4 +10,5 @@
 pub mod bench;
 pub mod fmp4;
 pub mod mkv;
+pub mod planes;
 pub mod quality;

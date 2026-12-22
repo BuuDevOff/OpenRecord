@@ -2,18 +2,35 @@
 
 use std::fs::File;
 use std::io::BufReader;
+use std::path::Path;
 
 use openrecord_tests::quality::{compare_i420, I420Frame, SequenceScores, Y4mReader};
-use serde_json::json;
+use serde_json::{json, Value};
 
-fn open(path: &str) -> Result<Y4mReader<BufReader<File>>, String> {
-    let file = File::open(path).map_err(|error| format!("cannot open {path}: {error}"))?;
-    Y4mReader::new(BufReader::new(file)).map_err(|error| format!("{path}: {error}"))
+pub fn open(path: &Path) -> Result<Y4mReader<BufReader<File>>, String> {
+    let name = path.display();
+    let file = File::open(path).map_err(|error| format!("cannot open {name}: {error}"))?;
+    Y4mReader::new(BufReader::new(file)).map_err(|error| format!("{name}: {error}"))
+}
+
+/// Compare the files and print the figures as JSON.
+pub fn compare_files(reference: &str, distorted: &str) -> Result<(), String> {
+    let mut figures = compare(reference.as_ref(), distorted.as_ref())?;
+    figures["vmaf"] = Value::Null;
+    figures["vmaf_note"] = json!(
+        "not computed here: VMAF needs its models and library, a dependency this workspace \
+         does not take; quality-matrix reads it from an ffmpeg that has libvmaf"
+    );
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&figures).map_err(|error| error.to_string())?
+    );
+    Ok(())
 }
 
 /// Compare every frame of `distorted` with the frame of `reference` at
-/// the same position and print the figures as JSON.
-pub fn compare_files(reference: &str, distorted: &str) -> Result<(), String> {
+/// the same position.
+pub fn compare(reference: &Path, distorted: &Path) -> Result<Value, String> {
     let mut reference = open(reference)?;
     let mut distorted = open(distorted)?;
     let header = reference.header();
@@ -56,9 +73,7 @@ pub fn compare_files(reference: &str, distorted: &str) -> Result<(), String> {
     let summary = sequence.summary().ok_or("no frame to compare")?;
     // JSON has no infinity: identical planes print null.
     let finite = |value: f64| value.is_finite().then_some(value);
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&json!({
+    Ok(json!({
             "size": [header.width, header.height],
             "reference_frames": reference_frames,
             "distorted_frames": distorted_frames,
@@ -78,10 +93,5 @@ pub fn compare_files(reference: &str, distorted: &str) -> Result<(), String> {
                 "y_min_frame": summary.ssim_y_min,
             },
             "method": "PSNR from the mean MSE per plane; SSIM of Wang et al. 2004, 11x11 Gaussian window (sigma 1.5), valid windows only; all = weighted by plane size",
-            "vmaf": null,
-            "vmaf_note": "not computed: VMAF needs its models and library, a dependency this workspace does not take",
-        }))
-        .map_err(|error| error.to_string())?
-    );
-    Ok(())
+    }))
 }

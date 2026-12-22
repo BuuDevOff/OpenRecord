@@ -39,7 +39,7 @@ use openrecord_application::ApplicationError;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::{Protocol as WireProtocol, ReconnectPolicy};
-use openrecord_encoding::RAV1E_BACKEND_ID;
+use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::{
     ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, VideoFrame,
 };
@@ -49,7 +49,7 @@ use serde_json::{json, Value};
 use crate::fake_rtmp::{Behavior, FakeRtmp};
 use crate::sampler::Sampler;
 use crate::stats::{kbps, FrameTimes, Summary};
-use crate::timed_encoding::{EncoderTimes, TimedEncoding};
+use crate::timed_encoding::TimedEncoding;
 use crate::{LiveScenario, Protocol};
 
 const CANVAS: CanvasFormat = CanvasFormat {
@@ -499,9 +499,7 @@ pub fn run_trial(scenario: LiveScenario, protocol: Protocol) -> Result<Value, St
             clock: Arc::new(SystemMediaClock::new()),
             counters: Arc::clone(&counters),
         },
-        encoding: TimedEncoding {
-            times: Arc::new(Mutex::new(EncoderTimes::new(window.0, window.1))),
-        },
+        encoding: TimedEncoding::new(Box::new(Rav1eBackend), window),
         canvas: Arc::clone(&canvas),
     });
     let muxing = Arc::new(RawMuxing::default());

@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use crate::audio::AudioRun;
 use crate::preview::{PreviewRun, Renderer};
 use crate::record::{
-    DualCanvasRun, RecordRun, RecordSpec, MOBILE_1080X1920P60, PC_1080P60, RECORD_720P30,
+    DualCanvasRun, Encoder, RecordRun, RecordSpec, MOBILE_1080X1920P60, PC_1080P60, RECORD_720P30,
 };
 use crate::sampler::Sampler;
 use crate::Protocol;
@@ -21,7 +21,7 @@ pub enum Kind {
     Idle,
     Preview(Renderer),
     Record(RecordSpec),
-    DualCanvas,
+    DualCanvas(Encoder),
     Audio,
     /// Run by the streaming harness, an example of `openrecord-streaming`
     /// (the crate with the RTMP client and the loopback ingest server):
@@ -40,15 +40,28 @@ pub struct Scenario {
 }
 
 impl Scenario {
-    /// Whether this machine can run it: WARP is Windows only.
+    /// Whether this system can run it: Direct3D 11 is Windows only.
     pub fn runs_here(&self) -> bool {
-        !matches!(self.kind, Kind::Preview(Renderer::Warp)) || cfg!(windows)
+        let windows_only =
+            self.needs_hardware() || matches!(self.kind, Kind::Preview(Renderer::Warp));
+        !windows_only || cfg!(windows)
+    }
+
+    /// Whether it uses the hardware GPU or its encoder: such a scenario
+    /// runs only with `--hardware`, on a machine whose GPU is idle.
+    pub fn needs_hardware(&self) -> bool {
+        match self.kind {
+            Kind::Preview(renderer) => renderer == Renderer::Hardware,
+            Kind::Record(spec) => spec.encoder == Encoder::NvencH264,
+            Kind::DualCanvas(encoder) => encoder == Encoder::NvencH264,
+            Kind::Idle | Kind::Audio | Kind::Live => false,
+        }
     }
 }
 
-/// Every scenario the harness runs: on the CPU, or on WARP (Windows'
-/// software rasterizer); never on a hardware GPU or a hardware encoder.
-pub static SCENARIOS: [Scenario; 13] = [
+/// Every scenario the harness runs: first those on the CPU or on WARP
+/// (Windows' software rasterizer), then those that need `--hardware`.
+pub static SCENARIOS: [Scenario; 19] = [
     Scenario {
         name: "idle",
         stands_for: "S-00 (floor)",
@@ -120,7 +133,7 @@ pub static SCENARIOS: [Scenario; 13] = [
                       6000 kb/s), reading one synthetic 1920x1080 display opened once through \
                       the capture port every canvas uses (ADR-0276). Two simultaneous \
                       recordings.",
-        kind: Kind::DualCanvas,
+        kind: Kind::DualCanvas(Encoder::Rav1e),
     },
     Scenario {
         name: "audio-engine-8-tracks",
@@ -158,17 +171,61 @@ pub static SCENARIOS: [Scenario; 13] = [
                       dependency of the streaming crate). Run by the streaming harness.",
         kind: Kind::Live,
     },
+    Scenario {
+        name: "preview-d3d11",
+        stands_for: "S-01 (GPU)",
+        description: "As preview-cpu, drawn by the Direct3D 11 preview renderer on the default \
+                      hardware adapter, as the app draws it.",
+        kind: Kind::Preview(Renderer::Hardware),
+    },
+    Scenario {
+        name: "record-nvenc-1080p60",
+        stands_for: "S-02",
+        description: "As record-rav1e-1080p60 through the GPU path: the synthetic frames \
+                      uploaded from system memory, the Direct3D 11 compositor to NV12 and \
+                      NVENC H.264 (preset P4, low latency, CBR 12000 kb/s, 2 s GOP, no \
+                      B-frames).",
+        kind: Kind::Record(PC_1080P60.on_nvenc(12_000)),
+    },
+    Scenario {
+        name: "record-nvenc-1440p60",
+        stands_for: "S-05",
+        description: "As record-nvenc-1080p60 at 2560x1440, CBR 24000 kb/s.",
+        kind: Kind::Record(RecordSpec::new((2560, 1440), 60, 0).on_nvenc(24_000)),
+    },
+    Scenario {
+        name: "record-nvenc-2160p60",
+        stands_for: "S-06",
+        description: "As record-nvenc-1080p60 at 3840x2160, CBR 40000 kb/s (33 MB uploaded for \
+                      each frame).",
+        kind: Kind::Record(RecordSpec::new((3840, 2160), 60, 0).on_nvenc(40_000)),
+    },
+    Scenario {
+        name: "record-nvenc-mobile",
+        stands_for: "S-10",
+        description: "Only the Mobile canvas, 1080x1920, with a 1920x1080 display fitted on it, \
+                      as record-nvenc-1080p60.",
+        kind: Kind::Record(MOBILE_1080X1920P60.on_nvenc(12_000)),
+    },
+    Scenario {
+        name: "dual-canvas-nvenc",
+        stands_for: "S-04",
+        description: "The PC and Mobile canvases recorded at once from one capture, each with \
+                      its own Direct3D 11 compositor and NVENC H.264 session on one device, CBR \
+                      12000 kb/s each.",
+        kind: Kind::DualCanvas(Encoder::NvencH264),
+    },
 ];
 
-/// A run on a hardware GPU or encoder the owner makes on an idle machine;
-/// never run by this harness.
+/// A run on a hardware GPU or encoder that prints its own figures, beside
+/// the harness: the owner makes it on an idle machine.
 struct OwnerRun {
     name: &'static str,
     what: &'static str,
     command: &'static str,
 }
 
-const OWNER_RUNS: [OwnerRun; 5] = [
+const OWNER_RUNS: [OwnerRun; 4] = [
     OwnerRun {
         name: "preview-d3d11",
         what: "The program preview on the Direct3D 11 renderer, synthetic and live display, \
@@ -185,15 +242,9 @@ const OWNER_RUNS: [OwnerRun; 5] = [
                   --ignored --nocapture --test-threads=1",
     },
     OwnerRun {
-        name: "record-nvenc-motion-1440p60",
-        what: "Full-motion synthetic source through NVENC H.264 at 1440p60.",
-        command: "OPENRECORD_BENCH_SIZE=2560x1440 cargo test --release -p openrecord-tests \
-                  --test gpu_recording_live gpu_nvenc_h264_motion -- --ignored --nocapture \
-                  --test-threads=1",
-    },
-    OwnerRun {
         name: "record-nvenc-motion-2160p60",
-        what: "Full-motion synthetic source through NVENC H.264 at 2160p60.",
+        what: "Noise that changes every frame through NVENC H.264 at 2160p60, the largest \
+               load (OPENRECORD_BENCH_SIZE sets another size).",
         command: "OPENRECORD_BENCH_SIZE=3840x2160 cargo test --release -p openrecord-tests \
                   --test gpu_recording_live gpu_nvenc_h264_motion -- --ignored --nocapture \
                   --test-threads=1",
@@ -211,12 +262,14 @@ pub fn find(name: &str) -> Option<&'static Scenario> {
 }
 
 pub fn print_list() {
-    println!("Scenarios this harness runs (CPU and WARP only):");
+    println!("Scenarios this harness runs:");
     for scenario in &SCENARIOS {
-        let note = if scenario.runs_here() {
-            ""
-        } else {
+        let note = if !scenario.runs_here() {
             " [not on this OS]"
+        } else if scenario.needs_hardware() {
+            " [only with --hardware, on an idle GPU]"
+        } else {
+            ""
         };
         println!(
             "  {:<30} {}{note}: {}",
@@ -229,9 +282,7 @@ pub fn print_list() {
          cargo build --release -p openrecord-streaming --example bench_live"
     );
     println!();
-    println!(
-        "Hardware GPU and NVENC runs for the owner, on an idle GPU (not run by this harness):"
-    );
+    println!("Hardware runs beside the harness, on an idle GPU (they print their own figures):");
     for run in &OWNER_RUNS {
         println!("  {:<30} {}", run.name, run.what);
         println!("  {:<30} {}", "", run.command);
@@ -258,7 +309,7 @@ pub fn run_trial(scenario: &Scenario, protocol: &Protocol) -> Result<Value, Stri
         Kind::Idle => Box::new(Idle),
         Kind::Preview(renderer) => Box::new(PreviewRun::start(renderer, window.0, window.1)?),
         Kind::Record(spec) => Box::new(RecordRun::start(spec, window)?),
-        Kind::DualCanvas => Box::new(DualCanvasRun::start(window)?),
+        Kind::DualCanvas(encoder) => Box::new(DualCanvasRun::start(encoder, window)?),
         Kind::Audio => {
             let mut run = AudioRun::start(window.0)?;
             run.mark_window();

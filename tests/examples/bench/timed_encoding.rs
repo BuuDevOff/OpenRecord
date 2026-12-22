@@ -1,4 +1,4 @@
-//! rav1e behind the encoding port, each feed and each frame's latency
+//! An encoder behind the encoding port, each feed and each frame's latency
 //! timed exactly (ADR-0281): how long an accepted feed took, and the time
 //! from the start of a frame's feed to its packet coming out of the
 //! encoder.
@@ -17,7 +17,6 @@ use openrecord_application::ports::encoding::{
     EncodingPort, RateControlMode, VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_application::ApplicationError;
-use openrecord_encoding::Rav1eBackend;
 use openrecord_media_core::VideoFrame;
 
 use crate::stats::FrameTimes;
@@ -117,14 +116,29 @@ impl VideoEncoder for TimedEncoder {
     }
 }
 
-/// [`Rav1eBackend`], with every video encoder it opens timed into
+/// An encoding port with every video encoder it opens timed into
 /// `times`.
-#[derive(Debug)]
 pub struct TimedEncoding {
-    pub times: Arc<Mutex<EncoderTimes>>,
+    inner: Box<dyn EncodingPort>,
+    times: Arc<Mutex<EncoderTimes>>,
+}
+
+impl std::fmt::Debug for TimedEncoding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TimedEncoding").finish_non_exhaustive()
+    }
 }
 
 impl TimedEncoding {
+    /// Time the encoders `inner` opens, for the frames whose feed starts
+    /// in `[from, to)`.
+    pub fn new(inner: Box<dyn EncodingPort>, (from, to): (Instant, Instant)) -> Self {
+        Self {
+            inner,
+            times: Arc::new(Mutex::new(EncoderTimes::new(from, to))),
+        }
+    }
+
     /// What the encoders did so far.
     pub fn times(&self) -> EncoderTimes {
         lock(&self.times).clone()
@@ -134,7 +148,7 @@ impl TimedEncoding {
 #[async_trait]
 impl EncodingPort for TimedEncoding {
     async fn describe_backends(&self) -> Result<Vec<BackendDescriptor>, ApplicationError> {
-        Rav1eBackend.describe_backends().await
+        self.inner.describe_backends().await
     }
 
     async fn open_video_encoder(
@@ -142,7 +156,7 @@ impl EncodingPort for TimedEncoding {
         backend: &BackendId,
         config: VideoEncoderConfig,
     ) -> Result<Box<dyn VideoEncoder + Send>, EncoderError> {
-        let inner = Rav1eBackend.open_video_encoder(backend, config).await?;
+        let inner = self.inner.open_video_encoder(backend, config).await?;
         Ok(Box::new(TimedEncoder {
             inner,
             times: Arc::clone(&self.times),
@@ -155,6 +169,6 @@ impl EncodingPort for TimedEncoding {
         backend: &BackendId,
         config: AudioEncoderConfig,
     ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError> {
-        Rav1eBackend.open_audio_encoder(backend, config).await
+        self.inner.open_audio_encoder(backend, config).await
     }
 }

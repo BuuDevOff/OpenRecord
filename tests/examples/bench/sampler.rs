@@ -22,16 +22,21 @@ pub struct Sampler {
 }
 
 impl Sampler {
-    /// Start sampling every `interval`, the first sample now. A sample is
-    /// marked `warmup` when it ends before `warmup` has passed; its CPU
-    /// figure covers the interval before it.
+    /// Start sampling this process every `interval`, the first sample
+    /// now. A sample is marked `warmup` when it ends before `warmup` has
+    /// passed; its CPU figure covers the interval before it.
     pub fn start(interval: Duration, warmup: Duration) -> Self {
+        Self::reading(SystemResourceMonitor::new(), interval, warmup)
+    }
+
+    /// As [`Self::start`], sampling the process `monitor` reads.
+    pub fn reading(monitor: SystemResourceMonitor, interval: Duration, warmup: Duration) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
             let stop = Arc::clone(&stop);
             std::thread::Builder::new()
                 .name("bench-sampler".into())
-                .spawn(move || sample_until(&stop, interval, warmup))
+                .spawn(move || sample_until(&monitor, &stop, interval, warmup))
                 .expect("the sampler thread starts")
         };
         Self { stop, thread }
@@ -44,8 +49,32 @@ impl Sampler {
     }
 }
 
-fn sample_until(stop: &AtomicBool, interval: Duration, warmup: Duration) -> Vec<Value> {
-    let monitor = SystemResourceMonitor::new();
+/// The process's busiest engine of each type at the last sample, in
+/// percent; `null` when it was not measured.
+#[cfg(windows)]
+fn gpu_engines(monitor: &SystemResourceMonitor) -> Value {
+    monitor.gpu_engines().map_or(Value::Null, |engines| {
+        json!({
+            "3d": engines.three_d,
+            "copy": engines.copy,
+            "video_encode": engines.video_encode,
+            "video_decode": engines.video_decode,
+            "other": engines.other,
+        })
+    })
+}
+
+#[cfg(not(windows))]
+fn gpu_engines(_monitor: &SystemResourceMonitor) -> Value {
+    Value::Null
+}
+
+fn sample_until(
+    monitor: &SystemResourceMonitor,
+    stop: &AtomicBool,
+    interval: Duration,
+    warmup: Duration,
+) -> Vec<Value> {
     let started = Instant::now();
     let mut samples = Vec::new();
     let mut next = started;
@@ -60,6 +89,7 @@ fn sample_until(stop: &AtomicBool, interval: Duration, warmup: Duration) -> Vec<
             "system_cpu_percent": snapshot.system_cpu_percent,
             "process_gpu_percent": snapshot.process_gpu_percent,
             "system_gpu_percent": snapshot.system_gpu_percent,
+            "process_gpu_engines": gpu_engines(monitor),
             "process_gpu_memory_bytes": snapshot.process_gpu_memory_bytes,
             "working_set_bytes": monitor.working_set_bytes(),
             "private_bytes": snapshot.process_memory_bytes,

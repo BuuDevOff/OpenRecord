@@ -4,92 +4,13 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use openrecord_tests::bench::{summarize, Summary};
+use openrecord_tests::bench::summarize;
 use serde_json::{json, Map, Value};
 
 use crate::environment::logical_processors;
+use crate::results::{self, summary_json, RESOURCES};
 use crate::scenarios::Scenario;
 use crate::Protocol;
-
-const MIB: f64 = 1024.0 * 1024.0;
-
-/// A resource figure taken from each sample.
-struct Resource {
-    name: &'static str,
-    read: fn(&Value, f64) -> Option<f64>,
-}
-
-const RESOURCES: [Resource; 8] = [
-    Resource {
-        name: "process_cpu_percent_of_one_core",
-        read: |sample, cores| {
-            sample["process_cpu_percent"]
-                .as_f64()
-                .map(|percent| percent * cores)
-        },
-    },
-    Resource {
-        name: "process_cpu_percent_of_machine",
-        read: |sample, _| sample["process_cpu_percent"].as_f64(),
-    },
-    Resource {
-        name: "system_cpu_percent_of_machine",
-        read: |sample, _| sample["system_cpu_percent"].as_f64(),
-    },
-    Resource {
-        name: "working_set_mib",
-        read: |sample, _| {
-            sample["working_set_bytes"]
-                .as_f64()
-                .map(|bytes| bytes / MIB)
-        },
-    },
-    Resource {
-        name: "private_mib",
-        read: |sample, _| sample["private_bytes"].as_f64().map(|bytes| bytes / MIB),
-    },
-    Resource {
-        name: "process_gpu_busiest_engine_percent",
-        read: |sample, _| sample["process_gpu_percent"].as_f64(),
-    },
-    Resource {
-        name: "system_gpu_busiest_engine_percent",
-        read: |sample, _| sample["system_gpu_percent"].as_f64(),
-    },
-    Resource {
-        name: "process_video_memory_mib",
-        read: |sample, _| {
-            sample["process_gpu_memory_bytes"]
-                .as_f64()
-                .map(|bytes| bytes / MIB)
-        },
-    },
-];
-
-fn summary_json(summary: Option<Summary>) -> Value {
-    summary.map_or(Value::Null, |summary| {
-        json!({
-            "count": summary.count,
-            "min": summary.min,
-            "p50": summary.p50,
-            "p95": summary.p95,
-            "p99": summary.p99,
-            "max": summary.max,
-            "mean": summary.mean,
-            "variance": summary.variance,
-            "std_dev": summary.std_dev,
-        })
-    })
-}
-
-/// The measured samples of a trial (warm-up left out).
-fn measured(trial: &Value) -> impl Iterator<Item = &Value> {
-    trial["samples"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|sample| sample["warmup"] == json!(false))
-}
 
 /// Every number of `value`, flattened to dotted keys.
 fn numbers(prefix: &str, value: &Value, out: &mut BTreeMap<String, f64>) {
@@ -122,43 +43,7 @@ pub fn scenario_result(
 ) -> Value {
     #[allow(clippy::cast_precision_loss)] // a processor count
     let cores = logical_processors() as f64;
-    let mut resources = Map::new();
-    for resource in &RESOURCES {
-        let per_trial: Vec<Vec<f64>> = trials
-            .iter()
-            .map(|trial| {
-                measured(trial)
-                    .filter_map(|sample| (resource.read)(sample, cores))
-                    .collect()
-            })
-            .collect();
-        let pooled: Vec<f64> = per_trial.iter().flatten().copied().collect();
-        let means: Vec<f64> = per_trial
-            .iter()
-            .filter_map(|values| summarize(values).map(|summary| summary.mean))
-            .collect();
-        resources.insert(
-            resource.name.to_owned(),
-            json!({
-                "samples": summary_json(summarize(&pooled)),
-                "trial_means": summary_json(summarize(&means)),
-            }),
-        );
-    }
-    // Working set growth over the measured window of each trial.
-    let growth: Vec<f64> = trials
-        .iter()
-        .filter_map(|trial| {
-            let sizes: Vec<f64> = measured(trial)
-                .filter_map(|sample| sample["working_set_bytes"].as_f64())
-                .collect();
-            Some((sizes.last()? - sizes.first()?) / MIB)
-        })
-        .collect();
-    resources.insert(
-        "working_set_growth_mib".into(),
-        json!({ "trials": summary_json(summarize(&growth)) }),
-    );
+    let resources = results::resources(trials, cores);
 
     // Each media figure across trials.
     let mut media_values: BTreeMap<String, Vec<f64>> = BTreeMap::new();
@@ -175,7 +60,7 @@ pub fn scenario_result(
         .collect();
 
     json!({
-        "harness": "openrecord-tests example bench (ADR-0221, ADR-0281)",
+        "harness": "openrecord-tests example bench (ADR-0221, ADR-0281, ADR-0326)",
         "scenario": scenario.name,
         "stands_for": scenario.stands_for,
         "description": scenario.description,

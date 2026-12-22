@@ -1,7 +1,9 @@
 //! The recording scenarios through the CPU path: a synthetic source, the
 //! canvas loop and the CPU converter, rav1e AV1 and the fragmented MP4
 //! muxer writing to a temporary folder; one canvas, or the PC and Mobile
-//! canvases reading one shared capture (ADR-0276).
+//! canvases reading one shared capture (ADR-0276). On an idle GPU, and
+//! only when asked for, the same canvases on the Direct3D 11 compositor
+//! and NVENC H.264 (ADR-0326).
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -14,7 +16,7 @@ use openrecord_application::ports::capture::{
 };
 use openrecord_application::ports::compositor::{CanvasFormat, CompositorError, FrameConverter};
 use openrecord_application::ports::encoding::{
-    BackendId, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
+    BackendId, EncodingPort, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
     VideoEncoderConfig,
 };
 use openrecord_application::ports::muxing::Container;
@@ -26,6 +28,8 @@ use openrecord_application::services::recording::{
 use openrecord_compositor::CpuConverter;
 use openrecord_domain::ids::RecordingSessionId;
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
+#[cfg(windows)]
+use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
 use openrecord_media_core::{
     ColorSpace, FrameRate, FrameStorage, ManualMediaClock, MediaClock, PixelFormat,
     SystemMediaClock, VideoFrame,
@@ -38,7 +42,19 @@ use serde_json::{json, Value};
 
 use crate::scenarios::{frame_times_json, latency_json, Running};
 use crate::synthetic::{bars_frames, CaptureCounters, Spec, SyntheticCapture};
-use crate::timed_encoding::{EncoderTimes, TimedEncoding};
+use crate::timed_encoding::TimedEncoding;
+
+/// What draws and encodes a canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encoder {
+    /// The CPU converter and rav1e AV1.
+    Rav1e,
+    /// The Direct3D 11 compositor and NVENC H.264, as the app records with
+    /// an NVIDIA GPU: the settings of the OBS protocol in
+    /// `docs/benchmarks.md` (CBR, preset P4, low latency, 2 s keyframe
+    /// interval, no B-frames).
+    NvencH264,
+}
 
 /// One recorded canvas: its size and rate, the source drawn on it, and
 /// rav1e's bitrate.
@@ -52,6 +68,7 @@ pub struct RecordSpec {
     /// Distinct frames the source cycles through.
     pub source_frames: u32,
     pub kbps: u32,
+    pub encoder: Encoder,
 }
 
 impl RecordSpec {
@@ -63,6 +80,16 @@ impl RecordSpec {
             source: canvas,
             source_frames: 4,
             kbps,
+            encoder: Encoder::Rav1e,
+        }
+    }
+
+    /// The same canvas on the GPU, at the bitrate of the OBS protocol.
+    pub const fn on_nvenc(self, kbps: u32) -> Self {
+        Self {
+            kbps,
+            encoder: Encoder::NvencH264,
+            ..self
         }
     }
 
@@ -83,8 +110,15 @@ fn canvas_of(spec: RecordSpec) -> CanvasFormat {
     CanvasFormat {
         width: spec.canvas.0,
         height: spec.canvas.1,
-        pixel_format: PixelFormat::I420,
+        pixel_format: pixel_format_of(spec),
         color_space: ColorSpace::BT709_SDR,
+    }
+}
+
+fn pixel_format_of(spec: RecordSpec) -> PixelFormat {
+    match spec.encoder {
+        Encoder::Rav1e => PixelFormat::I420,
+        Encoder::NvencH264 => PixelFormat::Nv12,
     }
 }
 
@@ -100,11 +134,22 @@ fn source_of(spec: RecordSpec, clock: Arc<dyn MediaClock>, count: Option<u32>) -
 }
 
 fn encoder_settings(spec: RecordSpec) -> String {
-    format!(
-        "rav1e speed 10, VBR {} kb/s, low latency, 2 s GOP",
-        spec.kbps
-    )
+    match spec.encoder {
+        Encoder::Rav1e => format!(
+            "rav1e speed 10, VBR {} kb/s, low latency, 2 s GOP",
+            spec.kbps
+        ),
+        Encoder::NvencH264 => format!(
+            "NVENC H.264 preset P4, low latency, CBR {} kb/s with a 1 s buffer, 2 s GOP, no B-frames",
+            spec.kbps
+        ),
+    }
 }
+
+#[cfg(windows)]
+const NVENC_ID: &str = openrecord_nvenc::NVENC_BACKEND_ID;
+#[cfg(not(windows))]
+const NVENC_ID: &str = "nvenc";
 
 fn plan(
     spec: RecordSpec,
@@ -120,24 +165,39 @@ fn plan(
             frame_queue_capacity: 4,
             ..VideoCaptureConfig::default()
         },
-        encoder_backend: BackendId::new(RAV1E_BACKEND_ID),
+        encoder_backend: BackendId::new(match spec.encoder {
+            Encoder::Rav1e => RAV1E_BACKEND_ID,
+            Encoder::NvencH264 => NVENC_ID,
+        }),
         encoder: VideoEncoderConfig {
-            codec: VideoCodec::Av1,
-            input_pixel_format: PixelFormat::I420,
+            codec: match spec.encoder {
+                Encoder::Rav1e => VideoCodec::Av1,
+                Encoder::NvencH264 => VideoCodec::H264,
+            },
+            input_pixel_format: pixel_format_of(spec),
             width: spec.canvas.0,
             height: spec.canvas.1,
             frame_rate: spec.rate,
             color_space: ColorSpace::BT709_SDR,
-            rate_control: RateControlMode::VariableBitrate {
-                average_kbps: spec.kbps,
-                max_kbps: spec.kbps,
+            rate_control: match spec.encoder {
+                Encoder::Rav1e => RateControlMode::VariableBitrate {
+                    average_kbps: spec.kbps,
+                    max_kbps: spec.kbps,
+                },
+                Encoder::NvencH264 => RateControlMode::ConstantBitrate {
+                    bitrate_kbps: spec.kbps,
+                    buffer_ms: 1_000,
+                },
             },
             gop: GopConfig {
                 keyframe_interval_frames: spec.fps * 2,
                 max_b_frames: 0,
                 scene_cut_detection: false,
             },
-            preset: QualityPreset::UltraFast,
+            preset: match spec.encoder {
+                Encoder::Rav1e => QualityPreset::UltraFast,
+                Encoder::NvencH264 => QualityPreset::Balanced,
+            },
             latency: LatencyMode::LowLatency,
         },
         repeat_after,
@@ -166,10 +226,11 @@ impl Drop for TempFolder {
 }
 
 /// The canvas converter, timing each frame it draws: on the CPU path the
-/// canvas's frame time is the scale and colour conversion.
+/// canvas's frame time is the scale and colour conversion; on the GPU it
+/// is the upload and the commands' submission, not the GPU's own work.
 #[derive(Debug)]
 struct TimedConverter {
-    inner: CpuConverter,
+    inner: Box<dyn FrameConverter>,
     times: Arc<Mutex<FrameTimes>>,
 }
 
@@ -193,6 +254,62 @@ impl FrameConverter for TimedConverter {
     }
 }
 
+/// What the canvases of a run share: on the GPU, one device, as in the
+/// app.
+#[derive(Clone)]
+struct Machine {
+    #[cfg(windows)]
+    device: Option<Arc<D3d11Device>>,
+}
+
+impl Machine {
+    /// Opens the NVIDIA GPU when `encoder` needs it, and nothing
+    /// otherwise.
+    fn for_encoder(encoder: Encoder) -> Result<Self, String> {
+        #[cfg(windows)]
+        {
+            let device = match encoder {
+                Encoder::Rav1e => None,
+                Encoder::NvencH264 => Some(
+                    D3d11Device::create(AdapterPreference::Vendor(NVIDIA_VENDOR_ID))
+                        .map_err(|error| format!("no NVIDIA GPU: {error}"))?,
+                ),
+            };
+            Ok(Self { device })
+        }
+        #[cfg(not(windows))]
+        match encoder {
+            Encoder::Rav1e => Ok(Self {}),
+            Encoder::NvencH264 => Err("NVENC needs Windows".into()),
+        }
+    }
+
+    #[cfg_attr(not(windows), allow(clippy::unused_self))] // it holds nothing there
+    fn converter(&self, spec: RecordSpec) -> Result<Box<dyn FrameConverter>, String> {
+        #[cfg(windows)]
+        if let Some(device) = &self.device {
+            return openrecord_compositor::D3d11Compositor::new(
+                Arc::clone(device),
+                canvas_of(spec),
+            )
+            .map(|compositor| Box::new(compositor) as _)
+            .map_err(|error| error.to_string());
+        }
+        CpuConverter::new(canvas_of(spec))
+            .map(|converter| Box::new(converter) as _)
+            .map_err(|error| error.to_string())
+    }
+
+    #[cfg_attr(not(windows), allow(clippy::unused_self))] // it holds nothing there
+    fn encoding(&self) -> Box<dyn EncodingPort> {
+        #[cfg(windows)]
+        if let Some(device) = &self.device {
+            return Box::new(openrecord_nvenc::NvencBackend::new(Arc::clone(device)));
+        }
+        Box::new(Rav1eBackend)
+    }
+}
+
 /// One running recording, its canvas's frame times and its encoder's.
 struct Recorded {
     spec: RecordSpec,
@@ -203,6 +320,7 @@ struct Recorded {
 
 fn start_recording(
     spec: RecordSpec,
+    machine: &Machine,
     capture: &dyn VideoCapturePort,
     descriptor: VideoCaptureSourceDescriptor,
     folder: &Path,
@@ -213,13 +331,11 @@ fn start_recording(
         .map_err(|error| format!("cannot create the recording: {error}"))?;
     let times = Arc::new(Mutex::new(FrameTimes::new(window.0, window.1)));
     let converter = TimedConverter {
-        inner: CpuConverter::new(canvas_of(spec)).map_err(|error| error.to_string())?,
+        inner: machine.converter(spec)?,
         times: Arc::clone(&times),
     };
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
-    let encoding = TimedEncoding {
-        times: Arc::new(Mutex::new(EncoderTimes::new(window.0, window.1))),
-    };
+    let encoding = TimedEncoding::new(machine.encoding(), window);
     let recording = block_on(Recording::start(
         plan(spec, descriptor, Some(DEFAULT_REPEAT_AFTER)),
         clock,
@@ -278,6 +394,7 @@ impl RecordRun {
         let source = SyntheticCapture::new(source_of(spec, clock, None));
         let recorded = start_recording(
             spec,
+            &Machine::for_encoder(spec.encoder)?,
             &source,
             source.descriptor(),
             &folder.0,
@@ -315,16 +432,25 @@ pub struct DualCanvasRun {
 }
 
 impl DualCanvasRun {
-    pub fn start(window: (Instant, Instant)) -> Result<Self, String> {
+    pub fn start(encoder: Encoder, window: (Instant, Instant)) -> Result<Self, String> {
+        let (pc_canvas, mobile_canvas) = match encoder {
+            Encoder::Rav1e => (PC_1080P60, MOBILE_1080X1920P60),
+            Encoder::NvencH264 => (
+                PC_1080P60.on_nvenc(12_000),
+                MOBILE_1080X1920P60.on_nvenc(12_000),
+            ),
+        };
+        let machine = Machine::for_encoder(encoder)?;
         let folder = TempFolder::new()?;
         let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
-        let synthetic = SyntheticCapture::new(source_of(MOBILE_1080X1920P60, clock, None));
+        let synthetic = SyntheticCapture::new(source_of(mobile_canvas, clock, None));
         let descriptor = synthetic.descriptor();
         let capture = synthetic.counters();
         let fastest = PC_1080P60.rate;
         let port = CanvasCapturePort::new(Arc::new(synthetic), Arc::new(move || Some(fastest)));
         let pc = start_recording(
-            PC_1080P60,
+            pc_canvas,
+            &machine,
             &port,
             descriptor.clone(),
             &folder.0,
@@ -332,7 +458,8 @@ impl DualCanvasRun {
             window,
         )?;
         let mobile = start_recording(
-            MOBILE_1080X1920P60,
+            mobile_canvas,
+            &machine,
             &port,
             descriptor,
             &folder.0,

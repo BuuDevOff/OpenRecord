@@ -10,7 +10,9 @@
 //!   list                       the scenarios, and the GPU runs left to the owner
 //!   run [options]              run scenarios and write the results
 //!       --scenarios a,b        names from `list` (default: every scenario this
-//!                              OS runs)
+//!                              OS runs without the hardware GPU)
+//!       --hardware             also the scenarios on the hardware GPU and NVENC;
+//!                              only on a machine whose GPU is idle
 //!       --trials N             trials per scenario, each in a new process (default 5)
 //!       --seconds N            measured seconds per trial (default 30)
 //!       --warmup N             seconds before the measurement (default 5)
@@ -23,6 +25,20 @@
 //!   quality REFERENCE.y4m DISTORTED.y4m
 //!                              PSNR and SSIM of decoded frames against their
 //!                              reference, as JSON
+//!   quality-matrix --reference CLIP.y4m --kbps 2500,6000 --out DIR
+//!                  [--encoders rav1e,x264,nvenc-h264,nvenc-hevc] [--frame N]
+//!                              encode the clip at each bitrate with each encoder,
+//!                              decode it with the installed ffmpeg, and write
+//!                              PSNR, SSIM, VMAF (when that ffmpeg has it), the
+//!                              bitrate reached and pictures to look at
+//!   watch --pid N --application NAME --scenario S-02 --run N --out DIR
+//!         [--seconds 300] [--warmup 30] [--interval-ms N]
+//!                              sample another process (the app, OBS) from outside
+//!   attach-log RUN.json LOG    add what the app's or OBS's log counted to a run
+//!   report DIR                 the runs of `watch` side by side, as Markdown
+//!   check DIR [--budgets FILE] [--baseline DIR]
+//!                              check the results of `run` against the budgets of
+//!                              docs/benchmarks/budgets.json
 //! ```
 //!
 //! The Live scenarios run in the streaming harness, an example of
@@ -40,12 +56,15 @@ mod audio;
 mod environment;
 mod preview;
 mod quality;
+mod quality_matrix;
 mod record;
+mod results;
 mod sampler;
 mod scenarios;
 mod summary;
 mod synthetic;
 mod timed_encoding;
+mod watch;
 
 /// The statistics, under the name the shared timed encoder uses.
 use openrecord_tests::bench as stats;
@@ -88,7 +107,22 @@ fn main() -> ExitCode {
             [reference, distorted] => quality::compare_files(reference, distorted),
             _ => Err("quality takes REFERENCE.y4m DISTORTED.y4m".into()),
         },
-        _ => Err("usage: bench list | run [options] | quality-source --out DIR | quality A B (see the source header)".into()),
+        Some("quality-matrix") => quality_matrix::run(&args[1..]),
+        Some("watch") => watch::watch(&args[1..]),
+        Some("attach-log") => match &args[1..] {
+            [run, log] => watch::attach_log(run.as_ref(), log.as_ref()),
+            _ => Err("attach-log takes RUN.json LOG".into()),
+        },
+        Some("report") => match &args[1..] {
+            [folder] => watch::report(folder.as_ref()),
+            _ => Err("report takes the folder of the runs".into()),
+        },
+        Some("check") => watch::check(&args[1..]),
+        _ => Err(
+            "usage: bench list | run | quality-source | quality | quality-matrix | watch | \
+             attach-log | report | check (see the source header)"
+                .into(),
+        ),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -147,7 +181,12 @@ fn parse_protocol<'a>(
 fn run(args: &[String]) -> Result<(), String> {
     let mut names: Option<Vec<String>> = None;
     let mut out: Option<PathBuf> = None;
+    let mut hardware = false;
     let protocol = parse_protocol(args, |flag, rest| match flag {
+        "--hardware" => {
+            hardware = true;
+            Ok(true)
+        }
         "--scenarios" => {
             names = Some(
                 value(rest, flag)?
@@ -172,11 +211,20 @@ fn run(args: &[String]) -> Result<(), String> {
             .collect::<Result<Vec<_>, _>>()?,
         None => scenarios::SCENARIOS
             .iter()
-            .filter(|scenario| scenario.runs_here())
+            .filter(|scenario| scenario.runs_here() && (hardware || !scenario.needs_hardware()))
             .collect(),
     };
     if let Some(scenario) = selected.iter().find(|scenario| !scenario.runs_here()) {
         return Err(format!("{} does not run on this OS", scenario.name));
+    }
+    if let Some(scenario) = selected
+        .iter()
+        .find(|scenario| scenario.needs_hardware() && !hardware)
+    {
+        return Err(format!(
+            "{} uses the hardware GPU: add --hardware, on a machine whose GPU is idle",
+            scenario.name
+        ));
     }
     if selected
         .iter()

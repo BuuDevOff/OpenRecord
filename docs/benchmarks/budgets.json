@@ -1,0 +1,89 @@
+{
+  "about": "The numerical budgets of docs/benchmarks.md, checked by `bench check` (ADR-0326). Those with at_most or at_least follow from the frame rate or from what a correct run is; those with times_baseline are fractions of the owner's first run on an idle machine, passed with --baseline, and compare nothing until it exists.",
+  "budgets": [
+    {
+      "goal": "stable 1080p60",
+      "scenarios": ["record-nvenc-1080p60", "record-nvenc-1440p60", "record-nvenc-2160p60", "record-nvenc-mobile"],
+      "figure": "media.encode_feed.per_second",
+      "at_least": 59.9,
+      "why": "one frame in 600 missed at most"
+    },
+    {
+      "goal": "stable 1080p60",
+      "scenarios": ["dual-canvas-nvenc"],
+      "figure": "media.pc.encode_feed.per_second",
+      "at_least": 59.9,
+      "why": "the second canvas costs the first no frame"
+    },
+    {
+      "goal": "stable 1080p60",
+      "scenarios": ["dual-canvas-nvenc"],
+      "figure": "media.mobile.encode_feed.per_second",
+      "at_least": 59.9,
+      "why": "the second canvas keeps its own rate"
+    },
+    {
+      "goal": "stable 1080p60",
+      "scenarios": ["record-nvenc-*"],
+      "figure": "media.encode_latency_exact.took_ms.p95",
+      "at_most": 16.7,
+      "why": "a frame leaves the encoder before the next one is due"
+    },
+    {
+      "goal": "stable 1080p60",
+      "scenarios": ["record-nvenc-*"],
+      "figure": "media.canvas_convert.took_ms.p99",
+      "at_most": 8.3,
+      "why": "half of a frame's time at 60 a second for the canvas"
+    },
+    {
+      "goal": "stable 1080p60",
+      "scenarios": ["preview-cpu", "preview-warp", "preview-d3d11"],
+      "figure": "media.renders_per_second",
+      "at_least": 29.5,
+      "why": "the preview asks for 30 a second"
+    },
+    {
+      "goal": "stable 1080p60",
+      "scenarios": ["preview-d3d11"],
+      "figure": "media.render_ms.p95",
+      "at_most": 8.3,
+      "why": "a quarter of the preview's frame time"
+    },
+    {
+      "goal": "no unbounded memory growth",
+      "scenarios": ["idle", "preview-*", "record-nvenc-*", "dual-canvas-nvenc", "audio-engine-8-tracks"],
+      "figure": "growth",
+      "at_most": 16,
+      "why": "MiB of working set gained after the warm-up; bounded queues and pools are full by then. The rav1e scenarios are left out: its own look-ahead fills over the window"
+    },
+    {
+      "goal": "no audio underrun",
+      "scenarios": ["audio-engine-8-tracks"],
+      "figure": "media.source_underrun_blocks",
+      "at_most": 0,
+      "why": "every block is there in time on an idle machine"
+    },
+    {
+      "goal": "no audio underrun",
+      "scenarios": ["audio-engine-8-tracks"],
+      "figure": "media.tap_overflow_blocks",
+      "at_most": 0,
+      "why": "no recorded track loses a block"
+    },
+    {
+      "goal": "no regression",
+      "scenarios": ["*"],
+      "figure": "resource.process_cpu_percent_of_one_core",
+      "times_baseline": 1.2,
+      "why": "a fifth more CPU than the baseline is looked into"
+    },
+    {
+      "goal": "no regression",
+      "scenarios": ["*"],
+      "figure": "resource.private_mib",
+      "times_baseline": 1.2,
+      "why": "a fifth more memory than the baseline is looked into"
+    }
+  ]
+}

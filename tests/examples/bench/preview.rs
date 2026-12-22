@@ -1,6 +1,7 @@
 //! The program preview scenarios: the preview service drawing a synthetic
-//! display on the CPU renderer or on the Direct3D 11 renderer over WARP
-//! (Windows' software rasterizer, never the hardware GPU).
+//! display on the CPU renderer, on the Direct3D 11 renderer over WARP
+//! (Windows' software rasterizer), or, only when asked for, on that
+//! renderer over the hardware GPU (ADR-0326).
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -31,6 +32,9 @@ pub enum Renderer {
     Cpu,
     /// The Direct3D 11 renderer on a WARP device.
     Warp,
+    /// The Direct3D 11 renderer on the default hardware adapter, as the
+    /// app's preview draws. Only on an idle GPU, when asked for.
+    Hardware,
 }
 
 /// Preview size of the preview scenarios.
@@ -56,22 +60,26 @@ pub struct PreviewRun {
 }
 
 #[cfg(windows)]
-fn warp_renderer() -> Result<(Arc<dyn PreviewRenderer>, String), String> {
+fn d3d11_renderer(hardware: bool) -> Result<(Arc<dyn PreviewRenderer>, String), String> {
     use openrecord_compositor::D3d11PreviewRenderer;
     use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
-    let device = D3d11Device::create(AdapterPreference::Warp)
-        .map_err(|error| format!("no WARP device: {error}"))?;
-    // The adapter's own name ("Microsoft Basic Render Driver"), which
-    // names no user or machine.
+    let device = D3d11Device::create(if hardware {
+        AdapterPreference::Default
+    } else {
+        AdapterPreference::Warp
+    })
+    .map_err(|error| format!("no Direct3D 11 device: {error}"))?;
+    // The adapter's own name ("Microsoft Basic Render Driver" for WARP),
+    // which names no user or machine.
     let adapter = device.adapter().description.clone();
     let renderer = D3d11PreviewRenderer::new(device)
-        .map_err(|error| format!("the WARP renderer did not start: {error}"))?;
+        .map_err(|error| format!("the Direct3D 11 renderer did not start: {error}"))?;
     Ok((Arc::new(renderer), adapter))
 }
 
 #[cfg(not(windows))]
-fn warp_renderer() -> Result<(Arc<dyn PreviewRenderer>, String), String> {
-    Err("the WARP scenario needs Windows".into())
+fn d3d11_renderer(_hardware: bool) -> Result<(Arc<dyn PreviewRenderer>, String), String> {
+    Err("the Direct3D 11 scenarios need Windows".into())
 }
 
 impl PreviewRun {
@@ -93,8 +101,8 @@ impl PreviewRun {
         });
         let (inner, adapter): (Arc<dyn PreviewRenderer>, Option<String>) = match renderer {
             Renderer::Cpu => (Arc::new(CpuPreviewRenderer::new()), None),
-            Renderer::Warp => {
-                let (inner, adapter) = warp_renderer()?;
+            Renderer::Warp | Renderer::Hardware => {
+                let (inner, adapter) = d3d11_renderer(renderer == Renderer::Hardware)?;
                 (inner, Some(adapter))
             }
         };
@@ -156,6 +164,7 @@ impl Running for PreviewRun {
             "renderer": match self.renderer {
                 Renderer::Cpu => "cpu",
                 Renderer::Warp => "d3d11-warp",
+                Renderer::Hardware => "d3d11",
             },
             "adapter": self.adapter,
             "preview_size": [PREVIEW.0, PREVIEW.1],
