@@ -388,7 +388,7 @@ mod tests {
         let live = LiveStatus::Unavailable {
             reason: reason.into(),
         };
-        let page = output_page(&recorder, &live, encoder(true), Language::English);
+        let page = output_page(&recorder, &live, Some(encoder(true)), Language::English);
         sentences(&page);
         assert_eq!(page.now.iter().filter(|line| *line == reason).count(), 1);
         assert!(!page.now.iter().any(|line| line.contains("share one")));
