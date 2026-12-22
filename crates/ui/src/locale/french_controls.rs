@@ -130,6 +130,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PanelCameraNotStopped,
         "Impossible d’arrêter la caméra virtuelle\u{a0}: {error}",
     ),
+    (
+        Key::PanelCameraNoPicture,
+        "La caméra virtuelle n’affiche pas d’image\u{a0}: {error}",
+    ),
     (Key::PanelRetryAll, "Réessayer les chaînes en échec"),
     (Key::PanelReplay, "Replay"),
     (Key::PanelScreenshot, "Capture d’écran"),

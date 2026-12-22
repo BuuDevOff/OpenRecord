@@ -71,6 +71,10 @@ size and rate the watching application asked for (1920 x 1080, 1280 x
    `FeedStatus::Failed` with a sentence for the user and opened again
    after 2 s. `FeedStatus` is `Stopped`, `Idle`, `Feeding { format }` or
    `Failed { reason }`; frames handed and frames refused are counted.
+   The reason is `VirtualCameraPort::problem`, which the Production tab
+   reads with its other figures and says in the transport bar's status
+   line: the camera still runs then, and its watcher sees the
+   placeholder. It is said until a frame of another canvas is handed on.
    The feed never waits for the camera: `push_frame` only offers the
    frame to the writer's one-slot mailbox.
 3. **The camera starts and stops its feed.** `FedVirtualCamera` wraps the

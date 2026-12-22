@@ -80,6 +80,13 @@ impl VirtualCameraService {
         self.camera.status()
     }
 
+    /// Why an application watching the camera gets no program picture
+    /// now, if it gets none. Unlike the other calls it never blocks: a view
+    /// may read it each second.
+    pub fn problem(&self) -> Option<String> {
+        self.camera.problem()
+    }
+
     /// Whether the component can be installed from the app.
     pub fn availability(&self) -> SetupAvailability {
         self.setup.availability()

@@ -162,7 +162,7 @@ pub(super) fn render(
         .controls(capture::wired(cx.try_global::<UiServices>()));
     let keys = hint_keys(cx);
     let camera_error: Option<SharedString> =
-        view.camera.error.as_ref().map(|error| error.said().into());
+        view.camera.trouble().map(|trouble| trouble.said().into());
     let line = StatusLine {
         hovered: view.hint,
         camera_error: camera_error.as_ref(),

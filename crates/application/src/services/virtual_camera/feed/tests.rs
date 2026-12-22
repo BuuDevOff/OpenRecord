@@ -8,7 +8,7 @@ use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp};
 
 use super::*;
 use crate::ports::capture::{
-    CaptureError, CaptureSourceId, PermissionKind, PermissionState, VideoCaptureMetricsSnapshot,
+    CaptureSourceId, PermissionKind, PermissionState, VideoCaptureMetricsSnapshot,
     VideoCaptureOpenResult, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 
@@ -98,7 +98,8 @@ struct Opened {
 #[derive(Default)]
 struct Canvases {
     opened: Mutex<Vec<Opened>>,
-    /// Opens still to refuse.
+    /// Opens still to refuse, as the app's canvas does: it is made at
+    /// once and says when it is opened that it cannot compose.
     refuse: Mutex<u32>,
 }
 
@@ -209,6 +210,14 @@ impl VideoCapturePort for FakeCanvas {
         source: &VideoCaptureSourceDescriptor,
         config: VideoCaptureConfig,
     ) -> Result<VideoCaptureOpenResult, CaptureError> {
+        let mut refuse = lock(&self.canvases.refuse);
+        if *refuse > 0 {
+            *refuse -= 1;
+            return Err(CaptureError::InitializationFailed(
+                "No picture here.".to_owned(),
+            ));
+        }
+        drop(refuse);
         let (frames_tx, frames) = bounded(config.frame_queue_capacity);
         let (_events_tx, events) = bounded(1);
         let stopped = Arc::new(AtomicBool::new(false));
@@ -240,11 +249,6 @@ fn rig() -> Rig {
     let canvases = Arc::new(Canvases::default());
     let made = Arc::clone(&canvases);
     let canvas: CameraCanvas = Arc::new(move |format| {
-        let mut refuse = lock(&made.refuse);
-        if *refuse > 0 {
-            *refuse -= 1;
-            return Err("No picture here.".to_owned());
-        }
         Ok(Arc::new(FakeCanvas {
             format,
             canvases: Arc::clone(&made),
@@ -349,9 +353,17 @@ fn a_canvas_that_does_not_open_is_reported_then_tried_again() {
             reason: "No picture here.".into()
         }
     );
+    // The camera still runs: its problem is what tells the user.
+    assert_eq!(rig.fed.status(), VirtualCameraStatus::Running);
+    assert_eq!(rig.fed.problem().as_deref(), Some("No picture here."));
     // Tried again after the retry delay: then it opens.
     wait_until("the canvas", || rig.canvases.count() == 1);
-    assert_eq!(rig.fed.feed().status(), FeedStatus::Feeding { format: HD });
+    wait_until("the feed", || {
+        rig.fed.feed().status() == FeedStatus::Feeding { format: HD }
+    });
+    // Its picture is what ends the problem.
+    rig.canvases.send(0, 1);
+    wait_until("a picture", || rig.fed.problem().is_none());
     rig.fed.stop().unwrap();
 }
 
@@ -474,6 +486,9 @@ fn a_canvas_that_goes_silent_is_said_failed_and_made_again() {
             }
     });
     assert!(canvases.stopped(0));
+    // It is silent too: what is said does not come and go with each try.
     wait_until("another canvas", || canvases.count() >= 2);
+    assert_eq!(fed.problem().as_deref(), Some(CANVAS_ENDED));
     fed.stop().unwrap();
+    assert_eq!(fed.problem(), None);
 }

@@ -1891,6 +1891,7 @@ keys! {
     PanelReplayBody = "production.panels.replay_body",
     PanelCameraNotStarted = "production.panels.camera_not_started",
     PanelCameraNotStopped = "production.panels.camera_not_stopped",
+    PanelCameraNoPicture = "production.panels.camera_no_picture",
     PanelRetryAll = "production.panels.retry_all",
     PanelReplay = "production.panels.replay",
     PanelScreenshot = "production.panels.screenshot",

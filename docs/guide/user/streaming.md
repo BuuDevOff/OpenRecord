@@ -128,7 +128,9 @@ program as a webcam (Windows 11).
 - While another application watches the camera, it is fed with the
   studio Program, or the active scene outside studio mode, with the same
   kinds of source as Record and Go Live
-  ([Scenes and sources](scenes-and-sources.md#adding-a-source)).
+  ([Scenes and sources](scenes-and-sources.md#adding-a-source)). If the
+  program cannot be drawn for it, the transport bar's status line says
+  why, and Open Record tries again every two seconds.
 
 The install has run on the owner's machine; the camera has not yet been
 seen in another application.

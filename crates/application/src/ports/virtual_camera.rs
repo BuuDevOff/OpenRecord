@@ -10,7 +10,9 @@
 
 use std::fmt;
 
-use openrecord_media_core::{FrameRate, VideoFrame};
+use openrecord_media_core::FrameRate;
+/// The frames a camera is given, for those who implement the port.
+pub use openrecord_media_core::VideoFrame;
 use thiserror::Error;
 
 use crate::errors::ApplicationError;
@@ -152,6 +154,14 @@ pub trait VirtualCameraPort: Send + Sync {
     /// [`CameraFeedFormat::DEFAULT`] while the camera runs.
     fn feed_format(&self) -> Option<CameraFeedFormat> {
         (self.status() == VirtualCameraStatus::Running).then_some(CameraFeedFormat::DEFAULT)
+    }
+
+    /// Why an application watching the running camera gets no program
+    /// picture now, in one sentence for the user; `None` while it does, or
+    /// while nobody watches. Cheap and never waits. `None` by default: a
+    /// camera alone does not compose the program.
+    fn problem(&self) -> Option<String> {
+        None
     }
 }
 

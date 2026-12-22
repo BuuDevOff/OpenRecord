@@ -36,7 +36,7 @@ use tracing::{info, warn};
 
 use crate::errors::ApplicationError;
 use crate::ports::capture::{
-    CapturedVideoFrame, VideoCaptureConfig, VideoCapturePort, VideoCaptureSession,
+    CaptureError, CapturedVideoFrame, VideoCaptureConfig, VideoCapturePort, VideoCaptureSession,
 };
 use crate::ports::virtual_camera::{
     CameraFeedFormat, CameraName, VirtualCameraPort, VirtualCameraStatus,
@@ -50,6 +50,10 @@ pub type CameraCanvas =
 
 /// Said when the canvas stopped sending frames on its own.
 pub const CANVAS_ENDED: &str = "The program stopped sending pictures to the camera.";
+
+/// Said when the canvas could not be read, for a reason that is only
+/// logged.
+const NO_PICTURE: &str = "The program has no picture for the camera.";
 
 /// What the feed does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +110,9 @@ const QUEUE: usize = 2;
 #[derive(Debug)]
 struct Shared {
     status: Mutex<FeedStatus>,
+    /// Why the last canvas failed, until a frame of another reaches the
+    /// camera or nobody watches it.
+    problem: Mutex<Option<String>>,
     sent: AtomicU64,
     refused: AtomicU64,
 }
@@ -116,7 +123,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Shared {
     fn set(&self, status: FeedStatus) {
+        if matches!(status, FeedStatus::Stopped | FeedStatus::Idle) {
+            *lock(&self.problem) = None;
+        }
         *lock(&self.status) = status;
+    }
+
+    fn fail(&self, reason: String) {
+        *lock(&self.problem) = Some(reason.clone());
+        self.set(FeedStatus::Failed { reason });
     }
 }
 
@@ -150,6 +165,7 @@ impl CameraFeed {
             silence: DEFAULT_SILENCE,
             shared: Arc::new(Shared {
                 status: Mutex::new(FeedStatus::Stopped),
+                problem: Mutex::new(None),
                 sent: AtomicU64::new(0),
                 refused: AtomicU64::new(0),
             }),
@@ -192,6 +208,7 @@ impl CameraFeed {
             open: None,
             retry: None,
             warned_push: false,
+            failed: false,
         };
         self.shared.set(FeedStatus::Idle);
         let thread = std::thread::Builder::new()
@@ -228,6 +245,14 @@ impl CameraFeed {
     #[must_use]
     pub fn status(&self) -> FeedStatus {
         lock(&self.shared.status).clone()
+    }
+
+    /// Why the watched camera gets no frame, for the user: what the last
+    /// canvas failed for. It stays while another one is tried, until that
+    /// one's first frame, so that it does not come and go with each try.
+    #[must_use]
+    pub fn problem(&self) -> Option<String> {
+        lock(&self.shared.problem).clone()
     }
 
     /// Program frames handed to the camera since the feed was made.
@@ -288,6 +313,8 @@ struct Runner {
     retry: Option<(CameraFeedFormat, Instant)>,
     /// Whether a refused frame was logged since the canvas opened.
     warned_push: bool,
+    /// Whether a canvas failed since the last frame handed over.
+    failed: bool,
 }
 
 impl Runner {
@@ -348,7 +375,8 @@ impl Runner {
 
     fn fail(&mut self, format: CameraFeedFormat, reason: String) {
         self.retry = Some((format, Instant::now() + self.timing.retry));
-        self.shared.set(FeedStatus::Failed { reason });
+        self.failed = true;
+        self.shared.fail(reason);
     }
 
     fn open_canvas(&self, format: CameraFeedFormat) -> Result<Open, String> {
@@ -357,18 +385,22 @@ impl Runner {
         }
         let port = (self.canvas)(format)?;
         let source = block_on(port.enumerate())
-            .map_err(|error| error.to_string())?
+            .map_err(|error| no_picture(&error))?
             .into_iter()
             .next()
-            .ok_or_else(|| "The program has no picture for the camera.".to_owned())?;
+            .ok_or_else(|| NO_PICTURE.to_owned())?;
         let config = VideoCaptureConfig {
             frame_rate: format.frame_rate,
             capture_cursor: false,
             frame_queue_capacity: QUEUE,
             ..VideoCaptureConfig::default()
         };
-        let mut opened = block_on(port.open(&source, config)).map_err(|error| error.to_string())?;
-        opened.session.start().map_err(|error| error.to_string())?;
+        let mut opened = block_on(port.open(&source, config)).map_err(|error| match error {
+            // What the canvas says of itself, which is for the user.
+            CaptureError::InitializationFailed(reason) => reason,
+            error => no_picture(&error),
+        })?;
+        opened.session.start().map_err(|error| no_picture(&error))?;
         Ok(Open {
             format,
             _port: port,
@@ -431,6 +463,10 @@ impl Runner {
         match self.camera.push_frame(frame) {
             Ok(()) => {
                 self.shared.sent.fetch_add(1, Ordering::Relaxed);
+                if self.failed {
+                    self.failed = false;
+                    *lock(&self.shared.problem) = None;
+                }
             }
             Err(error) => {
                 self.shared.refused.fetch_add(1, Ordering::Relaxed);
@@ -441,6 +477,12 @@ impl Runner {
             }
         }
     }
+}
+
+/// What the user is told of `error`, whose own words are only logged.
+fn no_picture(error: &dyn fmt::Display) -> String {
+    warn!(%error, "the camera's canvas could not be read");
+    NO_PICTURE.to_owned()
 }
 
 /// Longest the feed waits for a frame before it looks for a stop.
@@ -509,6 +551,10 @@ impl VirtualCameraPort for FedVirtualCamera {
 
     fn feed_format(&self) -> Option<CameraFeedFormat> {
         self.camera.feed_format()
+    }
+
+    fn problem(&self) -> Option<String> {
+        self.feed.problem()
     }
 }
 

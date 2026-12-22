@@ -97,6 +97,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PanelCameraNotStopped,
         "Could not stop the virtual camera: {error}",
     ),
+    (
+        Key::PanelCameraNoPicture,
+        "The virtual camera shows no picture: {error}",
+    ),
     (Key::PanelRetryAll, "Retry the channels that failed"),
     (Key::PanelReplay, "Replay"),
     (Key::PanelScreenshot, "Screenshot"),

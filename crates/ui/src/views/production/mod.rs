@@ -130,6 +130,9 @@ struct CameraState {
     pending: Option<CameraAction>,
     /// The last failure, shown until the next camera action.
     error: Option<Sentence>,
+    /// Why the application watching the camera gets no picture, as last
+    /// read (ADR-0180).
+    problem: Option<String>,
     /// Bumped when a start or stop is issued and when it completes. A
     /// status refresh remembers this count, so a status read before or
     /// during a start or stop never replaces the one it returned.
@@ -166,6 +169,22 @@ impl CameraState {
         }
         self.status = Some(status);
         true
+    }
+
+    /// Take the `problem` just read. Returns whether what is shown changed.
+    fn apply_problem(&mut self, problem: Option<String>) -> bool {
+        let before = self.trouble();
+        self.problem = problem;
+        self.trouble() != before
+    }
+
+    /// What the status line says is wrong: the last failed action, else why
+    /// the running camera shows no picture.
+    fn trouble(&self) -> Option<Sentence> {
+        self.error.clone().or_else(|| {
+            let problem = self.problem.clone().filter(|_| self.pending.is_none())?;
+            Some(Sentence::new(Key::PanelCameraNoPicture).with_reason("error", problem))
+        })
     }
 }
 
@@ -580,8 +599,8 @@ impl ProductionView {
 
     /// The sampling loop: each tick samples the resources and reads the
     /// recorder's status (the time recorded, ADR-0027), the stream's
-    /// (ADR-0072) and each destination's (TASK.md 9.5a) on the background
-    /// executor.
+    /// (ADR-0072), each destination's (TASK.md 9.5a) and why the virtual
+    /// camera shows no picture (ADR-0180) on the background executor.
     fn spawn_sampler(window: &Window, cx: &mut Context<'_, Self>) -> Task<()> {
         let services = cx.global::<UiServices>();
         let monitor = Arc::clone(&services.resources);
@@ -589,6 +608,7 @@ impl ProductionView {
         let recorder = Arc::clone(&services.recorder);
         let live = Arc::clone(&services.live);
         let stream = Arc::clone(&services.stream_status);
+        let camera = services.camera();
         cx.spawn_in(window, async move |this, cx| {
             // The first sample after a (re)start only primes the monitor.
             let mut priming = true;
@@ -613,7 +633,8 @@ impl ProductionView {
                 let recorder = Arc::clone(&recorder);
                 let live = Arc::clone(&live);
                 let stream = Arc::clone(&stream);
-                let (snapshot, record, status, statuses, health) = cx
+                let camera = camera.clone();
+                let (snapshot, record, status, statuses, health, no_picture) = cx
                     .background_executor()
                     .spawn(async move {
                         (
@@ -622,6 +643,7 @@ impl ProductionView {
                             live.status(),
                             stream.statuses(),
                             live.health(),
+                            camera.problem(),
                         )
                     })
                     .await;
@@ -638,7 +660,8 @@ impl ProductionView {
                     let destinations = current && view.show_destinations(statuses);
                     let on_air = view.live.count_on_air(cx.background_executor().now());
                     let indicators = view.apply_outputs(&snapshot, priming);
-                    if record || stream || destinations || on_air || indicators {
+                    let camera = view.camera.apply_problem(no_picture);
+                    if record || stream || destinations || on_air || indicators || camera {
                         view.request_redraw(cx);
                     }
                 });

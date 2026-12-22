@@ -19,9 +19,11 @@ use openrecord_application::ports::streaming::{
     DestinationStatus, LinkStatus, OutputCounters, StreamFailure, StreamStatusPort,
 };
 use openrecord_application::ports::virtual_camera::{
-    SetupAvailability, SetupError, VirtualCameraSetup, VirtualCameraStatus,
+    CameraName, SetupAvailability, SetupError, VideoFrame, VirtualCameraPort, VirtualCameraSetup,
+    VirtualCameraStatus,
 };
 use openrecord_application::services::destinations::DestinationDraft;
+use openrecord_application::ApplicationError;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::Protocol;
@@ -29,6 +31,7 @@ use openrecord_domain::stream::Protocol;
 use super::controls::RecordAction;
 use super::sampling::SAMPLE_PERIOD;
 use super::ProductionView;
+use crate::locale::Language;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 
@@ -511,6 +514,80 @@ fn enter_on_the_camera_control_opens_the_setup_dialog_and_escape_gives_the_keys_
     cx.simulate_keystrokes(RECORD);
     frames(&mut cx, 2);
     assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
+}
+
+/// A running camera whose watcher gets no picture for the reason a test
+/// sets.
+#[derive(Default)]
+struct DarkCamera {
+    problem: Mutex<Option<String>>,
+}
+
+impl VirtualCameraPort for DarkCamera {
+    fn status(&self) -> VirtualCameraStatus {
+        VirtualCameraStatus::Running
+    }
+
+    fn start(&self, _name: &CameraName) -> Result<(), ApplicationError> {
+        Ok(())
+    }
+
+    fn stop(&self) -> Result<(), ApplicationError> {
+        Ok(())
+    }
+
+    fn push_frame(&self, _frame: &VideoFrame) -> Result<(), ApplicationError> {
+        Ok(())
+    }
+
+    fn problem(&self) -> Option<String> {
+        self.problem.lock().expect("the problem lock").clone()
+    }
+}
+
+#[test]
+fn a_running_camera_that_shows_no_picture_says_why_until_it_does() {
+    let camera = Arc::new(DarkCamera::default());
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices {
+        recorder: FakeRecorder::with(FakeRecorder::ready()),
+        virtual_camera: Arc::clone(&camera) as Arc<dyn VirtualCameraPort>,
+        ..UiServices::in_memory()
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| ProductionView::new(cx));
+    let view = window
+        .root(&mut app)
+        .expect("the window's root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    frames(&mut cx, 30);
+    let said = |cx: &mut VisualTestContext, language| {
+        view.read_with(cx, |view, _| {
+            let trouble = view.camera.trouble()?;
+            Some(trouble.said_in(language))
+        })
+    };
+    assert_eq!(said(&mut cx, Language::English), None);
+
+    // It broke while the view was open: no press asks for the status.
+    *camera.problem.lock().unwrap() = Some("The canvas could not be made.".into());
+    cx.executor().advance_clock(SAMPLE_PERIOD);
+    frames(&mut cx, 1);
+    assert_eq!(
+        said(&mut cx, Language::English).as_deref(),
+        Some("The virtual camera shows no picture: The canvas could not be made.")
+    );
+    let french = said(&mut cx, Language::French).expect("said in French too");
+    assert!(french.starts_with("La caméra virtuelle"), "{french}");
+    assert!(!french.contains("canvas could"), "{french}");
+
+    *camera.problem.lock().unwrap() = None;
+    cx.executor().advance_clock(SAMPLE_PERIOD);
+    frames(&mut cx, 1);
+    assert_eq!(said(&mut cx, Language::English), None);
 }
 
 /// A Go Live control that answers at once and streams nothing. A retry
