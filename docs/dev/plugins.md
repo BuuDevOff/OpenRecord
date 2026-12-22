@@ -1,0 +1,177 @@
+# Plugins: the host, the protocol and the SDK
+
+Part of the [developer guide](README.md). How the plugin code is laid
+out and how the app runs plugins. Writing, packaging and signing a
+plugin, with templates, is in the
+[plugin SDK guide](../guide/plugin-sdk.md); the full design is in
+[`docs/architecture/plugins.md`](../architecture/plugins.md). The ADRs,
+all proposed:
+[ADR-0064](../adr/0064-plugin-abi-manifest-capabilities-and-isolation.md)
+(capabilities, lifecycle, isolation),
+[ADR-0086](../adr/0086-plugin-manifest-file-and-capability-gate.md)
+(manifest file and capability gate),
+[ADR-0215](../adr/0215-plugin-host-interface-over-stdio.md) (the host
+interface over standard input and output),
+[ADR-0233](../adr/0233-plugin-packages-trust-and-registry.md) (packages,
+trust and the registry),
+[ADR-0256](../adr/0256-plugins-run-in-the-app-after-a-permission-prompt.md)
+(plugins in the app) and
+[ADR-0269](../adr/0269-plugin-processes-in-a-job-object.md) (the job
+object).
+
+## What exists
+
+- A plugin is **a separate program** that speaks protocol 1 over its
+  standard input and output. There is no in-process plugin and no shared
+  library loading.
+- The shipped app **opens the plugin host**, lists installed plugins in
+  Settings > Plugins, turns them on and off after a permission prompt,
+  and starts those the user turned on at the next launch.
+- Plugins can **notify** the user and **store** small values in their
+  data folder. **No frame, audio sample or packet crosses** between a
+  plugin and Open Record yet: the shared memory rings of ADR-0064 are
+  not built, so a source, effect or destination plugin cannot feed the
+  program.
+- **Installing** is done by the host's API (the tests use it); the
+  Plugins page installs nothing, and the Marketplace tab is a
+  placeholder. Only a folder mirror of the registry is built, no network
+  registry.
+
+## Where the code is
+
+| Place | What it holds |
+| --- | --- |
+| `crates/domain/src/plugin*` | The manifest model (`PluginManifest`, `PluginId`, `PluginVersion`, `Capability`, `PluginKind`, `PluginLimits`) and the permission prompt's lines (`ConsentPrompt`) |
+| `crates/application/src/ports/plugin_host.rs` | `PluginHostPort`, what the application asks of a host |
+| `crates/application/src/ports/plugin_process.rs` | `PluginLauncher`, which starts a plugin process under limits |
+| `crates/application/src/services/plugin_catalog*` | `PluginCatalog` and `PluginEvents`, which the Plugins page drives |
+| `crates/plugins` (`openrecord-plugins`) | The host: below |
+| `crates/platform/src/plugin_launcher*` | `SystemPluginLauncher`, the Windows job object |
+| `crates/ui/src/views/settings/plugins*` | The Plugins page and its permission prompt |
+| `apps/desktop/src/plugins.rs` | The wiring ([In the app](#in-the-app)) |
+
+The modules of `openrecord-plugins`:
+
+| Module | Role |
+| --- | --- |
+| `manifest` | Reads and writes `openrecord-plugin.json` |
+| `package` | Reads a package folder and checks every file against the manifest; `write_package` makes one |
+| `signature`, `trust` | Ed25519 signatures of manifests and of the registry index; the user's `plugin-trust.json` |
+| `registry` | The registry index and the folder mirror (`FolderRegistry`) |
+| `compatibility` | Whether a plugin runs on this host: its host API range (`HOST_API_VERSION` is 0.1.0), its entry for this system, its kind |
+| `gate`, `quota` | What the host grants, and the limits it checks on a running plugin |
+| `protocol` | The messages of protocol 1 and their framing |
+| `process`, `supervisor`, `lifecycle` | One plugin process: handshake, heartbeats, gated requests, faults, restarts |
+| `host` | `PackageHost`: review, install, enable, disable, roll back, uninstall, poll; implements `PluginHostPort` |
+| `runtime` | `PluginRuntime`: polls the host on a thread of its own while a plugin runs |
+| `sdk` | `PluginSession`, the plugin side of the protocol for plugins written in Rust |
+
+## Protocol 1
+
+Each message is a frame: a 4-byte little-endian length from 1 to 65,536
+(`MAX_FRAME_BYTES`), then that many bytes of one UTF-8 JSON object whose
+`"type"` names the message. Unknown fields, a field twice, a byte order
+mark or anything after the object is refused, and the plugin is stopped.
+
+| Direction | Message | Fields |
+| --- | --- | --- |
+| host to plugin | `hello` | `protocol` (1), `host_api` (`"0.1.0"`), `plugin_id`, `granted` (capability names) |
+| plugin to host | `welcome` | `protocol`, `plugin_id`, `plugin_version` (the manifest's) |
+| host to plugin | `ping` | `seq` |
+| plugin to host | `pong` | `seq` |
+| plugin to host | `request` | `id`, `call`: `{"op":"notify","text"}` or `{"op":"store","key","value"}` |
+| host to plugin | `reply` | `id`, `outcome`: `"done"` or `{"refused":"not-granted"}`, `"over-quota"`, `"invalid"`, `"failed"` |
+| plugin to host | `log` | `text` |
+| host to plugin | `shutdown` | none |
+| plugin to host | `goodbye` | none, then the plugin exits |
+
+Limits (`quota.rs`, `lifecycle.rs`): the `welcome` within 5 seconds of
+`hello`; a `ping` every second, each `pong` within 2 seconds; at most
+200 messages a second and 60 log lines a minute; texts of 1 to 256
+characters without control characters (`MAX_TEXT_CHARS`); storage keys
+of 1 to 64 bytes (`MAX_KEY_BYTES`); storage within the manifest's quota.
+A plugin that breaks one is stopped. After a fault it is started again
+after 1, 5 and 30 seconds; a fourth fault within 10 minutes turns it
+off.
+
+The plugin process starts with an empty environment in its data folder
+(`<config>/data/plugin-data/<id>/`). Its standard output carries the
+protocol, so it must never print there; its standard error is dropped.
+
+## The SDK and the examples
+
+`openrecord_plugins::sdk::PluginSession` is the plugin side for Rust:
+`connect` waits for `hello` and answers `welcome`, `holds` says whether a
+capability was granted, `request` sends a call and waits for its reply
+while answering heartbeats, `log` sends a log line, and `next_event`
+answers the next heartbeat or returns `Event::Shutdown`. The
+[SDK guide](../guide/plugin-sdk.md#a-plugin-in-rust) has a whole plugin
+and a packaging program.
+
+Five binaries of `crates/plugins/src/bin/` speak the protocol: the
+general test plugin `openrecord-plugin-example` (`example_plugin.rs`,
+whose behaviour the tests choose), and the four examples of the SDK
+guide, a video source, an audio effect, a widget and a destination stub.
+They are built with the workspace and never shipped. Run them through
+the tests, never by hand: a plugin waits for the host's `hello`.
+
+```sh
+cargo test -p openrecord-plugins --test example_plugins   # package, sign, install, run each example
+cargo test -p openrecord-plugins --test plugin_runtime    # the runtime the app uses
+cargo test -p openrecord-plugins --test process_plugin    # the supervisor against a real process
+cargo test -p openrecord-plugins --test process_limits    # limits and the launcher
+cargo test -p openrecord-plugins --test fuzz_plugin_input # malformed frames and manifests
+```
+
+## In the app
+
+`apps/desktop/src/plugins.rs`:
+
+1. **Opening the host** (`with_plugins`): a `PackageHost` on
+   `<config>/data` with the trust store `<config>/plugin-trust.json` (an
+   unreadable store trusts no key), behind a `PluginRuntime`, handed to
+   the Plugins page as a `PluginCatalog`. Opening reads `plugins.json`
+   and creates the host's folders: no process, no network.
+2. **At launch** (`at_launch`): nothing starts unless the user turned a
+   plugin on in an earlier run, and nothing on a safe start
+   (`--safe-mode` or after unfinished starts,
+   [Troubleshooting](troubleshooting.md#safe-mode)); those plugins stay
+   on for the next normal start. The others start on a thread of their
+   own after their files and signature are checked again; one that fails
+   is turned off and the user is told.
+3. **The launcher** (`host_config`): on Windows each plugin process is
+   started by `SystemPluginLauncher`, suspended, put in a job object of
+   its own and resumed. The job holds the manifest's memory limit, a
+   hard cap of 50 % of the machine's processor time, ends the plugin and
+   its children when Open Record ends (a crash included), and lets the
+   process inherit only its two pipes. Elsewhere the standard library
+   starts it, without those limits.
+4. **While running**: a notification from a plugin is shown in the
+   window under the plugin's name; a store is written to
+   `store/<key>` in the plugin's data folder; log lines are dropped
+   (there is no developer mode in the app). A plugin that stops is told
+   as a warning; one turned off after repeated faults is saved as off.
+5. **At exit**, dropping `RunningPlugins` stops every plugin and keeps
+   what the user turned on.
+
+The composition tests in `apps/desktop/src/plugins_tests.rs` check that a
+launch with no plugin turned on starts nothing, that a plugin turned on
+before starts and a failure is told, and that processes go through the
+system's launcher:
+
+```sh
+cargo test -p openrecord-desktop --bin openrecord plugins::tests
+```
+
+What is not verified: the app with a real installed plugin on a user's
+machine, since no window was opened for these tests.
+
+## Security
+
+A plugin runs as a program with the user's rights: the job object limits
+memory and processor time and ties the plugin's life to Open Record's,
+but it is not a sandbox, and the user is told so in the permission
+prompt. Unsigned packages are refused; a publisher key signs only
+identifiers under its prefix; the host checks files and signature again
+at every start. See [Security model](security.md#plugins) and the
+threat model's plugin section.
