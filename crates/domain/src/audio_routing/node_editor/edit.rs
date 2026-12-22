@@ -58,9 +58,10 @@ pub enum EditError {
     /// A name that is empty, too long or has control characters.
     #[error("a name has 1 to {MAX_NAME_CHARS} characters and no control character")]
     InvalidName,
-    /// The node has no colour of its own (inputs and processors).
-    #[error("{0} has no colour of its own")]
-    NoColor(NodeRef),
+    /// The node always has a colour (buses and tracks), so it cannot be
+    /// left without one.
+    #[error("{0} always has a colour")]
+    ColorRequired(NodeRef),
     /// The node has no fader to mute (processors).
     #[error("{0} has no fader to mute")]
     NoStrip(NodeRef),
@@ -271,33 +272,62 @@ pub fn link_tap_command(
     update_connection(document, id, |c| c.tap = tap)
 }
 
-/// Give a bus or a track another colour.
+/// Give a node another colour: any input, bus, track or processor
+/// (ADR-0182).
 pub fn node_color_command(
     document: &RoutingDocument,
     node: NodeRef,
     color: Rgb,
 ) -> Result<RoutingCommand, EditError> {
+    recolor(document, node, Some(color))
+}
+
+/// Leave an input or a processor without a colour of its own, drawn in
+/// the neutral colour of its kind again (ADR-0182). A bus or a track
+/// always keeps one.
+pub fn clear_node_color_command(
+    document: &RoutingDocument,
+    node: NodeRef,
+) -> Result<RoutingCommand, EditError> {
+    recolor(document, node, None)
+}
+
+fn recolor(
+    document: &RoutingDocument,
+    node: NodeRef,
+    color: Option<Rgb>,
+) -> Result<RoutingCommand, EditError> {
+    let missing = EditError::UnknownNode(node);
     match node {
+        NodeRef::Input(id) => {
+            let input = document.input(id).ok_or(missing)?;
+            Ok(RoutingCommand::UpdateInput(Box::new(Input {
+                color,
+                ..input.clone()
+            })))
+        }
+        NodeRef::Processor(id) => {
+            let processor = document.processor(id).ok_or(missing)?;
+            Ok(RoutingCommand::UpdateProcessor(Box::new(Processor {
+                color,
+                ..processor.clone()
+            })))
+        }
         NodeRef::Bus(id) => {
-            let bus = document.bus(id).ok_or(EditError::UnknownNode(node))?;
+            let bus = document.bus(id).ok_or(missing)?;
+            let color = color.ok_or(EditError::ColorRequired(node))?;
             Ok(RoutingCommand::UpdateBus(Box::new(Bus {
                 color,
                 ..bus.clone()
             })))
         }
         NodeRef::Track(id) => {
-            let track = document.track(id).ok_or(EditError::UnknownNode(node))?;
+            let track = document.track(id).ok_or(missing)?;
+            let color = color.ok_or(EditError::ColorRequired(node))?;
             Ok(RoutingCommand::UpdateTrack(Box::new(Track {
                 color,
                 ..track.clone()
             })))
-        }
-        NodeRef::Input(_) | NodeRef::Processor(_) => {
-            if document.contains(node) {
-                Err(EditError::NoColor(node))
-            } else {
-                Err(EditError::UnknownNode(node))
-            }
         }
     }
 }
@@ -633,17 +663,67 @@ mod tests {
     }
 
     #[test]
-    fn buses_and_tracks_take_a_colour() {
+    fn every_kind_of_node_takes_a_colour() {
         let mut document = default_document();
         let track = NodeRef::Track(document.tracks[0].id);
         let red = Rgb::new(255, 0, 0);
         let command = node_color_command(&document, track, red).unwrap();
         round_trip(&mut document, &command);
         assert_eq!(document.tracks[0].color, red);
+        // An input starts with none and takes one.
         let input = NodeRef::Input(document.inputs[0].id);
+        assert_eq!(document.color(input), None);
+        let command = node_color_command(&document, input, red).unwrap();
+        round_trip(&mut document, &command);
+        assert_eq!(document.inputs[0].color, Some(red));
+        assert_eq!(document.color(input), Some(red));
+        // So does a processor, and nothing else of either changes.
+        let add = document.add_processor_command(
+            "Gain",
+            openrecord_media_core::ChannelLayout::Stereo,
+            crate::audio_routing::ProcessorKind::Gain { gain: 1.0 },
+        );
+        round_trip(&mut document, &add);
+        let processor = NodeRef::Processor(document.processors[0].id);
+        let before = document.processors[0].clone();
+        let green = Rgb::new(0, 255, 0);
+        let command = node_color_command(&document, processor, green).unwrap();
+        round_trip(&mut document, &command);
+        assert_eq!(document.processors[0].color, Some(green));
         assert_eq!(
-            node_color_command(&document, input, red),
-            Err(EditError::NoColor(input))
+            crate::audio_routing::Processor {
+                color: None,
+                ..document.processors[0].clone()
+            },
+            before
+        );
+        // Unknown nodes are refused.
+        let ghost = NodeRef::Input(crate::audio_routing::InputId::from_raw(9999));
+        assert_eq!(
+            node_color_command(&document, ghost, red),
+            Err(EditError::UnknownNode(ghost))
+        );
+    }
+
+    #[test]
+    fn inputs_and_processors_lose_their_colour_but_buses_and_tracks_keep_theirs() {
+        let mut document = default_document();
+        let input = NodeRef::Input(document.inputs[0].id);
+        let red = Rgb::new(255, 0, 0);
+        let command = node_color_command(&document, input, red).unwrap();
+        round_trip(&mut document, &command);
+        let command = clear_node_color_command(&document, input).unwrap();
+        round_trip(&mut document, &command);
+        assert_eq!(document.inputs[0].color, None);
+        let master = NodeRef::Bus(document.master().unwrap().id);
+        assert_eq!(
+            clear_node_color_command(&document, master),
+            Err(EditError::ColorRequired(master))
+        );
+        let track = NodeRef::Track(document.tracks[0].id);
+        assert_eq!(
+            clear_node_color_command(&document, track),
+            Err(EditError::ColorRequired(track))
         );
     }
 

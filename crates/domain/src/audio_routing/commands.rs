@@ -476,6 +476,7 @@ impl RoutingDocument {
                 strip: Strip::default(),
                 monitor: MonitorMode::Off,
                 sync_offset_ms: 0,
+                color: None,
             },
             index: None,
         }
@@ -525,6 +526,7 @@ impl RoutingDocument {
                 name: name.into(),
                 layout,
                 kind,
+                color: None,
             },
             index: None,
         }

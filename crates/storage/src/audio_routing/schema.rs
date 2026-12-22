@@ -1,5 +1,5 @@
-//! On-disk format of the audio routing, version 6 (ADR-0021, ADR-0071,
-//! ADR-0074, ADR-0110, ADR-0154, ADR-0155).
+//! On-disk format of the audio routing, version 8 (ADR-0021, ADR-0071,
+//! ADR-0074, ADR-0110, ADR-0154, ADR-0155, ADR-0173, ADR-0182).
 //!
 //! The routing file holds the current document, the user's presets and
 //! their effect presets:
@@ -7,12 +7,12 @@
 //! ```json
 //! {
 //!   "format": "openrecord.audio-routing",
-//!   "version": 7,
+//!   "version": 8,
 //!   "document": {
 //!     "next_id": 10,
 //!     "inputs": [
 //!       { "id": 7, "name": "Desktop Audio", "kind": { "type": "default_loopback" },
-//!         "trim": 1.0, "monitor": "off", "sync_offset_ms": 0,
+//!         "trim": 1.0, "monitor": "off", "sync_offset_ms": 0, "color": null,
 //!         "strip": { "gain": 1.0, "muted": false, "solo": false, "pan": 0.0 } }
 //!     ],
 //!     "tracks": [
@@ -46,7 +46,7 @@
 //! ```
 //!
 //! An exported preset is one file of its own:
-//! `{"format": "openrecord.audio-routing-preset", "version": 7, "preset":
+//! `{"format": "openrecord.audio-routing-preset", "version": 8, "preset":
 //! {"id": 1, "name": "Podcast", "document": {...}}}`.
 //!
 //! # Versions
@@ -74,7 +74,12 @@
 //! - **7** adds `looping` to every media file input: whether the file
 //!   starts over at its end (ADR-0173). A file or preset of an earlier
 //!   version is still read, with every media file looping, as the engine
-//!   played them then; writing always produces version 7.
+//!   played them then.
+//! - **8** adds `color` to every input and every processor: `"#rrggbb"`,
+//!   or `null` for none chosen, drawn in the neutral colour of its kind
+//!   (ADR-0182). A file or preset of an earlier version is still read,
+//!   with no input or processor coloured; writing always produces
+//!   version 8.
 //!
 //! The types named `...V1` are unchanged since version 1, but for the
 //! fields their comments date.
@@ -114,7 +119,7 @@ pub(super) const PRESET_FORMAT: &str = "openrecord.audio-routing-preset";
 pub(super) const EFFECT_PRESET_FORMAT: &str = "openrecord.effect-preset";
 
 /// The version this build writes, for every format.
-pub(super) const VERSION: u64 = 7;
+pub(super) const VERSION: u64 = 8;
 
 /// The oldest version this build reads.
 const FIRST_VERSION: u64 = 1;
@@ -139,6 +144,9 @@ const SYNC_OFFSET_VERSION: u64 = 6;
 
 /// The first version with a loop setting on every media file input.
 const LOOP_VERSION: u64 = 7;
+
+/// The first version with a colour on every input and processor.
+const NODE_COLOR_VERSION: u64 = 8;
 
 /// Why a file could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,6 +288,10 @@ struct InputV1 {
     /// Since version 6; absent before, which is 0.
     #[serde(default)]
     sync_offset_ms: u32,
+    /// Since version 8: `"#rrggbb"`, or `null` for none chosen; absent
+    /// before, which is none.
+    #[serde(default)]
+    color: Option<String>,
     strip: StripV1,
 }
 
@@ -392,6 +404,9 @@ struct ProcessorV1 {
     name: String,
     layout: LayoutV1,
     kind: ProcessorKindV1,
+    /// Since version 8, as on an input.
+    #[serde(default)]
+    color: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
@@ -519,11 +534,20 @@ fn check_envelope(bytes: &[u8], format: &str) -> Result<u64, DecodeError> {
 /// A document of a file in `version`: before version 2 there are no
 /// effects, before version 3 every strip is centred, before version 4
 /// every input is at unity trim, before version 5 every input's
-/// monitoring is off, before version 6 every input's sync offset is 0
-/// and before version 7 every media file loops, whatever the file holds.
+/// monitoring is off, before version 6 every input's sync offset is 0,
+/// before version 7 every media file loops and before version 8 no input
+/// or processor has a colour, whatever the file holds.
 fn document_of(mut document: DocumentV1, version: u64) -> Option<RoutingDocument> {
     if version < EFFECTS_VERSION {
         document.effects.clear();
+    }
+    if version < NODE_COLOR_VERSION {
+        for input in &mut document.inputs {
+            input.color = None;
+        }
+        for processor in &mut document.processors {
+            processor.color = None;
+        }
     }
     if version < LOOP_VERSION {
         for input in &mut document.inputs {
@@ -721,6 +745,7 @@ fn document_to(document: &RoutingDocument) -> Result<DocumentV1, EncodeError> {
                     trim: input.trim,
                     monitor: input.monitor.into(),
                     sync_offset_ms: input.sync_offset_ms,
+                    color: input.color.map(color_to),
                     strip: strip_to(input.strip),
                 })
             })
@@ -767,6 +792,7 @@ fn document_to(document: &RoutingDocument) -> Result<DocumentV1, EncodeError> {
                         routes: map.routes.iter().map(|r| route_to(*r)).collect(),
                     },
                 },
+                color: processor.color.map(color_to),
             })
             .collect(),
         connections: document
@@ -978,16 +1004,19 @@ fn document_from(file: DocumentV1) -> Option<RoutingDocument> {
     document.inputs = file
         .inputs
         .into_iter()
-        .map(|input| Input {
-            id: InputId::from_raw(input.id),
-            name: input.name,
-            kind: input_kind_from(input.kind),
-            trim: input.trim,
-            strip: strip_from(input.strip),
-            monitor: input.monitor.into(),
-            sync_offset_ms: input.sync_offset_ms,
+        .map(|input| {
+            Some(Input {
+                id: InputId::from_raw(input.id),
+                name: input.name,
+                kind: input_kind_from(input.kind),
+                trim: input.trim,
+                strip: strip_from(input.strip),
+                monitor: input.monitor.into(),
+                sync_offset_ms: input.sync_offset_ms,
+                color: optional_color_from(input.color.as_deref())?,
+            })
         })
-        .collect();
+        .collect::<Option<_>>()?;
     document.tracks = file
         .tracks
         .into_iter()
@@ -1020,22 +1049,25 @@ fn document_from(file: DocumentV1) -> Option<RoutingDocument> {
     document.processors = file
         .processors
         .into_iter()
-        .map(|processor| Processor {
-            id: ProcessorId::from_raw(processor.id),
-            name: processor.name,
-            layout: layout_from(processor.layout),
-            kind: match processor.kind {
-                ProcessorKindV1::Gain { gain } => ProcessorKind::Gain { gain },
-                ProcessorKindV1::Balance { balance } => ProcessorKind::Balance { balance },
-                ProcessorKindV1::ChannelMap { output, routes } => {
-                    ProcessorKind::ChannelMap(ChannelMap {
-                        output: layout_from(output),
-                        routes: routes.into_iter().map(route_from).collect(),
-                    })
-                }
-            },
+        .map(|processor| {
+            Some(Processor {
+                id: ProcessorId::from_raw(processor.id),
+                name: processor.name,
+                layout: layout_from(processor.layout),
+                kind: match processor.kind {
+                    ProcessorKindV1::Gain { gain } => ProcessorKind::Gain { gain },
+                    ProcessorKindV1::Balance { balance } => ProcessorKind::Balance { balance },
+                    ProcessorKindV1::ChannelMap { output, routes } => {
+                        ProcessorKind::ChannelMap(ChannelMap {
+                            output: layout_from(output),
+                            routes: routes.into_iter().map(route_from).collect(),
+                        })
+                    }
+                },
+                color: optional_color_from(processor.color.as_deref())?,
+            })
         })
-        .collect();
+        .collect::<Option<_>>()?;
     document.connections = file
         .connections
         .into_iter()
@@ -1121,6 +1153,16 @@ fn layout_from(layout: LayoutV1) -> ChannelLayout {
         LayoutV1::Stereo => ChannelLayout::Stereo,
         LayoutV1::FivePointOne => ChannelLayout::FivePointOne,
         LayoutV1::SevenPointOne => ChannelLayout::SevenPointOne,
+    }
+}
+
+/// A colour that may be absent: `Some(None)` for none, `None` for one
+/// that is malformed.
+#[allow(clippy::option_option)]
+fn optional_color_from(color: Option<&str>) -> Option<Option<Rgb>> {
+    match color {
+        None => Some(None),
+        Some(color) => color_from(color).map(Some),
     }
 }
 
@@ -1337,6 +1379,7 @@ mod tests {
         document.inputs[1].monitor = MonitorMode::MonitorOnly;
         document.inputs[0].monitor = MonitorMode::MonitorAndOutput;
         document.inputs[1].sync_offset_ms = 120;
+        document.inputs[1].color = Some(Rgb::new(0xe0, 0x4f, 0x5f));
         document.routes.monitoring = Monitoring {
             bus: Some(monitor),
             device: Some(DeviceRef {
@@ -1375,6 +1418,7 @@ mod tests {
             collapsed: true,
             color: Rgb::new(0x12, 0xab, 0xff),
         });
+        document.processors[1].color = Some(Rgb::new(0x00, 0x7f, 0x01));
         let balance = document.processors[1].id;
         document.effects = every_effect(
             NodeRef::Bus(master),
@@ -1565,7 +1609,7 @@ mod tests {
             "\"tap\": \"pre_fader\"",
             "\"follow\": {",
             "\"color\": \"#12abff\"",
-            "\"version\": 7",
+            "\"version\": 8",
             "\"looping\": true",
             "\"trim\": 1.995262",
             "\"sync_offset_ms\": 120",
@@ -1690,10 +1734,13 @@ mod tests {
 
     #[test]
     fn newer_versions_are_reported_with_their_number() {
-        let newer = edit(&state(), |v| v["version"] = 8.into());
-        assert_eq!(decode(&newer), Err(DecodeError::Newer(8)));
-        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":9}}");
-        assert_eq!(decode_preset(preset.as_bytes()), Err(DecodeError::Newer(9)));
+        let newer = edit(&state(), |v| v["version"] = 9.into());
+        assert_eq!(decode(&newer), Err(DecodeError::Newer(9)));
+        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":10}}");
+        assert_eq!(
+            decode_preset(preset.as_bytes()),
+            Err(DecodeError::Newer(10))
+        );
     }
 
     /// A routing file in version 1, written by hand from the version 1
@@ -1751,11 +1798,12 @@ mod tests {
         assert_eq!(old.presets.len(), 1);
         assert!(old.presets[0].document.effects.is_empty());
 
-        // Written back, the file is version 6 and reads the same.
+        // Written back, the file is version 8 and reads the same.
         let bytes = encode(&old).unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"version\": 7"), "{text}");
+        assert!(text.contains("\"version\": 8"), "{text}");
         assert!(text.contains("\"sync_offset_ms\": 0"), "{text}");
+        assert!(text.contains("\"color\": null"), "{text}");
         assert!(text.contains("\"monitor\": \"off\""), "{text}");
         assert!(text.contains("\"trim\": 1.0"), "{text}");
         assert!(text.contains("\"pan\": 0.0"), "{text}");
@@ -1807,7 +1855,7 @@ mod tests {
         assert_eq!(preset.name, "Saved");
         assert!(preset.document.effects.is_empty());
         let bytes = encode_preset(&preset).unwrap();
-        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 7"));
+        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 8"));
         assert_eq!(decode_preset(&bytes).unwrap(), preset);
     }
 
@@ -1926,7 +1974,8 @@ mod tests {
 
     /// `state` with every input of every document at no sync offset, as
     /// a file before version 6 reads.
-    fn unoffset(mut state: AudioRoutingState) -> AudioRoutingState {
+    fn unoffset(state: AudioRoutingState) -> AudioRoutingState {
+        let mut state = uncolored(state);
         let documents = std::iter::once(&mut state.document)
             .chain(state.presets.iter_mut().map(|preset| &mut preset.document));
         for document in documents {
@@ -1937,8 +1986,26 @@ mod tests {
         state
     }
 
-    /// Every media file input of `state` set to loop.
-    fn looping(mut state: AudioRoutingState) -> AudioRoutingState {
+    /// `state` with no input or processor of any document coloured, as a
+    /// file before version 8 reads.
+    fn uncolored(mut state: AudioRoutingState) -> AudioRoutingState {
+        let documents = std::iter::once(&mut state.document)
+            .chain(state.presets.iter_mut().map(|preset| &mut preset.document));
+        for document in documents {
+            for input in &mut document.inputs {
+                input.color = None;
+            }
+            for processor in &mut document.processors {
+                processor.color = None;
+            }
+        }
+        state
+    }
+
+    /// Every media file input of `state` set to loop, and no input or
+    /// processor coloured, as a version 6 file reads.
+    fn looping(state: AudioRoutingState) -> AudioRoutingState {
+        let mut state = uncolored(state);
         let documents = std::iter::once(&mut state.document)
             .chain(state.presets.iter_mut().map(|preset| &mut preset.document));
         for document in documents {
@@ -1949,6 +2016,86 @@ mod tests {
             }
         }
         state
+    }
+
+    #[test]
+    fn node_colors_round_trip_and_version_7_reads_none() {
+        let state = state();
+        let colored = |state: &AudioRoutingState| {
+            let document = &state.document;
+            (
+                document.inputs.iter().map(|i| i.color).collect::<Vec<_>>(),
+                document
+                    .processors
+                    .iter()
+                    .map(|p| p.color)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let (inputs, processors) = colored(&state);
+        // Both a colour and none are in the rich state.
+        assert!(inputs.contains(&None) && inputs.contains(&Some(Rgb::new(0xe0, 0x4f, 0x5f))));
+        assert!(processors.contains(&None) && processors.contains(&Some(Rgb::new(0, 0x7f, 1))));
+        let bytes = encode(&state).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("\"color\": \"#e04f5f\""), "{text}");
+        assert!(text.contains("\"color\": \"#007f01\""), "{text}");
+        assert!(text.contains("\"color\": null"), "{text}");
+        assert_eq!(decode(&bytes).unwrap(), state);
+        let preset = decode_preset(&encode_preset(&state.presets[0]).unwrap()).unwrap();
+        assert_eq!(preset, state.presets[0]);
+        assert_eq!(
+            preset.document.inputs[1].color,
+            Some(Rgb::new(0xe0, 0x4f, 0x5f))
+        );
+
+        // Written as version 7, as a version 7 build wrote it: no colour
+        // on inputs and processors, which read with none; the rest kept.
+        let strip_colors = |v: &mut serde_json::Value| {
+            for nodes in ["inputs", "processors"] {
+                for node in v[nodes].as_array_mut().unwrap() {
+                    node.as_object_mut().unwrap().remove("color");
+                }
+            }
+        };
+        let bytes = edit(&state, |v| {
+            v["version"] = 7.into();
+            strip_colors(&mut v["document"]);
+            for preset in v["presets"].as_array_mut().unwrap() {
+                strip_colors(&mut preset["document"]);
+            }
+        });
+        let read = decode(&bytes).unwrap();
+        assert_eq!(read, uncolored(state.clone()));
+        assert_eq!(read.document.inputs[1].sync_offset_ms, 120);
+        // A version 7 file never holds a colour there: one that does is
+        // ignored, as any unknown field.
+        let bytes = edit(&state, |v| v["version"] = 7.into());
+        assert_eq!(decode(&bytes).unwrap(), uncolored(state.clone()));
+        // So is a version 7 preset file.
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode_preset(&state.presets[0]).unwrap()).unwrap();
+        value["version"] = 7.into();
+        let preset = decode_preset(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(preset.document.inputs[1].color, None);
+
+        // A colour that is not "#rrggbb" in lower case makes the file
+        // corrupt, on an input as on a processor.
+        for bad in [
+            serde_json::Value::from("#E04F5F"),
+            serde_json::Value::from("e04f5f"),
+            serde_json::Value::from("#e04f5"),
+            serde_json::Value::from(12),
+        ] {
+            let bytes = edit(&state, |v| {
+                v["document"]["inputs"][1]["color"] = bad.clone();
+            });
+            assert!(decode(&bytes).is_err(), "input {bad}");
+            let bytes = edit(&state, |v| {
+                v["document"]["processors"][1]["color"] = bad.clone();
+            });
+            assert!(decode(&bytes).is_err(), "processor {bad}");
+        }
     }
 
     #[test]

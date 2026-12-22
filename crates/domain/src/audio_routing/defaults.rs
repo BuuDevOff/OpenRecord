@@ -69,6 +69,7 @@ pub fn default_document() -> RoutingDocument {
         strip: Strip::default(),
         monitor: MonitorMode::Off,
         sync_offset_ms: 0,
+        color: None,
     });
     let master = BusId::from_raw(document.allocate_id());
     document.buses.push(Bus {

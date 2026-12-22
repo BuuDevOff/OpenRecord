@@ -11,7 +11,8 @@ use super::monitoring::MonitorMode;
 use super::routes::Routes;
 use crate::ids::{AudioTrackId, SourceId};
 
-/// An sRGB colour, for tracks, buses and editor groups.
+/// An sRGB colour, for inputs, tracks, buses, processors and editor
+/// groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rgb {
     /// Red.
@@ -202,6 +203,9 @@ pub struct Input {
     /// the input hears the delayed signal. A reserved kind keeps it
     /// without effect until its capture exists.
     pub sync_offset_ms: u32,
+    /// Colour in the mixer, the matrix and the editor, if the user chose
+    /// one (ADR-0182); `None` draws the neutral colour of an input.
+    pub color: Option<Rgb>,
 }
 
 impl Input {
@@ -315,6 +319,9 @@ pub struct Processor {
     pub layout: ChannelLayout,
     /// What it does.
     pub kind: ProcessorKind,
+    /// Colour in the editor, if the user chose one (ADR-0182); `None`
+    /// draws the neutral colour of a processor.
+    pub color: Option<Rgb>,
 }
 
 impl Processor {
@@ -604,6 +611,19 @@ impl RoutingDocument {
         }
     }
 
+    /// The colour of `node`, if it exists and has one: always for a bus
+    /// or a track, when the user chose one for an input or a processor
+    /// (ADR-0182).
+    #[must_use]
+    pub fn color(&self, node: NodeRef) -> Option<Rgb> {
+        match node {
+            NodeRef::Input(id) => self.input(id).and_then(|i| i.color),
+            NodeRef::Bus(id) => self.bus(id).map(|b| b.color),
+            NodeRef::Track(id) => self.track(id).map(|t| t.color),
+            NodeRef::Processor(id) => self.processor(id).and_then(|p| p.color),
+        }
+    }
+
     /// Every node, inputs first, then buses, tracks and processors.
     pub fn nodes(&self) -> impl Iterator<Item = NodeRef> + '_ {
         self.inputs
@@ -682,6 +702,7 @@ mod tests {
                     gain: 1.0,
                 }],
             }),
+            color: None,
         };
         assert_eq!(map.output_layout(), ChannelLayout::Mono);
         let gain = Processor {

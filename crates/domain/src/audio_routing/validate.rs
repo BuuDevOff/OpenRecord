@@ -967,6 +967,7 @@ mod tests {
                     gain: 1.0,
                 }],
             }),
+            color: None,
         });
         assert!(validate(&document)
             .unwrap_err()
@@ -998,6 +999,7 @@ mod tests {
                     },
                 ],
             }),
+            color: None,
         });
         let track = NodeRef::Track(document.tracks[0].id);
         let id = connect(&mut document, NodeRef::Processor(pid), track);
@@ -1046,6 +1048,7 @@ mod tests {
                 strip: Strip::default(),
                 monitor: MonitorMode::Off,
                 sync_offset_ms: 0,
+                color: None,
             });
         }
         assert!(validate(&document)

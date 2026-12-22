@@ -464,11 +464,7 @@ fn positions(
 }
 
 fn node_color(document: &RoutingDocument, node: NodeRef) -> Option<Rgb> {
-    match node {
-        NodeRef::Bus(id) => document.bus(id).map(|b| b.color),
-        NodeRef::Track(id) => document.track(id).map(|t| t.color),
-        NodeRef::Input(_) | NodeRef::Processor(_) => None,
-    }
+    document.color(node)
 }
 
 fn scene_node(document: &RoutingDocument, node: NodeRef, at: Point) -> SceneNode {
