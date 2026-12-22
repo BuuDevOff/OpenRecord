@@ -160,7 +160,8 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
   display and scale by
   `shell::display_tests::every_tab_and_settings_page_fits_four_displays_at_four_scales`
   and `shell::ui_scale_tests::every_tab_and_settings_page_fits_at_each_interface_scale`
-  (re-run). Its strings are not on the catalog (see 3.5).
+  (re-run). Its strings are on the catalog since round 5:
+  `marketplace::tests::the_categories_are_named_in_the_language_of_the_interface`.
 - **11.10a render-cost harness.** ADR-0040, the `render-probe` feature
   and `crates/ui/tests/headless_smoke.rs` (re-run). Figures are in
   `docs/benchmarks.md` and were not measured again here.
@@ -456,15 +457,25 @@ and `production::indicators::tests` (present).
     folder in `services.settings_archive`.
   - ADR-0159's evidence line `cargo test -p openrecord-ui backup` runs no
     test until then.
-- **3.5 localization coverage.** The catalog covers the files listed in
-  `locale/coverage_tests.rs` (`COVERED`: the Settings rail and most
-  Settings pages, the stream status, the update notice, the routing
-  matrix and modes). Still English literals: the Production tab apart
-  from the stream status (scenes rail, mixer, patchbay, transport bar,
-  indicators, inspector, library, studio), the Appearance, Destinations,
-  Hotkeys and backup sections of Settings, the system report, the
-  recovery notice and report, the title bar and the Marketplace tab.
-  Evidence of the check itself:
+- **3.5 localization coverage.** Since ADR-0207 (`dd5a4cf`) the check
+  covers every file of `crates/ui/src` by default, and `NOT_COVERED` in
+  `locale/coverage_tests.rs` names the files still in English; it only
+  shrinks. Moved onto the catalog since the audit: the recovery notice
+  and report, the resource indicators, the library, the mixer and
+  patchbay, most of the scenes rail, and in round 5 the title bar
+  (window buttons and badges), the Marketplace tab and the System
+  section of Settings > Advanced. Evidence:
+  `title_bar::tests::the_window_buttons_are_named_in_the_language_of_the_interface`,
+  `marketplace::tests::the_categories_are_named_in_the_language_of_the_interface`,
+  `settings::system_report::tests::the_report_is_said_in_french`. Still
+  English (the list in `NOT_COVERED`): parts of Production (actions,
+  transport bar, studio, stage, workspace menu, drawers, readout,
+  inspector, effect editors, display picker, source settings and tree),
+  the Appearance, Destinations, Hotkeys, backup and audio devices parts
+  of Settings, the shell and its display settings, the projector, the
+  notification centre, the shared menu and text field. The operating
+  system's name in the System section comes from the application
+  crate's `Display` and stays English. Evidence of the check itself:
   `locale::coverage_tests::no_visible_string_of_a_covered_view_bypasses_the_catalog`
   (re-run).
 - **3.5 language choice not saved.** The choice in Settings > General

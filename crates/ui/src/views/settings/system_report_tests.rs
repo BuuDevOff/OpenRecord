@@ -15,6 +15,9 @@ use super::*;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::settings::SettingsCategory;
 
+/// The language most tests read the section in.
+const EN: Language = Language::English;
+
 fn healthy() -> FixedCapabilities {
     FixedCapabilities {
         os: Some(OsVersion {
@@ -66,7 +69,7 @@ fn value<'a>(lines: &'a [Line], label: &str) -> &'a str {
 #[test]
 fn the_facts_of_a_healthy_machine_read_plainly() {
     let report = report(healthy());
-    let lines = fact_lines(&report.facts);
+    let lines = fact_lines(&report.facts, EN);
     assert_eq!(
         value(&lines, "Operating system"),
         "Windows 11 (build 26100)"
@@ -94,7 +97,7 @@ fn the_facts_of_a_healthy_machine_read_plainly() {
         "Driver installed, NVENC API 13.0"
     );
     assert_eq!(value(&lines, "Window transparency"), "Available");
-    let plan = plan_lines(report.plan);
+    let plan = plan_lines(report.plan, EN);
     assert_eq!(value(&plan, "Display capture"), "Windows.Graphics.Capture");
     assert_eq!(
         value(&plan, "Drawing"),
@@ -117,13 +120,13 @@ fn the_fallbacks_are_named() {
     });
     fixed.transparency = Availability::Unavailable;
     let report = report(fixed);
-    let facts = fact_lines(&report.facts);
+    let facts = fact_lines(&report.facts, EN);
     assert_eq!(
         value(&facts, "Direct3D 11"),
         "No hardware device; software rasterizer (WARP) available"
     );
     assert_eq!(value(&facts, "Windows.Graphics.Capture"), "Not available");
-    let plan = plan_lines(report.plan);
+    let plan = plan_lines(report.plan, EN);
     assert_eq!(
         value(&plan, "Display capture"),
         "Desktop Duplication, displays only"
@@ -146,9 +149,50 @@ fn the_fallbacks_are_named() {
 }
 
 #[test]
+fn the_report_is_said_in_french() {
+    let fr = Language::French;
+    let unknown = report(FixedCapabilities::unknown());
+    let report = report(healthy());
+    let lines = fact_lines(&report.facts, fr);
+    let adapters: Vec<&str> = lines
+        .iter()
+        .filter(|line| line.label == "Carte graphique")
+        .map(|line| line.value.as_str())
+        .collect();
+    assert_eq!(
+        adapters,
+        [
+            "Graphics Card, 24 Go de mémoire vidéo",
+            "Basic Render (logicielle)"
+        ]
+    );
+    assert_eq!(
+        value(&lines, "Direct3D 11"),
+        "Périphérique matériel, niveau de fonctionnalité 11_1\u{a0}; rastériseur logiciel \
+         (WARP) disponible"
+    );
+    assert_eq!(value(&lines, "Desktop Duplication"), "Disponible");
+    assert_eq!(
+        value(&lines, "Encodeur NVIDIA"),
+        "Pilote installé, API NVENC 13.0"
+    );
+    let plan = plan_lines(report.plan, fr);
+    assert_eq!(value(&plan, "Capture d’écran"), "Windows.Graphics.Capture");
+    assert_eq!(
+        value(&plan, "Dessin"),
+        "Carte graphique, Direct3D 11 au niveau 11_1"
+    );
+    assert_eq!(value(&plan, "Encodeur vidéo"), "NVIDIA NVENC");
+    assert_eq!(
+        value(&fact_lines(&unknown.facts, fr), "Système d’exploitation"),
+        "Illisible"
+    );
+}
+
+#[test]
 fn a_system_without_probes_says_what_was_not_checked() {
     let report = report(FixedCapabilities::unknown());
-    let facts = fact_lines(&report.facts);
+    let facts = fact_lines(&report.facts, EN);
     assert_eq!(value(&facts, "Operating system"), "Could not be read");
     assert_eq!(
         value(&facts, "Graphics adapter"),
@@ -163,7 +207,7 @@ fn a_system_without_probes_says_what_was_not_checked() {
         value(&facts, "Desktop Duplication"),
         "Not checked on this system"
     );
-    let plan = plan_lines(report.plan);
+    let plan = plan_lines(report.plan, EN);
     assert_eq!(
         value(&plan, "Display capture"),
         "Not checked on this system"
@@ -174,17 +218,17 @@ fn a_system_without_probes_says_what_was_not_checked() {
 #[test]
 fn an_old_driver_and_small_video_memory_read_plainly() {
     assert_eq!(
-        nvenc_value(NvencPresence::DriverTooOld { api: (12, 2) }),
+        nvenc_value(NvencPresence::DriverTooOld { api: (12, 2) }, EN),
         "Driver too old, NVENC API 12.2"
     );
-    assert_eq!(nvenc_value(NvencPresence::Absent), "No NVIDIA driver");
+    assert_eq!(nvenc_value(NvencPresence::Absent, EN), "No NVIDIA driver");
     let small = GpuAdapter {
         name: "Card".to_owned(),
         vendor_id: 0x8086,
         dedicated_video_memory: 128 << 20,
         software: false,
     };
-    assert_eq!(adapter_value(&small), "Card, 128 MB of video memory");
+    assert_eq!(adapter_value(&small, EN), "Card, 128 MB of video memory");
 }
 
 #[test]
@@ -202,14 +246,24 @@ fn every_notice_is_a_sentence_with_its_weight() {
         Notice::SoftwareEncoding,
         Notice::OpaqueWindows,
     ];
-    for notice in all {
-        let text = notice_text(notice);
-        assert!(text.ends_with('.'), "{text}");
-        assert!(text.starts_with(char::is_uppercase), "{text}");
+    for language in Language::ALL {
+        for notice in all {
+            let text = notice_text(notice, language);
+            assert!(text.ends_with('.'), "{text}");
+            assert!(text.starts_with(char::is_uppercase), "{text}");
+        }
     }
-    assert_eq!(severity_word(Severity::Error), "Error");
-    assert_eq!(severity_word(Severity::Warning), "Warning");
-    assert_eq!(severity_word(Severity::Info), "Note");
+    assert_eq!(severity_word(Severity::Error, EN), "Error");
+    assert_eq!(severity_word(Severity::Warning, EN), "Warning");
+    assert_eq!(severity_word(Severity::Info, EN), "Note");
+    assert_eq!(
+        notice_line(Notice::NoScreenCapture, EN),
+        "Error: No way to capture a display was found."
+    );
+    assert_eq!(
+        notice_line(Notice::NoScreenCapture, Language::French),
+        "Erreur\u{a0}: Aucun moyen de capturer un écran n’a été trouvé."
+    );
 }
 
 /// Probes that count how often they were asked.

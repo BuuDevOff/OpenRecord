@@ -70,6 +70,10 @@ const CATALOG_ALLOWED: &[(&str, &str)] = &[
          frozen port item",
     ),
     (
+        "settings.system.severity.error",
+        "the severity word read before a notice, which says what happened and what to do",
+    ),
+    (
         "production.stream.why.internal",
         "a cause clause; the English is the streaming port's own StreamFailure::message, a \
          frozen port item",
@@ -93,11 +97,6 @@ const SOURCE_ALLOWED: &[(&str, &str, &str)] = &[
         "views/settings/destinations/demo.rs",
         "OPENRECORD_UI_DEMO=invalid needs an open add form.",
         "a debug start hook's message naming its own value, invalid; only in debug builds",
-    ),
-    (
-        "views/settings/system_report.rs",
-        "Error",
-        "the severity word read before a notice, which says what happened and what to do",
     ),
 ];
 

@@ -19,8 +19,13 @@ use gpui::{
     WindowControlArea,
 };
 
+use crate::locale::{self, text, Key};
 use crate::theme::Palette;
 use crate::tokens::{self, font_size, px, radius, spacing, with_alpha};
+
+/// The name of the app beside its logo: a name, the same in every
+/// language.
+const BRAND: &str = "Open Record";
 
 /// Height of the bar, in logical pixels.
 pub const HEIGHT: f32 = 44.0;
@@ -58,6 +63,7 @@ pub fn title_bar(
     cx: &App,
 ) -> Stateful<Div> {
     let compact = window.viewport_size().width < px(COMPACT_BELOW);
+    let language = locale::language(cx);
     let mut brand = div()
         .flex()
         .items_center()
@@ -69,13 +75,20 @@ pub fn title_bar(
                 div()
                     .text_size(px(font_size::TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Open Record"),
+                    .child(BRAND),
             )
-            .child(chip("pre-alpha", palette.border, palette))
-            .children(
-                cfg!(debug_assertions)
-                    .then(|| chip("developer-mode", palette.shared.accent_edge, palette)),
-            );
+            .child(chip(
+                text(Key::TitleBarPreAlpha, language),
+                palette.border,
+                palette,
+            ))
+            .children(cfg!(debug_assertions).then(|| {
+                chip(
+                    text(Key::TitleBarDeveloperMode, language),
+                    palette.shared.accent_edge,
+                    palette,
+                )
+            }));
     }
     let left = if cfg!(target_os = "macos") {
         TRAFFIC_LIGHTS
@@ -155,10 +168,12 @@ fn drag_area(id: &'static str) -> Stateful<Div> {
 /// corner so that a pointer thrown there lands on Close.
 fn window_buttons(palette: &Palette, window: &Window, cx: &App) -> Div {
     let font = icon_font(cx);
+    let language = locale::language(cx);
+    let name = |key: Key| text(key, language);
     let maximize = if window.is_maximized() {
-        (RESTORE, "Restore")
+        (RESTORE, name(Key::TitleBarRestore))
     } else {
-        (MAXIMIZE, "Maximize")
+        (MAXIMIZE, name(Key::TitleBarMaximize))
     };
     let close_hover = with_alpha(tokens::CLOSE_RED, 1.0);
     let white = with_alpha(tokens::WHITE, 1.0);
@@ -168,7 +183,7 @@ fn window_buttons(palette: &Palette, window: &Window, cx: &App) -> Div {
         .flex()
         .child(window_button(
             ("minimize", WindowControlArea::Min),
-            (MINIMIZE, "Minimize"),
+            (MINIMIZE, name(Key::TitleBarMinimize)),
             font,
             (palette.raised, palette.text),
             palette,
@@ -182,7 +197,7 @@ fn window_buttons(palette: &Palette, window: &Window, cx: &App) -> Div {
         ))
         .child(window_button(
             ("close", WindowControlArea::Close),
-            (CLOSE, "Close"),
+            (CLOSE, name(Key::TitleBarClose)),
             font,
             (close_hover, white),
             palette,
@@ -241,6 +256,7 @@ mod tests {
     use gpui::{size, Context, Render, TestAppContext, VisualTestContext};
 
     use super::*;
+    use crate::locale::{Language, Locale};
     use crate::theme::ThemeSettings;
 
     /// The three window buttons alone.
@@ -255,22 +271,56 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_window_buttons_are_named_for_screen_readers() {
+    /// The accessibility tree of the three buttons drawn with the
+    /// system languages `system`.
+    fn buttons_tree(system: &[&str]) -> String {
         let mut app = TestAppContext::single();
+        app.set_global(Locale::from_system_tags(system));
         let window = app.open_window(size(px(480.0), px(120.0)), |_, _| Buttons);
         let mut cx = VisualTestContext::from_window(window.into(), &app);
         cx.simulate_accessibility_activation();
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
-        let tree = cx
-            .update(|window, _| window.debug_a11y_tree_json())
-            .expect("a screen reader is attached");
+        cx.update(|window, _| window.debug_a11y_tree_json())
+            .expect("a screen reader is attached")
+    }
+
+    #[test]
+    fn the_window_buttons_are_named_for_screen_readers() {
+        let tree = buttons_tree(&["en-US"]);
         for name in ["Minimize", "Maximize", "Close"] {
             assert!(
                 tree.contains(&format!("\"label\": \"{name}\"")),
                 "{name} is not named: {tree}"
             );
         }
+    }
+
+    #[test]
+    fn the_window_buttons_are_named_in_the_language_of_the_interface() {
+        let tree = buttons_tree(&["fr-FR"]);
+        for name in ["Réduire", "Agrandir", "Fermer"] {
+            assert!(
+                tree.contains(&format!("\"label\": \"{name}\"")),
+                "{name} is not named: {tree}"
+            );
+        }
+        assert!(!tree.contains("\"label\": \"Close\""), "{tree}");
+    }
+
+    #[test]
+    fn the_badges_and_restore_are_said_in_each_language() {
+        let said = |key| {
+            Language::ALL
+                .into_iter()
+                .map(|language| text(key, language))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(said(Key::TitleBarPreAlpha), ["pre-alpha", "pré-alpha"]);
+        assert_eq!(
+            said(Key::TitleBarDeveloperMode),
+            ["developer-mode", "mode-développeur"]
+        );
+        assert_eq!(said(Key::TitleBarRestore), ["Restore", "Restaurer"]);
     }
 }

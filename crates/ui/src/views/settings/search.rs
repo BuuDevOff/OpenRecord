@@ -287,7 +287,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     // Advanced.
     section(
         C::Advanced,
-        Text::Plain(super::system_report::TITLE),
+        Text::Key(Key::SystemTitle),
         Some(Key::SearchWordsSystem),
     ),
     // Privacy.

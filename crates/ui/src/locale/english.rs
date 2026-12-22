@@ -8,6 +8,7 @@ use super::Key;
 pub(super) const TABLES: &[&[(Key, &str)]] = &[
     TABLE,
     super::english_settings::TABLE,
+    super::english_shell::TABLE,
     super::english_production::TABLE,
     super::english_audio::TABLE,
     super::english_search::TABLE,
@@ -27,6 +28,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
 #[cfg(test)]
 pub(super) const MORE_FRAGMENTS: &[&[Key]] = &[
     super::english_recovery::FRAGMENTS,
+    super::english_shell::FRAGMENTS,
     super::english_indicators::FRAGMENTS,
     super::english_scenes::FRAGMENTS,
 ];

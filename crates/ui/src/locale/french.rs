@@ -10,6 +10,7 @@ use super::Key;
 pub(super) const TABLES: &[&[(Key, &str)]] = &[
     TABLE,
     super::french_settings::TABLE,
+    super::french_shell::TABLE,
     super::french_production::TABLE,
     super::french_audio::TABLE,
     super::french_search::TABLE,
@@ -32,6 +33,7 @@ pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
     super::french_scenes::SAME_AS_ENGLISH,
     super::french_inspector::SAME_AS_ENGLISH,
     super::french_chat::SAME_AS_ENGLISH,
+    super::french_shell::SAME_AS_ENGLISH,
     super::french_stats::SAME_AS_ENGLISH,
     super::french_widgets::SAME_AS_ENGLISH,
 ];

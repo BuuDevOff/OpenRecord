@@ -1,0 +1,179 @@
+//! The English table of the window's frame and the smaller views around
+//! it: the title bar, the Marketplace tab and the System section of
+//! Settings > Advanced (ADR-0207).
+
+use super::Key;
+
+/// The keys of the frame that start with a small letter in every
+/// language: the title bar's badges, written in small letters as a tag
+/// is, and the clauses the System section joins into a line.
+#[cfg(test)]
+pub(super) const FRAGMENTS: &[Key] = &[
+    Key::TitleBarPreAlpha,
+    Key::TitleBarDeveloperMode,
+    Key::SystemAdapterSoftware,
+    Key::SystemWarpAvailable,
+    Key::SystemWarpUnavailable,
+    Key::SystemWarpUnknown,
+];
+
+/// The keys of the frame with their English text.
+pub(super) const TABLE: &[(Key, &str)] = &[
+    // The title bar.
+    (Key::TitleBarPreAlpha, "pre-alpha"),
+    (Key::TitleBarDeveloperMode, "developer-mode"),
+    (Key::TitleBarMinimize, "Minimize"),
+    (Key::TitleBarMaximize, "Maximize"),
+    (Key::TitleBarRestore, "Restore"),
+    (Key::TitleBarClose, "Close"),
+    // The Marketplace tab.
+    (Key::MarketplaceTitle, "Marketplace"),
+    (Key::MarketplaceSources, "Sources"),
+    (Key::MarketplaceAudioEffects, "Audio effects"),
+    (Key::MarketplaceWidgets, "Widgets"),
+    (Key::MarketplaceDestinations, "Destinations"),
+    (Key::MarketplaceThemes, "Themes"),
+    (Key::MarketplaceNotYet, "Not available yet"),
+    (
+        Key::MarketplaceBody,
+        "Plugins for these categories will be listed here to browse, install and update. \
+         This build cannot browse or install them yet.",
+    ),
+    (
+        Key::MarketplaceSandbox,
+        "Plugins will run sandboxed, with declared permissions.",
+    ),
+    // Settings > Advanced: the System section.
+    (Key::SystemTitle, "System"),
+    (
+        Key::SystemIntro,
+        "What this computer offers Open Record. Where something is missing, Open Record \
+         takes the next path listed here.",
+    ),
+    (Key::SystemChecking, "Checking this computer…"),
+    (
+        Key::SystemNotWired,
+        "This build does not check the computer.",
+    ),
+    (Key::SystemFound, "Found"),
+    (Key::SystemUsed, "Used"),
+    (Key::SystemCheckAgain, "Check again"),
+    (Key::SystemCheckingButton, "Checking…"),
+    (
+        Key::SystemAllPreferred,
+        "Everything Open Record prefers is available.",
+    ),
+    (Key::SystemNoticeLine, "{severity}: {notice}"),
+    (Key::SystemSeverityError, "Error"),
+    (Key::SystemSeverityWarning, "Warning"),
+    (Key::SystemSeverityNote, "Note"),
+    // What the probes found.
+    (Key::SystemAvailable, "Available"),
+    (Key::SystemUnavailable, "Not available"),
+    (Key::SystemNotChecked, "Not checked on this system"),
+    (Key::SystemNotUsed, "Not used on this system"),
+    (Key::SystemNone, "None"),
+    (Key::SystemLabelOs, "Operating system"),
+    (Key::SystemOsUnread, "Could not be read"),
+    (Key::SystemLabelAdapter, "Graphics adapter"),
+    (Key::SystemAdaptersNone, "None found"),
+    (Key::SystemAdaptersUnlisted, "Not listed on this system"),
+    (Key::SystemAdapterGb, "{count} GB of video memory"),
+    (Key::SystemAdapterMb, "{count} MB of video memory"),
+    (Key::SystemAdapterSoftware, "software"),
+    (
+        Key::SystemDirect3dHardware,
+        "Hardware device, feature level {level}; {warp}",
+    ),
+    (Key::SystemDirect3dNoHardware, "No hardware device; {warp}"),
+    (
+        Key::SystemWarpAvailable,
+        "software rasterizer (WARP) available",
+    ),
+    (Key::SystemWarpUnavailable, "no software rasterizer (WARP)"),
+    (
+        Key::SystemWarpUnknown,
+        "software rasterizer (WARP) not checked",
+    ),
+    (Key::SystemLabelNvenc, "NVIDIA encoder"),
+    (
+        Key::SystemNvencPresent,
+        "Driver installed, NVENC API {major}.{minor}",
+    ),
+    (
+        Key::SystemNvencTooOld,
+        "Driver too old, NVENC API {major}.{minor}",
+    ),
+    (Key::SystemNvencAbsent, "No NVIDIA driver"),
+    (Key::SystemLabelTransparency, "Window transparency"),
+    // The path each part takes.
+    (Key::SystemLabelCapture, "Display capture"),
+    (
+        Key::SystemCaptureDuplication,
+        "Desktop Duplication, displays only",
+    ),
+    (Key::SystemLabelDrawing, "Drawing"),
+    (
+        Key::SystemRenderHardware,
+        "Graphics adapter, Direct3D 11 at {level}",
+    ),
+    (Key::SystemRenderWarp, "Software rasterizer (WARP), slower"),
+    (Key::SystemLabelEncoder, "Video encoder"),
+    (Key::SystemEncoderSoftware, "Software encoder"),
+    (Key::SystemLabelSurfaces, "Window surfaces"),
+    (Key::SystemSurfacesGlass, "Glass, as set in Appearance"),
+    (
+        Key::SystemSurfacesOpaque,
+        "Opaque is advised: the system cannot show glass",
+    ),
+    // What the user should know.
+    (
+        Key::SystemNoticeUnsupportedWindows,
+        "This version of Windows is not supported. Open Record needs Windows 10 or later.",
+    ),
+    (
+        Key::SystemNoticeUnknownOs,
+        "The version of the system could not be read.",
+    ),
+    (
+        Key::SystemNoticeNoVirtualCamera,
+        "The virtual camera needs Windows 11.",
+    ),
+    (
+        Key::SystemNoticeCaptureByDuplication,
+        "Windows.Graphics.Capture is not available, so displays are captured with Desktop \
+         Duplication and windows cannot be captured.",
+    ),
+    (
+        Key::SystemNoticeNoScreenCapture,
+        "No way to capture a display was found.",
+    ),
+    (
+        Key::SystemNoticeSoftwareRendering,
+        "No graphics adapter can draw with Direct3D 11, so the software rasterizer draws \
+         instead. Expect the previews and outputs to be slow.",
+    ),
+    (
+        Key::SystemNoticeSoftwareAdapter,
+        "The default graphics adapter is a software one. Installing the graphics driver \
+         makes drawing faster.",
+    ),
+    (
+        Key::SystemNoticeNoDirect3d11,
+        "Direct3D 11 is not available, so nothing can be drawn.",
+    ),
+    (
+        Key::SystemNoticeNvencDriverTooOld,
+        "The NVIDIA driver is too old for the NVIDIA encoder. Updating it makes the encoder \
+         available.",
+    ),
+    (
+        Key::SystemNoticeSoftwareEncoding,
+        "Videos are encoded in software, which uses more CPU.",
+    ),
+    (
+        Key::SystemNoticeOpaqueWindows,
+        "The system cannot show translucent windows. Opaque surfaces, in Appearance, look \
+         right here.",
+    ),
+];

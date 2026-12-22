@@ -1442,6 +1442,154 @@ keys! {
     DelayPresetFull = "settings.delay.presets.full",
     /// A preset gone from the list.
     DelayPresetMissing = "settings.delay.presets.missing",
+
+    // The window's frame: the title bar and the Marketplace tab.
+    /// The title bar's badge of the release stage, in small letters.
+    TitleBarPreAlpha = "window.title_bar.pre_alpha",
+    /// The title bar's badge of a debug build, in small letters.
+    TitleBarDeveloperMode = "window.title_bar.developer_mode",
+    /// The window button that minimizes the window.
+    TitleBarMinimize = "window.title_bar.minimize",
+    /// The window button that maximizes the window.
+    TitleBarMaximize = "window.title_bar.maximize",
+    /// The window button that gives a maximized window its size back.
+    TitleBarRestore = "window.title_bar.restore",
+    /// The window button that closes the window.
+    TitleBarClose = "window.title_bar.close",
+    /// The Marketplace tab's title.
+    MarketplaceTitle = "marketplace.title",
+    /// A category of plugins: sources.
+    MarketplaceSources = "marketplace.category.sources",
+    /// A category of plugins: audio effects.
+    MarketplaceAudioEffects = "marketplace.category.audio_effects",
+    /// A category of plugins: widgets.
+    MarketplaceWidgets = "marketplace.category.widgets",
+    /// A category of plugins: destinations.
+    MarketplaceDestinations = "marketplace.category.destinations",
+    /// A category of plugins: themes.
+    MarketplaceThemes = "marketplace.category.themes",
+    /// The title of the panel saying nothing can be browsed yet.
+    MarketplaceNotYet = "marketplace.not_yet",
+    /// What the tab will do, and that this build cannot.
+    MarketplaceBody = "marketplace.body",
+    /// How plugins will run.
+    MarketplaceSandbox = "marketplace.sandbox",
+
+    // Settings > Advanced: the System section (TASK.md 3.2, ADR-0167).
+    /// The System section's title on the Advanced page.
+    SystemTitle = "settings.system.title",
+    /// What the System section says first.
+    SystemIntro = "settings.system.intro",
+    /// Said while the probes run.
+    SystemChecking = "settings.system.checking",
+    /// Said where no probe is wired.
+    SystemNotWired = "settings.system.not_wired",
+    /// The title of the list of what the probes found.
+    SystemFound = "settings.system.found",
+    /// The title of the list of the path each part takes.
+    SystemUsed = "settings.system.used",
+    /// The button that probes again.
+    SystemCheckAgain = "settings.system.check_again",
+    /// The button while the probes run.
+    SystemCheckingButton = "settings.system.checking_button",
+    /// Said when the report has no notice.
+    SystemAllPreferred = "settings.system.all_preferred",
+    /// A notice after its `{severity}` word: `{notice}`.
+    SystemNoticeLine = "settings.system.notice_line",
+    /// The word before an error.
+    SystemSeverityError = "settings.system.severity.error",
+    /// The word before a warning.
+    SystemSeverityWarning = "settings.system.severity.warning",
+    /// The word before a note.
+    SystemSeverityNote = "settings.system.severity.note",
+    /// A feature the probe found.
+    SystemAvailable = "settings.system.available",
+    /// A feature the probe did not find.
+    SystemUnavailable = "settings.system.unavailable",
+    /// A feature not probed on this system.
+    SystemNotChecked = "settings.system.not_checked",
+    /// Direct3D 11, not used on this system.
+    SystemNotUsed = "settings.system.not_used",
+    /// No path at all.
+    SystemNone = "settings.system.none",
+    /// The line of the operating system.
+    SystemLabelOs = "settings.system.label.os",
+    /// The operating system could not be read.
+    SystemOsUnread = "settings.system.os_unread",
+    /// The line of a graphics adapter.
+    SystemLabelAdapter = "settings.system.label.adapter",
+    /// No graphics adapter was found.
+    SystemAdaptersNone = "settings.system.adapters_none",
+    /// Graphics adapters are not listed on this system.
+    SystemAdaptersUnlisted = "settings.system.adapters_unlisted",
+    /// An adapter's video memory, `{count}` gigabytes.
+    SystemAdapterGb = "settings.system.adapter_gb",
+    /// An adapter's video memory, `{count}` megabytes.
+    SystemAdapterMb = "settings.system.adapter_mb",
+    /// Said of a software adapter, in brackets after its name.
+    SystemAdapterSoftware = "settings.system.adapter_software",
+    /// A hardware device at feature `{level}`, then the `{warp}` clause.
+    SystemDirect3dHardware = "settings.system.direct3d_hardware",
+    /// No hardware device, then the `{warp}` clause.
+    SystemDirect3dNoHardware = "settings.system.direct3d_no_hardware",
+    /// The software rasterizer is there.
+    SystemWarpAvailable = "settings.system.warp_available",
+    /// The software rasterizer is not there.
+    SystemWarpUnavailable = "settings.system.warp_unavailable",
+    /// The software rasterizer was not probed.
+    SystemWarpUnknown = "settings.system.warp_unknown",
+    /// The line of the NVIDIA encoder.
+    SystemLabelNvenc = "settings.system.label.nvenc",
+    /// The driver is there, with NVENC API `{major}`.`{minor}`.
+    SystemNvencPresent = "settings.system.nvenc_present",
+    /// The driver is too old, at NVENC API `{major}`.`{minor}`.
+    SystemNvencTooOld = "settings.system.nvenc_too_old",
+    /// No NVIDIA driver.
+    SystemNvencAbsent = "settings.system.nvenc_absent",
+    /// The line of window transparency.
+    SystemLabelTransparency = "settings.system.label.transparency",
+    /// The path of display capture.
+    SystemLabelCapture = "settings.system.label.capture",
+    /// Displays captured by duplication alone.
+    SystemCaptureDuplication = "settings.system.capture_duplication",
+    /// The path of drawing.
+    SystemLabelDrawing = "settings.system.label.drawing",
+    /// Drawing on the adapter at feature `{level}`.
+    SystemRenderHardware = "settings.system.render_hardware",
+    /// Drawing in software.
+    SystemRenderWarp = "settings.system.render_warp",
+    /// The path of the video encoder.
+    SystemLabelEncoder = "settings.system.label.encoder",
+    /// The software encoder.
+    SystemEncoderSoftware = "settings.system.encoder_software",
+    /// The path of the window surfaces.
+    SystemLabelSurfaces = "settings.system.label.surfaces",
+    /// Glass surfaces, as set in Appearance.
+    SystemSurfacesGlass = "settings.system.surfaces_glass",
+    /// Opaque surfaces are advised.
+    SystemSurfacesOpaque = "settings.system.surfaces_opaque",
+    /// Notice: this Windows is too old.
+    SystemNoticeUnsupportedWindows = "settings.system.notice.unsupported_windows",
+    /// Notice: the system's version could not be read.
+    SystemNoticeUnknownOs = "settings.system.notice.unknown_os",
+    /// Notice: the virtual camera needs Windows 11.
+    SystemNoticeNoVirtualCamera = "settings.system.notice.no_virtual_camera",
+    /// Notice: displays are captured by duplication.
+    SystemNoticeCaptureByDuplication = "settings.system.notice.capture_by_duplication",
+    /// Notice: no display capture.
+    SystemNoticeNoScreenCapture = "settings.system.notice.no_screen_capture",
+    /// Notice: drawing in software.
+    SystemNoticeSoftwareRendering = "settings.system.notice.software_rendering",
+    /// Notice: the default adapter is a software one.
+    SystemNoticeSoftwareAdapter = "settings.system.notice.software_adapter",
+    /// Notice: no Direct3D 11.
+    SystemNoticeNoDirect3d11 = "settings.system.notice.no_direct3d11",
+    /// Notice: the NVIDIA driver is too old.
+    SystemNoticeNvencDriverTooOld = "settings.system.notice.nvenc_driver_too_old",
+    /// Notice: encoding in software.
+    SystemNoticeSoftwareEncoding = "settings.system.notice.software_encoding",
+    /// Notice: no translucent windows.
+    SystemNoticeOpaqueWindows = "settings.system.notice.opaque_windows",
 }
 
 impl Key {

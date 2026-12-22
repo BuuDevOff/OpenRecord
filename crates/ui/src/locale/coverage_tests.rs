@@ -60,7 +60,6 @@ const NOT_COVERED: &[(&str, &str)] = &[
         "views/a11y_audit.rs",
         "the accessibility audit's role names and findings, read in tests, never drawn",
     ),
-    ("views/marketplace.rs", "still English"),
     (
         "views/production/actions.rs",
         "still English: a part of Production",
@@ -292,21 +291,51 @@ const NOT_COVERED: &[(&str, &str)] = &[
         "still English: a Settings page or its parts",
     ),
     (
-        "views/settings/system_report.rs",
-        "still English: a Settings page or its parts",
-    ),
-    (
         "views/settings/test_catalog.rs",
         "a test catalog of destinations, never drawn",
     ),
     ("views/shell.rs", "still English"),
     ("views/shell/display_settings.rs", "still English"),
-    ("views/title_bar.rs", "still English"),
 ];
 
 /// Literals that look like words but are not shown as text, with the
 /// file they are in and the reason.
 const ALLOWED: &[(&str, &str, &str)] = &[
+    (
+        "views/title_bar.rs",
+        "Open Record",
+        "the name of the app, the same in every language",
+    ),
+    (
+        "views/title_bar.rs",
+        "Segoe Fluent Icons",
+        "the name of a system font, never shown",
+    ),
+    (
+        "views/title_bar.rs",
+        "Segoe MDL2 Assets",
+        "the name of a system font, never shown",
+    ),
+    (
+        "views/settings/system_report.rs",
+        "Direct3D 11",
+        "the name of a Windows interface, the same in every language",
+    ),
+    (
+        "views/settings/system_report.rs",
+        "Windows.Graphics.Capture",
+        "the name of a Windows interface, the same in every language",
+    ),
+    (
+        "views/settings/system_report.rs",
+        "Desktop Duplication",
+        "the name of a Windows interface, the same in every language",
+    ),
+    (
+        "views/settings/system_report.rs",
+        "NVIDIA NVENC",
+        "the name of NVIDIA's encoder, the same in every language",
+    ),
     (
         "views/production/indicators/mod.rs",
         "CPU",
@@ -375,6 +404,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     (
         "views/production/live.rs",
         "go live: retry",
+        "a log message, never shown",
+    ),
+    (
+        "views/production/live.rs",
+        "go live: a channel's switch",
         "a log message, never shown",
     ),
     (

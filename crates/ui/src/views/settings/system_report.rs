@@ -23,25 +23,25 @@ use openrecord_application::services::capabilities::{
 use super::page::{error_note, note};
 use super::SettingsView;
 use crate::components::{button, glass_panel, section_header, ButtonKind};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
-/// The section's title.
-pub(super) const TITLE: &str = "System";
-
-/// What the section says first.
-pub(super) const INTRO: &str = "What this computer offers Open Record. Where something is \
-                                missing, Open Record takes the next path listed here.";
-
-/// Said while the probes run.
-pub(super) const CHECKING: &str = "Checking this computer…";
-
-/// Said where no probe is wired.
-pub(super) const NOT_WIRED: &str = "This build does not check the computer.";
-
 /// Focus name of the Check again button.
 pub(super) const CHECK_FOCUS: &str = "system-check-again";
+
+/// The name of the Direct3D 11 line: the interface's name, the same in
+/// every language.
+const DIRECT3D11: &str = "Direct3D 11";
+/// The name of the capture by Windows.Graphics.Capture, the same in
+/// every language.
+const GRAPHICS_CAPTURE: &str = "Windows.Graphics.Capture";
+/// The name of the capture by Desktop Duplication, the same in every
+/// language.
+const DESKTOP_DUPLICATION: &str = "Desktop Duplication";
+/// The name of the NVIDIA encoder, the same in every language.
+const NVENC: &str = "NVIDIA NVENC";
 
 /// One line of a list: what it is about and what was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,173 +73,204 @@ pub(super) enum SystemSection {
     Ready(CapabilityReport),
 }
 
-/// What the probe found about a feature.
-fn availability(found: Availability) -> &'static str {
-    match found {
-        Availability::Available => "Available",
-        Availability::Unavailable => "Not available",
-        Availability::Unknown => "Not checked on this system",
-    }
+/// What the probe found about a feature, in `language`.
+fn availability(found: Availability, language: Language) -> &'static str {
+    let key = match found {
+        Availability::Available => Key::SystemAvailable,
+        Availability::Unavailable => Key::SystemUnavailable,
+        Availability::Unknown => Key::SystemNotChecked,
+    };
+    text(key, language)
 }
 
 /// An adapter's line: its name, its video memory, and whether it is a
 /// software one.
-fn adapter_value(adapter: &GpuAdapter) -> String {
+fn adapter_value(adapter: &GpuAdapter, language: Language) -> String {
     const MIB: u64 = 1 << 20;
     const GIB: u64 = 1 << 30;
     let memory = adapter.dedicated_video_memory;
     let memory = if memory >= GIB {
-        format!(", {} GB of video memory", (memory + GIB / 2) / GIB)
+        let count = ((memory + GIB / 2) / GIB).to_string();
+        Some(fill(Key::SystemAdapterGb, language, &[("count", &count)]))
     } else if memory >= MIB {
-        format!(", {} MB of video memory", memory / MIB)
+        let count = (memory / MIB).to_string();
+        Some(fill(Key::SystemAdapterMb, language, &[("count", &count)]))
     } else {
-        String::new()
+        None
     };
-    let software = if adapter.software { " (software)" } else { "" };
-    format!("{}{memory}{software}", adapter.name)
+    let mut value = adapter.name.clone();
+    if let Some(memory) = memory {
+        value.push_str(", ");
+        value.push_str(&memory);
+    }
+    if adapter.software {
+        value.push_str(" (");
+        value.push_str(text(Key::SystemAdapterSoftware, language));
+        value.push(')');
+    }
+    value
 }
 
 /// The Direct3D 11 line.
-fn direct3d_value(direct3d11: Option<Direct3d11Facts>) -> String {
+fn direct3d_value(direct3d11: Option<Direct3d11Facts>, language: Language) -> String {
     let Some(facts) = direct3d11 else {
-        return "Not used on this system".to_owned();
+        return text(Key::SystemNotUsed, language).to_owned();
     };
-    let warp = match facts.warp {
-        Availability::Available => "software rasterizer (WARP) available",
-        Availability::Unavailable => "no software rasterizer (WARP)",
-        Availability::Unknown => "software rasterizer (WARP) not checked",
-    };
+    let warp = text(
+        match facts.warp {
+            Availability::Available => Key::SystemWarpAvailable,
+            Availability::Unavailable => Key::SystemWarpUnavailable,
+            Availability::Unknown => Key::SystemWarpUnknown,
+        },
+        language,
+    );
     match facts.hardware {
-        Some(level) => format!("Hardware device, feature level {level}; {warp}"),
-        None => format!("No hardware device; {warp}"),
+        Some(level) => fill(
+            Key::SystemDirect3dHardware,
+            language,
+            &[("level", &level.to_string()), ("warp", warp)],
+        ),
+        None => fill(Key::SystemDirect3dNoHardware, language, &[("warp", warp)]),
     }
 }
 
 /// The NVENC line.
-fn nvenc_value(nvenc: NvencPresence) -> String {
+fn nvenc_value(nvenc: NvencPresence, language: Language) -> String {
+    let api = |key, (major, minor): (u32, u32)| {
+        fill(
+            key,
+            language,
+            &[("major", &major.to_string()), ("minor", &minor.to_string())],
+        )
+    };
     match nvenc {
-        NvencPresence::Present {
-            api: (major, minor),
-        } => {
-            format!("Driver installed, NVENC API {major}.{minor}")
-        }
-        NvencPresence::DriverTooOld {
-            api: (major, minor),
-        } => {
-            format!("Driver too old, NVENC API {major}.{minor}")
-        }
-        NvencPresence::Absent => "No NVIDIA driver".to_owned(),
-        NvencPresence::Unknown => "Not checked on this system".to_owned(),
+        NvencPresence::Present { api: version } => api(Key::SystemNvencPresent, version),
+        NvencPresence::DriverTooOld { api: version } => api(Key::SystemNvencTooOld, version),
+        NvencPresence::Absent => text(Key::SystemNvencAbsent, language).to_owned(),
+        NvencPresence::Unknown => text(Key::SystemNotChecked, language).to_owned(),
     }
 }
 
-/// What the probes found, one line each, one per adapter.
-pub(super) fn fact_lines(facts: &CapabilityFacts) -> Vec<Line> {
+/// What the probes found, one line each, one per adapter, in
+/// `language`.
+pub(super) fn fact_lines(facts: &CapabilityFacts, language: Language) -> Vec<Line> {
+    let say = |key| text(key, language);
     let mut lines = vec![Line::new(
-        "Operating system",
+        say(Key::SystemLabelOs),
         facts
             .os
-            .map_or_else(|| "Could not be read".to_owned(), |os| os.to_string()),
+            .map_or_else(|| say(Key::SystemOsUnread).to_owned(), |os| os.to_string()),
     )];
     if facts.adapters.is_empty() {
         let value = if facts.direct3d11.is_some() {
-            "None found"
+            say(Key::SystemAdaptersNone)
         } else {
-            "Not listed on this system"
+            say(Key::SystemAdaptersUnlisted)
         };
-        lines.push(Line::new("Graphics adapter", value));
+        lines.push(Line::new(say(Key::SystemLabelAdapter), value));
     }
     for adapter in &facts.adapters {
-        lines.push(Line::new("Graphics adapter", adapter_value(adapter)));
+        lines.push(Line::new(
+            say(Key::SystemLabelAdapter),
+            adapter_value(adapter, language),
+        ));
     }
-    lines.push(Line::new("Direct3D 11", direct3d_value(facts.direct3d11)));
     lines.push(Line::new(
-        "Windows.Graphics.Capture",
-        availability(facts.screen_capture.windows_graphics_capture),
+        DIRECT3D11,
+        direct3d_value(facts.direct3d11, language),
     ));
     lines.push(Line::new(
-        "Desktop Duplication",
-        availability(facts.screen_capture.desktop_duplication),
+        GRAPHICS_CAPTURE,
+        availability(facts.screen_capture.windows_graphics_capture, language),
     ));
-    lines.push(Line::new("NVIDIA encoder", nvenc_value(facts.nvenc)));
     lines.push(Line::new(
-        "Window transparency",
-        availability(facts.transparency),
+        DESKTOP_DUPLICATION,
+        availability(facts.screen_capture.desktop_duplication, language),
+    ));
+    lines.push(Line::new(
+        say(Key::SystemLabelNvenc),
+        nvenc_value(facts.nvenc, language),
+    ));
+    lines.push(Line::new(
+        say(Key::SystemLabelTransparency),
+        availability(facts.transparency, language),
     ));
     lines
 }
 
-/// The path each part takes, one line each.
-pub(super) fn plan_lines(plan: FallbackPlan) -> Vec<Line> {
+/// The path each part takes, one line each, in `language`.
+pub(super) fn plan_lines(plan: FallbackPlan, language: Language) -> Vec<Line> {
+    let say = |key| text(key, language);
     let capture = match plan.capture {
-        CapturePath::WindowsGraphicsCapture => "Windows.Graphics.Capture",
-        CapturePath::DesktopDuplication => "Desktop Duplication, displays only",
-        CapturePath::NotProbed => "Not checked on this system",
-        CapturePath::Unavailable => "None",
+        CapturePath::WindowsGraphicsCapture => GRAPHICS_CAPTURE,
+        CapturePath::DesktopDuplication => say(Key::SystemCaptureDuplication),
+        CapturePath::NotProbed => say(Key::SystemNotChecked),
+        CapturePath::Unavailable => say(Key::SystemNone),
     };
     let render = match plan.render {
-        RenderPath::Hardware(level) => format!("Graphics adapter, Direct3D 11 at {level}"),
-        RenderPath::Warp => "Software rasterizer (WARP), slower".to_owned(),
-        RenderPath::NotProbed => "Not checked on this system".to_owned(),
-        RenderPath::Unavailable => "None".to_owned(),
+        RenderPath::Hardware(level) => fill(
+            Key::SystemRenderHardware,
+            language,
+            &[("level", &level.to_string())],
+        ),
+        RenderPath::Warp => say(Key::SystemRenderWarp).to_owned(),
+        RenderPath::NotProbed => say(Key::SystemNotChecked).to_owned(),
+        RenderPath::Unavailable => say(Key::SystemNone).to_owned(),
     };
     let encoder = match plan.encoder {
-        EncoderPath::Nvenc => "NVIDIA NVENC",
-        EncoderPath::Software => "Software encoder",
+        EncoderPath::Nvenc => NVENC,
+        EncoderPath::Software => say(Key::SystemEncoderSoftware),
     };
     let surfaces = match plan.surfaces {
-        SurfacePath::Translucent => "Glass, as set in Appearance",
-        SurfacePath::Opaque => "Opaque is advised: the system cannot show glass",
+        SurfacePath::Translucent => say(Key::SystemSurfacesGlass),
+        SurfacePath::Opaque => say(Key::SystemSurfacesOpaque),
     };
     vec![
-        Line::new("Display capture", capture),
-        Line::new("Drawing", render),
-        Line::new("Video encoder", encoder),
-        Line::new("Window surfaces", surfaces),
+        Line::new(say(Key::SystemLabelCapture), capture),
+        Line::new(say(Key::SystemLabelDrawing), render),
+        Line::new(say(Key::SystemLabelEncoder), encoder),
+        Line::new(say(Key::SystemLabelSurfaces), surfaces),
     ]
 }
 
-/// What a notice tells the user.
-pub(super) fn notice_text(notice: Notice) -> &'static str {
-    match notice {
-        Notice::UnsupportedWindows => {
-            "This version of Windows is not supported. Open Record needs Windows 10 or later."
-        }
-        Notice::UnknownOs => "The version of the system could not be read.",
-        Notice::NoVirtualCamera => "The virtual camera needs Windows 11.",
-        Notice::CaptureByDuplication => {
-            "Windows.Graphics.Capture is not available, so displays are captured with Desktop \
-             Duplication and windows cannot be captured."
-        }
-        Notice::NoScreenCapture => "No way to capture a display was found.",
-        Notice::SoftwareRendering => {
-            "No graphics adapter can draw with Direct3D 11, so the software rasterizer draws \
-             instead. Expect the previews and outputs to be slow."
-        }
-        Notice::SoftwareAdapter => {
-            "The default graphics adapter is a software one. Installing the graphics driver \
-             makes drawing faster."
-        }
-        Notice::NoDirect3d11 => "Direct3D 11 is not available, so nothing can be drawn.",
-        Notice::NvencDriverTooOld => {
-            "The NVIDIA driver is too old for the NVIDIA encoder. Updating it makes the \
-             encoder available."
-        }
-        Notice::SoftwareEncoding => "Videos are encoded in software, which uses more CPU.",
-        Notice::OpaqueWindows => {
-            "The system cannot show translucent windows. Opaque surfaces, in Appearance, \
-             look right here."
-        }
-    }
+/// What a notice tells the user, in `language`.
+pub(super) fn notice_text(notice: Notice, language: Language) -> &'static str {
+    let key = match notice {
+        Notice::UnsupportedWindows => Key::SystemNoticeUnsupportedWindows,
+        Notice::UnknownOs => Key::SystemNoticeUnknownOs,
+        Notice::NoVirtualCamera => Key::SystemNoticeNoVirtualCamera,
+        Notice::CaptureByDuplication => Key::SystemNoticeCaptureByDuplication,
+        Notice::NoScreenCapture => Key::SystemNoticeNoScreenCapture,
+        Notice::SoftwareRendering => Key::SystemNoticeSoftwareRendering,
+        Notice::SoftwareAdapter => Key::SystemNoticeSoftwareAdapter,
+        Notice::NoDirect3d11 => Key::SystemNoticeNoDirect3d11,
+        Notice::NvencDriverTooOld => Key::SystemNoticeNvencDriverTooOld,
+        Notice::SoftwareEncoding => Key::SystemNoticeSoftwareEncoding,
+        Notice::OpaqueWindows => Key::SystemNoticeOpaqueWindows,
+    };
+    text(key, language)
 }
 
 /// The word before a notice, so its weight is read as well as seen.
-pub(super) fn severity_word(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Error => "Error",
-        Severity::Warning => "Warning",
-        Severity::Info => "Note",
-    }
+pub(super) fn severity_word(severity: Severity, language: Language) -> &'static str {
+    let key = match severity {
+        Severity::Error => Key::SystemSeverityError,
+        Severity::Warning => Key::SystemSeverityWarning,
+        Severity::Info => Key::SystemSeverityNote,
+    };
+    text(key, language)
+}
+
+/// A notice after the word of its weight, in `language`.
+pub(super) fn notice_line(notice: Notice, language: Language) -> String {
+    fill(
+        Key::SystemNoticeLine,
+        language,
+        &[
+            ("severity", severity_word(notice.severity(), language)),
+            ("notice", notice_text(notice, language)),
+        ],
+    )
 }
 
 /// The capability service the composition root wired, if any.
@@ -283,33 +314,47 @@ impl SettingsView {
         if wired && self.system == SystemSection::Unasked {
             self.check_system(cx);
         }
+        let language = locale::language(cx);
+        let say = |key| text(key, language);
         let mut panel = glass_panel(palette)
-            .child(section_header(TITLE, None, palette))
-            .child(div().child(INTRO));
+            .child(section_header(say(Key::SystemTitle), None, palette))
+            .child(div().child(say(Key::SystemIntro)));
         match (&self.system, wired) {
-            (_, false) => return panel.child(note(NOT_WIRED, palette)).into_any_element(),
+            (_, false) => {
+                return panel
+                    .child(note(say(Key::SystemNotWired), palette))
+                    .into_any_element()
+            }
             (SystemSection::Unasked | SystemSection::Checking, true) => {
                 panel = panel.child(
                     div()
                         .id("system-checking")
                         .role(Role::Status)
-                        .child(note(CHECKING, palette)),
+                        .child(note(say(Key::SystemChecking), palette)),
                 );
             }
             (SystemSection::Ready(report), true) => {
                 let report = report.clone();
                 panel = panel
-                    .child(notices(&report, palette))
-                    .child(lines("Found", &fact_lines(&report.facts), palette))
-                    .child(lines("Used", &plan_lines(report.plan), palette));
+                    .child(notices(&report, language, palette))
+                    .child(lines(
+                        say(Key::SystemFound),
+                        &fact_lines(&report.facts, language),
+                        palette,
+                    ))
+                    .child(lines(
+                        say(Key::SystemUsed),
+                        &plan_lines(report.plan, language),
+                        palette,
+                    ));
             }
         }
         let checking = self.system == SystemSection::Checking;
-        let label = if checking {
-            "Checking…"
+        let label = say(if checking {
+            Key::SystemCheckingButton
         } else {
-            "Check again"
-        };
+            Key::SystemCheckAgain
+        });
         let focus = self.focus.get(CHECK_FOCUS, 0, cx);
         let control = self.focusable(
             button(CHECK_FOCUS, label, ButtonKind::Secondary, checking, palette),
@@ -329,12 +374,12 @@ impl SettingsView {
 }
 
 /// The notices, the most severe first; errors are announced.
-fn notices(report: &CapabilityReport, palette: &Palette) -> AnyElement {
+fn notices(report: &CapabilityReport, language: Language, palette: &Palette) -> AnyElement {
     if report.notices.is_empty() {
         return div()
             .id("system-notices")
             .role(Role::Status)
-            .child("Everything Open Record prefers is available.")
+            .child(text(Key::SystemAllPreferred, language))
             .into_any_element();
     }
     let mut list = div()
@@ -343,13 +388,12 @@ fn notices(report: &CapabilityReport, palette: &Palette) -> AnyElement {
         .flex_col()
         .gap(px(spacing::S));
     for (index, notice) in report.notices.iter().enumerate() {
-        let severity = notice.severity();
-        let text = format!("{}: {}", severity_word(severity), notice_text(*notice));
-        list = list.child(match severity {
+        let line = notice_line(*notice, language);
+        list = list.child(match notice.severity() {
             Severity::Error => {
-                error_note(format!("system-notice-{index}"), text, palette).into_any_element()
+                error_note(format!("system-notice-{index}"), line, palette).into_any_element()
             }
-            Severity::Warning | Severity::Info => div().child(text).into_any_element(),
+            Severity::Warning | Severity::Info => div().child(line).into_any_element(),
         });
     }
     list.into_any_element()
