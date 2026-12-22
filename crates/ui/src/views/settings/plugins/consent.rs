@@ -2,7 +2,8 @@
 //! ADR-0256): shown in a plugin's row before it is turned on, it says in
 //! plain words what the plugin will be able to do, the domain's
 //! [`ConsentPrompt`] lines in its order (elevated first). For a plugin
-//! that runs as a program it says so, with the user's rights; for that
+//! that runs as a program it says so, with the user's rights, and for one
+//! that runs in the sandbox, that it can do nothing else; for the first
 //! plugin, and for any plugin asking for an elevated permission, Allow
 //! and turn on waits until the user ticks the box. Cancel, or Escape,
 //! closes it and turns nothing on.
@@ -151,6 +152,11 @@ impl SettingsView {
                     .text_color(palette.error_text)
                     .child(text(Key::PluginsConsentRunsAsProgram, language)),
             );
+        } else {
+            let sandboxed = note(text(Key::PluginsConsentRunsSandboxed, language), palette);
+            #[cfg(test)]
+            let sandboxed = sandboxed.debug_selector(|| "plugin-consent-sandboxed".to_owned());
+            panel = panel.child(sandboxed);
         }
         if prompt.needs_check_box {
             panel = panel.child(self.consent_box(index, asking.ticked, language, palette, cx));

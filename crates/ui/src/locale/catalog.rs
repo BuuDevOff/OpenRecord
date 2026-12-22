@@ -1226,6 +1226,9 @@ keys! {
     PluginsConsentStreamOutput = "plugins.consent.stream_output",
     /// The warning of the permission prompt of a plugin that runs as a program.
     PluginsConsentRunsAsProgram = "plugins.consent.runs_as_program",
+    /// The line of the permission prompt of a plugin that runs in the
+    /// sandbox.
+    PluginsConsentRunsSandboxed = "plugins.consent.runs_sandboxed",
     /// The check box of the permission prompt.
     PluginsConsentCheckBox = "plugins.consent.check_box",
     /// The button that asks to turn a plugin on.

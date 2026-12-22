@@ -47,7 +47,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MarketplaceCannotBrowse, "Cette version ne sait pas parcourir un registre"),
     (Key::MarketplaceCannotBrowseBody, "Votre fichier plugin-trust.json nomme un registre, mais cette version ne se connecte à aucun. Rien ne lui a été envoyé."),
     (Key::MarketplaceFromFile, "Vous pouvez installer une extension que vous avez sous forme de fichiers, signée par un éditeur de confiance, depuis Paramètres > Extensions."),
-    (Key::MarketplaceRights, "Une extension s’exécute comme un programme, avec vos droits, et non dans un bac à sable. Open Record vérifie ses fichiers et la signature de son éditeur, et vous demande avant de l’exécuter."),
+    (Key::MarketplaceRights, "Une extension s’exécute comme un programme, avec vos droits, ou dans un bac à sable, avec les seules autorisations qu’elle demande. Open Record dit lequel, vérifie ses fichiers et la signature de son éditeur, et vous demande avant de l’exécuter."),
     (Key::MarketplaceOpenPlugins, "Ouvrir Paramètres > Extensions"),
     // Paramètres > Avancé : la section Système.
     (Key::SystemTitle, "Système"),

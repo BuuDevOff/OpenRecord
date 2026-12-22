@@ -291,6 +291,24 @@ fn a_plugin_is_turned_on_only_after_its_permissions_are_allowed() {
 }
 
 #[test]
+fn a_sandboxed_plugin_says_so_and_needs_no_box_for_low_permissions() {
+    let mut sandboxed = plugin(
+        "org.example.counter",
+        PluginStatus::Disabled,
+        &[Capability::Notify],
+        None,
+    );
+    sandboxed.manifest.kind = PluginKind::Component;
+    let (host, view, mut cx) = page_with(&[sandboxed]);
+    click(&mut cx, "plugin-turn-org.example.counter");
+    cx.update(Window::simulate_next_frame);
+    assert!(cx.debug_bounds("plugin-consent-sandboxed").is_some());
+    click(&mut cx, "plugin-consent-allow");
+    assert_eq!(host.calls().enables, 1);
+    assert_eq!(status_of(&view, &cx), PluginStatus::Running);
+}
+
+#[test]
 fn closing_the_prompt_turns_nothing_on() {
     let (host, view, mut cx) = page_with(&[plugin(
         "org.example.notes",

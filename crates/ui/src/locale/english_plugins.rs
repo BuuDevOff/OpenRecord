@@ -124,6 +124,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PluginsConsentRunsAsProgram,
         "This plugin runs as a program on this computer with your rights. It can read and change your files and use the network. Install it only if you trust its publisher.",
     ),
+    (
+        Key::PluginsConsentRunsSandboxed,
+        "This plugin runs in a sandbox: it can do only what is listed above. It cannot read your files or use the network.",
+    ),
     (Key::PluginsConsentCheckBox, "I understand and want to allow this"),
     (Key::PluginsTurnOn, "Turn on…"),
     (Key::PluginsTurnOff, "Turn off"),

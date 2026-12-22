@@ -45,7 +45,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::MarketplaceCannotBrowse, "This version cannot browse a registry"),
     (Key::MarketplaceCannotBrowseBody, "Your plugin-trust.json names a registry, but this version connects to none. Nothing was sent to it."),
     (Key::MarketplaceFromFile, "You can install a plugin you have as files, signed by a publisher you trust, from Settings > Plugins."),
-    (Key::MarketplaceRights, "A plugin runs as a program with your rights, not in a sandbox. Open Record checks its files and its publisher’s signature, and asks you before it runs."),
+    (Key::MarketplaceRights, "A plugin runs as a program with your rights, or in a sandbox with only the permissions it asks for. Open Record says which, checks its files and its publisher’s signature, and asks you before it runs."),
     (Key::MarketplaceOpenPlugins, "Open Settings > Plugins"),
     // Settings > Advanced: the System section.
     (Key::SystemTitle, "System"),

@@ -106,6 +106,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::PluginsConsentRunsAsProgram,
         "Cette extension s’exécute comme un programme sur cet ordinateur, avec vos droits. Elle peut lire et modifier vos fichiers et utiliser le réseau. Ne l’installez que si vous faites confiance à son éditeur.",
     ),
+    (
+        Key::PluginsConsentRunsSandboxed,
+        "Cette extension s’exécute dans un bac à sable\u{a0}: elle ne peut faire que ce qui est indiqué ci-dessus. Elle ne peut ni lire vos fichiers ni utiliser le réseau.",
+    ),
     (Key::PluginsConsentCheckBox, "Je comprends et je veux l’autoriser"),
     (Key::PluginsTurnOn, "Activer…"),
     (Key::PluginsTurnOff, "Désactiver"),

@@ -485,6 +485,9 @@ impl SettingsView {
                 text(Key::PluginsConsentRunsAsProgram, language),
                 palette.error_text,
             ));
+        } else {
+            let sandboxed = text(Key::PluginsConsentRunsSandboxed, language);
+            body = body.child(note(sandboxed, palette));
         }
         if prompt.needs_check_box {
             let label = text(Key::PluginsConsentCheckBox, language);
