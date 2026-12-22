@@ -146,3 +146,44 @@ fn the_capture_names_its_backend() {
         "media-foundation"
     );
 }
+
+#[test]
+fn a_read_that_never_returns_is_a_gap_and_does_not_hold_the_stream() {
+    // A stalled driver: the first read gives a picture, the second blocks
+    // until the test lets it go.
+    let (release, stalled) = crossbeam_channel::bounded::<()>(0);
+    let mut first = true;
+    let reads = Reads::spawn(move || {
+        if !std::mem::take(&mut first) {
+            let _ = stalled.recv();
+        }
+        Ok(Some(VideoFrame::Cpu {
+            format: PixelFormat::Bgra8,
+            width: 1,
+            height: 1,
+            stride: 4,
+            data: std::sync::Arc::from(vec![0_u8; 4].into_boxed_slice()),
+            color_space: ColorSpace::SRGB,
+            pts: Timestamp::from_nanos(0),
+        }))
+    })
+    .unwrap();
+    let picture = reads.next(Duration::from_secs(30)).unwrap();
+    assert!(picture.is_some());
+    assert!(reads.next(Duration::from_millis(20)).unwrap().is_none());
+    // Closing does not wait for the stuck read either.
+    reads.settle(Duration::from_millis(20));
+    drop(release);
+    assert!(reads.next(Duration::from_secs(30)).unwrap().is_some());
+}
+
+#[test]
+fn a_failed_read_ends_the_stream() {
+    let reads = Reads::spawn(|| Err(VideoDeviceError::NotFound)).unwrap();
+    let wait = Duration::from_secs(30);
+    assert_eq!(reads.next(wait).err(), Some(VideoDeviceError::NotFound));
+    assert!(matches!(
+        reads.next(wait),
+        Err(VideoDeviceError::Backend { .. })
+    ));
+}

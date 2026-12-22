@@ -107,6 +107,10 @@ pub(crate) struct Device {
     pub(crate) refuse: Option<VideoDeviceError>,
     /// The running stream fails with this error at its next read.
     pub(crate) fail: Option<VideoDeviceError>,
+    /// The streams deliver nothing and do not fail.
+    pub(crate) silent: bool,
+    /// How long each read takes, besides 2 ms.
+    pub(crate) read_time: Duration,
     /// Streams alive now.
     pub(crate) held: usize,
     /// Most streams alive at once.
@@ -163,10 +167,14 @@ struct FakeStream {
 
 impl VideoDeviceStream for FakeStream {
     fn next_frame(&mut self) -> Result<Option<VideoFrame>, VideoDeviceError> {
-        std::thread::sleep(Duration::from_millis(2));
+        let read_time = self.device.lock().unwrap().read_time;
+        std::thread::sleep(Duration::from_millis(2) + read_time);
         let mut device = self.device.lock().unwrap();
         if let Some(error) = device.fail.take() {
             return Err(error);
+        }
+        if device.silent {
+            return Ok(None);
         }
         device.reads = device.reads.wrapping_add(1);
         Ok(Some(frame(device.reads)))

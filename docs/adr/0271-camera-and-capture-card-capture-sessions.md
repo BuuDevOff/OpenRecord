@@ -65,6 +65,13 @@ the first frame, waits for an unplugged device to come back and reopens
 it in its last mode. A new subscriber to a session that stopped trying
 makes it try again, which is how Reconnect reaches it.
 
+A device can also stop sending without an error: a stalled driver, or a
+capture card whose signal is cut. `next_frame` therefore gives `Ok(None)`
+after a fraction of a second without a picture, and a session that got
+none for five seconds (ten for the first one) closes the device, says it
+stopped and opens it again on the next poll, for as long as something
+shows it: such a stop is not a failed open, so it is not counted.
+
 ### 3. Problems are said in words and read as statuses
 
 `DeviceProblem` names why a source shows nothing: not connected, used by
@@ -84,9 +91,11 @@ video stream's handler, and reads it with a synchronous
 `IMFSourceReader` created from that source, with video processing on.
 It asks for NV12, else RGB32 from the reader's converter (YUY2, UYVY and
 decoded Motion JPEG), and converts each picture to BGRA with the video
-file reader's conversion. Preempted, failed-to-start-streaming, locked
-and sharing-violation errors are `Busy`; device-invalidated and removed
-are `NotFound`. The media source is shut down when the stream drops.
+file reader's conversion. The reader is read on a thread of its own, so a
+read the driver never answers holds neither the session nor the device:
+the media source is shut down from the session's thread. Preempted,
+failed-to-start-streaming, locked and sharing-violation errors are
+`Busy`; device-invalidated and removed are `NotFound`. The media source is shut down when the stream drops.
 Names and symbolic links are never logged.
 
 ### 5. One table in the app, built on first use

@@ -10,13 +10,20 @@
 //! the CPU, as video files are (ADR-0193), and handed to the scene inputs
 //! like any other frame.
 //!
-//! The reader runs synchronously on the thread that opened it, which
-//! joins the process's multithreaded COM apartment and starts Media
-//! Foundation for as long as the stream lives. An unplugged device makes
+//! The reader is read synchronously on a thread of its own, which hands
+//! the pictures to the stream: a driver that stalls, or a card without a
+//! signal, blocks that thread only, so the stream answers within
+//! [`READ_WAIT`] and closing it shuts the media source down, which lets
+//! the device go even while a read is stuck. The process's multithreaded
+//! COM apartment is joined and Media Foundation started for as long as
+//! the stream and its thread live. An unplugged device makes
 //! the read fail with "device invalidated", a device taken by another
 //! application with "preempted" or "failed to start streaming": both are
 //! reported as port errors, never with the device's name or link.
 
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use openrecord_application::ports::video_devices::capture::{
     VideoDeviceCapture, VideoDeviceStream,
 };
@@ -42,6 +49,14 @@ use crate::video_file::{choose_output, convert, geometry, Geometry};
 
 /// Media Foundation's time unit, in nanoseconds.
 const UNIT_NS: i64 = 100;
+
+/// How long [`MfDeviceStream`] waits for a picture before it says there is
+/// none this time.
+const READ_WAIT: Duration = Duration::from_millis(250);
+
+/// How long closing a stream waits for its reading thread to end, once the
+/// media source is shut down.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
 
 /// Samples in a row whose pictures cannot be read before the stream
 /// counts as failed, so the source says so instead of waiting.
@@ -88,23 +103,85 @@ fn capture_error(action: &str, code: HRESULT) -> VideoDeviceError {
     device_error(action, code)
 }
 
+/// What reading the device once gave.
+type Read = Result<Option<VideoFrame>, VideoDeviceError>;
+
 /// A running stream of one device.
 struct MfDeviceStream {
-    reader: IMFSourceReader,
     source: IMFMediaSource,
     activate: IMFActivate,
-    geometry: Geometry,
-    /// Samples in a row whose picture could not be read.
-    unreadable: u32,
-    // Dropped last: the reader and the source need Media Foundation.
+    reads: Reads,
+    // Dropped last: the source needs Media Foundation.
     _runtime: MfRuntime,
 }
 
 // SAFETY: the process joined the multithreaded apartment
-// (`CoIncrementMTAUsage` in `MfRuntime`), in which the source reader, the
-// media source and the activation object are free-threaded; the stream
-// is moved once, before any call, to the session thread that reads it.
+// (`CoIncrementMTAUsage` in `MfRuntime`), in which the media source and
+// the activation object are free-threaded; the stream is moved once,
+// before any call, to the session thread that reads it.
 unsafe impl Send for MfDeviceStream {}
+
+/// Reads made on a thread of their own, taken one at a time.
+struct Reads {
+    results: Receiver<Read>,
+}
+
+impl Reads {
+    /// Call `read` on a new thread until it fails or this is dropped. At
+    /// most one result waits to be taken.
+    fn spawn(mut read: impl FnMut() -> Read + Send + 'static) -> Result<Self, VideoDeviceError> {
+        let (sender, results): (Sender<Read>, _) = crossbeam_channel::bounded(1);
+        std::thread::Builder::new()
+            .name("openrecord-video-device-read".to_owned())
+            .spawn(move || loop {
+                let result = read();
+                let over = result.is_err();
+                if sender.send(result).is_err() || over {
+                    break;
+                }
+            })
+            .map_err(|_| VideoDeviceError::Backend {
+                backend: BACKEND,
+                message: "the reading thread did not start".to_owned(),
+            })?;
+        Ok(Self { results })
+    }
+
+    /// The next result, or no picture when none comes within `wait`.
+    fn next(&self, wait: Duration) -> Read {
+        match self.results.recv_timeout(wait) {
+            Ok(result) => result,
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => Err(VideoDeviceError::Backend {
+                backend: BACKEND,
+                message: "the device's stream ended".to_owned(),
+            }),
+        }
+    }
+
+    /// Wait until the thread ended, for `wait` in all; one stuck in a read
+    /// is left behind, and ends when its read does.
+    fn settle(&self, wait: Duration) {
+        let deadline = Instant::now() + wait;
+        while self.results.recv_deadline(deadline).is_ok() {}
+    }
+}
+
+/// The source reader of a stream, on the thread that reads it.
+struct DeviceReader {
+    reader: IMFSourceReader,
+    geometry: Geometry,
+    /// Samples in a row whose picture could not be read.
+    unreadable: u32,
+    // Dropped last: the reader needs Media Foundation, also when the
+    // stream went before a stuck read ended.
+    _runtime: MfRuntime,
+}
+
+// SAFETY: as for the stream: the source reader is free-threaded in the
+// multithreaded apartment, and is moved once, before any read, to the
+// thread that reads it.
+unsafe impl Send for DeviceReader {}
 
 fn stream_index() -> u32 {
     MF_SOURCE_READER_FIRST_VIDEO_STREAM.0.cast_unsigned()
@@ -132,13 +209,21 @@ impl MfDeviceStream {
         // the source it creates is shut down in drop or below.
         let source: IMFMediaSource = unsafe { activate.ActivateObject() }
             .map_err(|error| capture_error("activating the device", error.code()))?;
-        match open_reader(&source, mode) {
-            Ok((reader, geometry)) => Ok(Self {
+        let reads = MfRuntime::acquire().and_then(|share| {
+            let (reader, geometry) = open_reader(&source, mode)?;
+            let mut reader = DeviceReader {
                 reader,
-                source,
-                activate,
                 geometry,
                 unreadable: 0,
+                _runtime: share,
+            };
+            Reads::spawn(move || reader.next_frame())
+        });
+        match reads {
+            Ok(reads) => Ok(Self {
+                source,
+                activate,
+                reads,
                 _runtime: runtime,
             }),
             Err(error) => {
@@ -147,7 +232,24 @@ impl MfDeviceStream {
             }
         }
     }
+}
 
+impl VideoDeviceStream for MfDeviceStream {
+    fn next_frame(&mut self) -> Result<Option<VideoFrame>, VideoDeviceError> {
+        self.reads.next(READ_WAIT)
+    }
+}
+
+impl Drop for MfDeviceStream {
+    fn drop(&mut self) {
+        // The media source takes calls from any thread: shutting it down
+        // lets the device go and ends a read in progress.
+        shut_down(&self.source, &self.activate);
+        self.reads.settle(CLOSE_WAIT);
+    }
+}
+
+impl DeviceReader {
     /// The next sample of the stream, or `None` for a gap.
     fn read(&mut self) -> Result<Option<IMFSample>, VideoDeviceError> {
         let mut flags = 0_u32;
@@ -189,10 +291,9 @@ impl MfDeviceStream {
         }
         Ok(sample)
     }
-}
 
-impl VideoDeviceStream for MfDeviceStream {
-    fn next_frame(&mut self) -> Result<Option<VideoFrame>, VideoDeviceError> {
+    /// Wait for the next picture; `None` for a gap.
+    fn next_frame(&mut self) -> Read {
         let Some(sample) = self.read()? else {
             return Ok(None);
         };
@@ -210,12 +311,6 @@ impl VideoDeviceStream for MfDeviceStream {
             });
         }
         Ok(frame)
-    }
-}
-
-impl Drop for MfDeviceStream {
-    fn drop(&mut self) {
-        shut_down(&self.source, &self.activate);
     }
 }
 

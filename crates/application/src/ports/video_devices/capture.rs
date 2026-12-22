@@ -8,8 +8,9 @@
 //!
 //! A stream is read on the thread that opened it, by the session that
 //! owns it ([`crate::services::video_devices::VideoDeviceFeeds`]):
-//! reads block, so they never run on the preview's or the program's
-//! thread. Dropping the stream closes the device.
+//! reads block, for a fraction of a second at most when the device sends
+//! nothing, so they never run on the preview's or the program's thread.
+//! Dropping the stream closes the device.
 
 use std::fmt;
 
@@ -42,7 +43,10 @@ pub trait VideoDeviceCapture: Send + Sync + fmt::Debug {
 pub trait VideoDeviceStream: Send {
     /// Wait for the next frame of the device: a BGRA or RGBA picture on
     /// the CPU. `Ok(None)` when the device sent no picture this time (a
-    /// gap in its stream); the caller simply reads again.
+    /// gap in its stream, or a fraction of a second without one); the
+    /// caller simply reads again, or gives the device up. A backend must
+    /// not wait longer than that: the caller could neither notice a device
+    /// that stalled nor close it.
     ///
     /// # Errors
     ///

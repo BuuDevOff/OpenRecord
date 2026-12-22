@@ -15,7 +15,9 @@
 //! [`VideoDeviceCapture`] port, and when the device is unplugged it waits
 //! for the same device to come back and opens it again. A device held by
 //! another application, refused by the privacy settings or without a
-//! usable mode is said in words ([`DeviceProblem`]).
+//! usable mode is said in words ([`DeviceProblem`]). A device that sends
+//! no picture for a while without failing is closed and opened again,
+//! until it sends one or the last subscriber goes.
 //!
 //! Nothing runs before a subscription: building the feeds opens no
 //! device and starts no thread.
@@ -23,7 +25,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use openrecord_media_core::VideoFrame;
@@ -40,6 +42,10 @@ use super::watch::{follow_poll, DevicePoll, VideoDeviceWatch};
 
 /// How often a session without a running stream lists the devices.
 const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How long a running device may send no picture before it is opened
+/// again; one just opened gets twice that for its first picture.
+const DEFAULT_SILENCE: Duration = Duration::from_secs(5);
 
 /// How long a new session waits for the previous session of the same
 /// device and mode to let the device go.
@@ -156,6 +162,7 @@ pub struct VideoDeviceFeeds {
     catalog: Arc<dyn VideoDeviceCatalog>,
     capture: Arc<dyn VideoDeviceCapture>,
     poll_interval: Duration,
+    silence: Duration,
     sessions: Mutex<HashMap<FeedKey, Entry>>,
 }
 
@@ -178,6 +185,7 @@ impl VideoDeviceFeeds {
             catalog,
             capture,
             poll_interval: DEFAULT_POLL_INTERVAL,
+            silence: DEFAULT_SILENCE,
             sessions: Mutex::new(HashMap::new()),
         }
     }
@@ -187,6 +195,14 @@ impl VideoDeviceFeeds {
     #[must_use]
     pub fn with_poll_interval(mut self, interval: Duration) -> Self {
         self.poll_interval = interval.max(Duration::from_millis(1));
+        self
+    }
+
+    /// The same feeds, opening again a device that sent no picture for
+    /// `silence`, or for twice that since it was opened.
+    #[must_use]
+    pub fn with_silence_limit(mut self, silence: Duration) -> Self {
+        self.silence = silence;
         self
     }
 
@@ -242,6 +258,9 @@ impl VideoDeviceFeeds {
             last_error: None,
             first_failures: 0,
             pictured: false,
+            silent: false,
+            heard: Instant::now(),
+            silence: self.silence,
             poll_interval: self.poll_interval,
             published: Arc::clone(&session.published),
             retry: Arc::clone(&session.retry),
@@ -336,6 +355,13 @@ struct Runner {
     first_failures: u32,
     /// Whether the running stream delivered a frame.
     pictured: bool,
+    /// Whether the device was last closed for sending no picture, and has
+    /// sent none since.
+    silent: bool,
+    /// When the running stream last delivered a frame, or was opened.
+    heard: Instant,
+    /// How long a running stream may deliver nothing.
+    silence: Duration,
     poll_interval: Duration,
     published: Arc<Mutex<Published>>,
     retry: Arc<AtomicBool>,
@@ -401,10 +427,21 @@ impl Runner {
                     self.pictured = true;
                     self.link.on_session_stable();
                 }
+                self.silent = false;
+                self.heard = Instant::now();
                 self.publish(Some(frame), None);
             }
             Ok(None) => {
-                let _ = self.wait(EMPTY_READ_PAUSE);
+                let limit = if self.pictured {
+                    self.silence
+                } else {
+                    self.silence * 2
+                };
+                if self.heard.elapsed() >= limit {
+                    self.fall_silent();
+                } else {
+                    let _ = self.wait(EMPTY_READ_PAUSE);
+                }
             }
             Err(error) => {
                 warn!(%error, "a video device stream ended");
@@ -418,6 +455,22 @@ impl Runner {
                 self.publish_state();
             }
         }
+    }
+
+    /// Close a device that sends nothing: the next poll opens it again.
+    /// Never counted as a failed open, so a capture card whose signal is
+    /// cut comes back with it, however long it takes.
+    fn fall_silent(&mut self) {
+        warn!("a video device sends no picture; it is opened again");
+        self.silent = true;
+        self.last_error = Some(VideoDeviceError::Backend {
+            backend: self.capture.backend_id(),
+            message: "the device sends no picture".to_owned(),
+        });
+        let gone = VideoDeviceEvent::Removed(self.device.clone());
+        let action = self.link.on_device_event(&gone);
+        self.act(action);
+        self.publish_state();
     }
 
     /// List the devices and follow the change.
@@ -510,6 +563,7 @@ impl Runner {
                 match self.capture.open(&id, mode) {
                     Ok(stream) => {
                         self.stream = Some(stream);
+                        self.heard = Instant::now();
                         self.last_error = None;
                         self.link.on_opened();
                     }
@@ -542,7 +596,9 @@ impl Runner {
                 }
                 error => error,
             },
-            LinkState::Opening { .. } | LinkState::Active { .. } => None,
+            LinkState::Opening { .. } | LinkState::Active { .. } => {
+                self.silent.then_some(DeviceProblem::Stopped)
+            }
             LinkState::Lost { .. } => Some(match error {
                 Some(DeviceProblem::Busy) => DeviceProblem::Busy,
                 Some(DeviceProblem::NotConnected) => DeviceProblem::NotConnected,

@@ -247,6 +247,29 @@ fn a_stream_that_fails_before_its_first_frame_counts_as_a_failed_open() {
 }
 
 #[test]
+fn a_device_that_sends_nothing_is_opened_again_until_it_does() {
+    let catalog = FakeCatalog::with_camera();
+    let capture = Arc::new(FakeCapture::default());
+    let feeds = feeds_of(&catalog, &capture).with_silence_limit(Duration::from_millis(20));
+    let mut feed = subscribe(&feeds);
+    wait_for(&mut feed, "a frame", |feed| feed.frame().is_some());
+    // The driver stalls: reads neither fail nor bring a picture.
+    capture.device().silent = true;
+    wait_for(&mut feed, "the stop said", |feed| {
+        feed.problem() == Some(DeviceProblem::Stopped)
+    });
+    assert!(feed.frame().is_none(), "no stale frame is kept");
+    // More opens than a device that refuses them gets, still said.
+    wait_until("eight more opens", || capture.device().opened.len() >= 9);
+    feed.poll();
+    assert_eq!(feed.problem(), Some(DeviceProblem::Stopped));
+    assert_eq!(capture.device().most_held, 1, "closed before each open");
+    capture.device().silent = false;
+    wait_for(&mut feed, "frames again", |feed| feed.frame().is_some());
+    assert_eq!(feed.problem(), None);
+}
+
+#[test]
 fn every_problem_has_its_own_sentence() {
     let mut reasons: Vec<&str> = DeviceProblem::ALL.iter().map(|p| p.reason()).collect();
     for problem in DeviceProblem::ALL {
