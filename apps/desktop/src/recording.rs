@@ -16,7 +16,9 @@
 //!
 //! The program feeds a replay buffer (ADR-0121) while a recording or a
 //! stream runs; [`Program::replay_saver`] gives it the saved settings and
-//! saves what it holds into the recordings folder. [`with_auto_remux`]
+//! saves what it holds into the recordings folder, and
+//! [`Program::follow_replay_settings`] gives it the settings again each
+//! time they change in Settings. [`with_auto_remux`]
 //! copies each finished recording into classic MP4 when the preferences
 //! ask for it (ADR-0122).
 //!
@@ -47,7 +49,9 @@ mod sound_tests;
 mod windows;
 
 use std::path::PathBuf;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::live::{GoLive, LiveError};
@@ -69,6 +73,7 @@ use openrecord_application::services::program_output::{
 use openrecord_application::services::recorder_space::SpaceWatchedRecorder;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_application::services::remux::{AutoRemux, RemuxService};
+use openrecord_application::services::replay_buffer::ReplaySettings;
 use openrecord_media_core::MediaClock;
 use openrecord_muxing::{FileRemuxer, Muxer};
 use openrecord_storage::{FsEmergencyReserve, FsFolderCheck, FsVolumeSpace};
@@ -76,6 +81,11 @@ use replay::ReplaySaver;
 
 /// How often a stop at exit asks again while a start or stop is in flight.
 const BUSY_RETRY: Duration = Duration::from_millis(50);
+
+/// How often [`Program::follow_replay_settings`] reads the replay
+/// settings in the app: a change made in Settings reaches the buffer
+/// within this time.
+pub const REPLAY_SETTINGS_POLL: Duration = Duration::from_secs(1);
 
 /// Debug builds: the folder recordings go to instead of the one chosen in
 /// Settings and the Videos folder (ADR-0027), for development runs that
@@ -253,6 +263,95 @@ impl Program {
         .with_headroom(limits.thresholds().critical_floor);
         saver.apply_settings(preferences);
         saver
+    }
+
+    /// Give the program's replay buffer the replay settings `preferences`
+    /// keep each time they change, as Settings > Recording > Output saves
+    /// them (ADR-0149): a thread of its own reads them every `every` and
+    /// hands them to the buffer when they differ from what it runs with,
+    /// whether a recording or a stream runs or not. What no longer fits
+    /// leaves the buffer at once. Settings that cannot be read, or are out
+    /// of bounds, give the defaults, as at the start. The thread stops
+    /// when the returned watch is dropped.
+    ///
+    /// The preferences port says nothing when a setting is saved, and a
+    /// store that forwards every method to hear it would answer the
+    /// defaults for any method added to the port later, so the settings
+    /// are read instead: one lock of the store's memory per read.
+    #[must_use]
+    pub fn follow_replay_settings(
+        &self,
+        preferences: Arc<dyn PreferencesStore>,
+        every: Duration,
+    ) -> ReplaySettingsWatch {
+        let Some(replay) = self.outputs.replay() else {
+            return ReplaySettingsWatch {
+                stop: None,
+                thread: None,
+            };
+        };
+        let (stop, stopped) = mpsc::channel::<()>();
+        let thread = std::thread::Builder::new()
+            .name("replay-settings".to_owned())
+            .spawn(move || loop {
+                let kept = kept_replay_settings(preferences.as_ref());
+                if replay.settings() != kept {
+                    replay.set_settings(kept);
+                    tracing::info!(
+                        seconds = kept.seconds(),
+                        max_bytes = kept.max_bytes(),
+                        "replay buffer settings changed"
+                    );
+                }
+                match stopped.recv_timeout(every) {
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
+                }
+            });
+        match thread {
+            Ok(thread) => ReplaySettingsWatch {
+                stop: Some(stop),
+                thread: Some(thread),
+            },
+            Err(error) => {
+                tracing::warn!(%error, "the replay settings cannot be followed; a change applies at the next start");
+                ReplaySettingsWatch {
+                    stop: None,
+                    thread: None,
+                }
+            }
+        }
+    }
+}
+
+/// The replay settings `preferences` keep, the defaults when none are
+/// kept, they are out of bounds or they cannot be read. Logs nothing:
+/// [`Program::replay_saver`] said why at the start.
+fn kept_replay_settings(preferences: &dyn PreferencesStore) -> ReplaySettings {
+    preferences
+        .replay_preferences()
+        .ok()
+        .flatten()
+        .and_then(|kept| kept.settings())
+        .unwrap_or_default()
+}
+
+/// Follows the replay settings for [`Program::follow_replay_settings`]
+/// until dropped.
+#[derive(Debug)]
+pub struct ReplaySettingsWatch {
+    stop: Option<Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for ReplaySettingsWatch {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -698,6 +797,48 @@ mod tests {
         // Nothing ran on the program yet: nothing to save, nothing made.
         assert_eq!(saver.save(), Err(ReplaySaveError::Empty));
         assert!(!scratch.0.exists());
+    }
+
+    /// Wait up to five seconds for `done`.
+    fn wait_for(what: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_replay_setting_saved_in_settings_reaches_the_running_buffer() {
+        use openrecord_application::ports::preferences::ReplayPreferences;
+        let program = test_program();
+        let replay = program.outputs.replay().expect("a replay buffer");
+        let preferences = preferences();
+        let watch = program
+            .follow_replay_settings(Arc::clone(&preferences) as _, Duration::from_millis(10));
+        preferences
+            .save_replay_preferences(Some(ReplayPreferences {
+                seconds: 60,
+                max_mib: 256,
+            }))
+            .unwrap();
+        wait_for("the new length", || replay.settings().seconds() == 60);
+        assert_eq!(replay.settings().max_bytes(), 256 * 1024 * 1024);
+        // Use defaults in Settings: the buffer goes back to them.
+        preferences.save_replay_preferences(None).unwrap();
+        wait_for("the defaults", || {
+            replay.settings() == ReplaySettings::default()
+        });
+        // Dropped, the watch stops reading.
+        drop(watch);
+        preferences
+            .save_replay_preferences(Some(ReplayPreferences {
+                seconds: 30,
+                max_mib: 64,
+            }))
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(replay.settings(), ReplaySettings::default());
     }
 
     /// A launcher that says what it was asked.

@@ -39,7 +39,8 @@
 //! - Hand the Production tab the outputs beside a recording (ADR-0121,
 //!   ADR-0122, [`media`]): the replay save, screenshots of the program
 //!   preview, and the recordings library with its conversion to classic
-//!   MP4 and its delete.
+//!   MP4 and its delete. The replay buffer follows its settings as they
+//!   change in Settings (ADR-0149).
 //! - Check the recordings folder for interrupted recordings at startup,
 //!   on a thread of its own, and wire the recovery report that repairs
 //!   them to copies (ADR-0025). The file being recorded is never touched.
@@ -195,6 +196,12 @@ fn main() {
     // the recordings folder, each keeping the critical disk space level
     // free.
     services.media = media::services(&services, &recordings, &outputs, &program);
+    // A replay length or memory cap saved in Settings reaches the replay
+    // buffer within a second, whatever runs (ADR-0149).
+    let replay_settings = program.follow_replay_settings(
+        Arc::clone(&services.preferences),
+        recording::REPLAY_SETTINGS_POLL,
+    );
     services.recovery = recovery::start(recordings.current().as_deref(), outputs);
     services.recordings_folder = recordings as _;
     services.resources = Arc::new(SystemResourceMonitor::new());
@@ -223,6 +230,7 @@ fn main() {
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
     openrecord_ui::run(services);
+    drop(replay_settings);
     // Skipped when the operating system ends the process instead. The
     // stream ends first: it takes at most its drain time.
     recording::stop_live_on_exit(live.as_ref(), EXIT_WAIT);

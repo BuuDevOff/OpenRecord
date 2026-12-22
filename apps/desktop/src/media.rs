@@ -55,7 +55,8 @@ pub const NOT_DELETED: &str = "The recording could not be deleted.";
 /// written without reading them, converts a recording to classic MP4 and
 /// deletes one. Each leaves the critical level of the disk space settings
 /// free. The replay buffer takes the length and cap kept in the
-/// preferences now; a change applies at the next start.
+/// preferences now; the composition root has it follow a change
+/// (`Program::follow_replay_settings`).
 #[must_use]
 pub fn services(
     services: &UiServices,
