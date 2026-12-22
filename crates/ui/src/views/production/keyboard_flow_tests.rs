@@ -364,47 +364,100 @@ fn mixer_controls(cx: &mut VisualTestContext) -> Vec<(usize, &'static str, Bound
     controls
 }
 
-/// The mixer control the focus ring is drawn around, if the keyboard is
-/// on one: the smallest control the ring holds.
-fn ringed_control(cx: &mut VisualTestContext) -> Option<(usize, &'static str)> {
-    let ring = cx.debug_bounds("focus-ring")?;
+/// Where the focus ring is drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Ringed {
+    /// Around a known control of a strip.
+    Control(usize, &'static str),
+    /// Around another stop inside a strip, such as one this test does not
+    /// know yet.
+    InStrip,
+    /// Outside the strips, or nowhere.
+    Outside,
+}
+
+/// Where the focus ring is drawn now: around the smallest strip control
+/// it holds, else inside a strip, else outside the mixer's strips.
+fn ringed(cx: &mut VisualTestContext) -> Ringed {
+    /// How far outside its controls a strip is still the strip.
+    const MARGIN: f32 = 8.0;
+    let Some(ring) = cx.debug_bounds("focus-ring") else {
+        return Ringed::Outside;
+    };
     let holds = |part: &Bounds<Pixels>| {
         part.origin.x >= ring.origin.x
             && part.origin.y >= ring.origin.y
             && part.bottom_right().x <= ring.bottom_right().x
             && part.bottom_right().y <= ring.bottom_right().y
     };
-    mixer_controls(cx)
-        .into_iter()
+    let controls = mixer_controls(cx);
+    let smallest = controls
+        .iter()
         .filter(|(_, _, part)| holds(part))
         .min_by(|a, b| {
             let area =
                 |part: &Bounds<Pixels>| f32::from(part.size.width) * f32::from(part.size.height);
             area(&a.2).total_cmp(&area(&b.2))
-        })
-        .map(|(strip, kind, _)| (strip, kind))
+        });
+    if let Some((strip, kind, _)) = smallest {
+        return Ringed::Control(*strip, kind);
+    }
+    let (x, y) = (f32::from(ring.center().x), f32::from(ring.center().y));
+    let in_a_strip = controls.iter().any(|(strip, _, _)| {
+        let own = controls.iter().filter(|(at, _, _)| at == strip);
+        let left = own
+            .clone()
+            .map(|c| f32::from(c.2.left()))
+            .fold(f32::INFINITY, f32::min);
+        let right = own
+            .clone()
+            .map(|c| f32::from(c.2.right()))
+            .fold(f32::NEG_INFINITY, f32::max);
+        let top = own
+            .clone()
+            .map(|c| f32::from(c.2.top()))
+            .fold(f32::INFINITY, f32::min);
+        let bottom = own
+            .map(|c| f32::from(c.2.bottom()))
+            .fold(f32::NEG_INFINITY, f32::max);
+        (left - MARGIN..=right + MARGIN).contains(&x)
+            && (top - MARGIN..=bottom + MARGIN).contains(&y)
+    });
+    if in_a_strip {
+        Ringed::InStrip
+    } else {
+        Ringed::Outside
+    }
 }
 
-/// The mixer controls `key` (Tab or Shift+Tab) rings, in order, over one
-/// whole cycle of the tab's stops from the stop after the focus. The
-/// mixer's stops must follow one another, with no other stop among them.
+/// The known strip controls `key` (Tab or Shift+Tab) rings, in order,
+/// over one whole cycle of the tab's stops from the stop after the
+/// focus. The strips' stops must follow one another, with no stop outside
+/// the strips among them.
 fn mixer_tab_walk(cx: &mut VisualTestContext, key: &'static str) -> Vec<(usize, &'static str)> {
     press(cx, key);
     let start = focused(cx).expect("a stop has the focus");
     let mut stops = Vec::new();
     for _ in 0..4 * MOST_STOPS {
-        stops.push(ringed_control(cx));
+        stops.push(ringed(cx));
         press(cx, key);
         if focused(cx).as_ref() == Some(&start) {
-            let first = stops.iter().position(Option::is_some);
-            let last = stops.iter().rposition(Option::is_some);
+            let inside = |stop: &Ringed| *stop != Ringed::Outside;
+            let first = stops.iter().position(inside);
+            let last = stops.iter().rposition(inside);
             if let (Some(first), Some(last)) = (first, last) {
                 assert!(
-                    stops[first..=last].iter().all(Option::is_some),
-                    "{key}: another stop among the mixer's: {stops:?}"
+                    stops[first..=last].iter().all(inside),
+                    "{key}: a stop outside the strips among theirs: {stops:?}"
                 );
             }
-            return stops.into_iter().flatten().collect();
+            return stops
+                .into_iter()
+                .filter_map(|stop| match stop {
+                    Ringed::Control(strip, kind) => Some((strip, kind)),
+                    _ => None,
+                })
+                .collect();
         }
     }
     panic!("{key} did not come back to its start");
