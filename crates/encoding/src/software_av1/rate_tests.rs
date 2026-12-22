@@ -1,6 +1,7 @@
 //! Rate control, GOP, preset and latency settings of the rav1e backend
-//! (`TASK.md` 7.3, ADR-0097): each setting is checked by encoding small
-//! synthetic pictures on the CPU and looking at what comes out.
+//! (`TASK.md` 7.3, ADR-0097, ADR-0245): each setting is checked by
+//! encoding small synthetic pictures on the CPU and looking at what comes
+//! out.
 
 use std::sync::Arc;
 
@@ -339,9 +340,9 @@ fn rate_settings_rav1e_cannot_honour_are_refused_by_name() {
         (
             RateControlMode::ConstantBitrate {
                 bitrate_kbps: 2_000,
-                buffer_ms: 1_000,
+                buffer_ms: 0,
             },
-            "constant bitrate is not offered",
+            "must not be zero",
         ),
         (vbr(0, 0), "must not be zero"),
         (vbr(2_000, 1_000), "below the average"),
@@ -422,9 +423,9 @@ fn picture_and_gop_settings_rav1e_cannot_honour_are_refused_by_name() {
 fn the_backend_refuses_with_the_same_reasons() {
     let backend = Rav1eBackend;
     let config = VideoEncoderConfig {
-        rate_control: RateControlMode::ConstantBitrate {
-            bitrate_kbps: 2_000,
-            buffer_ms: 1_000,
+        gop: GopConfig {
+            max_b_frames: 2,
+            ..config(quality(30), 30).gop
         },
         ..config(quality(30), 30)
     };
@@ -433,11 +434,204 @@ fn the_backend_refuses_with_the_same_reasons() {
     );
     match opened {
         Err(EncoderError::UnsupportedConfig(message)) => {
-            assert!(
-                message.contains("constant bitrate is not offered"),
-                "{message}"
-            );
+            assert!(message.contains("max_b_frames to 0"), "{message}");
         }
         other => panic!("expected a refusal, got {other:?}"),
     }
+}
+
+/// Bits of `packets` per second over every run of `window` packets, in
+/// kbit/s at [`RATE`]: the lowest and the highest.
+fn window_kbps(packets: &[EncodedPacket], window: usize) -> (f64, f64) {
+    packets
+        .windows(window)
+        .map(kbps)
+        .fold((f64::MAX, 0.0_f64), |(low, high), each| {
+            (low.min(each), high.max(each))
+        })
+}
+
+#[test]
+fn a_constant_bitrate_maps_its_buffer_to_rav1e_s_reservoir() {
+    let cbr = |bitrate_kbps, buffer_ms| RateControlMode::ConstantBitrate {
+        bitrate_kbps,
+        buffer_ms,
+    };
+    let mapped = rav1e_config(&config(cbr(300, 1_000), 60));
+    assert_eq!(mapped.bitrate, 300_000);
+    assert_eq!(mapped.quantizer, 255, "uncapped, as a variable bitrate");
+    assert_eq!(mapped.reservoir_frame_delay, Some(30));
+    let reservoir = |buffer_ms, frame_rate| {
+        rav1e_config(&VideoEncoderConfig {
+            frame_rate,
+            ..config(cbr(300, buffer_ms), 60)
+        })
+        .reservoir_frame_delay
+    };
+    let ntsc = FrameRate {
+        num: 60_000,
+        den: 1_001,
+    };
+    assert_eq!(reservoir(500, RATE), Some(15));
+    assert_eq!(reservoir(1_000, ntsc), Some(60), "59.94 frames, rounded");
+    // rav1e takes 12 to 131072 frames.
+    assert_eq!(reservoir(100, RATE), Some(12));
+    assert_eq!(reservoir(u32::MAX, RATE), Some(131_072));
+    // A variable bitrate keeps rav1e's own reservoir: 1.5 GOPs.
+    let vbr = RateControlMode::VariableBitrate {
+        average_kbps: 300,
+        max_kbps: 300,
+    };
+    assert_eq!(rav1e_config(&config(vbr, 60)).reservoir_frame_delay, None);
+}
+
+/// The stated tolerance of a constant bitrate (ADR-0245): over a clip of
+/// busy pictures, the whole clip within 10 % of the target and every
+/// window of the buffer's length within half and one and a half times
+/// it. Measured: 300 kbit/s over 4 s of noise, with each one-second
+/// window between about 0.65 and 1.35 times the target.
+#[test]
+fn a_constant_bitrate_holds_its_rate_over_its_buffer() {
+    let target = 300.0;
+    let mode = RateControlMode::ConstantBitrate {
+        bitrate_kbps: 300,
+        buffer_ms: 1_000,
+    };
+    let packets = encode_with(config(mode, 60), 120, |_| Content::Noise);
+    let total = kbps(&packets);
+    let (low, high) = window_kbps(&packets, 30);
+    println!("CBR 300 kbit/s: {total:.0} over the clip, one-second windows {low:.0} to {high:.0}");
+    assert!(
+        (target * 0.9..=target * 1.1).contains(&total),
+        "{total} kbit/s over the clip"
+    );
+    assert!(
+        low >= target * 0.5 && high <= target * 1.5,
+        "one-second windows from {low} to {high} kbit/s"
+    );
+    assert_eq!(keyframes(&packets), vec![0, 60]);
+}
+
+/// The packets of `frames` pictures of `content` from a rav1e context
+/// configured by hand with `settings`.
+fn encode_by_hand(settings: EncoderConfig, content: Content, frames: i64) -> Vec<Bytes> {
+    let mut session: Context<u8> = Config::new()
+        .with_encoder_config(settings)
+        .with_threads(0)
+        .new_context()
+        .unwrap();
+    for index in 0..frames {
+        let mut frame = session.new_frame();
+        let VideoFrame::Cpu { data, .. } = picture(content, index) else {
+            unreachable!("CPU pictures");
+        };
+        let (luma, chroma) = data.split_at((WIDTH * HEIGHT) as usize);
+        let (u, v) = chroma.split_at(chroma.len() / 2);
+        frame.planes[0].copy_from_raw_u8(luma, WIDTH as usize, 1);
+        frame.planes[1].copy_from_raw_u8(u, WIDTH as usize / 2, 1);
+        frame.planes[2].copy_from_raw_u8(v, WIDTH as usize / 2, 1);
+        session.send_frame(frame).unwrap();
+    }
+    session.flush();
+    let mut packets = Vec::new();
+    loop {
+        match session.receive_packet() {
+            Ok(packet) => packets.push(Bytes::from(packet.data)),
+            Err(EncoderStatus::Encoded) => {}
+            Err(EncoderStatus::LimitReached) => return packets,
+            Err(other) => panic!("rav1e failed: {other:?}"),
+        }
+    }
+}
+
+/// Each preset reaches rav1e: the backend's packets at a preset equal
+/// those of a rav1e context given that preset's speed by hand, over a
+/// moving gradient and over noise, and no two presets give the same
+/// packets for both.
+#[test]
+fn each_preset_s_speed_reaches_the_encoder() {
+    let at = |preset| VideoEncoderConfig {
+        preset,
+        latency: LatencyMode::Balanced,
+        gop: GopConfig {
+            // rav1e's presets detect scene cuts; turning it off would
+            // change their settings.
+            scene_cut_detection: true,
+            ..config(quality(30), 60).gop
+        },
+        ..config(quality(30), 60)
+    };
+    let frames = 4;
+    let mut streams: Vec<Vec<Bytes>> = Vec::new();
+    for (preset, speed) in [
+        (QualityPreset::UltraFast, 10),
+        (QualityPreset::Fast, 9),
+        (QualityPreset::Balanced, 7),
+        (QualityPreset::HighQuality, 4),
+        (QualityPreset::Placebo, 0),
+    ] {
+        let mut backend = Vec::new();
+        let mut by_hand = Vec::new();
+        for content in [Content::Gradient, Content::Noise] {
+            backend.extend(
+                encode_with(at(preset), frames, |_| content)
+                    .into_iter()
+                    .map(|packet| packet.data),
+            );
+            let config = EncoderConfig {
+                speed_settings: SpeedSettings::from_preset(speed),
+                ..rav1e_config(&at(QualityPreset::UltraFast))
+            };
+            by_hand.extend(encode_by_hand(config, content, frames));
+        }
+        assert_eq!(backend, by_hand, "{preset:?} is not speed {speed}");
+        assert!(
+            !streams.contains(&backend),
+            "{preset:?} gives the packets of another preset"
+        );
+        streams.push(backend);
+    }
+}
+
+/// The Output page's settings reach rav1e: what its form passes on this
+/// backend opens an encoder whose packets carry the keyframe interval in
+/// seconds and the rate control picked.
+#[test]
+fn the_output_page_s_settings_reach_the_packets() {
+    use openrecord_application::services::encoder_settings::output::{
+        OutputForm, OutputVideoSettings,
+    };
+    let controls = Rav1eBackend::controls();
+    assert_eq!(controls.b_frames(), 0);
+    assert_eq!(
+        controls.preset_parameters(QualityPreset::Balanced),
+        "speed 7"
+    );
+    let saved = OutputVideoSettings::stream_default(&controls);
+    assert_eq!(saved.rate_control, RateControlModeKind::Cbr);
+    let mut typed = OutputForm::from_settings(&saved);
+    typed.rate_control = RateControlModeKind::Cq;
+    typed.quality = "30".into();
+    typed.keyframe_seconds = "1".into();
+    typed.preset = QualityPreset::UltraFast;
+    let settings = typed
+        .check(&controls, RATE, &saved)
+        .expect("rav1e takes it");
+    let config = settings.apply(&config(RateControlMode::ConstantQuality { quality: 0 }, 1));
+    assert_eq!(config.gop.keyframe_interval_frames, 30);
+    let packets = encode_with(config.clone(), 70, |_| Content::Gradient);
+    assert_eq!(keyframes(&packets), vec![0, 30, 60]);
+    // The same stream as the quality asked for directly.
+    let direct = encode_with(
+        VideoEncoderConfig {
+            rate_control: quality(30),
+            ..config
+        },
+        70,
+        |_| Content::Gradient,
+    );
+    let payloads = |packets: &[EncodedPacket]| -> Vec<Bytes> {
+        packets.iter().map(|packet| packet.data.clone()).collect()
+    };
+    assert_eq!(payloads(&packets), payloads(&direct));
 }

@@ -10,11 +10,12 @@ use openrecord_application::ports::encoding::{
     EncoderError, EncodingPort, LatencyMode, PacketFraming, QualityPreset, RateControlMode,
     RateControlModeKind, VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
+use openrecord_application::services::encoder_settings::output::{EncoderControls, PRESETS};
 use openrecord_application::services::encoder_settings::{check_video_settings, EncoderLimits};
 use openrecord_application::ApplicationError;
 use openrecord_media_core::{
-    ColorPrimaries, ColorRange, MatrixCoefficients, PixelFormat, Timestamp, TransferFunction,
-    VideoFrame,
+    ColorPrimaries, ColorRange, FrameRate, MatrixCoefficients, PixelFormat, Timestamp,
+    TransferFunction, VideoFrame,
 };
 
 use rav1e::prelude::{
@@ -41,6 +42,20 @@ const UNCAPPED_QUANTIZER: usize = 255;
 /// lookahead of rav1e's fastest presets (speed 8 and up), so slower
 /// presets do not add latency a low-latency output did not ask for.
 const LOW_LATENCY_LOOKAHEAD: usize = 10;
+
+/// The shortest and longest rate-control reservoirs rav1e takes, in
+/// frames (`InvalidReservoirFrameDelay` outside them).
+const RESERVOIR_FRAMES: std::ops::RangeInclusive<u64> = 12..=131_072;
+
+/// The reservoir of a constant bitrate: its buffer in frames at `rate`,
+/// rounded, inside [`RESERVOIR_FRAMES`]. A buffer shorter than 12 frames
+/// is held over 12.
+fn reservoir_frames(buffer_ms: u32, rate: FrameRate) -> i32 {
+    let frames = (u64::from(buffer_ms) * u64::from(rate.num) + u64::from(rate.den) * 500)
+        / (u64::from(rate.den) * 1_000).max(1);
+    let frames = frames.clamp(*RESERVOIR_FRAMES.start(), *RESERVOIR_FRAMES.end());
+    i32::try_from(frames).unwrap_or(i32::MAX)
+}
 
 /// The longest keyframe interval rav1e takes (`i32::MAX / 3`).
 const MAX_KEYFRAME_INTERVAL: u32 = 715_827_882;
@@ -146,8 +161,18 @@ fn rav1e_config(config: &VideoEncoderConfig) -> EncoderConfig {
         | RateControlMode::ConstantQuantization { qp: value } => {
             encoder.quantizer = to_rav1e_quantizer(value);
         }
-        // Refused by `validate`: not in the descriptor.
-        RateControlMode::ConstantBitrate { .. } => {}
+        // rav1e's bitrate mode with its reservoir as long as the buffer:
+        // the rate is held over every window of that length, as a VBV of
+        // that size would, but with no filler, so a picture that costs
+        // less than its share spends less (ADR-0245).
+        RateControlMode::ConstantBitrate {
+            bitrate_kbps,
+            buffer_ms,
+        } => {
+            encoder.bitrate = i32::try_from(u64::from(bitrate_kbps) * 1_000).unwrap_or(i32::MAX);
+            encoder.quantizer = UNCAPPED_QUANTIZER;
+            encoder.reservoir_frame_delay = Some(reservoir_frames(buffer_ms, config.frame_rate));
+        }
     }
     encoder
 }
@@ -363,6 +388,7 @@ impl Rav1eBackend {
             supported_audio_codecs: vec![],
             supported_pixel_formats: vec![PixelFormat::I420, PixelFormat::Nv12],
             rate_control_modes: vec![
+                RateControlModeKind::Cbr,
                 RateControlModeKind::Vbr,
                 RateControlModeKind::Cq,
                 RateControlModeKind::Cqp,
@@ -373,6 +399,18 @@ impl Rav1eBackend {
             max_fps_den: 1,
             supports_b_frames: false,
             supports_hdr: false,
+        }
+    }
+
+    /// What the Output page offers on this backend (ADR-0245): its
+    /// descriptor and limits, no B-frames, and each preset's rav1e speed.
+    #[must_use]
+    pub fn controls() -> EncoderControls {
+        EncoderControls {
+            descriptor: Self::descriptor(),
+            limits: Self::limits(),
+            max_b_frames: 0,
+            presets: PRESETS.map(|preset| (preset, format!("speed {}", speed_preset(preset)))),
         }
     }
 
@@ -586,18 +624,15 @@ mod tests {
 
     #[test]
     fn unsupported_configs_are_rejected_with_a_reason() {
-        let mut cbr = config(PixelFormat::I420, 30);
-        cbr.rate_control = RateControlMode::ConstantBitrate {
-            bitrate_kbps: 2_000,
-            buffer_ms: 1_000,
-        };
+        let mut b_frames = config(PixelFormat::I420, 30);
+        b_frames.gop.max_b_frames = 2;
         let mut odd = config(PixelFormat::I420, 30);
         odd.width = 127;
         let mut h264 = config(PixelFormat::I420, 30);
         h264.codec = VideoCodec::H264;
         let mut bgra = config(PixelFormat::I420, 30);
         bgra.input_pixel_format = PixelFormat::Bgra8;
-        for bad in [cbr, odd, h264, bgra] {
+        for bad in [b_frames, odd, h264, bgra] {
             assert!(matches!(
                 Rav1eVideoEncoder::new(bad),
                 Err(EncoderError::UnsupportedConfig(_))
