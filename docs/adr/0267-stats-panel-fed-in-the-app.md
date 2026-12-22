@@ -38,7 +38,9 @@ left open:
 2. **Live frames lost.** `ProgramOutputs::pipeline_counters` reads the
    running pipeline's capture and pacing counters with `try_lock`:
    `None` while none runs or while a start or a stop holds the outputs.
-   The desktop hands it to `MediaMeterReader::with_live_video`.
+   The desktop hands it to `MediaMeterReader::with_live_video`, and the
+   running encoder's latency so far (`pipeline_encode_latency`,
+   ADR-0263) to `with_live_encode`.
 3. **Capture to preview at publication.**
    `ProgramPreviewService::with_render_metrics(metrics, clock)` records,
    for each display or window frame first shown in a published preview
@@ -83,10 +85,12 @@ left open:
 - Stream-only sessions now add their encode latency and the frames
   they lost; the Stats panel shows the frames lost by the running
   pipeline at capture and on the canvas as they happen.
-- Encode latency, and the inputs a busy encoder skipped, still arrive
-  only when a pipeline stops: during a first stream or recording those
-  rows read a dash and zero. A live encode histogram needs the encode
-  loop to publish one.
+- The encode latency moves while a pipeline runs (ADR-0263); the
+  inputs a busy encoder skipped still arrive only when it stops. A test
+  records on a rav1e pipeline at 160x90 on the CPU: the latency is read
+  while it runs, and once it stops the figures hold its report alone.
+- The canvases other than the program's (ADR-0276) have outputs of
+  their own, which neither report to the hook nor are read live.
 - Capture to preview measures until publication, not until the stage
   has painted the frame.
 - A recording on a pipeline of its own (rav1e without NVENC) has no
