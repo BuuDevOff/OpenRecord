@@ -137,3 +137,62 @@ fn a_library_already_open_keeps_the_scenes_in_memory() {
     assert_eq!(second.scenes.persistence, ScenePersistence::Memory);
     assert!(second.scenes.library().is_none());
 }
+
+/// Wait up to five seconds for `done`.
+fn wait_for(what: &str, done: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn the_preview_draws_text_sources_with_the_system_fonts() {
+    use openrecord_application::ports::program::{PreviewStatus, ProgramPreview};
+    use openrecord_domain::source::{SourceKind, SourceKindTag};
+
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("Main")).unwrap();
+    scenes.set_active(scene).unwrap();
+    let kind = match SourceKindTag::Text.default_kind() {
+        SourceKind::Text {
+            rgba,
+            align,
+            outline,
+            ..
+        } => SourceKind::Text {
+            text: "Hello".to_owned(),
+            size_px: 40,
+            rgba,
+            align,
+            outline,
+        },
+        other => panic!("not a text source: {other:?}"),
+    };
+    let (source, _) = scenes.add_source(scene, kind, None).unwrap();
+    // The CPU renderer: no GPU and no capture in this test.
+    let preview = program_preview(
+        Arc::clone(&scenes),
+        PreviewPorts {
+            capture: None,
+            capture_unavailable: "No capture in this test.".to_owned(),
+            images: Arc::new(ImageFileLoader::new()),
+            renderer: Arc::new(openrecord_compositor::CpuPreviewRenderer::new()),
+        },
+    );
+    preview.start(192, 108);
+    wait_for("the text drawn", || {
+        preview.source_sizes().contains_key(&source)
+    });
+    let size = preview.source_sizes()[&source];
+    assert!(size.width > 0 && size.height > 0, "{size:?}");
+    match preview.status() {
+        PreviewStatus::Running { not_drawn, .. } => assert!(
+            not_drawn.iter().all(|missing| missing.source != source),
+            "{not_drawn:?}"
+        ),
+        other => panic!("the preview is not running: {other:?}"),
+    }
+    preview.stop();
+}

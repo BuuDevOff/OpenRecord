@@ -19,8 +19,9 @@
 //!   collection once more when the window closes.
 //! - Draw the active scene for the preview stage, with display capture on
 //!   Windows (Windows.Graphics.Capture, or DXGI Desktop Duplication where
-//!   the system lacks it, ADR-0140), still images, and the Direct3D 11
-//!   preview renderer on Windows or the CPU one (ADR-0028, ADR-0030).
+//!   the system lacks it, ADR-0140), still images, text drawn with the
+//!   system fonts (ADR-0139), and the Direct3D 11 preview renderer on
+//!   Windows or the CPU one (ADR-0028, ADR-0030).
 //! - Wire the Record control (ADR-0027): on Windows the primary display,
 //!   NVENC H.264 or the software AV1 encoder, with the routed audio tracks
 //!   in AAC (ADR-0074), into the folder chosen in Settings or the user's
@@ -85,6 +86,7 @@ use openrecord_application::services::scene::{SaveState, SceneCollections, Scene
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
 use openrecord_application::services::updates::{checks_for_updates, UpdateCheck, UpdatePlatform};
 use openrecord_capture::ImageFileLoader;
+use openrecord_compositor::SystemFontText;
 use openrecord_domain::version::Version;
 use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_platform::{
@@ -596,14 +598,14 @@ fn with_scene_library(mut services: UiServices, dir: &Path) -> UiServices {
 }
 
 /// Draw the active scene of the wired collection for the preview stage
-/// (ADR-0028). The preview runs only while the stage is on screen. Its
-/// renders are timed on the capture's clock and summarised in the debug
-/// log (ADR-0030).
+/// (ADR-0028), text sources included (ADR-0139). The preview runs only
+/// while the stage is on screen. Its renders are timed on the capture's
+/// clock and summarised in the debug log (ADR-0030).
 fn with_program_preview(mut services: UiServices) -> UiServices {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let (capture, capture_unavailable) = display_capture(&clock);
     let renderer = preview::renderer(clock);
-    let preview = Arc::new(ProgramPreviewService::new(
+    let preview = Arc::new(program_preview(
         Arc::clone(&services.scenes.service),
         PreviewPorts {
             capture,
@@ -611,11 +613,17 @@ fn with_program_preview(mut services: UiServices) -> UiServices {
             images: Arc::new(ImageFileLoader::new()),
             renderer,
         },
-        PreviewConfig::DEFAULT,
     ));
     services.capture_targets = Arc::clone(&preview) as _;
     services.preview = preview;
     services
+}
+
+/// The preview of the active scene of `scenes`, drawn through `ports`,
+/// with text sources drawn with the system fonts (ADR-0139).
+fn program_preview(scenes: Arc<SceneService>, ports: PreviewPorts) -> ProgramPreviewService {
+    ProgramPreviewService::new(scenes, ports, PreviewConfig::DEFAULT)
+        .with_text(Arc::new(SystemFontText::new()))
 }
 
 /// Display and window capture through Windows.Graphics.Capture, or DXGI
