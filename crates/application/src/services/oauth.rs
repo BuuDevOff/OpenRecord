@@ -14,6 +14,7 @@
 //! The service logs no token, code, state or URL: its `tracing` events
 //! name the destination and the error's fixed sentence only.
 
+pub mod accounts;
 mod pkce;
 #[cfg(test)]
 mod tests;
