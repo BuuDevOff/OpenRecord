@@ -80,6 +80,13 @@ slightly wrong.
    skipped span are reported as events with store positions for a clip
    writer off the streaming threads.
 
+10. **The leak guard in front of the lane.** `GuardedLane` passes every
+    protection change to the guard of ADR-0224 and every packet through
+    it. The protection ends with the output: ending the lane resets the
+    guard. Without that, the guard (which never weakens an activation on
+    its own) would keep the last stream's longer delay and earlier
+    boundary and refuse everything a new stream plays at a shorter one.
+
 ## Consequences
 
 - The leak guard (17.6a), the timeline (17.4a), the slate (17.6c) and the
@@ -87,11 +94,19 @@ slightly wrong.
   The controller tells the lane every change of the protection before it
   plays under it.
 - The guarantee is checked by random sessions against a model written
-  from the specification, over a synthetic store, and over the real
-  store with the memory medium.
+  from the specification, with every packet also passing the real
+  guard, over a synthetic store, and over the real store with the
+  memory medium.
 - Not verified: real lanes and RTMP, the ring file, the scheduler
   thread, a clip writer, several destinations on one store (17.8), and
   how viewers perceive the Replay Loop, the slate or trimmed GOPs.
+- Known limits: the transition table is only asserted in debug builds;
+  the store reader copies each payload (one allocation per packet); a
+  destination takes two store cursors; an encoder session change behind
+  the cursor plays filler until a stop; a lost connection while filler
+  plays is not followed; after a return to live the output stays up to
+  one GOP behind and still reads the store; the boundary is the time of
+  the tick that takes the command, not of the post.
 
 ## Alternatives considered
 
