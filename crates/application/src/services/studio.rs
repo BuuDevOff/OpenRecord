@@ -250,11 +250,23 @@ impl StudioService {
             .unwrap_or_default()
     }
 
-    /// Set the transition the next Program changes use. Returns whether
-    /// it changed.
+    /// The transition the next Program change of `canvas` uses.
+    pub fn transition_for(&self, canvas: StudioCanvas) -> Transition {
+        self.state().studio.transition_for(canvas)
+    }
+
+    /// Set the transition the next Program changes of both canvases use.
+    /// Returns whether it changed.
     pub fn set_transition(&self, transition: Transition) -> bool {
+        self.set_canvas_transition(CanvasTarget::Both, transition)
+    }
+
+    /// Set the transition the next Program changes of the `target`
+    /// canvases use, such as a stinger made for one canvas's shape; the
+    /// other canvas keeps its own. Returns whether it changed.
+    pub fn set_canvas_transition(&self, target: CanvasTarget, transition: Transition) -> bool {
         let mut state = self.state();
-        if !state.studio.set_transition(transition) {
+        if !state.studio.set_canvas_transition(target, transition) {
             return false;
         }
         self.revision.fetch_add(1, Ordering::AcqRel);

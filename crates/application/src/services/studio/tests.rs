@@ -319,6 +319,26 @@ fn set_transition_is_checked_by_the_domain_and_reported_once() {
 }
 
 #[test]
+fn each_canvas_takes_its_own_transition_and_reports_it_once() {
+    let show = show();
+    let studio = &show.studio;
+    let stinger = Transition::stinger(1_000, 400).unwrap();
+    let revision = studio.revision();
+    assert!(studio.set_canvas_transition(CanvasTarget::One(MOBILE), stinger));
+    assert!(!studio.set_canvas_transition(CanvasTarget::One(MOBILE), stinger));
+    assert_eq!(studio.revision(), revision + 1);
+    assert_eq!(studio.transition_for(PC), Transition::DEFAULT);
+    assert_eq!(studio.transition_for(MOBILE), stinger);
+    let changes = studio.set_program(CanvasTarget::Both, show.next).unwrap();
+    let by_canvas: Vec<_> = changes.iter().map(|c| (c.canvas, c.transition)).collect();
+    assert_eq!(by_canvas, [(PC, Transition::DEFAULT), (MOBILE, stinger)]);
+    assert_eq!(
+        studio.last_change(MOBILE).unwrap().change.transition,
+        stinger
+    );
+}
+
+#[test]
 fn subscribers_wake_once_per_burst_and_not_for_no_op_commands() {
     let show = show();
     let studio = &show.studio;
