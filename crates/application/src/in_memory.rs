@@ -30,8 +30,8 @@ use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
     is_valid_auto_remux, is_valid_language_tag, is_valid_recordings_folder,
     AdaptivePolicyPreferences, AppearancePreferences, AudioRoutingMode, BackgroundHotkeys,
-    DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides,
-    PreferencesStore, RecoveryPreferences, ReplayPreferences, WindowPlacement,
+    DelayPlanPreferences, DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting,
+    HotkeyOverrides, PreferencesStore, RecoveryPreferences, ReplayPreferences, WindowPlacement,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -225,6 +225,7 @@ pub struct InMemoryPreferencesStore {
     adaptive: Mutex<Option<AdaptivePolicyPreferences>>,
     delay: Mutex<Option<DelayPreferences>>,
     delay_folder: Mutex<Option<PathBuf>>,
+    delay_plan: Mutex<Option<DelayPlanPreferences>>,
     language: Mutex<Option<String>>,
     recovery: Mutex<Option<RecoveryPreferences>>,
     /// `None` until the user changes it: on.
@@ -284,6 +285,20 @@ impl PreferencesStore for InMemoryPreferencesStore {
             ));
         }
         *self.delay.lock().map_err(|_| poisoned())? = Some(settings.clone());
+        Ok(())
+    }
+
+    fn delay_plan(&self) -> Result<Option<DelayPlanPreferences>, ApplicationError> {
+        Ok(self.delay_plan.lock().map_err(|_| poisoned())?.clone())
+    }
+
+    fn save_delay_plan(&self, plan: &DelayPlanPreferences) -> Result<(), ApplicationError> {
+        if !plan.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the delay of each destination is not valid".into(),
+            ));
+        }
+        *self.delay_plan.lock().map_err(|_| poisoned())? = Some(plan.clone());
         Ok(())
     }
 

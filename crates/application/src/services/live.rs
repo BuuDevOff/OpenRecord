@@ -94,6 +94,8 @@ use openrecord_domain::stream::simultaneous::{self, simultaneous_streams, Simult
 use openrecord_domain::stream::Destination;
 use tracing::{info, warn};
 
+use self::delay::plan::{self as delay_plan, StreamedDestination};
+use self::delay::pumps::PlannedLane;
 use self::delay::{frames_per_second, InstantDelay, AUDIO_KBPS, CHECK_VIDEO_KBPS};
 use self::relay::{validate_relay_url, UploadService};
 use self::upload::{Sender, StreamRates, UploadEstimate};
@@ -102,6 +104,7 @@ use crate::ports::live::upload::{FanOut, UploadCheck, RELAY_DESTINATION};
 use crate::ports::live::{GoLive, LiveError, LiveHealth, LiveStatus};
 use crate::ports::packet_store::DelaySizing;
 use crate::ports::streaming::{StreamFailure, StreamLayout};
+use crate::services::delay_multistream::Exposure;
 use crate::services::destinations::{
     DestinationError, DestinationService, MetadataOutcome, MetadataPublisher, PublishTarget,
     ResolvedTarget, StreamProfiles,
@@ -450,10 +453,11 @@ impl LiveService {
     }
 
     /// Start the stream to `resolved` on the program pipeline, at most
-    /// `max_kbps`. With a delay set, every destination is handed over to
+    /// `max_kbps`. With a delay set, the delay of each destination is
+    /// resolved (ADR-0282), every destination with one is handed over to
     /// a cursor of the packet store before any of them connects, then the
     /// delay starts; when it cannot, the stream stops and the start fails
-    /// with why (ADR-0258).
+    /// with why (ADR-0258). Destinations at 0 stream live.
     fn start_stream(
         &self,
         max_kbps: Option<u32>,
@@ -462,13 +466,24 @@ impl LiveService {
     ) -> Result<ProgramVideo, LiveError> {
         let streaming = &self.streaming;
         let armed = match &self.delay {
-            Some(instant) => instant
-                .armed()
-                .map_err(LiveError::Failed)?
-                .map(|delay| (instant, delay)),
+            Some(instant) => match instant.armed().map_err(LiveError::Failed)? {
+                Some(_) => {
+                    let streamed: Vec<StreamedDestination> =
+                        resolved.iter().map(streamed_destination).collect();
+                    let plan = instant.resolve(&streamed).map_err(LiveError::Failed)?;
+                    let delay = delay_plan::longest(&plan);
+                    if delay.is_off() {
+                        instant.show_plan(plan);
+                        None
+                    } else {
+                        Some((instant, delay, plan))
+                    }
+                }
+                None => None,
+            },
             None => None,
         };
-        let Some((instant, delay)) = armed else {
+        let Some((instant, delay, plan)) = armed else {
             let video = self
                 .outputs
                 .start_stream_routed(max_kbps, move |layout, audio| {
@@ -483,7 +498,12 @@ impl LiveService {
         instant
             .check_storage(delay, max_kbps.unwrap_or(CHECK_VIDEO_KBPS))
             .map_err(LiveError::Failed)?;
-        let fed: Vec<DestinationId> = resolved.iter().map(|(id, _)| *id).collect();
+        let fed: Vec<DestinationId> = plan
+            .delays
+            .iter()
+            .filter(|planned| !planned.target.is_off())
+            .map(|planned| planned.destination)
+            .collect();
         let mut lanes = Vec::new();
         let handed = &mut lanes;
         let video = self
@@ -501,6 +521,16 @@ impl LiveService {
             audio_kbps: AUDIO_KBPS,
             frames_per_second: frames_per_second(video.frame_rate),
         };
+        let lanes = lanes
+            .into_iter()
+            .map(|lane| PlannedLane {
+                destination: lane.destination(),
+                delay: plan
+                    .of(lane.destination())
+                    .map_or(delay, |planned| planned.target),
+                lane,
+            })
+            .collect();
         if let Err(reason) = instant.start_delayed(sizing, lanes) {
             warn!("the delay could not start: the stream stops");
             if let Err(error) = self.outputs.stop_stream() {
@@ -508,6 +538,7 @@ impl LiveService {
             }
             return Err(LiveError::Failed(reason));
         }
+        instant.show_plan(plan);
         Ok(video)
     }
 
@@ -633,6 +664,20 @@ impl LiveService {
             &senders,
             fan_out,
         ))
+    }
+}
+
+/// How the delay plan sees `target` (ADR-0282): the relay is public, as it
+/// forwards to every enabled channel; a destination is public or exempt
+/// by its platform, and public when its target could not be read.
+fn streamed_destination((destination, target): &ResolvedTarget) -> StreamedDestination {
+    StreamedDestination {
+        destination: *destination,
+        exposure: match target {
+            Ok(target) => Exposure::of_platform(&target.platform),
+            Err(_) => Exposure::Public,
+        },
+        relay: *destination == RELAY_DESTINATION,
     }
 }
 

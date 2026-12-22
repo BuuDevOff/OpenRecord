@@ -14,7 +14,8 @@
 
 use std::time::Duration;
 
-use openrecord_domain::stream::delay::state::DelayState;
+use openrecord_domain::ids::DestinationId;
+use openrecord_domain::stream::delay::state::{DelayState, OutputState};
 use openrecord_domain::stream::delay::StreamDelay;
 use thiserror::Error;
 
@@ -39,6 +40,27 @@ impl DelayReadout {
         current: Duration::ZERO,
         build_left: None,
     };
+}
+
+/// What one destination of the stream plays (ADR-0282): its own delay
+/// when each destination has one, and the Competitive Protection
+/// warning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DestinationDelayReadout {
+    /// The destination.
+    pub destination: DestinationId,
+    /// The delay it plays; 0 for a destination that streams live.
+    pub target: StreamDelay,
+    /// How far behind capture it plays, or how much of its delay is built
+    /// while it waits.
+    pub current: Duration,
+    /// What it plays: [`OutputState::Failed`] when it was suspended rather
+    /// than sent anything early, [`OutputState::Disabled`] when it streams
+    /// live.
+    pub output: OutputState,
+    /// The Competitive Protection minimum this public destination plays
+    /// below because the user allowed it: the warning to show.
+    pub below_minimum: Option<StreamDelay>,
 }
 
 /// What the user asks of Instant Delay.
@@ -86,4 +108,11 @@ pub trait InstantDelayControl: Send + Sync {
     ///
     /// [`DelayCommandError`]: nothing changed.
     fn command(&self, command: DelayCommand, confirmed: bool) -> Result<(), DelayCommandError>;
+
+    /// What each destination of the running stream plays, in the
+    /// stream's order; empty while no stream runs or when this Instant
+    /// Delay does not tell.
+    fn destinations(&self) -> Vec<DestinationDelayReadout> {
+        Vec::new()
+    }
 }

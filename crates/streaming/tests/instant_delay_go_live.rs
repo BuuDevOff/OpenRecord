@@ -28,6 +28,7 @@ use openrecord_application::ports::packet_store::{
 };
 use openrecord_application::ports::streaming::{DestinationStatus, LinkStatus};
 use openrecord_application::services::destinations::{PublishTarget, ResolvedTarget};
+use openrecord_application::services::live::delay::pumps::PlannedLane;
 use openrecord_application::services::live::delay::InstantDelay;
 use openrecord_application::services::packet_store::hook::StoreTap;
 use openrecord_application::services::packet_store::MemoryMedium;
@@ -205,7 +206,14 @@ fn a_delayed_go_live_sends_stored_frames_no_newer_than_the_delay_over_rtmp() {
                 audio_kbps: 160,
                 frames_per_second: 30,
             },
-            lanes,
+            lanes
+                .into_iter()
+                .map(|lane| PlannedLane {
+                    destination: DestinationId::from_raw(DESTINATION),
+                    delay: target,
+                    lane,
+                })
+                .collect(),
         )
         .expect("the delay starts");
     assert!(delay.hook().status().active);

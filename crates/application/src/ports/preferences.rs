@@ -35,9 +35,12 @@ use crate::services::remux::AutoRemux;
 use crate::services::replay_buffer::ReplaySettings;
 
 mod delay;
+mod delay_plan;
 mod startup;
 
 pub use startup::{is_valid_language_tag, RecoveryPreferences, MAX_LANGUAGE_TAG};
+
+pub use delay_plan::{DelayPlanPreferences, DestinationDelaySetting, MAX_DESTINATION_DELAYS};
 
 pub use delay::{
     check_preset_name, is_large_drop, DelayPreferences, PresetError, UserDelayPreset,
@@ -924,6 +927,25 @@ pub trait PreferencesStore: Send + Sync {
         let _ = settings;
         Err(ApplicationError::NotImplemented(
             "this preferences store does not keep the Instant Delay settings",
+        ))
+    }
+
+    /// Which delay each destination plays and the Competitive Protection
+    /// minimum (ADR-0282), or `None` when the user has not changed them:
+    /// [`DelayPlanPreferences::DEFAULT`]. Never an invalid plan: an
+    /// adapter refuses to store or return one. A store that does not keep
+    /// it reads as `None`.
+    fn delay_plan(&self) -> Result<Option<DelayPlanPreferences>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `plan`. Fails without changing anything when it is not
+    /// [valid](DelayPlanPreferences::is_valid), or when the store does
+    /// not keep it.
+    fn save_delay_plan(&self, plan: &DelayPlanPreferences) -> Result<(), ApplicationError> {
+        let _ = plan;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the delay of each destination",
         ))
     }
 

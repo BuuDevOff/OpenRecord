@@ -21,6 +21,7 @@ use openrecord_application::ports::volume_space::{
 };
 use openrecord_application::services::delay_folder::DelayFolderService;
 use openrecord_application::services::delay_timeline::feed::FedLane;
+use openrecord_application::services::live::delay::pumps::PlannedLane;
 use openrecord_application::services::live::delay::{InstantDelay, SchedulerThreads};
 use openrecord_application::services::packet_store::hook::WriterThreads;
 use openrecord_application::services::program_output::{
@@ -164,6 +165,15 @@ fn storage(preferences: &Arc<InMemoryPreferencesStore>, available: u64) -> Arc<R
     ))
 }
 
+/// One lane that takes nothing, at `seconds`.
+fn no_lane(seconds: u32) -> Vec<PlannedLane<NoLane>> {
+    vec![PlannedLane {
+        destination: openrecord_domain::ids::DestinationId::from_raw(1),
+        delay: StreamDelay::from_seconds(seconds).unwrap(),
+        lane: NoLane,
+    }]
+}
+
 fn sizing(seconds: u32) -> DelaySizing {
     DelaySizing {
         delay: StreamDelay::from_seconds(seconds).expect("delay"),
@@ -233,7 +243,7 @@ fn the_ring_file_is_made_in_the_chosen_folder_while_delayed_and_deleted_at_the_e
     assert_eq!(folder.files(), Vec::<String>::new());
 
     delay
-        .start_delayed(sizing(5), vec![NoLane])
+        .start_delayed(sizing(5), no_lane(5))
         .expect("the delay starts");
     let files = folder.files();
     assert_eq!(files.len(), 1, "{files:?}");
@@ -275,6 +285,6 @@ fn a_delay_the_free_space_cannot_hold_is_refused_in_words_without_a_path() {
         StreamDelay::OFF
     );
     // At Go Live the same refusal stops the start, and nothing is left.
-    assert_eq!(delay.start_delayed(sizing(600), vec![NoLane]), Err(refused));
+    assert_eq!(delay.start_delayed(sizing(600), no_lane(600)), Err(refused));
     assert_eq!(folder.files(), Vec::<String>::new());
 }

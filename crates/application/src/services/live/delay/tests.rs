@@ -11,6 +11,7 @@ use openrecord_domain::stream::delay::state::{OutputState, ProtectionState};
 use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_media_core::ManualMediaClock;
 
+use super::pumps::PlannedLane;
 use super::{
     InstantDelay, SchedulerThreads, CHANGE_WHILE_DELAYED, CHECK_VIDEO_KBPS, EMERGENCY_UNAVAILABLE,
     SET_BEFORE_LIVE,
@@ -95,6 +96,19 @@ fn rig() -> Rig {
 
 fn seconds(seconds: u32) -> StreamDelay {
     StreamDelay::from_seconds(seconds).expect("delay")
+}
+
+/// `lanes` at `delay`, destinations 1, 2, and so on.
+fn at<L>(delay: StreamDelay, lanes: Vec<L>) -> Vec<PlannedLane<L>> {
+    lanes
+        .into_iter()
+        .zip(1..)
+        .map(|(lane, id)| PlannedLane {
+            destination: openrecord_domain::ids::DestinationId::from_raw(id),
+            delay,
+            lane,
+        })
+        .collect()
 }
 
 fn sizing(delay: StreamDelay) -> DelaySizing {
@@ -223,7 +237,7 @@ fn a_delayed_stream_makes_the_storage_and_the_threads_and_lets_them_go_at_its_en
     let rig = rig();
     let lanes = vec![Arc::new(FakeLane::default()), Arc::new(FakeLane::default())];
     rig.delay
-        .start_delayed(sizing(seconds(20)), lanes)
+        .start_delayed(sizing(seconds(20)), at(seconds(20), lanes))
         .expect("delayed");
     assert_eq!(rig.storage.media.opened(), 1);
     assert_eq!(rig.storage.media.alive(), 1);
@@ -259,7 +273,10 @@ fn a_delayed_stream_makes_the_storage_and_the_threads_and_lets_them_go_at_its_en
 
     // A second stream makes a second store, and lets it go too.
     rig.delay
-        .start_delayed(sizing(seconds(20)), vec![Arc::new(FakeLane::default())])
+        .start_delayed(
+            sizing(seconds(20)),
+            at(seconds(20), vec![Arc::new(FakeLane::default())]),
+        )
         .expect("delayed again");
     assert_eq!(rig.storage.media.opened(), 2);
     rig.delay.end();
@@ -270,9 +287,10 @@ fn a_delayed_stream_makes_the_storage_and_the_threads_and_lets_them_go_at_its_en
 fn a_delay_whose_storage_fails_at_go_live_starts_nothing_and_says_why() {
     let rig = rig();
     *rig.storage.refuse.lock().unwrap() = Some("The disk filled up.".to_owned());
-    let started = rig
-        .delay
-        .start_delayed(sizing(seconds(20)), vec![Arc::new(FakeLane::default())]);
+    let started = rig.delay.start_delayed(
+        sizing(seconds(20)),
+        at(seconds(20), vec![Arc::new(FakeLane::default())]),
+    );
     assert_eq!(started, Err("The disk filled up.".to_owned()));
     assert_eq!(rig.schedulers.spawned.load(Ordering::SeqCst), 0);
     rig.assert_dormant();
@@ -282,9 +300,10 @@ fn a_delay_whose_storage_fails_at_go_live_starts_nothing_and_says_why() {
 fn a_scheduler_that_cannot_start_leaves_no_store_awake() {
     let rig = rig();
     rig.schedulers.threads.refuse.store(true, Ordering::SeqCst);
-    let started = rig
-        .delay
-        .start_delayed(sizing(seconds(20)), vec![Arc::new(FakeLane::default())]);
+    let started = rig.delay.start_delayed(
+        sizing(seconds(20)),
+        at(seconds(20), vec![Arc::new(FakeLane::default())]),
+    );
     assert!(started.is_err());
     rig.assert_dormant();
 }

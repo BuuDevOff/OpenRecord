@@ -37,6 +37,7 @@
 //! [`StreamingService::start_fed`]: crate::services::streaming::StreamingService::start_fed
 //! [`CursorFeed`]: crate::services::delay_timeline::feed::CursorFeed
 
+pub mod plan;
 pub mod protected;
 pub mod pumps;
 
@@ -57,14 +58,18 @@ use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_media_core::{FrameRate, MediaClock};
 use tracing::{info, warn};
 
-use self::pumps::DelayPumps;
+use self::plan::StreamedDestination;
+use self::pumps::{DelayPumps, PlannedLane};
 use crate::ports::instant_delay::{
-    DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl,
+    DelayCommand, DelayCommandError, DelayReadout, DestinationDelayReadout, InstantDelayControl,
 };
 use crate::ports::packet_store::{
     DelaySizing, DelayStorage, MediumError, PacketMedium, PacketMediumSource,
 };
-use crate::ports::preferences::{is_large_drop, DelayPreferences, PreferencesStore};
+use crate::ports::preferences::{
+    is_large_drop, DelayPlanPreferences, DelayPreferences, PreferencesStore,
+};
+use crate::services::delay_multistream::{MinimumNote, ResolvedPlan};
 use crate::services::delay_timeline::feed::FedLane;
 use crate::services::packet_store::hook::{
     Holder, HookError, HookSettings, NamedThreads, StoreHold, StoreHook, WriterThreads,
@@ -100,6 +105,11 @@ pub const SET_BEFORE_LIVE: &str =
 
 /// Why emergency protection is refused.
 pub const EMERGENCY_UNAVAILABLE: &str = "Emergency protection is not available in this build.";
+
+/// Why the quick control cannot set the delay while each destination has
+/// its own.
+pub const PER_DESTINATION: &str =
+    "Each destination has its own delay: change them in Settings, Instant Delay.";
 
 /// Why the delay could not be read or saved.
 pub const NOT_SAVED: &str = "The delay setting could not be read or saved.";
@@ -164,6 +174,8 @@ struct Delayed {
     /// Dropped after the thread joined: the cursors go first.
     hold: Option<StoreHold>,
     readout: Arc<Mutex<DelayReadout>>,
+    /// What each delayed lane plays.
+    lanes: Arc<Mutex<Vec<DestinationDelayReadout>>>,
 }
 
 impl Delayed {
@@ -202,6 +214,8 @@ pub struct InstantDelay {
     clock: Arc<dyn MediaClock>,
     threads: Arc<dyn SchedulerThreads>,
     phase: Mutex<Phase>,
+    /// The plan of the running stream, for the destinations' readouts.
+    plan: Mutex<Option<ResolvedPlan>>,
 }
 
 impl fmt::Debug for InstantDelay {
@@ -257,6 +271,7 @@ impl InstantDelay {
             clock,
             threads,
             phase: Mutex::new(Phase::Idle),
+            plan: Mutex::new(None),
         }
     }
 
@@ -281,16 +296,48 @@ impl InstantDelay {
             })
     }
 
-    /// The delay the next stream starts with: the saved target, `None`
-    /// when it is off.
+    fn plan_settings(&self) -> Result<DelayPlanPreferences, String> {
+        self.preferences
+            .delay_plan()
+            .map(Option::unwrap_or_default)
+            .map_err(|_| {
+                // The error may name the preferences file: never logged.
+                warn!("the delay of each destination could not be read");
+                NOT_SAVED.to_owned()
+            })
+    }
+
+    /// The longest delay the next stream could start with: the saved
+    /// target, the longest delay saved for a destination or the
+    /// Competitive Protection minimum; `None` when none can be delayed.
     ///
     /// # Errors
     ///
-    /// Why the setting could not be read, in words: the stream must not
+    /// Why the settings could not be read, in words: the stream must not
     /// start then, as it could start without the delay the user set.
     pub fn armed(&self) -> Result<Option<StreamDelay>, String> {
-        let target = self.settings()?.target;
-        Ok((!target.is_off()).then_some(target))
+        let longest = self.plan_settings()?.longest(self.settings()?.target);
+        Ok((!longest.is_off()).then_some(longest))
+    }
+
+    /// What each of `destinations` plays in the stream starting now
+    /// ([`plan::resolve`]).
+    ///
+    /// # Errors
+    ///
+    /// Why the settings could not be read, in words.
+    pub fn resolve(&self, destinations: &[StreamedDestination]) -> Result<ResolvedPlan, String> {
+        Ok(plan::resolve(
+            &self.settings()?,
+            &self.plan_settings()?,
+            destinations,
+        ))
+    }
+
+    /// Show `plan` as the running stream's in the destinations' readouts,
+    /// until the stream ends.
+    pub fn show_plan(&self, plan: ResolvedPlan) {
+        *lock(&self.plan) = Some(plan);
     }
 
     /// Whether the storage for `delay` at `video_kbps` could be made now,
@@ -315,8 +362,9 @@ impl InstantDelay {
     }
 
     /// The stream started with every destination of `lanes` handed over
-    /// to cursors: make the storage for `sizing`, wake the store and
-    /// start the scheduler thread.
+    /// to cursors, each at its own delay: make the storage for `sizing`
+    /// (whose delay is the longest), wake the store and start the
+    /// scheduler thread.
     ///
     /// # Errors
     ///
@@ -325,7 +373,7 @@ impl InstantDelay {
     pub fn start_delayed<L: FedLane + Send + 'static>(
         &self,
         sizing: DelaySizing,
-        lanes: Vec<L>,
+        lanes: Vec<PlannedLane<L>>,
     ) -> Result<(), String> {
         // A stream that ended without `end` leaves nothing running. The
         // phase is not held while the medium is made: the quick control
@@ -344,7 +392,7 @@ impl InstantDelay {
         let store = hold
             .store()
             .ok_or_else(|| "The delay could not start.".to_owned())?;
-        let mut pumps = DelayPumps::new(store, sizing.delay, lanes, &self.clock);
+        let mut pumps = DelayPumps::new(store, lanes, &self.clock);
         let stop = Arc::new(AtomicBool::new(false));
         let readout = Arc::new(Mutex::new(DelayReadout {
             state: DelayState {
@@ -356,14 +404,22 @@ impl InstantDelay {
             current: Duration::ZERO,
             build_left: Some(sizing.delay.duration()),
         }));
+        let mut first = Vec::new();
+        pumps.destinations(self.clock.now(), &mut first);
+        let lanes = Arc::new(Mutex::new(first));
         let work = {
             let stop = Arc::clone(&stop);
             let readout = Arc::clone(&readout);
+            let lanes = Arc::clone(&lanes);
             let clock = Arc::clone(&self.clock);
             Box::new(move || {
+                let mut each = Vec::new();
                 while !stop.load(Ordering::Acquire) {
-                    let now = pumps.step(clock.now());
+                    let at = clock.now();
+                    let now = pumps.step(at);
+                    pumps.destinations(at, &mut each);
                     *lock(&readout) = now;
+                    lock(&lanes).clone_from(&each);
                     std::thread::sleep(TICK);
                 }
             })
@@ -382,6 +438,7 @@ impl InstantDelay {
             thread: Some(thread),
             hold: Some(hold),
             readout,
+            lanes,
         });
         Ok(())
     }
@@ -389,6 +446,7 @@ impl InstantDelay {
     /// The stream stopped: stop the scheduler, close the cursors and let
     /// go of the store (its ring file is deleted).
     pub fn end(&self) {
+        *lock(&self.plan) = None;
         let ended = std::mem::replace(&mut *lock(&self.phase), Phase::Idle);
         if let Phase::Delayed(mut delayed) = ended {
             delayed.end();
@@ -402,6 +460,13 @@ impl InstantDelay {
         let mut settings = self.settings().map_err(DelayCommandError::Refused)?;
         if settings.target == target {
             return Ok(());
+        }
+        if self
+            .plan_settings()
+            .map_err(DelayCommandError::Refused)?
+            .per_destination
+        {
+            return Err(DelayCommandError::Refused(PER_DESTINATION.to_owned()));
         }
         if settings.confirm_large_drop && !confirmed && is_large_drop(settings.target, target) {
             return Err(DelayCommandError::NeedsConfirmation);
@@ -452,6 +517,47 @@ impl InstantDelayControl for InstantDelay {
                 Ok(None) | Err(_) => DelayReadout::OFF,
             },
         }
+    }
+
+    fn destinations(&self) -> Vec<DestinationDelayReadout> {
+        let lanes = match &*lock(&self.phase) {
+            Phase::Delayed(delayed) => lock(&delayed.lanes).clone(),
+            Phase::Idle | Phase::Undelayed => Vec::new(),
+        };
+        let Some(plan) = lock(&self.plan).clone() else {
+            return lanes;
+        };
+        plan.delays
+            .iter()
+            .map(|resolved| {
+                let below_minimum = match resolved.note {
+                    Some(MinimumNote::BelowMinimum { minimum }) => Some(minimum),
+                    Some(MinimumNote::Raised { .. }) | None => None,
+                };
+                let lane = lanes
+                    .iter()
+                    .find(|lane| lane.destination == resolved.destination);
+                match lane {
+                    Some(lane) => DestinationDelayReadout {
+                        below_minimum,
+                        ..*lane
+                    },
+                    // A destination at 0 streams live; one with a delay and
+                    // no lane does not stream.
+                    None => DestinationDelayReadout {
+                        destination: resolved.destination,
+                        target: resolved.target,
+                        current: Duration::ZERO,
+                        output: if resolved.target.is_off() {
+                            OutputState::Disabled
+                        } else {
+                            OutputState::Failed
+                        },
+                        below_minimum,
+                    },
+                }
+            })
+            .collect()
     }
 
     fn command(&self, command: DelayCommand, confirmed: bool) -> Result<(), DelayCommandError> {

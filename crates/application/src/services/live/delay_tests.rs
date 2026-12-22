@@ -11,7 +11,7 @@ use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_domain::stream::Protocol;
 use openrecord_media_core::{FrameRate, ManualMediaClock};
 
-use super::delay::{InstantDelay, SET_BEFORE_LIVE};
+use super::delay::{InstantDelay, PER_DESTINATION, SET_BEFORE_LIVE};
 use super::*;
 use crate::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
@@ -21,7 +21,9 @@ use crate::ports::instant_delay::{DelayCommand, DelayCommandError, InstantDelayC
 use crate::ports::live::GoLive;
 use crate::ports::muxing::MuxingPort;
 use crate::ports::packet_store::{DelayStorage, MediumError, PacketMedium};
-use crate::ports::preferences::{DelayPreferences, PreferencesStore};
+use crate::ports::preferences::{
+    DelayPlanPreferences, DelayPreferences, DestinationDelaySetting, PreferencesStore,
+};
 use crate::ports::streaming::{LinkStatus, StreamStatusPort};
 use crate::services::destinations::DestinationDraft;
 use crate::services::packet_store::MemoryMedium;
@@ -63,6 +65,7 @@ struct Rig {
     clock: Arc<ManualMediaClock>,
     delay: Arc<InstantDelay>,
     live: LiveService,
+    destinations: Arc<DestinationService>,
     destination: DestinationId,
 }
 
@@ -115,6 +118,7 @@ fn rig(storage: MemoryStorage) -> Rig {
         clock,
         delay,
         live,
+        destinations,
         destination,
     }
 }
@@ -147,6 +151,22 @@ impl Rig {
 
     fn received(&self) -> usize {
         self.transport.received(self.destination.get()).len()
+    }
+
+    /// Add an enabled YouTube channel: a public destination.
+    fn add_public(&self) -> DestinationId {
+        self.destinations
+            .add(
+                &DestinationDraft {
+                    platform: PlatformId::new("youtube"),
+                    channel: "test_channel".into(),
+                    protocol: Protocol::Rtmp,
+                    ingest_url: Some("rtmp://127.0.0.1/yt".into()),
+                    enabled: true,
+                },
+                Some(Secret::new("key")),
+            )
+            .unwrap()
     }
 }
 
@@ -326,4 +346,136 @@ fn a_stream_without_a_delay_is_live_at_once_and_refuses_a_delay_until_it_ends() 
             false,
         )
         .expect("set once the stream ended");
+}
+
+#[test]
+fn competitive_protection_delays_the_public_channel_and_leaves_the_custom_server_live() {
+    let rig = rig(MemoryStorage::default());
+    let public = rig.add_public();
+    // Each destination at 0, and Competitive Protection asks one second
+    // of public destinations. (In the synchronized mode the custom server
+    // would be raised with them, to stay in step.)
+    rig.preferences
+        .save_delay_plan(&DelayPlanPreferences {
+            per_destination: true,
+            minimum: StreamDelay::from_seconds(1).unwrap(),
+            ..DelayPlanPreferences::DEFAULT
+        })
+        .unwrap();
+    assert_eq!(
+        rig.delay.armed(),
+        Ok(Some(StreamDelay::from_seconds(1).unwrap()))
+    );
+    assert_eq!(rig.live.start(), Ok(2));
+    rig.wait_live();
+    assert!(rig.delay.hook().status().active);
+
+    // The custom server streams live; the public channel gets nothing yet.
+    rig.feed(15);
+    wait_until("the live frames", || rig.received() == 15);
+    assert_eq!(rig.transport.received(public.get()).len(), 0);
+    let shown = rig.delay.destinations();
+    let custom = shown
+        .iter()
+        .find(|d| d.destination == rig.destination)
+        .unwrap();
+    assert_eq!(custom.target, StreamDelay::OFF);
+    assert_eq!(custom.output, OutputState::Disabled);
+    let youtube = shown.iter().find(|d| d.destination == public).unwrap();
+    assert_eq!(youtube.target, StreamDelay::from_seconds(1).unwrap());
+    assert_eq!(youtube.output, OutputState::Priming);
+    assert_eq!(youtube.below_minimum, None);
+
+    for _ in 0..5 {
+        rig.feed(15);
+    }
+    wait_until("the delayed frames", || {
+        !rig.transport.received(public.get()).is_empty()
+    });
+    wait_until("the public channel to read delayed", || {
+        rig.delay
+            .destinations()
+            .iter()
+            .any(|d| d.destination == public && d.output == OutputState::Delayed)
+    });
+    let captured = rig.launcher.capture.next_index();
+    let delayed = rig.transport.received(public.get());
+    assert!(delayed[0].1, "a keyframe first");
+    assert!(
+        i64::try_from(delayed.len()).unwrap() <= captured - 30,
+        "{} frames sent of {captured} captured",
+        delayed.len()
+    );
+    wait_until("every frame live on the custom server", || {
+        rig.received() == 90
+    });
+    assert_eq!(rig.live.stop(), Ok(()));
+    assert!(!rig.delay.hook().status().active);
+    assert_eq!(rig.delay.destinations(), Vec::new());
+}
+
+#[test]
+fn each_destination_plays_its_own_delay_and_one_allowed_below_the_minimum_is_warned_about() {
+    let rig = rig(MemoryStorage::default());
+    let public = rig.add_public();
+    let mut plan = DelayPlanPreferences {
+        per_destination: true,
+        minimum: StreamDelay::from_seconds(30).unwrap(),
+        ..DelayPlanPreferences::DEFAULT
+    };
+    plan.set(DestinationDelaySetting {
+        destination: rig.destination,
+        delay: StreamDelay::from_seconds(1).unwrap(),
+        below_minimum_allowed: false,
+    });
+    plan.set(DestinationDelaySetting {
+        destination: public,
+        delay: StreamDelay::from_seconds(2).unwrap(),
+        below_minimum_allowed: true,
+    });
+    rig.preferences.save_delay_plan(&plan).unwrap();
+    // The quick control does not set one delay for all now.
+    assert_eq!(
+        rig.delay.command(
+            DelayCommand::Target(StreamDelay::from_seconds(60).unwrap()),
+            false
+        ),
+        Err(DelayCommandError::Refused(PER_DESTINATION.to_owned()))
+    );
+    assert_eq!(rig.live.start(), Ok(2));
+    rig.wait_live();
+    for _ in 0..4 {
+        rig.feed(15);
+    }
+    // One second captured past the first keyframe: the custom server's
+    // delay is built, the public channel's is not.
+    wait_until("the custom server's delayed frames", || rig.received() > 0);
+    assert_eq!(rig.transport.received(public.get()).len(), 0);
+    for _ in 0..4 {
+        rig.feed(15);
+    }
+    wait_until("the public channel's delayed frames", || {
+        !rig.transport.received(public.get()).is_empty()
+    });
+    let captured = rig.launcher.capture.next_index();
+    assert!(i64::try_from(rig.received()).unwrap() <= captured - 30);
+    let delayed = rig.transport.received(public.get()).len();
+    assert!(
+        i64::try_from(delayed).unwrap() <= captured - 60,
+        "{delayed} frames sent of {captured} captured"
+    );
+    let shown = rig.delay.destinations();
+    let youtube = shown.iter().find(|d| d.destination == public).unwrap();
+    assert_eq!(youtube.target, StreamDelay::from_seconds(2).unwrap());
+    assert_eq!(
+        youtube.below_minimum,
+        Some(StreamDelay::from_seconds(30).unwrap())
+    );
+    let custom = shown
+        .iter()
+        .find(|d| d.destination == rig.destination)
+        .unwrap();
+    assert_eq!(custom.target, StreamDelay::from_seconds(1).unwrap());
+    assert_eq!(custom.below_minimum, None, "the custom server is exempt");
+    assert_eq!(rig.live.stop(), Ok(()));
 }
