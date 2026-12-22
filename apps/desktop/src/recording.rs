@@ -55,6 +55,7 @@ mod program_record_tests;
 mod replay;
 #[cfg(all(test, windows))]
 mod sound_tests;
+mod stamp;
 #[cfg(windows)]
 mod windows;
 
@@ -91,7 +92,7 @@ use openrecord_application::services::remux::{AutoRemux, RemuxService};
 use openrecord_application::services::replay_buffer::ReplaySettings;
 use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_media_core::MediaClock;
-use openrecord_muxing::{FileRemuxer, Muxer};
+use openrecord_muxing::FileRemuxer;
 use openrecord_storage::{FsEmergencyReserve, FsFolderCheck, FsVolumeSpace};
 use replay::ReplaySaver;
 
@@ -332,7 +333,7 @@ fn build_program(
     let windows = Arc::new(program);
     let outputs = Arc::new(ProgramOutputs::new(
         Arc::clone(&windows) as _,
-        Arc::new(Muxer::default()),
+        Arc::new(stamp::stamped_muxer()),
     ));
     outputs.set_replay(Some(replay::replay_buffer()));
     Program { outputs, windows }
@@ -489,7 +490,7 @@ impl Program {
             Arc::clone(&self.outputs),
             folder,
             Arc::new(FsVolumeSpace),
-            Arc::new(Muxer::default()),
+            Arc::new(stamp::stamped_muxer()),
         )
         .with_headroom(limits.thresholds().critical_floor);
         saver.apply_settings(preferences);
@@ -651,7 +652,7 @@ fn build_program(
 ) -> Program {
     let outputs = Arc::new(ProgramOutputs::new(
         Arc::new(Unavailable),
-        Arc::new(Muxer::default()),
+        Arc::new(stamp::stamped_muxer()),
     ));
     outputs.set_replay(Some(replay::replay_buffer()));
     Program { outputs }

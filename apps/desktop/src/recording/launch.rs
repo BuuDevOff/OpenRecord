@@ -40,7 +40,6 @@ use openrecord_application::services::recording::{
 use openrecord_application::services::recording_audio::AudioRecordingReport;
 use openrecord_application::services::recording_audio::RecordingAudio;
 use openrecord_media_core::MediaClock;
-use openrecord_muxing::Muxer;
 use openrecord_recovery::{
     create_journal_file, create_recording_file, journal_container, journal_path_for, JournalHeader,
 };
@@ -324,7 +323,7 @@ impl<V: VideoSide> AvLauncher<V> {
                 parts.capture.as_ref(),
                 parts.encoding.as_ref(),
                 parts.converter,
-                &Muxer::default(),
+                &super::stamp::stamped_muxer(),
                 output,
             )),
             Some(split) => block_on(Recording::start_split(
@@ -367,7 +366,7 @@ impl<V: VideoSide> AvLauncher<V> {
         SplitPlan {
             limits: split.limits,
             next: Box::new(parts),
-            muxing: Arc::new(Muxer::default()),
+            muxing: Arc::new(super::stamp::stamped_muxer()),
         }
     }
 
