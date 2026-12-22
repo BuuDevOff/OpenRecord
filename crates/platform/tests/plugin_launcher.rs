@@ -209,3 +209,32 @@ fn a_plugin_ends_when_the_process_that_started_it_is_killed() {
     unsafe { CloseHandle(plugin) }.unwrap();
     assert_eq!(after, WAIT_OBJECT_0, "the plugin outlived its host");
 }
+
+#[test]
+fn a_plugin_whose_limit_is_too_small_to_start_ends_at_once_over_its_limit() {
+    // 64 KiB, the least a manifest may ask: less than a process needs to
+    // start. It ends before it writes anything, and the reason is told.
+    let limits = ProcessLimits {
+        memory_bytes: 64 * 1024,
+        processor_percent: 50,
+    };
+    let PluginPipes {
+        input,
+        mut output,
+        mut child,
+    } = launch("job", &folder("probe-tiny"), limits);
+    let (ends, end) = mpsc::channel();
+    thread::spawn(move || {
+        let mut rest = Vec::new();
+        let read = output.read_to_end(&mut rest).map(|_| rest);
+        let _ = ends.send(read);
+    });
+    let written = end
+        .recv_timeout(PATIENCE)
+        .expect("the probe did not end")
+        .unwrap();
+    assert!(written.is_empty(), "the probe started: {written:?}");
+    child.kill();
+    assert_eq!(child.limit_hit(), Some(LimitHit::Memory));
+    drop(input);
+}

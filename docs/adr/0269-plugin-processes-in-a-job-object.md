@@ -124,8 +124,10 @@ the plugin's identifier only.
   limits (memory, flags, processor rate), its empty environment and its
   folder; a probe refused memory past 64 MiB lives on, is reported over
   its limit and stopped by the host; a probe that aborts is reported
-  once it ended; a probe started by a harness process ends when that
-  process is killed, with no drop run.
+  once it ended; a probe under 64 KiB, the least a manifest may ask,
+  cannot start, ends at once and is reported over its limit; a probe
+  started by a harness process ends when that process is killed, with no
+  drop run.
 - `crates/platform/tests/plugin_launcher_handles.rs`: an inheritable
   pipe end reaches a process the standard library starts (the control)
   and not one the launcher starts.
@@ -134,8 +136,8 @@ the plugin's identifier only.
   processor share, stops a running plugin over its limit as
   `Fault::Limit`, and reports a plugin that ended over its limit as
   `Fault::Limit`, not `Fault::Exited`.
-- Each Windows test was checked to fail without kill-on-close or
-  without the handle list.
+- Two mutations were run by hand: without kill-on-close the harness
+  test fails, and without the handle list the handle test fails.
 
 Not tested together: the example plugin process under the system's
 launcher. The example binaries belong to `crates/plugins` and the job
