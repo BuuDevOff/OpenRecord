@@ -849,3 +849,28 @@ fn gains_step_between_silence_and_the_largest_gain() {
     assert_eq!(gain_label(0.5), "-6.0 dB");
     assert_eq!(gain_label(2.0), "+6.0 dB");
 }
+
+#[gpui::test]
+fn undoing_a_layout_change_keeps_the_view_where_it_is() {
+    let mut rig = open(document());
+    let stored = |rig: &Rig| rig.repository.stored().unwrap().document.editor.viewport;
+    // A group replaces the whole editor layout, its viewport included.
+    rig.drag(MouseButton::Left, point(-50.0, -50.0), point(520.0, 80.0));
+    rig.key("ctrl-g");
+    assert_eq!(groups(&rig).len(), 1);
+    rig.focus();
+    rig.key("left");
+    let panned = rig.camera().viewport;
+    rig.cx.executor().advance_clock(VIEWPORT_SAVE_DELAY);
+    frames(&mut rig.cx, 1);
+    assert_eq!(stored(&rig), panned);
+    // Its undo brings back the viewport it had then; the view keeps its
+    // own and writes it again.
+    rig.key("ctrl-z");
+    assert_eq!(groups(&rig).len(), 0);
+    assert_ne!(stored(&rig), panned, "the undo restored the old one");
+    rig.cx.executor().advance_clock(VIEWPORT_SAVE_DELAY);
+    frames(&mut rig.cx, 2);
+    assert_eq!(stored(&rig), panned);
+    assert_eq!(rig.camera().viewport, panned);
+}

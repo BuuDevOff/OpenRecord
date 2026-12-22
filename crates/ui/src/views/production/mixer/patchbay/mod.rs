@@ -284,10 +284,18 @@ impl PatchbayView {
         }
         if let Some(document) = reply.document {
             let added = select_new.then(|| added(&self.document, &document));
+            let stored = sanitize(document.editor.viewport);
             if !self.loaded {
                 self.loaded = true;
-                self.viewport = sanitize(document.editor.viewport);
-                self.saved_viewport = self.viewport;
+                self.viewport = stored;
+                self.saved_viewport = stored;
+            } else if stored != self.saved_viewport {
+                // An undo or a redo of a change of the whole editor layout
+                // brought back the viewport it had then: keep this one.
+                self.saved_viewport = stored;
+                if stored != self.viewport {
+                    self.schedule_viewport_save(cx);
+                }
             }
             self.document = document;
             if self.jobs.is_empty() {
@@ -373,6 +381,23 @@ impl PatchbayView {
     }
 
     #[cfg(test)]
+    pub(crate) fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    /// Whether the find, add or rename field is open.
+    #[cfg(test)]
+    pub(crate) fn has_prompt(&self) -> bool {
+        self.prompt.is_some()
+    }
+
+    /// Whether a drag, a pan, a link or a rectangle is in progress.
+    #[cfg(test)]
+    pub(crate) fn has_gesture(&self) -> bool {
+        self.gesture.is_some()
+    }
+
+    #[cfg(test)]
     pub(crate) fn scene(&self) -> &Scene {
         &self.scene
     }
@@ -427,11 +452,17 @@ impl PatchbayView {
         if camera.viewport != self.viewport {
             self.viewport = camera.viewport;
             cx.notify();
-            self.viewport_save = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(VIEWPORT_SAVE_DELAY).await;
-                this.update(cx, PatchbayView::flush).ok();
-            }));
+            self.schedule_viewport_save(cx);
         }
+    }
+
+    /// Keep the viewport once the view has been quiet for
+    /// [`VIEWPORT_SAVE_DELAY`].
+    fn schedule_viewport_save(&mut self, cx: &mut Context<'_, Self>) {
+        self.viewport_save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(VIEWPORT_SAVE_DELAY).await;
+            this.update(cx, PatchbayView::flush).ok();
+        }));
     }
 
     /// The groups the selection touches: collapsed groups selected, and
@@ -669,7 +700,10 @@ impl PatchbayView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        window.focus(&self.focus, cx);
+        // After the event: Production takes the focus for itself on a
+        // press, after the patchbay sees it.
+        let focus = self.focus.clone();
+        window.defer(cx, move |window, cx| window.focus(&focus, cx));
         if !self.loaded {
             return;
         }
@@ -775,6 +809,11 @@ impl PatchbayView {
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
+        if event.pressed_button.is_none() && self.gesture.is_some() {
+            // The button was released where the view did not see it.
+            self.finish_gesture(cx);
+            return;
+        }
         let Some(gesture) = self.gesture.take() else {
             return;
         };
@@ -819,7 +858,14 @@ impl PatchbayView {
         cx.notify();
     }
 
+    /// The button was released, over the view or outside it.
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
+        self.finish_gesture(cx);
+    }
+
+    /// End the gesture in progress: a drag sends its move, a link its
+    /// connection, a rectangle selects.
+    fn finish_gesture(&mut self, cx: &mut Context<'_, Self>) {
         match self.gesture.take() {
             Some(Gesture::Drag { positions, .. }) => {
                 // Drawn where it was dropped until the routing has it.
@@ -1017,6 +1063,8 @@ impl Render for PatchbayView {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
             .on_scroll(cx.listener(Self::scroll))
             .on_key_down(cx.listener(Self::key_down));
         if let Some(prompt) = self.render_prompt(&palette, cx) {

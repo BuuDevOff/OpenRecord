@@ -2,23 +2,28 @@
 //! Production view at 1440 x 900 over in-memory services and an
 //! in-memory audio routing, drawn into memory, nothing on screen.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui::{
-    px, size, Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
     Window,
 };
 use openrecord_application::in_memory::{
     InMemoryAudioRoutingRepository, NoAudioMeters, UnavailablePresetCodec,
 };
-use openrecord_application::ports::audio_meters::NoMeterLevels;
+use openrecord_application::ports::audio_engine::{MeterTarget, SourceKey, MAX_METER_CHANNELS};
+use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
 use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_domain::audio_routing::node_editor::geometry::point;
+use openrecord_domain::audio_routing::node_editor::{Camera, Size};
 use openrecord_domain::audio_routing::{
     default_document, AudioRoutingState, BusKind, ChannelLayout,
 };
 
 use super::dock::MixerTab;
+use super::panel::METER_PERIOD;
 use super::patchbay::{PatchbayView, VIEWPORT_SAVE_DELAY};
 use crate::services::{AudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
@@ -32,6 +37,43 @@ struct Rig {
     view: Entity<ProductionView>,
     routing: Option<Arc<AudioRoutingService>>,
     repository: Arc<InMemoryAudioRoutingRepository>,
+    meters: Arc<FakeLevels>,
+}
+
+/// Meter levels the test sets, as the engine would show them.
+#[derive(Debug, Default)]
+struct FakeLevels {
+    levels: Mutex<Vec<MeterLevels>>,
+}
+
+impl FakeLevels {
+    /// Both channels of `target` peaking at `peak` dBFS.
+    fn set(&self, target: MeterTarget, peak: f32) {
+        let mut peak_dbfs = [f32::NEG_INFINITY; MAX_METER_CHANNELS];
+        peak_dbfs[..2].fill(peak);
+        *self.levels.lock().unwrap_or_else(PoisonError::into_inner) = vec![MeterLevels {
+            target,
+            channels: 2,
+            peak_dbfs,
+            hold_dbfs: peak_dbfs,
+            rms_dbfs: peak_dbfs,
+            clip_mask: 0,
+            blocks: 1,
+        }];
+    }
+}
+
+impl AudioMeterLevels for FakeLevels {
+    fn levels(&self, out: &mut Vec<MeterLevels>) {
+        out.clear();
+        out.extend_from_slice(&self.levels.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+
+    fn clear_clip(&self, _: MeterTarget) -> bool {
+        false
+    }
+
+    fn clear_all_clips(&self) {}
 }
 
 /// Production over the default routing, or over none.
@@ -47,11 +89,12 @@ fn open(with_routing: bool) -> Rig {
                 .expect("the routing opens"),
         )
     });
+    let meters = Arc::new(FakeLevels::default());
     let audio = match &routing {
         Some(routing) => AudioServices {
             routing: Some(Arc::clone(routing)),
             meters: Arc::new(NoAudioMeters),
-            levels: Arc::new(NoMeterLevels),
+            levels: Arc::clone(&meters) as Arc<dyn AudioMeterLevels>,
             ..AudioServices::unavailable("")
         },
         None => AudioServices::unavailable("No audio routing in this test."),
@@ -76,6 +119,7 @@ fn open(with_routing: bool) -> Rig {
         view,
         routing,
         repository,
+        meters,
     }
 }
 
@@ -107,6 +151,30 @@ impl Rig {
     fn patchbay(&self) -> Option<Entity<PatchbayView>> {
         self.view
             .read_with(&self.cx, |v, _| v.mixer_dock.patchbay().cloned())
+    }
+
+    fn key(&mut self, key: &'static str) {
+        let keystroke = Keystroke::parse(key).expect("a keystroke");
+        self.cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        self.cx.simulate_event(KeyUpEvent { keystroke });
+        frames(&mut self.cx, 1);
+    }
+
+    /// The window position of canvas point `p` in the patchbay.
+    fn on_graph(
+        &mut self,
+        patchbay: &Entity<PatchbayView>,
+        p: openrecord_domain::audio_routing::Point,
+    ) -> gpui::Point<gpui::Pixels> {
+        let bounds = self.cx.debug_bounds("patchbay").expect("the graph");
+        let viewport = patchbay.read_with(&self.cx, |v, _| v.viewport());
+        let view = Size::new(f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let s = Camera::new(viewport, view).to_screen(p);
+        gpui::point(bounds.origin.x + px(s.x), bounds.origin.y + px(s.y))
     }
 
     fn strips_metering(&self) -> bool {
@@ -178,4 +246,75 @@ fn without_a_routing_the_patchbay_tab_does_nothing() {
     rig.click("mixer-tab-patchbay");
     assert_eq!(rig.tab(), MixerTab::Strips);
     assert!(rig.patchbay().is_none());
+}
+
+#[test]
+fn the_mounted_patchbay_takes_the_pointer_the_keys_and_the_meters() {
+    let mut rig = open(true);
+    let routing = rig.routing.clone().expect("a routing");
+    let draft = routing.draft();
+    let input = draft.inputs[0].id;
+    rig.meters
+        .set(MeterTarget::Source(SourceKey(input.get())), -12.0);
+    rig.click("mixer-tab-patchbay");
+    let patchbay = rig.patchbay().expect("the patchbay");
+    for _ in 0..3 {
+        rig.cx.executor().advance_clock(METER_PERIOD);
+        frames(&mut rig.cx, 1);
+    }
+    assert!(patchbay.read_with(&rig.cx, |v, _| v.stats().active) >= 1);
+
+    // A click on the graph gives it the keys.
+    let bounds = rig.cx.debug_bounds("patchbay").expect("the graph");
+    let empty = gpui::point(bounds.origin.x + px(16.0), bounds.bottom() - px(16.0));
+    rig.cx.simulate_click(empty, Modifiers::none());
+    frames(&mut rig.cx, 2);
+    let focus = patchbay.read_with(&rig.cx, |v, _| v.focus_handle());
+    assert!(rig.cx.update(|window, _| focus.is_focused(window)));
+    let zoom = patchbay.read_with(&rig.cx, |v, _| v.viewport().zoom);
+    rig.key("+");
+    assert!(patchbay.read_with(&rig.cx, |v, _| v.viewport().zoom) > zoom);
+
+    // Find, then Escape back to the graph.
+    rig.key("ctrl-f");
+    assert!(patchbay.read_with(&rig.cx, |v, _| v.has_prompt()));
+    rig.cx.simulate_input("track");
+    frames(&mut rig.cx, 1);
+    let found = patchbay.read_with(&rig.cx, |v, _| v.selection().items().len());
+    assert_eq!(found, draft.tracks.len());
+    rig.key("escape");
+    assert!(!patchbay.read_with(&rig.cx, |v, _| v.has_prompt()));
+    assert!(rig.cx.update(|window, _| focus.is_focused(window)));
+    // Escape on the graph clears the selection.
+    rig.key("escape");
+    assert!(patchbay.read_with(&rig.cx, |v, _| v.selection().is_empty()));
+
+    // A drag released outside the dock ends there.
+    let grab = rig.on_graph(&patchbay, point(30.0, 10.0));
+    rig.cx.simulate_event(MouseDownEvent {
+        position: grab,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 1,
+        first_mouse: false,
+    });
+    assert!(patchbay.read_with(&rig.cx, |v, _| v.has_gesture()));
+    let outside = gpui::point(bounds.origin.x + px(40.0), bounds.origin.y - px(200.0));
+    rig.cx.simulate_event(MouseUpEvent {
+        position: outside,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 1,
+    });
+    frames(&mut rig.cx, 1);
+    assert!(!patchbay.read_with(&rig.cx, |v, _| v.has_gesture()));
+    // Back over the graph with no button: nothing follows the pointer.
+    rig.cx.simulate_event(MouseMoveEvent {
+        position: empty,
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    frames(&mut rig.cx, 1);
+    assert!(!patchbay.read_with(&rig.cx, |v, _| v.has_gesture()));
+    assert_eq!(routing.draft().editor.positions, draft.editor.positions);
 }
