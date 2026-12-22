@@ -263,11 +263,68 @@ fn failures_remembered_are_capped() {
     let pictures = ChatPictures::new(Fake::opened());
     let mut state = pictures.shared.lock();
     for index in 0..MAX_FAILED + 10 {
-        state.fail(format!("f{index}"));
+        state.fail(format!("f{index}"), None);
     }
     assert_eq!(state.failed.len(), MAX_FAILED);
     assert_eq!(state.failed_order.len(), MAX_FAILED);
-    assert!(!state.failed.contains("f0"));
+    assert!(!state.failed.contains_key("f0"));
+}
+
+#[test]
+fn an_unreachable_server_is_tried_again_after_a_while() {
+    let fake = Fake::opened();
+    fake.answer("offline", Err(PictureFetchError::Network));
+    let pictures = ChatPictures::new(fake.clone());
+    pictures.set_settings(ON);
+    assert!(pictures
+        .picture(PictureKind::Emote, &image("offline"))
+        .is_none());
+    wait_until("the answer", || pictures.fetched() == 1);
+    for _ in 0..5 {
+        assert!(pictures
+            .picture(PictureKind::Emote, &image("offline"))
+            .is_none());
+    }
+    assert_eq!(fake.asked().len(), 1, "not read again at once");
+    {
+        let mut state = pictures.shared.lock();
+        let retry_at = state.failed["offline"].expect("a retry time");
+        assert!(retry_at > Instant::now() + Duration::from_secs(30));
+        // As if the wait were over.
+        state
+            .failed
+            .insert("offline".to_owned(), Some(Instant::now()));
+    }
+    fake.answer("offline", Ok(png_header(28, 28)));
+    wait_until("the second read", || {
+        pictures
+            .picture(PictureKind::Emote, &image("offline"))
+            .is_some()
+    });
+    assert_eq!(fake.asked().len(), 2);
+}
+
+#[test]
+fn the_chat_reads_no_picture_until_given_a_fetcher() {
+    let chat = crate::services::chat::ChatService::default();
+    let pictures = chat.pictures();
+    assert_eq!(pictures.settings(), PictureSettings::default());
+    pictures.set_settings(ON);
+    assert!(pictures.picture(PictureKind::Emote, &image("e")).is_none());
+    wait_until("the refusal", || pictures.fetched() == 1);
+    assert!(pictures.picture(PictureKind::Emote, &image("e")).is_none());
+
+    let fake = Fake::opened();
+    fake.answer("e", Ok(png_header(28, 28)));
+    chat.read_pictures_through(fake.clone());
+    let pictures = chat.pictures();
+    assert_eq!(pictures.settings(), PictureSettings::default(), "off again");
+    pictures.set_settings(ON);
+    pictures.picture(PictureKind::Emote, &image("e"));
+    wait_until("the picture", || {
+        pictures.picture(PictureKind::Emote, &image("e")).is_some()
+    });
+    assert_eq!(fake.asked(), ["e"]);
 }
 
 #[test]

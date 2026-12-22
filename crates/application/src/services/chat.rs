@@ -41,11 +41,14 @@ use openrecord_domain::platform::PlatformId;
 use openrecord_domain::source::ChatWidget;
 use openrecord_domain::stream::Destination;
 
-use crate::ports::chat::{ChatError, ChatEvent, ChatProvider, ChatStatus, WidgetLine};
+use crate::ports::chat::{
+    ChatError, ChatEvent, ChatProvider, ChatStatus, NoPictures, PictureFetcher, WidgetLine,
+};
 pub use channels::ChannelState;
 use channels::{ChannelKey, ChannelSink, Joined};
 pub use joining::JoinReport;
 pub use lines::{ChatLine, DISPLAY_AUTHOR_CHARS, DISPLAY_MESSAGE_CHARS};
+use pictures::ChatPictures;
 
 /// Messages a history holds when the caller has no preference.
 pub const DEFAULT_CAPACITY: NonZeroUsize = match NonZeroUsize::new(1000) {
@@ -130,6 +133,7 @@ pub struct ChatService {
     state: Mutex<State>,
     joined: Mutex<BTreeMap<ChannelKey, Joined>>,
     origin: Instant,
+    pictures: Mutex<Arc<ChatPictures>>,
 }
 
 impl fmt::Debug for ChatService {
@@ -165,7 +169,23 @@ impl ChatService {
             }),
             joined: Mutex::new(BTreeMap::new()),
             origin: Instant::now(),
+            pictures: Mutex::new(Arc::new(ChatPictures::new(Arc::new(NoPictures)))),
         }
+    }
+
+    /// The chat's emote pictures and avatars (ADR-0280). They are read
+    /// through no server until [`ChatService::read_pictures_through`]
+    /// names a fetcher, and then only once the user turns them on.
+    #[must_use]
+    pub fn pictures(&self) -> Arc<ChatPictures> {
+        Arc::clone(&self.pictures.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Read the chat's pictures through `fetcher` from now on. The
+    /// pictures known before are forgotten, and both kinds are off.
+    pub fn read_pictures_through(&self, fetcher: Arc<dyn PictureFetcher>) {
+        *self.pictures.lock().unwrap_or_else(PoisonError::into_inner) =
+            Arc::new(ChatPictures::new(fetcher));
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -177,14 +197,18 @@ impl ChatService {
     }
 
     /// Join `channel`'s chat through `provider`; its events then reach the
-    /// history. Joining a channel already joined does nothing. Fails only
-    /// when the provider refuses the channel name.
+    /// history. Joining a channel already joined does nothing, unless its
+    /// adapter gave up ([`ChatStatus::Failed`]): it is then joined anew.
+    /// Fails only when the provider refuses the channel name.
     pub fn join(
         self: &Arc<Self>,
         provider: &dyn ChatProvider,
         channel: &str,
     ) -> Result<(), ChatError> {
         let key = ChannelKey::new(provider.platform(), channel);
+        if let Some(ended) = self.take_failed(&key) {
+            ended.close();
+        }
         if self.lock_joined().contains_key(&key) {
             return Ok(());
         }
@@ -216,6 +240,20 @@ impl ChatService {
         state.statuses.entry(key).or_insert(ChatStatus::Connecting);
         state.changed();
         Ok(())
+    }
+
+    /// Forget `key`'s chat if its adapter gave up, for it to be joined
+    /// anew.
+    fn take_failed(&self, key: &ChannelKey) -> Option<Joined> {
+        let mut joined = self.lock_joined();
+        let mut state = self.lock();
+        let failed = matches!(state.statuses.get(key), Some(ChatStatus::Failed(_)));
+        if !failed || !joined.contains_key(key) {
+            return None;
+        }
+        state.statuses.remove(key);
+        state.changed();
+        joined.remove(key)
     }
 
     /// Leave `channel`'s chat on `platform`, waiting for its adapter to

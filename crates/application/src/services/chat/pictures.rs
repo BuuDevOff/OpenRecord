@@ -13,10 +13,11 @@
 //!
 //! The cache keeps at most [`MAX_CACHED`] pictures and
 //! [`MAX_CACHED_BYTES`] bytes, dropping the least recently drawn first. A
-//! reference that failed is remembered (at most [`MAX_FAILED`]) and not
-//! read again while the service lives. References are untrusted: they
-//! are never logged, and only the fetcher decides which servers it reads
-//! from.
+//! reference that failed is remembered (at most [`MAX_FAILED`]): one the
+//! server refused or that failed the checks is not read again while the
+//! service lives, and one whose server could not be reached is read
+//! again after [`RETRY_AFTER`]. References are untrusted: they are never
+//! logged, and only the fetcher decides which servers it reads from.
 
 mod header;
 
@@ -24,10 +25,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use openrecord_domain::chat::ImageRef;
 
-use crate::ports::chat::PictureFetcher;
+use crate::ports::chat::{PictureFetchError, PictureFetcher};
 pub use header::{ChatPicture, PictureProblem, MAX_PICTURE_BYTES, MAX_PICTURE_SIDE};
 
 /// Most pictures kept.
@@ -45,6 +47,10 @@ pub const MAX_QUEUED: usize = 256;
 
 /// Most pictures read at once.
 pub const MAX_FETCHING: usize = 4;
+
+/// How long a picture whose server could not be reached waits before it
+/// is read again.
+pub const RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// Which pictures the user turned on. Both are off until the user turns
 /// them on.
@@ -86,7 +92,9 @@ struct State {
     cache: HashMap<String, Cached>,
     cached_bytes: usize,
     clock: u64,
-    failed: HashSet<String>,
+    /// Failed references, with the time they may be read again; `None`
+    /// never.
+    failed: HashMap<String, Option<Instant>>,
     failed_order: VecDeque<String>,
     queue: VecDeque<(PictureKind, String)>,
     /// Queued or being read.
@@ -129,13 +137,28 @@ impl State {
         }
     }
 
-    fn fail(&mut self, reference: String) {
-        if self.failed.insert(reference.clone()) {
+    fn fail(&mut self, reference: String, retry_at: Option<Instant>) {
+        if self.failed.insert(reference.clone(), retry_at).is_none() {
             self.failed_order.push_back(reference);
             while self.failed_order.len() > MAX_FAILED {
                 if let Some(forgotten) = self.failed_order.pop_front() {
                     self.failed.remove(&forgotten);
                 }
+            }
+        }
+    }
+
+    /// Whether `reference` failed and may not be read again yet; one
+    /// whose wait is over is forgotten.
+    fn failed(&mut self, reference: &str, now: Instant) -> bool {
+        match self.failed.get(reference) {
+            None => false,
+            Some(None) => true,
+            Some(Some(retry_at)) if now < *retry_at => true,
+            Some(Some(_)) => {
+                self.failed.remove(reference);
+                self.failed_order.retain(|each| each != reference);
+                false
             }
         }
     }
@@ -238,7 +261,7 @@ impl ChatPictures {
             cached.used = now;
             return Some(Arc::clone(&cached.picture));
         }
-        if state.failed.contains(key)
+        if state.failed(key, Instant::now())
             || state.pending.contains(key)
             || state.queue.len() >= MAX_QUEUED
         {
@@ -294,14 +317,16 @@ fn read_queue(shared: &Shared) {
         let read = shared
             .fetcher
             .fetch(&reference, MAX_PICTURE_BYTES)
-            .ok()
-            .and_then(|bytes| ChatPicture::check(bytes).ok());
+            .map(|bytes| ChatPicture::check(bytes).ok());
         let mut state = shared.lock();
         state.pending.remove(&reference);
         state.fetched += 1;
         match read {
-            Some(picture) => state.keep(reference, picture),
-            None => state.fail(reference),
+            Ok(Some(picture)) => state.keep(reference, picture),
+            Err(PictureFetchError::Network) => {
+                state.fail(reference, Some(Instant::now() + RETRY_AFTER));
+            }
+            Ok(None) | Err(_) => state.fail(reference, None),
         }
         state.changed();
     }
