@@ -178,7 +178,13 @@ impl SettingsView {
                 text(Key::PluginsInstallBody, language),
                 palette.text_muted,
             ));
-        if trust.publishers == 0 && !trust.registry {
+        if trust.unreadable {
+            let said = text(Key::PluginsTrustUnreadable, language);
+            let said = error_note("plugins-trust-unreadable", said, palette);
+            #[cfg(test)]
+            let said = said.debug_selector(|| "plugins-trust-unreadable".to_owned());
+            panel = panel.child(said);
+        } else if trust.publishers == 0 && !trust.registry {
             let said = note(text(Key::PluginsInstallNoTrust, language), palette);
             #[cfg(test)]
             let said = said.debug_selector(|| "plugins-no-trust".to_owned());

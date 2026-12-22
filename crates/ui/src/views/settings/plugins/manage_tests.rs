@@ -345,10 +345,25 @@ fn a_user_who_trusts_no_publisher_is_told_before_picking() {
     assert!(rig.drawn("plugins-no-trust"));
     rig.host.set_trust(PluginTrust {
         publishers: 1,
-        registry: false,
+        ..PluginTrust::default()
     });
     rig.view.update(&mut rig.cx, |_, cx| cx.notify());
     rig.cx.run_until_parked();
+    assert!(!rig.drawn("plugins-no-trust"));
+}
+
+#[test]
+fn a_trust_file_that_cannot_be_read_is_said_as_such() {
+    let mut rig = Rig::new(&[]);
+    assert!(!rig.drawn("plugins-trust-unreadable"));
+    rig.host.set_trust(PluginTrust {
+        unreadable: true,
+        ..PluginTrust::default()
+    });
+    rig.view.update(&mut rig.cx, |_, cx| cx.notify());
+    rig.cx.run_until_parked();
+    assert!(rig.drawn("plugins-trust-unreadable"));
+    // Not "you trust no publisher yet": the user listed some.
     assert!(!rig.drawn("plugins-no-trust"));
 }
 

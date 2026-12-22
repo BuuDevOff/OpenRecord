@@ -87,6 +87,9 @@ pub struct HostConfig {
     pub data_dir: PathBuf,
     /// The keys the user trusts (`plugin-trust.json`).
     pub trust: TrustStore,
+    /// Whether the trust store's file exists and could not be read, so
+    /// `trust` is empty: the user is told.
+    pub trust_unreadable: bool,
     /// Developer mode (Settings > Advanced, off by default).
     pub developer_mode: bool,
     /// The host API this build provides.
@@ -112,6 +115,7 @@ impl HostConfig {
         Self {
             data_dir,
             trust,
+            trust_unreadable: false,
             developer_mode: false,
             host_api: HOST_API_VERSION,
             target: Target::current(),
@@ -641,6 +645,7 @@ impl PluginHostPort for PackageHost {
         PluginTrust {
             publishers: self.config.trust.publishers().len(),
             registry: self.config.trust.registry().is_some(),
+            unreadable: self.config.trust_unreadable,
         }
     }
 

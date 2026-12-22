@@ -53,6 +53,9 @@ enum Standing {
     NoPlugins,
     /// No registry is set up.
     NoRegistry,
+    /// The user's trust file could not be read, so whether it names a
+    /// registry is not known.
+    TrustUnreadable,
     /// The user's trust file names a registry, which this build cannot
     /// reach.
     CannotBrowse,
@@ -61,9 +64,13 @@ enum Standing {
 impl Standing {
     /// Where the plugin catalog of the services stands.
     fn of(services: Option<&UiServices>) -> Self {
-        match services.and_then(|services| services.plugins.as_ref()) {
+        match services
+            .and_then(|services| services.plugins.as_ref())
+            .map(|catalog| catalog.trust())
+        {
             None => Self::NoPlugins,
-            Some(catalog) if catalog.trust().registry => Self::CannotBrowse,
+            Some(trust) if trust.unreadable => Self::TrustUnreadable,
+            Some(trust) if trust.registry => Self::CannotBrowse,
             Some(_) => Self::NoRegistry,
         }
     }
@@ -75,6 +82,10 @@ impl Standing {
             Self::NoRegistry => (
                 Key::MarketplaceNoRegistry,
                 &[Key::MarketplaceNoRegistryBody, Key::MarketplaceFromFile],
+            ),
+            Self::TrustUnreadable => (
+                Key::MarketplaceTrustUnreadable,
+                &[Key::PluginsTrustUnreadable],
             ),
             Self::CannotBrowse => (
                 Key::MarketplaceCannotBrowse,
@@ -278,10 +289,16 @@ mod tests {
         )));
         assert_eq!(Standing::of(Some(&services)), Standing::NoRegistry);
         host.set_trust(PluginTrust {
-            publishers: 0,
             registry: true,
+            ..PluginTrust::default()
         });
         assert_eq!(Standing::of(Some(&services)), Standing::CannotBrowse);
+        // Nothing read from the file: not "none is set up".
+        host.set_trust(PluginTrust {
+            unreadable: true,
+            ..PluginTrust::default()
+        });
+        assert_eq!(Standing::of(Some(&services)), Standing::TrustUnreadable);
         for language in Language::ALL {
             let said = [
                 Standing::NoPlugins,

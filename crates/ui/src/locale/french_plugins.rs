@@ -145,6 +145,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsInstallTitle, "Installer une extension"),
     (Key::PluginsInstallBody, "Choisissez openrecord-plugin.json dans le dossier de l’extension. Open Record vérifie chaque fichier et vous montre ce qu’il a trouvé avant d’installer quoi que ce soit."),
     (Key::PluginsInstallNoTrust, "Vous ne faites encore confiance à aucun éditeur\u{a0}: toute extension sera refusée. Les éditeurs de confiance sont listés avec leurs clés dans plugin-trust.json, dans votre dossier de paramètres. Open Record le lit au démarrage."),
+    (Key::PluginsTrustUnreadable, "Le fichier plugin-trust.json, dans votre dossier de paramètres, n’a pas pu être lu\u{a0}: personne n’est de confiance et toute extension est refusée. Corrigez le fichier, puis relancez Open Record. Chaque clé fait 64 chiffres hexadécimaux en minuscules et n’est listée qu’une fois."),
+    (Key::MarketplaceTrustUnreadable, "La liste de ceux à qui vous faites confiance n’a pas pu être lue"),
     (Key::PluginsInstallButton, "Installer depuis un fichier…"),
     (Key::PluginsInstallPick, "Vérifier"),
     (Key::PluginsInstallChecking, "Vérification de l’extension…"),

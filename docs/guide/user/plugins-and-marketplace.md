@@ -38,7 +38,9 @@ name and a key, in `plugin-trust.json` in your settings folder; the
 There is no page for it yet: you edit the file, then start Open Record
 again. Take a publisher's key from a place you know is theirs. While the
 file is missing or lists nobody, the Plugins page says that every plugin
-will be refused.
+will be refused. When the file has a mistake in it, the page says that it
+could not be read: nobody is trusted until you correct it, and the plugins
+that were on are turned off at that start.
 
 ## Installing a plugin
 

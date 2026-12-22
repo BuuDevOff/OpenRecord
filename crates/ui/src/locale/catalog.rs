@@ -1301,6 +1301,11 @@ keys! {
     PluginsInstallBody = "settings.plugins.install.body",
     /// No publisher's key is trusted, so every package is refused.
     PluginsInstallNoTrust = "settings.plugins.install.no_trust",
+    /// `plugin-trust.json` could not be read, so nobody is trusted.
+    PluginsTrustUnreadable = "settings.plugins.trust_unreadable",
+    /// The title of the Marketplace's panel when `plugin-trust.json` could
+    /// not be read.
+    MarketplaceTrustUnreadable = "marketplace.trust_unreadable",
     /// The button that opens the system's file dialog.
     PluginsInstallButton = "settings.plugins.install.button",
     /// The file dialog's confirm button.

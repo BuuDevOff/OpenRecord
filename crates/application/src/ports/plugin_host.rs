@@ -79,6 +79,9 @@ pub struct PluginTrust {
     pub publishers: usize,
     /// Whether a registry is set up.
     pub registry: bool,
+    /// Whether the list of whom the user trusts exists and could not be
+    /// read: nobody is trusted until it is corrected.
+    pub unreadable: bool,
 }
 
 /// Where an installed plugin stands.

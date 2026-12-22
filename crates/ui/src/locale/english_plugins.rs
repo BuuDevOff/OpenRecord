@@ -163,6 +163,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PluginsInstallTitle, "Install a plugin"),
     (Key::PluginsInstallBody, "Choose openrecord-plugin.json in the plugin’s folder. Open Record checks every file and shows you what it found before it installs anything."),
     (Key::PluginsInstallNoTrust, "You trust no publisher yet, so every plugin will be refused. The publishers you trust are listed with their keys in plugin-trust.json, in your settings folder. Open Record reads it when it starts."),
+    (Key::PluginsTrustUnreadable, "The file plugin-trust.json, in your settings folder, could not be read, so nobody is trusted and every plugin is refused. Correct the file, then start Open Record again. Each key is 64 lowercase hexadecimal digits, listed once."),
+    (Key::MarketplaceTrustUnreadable, "The list of those you trust could not be read"),
     (Key::PluginsInstallButton, "Install from a file…"),
     (Key::PluginsInstallPick, "Check"),
     (Key::PluginsInstallChecking, "Checking the plugin…"),

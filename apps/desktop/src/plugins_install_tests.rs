@@ -118,7 +118,7 @@ fn the_interface_installs_updates_goes_back_and_uninstalls_from_files() {
         catalog.trust(),
         PluginTrust {
             publishers: 1,
-            registry: false
+            ..PluginTrust::default()
         }
     );
 
@@ -186,6 +186,37 @@ fn without_a_trusted_publisher_every_package_is_refused() {
         Err(PlanError::Host(PluginHostError::Unsigned))
     );
     assert_eq!(files(&config), before);
+    drop(running);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_trust_file_with_a_mistake_is_told_and_trusts_nobody() {
+    let root = root("bad-trust");
+    let config = root.join("config");
+    let open = |text: &str| {
+        std::fs::write(config.join(TRUST_FILE_NAME), text).unwrap();
+        with_plugins(UiServices::in_memory(), Some(&config), false)
+    };
+    // A comma too many, as an edit by hand leaves.
+    let (services, running) =
+        open(r#"{"format": "openrecord.plugin-trust", "version": 1, "publishers": [],}"#);
+    let catalog = services.plugins.expect("the page is there to say it");
+    assert_eq!(
+        catalog.trust(),
+        PluginTrust {
+            unreadable: true,
+            ..PluginTrust::default()
+        }
+    );
+    assert_eq!(
+        catalog.plan_install(&package(&root, 0), None),
+        Err(PlanError::Host(PluginHostError::Untrusted))
+    );
+    drop(running);
+    let (services, running) =
+        open(r#"{"format": "openrecord.plugin-trust", "version": 1, "publishers": []}"#);
+    assert_eq!(services.plugins.unwrap().trust(), PluginTrust::default());
     drop(running);
     let _ = std::fs::remove_dir_all(&root);
 }

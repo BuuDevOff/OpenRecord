@@ -80,15 +80,18 @@ pub fn with_plugins(
     let Some(config_dir) = config_dir else {
         return (services, RunningPlugins::default());
     };
-    let trust = match TrustStore::load(&config_dir.join(TRUST_FILE_NAME)) {
-        Ok(trust) => trust,
+    let (trust, unreadable) = match TrustStore::load(&config_dir.join(TRUST_FILE_NAME)) {
+        Ok(trust) => (trust, false),
         Err(error) => {
             warn!(%error, "plugin trust store not read; no key is trusted");
-            TrustStore::default()
+            // The Plugins page says so: the user edits that file by hand.
+            (TrustStore::default(), true)
         }
     };
     let registry = trust.registry().map(|registry| registry.url.clone());
-    let host = match PackageHost::open(host_config(config_dir.join(DATA_DIR), trust)) {
+    let mut config = host_config(config_dir.join(DATA_DIR), trust);
+    config.trust_unreadable = unreadable;
+    let host = match PackageHost::open(config) {
         Ok(host) => Arc::new(host),
         Err(error) => {
             warn!(%error, "plugin host not opened");
