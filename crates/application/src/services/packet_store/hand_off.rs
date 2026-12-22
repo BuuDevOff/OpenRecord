@@ -1,0 +1,376 @@
+//! The hand-off from the fan-out to the store's writer (TASK.md 17.2a,
+//! spec § 3.2 and § 3.6).
+//!
+//! The fan-out must never wait on the store. [`StoreFeed::offer`] copies
+//! the packet's payload into chunks of a fixed pool and queues it; when
+//! the pool or the queue is full it drops the packet and returns at once.
+//! The packets dropped in a row become one gap record, written before the
+//! next packet that gets through, so a reader knows content is missing
+//! there. An epoch that cannot be queued is kept by the feed, and packets
+//! are dropped (as a gap) until it goes through, so no packet lands in
+//! the wrong epoch.
+//!
+//! Memory is bounded by the pool: [`HandOffSettings::max_bytes`] of
+//! payload chunks, each taken whole the first time it is used, and
+//! [`HandOffSettings::slots`] queue entries with room for four chunks.
+//! Once every chunk has been used once, offering and pumping allocate
+//! nothing, except an epoch's track list and the first time a slot
+//! carries a packet of more than four chunks. Copying out of the packet
+//! also means the queue never pins an encoder's arena.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crossbeam_channel::{bounded, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use openrecord_media_core::Timestamp;
+
+use super::{PacketInfo, StoreWriter};
+use crate::ports::encoding::EncodedPacket;
+use crate::ports::muxing::{TrackConfig, TrackIndex};
+
+/// Chunks a slot has room for from the start: a packet of up to 64 KiB
+/// in the default chunks.
+const SLOT_CHUNKS: usize = 4;
+
+/// The size and count of the hand-off's queue and pool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HandOffSettings {
+    slots: usize,
+    chunk: usize,
+    chunks: usize,
+}
+
+impl HandOffSettings {
+    /// Queue entries by default: about 2.5 s of 60 fps video and its
+    /// audio.
+    pub const DEFAULT_SLOTS: usize = 256;
+    /// Payload bytes by default: 2 MiB, the budget of spec § 4.3.
+    pub const DEFAULT_MAX_BYTES: usize = 2 * 1024 * 1024;
+    /// Bytes of one chunk by default.
+    pub const DEFAULT_CHUNK: usize = 16 * 1024;
+
+    /// A queue of `slots` entries and a pool of `max_bytes` (rounded up
+    /// to whole chunks) in chunks of `chunk` bytes. `None` when a value
+    /// is zero.
+    #[must_use]
+    pub fn new(slots: usize, max_bytes: usize, chunk: usize) -> Option<Self> {
+        if slots == 0 || max_bytes == 0 || chunk == 0 {
+            return None;
+        }
+        Some(Self {
+            slots,
+            chunk,
+            chunks: max_bytes.div_ceil(chunk),
+        })
+    }
+
+    /// Queue entries.
+    pub fn slots(self) -> usize {
+        self.slots
+    }
+
+    /// Bytes of payload the pool holds.
+    pub fn max_bytes(self) -> usize {
+        self.chunk * self.chunks
+    }
+
+    /// Bytes of one chunk.
+    pub fn chunk(self) -> usize {
+        self.chunk
+    }
+}
+
+impl Default for HandOffSettings {
+    fn default() -> Self {
+        Self {
+            slots: Self::DEFAULT_SLOTS,
+            chunk: Self::DEFAULT_CHUNK,
+            chunks: Self::DEFAULT_MAX_BYTES / Self::DEFAULT_CHUNK,
+        }
+    }
+}
+
+/// Whether a packet or an epoch went into the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Offer {
+    /// Queued for the writer.
+    Queued,
+    /// Dropped: the pool or the queue was full, the packet is larger than
+    /// the pool, or the writer is gone. It is part of the next gap.
+    Dropped,
+}
+
+/// Packets dropped in a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Gap {
+    dropped: u32,
+    capture: Timestamp,
+}
+
+#[derive(Debug)]
+enum Item {
+    Packet {
+        track: TrackIndex,
+        info: PacketInfo,
+        capture: Timestamp,
+    },
+    Epoch(Vec<TrackConfig>),
+}
+
+#[derive(Debug)]
+struct Slot {
+    item: Item,
+    gap: Option<Gap>,
+    /// Chunks of the payload, in order. Room for
+    /// [`SLOT_CHUNKS`] from the start; a larger packet grows it once.
+    chunks: Vec<Vec<u8>>,
+}
+
+/// The fan-out's end: see the module documentation.
+#[derive(Debug)]
+pub struct StoreFeed {
+    chunk: usize,
+    free_slots: Receiver<Slot>,
+    free_chunks: Receiver<Vec<u8>>,
+    queue: Sender<Slot>,
+    gap: Option<Gap>,
+    epoch: Option<Vec<TrackConfig>>,
+    dropped: Arc<AtomicU64>,
+}
+
+/// The writer's end: see the module documentation.
+#[derive(Debug)]
+pub struct StoreIntake {
+    free_slots: Sender<Slot>,
+    free_chunks: Sender<Vec<u8>>,
+    queue: Receiver<Slot>,
+    dropped: Arc<AtomicU64>,
+    failed: u64,
+}
+
+/// What one [`StoreIntake::pump`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Pumped {
+    /// Packets and epochs taken from the queue.
+    pub items: usize,
+    /// Of those, the ones the store refused (written as a gap instead).
+    pub failed: usize,
+}
+
+/// The feed has gone and the queue is empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Closed;
+
+/// A hand-off of `settings`: the feed for the fan-out, the intake for the
+/// writer's thread.
+#[must_use]
+pub fn hand_off(settings: HandOffSettings) -> (StoreFeed, StoreIntake) {
+    let (free_slot_tx, free_slot_rx) = bounded(settings.slots);
+    let (free_chunk_tx, free_chunk_rx) = bounded(settings.chunks);
+    let (queue_tx, queue_rx) = bounded(settings.slots);
+    for _ in 0..settings.slots {
+        let slot = Slot {
+            item: Item::Epoch(Vec::new()),
+            gap: None,
+            chunks: Vec::with_capacity(SLOT_CHUNKS),
+        };
+        free_slot_tx
+            .try_send(slot)
+            .expect("the pool holds every slot");
+    }
+    for _ in 0..settings.chunks {
+        free_chunk_tx
+            .try_send(Vec::new())
+            .expect("the pool holds every chunk");
+    }
+    let dropped = Arc::new(AtomicU64::new(0));
+    (
+        StoreFeed {
+            chunk: settings.chunk,
+            free_slots: free_slot_rx,
+            free_chunks: free_chunk_rx,
+            queue: queue_tx,
+            gap: None,
+            epoch: None,
+            dropped: Arc::clone(&dropped),
+        },
+        StoreIntake {
+            free_slots: free_slot_tx,
+            free_chunks: free_chunk_tx,
+            queue: queue_rx,
+            dropped,
+            failed: 0,
+        },
+    )
+}
+
+impl StoreFeed {
+    /// Queue a copy of `packet` of track `track`, captured at `capture`.
+    /// Never waits.
+    pub fn offer(
+        &mut self,
+        track: TrackIndex,
+        packet: &EncodedPacket,
+        capture: Timestamp,
+    ) -> Offer {
+        if self.epoch.is_some() && self.send_epoch() == Offer::Dropped {
+            return self.drop_packet(capture);
+        }
+        let data = &packet.data[..];
+        let needed = data.len().div_ceil(self.chunk);
+        if self.free_chunks.len() < needed {
+            return self.drop_packet(capture);
+        }
+        let Ok(mut slot) = self.free_slots.try_recv() else {
+            return self.drop_packet(capture);
+        };
+        for piece in data.chunks(self.chunk) {
+            // The feed is the only taker of free chunks, so the count
+            // above holds.
+            let Ok(mut chunk) = self.free_chunks.try_recv() else {
+                break;
+            };
+            chunk.clear();
+            // A chunk takes its whole size the first time it is used, so
+            // a later, fuller piece never grows it.
+            chunk.reserve_exact(self.chunk);
+            chunk.extend_from_slice(piece);
+            slot.chunks.push(chunk);
+        }
+        slot.item = Item::Packet {
+            track,
+            info: PacketInfo::of(packet),
+            capture,
+        };
+        self.send(slot, Some(capture))
+    }
+
+    /// Begin an epoch with `tracks`, in order with the packets. When it
+    /// cannot be queued now, the feed keeps it and drops packets until it
+    /// goes through.
+    pub fn begin_epoch(&mut self, tracks: Vec<TrackConfig>) -> Offer {
+        self.epoch = Some(tracks);
+        self.send_epoch()
+    }
+
+    /// Packets dropped since the hand-off began.
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
+    }
+
+    fn send_epoch(&mut self) -> Offer {
+        let Ok(mut slot) = self.free_slots.try_recv() else {
+            return Offer::Dropped;
+        };
+        slot.item = Item::Epoch(self.epoch.take().unwrap_or_default());
+        self.send(slot, None)
+    }
+
+    fn send(&mut self, mut slot: Slot, capture: Option<Timestamp>) -> Offer {
+        slot.gap = self.gap.take();
+        match self.queue.try_send(slot) {
+            Ok(()) => Offer::Queued,
+            Err(error) => {
+                // The writer is gone (the queue holds every slot, so it
+                // is never full): keep what the slot carried.
+                let slot = error.into_inner();
+                self.gap = slot.gap;
+                if let Item::Epoch(tracks) = slot.item {
+                    self.epoch = Some(tracks);
+                }
+                match capture {
+                    Some(capture) => self.drop_packet(capture),
+                    None => Offer::Dropped,
+                }
+            }
+        }
+    }
+
+    fn drop_packet(&mut self, capture: Timestamp) -> Offer {
+        self.dropped.fetch_add(1, Ordering::Relaxed);
+        match &mut self.gap {
+            Some(gap) => gap.dropped = gap.dropped.saturating_add(1),
+            None => {
+                self.gap = Some(Gap {
+                    dropped: 1,
+                    capture,
+                });
+            }
+        }
+        Offer::Dropped
+    }
+}
+
+impl StoreIntake {
+    /// Wait up to `timeout` for something queued, then append everything
+    /// queued to `writer`, in order. A packet the store refuses is
+    /// written as a gap of one packet.
+    ///
+    /// # Errors
+    ///
+    /// [`Closed`] once the feed is gone and the queue is empty.
+    pub fn pump(&mut self, writer: &mut StoreWriter, timeout: Duration) -> Result<Pumped, Closed> {
+        let mut pumped = Pumped::default();
+        let first = match self.queue.recv_timeout(timeout) {
+            Ok(slot) => slot,
+            Err(RecvTimeoutError::Timeout) => return Ok(pumped),
+            Err(RecvTimeoutError::Disconnected) => return Err(Closed),
+        };
+        self.take(writer, first, &mut pumped);
+        loop {
+            match self.queue.try_recv() {
+                Ok(slot) => self.take(writer, slot, &mut pumped),
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => return Ok(pumped),
+            }
+        }
+    }
+
+    /// Packets dropped by the feed since the hand-off began.
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
+    }
+
+    /// Packets and gaps the store refused since the hand-off began.
+    pub fn failed(&self) -> u64 {
+        self.failed
+    }
+
+    fn take(&mut self, writer: &mut StoreWriter, mut slot: Slot, pumped: &mut Pumped) {
+        pumped.items += 1;
+        if let Some(gap) = slot.gap.take() {
+            if writer.append_gap(gap.dropped, gap.capture).is_err() {
+                self.failed += 1;
+            }
+        }
+        match std::mem::replace(&mut slot.item, Item::Epoch(Vec::new())) {
+            Item::Packet {
+                track,
+                info,
+                capture,
+            } => {
+                if writer
+                    .append_parts(track, info, &slot.chunks, capture)
+                    .is_err()
+                {
+                    pumped.failed += 1;
+                    self.failed += 1;
+                    if writer.append_gap(1, capture).is_err() {
+                        self.failed += 1;
+                    }
+                }
+            }
+            Item::Epoch(tracks) => {
+                if writer.begin_epoch(tracks).is_err() {
+                    pumped.failed += 1;
+                    self.failed += 1;
+                }
+            }
+        }
+        for chunk in slot.chunks.drain(..) {
+            // Never full: the pool holds every chunk.
+            let _ = self.free_chunks.try_send(chunk);
+        }
+        let _ = self.free_slots.try_send(slot);
+    }
+}
