@@ -99,7 +99,7 @@ pub(super) fn paint(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, 
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         grid(&screen, visible, bounds, &frame.palette, window);
         stats.frames = paint_frames(&screen, visible, frame, window, cx);
-        stats.links = paint_links(&screen, visible, frame, window);
+        (stats.links, stats.active) = paint_links(&screen, visible, frame, window);
         stats.nodes = paint_nodes(&screen, visible, frame, window, cx);
         paint_preview(&screen, frame, window);
         if frame.minimap {
@@ -153,19 +153,27 @@ fn paint_frames(
     count
 }
 
-fn paint_links(screen: &Screen, visible: Rect, frame: &Frame, window: &mut Window) -> usize {
+/// Draw the links in view; returns how many were drawn and how many of
+/// them lit by a signal.
+fn paint_links(
+    screen: &Screen,
+    visible: Rect,
+    frame: &Frame,
+    window: &mut Window,
+) -> (usize, usize) {
     let palette = &frame.palette;
     let width = link_width(screen);
-    let mut count = 0;
+    let (mut count, mut active) = (0, 0);
     for link in frame.scene.visible_links(visible) {
         let level = frame.levels.get(&link.from).copied();
         let base = link.color.map_or(palette.text_muted, rgb);
+        let activity = link_activity(level, link.gain, link.muted);
         let (color, extra) = if frame.selection.has_link(link.connection) {
             (palette.shared.accent, 1.0)
         } else if link.muted {
             (palette.text_faint, 0.0)
         } else {
-            match link_activity(level, link.gain, link.muted) {
+            match activity {
                 Activity::Active(strength) => (base, 1.5 * strength),
                 Activity::Idle => (base.opacity(0.7), 0.0),
             }
@@ -174,9 +182,21 @@ fn paint_links(screen: &Screen, visible: Rect, frame: &Frame, window: &mut Windo
         if let Ok(path) = stroke_curve(screen, &link.curve, width + extra, link.muted).build() {
             window.paint_path(path, color);
             count += 1;
+            if matches!(activity, Activity::Active(_)) {
+                active += 1;
+            }
         }
     }
-    count
+    (count, active)
+}
+
+/// Whether a box's node carries a signal: its output port is filled.
+fn sounding(frame: &Frame, members: &[NodeRef]) -> bool {
+    members.iter().any(|node| {
+        frame.levels.get(node).is_some_and(|level| {
+            matches!(link_activity(Some(*level), 1.0, false), Activity::Active(_))
+        })
+    })
 }
 
 fn paint_nodes(
@@ -218,10 +238,12 @@ fn paint_nodes(
         ));
         title(screen, header, &node.title, palette.text, window, cx);
         let radius = (PORT_RADIUS * screen.zoom()).max(3.0);
-        for port in [node.input_port(), Some(node.output_port())]
-            .into_iter()
-            .flatten()
-        {
+        let lit = sounding(frame, &node.members);
+        for (port, output) in [(node.input_port(), false), (Some(node.output_port()), true)] {
+            let Some(port) = port else {
+                continue;
+            };
+            let well = if output && lit { tint } else { palette.well };
             let centre = screen.at(port);
             window.paint_quad(quad(
                 Bounds::new(
@@ -229,7 +251,7 @@ fn paint_nodes(
                     size(px(2.0 * radius), px(2.0 * radius)),
                 ),
                 px(radius),
-                palette.well,
+                well,
                 px(1.5),
                 tint,
                 BorderStyle::Solid,

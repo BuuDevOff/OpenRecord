@@ -1,0 +1,302 @@
+//! The patchbay's field, over the top of the graph: find a node by its
+//! title, add a node from the searchable creation menu, or rename a
+//! group (TASK.md 6.1y, ADR-0151).
+//!
+//! - **Find** (Ctrl+F): the boxes whose title holds the text are
+//!   selected as it is typed; Enter brings the next one into view.
+//! - **Add** (Shift+A, or a double click on the background): the menu
+//!   lists the node templates matching the text, best first; Enter or a
+//!   click adds the first or the clicked one where the menu was opened,
+//!   as one undo step, and selects it.
+//! - **Rename** (F2 with one group selected): Enter renames the group,
+//!   one undo step.
+//!
+//! Escape closes the field and gives the focus back to the graph.
+
+use gpui::{
+    div, prelude::*, px, Context, Div, Entity, Focusable, MouseButton, SharedString, Subscription,
+    Window,
+};
+use openrecord_domain::audio_routing::node_editor::{
+    create_command, edit, find_nodes, search, Item, NodeTemplate,
+};
+use openrecord_domain::audio_routing::{GroupId, Point};
+
+use super::PatchbayView;
+use crate::components::{TextInput, TextInputEvent};
+use crate::theme::Palette;
+
+/// Rows of the creation menu shown.
+pub(super) const MENU_ROWS: usize = 8;
+/// Bytes a search or a group name may have; names are checked by the
+/// routing, the field only keeps a paste from growing without end.
+const FIELD_BYTES: usize = 128;
+
+/// What the field is for.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum PromptKind {
+    /// Find boxes by title; `current` is the next one Enter shows.
+    Find { matches: Vec<Item>, current: usize },
+    /// Add a node at `at` (canvas units) from the templates found.
+    Add {
+        at: Point,
+        results: Vec<&'static NodeTemplate>,
+    },
+    /// Rename the group.
+    Rename(GroupId),
+}
+
+/// The open field.
+pub(super) struct Prompt {
+    pub kind: PromptKind,
+    pub input: Entity<TextInput>,
+    _events: Subscription,
+}
+
+impl PatchbayView {
+    /// Open the find field.
+    pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let kind = PromptKind::Find {
+            matches: Vec::new(),
+            current: 0,
+        };
+        self.open_prompt(kind, "", "Find a node", window, cx);
+    }
+
+    /// Open the creation menu, to add a node at `at`.
+    pub(super) fn open_add(&mut self, at: Point, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let results = search(&self.document, "");
+        self.open_prompt(
+            PromptKind::Add { at, results },
+            "",
+            "Add a node",
+            window,
+            cx,
+        );
+    }
+
+    /// Open the rename field of the one selected group, if one is.
+    pub(super) fn open_rename(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let [group] = self.selected_groups()[..] else {
+            return;
+        };
+        let Some(name) = self
+            .document
+            .editor
+            .groups
+            .iter()
+            .find(|g| g.id == group)
+            .map(|g| g.name.clone())
+        else {
+            return;
+        };
+        self.open_prompt(PromptKind::Rename(group), &name, "Group name", window, cx);
+    }
+
+    fn open_prompt(
+        &mut self,
+        kind: PromptKind,
+        text: &str,
+        label: &'static str,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let input = cx.new(|cx| {
+            let field = TextInput::plain(label, label, FIELD_BYTES, cx);
+            if text.is_empty() {
+                field
+            } else {
+                field.with_text(text).with_all_selected()
+            }
+        });
+        let events = cx.subscribe_in(
+            &input,
+            window,
+            |view, _, event: &TextInputEvent, window, cx| match event {
+                TextInputEvent::Changed => view.prompt_changed(cx),
+                TextInputEvent::Submitted => view.prompt_submitted(window, cx),
+                TextInputEvent::Cancelled => view.close_prompt(window, cx),
+            },
+        );
+        self.pending_focus = Some(input.read(cx).focus_handle(cx));
+        self.prompt = Some(Prompt {
+            kind,
+            input,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    /// What the field holds.
+    pub(super) fn prompt_text(&self, cx: &Context<'_, Self>) -> Option<String> {
+        self.prompt
+            .as_ref()
+            .map(|prompt| prompt.input.read(cx).text().to_owned())
+    }
+
+    fn prompt_changed(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(text) = self.prompt_text(cx) else {
+            return;
+        };
+        let Some(prompt) = self.prompt.as_mut() else {
+            return;
+        };
+        match &mut prompt.kind {
+            PromptKind::Find { matches, current } => {
+                *matches = find_nodes(&self.scene, &text);
+                *current = 0;
+                self.selection.set(matches.iter().copied(), []);
+            }
+            PromptKind::Add { results, .. } => *results = search(&self.document, &text),
+            PromptKind::Rename(_) => {}
+        }
+        cx.notify();
+    }
+
+    fn prompt_submitted(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(text) = self.prompt_text(cx) else {
+            return;
+        };
+        let Some(prompt) = self.prompt.as_mut() else {
+            return;
+        };
+        match &mut prompt.kind {
+            PromptKind::Find { matches, current } => {
+                if matches.is_empty() {
+                    return;
+                }
+                let item = matches[*current % matches.len()];
+                *current = (*current + 1) % matches.len();
+                self.selection.set([item], []);
+                self.focus_selection(cx);
+                cx.notify();
+            }
+            PromptKind::Add { at, results } => {
+                let (at, first) = (*at, results.first().copied());
+                if let Some(template) = first {
+                    self.add_node(template, at, cx);
+                }
+                self.close_prompt(window, cx);
+            }
+            PromptKind::Rename(group) => {
+                let group = *group;
+                self.request_edit(
+                    move |draft| {
+                        edit::rename_group_command(draft, group, &text)
+                            .map(Some)
+                            .map_err(|e| e.to_string())
+                    },
+                    false,
+                    cx,
+                );
+                self.close_prompt(window, cx);
+            }
+        }
+    }
+
+    /// Add a node of `template` at `at`, as one undo step, and select it.
+    pub(super) fn add_node(
+        &mut self,
+        template: &'static NodeTemplate,
+        at: Point,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.request_edit(
+            move |draft| Ok(Some(create_command(draft, template, at).0)),
+            true,
+            cx,
+        );
+    }
+
+    /// Close the field and give the focus back to the graph.
+    pub(super) fn close_prompt(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.prompt.take().is_some() {
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    /// The focus of the open field.
+    #[cfg(test)]
+    pub(super) fn prompt_focus(&self, cx: &gpui::App) -> Option<gpui::FocusHandle> {
+        self.prompt
+            .as_ref()
+            .map(|prompt| prompt.input.read(cx).focus_handle(cx))
+    }
+
+    /// The open field's panel, laid over the top of the graph.
+    pub(super) fn render_prompt(
+        &self,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Div> {
+        let prompt = self.prompt.as_ref()?;
+        let title = match &prompt.kind {
+            PromptKind::Find { .. } => "Find a node",
+            PromptKind::Add { .. } => "Add a node",
+            PromptKind::Rename(_) => "Rename the group",
+        };
+        let mut panel = div()
+            .absolute()
+            .top(px(28.0))
+            .left(px(12.0))
+            .w(px(280.0))
+            .p(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .rounded(px(8.0))
+            .bg(palette.panel_strong)
+            .border_1()
+            .border_color(palette.border)
+            .occlude()
+            .child(div().text_xs().text_color(palette.text_muted).child(title))
+            .child(prompt.input.clone());
+        match &prompt.kind {
+            PromptKind::Find { matches, .. } => {
+                let found: SharedString = match matches.len() {
+                    0 => "No match".into(),
+                    1 => "1 match".into(),
+                    n => format!("{n} matches").into(),
+                };
+                panel = panel.child(div().text_xs().text_color(palette.text_muted).child(found));
+            }
+            PromptKind::Add { at, results } => {
+                let at = *at;
+                for (index, template) in results.iter().take(MENU_ROWS).enumerate() {
+                    let template: &'static NodeTemplate = template;
+                    let row = div()
+                        .id(("patchbay-add", index))
+                        .debug_selector(move || format!("patchbay-add-{index}"))
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .text_sm()
+                        .text_color(palette.text)
+                        .when(index == 0, |row| row.bg(palette.raised))
+                        .hover(|row| row.bg(palette.raised))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, _, window, cx| {
+                                cx.stop_propagation();
+                                view.add_node(template, at, cx);
+                                view.close_prompt(window, cx);
+                            }),
+                        )
+                        .child(format!("{}  ·  {}", template.label, template.category));
+                    panel = panel.child(row);
+                }
+                if results.is_empty() {
+                    panel = panel.child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.text_muted)
+                            .child("Nothing to add by that name"),
+                    );
+                }
+            }
+            PromptKind::Rename(_) => {}
+        }
+        Some(panel)
+    }
+}

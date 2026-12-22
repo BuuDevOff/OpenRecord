@@ -1,9 +1,10 @@
 //! The patchbay in a headless window (1200 x 800) over an in-memory
-//! routing: drawn into memory, nothing on screen. The tests drive it with
-//! simulated pointer, wheel and key events and check the routing's draft,
-//! its undo history, the viewport and what the last frame drew.
+//! routing and meter levels the test sets: drawn into memory, nothing on
+//! screen. The tests drive it with simulated pointer, wheel and key
+//! events and check the routing's draft, its undo history, the viewport
+//! and what the last frame drew.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui::{
@@ -12,15 +13,22 @@ use gpui::{
     Window,
 };
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
+use openrecord_application::ports::audio_engine::SourceKey;
+use openrecord_application::ports::audio_engine::{MeterTarget, MAX_METER_CHANNELS};
+use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_domain::audio_routing::node_editor::geometry::point;
-use openrecord_domain::audio_routing::node_editor::{auto_layout, Camera, Item, Size, ZOOM_STEP};
+use openrecord_domain::audio_routing::node_editor::{
+    auto_layout, snap_point, Camera, Item, Size, ZOOM_STEP,
+};
 use openrecord_domain::audio_routing::{
-    default_document, AudioRoutingState, BusKind, ChannelLayout, NodeRef, Point, RoutingDocument,
+    default_document, AudioRoutingState, BusKind, ChannelLayout, GroupId, NodeRef, Point,
+    RoutingDocument,
 };
 
+use super::super::panel::METER_PERIOD;
 use super::paint::{MINIMAP, MINIMAP_MARGIN};
-use super::PatchbayView;
+use super::{PatchbayView, VIEWPORT_SAVE_DELAY};
 use crate::theme::{Appearance, ThemeSettings};
 
 /// One display frame at 60 Hz.
@@ -31,6 +39,50 @@ struct Rig {
     cx: VisualTestContext,
     view: Entity<PatchbayView>,
     routing: Arc<AudioRoutingService>,
+    repository: Arc<InMemoryAudioRoutingRepository>,
+    meters: Arc<FakeLevels>,
+}
+
+/// Meter levels the test sets, as the engine would show them.
+#[derive(Debug, Default)]
+struct FakeLevels {
+    levels: Mutex<Vec<MeterLevels>>,
+}
+
+impl FakeLevels {
+    /// Every channel of `target` peaking at `peak` dBFS, in stereo.
+    fn set(&self, readings: &[(MeterTarget, f32)]) {
+        let levels = readings
+            .iter()
+            .map(|(target, peak)| {
+                let mut peak_dbfs = [f32::NEG_INFINITY; MAX_METER_CHANNELS];
+                peak_dbfs[..2].fill(*peak);
+                MeterLevels {
+                    target: *target,
+                    channels: 2,
+                    peak_dbfs,
+                    hold_dbfs: peak_dbfs,
+                    rms_dbfs: peak_dbfs,
+                    clip_mask: 0,
+                    blocks: 1,
+                }
+            })
+            .collect();
+        *self.levels.lock().unwrap_or_else(PoisonError::into_inner) = levels;
+    }
+}
+
+impl AudioMeterLevels for FakeLevels {
+    fn levels(&self, out: &mut Vec<MeterLevels>) {
+        out.clear();
+        out.extend_from_slice(&self.levels.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+
+    fn clear_clip(&self, _: MeterTarget) -> bool {
+        false
+    }
+
+    fn clear_all_clips(&self) {}
 }
 
 /// The default routing (Desktop Audio into Master into Track 1, six
@@ -53,29 +105,44 @@ fn document() -> RoutingDocument {
 const EMPTY_SPOT: (f32, f32) = (20.0, 780.0);
 
 fn open(document: RoutingDocument) -> Rig {
-    let repository = Arc::new(InMemoryAudioRoutingRepository::with(AudioRoutingState {
-        document,
-        presets: Vec::new(),
-        effect_presets: Vec::new(),
-    }));
+    reopen(Arc::new(InMemoryAudioRoutingRepository::with(
+        AudioRoutingState {
+            document,
+            presets: Vec::new(),
+            effect_presets: Vec::new(),
+        },
+    )))
+}
+
+/// The patchbay of what `repository` holds, in a new app: as after a
+/// restart.
+fn reopen(repository: Arc<InMemoryAudioRoutingRepository>) -> Rig {
     let routing = Arc::new(
-        AudioRoutingService::open(repository, Arc::new(UnavailablePresetCodec))
+        AudioRoutingService::open(repository.clone(), Arc::new(UnavailablePresetCodec))
             .expect("the routing opens"),
     );
+    let meters = Arc::new(FakeLevels::default());
     let mut app = TestAppContext::single();
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });
     let shared = Arc::clone(&routing);
+    let levels = Arc::clone(&meters) as Arc<dyn AudioMeterLevels>;
     let window = app.open_window(size(px(VIEW.width), px(VIEW.height)), move |_, cx| {
-        PatchbayView::new(shared, cx)
+        PatchbayView::new(shared, levels, cx)
     });
     let view = window
         .root(&mut app)
         .expect("the window's root is the view");
     let mut cx = VisualTestContext::from_window(window.into(), &app);
     frames(&mut cx, 3);
-    Rig { cx, view, routing }
+    Rig {
+        cx,
+        view,
+        routing,
+        repository,
+        meters,
+    }
 }
 
 fn frames(cx: &mut VisualTestContext, count: u32) {
@@ -153,6 +220,47 @@ impl Rig {
         let at = self.screen(at);
         self.press(MouseButton::Left, at, Modifiers::none());
         self.release(MouseButton::Left, at);
+    }
+
+    /// Two clicks at `at` (window position), the second counted as a
+    /// double click, as the platform reports it.
+    fn double_click(&mut self, at: gpui::Point<gpui::Pixels>) {
+        for click_count in 1..=2 {
+            self.cx.simulate_event(MouseDownEvent {
+                position: at,
+                modifiers: Modifiers::none(),
+                button: MouseButton::Left,
+                click_count,
+                first_mouse: false,
+            });
+            self.cx.simulate_event(MouseUpEvent {
+                position: at,
+                modifiers: Modifiers::none(),
+                button: MouseButton::Left,
+                click_count,
+            });
+        }
+        frames(&mut self.cx, 2);
+    }
+
+    /// Type `text` into what has the focus.
+    fn type_text(&mut self, text: &str) {
+        self.cx.simulate_input(text);
+        frames(&mut self.cx, 1);
+    }
+
+    fn prompt_open(&self) -> bool {
+        self.view.read_with(&self.cx, |v, _| v.prompt.is_some())
+    }
+
+    /// Let `count` meter ticks go by.
+    fn ticks(&mut self, count: u32) {
+        for _ in 0..count {
+            self.cx.executor().advance_clock(METER_PERIOD);
+            self.cx.run_until_parked();
+            self.cx.update(Window::simulate_next_frame);
+            self.cx.run_until_parked();
+        }
     }
 
     fn key(&mut self, key: &'static str) {
@@ -473,4 +581,226 @@ fn an_idle_view_is_not_redrawn() {
     rig.focus();
     rig.key("+");
     assert!(rig.stats().paints > paints);
+}
+
+#[gpui::test]
+fn links_light_up_from_the_engine_meters() {
+    let mut rig = open(document());
+    let draft = rig.routing.draft();
+    let input = draft.inputs[0].id;
+    let source = MeterTarget::Source(SourceKey(input.get()));
+    rig.meters.set(&[(source, -12.0)]);
+    // Not metering: nothing is read, nothing lit.
+    rig.ticks(3);
+    assert_eq!(rig.stats().active, 0);
+    rig.view
+        .update(&mut rig.cx, |v, cx| v.set_metering(true, cx));
+    rig.ticks(3);
+    // Desktop Audio into Master is lit; Master into Track 1 is not, its
+    // meter reads nothing.
+    assert_eq!(rig.stats().active, 1, "{:?}", rig.stats());
+    // A steady level draws nothing new.
+    let paints = rig.stats().paints;
+    rig.ticks(10);
+    assert_eq!(rig.stats().paints, paints);
+    // The Master too: both links lit.
+    rig.meters
+        .set(&[(source, -12.0), (MeterTarget::Master, -6.0)]);
+    rig.ticks(2);
+    assert_eq!(rig.stats().active, 2);
+    // Muting the link puts it out whatever the level.
+    rig.click(point(568.0, 40.0));
+    rig.key("m");
+    assert_eq!(rig.stats().active, 1);
+    // Under the floor is silence.
+    rig.meters
+        .set(&[(source, -80.0), (MeterTarget::Master, -90.0)]);
+    rig.ticks(2);
+    assert_eq!(rig.stats().active, 0);
+    // Stopped, the loop reads no more.
+    rig.meters.set(&[(source, 0.0)]);
+    rig.view
+        .update(&mut rig.cx, |v, cx| v.set_metering(false, cx));
+    rig.ticks(3);
+    assert_eq!(rig.stats().active, 0);
+    assert!(!rig.view.read_with(&rig.cx, |v, _| v.is_metering()));
+}
+
+/// The ids of the draft's groups, with whether each is collapsed.
+fn groups(rig: &Rig) -> Vec<(GroupId, String, bool)> {
+    rig.routing
+        .draft()
+        .editor
+        .groups
+        .iter()
+        .map(|g| (g.id, g.name.clone(), g.collapsed))
+        .collect()
+}
+
+#[gpui::test]
+fn groups_are_made_collapsed_renamed_and_undone() {
+    let mut rig = open(document());
+    let draft = rig.routing.draft();
+    let input = NodeRef::Input(draft.inputs[0].id);
+    let master = NodeRef::Bus(draft.master().unwrap().id);
+    // Desktop Audio and Master, grouped.
+    rig.drag(MouseButton::Left, point(-50.0, -50.0), point(520.0, 80.0));
+    rig.key("ctrl-g");
+    let made = groups(&rig);
+    assert_eq!(made.len(), 1);
+    let group = made[0].0;
+    assert_eq!(
+        rig.routing.draft().editor.groups[0].nodes,
+        vec![input, master]
+    );
+    // C collapses the selection's group into one box.
+    rig.key("c");
+    assert!(groups(&rig)[0].2);
+    let collapsed = rig
+        .view
+        .read_with(&rig.cx, |v, _| {
+            v.scene().node(Item::Group(group)).map(|n| n.rect)
+        })
+        .expect("the group's box");
+    assert!(rig
+        .view
+        .read_with(&rig.cx, |v, _| v.scene().node(Item::Node(input)).is_none()));
+    // A double click on the box expands it again.
+    rig.double_click(rig.screen(collapsed.center()));
+    assert!(!groups(&rig)[0].2);
+    // A double click on the frame's title band collapses it.
+    let header = rig
+        .view
+        .read_with(&rig.cx, |v, _| v.scene().frames()[0].header());
+    rig.double_click(rig.screen(header.center()));
+    assert!(groups(&rig)[0].2);
+    rig.key("ctrl-z");
+    assert!(!groups(&rig)[0].2, "one undo step");
+    // F2 renames the selected group.
+    rig.click(header.center());
+    rig.key("f2");
+    assert!(rig.prompt_open());
+    rig.type_text("Voice chain");
+    rig.key("enter");
+    assert!(!rig.prompt_open());
+    assert_eq!(groups(&rig)[0].1, "Voice chain");
+    // Ctrl+Shift+G removes the group; the members stay where they were.
+    rig.click(header.center());
+    rig.key("ctrl-shift-g");
+    assert_eq!(groups(&rig).len(), 0);
+    assert_eq!(rig.position(input), Some(point(0.0, 0.0)));
+    rig.key("ctrl-z");
+    assert_eq!(groups(&rig)[0].1, "Voice chain");
+}
+
+#[gpui::test]
+fn find_selects_the_matches_and_enter_shows_each() {
+    let mut rig = open(document());
+    let draft = rig.routing.draft();
+    rig.focus();
+    rig.key("ctrl-f");
+    assert!(rig.prompt_open());
+    let field = rig
+        .view
+        .read_with(&rig.cx, PatchbayView::prompt_focus)
+        .expect("the field");
+    assert!(rig.cx.update(|window, _| field.is_focused(window)));
+    // Keys pressed in the field are not the graph's: L lays out nothing.
+    rig.key("l");
+    assert!(!rig.routing.can_undo());
+    rig.type_text("track");
+    let selected = rig.view.read_with(&rig.cx, |v, _| v.selection().clone());
+    assert_eq!(selected.items().len(), draft.tracks.len());
+    // Enter shows the first match, then the next.
+    rig.key("enter");
+    let first = Item::Node(NodeRef::Track(draft.tracks[0].id));
+    let shown = rig.view.read_with(&rig.cx, |v, _| v.selection().clone());
+    assert_eq!(shown.items().iter().copied().collect::<Vec<_>>(), [first]);
+    let rect = rig
+        .view
+        .read_with(&rig.cx, |v, _| v.scene().node(first).unwrap().rect);
+    assert!(rig.camera().visible().contains_rect(&rect));
+    rig.key("enter");
+    let second = Item::Node(NodeRef::Track(draft.tracks[1].id));
+    assert!(rig
+        .view
+        .read_with(&rig.cx, |v, _| v.selection().has_item(second)));
+    // Escape closes the field and gives the focus back to the graph.
+    rig.key("escape");
+    assert!(!rig.prompt_open());
+    let graph = rig.view.read_with(&rig.cx, |v, _| v.focus.clone());
+    assert!(rig.cx.update(|window, _| graph.is_focused(window)));
+}
+
+#[gpui::test]
+fn the_creation_menu_adds_a_node_where_it_was_opened() {
+    let mut rig = open(document());
+    let processors = rig.routing.draft().processors.len();
+    let spot = gpui::point(px(EMPTY_SPOT.0), px(EMPTY_SPOT.1));
+    let at = snap_point(rig.camera().to_canvas(point(EMPTY_SPOT.0, EMPTY_SPOT.1)));
+    rig.double_click(spot);
+    assert!(rig.prompt_open());
+    rig.type_text("gain");
+    assert!(rig.cx.debug_bounds("patchbay-add-0").is_some());
+    rig.key("enter");
+    assert!(!rig.prompt_open());
+    let draft = rig.routing.draft();
+    assert_eq!(draft.processors.len(), processors + 1);
+    let added = NodeRef::Processor(draft.processors.last().unwrap().id);
+    assert_eq!(rig.position(added), Some(at));
+    assert!(rig
+        .view
+        .read_with(&rig.cx, |v, _| v.selection().has_item(Item::Node(added))));
+    rig.key("ctrl-z");
+    assert_eq!(rig.routing.draft().processors.len(), processors);
+    // Shift+A opens it at the centre; a click on an entry adds it;
+    // Escape closes it without a change.
+    rig.key("shift-a");
+    assert!(rig.prompt_open());
+    let entry = rig.cx.debug_bounds("patchbay-add-0").expect("an entry");
+    rig.press(MouseButton::Left, entry.center(), Modifiers::none());
+    rig.release(MouseButton::Left, entry.center());
+    assert!(!rig.prompt_open());
+    assert_eq!(
+        rig.routing.draft().nodes().count(),
+        draft.nodes().count(),
+        "one node added again"
+    );
+    rig.key("shift-a");
+    rig.key("escape");
+    assert!(!rig.prompt_open());
+    assert_eq!(rig.routing.draft().nodes().count(), draft.nodes().count());
+}
+
+#[gpui::test]
+fn positions_and_the_viewport_survive_a_restart() {
+    let mut rig = open(document());
+    let input = NodeRef::Input(rig.routing.draft().inputs[0].id);
+    rig.drag(MouseButton::Left, point(30.0, 10.0), point(130.0, 47.0));
+    assert_eq!(rig.position(input), Some(point(96.0, 32.0)));
+    // A pan is kept once the view is quiet, without an undo step.
+    rig.focus();
+    rig.key("left");
+    let panned = rig.camera().viewport;
+    rig.cx.executor().advance_clock(VIEWPORT_SAVE_DELAY);
+    frames(&mut rig.cx, 1);
+    let stored = |rig: &Rig| rig.repository.stored().unwrap().document.editor.viewport;
+    assert_eq!(stored(&rig), panned);
+    rig.key("ctrl-z");
+    rig.key("ctrl-y");
+    // Hidden, the view keeps a zoom at once.
+    rig.key("+");
+    let zoomed = rig.camera().viewport;
+    rig.view.update(&mut rig.cx, PatchbayView::flush);
+    frames(&mut rig.cx, 1);
+    assert_eq!(stored(&rig), zoomed);
+    // Opened again from what was stored.
+    let mut again = reopen(rig.repository.clone());
+    assert_eq!(again.camera().viewport, zoomed);
+    assert_eq!(again.position(input), Some(point(96.0, 32.0)));
+    let drawn = again
+        .view
+        .read_with(&again.cx, |v, _| v.scene().position(input));
+    assert_eq!(drawn, Some(point(96.0, 32.0)));
+    frames(&mut again.cx, 1);
 }

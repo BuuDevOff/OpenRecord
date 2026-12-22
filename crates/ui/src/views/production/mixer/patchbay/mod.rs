@@ -22,33 +22,57 @@
 //!   Ctrl+Y (or Ctrl+Shift+Z), Ctrl+G (group), M (mute the selected
 //!   links), F (fit to view), period (focus on the selection), L
 //!   (automatic layout), plus and minus (zoom), arrows (pan), N
-//!   (minimap).
+//!   (minimap);
+//! - groups: Ctrl+Shift+G ungroups the selection's groups, C collapses
+//!   or expands them, F2 renames the selected group, and a double click
+//!   on a group's title band or on a collapsed group collapses or
+//!   expands it;
+//! - search: Ctrl+F finds boxes by title, Shift+A or a double click on
+//!   the background opens the node creation menu ([`prompt`]).
 //!
-//! Not mounted in the Production view yet; its headless tests open it
-//! on its own.
+//! Every call to the routing service runs on the background executor,
+//! one at a time and in order ([`jobs`]), since each may write the disk.
+//! The viewport is kept in the routing document, outside the undo
+//! history, [`VIEWPORT_SAVE_DELAY`] after the last pan or zoom and when
+//! the view is hidden ([`PatchbayView::flush`]), so the graph opens where
+//! it was left after a restart (ADR-0151). While Production shows it,
+//! the links light up from the engine's live meter levels ([`meters`]).
+//!
+//! Production shows it in the mixer dock, on the dock's Patchbay tab
+//! (`super::dock`).
 
+mod jobs;
+mod meters;
 mod paint;
+mod prompt;
 #[cfg(test)]
 mod tests;
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     div, prelude::*, px, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollEvent, Window,
+    MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollEvent, Task, Window,
 };
-use openrecord_application::services::audio_routing::{AudioRoutingService, EditOutcome};
+use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
+use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_domain::audio_routing::node_editor::camera::sanitize;
 use openrecord_domain::audio_routing::node_editor::geometry::point;
 use openrecord_domain::audio_routing::node_editor::{
-    edit, Camera, Fragment, Hit, Item, Minimap, NodeDrag, PortSide, Rect, Scene, Selection, Size,
-    DUPLICATE_OFFSET, ZOOM_STEP,
+    edit, snap_point, Camera, Fragment, Hit, Item, Minimap, NodeDrag, PortSide, Rect, Scene,
+    Selection, Size, DUPLICATE_OFFSET, ZOOM_STEP,
 };
-use openrecord_domain::audio_routing::{NodeRef, Point, RoutingCommand, RoutingDocument, Viewport};
+use openrecord_domain::audio_routing::{
+    default_document, GroupId, NodeRef, Point, RoutingCommand, RoutingDocument, Viewport,
+};
 
+use self::jobs::{Job, Notice, Reply, Request};
+use self::prompt::Prompt;
+use super::panel::METER_PERIOD;
 use crate::theme::Appearance;
 
 /// How near the pointer must be to a link or a port, in screen pixels.
@@ -61,6 +85,8 @@ const FIT_MARGIN: f32 = 48.0;
 const ARROW_PAN: f32 = 64.0;
 /// Screen pixels of trackpad scroll that zoom by one step with Ctrl.
 const PIXELS_PER_ZOOM_STEP: f32 = 48.0;
+/// Quiet time after a pan or a zoom before the viewport is kept.
+pub(crate) const VIEWPORT_SAVE_DELAY: Duration = Duration::from_millis(500);
 
 /// What the left or middle button is doing.
 #[derive(Debug, Clone, PartialEq)]
@@ -90,6 +116,8 @@ pub(crate) struct PaintStats {
     pub nodes: usize,
     pub links: usize,
     pub frames: usize,
+    /// Links drawn lit by a signal.
+    pub active: usize,
     /// Frames painted since the view opened.
     pub paints: u64,
 }
@@ -97,65 +125,193 @@ pub(crate) struct PaintStats {
 /// The patchbay view.
 pub(crate) struct PatchbayView {
     routing: Arc<AudioRoutingService>,
+    /// The routing's draft as last read.
     document: RoutingDocument,
+    /// Whether the draft was read once: until then nothing is drawn.
+    loaded: bool,
     scene: Rc<Scene>,
     viewport: Viewport,
+    /// The viewport as last given to the routing.
+    saved_viewport: Viewport,
+    /// Keeps the viewport once the view is quiet; dropping it cancels.
+    viewport_save: Option<Task<()>>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     selection: Selection,
     gesture: Option<Gesture>,
+    /// Where a released drag left its boxes, drawn there until the
+    /// routing has the move.
+    settling: Vec<(NodeRef, Point)>,
+    /// Calls waiting for the routing service.
+    jobs: VecDeque<Job>,
+    /// A call is with the service.
+    busy: bool,
     clipboard: Fragment,
     pastes: u16,
+    /// The engine's live meter levels.
+    meters: Arc<dyn AudioMeterLevels>,
+    /// The meter levels of the last tick, kept so that reading does not
+    /// allocate.
+    readings: Vec<MeterLevels>,
+    /// The meter loop; dropping it stops the loop.
+    metering: Option<Task<()>>,
+    /// The level drawn per node, in dBFS.
     levels: BTreeMap<NodeRef, f32>,
     notice: Option<String>,
     minimap: bool,
+    /// The find, add or rename field, when open.
+    prompt: Option<Prompt>,
+    /// What takes the focus once the next frame is drawn.
+    pending_focus: Option<FocusHandle>,
     focus: FocusHandle,
     stats: Rc<Cell<PaintStats>>,
     builds: u64,
 }
 
 impl PatchbayView {
-    /// The patchbay of `routing`'s draft, at the viewport it saved.
-    pub(crate) fn new(routing: Arc<AudioRoutingService>, cx: &mut Context<'_, Self>) -> Self {
-        let document = routing.draft();
-        let viewport = sanitize(document.editor.viewport);
+    /// The patchbay of `routing`'s draft, at the viewport it saved, lit
+    /// by `meters` while metering. The draft is read on the background
+    /// executor; nothing is drawn until it is.
+    pub(crate) fn new(
+        routing: Arc<AudioRoutingService>,
+        meters: Arc<dyn AudioMeterLevels>,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
         let mut view = Self {
             routing,
-            document,
+            document: default_document(),
+            loaded: false,
             scene: Rc::new(Scene::default()),
-            viewport,
+            viewport: Viewport::default(),
+            saved_viewport: Viewport::default(),
+            viewport_save: None,
             bounds: Rc::new(Cell::new(None)),
             selection: Selection::default(),
             gesture: None,
+            settling: Vec::new(),
+            jobs: VecDeque::new(),
+            busy: false,
             clipboard: Fragment::default(),
             pastes: 0,
+            meters,
+            readings: Vec::new(),
+            metering: None,
             levels: BTreeMap::new(),
             notice: None,
             minimap: true,
+            prompt: None,
+            pending_focus: None,
             focus: cx.focus_handle(),
             stats: Rc::new(Cell::new(PaintStats::default())),
             builds: 0,
         };
-        view.rebuild();
+        view.request(Request::Read, false, cx);
         view
     }
 
     // -- state ------------------------------------------------------------
 
     fn rebuild(&mut self) {
+        if !self.loaded {
+            return;
+        }
         let overrides: &[(NodeRef, Point)] = match &self.gesture {
             Some(Gesture::Drag { positions, .. }) => positions,
-            _ => &[],
+            _ => &self.settling,
         };
         self.scene = Rc::new(Scene::build(&self.document, overrides));
         self.selection.retain(&self.scene);
         self.builds += 1;
     }
 
-    /// Read the routing's draft again (after an edit here or elsewhere).
+    /// Read the routing's draft again (after an edit elsewhere).
     pub(crate) fn reload(&mut self, cx: &mut Context<'_, Self>) {
-        self.document = self.routing.draft();
-        self.rebuild();
+        self.request(Request::Read, false, cx);
+    }
+
+    /// Ask the routing service for `request`, after those already
+    /// waiting.
+    fn request(&mut self, request: Request, select_new: bool, cx: &mut Context<'_, Self>) {
+        self.jobs.push_back(Job {
+            request,
+            select_new,
+        });
+        self.pump(cx);
+    }
+
+    /// Send the next waiting call, unless one is with the service.
+    fn pump(&mut self, cx: &mut Context<'_, Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(Job {
+            request,
+            select_new,
+        }) = self.jobs.pop_front()
+        else {
+            return;
+        };
+        self.busy = true;
+        let routing = Arc::clone(&self.routing);
+        cx.spawn(async move |this, cx| {
+            let reply = cx
+                .background_executor()
+                .spawn(async move { jobs::run(&routing, request) })
+                .await;
+            this.update(cx, |view, cx| {
+                view.busy = false;
+                view.receive(reply, select_new, cx);
+                view.pump(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Show what the service answered.
+    fn receive(&mut self, reply: Reply, select_new: bool, cx: &mut Context<'_, Self>) {
+        match reply.notice {
+            Notice::Keep => {}
+            Notice::Clear => self.notice = None,
+            Notice::Show(notice) => self.notice = Some(notice),
+        }
+        if let Some(document) = reply.document {
+            let added = select_new.then(|| added(&self.document, &document));
+            if !self.loaded {
+                self.loaded = true;
+                self.viewport = sanitize(document.editor.viewport);
+                self.saved_viewport = self.viewport;
+            }
+            self.document = document;
+            if self.jobs.is_empty() {
+                self.settling.clear();
+            }
+            self.rebuild();
+            if let Some((nodes, links)) = added {
+                let items: Vec<Item> = nodes
+                    .iter()
+                    .filter_map(|node| self.scene.owner(*node))
+                    .collect();
+                if !items.is_empty() || !links.is_empty() {
+                    self.selection.set(items, links);
+                    self.selection.retain(&self.scene);
+                }
+            }
+        }
         cx.notify();
+    }
+
+    /// Send a command built from the draft as one undo step; `Err` is the
+    /// reason it was refused, shown to the user. With `select_new`, what
+    /// it adds is selected.
+    fn request_edit(
+        &mut self,
+        build: impl FnOnce(&mut RoutingDocument) -> Result<Option<RoutingCommand>, String>
+            + Send
+            + 'static,
+        select_new: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.request(Request::Edit(Box::new(build)), select_new, cx);
     }
 
     /// Set the peak levels the links show activity from, by source node.
@@ -167,6 +323,55 @@ impl PatchbayView {
         if levels != self.levels {
             self.levels = levels;
             cx.notify();
+        }
+    }
+
+    /// Run the meter loop (`on`) or stop it: Production runs it while
+    /// the patchbay is shown.
+    pub(crate) fn set_metering(&mut self, on: bool, cx: &mut Context<'_, Self>) {
+        if on == self.metering.is_some() {
+            return;
+        }
+        if !on {
+            self.metering = None;
+            // Nothing is read any more: nothing is lit.
+            let silent = self.levels.values().all(|l| *l == f32::NEG_INFINITY);
+            self.levels.clear();
+            if !silent {
+                cx.notify();
+            }
+            return;
+        }
+        self.metering = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(METER_PERIOD).await;
+            if this.update(cx, PatchbayView::meter_tick).is_err() {
+                break;
+            }
+        }));
+    }
+
+    /// Whether the meter loop runs.
+    pub(crate) fn is_metering(&self) -> bool {
+        self.metering.is_some()
+    }
+
+    /// One tick of the meter loop: read the levels and redraw if a link's
+    /// look changed.
+    fn meter_tick(&mut self, cx: &mut Context<'_, Self>) {
+        self.meters.levels(&mut self.readings);
+        let master = self.document.master().map(|bus| bus.id);
+        if meters::update(&mut self.levels, &self.readings, master) {
+            cx.notify();
+        }
+    }
+
+    /// Keep the viewport now if it changed since it was last kept: when
+    /// the view is hidden.
+    pub(crate) fn flush(&mut self, cx: &mut Context<'_, Self>) {
+        self.viewport_save = None;
+        if self.loaded && self.viewport != self.saved_viewport {
+            self.saved_viewport = self.viewport;
+            self.request(Request::Viewport(self.viewport), false, cx);
         }
     }
 
@@ -215,35 +420,37 @@ impl PatchbayView {
         self.camera().to_canvas(self.local(at))
     }
 
-    /// Send a command built from the draft as one undo step; `Err` is the
-    /// reason it was refused, shown to the user.
-    fn send(
-        &mut self,
-        build: impl FnOnce(&mut RoutingDocument) -> Result<Option<RoutingCommand>, String>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let mut refused = None;
-        let outcome = self.routing.edit_with(|draft| match build(draft) {
-            Ok(command) => command,
-            Err(reason) => {
-                refused = Some(reason);
-                None
-            }
-        });
-        self.notice = match (refused, outcome) {
-            (Some(reason), _) => Some(reason),
-            (None, Err(error)) => Some(error.to_string()),
-            (None, Ok(EditOutcome::Pending(issues))) => issues.first().map(ToString::to_string),
-            (None, Ok(_)) => None,
-        };
-        self.reload(cx);
-    }
-
     fn set_viewport(&mut self, camera: Camera, cx: &mut Context<'_, Self>) {
         if camera.viewport != self.viewport {
             self.viewport = camera.viewport;
             cx.notify();
+            self.viewport_save = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(VIEWPORT_SAVE_DELAY).await;
+                this.update(cx, PatchbayView::flush).ok();
+            }));
         }
+    }
+
+    /// The groups the selection touches: collapsed groups selected, and
+    /// the groups of the nodes selected.
+    fn selected_groups(&self) -> Vec<GroupId> {
+        let mut groups = Vec::new();
+        for item in self.selection.items() {
+            let group = match item {
+                Item::Group(group) => Some(*group),
+                Item::Node(node) => self
+                    .document
+                    .editor
+                    .groups
+                    .iter()
+                    .find(|g| g.nodes.contains(node))
+                    .map(|g| g.id),
+            };
+            if let Some(group) = group.filter(|g| !groups.contains(g)) {
+                groups.push(group);
+            }
+        }
+        groups
     }
 
     // -- commands -----------------------------------------------------------
@@ -251,7 +458,11 @@ impl PatchbayView {
     fn delete_selection(&mut self, cx: &mut Context<'_, Self>) {
         let nodes = self.selection.nodes(&self.scene);
         let links: Vec<_> = self.selection.links().iter().copied().collect();
-        self.send(|draft| Ok(edit::delete_command(draft, &nodes, &links)), cx);
+        self.request_edit(
+            move |draft| Ok(edit::delete_command(draft, &nodes, &links)),
+            false,
+            cx,
+        );
         self.selection.clear();
     }
 
@@ -264,6 +475,8 @@ impl PatchbayView {
         }
     }
 
+    /// Paste the clipboard, offset a little more each time, and select
+    /// what it adds.
     fn paste(&mut self, cx: &mut Context<'_, Self>) {
         if self.clipboard.is_empty() {
             return;
@@ -272,21 +485,14 @@ impl PatchbayView {
         let steps = f32::from(self.pastes);
         let offset = point(DUPLICATE_OFFSET.x * steps, DUPLICATE_OFFSET.y * steps);
         let fragment = self.clipboard.clone();
-        let mut pasted = None;
-        self.send(
-            |draft| {
+        self.request_edit(
+            move |draft| {
                 let paste = fragment.paste(draft, offset).map_err(|e| e.to_string())?;
-                let command = paste.command.clone();
-                pasted = Some(paste);
-                Ok(Some(command))
+                Ok(Some(paste.command))
             },
+            true,
             cx,
         );
-        if let Some(pasted) = pasted {
-            let items: Vec<Item> = pasted.nodes.iter().map(|n| Item::Node(*n)).collect();
-            self.selection.set(items, pasted.links);
-            self.selection.retain(&self.scene);
-        }
     }
 
     fn duplicate(&mut self, cx: &mut Context<'_, Self>) {
@@ -297,31 +503,83 @@ impl PatchbayView {
     }
 
     fn undo(&mut self, redo: bool, cx: &mut Context<'_, Self>) {
-        let result = if redo {
-            self.routing.redo()
-        } else {
-            self.routing.undo()
-        };
-        self.notice = result.err().map(|e| e.to_string());
-        self.reload(cx);
+        let request = if redo { Request::Redo } else { Request::Undo };
+        self.request(request, false, cx);
     }
 
     fn group(&mut self, cx: &mut Context<'_, Self>) {
         let nodes = self.selection.nodes(&self.scene);
-        self.send(
-            |draft| {
+        self.request_edit(
+            move |draft| {
                 edit::group_command(draft, &nodes, "Group")
                     .map(Some)
                     .map_err(|e| e.to_string())
             },
+            false,
+            cx,
+        );
+    }
+
+    /// Change `groups` one after the other with `change`, as one undo
+    /// step. Each group command replaces the whole editor layout, so each
+    /// is built on the result of the one before and the last one holds
+    /// them all.
+    fn change_groups(
+        &mut self,
+        groups: Vec<GroupId>,
+        change: impl Fn(&RoutingDocument, GroupId) -> Result<RoutingCommand, edit::EditError>
+            + Send
+            + 'static,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if groups.is_empty() {
+            return;
+        }
+        self.request_edit(
+            move |draft| {
+                let mut scratch = draft.clone();
+                let mut last = None;
+                for group in groups {
+                    let command = change(&scratch, group).map_err(|e| e.to_string())?;
+                    command.apply(&mut scratch).map_err(|e| e.to_string())?;
+                    last = Some(command);
+                }
+                Ok(last)
+            },
+            false,
+            cx,
+        );
+    }
+
+    /// Remove the selection's groups; their members stay where they are.
+    fn ungroup(&mut self, cx: &mut Context<'_, Self>) {
+        let groups = self.selected_groups();
+        self.change_groups(groups, edit::ungroup_command, cx);
+    }
+
+    /// Collapse the selection's groups, or expand them if the first one
+    /// is collapsed.
+    fn toggle_collapse(&mut self, groups: Vec<GroupId>, cx: &mut Context<'_, Self>) {
+        let Some(first) = groups.first() else {
+            return;
+        };
+        let collapse = !self
+            .document
+            .editor
+            .groups
+            .iter()
+            .any(|g| g.id == *first && g.collapsed);
+        self.change_groups(
+            groups,
+            move |draft, group| edit::collapse_command(draft, group, collapse),
             cx,
         );
     }
 
     fn toggle_link_mute(&mut self, cx: &mut Context<'_, Self>) {
         let links: Vec<_> = self.selection.links().iter().copied().collect();
-        self.send(
-            |draft| {
+        self.request_edit(
+            move |draft| {
                 let mut commands = Vec::new();
                 for id in links {
                     let muted = draft.connection(id).is_some_and(|c| c.muted);
@@ -331,6 +589,7 @@ impl PatchbayView {
                 }
                 Ok((!commands.is_empty()).then_some(RoutingCommand::Batch(commands)))
             },
+            false,
             cx,
         );
     }
@@ -366,6 +625,11 @@ impl PatchbayView {
         self.set_viewport(camera, cx);
     }
 
+    /// The canvas point at the centre of the view, on the grid.
+    fn centre(&self) -> Point {
+        snap_point(self.camera().viewport.center)
+    }
+
     // -- input --------------------------------------------------------------
 
     fn mouse_down(
@@ -375,6 +639,9 @@ impl PatchbayView {
         cx: &mut Context<'_, Self>,
     ) {
         window.focus(&self.focus, cx);
+        if !self.loaded {
+            return;
+        }
         let at = self.canvas_at(event.position);
         if event.button == MouseButton::Middle {
             self.gesture = Some(Gesture::Pan(self.local(event.position)));
@@ -389,6 +656,9 @@ impl PatchbayView {
         let modifiers = event.modifiers;
         let toggle = modifiers.shift || modifiers.control || modifiers.platform;
         let hit = self.scene.hit(at, self.camera().canvas_length(HIT_SLOP));
+        if event.click_count == 2 && self.double_click(hit, at, window, cx) {
+            return;
+        }
         match hit {
             Some(Hit::Port {
                 item: Item::Node(from),
@@ -425,6 +695,31 @@ impl PatchbayView {
             }
         }
         cx.notify();
+    }
+
+    /// A double click on `hit`: a group's title band or a collapsed group
+    /// collapses or expands it, the background opens the creation menu
+    /// there. Returns whether it did something.
+    fn double_click(
+        &mut self,
+        hit: Option<Hit>,
+        at: Point,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        match hit {
+            Some(Hit::Frame(group) | Hit::Node(Item::Group(group))) => {
+                self.gesture = None;
+                self.toggle_collapse(vec![group], cx);
+                true
+            }
+            None => {
+                self.gesture = None;
+                self.open_add(snap_point(at), window, cx);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// A click at `local` in the minimap centres the view there.
@@ -496,19 +791,27 @@ impl PatchbayView {
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
         match self.gesture.take() {
             Some(Gesture::Drag { positions, .. }) => {
-                self.send(|draft| Ok(edit::move_command(draft, &positions)), cx);
+                // Drawn where it was dropped until the routing has it.
+                self.settling.clone_from(&positions);
+                self.rebuild();
+                self.request_edit(
+                    move |draft| Ok(edit::move_command(draft, &positions)),
+                    false,
+                    cx,
+                );
             }
             Some(Gesture::Link {
                 from,
                 target: Some(target),
                 ..
             }) => match target {
-                Ok(to) => self.send(
-                    |draft| {
+                Ok(to) => self.request_edit(
+                    move |draft| {
                         edit::connect_command(draft, from, to)
                             .map(Some)
                             .map_err(|e| e.to_string())
                     },
+                    false,
                     cx,
                 ),
                 Err(reason) => {
@@ -540,7 +843,11 @@ impl PatchbayView {
         }
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<'_, Self>) {
+        // Keys typed in the find, add or rename field are the field's.
+        if !self.focus.is_focused(window) || !self.loaded {
+            return;
+        }
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         let command = modifiers.secondary(cx);
@@ -554,6 +861,10 @@ impl PatchbayView {
                 self.selection.select_all(&self.scene);
                 cx.notify();
             }
+            (false, "a") if modifiers.shift => {
+                let at = self.centre();
+                self.open_add(at, window, cx);
+            }
             (true, "c") => self.copy(),
             (true, "x") => {
                 self.copy();
@@ -561,13 +872,20 @@ impl PatchbayView {
             }
             (true, "v") => self.paste(cx),
             (true, "d") => self.duplicate(cx),
+            (true, "f") => self.open_find(window, cx),
             (true, "z") => self.undo(modifiers.shift, cx),
             (true, "y") => self.undo(true, cx),
+            (true, "g") if modifiers.shift => self.ungroup(cx),
             (true, "g") => self.group(cx),
+            (false, "c") => {
+                let groups = self.selected_groups();
+                self.toggle_collapse(groups, cx);
+            }
+            (false, "f2") => self.open_rename(window, cx),
             (false, "m") => self.toggle_link_mute(cx),
             (false, "f") => self.fit(cx),
             (false, ".") => self.focus_selection(cx),
-            (false, "l") => self.send(|draft| Ok(edit::layout_command(draft)), cx),
+            (false, "l") => self.request_edit(|draft| Ok(edit::layout_command(draft)), false, cx),
             (false, "n") => {
                 self.minimap = !self.minimap;
                 cx.notify();
@@ -626,7 +944,10 @@ impl PatchbayView {
 }
 
 impl Render for PatchbayView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if let Some(focus) = self.pending_focus.take() {
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
         let frame = self.frame(cx);
         let palette = frame.palette;
         let bounds = Rc::clone(&self.bounds);
@@ -663,6 +984,9 @@ impl Render for PatchbayView {
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
             .on_scroll(cx.listener(Self::scroll))
             .on_key_down(cx.listener(Self::key_down));
+        if let Some(prompt) = self.render_prompt(&palette, cx) {
+            root = root.child(prompt);
+        }
         if let Some(notice) = &self.notice {
             root = root.child(
                 div()
@@ -676,4 +1000,23 @@ impl Render for PatchbayView {
         }
         root
     }
+}
+
+/// The nodes and links of `after` that `before` does not have.
+fn added(
+    before: &RoutingDocument,
+    after: &RoutingDocument,
+) -> (
+    Vec<NodeRef>,
+    Vec<openrecord_domain::audio_routing::ConnectionId>,
+) {
+    let known: BTreeSet<NodeRef> = before.nodes().collect();
+    let nodes = after.nodes().filter(|n| !known.contains(n)).collect();
+    let links = after
+        .connections
+        .iter()
+        .filter(|c| before.connection(c.id).is_none())
+        .map(|c| c.id)
+        .collect();
+    (nodes, links)
 }
