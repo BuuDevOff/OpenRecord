@@ -592,6 +592,20 @@ impl PacketStore {
             .copied()
     }
 
+    /// Every held keyframe, oldest first, into `out` (cleared first): the
+    /// index a flashback or a skip is chosen from.
+    pub fn held_keyframes(&self, out: &mut Vec<KeyframeEntry>) {
+        out.clear();
+        let tail = self.shared.tail.load(Ordering::SeqCst);
+        out.extend(
+            self.shared
+                .meta()
+                .keyframes
+                .iter()
+                .filter(|entry| entry.position >= tail),
+        );
+    }
+
     /// The tracks of `epoch`, while the store remembers it.
     pub fn epoch_tracks(&self, epoch: Epoch) -> Option<Arc<[TrackConfig]>> {
         self.shared
