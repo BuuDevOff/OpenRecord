@@ -554,3 +554,12 @@ fn each_canvas_changes_with_its_own_transition() {
     assert_eq!(studio.transition_for(MOBILE), wipe);
     assert!(!studio.set_transition(wipe));
 }
+
+#[test]
+fn a_canvas_composes_the_program_of_the_studio_canvas_of_its_mode() {
+    for canvas in StudioCanvas::ALL {
+        assert_eq!(StudioCanvas::of_mode(canvas.mode()), canvas);
+    }
+    assert_eq!(StudioCanvas::of_mode(CanvasMode::Square), PC);
+    assert_eq!(StudioCanvas::of_mode(CanvasMode::Custom), PC);
+}

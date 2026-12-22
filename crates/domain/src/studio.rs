@@ -70,6 +70,18 @@ impl StudioCanvas {
         }
     }
 
+    /// The canvas whose Program a canvas of `mode` composes: the Mobile
+    /// canvas's for a mobile canvas, the PC canvas's otherwise. Studio
+    /// mode drives two canvases, so a square or custom canvas shows the
+    /// PC Program.
+    #[must_use]
+    pub const fn of_mode(mode: CanvasMode) -> Self {
+        match mode {
+            CanvasMode::Mobile => Self::Mobile,
+            CanvasMode::Pc | CanvasMode::Square | CanvasMode::Custom => Self::Pc,
+        }
+    }
+
     /// The other canvas.
     #[must_use]
     pub const fn other(self) -> Self {
