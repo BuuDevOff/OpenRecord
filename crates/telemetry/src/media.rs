@@ -11,12 +11,23 @@
 //!
 //! Recording a figure is an atomic update. The audio and network samplers
 //! keep a small baseline behind a mutex taken once per reading.
+//!
+//! [`MediaMetrics`] is also the render path's [`RenderMetrics`] (frame
+//! time, capture to output, capture to preview), and [`MediaMeterReader`]
+//! reads it for the Stats panel as a [`MediaMeters`] (ADR-0240).
+
+mod reader;
+
+pub use reader::{AudioEngineReading, LiveVideoDrops, MediaMeterReader, StreamReading};
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use openrecord_application::ports::audio_engine::{AudioEngineMetrics, SourceMetrics};
 use openrecord_application::ports::capture::VideoCaptureMetricsSnapshot;
+use openrecord_application::ports::resources::{
+    FrameDrops, LatencyFigures, MediaMeters, MediaSnapshot, RenderMetrics,
+};
 use openrecord_application::ports::streaming::DestinationStatus;
 use openrecord_application::services::canvas_loop::PacingStats;
 use openrecord_application::services::encode_loop::EncodeLoopReport;
@@ -40,15 +51,24 @@ pub fn lost_frames(
     pacing: &PacingStats,
     encode: &EncodeLoopReport,
 ) -> u64 {
-    capture
-        .frames_dropped
-        .saturating_add(
-            pacing
-                .frames_late
-                .saturating_sub(pacing.frames_late_same_slot),
-        )
-        .saturating_add(pacing.slots_skipped)
-        .saturating_add(encode.frames_skipped_busy)
+    video_drops(capture, pacing, encode.frames_skipped_busy).total()
+}
+
+/// The frames of [`lost_frames`], by the stage that lost them, with
+/// `encoder_busy` inputs skipped while the encoder was busy. The network
+/// stage stays at zero: destinations count their own.
+#[must_use]
+pub fn video_drops(
+    capture: &VideoCaptureMetricsSnapshot,
+    pacing: &PacingStats,
+    encoder_busy: u64,
+) -> FrameDrops {
+    FrameDrops {
+        capture: capture.frames_dropped,
+        canvas: pacing.frames_lost(),
+        encoder: encoder_busy,
+        network: 0,
+    }
 }
 
 /// Baselines of the audio engine's running totals.
@@ -91,9 +111,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct MediaMetrics {
     encode_latency: Histogram,
     render_latency: Histogram,
+    capture_to_output: Histogram,
+    capture_to_preview: Histogram,
     frames_encoded: Counter,
     frames_over_budget: Counter,
-    frames_lost: Counter,
+    frames_lost_capture: Counter,
+    frames_lost_canvas: Counter,
+    frames_lost_encoder: Counter,
     audio_underrun_blocks: Counter,
     audio_overrun_frames: Counter,
     audio_late_blocks: Counter,
@@ -112,14 +136,28 @@ pub struct MediaMetricsSnapshot {
     /// Video encode time, from the start of `feed` to the packet
     /// (ADR-0050).
     pub encode_latency: LatencySummary,
-    /// Render time, as given to [`MediaMetrics::record_render_latency`].
+    /// Render time, as given to [`MediaMetrics::record_render_latency`]:
+    /// the program canvas's frame time.
     pub render_latency: LatencySummary,
+    /// From a frame's capture to the first composed program frame with
+    /// it.
+    pub capture_to_output: LatencySummary,
+    /// From a frame's capture to the preview frame on screen with it.
+    pub capture_to_preview: LatencySummary,
     /// Video frames the encoder accepted.
     pub frames_encoded: u64,
     /// Video frames the encoder took longer than a frame to encode.
     pub frames_over_budget: u64,
-    /// Video frames lost between capture and encoder ([`lost_frames`]).
+    /// Video frames lost between capture and encoder ([`lost_frames`]):
+    /// the three stages below together.
     pub frames_lost: u64,
+    /// Of `frames_lost`: dropped at the capture queue (for the program,
+    /// by the program canvas).
+    pub frames_lost_capture: u64,
+    /// Of `frames_lost`: lost by the canvas pacer.
+    pub frames_lost_canvas: u64,
+    /// Of `frames_lost`: skipped while the encoder was busy.
+    pub frames_lost_encoder: u64,
     /// Blocks an audio capture source had too little data for (filled
     /// with silence), over every source.
     pub audio_underrun_blocks: u64,
@@ -155,6 +193,13 @@ impl MediaMetrics {
         self.render_latency.record(latency);
     }
 
+    /// Add frames lost by stage, from a stopped pipeline's reports.
+    fn add_video_drops(&self, drops: FrameDrops) {
+        self.frames_lost_capture.add(drops.capture);
+        self.frames_lost_canvas.add(drops.canvas);
+        self.frames_lost_encoder.add(drops.encoder);
+    }
+
     /// Add what a video encode loop did. Feed each report once.
     pub fn observe_encode(&self, report: &EncodeLoopReport) {
         self.encode_latency.merge(&report.feed_to_packet);
@@ -171,7 +216,7 @@ impl MediaMetrics {
         encode: &EncodeLoopReport,
     ) {
         self.observe_encode(encode);
-        self.frames_lost.add(lost_frames(capture, pacing, encode));
+        self.add_video_drops(video_drops(capture, pacing, encode.frames_skipped_busy));
     }
 
     /// Add what the audio gate of a stopped recording dropped.
@@ -260,12 +305,20 @@ impl MediaMetrics {
     /// The figures now.
     #[must_use]
     pub fn snapshot(&self) -> MediaMetricsSnapshot {
+        let capture = self.frames_lost_capture.get();
+        let canvas = self.frames_lost_canvas.get();
+        let encoder = self.frames_lost_encoder.get();
         MediaMetricsSnapshot {
             encode_latency: self.encode_latency.summary(),
             render_latency: self.render_latency.summary(),
+            capture_to_output: self.capture_to_output.summary(),
+            capture_to_preview: self.capture_to_preview.summary(),
             frames_encoded: self.frames_encoded.get(),
             frames_over_budget: self.frames_over_budget.get(),
-            frames_lost: self.frames_lost.get(),
+            frames_lost: capture.saturating_add(canvas).saturating_add(encoder),
+            frames_lost_capture: capture,
+            frames_lost_canvas: canvas,
+            frames_lost_encoder: encoder,
             audio_underrun_blocks: self.audio_underrun_blocks.get(),
             audio_overrun_frames: self.audio_overrun_frames.get(),
             audio_late_blocks: self.audio_late_blocks.get(),
@@ -276,6 +329,65 @@ impl MediaMetrics {
             network_audio_dropped: self.network_audio_dropped.get(),
             network_bytes_per_second: lock(&self.network).rate.per_second(),
         }
+    }
+}
+
+impl MediaMetricsSnapshot {
+    /// These figures as the Stats panel reads them, with `live` frames
+    /// lost so far by the pipeline still running added to those of the
+    /// stopped ones.
+    #[must_use]
+    pub fn for_panel(&self, live: Option<FrameDrops>) -> MediaSnapshot {
+        let live = live.unwrap_or_default();
+        MediaSnapshot {
+            frame_time: figures(&self.render_latency),
+            capture_to_output: figures(&self.capture_to_output),
+            capture_to_preview: figures(&self.capture_to_preview),
+            encode: figures(&self.encode_latency),
+            drops: FrameDrops {
+                capture: self.frames_lost_capture.saturating_add(live.capture),
+                canvas: self.frames_lost_canvas.saturating_add(live.canvas),
+                encoder: self.frames_lost_encoder.saturating_add(live.encoder),
+                network: self.network_frames_dropped.saturating_add(live.network),
+            },
+            audio_underruns: self.audio_underrun_blocks,
+            upload_bytes_per_second: self.network_bytes_per_second,
+        }
+    }
+}
+
+fn figures(summary: &LatencySummary) -> LatencyFigures {
+    LatencyFigures {
+        count: summary.count,
+        p50: summary.p50,
+        p95: summary.p95,
+        p99: summary.p99,
+        max: summary.max,
+    }
+}
+
+/// Each call is one histogram update: three relaxed atomic operations
+/// and a compare loop, no allocation, no lock.
+impl RenderMetrics for MediaMetrics {
+    fn frame_composed(&self, took: Duration) {
+        self.render_latency.record(took);
+    }
+
+    fn capture_composed(&self, since_capture: Duration) {
+        self.capture_to_output.record(since_capture);
+    }
+
+    fn capture_presented(&self, since_capture: Duration) {
+        self.capture_to_preview.record(since_capture);
+    }
+}
+
+/// The figures as they are, with nothing sampled first: see
+/// [`MediaMeterReader`] for one that reads the audio engine and the
+/// streams at each sample.
+impl MediaMeters for MediaMetrics {
+    fn sample(&self) -> MediaSnapshot {
+        self.snapshot().for_panel(None)
     }
 }
 

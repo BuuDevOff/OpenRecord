@@ -21,7 +21,7 @@ pub mod redact;
 pub mod state_files;
 
 pub use crash_log::{install_panic_hook, CrashLogFolder, CrashReport};
-pub use media::{MediaMetrics, MediaMetricsSnapshot};
+pub use media::{MediaMeterReader, MediaMetrics, MediaMetricsSnapshot};
 pub use metrics::{Counter, Histogram, LatencySummary, RollingRate, TotalDelta};
 pub use redact::Redactor;
 pub use state_files::{FileStartHistory, FileTelemetryConsent};
