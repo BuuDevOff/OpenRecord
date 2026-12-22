@@ -18,6 +18,14 @@
 //! executor, one at a time and in order; the view shows each change at
 //! once and reads the routing again once its queue is empty.
 //!
+//! The view watches the routing's changes
+//! ([`AudioRoutingService::watch`]) for as long as it lives: an edit made
+//! elsewhere while it is open, in the mixer, the patchbay or another
+//! window, is read again at once, or once the view's own changes are
+//! through. Its gestures are numbered by the routing
+//! ([`AudioRoutingService::new_gesture`]), so a held key here never
+//! merges with a gesture of another view.
+//!
 //! The grid scrolls on its own, both ways, with its headers held in
 //! place: the track names along the top, the source names down the left.
 //! Only the crosspoints the viewport shows are built, so a large matrix
@@ -33,7 +41,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{Bounds, Context, FocusHandle, Pixels, SharedString};
+use gpui::{Bounds, Context, FocusHandle, Pixels, SharedString, Task};
 use openrecord_application::services::audio_routing::{
     AudioRoutingError, AudioRoutingService, EditGesture, EditOutcome,
 };
@@ -86,8 +94,8 @@ pub struct RoutingMatrixView {
     in_flight: bool,
     /// An undo or a redo is with the service.
     history_busy: bool,
-    /// Gestures numbered so far.
-    gestures: u64,
+    /// Follows the routing's changes; dropping it stops following.
+    watching: Option<Task<()>>,
     /// The gesture of the last gain key, which a held key continues.
     gesture: Option<EditGesture>,
     /// Why the last change was not applied, until the next one.
@@ -123,12 +131,34 @@ impl RoutingMatrixView {
             queue: VecDeque::new(),
             in_flight: false,
             history_busy: false,
-            gestures: 0,
+            watching: None,
             gesture: None,
             error: None,
         };
+        view.follow(cx);
         view.reload(cx);
         view
+    }
+
+    /// Follow the routing's changes: each one made while nothing of this
+    /// view is on its way is read at once; one made meanwhile is read
+    /// once the view's queue is through, as every change of its own is.
+    fn follow(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(routing) = &self.routing else {
+            return;
+        };
+        let mut watch = routing.watch();
+        self.watching = Some(cx.spawn(async move |this, cx| loop {
+            watch.changed().await;
+            let followed = this.update(cx, |view, cx| {
+                if !view.busy() {
+                    view.reload(cx);
+                }
+            });
+            if followed.is_err() {
+                break;
+            }
+        }));
     }
 
     /// The grid's focus handle.
@@ -328,14 +358,12 @@ impl RoutingMatrixView {
         let (next, gesture) = match change {
             GainKey::Unity => (1.0, None),
             GainKey::Step(step) => {
-                let gesture = match self.gesture {
-                    Some(gesture) if held => gesture,
-                    _ => {
-                        self.gestures += 1;
-                        EditGesture(self.gestures)
-                    }
+                let gesture = match (self.gesture, &self.routing) {
+                    (Some(gesture), _) if held => Some(gesture),
+                    (_, Some(routing)) => Some(routing.new_gesture()),
+                    (_, None) => None,
                 };
-                (grid::step_gain(gain, step), Some(gesture))
+                (grid::step_gain(gain, step), gesture)
             }
         };
         self.gesture = gesture;

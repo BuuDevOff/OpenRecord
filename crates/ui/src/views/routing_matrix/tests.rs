@@ -410,7 +410,7 @@ fn page_keys_move_by_the_rows_that_show() {
 }
 
 #[test]
-fn a_change_made_elsewhere_shows_on_reload_with_the_cursor_on_its_crosspoint() {
+fn a_change_made_elsewhere_shows_at_once_with_the_cursor_on_its_crosspoint() {
     let mut rig = open(sized(3, 6));
     focus(&mut rig);
     press(&mut rig.cx, "down");
@@ -438,7 +438,7 @@ fn a_change_made_elsewhere_shows_on_reload_with_the_cursor_on_its_crosspoint() {
     rig.routing
         .edit_with(|draft| draft.matrix_cell_command(mic, first, true))
         .expect("a connection");
-    rig.view.update(&mut rig.cx, RoutingMatrixView::reload);
+    // No reload asked: the matrix follows the routing's changes.
     frames(&mut rig.cx, 2);
     let (rows, on, at) = rig.view.read_with(&rig.cx, |view, _| {
         (
@@ -451,6 +451,88 @@ fn a_change_made_elsewhere_shows_on_reload_with_the_cursor_on_its_crosspoint() {
     assert_eq!(on, Some(true));
     assert_eq!(at, Some(Cell { row: 2, column: 1 }));
     assert_eq!(cursor(&rig), Cell { row: 2, column: 1 });
+}
+
+#[test]
+fn a_change_made_elsewhere_while_one_of_the_matrix_is_on_its_way_keeps_both() {
+    let mut rig = open(sized(2, 3));
+    focus(&mut rig);
+    press(&mut rig.cx, "right");
+    assert_eq!(cursor(&rig), Cell { row: 0, column: 1 });
+    // Space connects the crosspoint at once on the grid; the change is
+    // still on its way to the routing (nothing has run since) when
+    // another view connects the second source to Track 3.
+    let shown = rig.view.update(&mut rig.cx, |view, cx| {
+        assert!(view.key("space", None, false, false, false, cx));
+        assert!(view.busy(), "on its way");
+        view.grid.cell(Cell { row: 0, column: 1 }).map(|c| c.on)
+    });
+    assert_eq!(shown, Some(true), "shown before the routing has it");
+    assert_eq!(direct_gain(&rig, 0, 1), None, "not in the routing yet");
+    let (second, third) = {
+        let document = rig.routing.draft();
+        (document.inputs[1].id, document.tracks[2].id)
+    };
+    rig.routing
+        .edit_with(|draft| draft.matrix_cell_command(second, third, true))
+        .expect("a connection");
+    frames(&mut rig.cx, 3);
+    assert_eq!(direct_gain(&rig, 0, 1), Some(1.0), "the matrix's change");
+    assert_eq!(direct_gain(&rig, 1, 2), Some(1.0), "the other view's");
+    let on = rig.view.read_with(&rig.cx, |view, _| {
+        [
+            view.grid.cell(Cell { row: 0, column: 1 }).map(|c| c.on),
+            view.grid.cell(Cell { row: 1, column: 2 }).map(|c| c.on),
+        ]
+    });
+    assert_eq!(on, [Some(true), Some(true)], "both shown");
+}
+
+#[test]
+fn an_edit_made_elsewhere_between_two_repeats_of_a_held_key_splits_its_step() {
+    let mut rig = open(sized(2, 3));
+    focus(&mut rig);
+    press(&mut rig.cx, "space");
+    frames(&mut rig.cx, 2);
+    assert_eq!(direct_gain(&rig, 0, 0), Some(1.0));
+    key_down(&mut rig.cx, "-", false);
+    frames(&mut rig.cx, 2);
+    // Another view mutes the Master bus between two repeats.
+    let master = NodeRef::Bus(rig.routing.draft().master().expect("a master").id);
+    rig.routing
+        .set_strip(
+            master,
+            openrecord_domain::audio_routing::Strip {
+                muted: true,
+                ..Default::default()
+            },
+            None,
+        )
+        .expect("a mute");
+    frames(&mut rig.cx, 2);
+    key_down(&mut rig.cx, "-", true);
+    rig.cx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("-").expect("a keystroke"),
+    });
+    frames(&mut rig.cx, 2);
+    assert!((db(direct_gain(&rig, 0, 0).unwrap()) + 2.0).abs() < 1e-3);
+    // Three steps: the repeat, the mute, the press; never one step
+    // across the other view's edit.
+    let muted = |rig: &Rig| rig.routing.document().strip(master).map(|s| s.muted);
+    rig.routing.undo().expect("the repeat");
+    assert!((db(direct_gain(&rig, 0, 0).unwrap()) + 1.0).abs() < 1e-3);
+    assert_eq!(muted(&rig), Some(true));
+    rig.routing.undo().expect("the mute");
+    assert_eq!(muted(&rig), Some(false));
+    assert!((db(direct_gain(&rig, 0, 0).unwrap()) + 1.0).abs() < 1e-3);
+    rig.routing.undo().expect("the press");
+    assert_eq!(direct_gain(&rig, 0, 0), Some(1.0));
+    // The matrix follows each undo made elsewhere too.
+    frames(&mut rig.cx, 2);
+    let gain = rig.view.read_with(&rig.cx, |view, _| {
+        view.grid.cell(Cell::default()).map(|c| c.gain)
+    });
+    assert_eq!(gain, Some(1.0));
 }
 
 #[test]
