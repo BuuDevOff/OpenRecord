@@ -8,7 +8,8 @@
 //! [`StillImageLoader`] decodes. [`CaptureTargets`] lists what a capture
 //! source can point at, for the source's menu. The preview also tells
 //! what each frame was drawn from, so the stage can place items on the
-//! canvas where the frame shows them (ADR-0029).
+//! canvas where the frame shows them (ADR-0029). Video file sources
+//! are read through a [`VideoFileReader`] (ADR-0193).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -24,6 +25,10 @@ use openrecord_domain::source::CaptureTarget;
 use openrecord_media_core::VideoFrame;
 
 use crate::ports::compositor::{CompositorError, Scene};
+
+pub mod video_file;
+
+pub use video_file::{VideoFileInfo, VideoFilePicture, VideoFileReader, VideoFileStream};
 
 /// One frame of the program as the preview shows it.
 #[derive(Clone, PartialEq, Eq)]
