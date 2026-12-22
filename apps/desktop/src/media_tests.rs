@@ -157,7 +157,7 @@ fn a_remux_targets_classic_mp4_and_refuses_what_is_no_recording() {
     std::fs::create_dir_all(&scratch.0).unwrap();
     let source = scratch.0.join("clip.mp4");
     std::fs::write(&source, b"not an MP4 at all").unwrap();
-    let service = remux(0);
+    let service = remux(0, None);
     assert_eq!(service.targets(), [Container::Mp4]);
     let (_keep, cancel) = cancellation_pair();
     assert!(matches!(
@@ -252,7 +252,7 @@ fn stems_are_exported_next_to_the_recording_once_they_fit() {
     assert_eq!(entry.container, Some(Container::Mkv));
     assert_eq!(entry.audio_tracks, 1);
 
-    let short = stems(u64::MAX / 2).export(&source, &mut |_| {}, &cancel);
+    let short = stems(u64::MAX / 2, None).export(&source, &mut |_| {}, &cancel);
     assert!(
         matches!(short, Err(StemFailure::NotEnoughSpace { .. })),
         "{short:?}"
@@ -260,7 +260,7 @@ fn stems_are_exported_next_to_the_recording_once_they_fit() {
     assert_eq!(scratch.names(), ["clip.mkv"], "nothing written");
 
     let mut percents = Vec::new();
-    let done = stems(0)
+    let done = stems(0, None)
         .export(&source, &mut |step| percents.push(step.percent()), &cancel)
         .expect("exported");
     assert_eq!(scratch.names(), ["clip stems", "clip.mkv"]);
@@ -273,6 +273,78 @@ fn stems_are_exported_next_to_the_recording_once_they_fit() {
     let listed = library().list(&scratch.0, &[]).expect("listed");
     let names: Vec<&str> = listed.entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, ["clip.mkv"]);
+}
+
+/// The outputs' free-space watch reads the levels of the disk space
+/// settings before each output (ADR-0261): under the stop level a copy
+/// is cancelled before it writes, a replay save holds a reserve.
+#[test]
+fn the_outputs_are_watched_with_the_levels_of_the_disk_space_settings() {
+    use openrecord_application::ports::emergency_reserve::DEFAULT_RESERVE_BYTES;
+    use openrecord_application::ports::volume_space::VolumeSpace;
+    use openrecord_application::stand_ins::{InMemoryEmergencyReserve, InMemoryVolumeSpace};
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let preferences = preferences();
+    preferences
+        .save_disk_space_limits(Some(DiskSpaceLimits {
+            warn_below_gib: 40,
+            stop_below_gib: 20,
+        }))
+        .unwrap();
+    let probe = Arc::new(InMemoryVolumeSpace::new(Ok(VolumeSpace {
+        available: 10 * GIB,
+        total: 100 * GIB,
+    })));
+    let reserves = InMemoryEmergencyReserve::new();
+    let watch = output_space_watch_on(
+        probe,
+        Arc::new(reserves.clone()),
+        Arc::clone(&preferences) as _,
+    );
+    let (_keep, cancel) = cancellation_pair();
+    let copy = watch.abandon(Path::new("Videos"), 1, &cancel);
+    assert!(copy.cancel().is_cancelled(), "under the stop level saved");
+    assert!(copy.finish().ran_out);
+
+    preferences.save_disk_space_limits(None).unwrap();
+    let copy = watch.abandon(Path::new("Videos"), 1, &cancel);
+    assert!(
+        !copy.cancel().is_cancelled(),
+        "above the default stop level"
+    );
+    let _ = copy.finish();
+    let save = watch.finish(Path::new("Videos"), 1);
+    assert_eq!(reserves.held(), DEFAULT_RESERVE_BYTES);
+    assert!(!save.finish().ran_out);
+    assert_eq!(reserves.held(), 0);
+}
+
+/// The app's stem export under a watch that finds free space under the
+/// stop level: the real exporter stops and leaves nothing behind, and
+/// the failure says why.
+#[test]
+fn a_stem_export_under_the_stop_level_stops_and_leaves_nothing() {
+    use openrecord_application::ports::volume_space::VolumeSpace;
+    use openrecord_application::stand_ins::{InMemoryEmergencyReserve, InMemoryVolumeSpace};
+
+    let scratch = Scratch::new("stems-space");
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    let source = scratch.0.join("clip.mkv");
+    pcm_recording(&source);
+    let probe = Arc::new(InMemoryVolumeSpace::new(Ok(VolumeSpace {
+        available: 1024,
+        total: 1024 * 1024,
+    })));
+    let watch = output_space_watch_on(
+        probe,
+        Arc::new(InMemoryEmergencyReserve::new()),
+        preferences() as _,
+    );
+    let (_keep, cancel) = cancellation_pair();
+    let stopped = stems(0, Some(watch)).export(&source, &mut |_| {}, &cancel);
+    assert_eq!(stopped, Err(StemFailure::SpaceRanOut));
+    assert_eq!(scratch.names(), ["clip.mkv"], "nothing left behind");
 }
 
 #[test]

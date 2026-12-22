@@ -14,7 +14,12 @@
 //!    default the critical level of ADR-0063, so a save never brings a
 //!    running recording to its low-space stop);
 //! 4. writes `Replay <date> <time>` there, never replacing a file, and
-//!    removes what it wrote when the muxer fails.
+//!    removes what it wrote when the muxer fails. With a space watch
+//!    ([`ReplaySaver::with_space_watch`], ADR-0261) the save holds an
+//!    emergency reserve of its own while it writes, read every 2 seconds
+//!    off this thread: a read under the stop level or a write that finds
+//!    the disk full gives the reserve back so the file finishes, and a
+//!    save the full disk still stops says so ([`ReplaySaveError::Full`]).
 //!
 //! Blocking: call it from a background executor. Logs never carry the
 //! folder or the file name.
@@ -25,13 +30,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use openrecord_application::ports::muxing::{Codec, MuxingPort, TrackConfig};
+use openrecord_application::ports::muxing::{Codec, MuxError, MuxSink, MuxingPort, TrackConfig};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::{LocalTime, RecordingContainer, RecordingFolder};
 use openrecord_application::ports::volume_space::{
     SpaceThresholds, VolumeSpaceError, VolumeSpaceProbe,
 };
 use openrecord_application::services::program_output::ProgramOutputs;
+use openrecord_application::services::recorder_space::{is_full, OutputSpaceWatch, WatchedOutput};
 use openrecord_application::services::replay_buffer::{
     ReplayBuffer, ReplayError, ReplaySettings, PACKET_OVERHEAD,
 };
@@ -77,6 +83,9 @@ pub enum ReplaySaveError {
     },
     /// Every name for this second is taken.
     Names,
+    /// The disk filled up while the replay was written, even with the
+    /// reserve given back; nothing is left on disk.
+    Full,
     /// The file could not be created or written.
     Write,
 }
@@ -94,6 +103,9 @@ impl std::fmt::Display for ReplaySaveError {
                 f.write_str("There is not enough free disk space for the replay.")
             }
             Self::Names => f.write_str("Too many replays have the same name."),
+            Self::Full => f.write_str(
+                "The disk filled up while the replay was saved, so it was not kept: free some space and save again.",
+            ),
             Self::Write => f.write_str("The replay could not be written."),
         }
     }
@@ -132,6 +144,11 @@ pub struct ReplaySaver {
     space: Arc<dyn VolumeSpaceProbe>,
     muxing: Arc<dyn MuxingPort>,
     headroom: u64,
+    /// Watches free space while a save writes.
+    watch: Option<Arc<OutputSpaceWatch>>,
+    /// Tests: the volume the replay's file is written on.
+    #[cfg(test)]
+    volume: Option<Box<dyn Fn(MuxSink) -> MuxSink + Send + Sync>>,
 }
 
 impl std::fmt::Debug for ReplaySaver {
@@ -159,7 +176,27 @@ impl ReplaySaver {
             space,
             muxing,
             headroom: SpaceThresholds::DEFAULT.critical_floor,
+            watch: None,
+            #[cfg(test)]
+            volume: None,
         }
+    }
+
+    /// Hold an emergency reserve of its own while each save writes, read
+    /// free space with `watch` meanwhile and give the reserve back so the
+    /// file finishes when space runs out (ADR-0261).
+    #[must_use]
+    pub fn with_space_watch(mut self, watch: Arc<OutputSpaceWatch>) -> Self {
+        self.watch = Some(watch);
+        self
+    }
+
+    /// Tests: write each replay's file on `volume`.
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_volume(mut self, volume: Box<dyn Fn(MuxSink) -> MuxSink + Send + Sync>) -> Self {
+        self.volume = Some(volume);
+        self
     }
 
     /// Give the program's replay buffer the settings `preferences` keep
@@ -220,19 +257,50 @@ impl ReplaySaver {
         let stem = replay_stem(self.folder.local_time());
         let (path, file) = create_new(&directory, &stem, container.extension())?;
         let synced = file.try_clone();
-        let written = clip.write(self.muxing.as_ref(), container.container(), Box::new(file));
+        let watched = self
+            .watch
+            .as_ref()
+            .map(|watch| watch.finish(&directory, estimate));
+        let sink: MuxSink = Box::new(file);
+        #[cfg(test)]
+        let sink = match &self.volume {
+            Some(volume) => volume(sink),
+            None => sink,
+        };
+        let sink = match &watched {
+            Some(watched) => watched.valve().back_sink(sink),
+            None => sink,
+        };
+        let written = clip.write(self.muxing.as_ref(), container.container(), sink);
         let summary = match (written, synced) {
             (Ok(summary), Ok(synced)) if synced.sync_all().is_ok() => summary,
             (written, _) => {
+                let full = matches!(
+                    &written,
+                    Err(ReplayError::Mux(MuxError::Io(error))) if is_full(error)
+                );
                 if let Err(error) = written {
                     warn!(%error, "the replay could not be written");
                 } else {
                     warn!("the replay could not be synced");
                 }
                 remove(&path);
-                return Err(ReplaySaveError::Write);
+                let ran_out = watched
+                    .map(WatchedOutput::finish)
+                    .is_some_and(|end| end.ran_out);
+                return Err(if full || ran_out {
+                    ReplaySaveError::Full
+                } else {
+                    ReplaySaveError::Write
+                });
             }
         };
+        if watched
+            .map(WatchedOutput::finish)
+            .is_some_and(|end| end.ran_out)
+        {
+            warn!("the replay was finished in the room of its emergency reserve");
+        }
         let bytes = fs::metadata(&path).map_or(summary.bytes_written, |meta| meta.len());
         info!(
             container = container.short_name(),
@@ -705,7 +773,8 @@ mod tests {
                 ..LineMuxer::default()
             }),
         );
-        assert_eq!(saver.save(), Err(ReplaySaveError::Write));
+        // The muxer's write found the disk full: the save says so.
+        assert_eq!(saver.save(), Err(ReplaySaveError::Full));
         assert_eq!(scratch.files(), Vec::<String>::new());
     }
 
@@ -809,6 +878,7 @@ mod tests {
             ReplaySaveError::Off,
             ReplaySaveError::Empty,
             ReplaySaveError::Names,
+            ReplaySaveError::Full,
             ReplaySaveError::Write,
             ReplaySaveError::Space(VolumeSpaceError::Unavailable),
             ReplaySaveError::NotEnoughSpace {
@@ -825,4 +895,7 @@ mod tests {
         }
         assert_eq!(replay_stem(TIME), "Replay 2026-12-22 14-03-05");
     }
+
+    /// A save under its free-space watch (ADR-0261).
+    mod space;
 }

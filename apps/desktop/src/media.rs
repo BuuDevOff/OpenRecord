@@ -18,17 +18,24 @@
 //!
 //! Each one keeps free at least the critical level of the disk space
 //! settings ([`headroom`], ADR-0084), read when it is built, so none of
-//! them brings a running recording to its low-space stop. Nothing here
-//! logs a path.
+//! them brings a running recording to its low-space stop. While the
+//! replay, a remux or a stem export writes, a free-space watch of its own
+//! ([`output_space_watch`], ADR-0261) reads the folder every 2 seconds:
+//! the replay holds an emergency reserve and gets it back to finish, a
+//! remux or an export stops under the stop level and removes what it
+//! began, and each one says why. Nothing here logs a path.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use openrecord_application::ports::emergency_reserve::EmergencyReserve;
 use openrecord_application::ports::preferences::{DiskSpaceLimits, PreferencesStore};
 use openrecord_application::ports::program::ProgramPreview;
 use openrecord_application::ports::recorder::RecordingFolder;
 use openrecord_application::ports::recycle_bin::RecycleBin;
 use openrecord_application::ports::startup_recovery::ActiveOutputs;
+use openrecord_application::ports::volume_space::VolumeSpaceProbe;
+use openrecord_application::services::recorder_space::OutputSpaceWatch;
 use openrecord_application::services::recording_library::RecordingTrash;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_application::services::remux::stems::StemExportService;
@@ -38,7 +45,7 @@ use openrecord_audio_codecs::stems::StemCodecs;
 use openrecord_muxing::{FileRemuxer, FileStemExporter};
 use openrecord_platform::SystemRecycleBin;
 use openrecord_recovery::{FileRecordingLibrary, JOURNAL_EXTENSION};
-use openrecord_storage::{FsScreenshotWriter, FsVolumeSpace};
+use openrecord_storage::{FsEmergencyReserve, FsScreenshotWriter, FsVolumeSpace};
 use openrecord_ui::media::ReplaySaver;
 use openrecord_ui::{MediaServices, UiServices};
 use tracing::warn;
@@ -64,7 +71,10 @@ pub fn services(
     program: &crate::recording::Program,
 ) -> MediaServices {
     let headroom = headroom(services.preferences.as_ref());
-    let replay = program.replay_saver(Arc::clone(folder) as _, services.preferences.as_ref());
+    let watch = output_space_watch(Arc::clone(&services.preferences));
+    let replay = program
+        .replay_saver(Arc::clone(folder) as _, services.preferences.as_ref())
+        .with_space_watch(Arc::clone(&watch));
     MediaServices {
         replay: Some(Arc::new(ReplayControl::new(move || {
             replay
@@ -79,8 +89,8 @@ pub fn services(
         ) as _),
         library: Some(library() as _),
         in_progress: Some(Arc::clone(outputs) as _),
-        remux: Some(remux(headroom) as _),
-        stems: Some(stems(headroom) as _),
+        remux: Some(remux(headroom, Some(Arc::clone(&watch))) as _),
+        stems: Some(stems(headroom, Some(watch)) as _),
         files: Some(Arc::new(trash(Arc::new(SystemRecycleBin), Arc::clone(outputs) as _)) as _),
         ..MediaServices::none()
     }
@@ -91,14 +101,43 @@ pub fn services(
 /// of this module leave free.
 #[must_use]
 pub fn headroom(preferences: &dyn PreferencesStore) -> u64 {
-    let limits = match preferences.disk_space_limits() {
+    space_limits(preferences).thresholds().critical_floor
+}
+
+/// The disk space levels `preferences` keep, the defaults when none are
+/// kept or they cannot be read.
+fn space_limits(preferences: &dyn PreferencesStore) -> DiskSpaceLimits {
+    match preferences.disk_space_limits() {
         Ok(limits) => limits.unwrap_or_default(),
         Err(error) => {
             warn!(%error, "the disk space levels could not be read; using the defaults");
             DiskSpaceLimits::DEFAULT
         }
-    };
-    limits.thresholds().critical_floor
+    }
+}
+
+/// The free-space watch of the replay save, the remux and the stem
+/// export (ADR-0261): the real disk and reserve files, with the levels
+/// `preferences` keep read before each output. Building it reads
+/// nothing.
+#[must_use]
+pub fn output_space_watch(preferences: Arc<dyn PreferencesStore>) -> Arc<OutputSpaceWatch> {
+    output_space_watch_on(
+        Arc::new(FsVolumeSpace),
+        Arc::new(FsEmergencyReserve),
+        preferences,
+    )
+}
+
+/// [`output_space_watch`] reading free space through `probe` and holding
+/// reserves through `reserves`.
+fn output_space_watch_on(
+    probe: Arc<dyn VolumeSpaceProbe>,
+    reserves: Arc<dyn EmergencyReserve>,
+    preferences: Arc<dyn PreferencesStore>,
+) -> Arc<OutputSpaceWatch> {
+    let thresholds = move || space_limits(preferences.as_ref()).thresholds();
+    Arc::new(OutputSpaceWatch::new(probe, reserves).with_thresholds(Arc::new(thresholds)))
 }
 
 /// Screenshots of `preview` into `folder`, leaving `headroom` bytes free.
@@ -125,22 +164,30 @@ pub fn library() -> Arc<FileRecordingLibrary> {
     Arc::new(FileRecordingLibrary::default())
 }
 
-/// Remuxes the library asks for, leaving `headroom` bytes free.
+/// Remuxes the library asks for, leaving `headroom` bytes free, each
+/// watched by `watch` while it writes when there is one.
 #[must_use]
-pub fn remux(headroom: u64) -> Arc<RemuxService> {
-    Arc::new(
-        RemuxService::new(Arc::new(FileRemuxer), Arc::new(FsVolumeSpace)).with_headroom(headroom),
-    )
+pub fn remux(headroom: u64, watch: Option<Arc<OutputSpaceWatch>>) -> Arc<RemuxService> {
+    let service =
+        RemuxService::new(Arc::new(FileRemuxer), Arc::new(FsVolumeSpace)).with_headroom(headroom);
+    Arc::new(match watch {
+        Some(watch) => service.with_space_watch(watch),
+        None => service,
+    })
 }
 
 /// Stem exports the library asks for, decoded by the codecs of this
-/// host, leaving `headroom` bytes free.
+/// host, leaving `headroom` bytes free, each watched by `watch` while it
+/// writes when there is one.
 #[must_use]
-pub fn stems(headroom: u64) -> Arc<StemExportService> {
+pub fn stems(headroom: u64, watch: Option<Arc<OutputSpaceWatch>>) -> Arc<StemExportService> {
     let exporter = FileStemExporter::new(Arc::new(StemCodecs::new()));
-    Arc::new(
-        StemExportService::new(Arc::new(exporter), Arc::new(FsVolumeSpace)).with_headroom(headroom),
-    )
+    let service =
+        StemExportService::new(Arc::new(exporter), Arc::new(FsVolumeSpace)).with_headroom(headroom);
+    Arc::new(match watch {
+        Some(watch) => service.with_space_watch(watch),
+        None => service,
+    })
 }
 
 /// The Replay control's save: `save` writes the replay and returns its
