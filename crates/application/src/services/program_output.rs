@@ -1495,6 +1495,14 @@ pub trait ProgramLauncher: Send + Sync {
         let _ = rate;
         None
     }
+
+    /// The video codecs an encode of its own can have on this computer
+    /// (ADR-0321), the one this launcher's encoder makes first; empty when
+    /// that is not known, which is the default. May probe the hardware,
+    /// as [`setup`](Self::setup).
+    fn stream_codecs(&self) -> Vec<VideoCodec> {
+        Vec::new()
+    }
 }
 
 /// What the user reads when the encoder did not switch its rate.
@@ -2034,6 +2042,26 @@ impl ProgramOutputs {
             .map(|watch| watch.health(lost));
         *lock(&self.last_health) = health;
         health
+    }
+
+    /// The codecs the launcher says an encode of its own can have; see
+    /// [`ProgramLauncher::stream_codecs`].
+    #[must_use]
+    pub fn stream_codecs(&self) -> Vec<VideoCodec> {
+        self.launcher.stream_codecs()
+    }
+
+    /// Whether a stream can start here now: not when a recording holds the
+    /// pipeline at its constant quality with an encoder that cannot switch
+    /// its rate while it runs (rav1e, ADR-0090).
+    #[must_use]
+    pub fn takes_a_stream(&self) -> bool {
+        let recording = {
+            let outputs = lock(&self.outputs);
+            matches!(outputs.rate, Some((ProgramRate::Recording, _))) && outputs.pipeline.is_some()
+        };
+        let stream = ProgramRate::Stream { max_kbps: None };
+        !recording || self.launcher.rate_control(stream).is_some()
     }
 
     /// Feed `replay` from the running pipeline and every later one, or

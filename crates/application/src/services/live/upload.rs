@@ -71,6 +71,9 @@ pub struct Sender {
     pub destination: DestinationId,
     /// How it connects.
     pub protocol: Protocol,
+    /// The video bitrate of an encode of its own (ADR-0321), in kilobits
+    /// per second; `None`: the stream's shared one.
+    pub video_kbps: Option<u32>,
 }
 
 /// One encode the stream sends, and how many connections send it.
@@ -126,18 +129,22 @@ pub struct StreamRates<'a> {
 #[must_use]
 pub fn estimate(rates: StreamRates<'_>, senders: &[Sender], fan_out: FanOut) -> UploadEstimate {
     let mut encodes: Vec<EncodeUse> = Vec::new();
-    let mut count = |track: Track, kbps: u32| match encodes.iter_mut().find(|e| e.track == track) {
-        Some(encode) => encode.connections += 1,
-        None => encodes.push(EncodeUse {
-            track,
-            kbps,
-            connections: 1,
-        }),
-    };
+    let same = |encode: &&mut EncodeUse, track, kbps| encode.track == track && encode.kbps == kbps;
+    let mut count =
+        |track: Track, kbps: u32| match encodes.iter_mut().find(|encode| same(encode, track, kbps))
+        {
+            Some(encode) => encode.connections += 1,
+            None => encodes.push(EncodeUse {
+                track,
+                kbps,
+                connections: 1,
+            }),
+        };
     let mut connections = Vec::with_capacity(senders.len());
     for sender in senders {
-        let mut media = u64::from(rates.video_kbps);
-        count(Track::Video, rates.video_kbps);
+        let video_kbps = sender.video_kbps.unwrap_or(rates.video_kbps);
+        let mut media = u64::from(video_kbps);
+        count(Track::Video, video_kbps);
         let all: Vec<u8> = (0..rates.audio_kbps.len())
             .filter_map(|index| u8::try_from(index).ok())
             .collect();
@@ -238,6 +245,7 @@ mod tests {
         Sender {
             destination: DestinationId::from_raw(id),
             protocol,
+            video_kbps: None,
         }
     }
 
@@ -277,6 +285,25 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_channel_with_an_encode_of_its_own_uploads_that_one() {
+        let all = AudioSelection::all();
+        let own = Sender {
+            video_kbps: Some(2_500),
+            ..sender(2, Protocol::Rtmp)
+        };
+        let senders = [sender(1, Protocol::Rtmp), own];
+        let estimate = estimate(rates(&[160], &all), &senders, FanOut::Direct);
+        assert_eq!(estimate.need.media_kbps, 6_160 + 2_660);
+        let video: Vec<(u32, usize)> = estimate
+            .encodes
+            .iter()
+            .filter(|encode| encode.track == Track::Video)
+            .map(|encode| (encode.kbps, encode.connections))
+            .collect();
+        assert_eq!(video, [(6_000, 1), (2_500, 1)]);
     }
 
     #[test]

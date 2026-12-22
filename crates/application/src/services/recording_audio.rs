@@ -690,6 +690,8 @@ impl AudioRecordingReport {
 pub(crate) struct OpenedAudio {
     taps: Vec<Receiver<CapturedAudioFrame>>,
     inputs: Vec<Sender<CapturedAudioFrame>>,
+    /// Whether each track is encoded in mono from a stereo tap.
+    mixed_down: Vec<bool>,
     subscriptions: Vec<AudioSubscription>,
     names: Vec<String>,
     hold_blocks: usize,
@@ -706,6 +708,7 @@ impl OpenedAudio {
         let mut opened = Self {
             taps: Vec::new(),
             inputs: Vec::new(),
+            mixed_down: Vec::new(),
             subscriptions: Vec::new(),
             names: Vec::new(),
             hold_blocks: audio.plan.hold_blocks,
@@ -717,8 +720,11 @@ impl OpenedAudio {
                 .engine
                 .open_tap(track.tap, audio.plan.tap)
                 .map_err(|error| RecordingError::Audio(format!("tap {}: {error}", track.tap)))?;
+            // A destination may take its mix in mono (ADR-0321): the gate
+            // then averages the two channels.
+            let mixed_down = stream.layout == ChannelLayout::Stereo && track.encoder.channels == 1;
             if stream.sample_rate != track.encoder.sample_rate
-                || stream.layout.channel_count() != track.encoder.channels
+                || (stream.layout.channel_count() != track.encoder.channels && !mixed_down)
             {
                 return Err(RecordingError::Audio(format!(
                     "tap {} delivers {} Hz {:?}, track {} is encoded at {} Hz with {} channels",
@@ -747,6 +753,7 @@ impl OpenedAudio {
                 .await?;
             opened.taps.push(stream.frames);
             opened.inputs.push(input);
+            opened.mixed_down.push(mixed_down);
             opened.subscriptions.push(subscription);
             opened.names.push(track.name.clone());
         }
@@ -785,6 +792,7 @@ impl OpenedAudio {
         let gate = AudioGate {
             taps: self.taps,
             outputs: self.inputs,
+            mixed_down: self.mixed_down,
             events,
             hold_blocks: self.hold_blocks,
             end_grace: self.end_grace,
@@ -890,6 +898,9 @@ pub struct AudioGate {
     pub taps: Vec<Receiver<CapturedAudioFrame>>,
     /// Encoder input of each track.
     pub outputs: Vec<Sender<CapturedAudioFrame>>,
+    /// Whether each track is averaged to mono on its way to its encoder;
+    /// a track without an entry is not.
+    pub mixed_down: Vec<bool>,
     /// The video's timeline, from the [`OriginProbe`].
     pub events: TimelineReceiver,
     /// Blocks held per track before the origin is known.
@@ -982,7 +993,64 @@ fn slice(frame: &CapturedAudioFrame, start: i64, skip: usize, take: usize) -> Ca
     }
 }
 
+/// The stereo `frame` as one channel: the mean of the two, as 32-bit
+/// floats. A frame of another layout is handed on as it is.
+fn to_mono(frame: CapturedAudioFrame) -> CapturedAudioFrame {
+    let audio = &frame.frame;
+    if audio.layout != ChannelLayout::Stereo {
+        return frame;
+    }
+    let floats = |bytes: &[u8]| -> Vec<f32> {
+        let (samples, _) = bytes.as_chunks::<4>();
+        samples
+            .iter()
+            .map(|bytes| f32::from_le_bytes(*bytes))
+            .collect()
+    };
+    // Every sample of the left channel, then of the right one.
+    let (left, right): (Vec<f32>, Vec<f32>) = match audio.format {
+        SampleFormat::F32Interleaved => floats(&audio.data)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[left, right]| (*left, *right))
+            .unzip(),
+        SampleFormat::F32Planar => {
+            let (left, right) = audio.data.split_at(audio.samples_per_channel as usize * 4);
+            (floats(left), floats(right))
+        }
+        SampleFormat::I16Interleaved => {
+            let unit = |low, high| f32::from(i16::from_le_bytes([low, high])) / 32_768.0;
+            let (samples, _) = audio.data.as_chunks::<4>();
+            samples
+                .iter()
+                .map(|[a, b, c, d]| (unit(*a, *b), unit(*c, *d)))
+                .unzip()
+        }
+    };
+    let data: Vec<u8> = left
+        .iter()
+        .zip(&right)
+        .flat_map(|(left, right)| f32::midpoint(*left, *right).to_le_bytes())
+        .collect();
+    CapturedAudioFrame {
+        frame: AudioFrame {
+            format: SampleFormat::F32Interleaved,
+            layout: ChannelLayout::Mono,
+            sample_rate: audio.sample_rate,
+            samples_per_channel: audio.samples_per_channel,
+            data: Arc::from(data),
+            pts: audio.pts,
+        },
+        source: frame.source.clone(),
+        capture_pts: frame.capture_pts,
+        dropped_since_last: frame.dropped_since_last,
+    }
+}
+
 struct Track {
+    /// Averaged to mono for its encoder.
+    mixed_down: bool,
     tap: Option<Receiver<CapturedAudioFrame>>,
     output: Option<Sender<CapturedAudioFrame>>,
     held: VecDeque<CapturedAudioFrame>,
@@ -1025,6 +1093,11 @@ impl GateRun {
             return Sent::Ok;
         };
         let samples = u64::from(frame.frame.samples_per_channel);
+        let frame = if track.mixed_down {
+            to_mono(frame)
+        } else {
+            frame
+        };
         crossbeam_channel::select! {
             send(output, frame) -> sent => {
                 if sent.is_ok() {
@@ -1162,13 +1235,16 @@ impl GateRun {
     fn new(
         taps: Vec<Receiver<CapturedAudioFrame>>,
         outputs: Vec<Sender<CapturedAudioFrame>>,
+        mixed_down: Vec<bool>,
         cancel: CancellationToken,
     ) -> Self {
         Self {
             tracks: taps
                 .into_iter()
                 .zip(outputs)
-                .map(|(tap, output)| Track {
+                .zip(mixed_down.into_iter().chain(std::iter::repeat(false)))
+                .map(|((tap, output), mixed_down)| Track {
+                    mixed_down,
                     tap: Some(tap),
                     output: Some(output),
                     held: VecDeque::new(),
@@ -1264,13 +1340,14 @@ impl AudioGate {
         let AudioGate {
             taps,
             outputs,
+            mixed_down,
             events,
             hold_blocks,
             end_grace,
             pause,
             cancel,
         } = self;
-        let mut run = GateRun::new(taps, outputs, cancel);
+        let mut run = GateRun::new(taps, outputs, mixed_down, cancel);
         let mut wake = Some(events.wake.clone());
         let mut deadline: Option<Instant> = None;
         let cancel = run.cancel.receiver().clone();
@@ -1446,6 +1523,7 @@ mod tests {
         let gate = AudioGate {
             taps: tap_rx,
             outputs: output_tx,
+            mixed_down: Vec::new(),
             events: events_rx,
             hold_blocks,
             end_grace: Duration::from_secs(5),
@@ -1624,6 +1702,43 @@ mod tests {
     }
 
     #[test]
+    fn a_stereo_frame_becomes_the_mean_of_its_channels() {
+        let stereo = |format, data: Vec<u8>| CapturedAudioFrame {
+            frame: AudioFrame {
+                format,
+                layout: ChannelLayout::Stereo,
+                sample_rate: ENGINE_SAMPLE_RATE,
+                samples_per_channel: 2,
+                data: Arc::from(data),
+                pts: Timestamp::new(960, ENGINE_SAMPLE_RATE),
+            },
+            ..block(0)
+        };
+        let floats = |values: [f32; 4]| values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let shorts: Vec<u8> = [16_384_i16, 0, -32_768, 0]
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        for frame in [
+            stereo(SampleFormat::F32Interleaved, floats([0.5, 0.0, -1.0, 0.0])),
+            stereo(SampleFormat::F32Planar, floats([0.5, -1.0, 0.0, 0.0])),
+            stereo(SampleFormat::I16Interleaved, shorts),
+        ] {
+            let mono = to_mono(frame).frame;
+            assert_eq!(mono.layout, ChannelLayout::Mono);
+            assert_eq!(mono.format, SampleFormat::F32Interleaved);
+            assert_eq!((mono.samples_per_channel, mono.pts.ticks), (2, 960));
+            let expected: Vec<u8> = [0.25_f32, -0.5]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect();
+            assert_eq!(&mono.data[..], &expected[..]);
+        }
+        // A mono frame is left alone.
+        assert_eq!(to_mono(block(7)).frame.data, block(7).frame.data);
+    }
+
+    #[test]
     fn cancellation_stops_a_blocked_gate() {
         let (tap, tap_rx) = unbounded();
         let (output_tx, _output) = bounded(1);
@@ -1632,6 +1747,7 @@ mod tests {
         let gate = AudioGate {
             taps: vec![tap_rx],
             outputs: vec![output_tx],
+            mixed_down: vec![false],
             events: events_rx,
             hold_blocks: 10,
             end_grace: Duration::from_secs(5),

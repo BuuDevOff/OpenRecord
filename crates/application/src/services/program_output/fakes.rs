@@ -826,6 +826,11 @@ impl ProgramLauncher for FakeLauncher {
         self.switches.then(|| fake_rate(rate))
     }
 
+    /// Its own codec, and AV1 for an encode of its own.
+    fn stream_codecs(&self) -> Vec<VideoCodec> {
+        vec![self.codec, VideoCodec::Av1]
+    }
+
     fn launch(&self, rate: ProgramRate) -> Result<ProgramPipeline, String> {
         self.rates.lock().unwrap().push(rate);
         let rate_control = fake_rate(rate);

@@ -6,26 +6,32 @@ use std::sync::{Arc, Mutex};
 use openrecord_domain::canvas::{CanvasSet, ConfiguredCanvas};
 use openrecord_domain::ids::{CanvasId, DestinationId};
 use openrecord_domain::platform::PlatformId;
-use openrecord_domain::stream::profile::{CanvasChoice, DestinationProfile, ProfileError};
+use openrecord_domain::stream::profile::{
+    CanvasChoice, DestinationProfile, ProfileError, StreamCodec,
+};
 use openrecord_domain::stream::Protocol;
+use openrecord_media_core::FrameRate;
 
-use super::pipelines::CanvasPipelines;
+use super::encode::StreamEncode;
+use super::pipelines::{CanvasOutputs, CanvasPipelines};
 use super::streams::{CanvasStatuses, CanvasStreams};
 use crate::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
 };
 use crate::ports::destinations::Secret;
 use crate::ports::encoding::VideoCodec;
-use crate::ports::muxing::MuxingPort;
+use crate::ports::muxing::{Container, MuxingPort};
 use crate::ports::preferences::PreferencesStore;
 use crate::ports::streaming::{LinkStatus, StreamFailure, StreamStatusPort};
 use crate::services::destinations::{
     DestinationDraft, DestinationError, DestinationService, ResolvedTarget, StreamProfiles,
 };
+use crate::services::mux_loop::SyncPolicy;
 use crate::services::program_output::fakes::{
     streaming, wait_until, FakeLauncher, KeepingMuxing, LaneTransport,
 };
-use crate::services::program_output::{ProgramOutputs, ProgramRate};
+use crate::services::program_output::{ProgramOutputs, ProgramRate, RecordingTarget};
+use crate::services::recording::RecordingOutput;
 use crate::services::streaming::StreamingService;
 
 /// The launchers the factory made, by canvas.
@@ -39,21 +45,40 @@ enum Second {
     Unavailable,
 }
 
+/// The launchers made for streams with an encode of their own.
+type Apart = Arc<Mutex<Vec<(CanvasId, StreamEncode, Arc<FakeLauncher>)>>>;
+
 struct Rig {
     preferences: Arc<InMemoryPreferencesStore>,
     primary: Arc<FakeLauncher>,
     primary_outputs: Arc<ProgramOutputs>,
     made: Made,
+    apart: Apart,
     destinations: Arc<DestinationService>,
     transport: Arc<LaneTransport>,
     /// The primary stream's service, as Go Live keeps it.
     streaming: Arc<StreamingService>,
     streams: Arc<CanvasStreams>,
+    canvases: Arc<dyn CanvasOutputs>,
 }
 
 fn rig_with(second: Second) -> Rig {
+    rig_of(FakeLauncher::new(VideoCodec::H264), second, false)
+}
+
+/// A launcher whose encoder switches its rate while it runs, or cannot.
+fn with_rate(switches: bool) -> FakeLauncher {
+    let mut launcher = FakeLauncher::new(VideoCodec::H264);
+    launcher.switches = switches;
+    launcher
+}
+
+/// A rig that makes encodes of their own for the streams that ask for
+/// one, `apart` when it does.
+fn rig_of(primary: FakeLauncher, second: Second, apart: bool) -> Rig {
     let preferences = Arc::new(InMemoryPreferencesStore::default());
-    let primary = Arc::new(FakeLauncher::new(VideoCodec::H264));
+    let primary = Arc::new(primary);
+    let switches = primary.switches;
     let muxing = Arc::new(KeepingMuxing::default()) as Arc<dyn MuxingPort>;
     let primary_outputs = Arc::new(ProgramOutputs::new(
         Arc::clone(&primary) as _,
@@ -61,14 +86,14 @@ fn rig_with(second: Second) -> Rig {
     ));
     let made: Made = Arc::default();
     let seen = Arc::clone(&made);
-    let pipelines = Arc::new(CanvasPipelines::new(
+    let pipelines = CanvasPipelines::new(
         Arc::clone(&preferences) as Arc<dyn PreferencesStore>,
         Arc::clone(&primary),
         Arc::clone(&primary_outputs),
         muxing,
         Arc::new(move |canvas: &ConfiguredCanvas| {
             let launcher = match second {
-                Second::Composed => FakeLauncher::new(VideoCodec::H264),
+                Second::Composed => with_rate(switches),
                 Second::Unavailable => FakeLauncher::unavailable("The canvas shows no scene."),
                 Second::NotComposed => return None,
             };
@@ -78,7 +103,23 @@ fn rig_with(second: Second) -> Rig {
                 .push((canvas.id(), Arc::clone(&launcher)));
             Some(launcher)
         }),
-    ));
+    );
+    let streams_apart: Apart = Arc::default();
+    let seen = Arc::clone(&streams_apart);
+    let pipelines = Arc::new(if apart {
+        pipelines.with_stream_launchers(Arc::new(
+            move |canvas: &ConfiguredCanvas, encode: &StreamEncode| {
+                let codec = encode.codec.unwrap_or(VideoCodec::H264);
+                let launcher = Arc::new(FakeLauncher::new(codec));
+                seen.lock()
+                    .unwrap()
+                    .push((canvas.id(), *encode, Arc::clone(&launcher)));
+                Some(launcher)
+            },
+        ))
+    } else {
+        pipelines
+    });
     let destinations = Arc::new(DestinationService::new(
         Arc::new(InMemoryDestinationRepository::default()),
         Arc::new(InMemoryCredentialStore::default()),
@@ -86,6 +127,7 @@ fn rig_with(second: Second) -> Rig {
     let transport = Arc::new(LaneTransport::default());
     let streaming_service = Arc::new(streaming(Arc::clone(&transport)));
     let made_by = Arc::clone(&transport);
+    let canvases = Arc::clone(&pipelines) as Arc<dyn CanvasOutputs>;
     let streams = Arc::new(CanvasStreams::new(pipelines, move || {
         streaming(Arc::clone(&made_by))
     }));
@@ -94,10 +136,12 @@ fn rig_with(second: Second) -> Rig {
         primary,
         primary_outputs,
         made,
+        apart: streams_apart,
         destinations,
         transport,
         streaming: streaming_service,
         streams,
+        canvases,
     }
 }
 
@@ -377,4 +421,137 @@ fn one_destination_of_another_canvas_is_stopped_and_started_on_that_canvas() {
         rig.transport.connects(vertical.get()) == 2
     });
     rig.streams.stop();
+}
+
+/// Give destination `id` the profile `change` makes of its own.
+fn ask(rig: &Rig, id: DestinationId, change: impl FnOnce(&mut DestinationProfile)) {
+    let mut profile = rig.destinations.profile(id).unwrap();
+    change(&mut profile);
+    rig.destinations
+        .set_profile(id, &profile, &CanvasSet::standard())
+        .unwrap();
+}
+
+#[test]
+fn a_destination_that_asks_for_another_encode_gets_one_of_its_canvas() {
+    let rig = rig_of(FakeLauncher::new(VideoCodec::H264), Second::Composed, true);
+    let shared = add(&rig, "shared", None, None);
+    let slow = add(&rig, "slow", None, Some(1_500));
+    ask(&rig, slow, |profile| profile.frame_rate = Some(30));
+    let slow_too = add(&rig, "slow-too", None, Some(1_500));
+    ask(&rig, slow_too, |profile| profile.frame_rate = Some(30));
+    let av1 = add(&rig, "av1", Some(mobile()), None);
+    ask(&rig, av1, |profile| profile.codec = Some(StreamCodec::Av1));
+    let (targets, profiles) = resolved(&rig);
+    let split = rig.streams.start(targets, &profiles).unwrap();
+    assert_eq!(ids(&split.here), [shared]);
+    assert_eq!(split.elsewhere, 3);
+
+    let pc = CanvasSet::standard().canvases()[0].id();
+    let apart = rig.apart.lock().unwrap().clone();
+    let made: Vec<(CanvasId, StreamEncode)> = apart
+        .iter()
+        .map(|(canvas, encode, _)| (*canvas, *encode))
+        .collect();
+    assert_eq!(
+        made,
+        [
+            (
+                pc,
+                StreamEncode {
+                    video_kbps: Some(1_500),
+                    frame_rate: Some(FrameRate::FPS_30),
+                    ..StreamEncode::default()
+                }
+            ),
+            (
+                mobile(),
+                StreamEncode {
+                    codec: Some(VideoCodec::Av1),
+                    ..StreamEncode::default()
+                }
+            ),
+        ],
+        "one encode for the two that ask for the same"
+    );
+    assert_eq!(
+        apart[0].2.launches(),
+        [ProgramRate::Stream {
+            max_kbps: Some(1_500)
+        }]
+    );
+    // The Mobile canvas's shared encoder has no destination: it is off.
+    assert_eq!(
+        launcher_of(&rig, mobile()).launches(),
+        Vec::<ProgramRate>::new()
+    );
+
+    wait_live(&rig, &[slow, slow_too, av1]);
+    assert_eq!(apart[0].2.capture.feed(4), 4);
+    assert_eq!(apart[1].2.capture.feed(7), 7);
+    wait_until("each encode's frames on its destinations", || {
+        [(slow, 4), (slow_too, 4), (av1, 7)]
+            .iter()
+            .all(|(id, frames)| rig.transport.received(id.get()).len() == *frames)
+    });
+    // Stopped and started again alone on the encode it had.
+    assert_eq!(rig.streams.canvas_of(slow), Some(pc));
+    let outputs = rig.streams.outputs_for(slow, &rig.primary_outputs);
+    assert!(!Arc::ptr_eq(&outputs, &rig.primary_outputs));
+    assert_eq!(rig.streams.stop(), 2);
+}
+
+#[test]
+fn two_bitrates_on_one_canvas_are_two_encodes_and_one_alone_is_none() {
+    let rig = rig_of(FakeLauncher::new(VideoCodec::H264), Second::Composed, true);
+    let one = add(&rig, "one", None, Some(4_000));
+    let (targets, profiles) = resolved(&rig);
+    let split = rig.streams.start(targets, &profiles).unwrap();
+    assert_eq!((ids(&split.here), split.elsewhere), (vec![one], 0));
+
+    let two = add(&rig, "two", None, Some(2_500));
+    let (targets, profiles) = resolved(&rig);
+    let split = rig.streams.start(targets, &profiles).unwrap();
+    // The shared encoder runs at the first, the second gets its own.
+    assert_eq!(ids(&split.here), [one]);
+    assert_eq!(profiles.bitrate_cap(&split.here), Some(4_000));
+    assert!(rig.streams.holds(two));
+    let apart = rig.apart.lock().unwrap().clone();
+    assert_eq!(apart.len(), 1);
+    assert_eq!(
+        apart[0].2.launches(),
+        [ProgramRate::Stream {
+            max_kbps: Some(2_500)
+        }]
+    );
+    rig.streams.stop();
+}
+
+#[test]
+fn a_canvas_recorded_at_a_fixed_rate_streams_from_an_encoder_of_its_own() {
+    let rig = rig_of(with_rate(false), Second::Composed, true);
+    let vertical = add(&rig, "vertical", Some(mobile()), None);
+    let outputs = rig.canvases.outputs(mobile()).unwrap();
+    assert!(outputs.takes_a_stream());
+    outputs
+        .start_recording(RecordingTarget {
+            container: Container::FMp4,
+            sync_policy: SyncPolicy::Never,
+            output: RecordingOutput {
+                sink: Box::new(Vec::<u8>::new()),
+                journal: None,
+            },
+        })
+        .unwrap();
+    assert!(!outputs.takes_a_stream());
+    let (targets, profiles) = resolved(&rig);
+    let split = rig.streams.start(targets, &profiles).unwrap();
+    assert_eq!(split.elsewhere, 1);
+    let apart = rig.apart.lock().unwrap().clone();
+    assert_eq!(apart.len(), 1);
+    assert!(apart[0].1.is_shared(), "as the canvas's encoder would be");
+    wait_live(&rig, &[vertical]);
+    assert!(outputs.is_recording() && !outputs.is_streaming());
+    rig.streams.stop();
+    outputs.stop_recording().unwrap();
 }

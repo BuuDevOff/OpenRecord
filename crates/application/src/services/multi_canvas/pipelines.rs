@@ -24,13 +24,15 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use openrecord_domain::canvas::{CanvasMode, CanvasSet, ConfiguredCanvas};
 use openrecord_domain::ids::CanvasId;
 use thiserror::Error;
 use tracing::{info, warn};
 
+use super::encode::StreamEncode;
+use crate::ports::encoding::VideoCodec;
 use crate::ports::muxing::MuxingPort;
 use crate::ports::preferences::PreferencesStore;
 use crate::services::program_output::{PipelineReports, ProgramLauncher, ProgramOutputs};
@@ -86,6 +88,12 @@ impl<L> fmt::Debug for CanvasPipeline<L> {
 /// read what the primary program probed, but opens nothing.
 pub type LauncherFactory<L> = Arc<dyn Fn(&ConfiguredCanvas) -> Option<Arc<L>> + Send + Sync>;
 
+/// Makes the launcher of a stream that has an encode of its own on a
+/// canvas, the primary one included (ADR-0321), or nothing when this build
+/// cannot compose it. Called at a start; it opens nothing.
+pub type StreamLauncherFactory<L> =
+    Arc<dyn Fn(&ConfiguredCanvas, &StreamEncode) -> Option<Arc<L>> + Send + Sync>;
+
 /// The outputs of each canvas, for the services that route outputs to
 /// canvases without knowing the launchers' type.
 pub trait CanvasOutputs: Send + Sync {
@@ -118,6 +126,30 @@ pub trait CanvasOutputs: Send + Sync {
     fn on_pipelines_stopped(&self, _hook: Arc<PipelineReports>) -> bool {
         false
     }
+
+    /// The video codecs a stream of `canvas` can have, its shared
+    /// encoder's first (ADR-0321); `None` when this build makes no encode
+    /// of its own for a stream: every destination of a canvas then shares
+    /// its encoder.
+    fn stream_codecs(&self, canvas: CanvasId) -> Option<Vec<VideoCodec>> {
+        let _ = canvas;
+        None
+    }
+
+    /// The outputs of a stream of `canvas` with `encode`, on a pipeline of
+    /// their own.
+    ///
+    /// # Errors
+    ///
+    /// Why there are none.
+    fn stream_outputs(
+        &self,
+        canvas: CanvasId,
+        encode: &StreamEncode,
+    ) -> Result<Arc<ProgramOutputs>, CanvasRefusal> {
+        let _ = (canvas, encode);
+        Err(CanvasRefusal::NotComposed)
+    }
 }
 
 /// A canvas's pipeline, kept with the mode it was made for.
@@ -133,9 +165,13 @@ pub struct CanvasPipelines<L> {
     primary_outputs: Arc<ProgramOutputs>,
     muxing: Arc<dyn MuxingPort>,
     make: LauncherFactory<L>,
+    make_stream: Option<StreamLauncherFactory<L>>,
     others: Mutex<BTreeMap<CanvasId, Kept<L>>>,
     /// The canvas the primary program was last launched with.
     launched: Arc<Mutex<Option<CanvasId>>>,
+    /// The outputs of the streams with an encode of their own, while a
+    /// stream holds them.
+    apart: Mutex<Vec<Weak<ProgramOutputs>>>,
     /// Where the reports of the pipelines beside the primary go.
     stopped: OnceLock<Arc<PipelineReports>>,
 }
@@ -181,10 +217,20 @@ impl<L: ProgramLauncher + 'static> CanvasPipelines<L> {
             primary_outputs,
             muxing,
             make,
+            make_stream: None,
             others: Mutex::new(BTreeMap::new()),
             launched,
+            apart: Mutex::default(),
             stopped: OnceLock::new(),
         }
+    }
+
+    /// Give a stream whose destinations ask for an encode of their own a
+    /// launcher `make` makes (ADR-0321).
+    #[must_use]
+    pub fn with_stream_launchers(mut self, make: StreamLauncherFactory<L>) -> Self {
+        self.make_stream = Some(make);
+        self
     }
 
     /// The canvas the program composes, with `set` saved now.
@@ -291,10 +337,12 @@ impl<L: ProgramLauncher + 'static> CanvasOutputs for CanvasPipelines<L> {
     }
 
     fn beside(&self) -> Vec<Arc<ProgramOutputs>> {
-        lock(&self.others)
+        let mut beside: Vec<_> = lock(&self.others)
             .values()
             .map(|kept| Arc::clone(&kept.pipeline.outputs))
-            .collect()
+            .collect();
+        beside.extend(lock(&self.apart).iter().filter_map(Weak::upgrade));
+        beside
     }
 
     fn on_pipelines_stopped(&self, hook: Arc<PipelineReports>) -> bool {
@@ -305,7 +353,51 @@ impl<L: ProgramLauncher + 'static> CanvasOutputs for CanvasPipelines<L> {
             for kept in others.values() {
                 kept.pipeline.outputs.on_pipeline_stopped(Arc::clone(&hook));
             }
+            for outputs in lock(&self.apart).iter().filter_map(Weak::upgrade) {
+                outputs.on_pipeline_stopped(Arc::clone(&hook));
+            }
         }
         first
+    }
+
+    fn stream_codecs(&self, canvas: CanvasId) -> Option<Vec<VideoCodec>> {
+        self.make_stream.as_ref()?;
+        let outputs = self.outputs(canvas).ok()?;
+        Some(outputs.stream_codecs()).filter(|codecs| !codecs.is_empty())
+    }
+
+    fn stream_outputs(
+        &self,
+        canvas: CanvasId,
+        encode: &StreamEncode,
+    ) -> Result<Arc<ProgramOutputs>, CanvasRefusal> {
+        let make = self
+            .make_stream
+            .as_ref()
+            .ok_or(CanvasRefusal::NotComposed)?;
+        let set = self.canvas_set().ok_or(CanvasRefusal::Unreadable)?;
+        let configured = set.get(canvas).ok_or(CanvasRefusal::Unknown)?;
+        if !configured.enabled() {
+            return Err(CanvasRefusal::Disabled);
+        }
+        let launcher = make(configured, encode).ok_or(CanvasRefusal::NotComposed)?;
+        let outputs = Arc::new(ProgramOutputs::new(
+            launcher as Arc<dyn ProgramLauncher>,
+            Arc::clone(&self.muxing),
+        ));
+        // Held so that a hook given meanwhile reaches these outputs too.
+        let mut apart = lock(&self.apart);
+        if let Some(hook) = self.stopped.get() {
+            outputs.on_pipeline_stopped(Arc::clone(hook));
+        }
+        apart.retain(|held| held.strong_count() > 0);
+        apart.push(Arc::downgrade(&outputs));
+        drop(apart);
+        info!(
+            canvas = canvas.get(),
+            ?encode,
+            "a stream got an encode of its own"
+        );
+        Ok(outputs)
     }
 }

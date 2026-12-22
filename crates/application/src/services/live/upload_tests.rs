@@ -226,6 +226,25 @@ fn the_check_sums_every_channel_and_warns_past_the_entered_upload_less_its_margi
 }
 
 #[test]
+fn a_bitrate_chosen_for_a_channel_is_the_one_estimated() {
+    use openrecord_domain::canvas::CanvasSet;
+    use openrecord_domain::stream::profile::DestinationProfile;
+
+    let rig = h264();
+    let (_, custom) = two_channels(&rig);
+    let profile = DestinationProfile {
+        video_kbps: Some(3_000),
+        ..DestinationProfile::default()
+    };
+    rig.destinations
+        .set_profile(custom, &profile, &CanvasSet::standard())
+        .unwrap();
+    // One encoder for both here: the lowest bitrate of the two.
+    let estimate = rig.live.upload_estimate().expect("an estimate");
+    assert_eq!(estimate.need.media_kbps, 2 * (3_000 + STREAM_BITRATE_KBPS));
+}
+
+#[test]
 fn a_channel_switched_off_is_not_counted() {
     let rig = h264();
     let (_, custom) = two_channels(&rig);

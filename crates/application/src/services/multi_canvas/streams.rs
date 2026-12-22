@@ -13,8 +13,13 @@
 //!   canvas's own pipeline ([`CanvasOutputs`]), through a streaming
 //!   service of their own, at the lowest bitrate those destinations ask
 //!   for, with each destination's codec checked against that canvas's
-//!   encoder. Every canvas encodes once, whatever the number of its
-//!   destinations (one encoder session per running canvas, ADR-0130);
+//!   encoder. The destinations of a canvas share its encoder, whatever
+//!   their number;
+//! - the ones of any canvas whose profile asks for what its shared encoder
+//!   does not make ([`StreamEncode`]: another codec, bitrate, frame rate
+//!   or audio) are streamed from a pipeline of that canvas with an encoder
+//!   of its own, one per different demand (ADR-0321), when this build makes
+//!   some ([`CanvasOutputs::stream_codecs`]);
 //! - a destination whose profile names a canvas that is gone or turned
 //!   off fails alone as not configured: it is never moved to another
 //!   canvas, by a retry either ([`CanvasStreams::connect_again`]);
@@ -45,8 +50,11 @@ use openrecord_domain::platform;
 use openrecord_domain::stream::profile::{automatic_canvas, CanvasChoice, ProfileError};
 use tracing::{info, warn};
 
+use super::encode::{sessions, Asking, StreamEncode};
 use super::pipelines::{CanvasOutputs, CanvasRefusal};
-use super::plan::{plan, CanvasDemand, OutputId, OutputRoute, RefusalReason};
+use super::plan::{
+    plan, CanvasDemand, CanvasPlan, CanvasRun, EncoderSession, OutputId, OutputRoute, RefusalReason,
+};
 use crate::ports::streaming::{DestinationStatus, StreamLayout, StreamStatusPort};
 use crate::services::destinations::{
     DestinationError, PublishTarget, ResolvedTarget, StreamProfiles,
@@ -57,6 +65,14 @@ use crate::services::streaming::StreamingService;
 
 /// Room of the subscription [`CanvasStatuses::subscribe`] returns.
 const SUBSCRIPTION_CAPACITY: usize = 64;
+
+/// Streams that may run beside the primary one: every other canvas of a
+/// set, and as many more with an encode of their own (ADR-0321).
+pub const MAX_STREAMS_BESIDE: usize = 2 * MAX_CANVASES;
+
+/// Why one more stream does not start.
+const TOO_MANY_STREAMS: &str =
+    "too many different stream settings at once; give some channels the same ones";
 
 /// Why a canvas's stream did not start, when its outputs give no
 /// sentence of their own.
@@ -105,7 +121,7 @@ struct State {
 /// module documentation.
 pub struct CanvasStreams {
     canvases: Arc<dyn CanvasOutputs>,
-    /// One streaming service per canvas that may run beside the primary
+    /// One streaming service per stream that may run beside the primary
     /// one.
     services: Vec<Arc<StreamingService>>,
     state: Mutex<State>,
@@ -127,7 +143,7 @@ impl CanvasStreams {
     pub fn new(canvases: Arc<dyn CanvasOutputs>, make: impl Fn() -> StreamingService) -> Self {
         Self {
             canvases,
-            services: (1..MAX_CANVASES).map(|_| Arc::new(make())).collect(),
+            services: (0..MAX_STREAMS_BESIDE).map(|_| Arc::new(make())).collect(),
             state: Mutex::default(),
         }
     }
@@ -162,7 +178,7 @@ impl CanvasStreams {
             routes,
             mut targets,
             mut waiting,
-        } = route(resolved, profiles, &set, primary);
+        } = route(resolved, profiles, &set, primary, self.canvases.as_ref());
         let demand = CanvasDemand {
             canvases: &set,
             outputs: &routes,
@@ -181,19 +197,11 @@ impl CanvasStreams {
         let mut elsewhere = 0;
         let mut state = State::default();
         let mut on_program = Vec::new();
-        for run in &planned.runs {
-            let mut ids: Vec<DestinationId> = run
-                .sessions
-                .iter()
-                .flat_map(|session| session.outputs.iter())
-                .filter_map(|output| match output {
-                    OutputId::Destination(id) => Some(*id),
-                    _ => None,
-                })
-                .collect();
+        for (run, session) in streams_of(&planned) {
+            let mut ids = destinations_of(session);
             let mut placed = take_in_order(&mut targets, &ids);
             let name = set.get(run.canvas).map_or("", |canvas| canvas.name());
-            let outputs = match self.canvases.outputs(run.canvas) {
+            let outputs = match self.outputs_of(run.canvas, session.profile.as_ref()) {
                 Ok(outputs) => outputs,
                 Err(CanvasRefusal::NotComposed) => {
                     info!(
@@ -210,6 +218,7 @@ impl CanvasStreams {
                     return Err(format!("The {name} canvas cannot stream: {refusal}."));
                 }
             };
+            // One of the primary canvas waits on the program instead.
             let joining = take_waiting(&mut waiting, run.canvas);
             ids.extend(joining.iter().map(|(_, (id, _))| *id));
             placed.extend(joining);
@@ -249,6 +258,25 @@ impl CanvasStreams {
         Ok(CanvasSplit { here, elsewhere })
     }
 
+    /// The outputs of a stream of `canvas` with `encode`, the canvas's
+    /// shared ones without it. A canvas recorded by an encoder that
+    /// cannot change its rate streams from an encoder of its own instead.
+    fn outputs_of(
+        &self,
+        canvas: CanvasId,
+        encode: Option<&StreamEncode>,
+    ) -> Result<Arc<ProgramOutputs>, CanvasRefusal> {
+        if let Some(encode) = encode {
+            return self.canvases.stream_outputs(canvas, encode);
+        }
+        let shared = self.canvases.outputs(canvas)?;
+        if shared.takes_a_stream() || self.canvases.stream_codecs(canvas).is_none() {
+            return Ok(shared);
+        }
+        self.canvases
+            .stream_outputs(canvas, &StreamEncode::default())
+    }
+
     /// Stream `group` from `outputs` through the service of `slot`, at
     /// the lowest bitrate the group asks for, each destination's codec
     /// checked against the canvas's encoder.
@@ -262,7 +290,7 @@ impl CanvasStreams {
         let streaming = self
             .services
             .get(slot)
-            .ok_or_else(|| "too many canvases".to_owned())?;
+            .ok_or_else(|| TOO_MANY_STREAMS.to_owned())?;
         let max_kbps = profiles.bitrate_cap(&group);
         let gate = |target: &PublishTarget, layout: &StreamLayout| {
             profiles.codec_gate(target, layout)?;
@@ -424,10 +452,11 @@ impl CanvasStreams {
 /// Destinations split by canvas, each with its place in the user's
 /// order.
 struct Routed {
-    /// The primary canvas's, and the refused ones.
+    /// The ones the primary program streams, and the refused ones.
     here: Vec<(usize, ResolvedTarget)>,
-    /// A route per destination of another canvas.
-    routes: Vec<OutputRoute<()>>,
+    /// A route per destination streamed elsewhere, with the encode of its
+    /// own it asks for, if any.
+    routes: Vec<OutputRoute<Option<StreamEncode>>>,
     /// The destinations of `routes`.
     targets: Vec<(usize, ResolvedTarget)>,
     /// The destinations of another canvas that did not resolve, with the
@@ -436,13 +465,16 @@ struct Routed {
 }
 
 /// Split `resolved` by the canvas each destination's profile takes on
-/// `set`.
+/// `set`, and the ones of each canvas by the encode they ask for, where
+/// `canvases` make encodes of their own for them.
 fn route(
     resolved: Vec<ResolvedTarget>,
     profiles: &StreamProfiles,
     set: &CanvasSet,
     primary: CanvasId,
+    canvases: &dyn CanvasOutputs,
 ) -> Routed {
+    let mut placed: Vec<(CanvasId, usize, ResolvedTarget)> = Vec::new();
     let mut routed = Routed {
         here: Vec::new(),
         routes: Vec::new(),
@@ -454,13 +486,8 @@ fn route(
             Ok(Some(canvas)) if canvas != primary && target.is_err() => {
                 routed.waiting.push((canvas, (at, (destination, target))));
             }
-            Ok(Some(canvas)) if canvas != primary => {
-                routed.routes.push(OutputRoute {
-                    output: OutputId::Destination(destination),
-                    canvas,
-                    profile: (),
-                });
-                routed.targets.push((at, (destination, target)));
+            Ok(Some(canvas)) if target.is_ok() => {
+                placed.push((canvas, at, (destination, target)));
             }
             Ok(_) => routed.here.push((at, (destination, target))),
             // It keeps why it did not resolve.
@@ -474,7 +501,101 @@ fn route(
             }
         }
     }
+    let encodes = encodes_of(&placed, profiles, set, canvases);
+    for ((canvas, at, target), encode) in placed.into_iter().zip(encodes) {
+        if canvas == primary && encode.is_none() {
+            routed.here.push((at, target));
+            continue;
+        }
+        routed.routes.push(OutputRoute {
+            output: OutputId::Destination(target.0),
+            canvas,
+            profile: encode,
+        });
+        routed.targets.push((at, target));
+    }
     routed
+}
+
+/// The encode of its own each of `placed` streams, `None` for its
+/// canvas's shared one ([`sessions`]), in their order.
+fn encodes_of(
+    placed: &[(CanvasId, usize, ResolvedTarget)],
+    profiles: &StreamProfiles,
+    set: &CanvasSet,
+    canvases: &dyn CanvasOutputs,
+) -> Vec<Option<StreamEncode>> {
+    let mut encodes = vec![None; placed.len()];
+    for canvas in set.enabled().map(ConfiguredCanvas::id) {
+        let members: Vec<usize> = (0..placed.len())
+            .filter(|at| placed[*at].0 == canvas)
+            .collect();
+        if members.is_empty() {
+            continue;
+        }
+        let Some(codecs) = canvases.stream_codecs(canvas) else {
+            continue;
+        };
+        let asking: Vec<Asking> = members
+            .iter()
+            .map(|at| {
+                let (destination, target) = &placed[*at].2;
+                let platform = target.as_ref().ok().map(|target| &target.platform);
+                Asking {
+                    encode: StreamEncode::asked(
+                        &profiles.of(*destination),
+                        platform,
+                        set,
+                        canvas,
+                        &codecs,
+                    ),
+                    cap_kbps: platform
+                        .and_then(platform::find)
+                        .and_then(|info| info.limits)
+                        .map(|limits| limits.max_video_kbps),
+                }
+            })
+            .collect();
+        let shared_kbps = canvases
+            .outputs(canvas)
+            .ok()
+            .and_then(|outputs| outputs.planned_stream(None).video_kbps);
+        for (at, encode) in members.into_iter().zip(sessions(&asking, shared_kbps)) {
+            encodes[at] = encode;
+        }
+    }
+    encodes
+}
+
+/// The encode of its own a stream asks for; `None` is its canvas's shared
+/// one.
+type OwnEncode = Option<StreamEncode>;
+
+/// The destinations of one such encode.
+type OwnSession = EncoderSession<OwnEncode>;
+
+/// The streams of `planned`: every canvas's sessions, its shared encoder
+/// first, so that a destination waiting for its key waits there.
+fn streams_of(planned: &CanvasPlan<OwnEncode>) -> Vec<(&CanvasRun<OwnEncode>, &OwnSession)> {
+    let mut streams = Vec::new();
+    for run in &planned.runs {
+        let mut sessions: Vec<_> = run.sessions.iter().collect();
+        sessions.sort_by_key(|session| session.profile.is_some());
+        streams.extend(sessions.into_iter().map(|session| (run, session)));
+    }
+    streams
+}
+
+/// The destinations `session` feeds, in order.
+fn destinations_of<P>(session: &EncoderSession<P>) -> Vec<DestinationId> {
+    session
+        .outputs
+        .iter()
+        .filter_map(|output| match output {
+            OutputId::Destination(id) => Some(*id),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Stop every running stream of `state`.

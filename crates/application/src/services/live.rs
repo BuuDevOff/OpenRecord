@@ -35,12 +35,14 @@
 //! not configured, the stream's bitrate is the lowest the destinations
 //! ask for (each its profile's or its platform's documented maximum),
 //! and a destination whose profile names another codec than the
-//! pipeline's fails with [`StreamFailure::UnsupportedCodec`]. A profile's
-//! frame rate and audio bitrate are not applied. Its canvas is applied
-//! with [`LiveService::with_canvases`] (ADR-0276, [`canvases`]): each
-//! other canvas's destinations are streamed from that canvas's own
-//! pipeline, with the same rules per canvas; without it every
-//! destination receives the program canvas. Through a relay, the
+//! pipeline's fails with [`StreamFailure::UnsupportedCodec`]. With
+//! [`LiveService::with_canvases`] (ADR-0276, [`canvases`]), each other
+//! canvas's destinations are streamed from that canvas's own pipeline,
+//! with the same rules per canvas, and a destination whose profile asks
+//! for a codec, a bitrate, a frame rate or an audio its canvas's encoder
+//! does not make is streamed from an encode of its own (ADR-0321);
+//! without it every destination receives the program canvas, and a frame
+//! rate and an audio profile are not applied. Through a relay, the
 //! profiles are not read.
 //!
 //! # One channel stopped and started alone (ADR-0234)
@@ -676,6 +678,17 @@ impl LiveService {
         })
     }
 
+    /// The video bitrate each of `enabled` chose in its profile, if any.
+    fn chosen_kbps(&self, enabled: &[Destination]) -> Vec<Option<u32>> {
+        enabled
+            .iter()
+            .map(|destination| {
+                let profile = self.destinations.profile(destination.id).ok()?;
+                profile.video_kbps
+            })
+            .collect()
+    }
+
     /// What the stream a start would send now needs to upload: through
     /// the relay when one is on, to every enabled channel otherwise
     /// (ADR-0179). `None` when the video's bitrate is not known before it
@@ -690,7 +703,24 @@ impl LiveService {
             .inspect_err(|error| warn!(%error, "the relay settings could not be read"))
             .ok()?;
         let enabled = self.enabled().ok()?;
-        let max_kbps = platform_cap(enabled.iter().map(|destination| &destination.platform));
+        let relayed = settings.active_relay().is_some();
+        let chosen = self.chosen_kbps(&enabled);
+        // With canvases, a chosen bitrate is an encode of its own; the
+        // others share one at the lowest of their platforms' limits.
+        // Through a relay the profiles are not read.
+        let apart = self.canvases.is_some() && !relayed;
+        let max_kbps = enabled
+            .iter()
+            .zip(&chosen)
+            .filter_map(|(destination, chosen)| {
+                let limit = || platform_cap(std::iter::once(&destination.platform));
+                match chosen {
+                    Some(_) if apart => None,
+                    Some(kbps) if !relayed => Some(*kbps),
+                    _ => limit(),
+                }
+            })
+            .min();
         let planned = self.outputs.planned_stream(max_kbps);
         let video_kbps = planned.video_kbps?;
         let takes =
@@ -703,15 +733,18 @@ impl LiveService {
                 .map(|protocol| Sender {
                     destination: RELAY_DESTINATION,
                     protocol,
+                    video_kbps: None,
                 });
             (relay.into_iter().collect::<Vec<_>>(), FanOut::Relay)
         } else {
             let channels = enabled
                 .iter()
-                .filter(|destination| takes(std::slice::from_ref(&destination.platform)))
-                .map(|destination| Sender {
+                .zip(&chosen)
+                .filter(|(destination, _)| takes(std::slice::from_ref(&destination.platform)))
+                .map(|(destination, chosen)| Sender {
                     destination: destination.id,
                     protocol: destination.protocol,
+                    video_kbps: chosen.filter(|_| apart),
                 })
                 .collect();
             (channels, FanOut::Direct)
