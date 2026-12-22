@@ -387,11 +387,16 @@ fn a_destination_added_under_a_freed_identifier_has_no_account() {
         .cx
         .update(|_, cx| Arc::clone(&cx.global::<UiServices>().destination_service));
     let removed = DestinationId::from_raw(DESTINATION);
+    let before = rig.platform.calls.load(Ordering::SeqCst);
     rig.view.update(&mut rig.cx, |view, cx| {
         view.select(SettingsCategory::Destinations, cx);
         view.remove_destination(removed, cx);
     });
     frame(&mut rig.cx);
+    // The refresh token and the access token are revoked at the platform
+    // first: forgotten here alone, they would stay valid there.
+    let revoked = rig.platform.calls.load(Ordering::SeqCst) - before;
+    assert_eq!(revoked, 2);
     let draft = DestinationDraft {
         platform: PlatformId::new("twitch"),
         channel: "again".into(),

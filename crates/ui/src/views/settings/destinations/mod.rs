@@ -995,11 +995,19 @@ impl SettingsView {
         self.write_from_list(
             id,
             move || {
-                service.remove(id)?;
                 if let Some(accounts) = accounts {
+                    // Revoked at the platform while its token is still
+                    // stored; a platform that cannot be reached does not
+                    // keep the destination.
+                    if accounts.is_linked(id) == Ok(true) {
+                        let listed = service.list().unwrap_or_default();
+                        if let Some(destination) = listed.iter().find(|found| found.id == id) {
+                            let _ = accounts.unlink(destination);
+                        }
+                    }
                     accounts.forget(id);
                 }
-                Ok(())
+                service.remove(id)
             },
             "Could not remove this destination",
             cx,
