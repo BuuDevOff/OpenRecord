@@ -51,7 +51,16 @@ fn a_shortcut_of_the_tab_cannot_take_the_keys_of_a_preset() {
     let said = Refusal::TakenByPreset("Ranked".into())
         .sentence("ctrl-alt-1")
         .said();
-    assert!(said.starts_with("Ctrl+Alt+1 applies your delay preset"));
+    // macOS calls the Alt key Option.
+    let keys = if cfg!(target_os = "macos") {
+        "Ctrl+Option+1"
+    } else {
+        "Ctrl+Alt+1"
+    };
+    assert!(
+        said.starts_with(&format!("{keys} applies your delay preset")),
+        "{said}"
+    );
     assert!(said.ends_with('.'));
 }
 

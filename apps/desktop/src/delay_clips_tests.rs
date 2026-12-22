@@ -145,7 +145,8 @@ fn unseen() -> ClipSpan {
             height: 90,
             frame_rate: FrameRate::FPS_30,
             timescale: 30,
-            codec_config: None,
+            // The av1C record an encoder gives, which the muxers ask for.
+            codec_config: Some(vec![0x81, 0x00, 0x0C, 0x00].into()),
             color_space: ColorSpace::BT709_SDR,
         })])
         .unwrap();

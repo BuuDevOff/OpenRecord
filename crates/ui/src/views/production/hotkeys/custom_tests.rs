@@ -287,6 +287,12 @@ fn a_binding_of_the_users_is_kept_when_the_lower_delay_default_moves_onto_it() {
 
 #[test]
 fn every_refusal_reads_as_sentences() {
+    // macOS calls the Alt key Option.
+    let keys = if cfg!(target_os = "macos") {
+        "Ctrl+Option+R"
+    } else {
+        "Ctrl+Alt+R"
+    };
     for refusal in [
         Refusal::Unreadable,
         Refusal::ControlKey,
@@ -298,7 +304,7 @@ fn every_refusal_reads_as_sentences() {
     ] {
         for language in Language::ALL {
             let sentence = refusal.sentence("ctrl-alt-r").said_in(language);
-            assert!(sentence.starts_with("Ctrl+Alt+R "), "{sentence}");
+            assert!(sentence.starts_with(&format!("{keys} ")), "{sentence}");
             assert!(sentence.ends_with('.'), "{sentence}");
         }
     }
