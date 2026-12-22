@@ -516,6 +516,61 @@ fn a_reset_keeps_copies_and_deletes_the_secrets_of_the_destinations_first() {
 }
 
 #[test]
+fn a_reset_of_the_channels_forgets_the_relay_and_its_key() {
+    use openrecord_application::ports::live::upload::{
+        RelaySettings, UploadSettings, UploadSettingsStore, RELAY_CREDENTIAL,
+    };
+
+    use crate::upload_settings::{JsonUploadSettingsStore, UPLOAD_SETTINGS_FILE};
+
+    let rig = Rig::new("archive-reset-relay");
+    seed(&rig.config);
+    let upload = rig.config.join(UPLOAD_SETTINGS_FILE);
+    let relay = UploadSettings {
+        upload_kbps: Some(20_000),
+        relay: Some(RelaySettings {
+            enabled: true,
+            url: "rtmp://127.0.0.1/relay".into(),
+        }),
+    };
+    JsonUploadSettingsStore::open(&upload)
+        .unwrap()
+        .store
+        .save(&relay)
+        .unwrap();
+    let saved = fs::read(&upload).unwrap();
+    let secrets = Arc::new(InMemoryCredentialStore::default());
+    secrets
+        .store(RELAY_CREDENTIAL, &Secret::new("relay-key"))
+        .unwrap();
+
+    let archive = rig.archive();
+    archive
+        .schedule(&PendingSettings::Reset(vec![SettingsFile::Destinations]))
+        .unwrap();
+    let store = Arc::clone(&secrets);
+    let secrets_of = |_: &str| -> Arc<dyn CredentialStore> { store.clone() };
+    let applied = apply_pending(&rig.config, &secrets_of).unwrap().unwrap();
+
+    assert_eq!(applied.secrets_left, 0);
+    assert_eq!(secrets.load(RELAY_CREDENTIAL).unwrap(), None);
+    assert!(!upload.exists());
+    let copy = applied
+        .copies
+        .iter()
+        .find(|copy| {
+            copy.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(&format!("{UPLOAD_SETTINGS_FILE}.reset-"))
+        })
+        .expect("a copy of the upload settings");
+    assert_eq!(fs::read(copy).unwrap(), saved);
+    let reopened = JsonUploadSettingsStore::open(&upload).unwrap();
+    assert_eq!(reopened.store.load().unwrap(), UploadSettings::default());
+}
+
+#[test]
 fn a_scheduled_change_can_be_cancelled_and_an_empty_reset_is_refused() {
     let rig = Rig::new("archive-cancel");
     let archive = rig.archive();

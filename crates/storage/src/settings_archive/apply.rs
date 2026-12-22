@@ -17,6 +17,7 @@ use std::sync::Arc;
 use openrecord_application::ports::destinations::{
     CredentialKey, CredentialKind, CredentialStore, DestinationRepository,
 };
+use openrecord_application::ports::live::upload::RELAY_CREDENTIAL;
 use openrecord_application::ports::settings_archive::SettingsFile;
 use thiserror::Error;
 use tracing::{info, warn};
@@ -30,6 +31,7 @@ use crate::atomic::{
 use crate::claim::{set_aside, unix_seconds};
 use crate::destinations::JsonDestinationRepository;
 use crate::paths::DESTINATIONS_FILE;
+use crate::upload_settings::UPLOAD_SETTINGS_FILE;
 
 /// The credential store of a destination list, from its profile
 /// identifier. The composition root passes the system store's.
@@ -148,6 +150,12 @@ fn reset(
     for &kind in files {
         if kind == SettingsFile::Destinations {
             secrets_left += forget_secrets(&dir.join(DESTINATIONS_FILE), secrets);
+            // The relay goes with the channels it forwards to (ADR-0179):
+            // its key above, its URL and the entered upload here.
+            let upload = dir.join(UPLOAD_SETTINGS_FILE);
+            if fs::symlink_metadata(&upload).is_ok() {
+                copies.push(move_aside(&upload, "reset", seconds)?);
+            }
         }
         copies.extend(move_kind_aside(dir, kind, "reset", seconds)?);
     }
@@ -166,8 +174,9 @@ fn reset(
 }
 
 /// Delete every secret of the destinations listed in `path` from their
-/// credential store; the number that could not be deleted. A list that
-/// cannot be read has no secrets this build can name.
+/// credential store, and the relay's key kept beside them (ADR-0179); the
+/// number that could not be deleted. A list that cannot be read has no
+/// secrets this build can name.
 fn forget_secrets(path: &Path, secrets: SecretsOf<'_>) -> usize {
     let Ok(opened) = JsonDestinationRepository::open(path) else {
         return 0;
@@ -191,6 +200,9 @@ fn forget_secrets(path: &Path, secrets: SecretsOf<'_>) -> usize {
                 left += 1;
             }
         }
+    }
+    if store.delete(RELAY_CREDENTIAL).is_err() {
+        left += 1;
     }
     left
 }
