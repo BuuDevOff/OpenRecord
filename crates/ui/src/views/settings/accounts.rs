@@ -73,6 +73,17 @@ fn why_no_connect(
     }
 }
 
+/// What the page says under its title: how Connect signs in when a listed
+/// platform offers a sign-in, else that sign-in is not available. The
+/// browser is named only where a Connect can open it.
+pub(super) fn page_note_key(links: Option<&Arc<AccountLinks>>, platforms: &[&PlatformInfo]) -> Key {
+    if platforms.iter().any(|platform| offers(links, platform)) {
+        Key::AccountsBrowserNote
+    } else {
+        Key::AccountsUnavailable
+    }
+}
+
 impl SettingsView {
     pub(super) fn render_accounts(
         &mut self,
@@ -86,11 +97,7 @@ impl SettingsView {
         if let Some(links) = &links {
             self.read_account_links(links, cx);
         }
-        let page_says = if links.is_some() {
-            Key::AccountsBrowserNote
-        } else {
-            Key::AccountsUnavailable
-        };
+        let page_says = page_note_key(links.as_ref(), &platforms);
         let panel = glass_panel(palette).child(section_header(
             text(Key::AccountsPlatforms, language),
             (!platforms.is_empty()).then(|| platforms.len().to_string().into()),

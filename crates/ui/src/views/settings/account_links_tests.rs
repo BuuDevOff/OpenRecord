@@ -414,3 +414,21 @@ fn without_sign_in_nothing_is_read() {
     assert!(unread);
     assert_eq!(rig.cx.opened_url(), None);
 }
+
+#[test]
+fn the_page_names_the_browser_only_where_a_connect_opens_it() {
+    use crate::views::settings::accounts::{page_note_key, sign_in_platforms};
+    use openrecord_domain::platform::PLATFORMS;
+
+    let platform = Arc::new(Platform::default());
+    let listener = Arc::new(Listener::default());
+    let listed = sign_in_platforms(PLATFORMS);
+    let key = |platforms: &[&str]| {
+        let services = services(platforms, &platform, &listener);
+        page_note_key(services.accounts.as_ref(), &listed)
+    };
+    assert_eq!(key(&["twitch"]), Key::AccountsBrowserNote);
+    // Set up for no platform, as when no provider file ships.
+    assert_eq!(key(&[]), Key::AccountsUnavailable);
+    assert_eq!(page_note_key(None, &listed), Key::AccountsUnavailable);
+}
