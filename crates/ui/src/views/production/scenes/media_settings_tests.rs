@@ -370,7 +370,7 @@ fn both_menus_and_their_dialogs_speak_french() {
         lines,
         [
             "(Aucun fichier audio choisi.)",
-            "(S’entend dans la table de mixage tant que sa scène est affichée. Fichiers WAV.)",
+            "(S’entend dans la table de mixage tant que sa scène est affichée. Fichiers WAV, MP3, AAC et FLAC.)",
             "Choisir un fichier audio…",
             "À la fin [Boucler]",
             "À l’affichage [Recommencer]",

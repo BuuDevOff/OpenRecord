@@ -736,6 +736,12 @@ fn start_engine(
             return (Slot::Unavailable(NoSound::EngineFailed), None);
         }
     };
+    // Audio files other than WAV, and the sound of the scenes' videos
+    // (ADR-0304). Nothing is opened before a scene plays one.
+    #[cfg(windows)]
+    engine.set_file_decoder(Arc::new(
+        openrecord_capture::audio_file::MediaFoundationAudioFiles::new(),
+    ));
     // Before any stream opens, so each input opens once at its size.
     if let Some(settings) = settings {
         settings.attach(&engine);

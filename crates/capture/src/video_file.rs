@@ -89,12 +89,12 @@ impl VideoFileReader for MediaFoundationVideoFiles {
 }
 
 /// A share of Media Foundation and of the process MTA, released on drop.
-struct MfRuntime {
+pub(crate) struct MfRuntime {
     cookie: CO_MTA_USAGE_COOKIE,
 }
 
 impl MfRuntime {
-    fn acquire() -> Result<Self, String> {
+    pub(crate) fn acquire() -> Result<Self, String> {
         // SAFETY: no arguments; balanced by `CoDecrementMTAUsage` in drop.
         let cookie = unsafe { CoIncrementMTAUsage() }.map_err(|error| {
             warn!(code = %error.code(), "joining the COM MTA for a video file failed");
@@ -177,17 +177,23 @@ fn is_win32(code: HRESULT, errors: &[windows::Win32::Foundation::WIN32_ERROR]) -
 
 /// The sentence for a file the reader could not open.
 fn open_refusal(code: HRESULT) -> String {
+    refusal(code, "video")
+}
+
+/// The sentence for a `kind` file ("video", "audio") the reader could not
+/// open.
+pub(crate) fn refusal(code: HRESULT, kind: &'static str) -> String {
     if is_win32(code, &[ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]) {
-        "The video file is missing.".to_owned()
+        format!("The {kind} file is missing.")
     } else if code == E_ACCESSDENIED || is_win32(code, &[ERROR_ACCESS_DENIED]) {
-        "The video file cannot be read: access is denied.".to_owned()
+        format!("The {kind} file cannot be read: access is denied.")
     } else if is_win32(code, &[ERROR_SHARING_VIOLATION]) {
-        "The video file is in use by another program.".to_owned()
+        format!("The {kind} file is in use by another program.")
     } else if code == MF_E_UNSUPPORTED_BYTESTREAM_TYPE || code == MF_E_UNSUPPORTED_FORMAT {
         "Windows cannot read this kind of file.".to_owned()
     } else {
-        warn!(%code, "Media Foundation could not open a video file");
-        "The video file could not be opened.".to_owned()
+        warn!(%code, kind, "Media Foundation could not open a file");
+        format!("The {kind} file could not be opened.")
     }
 }
 
@@ -299,30 +305,6 @@ impl MfVideoStream {
         })
     }
 
-    /// Ask the reader to go to `at_ns`; `false` when its source cannot
-    /// seek there.
-    fn set_position(&self, at_ns: u64) -> bool {
-        let units = i64::try_from(at_ns / UNIT_NS).unwrap_or(i64::MAX);
-        let position = PROPVARIANT {
-            Anonymous: PROPVARIANT_0 {
-                Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
-                    vt: VT_I8,
-                    wReserved1: 0,
-                    wReserved2: 0,
-                    wReserved3: 0,
-                    Anonymous: PROPVARIANT_0_0_0 { hVal: units },
-                }),
-            },
-        };
-        // SAFETY: the reader is live; GUID_NULL asks for 100 ns units and
-        // `position` is a VT_I8 PROPVARIANT that needs no clearing.
-        unsafe {
-            self.reader
-                .SetCurrentPosition(&GUID::zeroed(), &raw const position)
-        }
-        .is_ok()
-    }
-
     /// The next sample of the video track, not converted.
     fn read(&mut self) -> Result<Option<Raw>, String> {
         let stream = stream_index();
@@ -408,7 +390,7 @@ impl VideoFileStream for MfVideoStream {
         // Some sources cannot seek (Matroska without the index Media
         // Foundation wants): the file is opened again and read from its
         // start up to the picture.
-        if !self.set_position(at_ns) {
+        if !set_position(&self.reader, at_ns) {
             let Opened {
                 reader,
                 info: _,
@@ -428,6 +410,26 @@ impl VideoFileStream for MfVideoStream {
     fn skip_to(&mut self, at_ns: u64) {
         self.seek_to = Some(self.seek_to.map_or(at_ns, |wanted| wanted.max(at_ns)));
     }
+}
+
+/// Ask `reader` to go to `at_ns`; `false` when its source cannot seek
+/// there.
+pub(crate) fn set_position(reader: &IMFSourceReader, at_ns: u64) -> bool {
+    let units = i64::try_from(at_ns / UNIT_NS).unwrap_or(i64::MAX);
+    let position = PROPVARIANT {
+        Anonymous: PROPVARIANT_0 {
+            Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
+                vt: VT_I8,
+                wReserved1: 0,
+                wReserved2: 0,
+                wReserved3: 0,
+                Anonymous: PROPVARIANT_0_0_0 { hVal: units },
+            }),
+        },
+    };
+    // SAFETY: the reader is live; GUID_NULL asks for 100 ns units and
+    // `position` is a VT_I8 PROPVARIANT that needs no clearing.
+    unsafe { reader.SetCurrentPosition(&GUID::zeroed(), &raw const position) }.is_ok()
 }
 
 fn ns(units: i64) -> u64 {
