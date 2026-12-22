@@ -17,6 +17,7 @@ use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::naming::FileNameTemplate;
 use openrecord_domain::source::CaptureTarget;
+use openrecord_domain::stream::profile::DestinationProfile;
 use openrecord_domain::stream::Destination;
 use openrecord_media_core::VideoFrame;
 
@@ -55,18 +56,21 @@ fn poisoned() -> ApplicationError {
     ApplicationError::Adapter("in-memory store lock poisoned".into())
 }
 
-/// Destinations kept in memory, in insertion order.
+/// Destinations kept in memory, in insertion order, with their stream
+/// profiles.
 #[derive(Debug, Default)]
 pub struct InMemoryDestinationRepository {
     destinations: Mutex<Vec<Destination>>,
+    profiles: Mutex<Vec<(DestinationId, DestinationProfile)>>,
 }
 
 impl InMemoryDestinationRepository {
-    /// A repository holding `destinations`.
+    /// A repository holding `destinations`, without profiles.
     #[must_use]
     pub fn with(destinations: Vec<Destination>) -> Self {
         Self {
             destinations: Mutex::new(destinations),
+            profiles: Mutex::default(),
         }
     }
 }
@@ -86,10 +90,41 @@ impl DestinationRepository for InMemoryDestinationRepository {
     }
 
     fn remove(&self, id: DestinationId) -> Result<(), ApplicationError> {
-        self.destinations
+        let mut destinations = self.destinations.lock().map_err(|_| poisoned())?;
+        self.profiles
             .lock()
             .map_err(|_| poisoned())?
-            .retain(|d| d.id != id);
+            .retain(|(owner, _)| *owner != id);
+        destinations.retain(|d| d.id != id);
+        Ok(())
+    }
+
+    fn profile(&self, id: DestinationId) -> Result<Option<DestinationProfile>, ApplicationError> {
+        Ok(self
+            .profiles
+            .lock()
+            .map_err(|_| poisoned())?
+            .iter()
+            .find(|(owner, _)| *owner == id)
+            .map(|(_, profile)| *profile))
+    }
+
+    fn set_profile(
+        &self,
+        id: DestinationId,
+        profile: Option<DestinationProfile>,
+    ) -> Result<(), ApplicationError> {
+        let destinations = self.destinations.lock().map_err(|_| poisoned())?;
+        if !destinations.iter().any(|d| d.id == id) {
+            return Err(ApplicationError::Domain(
+                openrecord_domain::DomainError::NotFound(format!("destination {}", id.get())),
+            ));
+        }
+        let mut profiles = self.profiles.lock().map_err(|_| poisoned())?;
+        profiles.retain(|(owner, _)| *owner != id);
+        if let Some(profile) = profile {
+            profiles.push((id, profile));
+        }
         Ok(())
     }
 }

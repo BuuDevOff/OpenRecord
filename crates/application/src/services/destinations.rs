@@ -37,9 +37,19 @@ use openrecord_domain::DomainError;
 use thiserror::Error;
 use tracing::warn;
 
+use openrecord_domain::stream::profile::ProfileError;
+
 use crate::errors::ApplicationError;
 use crate::ports::destinations::{
     CredentialKey, CredentialKind, CredentialStore, DestinationRepository, Secret,
+};
+use crate::ports::encoding::BackendDescriptor;
+
+mod profiles;
+
+pub use profiles::{
+    check_encoders, stream_codec, video_codec, EnabledProfile, EncoderProblem, ResolvedProfiles,
+    StreamProfiles,
 };
 
 /// Longest accepted channel name, in characters.
@@ -334,6 +344,13 @@ pub enum DestinationError {
     /// The destination needs a stream key and none is stored.
     #[error("no stream key is stored for destination {}", .0.get())]
     MissingStreamKey(DestinationId),
+    /// The destination's stream profile was refused (ADR-0178).
+    #[error("{0}")]
+    InvalidProfile(ProfileError),
+    /// No encoder of this computer can make what the stream profile asks
+    /// for (ADR-0178).
+    #[error("{0}")]
+    EncoderRefused(EncoderProblem),
     /// The repository or the credential store failed.
     #[error("storage failed: {0}")]
     Storage(#[source] ApplicationError),
@@ -658,6 +675,9 @@ pub struct DestinationService {
     /// Serialises every read-modify-write of the two ports, and every
     /// read that pairs a destination with its key.
     write: Mutex<()>,
+    /// The video encoders of this computer, once the caller has probed
+    /// them; stream profiles are checked against them (ADR-0178).
+    encoders: Mutex<Option<Vec<BackendDescriptor>>>,
 }
 
 impl fmt::Debug for DestinationService {
@@ -679,6 +699,7 @@ impl DestinationService {
             repository,
             credentials,
             write: Mutex::new(()),
+            encoders: Mutex::new(None),
         }
     }
 

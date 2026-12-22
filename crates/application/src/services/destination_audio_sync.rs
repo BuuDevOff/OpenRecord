@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use openrecord_domain::ids::DestinationId;
+use openrecord_domain::stream::profile::DestinationProfile;
 use openrecord_domain::stream::Destination;
 
 use crate::errors::ApplicationError;
@@ -60,6 +61,18 @@ impl DestinationRepository for RoutingAwareDestinations {
             .remove_destination_mix(id)
             .map(|_| ())
             .map_err(|error| ApplicationError::Adapter(error.to_string()))
+    }
+
+    fn profile(&self, id: DestinationId) -> Result<Option<DestinationProfile>, ApplicationError> {
+        self.inner.profile(id)
+    }
+
+    fn set_profile(
+        &self,
+        id: DestinationId,
+        profile: Option<DestinationProfile>,
+    ) -> Result<(), ApplicationError> {
+        self.inner.set_profile(id, profile)
     }
 }
 
@@ -126,5 +139,25 @@ mod tests {
         assert_eq!(sync.reconcile().unwrap(), 1);
         assert_eq!(rig.service.document().routes.destination_mixes.len(), 0);
         assert_eq!(sync.reconcile().unwrap(), 0);
+    }
+
+    #[test]
+    fn profiles_pass_through_and_go_with_their_destination() {
+        use openrecord_domain::stream::profile::StreamCodec;
+
+        let rig = rig();
+        let destinations = Arc::new(InMemoryDestinationRepository::with(vec![destination(1)]));
+        let sync = RoutingAwareDestinations::new(destinations.clone(), rig.service.clone());
+        let id = DestinationId::from_raw(1);
+        let profile = DestinationProfile {
+            codec: Some(StreamCodec::Av1),
+            ..DestinationProfile::default()
+        };
+        sync.set_profile(id, Some(profile)).unwrap();
+        assert_eq!(destinations.profile(id).unwrap(), Some(profile));
+        assert_eq!(sync.profile(id).unwrap(), Some(profile));
+        sync.remove(id).unwrap();
+        sync.upsert(destination(1)).unwrap();
+        assert_eq!(sync.profile(id).unwrap(), None);
     }
 }

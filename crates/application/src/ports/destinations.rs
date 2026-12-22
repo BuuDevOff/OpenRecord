@@ -9,6 +9,7 @@
 use std::fmt;
 
 use openrecord_domain::ids::DestinationId;
+use openrecord_domain::stream::profile::DestinationProfile;
 use openrecord_domain::stream::Destination;
 
 use crate::errors::ApplicationError;
@@ -25,6 +26,30 @@ pub trait DestinationRepository: Send + Sync {
     /// Remove the destination `id`; removing an unknown one is not an
     /// error.
     fn remove(&self, id: DestinationId) -> Result<(), ApplicationError>;
+
+    /// The stream profile saved with destination `id` (ADR-0178), or
+    /// `None` when none is saved: every choice is then automatic. A
+    /// store that keeps no profile answers `None`.
+    fn profile(&self, id: DestinationId) -> Result<Option<DestinationProfile>, ApplicationError> {
+        let _ = id;
+        Ok(None)
+    }
+
+    /// Save `profile` with destination `id`, or forget it with `None`.
+    /// [`Self::upsert`] keeps the profile of a destination it replaces,
+    /// and [`Self::remove`] forgets it, so an identifier used again never
+    /// inherits one. A store that keeps no profile refuses, changing
+    /// nothing; so does an unknown `id`.
+    fn set_profile(
+        &self,
+        id: DestinationId,
+        profile: Option<DestinationProfile>,
+    ) -> Result<(), ApplicationError> {
+        let _ = (id, profile);
+        Err(ApplicationError::Adapter(
+            "this destination store keeps no stream profile".into(),
+        ))
+    }
 }
 
 /// What a stored secret is for.
