@@ -2,30 +2,45 @@
 //! linked channel, the filter the user picked, the title that follows from
 //! it, and the channels an outgoing message goes to.
 //!
-//! [`ChatService`] holds the state behind one lock. Provider adapters (not
-//! written yet) call [`ChatService::receive`] from their own threads; the
-//! UI reads a [`ChatView`] and changes the filter and the outgoing
-//! selection. Every method is quick and never waits on I/O, so the UI
-//! thread may call it.
+//! [`ChatService`] holds the state behind one lock. It joins channels'
+//! chats through [`ChatProvider`]s ([`ChatService::join`]) and merges
+//! what every provider delivers into one history: messages, and the
+//! providers' deletions (ADR-0214). The UI reads a [`ChatView`] (its
+//! [`ChatView::lines`] are sanitized for drawing), changes the filter and
+//! the outgoing selection, and sends with [`ChatService::send`], which
+//! keeps each channel under its provider's rate limit. Apart from
+//! [`ChatService::join`] and [`ChatService::leave`], which wait for an
+//! adapter's thread to stop, every method is quick and never waits on
+//! I/O, so the UI thread may call it.
 //!
 //! # Untrusted content
 //!
 //! Messages are kept as data ([`openrecord_domain::chat`]). The service
-//! never logs a message, an author or an outgoing text, and its errors
-//! never repeat one.
+//! never logs a message, an author, a channel name or an outgoing text,
+//! and its errors never repeat one.
 
-use std::collections::BTreeSet;
+mod channels;
+mod lines;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::num::NonZeroUsize;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use openrecord_domain::chat::{
     ChatEntry, ChatFilter, ChatHistory, ChatMessage, ChatMessageId, ChatTarget, ChatTitle,
-    OutgoingError, OutgoingMessage, OutgoingSelector, SelectError,
+    LinkFilter, OutgoingError, OutgoingMessage, OutgoingSelector, RateLimiter, SelectError,
 };
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::Destination;
+
+use crate::ports::chat::{ChatError, ChatEvent, ChatProvider, ChatStatus};
+pub use channels::ChannelState;
+use channels::{ChannelKey, ChannelSink, Joined};
+pub use lines::{ChatLine, DISPLAY_AUTHOR_CHARS, DISPLAY_MESSAGE_CHARS};
 
 /// Messages a history holds when the caller has no preference.
 pub const DEFAULT_CAPACITY: NonZeroUsize = match NonZeroUsize::new(1000) {
@@ -42,9 +57,29 @@ pub struct ChatView {
     pub entries: Vec<ChatEntry>,
     /// Messages dropped from the history to make room, since it started.
     pub dropped: u64,
-    /// Changes whenever the history, the filter or the outgoing selection
-    /// changes: a view with the same revision shows the same thing.
+    /// The joined chats and their state, by platform and channel.
+    pub channels: Vec<ChannelState>,
+    /// Changes whenever the history, the filter, the outgoing selection
+    /// or a channel's state changes: a view with the same revision shows
+    /// the same thing.
     pub revision: u64,
+}
+
+impl ChatView {
+    /// The entries ready to draw, oldest first.
+    #[must_use]
+    pub fn lines(&self) -> Vec<ChatLine> {
+        self.entries.iter().map(ChatLine::from_entry).collect()
+    }
+}
+
+/// What happened to an outgoing message at one target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendOutcome {
+    /// The channel.
+    pub target: ChatTarget,
+    /// Whether the provider took the message.
+    pub result: Result<(), ChatError>,
 }
 
 /// An outgoing target and whether it is selected.
@@ -60,6 +95,7 @@ struct State {
     history: ChatHistory,
     filter: ChatFilter,
     outgoing: OutgoingSelector,
+    statuses: BTreeMap<ChannelKey, ChatStatus>,
     revision: u64,
 }
 
@@ -69,9 +105,12 @@ impl State {
     }
 }
 
-/// The Chat Global state: history, filter and outgoing selection.
+/// The Chat Global state: history, filter, outgoing selection and the
+/// joined chats.
 pub struct ChatService {
     state: Mutex<State>,
+    joined: Mutex<BTreeMap<ChannelKey, Joined>>,
+    origin: Instant,
 }
 
 impl fmt::Debug for ChatService {
@@ -80,6 +119,7 @@ impl fmt::Debug for ChatService {
         f.debug_struct("ChatService")
             .field("messages", &state.history.len())
             .field("capacity", &state.history.capacity())
+            .field("channels", &state.statuses.len())
             .field("revision", &state.revision)
             .finish_non_exhaustive()
     }
@@ -101,13 +141,116 @@ impl ChatService {
                 history: ChatHistory::new(capacity),
                 filter: ChatFilter::default(),
                 outgoing: OutgoingSelector::default(),
+                statuses: BTreeMap::new(),
                 revision: 0,
             }),
+            joined: Mutex::new(BTreeMap::new()),
+            origin: Instant::now(),
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_joined(&self) -> MutexGuard<'_, BTreeMap<ChannelKey, Joined>> {
+        self.joined.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Join `channel`'s chat through `provider`; its events then reach the
+    /// history. Joining a channel already joined does nothing. Fails only
+    /// when the provider refuses the channel name.
+    pub fn join(
+        self: &Arc<Self>,
+        provider: &dyn ChatProvider,
+        channel: &str,
+    ) -> Result<(), ChatError> {
+        let key = ChannelKey::new(provider.platform(), channel);
+        if self.lock_joined().contains_key(&key) {
+            return Ok(());
+        }
+        let active = Arc::new(AtomicBool::new(true));
+        let sink = Arc::new(ChannelSink {
+            service: Arc::downgrade(self),
+            key: key.clone(),
+            active: Arc::clone(&active),
+        });
+        let capabilities = provider.capabilities();
+        let connection = provider.join(channel, sink)?;
+        let joined = Joined {
+            connection,
+            capabilities,
+            limiter: RateLimiter::new(capabilities.rate_limit),
+            active,
+        };
+        let mut map = self.lock_joined();
+        if map.contains_key(&key) {
+            // Joined meanwhile by another caller: keep theirs.
+            drop(map);
+            joined.close();
+            return Ok(());
+        }
+        map.insert(key.clone(), joined);
+        drop(map);
+        let mut state = self.lock();
+        // The adapter may already have reported a later state.
+        state.statuses.entry(key).or_insert(ChatStatus::Connecting);
+        state.changed();
+        Ok(())
+    }
+
+    /// Leave `channel`'s chat on `platform`, waiting for its adapter to
+    /// stop. The messages already received stay.
+    pub fn leave(&self, platform: &PlatformId, channel: &str) {
+        let key = ChannelKey::new(platform.clone(), channel);
+        let joined = self.lock_joined().remove(&key);
+        if let Some(joined) = joined {
+            joined.close();
+        }
+        let mut state = self.lock();
+        if state.statuses.remove(&key).is_some() {
+            state.changed();
+        }
+    }
+
+    /// Leave every chat.
+    pub fn leave_all(&self) {
+        let all = std::mem::take(&mut *self.lock_joined());
+        for joined in all.into_values() {
+            joined.close();
+        }
+        let mut state = self.lock();
+        state.statuses.clear();
+        state.changed();
+    }
+
+    /// The joined chats and their state, by platform and channel.
+    #[must_use]
+    pub fn channels(&self) -> Vec<ChannelState> {
+        channel_states(&self.lock())
+    }
+
+    /// Apply what a joined channel's provider delivered.
+    fn apply(&self, key: &ChannelKey, event: ChatEvent) {
+        let mut state = self.lock();
+        let platform = &key.platform;
+        let changed = match event {
+            ChatEvent::Message(message) => {
+                // An adapter delivers only its own platform's messages.
+                if message.platform() != platform {
+                    return;
+                }
+                state.history.push(message);
+                true
+            }
+            ChatEvent::MessageDeleted(id) => state.history.delete_message(platform, &id) > 0,
+            ChatEvent::UserCleared(id) => state.history.delete_by_author(platform, &id) > 0,
+            ChatEvent::ChatCleared => state.history.delete_platform(platform) > 0,
+            ChatEvent::Status(status) => state.statuses.insert(key.clone(), status) != Some(status),
+        };
+        if changed {
+            state.changed();
+        }
     }
 
     /// Add a message received from a provider, dropping the oldest one if
@@ -141,6 +284,21 @@ impl ChatService {
         state.changed();
     }
 
+    /// Show only messages written by `user`; an empty name shows them
+    /// all.
+    pub fn set_user_filter(&self, user: &str) {
+        let mut state = self.lock();
+        state.filter.set_user(user);
+        state.changed();
+    }
+
+    /// Show every message, only those with a link, or only those without.
+    pub fn set_link_filter(&self, links: LinkFilter) {
+        let mut state = self.lock();
+        state.filter.set_links(links);
+        state.changed();
+    }
+
     /// The current filter.
     #[must_use]
     pub fn filter(&self) -> ChatFilter {
@@ -166,6 +324,7 @@ impl ChatService {
                 .cloned()
                 .collect(),
             dropped: state.history.dropped(),
+            channels: channel_states(&state),
             revision: state.revision,
         }
     }
@@ -252,248 +411,89 @@ impl ChatService {
     pub fn compose(&self, text: &str) -> Result<OutgoingMessage, OutgoingError> {
         self.lock().outgoing.compose(text)
     }
+
+    /// Send `text` to every selected target now, see
+    /// [`ChatService::send_at`].
+    pub fn send(&self, text: &str) -> Result<Vec<SendOutcome>, OutgoingError> {
+        self.send_at(text, Instant::now())
+    }
+
+    /// Send `text` to every selected target, as of `now`. Fails as a whole
+    /// when the text or the selection is not valid
+    /// ([`ChatService::compose`]); otherwise reports each target in order.
+    /// A target is skipped with an error when its chat is not joined, its
+    /// provider does not let Open Record write, the text is longer than
+    /// the provider accepts, or sending now would pass the provider's rate
+    /// limit; only messages the provider took count towards that limit.
+    /// The message is not added to the history: providers that echo it
+    /// deliver it like any other.
+    pub fn send_at(&self, text: &str, now: Instant) -> Result<Vec<SendOutcome>, OutgoingError> {
+        let message = self.compose(text)?;
+        let at = now.saturating_duration_since(self.origin);
+        let chars = message.text().chars().count();
+        let mut joined = self.lock_joined();
+        let outcomes = message
+            .targets()
+            .iter()
+            .map(|target| {
+                let key = ChannelKey::new(target.platform.clone(), &target.channel);
+                let result = match joined.get_mut(&key) {
+                    None => Err(ChatError::NotJoined),
+                    Some(chat) => send_to(chat, message.text(), chars, at),
+                };
+                SendOutcome {
+                    target: target.clone(),
+                    result,
+                }
+            })
+            .collect();
+        Ok(outcomes)
+    }
+}
+
+impl Drop for ChatService {
+    fn drop(&mut self) {
+        let all = std::mem::take(&mut *self.lock_joined());
+        for joined in all.into_values() {
+            joined.close();
+        }
+    }
+}
+
+fn send_to(
+    chat: &mut Joined,
+    text: &str,
+    chars: usize,
+    at: std::time::Duration,
+) -> Result<(), ChatError> {
+    if !chat.capabilities.write {
+        return Err(ChatError::ReadOnly);
+    }
+    if chars > chat.capabilities.max_outgoing_chars {
+        return Err(ChatError::TooLong {
+            max: chat.capabilities.max_outgoing_chars,
+        });
+    }
+    chat.limiter
+        .check(at)
+        .map_err(|retry_after| ChatError::RateLimited { retry_after })?;
+    chat.connection.send(text)?;
+    // Checked just above with the same time, so this records.
+    let _ = chat.limiter.try_acquire(at);
+    Ok(())
+}
+
+fn channel_states(state: &State) -> Vec<ChannelState> {
+    state
+        .statuses
+        .iter()
+        .map(|(key, status)| ChannelState {
+            platform: key.platform.clone(),
+            channel: key.channel.clone(),
+            status: *status,
+        })
+        .collect()
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-    use std::thread;
-
-    use openrecord_domain::chat::{ChatAuthor, Segment, UnixMillis, GLOBAL_TITLE};
-    use openrecord_domain::stream::Protocol;
-
-    use super::*;
-
-    fn capacity(value: usize) -> NonZeroUsize {
-        NonZeroUsize::new(value).expect("non-zero")
-    }
-
-    fn message(platform: &str, body: &str) -> ChatMessage {
-        ChatMessage::new(
-            PlatformId::new(platform),
-            UnixMillis::from_millis(1_700_000_000_000),
-            ChatAuthor::new("viewer"),
-            [Segment::Text(body.to_owned())],
-        )
-    }
-
-    fn destination(id: u64, platform: &str) -> Destination {
-        Destination {
-            id: DestinationId::from_raw(id),
-            platform: PlatformId::new(platform),
-            channel: format!("channel-{id}"),
-            protocol: Protocol::Rtmps,
-            ingest_url: None,
-            enabled: true,
-        }
-    }
-
-    fn bodies(view: &ChatView) -> Vec<String> {
-        view.entries
-            .iter()
-            .map(|e| e.message().plain_text())
-            .collect()
-    }
-
-    #[test]
-    fn messages_from_several_providers_share_one_history() {
-        let chat = ChatService::new(capacity(10));
-        chat.receive(message("twitch", "a"));
-        chat.receive(message("youtube", "b"));
-        chat.receive(message("kick", "c"));
-        let view = chat.view(usize::MAX);
-        assert_eq!(bodies(&view), ["a", "b", "c"]);
-        let platforms: Vec<&str> = view
-            .entries
-            .iter()
-            .map(|e| e.message().platform().as_str())
-            .collect();
-        assert_eq!(platforms, ["twitch", "youtube", "kick"]);
-        assert_eq!(view.title, ChatTitle::Global);
-    }
-
-    #[test]
-    fn the_history_is_bounded() {
-        let chat = ChatService::new(capacity(2));
-        for body in ["a", "b", "c"] {
-            chat.receive(message("twitch", body));
-        }
-        let view = chat.view(usize::MAX);
-        assert_eq!(bodies(&view), ["b", "c"]);
-        assert_eq!(view.dropped, 1);
-    }
-
-    #[test]
-    fn the_view_keeps_the_newest_matches() {
-        let chat = ChatService::default();
-        for body in ["a", "b", "c"] {
-            chat.receive(message("twitch", body));
-        }
-        assert_eq!(bodies(&chat.view(2)), ["b", "c"]);
-    }
-
-    #[test]
-    fn the_title_follows_the_platform_filter() {
-        let chat = ChatService::default();
-        chat.receive(message("twitch", "a"));
-        chat.receive(message("youtube", "b"));
-
-        chat.set_platform_filter([PlatformId::new("youtube")]);
-        let view = chat.view(usize::MAX);
-        assert_eq!(view.title.label(), "YouTube Chat");
-        assert_eq!(bodies(&view), ["b"]);
-
-        chat.set_platform_filter([PlatformId::new("youtube"), PlatformId::new("twitch")]);
-        assert_eq!(chat.title().label(), GLOBAL_TITLE);
-
-        chat.set_platform_filter([]);
-        assert_eq!(chat.title(), ChatTitle::Global);
-        assert_eq!(bodies(&chat.view(usize::MAX)), ["a", "b"]);
-    }
-
-    #[test]
-    fn the_text_filter_applies_to_the_view() {
-        let chat = ChatService::default();
-        chat.receive(message("twitch", "GG well played"));
-        chat.receive(message("youtube", "hello"));
-        chat.set_text_filter("gg");
-        assert_eq!(bodies(&chat.view(usize::MAX)), ["GG well played"]);
-        assert_eq!(chat.filter().query(), "gg");
-        chat.set_text_filter("");
-        assert_eq!(chat.view(usize::MAX).entries.len(), 2);
-    }
-
-    #[test]
-    fn the_revision_changes_with_every_change() {
-        let chat = ChatService::default();
-        let start = chat.revision();
-        chat.receive(message("twitch", "a"));
-        let after_receive = chat.revision();
-        assert_ne!(after_receive, start);
-        assert_eq!(chat.view(1).revision, after_receive);
-        chat.set_text_filter("x");
-        assert_ne!(chat.revision(), after_receive);
-    }
-
-    #[test]
-    fn outgoing_targets_come_from_the_destinations() {
-        let chat = ChatService::default();
-        chat.sync_destinations(
-            &[
-                destination(1, "twitch"),
-                destination(2, "youtube"),
-                destination(3, "custom"),
-            ],
-            |platform| platform.as_str() != "custom",
-        );
-        let targets = chat.targets();
-        assert_eq!(targets.len(), 3);
-        assert!(targets.iter().all(|choice| !choice.selected));
-        assert!(!targets[2].target.can_send);
-        assert_eq!(chat.compose("hi"), Err(OutgoingError::NoTarget));
-
-        chat.select_all_targets();
-        let message = chat.compose("hi").expect("two targets");
-        let ids: Vec<u64> = message
-            .targets()
-            .iter()
-            .map(|t| t.destination.get())
-            .collect();
-        assert_eq!(ids, [1, 2]);
-        assert_eq!(
-            chat.selected_platforms(),
-            [PlatformId::new("twitch"), PlatformId::new("youtube")].into()
-        );
-    }
-
-    #[test]
-    fn a_removed_destination_leaves_the_outgoing_selection() {
-        let chat = ChatService::default();
-        chat.sync_destinations(
-            &[destination(1, "twitch"), destination(2, "youtube")],
-            |_| true,
-        );
-        chat.select_target(DestinationId::from_raw(1))
-            .expect("listed");
-        chat.select_target(DestinationId::from_raw(2))
-            .expect("listed");
-        chat.sync_destinations(&[destination(2, "youtube")], |_| true);
-        let ids: Vec<u64> = chat
-            .compose("hi")
-            .expect("one target")
-            .targets()
-            .iter()
-            .map(|t| t.destination.get())
-            .collect();
-        assert_eq!(ids, [2]);
-        chat.deselect_target(DestinationId::from_raw(2));
-        assert_eq!(chat.compose("hi"), Err(OutgoingError::NoTarget));
-    }
-
-    #[test]
-    fn a_reused_destination_identifier_is_not_selected() {
-        let chat = ChatService::default();
-        chat.sync_destinations(&[destination(1, "twitch")], |_| true);
-        chat.select_target(DestinationId::from_raw(1))
-            .expect("listed");
-        // Removed, then another Twitch channel added under the same id.
-        let mut other = destination(1, "twitch");
-        other.channel = "another-channel".to_owned();
-        chat.sync_destinations(&[other], |_| true);
-        assert!(chat.targets().iter().all(|choice| !choice.selected));
-        assert_eq!(chat.compose("hi"), Err(OutgoingError::NoTarget));
-    }
-
-    #[test]
-    fn selecting_an_unknown_or_read_only_target_fails() {
-        let chat = ChatService::default();
-        chat.sync_destinations(&[destination(1, "twitch")], |_| false);
-        assert_eq!(
-            chat.select_target(DestinationId::from_raw(1)),
-            Err(SelectError::CannotSend)
-        );
-        assert_eq!(
-            chat.select_target(DestinationId::from_raw(7)),
-            Err(SelectError::UnknownTarget)
-        );
-    }
-
-    #[test]
-    fn clear_history_empties_the_view() {
-        let chat = ChatService::default();
-        chat.receive(message("twitch", "a"));
-        chat.clear_history();
-        assert_eq!(chat.view(usize::MAX).entries.len(), 0);
-    }
-
-    #[test]
-    fn adapters_on_several_threads_feed_one_history() {
-        let chat = Arc::new(ChatService::new(capacity(1000)));
-        let handles: Vec<_> = ["twitch", "youtube", "kick"]
-            .into_iter()
-            .map(|platform| {
-                let chat = Arc::clone(&chat);
-                thread::spawn(move || {
-                    for index in 0..100 {
-                        chat.receive(message(platform, &index.to_string()));
-                    }
-                })
-            })
-            .collect();
-        for handle in handles {
-            handle.join().expect("adapter thread");
-        }
-        let view = chat.view(usize::MAX);
-        assert_eq!(view.entries.len(), 300);
-        let ids: Vec<u64> = view.entries.iter().map(|e| e.id().get()).collect();
-        assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
-    }
-
-    #[test]
-    fn debug_output_shows_no_content() {
-        let chat = ChatService::default();
-        chat.receive(message("twitch", "private words"));
-        let debug = format!("{chat:?}");
-        assert!(!debug.contains("private"), "{debug}");
-    }
-}
+mod tests;

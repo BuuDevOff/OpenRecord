@@ -1,0 +1,236 @@
+//! Chat providers (TASK.md section 10, ADR-0214).
+//!
+//! A [`ChatProvider`] joins one channel's chat on one platform and hands
+//! what happens there to a [`ChatSink`] as [`ChatEvent`]s: messages, the
+//! provider's deletions, and the state of the connection. The returned
+//! [`ChatConnection`] sends messages, when the provider and the sign-in
+//! allow it, and leaves the chat when dropped.
+//!
+//! # Threads
+//!
+//! [`ChatProvider::join`] returns at once: the adapter connects, reads and
+//! reconnects on its own thread and reports progress with
+//! [`ChatEvent::Status`]. [`ChatSink::deliver`] is called from that thread
+//! and must not block. Dropping the connection stops the thread and waits
+//! for it, so an adapter must notice a stop within a fraction of a second.
+//! A connection may be dropped from its own adapter thread (when a sink
+//! call releases the last reference to its owner); it must then stop
+//! without waiting for itself.
+//!
+//! # Untrusted content
+//!
+//! Everything a provider sends is data written by strangers. Adapters
+//! never log a message, an author, a channel name or a provider
+//! identifier, and their errors never repeat one.
+
+use std::fmt;
+use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::time::Duration;
+
+use openrecord_domain::chat::{ChatMessage, ProviderId, RateLimit};
+use openrecord_domain::platform::PlatformId;
+use thiserror::Error;
+
+/// What a provider's chat allows Open Record to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ChatCapabilities {
+    /// Whether messages can be read.
+    pub read: bool,
+    /// Whether messages can be sent with the current sign-in.
+    pub write: bool,
+    /// Most characters the provider accepts in one message.
+    pub max_outgoing_chars: usize,
+    /// How often messages may be sent to one channel.
+    pub rate_limit: RateLimit,
+}
+
+impl ChatCapabilities {
+    /// Read only, with a limit that never matters since nothing is sent.
+    #[must_use]
+    pub const fn read_only() -> Self {
+        Self {
+            read: true,
+            write: false,
+            max_outgoing_chars: 0,
+            rate_limit: RateLimit::new(NonZeroU32::MIN, Duration::from_secs(1)),
+        }
+    }
+}
+
+/// Why chat could not be joined, or a message not sent. The messages never
+/// repeat a channel name or a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
+pub enum ChatError {
+    /// The channel name is not one the provider could have.
+    #[error("This channel name is not valid for this platform.")]
+    InvalidChannel,
+    /// No chat of this channel is joined.
+    #[error("This channel's chat is not connected.")]
+    NotJoined,
+    /// The provider lets Open Record read this chat but not write to it.
+    #[error("This chat can be read but not written to.")]
+    ReadOnly,
+    /// Writing needs a sign-in that is not there.
+    #[error("Sign in to this platform to write in its chat.")]
+    NotSignedIn,
+    /// The message is longer than the provider accepts.
+    #[error("The message is longer than {max} characters.")]
+    TooLong {
+        /// The provider's cap, in characters.
+        max: usize,
+    },
+    /// Sending now would pass the provider's rate limit.
+    #[error("Too many messages: wait {} s.", retry_after.as_secs().max(1))]
+    RateLimited {
+        /// How long to wait before the next message.
+        retry_after: Duration,
+    },
+    /// The server could not be reached or the connection broke.
+    #[error("The chat server could not be reached.")]
+    Network,
+    /// The secure connection failed.
+    #[error("The secure connection to the chat server failed.")]
+    Tls,
+    /// The server's certificate was not trusted.
+    #[error("The chat server's certificate is not trusted.")]
+    Certificate,
+    /// The server refused the sign-in or the channel.
+    #[error("The chat server refused the connection.")]
+    Refused,
+    /// The server sent something the adapter does not understand.
+    #[error("The chat server answered in an unexpected way.")]
+    Protocol,
+    /// The connection is closed.
+    #[error("The chat connection is closed.")]
+    Closed,
+}
+
+/// The state of one chat connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChatStatus {
+    /// Connecting or joining for the first time.
+    Connecting,
+    /// Joined: messages arrive.
+    Joined,
+    /// The connection was lost or the server asked to reconnect; the
+    /// adapter is trying again.
+    Reconnecting {
+        /// Attempts made since the last time the chat was joined.
+        attempt: u32,
+        /// Why the connection was lost.
+        cause: ChatError,
+    },
+    /// The adapter gave up and will not try again.
+    Failed(ChatError),
+}
+
+/// What happened in a chat.
+#[derive(Clone, PartialEq, Eq)]
+pub enum ChatEvent {
+    /// A message was written.
+    Message(ChatMessage),
+    /// A moderator deleted the message with this provider identifier.
+    MessageDeleted(ProviderId),
+    /// Every message of the user with this provider identifier was
+    /// removed (a timeout or a ban).
+    UserCleared(ProviderId),
+    /// The whole chat was cleared.
+    ChatCleared,
+    /// The connection changed state.
+    Status(ChatStatus),
+}
+
+impl fmt::Debug for ChatEvent {
+    // Message content is kept out by `ChatMessage`'s own `Debug`;
+    // identifiers by `ProviderId`'s.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Message(message) => f.debug_tuple("Message").field(message).finish(),
+            Self::MessageDeleted(id) => f.debug_tuple("MessageDeleted").field(id).finish(),
+            Self::UserCleared(id) => f.debug_tuple("UserCleared").field(id).finish(),
+            Self::ChatCleared => f.write_str("ChatCleared"),
+            Self::Status(status) => f.debug_tuple("Status").field(status).finish(),
+        }
+    }
+}
+
+/// Receives what happens in one joined chat.
+pub trait ChatSink: Send + Sync {
+    /// Take `event`. Called from the adapter's thread; never blocks.
+    fn deliver(&self, event: ChatEvent);
+}
+
+/// A joined chat. Dropping it leaves the chat and stops the adapter's
+/// thread.
+pub trait ChatConnection: Send {
+    /// Send `text` to the chat. The caller has checked it against
+    /// [`ChatCapabilities`]; the adapter checks again and refuses what the
+    /// provider would refuse.
+    fn send(&mut self, text: &str) -> Result<(), ChatError>;
+}
+
+/// One platform's chat.
+pub trait ChatProvider: Send + Sync {
+    /// The platform.
+    fn platform(&self) -> PlatformId;
+
+    /// What the provider allows with the current sign-in.
+    fn capabilities(&self) -> ChatCapabilities;
+
+    /// Start joining `channel`'s chat, delivering its events to `sink`.
+    /// Returns at once; fails only when `channel` cannot be a channel of
+    /// this provider.
+    fn join(
+        &self,
+        channel: &str,
+        sink: Arc<dyn ChatSink>,
+    ) -> Result<Box<dyn ChatConnection>, ChatError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_domain::chat::{ChatAuthor, Segment, UnixMillis};
+
+    use super::*;
+
+    #[test]
+    fn errors_never_repeat_content() {
+        let shown = ChatError::RateLimited {
+            retry_after: Duration::from_millis(200),
+        }
+        .to_string();
+        assert_eq!(shown, "Too many messages: wait 1 s.");
+        assert_eq!(
+            ChatError::TooLong { max: 500 }.to_string(),
+            "The message is longer than 500 characters."
+        );
+    }
+
+    #[test]
+    fn debug_of_an_event_shows_no_content() {
+        let message = ChatMessage::new(
+            PlatformId::new("twitch"),
+            UnixMillis::from_millis(0),
+            ChatAuthor::new("secret-name"),
+            [Segment::Text("secret-text".to_owned())],
+        );
+        let events = [
+            ChatEvent::Message(message),
+            ChatEvent::MessageDeleted(ProviderId::new("secret-id").expect("valid")),
+            ChatEvent::UserCleared(ProviderId::new("secret-user").expect("valid")),
+        ];
+        for event in events {
+            let debug = format!("{event:?}");
+            assert!(!debug.contains("secret"), "{debug}");
+        }
+    }
+
+    #[test]
+    fn read_only_capabilities_write_nothing() {
+        let capabilities = ChatCapabilities::read_only();
+        assert!(capabilities.read);
+        assert!(!capabilities.write);
+        assert_eq!(capabilities.max_outgoing_chars, 0);
+    }
+}
