@@ -19,9 +19,9 @@ The per-crate data is also in [`dependencies.csv`](dependencies.csv).
   changes**; `--check` says whether the files are stale.
 - **What a release carries.** Every package holds the licence texts of
   its own commit's dependencies as `THIRD-PARTY-NOTICES.html` (ADR-0035),
-  with a bill of materials beside it (ADR-0325). Neither holds rav1e's
-  AOMedia patent licence nor a source pointer for `option-ext` yet
-  ([Owner decisions](#owner-decisions)).
+  with a bill of materials beside it (ADR-0325). The notices also hold
+  rav1e's AOMedia patent licence and say where the source of `option-ext`
+  is (`tools/release/about.hbs`, `NOTICE`).
 - **Upstreams that are not dependencies** (OBS Studio, FFmpeg, openh264,
   sentry-rust, CPAL): their licence texts and pinned reviewed versions
   are in
@@ -699,21 +699,18 @@ counted for neither.
 
 ## Owner decisions
 
-Each is one question. Nothing blocks a build today; the first two should
-be settled before a public release.
+Each is one question. Nothing blocks a build today; the first should be
+settled before a public release.
 
-1. **MPL-2.0:** is it accepted for `option-ext`, unmodified, with a
-   pointer to its crates.io source in the shipped notices? (Refusing it
+1. **MPL-2.0:** is it accepted for `option-ext`, unmodified, with the
+   pointer to its source that the shipped notices hold? (Refusing it
    means replacing `dirs` and removing `MPL-2.0` from `deny.toml`, which
    GPUI's own use of `dirs` prevents today.)
-2. **AOMedia Patent License 1.0:** may its text be added to the shipped
-   notices, as its §1.2.1 asks of a binary that holds rav1e?
-   ([Codec analysis](codec-patents-and-redistribution.md#av1).)
-3. **CC0-1.0:** is it accepted, given that it grants no patent rights?
+2. **CC0-1.0:** is it accepted, given that it grants no patent rights?
    (It is needed for `tiny-keccak`, build-only on Linux.)
-4. **A ban list of GPL codec wrappers** in `deny.toml`: is one wanted, on
+3. **A ban list of GPL codec wrappers** in `deny.toml`: is one wanted, on
    top of the allow-list that already refuses GPL-only crates?
-5. **`NOTICE` and `LICENSE` §3.9:** should `NOTICE` list every bundled
+4. **`NOTICE` and `LICENSE` §3.9:** should `NOTICE` list every bundled
    component, or point to the generated `THIRD-PARTY-NOTICES.html` that
    each release holds (`tools/release/about.toml`)?
 

@@ -42,7 +42,7 @@ the project licence. Crate licences are in
   for audio and video encoders is the developer's responsibility.
 - **AV1 through rav1e** comes with the AOMedia Patent License 1.0, which
   asks a binary distributor to reproduce the licence in the
-  documentation or legal notices. Open Record does not do that yet.
+  documentation or legal notices, as every package now does.
   Sisvel also runs an AV1 pool; its page names consumer products, not
   software.
 - **AAC** comes from the encoder that Windows provides, in recordings and
@@ -182,11 +182,8 @@ these formats is produced.
   contains rav1e, an Encoder, on every target. Our reading of §1.2.1 is
   that a binary release must reproduce the AOMedia licence in its
   documentation or legal notices; counsel to confirm (see "Not legal
-  advice" above). `NOTICE` names the licence but does not reproduce it,
-  and the notices of a release (`THIRD-PARTY-NOTICES.html`, cargo-about)
-  are configured for the crates' licences only
-  (`tools/release/about.toml`), which says nothing of rav1e's `PATENTS`
-  file.
+  advice" above). `THIRD-PARTY-NOTICES.html`, in every package,
+  reproduces it (`tools/release/about.hbs`).
 - **Sisvel AV1 pool** ("Video Coding Platform: AV1"): royalty-bearing
   licences for "any consumer product" using the AV1 specification, per
   device: EUR 0.32 for display devices (0.24 when compliant) and EUR 0.11
@@ -340,17 +337,15 @@ answered, the application keeps doing what it does today.
    stays unselectable until then.
 3. **AAC:** does calling the encoder Windows provides need a Via LA
    licence? The application does so in recordings and streams today.
-4. **AV1:** may the AOMedia Patent License 1.0 be reproduced in the
-   shipped notices, as we read its §1.2.1 to ask?
-5. **openh264:** is it to be offered, and how? (The options are in the
+4. **openh264:** is it to be offered, and how? (The options are in the
    [upstream audit](../research/upstream-audit.md#open-for-the-owner);
    nothing uses it today.)
-6. **Users:** should the application or its documentation say that H.264
+5. **Users:** should the application or its documentation say that H.264
    and AAC content may carry patent obligations of its own, next to
    `LICENSE` §3.5?
-7. **Windows N editions:** must Open Record run there without the Media
+6. **Windows N editions:** must Open Record run there without the Media
    Feature Pack, or may it require the pack?
-8. **GPL components:** is the rule that no GPL code enters Open Record
+7. **GPL components:** is the rule that no GPL code enters Open Record
    confirmed? Allowing any would need a licence without §3.3 and §3.6,
    which `LICENSE` §4.3 leaves to the owner.
 
