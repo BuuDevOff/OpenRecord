@@ -10,6 +10,7 @@
 //! them true when the features land.
 
 use gpui::{div, prelude::*, AnyElement, App, Context, FontWeight};
+use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::ports::startup_recovery::RecoveryStatus;
 
 use super::page::{column, fact_list, note, page_header};
@@ -29,6 +30,12 @@ pub(super) struct Wiring {
     pub preferences: Persistence,
     /// Where the scene collection is kept.
     pub scenes: ScenePersistence,
+    /// Where the audio routing is kept: saved only when the composition
+    /// root opened its file, which it does beside a saved destination
+    /// list.
+    pub audio_routing: Persistence,
+    /// Record can run: a recorder is wired.
+    pub records: bool,
     /// When this build looks for a newer version.
     pub updates: UpdateChecks,
     /// It installs updates from the app, where it can.
@@ -57,6 +64,8 @@ impl Wiring {
                 destinations: Persistence::Memory,
                 preferences: Persistence::Memory,
                 scenes: ScenePersistence::Memory,
+                audio_routing: Persistence::Memory,
+                records: false,
                 updates: UpdateChecks::Never,
                 installs_updates: false,
                 recovery: false,
@@ -73,6 +82,15 @@ impl Wiring {
             destinations: services.persistence,
             preferences: services.preferences_persistence,
             scenes: services.scenes.persistence,
+            audio_routing: if services.audio.routing.is_some() {
+                services.persistence
+            } else {
+                Persistence::Memory
+            },
+            records: !matches!(
+                services.recorder.status(),
+                RecorderStatus::Unavailable { .. }
+            ),
             updates,
             installs_updates: checks && services.updates.installer.is_some(),
             recovery: !matches!(
@@ -151,11 +169,24 @@ pub(super) fn storage_facts(wiring: Wiring) -> Vec<&'static str> {
         ScenePersistence::Saved => "Scenes are saved in scenes.json in your settings folder.",
         ScenePersistence::Memory => "Scenes are lost when Open Record closes.",
     });
+    if wiring.preferences == Persistence::Saved {
+        // The layout's file is opened beside the preferences, and only
+        // then; it can still fail to open on its own.
+        facts.push(
+            "The layout of the Production tab is saved in workspace.json in your settings \
+             folder, unless that file could not be opened.",
+        );
+    }
+    if wiring.audio_routing == Persistence::Saved {
+        facts.push("The audio routing is saved in audio-routing.json in your settings folder.");
+    }
+    if wiring.records {
+        facts.push(
+            "Recordings go to the folder shown on the Recording page; a recovery journal is \
+             written beside each one so that a recording cut short can be repaired.",
+        );
+    }
     facts.extend([
-        "The layout of the Production tab (workspace.json) and the audio routing \
-         (audio-routing.json) are saved in your settings folder when it can be written.",
-        "Recordings go to the folder shown on the Recording page; a recovery journal is \
-         written beside each one so that a recording cut short can be repaired.",
         "Stream keys stay hidden until you press Show and are never copied.",
         "Logs go to standard output only: Open Record writes no log file.",
     ]);
@@ -256,7 +287,6 @@ impl SettingsView {
             .map(|services| format!("Open Record {}", services.updates.version));
         let mut page = column()
             .child(page_header(category.label(), category.summary(), palette))
-            .child(self.language_section(palette, cx))
             .child(startup);
         if let Some(version) = version {
             page = page.child(

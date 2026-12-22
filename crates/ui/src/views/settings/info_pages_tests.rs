@@ -22,15 +22,19 @@ fn wirings() -> Vec<Wiring> {
                     (UpdateChecks::AtStartup, false),
                     (UpdateChecks::AtStartup, true),
                 ] {
-                    for recovery in [false, true] {
-                        all.push(Wiring {
-                            destinations,
-                            preferences,
-                            scenes,
-                            updates,
-                            installs_updates,
-                            recovery,
-                        });
+                    for (recovery, records) in [(false, false), (true, true), (true, false)] {
+                        for audio_routing in [Persistence::Memory, Persistence::Saved] {
+                            all.push(Wiring {
+                                destinations,
+                                preferences,
+                                scenes,
+                                audio_routing,
+                                records,
+                                updates,
+                                installs_updates,
+                                recovery,
+                            });
+                        }
                     }
                 }
             }
@@ -128,6 +132,15 @@ fn the_privacy_page_says_where_each_store_keeps_its_data() {
             storage.contains("Scenes are lost"),
             wiring.scenes == ScenePersistence::Memory
         );
+        assert_eq!(
+            storage.contains("workspace.json"),
+            wiring.preferences == Persistence::Saved
+        );
+        assert_eq!(
+            storage.contains("audio-routing.json"),
+            wiring.audio_routing == Persistence::Saved
+        );
+        assert_eq!(storage.contains("recovery journal"), wiring.records);
     }
 }
 
@@ -169,6 +182,8 @@ fn the_in_memory_services_are_described_as_such() {
             destinations: Persistence::Memory,
             preferences: Persistence::Memory,
             scenes: ScenePersistence::Memory,
+            audio_routing: Persistence::Memory,
+            records: false,
             updates: UpdateChecks::Never,
             installs_updates: false,
             recovery: false,
