@@ -10,14 +10,17 @@
 //! - A capability registry that enumerates whichever backends compiled
 //!   on the current target.
 //!
-//! Only the [`NullBackendRegistry`] fixture is implemented today. Its
+//! Implemented today: the software AV1 encoder ([`Rav1eBackend`],
+//! ADR-0009), Media Foundation's H.264 and HEVC encoder MFTs on Windows
+//! ([`media_foundation`], ADR-0237; only its Windows modules use
+//! `unsafe`), and the [`NullBackendRegistry`] fixture. The fixture's
 //! encoders run no codec: each fed frame yields one synthetic packet
 //! whose payload is the frame's timestamp, with keyframes at the
 //! configured GOP interval. That is enough for integration tests and the
-//! composition root to exercise the whole port before a real backend
-//! lands. See `docs/adr/0005-encoder-abstraction.md`.
+//! composition root to exercise the whole port. See
+//! `docs/adr/0005-encoder-abstraction.md`.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,8 +37,12 @@ use openrecord_application::ApplicationError;
 use openrecord_media_core::{AudioFrame, PixelFormat, Timestamp, VideoFrame};
 use tracing::info;
 
+pub mod media_foundation;
 mod software_av1;
 
+#[cfg(windows)]
+pub use media_foundation::MediaFoundationBackend;
+pub use media_foundation::{MF_HARDWARE_BACKEND_ID, MF_SOFTWARE_BACKEND_ID};
 pub use software_av1::{Rav1eBackend, Rav1eVideoEncoder, RAV1E_BACKEND_ID};
 
 /// Payload of a synthetic packet: the frame timestamp's ticks, little

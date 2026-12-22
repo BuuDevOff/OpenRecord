@@ -20,6 +20,18 @@ tracing.workspace = true
 # time and `binaries` pulls the command-line tool.
 rav1e = { version = "0.8.1", default-features = false, features = ["threading"] }
 
+[target.'cfg(windows)'.dependencies]
+# Official Microsoft bindings (MIT OR Apache-2.0), already in the
+# workspace: the Media Foundation H.264 and HEVC encoder MFTs and their
+# ICodecAPI settings (ADR-0062, ADR-0237).
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+] }
+
 [dev-dependencies]
 # Block-on executor for async fixture tests, see crates/encoding/src/lib.rs.
 futures.workspace = true

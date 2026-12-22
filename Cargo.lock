@@ -4109,6 +4109,7 @@ dependencies = [
  "openrecord-media-core",
  "rav1e",
  "tracing",
+ "windows 0.101.0",
 ]
 
 [[package]]
