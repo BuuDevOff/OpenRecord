@@ -93,6 +93,23 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryKeep, "Keep"),
     (Key::LibraryRecordings, "Recordings"),
     (Key::LibraryStems, "Export stems"),
+    (Key::LibraryCopyName, "Copy name"),
+    (
+        Key::LibraryCopyNameName,
+        "Copy the recordings folder's name",
+    ),
+    (
+        Key::LibraryCopyNameHint,
+        "Puts the recordings folder's name on the clipboard.",
+    ),
+    (
+        Key::LibraryConvertedBody,
+        "The MP4 copy is next to the recording, which stays as it was.",
+    ),
+    (
+        Key::LibraryNotConvertedBody,
+        "The recording stays as it was.",
+    ),
     (
         Key::LibraryStemsHint,
         "Writes each audio track to a WAV file named after the track, in a folder next to the \

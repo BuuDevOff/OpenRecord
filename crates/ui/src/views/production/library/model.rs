@@ -1,7 +1,6 @@
 //! What the recordings library shows and allows, worked out from what the
 //! ports answered. Pure, so every case is unit-tested.
 
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -12,36 +11,147 @@ use openrecord_application::ports::remux::stems::{StemError, StemsExported};
 use openrecord_application::services::recording_library::{Library, LibraryEntry, LibraryState};
 use openrecord_application::services::remux::stems::StemFailure;
 
+use crate::locale::{fill, text, Key, Language};
+
 /// Why the list is empty while the library has no lister.
-pub const UNAVAILABLE: &str = "The recordings library is not available in this build.";
+pub const UNAVAILABLE: Key = Key::LibraryUnavailable;
 /// Before the first answer.
-pub const READING: &str = "Reading the recordings folder…";
+pub const READING: Key = Key::LibraryReading;
 /// Nothing names a recordings folder.
-pub const NO_FOLDER: &str = "No recordings folder is set. Choose one in Settings, Recording.";
+pub const NO_FOLDER: Key = Key::LibraryNoFolder;
 /// Why Open folder waits: no folder was listed yet.
-pub const NO_FOLDER_YET: &str = "No recordings folder was listed yet.";
+pub const NO_FOLDER_YET: Key = Key::LibraryNoFolderYet;
 /// The folder holds no recording.
-pub const EMPTY: &str = "No recordings in this folder yet. Press Record and the file appears here.";
+pub const EMPTY: Key = Key::LibraryEmpty;
 /// Why Convert to MP4 is disabled without a remuxer.
-pub const CONVERT_UNAVAILABLE: &str = "Converting recordings is not available in this build.";
+pub const CONVERT_UNAVAILABLE: Key = Key::LibraryConvertUnavailable;
 /// Why Delete is disabled without a way to delete files.
-pub const DELETE_UNAVAILABLE: &str = "Deleting recordings is not available in this build.";
+pub const DELETE_UNAVAILABLE: Key = Key::LibraryDeleteUnavailable;
 /// Why Delete is disabled on the file being recorded.
-pub const DELETE_RECORDING: &str = "This file is being recorded.";
+pub const DELETE_RECORDING: Key = Key::LibraryDeleteRecording;
 /// Why Export stems is disabled without an exporter.
-pub const STEMS_UNAVAILABLE: &str = "Exporting stems is not available in this build.";
+pub const STEMS_UNAVAILABLE: Key = Key::LibraryStemsUnavailable;
 /// Why a row's Convert, Export stems or Delete waits for another step.
-pub const BUSY: &str = "Another file is being converted, exported or deleted.";
+pub const BUSY: Key = Key::LibraryBusy;
 /// What Convert to MP4 does.
-pub const CONVERT_HINT: &str =
-    "Copies the recording into a classic MP4 next to it; the recording stays.";
+pub const CONVERT_HINT: Key = Key::LibraryConvertHint;
 /// What Export stems does.
-pub const STEMS_HINT: &str = "Writes each audio track to a WAV file named after the track, in a \
-                              folder next to the recording; the recording stays.";
+pub const STEMS_HINT: Key = Key::LibraryStemsHint;
 /// The question's answer that removes the file.
-pub const DELETE_LABEL: &str = "Delete";
+pub const DELETE_LABEL: Key = Key::LibraryDelete;
 /// The question's answer that keeps it.
-pub const KEEP_LABEL: &str = "Keep";
+pub const KEEP_LABEL: Key = Key::LibraryKeep;
+
+/// Why there is no list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    /// A sentence of the catalog.
+    Said(Key),
+    /// A sentence a port wrote, shown as it came.
+    Port(SharedString),
+}
+
+/// How the last conversion or deletion ended, said in the language of
+/// the moment it is drawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// The recording was converted to the file `name`.
+    Converted {
+        /// The new file's name.
+        name: String,
+    },
+    /// The conversion was cancelled.
+    Cancelled,
+    /// The recording `name` was not converted.
+    NotConverted {
+        /// The recording's name.
+        name: String,
+        /// Why, in the port's words.
+        failure: String,
+    },
+    /// The file `name` was deleted.
+    Deleted {
+        /// The file's name.
+        name: String,
+    },
+    /// The file `name` was not deleted.
+    NotDeleted {
+        /// The file's name.
+        name: String,
+        /// Why, in the port's words.
+        reason: String,
+    },
+    /// `count` stems were written to the folder `folder`; each track of
+    /// `skipped` was left out, with why in the port's words.
+    StemsExported {
+        /// How many files were written.
+        count: usize,
+        /// The folder's name.
+        folder: String,
+        /// The tracks left out and why.
+        skipped: Vec<(String, String)>,
+    },
+    /// The stem export was cancelled.
+    StemsCancelled,
+    /// The stems of the recording `name` were not exported.
+    StemsNotExported {
+        /// The recording's name.
+        name: String,
+        /// Why, in the port's words.
+        failure: String,
+    },
+}
+
+impl Outcome {
+    /// The outcome as a sentence in `language`.
+    pub fn say(&self, language: Language) -> String {
+        match self {
+            Self::Converted { name } => fill(Key::LibraryConverted, language, &[("name", name)]),
+            Self::Cancelled => text(Key::LibraryCancelled, language).to_owned(),
+            Self::NotConverted { name, failure } => fill(
+                Key::LibraryNotConverted,
+                language,
+                &[("name", name), ("reason", failure)],
+            ),
+            Self::Deleted { name } => fill(Key::LibraryDeleted, language, &[("name", name)]),
+            Self::NotDeleted { name, reason } => fill(
+                Key::LibraryNotDeleted,
+                language,
+                &[("name", name), ("reason", reason)],
+            ),
+            Self::StemsExported {
+                count,
+                folder,
+                skipped,
+            } => {
+                let mut said = fill(
+                    if *count == 1 {
+                        Key::LibraryStemsExportedOne
+                    } else {
+                        Key::LibraryStemsExportedMany
+                    },
+                    language,
+                    &[("count", &count.to_string()), ("folder", folder)],
+                );
+                for (track, reason) in skipped {
+                    said.push(' ');
+                    said.push_str(&fill(
+                        Key::LibraryStemSkipped,
+                        language,
+                        &[("track", track), ("reason", reason)],
+                    ));
+                }
+                said
+            }
+            Self::StemsCancelled => text(Key::LibraryStemsCancelled, language).to_owned(),
+            Self::StemsNotExported { name, failure } => fill(
+                Key::LibraryStemsNotExported,
+                language,
+                &[("name", name), ("reason", failure)],
+            ),
+        }
+    }
+}
 
 /// What the list stands on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,8 +162,8 @@ pub enum Listing {
     Reading,
     /// Read: the rows are the folder's.
     Read,
-    /// No list: the sentence says why.
-    Problem(SharedString),
+    /// No list: the problem says why.
+    Problem(Problem),
 }
 
 /// One recording as the list shows it. Its texts are made once, when the
@@ -67,7 +177,7 @@ pub struct Row {
     /// When, how long, how large, which container.
     pub details: SharedString,
     /// Where it stands, when that is not simply finished.
-    pub state: Option<&'static str>,
+    pub state: Option<Key>,
     /// Whether Convert to MP4 is offered: a finished fragmented MP4.
     pub convertible: bool,
     /// Whether Export stems is offered: a finished MP4, QuickTime or
@@ -93,13 +203,13 @@ pub enum Busy {
 pub enum Allowed {
     /// It can be pressed.
     Yes,
-    /// It is disabled for this reason.
-    No(&'static str),
+    /// It is disabled for the reason of this key.
+    No(Key),
 }
 
 impl Allowed {
     /// Why it is disabled, if it is.
-    pub fn reason(self) -> Option<&'static str> {
+    pub fn reason(self) -> Option<Key> {
         match self {
             Self::Yes => None,
             Self::No(reason) => Some(reason),
@@ -133,12 +243,19 @@ pub struct LibraryModel {
     pub busy: Option<Busy>,
     /// The file the delete question is about.
     pub question: Option<PathBuf>,
-    /// What the last step said.
-    pub message: Option<SharedString>,
+    /// How the last step ended.
+    pub message: Option<Outcome>,
     /// How far the stem export that runs is, in whole percent.
     pub progress: Option<u8>,
     /// Counts the reads, so an answer to an older one is dropped.
     reads: u64,
+    /// The recordings as the last read listed them, to say the rows again
+    /// in another language.
+    entries: Vec<LibraryEntry>,
+    /// When the last read answered, which the rows' ages count from.
+    read_at: SystemTime,
+    /// The language the rows are said in.
+    language: Language,
 }
 
 impl Default for LibraryModel {
@@ -153,6 +270,9 @@ impl Default for LibraryModel {
             message: None,
             progress: None,
             reads: 0,
+            entries: Vec::new(),
+            read_at: SystemTime::UNIX_EPOCH,
+            language: Language::English,
         }
     }
 }
@@ -192,22 +312,20 @@ impl LibraryModel {
         self.abilities = abilities;
         match answer {
             ReadAnswer::Listed(library) => {
-                self.rows = library
-                    .entries
-                    .iter()
-                    .map(|entry| row(entry, now))
-                    .collect();
+                self.entries = library.entries;
+                self.read_at = now;
+                self.say_rows();
                 self.folder = Some(library.folder);
                 self.listing = Listing::Read;
             }
             ReadAnswer::NoFolder => {
-                self.rows.clear();
+                self.clear_rows();
                 self.folder = None;
-                self.listing = Listing::Problem(NO_FOLDER.into());
+                self.listing = Listing::Problem(Problem::Said(NO_FOLDER));
             }
             ReadAnswer::Problem(reason) => {
-                self.rows.clear();
-                self.listing = Listing::Problem(reason.into());
+                self.clear_rows();
+                self.listing = Listing::Problem(Problem::Port(reason.into()));
             }
         }
         // A question about a file no longer listed goes.
@@ -221,19 +339,52 @@ impl LibraryModel {
 
     /// No lister: the list says so.
     pub fn unavailable(&mut self) {
-        self.listing = Listing::Problem(UNAVAILABLE.into());
-        self.rows.clear();
+        self.listing = Listing::Problem(Problem::Said(UNAVAILABLE));
+        self.clear_rows();
     }
 
-    /// What the list says in place of rows, if anything.
-    pub fn placeholder(&self) -> Option<SharedString> {
+    /// Say the rows in `language` from now on: they are made again when
+    /// it is not the one they are said in. The view calls it as it draws.
+    pub fn speak(&mut self, language: Language) {
+        if self.language != language {
+            self.language = language;
+            self.say_rows();
+        }
+    }
+
+    /// Make the rows from the entries, in the language of the model.
+    fn say_rows(&mut self) {
+        self.rows = self
+            .entries
+            .iter()
+            .map(|entry| row(entry, self.read_at, self.language))
+            .collect();
+    }
+
+    /// Forget the rows and the entries they were made from.
+    fn clear_rows(&mut self) {
+        self.rows.clear();
+        self.entries.clear();
+    }
+
+    /// What the list says in place of rows, if anything, in `language`.
+    pub fn placeholder(&self, language: Language) -> Option<SharedString> {
+        let said = |key| Some(SharedString::new_static(text(key, language)));
         match &self.listing {
-            Listing::NotRead => Some(READING.into()),
-            Listing::Reading if self.rows.is_empty() => Some(READING.into()),
-            Listing::Problem(reason) => Some(reason.clone()),
-            Listing::Read if self.rows.is_empty() => Some(EMPTY.into()),
+            Listing::NotRead => said(READING),
+            Listing::Reading if self.rows.is_empty() => said(READING),
+            Listing::Problem(Problem::Said(key)) => said(*key),
+            Listing::Problem(Problem::Port(reason)) => Some(reason.clone()),
+            Listing::Read if self.rows.is_empty() => said(EMPTY),
             Listing::Reading | Listing::Read => None,
         }
+    }
+
+    /// How the last step ended, as a sentence in `language`.
+    pub fn message(&self, language: Language) -> Option<SharedString> {
+        self.message
+            .as_ref()
+            .map(|outcome| outcome.say(language).into())
     }
 
     /// Whether Refresh can be pressed.
@@ -361,11 +512,11 @@ impl LibraryModel {
         matches!(&self.busy, Some(Busy::ExportingStems(busy)) if busy == path)
     }
 
-    /// The conversion, export or deletion ended; `message` says how.
-    pub fn finish(&mut self, message: String) {
+    /// The conversion, export or deletion ended; `outcome` says how.
+    pub fn finish(&mut self, outcome: Outcome) {
         self.busy = None;
         self.progress = None;
-        self.message = Some(message.into());
+        self.message = Some(outcome);
     }
 
     /// Whether `path` is being converted.
@@ -374,11 +525,12 @@ impl LibraryModel {
     }
 }
 
-/// The row of `entry`, read at `now`.
-pub fn row(entry: &LibraryEntry, now: SystemTime) -> Row {
-    let mut details = vec![entry
-        .modified
-        .map_or_else(|| "Date unknown".to_owned(), |at| age(at, now))];
+/// The row of `entry`, read at `now`, said in `language`.
+pub fn row(entry: &LibraryEntry, now: SystemTime, language: Language) -> Row {
+    let mut details = vec![entry.modified.map_or_else(
+        || text(Key::LibraryDateUnknown, language).to_owned(),
+        |at| age(at, now, language),
+    )];
     if let Some(duration) = entry.duration {
         details.push(plain_duration(duration));
     }
@@ -386,7 +538,7 @@ pub fn row(entry: &LibraryEntry, now: SystemTime) -> Row {
         details.push(plain_bytes(bytes));
     }
     if let Some(container) = entry.container {
-        details.push(container_label(container).to_owned());
+        details.push(container_label(container, language).to_owned());
     }
     Row {
         path: entry.path.clone(),
@@ -405,11 +557,13 @@ pub fn row(entry: &LibraryEntry, now: SystemTime) -> Row {
     }
 }
 
-/// The container as the list names it.
-pub fn container_label(container: Container) -> &'static str {
+/// The container as the list names it, in `language`. The names of the
+/// formats are the same in every language; only the fragmented MP4 is
+/// described.
+pub fn container_label(container: Container, language: Language) -> &'static str {
     match container {
         Container::Mp4 => "MP4",
-        Container::FMp4 => "Fragmented MP4",
+        Container::FMp4 => text(Key::LibraryFragmentedMp4, language),
         Container::Mkv => "Matroska",
         Container::WebM => "WebM",
         Container::Mov => "QuickTime",
@@ -417,28 +571,29 @@ pub fn container_label(container: Container) -> &'static str {
 }
 
 /// Where a file stands, when that is not simply finished.
-fn state_label(state: LibraryState) -> Option<&'static str> {
+fn state_label(state: LibraryState) -> Option<Key> {
     match state {
         LibraryState::Complete => None,
-        LibraryState::Interrupted => Some("Interrupted: the recovery report can repair it"),
-        LibraryState::Unreadable(_) => Some("Cannot be read"),
-        LibraryState::Recording => Some("Being recorded"),
-        LibraryState::NewerVersion => Some("Written by a newer version"),
-        LibraryState::RepairedCopy => Some("Repaired copy"),
+        LibraryState::Interrupted => Some(Key::LibraryInterrupted),
+        LibraryState::Unreadable(_) => Some(Key::LibraryUnreadable),
+        LibraryState::Recording => Some(Key::LibraryBeingRecorded),
+        LibraryState::NewerVersion => Some(Key::LibraryNewerVersion),
+        LibraryState::RepairedCopy => Some(Key::LibraryRepairedCopy),
     }
 }
 
-/// How long ago `at` was, from `now`: minutes and hours on the day, then
-/// days for a week, then the date. The date is the UTC calendar date: the
-/// interface has no time zone of its own yet.
-pub fn age(at: SystemTime, now: SystemTime) -> String {
+/// How long ago `at` was, from `now`, in `language`: minutes and hours on
+/// the day, then days for a week, then the date. The date is the UTC
+/// calendar date: the interface has no time zone of its own yet.
+pub fn age(at: SystemTime, now: SystemTime, language: Language) -> String {
     let elapsed = now.duration_since(at).unwrap_or(Duration::ZERO).as_secs();
+    let count = |key, count: u64| fill(key, language, &[("count", &count.to_string())]);
     match elapsed {
-        0..60 => "Just now".to_owned(),
-        60..3_600 => format!("{} min ago", elapsed / 60),
-        3_600..86_400 => format!("{} h ago", elapsed / 3_600),
-        86_400..172_800 => "Yesterday".to_owned(),
-        172_800..604_800 => format!("{} days ago", elapsed / 86_400),
+        0..60 => text(Key::LibraryJustNow, language).to_owned(),
+        60..3_600 => count(Key::LibraryMinutesAgo, elapsed / 60),
+        3_600..86_400 => count(Key::LibraryHoursAgo, elapsed / 3_600),
+        86_400..172_800 => text(Key::LibraryYesterday, language).to_owned(),
+        172_800..604_800 => count(Key::LibraryDaysAgo, elapsed / 86_400),
         _ => date(at),
     }
 }
@@ -476,27 +631,25 @@ pub fn name_of(path: &Path) -> String {
     display_name(path)
 }
 
-/// What the library says when the stem export of `source` ended with
-/// `result`: the files and their folder, each track left out and why, or
-/// why nothing was written.
-pub fn stems_message(source: &Path, result: &Result<StemsExported, StemFailure>) -> String {
+/// How the stem export of `source` ended with `result`: the files and
+/// their folder, each track left out and why, or why nothing was written.
+/// It is said in the language of the moment it is drawn.
+pub fn stems_message(source: &Path, result: &Result<StemsExported, StemFailure>) -> Outcome {
     match result {
-        Ok(done) => {
-            let count = done.files.len();
-            let files = if count == 1 { "stem" } else { "stems" };
-            let mut message = format!("Exported {count} {files} to {}.", name_of(&done.folder));
-            for (track, reason) in &done.skipped {
-                let _ = write!(message, " Skipped {track}: {reason}");
-            }
-            message
-        }
-        Err(StemFailure::Stems(StemError::Cancelled)) => {
-            "The export was cancelled; nothing was left behind.".to_owned()
-        }
-        Err(failure) => format!(
-            "Could not export the stems of {}: {failure}",
-            name_of(source)
-        ),
+        Ok(done) => Outcome::StemsExported {
+            count: done.files.len(),
+            folder: name_of(&done.folder),
+            skipped: done
+                .skipped
+                .iter()
+                .map(|(track, reason)| (track.clone(), reason.to_string()))
+                .collect(),
+        },
+        Err(StemFailure::Stems(StemError::Cancelled)) => Outcome::StemsCancelled,
+        Err(failure) => Outcome::StemsNotExported {
+            name: name_of(source),
+            failure: failure.to_string(),
+        },
     }
 }
 
@@ -550,6 +703,7 @@ mod tests {
         let row = row(
             &entry("Clip.mp4", LibraryState::Complete, Container::FMp4),
             now(),
+            Language::English,
         );
         assert_eq!(row.name.as_ref(), "Clip.mp4");
         assert_eq!(
@@ -572,21 +726,30 @@ mod tests {
         copy.duration = None;
         copy.modified = None;
         copy.container = None;
-        let row = row(&copy, now());
+        let row = row(&copy, now(), Language::English);
         assert_eq!(row.details.as_ref(), "Date unknown");
-        assert_eq!(row.state, Some("Repaired copy"));
+        assert_eq!(row.state, Some(Key::LibraryRepairedCopy));
         assert!(!row.convertible);
     }
 
     #[test]
     fn ages_read_plainly_then_turn_into_dates() {
-        let ago = |seconds| age(now() - Duration::from_secs(seconds), now());
+        let ago = |seconds| {
+            age(
+                now() - Duration::from_secs(seconds),
+                now(),
+                Language::English,
+            )
+        };
         assert_eq!(ago(5), "Just now");
         assert_eq!(ago(180), "3 min ago");
         assert_eq!(ago(3 * 3_600), "3 h ago");
         assert_eq!(ago(30 * 3_600), "Yesterday");
         assert_eq!(ago(3 * 86_400), "3 days ago");
-        assert_eq!(age(now() + Duration::from_secs(60), now()), "Just now");
+        assert_eq!(
+            age(now() + Duration::from_secs(60), now(), Language::English),
+            "Just now"
+        );
         assert_eq!(date(SystemTime::UNIX_EPOCH), "1970-01-01");
         assert_eq!(
             date(SystemTime::UNIX_EPOCH + Duration::from_hours(264_384)),
@@ -595,7 +758,8 @@ mod tests {
         assert_eq!(
             age(
                 SystemTime::UNIX_EPOCH + Duration::from_hours(490_656),
-                now()
+                now(),
+                Language::English
             ),
             "2025-12-22"
         );
@@ -611,7 +775,7 @@ mod tests {
             (LibraryState::Recording, Container::FMp4, false),
         ] {
             assert_eq!(
-                row(&entry("Clip", state, container), now()).convertible,
+                row(&entry("Clip", state, container), now(), Language::English).convertible,
                 offered,
                 "{state:?} {container:?}"
             );
@@ -665,9 +829,14 @@ mod tests {
         let row = model.rows[0].clone();
         assert_eq!(model.delete(&row), Allowed::No(BUSY));
         assert_eq!(model.convert(), Allowed::No(BUSY));
-        model.finish("Deleted Clip.mp4.".to_owned());
+        model.finish(Outcome::Deleted {
+            name: "Clip.mp4".to_owned(),
+        });
         assert_eq!(model.busy, None);
-        assert_eq!(model.message.as_deref(), Some("Deleted Clip.mp4."));
+        assert_eq!(
+            model.message(Language::English).as_deref(),
+            Some("Deleted Clip.mp4.")
+        );
     }
 
     #[test]
@@ -686,17 +855,17 @@ mod tests {
         assert_eq!(model.rows.len(), 1);
         assert!(model.apply_read(new, ReadAnswer::Listed(library(Vec::new())), ALL, now()));
         assert_eq!(model.question, None);
-        assert_eq!(model.placeholder().as_deref(), Some(EMPTY));
+        assert_eq!(model.placeholder(Language::English), Some(said(EMPTY)));
     }
 
     #[test]
     fn the_placeholder_says_why_the_list_is_empty() {
         let mut model = LibraryModel::default();
-        assert_eq!(model.placeholder().as_deref(), Some(READING));
+        assert_eq!(model.placeholder(Language::English), Some(said(READING)));
         assert!(!model.can_refresh());
         let read = model.begin_read();
         model.apply_read(read, ReadAnswer::NoFolder, ALL, now());
-        assert_eq!(model.placeholder().as_deref(), Some(NO_FOLDER));
+        assert_eq!(model.placeholder(Language::English), Some(said(NO_FOLDER)));
         assert!(model.can_refresh());
         let read = model.begin_read();
         model.apply_read(
@@ -706,11 +875,74 @@ mod tests {
             now(),
         );
         assert_eq!(
-            model.placeholder().as_deref(),
-            Some("The recordings could not be listed: denied.")
+            model.placeholder(Language::French).as_deref(),
+            Some("The recordings could not be listed: denied."),
+            "a port's sentence is shown as it came"
         );
         model.unavailable();
-        assert_eq!(model.placeholder().as_deref(), Some(UNAVAILABLE));
+        assert_eq!(
+            model.placeholder(Language::English),
+            Some(said(UNAVAILABLE))
+        );
+    }
+
+    fn said(key: Key) -> SharedString {
+        text(key, Language::English).into()
+    }
+
+    #[test]
+    fn the_rows_and_the_messages_speak_french_and_follow_a_change() {
+        let mut model = LibraryModel::default();
+        read(
+            &mut model,
+            vec![entry(
+                "Clip.mp4",
+                LibraryState::Interrupted,
+                Container::FMp4,
+            )],
+            ALL,
+        );
+        assert_eq!(
+            model.rows[0].details.as_ref(),
+            "2 h ago · 2 min 05 s · 412 MB · Fragmented MP4"
+        );
+        model.speak(Language::French);
+        assert_eq!(
+            model.rows[0].details.as_ref(),
+            "Il y a 2\u{a0}h · 2 min 05 s · 412 MB · MP4 fragmenté"
+        );
+        assert_eq!(model.rows[0].state, Some(Key::LibraryInterrupted));
+        // A later read keeps the language.
+        read(
+            &mut model,
+            vec![entry("Clip.mp4", LibraryState::Complete, Container::Mkv)],
+            ALL,
+        );
+        assert!(model.rows[0].details.starts_with("Il y a 2\u{a0}h"));
+        let ago = |seconds| {
+            age(
+                now() - Duration::from_secs(seconds),
+                now(),
+                Language::French,
+            )
+        };
+        assert_eq!(ago(5), "À l’instant");
+        assert_eq!(ago(180), "Il y a 3\u{a0}min");
+        assert_eq!(ago(30 * 3_600), "Hier");
+        assert_eq!(ago(3 * 86_400), "Il y a 3\u{a0}jours");
+        model.finish(Outcome::NotDeleted {
+            name: "Clip.mp4".to_owned(),
+            reason: "access denied".to_owned(),
+        });
+        assert_eq!(
+            model.message(Language::French).as_deref(),
+            Some("Impossible de supprimer Clip.mp4\u{a0}: access denied")
+        );
+        model.unavailable();
+        assert_eq!(
+            model.placeholder(Language::French).as_deref(),
+            Some("La bibliothèque des enregistrements n’est pas disponible dans cette version.")
+        );
     }
 
     #[test]
@@ -728,7 +960,7 @@ mod tests {
             let mut recording = entry("Clip", state, container);
             recording.audio_tracks = audio;
             assert_eq!(
-                row(&recording, now()).exportable,
+                row(&recording, now(), Language::English).exportable,
                 offered,
                 "{state:?} {container:?} {audio}"
             );
@@ -765,7 +997,7 @@ mod tests {
         assert!(model.stem_progress(42));
         assert!(!model.stem_progress(42), "the same figure draws nothing");
         assert_eq!(model.progress, Some(42));
-        model.finish("Exported 2 stems to Clip stems.".to_owned());
+        model.finish(Outcome::StemsCancelled);
         assert_eq!((model.busy.clone(), model.progress), (None, None));
         assert!(!model.stem_progress(50), "no export runs");
     }
@@ -789,20 +1021,22 @@ mod tests {
             )],
         };
         assert_eq!(
-            stems_message(&source, &Ok(done.clone())),
+            stems_message(&source, &Ok(done.clone())).say(Language::English),
             "Exported 2 stems to Show stems. Skipped Old: Open Record cannot decode FLAC tracks yet."
         );
+        let french = stems_message(&source, &Ok(done.clone())).say(Language::French);
         let one = StemsExported {
             files: vec![folder.join("Mic.wav")],
             skipped: Vec::new(),
             ..done
         };
         assert_eq!(
-            stems_message(&source, &Ok(one)),
+            stems_message(&source, &Ok(one)).say(Language::English),
             "Exported 1 stem to Show stems."
         );
         assert_eq!(
-            stems_message(&source, &Err(StemFailure::Stems(StemError::Cancelled))),
+            stems_message(&source, &Err(StemFailure::Stems(StemError::Cancelled)))
+                .say(Language::English),
             "The export was cancelled; nothing was left behind."
         );
         let full = stems_message(
@@ -811,11 +1045,17 @@ mod tests {
                 available: 1,
                 needed: 2,
             }),
-        );
+        )
+        .say(Language::English);
         assert_eq!(
             full,
             "Could not export the stems of Show.mkv: There is not enough free disk space to export the stems."
         );
         assert!(!full.contains("Videos"));
+        assert_eq!(
+            french,
+            "2\u{a0}pistes exportées dans Show stems. Old ignorée\u{a0}: Open Record cannot \
+             decode FLAC tracks yet."
+        );
     }
 }

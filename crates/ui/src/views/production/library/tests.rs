@@ -15,6 +15,7 @@ use super::model::{
     Allowed, Listing, CONVERT_UNAVAILABLE, DELETE_UNAVAILABLE, STEMS_UNAVAILABLE, UNAVAILABLE,
 };
 use super::LibraryView;
+use crate::locale::{text, Language};
 use crate::media::MediaServices;
 use crate::native::notifications::{NotificationTone, Notifications};
 use crate::views::production::actions::LIBRARY;
@@ -86,7 +87,10 @@ fn open_library(view: &Entity<ProductionView>, cx: &mut VisualTestContext) {
 
 fn message(library: &Entity<LibraryView>, cx: &mut VisualTestContext) -> Option<String> {
     library.read_with(cx, |library, _| {
-        library.model.message.as_ref().map(ToString::to_string)
+        library
+            .model
+            .message(Language::English)
+            .map(|message| message.to_string())
     })
 }
 
@@ -182,8 +186,13 @@ fn without_a_lister_the_library_says_why_and_opens_nothing() {
     let Opened { mut cx, view } = open(media, None);
     open_library(&view, &mut cx);
     let library = library(&view, &mut cx);
-    let placeholder = library.read_with(&cx, |library, _| library.model.placeholder());
-    assert_eq!(placeholder.as_deref(), Some(UNAVAILABLE));
+    let placeholder = library.read_with(&cx, |library, _| {
+        library.model.placeholder(Language::English)
+    });
+    assert_eq!(
+        placeholder.as_deref(),
+        Some(text(UNAVAILABLE, Language::English))
+    );
     assert!(cx.debug_bounds("library-placeholder").is_some());
     // Open folder has no folder to open.
     click(&mut cx, "library-open-folder");
@@ -256,15 +265,17 @@ fn a_cancelled_conversion_is_not_notified_and_a_failed_one_is_with_its_reason() 
     let cancelled = super::conversion_said(
         &file("Clip.mp4"),
         &Err(RemuxFailure::Remux(RemuxError::Cancelled)),
+        Language::English,
     );
     assert_eq!(cancelled.1, None);
     let failed = super::conversion_said(
         &file("Clip.mp4"),
         &Err(RemuxFailure::Remux(RemuxError::Full)),
+        Language::English,
     );
     let notification = failed.1.expect("a notification");
     assert_eq!(notification.tone, NotificationTone::Failure);
-    assert_eq!(notification.title.as_ref(), failed.0);
+    assert_eq!(notification.title.as_ref(), failed.0.say(Language::English));
     assert_eq!(
         notification.details.as_deref(),
         Some(RemuxError::Full.to_string().as_str())
@@ -557,9 +568,7 @@ fn the_progress_and_cancel_show_while_stems_are_exported() {
     // Once the export ends, the polling stops with it.
     library.update(&mut cx, |library, cx| {
         library.stem_percent = None;
-        library
-            .model
-            .finish("Exported 1 stem to Clip stems.".to_owned());
+        library.model.finish(super::model::Outcome::StemsCancelled);
         cx.notify();
     });
     percent.store(80, Ordering::Relaxed);

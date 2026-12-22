@@ -45,11 +45,12 @@ use openrecord_application::ports::remux::RemuxError;
 use openrecord_application::services::remux::RemuxFailure;
 
 use self::model::{
-    name_of, stems_message, Abilities, Allowed, LibraryModel, ReadAnswer, Row, CONVERT_HINT,
-    DELETE_LABEL, KEEP_LABEL, STEMS_HINT,
+    name_of, stems_message, Abilities, Allowed, LibraryModel, Outcome, ReadAnswer, Row,
+    CONVERT_HINT, DELETE_LABEL, KEEP_LABEL, STEMS_HINT,
 };
 use super::actions::CloseDrawer;
 use crate::components::{focus_ring, ghost_button, tooltip};
+use crate::locale::{fill, text, Key, Language};
 use crate::native::clipboard::copy_text;
 use crate::native::notifications::{self, Notification, NotificationTone};
 use crate::services::UiServices;
@@ -65,29 +66,32 @@ fn folder_name(folder: &Path) -> Option<String> {
 }
 
 /// What the library and the notification centre say of a conversion of
-/// `path` (ADR-0206): the status line's sentence, and a notification
-/// unless the user cancelled it.
+/// `path` (ADR-0206): how it ended, for the status line, and a
+/// notification in `language` unless the user cancelled it.
 fn conversion_said(
     path: &Path,
     result: &Result<openrecord_application::ports::remux::Remuxed, RemuxFailure>,
-) -> (String, Option<Notification>) {
+    language: Language,
+) -> (Outcome, Option<Notification>) {
     match result {
         Ok(remuxed) => {
-            let message = format!("Converted to {}.", name_of(&remuxed.output));
-            let notification = Notification::new(NotificationTone::Done, message.clone())
-                .with_body("The MP4 copy is next to the recording, which stays as it was.");
-            (message, Some(notification))
+            let outcome = Outcome::Converted {
+                name: name_of(&remuxed.output),
+            };
+            let notification = Notification::new(NotificationTone::Done, outcome.say(language))
+                .with_body(text(Key::LibraryConvertedBody, language));
+            (outcome, Some(notification))
         }
-        Err(RemuxFailure::Remux(RemuxError::Cancelled)) => (
-            "The conversion was cancelled; nothing was left behind.".to_owned(),
-            None,
-        ),
+        Err(RemuxFailure::Remux(RemuxError::Cancelled)) => (Outcome::Cancelled, None),
         Err(failure) => {
-            let message = format!("Could not convert {}: {failure}", name_of(path));
-            let notification = Notification::new(NotificationTone::Failure, message.clone())
-                .with_body("The recording stays as it was.")
+            let outcome = Outcome::NotConverted {
+                name: name_of(path),
+                failure: failure.to_string(),
+            };
+            let notification = Notification::new(NotificationTone::Failure, outcome.say(language))
+                .with_body(text(Key::LibraryNotConvertedBody, language))
                 .with_details(failure.to_string());
-            (message, Some(notification))
+            (outcome, Some(notification))
         }
     }
 }
@@ -287,12 +291,13 @@ impl LibraryView {
         let (canceller, token) = cancellation_pair();
         self.canceller = Some(canceller);
         cx.notify();
+        let language = crate::locale::language(cx);
         cx.spawn(async move |this, cx| {
             let message = cx
                 .background_executor()
                 .spawn(async move {
                     let result = remux.remux(&path, Container::Mp4, &token);
-                    conversion_said(&path, &result)
+                    conversion_said(&path, &result, language)
                 })
                 .await;
             let (message, notification) = message;
@@ -419,8 +424,8 @@ impl LibraryView {
                 .spawn(async move {
                     let name = name_of(&path);
                     match files.delete(&path) {
-                        Ok(()) => format!("Deleted {name}."),
-                        Err(reason) => format!("Could not delete {name}: {reason}"),
+                        Ok(()) => Outcome::Deleted { name },
+                        Err(reason) => Outcome::NotDeleted { name, reason },
                     }
                 })
                 .await;
@@ -465,7 +470,7 @@ fn reachable(
 /// accessible description.
 struct Action<'a> {
     id: ElementId,
-    label: &'static str,
+    label: Key,
     /// Its accessible name, when the label alone does not say which file.
     name: Option<SharedString>,
     allowed: Allowed,
@@ -473,7 +478,9 @@ struct Action<'a> {
     /// Its tooltip key, once per row.
     tip: ElementId,
     /// What it does, for assistive technologies, while it can be used.
-    description: Option<&'static str>,
+    description: Option<Key>,
+    /// The language it speaks.
+    language: Language,
 }
 
 impl LibraryView {
@@ -485,13 +492,16 @@ impl LibraryView {
         cx: &mut Context<'_, Self>,
         press: impl Fn(&mut Self, &mut Window, &mut Context<'_, Self>) + 'static,
     ) -> Stateful<Div> {
+        let language = action.language;
         let disabled = action.allowed != Allowed::Yes;
+        let label = text(action.label, language);
         let element = ghost_button(action.id, false, disabled, palette)
             .role(Role::Button)
-            .aria_label(action.name.unwrap_or_else(|| action.label.into()))
-            .child(action.label);
+            .aria_label(action.name.unwrap_or_else(|| label.into()))
+            .child(label);
         let element = reachable(element, action.focus, palette, window);
         if let Some(reason) = action.allowed.reason() {
+            let reason = text(reason, language);
             return tooltip(
                 element.aria_description(reason),
                 action.tip,
@@ -503,19 +513,25 @@ impl LibraryView {
             );
         }
         let element = match action.description {
-            Some(description) => element.aria_description(description),
+            Some(description) => element.aria_description(text(description, language)),
             None => element,
         };
         element.on_click(cx.listener(move |view, _, window, cx| press(view, window, cx)))
     }
 
     /// Refresh and Open folder.
-    fn toolbar(&self, palette: &Palette, window: &mut Window, cx: &mut Context<'_, Self>) -> Div {
+    fn toolbar(
+        &self,
+        language: Language,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
         let refresh = Self::action(
             Action {
                 id: "library-refresh".into(),
-                label: "Refresh",
-                name: Some("Refresh the recordings".into()),
+                label: Key::LibraryRefresh,
+                name: Some(text(Key::LibraryRefreshName, language).into()),
                 allowed: if self.model.can_refresh() {
                     Allowed::Yes
                 } else {
@@ -523,7 +539,8 @@ impl LibraryView {
                 },
                 focus: &self.stops.refresh,
                 tip: "library-refresh-tip".into(),
-                description: Some("Reads the recordings folder again."),
+                description: Some(Key::LibraryRefreshHint),
+                language,
             },
             palette,
             window,
@@ -534,8 +551,8 @@ impl LibraryView {
         let open = Self::action(
             Action {
                 id: "library-open-folder".into(),
-                label: "Open folder",
-                name: Some("Open the recordings folder".into()),
+                label: Key::LibraryOpenFolder,
+                name: Some(text(Key::LibraryOpenFolderName, language).into()),
                 allowed: if self.model.folder.is_some() {
                     Allowed::Yes
                 } else {
@@ -543,7 +560,8 @@ impl LibraryView {
                 },
                 focus: &self.stops.open_folder,
                 tip: "library-open-folder-tip".into(),
-                description: Some("Opens the recordings folder in the file manager."),
+                description: Some(Key::LibraryOpenFolderHint),
+                language,
             },
             palette,
             window,
@@ -555,8 +573,8 @@ impl LibraryView {
         let copy = Self::action(
             Action {
                 id: "library-copy-folder".into(),
-                label: "Copy name",
-                name: Some("Copy the recordings folder's name".into()),
+                label: Key::LibraryCopyName,
+                name: Some(text(Key::LibraryCopyNameName, language).into()),
                 allowed: if named {
                     Allowed::Yes
                 } else {
@@ -564,7 +582,8 @@ impl LibraryView {
                 },
                 focus: &self.stops.copy_folder,
                 tip: "library-copy-folder-tip".into(),
-                description: Some("Puts the recordings folder's name on the clipboard."),
+                description: Some(Key::LibraryCopyNameHint),
+                language,
             },
             palette,
             window,
@@ -588,6 +607,7 @@ impl LibraryView {
         &self,
         index: usize,
         row: &Row,
+        language: Language,
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -597,12 +617,13 @@ impl LibraryView {
         let show = Self::action(
             Action {
                 id: ElementId::NamedInteger("library-show".into(), index as u64),
-                label: "Show in folder",
+                label: Key::LibraryShowInFolder,
                 name: None,
                 allowed: Allowed::Yes,
                 focus: &stops.show,
                 tip: ElementId::NamedInteger("library-show-tip".into(), index as u64),
-                description: Some("Opens the file's folder with the file selected."),
+                description: Some(Key::LibraryShowInFolderHint),
+                language,
             },
             palette,
             window,
@@ -612,14 +633,14 @@ impl LibraryView {
         .debug_selector(|| format!("library-show-{index}"));
         let convert = row
             .convertible
-            .then(|| self.convert_button(index, row, palette, window, cx));
+            .then(|| self.convert_button(index, row, language, palette, window, cx));
         let stems = row
             .exportable
-            .then(|| self.stems_button(index, row, palette, window, cx));
+            .then(|| self.stems_button(index, row, language, palette, window, cx));
         let progress = self
             .model
             .is_exporting_stems(&row.path)
-            .then(|| self.stems_progress(index, palette));
+            .then(|| self.stems_progress(index, language, palette));
         let path = row.path.clone();
         let delete = Self::action(
             Action {
@@ -629,7 +650,8 @@ impl LibraryView {
                 allowed: self.model.delete(row),
                 focus: &stops.delete,
                 tip: ElementId::NamedInteger("library-delete-tip".into(), index as u64),
-                description: Some("Asks before removing the file from the disk."),
+                description: Some(Key::LibraryDeleteHint),
+                language,
             },
             palette,
             window,
@@ -638,7 +660,7 @@ impl LibraryView {
         )
         .debug_selector(|| format!("library-delete-{index}"));
         let asked = self.model.question.as_deref() == Some(row.path.as_path());
-        let question = asked.then(|| self.question(row, palette, window, cx));
+        let question = asked.then(|| self.question(row, language, palette, window, cx));
         div()
             .id(ElementId::NamedInteger("library-row".into(), index as u64))
             .role(Role::Group)
@@ -670,7 +692,7 @@ impl LibraryView {
                 div()
                     .text_size(px(font_size::CAPTION))
                     .text_color(palette.text_muted)
-                    .child(state)
+                    .child(text(state, language))
             }))
             .child(
                 div()
@@ -692,6 +714,7 @@ impl LibraryView {
         &self,
         index: usize,
         row: &Row,
+        language: Language,
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -705,8 +728,8 @@ impl LibraryView {
                 palette,
             )
             .role(Role::Button)
-            .aria_label("Cancel the conversion")
-            .child("Cancel")
+            .aria_label(text(Key::LibraryCancelName, language))
+            .child(text(Key::LibraryCancel, language))
             .on_click(cx.listener(|view, _, _, cx| view.cancel_step(cx)))
             .debug_selector(|| format!("library-cancel-{index}"));
             return reachable(element, &stops.convert, palette, window);
@@ -715,12 +738,13 @@ impl LibraryView {
         Self::action(
             Action {
                 id: ElementId::NamedInteger("library-convert".into(), index as u64),
-                label: "Convert to MP4",
+                label: Key::LibraryConvert,
                 name: None,
                 allowed: self.model.convert(),
                 focus: &stops.convert,
                 tip: ElementId::NamedInteger("library-convert-tip".into(), index as u64),
                 description: Some(CONVERT_HINT),
+                language,
             },
             palette,
             window,
@@ -731,9 +755,13 @@ impl LibraryView {
     }
 
     /// How far the stem export of row `index` is.
-    fn stems_progress(&self, index: usize, palette: &Palette) -> Stateful<Div> {
-        let text: SharedString =
-            format!("Exporting stems… {} %", self.model.progress.unwrap_or(0)).into();
+    fn stems_progress(&self, index: usize, language: Language, palette: &Palette) -> Stateful<Div> {
+        let text: SharedString = fill(
+            Key::LibraryStemsProgress,
+            language,
+            &[("percent", &self.model.progress.unwrap_or(0).to_string())],
+        )
+        .into();
         div()
             .id(ElementId::NamedInteger(
                 "library-stems-progress".into(),
@@ -752,6 +780,7 @@ impl LibraryView {
         &self,
         index: usize,
         row: &Row,
+        language: Language,
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -765,8 +794,8 @@ impl LibraryView {
                 palette,
             )
             .role(Role::Button)
-            .aria_label("Cancel the stem export")
-            .child("Cancel")
+            .aria_label(text(Key::LibraryStemsCancelName, language))
+            .child(text(Key::LibraryCancel, language))
             .on_click(cx.listener(|view, _, _, cx| view.cancel_step(cx)))
             .debug_selector(|| format!("library-stems-cancel-{index}"));
             return reachable(element, &stops.stems, palette, window);
@@ -775,12 +804,13 @@ impl LibraryView {
         Self::action(
             Action {
                 id: ElementId::NamedInteger("library-stems".into(), index as u64),
-                label: "Export stems",
+                label: Key::LibraryStems,
                 name: None,
                 allowed: self.model.stems(),
                 focus: &stops.stems,
                 tip: ElementId::NamedInteger("library-stems-tip".into(), index as u64),
                 description: Some(STEMS_HINT),
+                language,
             },
             palette,
             window,
@@ -795,20 +825,19 @@ impl LibraryView {
     fn question(
         &self,
         row: &Row,
+        language: Language,
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Div {
-        let text: SharedString = format!(
-            "Delete {}? The file is removed from the disk and cannot be restored.",
-            row.name
-        )
-        .into();
+        let question: SharedString =
+            fill(Key::LibraryDeleteQuestion, language, &[("name", &row.name)]).into();
+        let keep = text(KEEP_LABEL, language);
         let keep = reachable(
             ghost_button("library-keep", false, false, palette)
                 .role(Role::Button)
-                .aria_label(KEEP_LABEL)
-                .child(KEEP_LABEL)
+                .aria_label(keep)
+                .child(keep)
                 .on_click(cx.listener(|view, _, window, cx| view.keep(window, cx))),
             &self.stops.keep,
             palette,
@@ -818,9 +847,13 @@ impl LibraryView {
         let confirm = reachable(
             ghost_button("library-confirm-delete", false, false, palette)
                 .role(Role::Button)
-                .aria_label(format!("Delete {}", row.name))
+                .aria_label(fill(
+                    Key::LibraryDeleteName,
+                    language,
+                    &[("name", &row.name)],
+                ))
                 .text_color(palette.error_text)
-                .child(DELETE_LABEL)
+                .child(text(DELETE_LABEL, language))
                 .on_click(cx.listener(|view, _, window, cx| view.confirm_delete(window, cx))),
             &self.stops.confirm,
             palette,
@@ -836,10 +869,10 @@ impl LibraryView {
                 div()
                     .id("library-question")
                     .role(Role::Alert)
-                    .aria_label(text.clone())
+                    .aria_label(question.clone())
                     .text_size(px(font_size::CAPTION))
                     .text_color(palette.text)
-                    .child(text),
+                    .child(question),
             )
             .child(div().flex().gap(px(spacing::XS)).child(keep).child(confirm))
     }
@@ -850,9 +883,11 @@ impl Render for LibraryView {
         if let Some(focus) = self.focus_next.take() {
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
+        let language = crate::locale::language(cx);
+        self.model.speak(language);
         let palette = cx.global::<Appearance>().settings.palette();
-        let toolbar = self.toolbar(&palette, window, cx);
-        let message = self.model.message.clone().map(|message| {
+        let toolbar = self.toolbar(language, &palette, window, cx);
+        let message = self.model.message(language).map(|message| {
             div()
                 .id("library-message")
                 .role(Role::Status)
@@ -867,9 +902,9 @@ impl Render for LibraryView {
             .rows
             .iter()
             .enumerate()
-            .map(|(index, row)| self.row(index, row, &palette, window, cx))
+            .map(|(index, row)| self.row(index, row, language, &palette, window, cx))
             .collect();
-        let placeholder = self.model.placeholder().map(|text| {
+        let placeholder = self.model.placeholder(language).map(|text| {
             div()
                 .id("library-placeholder")
                 .role(Role::Status)
@@ -893,7 +928,7 @@ impl Render for LibraryView {
                 div()
                     .id("library-list")
                     .role(Role::List)
-                    .aria_label("Recordings")
+                    .aria_label(text(Key::LibraryRecordings, language))
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_y_scroll()

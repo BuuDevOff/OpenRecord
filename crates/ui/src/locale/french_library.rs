@@ -108,6 +108,23 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::LibraryKeep, "Conserver"),
     (Key::LibraryRecordings, "Enregistrements"),
     (Key::LibraryStems, "Exporter les pistes"),
+    (Key::LibraryCopyName, "Copier le nom"),
+    (
+        Key::LibraryCopyNameName,
+        "Copier le nom du dossier des enregistrements",
+    ),
+    (
+        Key::LibraryCopyNameHint,
+        "Place le nom du dossier des enregistrements dans le presse-papiers.",
+    ),
+    (
+        Key::LibraryConvertedBody,
+        "La copie MP4 est à côté de l’enregistrement, qui reste tel quel.",
+    ),
+    (
+        Key::LibraryNotConvertedBody,
+        "L’enregistrement reste tel quel.",
+    ),
     (
         Key::LibraryStemsHint,
         "Écrit chaque piste audio dans un fichier WAV portant son nom, dans un dossier à côté \
