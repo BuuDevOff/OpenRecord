@@ -83,9 +83,11 @@
 //!   running when the window closes is stopped. Started as that
 //!   elevated step (`--vcam-install`, `--vcam-uninstall`), the process
 //!   does only the step and exits, before anything else runs.
+//! - Open the plugin host and hand the Plugins page of Settings its
+//!   catalog; start the plugins the user turned on before, never in safe
+//!   mode, and stop them at exit (ADR-0256, [`plugins`]).
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
 //!
-//! The remaining adapter wiring (plugins) lands in later ADRs.
 //! See `docs/adr/0002-hexagonal-architecture.md`.
 
 #![forbid(unsafe_code)]
@@ -95,6 +97,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod media;
+mod plugins;
 mod preview;
 mod preview_media;
 mod recording;
@@ -283,7 +286,7 @@ fn main() {
     );
     services.recovery = recovery::start(recordings.current().as_deref(), outputs);
     services.recordings_folder = recordings as _;
-    services = with_system_ports(services);
+    let (mut services, _plugins) = plugins::at_launch(with_system_ports(services));
     let camera = fed_camera(&services, images, &media_clock);
     services.virtual_camera = Arc::clone(&camera);
     services.updates = update_services();

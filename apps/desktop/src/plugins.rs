@@ -1,0 +1,118 @@
+//! The plugins of Open Record (ADR-0215, ADR-0233, ADR-0256).
+//!
+//! [`with_plugins`] opens the plugin host on the data folder beside the
+//! settings (`<config>/data`, ADR-0063) with the user's trust store
+//! (`<config>/plugin-trust.json`), and hands the Plugins page of Settings
+//! a catalog over a [`PluginRuntime`], which polls the host on a thread of
+//! its own only while a plugin runs.
+//!
+//! At launch nothing starts unless the user turned a plugin on in an
+//! earlier run, and never in safe mode (ADR-0219). Those turned on are
+//! started on a thread of their own after their files and signatures are
+//! checked again; one that fails is turned off and told to the user.
+//! Opening the host reads `plugins.json` and creates the host's folders:
+//! no process, no network. Dropping the [`RunningPlugins`] at exit stops
+//! every plugin and keeps what the user turned on for the next launch.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use openrecord_application::ports::plugin_host::PluginHostPort;
+use openrecord_application::services::plugin_catalog::{PluginCatalog, PluginEvents};
+use openrecord_application::services::safe_mode::safe_mode_asked;
+use openrecord_plugins::compatibility::HOST_API_VERSION;
+use openrecord_plugins::host::{HostConfig, PackageHost};
+use openrecord_plugins::runtime::PluginRuntime;
+use openrecord_plugins::trust::{TrustStore, TRUST_FILE_NAME};
+use openrecord_ui::UiServices;
+use tracing::{info, warn};
+
+/// The folder inside the config directory that holds the installed
+/// plugins and their data (ADR-0063's data folder).
+pub const DATA_DIR: &str = "data";
+
+/// The plugin runtime of the run, if the host opened: dropped at exit,
+/// it stops every running plugin.
+#[derive(Debug, Default)]
+pub struct RunningPlugins {
+    runtime: Option<Arc<PluginRuntime>>,
+}
+
+impl RunningPlugins {
+    /// The runtime, if the host opened.
+    #[cfg(test)]
+    pub fn runtime(&self) -> Option<&Arc<PluginRuntime>> {
+        self.runtime.as_ref()
+    }
+}
+
+impl Drop for RunningPlugins {
+    fn drop(&mut self) {
+        if let Some(runtime) = &self.runtime {
+            runtime.shut_down();
+        }
+    }
+}
+
+/// `services` with the plugin catalog over a runtime on `config_dir`'s
+/// data folder, and that runtime, which stops the plugins when it is
+/// dropped. The plugins the user
+/// turned on before are started unless `safe_mode`. Without a config
+/// directory, or when the host cannot be opened, the services keep no
+/// catalog and the Plugins page says plugins are not available.
+pub fn with_plugins(
+    mut services: UiServices,
+    config_dir: Option<&Path>,
+    safe_mode: bool,
+) -> (UiServices, RunningPlugins) {
+    let Some(config_dir) = config_dir else {
+        return (services, RunningPlugins::default());
+    };
+    let trust = match TrustStore::load(&config_dir.join(TRUST_FILE_NAME)) {
+        Ok(trust) => trust,
+        Err(error) => {
+            warn!(%error, "plugin trust store not read; no key is trusted");
+            TrustStore::default()
+        }
+    };
+    let host = match PackageHost::open(HostConfig::new(config_dir.join(DATA_DIR), trust)) {
+        Ok(host) => Arc::new(host),
+        Err(error) => {
+            warn!(%error, "plugin host not opened");
+            return (services, RunningPlugins::default());
+        }
+    };
+    let events = Arc::new(PluginEvents::default());
+    let runtime = Arc::new(PluginRuntime::new(host, Arc::clone(&events)));
+    let catalog = PluginCatalog::new(
+        Arc::clone(&runtime) as Arc<dyn PluginHostPort>,
+        HOST_API_VERSION,
+    )
+    .with_events(events);
+    services.plugins = Some(Arc::new(catalog));
+    if safe_mode {
+        info!("safe mode: no plugin is started");
+    } else {
+        runtime.start_enabled();
+    }
+    (
+        services,
+        RunningPlugins {
+            runtime: Some(runtime),
+        },
+    )
+}
+
+/// [`with_plugins`] on the per-user config directory, in safe mode when
+/// the `--safe-mode` argument asks for it.
+pub fn at_launch(services: UiServices) -> (UiServices, RunningPlugins) {
+    with_plugins(
+        services,
+        openrecord_storage::config_dir().as_deref(),
+        safe_mode_asked(std::env::args_os()),
+    )
+}
+
+#[cfg(test)]
+#[path = "plugins_tests.rs"]
+mod tests;
