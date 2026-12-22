@@ -19,7 +19,7 @@ use super::{marketplace, ProductionView, SettingsView};
 use crate::backdrop;
 use crate::components::{motion, tab_bar, OnChange};
 use crate::services::UiServices;
-use crate::theme::{Appearance, ThemeSettings};
+use crate::theme::{Appearance, Contrast, ThemeSettings};
 use crate::tokens::{font_size, px, spacing};
 
 const LOGO_PNG: &[u8] = include_bytes!("../../assets/logo-96.png");
@@ -108,8 +108,13 @@ impl fmt::Debug for Shell {
 }
 
 impl Shell {
-    /// A shell showing the Production tab with `settings`, in `window`.
+    /// A shell showing the Production tab with `settings`, in `window`,
+    /// in the contrast the system asks for (ADR-0157).
     pub fn new(settings: ThemeSettings, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+        let settings = ThemeSettings {
+            contrast: system_contrast(cx),
+            ..settings
+        };
         cx.set_global(Appearance { settings });
         // The language: the system's, read once through the services.
         crate::locale::init(cx);
@@ -155,6 +160,18 @@ impl Shell {
         cx.on_app_quit(|shell, cx| {
             shell.save_pending_now(cx);
             async {}
+        })
+        .detach();
+        // A contrast theme is turned on in the system's settings, away from
+        // this window: read it again when the window comes back to the
+        // front, and when the system tells the window its appearance
+        // changed.
+        cx.observe_window_activation(window, |shell, _, cx| {
+            shell.follow_system_contrast(cx);
+        })
+        .detach();
+        cx.observe_window_appearance(window, |shell, _, cx| {
+            shell.follow_system_contrast(cx);
         })
         .detach();
         // Before the Settings view, whose Updates page reads it.
@@ -282,6 +299,20 @@ impl Shell {
         cx.notify();
     }
 
+    /// Take the system's contrast again, and redraw in it if it changed.
+    /// Not an edit of the user's: nothing is saved.
+    fn follow_system_contrast(&mut self, cx: &mut Context<'_, Self>) {
+        let contrast = system_contrast(cx);
+        if contrast == self.settings.contrast {
+            return;
+        }
+        self.settings.contrast = contrast;
+        cx.set_global(Appearance {
+            settings: self.settings,
+        });
+        cx.notify();
+    }
+
     /// Apply `change` to the settings and update the live window: the
     /// backdrop changes immediately, colors on the next frame.
     pub(super) fn update_settings(
@@ -341,6 +372,8 @@ impl Shell {
     }
 }
 
+#[cfg(test)]
+mod appearance_tests;
 #[cfg(test)]
 mod display_tests;
 #[cfg(test)]
@@ -446,6 +479,19 @@ impl Render for Shell {
             .child(surface.opacity(opacity))
     }
 }
+/// The contrast the system asks for, through the services; standard
+/// without them.
+fn system_contrast(cx: &App) -> Contrast {
+    let high = cx
+        .try_global::<UiServices>()
+        .is_some_and(|services| services.system_contrast.high_contrast());
+    if high {
+        Contrast::High
+    } else {
+        Contrast::Standard
+    }
+}
+
 /// A soft coloured light: the blurred shadow of an ellipse that draws
 /// nothing itself. The caller positions it.
 fn light(color: Hsla, width: f32, height: f32, blur: f32) -> Div {

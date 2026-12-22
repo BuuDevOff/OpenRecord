@@ -28,6 +28,7 @@ use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::ports::scenes::SceneCollectionFiles;
 use openrecord_application::ports::startup_recovery::StartupRecovery;
 use openrecord_application::ports::streaming::StreamStatusPort;
+use openrecord_application::ports::system_contrast::{FixedContrast, SystemContrast};
 use openrecord_application::ports::system_languages::{FixedLanguages, SystemLanguages};
 use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraSetup};
@@ -278,6 +279,10 @@ pub struct UiServices {
     /// The display languages the system prefers, which the interface
     /// follows unless the user picks one in Settings (ADR-0118).
     pub system_languages: Arc<dyn SystemLanguages>,
+    /// The system's high-contrast setting, which the palette follows
+    /// (ADR-0157). Read on the UI thread when the window opens, is
+    /// activated or changes appearance.
+    pub system_contrast: Arc<dyn SystemContrast>,
     /// The audio routing and meters of the mixer (ADR-0074).
     pub audio: AudioServices,
 }
@@ -329,6 +334,7 @@ impl UiServices {
             recordings_folder: Arc::new(UnavailableRecordingsFolder),
             exposure: Arc::new(UnknownExposure),
             system_languages: Arc::new(FixedLanguages::none()),
+            system_contrast: Arc::new(FixedContrast::standard()),
             audio: AudioServices::unavailable("Audio is not available in this build."),
         }
     }
