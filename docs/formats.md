@@ -51,7 +51,8 @@ with AAC in MKV.
   if writing stops, takes the widest set of codecs, and up to 32 audio
   tracks. It is the one format that takes lossless audio: FLAC, and PCM
   as 16-bit or 24-bit integers or 32-bit floats (ADR-0098, proposed).
-  Repairing an interrupted MKV recording is not supported yet.
+  An interrupted MKV recording is repaired by Open Record's recovery
+  (ADR-0073).
 - **WebM** (`.webm`) is the Matroska subset that web browsers play: AV1,
   VP8 or VP9 video and Opus audio.
 
@@ -76,7 +77,7 @@ clicks on each flash. Measured with ffmpeg 9.1 on Windows 11:
 | Check | Fragmented MP4 | MP4 | QuickTime | Matroska | WebM | Remuxed to MP4 (from fMP4, MKV) |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Every picture decodes to its own marker, at its time | yes | yes | yes | yes | yes | yes |
-| Duration within one frame of the video's (3 s) | yes (3.029 s, the AAC priming counted) | yes (3.008 s) | yes (3.008 s) | yes (3.008 s; 3 s with FLAC and PCM) | yes (3 s) | yes (3.008 s) |
+| Duration within one frame of the video's (3 s at 30 fps) | yes (3.029 s with AAC: ffprobe counts the priming and padding, 29 ms, which is more than one frame above 34 fps) | yes (3.008 s) | yes (3.008 s) | yes (3.008 s; 3 s with FLAC and PCM) | yes (3 s) | yes (3.008 s) |
 | A fast seek shows the keyframe at or before the target | yes | yes | yes | yes | yes | yes |
 | An accurate seek shows the picture on screen at the target, or the next one | yes | yes | yes | yes | yes | yes |
 | Click within one AAC frame (21.3 ms) of its flash: Media Foundation AAC, ffmpeg AAC | yes (+0.10 ms) | yes (+0.10 ms) | yes (+0.10 ms) | yes (-0.23 ms) | not verified (no Opus encoder) | yes (+0.10 ms) |
@@ -93,13 +94,13 @@ clicks on each flash. Measured with ffmpeg 9.1 on Windows 11:
   target or at the next one, depending on how the target rounds to the
   file's time base; the pictures then follow in order to the end.
 - The application does not pass a creation time yet: recordings say
-  "unknown" until the recording launcher builds its muxer with
-  `Muxer::default().with_creation_time(SystemTime::now())` (ADR-0227).
-- **Not verified:** the Linux CI runner (its ffmpeg is required there
-  but these checks have run on Windows only so far); H.264 and HEVC from
-  NVENC (only rav1e AV1 here; B-frames are not seeked or synced); the
-  A/V sync of WebM, which needs an Opus encoder; files longer than three
-  seconds; other players and editors.
+  "unknown" until the app builds its muxers with
+  `Muxer::default().with_clock(SystemTime::now)` (ADR-0227).
+- **Not verified:** the Linux CI runner (its ffmpeg is required there,
+  but these checks have run on Windows with ffmpeg 9.1 only so far);
+  H.264 and HEVC from NVENC (only rav1e AV1 here; B-frames are not
+  seeked or synced); the A/V sync of WebM, which needs an Opus encoder;
+  files longer than three seconds; other players and editors.
 
 ### Decoding by other players
 

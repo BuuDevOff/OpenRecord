@@ -8,7 +8,8 @@
   MKV or WebM); ADR-0010 (fragmented MP4), ADR-0070 (classic MP4,
   QuickTime, Matroska and WebM), ADR-0177 (remux of Matroska to MP4),
   ADR-0123 (the recording's container choice).
-- **Code:** `Muxer::with_creation_time` in `crates/muxing/src/lib.rs`,
+- **Code:** `Muxer::with_creation_time` and `Muxer::with_clock` in
+  `crates/muxing/src/lib.rs`,
   `with_creation_time` on `Fmp4Writer`, `Fmp4MultitrackWriter`,
   `ClassicMp4Writer` and `MatroskaWriter`, `MatroskaScan::created`,
   `crates/muxing/tests/playback_markers.rs`.
@@ -30,10 +31,14 @@ that sound and pictures stay together in the middle of a file.
 ## Decision
 
 **Creation time.** `Muxer::with_creation_time(time)` makes a muxer that
-stamps every file it opens with `time`; the writers take it through a
-`with_creation_time` builder, so their constructors and the muxing port
-are unchanged. The crate never reads a clock: the caller passes the time
-the recording started.
+stamps every file it opens with `time`, and `Muxer::with_clock(clock)`
+one that reads `clock` each time it opens a file. A muxer is kept for a
+whole session by the program outputs and for every part of a split
+recording, so the application wants the clock:
+`Muxer::default().with_clock(SystemTime::now)` stamps each file, each
+split part included, with the time it was opened. The writers take the
+time through a `with_creation_time` builder, so their constructors and
+the muxing port are unchanged, and the crate never reads a clock itself.
 
 - MP4, fragmented MP4 and QuickTime: the creation and modification time
   of `mvhd`, of every `tkhd` and of every `mdhd`, in seconds since
@@ -47,7 +52,10 @@ the recording started.
   before.
 - The remux of a fragmented MP4 copies the movie and track headers, so
   it keeps the time; the remux of a Matroska file reads its `DateUTC`
-  (`MatroskaScan::created`) and stamps the classic MP4 with it.
+  (`MatroskaScan::created`; a date of another size than 8 bytes is read
+  as none) and stamps the classic MP4 with it.
+- Recovery walks and copies Matroska files whose `Info` holds a
+  `DateUTC` (its tests stamp their recordings) and keeps the date.
 
 **Playback checks.** `playback_markers.rs` encodes rav1e AV1 whose every
 picture shows its own index as seven black or white blocks, three
@@ -60,11 +68,13 @@ back. The checks, the files and the measured values are in
 
 ## Consequences
 
-- A file says when it was made once the application passes the time.
-  The desktop app's recording launcher builds its muxer with
-  `Muxer::default()`; it needs
-  `Muxer::default().with_creation_time(SystemTime::now())`, which belongs
-  to the app-wiring lane, so recordings do not carry the time yet.
+- A file says when it was made once the application passes a clock.
+  The desktop app builds its muxers with `Muxer::default()` in
+  `apps/desktop/src/recording/launch.rs` (a recording, and the parts of
+  a split one) and `apps/desktop/src/recording.rs` (the program outputs
+  and the replay saver); each needs
+  `Muxer::default().with_clock(SystemTime::now)`. Those files belong to
+  the app-wiring lane, so recordings do not carry the time yet.
 - A creation time is personal data of a kind: it says when the user
   recorded. Every recorder writes it, and it is what users expect to see;
   it is the start of the recording, not the time zone or the place.
@@ -74,9 +84,11 @@ back. The checks, the files and the measured values are in
 
 ## Not verified
 
-- The Linux CI runner's ffmpeg (6.1 on Ubuntu 24.04): the checks ran with
-  ffmpeg 9.1 on Windows 11 only. They use `-fps_mode` and
-  `-enc_time_base`, which ffmpeg has had since 5.1.
+- The Linux CI runner's ffmpeg: the checks ran with ffmpeg 9.1 on
+  Windows 11 only. They pass `-fps_mode passthrough` and
+  `-enc_time_base demux` and fail on any message ffmpeg prints, so the
+  runner's first pass is also the first check that its ffmpeg takes
+  these options.
 - NVENC H.264 and HEVC files: the checks use rav1e AV1 only; B-frames
   and their composition offsets are not seeked or synced here.
 - WebM's A/V sync: there is no Opus encoder in the workspace.
