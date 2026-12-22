@@ -1730,6 +1730,9 @@ keys! {
     SearchWordsInstantDelay = "settings.search.words.instant_delay",
     /// The line saying no controller applies the settings yet.
     DelayNotRunning = "settings.delay.not_running",
+    /// The page's line when the app delays the stream: when the saved
+    /// delay applies.
+    DelayAppliesAtGoLive = "settings.delay.applies_at_go_live",
     /// Before the first read.
     DelayReading = "settings.delay.reading",
     /// The delay section's header.

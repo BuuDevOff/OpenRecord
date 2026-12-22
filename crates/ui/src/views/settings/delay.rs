@@ -234,6 +234,19 @@ fn preferences(cx: &App) -> Option<Arc<dyn PreferencesStore>> {
         .map(|services| Arc::clone(&services.preferences))
 }
 
+/// The page's line: when the saved delay applies while the app runs an
+/// Instant Delay (ADR-0258), else that this build does not delay yet.
+fn note_key(cx: &App) -> Key {
+    let runs = cx
+        .try_global::<UiServices>()
+        .is_some_and(|services| services.instant_delay.is_some());
+    if runs {
+        Key::DelayAppliesAtGoLive
+    } else {
+        Key::DelayNotRunning
+    }
+}
+
 impl SettingsView {
     /// Read the saved settings on the background executor. Settings that
     /// cannot be read show the defaults.
@@ -465,7 +478,7 @@ impl SettingsView {
                 category.summary_in(language),
                 palette,
             ))
-            .child(page_note(text(Key::DelayNotRunning, language), palette))
+            .child(page_note(text(note_key(cx), language), palette))
             .child(self.delay_section(palette, cx))
             .child(self.delay_presets_section(palette, cx))
             .child(self.delay_drop_section(palette, cx))

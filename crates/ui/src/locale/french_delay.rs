@@ -18,6 +18,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::DelayNotRunning,
         "Ces réglages sont gardés pour le délai instantané\u{a0}; cette version ne retarde pas encore la diffusion.",
     ),
+    (
+        Key::DelayAppliesAtGoLive,
+        "Le délai enregistré ici s’applique dès le prochain passage en direct, à toutes les chaînes, et ne change pas pendant la diffusion.",
+    ),
     (Key::DelayReading, "Lecture du délai enregistré…"),
     // The delay.
     (Key::DelaySection, "Délai"),

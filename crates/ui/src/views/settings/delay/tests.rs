@@ -507,3 +507,40 @@ fn the_fields_are_named_in_the_interface_language() {
     assert!(said[1].contains("Délai en MM:SS"), "{}", said[1]);
     assert!(said[2].contains("Nom du préréglage"), "{}", said[2]);
 }
+
+/// An Instant Delay that is off, for the page's line.
+struct Off;
+
+impl openrecord_application::ports::instant_delay::InstantDelayControl for Off {
+    fn readout(&self) -> openrecord_application::ports::instant_delay::DelayReadout {
+        openrecord_application::ports::instant_delay::DelayReadout::OFF
+    }
+
+    fn command(
+        &self,
+        _command: openrecord_application::ports::instant_delay::DelayCommand,
+        _confirmed: bool,
+    ) -> Result<(), openrecord_application::ports::instant_delay::DelayCommandError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_page_says_when_the_delay_applies_once_the_app_runs_an_instant_delay() {
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices::in_memory());
+    let without = app.update(|cx| super::note_key(cx));
+    assert_eq!(without, crate::locale::Key::DelayNotRunning);
+    app.set_global(UiServices {
+        instant_delay: Some(Arc::new(Off)),
+        ..UiServices::in_memory()
+    });
+    let with = app.update(|cx| super::note_key(cx));
+    assert_eq!(with, crate::locale::Key::DelayAppliesAtGoLive);
+    for language in [
+        crate::locale::Language::English,
+        crate::locale::Language::French,
+    ] {
+        assert_ne!(crate::locale::text(with, language), "");
+    }
+}

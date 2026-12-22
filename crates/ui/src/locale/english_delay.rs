@@ -20,6 +20,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::DelayNotRunning,
         "These settings are kept for Instant Delay; this build does not delay the stream yet.",
     ),
+    (
+        Key::DelayAppliesAtGoLive,
+        "The delay saved here applies from the next Go Live, to every channel, and stays the same while the stream runs.",
+    ),
     (Key::DelayReading, "Reading the saved delay…"),
     // The delay.
     (Key::DelaySection, "Delay"),
