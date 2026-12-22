@@ -40,6 +40,10 @@ const NOT_COVERED: &[(&str, &str)] = &[
         "services.rs",
         "still English: the reasons a service is not in this build",
     ),
+    (
+        "test_keys.rs",
+        "the headless tests' keystrokes and their panic text, never drawn",
+    ),
     ("theme.rs", "still English: the theme and backdrop names"),
     (
         "tokens/contrast.rs",
