@@ -13,9 +13,10 @@
 //!   Audio, loopback of the default render endpoint through WASAPI on
 //!   Windows; no microphone unless the routing has one. It is stopped
 //!   after the window closed and the last recording stopped (ADR-0074).
-//! - Wire the persistent scene collection and the import and export of
-//!   scene files (ADR-0026), and save the collection once more when the
-//!   window closes.
+//! - Wire the user's scene collections, one file each, with a
+//!   `scenes.json` of an older version copied in once (ADR-0129), the
+//!   import and export of scene files (ADR-0026), and save the open
+//!   collection once more when the window closes.
 //! - Draw the active scene for the preview stage, with display capture on
 //!   Windows (Windows.Graphics.Capture, or DXGI Desktop Duplication where
 //!   the system lacks it, ADR-0140), still images, and the Direct3D 11
@@ -80,7 +81,7 @@ use openrecord_application::services::program_preview::{
     PreviewConfig, PreviewPorts, ProgramPreviewService,
 };
 use openrecord_application::services::recorder::RecorderService;
-use openrecord_application::services::scene::{SaveState, SceneService};
+use openrecord_application::services::scene::{SaveState, SceneCollections, SceneService};
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
 use openrecord_application::services::updates::{checks_for_updates, UpdateCheck, UpdatePlatform};
 use openrecord_capture::ImageFileLoader;
@@ -89,15 +90,20 @@ use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_platform::{
     SystemDisplayLanguages, SystemExposureTracker, SystemResourceMonitor, SystemWindowBackdrop,
 };
-use openrecord_storage::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE};
+use openrecord_storage::paths::{
+    DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE, SCENE_COLLECTIONS_DIR,
+};
+use openrecord_storage::scenes::JsonSceneLibrary;
 use openrecord_storage::workspace::{JsonWorkspaceStore, WORKSPACE_FILE};
 use openrecord_storage::{
     JsonAudioPresetCodec, JsonAudioRoutingRepository, JsonDestinationRepository,
-    JsonEffectPresetFiles, JsonPreferencesStore, JsonSceneFiles, JsonSceneRepository,
-    OsCredentialStore, AUDIO_ROUTING_FILE,
+    JsonEffectPresetFiles, JsonPreferencesStore, JsonSceneFiles, OsCredentialStore,
+    AUDIO_ROUTING_FILE,
 };
 use openrecord_streaming::{RtmpConfig, RtmpTransport};
-use openrecord_ui::{AudioServices, Persistence, ScenePersistence, UiServices, UpdateServices};
+use openrecord_ui::{
+    AudioServices, Persistence, ScenePersistence, SceneServices, UiServices, UpdateServices,
+};
 use openrecord_updates::{DownloadingInstaller, GithubReleases};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -508,16 +514,10 @@ fn with_persistent_workspace(services: UiServices) -> UiServices {
 }
 
 /// Wire import and export of scene files, and replace the in-memory scene
-/// collection of `services` with `scenes.json` in the per-user config
-/// directory (ADR-0026), the directory of
-/// [`with_persistent_destinations`].
-///
-/// When the file cannot be used (a newer version, a file larger than this
-/// build reads, a corrupt file that cannot be moved aside, no config
-/// directory) a warning is logged and this session keeps its scenes in
-/// memory; the file is left as it was. Logs carry the config file's path,
-/// identifiers and counts, never the collection's names, image paths or
-/// window titles.
+/// collection of `services` with the user's scene collections, one file
+/// each in `scene-collections` of the per-user config directory
+/// (ADR-0129), the directory of [`with_persistent_destinations`]. See
+/// [`with_scene_library`].
 fn with_persistent_scenes(mut services: UiServices) -> UiServices {
     // Files the user picks: they work whatever the collection's storage.
     services.scenes.files = Arc::new(JsonSceneFiles::new());
@@ -531,41 +531,67 @@ fn with_persistent_scenes(mut services: UiServices) -> UiServices {
         warn!("no per-user config directory: scenes are kept in memory for this session");
         return services;
     };
-    let path = dir.join(SCENES_FILE);
-    let opened = match JsonSceneRepository::open(&path) {
+    with_scene_library(services, &dir)
+}
+
+/// The scene collections of the library in `SCENE_COLLECTIONS_DIR` of
+/// `dir`, the open one edited by the one scene service of the run, which
+/// the preview, the program and the collection menu share (ADR-0129). A
+/// `scenes.json` in `dir` left by an older version (ADR-0026) is copied
+/// in once, when the library holds no collection, and left as it was.
+///
+/// When the library cannot be opened (it is open in this process
+/// already, or cannot be listed) a warning is logged and this session
+/// keeps its scenes in memory. Collections that cannot be read (corrupt,
+/// newer, too large) are listed and left untouched; when none can be
+/// read an empty one is made. Logs carry keys and counts, never the
+/// collections' names, image paths or window titles.
+fn with_scene_library(mut services: UiServices, dir: &Path) -> UiServices {
+    let library = match JsonSceneLibrary::open(dir.join(SCENE_COLLECTIONS_DIR)) {
+        Ok(library) => library,
+        Err(error) => {
+            warn!(%error, "scenes are kept in memory for this session");
+            return services;
+        }
+    };
+    match library.adopt(&dir.join(SCENES_FILE)) {
+        Ok(Some(key)) => info!(
+            key = key.as_str(),
+            "the scene collection of scenes.json was copied into the library; scenes.json is left as it was"
+        ),
+        Ok(None) => {}
+        Err(error) => warn!(
+            %error,
+            "scenes.json could not be read and was left as it was; it is not in the library"
+        ),
+    }
+    let opened = match SceneCollections::open(Arc::new(library)) {
         Ok(opened) => opened,
         Err(error) => {
             warn!(%error, "scenes are kept in memory for this session");
             return services;
         }
     };
-    if let Some(aside) = &opened.set_aside {
+    for key in &opened.unreadable {
         warn!(
-            moved_to = %file_name(aside),
-            "the scene collection was unreadable and was moved aside; starting with an empty collection"
+            key = key.as_str(),
+            "a scene collection cannot be read; it is listed and left untouched"
         );
     }
-    if let Some(version) = opened.migrated_from {
-        info!(
-            from_version = version,
-            "the scene collection was migrated; its original is kept next to it on the first save"
-        );
+    if opened.created {
+        info!("no scene collection could be opened: an empty one was made");
     }
-    match SceneService::new(Arc::new(opened.repository)) {
-        Ok(service) => {
-            info!(
-                scenes = service.snapshot().scenes().len(),
-                sources = service.snapshot().sources().len(),
-                revision = service.revision(),
-                "scene collection"
-            );
-            services.scenes.service = Arc::new(service);
-            services.scenes.persistence = ScenePersistence::Saved;
-        }
-        Err(error) => {
-            warn!(%error, "scenes are kept in memory for this session");
-        }
-    }
+    let collections = Arc::new(opened.collections);
+    let service = collections.service();
+    info!(
+        key = collections.open_key().as_str(),
+        scenes = service.snapshot().scenes().len(),
+        sources = service.snapshot().sources().len(),
+        revision = service.revision(),
+        "scene collection"
+    );
+    let files = Arc::clone(&services.scenes.files);
+    services.scenes = SceneServices::from_collections(collections, files, ScenePersistence::Saved);
     services
 }
 
