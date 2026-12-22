@@ -9,7 +9,8 @@
 //! set (ADR-0130), which the Video page edits. The output choices of the
 //! Recording page are kept here too (ADR-0149): the container recordings
 //! are written in (ADR-0123), the replay buffer's length and memory cap
-//! (ADR-0121) and the automatic remux (ADR-0122). The types are
+//! (ADR-0121) and the automatic remux (ADR-0122). So is the mode the
+//! audio routing is edited in, Simple or Advanced (ADR-0153). The types are
 //! plain data, so that the storage adapter can validate and version them
 //! without knowing the UI's theme types.
 
@@ -192,6 +193,27 @@ pub fn is_valid_auto_remux(policy: AutoRemux) -> bool {
     }
 }
 
+/// How the audio routing is edited (TASK.md 6.1z, ADR-0153). Both modes
+/// edit the same routing document; the mode only chooses the view, so
+/// switching it never changes the routing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AudioRoutingMode {
+    /// A short list of the microphones, the desktop audio and the
+    /// applications, each with its volume, its mute and the tracks it
+    /// reaches.
+    Simple,
+    /// The routing matrix and the patchbay. The mode shown while the
+    /// user has chosen none, so the Audio page looks as it did before
+    /// the modes existed.
+    #[default]
+    Advanced,
+}
+
+impl AudioRoutingMode {
+    /// Both modes, in the order the switch shows them.
+    pub const ALL: [Self; 2] = [Self::Simple, Self::Advanced];
+}
+
 /// The sentence of a store that cannot keep an output choice.
 const NOT_KEPT: &str = "this preferences store does not keep the output choices";
 
@@ -334,6 +356,22 @@ pub trait PreferencesStore: Send + Sync {
         let _ = policy;
         Err(ApplicationError::NotImplemented(NOT_KEPT))
     }
+
+    /// The mode the audio routing is edited in (ADR-0153), or `None` when
+    /// the user has not chosen one. A store that does not keep it reads
+    /// as `None`.
+    fn audio_routing_mode(&self) -> Result<Option<AudioRoutingMode>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `mode`. A store that does not keep it refuses, changing
+    /// nothing.
+    fn save_audio_routing_mode(&self, mode: AudioRoutingMode) -> Result<(), ApplicationError> {
+        let _ = mode;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the audio routing mode",
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -465,6 +503,28 @@ mod tests {
             .is_err());
         assert!(bare.save_replay_preferences(None).is_err());
         assert!(bare.save_auto_remux(AutoRemux::Off).is_err());
+        assert_eq!(bare.audio_routing_mode().unwrap(), None);
+        assert!(bare
+            .save_audio_routing_mode(AudioRoutingMode::Simple)
+            .is_err());
+    }
+
+    #[test]
+    fn the_audio_routing_mode_is_advanced_until_the_user_chooses() {
+        assert_eq!(AudioRoutingMode::default(), AudioRoutingMode::Advanced);
+        assert_eq!(
+            AudioRoutingMode::ALL,
+            [AudioRoutingMode::Simple, AudioRoutingMode::Advanced]
+        );
+        let store = crate::in_memory::InMemoryPreferencesStore::default();
+        assert_eq!(store.audio_routing_mode().unwrap(), None);
+        store
+            .save_audio_routing_mode(AudioRoutingMode::Simple)
+            .unwrap();
+        assert_eq!(
+            store.audio_routing_mode().unwrap(),
+            Some(AudioRoutingMode::Simple)
+        );
     }
 
     #[test]

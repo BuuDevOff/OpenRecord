@@ -26,8 +26,8 @@ use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
 use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
-    is_valid_auto_remux, is_valid_recordings_folder, AppearancePreferences, DiskSpaceLimits,
-    PreferencesStore, ReplayPreferences,
+    is_valid_auto_remux, is_valid_recordings_folder, AppearancePreferences, AudioRoutingMode,
+    DiskSpaceLimits, PreferencesStore, ReplayPreferences,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -141,9 +141,19 @@ pub struct InMemoryPreferencesStore {
     recording_container: Mutex<Option<RecordingContainer>>,
     replay: Mutex<Option<ReplayPreferences>>,
     auto_remux: Mutex<AutoRemux>,
+    audio_routing_mode: Mutex<Option<AudioRoutingMode>>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
+    fn audio_routing_mode(&self) -> Result<Option<AudioRoutingMode>, ApplicationError> {
+        Ok(*self.audio_routing_mode.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_audio_routing_mode(&self, mode: AudioRoutingMode) -> Result<(), ApplicationError> {
+        *self.audio_routing_mode.lock().map_err(|_| poisoned())? = Some(mode);
+        Ok(())
+    }
+
     fn recording_container(&self) -> Result<Option<RecordingContainer>, ApplicationError> {
         Ok(*self.recording_container.lock().map_err(|_| poisoned())?)
     }
