@@ -25,7 +25,9 @@
 //!   switch with a cut point, drawn by
 //!   [`CpuSceneCompositor::compose_stinger`] and on Direct3D 11 as one
 //!   more layer (ADR-0141), and made of a folder's frames by
-//!   [`FolderStingerLoader`] (ADR-0194).
+//!   [`FolderStingerLoader`] (ADR-0194). Both compositors draw a studio
+//!   fade or wipe through the port's `TransitionComposer`, for the program
+//!   canvas (ADR-0260).
 //!
 //! - [`filters`]: color correction, chroma key and image mask on one
 //!   source image, the CPU reference of `D3d11SourceFilters` (Windows),
@@ -64,6 +66,7 @@ mod preview;
 mod preview_effects;
 mod preview_throttle;
 mod preview_timing;
+mod program_transition;
 mod recovering_preview;
 mod scene;
 mod stinger;

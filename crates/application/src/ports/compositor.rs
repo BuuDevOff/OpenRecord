@@ -10,7 +10,9 @@
 //! the compositor adapter draws them. [`LayerFilter`]s, the source filters
 //! of a layer (ADR-0127), are given beside a scene, one chain per layer,
 //! since [`Layer`] is `Copy`. [`PreviewTransitionRenderer`] draws a fade
-//! or a wipe between two scenes for the program preview (ADR-0195).
+//! or a wipe between two scenes for the program preview (ADR-0195), and
+//! [`TransitionComposer`] the same in the encoder's format for the program
+//! canvas, so Record and Go Live show it (ADR-0260).
 
 use std::fmt;
 
@@ -340,4 +342,44 @@ pub trait PreviewTransitionRenderer: Send + Sync {
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, CompositorError>;
+}
+
+/// One canvas frame of a fade or a wipe between two scenes, for the
+/// program canvas (ADR-0260). The layers of both scenes name the same
+/// sources.
+#[derive(Debug, Clone, Copy)]
+pub struct ProgramTransition<'a> {
+    /// The outgoing scene.
+    pub from: &'a Scene,
+    /// The incoming scene.
+    pub to: &'a Scene,
+    /// The transition, as the studio holds it.
+    pub transition: openrecord_domain::studio::Transition,
+    /// Media time of the transition's first frame.
+    pub start: openrecord_media_core::Timestamp,
+}
+
+/// A [`SceneComposer`] that also draws a fade or a wipe between two scenes
+/// in the encoder's format, for the program canvas while a studio
+/// transition plays (ADR-0260). A port of its own beside
+/// [`SceneComposer`], so a composer that cannot mix is still a composer;
+/// the program canvas draws such a transition as a cut without one.
+pub trait TransitionComposer: SceneComposer {
+    /// Render `frame` into a frame of the canvas stamped `pts`, as the
+    /// compositor draws the transition: the two scenes mixed by the
+    /// incoming one's weight at each pixel, at the progress of `pts` from
+    /// `frame.start`, measured in media time. At a weight of 0 or 1
+    /// everywhere the frame is that of [`compose`](SceneComposer::compose)
+    /// of one scene.
+    ///
+    /// # Errors
+    ///
+    /// A source or a layer this composer cannot draw, a transition that is
+    /// not a cut, a fade or a wipe, or a time base of zero.
+    fn compose_transition(
+        &mut self,
+        frame: &ProgramTransition<'_>,
+        sources: &[VideoFrame],
+        pts: openrecord_media_core::Timestamp,
+    ) -> Result<VideoFrame, CompositorError>;
 }
