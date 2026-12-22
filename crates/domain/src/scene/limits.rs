@@ -63,8 +63,12 @@ pub const MAX_SCALE: f32 = 1000.0;
 /// Largest magnitude of a rotation, in degrees (ten turns).
 pub const MAX_ROTATION_DEG: f32 = 3600.0;
 
-/// Largest edge, in pixels: of a crop, of bounds and of a colour source.
+/// Largest edge, in pixels: of a crop, of bounds, of a colour source and
+/// of a video device's chosen size.
 pub const MAX_EDGE: u32 = 16_384;
+
+/// Highest frame rate a video device source may ask for (ADR-0164).
+pub const MAX_DEVICE_FPS: u32 = 1000;
 
 /// Most layers in a render list; the rest is dropped and the list is
 /// marked truncated.

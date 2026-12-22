@@ -1,10 +1,10 @@
-//! On-disk format of the scene collection, version 5 (ADR-0026,
-//! ADR-0127, ADR-0144, ADR-0139, ADR-0165).
+//! On-disk format of the scene collection, version 6 (ADR-0026,
+//! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 5,
+//!   "version": 6,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -43,7 +43,8 @@
 //! ```
 //!
 //! - Source kinds are `display`, `window` (`target`, `cursor`),
-//!   `video_device` (`device`), `image` (`file`), `color` (`rgba`, `width`,
+//!   `video_device` (`device`, `mode` `null` for Automatic or `{ "width",
+//!   "height", "fps_num", "fps_den" }`), `image` (`file`), `color` (`rgba`, `width`,
 //!   `height`) and `text` (`text`, `size_px`, `rgba`, `align` one of
 //!   `left`, `center` and `right`, `outline` `null` or `{ "width_px",
 //!   "rgba" }`), and `slideshow` (`slides` either `{ "type": "files",
@@ -82,12 +83,13 @@
 //! sources had no `align` and `outline`, and its step aligns them left
 //! without an outline; version 4 had no slideshow kind, so its step
 //! changes nothing, and the new version only keeps an older build from
-//! reading a slideshow as a damaged file. The types keep the
+//! reading a slideshow as a damaged file; version 5 video devices had no
+//! `mode`, and its step gives them `null`, Automatic. The types keep the
 //! suffix of the version that introduced them. They are private so that
 //! the domain stays free of serde.
 
 use openrecord_application::ports::scenes::SceneDocument;
-use openrecord_domain::canvas::Size;
+use openrecord_domain::canvas::{FrameRate, Size};
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{
     Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, DisabledFilters,
@@ -96,7 +98,7 @@ use openrecord_domain::scene::{
 };
 use openrecord_domain::source::{
     CaptureTarget, SlideTransition, Slides, Slideshow, SlideshowEnd, Source, SourceKind, TextAlign,
-    TextOutline,
+    TextOutline, VideoModeChoice,
 };
 use serde::{Deserialize, Serialize};
 
@@ -104,7 +106,7 @@ use serde::{Deserialize, Serialize};
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 5;
+pub(super) const VERSION: u64 = 6;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -125,7 +127,7 @@ pub(super) struct Migration {
 
 /// Every migration step, oldest first. There is none from version 0: a
 /// version 0 file is not valid.
-pub(super) const MIGRATIONS: &[Migration] = &[V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5];
+pub(super) const MIGRATIONS: &[Migration] = &[V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6];
 
 /// Version 1 to 2: every item, group members included, gets the blend
 /// mode `normal` and no filter (ADR-0127).
@@ -242,6 +244,31 @@ fn v4_to_v5(_: &mut serde_json::Value) -> Result<(), ()> {
     Ok(())
 }
 
+/// Version 5 to 6: every video device source without a `mode` runs in
+/// Automatic, `null` (ADR-0164).
+pub(super) const V5_TO_V6: Migration = Migration {
+    from: 5,
+    apply: v5_to_v6,
+};
+
+fn v5_to_v6(value: &mut serde_json::Value) -> Result<(), ()> {
+    let sources = value
+        .get_mut("collection")
+        .and_then(|collection| collection.get_mut("sources"))
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or(())?;
+    for source in sources {
+        let kind = source
+            .get_mut("kind")
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or(())?;
+        if kind.get("type").and_then(serde_json::Value::as_str) == Some("video_device") {
+            kind.entry("mode").or_insert(serde_json::Value::Null);
+        }
+    }
+    Ok(())
+}
+
 /// A valid file.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Decoded {
@@ -319,6 +346,7 @@ enum KindV1 {
     },
     VideoDevice {
         device: Option<TargetV1>,
+        mode: Option<ModeV6>,
     },
     Image {
         file: Option<String>,
@@ -377,6 +405,37 @@ enum AlignV4 {
 struct OutlineV4 {
     width_px: u32,
     rgba: String,
+}
+
+/// A video device's chosen size and frame rate.
+#[derive(Serialize, Deserialize)]
+struct ModeV6 {
+    width: u32,
+    height: u32,
+    fps_num: u32,
+    fps_den: u32,
+}
+
+impl ModeV6 {
+    const fn new(mode: VideoModeChoice) -> Self {
+        Self {
+            width: mode.width,
+            height: mode.height,
+            fps_num: mode.frame_rate.num,
+            fps_den: mode.frame_rate.den,
+        }
+    }
+
+    const fn into_choice(self) -> VideoModeChoice {
+        VideoModeChoice {
+            width: self.width,
+            height: self.height,
+            frame_rate: FrameRate {
+                num: self.fps_num,
+                den: self.fps_den,
+            },
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -626,8 +685,9 @@ impl From<&SourceKind> for KindV1 {
                 target: target.as_ref().map(TargetV1::from),
                 cursor: *cursor,
             },
-            SourceKind::VideoDevice { device } => Self::VideoDevice {
+            SourceKind::VideoDevice { device, mode } => Self::VideoDevice {
                 device: device.as_ref().map(TargetV1::from),
+                mode: mode.map(ModeV6::new),
             },
             SourceKind::Image { file } => Self::Image { file: file.clone() },
             SourceKind::Color { rgba, size } => Self::Color {
@@ -882,8 +942,9 @@ impl SourceV1 {
                 target: target.map(TargetV1::into_target),
                 cursor,
             },
-            KindV1::VideoDevice { device } => SourceKind::VideoDevice {
+            KindV1::VideoDevice { device, mode } => SourceKind::VideoDevice {
                 device: device.map(TargetV1::into_target),
+                mode: mode.map(ModeV6::into_choice),
             },
             KindV1::Image { file } => SourceKind::Image { file },
             KindV1::Color {

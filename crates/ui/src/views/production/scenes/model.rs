@@ -236,7 +236,7 @@ pub fn source_caption(kind: &SourceKind) -> String {
         SourceKind::Display { target, .. } | SourceKind::Window { target, .. } => target
             .as_ref()
             .map_or_else(|| "not chosen".to_owned(), |target| target.label.clone()),
-        SourceKind::VideoDevice { device } => device
+        SourceKind::VideoDevice { device, .. } => device
             .as_ref()
             .map_or_else(|| "not chosen".to_owned(), |device| device.label.clone()),
         SourceKind::Image { file } => file.as_deref().map_or_else(

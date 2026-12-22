@@ -416,6 +416,33 @@ fn source_settings_are_checked() {
 }
 
 #[test]
+fn a_video_device_mode_is_checked() {
+    use crate::canvas::FrameRate;
+    use crate::source::VideoModeChoice;
+
+    let device = |width, height, num, den| SourceKind::VideoDevice {
+        device: None,
+        mode: Some(VideoModeChoice {
+            width,
+            height,
+            frame_rate: FrameRate { num, den },
+        }),
+    };
+    let refused = |kind: SourceKind| with(|sources, _| sources[0].kind = kind).unwrap_err();
+    let accepted = |kind: SourceKind| with(|sources, _| sources[0].kind = kind).is_ok();
+    let problem = SceneError::InvalidSource(SourceProblem::VideoMode);
+    assert!(accepted(device(1920, 1080, 30_000, 1_001)));
+    assert!(accepted(device(16_384, 1, 1000, 1)));
+    assert!(accepted(device(640, 480, 2000, 2)));
+    assert_eq!(refused(device(0, 1080, 30, 1)), problem);
+    assert_eq!(refused(device(1920, 16_385, 30, 1)), problem);
+    assert_eq!(refused(device(1920, 1080, 30, 0)), problem);
+    assert_eq!(refused(device(1920, 1080, 0, 1)), problem);
+    assert_eq!(refused(device(1920, 1080, 1001, 1)), problem);
+    assert_eq!(refused(device(1920, 1080, u32::MAX, 1)), problem);
+}
+
+#[test]
 fn slideshow_settings_are_checked() {
     use crate::scene::limits::{MAX_FADE_MS, MAX_SLIDES, MAX_SLIDE_MS, MIN_SLIDE_MS};
     use crate::source::{SlideTransition, Slides, Slideshow};

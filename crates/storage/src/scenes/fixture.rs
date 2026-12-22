@@ -1,13 +1,15 @@
 //! Scene documents shared by the storage tests.
 
 use openrecord_application::ports::scenes::SceneDocument;
-use openrecord_domain::canvas::Size;
+use openrecord_domain::canvas::{FrameRate, Size};
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{
     Alignment, Bounds, BoundsFit, Crop, ItemContent, Scene, SceneCollection, SceneItem, Transform,
     Vec2,
 };
-use openrecord_domain::source::{CaptureTarget, Source, SourceKind, TextAlign, TextOutline};
+use openrecord_domain::source::{
+    CaptureTarget, Source, SourceKind, TextAlign, TextOutline, VideoModeChoice,
+};
 use serde_json::{json, Value};
 
 use super::schema::{self, Migration};
@@ -81,6 +83,14 @@ pub(crate) fn rich_document() -> SceneDocument {
             "Camera",
             SourceKind::VideoDevice {
                 device: Some(target("usb#vid_046d&pid_085e", "Brio \"4K\"")),
+                mode: Some(VideoModeChoice {
+                    width: 1280,
+                    height: 720,
+                    frame_rate: FrameRate {
+                        num: 30_000,
+                        den: 1_001,
+                    },
+                }),
             },
         ),
         Source::new(
@@ -254,6 +264,7 @@ pub(crate) const TEST_MIGRATIONS: &[Migration] = &[
     schema::V2_TO_V3,
     schema::V3_TO_V4,
     schema::V4_TO_V5,
+    schema::V5_TO_V6,
 ];
 
 /// Every item transform of `document`, scene by scene, groups before

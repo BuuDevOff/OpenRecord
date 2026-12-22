@@ -13,7 +13,7 @@
 //! Kinds that capture something only name their target: the domain never
 //! opens a display, window, device or file.
 
-use crate::canvas::Size;
+use crate::canvas::{FrameRate, Size};
 use crate::ids::SourceId;
 
 pub mod slideshow;
@@ -58,6 +58,10 @@ pub enum SourceKind {
     VideoDevice {
         /// The device, or `None` until one is chosen.
         device: Option<CaptureTarget>,
+        /// The size and frame rate chosen, or `None` for Automatic (near
+        /// 1920×1080 at near 30 frames per second). The pixel format is
+        /// negotiated when the device opens (ADR-0164).
+        mode: Option<VideoModeChoice>,
     },
     /// A still image file.
     Image {
@@ -87,6 +91,21 @@ pub enum SourceKind {
     },
     /// Still images shown one after the other (ADR-0165).
     Slideshow(Slideshow),
+}
+
+/// The size and frame rate chosen for a video device source (ADR-0164).
+/// The device may no longer offer it: the closest mode is then used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct VideoModeChoice {
+    /// Width in pixels, 1 to
+    /// [`MAX_EDGE`](crate::scene::limits::MAX_EDGE).
+    pub width: u32,
+    /// Height in pixels, 1 to
+    /// [`MAX_EDGE`](crate::scene::limits::MAX_EDGE).
+    pub height: u32,
+    /// Frame rate, valid and at most
+    /// [`MAX_DEVICE_FPS`](crate::scene::limits::MAX_DEVICE_FPS).
+    pub frame_rate: FrameRate,
 }
 
 /// A source kind without its settings, for menus and labels.
@@ -207,7 +226,10 @@ impl SourceKindTag {
                 target: None,
                 cursor: true,
             },
-            Self::VideoDevice => SourceKind::VideoDevice { device: None },
+            Self::VideoDevice => SourceKind::VideoDevice {
+                device: None,
+                mode: None,
+            },
             Self::Image => SourceKind::Image { file: None },
             Self::Color => SourceKind::Color {
                 rgba: DEFAULT_COLOR_RGBA,
@@ -245,7 +267,7 @@ impl SourceKind {
     pub const fn capture_target(&self) -> Option<&CaptureTarget> {
         match self {
             Self::Display { target, .. } | Self::Window { target, .. } => target.as_ref(),
-            Self::VideoDevice { device } => device.as_ref(),
+            Self::VideoDevice { device, .. } => device.as_ref(),
             Self::Image { .. } | Self::Color { .. } | Self::Text { .. } | Self::Slideshow(_) => {
                 None
             }

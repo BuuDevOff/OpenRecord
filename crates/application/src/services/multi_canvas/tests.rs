@@ -594,6 +594,7 @@ fn captures_in_lists_the_visible_capture_sources_once() {
             3,
             SourceKind::VideoDevice {
                 device: Some(target("cam-1")),
+                mode: None,
             },
         ),
         source(

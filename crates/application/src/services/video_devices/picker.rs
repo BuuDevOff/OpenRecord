@@ -15,6 +15,7 @@
 //! changed) is never refused: the closest mode is used and flagged, so the
 //! settings can say so.
 
+use openrecord_domain::source::VideoModeChoice;
 use openrecord_media_core::FrameRate;
 
 use crate::ports::video_devices::VideoDeviceMode;
@@ -91,6 +92,26 @@ impl ModeChoice {
         mode.width == self.width
             && mode.height == self.height
             && same_rate(mode.frame_rate, self.frame_rate)
+    }
+}
+
+impl From<VideoModeChoice> for ModeChoice {
+    fn from(choice: VideoModeChoice) -> Self {
+        Self {
+            width: choice.width,
+            height: choice.height,
+            frame_rate: choice.frame_rate,
+        }
+    }
+}
+
+impl From<ModeChoice> for VideoModeChoice {
+    fn from(choice: ModeChoice) -> Self {
+        Self {
+            width: choice.width,
+            height: choice.height,
+            frame_rate: choice.frame_rate,
+        }
     }
 }
 

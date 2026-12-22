@@ -47,7 +47,7 @@ fn a_rich_document_round_trips_exactly() {
 fn the_file_spells_every_field_as_documented() {
     let value = to_value(&rich_document());
     assert_eq!(value["format"], "openrecord.scenes");
-    assert_eq!(value["version"], 5);
+    assert_eq!(value["version"], 6);
     assert_eq!(value["next_id"], 100);
     assert_eq!(value["active_scene"], 2);
     let collection = &value["collection"];
@@ -69,6 +69,10 @@ fn the_file_spells_every_field_as_documented() {
     );
     assert_eq!(sources[2]["kind"]["type"], "video_device");
     assert_eq!(sources[2]["kind"]["device"]["key"], "usb#vid_046d&pid_085e");
+    assert_eq!(
+        sources[2]["kind"]["mode"],
+        json!({ "width": 1280, "height": 720, "fps_num": 30_000, "fps_den": 1_001 })
+    );
     assert_eq!(sources[4]["kind"], json!({ "type": "image", "file": null }));
     assert_eq!(
         sources[5]["kind"],
@@ -430,8 +434,8 @@ fn deeply_nested_groups_stop_at_the_parser_limit() {
 
 #[test]
 fn newer_versions_are_reported_with_their_number() {
-    let bytes = b"{\"format\":\"openrecord.scenes\",\"version\":6,\"collection\":7}";
-    assert_eq!(decode(bytes), Err(DecodeError::Newer(6)));
+    let bytes = b"{\"format\":\"openrecord.scenes\",\"version\":7,\"collection\":7}";
+    assert_eq!(decode(bytes), Err(DecodeError::Newer(7)));
     let bytes = changed(|v| v["version"] = json!(u64::MAX));
     assert_eq!(decode(&bytes), Err(DecodeError::Newer(u64::MAX)));
 }
@@ -510,6 +514,53 @@ fn older_versions_are_migrated_step_by_step() {
     // A current file does not migrate.
     let current = decode_with(&encode(&small_document()).unwrap(), TEST_MIGRATIONS).unwrap();
     assert_eq!(current.migrated_from, None);
+}
+
+#[test]
+fn version_5_video_devices_run_in_automatic() {
+    let mut value = to_value(&rich_document());
+    value["version"] = json!(5);
+    value["collection"]["sources"][2]["kind"]
+        .as_object_mut()
+        .unwrap()
+        .remove("mode")
+        .unwrap();
+    let decoded = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+    assert_eq!(decoded.migrated_from, Some(5));
+    let camera = decoded.document.collection.sources()[2].kind.clone();
+    assert!(matches!(
+        camera,
+        SourceKind::VideoDevice {
+            device: Some(_),
+            mode: None
+        }
+    ));
+    // Written again, the file has the field.
+    let again = to_value(&decoded.document);
+    assert_eq!(
+        again["collection"]["sources"][2]["kind"]["mode"],
+        Value::Null
+    );
+}
+
+#[test]
+fn a_video_device_mode_is_checked_when_read() {
+    let with_mode = |mode: Value| {
+        let mut value = to_value(&rich_document());
+        value["collection"]["sources"][2]["kind"]["mode"] = mode;
+        decode(&serde_json::to_vec(&value).unwrap())
+    };
+    assert_eq!(
+        with_mode(json!({ "width": 1280, "height": 720, "fps_num": 30, "fps_den": 0 })),
+        Err(DecodeError::Invalid(Some(SceneError::InvalidSource(
+            SourceProblem::VideoMode
+        ))))
+    );
+    assert_eq!(
+        with_mode(json!({ "width": 1280, "height": 720 })),
+        Err(DecodeError::Invalid(None))
+    );
+    assert!(with_mode(Value::Null).is_ok());
 }
 
 /// The rich document as a version 3 file: text sources without `align`

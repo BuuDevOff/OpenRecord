@@ -44,7 +44,7 @@ impl CaptureKey {
         let (kind, target, cursor) = match kind {
             SourceKind::Display { target, cursor } => (CaptureKind::Display, target, *cursor),
             SourceKind::Window { target, cursor } => (CaptureKind::Window, target, *cursor),
-            SourceKind::VideoDevice { device } => (CaptureKind::VideoDevice, device, false),
+            SourceKind::VideoDevice { device, .. } => (CaptureKind::VideoDevice, device, false),
             _ => return None,
         };
         target.as_ref().map(|target| Self {
