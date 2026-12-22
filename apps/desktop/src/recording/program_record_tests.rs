@@ -947,3 +947,106 @@ fn a_full_volume_on_the_program_gives_the_reserve_back_and_the_watch_stops_it() 
     let finalized = journal.finalized.expect("a final journal record");
     assert_eq!(finalized.committed.bytes_written, file.bytes);
 }
+
+// ---------------------------------------------------------------------------
+// Split into parts (ADR-0176)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_recording_on_the_program_splits_into_parts_named_after_the_first() {
+    use openrecord_application::ports::recorder::SplitRequest;
+    use openrecord_application::services::recording::SplitLimits;
+
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let rig = rig(TestProgram::new(&clock));
+    assert!(rig.recorder.splits(), "the program splits");
+    for container in [
+        RecordingContainer::FragmentedMp4,
+        RecordingContainer::Matroska,
+    ] {
+        let extension = container.extension();
+        let scratch = Scratch::new(&format!("split-{extension}"));
+        let told = Arc::new(Mutex::new(Vec::<String>::new()));
+        let heard = Arc::clone(&told);
+        let split = SplitRequest {
+            limits: SplitLimits {
+                max_bytes: None,
+                max_duration: Some(Duration::from_millis(400)),
+            },
+            before_part: Some(Arc::new(move |part: &Path| {
+                let name = part.file_name().unwrap().to_string_lossy().into_owned();
+                heard.lock().unwrap().push(name);
+            })),
+        };
+        let first = scratch.0.join(format!("clip.{extension}"));
+        let run = rig
+            .recorder
+            .launch_split(&first, container, split)
+            .expect("the split recording starts on the program");
+        std::thread::sleep(Duration::from_millis(1_800));
+        assert_eq!(run.ended(), None, "{container}: it runs");
+        let file = run.stop().expect("the recording stops");
+        assert!(file.complete, "{container}: {file:?}");
+        assert_eq!(file.path, first);
+
+        let second = format!("clip part 002.{extension}");
+        let told = told.lock().unwrap().clone();
+        assert_eq!(told.first(), Some(&second), "{container}: {told:?}");
+        let files = scratch.files();
+        let parts: Vec<&String> = files
+            .iter()
+            .filter(|name| name.ends_with(&format!(".{extension}")))
+            .collect();
+        assert!(parts.len() >= 2, "{container}: {files:?}");
+        assert!(files.contains(&second), "{container}: {files:?}");
+        // Every part is a whole file with a final journal record, opening
+        // on a keyframe.
+        let mut frames = 0;
+        for name in &parts {
+            let path = scratch.0.join(name);
+            let data = std::fs::read(&path).unwrap();
+            let read = frames_read_back(&data, container);
+            assert!(read > 0, "{container}: {name} holds no frame");
+            frames += read;
+            let journal = read_journal(&std::fs::read(journal_path_for(&path)).unwrap()).unwrap();
+            assert!(
+                journal.finalized.expect("a final record").durable,
+                "{container}: {name}"
+            );
+        }
+        assert_eq!(frames, file.frames, "{container}: frames over every part");
+        println!(
+            "{container}: {} parts, {frames} frames, told of {told:?}",
+            parts.len()
+        );
+    }
+}
+
+#[test]
+fn without_a_program_that_records_the_own_launcher_gets_the_split() {
+    use openrecord_application::ports::recorder::SplitRequest;
+    use openrecord_application::services::recording::SplitLimits;
+
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let rig = rig(TestProgram {
+        records: false,
+        ..TestProgram::new(&clock)
+    });
+    // Own does not split, so neither does the launcher.
+    assert!(!rig.recorder.splits());
+    let split = SplitRequest::new(SplitLimits {
+        max_bytes: Some(1 << 20),
+        max_duration: None,
+    });
+    let refused = rig
+        .recorder
+        .launch_split(Path::new("clip.mkv"), RecordingContainer::Matroska, split)
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(refused, LaunchError::Failed(OWN.into()));
+    assert_eq!(
+        *rig.own.asked.lock().unwrap(),
+        [RecordingContainer::Matroska]
+    );
+    assert_eq!(rig.program.launches.load(Ordering::SeqCst), 0);
+}

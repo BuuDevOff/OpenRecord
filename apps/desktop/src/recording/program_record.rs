@@ -16,28 +16,37 @@
 //! ended under it, says so ([`LaunchedRecording::ended`]), and the
 //! recorder stops it at once with its file kept (TASK.md 7.7).
 //!
+//! A recording can be split into parts (ADR-0176): the later files are
+//! named after the first by `PartFiles`, each made with its journal next
+//! to it and written through the same space valve; the shared encoder is
+//! asked for the keyframe each part starts on.
+//!
 //! Each recording's file and journal write through the space watch's
 //! valve when one is given ([`ProgramRecorder::with_valve`], ADR-0084): a
 //! write that finds the volume full gets the emergency reserve back, is
 //! written again in its room, and the watch stops the recording.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use openrecord_application::ports::encoding::{AudioCodec, VideoCodec};
+use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedFile, RecordingContainer, RecordingLauncher,
+    SplitRequest,
 };
 use openrecord_application::services::mux_loop::{MuxLoopExit, SyncPolicy};
 use openrecord_application::services::pause::PauseError;
 use openrecord_application::services::program_output::{
     OutputError, ProgramLauncher, ProgramOutputs, ProgramRecordingReport, RecordingClock,
-    RecordingTarget,
+    RecordingSplit, RecordingTarget,
 };
 use openrecord_application::services::recorder_space::SpaceValve;
+use openrecord_application::services::recording::{PartFiles, RecordingOutput};
 use openrecord_domain::recording::RecordingState;
 use tracing::{info, warn};
 
@@ -198,6 +207,32 @@ fn launch_failure(error: &OutputError) -> LaunchError {
     }
 }
 
+/// Create part `path` of a split recording (ADR-0176) with its journal,
+/// for `PartFiles`, through `valve` when there is one: a taken name is
+/// `AlreadyExists`, so the next name is tried; a part whose journal
+/// cannot be made is removed again.
+fn create_part(
+    path: &Path,
+    session: u64,
+    container: Container,
+    valve: Option<&SpaceValve>,
+) -> io::Result<RecordingOutput> {
+    if name_taken(path) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let mut created = Created::default();
+    let output =
+        create_output_in(path, session, container, &mut created).map_err(|error| match error {
+            LaunchError::FileExists => io::Error::from(io::ErrorKind::AlreadyExists),
+            LaunchError::Failed(reason) => io::Error::other(reason),
+        })?;
+    created.keep();
+    Ok(match valve {
+        Some(valve) => valve.back(output),
+        None => output,
+    })
+}
+
 /// Whether `path` ends in the extension of `container`, case aside.
 fn has_extension(path: &Path, container: RecordingContainer) -> bool {
     path.extension()
@@ -225,6 +260,37 @@ impl RecordingLauncher for ProgramRecorder {
         if !self.program.records() {
             return self.own.launch_in(path, container);
         }
+        self.launch_with(path, container, None)
+    }
+
+    /// The program splits as the application's recordings do; a pipeline
+    /// of its own splits when its launcher does.
+    fn splits(&self) -> bool {
+        self.program.records() || self.own.splits()
+    }
+
+    fn launch_split(
+        &self,
+        path: &Path,
+        container: RecordingContainer,
+        split: SplitRequest,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        if !self.program.records() {
+            return self.own.launch_split(path, container, split);
+        }
+        self.launch_with(path, container, Some(split))
+    }
+}
+
+impl ProgramRecorder {
+    /// Record on the program into `path` in `container`, split into parts
+    /// by `split` when there is one.
+    fn launch_with(
+        &self,
+        path: &Path,
+        container: RecordingContainer,
+        split: Option<SplitRequest>,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
         if !has_extension(path, container) {
             warn!(
                 container = container.short_name(),
@@ -258,14 +324,33 @@ impl RecordingLauncher for ProgramRecorder {
             Some(valve) => valve.back(output),
             None => output,
         };
-        let clock = self
-            .outputs
-            .start_recording(RecordingTarget {
-                container: container.container(),
-                sync_policy: SyncPolicy::EveryCheckpoint,
-                output,
-            })
-            .map_err(|error| launch_failure(&error))?;
+        let target = RecordingTarget {
+            container: container.container(),
+            sync_policy: SyncPolicy::EveryCheckpoint,
+            output,
+        };
+        let started = match split {
+            Some(SplitRequest {
+                limits,
+                before_part,
+            }) => {
+                let parts_in = container.container();
+                let valve = self.valve.clone();
+                let parts = PartFiles::new(path, move |part: &Path| {
+                    create_part(part, session, parts_in, valve.as_ref())
+                })
+                .before_each(before_part);
+                self.outputs.start_split_recording(
+                    target,
+                    RecordingSplit {
+                        limits,
+                        next: Box::new(parts),
+                    },
+                )
+            }
+            None => self.outputs.start_recording(target),
+        };
+        let clock = started.map_err(|error| launch_failure(&error))?;
         created.keep();
         // The pipeline may have started before, for a stream: its sound
         // is the one the recording gets.
