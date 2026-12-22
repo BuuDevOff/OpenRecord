@@ -5,9 +5,10 @@
 //! through it; Production never shows an ingest URL or anything from the
 //! credential store. While a stream runs, each channel it was started for
 //! reads its own status from the stream status port: connecting, live
-//! with the time and the bitrate, reconnecting with the attempt, failed
-//! with a short reason and a Retry (a Tab stop), stopped. A Retry
-//! connects that channel again and nothing else.
+//! with the time and the bitrate, congested with the frames it dropped,
+//! reconnecting with the attempt, failed with a short reason and a Retry
+//! (a Tab stop), stopped. A Retry connects that channel again and nothing
+//! else.
 //!
 //! The rows, with every text they show, are worked out when the list, a
 //! switch, a retry or the stream's statuses change, not while drawing.
@@ -24,7 +25,7 @@ use openrecord_domain::platform::{self, PlatformInfo};
 use openrecord_domain::stream::{Destination, DestinationState, Protocol};
 
 use super::layout::{header_meta, panel_header};
-use super::stream_status::link_line;
+use super::stream_status::{link_line, CongestionWatch};
 use super::transport::reachable;
 use super::{ProductionEvent, ProductionView};
 use crate::components::{
@@ -71,6 +72,12 @@ pub struct ChannelStatus {
     pub tone: StatusTone,
 }
 
+/// What a live channel that drops video reads as.
+const CONGESTED: ChannelStatus = ChannelStatus {
+    label: "Congested",
+    tone: StatusTone::Warning,
+};
+
 /// The status of a channel whose connection state is `state`; `None`
 /// while the stream reports none for it, which reads as offline.
 pub fn channel_status(state: Option<DestinationState>) -> ChannelStatus {
@@ -116,9 +123,10 @@ pub struct ChannelRow {
     pub status: ChannelStatus,
     /// Second line of the row: the status, then the platform and the
     /// protocol, or what the stream reports (time live and bitrate, the
-    /// attempt, the failure).
+    /// congestion and the frames dropped, the attempt, the failure).
     pub detail: SharedString,
-    /// The full failure sentence, while it failed.
+    /// The row's accessible description: the full failure sentence, why
+    /// it reconnects, or the congestion and the frames it dropped.
     pub reason: Option<SharedString>,
     /// Its Retry, while it failed and the stream runs.
     pub retry: Option<RetryControl>,
@@ -130,16 +138,18 @@ impl ChannelRow {
     /// The row for `destination`, with nothing from a stream.
     #[cfg(test)]
     pub fn from_destination(destination: &Destination, pending: bool) -> Self {
-        Self::new(destination, pending, None, None)
+        Self::new(destination, pending, None, false, None)
     }
 
-    /// The row for `destination`, whose stream status is `live`; `retry`
-    /// says whether a failure can be retried now, and whether a retry of
-    /// it is in flight.
+    /// The row for `destination`, whose stream status is `live`;
+    /// `congested` when the last reads count it as congested; `retry` says
+    /// whether a failure can be retried now, and whether a retry of it is
+    /// in flight.
     fn new(
         destination: &Destination,
         pending: bool,
         live: Option<&DestinationStatus>,
+        congested: bool,
         retry: Option<bool>,
     ) -> Self {
         let platform = platform::find(&destination.platform);
@@ -151,8 +161,12 @@ impl ChannelRow {
         };
         let platform_name = platform.map_or(UNKNOWN_PLATFORM, |platform| platform.name);
         let protocol = protocol_label(destination.protocol);
-        let status = channel_status(live.map(|live| live.status.state()));
-        let report = live.map(link_line);
+        let report = live.map(|live| link_line(live, congested));
+        let status = if report.as_ref().is_some_and(|line| line.congested) {
+            CONGESTED
+        } else {
+            channel_status(live.map(|live| live.status.state()))
+        };
         let detail = report
             .as_ref()
             .and_then(|line| line.text.clone())
@@ -197,6 +211,10 @@ pub struct ChannelList {
     applied: u64,
     /// The stream's last statuses, one per destination it was started for.
     live: Vec<DestinationStatus>,
+    /// Which of them are congested, by the reads so far.
+    watch: CongestionWatch,
+    /// The congested ones at the last read.
+    congested: Vec<DestinationId>,
     /// Whether a failed destination can be retried: the stream runs.
     retry_offered: bool,
     /// Destinations whose retry is in flight.
@@ -345,6 +363,7 @@ impl ChannelList {
         if statuses == self.live && retry_offered == self.retry_offered {
             return false;
         }
+        self.congested = self.watch.observe(&statuses);
         self.live = statuses;
         self.retry_offered = retry_offered;
         let before = self.shown.clone();
@@ -386,6 +405,7 @@ impl ChannelList {
         retry_offered: bool,
     ) {
         self.retrying.retain(|id| !ids.contains(id));
+        self.congested = self.watch.observe(&statuses);
         self.live = statuses;
         self.retry_offered = retry_offered;
         self.reshow();
@@ -410,6 +430,7 @@ impl ChannelList {
                     destination,
                     self.pending.contains(&destination.id),
                     status,
+                    self.congested.contains(&destination.id),
                     retry,
                 )
             })
@@ -981,6 +1002,79 @@ mod tests {
         assert_eq!(
             view.read_with(&cx, |view, _| view.channels.errors().count()),
             0
+        );
+    }
+
+    /// A live status of `id`: `dropped` frames so far, `dropping` by the
+    /// port's flag, live for `seconds`.
+    fn live_status(id: u64, dropped: u64, dropping: bool, seconds: u64) -> DestinationStatus {
+        use openrecord_application::ports::streaming::{LinkStatus, OutputCounters};
+        DestinationStatus {
+            destination: DestinationId::from_raw(id),
+            status: LinkStatus::Live {
+                bitrate_kbps: 2_500,
+                dropped_frames: dropped,
+                congested: dropping,
+            },
+            counters: OutputCounters {
+                video_frames_sent: 1_000,
+                dropped_gop: dropped,
+                ..OutputCounters::default()
+            },
+            live_for: Some(std::time::Duration::from_secs(seconds)),
+        }
+    }
+
+    #[test]
+    fn a_channel_that_drops_frames_reads_congested_until_the_drops_stop() {
+        let mut list = loaded(vec![
+            destination(1, PlatformId::custom(), "main", true),
+            destination(2, PlatformId::custom(), "backup", true),
+        ]);
+        assert!(list.apply_live(
+            vec![live_status(1, 0, false, 10), live_status(2, 0, false, 10)],
+            true
+        ));
+        let row = |list: &ChannelList, index: usize| list.rows()[index].clone();
+        assert_eq!(
+            row(&list, 0).status,
+            channel_status(Some(DestinationState::Live))
+        );
+        assert_eq!(row(&list, 0).reason, None);
+
+        // The second drops 30 frames between two reads, its flag already
+        // cleared: congested, amber, with the count and the description.
+        assert!(list.apply_live(
+            vec![live_status(1, 0, false, 11), live_status(2, 30, false, 11)],
+            true
+        ));
+        let backup = row(&list, 1);
+        assert_eq!(backup.status.label, "Congested");
+        assert_eq!(backup.status.tone, StatusTone::Warning);
+        assert_eq!(backup.detail, "Congested · 2.5 Mbps · 30 dropped");
+        assert_eq!(
+            backup.reason.as_deref(),
+            Some(
+                "Congested: the connection is not keeping up, so video frames are being \
+                 dropped. 30 video frames dropped so far (2.9%)."
+            )
+        );
+        assert_eq!(backup.retry, None);
+        // The healthy one is untouched.
+        assert_eq!(row(&list, 0).detail, "Live 0:11 · 2.5 Mbps");
+        assert_eq!(row(&list, 0).status.tone, StatusTone::Accent);
+
+        // No more drops: live again, the count kept.
+        assert!(list.apply_live(
+            vec![live_status(1, 0, false, 12), live_status(2, 30, false, 12)],
+            true
+        ));
+        let backup = row(&list, 1);
+        assert_eq!(backup.status, channel_status(Some(DestinationState::Live)));
+        assert_eq!(backup.detail, "Live 0:12 · 2.5 Mbps · 30 dropped");
+        assert_eq!(
+            backup.reason.as_deref(),
+            Some("30 video frames dropped so far (2.9%).")
         );
     }
 }
