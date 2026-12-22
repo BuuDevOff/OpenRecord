@@ -66,7 +66,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollEvent, Task, Window,
 };
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
-use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_application::services::audio_routing::{AudioRoutingService, EditGesture};
 use openrecord_domain::audio_routing::limits::MAX_GAIN;
 use openrecord_domain::audio_routing::node_editor::camera::sanitize;
 use openrecord_domain::audio_routing::node_editor::geometry::point;
@@ -152,6 +152,9 @@ pub(crate) struct PatchbayView {
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     selection: Selection,
     gesture: Option<Gesture>,
+    /// The gesture of the link gain key held down: its steps make one
+    /// undo step. Any other key or a press ends it.
+    gain_gesture: Option<EditGesture>,
     /// Where a released drag left its boxes, drawn there until the
     /// routing has the move.
     settling: Vec<(NodeRef, Point)>,
@@ -208,6 +211,7 @@ impl PatchbayView {
             bounds: Rc::new(Cell::new(None)),
             selection: Selection::default(),
             gesture: None,
+            gain_gesture: None,
             settling: Vec::new(),
             jobs: VecDeque::new(),
             busy: false,
@@ -344,7 +348,20 @@ impl PatchbayView {
         select_new: bool,
         cx: &mut Context<'_, Self>,
     ) {
-        self.request(Request::Edit(Box::new(build)), select_new, cx);
+        self.request(Request::Edit(Box::new(build), None), select_new, cx);
+    }
+
+    /// [`request_edit`](Self::request_edit) under `gesture`: the edits
+    /// of one gesture make one undo step.
+    fn request_gestured_edit(
+        &mut self,
+        build: impl FnOnce(&mut RoutingDocument) -> Result<Option<RoutingCommand>, String>
+            + Send
+            + 'static,
+        gesture: Option<EditGesture>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.request(Request::Edit(Box::new(build), gesture), false, cx);
     }
 
     /// Run the meter loop (`on`) or stop it: Production runs it while
@@ -634,11 +651,23 @@ impl PatchbayView {
     /// Change the gain of the selected links by `step_db` (`None`: back
     /// to unity), as one undo step.
     fn step_link_gain(&mut self, step_db: Option<f32>, cx: &mut Context<'_, Self>) {
+        self.link_gain_key(step_db, false, cx);
+    }
+
+    /// [`step_link_gain`](Self::step_link_gain) from a key: the steps of
+    /// a key held down (`held`) make one undo step, as in the routing
+    /// matrix and on a strip's fader.
+    fn link_gain_key(&mut self, step_db: Option<f32>, held: bool, cx: &mut Context<'_, Self>) {
         let links: Vec<_> = self.selection.links().iter().copied().collect();
         if links.is_empty() {
             return;
         }
-        self.request_edit(
+        let gesture = step_db.map(|_| match self.gain_gesture {
+            Some(gesture) if held => gesture,
+            _ => self.routing.new_gesture(),
+        });
+        self.gain_gesture = gesture;
+        self.request_gestured_edit(
             move |draft| {
                 let mut commands = Vec::new();
                 for id in links {
@@ -654,7 +683,7 @@ impl PatchbayView {
                 }
                 Ok((!commands.is_empty()).then_some(RoutingCommand::Batch(commands)))
             },
-            false,
+            gesture,
             cx,
         );
     }
@@ -725,6 +754,7 @@ impl PatchbayView {
         // press, after the patchbay sees it.
         let focus = self.focus.clone();
         window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        self.gain_gesture = None;
         if !self.loaded {
             return;
         }
@@ -965,6 +995,10 @@ impl PatchbayView {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         let command = modifiers.secondary(cx);
+        // Only the gain keys continue a gesture.
+        if command || !matches!(keystroke.key.as_str(), "[" | "]") {
+            self.gain_gesture = None;
+        }
         let centre = {
             let view = self.camera().view;
             point(view.width * 0.5, view.height * 0.5)
@@ -999,8 +1033,8 @@ impl PatchbayView {
             (false, "f10") if modifiers.shift => self.open_menu_from_keys(cx),
             (false, "menu") => self.open_menu_from_keys(cx),
             (false, "m") => self.toggle_link_mute(cx),
-            (false, "[") => self.step_link_gain(Some(-GAIN_STEP_DB), cx),
-            (false, "]") => self.step_link_gain(Some(GAIN_STEP_DB), cx),
+            (false, "[") => self.link_gain_key(Some(-GAIN_STEP_DB), event.is_held, cx),
+            (false, "]") => self.link_gain_key(Some(GAIN_STEP_DB), event.is_held, cx),
             (false, "0") => self.step_link_gain(None, cx),
             (false, "f") => self.fit(cx),
             (false, ".") => self.focus_selection(cx),

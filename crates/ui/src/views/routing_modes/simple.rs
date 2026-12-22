@@ -39,12 +39,6 @@ use crate::theme::Percent;
 /// slider. The slider is linear in decibels from here to 0 dB at 100 %.
 pub(super) const FLOOR_DB: f32 = -60.0;
 
-/// The first gesture number of this view. The service merges the edits
-/// of one gesture on one node into one undo step, and every view numbers
-/// its own gestures; starting far from the mixer's numbers keeps a
-/// volume change here from joining a fader drag there.
-const FIRST_GESTURE: u64 = 1 << 40;
-
 /// The groups the list shows, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum SourceGroup {
@@ -270,8 +264,6 @@ pub struct SimpleRoutingView {
     queue: VecDeque<SimpleEdit>,
     /// A change is with the service.
     in_flight: bool,
-    /// Gestures numbered so far.
-    gestures: u64,
     /// The source whose volume the last change moved, and its gesture: a
     /// run of volume changes to one source makes one undo step.
     gesture: Option<(InputId, EditGesture)>,
@@ -304,7 +296,6 @@ impl SimpleRoutingView {
             reads: 0,
             queue: VecDeque::new(),
             in_flight: false,
-            gestures: FIRST_GESTURE,
             gesture: None,
             error: None,
             focus: BTreeMap::new(),
@@ -392,12 +383,12 @@ impl SimpleRoutingView {
             return;
         }
         row.gain = gain;
-        let gesture = match self.gesture {
-            Some((on, gesture)) if on == input => gesture,
-            _ => {
-                self.gestures += 1;
-                EditGesture(self.gestures)
-            }
+        // Numbered by the routing, so a volume change here never joins a
+        // fader drag in the mixer.
+        let gesture = match (self.gesture, &self.routing) {
+            (Some((on, gesture)), _) if on == input => gesture,
+            (_, Some(routing)) => routing.new_gesture(),
+            (_, None) => return,
         };
         self.gesture = Some((input, gesture));
         // The latest volume of one gesture replaces the one still waiting.

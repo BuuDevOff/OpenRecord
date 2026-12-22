@@ -288,6 +288,22 @@ impl Rig {
         frames(&mut self.cx, 1);
     }
 
+    /// `key` pressed, then repeated `repeats` times while held, then
+    /// released.
+    fn hold(&mut self, key: &'static str, repeats: usize) {
+        let keystroke = Keystroke::parse(key).expect("a keystroke");
+        for held in std::iter::once(false).chain(std::iter::repeat_n(true, repeats)) {
+            self.cx.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: held,
+                prefer_character_input: false,
+            });
+            frames(&mut self.cx, 1);
+        }
+        self.cx.simulate_event(KeyUpEvent { keystroke });
+        frames(&mut self.cx, 1);
+    }
+
     pub(super) fn position(&self, node: NodeRef) -> Option<Point> {
         self.routing
             .draft()
@@ -917,6 +933,32 @@ fn the_selected_links_gain_steps_in_decibels() {
     rig.key("0");
     assert!(db(&rig).abs() < 1e-6);
     assert_eq!(rig.stats().gains, 0);
+}
+
+#[gpui::test]
+fn a_held_gain_key_is_one_undo_step() {
+    let mut rig = open(document());
+    let draft = rig.routing.draft();
+    let master = NodeRef::Bus(draft.master().unwrap().id);
+    let link = draft
+        .connections
+        .iter()
+        .find(|c| c.from == master)
+        .unwrap()
+        .id;
+    let db = |rig: &Rig| 20.0 * rig.routing.draft().connection(link).unwrap().gain.log10();
+    rig.click(point(568.0, 40.0));
+    // Pressed and repeated four times: five decibels, one step.
+    rig.hold("]", 4);
+    assert!((db(&rig) - 5.0).abs() < 1e-3, "{}", db(&rig));
+    // A second hold is a step of its own.
+    rig.hold("[", 2);
+    assert!((db(&rig) - 2.0).abs() < 1e-3, "{}", db(&rig));
+    rig.key("ctrl-z");
+    assert!((db(&rig) - 5.0).abs() < 1e-3, "{}", db(&rig));
+    rig.key("ctrl-z");
+    assert!(db(&rig).abs() < 1e-6, "{}", db(&rig));
+    assert!(!rig.routing.can_undo(), "two holds, two steps");
 }
 
 #[test]

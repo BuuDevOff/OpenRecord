@@ -3,7 +3,9 @@
 //! none is made on the UI thread. Requests wait in order; the next one
 //! starts when the service answered the last.
 
-use openrecord_application::services::audio_routing::{AudioRoutingService, EditOutcome};
+use openrecord_application::services::audio_routing::{
+    AudioRoutingService, EditGesture, EditOutcome,
+};
 use openrecord_domain::audio_routing::{RoutingCommand, RoutingDocument, Viewport};
 
 /// Builds a command from the draft, which it may allocate identifiers
@@ -16,8 +18,9 @@ pub(super) type Build =
 pub(super) enum Request {
     /// Read the draft.
     Read,
-    /// One edit of the draft, one undo step.
-    Edit(Build),
+    /// One edit of the draft, one undo step; the edits of one gesture
+    /// (a key held down) make one step together.
+    Edit(Build, Option<EditGesture>),
     /// Undo the last edit.
     Undo,
     /// Redo the last undone edit.
@@ -63,9 +66,9 @@ pub(super) struct Reply {
 pub(super) fn run(routing: &AudioRoutingService, request: Request) -> Reply {
     let notice = match request {
         Request::Read => Notice::Keep,
-        Request::Edit(build) => {
+        Request::Edit(build, gesture) => {
             let mut refused = None;
-            let outcome = routing.edit_with(|draft| match build(draft) {
+            let outcome = routing.edit_with_gesture(gesture, |draft| match build(draft) {
                 Ok(command) => command,
                 Err(reason) => {
                     refused = Some(reason);
