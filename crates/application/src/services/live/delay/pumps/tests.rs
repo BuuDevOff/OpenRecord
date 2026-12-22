@@ -470,3 +470,29 @@ fn each_lane_plays_its_own_delay_from_one_store() {
         assert_eq!(lane.below_minimum, None);
     }
 }
+
+#[test]
+fn every_one_of_many_channels_is_fed_at_the_same_delay() {
+    let mut program = Program::new(Format::DEFAULT, CAPACITY, StoreSettings::default());
+    let lanes: Vec<_> = (0..40).map(|_| Arc::new(FakeLane::default())).collect();
+    let clock = Clock::new();
+    let mut pumps = DelayPumps::new(
+        program.store.clone(),
+        planned(lanes.clone()),
+        &clock.dyn_clock(),
+    );
+    let mut readout = None;
+    for _ in 0..(i64::from(DELAY_SECONDS + 2) * Format::DEFAULT.gop) {
+        let now = program.step();
+        for lane in &lanes {
+            lane.set_now(now);
+        }
+        readout = Some(pumps.step(clock.at(now)));
+    }
+    let readout = readout.expect("a step");
+    assert_eq!(readout.state.output, OutputState::Delayed);
+    assert_eq!(pumps.feeds().len(), lanes.len());
+    for lane in &lanes {
+        assert_ne!(lane.received().len(), 0, "a channel got nothing");
+    }
+}

@@ -151,9 +151,11 @@ impl StoreSettings {
     /// Keyframes indexed by default: 1200 s with a keyframe every
     /// 0.3 s, and more than four times the 600 of a 2 s GOP.
     pub const DEFAULT_MAX_KEYFRAMES: usize = 4096;
-    /// Cursors by default: one per destination, the replay buffer and
-    /// clips.
-    pub const DEFAULT_MAX_CURSORS: usize = 16;
+    /// Cursors by default: one per destination, the replay buffer, clips
+    /// and a delay being built. Nothing limits how many channels go live,
+    /// and a channel without a cursor gets nothing, so the bound is far
+    /// above any real count; a free slot costs one pointer.
+    pub const DEFAULT_MAX_CURSORS: usize = 256;
     /// Epochs whose tracks are kept by default.
     pub const DEFAULT_MAX_EPOCHS: usize = 16;
 
