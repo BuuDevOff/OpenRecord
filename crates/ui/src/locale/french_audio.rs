@@ -337,4 +337,22 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PatchNothingToAdd, "Rien à ajouter sous ce nom"),
     (Key::PatchPreGain, "Pré {gain}"),
     (Key::PatchSilent, "Silence"),
+    // The choice of the monitoring device on the Audio page.
+    (Key::MonitorDeviceTitle, "Périphérique de retour"),
+    (
+        Key::MonitorDeviceCaption,
+        "Le bus de retour joue ici tant qu’une entrée est dans le retour\u{a0}; rien ne joue sinon.",
+    ),
+    (Key::MonitorDeviceDefault, "Périphérique de lecture par défaut"),
+    (Key::MonitorDeviceMissing, "{name} (non connecté)"),
+    (Key::MonitorDeviceUnnamed, "Un périphérique sans nom"),
+    (Key::MonitorDeviceReading, "Lecture des périphériques de lecture…"),
+    (
+        Key::MonitorDeviceReadFailed,
+        "Les périphériques de lecture ne peuvent pas être lus\u{a0}: {error}.",
+    ),
+    (
+        Key::MonitorDeviceNotChanged,
+        "Le périphérique de retour n’a pas été changé\u{a0}: {error}.",
+    ),
 ];

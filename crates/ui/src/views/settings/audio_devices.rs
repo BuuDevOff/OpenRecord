@@ -17,6 +17,9 @@
 //! The words come from the catalog (ADR-0118, ADR-0207): the panel keeps
 //! the report and the causes the ports gave, and says them in the
 //! language it is drawn in.
+//!
+//! The panel starts with the choice of the monitoring device
+//! (`monitor_device.rs`, ADR-0254), read with the report.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -46,6 +49,9 @@ pub(super) const DEVICE_POLL: Duration = Duration::from_secs(1);
 /// The panel's title, which Settings search finds.
 pub(super) const TITLE: Key = Key::AudioDevicesTitle;
 
+#[path = "monitor_device.rs"]
+mod monitor_device;
+
 /// What the Devices panel holds between frames.
 #[derive(Debug, Default)]
 pub(super) struct DeviceSection {
@@ -61,6 +67,8 @@ pub(super) struct DeviceSection {
     saving: bool,
     /// The port's cause when the last buffer size was not set.
     problem: Option<String>,
+    /// The choice of the monitoring device.
+    monitor: monitor_device::MonitorDeviceSection,
 }
 
 impl DeviceSection {
@@ -336,19 +344,27 @@ impl SettingsView {
         if self.audio_devices.polling {
             return;
         }
-        let Some(devices) = cx
-            .try_global::<UiServices>()
-            .map(|services| std::sync::Arc::clone(&services.audio_devices))
-        else {
+        let Some((devices, choice)) = cx.try_global::<UiServices>().map(|services| {
+            (
+                std::sync::Arc::clone(&services.audio_devices),
+                monitor_device::ChoiceReader::of(services).map(std::sync::Arc::new),
+            )
+        }) else {
             return;
         };
         self.audio_devices.polling = true;
         let generation = self.audio_devices.generation;
         cx.spawn(async move |this, cx| loop {
             let source = std::sync::Arc::clone(&devices);
-            let report = cx
+            let reader = choice.clone();
+            let (report, choice_now) = cx
                 .background_executor()
-                .spawn(async move { read_report(source.as_ref()) })
+                .spawn(async move {
+                    (
+                        read_report(source.as_ref()),
+                        reader.map(|reader| reader.read()),
+                    )
+                })
                 .await;
             let shown = this
                 .update(cx, |view, cx| {
@@ -358,6 +374,11 @@ impl SettingsView {
                     }
                     if view.audio_devices.report.as_ref() != Some(&report) {
                         view.audio_devices.report = Some(report);
+                        cx.notify();
+                    }
+                    let monitor = &mut view.audio_devices.monitor;
+                    if choice_now.is_some() && monitor.read != choice_now {
+                        monitor.read = choice_now;
                         cx.notify();
                     }
                     if view.category != SettingsCategory::Audio {
@@ -428,6 +449,7 @@ impl SettingsView {
         let language = locale::language(cx);
         let mut panel = glass_panel(palette)
             .child(section_header(text(TITLE, language), None, palette))
+            .children(self.monitor_device_rows(palette, cx))
             .child(note(text(Key::AudioDevicesCaption, language), palette));
         let report = match &self.audio_devices.report {
             None => return panel.child(note(text(Key::AudioDevicesReading, language), palette)),

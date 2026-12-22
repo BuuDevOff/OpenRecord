@@ -290,4 +290,22 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::PatchNothingToAdd, "Nothing to add by that name"),
     (Key::PatchPreGain, "Pre {gain}"),
     (Key::PatchSilent, "Silent"),
+    // The choice of the monitoring device on the Audio page.
+    (Key::MonitorDeviceTitle, "Monitoring device"),
+    (
+        Key::MonitorDeviceCaption,
+        "The Monitor bus plays here while an input is monitored; nothing plays while none is.",
+    ),
+    (Key::MonitorDeviceDefault, "Default playback device"),
+    (Key::MonitorDeviceMissing, "{name} (not connected)"),
+    (Key::MonitorDeviceUnnamed, "A device without a name"),
+    (Key::MonitorDeviceReading, "Reading the playback devices…"),
+    (
+        Key::MonitorDeviceReadFailed,
+        "The playback devices cannot be read: {error}.",
+    ),
+    (
+        Key::MonitorDeviceNotChanged,
+        "The monitoring device was not changed: {error}.",
+    ),
 ];

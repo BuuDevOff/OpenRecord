@@ -15,7 +15,7 @@ use openrecord_application::in_memory::{
     UnavailableStartupRecovery, UnavailableVirtualCamera,
 };
 use openrecord_application::ports::audio_device_settings::{
-    AudioDeviceSettings, NoAudioDeviceSettings,
+    AudioDeviceSettings, NoAudioDeviceSettings, NoPlaybackDevices, PlaybackDevices,
 };
 use openrecord_application::ports::audio_engine::AudioMeterSource;
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, NoMeterLevels};
@@ -439,6 +439,9 @@ pub struct UiServices {
     /// the feedback guard refused (TASK.md 6.10b, ADR-0113). Read and set
     /// on the background executor: both may list devices.
     pub audio_devices: Arc<dyn AudioDeviceSettings>,
+    /// The playback devices Settings > Audio offers the Monitor bus
+    /// (ADR-0254). Listed on the background executor; nothing is opened.
+    pub playback_devices: Arc<dyn PlaybackDevices>,
     /// The replay save, the screenshot and the recordings library
     /// (`TASK.md` 8.7), each optional: [`MediaServices::none`] keeps their
     /// controls disabled with the reason.
@@ -557,6 +560,7 @@ impl UiServices {
             system_motion: Arc::new(FixedMotion::unknown()),
             audio: AudioServices::unavailable("Audio is not available in this build."),
             audio_devices: Arc::new(NoAudioDeviceSettings),
+            playback_devices: Arc::new(NoPlaybackDevices),
             media: MediaServices::none(),
             notifications: None,
             instant_delay: None,

@@ -2059,6 +2059,24 @@ keys! {
     /// A buffer size that was not set: `{error}`.
     AudioDevicesBufferNotChanged = "settings.audio.devices.buffer_not_changed",
 
+    // The choice of the monitoring device on the Audio page (ADR-0254).
+    /// The monitoring device's title.
+    MonitorDeviceTitle = "settings.audio.monitor_device.title",
+    /// What the monitoring device is for, and when it plays.
+    MonitorDeviceCaption = "settings.audio.monitor_device.caption",
+    /// The choice that follows the default playback device.
+    MonitorDeviceDefault = "settings.audio.monitor_device.default",
+    /// The chosen device `{name}`, which is not connected now.
+    MonitorDeviceMissing = "settings.audio.monitor_device.missing",
+    /// A chosen device whose name was not kept.
+    MonitorDeviceUnnamed = "settings.audio.monitor_device.unnamed",
+    /// The playback devices are being read.
+    MonitorDeviceReading = "settings.audio.monitor_device.reading",
+    /// The playback devices could not be read: `{error}`.
+    MonitorDeviceReadFailed = "settings.audio.monitor_device.read_failed",
+    /// The monitoring device was not changed: `{error}`.
+    MonitorDeviceNotChanged = "settings.audio.monitor_device.not_changed",
+
     // The window's tabs and the appearance's save.
     /// The Production tab.
     ShellTabProduction = "window.tab.production",
