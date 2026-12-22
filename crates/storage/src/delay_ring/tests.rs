@@ -286,6 +286,43 @@ fn a_ring_a_crash_left_is_removed_and_a_live_one_kept() {
 }
 
 #[test]
+fn start_up_removes_rings_a_crash_left_in_every_folder_given() {
+    let dir = TempDir::new("delay-ring-start");
+    let chosen = dir.path().join("chosen");
+    let earlier = dir.path().join("earlier");
+    for folder in [&chosen, &earlier] {
+        fs::create_dir(folder).unwrap();
+        fs::write(folder.join(".openrecord-delay-4242-17.tmp"), [0; 4096]).unwrap();
+        fs::write(folder.join("take.mp4"), b"kept").unwrap();
+    }
+    let rings = FsDelayRing::default();
+    let live = rings.create(&chosen, small_layout(), 1).unwrap();
+    let missing = dir.path().join("gone");
+    let folders = [chosen.clone(), missing, earlier.clone()];
+    // A missing folder is skipped; the live ring is locked and stays.
+    assert_eq!(rings.clear_stale_at_start(&folders), 2);
+    assert_eq!(names(&earlier), ["take.mp4"]);
+    assert_eq!(names(&chosen).len(), 2);
+    drop(live);
+    assert_eq!(names(&chosen), ["take.mp4"]);
+    assert_eq!(rings.clear_stale_at_start(&folders), 0);
+}
+
+#[test]
+fn start_up_looks_in_the_chosen_folder_and_the_default_one() {
+    let default = default_folder();
+    let chosen = std::env::temp_dir().join("delay-elsewhere");
+    let folders = ring_folders(Some(&chosen));
+    assert_eq!(folders[0], chosen);
+    assert_eq!(folders.get(1), default.as_ref());
+    assert_eq!(folders.len(), 1 + usize::from(default.is_some()));
+    assert_eq!(ring_folders(None), default.into_iter().collect::<Vec<_>>());
+    if let Some(default) = default_folder() {
+        assert_eq!(ring_folders(Some(&default)), [default]);
+    }
+}
+
+#[test]
 fn a_disk_that_fills_up_while_allocating_leaves_nothing() {
     let dir = TempDir::new("delay-ring-full");
     let rings = FsDelayRing::with_allocate(|_, _| Err(disk_full()));
@@ -300,6 +337,32 @@ fn a_disk_that_fills_up_while_allocating_leaves_nothing() {
         RingError::NotWritable
     );
     assert_eq!(names(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_volume_that_refuses_unbuffered_writes_gets_a_cached_ring() {
+    let dir = TempDir::new("delay-ring-probe");
+    let rings = FsDelayRing::with_probe(|_, _| Err(io::ErrorKind::InvalidInput.into()));
+    let ring = rings.create(dir.path(), small_layout(), 1).unwrap();
+    assert!(!ring.unbuffered());
+    // Opened again through the cache, still locked and working.
+    assert_eq!(rings.clear_stale(dir.path()), Ok(0));
+    ring.write_at(0, &[3; 9000]).unwrap();
+    let mut back = [0_u8; 9000];
+    ring.read_at(0, &mut back).unwrap();
+    assert_eq!(back, [3; 9000]);
+    drop(ring);
+    assert_eq!(names(dir.path()), Vec::<String>::new(), "deleted at stop");
+    // Any other refusal is the disk's: nothing is left. The probe runs
+    // where unbuffered I/O exists, Windows only so far.
+    if cfg!(windows) {
+        let full = FsDelayRing::with_probe(|_, _| Err(disk_full()));
+        assert_eq!(
+            full.create(dir.path(), small_layout(), 1).unwrap_err(),
+            RingError::Full
+        );
+        assert_eq!(names(dir.path()), Vec::<String>::new());
+    }
 }
 
 #[test]

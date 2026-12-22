@@ -25,12 +25,25 @@
 //! locked while open, and its path is never logged, shown or put in an
 //! error: logs carry error kinds and block numbers only.
 //!
-//! I/O is the standard library's positioned reads and writes through the
-//! system cache. The sector size is not queried (that needs a system call
-//! this crate's `forbid(unsafe_code)` rules out): blocks are multiples of
-//! 4096 bytes, which covers 512-byte and 4K sectors. Unbuffered I/O and a
-//! low I/O priority are 17.3b and 17.3c, chosen by benchmark.
+//! I/O is the standard library's positioned reads and writes, of whole
+//! blocks from sector-aligned buffers, on the threads that call the
+//! medium: the store's writer and the cursors. On Windows the file is
+//! opened around the system cache by default ([`RingIo::Unbuffered`],
+//! `FILE_FLAG_NO_BUFFERING`), so a 20-minute ring does not fill the cache
+//! with gigabytes; [`RingIo::Cached`] keeps it in the cache, and a volume
+//! that refuses unbuffered writes falls back to it. No low I/O priority:
+//! measured, it left block writes waiting up to a second behind another
+//! reader of the disk. The choice and its figures: ADR-0242 and
+//! `docs/benchmarks/delay-ring-io.md` (17.3b); Linux and macOS stay
+//! cached until 17.3c. The sector size is not queried (that needs a system
+//! call this crate's `forbid(unsafe_code)` rules out): blocks are
+//! multiples of 4096 bytes, which covers 512-byte and 4K sectors.
+//!
+//! At start-up, before any delay starts, the composition root removes the
+//! rings a crash left with [`FsDelayRing::clear_stale_at_start`] over
+//! [`ring_folders`]: the folder the user chose and the default one.
 
+mod aligned;
 mod block;
 mod hybrid;
 mod io;
@@ -81,6 +94,28 @@ const RING_ATTEMPTS: u32 = 8;
 
 /// Numbers the ring files of this process.
 static RINGS: AtomicU64 = AtomicU64::new(0);
+
+/// `FILE_FLAG_NO_BUFFERING`: the file's reads and writes bypass the
+/// system cache; offsets, lengths and buffer addresses must be sector
+/// multiples, which the ring's blocks are.
+#[cfg(windows)]
+const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
+
+/// How a ring file goes to disk (`TASK.md` 17.3b, ADR-0242).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum RingIo {
+    /// Around the system file cache (`FILE_FLAG_NO_BUFFERING` on
+    /// Windows): the file's pages never fill the cache, every read of an
+    /// older block goes to the disk. Where the system or the volume
+    /// refuses it, and on Linux and macOS until 17.3c, the ring falls back
+    /// to [`Self::Cached`] ([`RingFile::unbuffered`] tells which).
+    #[default]
+    Unbuffered,
+    /// Through the system file cache: a block read back soon after it was
+    /// written comes from memory, and the cache holds up to the whole file
+    /// while the ring lives.
+    Cached,
+}
 
 /// Why a ring file could not be laid out, created or checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -214,6 +249,20 @@ pub fn default_folder() -> Option<PathBuf> {
     dirs::cache_dir().map(|cache| cache.join(APP_DIR).join("delay"))
 }
 
+/// The folders a ring file may be in at start-up: `chosen`, the folder
+/// the user picked for the delay, and the [default](default_folder), where
+/// rings went before a choice or while it was unavailable. Each once.
+#[must_use]
+pub fn ring_folders(chosen: Option<&Path>) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = chosen.map(Path::to_path_buf).into_iter().collect();
+    if let Some(default) = default_folder() {
+        if !folders.contains(&default) {
+            folders.push(default);
+        }
+    }
+    folders
+}
+
 /// Whether a ring of `needed` bytes may be created where `space` is free,
 /// while other outputs on the volume write `other_bytes_per_second`: the
 /// file is preallocated, so what is left after it must stay above the
@@ -250,20 +299,29 @@ pub struct ActiveRing {
     pub low_space: bool,
     /// Ring files a crash left in the folder, removed first.
     pub removed_stale: u32,
+    /// The file bypasses the system cache (see [`RingIo`]).
+    pub unbuffered: bool,
 }
 
 /// Gives the file a size on disk; [`allocate`] outside tests.
 type Allocate = fn(&File, u64) -> stdio::Result<()>;
 
+/// Writes one zeroed block of the given size at the start of a file
+/// opened around the cache; [`probe_unbuffered`] outside tests.
+type Probe = fn(&File, u32) -> stdio::Result<()>;
+
 /// Creates, finds and removes ring files on the local file system.
 #[derive(Debug, Clone, Copy)]
 pub struct FsDelayRing {
     allocate: Allocate,
+    probe: Probe,
+    io: RingIo,
 }
 
 impl Default for FsDelayRing {
+    /// Ring files with the default [`RingIo`].
     fn default() -> Self {
-        Self { allocate }
+        Self::new(RingIo::default())
     }
 }
 
@@ -288,12 +346,50 @@ fn is_full(error: &stdio::Error) -> bool {
     )
 }
 
+/// Write a zeroed, sector-aligned block of `block_size` bytes at the start
+/// of `file`: a volume whose sectors the ring's blocks do not fit refuses
+/// it. The block is the first slot, which the ring never reads before it
+/// wrote it.
+fn probe_unbuffered(file: &File, block_size: u32) -> stdio::Result<()> {
+    use io::BlockIo as _;
+    file.write_all_at(0, &aligned::AlignedBlock::zeroed(block_size as usize))
+}
+
 impl FsDelayRing {
+    /// Ring files written as `io` says.
+    #[must_use]
+    pub fn new(io: RingIo) -> Self {
+        Self {
+            allocate,
+            probe: probe_unbuffered,
+            io,
+        }
+    }
+
     /// Ring files that give the file its size with `allocate`; tests
     /// simulate a full disk with it.
     #[cfg(test)]
     pub(crate) fn with_allocate(allocate: Allocate) -> Self {
-        Self { allocate }
+        Self {
+            allocate,
+            ..Self::default()
+        }
+    }
+
+    /// Unbuffered ring files whose first write is `probe`; tests simulate
+    /// a volume that refuses unbuffered writes with it.
+    #[cfg(test)]
+    pub(crate) fn with_probe(probe: Probe) -> Self {
+        Self {
+            probe,
+            ..Self::new(RingIo::Unbuffered)
+        }
+    }
+
+    /// How the rings this makes go to disk.
+    #[must_use]
+    pub fn io(&self) -> RingIo {
+        self.io
     }
 
     /// Prepare the ring of `estimate` in `folder`: make the folder, remove
@@ -336,6 +432,7 @@ impl FsDelayRing {
         }
         let ring = self.create(folder, estimate.layout, estimate.read_blocks)?;
         let health = ring.health();
+        let unbuffered = ring.unbuffered();
         let medium: Box<dyn PacketMedium> = if estimate.window > 0 {
             Box::new(HybridMedium::new(Box::new(ring), estimate.window))
         } else {
@@ -347,11 +444,12 @@ impl FsDelayRing {
             space,
             low_space: decision == StartDecision::StartAndWarn,
             removed_stale,
+            unbuffered,
         })
     }
 
     /// Create a ring file of `layout` in `folder`, with `read_blocks`
-    /// blocks of read cache.
+    /// blocks of read cache, written as [`Self::io`] says.
     ///
     /// # Errors
     ///
@@ -363,9 +461,10 @@ impl FsDelayRing {
         layout: RingLayout,
         read_blocks: u32,
     ) -> Result<RingFile, RingError> {
+        let unbuffered = self.io == RingIo::Unbuffered && cfg!(windows);
         for _ in 0..RING_ATTEMPTS {
             let path = folder.join(ring_name());
-            let file = match new_file(&path) {
+            let file = match new_file(&path, unbuffered) {
                 Ok(file) => file,
                 // Never touched: another name is tried.
                 Err(error) if error.kind() == stdio::ErrorKind::AlreadyExists => continue,
@@ -380,23 +479,79 @@ impl FsDelayRing {
                 Err(TryLockError::WouldBlock) => Err(stdio::ErrorKind::WouldBlock.into()),
                 Err(TryLockError::Error(error)) => Err(error),
             };
-            if let Err(error) = prepared {
-                warn!(kind = ?error.kind(), "the delay ring could not be allocated");
-                // Closed before `remove` deletes it.
-                drop(file);
-                drop(remove);
-                return Err(ring_error(folder, &error));
-            }
-            return Ok(RingFile::with_io(
+            let checked = prepared.and_then(|()| {
+                if unbuffered {
+                    self.check_unbuffered(file, &remove.0, layout)
+                } else {
+                    Ok((file, false))
+                }
+            });
+            let (file, unbuffered) = match checked {
+                Ok(checked) => checked,
+                Err(error) => {
+                    warn!(kind = ?error.kind(), "the delay ring could not be allocated");
+                    // The file is closed before `remove` deletes it.
+                    drop(remove);
+                    return Err(ring_error(folder, &error));
+                }
+            };
+            let mut ring = RingFile::with_io(
                 Box::new(file),
                 layout,
                 read_blocks as usize,
                 session(),
                 Some(remove),
-            ));
+            );
+            if unbuffered {
+                ring.set_unbuffered();
+            }
+            return Ok(ring);
         }
         warn!("every delay ring name was taken");
         Err(RingError::NotWritable)
+    }
+
+    /// Keep `file`, opened around the cache at `path`, if the volume takes
+    /// a block written that way; otherwise close it and open it again
+    /// through the cache. Returns the file and whether it bypasses the
+    /// cache.
+    fn check_unbuffered(
+        &self,
+        file: File,
+        path: &Path,
+        layout: RingLayout,
+    ) -> stdio::Result<(File, bool)> {
+        match (self.probe)(&file, layout.block_size()) {
+            Ok(()) => Ok((file, true)),
+            // The volume's sectors do not fit the blocks, or it refuses
+            // unbuffered I/O.
+            Err(error) if error.kind() == stdio::ErrorKind::InvalidInput => {
+                warn!(
+                    "the delay ring's volume refuses unbuffered writes; the system cache is used"
+                );
+                // The lock goes with the handle.
+                drop(file);
+                let file = OpenOptions::new().read(true).write(true).open(path)?;
+                match file.try_lock() {
+                    Ok(()) => Ok((file, false)),
+                    Err(TryLockError::WouldBlock) => Err(stdio::ErrorKind::WouldBlock.into()),
+                    Err(TryLockError::Error(error)) => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Remove, at start-up, the ring files a crash left in each of
+    /// `folders` ([`ring_folders`] gives them), before any delay starts.
+    /// A folder that is missing or cannot be read is skipped with a
+    /// warning that names no path: start-up goes on. Returns how many
+    /// files were removed.
+    pub fn clear_stale_at_start(&self, folders: &[PathBuf]) -> u32 {
+        folders
+            .iter()
+            .filter_map(|folder| self.clear_stale(folder).ok())
+            .sum()
     }
 
     /// Remove the ring files a stopped or crashed process left in
@@ -440,12 +595,19 @@ impl FsDelayRing {
 }
 
 /// Create the file at `path`, never opening one that exists; readable by
-/// its owner only on Unix.
-fn new_file(path: &Path) -> stdio::Result<File> {
+/// its owner only on Unix; around the system cache when `unbuffered`
+/// (Windows only).
+fn new_file(path: &Path, unbuffered: bool) -> stdio::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    #[cfg(windows)]
+    if unbuffered {
+        std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, FILE_FLAG_NO_BUFFERING);
+    }
+    #[cfg(not(windows))]
+    let _ = unbuffered;
     options.open(path)
 }
 

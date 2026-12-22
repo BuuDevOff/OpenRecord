@@ -270,6 +270,27 @@ fn one_mebibyte_blocks_wrap_on_a_real_file() {
 }
 
 #[test]
+fn unbuffered_and_cached_rings_on_a_real_file_read_back_the_same() {
+    use super::super::{FsDelayRing, RingIo, RingLayout};
+    for (io, seed) in [(RingIo::Unbuffered, 11), (RingIo::Cached, 12)] {
+        let dir = TempDir::new("delay-ring-io-mode");
+        let layout = RingLayout::new(SECTOR, 6).unwrap();
+        let rings = FsDelayRing::new(io);
+        assert_eq!(rings.io(), io);
+        let ring = rings.create(dir.path(), layout, 2).unwrap();
+        // Around the cache on Windows; Linux and macOS are 17.3c.
+        assert_eq!(ring.unbuffered(), io == RingIo::Unbuffered && cfg!(windows));
+        assert!(format!("{ring:?}").contains("unbuffered"));
+        let written = against_memory(&ring, seed, 1500);
+        assert!(written > 50 * ring.capacity(), "{written} bytes, wraps");
+        let report = ring.health().report();
+        assert_eq!(report.corrupt_blocks, 0);
+        assert_eq!((report.write_failures, report.read_failures), (0, 0));
+        assert!(report.blocks_read > 0, "{report:?}");
+    }
+}
+
+#[test]
 fn a_block_write_does_not_hold_up_reads_of_older_blocks() {
     let dir = TempDir::new("delay-ring-parked");
     let (ring, _, faults) = test_ring(&dir, SECTOR, 8, 2);

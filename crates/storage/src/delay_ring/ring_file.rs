@@ -12,7 +12,8 @@
 //! (sequence and CRC-32, see [`super::block`]) and goes to the file in one
 //! positioned write of the whole block, then into the read cache, and a
 //! spare buffer becomes the open block. A block is written once per lap,
-//! whole and sector aligned. A failed write leaves the open block as it
+//! whole and sector aligned, in the file and in memory (unbuffered I/O
+//! needs both, see [`super::aligned`]). A failed write leaves the open block as it
 //! was, so the store's next write at the same position tries again; a
 //! write that goes back to a block already written (after a failure
 //! further on) reads it back first.
@@ -52,6 +53,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use openrecord_application::ports::packet_store::{MediumError, PacketMedium};
 use tracing::warn;
 
+use super::aligned::AlignedBlock;
 use super::block::{self, BlockFault, BLOCK_HEADER};
 use super::io::BlockIo;
 use super::{RemoveOnDrop, RingLayout};
@@ -149,7 +151,7 @@ impl RingHealth {
 /// The block being filled.
 struct Open {
     sequence: u64,
-    block: Vec<u8>,
+    block: AlignedBlock,
 }
 
 /// Which block a cache slot holds, and when it was last used.
@@ -162,7 +164,7 @@ struct Entry {
 /// A cache slot: a whole block, checked.
 struct Cached {
     sequence: u64,
-    block: Vec<u8>,
+    block: AlignedBlock,
 }
 
 /// A ring file; see the module documentation. Dropping it closes the file
@@ -183,6 +185,8 @@ pub struct RingFile {
     cache: Box<[Mutex<Cached>]>,
     clock: AtomicU64,
     health: RingHealth,
+    /// The file bypasses the system cache.
+    unbuffered: bool,
     /// Deletes the file once `io` closed it; held for its drop only.
     _remove: Option<RemoveOnDrop>,
 }
@@ -193,6 +197,7 @@ impl fmt::Debug for RingFile {
         f.debug_struct("RingFile")
             .field("layout", &self.layout)
             .field("read_blocks", &self.cache.len())
+            .field("unbuffered", &self.unbuffered)
             .field("report", &self.health.report())
             .finish_non_exhaustive()
     }
@@ -223,7 +228,7 @@ impl RingFile {
             session,
             open: Mutex::new(Open {
                 sequence: 0,
-                block: vec![0; size],
+                block: AlignedBlock::zeroed(size),
             }),
             open_sequence: AtomicU64::new(0),
             written: (0..layout.blocks()).map(|_| AtomicU64::new(0)).collect(),
@@ -238,12 +243,13 @@ impl RingFile {
                 .map(|_| {
                     Mutex::new(Cached {
                         sequence: NONE,
-                        block: Vec::new(),
+                        block: AlignedBlock::empty(),
                     })
                 })
                 .collect(),
             clock: AtomicU64::new(1),
             health,
+            unbuffered: false,
             _remove: remove,
         }
     }
@@ -252,6 +258,18 @@ impl RingFile {
     #[must_use]
     pub fn layout(&self) -> RingLayout {
         self.layout
+    }
+
+    /// Whether the file bypasses the system cache (unbuffered I/O, see
+    /// [`super::RingIo`]).
+    #[must_use]
+    pub fn unbuffered(&self) -> bool {
+        self.unbuffered
+    }
+
+    /// Mark the file as opened around the system cache.
+    pub(crate) fn set_unbuffered(&mut self) {
+        self.unbuffered = true;
     }
 
     /// A handle on the counters, valid after the file is gone.
@@ -347,7 +365,7 @@ impl RingFile {
         if open.block.len() == size {
             open.block.fill(0);
         } else {
-            open.block.resize(size, 0);
+            open.block.resize(size);
             self.health
                 .0
                 .memory
@@ -402,7 +420,7 @@ impl RingFile {
         cached.sequence = NONE;
         let size = self.layout.block_size() as usize;
         if cached.block.len() != size {
-            cached.block.resize(size, 0);
+            cached.block.resize(size);
             self.health
                 .0
                 .memory
@@ -410,7 +428,7 @@ impl RingFile {
         }
         if let Err(error) = self
             .io
-            .read_exact_at(self.layout.offset(slot), &mut cached.block)
+            .read_exact_at(self.layout.offset(slot), &mut cached.block[..])
         {
             drop(cached);
             self.unclaim(index, sequence);
@@ -496,7 +514,7 @@ impl RingFile {
 
     /// Put sealed block `sequence` in the cache in exchange for a spare
     /// buffer, left in `block` (empty the first time a slot is used).
-    fn cache_insert(&self, sequence: u64, block: &mut Vec<u8>) {
+    fn cache_insert(&self, sequence: u64, block: &mut AlignedBlock) {
         let index = self.claim(sequence);
         let mut cached = lock(&self.cache[index]);
         std::mem::swap(&mut cached.block, block);
