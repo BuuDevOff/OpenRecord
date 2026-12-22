@@ -41,11 +41,13 @@ use openrecord_domain::studio::{
 use self::frozen::{Followed, FrozenPrograms};
 
 use crate::ports::recorder::SceneOnAir;
+use crate::services::canvas_previews::PreviewSwitches;
 use crate::services::scene::SceneService;
 
 mod frozen;
 #[cfg(test)]
 mod frozen_tests;
+mod previews;
 pub mod saved;
 #[cfg(test)]
 mod saved_tests;
@@ -123,6 +125,8 @@ struct State {
     opened: u64,
     /// The collections the Programs are composed from in studio mode.
     frozen: FrozenPrograms,
+    /// Which canvases' previews are switched off (ADR-0166).
+    previews: PreviewSwitches,
 }
 
 /// Studio mode on the PC and Mobile canvases. See the module
@@ -166,6 +170,7 @@ impl StudioService {
                 last: [None; 2],
                 opened,
                 frozen: FrozenPrograms::default(),
+                previews: PreviewSwitches::new(),
             }),
             revision: Arc::new(AtomicU64::new(0)),
             subscribers: Mutex::new(Vec::new()),

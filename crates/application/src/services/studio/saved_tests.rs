@@ -1,17 +1,21 @@
 //! Tests of studio mode kept between runs, with a store in memory and a
 //! real scene service.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use openrecord_domain::ids::SceneId;
 use openrecord_domain::studio::{CanvasTarget, StudioCanvas, Transition};
+use openrecord_media_core::{FrameRate, Timestamp};
 
 use super::saved::{
     OpenCollection, Restored, SavedCanvas, SavedStudio, StudioSaver, StudioStateStore,
 };
+use super::stingers::{LoadedStinger, StingerLoader, StudioStingers};
 use super::StudioService;
 use crate::errors::ApplicationError;
+use crate::ports::compositor::{CompositorError, StingerMoment, StingerOverlay};
 use crate::ports::scenes::CollectionKey;
 use crate::services::scene::SceneService;
 
@@ -271,5 +275,88 @@ fn a_scene_removed_before_the_studio_was_repaired_is_never_written() {
     let kept = store.kept().unwrap();
     for canvas in StudioCanvas::ALL {
         assert_eq!(kept.canvas(canvas).preview, Some(live), "{canvas}");
+    }
+}
+
+/// The stingers chosen and the preview switches are kept with the studio
+/// (ADR-0291), and come back without a stinger being read.
+#[test]
+fn the_stingers_and_the_preview_switches_are_kept_and_put_back() {
+    let (scenes, _) = scenes();
+    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    let stingers = Arc::new(StudioStingers::new(
+        Arc::clone(&studio),
+        Arc::new(TenFrames),
+    ));
+    let store = Arc::new(MemoryStore::default());
+    let saver = StudioSaver::new(&studio, Arc::clone(&store) as _, open("main"), None)
+        .with_stingers(&stingers);
+    stingers
+        .choose(
+            CanvasTarget::One(MOBILE),
+            Path::new("swoosh"),
+            FrameRate::FPS_30,
+        )
+        .unwrap();
+    studio.set_preview_on(MOBILE, false);
+    assert!(saver.save_now());
+    let kept = store.kept().unwrap();
+    assert_eq!(kept.previews, [true, false]);
+    assert_eq!(kept.stingers, stingers.chosen());
+    assert!(kept.stingers.get(MOBILE).is_some());
+
+    let restarted = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    let again = Arc::new(StudioStingers::new(
+        Arc::clone(&restarted),
+        Arc::new(NeverRead),
+    ));
+    restarted.restore(&kept, Some(&key("main")));
+    again.keep(&kept.stingers);
+    assert!(!restarted.is_preview_on(MOBILE));
+    assert!(restarted.is_preview_on(PC));
+    assert_eq!(
+        restarted.transition_for(MOBILE),
+        studio.transition_for(MOBILE)
+    );
+    // Nothing changed: nothing is written.
+    let saver = StudioSaver::new(
+        &restarted,
+        Arc::clone(&store) as _,
+        open("main"),
+        Some(kept),
+    )
+    .with_stingers(&again);
+    assert!(!saver.save_now());
+}
+
+/// A stinger of ten frames in any folder.
+struct TenFrames;
+
+struct NoFrame;
+
+impl StingerOverlay for NoFrame {
+    fn moment(&self, _start: Timestamp, _now: Timestamp) -> Result<StingerMoment, CompositorError> {
+        Ok(StingerMoment {
+            overlay: None,
+            incoming: true,
+        })
+    }
+}
+
+impl StingerLoader for TenFrames {
+    fn load(&self, _: &Path, _: FrameRate, _: Duration) -> Result<LoadedStinger, String> {
+        Ok(LoadedStinger {
+            overlay: Arc::new(NoFrame),
+            frames: 10,
+        })
+    }
+}
+
+/// Fails the test when a folder is read.
+struct NeverRead;
+
+impl StingerLoader for NeverRead {
+    fn load(&self, _: &Path, _: FrameRate, _: Duration) -> Result<LoadedStinger, String> {
+        panic!("putting the studio back reads no stinger")
     }
 }

@@ -1,8 +1,9 @@
 //! Studio mode saved across runs (TASK.md 5.7a, ADR-0273).
 //!
 //! [`SavedStudio`] is what is kept: whether studio mode is on, each
-//! canvas's Program, Preview and transition, and the key of the scene
-//! collection those scenes belong to. Scene identifiers are per
+//! canvas's Program, Preview and transition, its stinger and its preview
+//! switch (ADR-0291), and the key of the scene collection those scenes
+//! belong to. Scene identifiers are per
 //! collection (ADR-0129), so the scenes are put back only when the same
 //! collection is open again; the switch and the transitions are put back
 //! whatever collection is open.
@@ -14,9 +15,10 @@
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use openrecord_domain::ids::SceneId;
-use openrecord_domain::studio::{CanvasTarget, StudioCanvas, Transition};
+use openrecord_domain::studio::{CanvasStingers, CanvasTarget, StudioCanvas, Transition};
 use tracing::warn;
 
+use super::stingers::StudioStingers;
 use super::{index, StudioService};
 use crate::errors::ApplicationError;
 use crate::ports::scenes::CollectionKey;
@@ -42,6 +44,10 @@ pub struct SavedStudio {
     pub enabled: bool,
     /// Each canvas, PC first.
     pub canvases: [SavedCanvas; 2],
+    /// The stinger chosen for each canvas, whatever its transition is.
+    pub stingers: CanvasStingers,
+    /// Whether each canvas's previews are drawn, PC first.
+    pub previews: [bool; 2],
 }
 
 impl SavedStudio {
@@ -84,7 +90,8 @@ pub struct Restored {
 
 impl StudioService {
     /// The studio as it is now, to keep, its scenes belonging to the
-    /// collection `collection`.
+    /// collection `collection`. The stingers are not the studio's:
+    /// [`StudioSaver::with_stingers`] adds them.
     #[must_use]
     pub fn saved(&self, collection: Option<CollectionKey>) -> SavedStudio {
         let studio = self.snapshot();
@@ -97,11 +104,13 @@ impl StudioService {
             collection,
             enabled: studio.is_enabled(),
             canvases: [canvas(StudioCanvas::Pc), canvas(StudioCanvas::Mobile)],
+            stingers: CanvasStingers::default(),
+            previews: StudioCanvas::ALL.map(|canvas| self.is_preview_on(canvas)),
         }
     }
 
     /// Put back `saved` with the collection `open` open: each canvas's
-    /// transition, studio mode, and when `saved` names the open
+    /// transition and preview switch, studio mode, and when `saved` names the open
     /// collection, each canvas's Program and Preview. A scene no longer
     /// in the collection is skipped: that canvas keeps the active scene.
     /// Call it at startup, before any canvas follows the studio: the
@@ -110,6 +119,7 @@ impl StudioService {
         let mut restored = Restored::default();
         for canvas in StudioCanvas::ALL {
             self.set_canvas_transition(CanvasTarget::One(canvas), saved.canvas(canvas).transition);
+            self.set_preview_on(canvas, saved.previews[index(canvas)]);
         }
         if !saved.enabled {
             return restored;
@@ -151,6 +161,8 @@ pub type OpenCollection = Arc<dyn Fn() -> Option<CollectionKey> + Send + Sync>;
 /// nothing more and [`run`](Self::run) returns.
 pub struct StudioSaver {
     studio: Weak<StudioService>,
+    /// The studio's stingers, kept with it.
+    stingers: Weak<StudioStingers>,
     store: Arc<dyn StudioStateStore>,
     open: OpenCollection,
     /// The state written last, so an unchanged state is not written
@@ -177,10 +189,19 @@ impl StudioSaver {
     ) -> Self {
         Self {
             studio: Arc::downgrade(studio),
+            stingers: Weak::new(),
             store,
             open,
             written: Mutex::new(loaded),
         }
+    }
+
+    /// The same saver, keeping the stingers chosen in `stingers` too. It
+    /// does not keep them alive.
+    #[must_use]
+    pub fn with_stingers(mut self, stingers: &Arc<StudioStingers>) -> Self {
+        self.stingers = Arc::downgrade(stingers);
+        self
     }
 
     /// Write the studio as it is now, unless it is what was written
@@ -193,7 +214,10 @@ impl StudioSaver {
         // collection open before a switch, is written under the open
         // collection's key.
         studio.reconcile();
-        let saved = studio.saved((self.open)());
+        let mut saved = studio.saved((self.open)());
+        if let Some(stingers) = self.stingers.upgrade() {
+            saved.stingers = stingers.chosen();
+        }
         drop(studio);
         let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
         if written.as_ref() == Some(&saved) {

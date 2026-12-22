@@ -12,31 +12,42 @@
 //!   until the next save replaces it. The caller is told why.
 //!
 //! The file holds scene identifiers and the key of their collection,
-//! never a scene's name, and errors never carry the file's path.
+//! never a scene's name, the folder of each stinger, and errors never
+//! carry a path.
 //!
-//! Format, version 1:
+//! Format, version 2:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.studio",
-//!   "version": 1,
+//!   "version": 2,
 //!   "collection": "main",
 //!   "enabled": true,
 //!   "pc": {
 //!     "program": 3,
 //!     "preview": 4,
-//!     "transition": { "kind": "fade", "duration_ms": 300 }
+//!     "transition": { "kind": "wipe", "duration_ms": 300, "direction": "up" }
 //!   },
 //!   "mobile": {
 //!     "program": 3,
 //!     "preview": null,
-//!     "transition": { "kind": "stinger", "duration_ms": 1200, "cut_ms": 600 }
+//!     "transition": { "kind": "stinger", "duration_ms": 1200, "cut_ms": 600 },
+//!     "stinger": {
+//!       "folder": "D:/Stingers/Swoosh",
+//!       "fps_num": 30,
+//!       "fps_den": 1,
+//!       "cut_ms": 600
+//!     },
+//!     "preview_on": false
 //!   }
 //! }
 //! ```
 //!
-//! `collection`, `program` and `preview` may be missing or `null`;
-//! `cut_ms` is read for a stinger only. Unknown fields are ignored when
+//! `collection`, `program`, `preview` and `stinger` may be missing or
+//! `null`; `cut_ms` is read for a stinger and `direction` for a wipe only.
+//! A missing `direction` is `left` and a missing `preview_on` is `true`:
+//! that is a file in version 1, which had neither them nor `stinger`, and
+//! is read as such (ADR-0291). Unknown fields are ignored when
 //! reading and lost when the file is written again: a change that adds a
 //! field must therefore raise `version`.
 
@@ -50,7 +61,11 @@ use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::scenes::CollectionKey;
 use openrecord_application::services::studio::saved::{SavedCanvas, SavedStudio, StudioStateStore};
 use openrecord_domain::ids::SceneId;
-use openrecord_domain::studio::{Transition, TransitionKind};
+use openrecord_domain::studio::{
+    CanvasStingers, CanvasTarget, StingerSettings, StudioCanvas, Transition, TransitionKind,
+    WipeDirection,
+};
+use openrecord_media_core::FrameRate;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -61,9 +76,12 @@ pub const STUDIO_STATE_FILE: &str = "studio.json";
 
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.studio";
-/// The version this build writes, and the only one it reads.
-const VERSION: u64 = 1;
-/// The largest file read; a studio state is a few hundred bytes.
+/// The version this build writes, and the newest it reads.
+const VERSION: u64 = 2;
+/// The oldest version read.
+const OLDEST: u64 = 1;
+/// The largest file read; a studio state is a few hundred bytes and two
+/// folders.
 const MAX_BYTES: u64 = 64 * 1024;
 
 /// Why the studio state file could not be opened.
@@ -93,7 +111,8 @@ impl fmt::Display for Unread {
             Self::Corrupt => f.write_str("the file is not a valid studio state file"),
             Self::OtherVersion(found) => write!(
                 f,
-                "the file is in format version {found}; this build reads version {VERSION}"
+                "the file is in format version {found}; this build reads versions {OLDEST} to \
+                 {VERSION}"
             ),
         }
     }
@@ -209,6 +228,15 @@ struct StoredCanvas {
     #[serde(default)]
     preview: Option<u64>,
     transition: StoredTransition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stinger: Option<StoredStinger>,
+    #[serde(default = "on")]
+    preview_on: bool,
+}
+
+/// A preview nothing was kept about is on.
+const fn on() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize)]
@@ -218,6 +246,16 @@ struct StoredTransition {
     duration_ms: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cut_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    direction: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredStinger {
+    folder: String,
+    fps_num: u32,
+    fps_den: u32,
+    cut_ms: u32,
 }
 
 fn decode(bytes: &[u8]) -> Result<SavedStudio, Unread> {
@@ -225,14 +263,45 @@ fn decode(bytes: &[u8]) -> Result<SavedStudio, Unread> {
     if envelope.format != FORMAT {
         return Err(Unread::Corrupt);
     }
-    if envelope.version != VERSION {
+    if !(OLDEST..=VERSION).contains(&envelope.version) {
         return Err(Unread::OtherVersion(envelope.version));
     }
     let file: File = serde_json::from_slice(bytes).map_err(|_| Unread::Corrupt)?;
+    let mut stingers = CanvasStingers::default();
+    for (canvas, stored) in [
+        (StudioCanvas::Pc, &file.pc),
+        (StudioCanvas::Mobile, &file.mobile),
+    ] {
+        if let Some(stinger) = &stored.stinger {
+            let stinger = stinger_of(stinger).ok_or(Unread::Corrupt)?;
+            stingers.set(CanvasTarget::One(canvas), Some(&stinger));
+        }
+    }
     Ok(SavedStudio {
         collection: file.collection.map(CollectionKey::new),
         enabled: file.enabled,
         canvases: [canvas_of(&file.pc)?, canvas_of(&file.mobile)?],
+        stingers,
+        previews: [file.pc.preview_on, file.mobile.preview_on],
+    })
+}
+
+fn stinger_of(stored: &StoredStinger) -> Option<StingerSettings> {
+    let rate = FrameRate {
+        num: stored.fps_num,
+        den: stored.fps_den,
+    };
+    StingerSettings::new(stored.folder.as_str(), rate, stored.cut_ms).ok()
+}
+
+/// `None` for a folder JSON cannot hold (a name that is not Unicode): the
+/// rest of the studio is kept without it.
+fn stored_stinger(stinger: &StingerSettings) -> Option<StoredStinger> {
+    Some(StoredStinger {
+        folder: stinger.folder().to_str()?.to_owned(),
+        fps_num: stinger.frame_rate().num,
+        fps_den: stinger.frame_rate().den,
+        cut_ms: stinger.cut_ms(),
     })
 }
 
@@ -249,7 +318,15 @@ fn transition_of(stored: &StoredTransition) -> Option<Transition> {
     let kind = match stored.kind.as_str() {
         "cut" => TransitionKind::Cut,
         "fade" => TransitionKind::Fade,
-        "wipe" => TransitionKind::Wipe,
+        "wipe" => {
+            let direction = match stored.direction.as_deref() {
+                None => WipeDirection::default(),
+                Some(name) => WipeDirection::ALL
+                    .into_iter()
+                    .find(|direction| direction_name(*direction) == name)?,
+            };
+            return Transition::wipe_toward(direction, stored.duration_ms).ok();
+        }
         "stinger" => {
             let cut = stored.cut_ms.unwrap_or(stored.duration_ms / 2);
             return Transition::stinger(stored.duration_ms, cut).ok();
@@ -259,20 +336,35 @@ fn transition_of(stored: &StoredTransition) -> Option<Transition> {
     Transition::new(kind, stored.duration_ms).ok()
 }
 
+/// A direction as the file names it.
+const fn direction_name(direction: WipeDirection) -> &'static str {
+    match direction {
+        WipeDirection::Left => "left",
+        WipeDirection::Right => "right",
+        WipeDirection::Up => "up",
+        WipeDirection::Down => "down",
+    }
+}
+
 fn stored_transition(transition: Transition) -> StoredTransition {
     StoredTransition {
         kind: transition.kind().to_string(),
         duration_ms: transition.duration_ms(),
         cut_ms: transition.cut_point_ms(),
+        direction: transition
+            .wipe_direction()
+            .map(|direction| direction_name(direction).to_owned()),
     }
 }
 
 /// Serialise the state: pretty-printed, with a final newline.
 fn encode(studio: &SavedStudio) -> serde_json::Result<Vec<u8>> {
-    let canvas = |canvas: SavedCanvas| StoredCanvas {
+    let canvas = |on: StudioCanvas, canvas: SavedCanvas, preview_on| StoredCanvas {
         program: canvas.program.map(SceneId::get),
         preview: canvas.preview.map(SceneId::get),
         transition: stored_transition(canvas.transition),
+        stinger: studio.stingers.get(on).and_then(stored_stinger),
+        preview_on,
     };
     let file = File {
         format: FORMAT.to_owned(),
@@ -282,8 +374,8 @@ fn encode(studio: &SavedStudio) -> serde_json::Result<Vec<u8>> {
             .as_ref()
             .map(|key| key.as_str().to_owned()),
         enabled: studio.enabled,
-        pc: canvas(studio.canvases[0]),
-        mobile: canvas(studio.canvases[1]),
+        pc: canvas(StudioCanvas::Pc, studio.canvases[0], studio.previews[0]),
+        mobile: canvas(StudioCanvas::Mobile, studio.canvases[1], studio.previews[1]),
     };
     let mut bytes = serde_json::to_vec_pretty(&file)?;
     bytes.push(b'\n');

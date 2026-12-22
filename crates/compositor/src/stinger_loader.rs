@@ -45,9 +45,19 @@ impl StingerLoader for FolderStingerLoader {
         frame_rate: FrameRate,
         cut_point: Duration,
     ) -> Result<LoadedStinger, String> {
+        self.load_cutting(folder, frame_rate, &|_| cut_point)
+    }
+
+    /// Decodes the folder once: the cut point follows the frames read.
+    fn load_cutting(
+        &self,
+        folder: &Path,
+        frame_rate: FrameRate,
+        cut_point: &dyn Fn(usize) -> Duration,
+    ) -> Result<LoadedStinger, String> {
         let frames = self.frames.read(folder)?;
         let count = frames.len();
-        let stinger = Stinger::new(frames, frame_rate, cut_point).map_err(|error| {
+        let stinger = Stinger::new(frames, frame_rate, cut_point(count)).map_err(|error| {
             warn!(%error, "the stinger's frames cannot be played");
             "The stinger's frames cannot be played with this frame rate and cut point.".to_owned()
         })?;

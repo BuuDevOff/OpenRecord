@@ -11,11 +11,20 @@
 //! length of the frames found, and is handed to every drawer connected,
 //! such as the Program view, which plays it over the Program change.
 //!
-//! Reading the frames blocks on the disk: [`StudioStingers::set`] is
-//! called off the UI thread. A folder that cannot be played changes
-//! nothing. Errors and logs never name the folder or a file: they are
-//! the user's content.
+//! Reading the frames blocks on the disk: [`StudioStingers::set`],
+//! [`StudioStingers::choose`] and [`StudioStingers::read_kept`] are called
+//! off the UI thread. A folder that cannot be played changes nothing.
+//! When two reads for a canvas overlap, the one asked last wins. Errors
+//! and logs never name the folder or a file: they are the user's content.
+//!
+//! The stingers chosen are kept between runs with the studio (ADR-0291):
+//! [`StudioStingers::keep`] takes them back at startup without reading
+//! anything, and [`StudioStingers::read_kept`] reads their frames later,
+//! on a thread of its own. Until then, or when a folder is gone, a
+//! stinger transition is drawn as a cut and
+//! [`StudioStingers::problem`] says why.
 
+pub mod in_memory;
 #[cfg(test)]
 mod tests;
 
@@ -29,6 +38,7 @@ use openrecord_domain::studio::{
 };
 use openrecord_media_core::{FrameRate, VideoFrame};
 use thiserror::Error;
+use tracing::warn;
 
 use super::StudioService;
 use crate::ports::compositor::StingerOverlay;
@@ -79,6 +89,23 @@ pub trait StingerLoader: Send + Sync {
         frame_rate: FrameRate,
         cut_point: Duration,
     ) -> Result<LoadedStinger, String>;
+
+    /// As [`load`](Self::load), cutting `cut_point` of the number of
+    /// frames read after its start, for a cut point that depends on the
+    /// stinger's length. Reads the folder twice unless overridden.
+    ///
+    /// # Errors
+    ///
+    /// As [`load`](Self::load).
+    fn load_cutting(
+        &self,
+        folder: &Path,
+        frame_rate: FrameRate,
+        cut_point: &dyn Fn(usize) -> Duration,
+    ) -> Result<LoadedStinger, String> {
+        let counted = self.load(folder, frame_rate, Duration::ZERO)?;
+        self.load(folder, frame_rate, cut_point(counted.frames))
+    }
 }
 
 /// Hands a canvas's stinger, or none, to a drawer.
@@ -96,11 +123,50 @@ pub enum StingerError {
     Transition(#[from] StudioError),
 }
 
+/// A stinger ready to play: its frames, and the transition playing them.
+#[derive(Clone)]
+struct Ready {
+    overlay: Arc<dyn StingerOverlay>,
+    transition: Transition,
+}
+
+/// The stinger of one canvas, beside its settings.
+#[derive(Clone, Default)]
+struct Slot {
+    ready: Option<Ready>,
+    /// Why the stinger kept from the last run is not ready.
+    problem: Option<String>,
+    /// The last read asked for this canvas: an older one that ends later
+    /// changes nothing.
+    asked: u64,
+}
+
 struct State {
     settings: CanvasStingers,
-    /// The stinger read for each canvas, PC first.
-    loaded: [Option<Arc<dyn StingerOverlay>>; 2],
+    /// Each canvas, PC first.
+    slots: [Slot; 2],
     sinks: Vec<StingerSink>,
+}
+
+impl State {
+    /// A new read of the `target` canvases' stingers begins: its number.
+    fn ask(&mut self, target: CanvasTarget) -> [u64; 2] {
+        for canvas in target.canvases() {
+            self.slots[index(canvas)].asked += 1;
+        }
+        [self.slots[0].asked, self.slots[1].asked]
+    }
+
+    /// Hand `canvas`'s stinger to every sink.
+    fn hand_out(&self, canvas: StudioCanvas) {
+        let ready = &self.slots[index(canvas)].ready;
+        for sink in &self.sinks {
+            sink(
+                canvas,
+                ready.as_ref().map(|ready| Arc::clone(&ready.overlay)),
+            );
+        }
+    }
 }
 
 const fn index(canvas: StudioCanvas) -> usize {
@@ -134,7 +200,7 @@ impl StudioStingers {
             loader,
             state: Mutex::new(State {
                 settings: CanvasStingers::default(),
-                loaded: [None, None],
+                slots: [Slot::default(), Slot::default()],
                 sinks: Vec::new(),
             }),
         }
@@ -162,9 +228,32 @@ impl StudioStingers {
     pub fn connect(&self, sink: StingerSink) {
         let mut state = self.state();
         for canvas in [StudioCanvas::Pc, StudioCanvas::Mobile] {
-            sink(canvas, state.loaded[index(canvas)].clone());
+            let ready = &state.slots[index(canvas)].ready;
+            sink(
+                canvas,
+                ready.as_ref().map(|ready| Arc::clone(&ready.overlay)),
+            );
         }
         state.sinks.push(sink);
+    }
+
+    /// The stingers chosen, for the studio kept between runs.
+    #[must_use]
+    pub fn chosen(&self) -> CanvasStingers {
+        self.state().settings.clone()
+    }
+
+    /// Whether `canvas`'s stinger is read, so its transition can be it.
+    #[must_use]
+    pub fn is_ready(&self, canvas: StudioCanvas) -> bool {
+        self.state().slots[index(canvas)].ready.is_some()
+    }
+
+    /// Why `canvas`'s stinger kept from the last run is not ready, in a
+    /// sentence that names no file.
+    #[must_use]
+    pub fn problem(&self, canvas: StudioCanvas) -> Option<String> {
+        self.state().slots[index(canvas)].problem.clone()
     }
 
     /// Read the stinger of `settings` and make it the transition of the
@@ -179,18 +268,121 @@ impl StudioStingers {
         target: CanvasTarget,
         settings: &StingerSettings,
     ) -> Result<(), StingerError> {
+        let asked = self.state().ask(target);
+        let ready = self.read(settings)?;
+        self.apply(target, asked, settings, &ready);
+        Ok(())
+    }
+
+    /// Read the images of `folder` as a stinger playing at `frame_rate`
+    /// that cuts halfway, and make it the transition of the `target`
+    /// canvases. Blocks on the disk.
+    ///
+    /// # Errors
+    ///
+    /// As [`set`](Self::set); also a folder or a frame rate
+    /// [`StingerSettings::new`] refuses.
+    pub fn choose(
+        &self,
+        target: CanvasTarget,
+        folder: &Path,
+        frame_rate: FrameRate,
+    ) -> Result<(), StingerError> {
+        let settings = StingerSettings::new(folder, frame_rate, 0)?;
+        let asked = self.state().ask(target);
+        let halfway = |frames| settings.duration_ms(frames).unwrap_or_default() / 2;
         let loaded = self
             .loader
-            .load(
-                settings.folder(),
-                settings.frame_rate(),
-                Duration::from_millis(u64::from(settings.cut_ms())),
-            )
+            .load_cutting(folder, frame_rate, &|frames| {
+                Duration::from_millis(u64::from(halfway(frames)))
+            })
             .map_err(StingerError::Unreadable)?;
-        let transition = settings.transition(loaded.frames)?;
-        self.studio.set_canvas_transition(target, transition);
-        self.hand_out(target, Some(settings), Some(&loaded.overlay));
+        let settings = settings.cutting_at(halfway(loaded.frames));
+        let ready = Ready {
+            transition: settings.transition(loaded.frames)?,
+            overlay: loaded.overlay,
+        };
+        self.apply(target, asked, &settings, &ready);
         Ok(())
+    }
+
+    /// Make each `target` canvas's stinger its transition again, after
+    /// another kind was used. Returns whether every one of them has a
+    /// stinger ready; one that has none keeps its transition.
+    pub fn play(&self, target: CanvasTarget) -> bool {
+        let state = self.state();
+        let mut every = true;
+        for canvas in target.canvases() {
+            match &state.slots[index(canvas)].ready {
+                Some(ready) => {
+                    self.studio
+                        .set_canvas_transition(CanvasTarget::One(canvas), ready.transition);
+                }
+                None => every = false,
+            }
+        }
+        every
+    }
+
+    /// Take back the stingers `kept` from the last run. Reads nothing:
+    /// [`read_kept`](Self::read_kept) does.
+    pub fn keep(&self, kept: &CanvasStingers) {
+        let mut state = self.state();
+        for canvas in StudioCanvas::ALL {
+            if let Some(settings) = kept.get(canvas) {
+                state
+                    .settings
+                    .set(CanvasTarget::One(canvas), Some(settings));
+            }
+        }
+    }
+
+    /// Read the stingers taken back by [`keep`](Self::keep) and not read
+    /// yet, one read for both canvases when they share one. A canvas whose
+    /// transition is a stinger takes the length its frames have now.
+    /// Blocks on the disk; returns how many canvases have theirs.
+    pub fn read_kept(&self) -> usize {
+        let mut read = 0;
+        for canvas in StudioCanvas::ALL {
+            let (settings, target, asked) = {
+                let mut state = self.state();
+                let Some(settings) = state.settings.get(canvas).cloned() else {
+                    continue;
+                };
+                if state.slots[index(canvas)].ready.is_some() {
+                    read += 1;
+                    continue;
+                }
+                let shared = state.settings.get(canvas.other()) == Some(&settings)
+                    && state.slots[index(canvas.other())].ready.is_none();
+                let target = if shared {
+                    CanvasTarget::Both
+                } else {
+                    CanvasTarget::One(canvas)
+                };
+                let asked = state.ask(target);
+                (settings, target, asked)
+            };
+            match self.read(&settings) {
+                Ok(ready) => {
+                    self.ready_again(target, asked, &ready);
+                    read += 1;
+                }
+                Err(error) => {
+                    warn!("a stinger kept from the last run cannot be played");
+                    let mut state = self.state();
+                    for canvas in target.canvases() {
+                        let slot = &mut state.slots[index(canvas)];
+                        if slot.asked == asked[index(canvas)] {
+                            slot.problem = Some(error.to_string());
+                        }
+                    }
+                    drop(state);
+                    self.studio.touch();
+                }
+            }
+        }
+        read
     }
 
     /// Drop the stinger of the `target` canvases. A canvas whose
@@ -202,24 +394,84 @@ impl StudioStingers {
                     .set_canvas_transition(CanvasTarget::One(canvas), Transition::DEFAULT);
             }
         }
-        self.hand_out(target, None, None);
+        let mut state = self.state();
+        let asked = state.ask(target);
+        state.settings.set(target, None);
+        for canvas in target.canvases() {
+            state.slots[index(canvas)] = Slot {
+                asked: asked[index(canvas)],
+                ..Slot::default()
+            };
+            state.hand_out(canvas);
+        }
+        drop(state);
+        self.studio.touch();
     }
 
-    /// Keep `overlay` as the stinger of the `target` canvases and hand it
-    /// to every sink.
-    fn hand_out(
+    /// The frames of `settings` and the transition playing them.
+    fn read(&self, settings: &StingerSettings) -> Result<Ready, StingerError> {
+        let loaded = self
+            .loader
+            .load(
+                settings.folder(),
+                settings.frame_rate(),
+                Duration::from_millis(u64::from(settings.cut_ms())),
+            )
+            .map_err(StingerError::Unreadable)?;
+        Ok(Ready {
+            transition: settings.transition(loaded.frames)?,
+            overlay: loaded.overlay,
+        })
+    }
+
+    /// Make `ready` the stinger of `settings` and the transition of the
+    /// `target` canvases for which `asked` is still the last read.
+    fn apply(
         &self,
         target: CanvasTarget,
-        settings: Option<&StingerSettings>,
-        overlay: Option<&Arc<dyn StingerOverlay>>,
+        asked: [u64; 2],
+        settings: &StingerSettings,
+        ready: &Ready,
     ) {
         let mut state = self.state();
-        state.settings.set(target, settings);
         for canvas in target.canvases() {
-            state.loaded[index(canvas)] = overlay.cloned();
-            for sink in &state.sinks {
-                sink(canvas, overlay.cloned());
+            let slot = &mut state.slots[index(canvas)];
+            if slot.asked != asked[index(canvas)] {
+                continue;
+            }
+            slot.ready = Some(ready.clone());
+            slot.problem = None;
+            state
+                .settings
+                .set(CanvasTarget::One(canvas), Some(settings));
+            // The frames first: a change made in between has them.
+            state.hand_out(canvas);
+            self.studio
+                .set_canvas_transition(CanvasTarget::One(canvas), ready.transition);
+        }
+        drop(state);
+        // Another folder of the same length changes no transition.
+        self.studio.touch();
+    }
+
+    /// The stinger kept for the `target` canvases is read: only a canvas
+    /// whose transition is a stinger already takes it as its transition.
+    fn ready_again(&self, target: CanvasTarget, asked: [u64; 2], ready: &Ready) {
+        let mut state = self.state();
+        for canvas in target.canvases() {
+            let slot = &mut state.slots[index(canvas)];
+            if slot.asked != asked[index(canvas)] {
+                continue;
+            }
+            slot.ready = Some(ready.clone());
+            slot.problem = None;
+            state.hand_out(canvas);
+            if self.studio.transition_for(canvas).kind() == TransitionKind::Stinger {
+                self.studio
+                    .set_canvas_transition(CanvasTarget::One(canvas), ready.transition);
             }
         }
+        drop(state);
+        self.studio.touch();
     }
 }

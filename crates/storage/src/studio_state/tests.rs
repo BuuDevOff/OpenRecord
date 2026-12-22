@@ -4,6 +4,9 @@ use super::*;
 use crate::test_support::TempDir;
 
 fn saved() -> SavedStudio {
+    let mut stingers = CanvasStingers::default();
+    let swoosh = StingerSettings::new("stingers/tall", FrameRate::FPS_30, 400).unwrap();
+    stingers.set(CanvasTarget::One(StudioCanvas::Mobile), Some(&swoosh));
     SavedStudio {
         collection: Some(CollectionKey::new("main")),
         enabled: true,
@@ -19,6 +22,8 @@ fn saved() -> SavedStudio {
                 transition: Transition::stinger(1_200, 400).unwrap(),
             },
         ],
+        stingers,
+        previews: [true, false],
     }
 }
 
@@ -54,6 +59,9 @@ fn every_transition_kind_reads_back() {
         Transition::CUT,
         Transition::fade(50).unwrap(),
         Transition::wipe(20_000).unwrap(),
+        Transition::wipe_toward(WipeDirection::Right, 300).unwrap(),
+        Transition::wipe_toward(WipeDirection::Up, 300).unwrap(),
+        Transition::wipe_toward(WipeDirection::Down, 300).unwrap(),
         Transition::stinger(800, 0).unwrap(),
         Transition::stinger(800, 800).unwrap(),
     ] {
@@ -66,7 +74,7 @@ fn every_transition_kind_reads_back() {
 }
 
 #[test]
-fn the_file_holds_identifiers_and_the_collection_key_in_version_one() {
+fn the_file_holds_identifiers_and_the_collection_key_in_version_two() {
     let dir = TempDir::new("studio-format");
     let path = dir.path().join(STUDIO_STATE_FILE);
     let store = JsonStudioStateStore::open(&path).unwrap().store;
@@ -75,14 +83,50 @@ fn the_file_holds_identifiers_and_the_collection_key_in_version_one() {
     assert!(text.ends_with('\n'));
     let value: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(value["format"], "openrecord.studio");
-    assert_eq!(value["version"], 1);
+    assert_eq!(value["version"], 2);
     assert_eq!(value["collection"], "main");
     assert_eq!(value["pc"]["program"], 3);
     assert_eq!(value["pc"]["transition"]["kind"], "wipe");
     assert_eq!(value["pc"]["transition"]["duration_ms"], 700);
     assert!(value["pc"]["transition"].get("cut_ms").is_none());
+    assert_eq!(value["pc"]["transition"]["direction"], "left");
+    assert!(value["pc"].get("stinger").is_none());
+    assert_eq!(value["pc"]["preview_on"], true);
+    assert_eq!(value["mobile"]["preview_on"], false);
+    assert_eq!(value["mobile"]["stinger"]["folder"], "stingers/tall");
+    assert_eq!(value["mobile"]["stinger"]["fps_num"], 30);
+    assert_eq!(value["mobile"]["stinger"]["cut_ms"], 400);
     assert_eq!(value["mobile"]["preview"], serde_json::Value::Null);
     assert_eq!(value["mobile"]["transition"]["cut_ms"], 400);
+}
+
+/// A file of the build before directions, stingers and preview switches:
+/// its wipe goes left, as it did, and both previews are on.
+#[test]
+fn a_version_one_file_is_read_and_written_again_in_version_two() {
+    let dir = TempDir::new("studio-version-one");
+    let path = dir.path().join(STUDIO_STATE_FILE);
+    std::fs::write(
+        &path,
+        r#"{"format":"openrecord.studio","version":1,"collection":"main","enabled":true,
+            "pc":{"program":3,"preview":4,"transition":{"kind":"wipe","duration_ms":700}},
+            "mobile":{"program":3,"preview":3,"transition":{"kind":"cut","duration_ms":0}}}"#,
+    )
+    .unwrap();
+    let opened = JsonStudioStateStore::open(&path).unwrap();
+    assert_eq!(opened.unread, None);
+    let state = opened.store.load().unwrap().unwrap();
+    assert_eq!(
+        state.canvases[0].transition,
+        Transition::wipe_toward(WipeDirection::Left, 700).unwrap()
+    );
+    assert_eq!(state.stingers, CanvasStingers::default());
+    assert_eq!(state.previews, [true; 2]);
+    opened.store.save(&state).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("\"version\": 2"), "{text}");
+    let again = JsonStudioStateStore::open(&path).unwrap();
+    assert_eq!(again.store.load().unwrap(), Some(state));
 }
 
 #[test]
@@ -115,18 +159,31 @@ fn a_hand_written_file_without_optional_fields_is_read() {
 fn a_corrupt_or_newer_file_is_not_read_and_is_left_as_it_was() {
     let dir = TempDir::new("studio-unread");
     let path = dir.path().join(STUDIO_STATE_FILE);
-    let cases: [(&str, Unread); 6] = [
+    let cases: [(&str, Unread); 8] = [
         ("not json", Unread::Corrupt),
         (
             r#"{"format":"openrecord.upload","version":1}"#,
             Unread::Corrupt,
         ),
         (
-            r#"{"format":"openrecord.studio","version":2}"#,
-            Unread::OtherVersion(2),
+            r#"{"format":"openrecord.studio","version":3}"#,
+            Unread::OtherVersion(3),
         ),
         (
             r#"{"format":"openrecord.studio","version":1}"#,
+            Unread::Corrupt,
+        ),
+        (
+            r#"{"format":"openrecord.studio","version":2,"enabled":true,
+                "pc":{"transition":{"kind":"wipe","duration_ms":300,"direction":"sideways"}},
+                "mobile":{"transition":{"kind":"cut"}}}"#,
+            Unread::Corrupt,
+        ),
+        (
+            r#"{"format":"openrecord.studio","version":2,"enabled":true,
+                "pc":{"transition":{"kind":"cut"},
+                      "stinger":{"folder":"a","fps_num":0,"fps_den":1,"cut_ms":0}},
+                "mobile":{"transition":{"kind":"cut"}}}"#,
             Unread::Corrupt,
         ),
         (
