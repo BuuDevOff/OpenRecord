@@ -1,5 +1,7 @@
 //! Views: the shell and one module per tab.
 
+#[cfg(test)]
+pub(crate) mod a11y_audit;
 mod marketplace;
 mod production;
 mod projector;

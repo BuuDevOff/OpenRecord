@@ -2,7 +2,7 @@
 //! it, for secondary actions inside panels (close, hide, manage) and for
 //! toggles that open a surface; and the square icon button built on it.
 
-use gpui::{div, prelude::*, Div, ElementId, FontWeight, Hsla, Stateful};
+use gpui::{div, prelude::*, Div, ElementId, FontWeight, Hsla, Role, Stateful};
 
 use super::icon::{icon, IconName};
 use super::panel::rim;
@@ -42,6 +42,7 @@ pub fn ghost_button(
     };
     let base = div()
         .id(id)
+        .role(Role::Button)
         .flex()
         .flex_none()
         .items_center()

@@ -11,7 +11,7 @@
 
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, BoxShadow, Div, ElementId, FontWeight,
-    Hsla, KeyDownEvent, SharedString, Stateful,
+    Hsla, KeyDownEvent, Role, SharedString, Stateful,
 };
 
 use super::icon::{icon, IconName};
@@ -42,7 +42,7 @@ pub enum ButtonKind {
 
 /// A button. The caller attaches `.on_click(...)`; a `disabled` button is
 /// dimmed, shows no hover or pressed state, ignores Enter and Space, and
-/// should get no click handler.
+/// should get no click handler. Screen readers read `label` as its name.
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -50,9 +50,11 @@ pub fn button(
     disabled: bool,
     palette: &Palette,
 ) -> Stateful<Div> {
+    let label = label.into();
     styled(id, kind, disabled, palette)
+        .aria_label(label.clone())
         .px(px(spacing::L))
-        .child(label.into())
+        .child(label)
 }
 
 /// A square button showing the icon `glyph` alone, for a bar short of
@@ -92,6 +94,7 @@ fn styled(
 ) -> Stateful<Div> {
     let base = div()
         .id(id)
+        .role(Role::Button)
         .flex()
         .flex_none()
         .items_center()

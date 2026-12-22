@@ -11,7 +11,7 @@
 
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, AnimationExt, BoxShadow, Div, ElementId,
-    Hsla, SpringAnimation, Stateful,
+    Hsla, Role, SpringAnimation, Stateful, Toggled,
 };
 
 use super::panel::{halo, lift, specular};
@@ -74,6 +74,8 @@ pub fn toggle(id: impl Into<ElementId>, on: bool, palette: &Palette) -> Stateful
     );
     let track = div()
         .id(id)
+        .role(Role::Switch)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
         .flex_none()
         .relative()
         .w(px(WIDTH))

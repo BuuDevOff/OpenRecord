@@ -7,6 +7,12 @@
 //! Shift+Tab leave the bar. The
 //! cursor lives in element state, so the bar needs nothing from its view
 //! but a focus handle.
+//!
+//! A screen reader meets a tab list holding the focus; each tab carries
+//! its label as its name, its place in the list and whether it is
+//! selected, and the tab under the cursor is reported as the focused one
+//! while the bar has the focus, so moving the cursor reads the tab out.
+//! The caller names the list itself (`.aria_label(...)`).
 
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, relative, AnimationExt, App, BoxShadow,
@@ -112,7 +118,12 @@ pub fn tab_bar(
             }
         });
     for (index, label) in labels.iter().enumerate() {
-        let tab = tab(index, label, index == active, palette, on_select);
+        let mut tab = tab(index, label, index == active, palette, on_select)
+            .aria_position_in_set(index + 1)
+            .aria_size_of_set(count);
+        if focused && index == at {
+            tab = tab.aria_active_descendant();
+        }
         row = row.child(if ringed && index == at {
             tab.child(focus_ring(radius::SM, 0.0, palette))
         } else {
@@ -148,6 +159,7 @@ fn tab(
         // never the start of a window move.
         .occlude()
         .role(Role::Tab)
+        .aria_label(label.clone())
         .aria_selected(is_active)
         .relative()
         .flex()
@@ -210,6 +222,7 @@ mod tests {
     use super::super::headless::{self, bounds, press};
     use super::*;
     use crate::tokens::control;
+    use crate::views::a11y_audit;
 
     #[test]
     fn arrows_go_round_the_ends_and_home_and_end_jump() {
@@ -324,6 +337,31 @@ mod tests {
                 "{key} moves the focus to the next stop"
             );
         }
+    }
+
+    #[test]
+    fn a_screen_reader_reads_each_tab_and_the_one_under_the_cursor() {
+        let (mut cx, _) = open();
+        cx.simulate_accessibility_activation();
+        headless::frames(&mut cx, 2);
+        let tree = a11y_audit::tree(&mut cx);
+        let tabs: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|node| node.role == "Tab")
+            .filter_map(|node| node.name())
+            .collect();
+        assert_eq!(tabs, ["Production", "Settings", "Marketplace"]);
+        assert_eq!(tree.focused().map(|bar| bar.role.as_str()), Some("TabList"));
+        let read = |cx: &mut VisualTestContext| {
+            a11y_audit::tree(cx)
+                .active_descendant()
+                .and_then(|tab| tab.name().map(str::to_owned))
+        };
+        assert_eq!(read(&mut cx).as_deref(), Some("Production"));
+        cx.simulate_keystrokes("right");
+        headless::frames(&mut cx, 1);
+        assert_eq!(read(&mut cx).as_deref(), Some("Settings"));
     }
 
     #[test]

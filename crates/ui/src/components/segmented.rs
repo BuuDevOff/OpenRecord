@@ -6,6 +6,12 @@
 //! and the last. The thumb follows on a critically damped spring, or
 //! jumps with reduced motion. It is painted from the bounds the options
 //! were laid out at, so each option keeps the width of its label.
+//!
+//! A screen reader meets a radio group holding the focus, named by the
+//! caller (`.aria_label(...)` on the returned well). Each option is a
+//! radio button named by its label, with its place among the options,
+//! and the selected one is reported as the focused one while the group
+//! has the focus, so each key reads the new choice out.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -137,14 +143,15 @@ pub fn segmented(
         well = well.debug_selector(|| "segmented-well".to_owned());
     }
     for (index, label) in options.iter().enumerate() {
-        well = well.child(option(
-            &id,
-            index,
-            label,
-            index == selected,
-            palette,
-            on_select,
-        ));
+        let option = option(&id, index, label, index == selected, palette, on_select)
+            .aria_position_in_set(index + 1)
+            .aria_size_of_set(count);
+        // GPUI honours the claim only while the well has the focus.
+        well = well.child(if index == selected {
+            option.aria_active_descendant()
+        } else {
+            option
+        });
     }
     if ringed {
         well.child(focus_ring(radius::MD, 1.0, palette))
@@ -166,6 +173,7 @@ fn option(
     let option = div()
         .id(ElementId::from((id.clone(), index)))
         .role(Role::RadioButton)
+        .aria_label(label.clone())
         .aria_toggled(if chosen { Toggled::True } else { Toggled::False })
         .flex()
         .items_center()
@@ -250,6 +258,7 @@ mod tests {
 
     use super::super::headless::{self, bounds, frames};
     use super::*;
+    use crate::views::a11y_audit;
 
     #[test]
     fn keys_move_one_option_and_home_and_end_jump_to_the_ends() {
@@ -376,6 +385,34 @@ mod tests {
         cx.simulate_keystrokes("home");
         assert_eq!(changes(&cx, &host), [1, 2, 0]);
         assert_eq!(host.read_with(&cx, |host, _| host.state.selected), 0);
+    }
+
+    #[test]
+    fn a_screen_reader_reads_every_option_and_the_choice_each_key_makes() {
+        let (mut cx, _) = open();
+        cx.simulate_accessibility_activation();
+        frames(&mut cx, 2);
+        let tree = a11y_audit::tree(&mut cx);
+        let options: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|node| node.role == "RadioButton")
+            .filter_map(|node| node.name())
+            .collect();
+        assert_eq!(options, ["Acrylic", "Mica", "Opaque"]);
+        assert_eq!(
+            tree.focused().map(|well| well.role.as_str()),
+            Some("RadioGroup")
+        );
+        let read = |cx: &mut VisualTestContext| {
+            a11y_audit::tree(cx)
+                .active_descendant()
+                .and_then(|option| option.name().map(str::to_owned))
+        };
+        assert_eq!(read(&mut cx).as_deref(), Some("Acrylic"));
+        cx.simulate_keystrokes("end");
+        frames(&mut cx, 1);
+        assert_eq!(read(&mut cx).as_deref(), Some("Opaque"));
     }
 
     #[test]
