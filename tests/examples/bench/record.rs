@@ -368,10 +368,17 @@ fn recording_json(report: &RecordingReport) -> Value {
     let metrics = MediaMetrics::new();
     metrics.observe_recording(report);
     let snapshot = metrics.snapshot();
-    let (bytes, samples) = match &report.mux.exit {
-        MuxLoopExit::Finished(summary) => (Some(summary.bytes_written), Some(summary.samples)),
-        _ => (None, None),
+    // A stop that outlasts the plan's drain timeout cancels the muxer,
+    // which still finishes the file as far as it can.
+    let (exit, summary) = match &report.mux.exit {
+        MuxLoopExit::Finished(summary) => ("finished", Some(summary)),
+        MuxLoopExit::Cancelled(summary) => ("cancelled at the drain timeout", summary.as_ref()),
+        MuxLoopExit::Failed(_) => ("failed", None),
     };
+    let (bytes, samples) = (
+        summary.map(|summary| summary.bytes_written),
+        summary.map(|summary| summary.samples),
+    );
     let seconds = report.recorded.as_secs_f64();
     let pacing = &report.canvas.pacing;
     json!({
@@ -386,6 +393,8 @@ fn recording_json(report: &RecordingReport) -> Value {
         "frames_over_budget": snapshot.frames_over_budget,
         "frames_lost": snapshot.frames_lost,
         "encode_latency": latency_json(&snapshot.encode_latency),
+        "mux_exit": exit,
+        "mux_finished": u8::from(exit == "finished"),
         "samples_written": samples,
         "bytes_written": bytes,
         "average_kbps": bytes.and_then(|bytes| kbps(bytes, seconds)),
