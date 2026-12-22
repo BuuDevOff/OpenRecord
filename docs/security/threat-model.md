@@ -117,9 +117,9 @@ missing.
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|
 | A secret is written to a settings file or an export. | I | Secrets go only to the OS credential store: `OsCredentialStore` (`crates/storage/src/credentials.rs`), Windows Credential Manager with local persistence (no roaming), macOS keychain, Secret Service; no plaintext fallback on other systems. `destinations.json` and `upload.json` hold no key (`crates/storage/src/upload_settings.rs`). Settings archives never contain a secret (`crates/storage/src/settings_archive.rs`). An SRT URL carrying `passphrase` or `streamid` is refused (`validate_ingest_url`, `crates/application/src/services/destinations.rs`). | A key the user pastes into a server URL path (`rtmp://host/app/KEY`) is saved in `destinations.json` and travels in an archive (ADR-0159 says so). The file is private to the user. |
-| A secret reaches a log, an error or `Debug` output. | I | `Secret` (`crates/application/src/ports/destinations.rs`) prints `Secret(<redacted>)` and zeroes its bytes on drop. Store errors are mapped to fixed messages and never formatted, because some carry the secret's bytes (`map_error` in `credentials.rs`). The RTMP endpoint's `Debug` hides the path (`crates/streaming/src/endpoint.rs`). `crates/streaming/tests/secrets.rs` records every log event at TRACE while a server echoes the stream name and checks that neither the key nor the private path appears. OAuth errors carry only a fixed set of codes (`ProviderErrorCode`, `crates/application/src/ports/oauth.rs`). | No workspace-wide check: a new log line with a secret would be caught only where a test covers it. Secret scanning is a separate open item of section 13. |
+| A secret reaches a log, an error or `Debug` output. | I | `Secret` (`crates/application/src/ports/destinations.rs`) prints `Secret(<redacted>)` and zeroes its bytes on drop. Store errors are mapped to fixed messages and never formatted, because some carry the secret's bytes (`map_error` in `credentials.rs`). The RTMP endpoint's `Debug` hides the path (`crates/streaming/src/endpoint.rs`). `crates/streaming/tests/secrets.rs` records every log event at TRACE while a server echoes the stream name and checks that neither the key nor the private path appears. OAuth errors carry only a fixed set of codes (`ProviderErrorCode`, `crates/application/src/ports/oauth.rs`). Under every log line, `RedactedLog` (`crates/telemetry/src/log_lines.rs`) takes out what has the shape of a key, a token, a URL path or a named secret. | A short secret logged without its name keeps no shape to know it by. |
 | A secret is read off the screen during a stream. | I | Key fields are hidden until Show is pressed and are never copied (`crates/ui/src/components/text_input/buffer.rs`, secret buffers). Since 2026-12-22, update and settings-file errors name the file, not the folder, which names the user's account (`crates/updates/src/installer.rs`, `crates/storage/src/paths.rs` `shown_name`). | Show reveals the key in the window like any field: a streamer who presses it on air shows it. |
-| A stream key is read on the network. | I | RTMPS verifies servers with the system's trust store (`crates/streaming/src/tls.rs`, `TlsTrust::Platform`). SRT and WHIP have no transport yet (`crates/streaming/src/transport.rs`). | Plain `rtmp://` is accepted for any host: the key then crosses the network in clear. Some services offer only RTMP. |
+| A stream key is read on the network. | I | RTMPS verifies servers with the system's trust store (`crates/streaming/src/tls.rs`, `TlsTrust::Platform`). SRT and WHIP have no transport yet (`crates/streaming/src/transport.rs`). | Plain `rtmp://` is accepted for any host, as some services offer only that: the key then crosses the network in clear. The destination form says so under the protocol. |
 | Another account reads the secrets. | I | Each OS store is per-user. | None known. |
 | Secrets outlive their use. | I | Deleting a destination deletes its secrets first (`delete_secrets`, `crates/application/src/services/destinations.rs`); a settings reset deletes them (ADR-0159). | Uninstalling Open Record leaves the credential store entries and the settings folder (`tools/release/windows/openrecord.iss` has no step for them). |
 
@@ -128,7 +128,7 @@ missing.
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|
 | A man in the middle reads or changes the stream. | I, T | RTMPS through rustls and the platform verifier with revocation checks (`crates/streaming/src/tls.rs`). | Plain RTMP is not protected. |
-| A server's status text injects lines into logs or the UI. | T | Server descriptions are not logged with the stream name (`crates/streaming/tests/secrets.rs`). | Remote text logged through `%` formatting is not escaped for control characters; see 5.9. |
+| A server's status text injects lines into logs or the UI. | T | Server descriptions are not logged with the stream name (`crates/streaming/tests/secrets.rs`). | None known. |
 | One failing destination stops the others. | D | Destinations are isolated (ADR-0023). | None known for this model. |
 
 ### 5.4 Platform sign-in (OAuth)
@@ -208,7 +208,7 @@ What the code does today:
 | Plugin standard input and output | A plugin sends malformed or oversized frames. | T, D | Strict decoding, size caps, arrays refused (`crates/plugins/src/protocol.rs`). | None known. |
 | Virtual camera frame ring (`Global\OpenRecord.VirtualCamera.v1`) | Another account or a low-integrity process reads or writes the frames. | I, T | The section is created with an SDDL descriptor: SYSTEM and LOCAL SERVICE full access, each allowed user read and write, a protected DACL and a medium mandatory label against low-integrity and AppContainer processes (`ring_sddl`, `crates/virtual-camera/src/shared/security.rs`). SIDs from the registry are parsed strictly so a value cannot add an entry (test `malformed_and_injected_sids_are_rejected`). | Every allowed user can write frames that every other allowed user's apps show as the camera: by design, between accounts the administrator allowed. |
 | Virtual camera writer mutex (`Global\OpenRecord.VirtualCamera.v1.Writer`) | Another account creates the mutex first and holds it. | D | The app reports "already used by another Open Record instance or Windows account" (`WriterLock::claim`, `crates/virtual-camera/src/windows/session.rs`). | The mutex is created with default security, so any process of any account can take the name and keep the camera from starting. |
-| Logs (standard output) | Remote text (server messages, release tags) with control characters rewrites the terminal. | T | Logs go to standard output only; a Windows release build has no console. | `tracing`'s `%` formatting does not escape control characters. Not a risk in a release build; noted for anyone running from a terminal. |
+| Logs (standard output) | Remote text (server messages, release tags) with control characters rewrites the terminal. | T | Logs go to standard output only; a Windows release build has no console. Control characters are written as escapes under every log line (`RedactedLog`, `crates/telemetry/src/log_lines.rs`, test `remote_control_characters_are_escaped`). | None known. |
 
 ### 5.10 Files at rest and files read
 
@@ -223,7 +223,7 @@ What the code does today:
 
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|
-| Logs leak secrets, paths or personal data. | I | Logs go to standard output only; there is no log file (`apps/desktop/src/main.rs` installs a `fmt` subscriber; Settings > Privacy and Advanced say so). Secrets: see 5.2. Settings-file errors name the file only. The desktop logs only the file name of a settings file moved aside. | No redaction layer filters every log event. Logs can hold names the user typed (audio input names, recording titles) and hardware names (graphics adapters). Crash logs: `crates/telemetry/src/crash_log.rs` writes a redacted file per panic (`crates/telemetry/src/redact.rs` removes the home folder, user and computer names, quoted strings, URL paths, absolute paths, named secrets and token-shaped words) and keeps the newest 10; the desktop app installs its hook first thing at start (ADR-0265). The redactor says what it cannot catch: unquoted titles or names written as plain words. |
+| Logs leak secrets, paths or personal data. | I | Logs go to standard output only; there is no log file (`apps/desktop/src/main.rs` installs a `fmt` subscriber; Settings > Privacy and Advanced say so). Secrets: see 5.2. Settings-file errors name the file only. The desktop logs only the file name of a settings file moved aside. Every line goes through `RedactedLog` first (`crates/telemetry/src/log_lines.rs`), with the rules of a crash log except that a quoted text is read, not removed. | Logs can hold names the user typed (audio input names, recording titles) and hardware names (graphics adapters). Crash logs: `crates/telemetry/src/crash_log.rs` writes a redacted file per panic (`crates/telemetry/src/redact.rs` removes the home folder, user and computer names, quoted strings, URL paths, absolute paths, named secrets and token-shaped words) and keeps the newest 10; the desktop app installs its hook first thing at start (ADR-0265). The redactor says what it cannot catch: unquoted titles or names written as plain words. |
 | Data leaves the computer without consent. | I | There is no telemetry and no crash upload. The consent of Settings > Privacy is off by default and sends nothing either way: no endpoint exists (`TELEMETRY_ENDPOINT`, ADR-0219). | When opt-in crash reports are added, they must be off by default, ask first, and be listed in [`privacy.md`](privacy.md). |
 
 ## 6. Privileges
@@ -266,15 +266,13 @@ Rules for new code (from the mitigations above):
    run at low integrity in a job object that limits their memory and
    processor and ends them with Open Record (ADR-0269); ADR-0064's
    sandbox is not built.
-4. Plain RTMP sends the stream key in clear (5.2, 5.3). Consider a
-   warning in the destination form.
+4. Plain RTMP sends the stream key in clear (5.2, 5.3); the destination
+   form warns of it. Some services offer nothing else.
 5. A stream key pasted into a server URL is saved in the settings and in
    archives (5.2).
 6. The virtual camera's writer mutex can be taken by another account
    (5.9).
 7. Uninstalling leaves secrets and settings behind (5.2).
-8. No redaction layer for logs; control characters are not escaped
-   (5.9, 5.11).
 
 ## 8. Keeping this current
 

@@ -163,8 +163,66 @@ impl Redactor {
         for value in &self.values {
             text = replace_whole_word(&text, value, REDACTED);
         }
-        redact_structure(&text)
+        redact_structure(&text, Quotes::Removed)
     }
+
+    /// One formatted log line redacted by the same rules, except that a
+    /// quoted string keeps what they do not take out of it: a subscriber
+    /// quotes every text field, most of them names the code chose. Colour
+    /// codes stay, and a value right after a coloured `name=` is read
+    /// with its name.
+    #[must_use]
+    pub fn redact_log_line(&self, line: &str) -> String {
+        let mut out = String::with_capacity(line.len());
+        // The end of the last word, across colour codes.
+        let mut pending = String::new();
+        for (text, code) in colour_segments(line) {
+            let joined = pending + text;
+            let mut redacted = joined.clone();
+            for value in &self.values {
+                redacted = replace_whole_word(&redacted, value, REDACTED);
+            }
+            let redacted = redact_structure(&redacted, Quotes::Read);
+            let already = joined.len() - text.len();
+            out.push_str(
+                redacted
+                    .strip_prefix(&joined[..already])
+                    .unwrap_or(&redacted),
+            );
+            out.push_str(code);
+            pending = joined[joined.rfind(ends_word).map_or(0, |at| {
+                at + joined[at..].chars().next().map_or(1, char::len_utf8)
+            })..]
+                .to_owned();
+        }
+        out
+    }
+}
+
+/// `line` cut after each colour code (`ESC [ … m`): the text before one,
+/// and the code.
+fn colour_segments(line: &str) -> Vec<(&str, &str)> {
+    let mut segments = Vec::new();
+    let mut rest = line;
+    while let Some(start) = rest.find("\x1b[") {
+        let digits = rest[start + 2..]
+            .find(|c: char| !(c.is_ascii_digit() || c == ';'))
+            .map_or(rest.len(), |at| start + 2 + at);
+        let end = digits + usize::from(rest[digits..].starts_with('m'));
+        segments.push((&rest[..start], &rest[start..end]));
+        rest = &rest[end..];
+    }
+    segments.push((rest, ""));
+    segments
+}
+
+/// What happens to the inside of a quoted string.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quotes {
+    /// It goes whole: a crash message quotes titles, names and paths.
+    Removed,
+    /// The rules are applied inside it.
+    Read,
 }
 
 /// Whether `c` can be part of a word for whole-word matching.
@@ -229,14 +287,21 @@ fn ends_word(c: char) -> bool {
 }
 
 /// Applies the structural rules, scanning `text` once.
-fn redact_structure(text: &str) -> String {
+fn redact_structure(text: &str, quotes: Quotes) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
+    // Whether the last word was a secret's name and its `=`.
+    let mut secret = false;
     while let Some(c) = rest.chars().next() {
         if c == '"' {
             let consumed = quoted_len(rest);
             if consumed <= 2 {
                 out.push_str(&rest[..consumed]);
+            } else if quotes == Quotes::Read && !secret {
+                let closed = usize::from(rest[1..consumed].ends_with('"'));
+                out.push('"');
+                out.push_str(&redact_structure(&rest[1..consumed - closed], quotes));
+                out.push_str(&rest[consumed - closed..consumed]);
             } else {
                 out.push('"');
                 out.push_str(REDACTED);
@@ -253,6 +318,7 @@ fn redact_structure(text: &str) -> String {
         let word_len = rest.find(ends_word).unwrap_or(rest.len());
         let word = &rest[..word_len];
         let (replacement, used) = redact_word(word, &rest[word_len..]);
+        secret = word.strip_suffix('=').is_some_and(is_secret_name);
         out.push_str(&replacement);
         rest = &rest[word_len + used..];
     }

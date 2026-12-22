@@ -799,7 +799,15 @@ fn capability_service() -> CapabilityService {
 fn init_tracing() {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("info,openrecord=debug"));
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        // Under every line of every crate: keys, tokens, URL paths, the
+        // user's folder and name are taken out.
+        .with_writer(openrecord_telemetry::RedactedLog::new(
+            std::io::stdout,
+            openrecord_telemetry::Redactor::from_environment(),
+        ))
+        .init();
 }
 
 /// Replace the in-memory destination and credential ports of `services`
