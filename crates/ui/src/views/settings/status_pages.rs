@@ -133,7 +133,7 @@ fn routing_facts(document: &RoutingDocument, language: Language) -> Vec<String> 
         let silent: Vec<&str> = document
             .inputs
             .iter()
-            .filter(|input| !input.kind.is_device())
+            .filter(|input| !input.kind.is_played())
             .map(|input| input.name.as_str())
             .collect();
         if !silent.is_empty() {
@@ -425,15 +425,27 @@ mod tests {
         game.kind = InputKind::Application {
             executable: "game.exe".into(),
         };
-        document.inputs.extend([microphone, game]);
+        // The engine plays audio files (ADR-0173, ADR-0274).
+        let mut music = document.inputs[0].clone();
+        music.id = InputId::from_raw(document.allocate_id());
+        music.name = "Music".into();
+        music.kind = InputKind::MediaFile {
+            path: "music.wav".into(),
+            looping: true,
+        };
+        document.inputs.extend([microphone, game, music]);
         let page = audio_page(&AudioRouting::Read(&document), Language::English);
         sentences(&page);
-        assert_eq!(page.now[0], "Inputs: Desktop Audio, Microphone, Game.");
+        assert_eq!(
+            page.now[0],
+            "Inputs: Desktop Audio, Microphone, Game, Music."
+        );
         assert_eq!(
             page.now[1],
             "Silent until their kind of capture is built: Game."
         );
         assert!(!page.now.iter().any(|line| line.contains("game.exe")));
+        assert!(!page.now.iter().any(|line| line.contains("music.wav")));
         assert!(!page.now.iter().any(|line| line.contains("endpoint")));
     }
 
