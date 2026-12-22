@@ -32,11 +32,13 @@ use openrecord_media_core::{PixelFormat, VideoFrame};
 use crate::cpu_scene::{RgbaImage, ALPHA_SCALE};
 
 pub(crate) use cache::FilterCache;
+#[cfg(windows)]
+pub(crate) use cache::KEPT_CALLS;
 pub use chroma_key::{chroma_key, key_pixel, ChromaKey, ChromaKeyConstants};
 pub use color::{color_correct, correct_color, ColorConstants, ColorCorrection};
 pub use layer::{apply_layer_filter, filter_scene};
 #[cfg(windows)]
-pub(crate) use layer::{filter_scene_with, image_mask_params, mask_image};
+pub(crate) use layer::{image_mask_params, mask_image};
 pub use mask::{image_mask, mask_texel, mask_value, ImageMask, MaskChannel, MaskConstants};
 
 /// BT.709 luma weights of R', G' and B': the luma of color correction's

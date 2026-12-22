@@ -60,6 +60,8 @@ mod d3d11_filters;
 mod d3d11_hdr;
 #[cfg(windows)]
 mod d3d11_preview;
+#[cfg(windows)]
+mod d3d11_uploads;
 pub mod filters;
 pub mod hdr;
 mod preview;

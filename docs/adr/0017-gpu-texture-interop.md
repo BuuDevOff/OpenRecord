@@ -258,8 +258,8 @@ Inputs and output:
 
 - Sources are `"d3d11"` BGRA8 or RGBA8 textures of the same device,
   checked against the size and format the frame claims, or CPU BGRA8 or
-  RGBA8 frames. CPU frames are uploaded into one reused texture per
-  source index.
+  RGBA8 frames. CPU frames are uploaded into reused textures; a frame
+  drawn again is not uploaded again (as ADR-0030 does in the preview).
 - The output is an NV12 texture of the canvas size, limited range,
   BT.709 or BT.601, from a pool. `DEFAULT_OUTPUT_TEXTURES` = 9 are kept:
   the canvas-to-encoder queue (4), the canvas's last frame, 2 inside the

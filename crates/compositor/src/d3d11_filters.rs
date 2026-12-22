@@ -4,9 +4,10 @@
 //!
 //! Input and output are `"d3d11"` GPU frames of the device, BGRA8 or
 //! RGBA8 of straight alpha; a mask image may also be a CPU frame, which is
-//! uploaded. Outputs come from a small pool per pixel format and size (a
-//! pool holds one size, so sources of several sizes each keep their own);
-//! a frame returns its texture to the pool when its last clone drops.
+//! uploaded once and kept while scenes use it. Outputs come from a small
+//! pool per pixel format and size (a pool holds one size, so sources of
+//! several sizes each keep their own); a frame returns its texture to the
+//! pool when its last clone drops.
 
 use std::sync::Arc;
 
@@ -19,9 +20,10 @@ use openrecord_gpu::d3d11::{
 use openrecord_media_core::{PixelFormat, VideoFrame};
 
 use crate::d3d11::{gpu_error, gpu_source, upload};
+use crate::d3d11_uploads::FrameKey;
 use crate::filters::{
     image_mask_params, mask_image, ChromaKey, ChromaKeyConstants, ColorConstants, ColorCorrection,
-    ImageMask, MaskChannel, MaskConstants,
+    ImageMask, MaskChannel, MaskConstants, KEPT_CALLS,
 };
 
 /// Output textures kept per pixel format and size.
@@ -43,8 +45,75 @@ pub struct D3d11SourceFilters {
     /// Output pools by pixel format and size, created on first use, the
     /// most recently used last.
     pools: Vec<(PixelFormat, (u32, u32), TexturePool)>,
-    /// Where a CPU mask image is uploaded.
-    mask_upload: UploadSlot,
+    /// The CPU mask images on the device.
+    masks: MaskUploads,
+}
+
+/// Mask images uploaded and kept: past this, the least recently used
+/// gives its place.
+const MAX_KEPT_MASKS: usize = 16;
+
+/// CPU mask images on the device: one drawn again is not uploaded again.
+#[derive(Default)]
+struct MaskUploads {
+    /// Scenes filtered so far ([`D3d11SourceFilters::next_call`]).
+    call: u64,
+    /// The least recently used first.
+    kept: Vec<KeptMask>,
+}
+
+struct KeptMask {
+    slot: UploadSlot,
+    /// The image it holds.
+    frame: FrameKey,
+    /// The call that last used it.
+    used: u64,
+}
+
+impl std::fmt::Debug for MaskUploads {
+    // Frames would print their pixels: counts only.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MaskUploads")
+            .field("call", &self.call)
+            .field("kept", &self.kept.len())
+            .finish()
+    }
+}
+
+impl MaskUploads {
+    /// The texture holding `mask`, a CPU frame, uploaded unless it is kept.
+    fn texture(
+        &mut self,
+        guard: &ContextGuard<'_>,
+        mask: &VideoFrame,
+    ) -> Result<&PooledTexture, CompositorError> {
+        let wanted = FrameKey::of(mask)
+            .ok_or_else(|| CompositorError::Unsupported("a CPU mask image is needed".into()))?;
+        let held = self.kept.iter().position(|kept| kept.frame.same(&wanted));
+        let kept = if let Some(held) = held {
+            KeptMask {
+                used: self.call,
+                ..self.kept.remove(held)
+            }
+        } else {
+            let mut slot = if self.kept.len() >= MAX_KEPT_MASKS {
+                self.kept.remove(0).slot
+            } else {
+                UploadSlot::new()
+            };
+            upload(&mut slot, guard, mask)?;
+            KeptMask {
+                slot,
+                frame: wanted,
+                used: self.call,
+            }
+        };
+        self.kept.push(kept);
+        self.kept
+            .last()
+            .and_then(|kept| kept.slot.texture())
+            .ok_or_else(|| CompositorError::Unsupported("a mask image was not uploaded".into()))
+    }
 }
 
 impl D3d11SourceFilters {
@@ -53,8 +122,19 @@ impl D3d11SourceFilters {
         Ok(Self {
             engine: SourceFilterEngine::new(device).map_err(gpu_error)?,
             pools: Vec::new(),
-            mask_upload: UploadSlot::new(),
+            masks: MaskUploads::default(),
         })
+    }
+
+    /// Another scene is filtered: the mask images no scene of the last
+    /// calls used are let go, as [`FilterCache`](crate::filters::FilterCache)
+    /// lets go its copies.
+    pub(crate) fn next_call(&mut self) {
+        self.masks.call += 1;
+        let call = self.masks.call;
+        self.masks
+            .kept
+            .retain(|kept| call - kept.used <= KEPT_CALLS);
     }
 
     /// The device the filters run on.
@@ -107,10 +187,10 @@ impl D3d11SourceFilters {
         let source_size = gpu_source(source, &device)?.size();
         let constants = params.constants(source_size, mask.size())?;
         let params = mask_params(&constants);
-        self.run(source, |engine, guard, input, output, mask_upload| {
+        self.run(source, |engine, guard, input, output, masks| {
             let texture = match mask {
                 VideoFrame::Gpu { .. } => gpu_source(mask, &device)?,
-                VideoFrame::Cpu { .. } => upload(mask_upload, guard, mask)?,
+                VideoFrame::Cpu { .. } => masks.texture(guard, mask)?,
             };
             engine
                 .image_mask(guard, &params, input, texture, output)
@@ -145,8 +225,8 @@ impl D3d11SourceFilters {
     }
 
     /// Run `pass` from the texture of `source` into a pooled texture and
-    /// wrap the result as a frame like `source`. The pass may upload a
-    /// mask into the slot it is given.
+    /// wrap the result as a frame like `source`. The pass takes its mask
+    /// from the uploads it is given.
     fn run(
         &mut self,
         source: &VideoFrame,
@@ -155,7 +235,7 @@ impl D3d11SourceFilters {
             &ContextGuard<'_>,
             &PooledTexture,
             &PooledTexture,
-            &mut UploadSlot,
+            &mut MaskUploads,
         ) -> Result<(), CompositorError>,
     ) -> Result<VideoFrame, CompositorError> {
         let device = Arc::clone(self.engine.device());
@@ -206,7 +286,7 @@ impl D3d11SourceFilters {
         let output = pool.acquire(*width, *height).map_err(gpu_error)?;
         {
             let guard = device.lock_context();
-            pass(&self.engine, &guard, input, &output, &mut self.mask_upload)?;
+            pass(&self.engine, &guard, input, &output, &mut self.masks)?;
         }
         Ok(VideoFrame::Gpu {
             format: *format,

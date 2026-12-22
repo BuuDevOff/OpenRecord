@@ -15,9 +15,9 @@ use openrecord_application::ports::compositor::{
 use openrecord_application::services::recording::CANVAS_QUEUE_CAPACITY;
 use openrecord_gpu::d3d11::LayerBlend as GpuBlend;
 use openrecord_gpu::d3d11::{
-    ComposeEngine, D3d11Device, FitPlacement, GpuPassTimes, LayerDraw, LayerFilter, LayerParams,
-    PoolStats, PooledTexture, TexturePool, TexturePoolConfig, TransitionMix, UploadSlot, YuvMatrix,
-    BACKEND, MAX_TEXELS_PER_PIXEL,
+    ComposeEngine, D3d11Device, FitPlacement, GpuPassTimes, LayerFilter, LayerParams, PoolStats,
+    PooledTexture, TexturePool, TexturePoolConfig, TransitionMix, UploadSlot, YuvMatrix, BACKEND,
+    MAX_TEXELS_PER_PIXEL,
 };
 use openrecord_gpu::GpuError;
 use openrecord_media_core::{FrameStorage, PixelFormat, Timestamp, VideoFrame};
@@ -26,7 +26,8 @@ use crate::blend::{check_blends, LayerBlend};
 use crate::cpu::{canvas_coefficients, place};
 use crate::cpu_scene::{RgbaImage, ALPHA_SCALE};
 use crate::d3d11_filters::D3d11SourceFilters;
-use crate::filters::{apply_layer_filter, filter_scene_with, mask_image};
+use crate::d3d11_uploads::KeptUploads;
+use crate::filters::{mask_image, FilterCache};
 use crate::scene::{layer_geometry, Filter, LayerGeometry, Scene};
 use crate::transition::{MixParams, TransitionKind};
 
@@ -61,11 +62,17 @@ pub struct D3d11Compositor {
     canvas: CanvasFormat,
     engine: ComposeEngine,
     output: TexturePool,
-    /// Upload textures for CPU sources, one per source index.
-    uploads: Vec<UploadSlot>,
+    /// Upload textures of the CPU sources of the last scene: a frame drawn
+    /// again is not uploaded again.
+    uploads: KeptUploads,
+    /// The upload texture of a CPU frame converted.
+    fit_upload: UploadSlot,
     /// Source filters on the device, created when a GPU source is first
     /// filtered (ADR-0127).
     filters: Option<D3d11SourceFilters>,
+    /// Filtered copies of the CPU sources of the last calls: a source met
+    /// again is not filtered again (ADR-0198).
+    filtered: FilterCache,
 }
 
 impl D3d11Compositor {
@@ -107,8 +114,10 @@ impl D3d11Compositor {
             canvas,
             engine,
             output,
-            uploads: Vec::new(),
+            uploads: KeptUploads::default(),
+            fit_upload: UploadSlot::new(),
             filters: None,
+            filtered: FilterCache::default(),
         })
     }
 
@@ -156,12 +165,15 @@ impl D3d11Compositor {
         let output = self.acquire_output()?;
         let device = Arc::clone(self.engine.device());
         let guard = device.lock_context();
-        self.upload_used(&guard, sources, &[&geometries])?;
-        let draws = Self::draws(&self.uploads, &device, sources, &geometries)?;
+        let claimed = self.uploads.claim(&guard, sources, &[&geometries])?;
+        let draws = self
+            .uploads
+            .draws(&device, sources, &claimed, &geometries)?;
         self.engine
             .compose(&guard, scene.background, &draws, &output)
             .map_err(gpu_error)?;
         drop(guard);
+        self.uploads.release_unclaimed();
         Ok(self.publish(output, pts))
     }
 
@@ -191,6 +203,10 @@ impl D3d11Compositor {
     /// both scenes of a transition, the second time on the first call's
     /// sources, then [`compose_transition`](Self::compose_transition).
     ///
+    /// The copies of CPU sources are kept as the preview keeps them
+    /// (ADR-0198): a still image is filtered once, a capture once for each
+    /// of its frames, however many scenes are drawn.
+    ///
     /// # Errors
     ///
     /// A chain count that is neither zero nor the layer count, a filter
@@ -204,22 +220,27 @@ impl D3d11Compositor {
     ) -> Result<(Scene, Vec<VideoFrame>), CompositorError> {
         let device = Arc::clone(self.engine.device());
         let gpu_filters = &mut self.filters;
-        let mut sources = sources.to_vec();
-        let scene =
-            filter_scene_with(
+        if let Some(filters) = gpu_filters {
+            filters.next_call();
+        }
+        self.filtered
+            .filter_scene_with(
                 scene,
                 filters,
-                &mut sources,
-                |filter, frame, originals| match frame {
+                sources,
+                |chain, source, originals| match source {
                     VideoFrame::Cpu { .. } => {
-                        if let SourceFilter::ImageMask { mask, .. } = filter {
-                            if let VideoFrame::Gpu { .. } = mask_image(originals, *mask)? {
-                                return Err(CompositorError::Unsupported(
-                                    "an image mask on a CPU source needs a CPU mask image".into(),
-                                ));
+                        for filter in chain {
+                            if let SourceFilter::ImageMask { mask, .. } = filter {
+                                if let VideoFrame::Gpu { .. } = mask_image(originals, *mask)? {
+                                    return Err(CompositorError::Unsupported(
+                                        "an image mask on a CPU source needs a CPU mask image"
+                                            .into(),
+                                    ));
+                                }
                             }
                         }
-                        apply_layer_filter(filter, frame, originals)
+                        Ok(None)
                     }
                     VideoFrame::Gpu { .. } => {
                         let engine = match gpu_filters {
@@ -228,11 +249,14 @@ impl D3d11Compositor {
                                 gpu_filters.insert(D3d11SourceFilters::new(Arc::clone(&device))?)
                             }
                         };
-                        engine.apply(filter, frame, originals)
+                        let mut frame = source.clone();
+                        for filter in chain {
+                            frame = engine.apply(filter, &frame, originals)?;
+                        }
+                        Ok(Some(frame))
                     }
                 },
-            )?;
-        Ok((scene, sources))
+            )
     }
 
     /// [`compose`](Self::compose) with the blend mode of every layer given
@@ -251,12 +275,15 @@ impl D3d11Compositor {
         let output = self.acquire_output()?;
         let device = Arc::clone(self.engine.device());
         let guard = device.lock_context();
-        self.upload_used(&guard, sources, &[&geometries])?;
-        let draws = Self::draws(&self.uploads, &device, sources, &geometries)?;
+        let claimed = self.uploads.claim(&guard, sources, &[&geometries])?;
+        let draws = self
+            .uploads
+            .draws(&device, sources, &claimed, &geometries)?;
         self.engine
             .compose(&guard, scene.background, &draws, &output)
             .map_err(gpu_error)?;
         drop(guard);
+        self.uploads.release_unclaimed();
         Ok(self.publish(output, pts))
     }
 
@@ -304,9 +331,11 @@ impl D3d11Compositor {
         let output = self.acquire_output()?;
         let device = Arc::clone(self.engine.device());
         let guard = device.lock_context();
-        self.upload_used(&guard, sources, &[&outgoing, &incoming])?;
-        let outgoing = Self::draws(&self.uploads, &device, sources, &outgoing)?;
-        let incoming = Self::draws(&self.uploads, &device, sources, &incoming)?;
+        let claimed = self
+            .uploads
+            .claim(&guard, sources, &[&outgoing, &incoming])?;
+        let outgoing = self.uploads.draws(&device, sources, &claimed, &outgoing)?;
+        let incoming = self.uploads.draws(&device, sources, &claimed, &incoming)?;
         self.engine
             .compose_transition(
                 &guard,
@@ -317,6 +346,7 @@ impl D3d11Compositor {
             )
             .map_err(gpu_error)?;
         drop(guard);
+        self.uploads.release_unclaimed();
         Ok(self.publish(output, pts))
     }
 
@@ -358,53 +388,6 @@ impl D3d11Compositor {
             }
         }
         Ok(geometries)
-    }
-
-    /// Upload the CPU sources that a visible layer of `scenes` uses, once
-    /// each.
-    fn upload_used(
-        &mut self,
-        guard: &openrecord_gpu::d3d11::ContextGuard<'_>,
-        sources: &[VideoFrame],
-        scenes: &[&[(usize, LayerGeometry)]],
-    ) -> Result<(), CompositorError> {
-        if self.uploads.len() < sources.len() {
-            self.uploads.resize_with(sources.len(), UploadSlot::new);
-        }
-        for (index, source) in sources.iter().enumerate() {
-            if matches!(source, VideoFrame::Cpu { .. })
-                && scenes
-                    .iter()
-                    .any(|geometries| geometries.iter().any(|(used, _)| *used == index))
-            {
-                upload(&mut self.uploads[index], guard, source)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// The draws of `geometries`, their sources in `uploads` or of
-    /// `device`.
-    fn draws<'a>(
-        uploads: &'a [UploadSlot],
-        device: &Arc<D3d11Device>,
-        sources: &'a [VideoFrame],
-        geometries: &[(usize, LayerGeometry)],
-    ) -> Result<Vec<LayerDraw<'a>>, CompositorError> {
-        let mut draws = Vec::with_capacity(geometries.len());
-        for (source, geometry) in geometries {
-            let texture = match &sources[*source] {
-                VideoFrame::Gpu { .. } => gpu_source(&sources[*source], device)?,
-                VideoFrame::Cpu { .. } => uploads[*source].texture().ok_or_else(|| {
-                    CompositorError::Unsupported("a CPU source was not uploaded".into())
-                })?,
-            };
-            draws.push(LayerDraw {
-                source: texture,
-                params: layer_params(geometry),
-            });
-        }
-        Ok(draws)
     }
 
     fn acquire_output(&self) -> Result<PooledTexture, CompositorError> {
@@ -474,12 +457,7 @@ impl FrameConverter for D3d11Compositor {
         let guard = device.lock_context();
         let source = match frame {
             VideoFrame::Gpu { .. } => gpu_source(frame, &device)?,
-            VideoFrame::Cpu { .. } => {
-                if self.uploads.is_empty() {
-                    self.uploads.push(UploadSlot::new());
-                }
-                upload(&mut self.uploads[0], &guard, frame)?
-            }
+            VideoFrame::Cpu { .. } => upload(&mut self.fit_upload, &guard, frame)?,
         };
         self.engine
             .fit(&guard, source, placement, &output)

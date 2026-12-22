@@ -74,10 +74,31 @@ impl FilterCache {
         filters: &[Vec<LayerFilter>],
         sources: &[VideoFrame],
     ) -> Result<(Scene, Vec<VideoFrame>), CompositorError> {
+        self.filter_scene_with(scene, filters, sources, |_, _, _| Ok(None))
+    }
+
+    /// [`filter_scene`](Self::filter_scene), `elsewhere` filtering the
+    /// sources that are not on the CPU: given a chain, a layer's source and
+    /// the sources of the call, it returns the filtered frame, or `None`
+    /// to have the chain run here. It is asked on every call.
+    pub(crate) fn filter_scene_with(
+        &mut self,
+        scene: &Scene,
+        filters: &[Vec<LayerFilter>],
+        sources: &[VideoFrame],
+        mut elsewhere: impl FnMut(
+            &[LayerFilter],
+            &VideoFrame,
+            &[VideoFrame],
+        ) -> Result<Option<VideoFrame>, CompositorError>,
+    ) -> Result<(Scene, Vec<VideoFrame>), CompositorError> {
         self.call += 1;
         let mut all = sources.to_vec();
         let filtered = filter_scene_chains(scene, filters, &mut all, |chain, source, originals| {
-            self.chain(chain, source, originals)
+            match elsewhere(chain, source, originals)? {
+                Some(frame) => Ok(frame),
+                None => self.chain(chain, source, originals),
+            }
         });
         let call = self.call;
         self.entries.retain(|entry| call - entry.used < KEPT_CALLS);

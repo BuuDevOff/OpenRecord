@@ -152,29 +152,6 @@ pub fn filter_scene(
     Ok((scene, sources))
 }
 
-/// [`filter_scene`] with `apply` running each filter, given the frame so
-/// far and the sources the call started with; filtered copies are pushed
-/// onto `sources`.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn filter_scene_with(
-    scene: &Scene,
-    filters: &[Vec<LayerFilter>],
-    sources: &mut Vec<VideoFrame>,
-    mut apply: impl FnMut(
-        &LayerFilter,
-        &VideoFrame,
-        &[VideoFrame],
-    ) -> Result<VideoFrame, CompositorError>,
-) -> Result<Scene, CompositorError> {
-    filter_scene_chains(scene, filters, sources, |chain, source, originals| {
-        let mut frame = source.clone();
-        for filter in chain {
-            frame = apply(filter, &frame, originals)?;
-        }
-        Ok(frame)
-    })
-}
-
 /// [`filter_scene`] with `apply` running each non-empty chain on a
 /// layer's source, given the sources the call started with; filtered
 /// copies are pushed onto `sources`. Errors are given their layer.

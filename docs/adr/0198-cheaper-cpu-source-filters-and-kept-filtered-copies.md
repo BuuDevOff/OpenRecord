@@ -92,8 +92,11 @@ Constraints:
   capture's buffer can live one or two preview frames longer.
 - `CpuSceneFilterer` is no longer `Copy`; a clone starts with nothing
   kept. Only tests constructed it by value.
-- The Direct3D 11 compositor's filters and the CPU compositor's
-  `compose_filtered` keep no copies: they only gain the cheaper loop.
+- The CPU compositor's `compose_filtered` keeps no copies: it only gains
+  the cheaper loop. The Direct3D 11 compositor of the program filters its
+  CPU sources through the same kept copies since, and keeps the mask
+  images of its GPU sources on the device; before, a filtered camera or
+  image was filtered again for every program frame.
 
 ## Verification
 
@@ -115,6 +118,10 @@ Constraints:
   still one masked by a still image, drawn by the CPU preview renderer
   and by the Direct3D 11 one on WARP with the kept copies and with
   copies filtered afresh: the same bytes on all eight frames.
+- `cargo test -p openrecord-compositor --test d3d11_kept_uploads`: the
+  program compositor on WARP uploads a still source and a mask image once
+  over several frames, and hands back the kept copy of a CPU source that
+  did not change, with the pictures of a compositor that kept nothing.
 - Unchanged and passing: the `d3d11_filters`, `d3d11_scene_filters`,
   `preview_effects`, `d3d11_preview_effects`, `scene_effects_pipeline`
   and `cpu_stinger` targets (Direct3D 11 on WARP only).
