@@ -384,3 +384,64 @@ fn studio_mode_plays_the_pc_canvas_stinger_through_the_program_track() {
     // The Mobile canvas faded with the default 300 ms: 18 frames.
     assert_eq!(mobile_kinds, vec![StudioKind::Fade; 18]);
 }
+
+/// Scenes whose layers carry filter chains (ADR-0127) take the stinger
+/// after `filter_scene`, which appends the filtered sources: the overlay
+/// names the stinger frame after all of them. Fully transparent stinger
+/// frames then leave each filtered scene exactly as `compose_filtered`
+/// draws it, so a wrong source index would show.
+#[test]
+fn filtered_scenes_take_the_stinger_after_their_filters() {
+    use openrecord_application::ports::compositor::LayerFilter;
+    use openrecord_compositor::filters::filter_scene;
+    use openrecord_domain::scene::ColorCorrection;
+
+    let (width, height) = (32, 18);
+    let compositor = canvas(width, height);
+    let (sources, from, to) = scenes(width, height);
+    let grey = vec![vec![LayerFilter::ColorCorrection(ColorCorrection {
+        saturation: 0.0,
+        ..ColorCorrection::default()
+    })]];
+    let brighter = vec![vec![LayerFilter::ColorCorrection(ColorCorrection {
+        brightness: 0.2,
+        ..ColorCorrection::default()
+    })]];
+    let (filtered_from, after_from) = filter_scene(&from, &grey, &sources).unwrap();
+    let (filtered_to, all) = filter_scene(&to, &brighter, &after_from).unwrap();
+    assert!(all.len() > sources.len(), "filtered sources are appended");
+
+    let clear = (0..4)
+        .map(|_| rgba(width, height, |_, _| [255, 255, 255, 0]))
+        .collect();
+    let stinger = Stinger::new(clear, FrameRate::FPS_30, Duration::from_millis(50)).unwrap();
+    let alone_from = compositor
+        .compose_filtered_rgb(&from, &grey, &sources)
+        .unwrap();
+    let alone_to = compositor
+        .compose_filtered_rgb(&to, &brighter, &sources)
+        .unwrap();
+    assert_ne!(alone_from, alone_to);
+    let start = FrameRate::FPS_60.pts(0);
+    // At 60 fps the cut, 50 ms, is canvas frame 3; the end, 133 ms,
+    // frame 8.
+    for (index, expected) in [
+        (0, &alone_from),
+        (2, &alone_from),
+        (3, &alone_to),
+        (7, &alone_to),
+        (8, &alone_to),
+    ] {
+        let drawn = compositor
+            .compose_stinger_rgb(
+                &stinger,
+                start,
+                FrameRate::FPS_60.pts(index),
+                &filtered_from,
+                &filtered_to,
+                &all,
+            )
+            .unwrap();
+        assert_eq!(&drawn, expected, "canvas frame {index}");
+    }
+}

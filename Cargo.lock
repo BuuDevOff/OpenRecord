@@ -4033,6 +4033,7 @@ dependencies = [
  "futures",
  "image",
  "openrecord-application",
+ "openrecord-compositor",
  "openrecord-domain",
  "openrecord-gpu",
  "openrecord-media-core",
