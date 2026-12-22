@@ -29,6 +29,7 @@ use tracing::{debug, info};
 use crate::shared::{require_queue_capacity, DropNewestProducer, Lifecycle};
 
 /// How often the source to follow is looked for.
+#[cfg(target_os = "windows")]
 pub(crate) const LOOK_EVERY: Duration = Duration::from_millis(500);
 
 /// What a [`FollowSession`] follows.
