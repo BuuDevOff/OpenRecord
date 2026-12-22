@@ -239,3 +239,54 @@ fn a_failed_destination_stopped_reads_stopped_and_can_start_again() {
     let report = session.stop();
     assert_eq!(status_of(&report, 1).status, LinkStatus::Stopped);
 }
+
+#[test]
+fn a_destination_stopped_while_its_send_is_blocked_ends_after_the_drain_time() {
+    let mock = Arc::new(Mock::default());
+    mock.script(
+        1,
+        vec![Step::Connect(Script {
+            block: true,
+            ..Script::default()
+        })],
+    );
+    let drain = Duration::from_millis(300);
+    let service = service(
+        &mock,
+        StreamingConfig {
+            stop_drain: drain,
+            ..config()
+        },
+        0,
+    );
+    let mut session = service
+        .start(vec![rtmp(1), rtmp(2)], layout(VideoCodec::H264))
+        .unwrap();
+    let mut feed = Feed::default();
+    feed.until(&session, |session| {
+        is_live(&session.statuses()[0].status) && frames_sent(session, 1) > 0
+    });
+
+    let started = Instant::now();
+    let stopped = session
+        .stop_destination(DestinationId::from_raw(1))
+        .unwrap();
+    let took = started.elapsed();
+    assert_eq!(stopped.status, LinkStatus::Stopped);
+    assert!(took >= drain, "it waited for the drain: {took:?}");
+    assert!(took < Duration::from_secs(5), "then interrupted: {took:?}");
+    let events = mock.events(1);
+    assert!(
+        !events.contains(&Event::Finished(1)),
+        "an interrupted connection never unpublishes: {events:?}"
+    );
+    assert!(events.contains(&Event::Dropped(1)), "{events:?}");
+
+    // The other destination never noticed.
+    let before = frames_sent(&session, 1);
+    feed.until(&session, |session| frames_sent(session, 1) >= before + 10);
+    assert!(is_live(&session.statuses()[1].status));
+    assert_eq!(mock.connects(2), 1);
+    let report = session.stop();
+    assert_eq!(status_of(&report, 2).status, LinkStatus::Stopped);
+}
