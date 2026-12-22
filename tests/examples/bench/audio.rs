@@ -274,7 +274,7 @@ impl Running for AudioRun {
         }
         self.engine.shutdown();
         Ok(json!({
-            "window": "measured, except *_total (whole run)",
+            "window": "from the start of the measured window to the stop, half a sample interval after its end; *_total over the whole run",
             "devices": DEVICES.len(),
             "tracks": TRACKS,
             "engine_latency_ms": end.latency.as_secs_f64() * 1e3,
