@@ -77,6 +77,14 @@
 //! platforms; a failure is kept for the UI
 //! ([`LiveService::metadata_outcomes`]) and never stops the stream.
 //!
+//! # A stream that ends on its own
+//!
+//! A pipeline whose capture or encoder failed sends nothing more, though
+//! the channels stay connected. The next [`GoLive::status`] sees it and
+//! ends that stream on a thread of its own: the whole stream, which then
+//! reads ready with [`STREAM_LOST`], or the channels of that canvas alone,
+//! which read failed, while another canvas still streams.
+//!
 //! [`ProgramAudio::routed`]: crate::services::program_output::ProgramAudio::routed
 //!
 //! [`LinkStatus::Failed`]: crate::ports::streaming::LinkStatus::Failed
@@ -85,6 +93,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 mod canvases;
 pub mod delay;
+mod lost;
 pub mod relay;
 pub mod upload;
 
@@ -98,6 +107,7 @@ use tracing::{info, warn};
 use self::delay::plan::{self as delay_plan, StreamedDestination};
 use self::delay::pumps::PlannedLane;
 use self::delay::{frames_per_second, InstantDelay, AUDIO_KBPS, CHECK_VIDEO_KBPS};
+pub use self::lost::STREAM_LOST;
 use self::relay::{validate_relay_url, UploadService};
 use self::upload::{Sender, StreamRates, UploadEstimate};
 use crate::ports::encoding::VideoCodec;
@@ -197,6 +207,12 @@ fn all_take(platforms: &[PlatformId], codec: VideoCodec) -> bool {
         .all(|platform| platform_takes(platform, codec))
 }
 
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    // Every transition leaves a valid state before anything that can
+    // panic, so a poisoned lock still holds one.
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 enum State {
     Idle { problem: Option<String> },
     Starting,
@@ -226,7 +242,8 @@ pub struct LiveService {
     /// The streams of the canvases other than the program's (ADR-0276).
     canvases: Option<Arc<CanvasStreams>>,
     setup: OnceLock<Result<String, String>>,
-    state: Mutex<State>,
+    /// Shared with the thread that ends a stream that ended on its own.
+    state: Arc<Mutex<State>>,
 }
 
 impl std::fmt::Debug for LiveService {
@@ -258,7 +275,7 @@ impl LiveService {
             delay: None,
             canvases: None,
             setup: OnceLock::new(),
-            state: Mutex::new(State::Idle { problem: None }),
+            state: Arc::new(Mutex::new(State::Idle { problem: None })),
         }
     }
 
@@ -349,9 +366,7 @@ impl LiveService {
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        // Every transition leaves a valid state before anything that can
-        // panic, so a poisoned lock still holds one.
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
     }
 
     fn start_live(&self) -> Result<Started, LiveError> {
@@ -743,7 +758,8 @@ impl GoLive for LiveService {
     fn status(&self) -> LiveStatus {
         // Probed before the lock, so a first, slow probe never holds it.
         let setup = self.setup();
-        let state = self.lock();
+        let mut state = self.lock();
+        self.end_lost(&mut state);
         match &*state {
             State::Idle { problem } => match setup {
                 Ok(_) => LiveStatus::Ready {

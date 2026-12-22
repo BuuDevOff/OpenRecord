@@ -19,11 +19,48 @@ use std::time::Instant;
 use openrecord_domain::ids::DestinationId;
 use tracing::info;
 
-use super::{join_worker, RetryError, StreamSession, TargetGate, WorkerHandle};
-use crate::ports::streaming::{DestinationStatus, LinkStatus};
+use super::{join_worker, RetryError, StreamReport, StreamSession, TargetGate, WorkerHandle};
+use crate::ports::streaming::{DestinationStatus, LinkStatus, StreamFailure};
 use crate::services::destinations::{DestinationError, PublishTarget};
 
 impl StreamSession {
+    /// Stop as [`Self::stop`] does, for a stream that has nothing more to
+    /// send because what fed it failed: every destination that was
+    /// connecting, live or reconnecting then reads
+    /// [`LinkStatus::Failed`] with [`StreamFailure::Internal`], not
+    /// stopped by the user.
+    pub fn fail(mut self) -> StreamReport {
+        let was_on: Vec<bool> = self
+            .statuses()
+            .iter()
+            .map(|status| {
+                !matches!(
+                    status.status,
+                    LinkStatus::Stopped | LinkStatus::Failed { .. }
+                )
+            })
+            .collect();
+        self.shutdown(false);
+        for (lane, _) in self
+            .sink
+            .shared
+            .lanes
+            .iter()
+            .zip(was_on)
+            .filter(|(_, was_on)| *was_on)
+        {
+            lane.update(|info| {
+                info.set_status(LinkStatus::Failed {
+                    reason: StreamFailure::Internal,
+                });
+            });
+            self.spawner.hub.broadcast(lane.status());
+        }
+        StreamReport {
+            destinations: self.statuses(),
+        }
+    }
+
     /// Stop `destination` alone and wait for its worker, up to the
     /// session's drain time; the other destinations, and the producers,
     /// go on untouched. A failed destination reads stopped from then on.

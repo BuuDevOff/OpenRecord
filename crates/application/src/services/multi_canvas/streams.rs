@@ -52,7 +52,7 @@ use crate::services::destinations::{
     DestinationError, PublishTarget, ResolvedTarget, StreamProfiles,
 };
 use crate::services::live::platform_gate;
-use crate::services::program_output::{OutputError, ProgramOutputs};
+use crate::services::program_output::{OutputError, ProgramOutputs, StreamLife};
 use crate::services::streaming::StreamingService;
 
 /// Room of the subscription [`CanvasStatuses::subscribe`] returns.
@@ -294,6 +294,39 @@ impl CanvasStreams {
     pub fn leave_out(&self) {
         self.stop();
         *self.lock() = State::default();
+    }
+
+    /// Whether the stream of each of the other canvases still gets its
+    /// pipeline's packets.
+    #[must_use]
+    pub fn lives(&self) -> Vec<StreamLife> {
+        self.lock()
+            .running
+            .iter()
+            .map(|running| running.outputs.stream_life())
+            .collect()
+    }
+
+    /// End the streams of the canvases whose pipeline ended on its own;
+    /// their destinations read as failed and the other canvases go on.
+    pub fn fail_ended(&self) {
+        let ended: Vec<Running> = {
+            let mut state = self.lock();
+            let (ended, running) = std::mem::take(&mut state.running)
+                .into_iter()
+                .partition(|running| running.outputs.stream_life() == StreamLife::Ended);
+            state.running = running;
+            ended
+        };
+        for running in ended {
+            warn!(
+                canvas = running.canvas.get(),
+                "a canvas's pipeline ended on its own: its stream ends"
+            );
+            if let Err(error) = running.outputs.fail_stream() {
+                warn!(%error, "a canvas's stream did not stop cleanly");
+            }
+        }
     }
 
     /// Whether a stream of another canvas holds `destination`.

@@ -2,6 +2,7 @@
 //! canvas, and a fake transport: nothing here opens a socket.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use openrecord_domain::canvas::{CanvasSet, ConfiguredCanvas};
@@ -23,7 +24,7 @@ use crate::ports::instant_delay::{
     DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl,
 };
 use crate::ports::live::upload::{InMemoryUploadSettings, UploadSettingsStore, RELAY_DESTINATION};
-use crate::ports::live::{GoLive, LiveError};
+use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::muxing::MuxingPort;
 use crate::ports::packet_store::{DelaySizing, DelayStorage, MediumError, PacketMedium};
 use crate::ports::preferences::{DelayPreferences, PreferencesStore};
@@ -49,6 +50,9 @@ struct Rig {
     statuses: CanvasStatuses,
     streams: Arc<CanvasStreams>,
     upload: Arc<UploadService>,
+    /// Whether the encoder of a canvas made from now on fails after five
+    /// frames.
+    failing_second: Arc<AtomicBool>,
     preferences: Arc<InMemoryPreferencesStore>,
     delay: Arc<InstantDelay>,
     /// Run when the Mobile canvas's launcher is made: in the middle of a
@@ -89,6 +93,8 @@ fn rig_over(transport: LaneTransport) -> Rig {
     ));
     let made: Made = Arc::default();
     let seen = Arc::clone(&made);
+    let failing_second = Arc::new(AtomicBool::new(false));
+    let fails = Arc::clone(&failing_second);
     let meanwhile = Meanwhile::default();
     let during = Arc::clone(&meanwhile);
     let pipelines = Arc::new(CanvasPipelines::new(
@@ -101,6 +107,9 @@ fn rig_over(transport: LaneTransport) -> Rig {
                 act();
             }
             let launcher = Arc::new(FakeLauncher::new(VideoCodec::H264));
+            if fails.load(Ordering::SeqCst) {
+                *launcher.encoding.fail_after.lock().unwrap() = Some(5);
+            }
             seen.lock()
                 .unwrap()
                 .push((canvas.id(), Arc::clone(&launcher)));
@@ -145,6 +154,7 @@ fn rig_over(transport: LaneTransport) -> Rig {
         statuses,
         streams,
         upload,
+        failing_second,
         preferences,
         delay,
         meanwhile,
@@ -522,4 +532,31 @@ fn a_start_that_fails_lets_the_delay_be_changed_again() {
     assert!(matches!(rig.live.start(), Err(LiveError::Failed(_))));
     let command = DelayCommand::Target(StreamDelay::from_seconds(8).unwrap());
     assert_eq!(rig.delay.command(command, false), Ok(()));
+}
+
+#[test]
+fn a_canvas_whose_encoder_fails_fails_its_channels_and_the_other_canvas_goes_on() {
+    let rig = rig();
+    let pc = add(&rig, "pc", None);
+    let vertical = add(&rig, "vertical", Some(mobile()));
+    rig.failing_second.store(true, Ordering::SeqCst);
+    assert_eq!(rig.live.start(), Ok(2));
+    wait_live(&rig, &[pc, vertical]);
+    let _ = second(&rig).capture.feed(12);
+    wait_until("the Mobile channel failed", || {
+        assert_eq!(rig.live.status(), LiveStatus::Live { destinations: 2 });
+        status_of(&rig, vertical)
+            == Some(LinkStatus::Failed {
+                reason: StreamFailure::Internal,
+            })
+    });
+    assert_eq!(rig.live.retry(vertical), not_in_stream());
+
+    // The PC canvas never noticed, whose stream goes on.
+    assert_eq!(rig.primary.capture.feed(6), 6);
+    wait_until("the PC frames", || {
+        rig.transport.received(pc.get()).len() == 6
+    });
+    assert_eq!(rig.live.stop(), Ok(()));
+    assert_eq!(rig.live.status(), LiveStatus::Ready { problem: None });
 }

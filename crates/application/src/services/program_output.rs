@@ -1801,6 +1801,9 @@ struct Outputs {
     stream: Option<StreamSession>,
     /// What the running stream's health is read from.
     stream_watch: Option<StreamWatch>,
+    /// The fan-out the running stream was attached to: a recording may
+    /// start another pipeline once that one ended.
+    stream_branches: Option<Arc<Mutex<Branches>>>,
     /// Identifier of the last recording, for its lifecycle.
     recordings: u64,
     /// The replay buffer fed by every pipeline while it is set. It rides
@@ -2496,6 +2499,8 @@ impl ProgramOutputs {
             return Err(OutputError::PipelineEnded);
         };
         let lost_at_start = pipeline.frames_lost_so_far();
+        let branches = Arc::clone(&pipeline.branches);
+        outputs.stream_branches = Some(branches);
         outputs.stream_watch = Some(StreamWatch {
             timestamps,
             lost_at_start,
@@ -2576,9 +2581,18 @@ impl ProgramOutputs {
     ///
     /// [`OutputError::NotStreaming`].
     pub fn stop_stream(&self) -> Result<StreamReport, OutputError> {
+        self.end_stream(StreamSession::stop)
+    }
+
+    /// [`Self::stop_stream`], where `end` ends the session.
+    fn end_stream(
+        &self,
+        end: impl FnOnce(StreamSession) -> StreamReport,
+    ) -> Result<StreamReport, OutputError> {
         let mut outputs = lock(&self.outputs);
         let session = outputs.stream.take().ok_or(OutputError::NotStreaming)?;
         let watch = outputs.stream_watch.take();
+        outputs.stream_branches = None;
         outputs.lowered = None;
         outputs.stream_rate = None;
         let lost = outputs
@@ -2598,7 +2612,7 @@ impl ProgramOutputs {
             let _ = self.switch_to(&mut outputs, ProgramRate::Recording);
         }
         drop(outputs);
-        let report = session.stop();
+        let report = end(session);
         // Read after the branch left the fan-out: its guard's final report.
         let health = watch.map(|mut watch| watch.health(lost));
         info!(
@@ -2620,7 +2634,10 @@ pub use planned::PlannedStream;
 
 mod stream_branch;
 pub use stream_branch::StreamHealth;
+
+mod stream_lost;
 use stream_branch::{StreamBranch, StreamWatch};
+pub use stream_lost::StreamLife;
 
 mod stream_bitrate;
 use stream_bitrate::LoweredStream;

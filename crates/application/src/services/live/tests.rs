@@ -19,7 +19,7 @@ use crate::services::mux_loop::SyncPolicy;
 use crate::services::program_output::fakes::{
     streaming, wait_until, FakeLauncher, KeepingMuxing, LaneTransport,
 };
-use crate::services::program_output::{ProgramLauncher, ProgramRate, RecordingTarget};
+use crate::services::program_output::{ProgramLauncher, ProgramRate, RecordingTarget, StreamLife};
 use crate::services::recording::RecordingOutput;
 
 fn draft(platform: &str, url: Option<&str>) -> DestinationDraft {
@@ -714,3 +714,79 @@ fn a_destination_asking_for_another_codec_fails_alone_without_network_io() {
 // ----- one channel stopped and started alone (ADR-0234) ------------------------
 
 mod one_channel;
+
+#[test]
+fn a_stream_whose_encoder_fails_ends_with_why_and_the_next_one_starts() {
+    let rig = rig(FakeLauncher::new(VideoCodec::H264));
+    let id = rig
+        .destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/own")),
+            Some(Secret::new("test-key")),
+        )
+        .unwrap();
+    *rig.launcher.encoding.fail_after.lock().unwrap() = Some(5);
+    assert_eq!(rig.live.start(), Ok(1));
+    let _ = rig.launcher.capture.feed(12);
+    wait_until("the stream to end on its own", || {
+        rig.live.status()
+            == LiveStatus::Ready {
+                problem: Some(STREAM_LOST.into()),
+            }
+    });
+    assert!(!rig.outputs.is_streaming());
+    assert_eq!(rig.live.health(), None);
+    let statuses = rig.streaming.statuses();
+    assert_eq!(statuses[0].status, LinkStatus::Stopped);
+    assert_eq!(rig.live.stop(), Err(LiveError::NotLive));
+
+    *rig.launcher.encoding.fail_after.lock().unwrap() = None;
+    assert_eq!(rig.live.start(), Ok(1));
+    let before = rig.transport.received(id.get()).len();
+    wait_until("the channel live again", || {
+        matches!(rig.streaming.statuses()[0].status, LinkStatus::Live { .. })
+    });
+    assert_eq!(rig.launcher.capture.feed(3), 3);
+    wait_until("the frames of the new stream", || {
+        rig.transport.received(id.get()).len() == before + 3
+    });
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+#[test]
+fn a_recording_started_over_a_lost_stream_does_not_make_it_read_live() {
+    let rig = rig(FakeLauncher::new(VideoCodec::H264));
+    rig.destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/own")),
+            Some(Secret::new("test-key")),
+        )
+        .unwrap();
+    *rig.launcher.encoding.fail_after.lock().unwrap() = Some(5);
+    assert_eq!(rig.live.start(), Ok(1));
+    let _ = rig.launcher.capture.feed(12);
+    wait_until("the pipeline to end", || {
+        rig.outputs.stream_life() == StreamLife::Ended
+    });
+    // Nobody read the status yet: Record starts a pipeline of its own.
+    *rig.launcher.encoding.fail_after.lock().unwrap() = None;
+    let recording = rig
+        .outputs
+        .start_recording(RecordingTarget {
+            container: Container::FMp4,
+            sync_policy: SyncPolicy::Never,
+            output: RecordingOutput {
+                sink: Box::new(Vec::<u8>::new()),
+                journal: None,
+            },
+        })
+        .expect("the recording starts");
+    assert_eq!(rig.outputs.stream_life(), StreamLife::Ended);
+    wait_until("the stream to end on its own", || {
+        matches!(rig.live.status(), LiveStatus::Ready { problem: Some(_) })
+    });
+    assert_eq!(rig.launcher.capture.feed(6), 6);
+    wait_until("the recording to go on", || rig.muxing.len(0) == 6);
+    assert_eq!(recording.ended(), None);
+    rig.outputs.stop_recording().expect("the recording stops");
+}
