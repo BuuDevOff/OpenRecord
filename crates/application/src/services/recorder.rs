@@ -71,8 +71,8 @@ pub fn recording_file_name(time: LocalTime, attempt: u32) -> String {
     FileNameTemplate::default().file_name(&name_fields(time), attempt, EXTENSION)
 }
 
-/// What a recording started at `time` is named after. This build records
-/// the primary display, neither a canvas nor a scene, so both are empty.
+/// What a recording started at `time` is named after, with no canvas and
+/// no scene: the recorder fills both in for each file it launches.
 #[must_use]
 pub fn name_fields(time: LocalTime) -> NameFields<'static> {
     NameFields {
