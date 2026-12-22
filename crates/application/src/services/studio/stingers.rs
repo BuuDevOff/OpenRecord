@@ -123,6 +123,22 @@ pub enum StingerError {
     Transition(#[from] StudioError),
 }
 
+/// The stingers chosen for each canvas, shared with what keeps them between
+/// runs: the studio outlives its stingers at exit, when it is written last.
+#[derive(Clone, Default)]
+pub(super) struct ChosenStingers(Arc<Mutex<CanvasStingers>>);
+
+impl ChosenStingers {
+    fn lock(&self) -> MutexGuard<'_, CanvasStingers> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The stingers as they are now, or were last.
+    pub(super) fn now(&self) -> CanvasStingers {
+        self.lock().clone()
+    }
+}
+
 /// A stinger ready to play: its frames, and the transition playing them.
 #[derive(Clone)]
 struct Ready {
@@ -142,7 +158,7 @@ struct Slot {
 }
 
 struct State {
-    settings: CanvasStingers,
+    settings: ChosenStingers,
     /// Each canvas, PC first.
     slots: [Slot; 2],
     sinks: Vec<StingerSink>,
@@ -199,7 +215,7 @@ impl StudioStingers {
             studio,
             loader,
             state: Mutex::new(State {
-                settings: CanvasStingers::default(),
+                settings: ChosenStingers::default(),
                 slots: [Slot::default(), Slot::default()],
                 sinks: Vec::new(),
             }),
@@ -219,7 +235,7 @@ impl StudioStingers {
     /// The stinger chosen for `canvas`, if any.
     #[must_use]
     pub fn settings(&self, canvas: StudioCanvas) -> Option<StingerSettings> {
-        self.state().settings.get(canvas).cloned()
+        self.state().settings.lock().get(canvas).cloned()
     }
 
     /// Hand each canvas's stinger to `sink`, now and whenever it changes.
@@ -240,6 +256,11 @@ impl StudioStingers {
     /// The stingers chosen, for the studio kept between runs.
     #[must_use]
     pub fn chosen(&self) -> CanvasStingers {
+        self.state().settings.now()
+    }
+
+    /// The stingers chosen, followed even once this service is gone.
+    pub(super) fn chosen_handle(&self) -> ChosenStingers {
         self.state().settings.clone()
     }
 
@@ -327,11 +348,12 @@ impl StudioStingers {
     /// Take back the stingers `kept` from the last run. Reads nothing:
     /// [`read_kept`](Self::read_kept) does.
     pub fn keep(&self, kept: &CanvasStingers) {
-        let mut state = self.state();
+        let state = self.state();
         for canvas in StudioCanvas::ALL {
             if let Some(settings) = kept.get(canvas) {
                 state
                     .settings
+                    .lock()
                     .set(CanvasTarget::One(canvas), Some(settings));
             }
         }
@@ -346,14 +368,14 @@ impl StudioStingers {
         for canvas in StudioCanvas::ALL {
             let (settings, target, asked) = {
                 let mut state = self.state();
-                let Some(settings) = state.settings.get(canvas).cloned() else {
+                let Some(settings) = state.settings.lock().get(canvas).cloned() else {
                     continue;
                 };
                 if state.slots[index(canvas)].ready.is_some() {
                     read += 1;
                     continue;
                 }
-                let shared = state.settings.get(canvas.other()) == Some(&settings)
+                let shared = state.settings.lock().get(canvas.other()) == Some(&settings)
                     && state.slots[index(canvas.other())].ready.is_none();
                 let target = if shared {
                     CanvasTarget::Both
@@ -396,7 +418,7 @@ impl StudioStingers {
         }
         let mut state = self.state();
         let asked = state.ask(target);
-        state.settings.set(target, None);
+        state.settings.lock().set(target, None);
         for canvas in target.canvases() {
             state.slots[index(canvas)] = Slot {
                 asked: asked[index(canvas)],
@@ -443,6 +465,7 @@ impl StudioStingers {
             slot.problem = None;
             state
                 .settings
+                .lock()
                 .set(CanvasTarget::One(canvas), Some(settings));
             // The frames first: a change made in between has them.
             state.hand_out(canvas);

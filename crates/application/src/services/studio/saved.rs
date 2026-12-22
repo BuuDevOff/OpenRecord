@@ -18,7 +18,7 @@ use openrecord_domain::ids::SceneId;
 use openrecord_domain::studio::{CanvasStingers, CanvasTarget, StudioCanvas, Transition};
 use tracing::warn;
 
-use super::stingers::StudioStingers;
+use super::stingers::{ChosenStingers, StudioStingers};
 use super::{index, StudioService};
 use crate::errors::ApplicationError;
 use crate::ports::scenes::CollectionKey;
@@ -162,7 +162,7 @@ pub type OpenCollection = Arc<dyn Fn() -> Option<CollectionKey> + Send + Sync>;
 pub struct StudioSaver {
     studio: Weak<StudioService>,
     /// The studio's stingers, kept with it.
-    stingers: Weak<StudioStingers>,
+    stingers: Option<ChosenStingers>,
     store: Arc<dyn StudioStateStore>,
     open: OpenCollection,
     /// The state written last, so an unchanged state is not written
@@ -189,18 +189,19 @@ impl StudioSaver {
     ) -> Self {
         Self {
             studio: Arc::downgrade(studio),
-            stingers: Weak::new(),
+            stingers: None,
             store,
             open,
             written: Mutex::new(loaded),
         }
     }
 
-    /// The same saver, keeping the stingers chosen in `stingers` too. It
-    /// does not keep them alive.
+    /// The same saver, keeping the stingers chosen in `stingers` too: the
+    /// last ones chosen once the service is gone, since at exit the
+    /// windows, which hold it, close before the studio is written last.
     #[must_use]
     pub fn with_stingers(mut self, stingers: &Arc<StudioStingers>) -> Self {
-        self.stingers = Arc::downgrade(stingers);
+        self.stingers = Some(stingers.chosen_handle());
         self
     }
 
@@ -214,12 +215,15 @@ impl StudioSaver {
         // collection open before a switch, is written under the open
         // collection's key.
         studio.reconcile();
+        // Read under the lock of what was written last: of two saves at
+        // once, as at exit, the older state is never written over the
+        // newer.
+        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
         let mut saved = studio.saved((self.open)());
-        if let Some(stingers) = self.stingers.upgrade() {
-            saved.stingers = stingers.chosen();
+        if let Some(stingers) = &self.stingers {
+            saved.stingers = stingers.now();
         }
         drop(studio);
-        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
         if written.as_ref() == Some(&saved) {
             return false;
         }

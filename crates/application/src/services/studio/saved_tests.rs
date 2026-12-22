@@ -329,6 +329,30 @@ fn the_stingers_and_the_preview_switches_are_kept_and_put_back() {
     assert!(!saver.save_now());
 }
 
+/// At exit the windows close first, and the stingers with them, while an
+/// output still holds the studio: the last write keeps the stingers.
+#[test]
+fn the_stingers_are_kept_by_a_write_made_after_they_are_gone() {
+    let (scenes, _) = scenes();
+    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    let stingers = Arc::new(StudioStingers::new(
+        Arc::clone(&studio),
+        Arc::new(TenFrames),
+    ));
+    let store = Arc::new(MemoryStore::default());
+    let saver = StudioSaver::new(&studio, Arc::clone(&store) as _, open("main"), None)
+        .with_stingers(&stingers);
+    stingers
+        .choose(CanvasTarget::Both, Path::new("swoosh"), FrameRate::FPS_30)
+        .unwrap();
+    let chosen = stingers.chosen();
+    drop(stingers);
+    studio.enter();
+    assert!(saver.save_now());
+    assert_eq!(store.kept().unwrap().stingers, chosen);
+    assert!(chosen.get(MOBILE).is_some());
+}
+
 /// A stinger of ten frames in any folder.
 struct TenFrames;
 
