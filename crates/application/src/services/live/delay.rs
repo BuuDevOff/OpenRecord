@@ -153,6 +153,8 @@ pub fn frames_per_second(rate: FrameRate) -> u32 {
 
 /// A stream delayed now.
 struct Delayed {
+    /// The delay the stream runs at.
+    delay: StreamDelay,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     /// Dropped after the thread joined: the cursors go first.
@@ -268,8 +270,9 @@ impl InstantDelay {
         self.preferences
             .delay_preferences()
             .map(Option::unwrap_or_default)
-            .map_err(|error| {
-                warn!(%error, "the Instant Delay settings could not be read");
+            .map_err(|_| {
+                // The error may name the preferences file: never logged.
+                warn!("the Instant Delay settings could not be read");
                 NOT_SAVED.to_owned()
             })
     }
@@ -284,6 +287,22 @@ impl InstantDelay {
     pub fn armed(&self) -> Result<Option<StreamDelay>, String> {
         let target = self.settings()?.target;
         Ok((!target.is_off()).then_some(target))
+    }
+
+    /// Whether the storage for `delay` at `video_kbps` could be made now,
+    /// before a stream starts: so a full disk refuses Go Live before any
+    /// destination connects. Nothing is created.
+    ///
+    /// # Errors
+    ///
+    /// Why it could not, in words.
+    pub fn check_storage(&self, delay: StreamDelay, video_kbps: u32) -> Result<(), String> {
+        self.media.storage.check(&DelaySizing {
+            delay,
+            video_kbps,
+            audio_kbps: AUDIO_KBPS,
+            frames_per_second: CHECK_FRAMES_PER_SECOND,
+        })
     }
 
     /// A stream started without a delay.
@@ -354,6 +373,7 @@ impl InstantDelay {
             "the stream is delayed"
         );
         *lock(&self.phase) = Phase::Delayed(Delayed {
+            delay: sizing.delay,
             stop,
             thread: Some(thread),
             hold: Some(hold),
@@ -396,8 +416,9 @@ impl InstantDelay {
         settings.target = target;
         self.preferences
             .save_delay_preferences(&settings)
-            .map_err(|error| {
-                warn!(%error, "the delay could not be saved");
+            .map_err(|_| {
+                // The error may name the preferences file: never logged.
+                warn!("the delay could not be saved");
                 DelayCommandError::Refused(NOT_SAVED.to_owned())
             })
     }
@@ -434,6 +455,10 @@ impl InstantDelayControl for InstantDelay {
         let phase = lock(&self.phase);
         match (&*phase, command) {
             (_, DelayCommand::EmergencyProtection) => refused(EMERGENCY_UNAVAILABLE),
+            // The delay in force asked again changes nothing.
+            (Phase::Delayed(delayed), DelayCommand::Target(target)) if target == delayed.delay => {
+                Ok(())
+            }
             (Phase::Delayed(_), _) => refused(CHANGE_WHILE_DELAYED),
             (Phase::Undelayed, DelayCommand::Target(target)) if !target.is_off() => {
                 refused(SET_BEFORE_LIVE)

@@ -480,6 +480,9 @@ impl LiveService {
             }
             return Ok(video);
         };
+        instant
+            .check_storage(delay, max_kbps.unwrap_or(CHECK_VIDEO_KBPS))
+            .map_err(LiveError::Failed)?;
         let fed: Vec<DestinationId> = resolved.iter().map(|(id, _)| *id).collect();
         let mut lanes = Vec::new();
         let handed = &mut lanes;

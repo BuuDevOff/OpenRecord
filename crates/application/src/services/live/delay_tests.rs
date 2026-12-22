@@ -30,14 +30,19 @@ use crate::services::program_output::fakes::{
 };
 use crate::services::program_output::ProgramLauncher;
 
-/// Storage in memory, or a refusal in words.
+/// Storage in memory, or a refusal in words: at the check and when made,
+/// or only when made (the disk filled up meanwhile).
 #[derive(Debug, Default)]
 struct MemoryStorage {
     refuse: Option<String>,
+    only_when_made: bool,
 }
 
 impl DelayStorage for MemoryStorage {
     fn check(&self, _sizing: &DelaySizing) -> Result<(), String> {
+        if self.only_when_made {
+            return Ok(());
+        }
         self.refuse.clone().map_or(Ok(()), Err)
     }
 
@@ -205,9 +210,10 @@ fn a_delayed_stream_sends_nothing_newer_than_the_delay_and_lets_the_store_go_at_
 }
 
 #[test]
-fn a_delay_that_cannot_start_stops_the_stream_and_says_why() {
+fn a_delay_the_disk_cannot_hold_refuses_go_live_before_anything_connects() {
     let rig = rig(MemoryStorage {
         refuse: Some("The delay needs 2 GB on disk and only 1 GB are free.".into()),
+        only_when_made: false,
     });
     rig.set_delay(30);
     assert_eq!(
@@ -223,6 +229,76 @@ fn a_delay_that_cannot_start_stops_the_stream_and_says_why() {
         LiveStatus::Ready { problem: Some(_) }
     ));
     assert_eq!(rig.received(), 0);
+    // Refused before any destination connected or a pipeline started.
+    assert_eq!(rig.transport.connects(rig.destination.get()), 0);
+    assert_eq!(rig.launcher.launches().len(), 0, "a pipeline started");
+}
+
+#[test]
+fn a_delay_whose_file_cannot_be_made_stops_the_stream_and_says_why() {
+    let rig = rig(MemoryStorage {
+        refuse: Some("The disk filled up while the delay was prepared.".into()),
+        only_when_made: true,
+    });
+    rig.set_delay(30);
+    assert_eq!(
+        rig.live.start(),
+        Err(LiveError::Failed(
+            "The disk filled up while the delay was prepared.".into()
+        ))
+    );
+    assert!(!rig.outputs.is_streaming(), "the stream stopped");
+    assert!(!rig.delay.hook().status().active);
+    assert!(matches!(
+        rig.live.status(),
+        LiveStatus::Ready { problem: Some(_) }
+    ));
+    assert_eq!(rig.received(), 0, "nothing reached the destination");
+}
+
+#[test]
+fn a_channel_stopped_and_started_again_while_delayed_gets_only_content_the_delay_old() {
+    let rig = rig(MemoryStorage::default());
+    rig.set_delay(1);
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    for _ in 0..4 {
+        rig.feed(15);
+    }
+    wait_until("the delayed frames", || rig.received() > 0);
+
+    // Stopped alone, the channel gets nothing while frames go on.
+    assert_eq!(rig.live.stop_destination(rig.destination), Ok(()));
+    wait_until("the channel to stop", || {
+        rig.streaming
+            .statuses()
+            .iter()
+            .all(|status| status.status == LinkStatus::Stopped)
+    });
+    let before = rig.received();
+    rig.feed(15);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(rig.received(), before, "a stopped channel got frames");
+
+    // Started again: a new connection from a stored keyframe the delay
+    // old, never live content.
+    assert_eq!(rig.live.start_destination(rig.destination), Ok(()));
+    rig.wait_live();
+    for _ in 0..3 {
+        rig.feed(15);
+    }
+    wait_until("frames on the new connection", || rig.received() > before);
+    assert_eq!(rig.transport.connects(rig.destination.get()), 2);
+    let captured = rig.launcher.capture.next_index();
+    let again = rig.transport.received(rig.destination.get())[before..].to_vec();
+    assert!(again[0].1, "the new connection starts at a keyframe");
+    assert!(
+        i64::try_from(again.len()).unwrap() <= captured - 30,
+        "{} frames sent again of {captured} captured",
+        again.len()
+    );
+    assert_eq!(rig.live.stop(), Ok(()));
+    assert!(!rig.delay.hook().status().active);
 }
 
 #[test]

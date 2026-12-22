@@ -239,7 +239,11 @@ fn a_delayed_stream_makes_the_storage_and_the_threads_and_lets_them_go_at_its_en
     assert_eq!(readout.state.output, OutputState::Priming);
     assert_eq!(readout.state.protection, ProtectionState::Requested);
 
-    // No change while delayed: in words, nothing saved.
+    // The delay in force asked again (the "last delay on" shortcut)
+    // changes nothing; any other change is refused in words.
+    rig.delay
+        .command(DelayCommand::Target(seconds(20)), false)
+        .expect("the delay in force");
     assert_eq!(
         rig.delay.command(DelayCommand::Target(seconds(30)), true),
         Err(DelayCommandError::Refused(CHANGE_WHILE_DELAYED.to_owned()))
