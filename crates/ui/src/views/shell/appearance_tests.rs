@@ -3,8 +3,10 @@
 //! preferences port and a window opened over the same store comes back in
 //! it, and the palette follows the system's high-contrast setting, when
 //! the window opens and when it comes back to the front, without saving
-//! it. Over in-memory services in GPUI's test window (ADR-0040), nothing
-//! on screen; the file format itself is tested in `openrecord-storage`.
+//! it. An edit still waiting for its delayed save is saved when the app
+//! quits. Over in-memory services in GPUI's test window (ADR-0040),
+//! nothing on screen; the file format itself is tested in
+//! `openrecord-storage`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -115,6 +117,27 @@ fn a_theme_edited_in_one_window_opens_the_next() {
 
     let (mut next, shell) = open(&store, &contrast);
     assert_eq!(shown(&shell, &mut next), (edited(), edited()));
+}
+
+#[test]
+fn an_edit_still_waiting_for_its_save_is_saved_when_the_app_quits() {
+    let store = Arc::new(InMemoryPreferencesStore::default());
+    let (mut cx, shell) = open(&store, &Arc::new(FixedContrast::standard()));
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.update_settings(|settings| *settings = edited(), window, cx);
+        });
+    });
+    // Quit before the delayed save runs: the edit is still waiting.
+    cx.executor().advance_clock(SAVE_DELAY / 2);
+    cx.run_until_parked();
+    assert_eq!(store.appearance().expect("the store answers"), None);
+    cx.quit();
+    assert_eq!(
+        store.appearance().expect("the store answers"),
+        Some(edited().to_preferences()),
+        "saved by the quit"
+    );
 }
 
 #[test]
