@@ -23,6 +23,7 @@ use crate::ports::encoding::{
 };
 
 pub mod output;
+pub mod output_plan;
 
 /// Highest constant-quality value: the H.264 CRF scale the port follows.
 pub const MAX_QUALITY: u8 = 51;
