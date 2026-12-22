@@ -182,6 +182,10 @@ struct Polled {
 struct Dragging {
     scene: SceneId,
     item: SceneItemId,
+    /// The scene service's [`SceneService::opened`] when the drag began:
+    /// after a collection switch its identifiers may name items of the
+    /// new collection (ADR-0129), so the drag ends without another edit.
+    opened: u64,
     drag: Drag,
     gesture: GestureId,
     /// Whether an edit was made with the gesture, which Escape undoes.
@@ -204,6 +208,8 @@ struct Dragging {
 struct Nudging {
     scene: SceneId,
     item: SceneItemId,
+    /// As [`Dragging::opened`].
+    opened: u64,
     gesture: GestureId,
 }
 
@@ -265,23 +271,26 @@ impl PreviewStage {
         Arc::clone(&cx.global::<UiServices>().scenes.service)
     }
 
-    /// The scenes changed: a drag whose item is gone, or whose scene is no
-    /// longer shown, ends.
+    /// The scenes changed: a drag whose item is gone, whose scene is no
+    /// longer shown, or whose collection was switched away, ends.
     fn scenes_changed(&mut self, cx: &mut Context<'_, Self>) {
         let service = Self::service(cx);
-        let gone = |scene: SceneId, item: SceneItemId| {
-            service.active() != Some(scene) || service.snapshot().item(scene, item).is_none()
+        let opened = service.opened();
+        let gone = |scene: SceneId, item: SceneItemId, began: u64| {
+            began != opened
+                || service.active() != Some(scene)
+                || service.snapshot().item(scene, item).is_none()
         };
         if self
             .drag
             .as_ref()
-            .is_some_and(|drag| gone(drag.scene, drag.item))
+            .is_some_and(|drag| gone(drag.scene, drag.item, drag.opened))
         {
             self.release(cx);
         }
         if self
             .nudge
-            .is_some_and(|nudge| gone(nudge.scene, nudge.item))
+            .is_some_and(|nudge| gone(nudge.scene, nudge.item, nudge.opened))
         {
             self.end_nudge(cx);
         }
@@ -340,6 +349,7 @@ impl PreviewStage {
                     self.drag = Some(Dragging {
                         scene,
                         item,
+                        opened: service.opened(),
                         drag: if safe_areas {
                             drag.with_safe_areas(CANVAS)
                         } else {
@@ -457,6 +467,12 @@ impl PreviewStage {
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
+        if drag.opened != service.opened() {
+            // Switched away: the last move is not made.
+            drag.pending = None;
+            self.release(cx);
+            return;
+        }
         let Some((at, shift)) = drag.pending.take() else {
             return;
         };
@@ -553,14 +569,18 @@ impl PreviewStage {
         if current.locked {
             return;
         }
+        let opened = service.opened();
         let gesture = match self.nudge {
-            Some(nudge) if nudge.scene == scene && nudge.item == item => nudge.gesture,
+            Some(nudge) if nudge.scene == scene && nudge.item == item && nudge.opened == opened => {
+                nudge.gesture
+            }
             _ => {
                 self.end_nudge(cx);
                 let gesture = service.begin_gesture();
                 self.nudge = Some(Nudging {
                     scene,
                     item,
+                    opened,
                     gesture,
                 });
                 gesture

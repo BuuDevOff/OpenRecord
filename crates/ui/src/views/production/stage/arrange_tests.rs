@@ -498,3 +498,58 @@ fn a_drag_snaps_to_title_safe_only_while_the_safe_areas_are_shown() {
     opened.release_at(298.5, 200.0);
     assert_eq!(opened.position(FIRST), (96.0, 100.0));
 }
+
+/// Identifiers are per collection (ADR-0129): Talk reuses the scene and
+/// item numbers of Arrange. A drag begun in Arrange makes no edit in Talk
+/// after a switch, and its moves made before the switch stay in Arrange.
+#[test]
+fn a_drag_begun_before_a_collection_switch_does_not_land_in_the_new_collection() {
+    use openrecord_application::in_memory::InMemorySceneLibrary;
+    use openrecord_application::ports::scenes::SceneCollectionLibrary;
+    use openrecord_application::services::scene::SceneCollections;
+
+    let library = Arc::new(InMemorySceneLibrary::default());
+    let arrange = library.create(&document()).expect("Arrange is added");
+    let mut talk = document();
+    talk.collection
+        .rename("Talk")
+        .expect("the collection is renamed");
+    let talk = library.create(&talk).expect("Talk is added");
+    let collections = SceneCollections::open(library)
+        .expect("the library opens")
+        .collections;
+    assert_eq!(collections.open_key(), arrange);
+
+    let mut app = TestAppContext::single();
+    let service = Arc::clone(collections.service());
+    let mut services = UiServices::in_memory();
+    services.scenes.service = Arc::clone(&service);
+    app.set_global(services);
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| ProductionView::new(cx));
+    let view = window
+        .root(&mut app)
+        .expect("the window's root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    frames(&mut cx, 3);
+    let mut opened = Opened { cx, view, service };
+
+    opened.select(&[FIRST]);
+    opened.press_at(300.0, 200.0);
+    opened.drag_to(340.0, 220.0, gpui::Modifiers::none());
+    let moved = opened.position(FIRST);
+    assert_ne!(moved, (100.0, 100.0));
+
+    collections.switch(&talk).expect("Talk opens");
+    frames(&mut opened.cx, 2);
+    opened.drag_to(500.0, 400.0, gpui::Modifiers::none());
+    opened.release_at(500.0, 400.0);
+    assert_eq!(opened.position(FIRST), (100.0, 100.0));
+    assert_eq!(opened.service.undo_depth(), 0);
+
+    collections.switch(&arrange).expect("Arrange opens again");
+    assert_eq!(opened.position(FIRST), moved);
+}
