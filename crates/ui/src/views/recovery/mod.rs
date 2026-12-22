@@ -7,13 +7,17 @@
 //! after a question that names the file and says plainly when the copy is
 //! partial. The report docks above the tab instead of floating, so it
 //! never covers the program preview. Check again scans the folder anew,
-//! while recording too: the files being recorded are left alone.
+//! while recording too: the files being recorded are left alone. A
+//! recording nothing can be recovered from offers Dismiss, after a
+//! question saying nothing is deleted; it is then no longer listed
+//! (ADR-0126). A recording whose journal confirms less than all of its
+//! complete fragments also offers to copy that confirmed part only.
 //!
 //! Every control is a Tab stop with the focus ring: Review, Check again
 //! and Hide, each row's buttons (Keep as is after the repair of a whole
-//! recording), then Keep and Remove original. The
-//! question takes the focus to Keep; when it goes, the focus goes back to
-//! its row's button.
+//! recording, then Copy the confirmed part), then the question's Keep and
+//! Remove original or Dismiss. The question takes the focus to Keep; when
+//! it goes, the focus goes back to its row's button.
 //!
 //! Every port call runs on the background executor. The status is read
 //! every [`POLL`] until the startup scan is over, then after each step;
@@ -32,7 +36,7 @@ use gpui::{
     div, prelude::*, App, Context, FocusHandle, KeyDownEvent, Render, Subscription, Task, Window,
 };
 use openrecord_application::ports::startup_recovery::{
-    ConfirmedRemoval, RecordingKey, StartupRecovery,
+    ConfirmedDismissal, ConfirmedRemoval, RecordingKey, StartupRecovery,
 };
 
 use self::model::RecoveryUi;
@@ -49,6 +53,8 @@ enum Step {
     Repair(RecordingKey),
     Remove(ConfirmedRemoval),
     Keep(RecordingKey),
+    RepairConfirmed(RecordingKey),
+    Dismiss(ConfirmedDismissal),
 }
 
 /// The Tab stops of the notice and the report.
@@ -60,6 +66,10 @@ struct Stops {
     rows: Vec<FocusHandle>,
     /// One per row's second button, Keep as is, likewise.
     alternatives: Vec<FocusHandle>,
+    /// One per row's third button, Copy the confirmed part, likewise.
+    extras: Vec<FocusHandle>,
+    /// The question's first answer, and its second (Remove original or
+    /// Dismiss).
     keep: FocusHandle,
     remove: FocusHandle,
 }
@@ -73,6 +83,7 @@ impl Stops {
             hide: stop(),
             rows: Vec::new(),
             alternatives: Vec::new(),
+            extras: Vec::new(),
             keep: stop(),
             remove: stop(),
         }
@@ -117,7 +128,7 @@ impl RecoveryView {
             }
             let handled = this
                 .update(cx, |view, cx| {
-                    let asked = view.ui.confirming.as_ref().map(|asked| asked.key);
+                    let asked = view.ui.asked();
                     let handled = view.ui.escape();
                     if handled {
                         if let Some(key) = asked {
@@ -138,13 +149,14 @@ impl RecoveryView {
                     return;
                 };
                 let read = Arc::clone(&recovery);
-                let status = cx
+                let (status, choices) = cx
                     .background_executor()
-                    .spawn(async move { read.status() })
+                    .spawn(async move { (read.status(), read.choices()) })
                     .await;
                 let settled = model::settled(&status);
                 let applied = this.update(cx, |view, cx| {
-                    if view.ui.apply_refresh(actions, status) {
+                    let offered = view.ui.set_choices(choices);
+                    if view.ui.apply_refresh(actions, status) || offered {
                         cx.notify();
                     }
                 });
@@ -178,6 +190,15 @@ impl RecoveryView {
         };
         if self.ui.begin_repair(key) {
             Self::run(recovery, Step::Repair(key), cx);
+        }
+    }
+
+    fn repair_confirmed(&mut self, key: RecordingKey, cx: &mut Context<'_, Self>) {
+        let Some(recovery) = port(cx) else {
+            return;
+        };
+        if self.ui.begin_repair_confirmed(key) {
+            Self::run(recovery, Step::RepairConfirmed(key), cx);
         }
     }
 
@@ -220,7 +241,11 @@ impl RecoveryView {
     /// Give every row of the list its Tab stops.
     fn grow_row_stops(&mut self, cx: &App) {
         let count = self.ui.list().map_or(0, |list| list.recordings.len());
-        for stops in [&mut self.stops.rows, &mut self.stops.alternatives] {
+        for stops in [
+            &mut self.stops.rows,
+            &mut self.stops.alternatives,
+            &mut self.stops.extras,
+        ] {
             while stops.len() < count {
                 stops.push(cx.focus_handle().tab_stop(true));
             }
@@ -235,8 +260,32 @@ impl RecoveryView {
         }
     }
 
+    fn ask_dismissal(
+        &mut self,
+        key: RecordingKey,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.ui.ask_dismissal(key) {
+            // Keeping it listed is the safe answer, so the keyboard lands
+            // there.
+            window.focus(&self.stops.keep, cx);
+            cx.notify();
+        }
+    }
+
+    fn confirm_dismissal(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(recovery) = port(cx) else {
+            return;
+        };
+        if let Some(dismissal) = self.ui.confirm_dismissal() {
+            self.focus_row(dismissal.key, window, cx);
+            Self::run(recovery, Step::Dismiss(dismissal), cx);
+        }
+    }
+
     fn keep(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let asked = self.ui.confirming.as_ref().map(|asked| asked.key);
+        let asked = self.ui.asked();
         if self.ui.keep() {
             if let Some(key) = asked {
                 self.focus_row(key, window, cx);
@@ -260,7 +309,7 @@ impl RecoveryView {
     fn run(recovery: Arc<dyn StartupRecovery>, step: Step, cx: &mut Context<'_, Self>) {
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (result, status) = cx
+            let (result, status, choices) = cx
                 .background_executor()
                 .spawn(async move {
                     let result = match &step {
@@ -268,11 +317,14 @@ impl RecoveryView {
                         Step::Repair(key) => recovery.repair(*key),
                         Step::Remove(removal) => recovery.remove_original(removal),
                         Step::Keep(key) => recovery.keep_as_is(*key),
+                        Step::RepairConfirmed(key) => recovery.repair_confirmed(*key),
+                        Step::Dismiss(dismissal) => recovery.dismiss(dismissal),
                     };
-                    (result, recovery.status())
+                    (result, recovery.status(), recovery.choices())
                 })
                 .await;
             this.update(cx, |view, cx| {
+                view.ui.set_choices(choices);
                 view.ui.finish(result, status);
                 cx.notify();
             })
