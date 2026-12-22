@@ -892,6 +892,7 @@ fn with_program_preview(mut services: UiServices) -> UiServices {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let (capture, capture_unavailable) = display_capture(&clock);
     services = with_display_pictures(services, &clock);
+    services = with_content_protection(services);
     let capture =
         capture.map(|port| Arc::new(SharedCapturePort::new(port)) as Arc<dyn VideoCapturePort>);
     let ports = |renderer| PreviewPorts {
@@ -971,6 +972,25 @@ fn with_display_pictures(services: UiServices, clock: &Arc<dyn MediaClock>) -> U
 /// of [`UiServices::in_memory`].
 #[cfg(not(windows))]
 fn with_display_pictures(services: UiServices, _clock: &Arc<dyn MediaClock>) -> UiServices {
+    services
+}
+
+/// How the system shows a window to capture, so the source tree and the
+/// inspector say when a window hides itself from capture (ADR-0132,
+/// ADR-0197): the window's display affinity on Windows, read about once
+/// a second per window source shown. Elsewhere every window is said
+/// visible.
+#[cfg(windows)]
+fn with_content_protection(services: UiServices) -> UiServices {
+    UiServices {
+        content_protection: Arc::new(openrecord_capture::windows::WindowsContentProtection::new()),
+        ..services
+    }
+}
+
+/// No window capture outside Windows yet.
+#[cfg(not(windows))]
+fn with_content_protection(services: UiServices) -> UiServices {
     services
 }
 

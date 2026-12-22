@@ -30,6 +30,9 @@ use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
 use openrecord_application::ports::resources::{NoOutputMeters, OutputMeters, ResourceMonitor};
 use openrecord_application::ports::scenes::SceneCollectionFiles;
+use openrecord_application::ports::source_status::{
+    ContentProtectionProbe, NoContentProtectionProbe,
+};
 use openrecord_application::ports::startup_recovery::StartupRecovery;
 use openrecord_application::ports::streaming::StreamStatusPort;
 use openrecord_application::ports::system_contrast::{FixedContrast, SystemContrast};
@@ -344,6 +347,10 @@ pub struct UiServices {
     /// source's picker (ADR-0196). Its calls block, so the picker makes
     /// them on the background executor.
     pub display_pictures: Arc<dyn DisplayPictures>,
+    /// How the system shows a window to capture: a window that hides
+    /// itself from capture is said so in the source tree and the
+    /// inspector (ADR-0132, ADR-0197).
+    pub content_protection: Arc<dyn ContentProtectionProbe>,
     /// The cameras and capture cards a video device source can use, and
     /// their modes (ADR-0164). Its calls block, so the source menu makes
     /// them on the background executor.
@@ -447,6 +454,7 @@ impl UiServices {
             display_pictures: Arc::new(NoDisplayPictures::new(
                 "The displays cannot be pictured in this build.",
             )),
+            content_protection: Arc::new(NoContentProtectionProbe),
             video_devices: Arc::new(NoVideoDevices),
             recorder: Arc::new(UnavailableRecorder::new(
                 "Recording is not available in this build.",

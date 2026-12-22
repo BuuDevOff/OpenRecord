@@ -125,6 +125,22 @@ fn the_region_picker_places_the_displays_through_the_capture_ports() {
     }
 }
 
+/// The source statuses ask the system whether a window hides itself from
+/// capture (ADR-0197). A source that names no window is visible whatever
+/// the probe; no window is created here.
+#[test]
+fn window_sources_are_checked_for_content_protection() {
+    use openrecord_application::ports::source_status::CaptureProtection;
+    let services = with_content_protection(UiServices::in_memory());
+    for key in ["windows.display:primary", "windows.window:0:0", "not a key"] {
+        assert_eq!(
+            services.content_protection.window_protection(key),
+            CaptureProtection::Visible,
+            "{key}"
+        );
+    }
+}
+
 /// A folder under the system's temporary directory, removed on drop.
 struct Scratch(std::path::PathBuf);
 
