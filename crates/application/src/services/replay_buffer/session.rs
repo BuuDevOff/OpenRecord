@@ -271,7 +271,8 @@ impl View {
     /// Visit every packet of the window in stored order, with its payload
     /// when `payloads` is set: the video from the window's keyframe on,
     /// and the audio that plays at or after that keyframe, including
-    /// audio stored just before it. `None` when nothing is held.
+    /// audio stored just before it while the GOP before is still held.
+    /// `None` when nothing is held.
     ///
     /// When the writer lets the window's first keyframe go during the
     /// read, the read starts again from the window as it is then, with

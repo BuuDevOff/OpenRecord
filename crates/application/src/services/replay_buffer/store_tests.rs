@@ -152,14 +152,13 @@ fn a_new_cap_moves_the_window_into_a_store_of_that_size() {
     assert_eq!(buffer.settings().max_bytes(), 16 * MIB);
 }
 
-#[test]
-fn audio_stored_before_its_keyframe_is_saved_with_it() {
+/// A one-second buffer fed `frames` video frames, with the audio
+/// pushed about 50 ms ahead of the video it plays with.
+fn leading_audio(frames: i64) -> ReplayBuffer {
     let buffer = ReplayBuffer::new(settings(1, ReplaySettings::DEFAULT_MAX_BYTES));
     buffer.begin(tracks(true)).expect("tracks");
-    // The audio reaches the buffer about 50 ms ahead of the video it
-    // plays with.
     let mut next_audio = 0;
-    for index in 0..120 {
+    for index in 0..frames {
         let lead = (index + 1) * 1_600 + 2_400;
         while (next_audio + 1) * 1024 <= lead {
             buffer.push(1, &aac(next_audio));
@@ -167,38 +166,46 @@ fn audio_stored_before_its_keyframe_is_saved_with_it() {
         }
         buffer.push(0, &frame(index, 500));
     }
-    let clip = buffer.snapshot().expect("held");
-    let video: Vec<&EncodedPacket> = clip
-        .packets()
-        .iter()
-        .filter(|(track, _)| *track == 0)
-        .map(|(_, packet)| packet)
-        .collect();
-    assert!(video[0].is_keyframe);
-    let audio: Vec<i64> = clip
-        .packets()
-        .iter()
-        .filter(|(track, _)| *track == 1)
-        .map(|(_, packet)| packet.pts.ticks)
-        .collect();
-    // From the first frame that plays at or after the keyframe, which
-    // was pushed before it, every frame once.
-    assert!((0..1024).contains(&audio[0]), "{audio:?}");
-    for pair in audio.windows(2) {
-        assert_eq!(pair[1], pair[0] + 1024);
+    buffer
+}
+
+#[test]
+fn audio_pushed_ahead_of_the_window_keyframe_is_kept_while_its_gop_is() {
+    for frames in 120..=135 {
+        let buffer = leading_audio(frames);
+        let clip = buffer.snapshot().expect("held");
+        assert!(clip.packets()[0].1.is_keyframe);
+        let audio: Vec<i64> = clip
+            .packets()
+            .iter()
+            .filter(|(track, _)| *track == 1)
+            .map(|(_, packet)| packet.pts.ticks)
+            .collect();
+        // Never before the keyframe, every frame once, and at most the
+        // audio's lead after it: 50 ms past the end of the frame pushed
+        // with it, under four AAC frames.
+        assert!((0..4 * 1024).contains(&audio[0]), "{frames}: {audio:?}");
+        for pair in audio.windows(2) {
+            assert_eq!(pair[1], pair[0] + 1024);
+        }
+        if frames == 120 {
+            // The store still holds the GOP before the window's keyframe:
+            // the frame pushed before it and playing at it is kept.
+            assert!((0..1024).contains(&audio[0]), "{audio:?}");
+        }
+        // The same window measured without the payloads.
+        let status = buffer.status();
+        assert_eq!(status.packets, clip.packets().len());
+        let payloads: u64 = clip
+            .packets()
+            .iter()
+            .map(|(_, packet)| packet.data.len() as u64)
+            .sum();
+        assert_eq!(
+            status.bytes,
+            payloads + status.packets as u64 * PACKET_OVERHEAD
+        );
     }
-    // The same window measured without the payloads.
-    let status = buffer.status();
-    assert_eq!(status.packets, clip.packets().len());
-    let payloads: u64 = clip
-        .packets()
-        .iter()
-        .map(|(_, packet)| packet.data.len() as u64)
-        .sum();
-    assert_eq!(
-        status.bytes,
-        payloads + status.packets as u64 * PACKET_OVERHEAD
-    );
 }
 
 #[test]

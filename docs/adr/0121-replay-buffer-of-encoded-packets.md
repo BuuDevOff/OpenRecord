@@ -109,8 +109,13 @@ tests unchanged, but holds nothing of its own any more:
    Capture times are the video decode times, moved so they only grow
    across epochs; audio takes the newest video's.
 5. **Audio.** Audio belongs to a window when it plays at or after the
-   window's keyframe; the reader starts at the keyframe before, so audio
-   pushed just ahead of its keyframe is kept too.
+   window's keyframe. The reader starts at the keyframe before when the
+   store still holds it, so audio pushed just ahead of the window's
+   keyframe is kept then; with no GOP margin, retention usually lets
+   that GOP go, and the window's audio starts at the first frame pushed
+   after its keyframe, up to the audio's lead later, as with the old
+   ring. A GOP margin would keep it at the cost of up to a GOP more
+   memory within the cap; not chosen.
 6. **A save no longer holds the lock.** The window is read out of the
    store under the cursor's own lock, not the buffer's, so pushes go on
    during the copy. When the writer lets the window's keyframe go during

@@ -28,8 +28,12 @@
 //! and the buffer waits for the next keyframe (counted as oversized).
 //!
 //! Audio belongs to the window when it plays at or after the window's
-//! keyframe, even when it reached the buffer a little before or after
-//! that keyframe; audio that plays before the first keyframe is left out.
+//! keyframe; audio that plays before the first keyframe is left out.
+//! Audio pushed a little before the window's keyframe is kept only while
+//! the store still holds the GOP before that keyframe, which retention
+//! usually lets go: the window's audio then starts at the first frame
+//! pushed after its keyframe, up to the audio's lead later, as the
+//! buffer's own ring did before it moved onto the store.
 //!
 //! A save reads the window out of the store without the buffer's lock,
 //! so pushes go on meanwhile, then writes it through the [`MuxingPort`]
