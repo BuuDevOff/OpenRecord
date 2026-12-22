@@ -1,7 +1,8 @@
 //! Routing node kinds beyond buses and gain stages (ADR-0200): channel
 //! splitters and mergers, sidechain inputs and conditional routing nodes.
-//! A bus played on a device needs no kind of its own: a device stream
-//! reads it (ADR-0323).
+//! Sound from the network and buses played on a device need no kind of
+//! their own: the one is a source behind the device port, the other a
+//! bus with a device stream reading it (ADR-0323).
 //!
 //! The rules here are the part of [`GraphPlan::validate`] that concerns
 //! these kinds; a plan that breaks one never reaches the engine.

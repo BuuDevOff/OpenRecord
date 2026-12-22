@@ -13,8 +13,8 @@
 //!   closes;
 //! - a lost stream (device removed, disabled, invalidated) waits and
 //!   retries with a backoff of 0.25, 0.5, 1, 2 then 5 s, and never more
-//!   than 1 s for an application (ADR-0323): no notification says that
-//!   one started to play;
+//!   than 1 s for an application or a network source (ADR-0323): no
+//!   notification says that one started to play;
 //! - any endpoint that appears or becomes active retries the waiting
 //!   sources at once;
 //! - a format change of the endpoint in use reopens the stream;
@@ -25,8 +25,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use openrecord_application::ports::audio::{
-    is_application_endpoint, AudioDeviceEvent, AudioEndpointId, AudioFlow, DeviceRole,
-    EndpointSelector, EndpointState, StreamEnd, StreamMode,
+    is_application_endpoint, is_network_endpoint, AudioDeviceEvent, AudioEndpointId, AudioFlow,
+    DeviceRole, EndpointSelector, EndpointState, StreamEnd, StreamMode,
 };
 use openrecord_application::ports::audio_engine::SourceKey;
 
@@ -39,7 +39,8 @@ pub const BACKOFF: [Duration; 5] = [
     Duration::from_secs(5),
 ];
 
-/// Longest delay between two attempts to open an application.
+/// Longest delay between two attempts to open an application or a network
+/// source.
 pub const APPLICATION_RETRY: Duration = Duration::from_secs(1);
 
 /// Delay before attempt number `attempt` (0-based).
@@ -142,7 +143,9 @@ impl Source {
     fn retry_in(&self, attempt: u32) -> Duration {
         let delay = backoff(attempt);
         match &self.selector {
-            EndpointSelector::Device(device) if is_application_endpoint(&device.id) => {
+            EndpointSelector::Device(device)
+                if is_application_endpoint(&device.id) || is_network_endpoint(&device.id) =>
+            {
                 delay.min(APPLICATION_RETRY)
             }
             _ => delay,

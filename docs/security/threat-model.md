@@ -239,6 +239,18 @@ What the code does today:
 | Logs leak secrets, paths or personal data. | I | Logs go to standard output only; there is no log file (`apps/desktop/src/main.rs` installs a `fmt` subscriber; Settings > Privacy and Advanced say so). Secrets: see 5.2. Settings-file errors name the file only. The desktop logs only the file name of a settings file moved aside. Every line goes through `RedactedLog` first (`crates/telemetry/src/log_lines.rs`), with the rules of a crash log except that a quoted text is read, not removed. | Logs can hold names the user typed (audio input names, recording titles) and hardware names (graphics adapters). Crash logs: `crates/telemetry/src/crash_log.rs` writes a redacted file per panic (`crates/telemetry/src/redact.rs` removes the home folder, user and computer names, quoted strings, URL paths, absolute paths, named secrets and token-shaped words) and keeps the newest 10; the desktop app installs its hook first thing at start (ADR-0265). The redactor says what it cannot catch: unquoted titles or names written as plain words. |
 | Data leaves the computer without consent. | I | There is no telemetry and no crash upload. The consent of Settings > Privacy is off by default and sends nothing either way: no endpoint exists (`TELEMETRY_ENDPOINT`, ADR-0219). | When opt-in crash reports are added, they must be off by default, ask first, and be listed in [`privacy.md`](privacy.md). |
 
+### 5.12 Sound from the network
+
+An audio source can be the live sound a server of the user's choice
+serves (ADR-0323): Open Record connects to the address typed, over plain
+HTTP, while the source is in the routing. It listens on no port.
+
+| Threat | STRIDE | In the code | Gap |
+|---|---|---|---|
+| A server sends a malformed or endless answer. | T, D | The head, a chunk's size line and what is skipped before the samples are bounded, no declared length allocates, and only WAV samples are read, clamped to +12 dB, a value that is no number as silence (`crates/audio/src/network/http.rs`, `connection.rs`, `crates/audio/src/files/wav.rs`). A server that sends a file as fast as it can is refused, and one that sent something else is left alone for 10 s. | None known. |
+| A secret in the address is saved or logged. | I | An address with a user name or a password is refused (`NetworkSource`, `crates/domain/src/audio_routing/network.rs`); errors and logs name no address. | A token in the path or the query is saved in `audio-routing.json`, as in any address. |
+| Someone on the network hears or changes the sound. | I, T | The page says the sound crosses the network in the clear. | Plain HTTP only. |
+
 ## 6. Privileges
 
 What each part runs with, on Windows:

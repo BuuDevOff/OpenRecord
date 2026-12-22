@@ -28,6 +28,8 @@
 //! - [`dsp`]: channel mapping and sample-rate conversion;
 //! - [`files`]: audio files (WAV) played as inputs, behind the device
 //!   port (ADR-0173);
+//! - [`network`]: sound served on the network as an input, behind the
+//!   device port (ADR-0323);
 //! - [`effects`]: EQ, compressor, limiter, gate and expander, delay,
 //!   reverb and noise suppression, and the effect chains run on graph
 //!   nodes; real-time safe and click-free (ADR-0071);
@@ -54,6 +56,7 @@ pub mod graph;
 pub mod meters;
 pub mod metrics;
 pub mod monitoring;
+pub mod network;
 pub mod rt;
 pub mod sync;
 pub mod taps;

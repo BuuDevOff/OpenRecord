@@ -8,7 +8,9 @@ use gpui::{px, size, Entity, TestAppContext, VisualTestContext, WeakEntity, Wind
 use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
 use openrecord_application::ports::audio::AudioDeviceError;
 use openrecord_application::ports::audio_inputs::AudioInputOffers;
-use openrecord_domain::audio_routing::{default_document, NodeRef};
+use openrecord_domain::audio_routing::{
+    default_document, NetworkSource, NetworkSourceError, NodeRef,
+};
 
 use super::super::SettingsCategory;
 use super::*;
@@ -67,6 +69,9 @@ fn every_kind_of_source_is_named_in_both_languages() {
             path: "C:/Users/someone/music.wav".into(),
             looping: false,
         },
+        InputKind::Network(
+            NetworkSource::parse("http://192.0.2.7:8000/live.wav").expect("a source"),
+        ),
         InputKind::Plugin {
             plugin: "synth".into(),
             source: "main".into(),
@@ -79,6 +84,7 @@ fn every_kind_of_source_is_named_in_both_languages() {
     assert_eq!(english[3], "What The headset plays");
     assert!(english[4].contains("game.exe"));
     assert!(!english[5].contains("someone"), "a path stays out");
+    assert!(english[6].contains("http://192.0.2.7:8000/live.wav"));
     for (english, french) in english.iter().zip(words(Language::French)) {
         assert!(!french.is_empty() && (*english != french || english == "The headset"));
     }
@@ -223,4 +229,52 @@ fn a_microphone_and_an_application_are_added_delayed_and_removed_from_the_page()
         assert!(view.audio_inputs.offers.is_none());
     });
     assert_eq!(listed.asked.load(Ordering::SeqCst), 1);
+}
+
+/// A sound of the network: what is wrong is said under the field, then
+/// it is added and heard in the Master mix.
+#[test]
+fn a_network_sound_is_checked_then_added() {
+    let (view, mut cx, routing, _) = audio_page();
+    press_on(&view, &mut cx, "audio-network-form", 0);
+    let error = |cx: &VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            view.audio_inputs.network.as_ref().map(|form| form.error)
+        })
+    };
+    let add = |cx: &mut VisualTestContext, typed: &str| {
+        let field = view.read_with(cx, |view, _| {
+            let form = view.audio_inputs.network.as_ref().expect("the form");
+            form.address.clone()
+        });
+        field.update(cx, |input, cx| input.set_text(typed, cx));
+        press_on(&view, cx, "audio-network-add", 0);
+    };
+    for (typed, wrong) in [
+        ("", NetworkSourceError::Address),
+        ("https://desk/live.wav", NetworkSourceError::Protocol),
+        ("http://me:secret@desk/", NetworkSourceError::Password),
+    ] {
+        add(&mut cx, typed);
+        assert_eq!(error(&cx), Some(Some(wrong)), "{typed}");
+        assert_eq!(routing.document().inputs.len(), 1);
+    }
+    add(&mut cx, " desk:8000/live.wav ");
+    assert_eq!(error(&cx), None, "the form closes");
+    let document = routing.document();
+    let added = &document.inputs[1];
+    assert_eq!(added.name, "Network");
+    let source = NetworkSource::parse("http://desk:8000/live.wav").expect("a source");
+    assert_eq!(added.kind, InputKind::Network(source));
+    let master = NodeRef::Bus(document.master().expect("a master").id);
+    assert!(document
+        .connections
+        .iter()
+        .any(|c| c.from == NodeRef::Input(added.id) && c.to == master));
+
+    // The form is forgotten with the page.
+    press_on(&view, &mut cx, "audio-network-form", 0);
+    assert_eq!(error(&cx), Some(None));
+    view.update(&mut cx, SettingsView::leave);
+    assert_eq!(error(&cx), None);
 }

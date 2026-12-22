@@ -49,6 +49,7 @@ use crate::files::{AudioFileBackend, Pacing};
 use crate::graph::compiled::CompiledGraph;
 use crate::meters::{MeterBank, MeterLevelsReader, MeterReader};
 use crate::metrics::{GraphCounters, MixerCounters};
+use crate::network::NetworkBackend;
 use crate::rt::command::{
     Command, Garbage, GarbageOut, COMMAND_CAPACITY, DEFERRED_CAPACITY, GARBAGE_CAPACITY,
 };
@@ -137,9 +138,10 @@ fn build(
     pacing: Pacing,
 ) -> Result<Parts, AudioEngineError> {
     config.validate()?;
-    // Applications and audio files are streams behind the device port
-    // (ADR-0323, ADR-0173).
+    // Applications, the network and audio files are streams behind the
+    // device port (ADR-0323, ADR-0173).
     let devices = Arc::new(ApplicationBackend::new(devices));
+    let devices = Arc::new(NetworkBackend::new(devices, Arc::clone(&clock)));
     let files = Arc::new(AudioFileBackend::new(devices, Arc::clone(&clock), pacing));
     let backend: Arc<dyn AudioDeviceBackend> = Arc::clone(&files) as Arc<dyn AudioDeviceBackend>;
     let (command_tx, command_rx) = RingBuffer::new(COMMAND_CAPACITY);

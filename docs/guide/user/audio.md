@@ -22,6 +22,13 @@ heard on real speakers or with a real microphone for this guide.
   stays that device. An application is listed while it plays sound, is
   remembered by its program name, and is heard again when it comes back
   (Windows build 20348 or later).
+- **A sound from the network** is added there too, with **Add a sound
+  from the network** and its address, such as
+  `http://192.168.1.20:8000/live.wav`: the live sound of another
+  computer, or of a program of this one, served as WAV over HTTP. For
+  one, `ffmpeg -f dshow -i audio="Microphone" -f wav -listen 1
+  http://0.0.0.0:8000/live.wav` serves a microphone. It is heard while it
+  is served, and again when it comes back. It is not encrypted on its way.
 - **Audio file** sources of your scenes each get an input of their own,
   named after the source and sent to the Master bus. You hear one while
   the active scene shows it; it is muted otherwise. See

@@ -18,6 +18,7 @@
 //!   apart from the others;
 //! - [`monitoring`]: how each input is monitored, and the inputs that
 //!   must not be (ADR-0154);
+//! - [`network`]: sound served on the network (ADR-0323);
 //! - [`device_outputs`]: buses played on a device of their own
 //!   (ADR-0323);
 //! - [`validate()`](validate::validate): the checks that make a document
@@ -60,6 +61,7 @@ pub mod limits;
 pub mod matrix;
 pub mod model;
 pub mod monitoring;
+pub mod network;
 pub mod node_editor;
 pub mod outputs;
 pub mod preset;
@@ -85,6 +87,7 @@ pub use model::{
     RoutingDocument, Strip, TapPoint, Track, Viewport,
 };
 pub use monitoring::{monitor_feedback, MonitorError, MonitorFeedback, MonitorMode};
+pub use network::{NetworkSource, NetworkSourceError};
 pub use openrecord_media_core::ChannelLayout;
 pub use outputs::{separation_issues, Output, OutputMix};
 pub use preset::{AudioRoutingState, RoutingPreset};

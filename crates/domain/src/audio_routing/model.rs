@@ -8,6 +8,7 @@ use openrecord_media_core::ChannelLayout;
 use super::effects::EffectChain;
 use super::ids::{BusId, ConnectionId, GroupId, InputId, ProcessorId};
 use super::monitoring::MonitorMode;
+use super::network::NetworkSource;
 use super::routes::Routes;
 use crate::ids::{AudioTrackId, SourceId};
 
@@ -112,8 +113,9 @@ pub struct DeviceRef {
 
 /// What an input captures.
 ///
-/// The device kinds and applications are captured by the engine, and
-/// media files are played (ADR-0173, ADR-0323); a scene source is played
+/// The device kinds and applications are captured by the engine, the
+/// network is received by it, and media files are played (ADR-0173,
+/// ADR-0323); a scene source is played
 /// by its scene (ADR-0274). The reserved kind (plugin) can be modelled
 /// and saved, so the editor can show it, but the engine keeps it silent
 /// until its capture exists.
@@ -145,6 +147,9 @@ pub enum InputKind {
         /// going silent.
         looping: bool,
     },
+    /// A live sound another computer or program serves on the network,
+    /// while it does (ADR-0323).
+    Network(NetworkSource),
     /// Reserved: an audio source provided by a plugin.
     Plugin {
         /// Plugin identifier.
@@ -172,11 +177,15 @@ impl InputKind {
     }
 
     /// Whether the engine makes this kind heard today: the device kinds,
-    /// media files (ADR-0173) and applications (ADR-0323). The other
-    /// kinds are silent on their own.
+    /// media files (ADR-0173), applications and the network (ADR-0323).
+    /// The other kinds are silent on their own.
     #[must_use]
     pub fn is_played(&self) -> bool {
-        self.is_device() || matches!(self, Self::MediaFile { .. } | Self::Application { .. })
+        self.is_device()
+            || matches!(
+                self,
+                Self::MediaFile { .. } | Self::Application { .. } | Self::Network(_)
+            )
     }
 }
 

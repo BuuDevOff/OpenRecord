@@ -55,7 +55,8 @@ use openrecord_domain::ids::DestinationId;
 use openrecord_media_core::ChannelLayout;
 
 use crate::ports::audio::{
-    application_device, AudioEndpointId, AudioFlow, DeviceRef, EndpointSelector, StreamMode,
+    application_device, network_device, AudioEndpointId, AudioFlow, DeviceRef, EndpointSelector,
+    StreamMode,
 };
 use crate::ports::audio_engine::{
     audio_file_endpoint, AudioFileSource, ChainPlan, ConnectionPlan, GraphPlan, MixPlan, NodeKey,
@@ -128,6 +129,10 @@ fn source_of(input: &openrecord_domain::audio_routing::Input) -> Option<SourcePl
         ),
         InputKind::Application { executable } => (
             EndpointSelector::Device(application_device(executable)),
+            StreamMode::Capture,
+        ),
+        InputKind::Network(source) => (
+            EndpointSelector::Device(network_device(source)),
             StreamMode::Capture,
         ),
         _ => return None,
@@ -676,6 +681,24 @@ mod tests {
             EndpointSelector::Device(application_device("Game.exe"))
         );
         assert_eq!(source.mode, StreamMode::Capture);
+    }
+
+    #[test]
+    fn a_network_input_is_a_source_that_does_not_say_its_address() {
+        use openrecord_domain::audio_routing::NetworkSource;
+
+        let mut document = default_document();
+        let source = NetworkSource::parse("http://192.0.2.7:8000/live.wav").unwrap();
+        let add = document.add_input_command("Console", InputKind::Network(source.clone()));
+        add.apply(&mut document).unwrap();
+        let plan = plan_of(&document);
+        let planned = &plan.sources[1];
+        assert_eq!(planned.mode, StreamMode::Capture);
+        let EndpointSelector::Device(device) = &planned.endpoint else {
+            panic!("a device of its own");
+        };
+        assert_eq!(network_device(&source), *device);
+        assert!(!device.id.as_str().contains("192.0"));
     }
 
     #[test]

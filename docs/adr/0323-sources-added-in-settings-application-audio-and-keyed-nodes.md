@@ -20,12 +20,16 @@
   `crates/storage/src/audio_routing/schema.rs`,
   `crates/ui/src/views/settings/audio_inputs.rs`,
   `crates/ui/src/views/settings/audio_channels.rs`,
-  `crates/ui/src/views/production/mixer/patchbay/menu.rs`; for section 5,
-  `crates/domain/src/audio_routing/device_outputs.rs`,
-  `crates/application/src/services/monitor_output.rs`,
-  `crates/ui/src/views/production/mixer/patchbay/playback.rs`.
-- **Supersedes / superseded by:** section 5 replaces the physical and
-  virtual outputs that ADR-0200 modelled as node kinds and refused.
+  `crates/ui/src/views/production/mixer/patchbay/menu.rs`; for sections 5
+  and 6, `crates/domain/src/audio_routing/device_outputs.rs` and
+  `network.rs`, `crates/application/src/services/monitor_output.rs`,
+  `crates/application/src/ports/audio/network.rs`,
+  `crates/audio/src/network/`,
+  `crates/ui/src/views/production/mixer/patchbay/playback.rs`,
+  `crates/ui/src/views/settings/audio_network.rs`.
+- **Supersedes / superseded by:** sections 5 and 6 replace the network
+  inputs and physical and virtual outputs that ADR-0200 modelled as node
+  kinds and refused.
 
 ## Context
 
@@ -129,11 +133,38 @@ by a source another output plays, and so on back to the first, the feeds
 that close the circle are muted. Solo acts on Monitor buses only, and an
 input monitored only does not reach a device output.
 
-The routing format moves to version 12, which adds the bus kind and
-`device_outputs`.
+### 6. A live sound served on the network
+
+`InputKind::Network` names an `http://` address, and the engine reads the
+WAV sound served there while it is served: what `ffmpeg -listen 1` and
+VLC serve with one command. Open Record connects; it listens on no port,
+which the threat model does not allow beyond the loopback address.
+
+`NetworkBackend` wraps the device backend, as the application's does: the
+address travels in the reference's name hint, the identifier is a hash.
+A thread per source connects and reads; while nothing is served the
+source is a device that is not there, tried again every second, and every
+10 s when the server sent something else than a live WAV. The WAV header
+is read by the reader of WAV files. The sound carries no time, so its
+frames are placed on a line through what arrived the soonest, 20 ms
+later, and the engine's drift correction follows that line. What a server
+sends much faster than it plays is a file, and is refused.
+
+An address with a user name or a password is refused: it would be saved
+in the routing file. The sound crosses the network in the clear, which
+the page says.
+
+The routing format moves to version 12 for both.
 
 ## Options considered
 
+- **Receiving VBAN packets**, which Voicemeeter sends. It names its own
+  format and is common among streamers, but it needs a UDP port open to
+  the local network and a firewall prompt. Left for the owner to ask for:
+  the rule of `docs/security/threat-model.md` (section 6) is that a new
+  socket listens on the loopback address only.
+- **Internet radio** (MP3 and AAC over HTTPS). Left out: it needs a
+  decoder fed from a stream and TLS in the audio crate.
 - **One node kind for a physical output and another for a virtual one.**
   Rejected: the system does not tell them apart, and neither would the
   code.
@@ -161,4 +192,8 @@ The routing format moves to version 12, which adds the bus kind and
 - The node menu's labels are English only, as before.
 - A device output adds the 20 ms its ring holds, as the monitor does, and
   a device's drift is taken up by a skip or a gap (ADR-0199).
-- **Not verified:** no device output was opened on a real device.
+- A network source is heard with the delay of its server and 20 ms more;
+  its delay can be raised to ride out a poor network.
+- **Not verified:** no device output was opened on a real device, and no
+  sound was received from another computer: the tests serve it on the
+  loopback address, one of them with `ffmpeg`. VLC was not tried.

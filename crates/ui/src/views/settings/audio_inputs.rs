@@ -1,7 +1,8 @@
 //! The sources of the Audio page (TASK.md 6.2, 6.4; ADR-0323, ADR-0155):
 //! every input of the routing with what it captures and how much later
 //! it is mixed, and the microphones, playback devices and applications
-//! the user can add.
+//! the user can add; and a source from the network
+//! ([`audio_network`](super::audio_network)).
 //!
 //! What can be added is listed when the user asks, on the background
 //! executor, through [`AudioInputOffers`], which opens nothing. An added
@@ -22,6 +23,7 @@ use openrecord_application::services::audio_routing::{
 use openrecord_domain::audio_routing::limits::MAX_SYNC_OFFSET_MS;
 use openrecord_domain::audio_routing::{DeviceRef, Input, InputId, InputKind, RoutingDocument};
 
+use super::audio_network::NetworkForm;
 use super::audio_settings::{control_row, edit_problem, AudioProblem};
 use super::page::{error_note, note};
 use super::status_pages::routing_service;
@@ -47,6 +49,8 @@ pub(super) struct InputsSection {
     busy: bool,
     /// Why the last edit was not applied.
     problem: Option<AudioProblem>,
+    /// The form of a source from the network, while it is open.
+    pub(super) network: Option<NetworkForm>,
 }
 
 impl InputsSection {
@@ -56,6 +60,7 @@ impl InputsSection {
         self.open = false;
         self.offers = None;
         self.problem = None;
+        self.network = None;
     }
 }
 
@@ -105,6 +110,11 @@ pub(super) fn kind_words(kind: &InputKind, language: Language) -> String {
             Key::AudioSourceApplication,
             language,
             &[("name", executable)],
+        ),
+        InputKind::Network(source) => fill(
+            Key::AudioSourceNetwork,
+            language,
+            &[("address", source.address())],
         ),
         InputKind::MediaFile { .. } | InputKind::SceneSource(_) => {
             text(Key::AudioSourceFile, language).to_owned()
@@ -264,7 +274,23 @@ impl SettingsView {
                 cx,
             ));
         }
-        panel = panel.child(actions);
+        let network = if self.audio_inputs.network.is_some() {
+            Key::AudioNetworkClose
+        } else {
+            Key::AudioNetworkAdd
+        };
+        actions = actions.child(self.input_button(
+            "audio-network-form",
+            0,
+            text(network, language).to_owned(),
+            None,
+            palette,
+            Self::toggle_network_form,
+            cx,
+        ));
+        panel = panel
+            .child(actions)
+            .children(self.network_rows(palette, cx));
         if self.audio_inputs.open {
             panel = panel.children(self.offers_rows(document, palette, cx));
         }
@@ -402,7 +428,7 @@ impl SettingsView {
     /// A button of the panel that calls `act`; `name` is what a screen
     /// reader says instead of its label.
     #[allow(clippy::too_many_arguments)]
-    fn input_button(
+    pub(super) fn input_button(
         &mut self,
         kind: &'static str,
         index: u64,

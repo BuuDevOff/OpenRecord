@@ -345,6 +345,37 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::AudioSourceApplication,
         "The application {name}, while it plays",
     ),
+    (
+        Key::AudioSourceNetwork,
+        "The live sound at {address}, while it is served",
+    ),
+    (Key::AudioSourceNetworkName, "Network"),
+    (Key::AudioNetworkAdd, "Add a sound from the network"),
+    (Key::AudioNetworkClose, "Close the network sound"),
+    (
+        Key::AudioNetworkCaption,
+        "Another computer, or a program on this one, can serve its live sound as WAV over HTTP, \
+         as VLC and ffmpeg do. Open Record connects to it while the source is in the mixer. The \
+         sound crosses the network in the clear. If it breaks up, mix the source later.",
+    ),
+    (Key::AudioNetworkAddress, "Address of the sound"),
+    (
+        Key::AudioNetworkAddressHelp,
+        "Such as http://192.168.1.20:8000/live.wav.",
+    ),
+    (
+        Key::AudioNetworkAddressWrong,
+        "Enter the address of the sound, such as http://192.168.1.20:8000/live.wav.",
+    ),
+    (
+        Key::AudioNetworkProtocol,
+        "Only http:// addresses can be listened to.",
+    ),
+    (
+        Key::AudioNetworkPassword,
+        "Leave the user name and the password out: the address is saved as it is.",
+    ),
+    (Key::AudioNetworkAddThis, "Add this sound"),
     (Key::AudioSourceFile, "An audio file"),
     (
         Key::AudioSourceSilent,

@@ -1694,6 +1694,28 @@ keys! {
     AudioSourcePlayedBy = "settings.audio.source.played_by",
     /// What an input captures: the application `{name}`.
     AudioSourceApplication = "settings.audio.source.application",
+    /// What an input captures: the sound served at `{address}`.
+    AudioSourceNetwork = "settings.audio.source.network",
+    /// The name of a new input on a sound of the network.
+    AudioSourceNetworkName = "settings.audio.source.network_name",
+    /// The button that opens the form of a source from the network.
+    AudioNetworkAdd = "settings.audio.network.add",
+    /// The button that closes it.
+    AudioNetworkClose = "settings.audio.network.close",
+    /// Over its field.
+    AudioNetworkCaption = "settings.audio.network.caption",
+    /// The field of the address.
+    AudioNetworkAddress = "settings.audio.network.address",
+    /// Under it.
+    AudioNetworkAddressHelp = "settings.audio.network.address_help",
+    /// It is not an address.
+    AudioNetworkAddressWrong = "settings.audio.network.address_wrong",
+    /// It is of another protocol.
+    AudioNetworkProtocol = "settings.audio.network.protocol",
+    /// It holds a password.
+    AudioNetworkPassword = "settings.audio.network.password",
+    /// The button that adds what the field says.
+    AudioNetworkAddThis = "settings.audio.network.add_this",
     /// What an input captures: an audio file.
     AudioSourceFile = "settings.audio.source.file",
     /// What an input captures: a kind that is not heard yet.

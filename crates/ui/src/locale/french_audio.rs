@@ -398,6 +398,38 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::AudioSourceApplication,
         "L’application {name}, tant qu’elle joue",
     ),
+    (
+        Key::AudioSourceNetwork,
+        "Le son en direct de {address}, tant qu’il est servi",
+    ),
+    (Key::AudioSourceNetworkName, "Réseau"),
+    (Key::AudioNetworkAdd, "Ajouter un son du réseau"),
+    (Key::AudioNetworkClose, "Fermer le son du réseau"),
+    (
+        Key::AudioNetworkCaption,
+        "Un autre ordinateur, ou un programme de celui-ci, peut servir son son en direct en WAV \
+         sur HTTP, comme VLC et ffmpeg. Open Record s’y connecte tant que la source est dans la \
+         console. Le son traverse le réseau en clair. S’il se coupe, mixez la source plus tard.",
+    ),
+    (Key::AudioNetworkAddress, "Adresse du son"),
+    (
+        Key::AudioNetworkAddressHelp,
+        "Par exemple http://192.168.1.20:8000/live.wav.",
+    ),
+    (
+        Key::AudioNetworkAddressWrong,
+        "Saisissez l’adresse du son, par exemple http://192.168.1.20:8000/live.wav.",
+    ),
+    (
+        Key::AudioNetworkProtocol,
+        "Seules les adresses http:// peuvent être écoutées.",
+    ),
+    (
+        Key::AudioNetworkPassword,
+        "Retirez le nom d’utilisateur et le mot de passe\u{a0}: l’adresse est enregistrée telle \
+         quelle.",
+    ),
+    (Key::AudioNetworkAddThis, "Ajouter ce son"),
     (Key::AudioSourceFile, "Un fichier audio"),
     (
         Key::AudioSourceSilent,

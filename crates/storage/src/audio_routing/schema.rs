@@ -91,7 +91,8 @@
 //!   Earlier files have none and read as they are.
 //! - **11** adds `"opus"` to the codecs of a recorded track (ADR-0310).
 //!   Earlier files hold none and read as they are.
-//! - **12** adds the bus kind `"output"`; and
+//! - **12** adds the input kind `"network"`, with its `address`
+//!   (`"http://..."`); the bus kind `"output"`; and
 //!   `device_outputs` to the routes, the device each such bus plays on:
 //!   `{ "bus": 12, "device": { "endpoint_id": "...", ... } }`
 //!   (ADR-0323). Earlier files have none and read as they are; writing
@@ -116,9 +117,9 @@ use openrecord_domain::audio_routing::{
     validate, AudioCodecChoice, AudioRoutingState, Bus, BusId, BusKind, ChannelLayout, ChannelMap,
     ChannelRoute, Connection, ConnectionId, CustomMixEntry, DestinationMix, DeviceOutput,
     DeviceRef, EditorLayout, EffectPreset, GroupId, Input, InputId, InputKind, Language, MixRef,
-    MonitorMode, Monitoring, NodeGroup, NodeRef, Point, PresetId, Processor, ProcessorId,
-    ProcessorKind, RecordingTrack, Rgb, Routes, RoutingCondition, RoutingDocument, RoutingPreset,
-    Strip, TapPoint, Track, TrackEncoding, Viewport,
+    MonitorMode, Monitoring, NetworkSource, NodeGroup, NodeRef, Point, PresetId, Processor,
+    ProcessorId, ProcessorKind, RecordingTrack, Rgb, Routes, RoutingCondition, RoutingDocument,
+    RoutingPreset, Strip, TapPoint, Track, TrackEncoding, Viewport,
 };
 use openrecord_domain::ids::{AudioTrackId, DestinationId, SourceId};
 use serde::{Deserialize, Serialize};
@@ -290,6 +291,10 @@ enum InputKindV1 {
     Plugin {
         plugin: String,
         source: String,
+    },
+    /// Since version 12.
+    Network {
+        address: String,
     },
 }
 
@@ -949,6 +954,9 @@ fn input_kind_to(kind: &InputKind) -> Result<InputKindV1, EncodeError> {
             plugin: plugin.clone(),
             source: source.clone(),
         },
+        InputKind::Network(source) => InputKindV1::Network {
+            address: source.address().to_owned(),
+        },
         _ => {
             return Err(unrepresentable(
                 "an input kind added after format version 1",
@@ -1254,6 +1262,9 @@ fn input_kind_from(kind: InputKindV1) -> Option<InputKind> {
         InputKindV1::SceneSource { source } => InputKind::SceneSource(SourceId::from_raw(source)),
         InputKindV1::MediaFile { path, looping } => InputKind::MediaFile { path, looping },
         InputKindV1::Plugin { plugin, source } => InputKind::Plugin { plugin, source },
+        InputKindV1::Network { address } => {
+            InputKind::Network(NetworkSource::parse(&address).ok()?)
+        }
     })
 }
 
@@ -1890,7 +1901,7 @@ mod tests {
         // A version 8 file holds AAC-LC only and reads as it is; so does a
         // version 9 one, which has no sidechain or conditional node, and a
         // version 10 one, which has no Opus track, and a version 11 one,
-        // which has no device output.
+        // which has no network input or device output.
         for version in [8, 9, 10, 11] {
             let older = edit(&state(), |v| v["version"] = version.into());
             assert_eq!(decode(&older).unwrap(), state());
@@ -1898,13 +1909,16 @@ mod tests {
     }
 
     #[test]
-    fn a_device_output_is_kept() {
+    fn a_network_input_and_a_device_output_are_kept() {
         let mut state = state();
         let document = &mut state.document;
-        document
-            .add_bus_command("Cable", BusKind::Output, ChannelLayout::Stereo)
-            .apply(document)
-            .unwrap();
+        let source = NetworkSource::parse("http://[fd00::7]:8000/live.wav").unwrap();
+        for add in [
+            document.add_input_command("Console", InputKind::Network(source)),
+            document.add_bus_command("Cable", BusKind::Output, ChannelLayout::Stereo),
+        ] {
+            add.apply(document).unwrap();
+        }
         document.routes.device_outputs = vec![DeviceOutput {
             bus: document.buses.last().unwrap().id,
             device: DeviceRef {
@@ -1916,6 +1930,12 @@ mod tests {
         let bytes = encode(&state).unwrap();
         assert_eq!(decode(&bytes).unwrap(), state);
 
+        // An address that is none is no routing of this build.
+        let broken = edit(&state, |v| {
+            let inputs = v["document"]["inputs"].as_array_mut().unwrap();
+            inputs.last_mut().unwrap()["kind"]["address"] = "https://desk".into();
+        });
+        assert!(matches!(decode(&broken), Err(DecodeError::Corrupt)));
         // No earlier build wrote what a bus plays on.
         let older = edit(&state, |v| v["version"] = 11.into());
         let read = decode(&older).unwrap();
