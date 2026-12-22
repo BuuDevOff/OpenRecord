@@ -72,16 +72,16 @@ const PREFERENCES: &[Fixture] = fixtures!("preferences":
 
 const AUDIO_ROUTING: &[Fixture] = fixtures!("audio-routing":
     "v1.json", "v2.json", "v3.json", "v3-effect-presets.json", "v4.json", "v5.json", "v6.json", "v7.json", "v8.json",
-    "v9.json",
+    "v9.json", "v10.json",
 );
 
 const ROUTING_PRESETS: &[Fixture] = fixtures!("audio-routing-preset":
     "v1.json", "v2.json", "v3.json", "v4.json", "v5.json", "v6.json", "v7.json", "v8.json",
-    "v9.json",
+    "v9.json", "v10.json",
 );
 
 const EFFECT_PRESETS: &[Fixture] = fixtures!("effect-preset":
-    "v3.json", "v4.json", "v5.json", "v6.json", "v7.json", "v8.json", "v9.json",
+    "v3.json", "v4.json", "v5.json", "v6.json", "v7.json", "v8.json", "v9.json", "v10.json",
 );
 
 const SCENES: &[Fixture] = fixtures!("scenes":
@@ -321,19 +321,21 @@ fn every_preferences_version_loads_and_keeps_its_values() {
     }
 }
 
+/// The store of the preferences fixture `name`.
+fn open(name: &str) -> JsonPreferencesStore {
+    let fixture = PREFERENCES
+        .iter()
+        .find(|fixture| fixture.name == name)
+        .unwrap();
+    let dir = TempDir::new("prefs-fields");
+    let path = dir.path().join(PREFERENCES_FILE);
+    fs::write(&path, bytes_here(fixture)).unwrap();
+    // The store holds what it read; the folder may go.
+    JsonPreferencesStore::open(&path).unwrap().store
+}
+
 #[test]
-fn the_preferences_fields_of_each_version_read_into_the_model() {
-    let open = |name: &str| {
-        let fixture = PREFERENCES
-            .iter()
-            .find(|fixture| fixture.name == name)
-            .unwrap();
-        let dir = TempDir::new("prefs-fields");
-        let path = dir.path().join(PREFERENCES_FILE);
-        fs::write(&path, bytes_here(fixture)).unwrap();
-        // The store holds what it read; the folder may go.
-        JsonPreferencesStore::open(&path).unwrap().store
-    };
+fn the_preferences_fields_of_versions_1_to_19_read_into_the_model() {
     // Version 1 had no `opaque_canvases`: on, its default.
     let v1 = open("preferences/v1.json");
     assert!(v1.appearance().unwrap().unwrap().opaque_canvases);
@@ -399,6 +401,10 @@ fn the_preferences_fields_of_each_version_read_into_the_model() {
         .delay_folder()
         .unwrap()
         .is_some());
+}
+
+#[test]
+fn the_preferences_fields_since_version_20_read_into_the_model() {
     assert_eq!(
         open("preferences/v20.json")
             .interface_language()
@@ -433,7 +439,7 @@ fn the_preferences_fields_of_each_version_read_into_the_model() {
     let v25 = open("preferences/v25.json");
     assert!(v25.delay_policy().unwrap().is_some());
     let plan = v25.delay_plan().unwrap().expect("a plan");
-    assert!(!plan.destinations.is_empty());
+    assert_ne!(plan.destinations.len(), 0);
     assert!(plan
         .destinations
         .iter()

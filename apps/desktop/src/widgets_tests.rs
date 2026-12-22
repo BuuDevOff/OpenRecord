@@ -233,10 +233,15 @@ fn holders(services: &UiServices) -> (usize, usize) {
 fn every_canvas_of_the_app_holds_the_chat_and_the_alerts_of_the_views() {
     let services = UiServices::in_memory();
     let bare = holders(&services);
-    // The stage and the studio's Program view.
+    // The stage, the studio's Program view and what the projectors'
+    // pictures are made from (ADR-0334).
     let services = crate::with_program_preview(services);
     let alone = holders(&services);
-    assert_eq!(alone, (bare.0 + 2, bare.1 + 2), "both previews");
+    assert_eq!(
+        alone,
+        (bare.0 + 3, bare.1 + 3),
+        "both previews and the projectors"
+    );
     assert_eq!(services.preview.status(), PreviewStatus::Stopped);
     assert_eq!(services.studio.program.status(), PreviewStatus::Stopped);
 
