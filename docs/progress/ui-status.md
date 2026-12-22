@@ -338,7 +338,7 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
   `settings::updates_tests::check_now_asks_once_and_the_switch_saves_the_check_at_startup`
   (re-run). Left as TASK.md says: no update has been offered or installed
   for real (the check never runs in a debug build or at version 0.0.0).
-  Its "format 6" is now format 16 (see 3.4b).
+  Its "format 6" is now format 17 (see 3.4b).
 - **11.8 parent, 11.8b, 11.8c, 11.8e.** Two of the parent's "left:"
   clauses are closed in code:
   - Preview quality is saved: it moved into the display settings of
