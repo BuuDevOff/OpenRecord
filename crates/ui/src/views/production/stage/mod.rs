@@ -840,7 +840,9 @@ impl Render for PreviewStage {
         let exposed = self.exposed.clone();
         let image = self.shown.as_ref().map(|shown| Arc::clone(&shown.image));
         let colors = palette;
-        let quality = PreviewQuality::current(cx);
+        // The user's choice, or the adaptive policy's cap when coarser
+        // (ADR-0220).
+        let quality = PreviewQuality::drawn(cx);
         let mut header = panel_header("Preview", &palette);
         if let Some(note) = note {
             header = header.child(

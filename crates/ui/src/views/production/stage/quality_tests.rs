@@ -144,3 +144,47 @@ fn a_lower_quality_asks_the_running_preview_for_fewer_pixels_and_full_restores_t
     }
     assert_eq!(preview.sizes().len(), 4, "{:?}", preview.sizes());
 }
+
+#[test]
+fn the_adaptive_cap_lowers_what_the_running_preview_draws_and_never_the_choice() {
+    let preview = Arc::new(SizedPreview::default());
+    let tracker = Arc::new(ManualExposureTracker::new(Exposure::Visible));
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices {
+        preview: Arc::clone(&preview) as Arc<dyn ProgramPreview>,
+        exposure: Arc::clone(&tracker) as Arc<dyn ExposureTracker>,
+        ..UiServices::in_memory()
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    app.set_global(TestNativeWindow(NativeWindow::from_raw(0x2b)));
+    let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| ProductionView::new(cx));
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    assert!(
+        frames_until(&mut cx, || preview.last().is_some()),
+        "the stage started the preview"
+    );
+    let full = preview.last().expect("a start");
+
+    cx.update(|_, cx| PreviewQuality::cap(PreviewQuality::Low, cx));
+    let low = share_of(full, PreviewQuality::Low.factor());
+    assert!(
+        frames_until(&mut cx, || preview.last() == Some(low)),
+        "capped: {:?}",
+        preview.sizes()
+    );
+    assert_eq!(
+        cx.update(|_, cx| PreviewQuality::current(cx)),
+        PreviewQuality::Full,
+        "the user's choice stays"
+    );
+
+    cx.update(|_, cx| PreviewQuality::cap(PreviewQuality::Full, cx));
+    assert!(
+        frames_until(&mut cx, || preview.last() == Some(full)),
+        "the cap lifted: {:?}",
+        preview.sizes()
+    );
+}
