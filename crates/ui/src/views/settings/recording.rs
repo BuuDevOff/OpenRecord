@@ -3,7 +3,8 @@
 //! rule named it, and offers Choose…, Use default and Open folder. The
 //! File names section below it is `recording_names`, and the Output
 //! section (the recording format, the replay buffer and the automatic
-//! conversion, ADR-0149) is `recording/output.rs`.
+//! conversion, ADR-0149) is `recording/output.rs`, and the File splitting
+//! section (ADR-0176) `recording/split.rs`.
 //!
 //! The folder comes from the recordings folder port as plain values.
 //! Every port call and every look at the disk runs on the background
@@ -39,6 +40,9 @@ use crate::tokens::{font_size, px, radius, spacing};
 mod output;
 #[cfg(test)]
 mod output_tests;
+mod split;
+#[cfg(test)]
+mod split_tests;
 
 /// What the page says about the recordings in this build. Keep it true.
 const IN_THIS_BUILD: [Key; 4] = [
@@ -140,6 +144,8 @@ pub(super) struct RecordingPage {
     issued: u64,
     /// The Output section.
     output: output::OutputSection,
+    /// The File splitting section.
+    split: split::SplitSection,
 }
 
 impl RecordingPage {
@@ -376,6 +382,7 @@ impl SettingsView {
             .child(self.names_section(palette, cx))
             .child(self.space_section(palette, cx))
             .child(self.output_section(palette, cx))
+            .child(self.split_section(palette, cx))
             .child(fact_list(
                 text(Key::PageInThisBuild, language),
                 &IN_THIS_BUILD.map(|key| text(key, language)),

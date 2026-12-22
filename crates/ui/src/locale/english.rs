@@ -258,4 +258,34 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (Key::RemuxOff, "Off"),
     (Key::RemuxClassicMp4, "Classic MP4"),
+    (Key::SplitSection, "File splitting"),
+    (
+        Key::SplitHelp,
+        "Once a file reaches a limit, the recording goes on in a new file from the next \
+         keyframe, named after the first with a part number. Leave both fields empty to \
+         record one file.",
+    ),
+    (Key::SplitMinutesLabel, "New file after, in minutes"),
+    (
+        Key::SplitMinutesHelp,
+        "Empty for no time limit, or 1 to 1440 minutes, pauses not counted.",
+    ),
+    (Key::SplitSizeLabel, "New file after, in MB"),
+    (
+        Key::SplitSizeHelp,
+        "Empty for no size limit, or 100 to 1048576 MB. A file runs a little over it.",
+    ),
+    (Key::SplitReading, "Reading the file splitting…"),
+    (
+        Key::SplitNotANumber,
+        "Type a whole number, or leave it empty.",
+    ),
+    (Key::SplitMinutesOutOfRange, "Use 1 to 1440 minutes."),
+    (Key::SplitSizeOutOfRange, "Use 100 to 1048576 MB."),
+    (Key::SplitTurnOff, "Turn off"),
+    (Key::SplitSaved, "Saved. The next recording uses it."),
+    (
+        Key::SplitNotSaved,
+        "Could not save the file splitting: {reason}.",
+    ),
 ];

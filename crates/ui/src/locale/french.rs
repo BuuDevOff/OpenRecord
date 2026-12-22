@@ -309,4 +309,38 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (Key::RemuxOff, "Non"),
     (Key::RemuxClassicMp4, "MP4 classique"),
+    (Key::SplitSection, "Découpage en fichiers"),
+    (
+        Key::SplitHelp,
+        "Quand un fichier atteint une limite, l’enregistrement continue dans un nouveau \
+         fichier dès l’image clé suivante, nommé d’après le premier avec un numéro de \
+         partie. Laissez les deux champs vides pour enregistrer un seul fichier.",
+    ),
+    (Key::SplitMinutesLabel, "Nouveau fichier après, en minutes"),
+    (
+        Key::SplitMinutesHelp,
+        "Vide pour aucune limite de durée, ou de 1 à 1440 minutes, pauses non comptées.",
+    ),
+    (Key::SplitSizeLabel, "Nouveau fichier après, en Mo"),
+    (
+        Key::SplitSizeHelp,
+        "Vide pour aucune limite de taille, ou de 100 à 1048576 Mo. Un fichier la \
+         dépasse un peu.",
+    ),
+    (Key::SplitReading, "Lecture du découpage en fichiers…"),
+    (
+        Key::SplitNotANumber,
+        "Saisissez un nombre entier, ou laissez le champ vide.",
+    ),
+    (Key::SplitMinutesOutOfRange, "Utilisez de 1 à 1440 minutes."),
+    (Key::SplitSizeOutOfRange, "Utilisez de 100 à 1048576 Mo."),
+    (Key::SplitTurnOff, "Désactiver"),
+    (
+        Key::SplitSaved,
+        "Enregistré. Le prochain enregistrement l’utilise.",
+    ),
+    (
+        Key::SplitNotSaved,
+        "Impossible d’enregistrer le découpage en fichiers\u{a0}: {reason}.",
+    ),
 ];

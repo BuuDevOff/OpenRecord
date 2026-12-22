@@ -242,6 +242,33 @@ keys! {
     RemuxOff = "settings.recording.output.remux_off",
     /// The automatic conversion to classic MP4.
     RemuxClassicMp4 = "settings.recording.output.remux_classic_mp4",
+    // Settings > Recording: the File splitting section (ADR-0176).
+    /// The section's title.
+    SplitSection = "settings.recording.split.section",
+    /// What splitting does, under the title.
+    SplitHelp = "settings.recording.split.help",
+    /// The minutes field.
+    SplitMinutesLabel = "settings.recording.split.minutes_label",
+    /// Under the minutes field.
+    SplitMinutesHelp = "settings.recording.split.minutes_help",
+    /// The size field.
+    SplitSizeLabel = "settings.recording.split.size_label",
+    /// Under the size field.
+    SplitSizeHelp = "settings.recording.split.size_help",
+    /// Before the first read.
+    SplitReading = "settings.recording.split.reading",
+    /// A field that holds no whole number.
+    SplitNotANumber = "settings.recording.split.not_a_number",
+    /// Minutes outside their bounds.
+    SplitMinutesOutOfRange = "settings.recording.split.minutes_out_of_range",
+    /// A size outside its bounds.
+    SplitSizeOutOfRange = "settings.recording.split.size_out_of_range",
+    /// The button that stops splitting.
+    SplitTurnOff = "settings.recording.split.turn_off",
+    /// After a save.
+    SplitSaved = "settings.recording.split.saved",
+    /// A save that failed; `{reason}` is the port's.
+    SplitNotSaved = "settings.recording.split.not_saved",
     // Settings: the rail and the categories.
     SettingsRail = "settings.rail",
     CategoryGeneral = "settings.category.general",
