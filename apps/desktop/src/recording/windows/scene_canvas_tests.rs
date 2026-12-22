@@ -136,6 +136,7 @@ fn the_program_canvas_draws_text_and_a_slideshow_folder() {
 
     let canvas = scene_canvas(
         scenes_with_text_and_slideshow(&scratch.0),
+        None,
         ports(),
         CONFIG,
         Arc::clone(&clock),

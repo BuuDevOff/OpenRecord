@@ -118,7 +118,7 @@ fn the_program_canvas_composes_filtered_layers_on_the_device() {
         frame_rate: FrameRate::FPS_30,
     };
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
-    let canvas = device_canvas(&warp(), &source, None, shape, &clock);
+    let canvas = device_canvas(&warp(), &source, None, None, shape, &clock);
     let config = VideoCaptureConfig {
         frame_rate: FrameRate::FPS_30,
         frame_queue_capacity: 16,

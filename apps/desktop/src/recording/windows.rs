@@ -24,7 +24,9 @@ use openrecord_application::ports::encoding::{EncodingPort, RateControlMode, Vid
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::StillImageLoader;
 use openrecord_application::ports::recorder::LaunchError;
-use openrecord_application::services::program_canvas::{CanvasConfig, CanvasPorts, ProgramCanvas};
+use openrecord_application::services::program_canvas::{
+    CanvasConfig, CanvasPorts, FollowedProgram, ProgramCanvas,
+};
 use openrecord_application::services::program_output::{
     ProgramAudio, ProgramLauncher, ProgramPipeline, ProgramPlan, ProgramRate,
 };
@@ -47,6 +49,8 @@ pub mod camera;
 mod filterer;
 #[cfg(test)]
 mod filterer_tests;
+#[cfg(test)]
+mod program_follow_tests;
 #[cfg(test)]
 mod scene_canvas_tests;
 #[cfg(test)]
@@ -245,13 +249,21 @@ fn assemble_scene(
     device: &Arc<D3d11Device>,
     clock: &Arc<dyn MediaClock>,
     scene: &SceneSource,
+    program: Option<&FollowedProgram>,
     shape: SceneShape,
 ) -> (Assembly, Arc<ProgramCanvas>) {
     let capture = Arc::new(WindowsCapturePort::with_gpu(
         Arc::clone(clock),
         Arc::clone(device),
     ));
-    let canvas = Arc::new(device_canvas(device, scene, Some(capture), shape, clock));
+    let canvas = Arc::new(device_canvas(
+        device,
+        scene,
+        program,
+        Some(capture),
+        shape,
+        clock,
+    ));
     let converter = canvas.pass_through(FrameStorage::Gpu {
         backend: openrecord_gpu::d3d11::BACKEND,
     });
@@ -266,10 +278,12 @@ fn assemble_scene(
 
 /// The program canvas of `scene` composed on `device` at `shape`, its
 /// sources captured by `capture`, its layers filtered on the same device
-/// (ADR-0127).
+/// (ADR-0127); the Program of `program` rather than the active scene
+/// when given.
 fn device_canvas(
     device: &Arc<D3d11Device>,
     scene: &SceneSource,
+    program: Option<&FollowedProgram>,
     capture: Option<Arc<dyn VideoCapturePort>>,
     shape: SceneShape,
     clock: &Arc<dyn MediaClock>,
@@ -277,6 +291,7 @@ fn device_canvas(
     let composer_device = Arc::clone(device);
     scene_canvas(
         Arc::clone(&scene.scenes),
+        program,
         CanvasPorts {
             capture,
             capture_unavailable: CAPTURE_UNSUPPORTED.to_owned(),
@@ -406,16 +421,23 @@ fn fps_text(rate: FrameRate) -> String {
 
 /// The program canvas composing the active scene of `scenes` with
 /// `ports`, as the preview draws it: text sources with the system fonts
-/// (ADR-0139) and slideshow folders listed from the disk (ADR-0165).
+/// (ADR-0139) and slideshow folders listed from the disk (ADR-0165). With
+/// `program`, the Program of that studio canvas instead, its stinger
+/// played over its stinger transitions (ADR-0141).
 fn scene_canvas(
     scenes: Arc<SceneService>,
+    program: Option<&FollowedProgram>,
     ports: CanvasPorts,
     config: CanvasConfig,
     clock: Arc<dyn MediaClock>,
 ) -> ProgramCanvas {
-    ProgramCanvas::new(scenes, ports, config, clock)
+    let canvas = ProgramCanvas::new(scenes, ports, config, clock)
         .with_text(Arc::new(SystemFontText::new()))
-        .with_image_folders(Arc::new(ImageFolderLister::new()))
+        .with_image_folders(Arc::new(ImageFolderLister::new()));
+    match program {
+        Some(program) => canvas.with_program(program.clone()),
+        None => canvas,
+    }
 }
 
 /// The Windows [`ProgramLauncher`] Go Live streams from: the primary
@@ -435,6 +457,9 @@ pub struct WindowsProgram {
     /// Where the canvas set is kept (ADR-0130), read at each start; the
     /// video path's own canvas without it.
     canvases: Option<Arc<dyn PreferencesStore>>,
+    /// The studio canvas whose Program is composed instead of the active
+    /// scene (TASK.md 5.7b).
+    program: Option<FollowedProgram>,
 }
 
 impl std::fmt::Debug for WindowsProgram {
@@ -465,7 +490,21 @@ impl WindowsProgram {
             scene: None,
             canvas: Mutex::new(None),
             canvases: None,
+            program: None,
         }
+    }
+
+    /// Compose the Program of `program` instead of the active scene, with
+    /// its stinger played over its stinger transitions (ADR-0141): what
+    /// studio mode puts on air is what Record and Go Live get. The scene is
+    /// composed once that Program holds an item, as the active scene is
+    /// without it.
+    // Used once the composition root shares the studio with the program.
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[must_use]
+    pub fn with_program(mut self, program: FollowedProgram) -> Self {
+        self.program = Some(program);
+        self
     }
 
     /// Compose the active scene at the first enabled canvas of the set
@@ -500,7 +539,10 @@ impl WindowsProgram {
     fn scene_in_use(&self, prepared: &Prepared) -> Option<&SceneSource> {
         prepared.device.as_ref()?;
         let scene = self.scene.as_ref()?;
-        let active = scene.scenes.active()?;
+        let active = match &self.program {
+            Some(program) => program.scene()?,
+            None => scene.scenes.active()?,
+        };
         let collection = scene.scenes.snapshot();
         let holds_items = collection
             .scene(active)
@@ -568,7 +610,8 @@ impl WindowsProgram {
         let (parts, shape) = match (&prepared.device, in_use) {
             (Some(device), Some(scene)) => {
                 let shape = self.scene_shape(prepared.path);
-                let (parts, canvas) = assemble_scene(device, &self.clock, scene, shape);
+                let (parts, canvas) =
+                    assemble_scene(device, &self.clock, scene, self.program.as_ref(), shape);
                 *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = Some(canvas);
                 (parts, shape)
             }
