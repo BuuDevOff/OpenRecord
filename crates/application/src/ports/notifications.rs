@@ -20,11 +20,13 @@ pub enum NoticeTopic {
     Storage,
     /// Recordings left by a crash.
     Recovery,
+    /// A replay saved (ADR-0247).
+    Replay,
 }
 
 impl NoticeTopic {
     /// Stable tag handed to the system: "recording", "stream",
-    /// "storage", "recovery".
+    /// "storage", "recovery", "replay".
     #[must_use]
     pub const fn tag(self) -> &'static str {
         match self {
@@ -32,6 +34,7 @@ impl NoticeTopic {
             Self::Stream => "stream",
             Self::Storage => "storage",
             Self::Recovery => "recovery",
+            Self::Replay => "replay",
         }
     }
 }
@@ -75,8 +78,12 @@ mod tests {
             NoticeTopic::Stream,
             NoticeTopic::Storage,
             NoticeTopic::Recovery,
+            NoticeTopic::Replay,
         ]
         .map(NoticeTopic::tag);
-        assert_eq!(tags, ["recording", "stream", "storage", "recovery"]);
+        assert_eq!(
+            tags,
+            ["recording", "stream", "storage", "recovery", "replay"]
+        );
     }
 }
