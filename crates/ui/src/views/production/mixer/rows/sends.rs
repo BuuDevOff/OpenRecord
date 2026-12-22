@@ -31,6 +31,7 @@ use super::super::draw::{keep_focus, reachable, small_button, NoPreview};
 use super::super::fader;
 use super::super::panel::MixerPanel;
 use super::{EditQueue, StripRow};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius};
 
@@ -84,26 +85,33 @@ pub(in crate::views::production::mixer) struct SendTexts {
     pub(in crate::views::production::mixer) tap_name: SharedString,
     /// What a screen reader says of the mute button.
     pub(in crate::views::production::mixer) mute_name: SharedString,
+    /// The language they were said in.
+    language: Language,
 }
 
 impl SendTexts {
-    fn new(from: &str, aux: &str, settings: SendSettings) -> Self {
+    fn new(from: &str, aux: &str, settings: SendSettings, language: Language) -> Self {
+        let named = |key: Key| SharedString::from(fill(key, language, &[("from", from), ("aux", aux)]));
         Self {
             aux: SharedString::from(aux.to_owned()),
             level: fader::label(settings.level),
-            level_name: format!("Level of the send from {from} to {aux}").into(),
-            tap: tap_label(settings.tap),
-            tap_name: format!("Send {from} to {aux} before its fader").into(),
-            mute_name: format!("Mute the send from {from} to {aux}").into(),
+            level_name: named(Key::SendLevelName),
+            tap: tap_label(settings.tap, language),
+            tap_name: named(Key::SendTapName),
+            mute_name: named(Key::SendMuteName),
+            language,
         }
     }
 }
 
-fn tap_label(tap: TapPoint) -> SharedString {
-    SharedString::new_static(match tap {
-        TapPoint::PreFader => "Pre",
-        TapPoint::PostFader => "Post",
-    })
+fn tap_label(tap: TapPoint, language: Language) -> SharedString {
+    SharedString::new_static(text(
+        match tap {
+            TapPoint::PreFader => Key::SendPre,
+            TapPoint::PostFader => Key::SendPost,
+        },
+        language,
+    ))
 }
 
 /// One send of a strip.
@@ -135,7 +143,7 @@ impl SendRow {
             self.texts.level = fader::label(settings.level);
         }
         if self.settings.tap != settings.tap {
-            self.texts.tap = tap_label(settings.tap);
+            self.texts.tap = tap_label(settings.tap, self.texts.language);
         }
         self.settings = settings;
     }
@@ -156,6 +164,7 @@ pub(in crate::views::production::mixer) fn rebuild(
     previous: Vec<SendRow>,
     cx: &mut App,
 ) -> Vec<SendRow> {
+    let language = locale::language(cx);
     let mut previous = previous;
     document
         .sends_of(node)
@@ -173,7 +182,7 @@ pub(in crate::views::production::mixer) fn rebuild(
                     } else {
                         send.settings
                     };
-                    row.texts = SendTexts::new(name, &bus.name, shown);
+                    row.texts = SendTexts::new(name, &bus.name, shown, language);
                     row.settings = shown;
                     row.aux = send.aux;
                     row.color = swatch(bus.color);
@@ -184,7 +193,7 @@ pub(in crate::views::production::mixer) fn rebuild(
                     aux: send.aux,
                     color: swatch(bus.color),
                     settings: send.settings,
-                    texts: SendTexts::new(name, &bus.name, send.settings),
+                    texts: SendTexts::new(name, &bus.name, send.settings, language),
                     focus: SendFocus::new(cx),
                     edits: EditQueue::default(),
                     gesture: None,
@@ -209,11 +218,15 @@ fn apply(
     to: NodeRef,
     settings: SendSettings,
     gesture: Option<EditGesture>,
+    language: Language,
 ) -> Result<(), String> {
     let current = routing
         .draft()
         .send(connection)
-        .ok_or_else(|| format!("{connection} is no longer a send"))?
+        .ok_or_else(|| {
+            let connection = connection.to_string();
+            fill(Key::SendGone, language, &[("connection", &connection)])
+        })?
         .settings;
     if current.muted == settings.muted && current.tap == settings.tap {
         return routing
@@ -305,10 +318,13 @@ impl MixerPanel {
             return;
         };
         row.edits.in_flight = true;
+        let language = locale::language(cx);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { apply(&routing, connection, from, to, settings, gesture) })
+                .spawn(async move {
+                    apply(&routing, connection, from, to, settings, gesture, language)
+                })
                 .await;
             this.update(cx, |panel, cx| panel.send_edit_done(connection, result, cx))
                 .ok();
@@ -323,7 +339,8 @@ impl MixerPanel {
         cx: &mut Context<'_, Self>,
     ) {
         if let Err(error) = result {
-            self.error = Some(format!("The send change was not applied: {error}").into());
+            let said = fill(Key::SendNotApplied, locale::language(cx), &[("error", &error)]);
+            self.error = Some(said.into());
             if let Some(row) = self.send_row(connection) {
                 row.edits = EditQueue::default();
             }
@@ -715,7 +732,7 @@ mod tests {
             muted: false,
             tap: TapPoint::PreFader,
         };
-        let texts = SendTexts::new("Mic", "Reverb", pre);
+        let texts = SendTexts::new("Mic", "Reverb", pre, Language::English);
         assert_eq!(texts.aux.as_ref(), "Reverb");
         assert_eq!(texts.level.as_ref(), "-6.0 dB");
         assert_eq!(texts.tap.as_ref(), "Pre");
@@ -731,7 +748,15 @@ mod tests {
                 tap: TapPoint::PostFader,
                 ..pre
             },
+            Language::English,
         );
         assert_eq!(post.tap.as_ref(), "Post");
+        let french = SendTexts::new("Mic", "Reverb", pre, Language::French);
+        assert_eq!(french.tap.as_ref(), "Pré");
+        assert_eq!(
+            french.level_name.as_ref(),
+            "Niveau de l’envoi de Mic vers Reverb"
+        );
+        assert_eq!(french.mute_name.as_ref(), "Couper l’envoi de Mic vers Reverb");
     }
 }

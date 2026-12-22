@@ -17,6 +17,7 @@ use openrecord_domain::audio_routing::node_editor::{
 use openrecord_domain::audio_routing::{NodeRef, Point, Rgb, TapPoint, Viewport};
 
 use super::PaintStats;
+use crate::locale::{self, text, Key, Language};
 use crate::theme::Palette;
 
 /// Canvas units between two grid lines drawn.
@@ -53,6 +54,8 @@ pub(super) struct Frame {
     pub minimap: bool,
     pub palette: Palette,
     pub stats: Rc<Cell<PaintStats>>,
+    /// The language of the words written on the links.
+    pub language: Language,
 }
 
 fn rgb(color: Rgb) -> Hsla {
@@ -206,7 +209,7 @@ fn paint_gains(
     }
     let mut count = 0;
     for link in frame.scene.visible_links(visible) {
-        let Some(label) = link_label(link.gain, link.tap) else {
+        let Some(label) = link_label(link.gain, link.tap, frame.language) else {
             continue;
         };
         let middle = link.curve.at(0.5);
@@ -224,24 +227,28 @@ fn paint_gains(
     count
 }
 
-/// What the patchbay writes on a link: its gain when it is not at 0 dB,
-/// after "Pre" when it reads its source before the fader ("Pre",
-/// "Pre -6.0 dB"); nothing on a post-fader link at 0 dB.
-pub(super) fn link_label(gain: f32, tap: TapPoint) -> Option<String> {
+/// What the patchbay writes on a link, in `language`: its gain when it
+/// is not at 0 dB, after "Pre" when it reads its source before the fader
+/// ("Pre", "Pre -6.0 dB"); nothing on a post-fader link at 0 dB.
+pub(super) fn link_label(gain: f32, tap: TapPoint, language: Language) -> Option<String> {
     let unity = (gain - 1.0).abs() < 1e-6;
     match (tap, unity) {
         (TapPoint::PostFader, true) => None,
-        (TapPoint::PostFader, false) => Some(gain_label(gain)),
-        (TapPoint::PreFader, true) => Some("Pre".to_owned()),
-        (TapPoint::PreFader, false) => Some(format!("Pre {}", gain_label(gain))),
+        (TapPoint::PostFader, false) => Some(gain_label(gain, language)),
+        (TapPoint::PreFader, true) => Some(text(Key::SendPre, language).to_owned()),
+        (TapPoint::PreFader, false) => Some(locale::fill(
+            Key::PatchPreGain,
+            language,
+            &[("gain", &gain_label(gain, language))],
+        )),
     }
 }
 
 /// A link's gain as the patchbay writes it: "-6.0 dB", "+3.5 dB", or
-/// "Silent".
-pub(super) fn gain_label(gain: f32) -> String {
+/// "Silent" in English.
+pub(super) fn gain_label(gain: f32, language: Language) -> String {
     if gain <= 0.0 {
-        return "Silent".to_owned();
+        return text(Key::PatchSilent, language).to_owned();
     }
     let db = 20.0 * gain.log10();
     format!("{db:+.1} dB")
@@ -470,19 +477,32 @@ mod tests {
 
     #[test]
     fn a_pre_fader_link_says_so_and_a_post_fader_one_only_its_gain() {
-        assert_eq!(link_label(1.0, TapPoint::PostFader), None);
+        let english = Language::English;
+        assert_eq!(link_label(1.0, TapPoint::PostFader, english), None);
         assert_eq!(
-            link_label(0.5, TapPoint::PostFader).as_deref(),
+            link_label(0.5, TapPoint::PostFader, english).as_deref(),
             Some("-6.0 dB")
         );
-        assert_eq!(link_label(1.0, TapPoint::PreFader).as_deref(), Some("Pre"));
         assert_eq!(
-            link_label(0.5, TapPoint::PreFader).as_deref(),
+            link_label(1.0, TapPoint::PreFader, english).as_deref(),
+            Some("Pre")
+        );
+        assert_eq!(
+            link_label(0.5, TapPoint::PreFader, english).as_deref(),
             Some("Pre -6.0 dB")
         );
         assert_eq!(
-            link_label(0.0, TapPoint::PreFader).as_deref(),
+            link_label(0.0, TapPoint::PreFader, english).as_deref(),
             Some("Pre Silent")
+        );
+        let french = Language::French;
+        assert_eq!(
+            link_label(0.5, TapPoint::PreFader, french).as_deref(),
+            Some("Pré -6.0 dB")
+        );
+        assert_eq!(
+            link_label(0.0, TapPoint::PreFader, french).as_deref(),
+            Some("Pré Silence")
         );
     }
 }

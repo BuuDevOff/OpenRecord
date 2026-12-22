@@ -1097,6 +1097,7 @@ impl PatchbayView {
             minimap: self.minimap,
             palette: cx.global::<Appearance>().settings.palette(),
             stats: Rc::clone(&self.stats),
+            language: crate::locale::language(cx),
         }
     }
 }

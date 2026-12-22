@@ -215,7 +215,14 @@ fn a_link_out_of_a_processor_keeps_its_tap() {
     let scene = Scene::build(&document, &[]);
     let mut selection = Selection::default();
     selection.set([], [link]);
-    let menu = lines(&document, &scene, &selection, MenuTarget::Link(link), false);
+    let menu = lines(
+        &document,
+        &scene,
+        &selection,
+        MenuTarget::Link(link),
+        false,
+        crate::locale::Language::English,
+    );
     let tap_entry = menu
         .iter()
         .find_map(|line| match line {

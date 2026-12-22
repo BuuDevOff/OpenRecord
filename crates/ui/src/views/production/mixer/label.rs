@@ -40,27 +40,37 @@ use crate::components::{
     ghost_button, menu_item, menu_panel, menu_section, menu_separator, FieldState, MenuItemLook,
     TextInput, TextInputEvent,
 };
+use crate::locale::{self, fill, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, line_height, px, spacing};
 
 /// The colours a node or a group can take, by name: the default track
 /// colours and the Master bus's. The patchbay's menus offer the same.
-pub(super) const SWATCHES: [(&str, Rgb); 7] = [
-    ("Blue", TRACK_COLORS[0]),
-    ("Green", TRACK_COLORS[1]),
-    ("Amber", TRACK_COLORS[2]),
-    ("Red", TRACK_COLORS[3]),
-    ("Violet", TRACK_COLORS[4]),
-    ("Cyan", TRACK_COLORS[5]),
-    ("Silver", MASTER_COLOR),
+pub(super) const SWATCHES: [(Key, Rgb); 7] = [
+    (Key::ColourBlue, TRACK_COLORS[0]),
+    (Key::ColourGreen, TRACK_COLORS[1]),
+    (Key::ColourAmber, TRACK_COLORS[2]),
+    (Key::ColourRed, TRACK_COLORS[3]),
+    (Key::ColourViolet, TRACK_COLORS[4]),
+    (Key::ColourCyan, TRACK_COLORS[5]),
+    (Key::ColourSilver, MASTER_COLOR),
 ];
 
 /// The entry that leaves an input or a processor without a colour of its
 /// own.
-pub(super) const NO_COLOR: &str = "No colour";
+pub(super) const NO_COLOR: Key = Key::ColourNone;
 
 /// What a refused name says.
-pub(super) const BAD_LABEL: &str = "Name it with 1 to 64 characters and no control character.";
+pub(super) const BAD_LABEL: Key = Key::LabelBadName;
+
+/// Whether `error` is what a refused name says, in any language.
+fn is_bad_label(error: Option<&str>) -> bool {
+    error.is_some_and(|error| {
+        Language::ALL
+            .iter()
+            .any(|language| error == text(BAD_LABEL, *language))
+    })
+}
 
 /// Bytes the field keeps: more than a valid name, so a paste that is too
 /// long is refused with the reason rather than cut to a valid one.
@@ -314,8 +324,9 @@ impl MixerPanel {
             return;
         };
         self.label.menu = None;
+        let field_name = text(Key::LabelFieldName, locale::language(cx));
         let input = cx.new(|cx| {
-            TextInput::plain("Name", "Name", FIELD_BYTES, cx)
+            TextInput::plain(field_name, field_name, FIELD_BYTES, cx)
                 .with_text(&name)
                 .with_all_selected()
         });
@@ -346,14 +357,14 @@ impl MixerPanel {
         if let Some(row) = self.label_row(field.node) {
             self.pending_focus = Some(row.focus.label.clone());
         }
-        if self.error.as_deref() == Some(BAD_LABEL) {
+        if is_bad_label(self.error.as_deref()) {
             self.error = None;
         }
         cx.notify();
     }
 
     fn clear_label_error(&mut self, cx: &mut Context<'_, Self>) {
-        if self.error.as_deref() == Some(BAD_LABEL) {
+        if is_bad_label(self.error.as_deref()) {
             self.error = None;
             if let Some(field) = &self.label.field {
                 let input = field.input.clone();
@@ -373,7 +384,7 @@ impl MixerPanel {
         if !is_valid_name(&name) {
             let input = field.input.clone();
             input.update(cx, |input, cx| input.set_state(FieldState::Invalid, cx));
-            self.error = Some(BAD_LABEL.into());
+            self.error = Some(text(BAD_LABEL, locale::language(cx)).into());
             cx.notify();
             return;
         }
@@ -416,8 +427,9 @@ impl MixerPanel {
                 .await;
             this.update(cx, |panel, cx| {
                 if let Err(error) = result {
-                    panel.error =
-                        Some(format!("The name or colour was not changed: {error}").into());
+                    let language = locale::language(cx);
+                    let said = fill(Key::LabelNotChanged, language, &[("error", &error)]);
+                    panel.error = Some(said.into());
                 }
                 panel.send_label_change(cx);
             })
@@ -560,7 +572,9 @@ impl MenuView {
         cx: &mut Context<'_, MixerPanel>,
     ) -> Div {
         let button = Rc::clone(&self.button);
-        let mut panel = menu_panel(("mixer-label-menu", index), "Name and colour", palette)
+        let language = locale::language(cx);
+        let said = |key| text(key, language);
+        let mut panel = menu_panel(("mixer-label-menu", index), said(Key::LabelMenuName), palette)
             .debug_selector(move || format!("mixer-label-menu-{index}"))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
@@ -590,18 +604,18 @@ impl MenuView {
             ));
         for (number, entry) in entries(node).into_iter().enumerate() {
             let (label, shortcut, current) = match entry {
-                Entry::Rename => ("Rename…", Some("F2"), None),
+                Entry::Rename => (said(Key::LabelRename), Some("F2"), None),
                 Entry::Color(n) => (
-                    SWATCHES[n].0,
+                    said(SWATCHES[n].0),
                     None,
                     Some(self.current == Some(SWATCHES[n].1)),
                 ),
-                Entry::NoColor => (NO_COLOR, None, Some(self.current.is_none())),
+                Entry::NoColor => (said(NO_COLOR), None, Some(self.current.is_none())),
             };
             if number == 1 {
                 panel = panel
                     .child(menu_separator(palette))
-                    .child(menu_section("Colour", palette));
+                    .child(menu_section(said(Key::ColourSection), palette));
             }
             let look = MenuItemLook {
                 label: label.into(),
@@ -674,6 +688,30 @@ mod tests {
         assert_eq!(entries(input).last(), Some(&Entry::NoColor));
         assert_eq!(entries(track).len(), 1 + SWATCHES.len());
         assert_eq!(entries(track)[0], Entry::Rename);
+    }
+
+    #[test]
+    fn the_colour_names_are_said_in_english_and_in_french() {
+        let names = |language| -> Vec<&str> {
+            SWATCHES
+                .iter()
+                .map(|(key, _)| text(*key, language))
+                .collect()
+        };
+        assert_eq!(
+            names(Language::English),
+            ["Blue", "Green", "Amber", "Red", "Violet", "Cyan", "Silver"]
+        );
+        assert_eq!(
+            names(Language::French),
+            ["Bleu", "Vert", "Ambre", "Rouge", "Violet", "Cyan", "Argent"]
+        );
+        assert_eq!(text(NO_COLOR, Language::English), "No colour");
+        assert_eq!(text(NO_COLOR, Language::French), "Sans couleur");
+        assert!(is_bad_label(Some(text(BAD_LABEL, Language::French))));
+        assert!(is_bad_label(Some(text(BAD_LABEL, Language::English))));
+        assert!(!is_bad_label(Some("Something else.")));
+        assert!(!is_bad_label(None));
     }
 
     #[test]

@@ -40,8 +40,8 @@ const TABLE: &[(Key, &str)] = &[
         Key::LanguageScope,
         "Translated so far: the Settings categories, most of the General, Accounts, Output, \
          Recording, Recovery, Video, Audio, Virtual camera, Advanced, Privacy and Updates \
-         pages, the stream's status, and the Go Live and Record buttons. The rest is in \
-         English.",
+         pages, the audio routing and the audio mixer's strips and patchbay, the stream's \
+         status, and the Go Live and Record buttons. The rest is in English.",
     ),
     (
         Key::LanguageMemory,

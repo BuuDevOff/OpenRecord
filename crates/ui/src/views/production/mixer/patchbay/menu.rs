@@ -41,6 +41,7 @@ use super::super::label::{NO_COLOR, SWATCHES};
 use super::arrange::{arranged_boxes, boxes_needed, next_tap, tappable, Arrange, ARRANGEMENTS};
 use super::{PatchbayView, HIT_SLOP};
 use crate::components::{menu_item, menu_panel, menu_section, menu_separator, MenuItemLook};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::px;
 
@@ -238,28 +239,36 @@ fn blocked(line: Line, reason: Option<String>) -> Line {
     }
 }
 
-/// `label`, or `label` with the count when it acts on several.
-fn counted(label: &str, count: usize, what: &str) -> String {
+/// `one` in `language`, or `many` with the count when it acts on
+/// several.
+fn counted(one: Key, many: Key, count: usize, language: Language) -> String {
     if count > 1 {
-        format!("{label} {count} {what}")
+        fill(many, language, &[("count", &count.to_string())])
     } else {
-        label.to_owned()
+        text(one, language).to_owned()
     }
 }
 
 /// The colour entries of a node or a group whose colour is `current`.
-fn swatches(current: Rgb, command: impl Fn(Rgb) -> Command) -> Vec<Line> {
-    swatch_lines(Some(current), command)
+fn swatches(current: Rgb, command: impl Fn(Rgb) -> Command, language: Language) -> Vec<Line> {
+    swatch_lines(Some(current), command, language)
 }
 
 /// The colour entries over `current`, which is `None` for no colour.
-fn swatch_lines(current: Option<Rgb>, command: impl Fn(Rgb) -> Command) -> Vec<Line> {
-    let mut lines = vec![Line::Separator, Line::Section("Colour")];
+fn swatch_lines(
+    current: Option<Rgb>,
+    command: impl Fn(Rgb) -> Command,
+    language: Language,
+) -> Vec<Line> {
+    let mut lines = vec![
+        Line::Separator,
+        Line::Section(text(Key::ColourSection, language)),
+    ];
     lines.extend(SWATCHES.iter().map(|(name, color)| {
         Line::Entry(Entry {
-            label: (*name).to_owned(),
+            label: text(*name, language).to_owned(),
             keys: None,
-            hint: (Some(*color) == current).then_some("Current"),
+            hint: (Some(*color) == current).then_some(text(Key::PatchCurrent, language)),
             disabled: None,
             command: command(*color),
         })
@@ -269,29 +278,32 @@ fn swatch_lines(current: Option<Rgb>, command: impl Fn(Rgb) -> Command) -> Vec<L
 
 /// The lines of the menu of `target`, over `document` drawn as `scene`
 /// with `selection` selected; `can_paste` when something was copied.
+/// They are said in `language`.
 pub(super) fn lines(
     document: &RoutingDocument,
     scene: &Scene,
     selection: &Selection,
     target: MenuTarget,
     can_paste: bool,
+    language: Language,
 ) -> Vec<Line> {
+    let said = |key| text(key, language);
     match target {
-        MenuTarget::Node(node) => node_lines(document, scene, selection, node),
-        MenuTarget::Group(group) => group_lines(document, group),
-        MenuTarget::Link(link) => link_lines(document, selection, link),
+        MenuTarget::Node(node) => node_lines(document, scene, selection, node, language),
+        MenuTarget::Group(group) => group_lines(document, group, language),
+        MenuTarget::Link(link) => link_lines(document, selection, link, language),
         MenuTarget::Background(at) => vec![
-            entry("Add a node…", Some(ADD_KEYS), Command::AddNode(at)),
+            entry(said(Key::PatchAddNode), Some(ADD_KEYS), Command::AddNode(at)),
             blocked(
-                entry("Paste", Some(PASTE_KEYS), Command::Paste),
-                (!can_paste).then(|| "Nothing copied".to_owned()),
+                entry(said(Key::PatchPaste), Some(PASTE_KEYS), Command::Paste),
+                (!can_paste).then(|| said(Key::PatchNothingCopied).to_owned()),
             ),
             blocked(
-                entry("Fit to view", Some(FIT_KEYS), Command::Fit),
+                entry(said(Key::PatchFit), Some(FIT_KEYS), Command::Fit),
                 scene
                     .bounds()
                     .is_none()
-                    .then(|| "Nothing to fit".to_owned()),
+                    .then(|| said(Key::PatchNothingToFit).to_owned()),
             ),
         ],
     }
@@ -302,44 +314,58 @@ fn node_lines(
     scene: &Scene,
     selection: &Selection,
     node: NodeRef,
+    language: Language,
 ) -> Vec<Line> {
+    let said = |key| text(key, language);
     let nodes = selection.nodes(scene).len().max(1);
     let mute = match document.strip(node) {
         Some(strip) => entry(
-            if strip.muted { "Unmute" } else { "Mute" },
+            said(if strip.muted {
+                Key::PatchUnmute
+            } else {
+                Key::SimpleMute
+            }),
             None,
             Command::MuteNode(node, !strip.muted),
         ),
         None => blocked(
-            entry("Mute", None, Command::MuteNode(node, true)),
-            Some("A processor has no fader".to_owned()),
+            entry(said(Key::SimpleMute), None, Command::MuteNode(node, true)),
+            Some(said(Key::PatchNoFader).to_owned()),
         ),
     };
     let mut lines = vec![
-        entry("Rename…", Some(RENAME_KEYS), Command::RenameNode(node)),
+        entry(
+            said(Key::LabelRename),
+            Some(RENAME_KEYS),
+            Command::RenameNode(node),
+        ),
         mute,
         entry(
-            counted("Group", nodes, "nodes"),
+            counted(Key::PatchGroup, Key::PatchGroupNodes, nodes, language),
             Some(GROUP_KEYS),
             Command::Group,
         ),
         Line::Separator,
         entry(
-            counted("Remove", nodes, "nodes"),
+            counted(Key::PatchRemove, Key::PatchRemoveNodes, nodes, language),
             Some(REMOVE_KEYS),
             Command::RemoveSelection,
         ),
     ];
-    lines.extend(arrange_lines(scene, selection));
+    lines.extend(arrange_lines(scene, selection, language));
     let current = document.color(node);
-    lines.extend(swatch_lines(current, |c| Command::NodeColor(node, c)));
+    lines.extend(swatch_lines(
+        current,
+        |c| Command::NodeColor(node, c),
+        language,
+    ));
     // An input or a processor may go back to no colour of its own; a bus
     // or a track always keeps one (ADR-0182).
     if matches!(node, NodeRef::Input(_) | NodeRef::Processor(_)) {
         lines.push(Line::Entry(Entry {
-            label: NO_COLOR.to_owned(),
+            label: said(NO_COLOR).to_owned(),
             keys: None,
-            hint: current.is_none().then_some("Current"),
+            hint: current.is_none().then_some(said(Key::PatchCurrent)),
             disabled: None,
             command: Command::ClearNodeColor(node),
         }));
@@ -349,44 +375,72 @@ fn node_lines(
 
 /// The Arrange entries when two boxes or more are selected; none
 /// otherwise. Distributing takes three.
-fn arrange_lines(scene: &Scene, selection: &Selection) -> Vec<Line> {
+fn arrange_lines(scene: &Scene, selection: &Selection, language: Language) -> Vec<Line> {
     let boxes = arranged_boxes(scene, selection).len();
     if boxes < 2 {
         return Vec::new();
     }
-    let mut lines = vec![Line::Separator, Line::Section("Arrange")];
+    let mut lines = vec![
+        Line::Separator,
+        Line::Section(text(Key::PatchArrange, language)),
+    ];
     lines.extend(ARRANGEMENTS.iter().map(|(arrange, label)| {
         let needed = boxes_needed(*arrange);
         blocked(
-            entry(*label, None, Command::Arrange(*arrange)),
-            (boxes < needed).then(|| format!("Select {needed} boxes or more")),
+            entry(text(*label, language), None, Command::Arrange(*arrange)),
+            (boxes < needed).then(|| {
+                fill(
+                    Key::PatchSelectBoxes,
+                    language,
+                    &[("count", &needed.to_string())],
+                )
+            }),
         )
     }));
     lines
 }
 
-fn group_lines(document: &RoutingDocument, group: GroupId) -> Vec<Line> {
+fn group_lines(document: &RoutingDocument, group: GroupId, language: Language) -> Vec<Line> {
     let Some(found) = document.editor.groups.iter().find(|g| g.id == group) else {
         return Vec::new();
     };
+    let said = |key| text(key, language);
     let mut lines = vec![
-        entry("Rename…", Some(RENAME_KEYS), Command::RenameGroup(group)),
         entry(
-            if found.collapsed {
-                "Expand"
+            said(Key::LabelRename),
+            Some(RENAME_KEYS),
+            Command::RenameGroup(group),
+        ),
+        entry(
+            said(if found.collapsed {
+                Key::PatchExpand
             } else {
-                "Collapse"
-            },
+                Key::PatchCollapse
+            }),
             Some(COLLAPSE_KEYS),
             Command::Collapse(group),
         ),
-        entry("Ungroup", Some(UNGROUP_KEYS), Command::Ungroup(group)),
+        entry(
+            said(Key::PatchUngroup),
+            Some(UNGROUP_KEYS),
+            Command::Ungroup(group),
+        ),
     ];
-    lines.extend(swatches(found.color, |c| Command::GroupColor(group, c)));
+    lines.extend(swatches(
+        found.color,
+        |c| Command::GroupColor(group, c),
+        language,
+    ));
     lines
 }
 
-fn link_lines(document: &RoutingDocument, selection: &Selection, link: ConnectionId) -> Vec<Line> {
+fn link_lines(
+    document: &RoutingDocument,
+    selection: &Selection,
+    link: ConnectionId,
+    language: Language,
+) -> Vec<Line> {
+    let said = |key| text(key, language);
     let links: Vec<ConnectionId> = if selection.has_link(link) {
         selection.links().iter().copied().collect()
     } else {
@@ -401,23 +455,28 @@ fn link_lines(document: &RoutingDocument, selection: &Selection, link: Connectio
     let tap = faded
         .first()
         .map_or(TapPoint::PreFader, |first| next_tap(document, *first));
-    let tap_label = match (tap, faded.len()) {
-        (TapPoint::PreFader, count) if count > 1 => format!("Make {count} links pre-fader"),
-        (TapPoint::PostFader, count) if count > 1 => format!("Make {count} links post-fader"),
-        (TapPoint::PreFader, _) => "Make pre-fader".to_owned(),
-        (TapPoint::PostFader, _) => "Make post-fader".to_owned(),
+    let tap_label = match tap {
+        TapPoint::PreFader => counted(Key::PatchMakePre, Key::PatchMakePreMany, faded.len(), language),
+        TapPoint::PostFader => {
+            counted(Key::PatchMakePost, Key::PatchMakePostMany, faded.len(), language)
+        }
+    };
+    let (mute_one, mute_many) = if muted {
+        (Key::PatchUnmute, Key::PatchUnmuteLinks)
+    } else {
+        (Key::SimpleMute, Key::PatchMuteLinks)
     };
     vec![
         blocked(
             entry(
-                "Reset gain to 0 dB",
+                said(Key::PatchResetGain),
                 Some(UNITY_KEYS),
                 Command::ResetLinkGain,
             ),
-            at_unity.then(|| "Already at 0 dB".to_owned()),
+            at_unity.then(|| said(Key::PatchAtUnity).to_owned()),
         ),
         entry(
-            counted(if muted { "Unmute" } else { "Mute" }, links.len(), "links"),
+            counted(mute_one, mute_many, links.len(), language),
             Some(MUTE_KEYS),
             Command::MuteLinks(!muted),
         ),
@@ -425,11 +484,16 @@ fn link_lines(document: &RoutingDocument, selection: &Selection, link: Connectio
             entry(tap_label, Some(TAP_KEYS), Command::LinkTap(tap)),
             faded
                 .is_empty()
-                .then(|| "A processor has no fader".to_owned()),
+                .then(|| said(Key::PatchNoFader).to_owned()),
         ),
         Line::Separator,
         entry(
-            counted("Remove", links.len(), "links"),
+            counted(
+                Key::PatchRemove,
+                Key::PatchRemoveLinks,
+                links.len(),
+                language,
+            ),
             Some(REMOVE_KEYS),
             Command::RemoveSelection,
         ),
@@ -502,6 +566,7 @@ impl PatchbayView {
                 &self.selection,
                 open.target,
                 !self.clipboard.is_empty(),
+                locale::current(),
             )
         })
     }
@@ -771,12 +836,15 @@ impl PatchbayView {
         cx: &mut Context<'_, Self>,
     ) -> Option<AnyElement> {
         let open = self.menu?;
-        let label = match open.target {
-            MenuTarget::Node(_) => "Node actions",
-            MenuTarget::Group(_) => "Group actions",
-            MenuTarget::Link(_) => "Link actions",
-            MenuTarget::Background(_) => "Patchbay actions",
-        };
+        let label = text(
+            match open.target {
+                MenuTarget::Node(_) => Key::PatchNodeActions,
+                MenuTarget::Group(_) => Key::PatchGroupActions,
+                MenuTarget::Link(_) => Key::PatchLinkActions,
+                MenuTarget::Background(_) => Key::PatchActions,
+            },
+            locale::language(cx),
+        );
         let serial = open.serial;
         let mut panel = menu_panel("patchbay-menu", label, palette)
             .debug_selector(|| "patchbay-menu".to_owned())

@@ -25,6 +25,7 @@ use openrecord_domain::audio_routing::{GroupId, NodeRef, Point};
 
 use super::PatchbayView;
 use crate::components::{TextInput, TextInputEvent};
+use crate::locale::{self, fill, text, Key};
 use crate::theme::Palette;
 
 /// Rows of the creation menu shown.
@@ -63,7 +64,7 @@ impl PatchbayView {
             matches: Vec::new(),
             current: 0,
         };
-        self.open_prompt(kind, "", "Find a node", window, cx);
+        self.open_prompt(kind, "", Key::PatchFind, window, cx);
     }
 
     /// Open the creation menu, to add a node at `at`.
@@ -72,7 +73,7 @@ impl PatchbayView {
         self.open_prompt(
             PromptKind::Add { at, results },
             "",
-            "Add a node",
+            Key::PatchAdd,
             window,
             cx,
         );
@@ -109,7 +110,13 @@ impl PatchbayView {
         else {
             return;
         };
-        self.open_prompt(PromptKind::Rename(group), &name, "Group name", window, cx);
+        self.open_prompt(
+            PromptKind::Rename(group),
+            &name,
+            Key::PatchGroupName,
+            window,
+            cx,
+        );
     }
 
     /// Open the rename field of `node`.
@@ -126,24 +133,31 @@ impl PatchbayView {
             NodeRef::Processor(id) => self.document.processor(id).map(|n| n.name.clone()),
         };
         if let Some(name) = name {
-            self.open_prompt(PromptKind::RenameNode(node), &name, "Node name", window, cx);
+            self.open_prompt(
+                PromptKind::RenameNode(node),
+                &name,
+                Key::PatchNodeName,
+                window,
+                cx,
+            );
         }
     }
 
     fn open_prompt(
         &mut self,
         kind: PromptKind,
-        text: &str,
-        label: &'static str,
+        typed: &str,
+        label: Key,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        let label = text(label, locale::language(cx));
         let input = cx.new(|cx| {
             let field = TextInput::plain(label, label, FIELD_BYTES, cx);
-            if text.is_empty() {
+            if typed.is_empty() {
                 field
             } else {
-                field.with_text(text).with_all_selected()
+                field.with_text(typed).with_all_selected()
             }
         });
         let events = cx.subscribe_in(
@@ -281,12 +295,16 @@ impl PatchbayView {
         cx: &mut Context<'_, Self>,
     ) -> Option<Div> {
         let prompt = self.prompt.as_ref()?;
-        let title = match &prompt.kind {
-            PromptKind::Find { .. } => "Find a node",
-            PromptKind::Add { .. } => "Add a node",
-            PromptKind::Rename(_) => "Rename the group",
-            PromptKind::RenameNode(_) => "Rename the node",
-        };
+        let language = locale::language(cx);
+        let title = text(
+            match &prompt.kind {
+                PromptKind::Find { .. } => Key::PatchFind,
+                PromptKind::Add { .. } => Key::PatchAdd,
+                PromptKind::Rename(_) => Key::PatchRenameGroup,
+                PromptKind::RenameNode(_) => Key::PatchRenameNode,
+            },
+            language,
+        );
         let mut panel = div()
             .absolute()
             .top(px(28.0))
@@ -306,9 +324,15 @@ impl PatchbayView {
         match &prompt.kind {
             PromptKind::Find { matches, .. } => {
                 let found: SharedString = match matches.len() {
-                    0 => "No match".into(),
-                    1 => "1 match".into(),
-                    n => format!("{n} matches").into(),
+                    0 => text(Key::PatchNoMatch, language).into(),
+                    n => {
+                        let key = if n == 1 {
+                            Key::PatchOneMatch
+                        } else {
+                            Key::PatchMatches
+                        };
+                        fill(key, language, &[("count", &n.to_string())]).into()
+                    }
                 };
                 panel = panel.child(div().text_xs().text_color(palette.text_muted).child(found));
             }
@@ -342,7 +366,7 @@ impl PatchbayView {
                         div()
                             .text_xs()
                             .text_color(palette.text_muted)
-                            .child("Nothing to add by that name"),
+                            .child(text(Key::PatchNothingToAdd, language)),
                     );
                 }
             }

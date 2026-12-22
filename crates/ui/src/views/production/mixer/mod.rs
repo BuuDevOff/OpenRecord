@@ -42,6 +42,7 @@ use super::actions::MIXER;
 use super::layout::panel_header;
 use super::ProductionView;
 use crate::components::{ghost_button, glass_panel};
+use crate::locale::{self, text, Key};
 use crate::theme::Palette;
 
 /// Render the mixer dock.
@@ -52,11 +53,13 @@ pub(super) fn render(
 ) -> Div {
     let layout = view.workspace.layout();
     let collapsed = layout.collapsed.mixer;
+    let language = locale::language(cx);
+    let said = |key| text(key, language);
     let (dock_label, dock_name) = match layout.mixer_dock {
-        MixerDock::Bottom => ("Dock right", "Dock the mixer on the right"),
-        MixerDock::Right => ("Dock below", "Dock the mixer under the preview"),
+        MixerDock::Bottom => (said(Key::MixerDockRight), said(Key::MixerDockRightName)),
+        MixerDock::Right => (said(Key::MixerDockBelow), said(Key::MixerDockBelowName)),
     };
-    let header = panel_header("Audio mixer", palette)
+    let header = panel_header(said(Key::MixerTitle), palette)
         .child(dock::tabs(view, palette, cx))
         .child(
             ghost_button("mixer-dock", false, false, palette)
@@ -68,15 +71,19 @@ pub(super) fn render(
         .child(
             ghost_button("mixer-toggle", false, false, palette)
                 .role(Role::Button)
-                .aria_label(if collapsed {
-                    "Show the audio mixer"
+                .aria_label(said(if collapsed {
+                    Key::MixerShowName
                 } else {
-                    "Hide the audio mixer"
-                })
+                    Key::MixerHideName
+                }))
                 .aria_expanded(!collapsed)
                 .aria_keyshortcuts(MIXER.aria)
                 .on_click(cx.listener(|view, _, _, cx| view.toggle_mixer(cx)))
-                .child(if collapsed { "Show" } else { "Hide" }),
+                .child(said(if collapsed {
+                    Key::MixerShow
+                } else {
+                    Key::MixerHide
+                })),
         );
     let panel = glass_panel(palette)
         .children(view.light.overlay(palette))

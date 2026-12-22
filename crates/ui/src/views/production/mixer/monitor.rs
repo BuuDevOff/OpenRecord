@@ -25,6 +25,7 @@ use super::draw::{keep_focus, reachable};
 use super::panel::MixerPanel;
 use super::rows::{EditQueue, StripRow};
 use crate::components::{ghost_button, menu_item, menu_panel, MenuItemLook};
+use crate::locale::{self, fill, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, line_height, px};
 
@@ -35,32 +36,40 @@ const MENU_MARGIN: f32 = 8.0;
 
 /// Why a monitored mode is unavailable on a loopback of the monitoring
 /// device.
-const FEEDBACK: &str = "It records the device the monitor plays on: it would feed back";
+const FEEDBACK: Key = Key::MonitorFeedback;
 
-/// What the menu entry of `mode` says.
+/// What the menu entry of `mode` says, in `language`.
 #[must_use]
-pub(super) const fn label(mode: MonitorMode) -> &'static str {
-    match mode {
-        MonitorMode::Off => "Monitor off",
-        MonitorMode::MonitorOnly => "Monitor only (mute output)",
-        MonitorMode::MonitorAndOutput => "Monitor and output",
-    }
+pub(super) fn label(mode: MonitorMode, language: Language) -> &'static str {
+    let key = match mode {
+        MonitorMode::Off => Key::MonitorOff,
+        MonitorMode::MonitorOnly => Key::MonitorOnly,
+        MonitorMode::MonitorAndOutput => Key::MonitorAndOutput,
+    };
+    text(key, language)
 }
 
-/// What the button shows for `mode`: short enough for the strip's
-/// header.
+/// What the button shows for `mode`, in `language`: short enough for the
+/// strip's header.
 #[must_use]
-pub(super) const fn short(mode: MonitorMode) -> &'static str {
-    match mode {
-        MonitorMode::Off => "Mon",
-        MonitorMode::MonitorOnly => "Only",
-        MonitorMode::MonitorAndOutput => "Mon+",
-    }
+pub(super) fn short(mode: MonitorMode, language: Language) -> &'static str {
+    let key = match mode {
+        MonitorMode::Off => Key::MonitorShortOff,
+        MonitorMode::MonitorOnly => Key::MonitorShortOnly,
+        MonitorMode::MonitorAndOutput => Key::MonitorShortBoth,
+    };
+    text(key, language)
 }
 
-/// What a screen reader says of the button of the input `name`.
-pub(super) fn spoken(name: &str, mode: MonitorMode) -> SharedString {
-    format!("Monitoring of {name}: {}", label(mode)).into()
+/// What a screen reader says of the button of the input `name`, in
+/// `language`.
+pub(super) fn spoken(name: &str, mode: MonitorMode, language: Language) -> SharedString {
+    fill(
+        Key::MonitorSpoken,
+        language,
+        &[("name", name), ("mode", label(mode, language))],
+    )
+    .into()
 }
 
 /// The open monitoring menu: the strip it belongs to and the entry the
@@ -257,7 +266,9 @@ impl MixerPanel {
     ) {
         let index = self.strips.iter().position(|row| row.node == node);
         if let Err(error) = result {
-            self.error = Some(format!("The monitoring was not changed: {error}").into());
+            let language = locale::language(cx);
+            let said = fill(Key::MonitorNotChanged, language, &[("error", &error)]);
+            self.error = Some(said.into());
             if let Some(row) = index.and_then(|index| self.strips.get_mut(index)) {
                 row.monitor_edits = EditQueue::default();
             }
@@ -312,7 +323,7 @@ pub(super) fn button(
         panel.toggle_monitor_menu(index, cx);
     }))
     .child(measure)
-    .child(short(mode));
+    .child(short(mode, locale::language(cx)));
     let button = reachable(
         keep_focus(button),
         &row.focus.monitor,
@@ -363,7 +374,9 @@ impl MenuView {
         cx: &mut Context<'_, MixerPanel>,
     ) -> Div {
         let button = Rc::clone(button);
-        let mut panel = menu_panel(("mixer-monitor-menu", index), "Monitoring", palette)
+        let language = locale::language(cx);
+        let name = text(Key::MonitorMenuName, language);
+        let mut panel = menu_panel(("mixer-monitor-menu", index), name, palette)
             .debug_selector(move || format!("mixer-monitor-menu-{index}"))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|panel, event: &KeyDownEvent, _, cx| {
@@ -392,10 +405,11 @@ impl MenuView {
                 },
             ));
         for (entry, mode) in MonitorMode::ALL.into_iter().enumerate() {
-            let disabled = (mode.is_monitored() && self.feeds_back).then_some(FEEDBACK.into());
+            let disabled = (mode.is_monitored() && self.feeds_back)
+                .then_some(text(FEEDBACK, language).into());
             let available = disabled.is_none();
             let look = MenuItemLook {
-                label: label(mode).into(),
+                label: label(mode, language).into(),
                 shortcut: None,
                 disabled,
                 highlighted: self.highlighted == entry,
@@ -452,15 +466,26 @@ mod tests {
 
     #[test]
     fn every_mode_has_a_label_a_short_form_and_a_spoken_name() {
-        let shorts: Vec<&str> = MonitorMode::ALL.into_iter().map(short).collect();
-        assert_eq!(shorts, ["Mon", "Only", "Mon+"]);
+        let shorts = |language| -> Vec<&str> {
+            MonitorMode::ALL
+                .into_iter()
+                .map(|mode| short(mode, language))
+                .collect()
+        };
+        assert_eq!(shorts(Language::English), ["Mon", "Only", "Mon+"]);
+        assert_eq!(shorts(Language::French), ["Ret", "Seul", "Ret+"]);
         for mode in MonitorMode::ALL {
-            // The menu says what the routing's own name of the mode says.
-            assert_eq!(label(mode), mode.to_string());
+            // The menu says in English what the routing's own name of the
+            // mode says.
+            assert_eq!(label(mode, Language::English), mode.to_string());
         }
         assert_eq!(
-            spoken("Microphone", MonitorMode::MonitorOnly).as_ref(),
+            spoken("Microphone", MonitorMode::MonitorOnly, Language::English).as_ref(),
             "Monitoring of Microphone: Monitor only (mute output)"
+        );
+        assert_eq!(
+            spoken("Microphone", MonitorMode::MonitorOnly, Language::French).as_ref(),
+            "Retour de Microphone\u{a0}: Retour seul (sortie coupée)"
         );
     }
 }

@@ -22,6 +22,7 @@ use super::meter::{MeterView, StripMeter};
 use super::monitor;
 use super::pan;
 use super::routes::RouteBadge;
+use crate::locale::{self, fill, Key, Language};
 
 pub(super) mod sends;
 #[cfg(test)]
@@ -74,6 +75,8 @@ impl StripFocus {
 /// The texts of a strip, built once per change.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct StripTexts {
+    /// The language they were said in.
+    pub(super) language: Language,
     /// What a screen reader says of the name, which opens its menu.
     pub(super) label: SharedString,
     /// The fader's readout, such as "-6.0 dB".
@@ -105,21 +108,31 @@ pub(super) struct StripTexts {
 }
 
 impl StripTexts {
-    fn new(name: &str, strip: Strip, trim: Option<f32>, monitor: Option<MonitorMode>) -> Self {
+    fn new(
+        name: &str,
+        strip: Strip,
+        trim: Option<f32>,
+        monitor: Option<MonitorMode>,
+        language: Language,
+    ) -> Self {
+        let named = |key: Key| SharedString::from(fill(key, language, &[("name", name)]));
         Self {
-            label: format!("{name}: rename or change the colour").into(),
+            language,
+            label: named(Key::StripLabelName),
             gain: fader::label(strip.gain),
-            fader: format!("Fader of {name}").into(),
-            mute: format!("Mute {name}").into(),
-            solo: format!("Solo {name} on the monitoring bus").into(),
-            clip: format!("Clipping on {name}: press to clear").into(),
-            effects: format!("Effects of {name}").into(),
-            pan: pan::label(strip.pan),
-            pan_value: pan::spoken(strip.pan),
-            pan_name: format!("Pan of {name}").into(),
+            fader: named(Key::StripFaderName),
+            mute: named(Key::SimpleMuteName),
+            solo: named(Key::StripSoloName),
+            clip: named(Key::StripClipName),
+            effects: named(Key::StripEffectsName),
+            pan: pan::label(strip.pan, language),
+            pan_value: pan::spoken(strip.pan, language),
+            pan_name: named(Key::StripPanName),
             trim: trim.map_or_else(SharedString::default, fader::label),
-            trim_name: format!("Trim of {name}").into(),
-            monitor: monitor.map_or_else(SharedString::default, |mode| monitor::spoken(name, mode)),
+            trim_name: named(Key::StripTrimName),
+            monitor: monitor.map_or_else(SharedString::default, |mode| {
+                monitor::spoken(name, mode, language)
+            }),
         }
     }
 }
@@ -212,8 +225,8 @@ impl StripRow {
             self.texts.gain = fader::label(strip.gain);
         }
         if self.strip.pan.to_bits() != strip.pan.to_bits() {
-            self.texts.pan = pan::label(strip.pan);
-            self.texts.pan_value = pan::spoken(strip.pan);
+            self.texts.pan = pan::label(strip.pan, self.texts.language);
+            self.texts.pan_value = pan::spoken(strip.pan, self.texts.language);
         }
         self.strip = strip;
     }
@@ -226,7 +239,7 @@ impl StripRow {
         };
         if *shown != mode {
             *shown = mode;
-            self.texts.monitor = monitor::spoken(&self.name, mode);
+            self.texts.monitor = monitor::spoken(&self.name, mode, self.texts.language);
         }
     }
 
@@ -322,6 +335,7 @@ pub(super) fn rebuild(
     previous: Vec<StripRow>,
     cx: &mut App,
 ) -> Vec<StripRow> {
+    let language = locale::language(cx);
     let mut previous = previous;
     specs(document)
         .into_iter()
@@ -333,8 +347,9 @@ pub(super) fn rebuild(
             let name: SharedString = spec.name.into();
             match kept {
                 Some(mut row) => {
-                    if row.name != name {
-                        row.texts = StripTexts::new(&name, row.strip, row.trim, row.monitor);
+                    if row.name != name || row.texts.language != language {
+                        row.texts =
+                            StripTexts::new(&name, row.strip, row.trim, row.monitor, language);
                         row.name = name;
                     }
                     if !row.edits.busy() {
@@ -362,7 +377,7 @@ pub(super) fn rebuild(
                     sends: sends::rebuild(document, spec.node, &name, Vec::new(), cx),
                     node: spec.node,
                     target: spec.target,
-                    texts: StripTexts::new(&name, spec.strip, spec.trim, spec.monitor),
+                    texts: StripTexts::new(&name, spec.strip, spec.trim, spec.monitor, language),
                     name,
                     role: spec.role,
                     color: spec.color.map(swatch),

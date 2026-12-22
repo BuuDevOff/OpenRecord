@@ -21,6 +21,7 @@ use gpui::{div, prelude::*, Div, Role, SharedString, Stateful};
 use openrecord_domain::audio_routing::{BusKind, MonitorMode, NodeRef, RoutingDocument};
 
 use super::rows::StripRow;
+use crate::locale::{fill, text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, line_height, px};
 
@@ -42,8 +43,15 @@ pub(super) struct RouteBadge {
 
 impl RouteBadge {
     /// The badge of `node`, named `name` on its strip, in `document`;
-    /// `heard` says whether the monitoring bus hears it.
-    pub(super) fn of(document: &RoutingDocument, node: NodeRef, name: &str, heard: bool) -> Self {
+    /// `heard` says whether the monitoring bus hears it. Its texts are in
+    /// `language`.
+    pub(super) fn of(
+        document: &RoutingDocument,
+        node: NodeRef,
+        name: &str,
+        heard: bool,
+        language: Language,
+    ) -> Self {
         let dropped = match node {
             NodeRef::Input(id) => document
                 .input(id)
@@ -63,30 +71,45 @@ impl RouteBadge {
                 })
                 .count()
         };
+        let count = sends.to_string();
         let sent = match sends {
-            0 => "no Aux send".to_owned(),
-            1 => "sends to 1 Aux bus".to_owned(),
-            n => format!("sends to {n} Aux buses"),
+            0 => text(Key::RouteNoSend, language).to_owned(),
+            1 => text(Key::RouteOneSend, language).to_owned(),
+            _ => fill(Key::RouteSends, language, &[("count", &count)]),
         };
-        let monitor = if heard {
-            "heard on the monitor"
-        } else {
-            "not heard on the monitor"
-        };
+        let monitor = text(
+            if heard {
+                Key::RouteHeard
+            } else {
+                Key::RouteNotHeard
+            },
+            language,
+        );
         Self {
             sends,
             heard,
-            shown: format!("{sends} aux").into(),
-            spoken: format!("{name}: {sent}; {monitor}").into(),
+            shown: fill(Key::RouteShown, language, &[("count", &count)]).into(),
+            spoken: fill(
+                Key::RouteSpoken,
+                language,
+                &[("name", name), ("sent", &sent), ("monitor", monitor)],
+            )
+            .into(),
         }
     }
 }
 
 /// Give every strip its badge from `document` and what the monitoring
-/// bus hears (`heard`).
-pub(super) fn show(strips: &mut [StripRow], document: &RoutingDocument, heard: &[NodeRef]) {
+/// bus hears (`heard`), said in `language`.
+pub(super) fn show(
+    strips: &mut [StripRow],
+    document: &RoutingDocument,
+    heard: &[NodeRef],
+    language: Language,
+) {
     for row in strips {
-        let badge = RouteBadge::of(document, row.node, &row.name, heard.contains(&row.node));
+        let heard = heard.contains(&row.node);
+        let badge = RouteBadge::of(document, row.node, &row.name, heard, language);
         if row.routes != badge {
             row.routes = badge;
         }
@@ -138,6 +161,8 @@ pub(super) fn line(index: usize, badge: &RouteBadge, palette: &Palette) -> State
 mod tests {
     use openrecord_domain::audio_routing::{default_document, ChannelLayout, InputKind, TapPoint};
 
+    use crate::locale::Language::{English, French};
+
     use super::*;
 
     /// The default routing with a microphone and two Aux buses, the
@@ -160,16 +185,21 @@ mod tests {
     #[test]
     fn the_line_counts_the_sends_that_carry_sound_and_says_the_monitor() {
         let (mut document, mic) = document();
-        let badge = RouteBadge::of(&document, mic, "Mic", true);
+        let badge = RouteBadge::of(&document, mic, "Mic", true, English);
         assert_eq!(badge.sends, 2);
         assert_eq!(badge.shown.as_ref(), "2 aux");
         assert_eq!(
             badge.spoken.as_ref(),
             "Mic: sends to 2 Aux buses; heard on the monitor"
         );
+        let badge = RouteBadge::of(&document, mic, "Mic", true, French);
+        assert_eq!(
+            badge.spoken.as_ref(),
+            "Mic\u{a0}: envoie à 2\u{a0}bus Aux\u{a0}; entendu sur le retour"
+        );
         // A muted send carries nothing.
         document.connections.last_mut().expect("a send").muted = true;
-        let badge = RouteBadge::of(&document, mic, "Mic", false);
+        let badge = RouteBadge::of(&document, mic, "Mic", false, English);
         assert_eq!(badge.sends, 1);
         assert_eq!(
             badge.spoken.as_ref(),
@@ -177,7 +207,7 @@ mod tests {
         );
         // Monitored only, the plan drops its sends.
         document.inputs[1].monitor = MonitorMode::MonitorOnly;
-        let badge = RouteBadge::of(&document, mic, "Mic", true);
+        let badge = RouteBadge::of(&document, mic, "Mic", true, English);
         assert_eq!(badge.sends, 0);
         assert_eq!(badge.shown.as_ref(), "0 aux");
         assert_eq!(
@@ -186,6 +216,7 @@ mod tests {
         );
         // Master's route into a track is not a send.
         let master = NodeRef::Bus(document.master().expect("a master").id);
-        assert_eq!(RouteBadge::of(&document, master, "Master", false).sends, 0);
+        let badge = RouteBadge::of(&document, master, "Master", false, English);
+        assert_eq!(badge.sends, 0);
     }
 }

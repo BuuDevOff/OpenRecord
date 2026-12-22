@@ -240,7 +240,10 @@ fn a_track_strip_is_renamed_from_its_name_and_the_label_is_kept() {
     press(&mut rig, "enter");
     assert_eq!(field_open(&rig), Some(track));
     let error = rig.panel.read_with(&rig.cx, |panel, _| panel.error.clone());
-    assert_eq!(error.as_deref(), Some(BAD_LABEL));
+    assert_eq!(
+        error.as_deref(),
+        Some(crate::locale::text(BAD_LABEL, crate::locale::Language::English))
+    );
     type_text(&mut rig, "Commentary");
     press(&mut rig, "enter");
     assert_eq!(rig.routing.draft().tracks[1].name, "Commentary");
@@ -262,7 +265,7 @@ fn an_input_strip_takes_a_colour_from_the_keyboard_and_goes_back_to_none() {
     let index = index_of(&rig, input);
     let red = SWATCHES
         .iter()
-        .position(|(name, _)| *name == "Red")
+        .position(|(name, _)| *name == crate::locale::Key::ColourRed)
         .unwrap();
     assert_eq!(rig.routing.draft().inputs[0].color, None);
 

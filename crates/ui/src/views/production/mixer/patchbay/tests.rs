@@ -974,9 +974,11 @@ fn gains_step_between_silence_and_the_largest_gain() {
     assert_eq!(stepped_gain(0.0, -1.0), 0.0);
     // Never above +24 dB.
     assert_eq!(stepped_gain(MAX_GAIN, 1.0), MAX_GAIN);
-    assert_eq!(gain_label(0.0), "Silent");
-    assert_eq!(gain_label(0.5), "-6.0 dB");
-    assert_eq!(gain_label(2.0), "+6.0 dB");
+    let english = crate::locale::Language::English;
+    assert_eq!(gain_label(0.0, english), "Silent");
+    assert_eq!(gain_label(0.5, english), "-6.0 dB");
+    assert_eq!(gain_label(2.0, english), "+6.0 dB");
+    assert_eq!(gain_label(0.0, crate::locale::Language::French), "Silence");
 }
 
 #[gpui::test]

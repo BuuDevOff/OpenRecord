@@ -269,6 +269,7 @@ fn a_processor_cannot_be_muted_but_takes_a_colour() {
         &selection,
         MenuTarget::Node(processor),
         false,
+        crate::locale::Language::English,
     );
     let disabled: Vec<(&str, &str)> = menu
         .iter()
@@ -313,6 +314,7 @@ fn a_processor_cannot_be_muted_but_takes_a_colour() {
         &selection,
         MenuTarget::Node(master),
         false,
+        crate::locale::Language::English,
     );
     assert!(!menu
         .iter()
@@ -612,4 +614,48 @@ fn the_group_menu_collapses_recolours_renames_and_ungroups() {
         groups(&rig),
         vec![(group, "Returns".to_owned(), false, TRACK_COLORS[1])]
     );
+}
+
+#[test]
+fn the_menus_speak_french_when_asked_to() {
+    use crate::locale::Language;
+
+    let document = document();
+    let scene = Scene::build(&document, &[]);
+    let master = NodeRef::Bus(document.master().unwrap().id);
+    let mut selection = Selection::default();
+    selection.set([Item::Node(master)], []);
+    let labels = |target, language| -> Vec<String> {
+        lines(&document, &scene, &selection, target, false, language)
+            .into_iter()
+            .filter_map(|line| match line {
+                Line::Entry(e) => Some(e.label),
+                _ => None,
+            })
+            .collect()
+    };
+    let english = labels(MenuTarget::Node(master), Language::English);
+    let french = labels(MenuTarget::Node(master), Language::French);
+    assert_eq!(english[..4], ["Rename…", "Mute", "Group", "Remove"]);
+    assert_eq!(french[..4], ["Renommer…", "Couper", "Grouper", "Supprimer"]);
+    assert_eq!(
+        french[4..],
+        ["Bleu", "Vert", "Ambre", "Rouge", "Violet", "Cyan", "Argent"]
+    );
+    let background = labels(MenuTarget::Background(Point { x: 0.0, y: 0.0 }), Language::French);
+    assert_eq!(background, ["Ajouter un nœud…", "Coller", "Ajuster à la vue"]);
+    let reason = lines(
+        &document,
+        &scene,
+        &selection,
+        MenuTarget::Background(Point { x: 0.0, y: 0.0 }),
+        false,
+        Language::French,
+    )
+    .into_iter()
+    .find_map(|line| match line {
+        Line::Entry(e) => e.disabled,
+        _ => None,
+    });
+    assert_eq!(reason.as_deref(), Some("Rien n’a été copié"));
 }

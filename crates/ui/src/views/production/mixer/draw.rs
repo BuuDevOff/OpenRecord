@@ -25,6 +25,7 @@ use super::pan;
 use super::panel::MixerPanel;
 use super::rows::StripRow;
 use super::trim;
+use crate::locale::{self, text, Key};
 use crate::components::{empty_state, focus_ring, ghost_button};
 use crate::probe;
 use crate::theme::{Appearance, Palette};
@@ -880,6 +881,12 @@ impl Render for MixerPanel {
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
         let palette = cx.global::<Appearance>().settings.palette();
+        let language = locale::language(cx);
+        if self.loaded && self.said_in != language {
+            // The language changed: say the strips again in it.
+            self.said_in = language;
+            self.reload(cx);
+        }
         let keyboard = window.last_input_was_keyboard();
         let root = div()
             .relative()
@@ -893,15 +900,15 @@ impl Render for MixerPanel {
             .gap(px(spacing::XS));
         if !self.available() {
             return root.child(empty_state(
-                "No audio mixer",
+                text(Key::MixerUnavailable, language),
                 self.unavailable.clone(),
                 &palette,
             ));
         }
         if self.loaded && self.strips.is_empty() {
             return root.child(empty_state(
-                "No audio sources",
-                "The audio routing has no inputs, buses or tracks.",
+                text(Key::MixerEmpty, language),
+                text(Key::MixerEmptyDetail, language),
                 &palette,
             ));
         }

@@ -36,6 +36,20 @@ const COVERED: &[&str] = &[
     "views/update.rs",
     "views/routing_matrix",
     "views/routing_modes",
+    "views/production/mixer/dock.rs",
+    "views/production/mixer/draw.rs",
+    "views/production/mixer/fader.rs",
+    "views/production/mixer/label.rs",
+    "views/production/mixer/meter.rs",
+    "views/production/mixer/mod.rs",
+    "views/production/mixer/monitor.rs",
+    "views/production/mixer/pan.rs",
+    "views/production/mixer/panel.rs",
+    "views/production/mixer/routes.rs",
+    "views/production/mixer/rows.rs",
+    "views/production/mixer/rows",
+    "views/production/mixer/trim.rs",
+    "views/production/mixer/patchbay",
 ];
 
 /// Files under a covered folder that are not covered, with the reason.
@@ -92,6 +106,181 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     (
         "views/routing_matrix/grid.rs",
         "-inf dB",
+        "a level in decibels: a number and the unit's symbol",
+    ),
+    (
+        "views/production/mixer/draw.rs",
+        "Mixer",
+        "a key context, never shown",
+    ),
+    (
+        "views/production/mixer/draw.rs",
+        "Mixer && !TextInput",
+        "a key context predicate, never shown",
+    ),
+    (
+        "views/production/mixer/draw.rs",
+        "FX",
+        "the effects button's mark, as mixing desks print it in every language",
+    ),
+    (
+        "views/production/mixer/draw.rs",
+        "M",
+        "the mute button's mark, as mixing desks print it in every language",
+    ),
+    (
+        "views/production/mixer/draw.rs",
+        "S",
+        "the solo button's mark, as mixing desks print it in every language",
+    ),
+    (
+        "views/production/mixer/fader.rs",
+        "-inf dB",
+        "a level in decibels: a number and the unit's symbol",
+    ),
+    (
+        "views/production/mixer/fader.rs",
+        "0.0 dB",
+        "a level in decibels: a number and the unit's symbol",
+    ),
+    (
+        "views/production/mixer/fader.rs",
+        "{:+.1} dB",
+        "a level in decibels: a number and the unit's symbol",
+    ),
+    (
+        "views/production/mixer/label.rs",
+        "F2",
+        "the name of a key, the same in every language",
+    ),
+    (
+        "views/production/mixer/rows.rs",
+        "Master",
+        "the kind of a strip, read by tests and never drawn",
+    ),
+    (
+        "views/production/mixer/rows.rs",
+        "Submix",
+        "the kind of a strip, read by tests and never drawn",
+    ),
+    (
+        "views/production/mixer/rows.rs",
+        "Group",
+        "the kind of a strip, read by tests and never drawn",
+    ),
+    (
+        "views/production/mixer/rows.rs",
+        "Aux",
+        "the kind of a strip, read by tests and never drawn",
+    ),
+    (
+        "views/production/mixer/rows.rs",
+        "Monitor",
+        "the kind of a strip, read by tests and never drawn",
+    ),
+    (
+        "views/production/mixer/rows.rs",
+        "Input",
+        "the kind of a strip, read by tests and never drawn",
+    ),
+    (
+        "views/production/mixer/rows.rs",
+        "Track",
+        "the kind of a strip, read by tests and never drawn",
+    ),
+    (
+        "views/production/mixer/rows/sends.rs",
+        "M",
+        "the mute button's mark, as mixing desks print it in every language",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "Cmd+",
+        "a modifier's name in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "Ctrl+",
+        "a modifier's name in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "Shift+",
+        "a modifier's name in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "Meta+",
+        "a modifier's name in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "Control+",
+        "a modifier's name in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "F2",
+        "the name of a key in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "M",
+        "the name of a key in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "G",
+        "the name of a key in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "C",
+        "the name of a key in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "Delete",
+        "the name of a key in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "P",
+        "the name of a key in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "A",
+        "the name of a key in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "V",
+        "the name of a key in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/mixer/patchbay/menu.rs",
+        "F",
+        "the name of a key in a shortcut, as every shortcut of the app shows it",
+    ),
+    (
+        "views/production/mixer/patchbay/meters.rs",
+        "a few channels",
+        "a test's expect message, never shown",
+    ),
+    (
+        "views/production/mixer/patchbay/mod.rs",
+        "Group",
+        "the name a new group is stored with in the routing, as the routing's default names are",
+    ),
+    (
+        "views/production/mixer/patchbay/mod.rs",
+        "Patchbay",
+        "a key context, never shown",
+    ),
+    (
+        "views/production/mixer/patchbay/paint.rs",
+        "{db:+.1} dB",
         "a level in decibels: a number and the unit's symbol",
     ),
 ];

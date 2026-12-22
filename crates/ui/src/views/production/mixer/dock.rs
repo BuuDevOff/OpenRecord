@@ -20,6 +20,7 @@ use openrecord_application::ports::preferences::AudioRoutingMode;
 
 use super::panel::MixerPanel;
 use super::patchbay::PatchbayView;
+use crate::locale::Key;
 use crate::components::ghost_button;
 use crate::services::UiServices;
 use crate::theme::Palette;
@@ -156,6 +157,8 @@ pub(super) fn tabs(
     }
     let shown = view.mixer_dock.tab();
     let available = DockTabs::patchbay_available(cx);
+    let language = crate::locale::language(cx);
+    let said = |key| crate::locale::text(key, language);
     let tab = |id: &'static str, tab: MixerTab, label: &'static str, name: &'static str| {
         let selected = shown == tab;
         let enabled = tab == MixerTab::Strips || available;
@@ -176,18 +179,18 @@ pub(super) fn tabs(
         .flex()
         .gap(px(2.0))
         .role(Role::TabList)
-        .aria_label("Mixer view")
+        .aria_label(said(Key::MixerViewName))
         .child(tab(
             "mixer-tab-strips",
             MixerTab::Strips,
-            "Strips",
-            "Mixer strips",
+            said(Key::MixerTabStrips),
+            said(Key::MixerTabStripsName),
         ))
         .child(tab(
             "mixer-tab-patchbay",
             MixerTab::Patchbay,
-            "Patchbay",
-            "Routing patchbay",
+            said(Key::MixerTabPatchbay),
+            said(Key::MixerTabPatchbayName),
         ))
         .into_any_element()
 }

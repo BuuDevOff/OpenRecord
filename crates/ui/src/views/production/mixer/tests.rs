@@ -1842,3 +1842,44 @@ fn a_solo_pressed_on_a_strip_relights_every_monitoring_dot_without_a_reload() {
     frames(&mut rig.cx, 4);
     assert!(heard(&rig, master));
 }
+
+#[test]
+fn a_change_of_language_says_the_strips_again_in_it() {
+    use crate::locale::{choose, Language, LanguageChoice};
+
+    let mut rig = open(with_monitor());
+    let input = NodeRef::Input(rig.routing.draft().inputs[0].id);
+    let index = index_of(&rig, input);
+    let said = |rig: &Rig| {
+        rig.panel.read_with(&rig.cx, |panel, _| {
+            let row = &panel.strips[index];
+            (
+                row.texts.fader.to_string(),
+                row.texts.pan_value.to_string(),
+                row.routes.spoken.to_string(),
+            )
+        })
+    };
+    let (fader, pan, _) = said(&rig);
+    let name = rig.routing.draft().inputs[0].name.clone();
+    assert_eq!(fader, format!("Fader of {name}"));
+    assert_eq!(pan, "Centre");
+
+    rig.cx
+        .update(|_, cx| choose(LanguageChoice::Fixed(Language::French), cx));
+    frames(&mut rig.cx, 4);
+    let (fader, pan, routes) = said(&rig);
+    assert_eq!(fader, format!("Fader de {name}"));
+    assert_eq!(pan, "Centre");
+    assert!(
+        routes.starts_with(&format!("{name}\u{a0}: ")),
+        "{routes}"
+    );
+    assert!(routes.ends_with("sur le retour"), "{routes}");
+
+    // And back, leaving the thread in English.
+    rig.cx
+        .update(|_, cx| choose(LanguageChoice::Fixed(Language::English), cx));
+    frames(&mut rig.cx, 4);
+    assert_eq!(said(&rig).0, format!("Fader of {name}"));
+}

@@ -58,8 +58,9 @@ const TABLE: &[(Key, &str)] = &[
         Key::LanguageScope,
         "Traduit pour l’instant\u{a0}: les catégories des paramètres, l’essentiel des pages \
          Général, Comptes, Sortie, Enregistrement, Récupération, Vidéo, Audio, Caméra \
-         virtuelle, Avancé, Confidentialité et Mises à jour, l’état de la diffusion, et les \
-         boutons de direct et d’enregistrement. Le reste est en anglais.",
+         virtuelle, Avancé, Confidentialité et Mises à jour, le routage audio, les tranches \
+         et la baie de brassage de la table de mixage, l’état de la diffusion, et les boutons \
+         de direct et d’enregistrement. Le reste est en anglais.",
     ),
     (
         Key::LanguageMemory,

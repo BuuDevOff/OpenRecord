@@ -24,6 +24,7 @@ use openrecord_domain::audio_routing::{
 };
 
 use super::PatchbayView;
+use crate::locale::Key;
 
 /// What the boxes of the selection are lined up by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,24 +36,18 @@ pub(super) enum Arrange {
 }
 
 /// The arrangements the node menu offers, with their labels, in order.
-pub(super) const ARRANGEMENTS: [(Arrange, &str); 8] = [
-    (Arrange::Align(Alignment::Left), "Align left edges"),
-    (Arrange::Align(Alignment::Right), "Align right edges"),
-    (Arrange::Align(Alignment::Top), "Align top edges"),
-    (Arrange::Align(Alignment::Bottom), "Align bottom edges"),
-    (
-        Arrange::Align(Alignment::CenterX),
-        "Align centres vertically",
-    ),
-    (
-        Arrange::Align(Alignment::CenterY),
-        "Align centres horizontally",
-    ),
+pub(super) const ARRANGEMENTS: [(Arrange, Key); 8] = [
+    (Arrange::Align(Alignment::Left), Key::PatchAlignLeft),
+    (Arrange::Align(Alignment::Right), Key::PatchAlignRight),
+    (Arrange::Align(Alignment::Top), Key::PatchAlignTop),
+    (Arrange::Align(Alignment::Bottom), Key::PatchAlignBottom),
+    (Arrange::Align(Alignment::CenterX), Key::PatchAlignCentresX),
+    (Arrange::Align(Alignment::CenterY), Key::PatchAlignCentresY),
     (
         Arrange::Distribute(Axis::Horizontal),
-        "Distribute horizontally",
+        Key::PatchDistributeX,
     ),
-    (Arrange::Distribute(Axis::Vertical), "Distribute vertically"),
+    (Arrange::Distribute(Axis::Vertical), Key::PatchDistributeY),
 ];
 
 /// The boxes needed for `arrange`: two to align, three to distribute.

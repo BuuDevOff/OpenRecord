@@ -45,6 +45,7 @@ use super::pan;
 use super::routes;
 use super::rows::{self, StripRow};
 use super::trim;
+use crate::locale::{self, fill, Key, Language};
 use crate::services::UiServices;
 
 /// Time between two meter reads: 30 per second.
@@ -94,6 +95,9 @@ pub struct MixerPanel {
     /// by this event is not drawn yet, and Production claims the focus
     /// on a press before the panel's own claim.
     pub(super) pending_focus: Option<FocusHandle>,
+    /// The language the strips were last said in: a change of language
+    /// reads the routing again, to say them in the new one.
+    pub(super) said_in: Language,
 }
 
 impl std::fmt::Debug for MixerPanel {
@@ -133,6 +137,7 @@ impl MixerPanel {
             monitor_focus: cx.focus_handle(),
             label: LabelState::new(cx),
             pending_focus: None,
+            said_in: locale::language(cx),
         };
         panel.follow(cx);
         panel.reload(cx);
@@ -209,7 +214,7 @@ impl MixerPanel {
         self.loaded = true;
         let previous = std::mem::take(&mut self.strips);
         self.strips = rows::rebuild(document, previous, cx);
-        routes::show(&mut self.strips, document, heard);
+        routes::show(&mut self.strips, document, heard, locale::language(cx));
         self.sync_effects(document, cx);
         self.document = Some(document.clone());
         cx.notify();
@@ -330,7 +335,8 @@ impl MixerPanel {
     fn edit_done(&mut self, node: NodeRef, result: Result<(), String>, cx: &mut Context<'_, Self>) {
         let index = self.index_of(node);
         if let Err(error) = result {
-            self.error = Some(format!("The mixer change was not applied: {error}").into());
+            let said = fill(Key::MixerNotApplied, locale::language(cx), &[("error", &error)]);
+            self.error = Some(said.into());
             if let Some(row) = index.and_then(|index| self.strips.get_mut(index)) {
                 row.edits = rows::EditQueue::default();
             }
@@ -429,7 +435,8 @@ impl MixerPanel {
     ) {
         let index = self.index_of(node);
         if let Err(error) = result {
-            self.error = Some(format!("The trim change was not applied: {error}").into());
+            let said = fill(Key::MixerTrimNotApplied, locale::language(cx), &[("error", &error)]);
+            self.error = Some(said.into());
             if let Some(row) = index.and_then(|index| self.strips.get_mut(index)) {
                 row.trim_edits = rows::EditQueue::default();
             }
@@ -470,9 +477,10 @@ impl MixerPanel {
                 .await;
             this.update(cx, |panel, cx| {
                 panel.history_busy = false;
-                panel.error = result
-                    .err()
-                    .map(|error| format!("The mixer could not undo or redo: {error}").into());
+                let language = locale::language(cx);
+                panel.error = result.err().map(|error| {
+                    fill(Key::MixerHistoryFailed, language, &[("error", &error)]).into()
+                });
                 panel.reload(cx);
                 cx.notify();
             })

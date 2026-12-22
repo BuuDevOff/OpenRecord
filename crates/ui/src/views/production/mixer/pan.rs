@@ -12,6 +12,8 @@ use std::cmp::Ordering;
 
 use gpui::SharedString;
 
+use crate::locale::{fill, text, Key, Language};
+
 /// Hundredths the arrow keys move.
 const STEP: i16 = 5;
 
@@ -86,27 +88,30 @@ pub fn step_for_key(pan: f32, key: &str) -> Option<f32> {
     Some(from_hundredths(next))
 }
 
-/// The readout of `pan`: "C", "L25", "R100". It formats, so a view builds
-/// it when the pan changes, not per frame.
+/// The readout of `pan` in `language`: "C", "L25", "R100" in English. It
+/// formats, so a view builds it when the pan changes, not per frame.
 #[must_use]
-pub fn label(pan: f32) -> SharedString {
-    let at = hundredths(pan);
-    match at.cmp(&0) {
-        Ordering::Equal => SharedString::new_static("C"),
-        Ordering::Less => SharedString::from(format!("L{}", -at)),
-        Ordering::Greater => SharedString::from(format!("R{at}")),
-    }
+pub fn label(pan: f32, language: Language) -> SharedString {
+    said(pan, language, [Key::PanLeftShort, Key::PanCentreShort, Key::PanRightShort])
 }
 
-/// What a screen reader says of `pan`: "Centre", "25% left", "100% right".
+/// What a screen reader says of `pan` in `language`: "Centre", "25% left",
+/// "100% right" in English.
 #[must_use]
-pub fn spoken(pan: f32) -> SharedString {
+pub fn spoken(pan: f32, language: Language) -> SharedString {
+    said(pan, language, [Key::PanLeft, Key::PanCentre, Key::PanRight])
+}
+
+/// `pan` said with `[left, centre, right]`, whose `{at}` is how far, in
+/// hundredths.
+fn said(pan: f32, language: Language, [left, centre, right]: [Key; 3]) -> SharedString {
     let at = hundredths(pan);
-    match at.cmp(&0) {
-        Ordering::Equal => SharedString::new_static("Centre"),
-        Ordering::Less => SharedString::from(format!("{}% left", -at)),
-        Ordering::Greater => SharedString::from(format!("{at}% right")),
-    }
+    let key = match at.cmp(&0) {
+        Ordering::Equal => return SharedString::new_static(text(centre, language)),
+        Ordering::Less => left,
+        Ordering::Greater => right,
+    };
+    SharedString::from(fill(key, language, &[("at", &at.abs().to_string())]))
 }
 
 #[cfg(test)]
@@ -170,12 +175,17 @@ mod tests {
 
     #[test]
     fn the_readout_names_the_side() {
-        assert_eq!(label(0.0).as_ref(), "C");
-        assert_eq!(label(-0.25).as_ref(), "L25");
-        assert_eq!(label(1.0).as_ref(), "R100");
-        assert_eq!(label(0.004).as_ref(), "C");
-        assert_eq!(spoken(0.0).as_ref(), "Centre");
-        assert_eq!(spoken(-0.5).as_ref(), "50% left");
-        assert_eq!(spoken(0.05).as_ref(), "5% right");
+        assert_eq!(label(0.0, Language::English).as_ref(), "C");
+        assert_eq!(label(-0.25, Language::English).as_ref(), "L25");
+        assert_eq!(label(1.0, Language::English).as_ref(), "R100");
+        assert_eq!(label(0.004, Language::English).as_ref(), "C");
+        assert_eq!(spoken(0.0, Language::English).as_ref(), "Centre");
+        assert_eq!(spoken(-0.5, Language::English).as_ref(), "50% left");
+        assert_eq!(spoken(0.05, Language::English).as_ref(), "5% right");
+        assert_eq!(spoken(-0.5, Language::French).as_ref(), "50\u{a0}% à gauche");
+        assert_eq!(spoken(0.05, Language::French).as_ref(), "5\u{a0}% à droite");
+        assert_eq!(label(-0.25, Language::French).as_ref(), "G25");
+        assert_eq!(label(1.0, Language::French).as_ref(), "D100");
+        assert_eq!(label(0.0, Language::French).as_ref(), "C");
     }
 }
