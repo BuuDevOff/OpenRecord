@@ -181,7 +181,7 @@ pub struct EnabledProfile {
 /// pipeline encodes one canvas at one rate.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StreamProfiles {
-    profiles: Vec<EnabledProfile>,
+    profiles: Vec<(DestinationId, DestinationProfile)>,
 }
 
 impl StreamProfiles {
@@ -189,7 +189,20 @@ impl StreamProfiles {
     /// [`DestinationService::enabled_profiles`] reads them.
     #[must_use]
     pub fn new(profiles: Vec<EnabledProfile>) -> Self {
-        Self { profiles }
+        Self {
+            profiles: profiles
+                .into_iter()
+                .map(|enabled| (enabled.destination, enabled.profile))
+                .collect(),
+        }
+    }
+
+    /// The profile of one destination, for a retry.
+    #[must_use]
+    pub fn one(destination: DestinationId, profile: DestinationProfile) -> Self {
+        Self {
+            profiles: vec![(destination, profile)],
+        }
     }
 
     /// The profile of `destination`, every choice automatic when it has
@@ -198,8 +211,8 @@ impl StreamProfiles {
     pub fn of(&self, destination: DestinationId) -> DestinationProfile {
         self.profiles
             .iter()
-            .find(|profile| profile.destination == destination)
-            .map_or_else(DestinationProfile::default, |profile| profile.profile)
+            .find(|(owner, _)| *owner == destination)
+            .map_or_else(DestinationProfile::default, |(_, profile)| *profile)
     }
 
     /// `resolved`, where a destination whose profile its platform no

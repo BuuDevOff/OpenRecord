@@ -510,5 +510,5 @@ fn a_new_destination_profile_is_checked_before_the_destination_exists() {
             .check_new_profile(&PlatformId::custom(), &hevc, &canvases),
         Err(DestinationError::EncoderRefused(_))
     ));
-    assert!(fixture.service.list().unwrap().is_empty());
+    assert_eq!(fixture.service.list().unwrap(), Vec::<Destination>::new());
 }

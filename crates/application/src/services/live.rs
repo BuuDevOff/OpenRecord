@@ -27,6 +27,19 @@
 //! ([`StreamingService::start_routed`]); each mix is encoded once, and
 //! the destinations that publish one share its packets.
 //!
+//! # Stream profiles (ADR-0178)
+//!
+//! Each destination's saved profile is read at every start and retry
+//! ([`StreamProfiles`]). The pipeline runs one video encoder, so a
+//! destination whose profile its platform no longer allows fails alone as
+//! not configured, the stream's bitrate is the lowest the destinations
+//! ask for (each its profile's or its platform's documented maximum),
+//! and a destination whose profile names another codec than the
+//! pipeline's fails with [`StreamFailure::UnsupportedCodec`]. A profile's
+//! canvas, frame rate and audio bitrate are not applied: every
+//! destination receives the program canvas. Through a relay, the
+//! profiles are not read.
+//!
 //! # Relay and upload (ADR-0179)
 //!
 //! With an [`UploadService`] ([`LiveService::with_upload`]), Go Live sends
@@ -59,7 +72,7 @@ use crate::ports::live::upload::{FanOut, UploadCheck, RELAY_DESTINATION};
 use crate::ports::live::{GoLive, LiveError, LiveHealth, LiveStatus};
 use crate::ports::streaming::{StreamFailure, StreamLayout};
 use crate::services::destinations::{
-    DestinationError, DestinationService, PublishTarget, ResolvedTarget,
+    DestinationError, DestinationService, PublishTarget, ResolvedTarget, StreamProfiles,
 };
 use crate::services::program_output::{OutputError, ProgramOutputs, StreamHealth};
 use crate::services::streaming::{RetryError, StreamingError, StreamingService};
@@ -263,13 +276,19 @@ impl LiveService {
         if resolved.is_empty() {
             return Err(LiveError::NoDestination);
         }
+        let profiles = self.stream_profiles()?;
+        let resolved = profiles.check(resolved);
         let count = resolved.len();
-        let max_kbps = bitrate_cap(&resolved);
+        let max_kbps = profiles.bitrate_cap(&resolved);
+        let gate = move |target: &PublishTarget, layout: &StreamLayout| {
+            profiles.codec_gate(target, layout)?;
+            platform_gate(target, layout)
+        };
         let streaming = &self.streaming;
         let video = self
             .outputs
             .start_stream_routed(max_kbps, move |layout, audio| {
-                streaming.start_routed(resolved, layout, &audio, &platform_gate)
+                streaming.start_routed(resolved, layout, &audio, &gate)
             })
             .map_err(|error| start_failure(&error))?;
         info!(
@@ -282,6 +301,17 @@ impl LiveService {
             destinations: count,
             relayed: false,
         })
+    }
+
+    /// The saved stream profiles of the enabled destinations (ADR-0178).
+    fn stream_profiles(&self) -> Result<StreamProfiles, LiveError> {
+        self.destinations
+            .enabled_profiles()
+            .map(StreamProfiles::new)
+            .map_err(|error| {
+                warn!(%error, "the destinations' stream profiles could not be read");
+                LiveError::Failed(DESTINATIONS_UNREADABLE.to_owned())
+            })
     }
 
     /// Go live on the relay alone, at the bitrate cap of the enabled
@@ -471,16 +501,27 @@ impl GoLive for LiveService {
         };
         // Read before the outputs' lock: it can wait on the credential
         // store.
+        let mut profiles = StreamProfiles::default();
         let resolved = if relayed && destination == RELAY_DESTINATION {
             // The relay turned off since the start keeps its lane: it
             // fails as one with no server.
             self.relay()?
                 .unwrap_or(Err(DestinationError::NotFound(RELAY_DESTINATION)))
         } else {
-            self.destinations.resolve_publish_target(destination)
+            // A profile that cannot be read retries as automatic; a
+            // destination removed meanwhile fails to resolve anyway.
+            let profile = self.destinations.profile(destination).unwrap_or_default();
+            profiles = StreamProfiles::one(destination, profile);
+            self.destinations
+                .resolve_publish_target(destination)
+                .and_then(|target| profiles.check_target(target))
+        };
+        let gate = |target: &PublishTarget, layout: &StreamLayout| {
+            profiles.codec_gate(target, layout)?;
+            platform_gate(target, layout)
         };
         self.outputs
-            .retry_stream(destination, resolved, &platform_gate)
+            .retry_stream(destination, resolved, &gate)
             .map_err(|error| match error {
                 OutputError::NotStreaming | OutputError::Retry(RetryError::Ended) => {
                     LiveError::NotLive

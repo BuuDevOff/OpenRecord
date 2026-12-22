@@ -614,3 +614,99 @@ fn going_live_gives_each_destination_the_mix_the_program_selects_for_it() {
         2
     );
 }
+
+#[test]
+fn the_stream_bitrate_follows_the_destinations_profiles() {
+    use openrecord_domain::canvas::CanvasSet;
+    use openrecord_domain::stream::profile::DestinationProfile;
+
+    let rig = rig(FakeLauncher::new(VideoCodec::H264));
+    let twitch = rig
+        .destinations
+        .add(&draft("twitch", None), Some(Secret::new("key-one")))
+        .unwrap();
+    let custom = rig
+        .destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/own")),
+            Some(Secret::new("key-two")),
+        )
+        .unwrap();
+    rig.destinations
+        .set_profile(
+            custom,
+            &DestinationProfile {
+                video_kbps: Some(3_500),
+                ..DestinationProfile::default()
+            },
+            &CanvasSet::standard(),
+        )
+        .unwrap();
+    assert_eq!(rig.live.start(), Ok(2));
+    // Twitch documents 6000 kbps; the custom server asks for 3500.
+    assert_eq!(
+        rig.launcher.launches(),
+        [ProgramRate::Stream {
+            max_kbps: Some(3_500)
+        }]
+    );
+    wait_until("both destinations to go live", || {
+        [twitch, custom]
+            .iter()
+            .all(|id| matches!(status_of(&rig, *id), LinkStatus::Live { .. }))
+    });
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+#[test]
+fn a_destination_asking_for_another_codec_fails_alone_without_network_io() {
+    use openrecord_domain::canvas::CanvasSet;
+    use openrecord_domain::stream::profile::{DestinationProfile, StreamCodec};
+
+    let rig = rig(FakeLauncher::new(VideoCodec::H264));
+    let plain = rig
+        .destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/plain")),
+            Some(Secret::new("key-one")),
+        )
+        .unwrap();
+    let hevc = rig
+        .destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/hevc")),
+            Some(Secret::new("key-two")),
+        )
+        .unwrap();
+    rig.destinations
+        .set_profile(
+            hevc,
+            &DestinationProfile {
+                codec: Some(StreamCodec::Hevc),
+                ..DestinationProfile::default()
+            },
+            &CanvasSet::standard(),
+        )
+        .unwrap();
+    assert_eq!(rig.live.start(), Ok(2));
+    wait_until("the plain destination to go live", || {
+        matches!(status_of(&rig, plain), LinkStatus::Live { .. })
+    });
+    assert_eq!(
+        status_of(&rig, hevc),
+        LinkStatus::Failed {
+            reason: StreamFailure::UnsupportedCodec
+        }
+    );
+    assert_eq!(rig.transport.connects(hevc.get()), 0, "no network I/O");
+    // A retry reads the profile again and is refused the same way.
+    assert_eq!(rig.live.retry(hevc), Ok(()));
+    assert_eq!(
+        status_of(&rig, hevc),
+        LinkStatus::Failed {
+            reason: StreamFailure::UnsupportedCodec
+        }
+    );
+    assert_eq!(rig.transport.connects(hevc.get()), 0);
+    assert_eq!(rig.live.stop(), Ok(()));
+}
