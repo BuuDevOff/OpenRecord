@@ -63,7 +63,8 @@ cargo test -p openrecord-plugins --test example_plugins
 - `session.holds("notify")` says whether a capability was granted;
 - `session.request(call)` sends a request and waits for its reply,
   answering heartbeats meanwhile; a refusal (`not-granted`,
-  `over-quota`, `invalid`, `failed`) is an answer, not an error;
+  `over-quota`, `invalid`, `failed`) is an answer, not an error; more
+  than 10 notifications in a minute are `over-quota`;
 - `session.log(text)` sends a log line (kept in developer mode only);
 - `session.next_event()` answers the next heartbeat (`Event::Tick`) or
   says goodbye to a shutdown (`Event::Shutdown`); exit then.

@@ -10,6 +10,9 @@
 //!   and the plugin is stopped;
 //! - **log lines**: at most [`Quotas::log_lines_per_minute`] kept; the
 //!   others are counted and dropped, never a fault;
+//! - **notifications**: at most [`Quotas::notifications_per_minute`]; the
+//!   others are refused, not a fault, so a plugin cannot push Open
+//!   Record's own notices out of the user's sight;
 //! - **storage**: the bytes kept under all keys stay within the quota the
 //!   plugin was granted; a store beyond it is refused, not a fault;
 //! - **time**: the handshake and every heartbeat are answered within
@@ -33,6 +36,8 @@ pub struct Quotas {
     pub messages_per_second: u32,
     /// Log lines kept per minute: 60. The others are counted and dropped.
     pub log_lines_per_minute: u32,
+    /// Notifications shown per minute: 10. The others are refused.
+    pub notifications_per_minute: u32,
     /// Bytes the plugin may keep in its storage, if it holds `storage`.
     pub storage_bytes: Option<u64>,
     /// Time from start to the plugin's welcome: 5 seconds.
@@ -50,6 +55,7 @@ impl Quotas {
         Self {
             messages_per_second: 200,
             log_lines_per_minute: 60,
+            notifications_per_minute: 10,
             storage_bytes: gate.storage_quota(),
             handshake_deadline: Duration::from_secs(5),
             heartbeat_every: Duration::from_secs(1),
@@ -64,6 +70,10 @@ pub enum QuotaExceeded {
     /// More messages in one second than allowed: the plugin is stopped.
     #[error("the plugin sent more messages per second than allowed")]
     MessageRate,
+    /// More notifications in one minute than allowed: the notification is
+    /// refused.
+    #[error("the plugin asked for more notifications per minute than allowed")]
+    Notifications,
     /// A store would keep more bytes than the plugin's quota, or the
     /// plugin holds no storage: the store is refused.
     #[error("the plugin's storage quota would be exceeded")]
@@ -76,6 +86,7 @@ pub struct QuotaMeter {
     quotas: Quotas,
     messages: Window,
     logs: Window,
+    notifications: Window,
     logs_dropped: u64,
     stored: BTreeMap<String, u64>,
     stored_bytes: u64,
@@ -115,6 +126,7 @@ impl QuotaMeter {
             quotas,
             messages: window,
             logs: window,
+            notifications: window,
             logs_dropped: 0,
             stored: BTreeMap::new(),
             stored_bytes: 0,
@@ -151,6 +163,19 @@ impl QuotaMeter {
             self.logs_dropped = self.logs_dropped.saturating_add(1);
         }
         kept
+    }
+
+    /// Whether a notification asked for at `now` is shown.
+    pub fn admit_notification(&mut self, now: Instant) -> Result<(), QuotaExceeded> {
+        if self.notifications.admit(
+            now,
+            Duration::from_secs(60),
+            self.quotas.notifications_per_minute,
+        ) {
+            Ok(())
+        } else {
+            Err(QuotaExceeded::Notifications)
+        }
     }
 
     /// Log lines dropped so far.
@@ -250,6 +275,23 @@ mod tests {
         assert_eq!(meter.logs_dropped(), 2);
         assert!(meter.admit_log(start + Duration::from_secs(60)));
         assert_eq!(meter.logs_dropped(), 2);
+    }
+
+    #[test]
+    fn notifications_are_counted_per_minute() {
+        let mut meter = QuotaMeter::new(quotas(None));
+        let start = Instant::now();
+        for _ in 0..10 {
+            assert_eq!(meter.admit_notification(start), Ok(()));
+        }
+        assert_eq!(
+            meter.admit_notification(start + Duration::from_secs(59)),
+            Err(QuotaExceeded::Notifications)
+        );
+        assert_eq!(
+            meter.admit_notification(start + Duration::from_secs(60)),
+            Ok(())
+        );
     }
 
     #[test]

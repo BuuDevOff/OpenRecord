@@ -15,7 +15,7 @@ use openrecord_application::ports::plugin_process::{
     LimitHit, PluginChild, PluginLaunch, PluginLauncher, PluginPipes,
 };
 use openrecord_domain::plugin::{
-    PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
+    Capability, PluginId, PluginKind, PluginLimits, PluginManifest, PluginVersion, VersionRange,
 };
 use openrecord_plugins::gate::CapabilityGate;
 use openrecord_plugins::lifecycle::PluginState;
@@ -29,11 +29,13 @@ use openrecord_plugins::supervisor::{CallHandler, Supervisor};
 /// How long a test waits for a state before it fails.
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// Counts the calls that passed the supervisor's checks.
 #[derive(Debug, Default)]
-struct Ignore;
+struct Count(u32);
 
-impl CallHandler for Ignore {
+impl CallHandler for Count {
     fn call(&mut self, _plugin: &PluginId, _call: &Call) -> Outcome {
+        self.0 += 1;
         Outcome::Done
     }
 
@@ -157,8 +159,9 @@ impl PluginLauncher for Pipelining {
     }
 }
 
-#[test]
-fn a_second_of_requests_sent_at_once_is_answered_before_the_plugin_reads() {
+/// A supervisor of a plugin granted `capabilities` that sends a second's
+/// worth of notifications at once, how many that is, and its input.
+fn pipelining(capabilities: &[Capability]) -> (Supervisor, Quotas, Arc<Input>) {
     let manifest = PluginManifest {
         id: PluginId::parse("org.openrecord.example").unwrap(),
         name: "Example".into(),
@@ -167,35 +170,41 @@ fn a_second_of_requests_sent_at_once_is_answered_before_the_plugin_reads() {
         license: "MIT".into(),
         kind: PluginKind::MediaProcess,
         host_api: VersionRange::compatible_with(PluginVersion::new(0, 1, 0)),
-        capabilities: Vec::new(),
+        capabilities: capabilities.to_vec(),
         limits: PluginLimits::DEFAULT,
     };
     let quotas = Quotas {
         // No heartbeat: the script answers none.
         heartbeat_every: Duration::from_secs(3600),
-        ..Quotas::for_gate(&CapabilityGate::new(&manifest, &[]).unwrap())
+        ..Quotas::for_gate(&CapabilityGate::new(&manifest, capabilities).unwrap())
     };
-    let requests = u64::from(quotas.messages_per_second);
     let input = Arc::new(Input::default());
     let launch = Launch {
         program: PathBuf::from("in-memory"),
         args: Vec::new(),
         working_dir: PathBuf::new(),
     };
-    let mut supervisor = Supervisor::new(manifest, &[], launch)
+    let mut supervisor = Supervisor::new(manifest, capabilities, launch)
         .unwrap()
         .with_quotas(quotas)
         .with_launcher(Arc::new(Pipelining {
-            requests,
+            requests: u64::from(quotas.messages_per_second),
             input: Arc::clone(&input),
         }));
     supervisor.enable().unwrap();
+    (supervisor, quotas, input)
+}
+
+#[test]
+fn a_second_of_requests_sent_at_once_is_answered_before_the_plugin_reads() {
+    let (mut supervisor, quotas, input) = pipelining(&[]);
+    let requests = u64::from(quotas.messages_per_second);
 
     // Every request is served while the plugin has read nothing yet.
     let started = Instant::now();
     while supervisor.activity().refused < requests {
         assert!(started.elapsed() < PATIENCE, "{:?}", supervisor.activity());
-        supervisor.poll(&mut Ignore);
+        supervisor.poll(&mut Count::default());
         assert_eq!(supervisor.activity().last_fault, None);
         thread::sleep(Duration::from_millis(1));
     }
@@ -208,4 +217,22 @@ fn a_second_of_requests_sent_at_once_is_answered_before_the_plugin_reads() {
         thread::sleep(Duration::from_millis(1));
     }
     assert_eq!(input.answered(), (0..requests).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_flood_of_notifications_is_refused_beyond_the_minutes_quota() {
+    let (mut supervisor, quotas, _input) = pipelining(&[Capability::Notify]);
+    let requests = u64::from(quotas.messages_per_second);
+    let mut shown = Count::default();
+    let started = Instant::now();
+    while supervisor.activity().done + supervisor.activity().refused < requests {
+        assert!(started.elapsed() < PATIENCE, "{:?}", supervisor.activity());
+        supervisor.poll(&mut shown);
+        thread::sleep(Duration::from_millis(1));
+    }
+    // Only the first ones reach the app, and a refusal is no fault. (The
+    // patience is a minute at most, the length of the quota's window.)
+    assert_eq!(shown.0, 10);
+    assert_eq!(supervisor.activity().refused, requests - 10);
+    assert_eq!(supervisor.state(), PluginState::Running);
 }

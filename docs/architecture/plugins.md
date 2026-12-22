@@ -226,7 +226,8 @@ is checked in this order, and only one that passes reaches the host's
 1. the message rate (a fault when exceeded);
 2. the call's field rules (refused `invalid`);
 3. the capability gate (refused `not-granted`);
-4. for a store, the storage quota (refused `over-quota`).
+4. for a store, the storage quota, and for a notification, the
+   notifications of the minute (refused `over-quota`).
 
 Refusals are answered and are not faults: a plugin may ask, and be told
 no.
@@ -281,6 +282,7 @@ of the pipe.
 | Frame size | 64 KiB | the frame is not read; *protocol* fault |
 | Messages | 200 in any one-second window | *quota* fault |
 | Log lines | 60 per minute | dropped and counted |
+| Notifications | 10 per minute | the notification is refused, so a plugin cannot push Open Record's own notices out of sight |
 | Storage | the quota granted (at most 1 GiB) | the store is refused |
 | Handshake | 5 s | *unresponsive* fault |
 | Heartbeat answer | 2 s | *unresponsive* fault |

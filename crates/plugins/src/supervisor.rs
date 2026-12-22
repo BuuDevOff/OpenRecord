@@ -9,8 +9,8 @@
 //!
 //! What the plugin asks is checked in this order, and only a call that
 //! passes reaches the [`CallHandler`]: the message rate (a fault), the
-//! call's fields (refused), the capability gate (refused), the storage
-//! quota (refused). Any fault kills the process at once and hands the
+//! call's fields (refused), the capability gate (refused), the storage or
+//! notification quota (refused). Any fault kills the process at once and hands the
 //! plugin to its lifecycle, which restarts it with a back-off or disables
 //! it.
 //!
@@ -345,7 +345,7 @@ impl Supervisor {
                     _ => return self.fault(Some(session), Fault::Protocol),
                 },
                 PluginMessage::Request { id, call } => {
-                    let outcome = self.answer(&mut session.meter, &call, handler);
+                    let outcome = self.answer(&mut session.meter, now, &call, handler);
                     match outcome {
                         Outcome::Done => self.activity.done += 1,
                         Outcome::Refused(_) => self.activity.refused += 1,
@@ -388,6 +388,7 @@ impl Supervisor {
     fn answer(
         &self,
         meter: &mut QuotaMeter,
+        now: Instant,
         call: &Call,
         handler: &mut dyn CallHandler,
     ) -> Outcome {
@@ -398,6 +399,9 @@ impl Supervisor {
             Call::Notify { .. } => {
                 if !self.gate.permits(Capability::Notify) {
                     return Outcome::Refused(Refusal::NotGranted);
+                }
+                if meter.admit_notification(now).is_err() {
+                    return Outcome::Refused(Refusal::OverQuota);
                 }
             }
             Call::Store { key, value } => {
