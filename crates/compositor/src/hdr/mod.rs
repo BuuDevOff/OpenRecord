@@ -29,8 +29,14 @@
 //! of the same stride). Width and height are even. Chroma samples are
 //! taken as centred in their 2×2 block: encoding averages the block,
 //! decoding repeats the sample over it.
+//!
+//! Static HDR metadata (ADR-0238): [`HdrOptions::with_metadata`] takes
+//! the PQ source peak from a stream's mastering display and content light
+//! level, and [`ContentLightMeter`] measures MaxCLL and MaxFALL on PQ
+//! frames.
 
 mod gamut;
+mod light_level;
 mod p010;
 mod tone_map;
 mod transfer;
@@ -38,12 +44,13 @@ mod ycbcr;
 
 use openrecord_application::ports::compositor::CompositorError;
 use openrecord_media_core::{
-    ColorPrimaries, ColorRange, ColorSpace, MatrixCoefficients, TransferFunction,
+    ColorPrimaries, ColorRange, ColorSpace, HdrMetadata, MatrixCoefficients, TransferFunction,
 };
 
 pub use gamut::{
     chromaticities, conversion, luminance_weights, multiply_vector, rgb_to_xyz, Matrix3, IDENTITY,
 };
+pub use light_level::{frame_light, ContentLightMeter, FrameLight};
 pub use p010::{p010_len, p010_to_rgb8, rgb8_to_p010};
 pub use tone_map::Bt2390;
 pub use transfer::{
@@ -67,6 +74,22 @@ pub struct HdrOptions {
     /// Peak of the display HLG is rendered for (its OOTF). 1000 nits, the
     /// nominal display of BT.2100.
     pub hlg_peak_nits: f64,
+}
+
+impl HdrOptions {
+    /// These options with the PQ source peak taken from `metadata`:
+    /// MaxCLL when known and not above the mastering peak, otherwise the
+    /// mastering peak ([`HdrMetadata::content_peak_nits`]). Unchanged when
+    /// the stream carries neither (ADR-0238).
+    #[must_use]
+    pub fn with_metadata(self, metadata: &HdrMetadata) -> Self {
+        Self {
+            pq_source_peak_nits: metadata
+                .content_peak_nits()
+                .unwrap_or(self.pq_source_peak_nits),
+            ..self
+        }
+    }
 }
 
 impl Default for HdrOptions {
@@ -365,6 +388,38 @@ mod tests {
         for channel in gray {
             assert!((channel - 0.5).abs() < 1e-12, "{gray:?}");
         }
+    }
+
+    #[test]
+    fn the_source_peak_follows_the_stream_metadata() {
+        use openrecord_media_core::{ContentLightLevel, MasteringDisplay};
+
+        let defaults = HdrOptions::default();
+        assert_eq!(defaults.with_metadata(&HdrMetadata::default()), defaults);
+        let display =
+            MasteringDisplay::from_nits(ColorPrimaries::DisplayP3, 4000.0, 0.005).unwrap();
+        let graded = HdrMetadata {
+            mastering_display: Some(display),
+            content_light: None,
+        };
+        assert!((defaults.with_metadata(&graded).pq_source_peak_nits - 4000.0).abs() < 1e-9);
+        let measured = HdrMetadata {
+            content_light: Some(ContentLightLevel::new(600, 200).unwrap()),
+            ..graded
+        };
+        let options = defaults.with_metadata(&measured);
+        assert!((options.pq_source_peak_nits - 600.0).abs() < 1e-9);
+        assert_eq!(options.sdr_white_nits, defaults.sdr_white_nits);
+        // A 600 cd/m² peak now lands on SDR white, where the 1000 cd/m²
+        // default leaves it below.
+        let decode = HdrConversion::decode(ColorSpace::BT2020_HDR10, options).unwrap();
+        let white = decode.decode_pixel([pq_inverse_eotf(600.0), 0.0, 0.0]);
+        for channel in white {
+            assert!((channel - 1.0).abs() < 1e-9, "{white:?}");
+        }
+        let default = HdrConversion::decode(ColorSpace::BT2020_HDR10, defaults).unwrap();
+        let below = default.decode_pixel([pq_inverse_eotf(600.0), 0.0, 0.0])[0];
+        assert!(below < 1.0 - 1e-6, "{below}");
     }
 
     #[test]

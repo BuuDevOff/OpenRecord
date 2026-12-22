@@ -102,6 +102,57 @@ fn to_u8(value: f64) -> u8 {
     (value * 255.0 + 0.5).floor().clamp(0.0, 255.0) as u8
 }
 
+/// A P010 CPU frame whose size, stride and length were checked.
+pub(super) struct P010Frame<'a> {
+    pixels: Pixels<'a>,
+}
+
+impl<'a> P010Frame<'a> {
+    /// `frame` when it is a P010 CPU frame of even size whose data holds
+    /// both planes.
+    pub(super) fn check(frame: &'a VideoFrame) -> Result<Self, CompositorError> {
+        let pixels = cpu_frame(frame)?;
+        if pixels.format != PixelFormat::P010 {
+            return Err(CompositorError::Unsupported(format!(
+                "expected P010, not {:?}",
+                pixels.format
+            )));
+        }
+        even_size(&pixels)?;
+        let needed = p010_len(
+            u32::try_from(pixels.width).unwrap_or(u32::MAX),
+            u32::try_from(pixels.height).unwrap_or(u32::MAX),
+            u32::try_from(pixels.stride).unwrap_or(0),
+        );
+        if needed.is_none_or(|needed| pixels.data.len() < needed) {
+            return Err(invalid(&pixels));
+        }
+        Ok(Self { pixels })
+    }
+
+    /// Width and height in pixels.
+    pub(super) fn size(&self) -> (usize, usize) {
+        (self.pixels.width, self.pixels.height)
+    }
+
+    /// Colour space the frame says it is in.
+    pub(super) fn color_space(&self) -> ColorSpace {
+        self.pixels.color_space
+    }
+
+    /// 10-bit Y, Cb and Cr codes of pixel `(x, y)`: its own luma and the
+    /// chroma of its 2×2 block.
+    pub(super) fn codes(&self, x: usize, y: usize) -> [u16; 3] {
+        let (data, stride) = (self.pixels.data, self.pixels.stride);
+        let chroma = stride * self.pixels.height + (y / 2) * stride + (x / 2) * 4;
+        [
+            sample(data, y * stride + x * 2),
+            sample(data, chroma),
+            sample(data, chroma + 2),
+        ]
+    }
+}
+
 /// Convert a P010 CPU frame (SDR, PQ or HLG, as its colour space says) to
 /// 8-bit `out` (BGRA or RGBA) SDR BT.709, opaque, rows `4 · width` bytes.
 pub fn p010_to_rgb8(
@@ -109,37 +160,16 @@ pub fn p010_to_rgb8(
     out: PixelFormat,
     options: HdrOptions,
 ) -> Result<VideoFrame, CompositorError> {
-    let pixels = cpu_frame(frame)?;
-    if pixels.format != PixelFormat::P010 {
-        return Err(CompositorError::Unsupported(format!(
-            "expected P010, not {:?}",
-            pixels.format
-        )));
-    }
+    let pixels = P010Frame::check(frame)?;
     let (red, blue) = channel_order(out)?;
-    even_size(&pixels)?;
-    let needed = p010_len(
-        u32::try_from(pixels.width).unwrap_or(u32::MAX),
-        u32::try_from(pixels.height).unwrap_or(u32::MAX),
-        u32::try_from(pixels.stride).unwrap_or(0),
-    );
-    if needed.is_none_or(|needed| pixels.data.len() < needed) {
-        return Err(invalid(&pixels));
-    }
-    let conversion = HdrConversion::decode(pixels.color_space, options)?;
+    let conversion = HdrConversion::decode(pixels.color_space(), options)?;
     let q = conversion.quantizer;
-    let (width, height, stride, data) = (pixels.width, pixels.height, pixels.stride, pixels.data);
-    let chroma_start = stride * height;
+    let (width, height) = pixels.size();
     let mut rgb = vec![0_u8; width * height * 4];
     for y in 0..height {
         for x in 0..width {
-            let luma = sample(data, y * stride + x * 2);
-            let chroma = chroma_start + (y / 2) * stride + (x / 2) * 4;
-            let ycbcr = [
-                q.luma_value(luma),
-                q.chroma_value(sample(data, chroma)),
-                q.chroma_value(sample(data, chroma + 2)),
-            ];
+            let [luma, cb, cr] = pixels.codes(x, y);
+            let ycbcr = [q.luma_value(luma), q.chroma_value(cb), q.chroma_value(cr)];
             let [r, g, b] = conversion.decode_pixel(ycbcr).map(to_u8);
             let pixel = &mut rgb[(y * width + x) * 4..][..4];
             pixel[red] = r;
@@ -154,7 +184,7 @@ pub fn p010_to_rgb8(
         height: frame.size().1,
         stride: frame.size().0 * 4,
         data: Arc::from(rgb.into_boxed_slice()),
-        color_space: conversion.rgb_color_space(pixels.color_space.transfer),
+        color_space: conversion.rgb_color_space(pixels.color_space().transfer),
         pts: frame.pts(),
     })
 }
