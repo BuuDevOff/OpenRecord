@@ -1,12 +1,11 @@
 //! When the resource figures are sampled, and the recorder's status read
 //! (ADR-0027): about once a second while the Production tab is on screen
 //! in a window that is not minimised, and not wholly covered or otherwise
-//! out of sight as far as the exposure tracker can tell (ADR-0034). Once
-//! the tab is hidden, at most one more sample is taken before sampling
-//! stops (see below).
+//! out of sight as far as the exposure tracker can tell (ADR-0034).
 //!
-//! The view cannot ask the shell which tab is shown, so it infers it from
-//! GPUI's redraw behaviour (GPUI 0.3.0, read in source): a view drawn in
+//! The shell tells the view when it shows another tab, and sampling stops
+//! at once. A view hidden any other way infers it from GPUI's redraw
+//! behaviour (GPUI 0.3.0, read in source): a view drawn in
 //! the last frame re-renders whenever a redraw is requested, and a view
 //! that was not drawn does not. Every redraw request therefore goes
 //! through [`SamplerGate::redraw_requested`], and every render through

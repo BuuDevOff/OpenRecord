@@ -404,6 +404,25 @@ impl ProductionView {
         self.reload_channels(cx);
         self.refresh_camera(cx);
         self.mixer.update(cx, MixerPanel::reload);
+        self.delay.update(cx, QuickDelay::load_settings);
+    }
+
+    /// The shell shows another tab: stop sampling now, so that coming back
+    /// always activates the view, however short the visit. What Settings
+    /// changed (a destination switched on, a delay preset) is then read
+    /// again.
+    pub(crate) fn hide(&mut self, cx: &mut Context<'_, Self>) {
+        self.sampler = None;
+        self.gate = SamplerGate::default();
+        self.stop_sampling(cx);
+    }
+
+    /// What follows the end of sampling: the meters and the figures that
+    /// are rates stop too.
+    fn stop_sampling(&mut self, cx: &mut Context<'_, Self>) {
+        self.sync_metering(cx);
+        self.readout = self.readout.without_rates();
+        self.indicators.stop();
     }
 
     /// Run the mixer's meters while the tab is seen and the mixer is open
@@ -424,6 +443,12 @@ impl ProductionView {
     /// moves it there: the view would otherwise take it back as it draws.
     pub(crate) fn keep_focus_on(&mut self, stop: FocusHandle) {
         self.outside_stops.push(stop);
+    }
+
+    /// How many channels are shown switched on.
+    #[cfg(test)]
+    pub(crate) fn channels_on(&self) -> usize {
+        self.channels.enabled_count()
     }
 
     /// Keyboard shortcuts follow the focus path, so the view takes focus
@@ -535,9 +560,7 @@ impl ProductionView {
     fn tick(&mut self, window_visible: bool, cx: &mut Context<'_, Self>) -> Tick {
         let tick = self.gate.tick(window_visible);
         if tick == Tick::Stop {
-            self.sync_metering(cx);
-            self.readout = self.readout.without_rates();
-            self.indicators.stop();
+            self.stop_sampling(cx);
             // Redraws only if the view is still shown, which restarts
             // sampling; a hidden view ignores it.
             cx.notify();

@@ -384,6 +384,9 @@ impl Shell {
             // Closes an open destination form and wipes a typed stream key.
             self.settings_view.update(cx, SettingsView::leave);
         }
+        if self.tab == Tab::Production && tab != Tab::Production {
+            self.production.update(cx, ProductionView::hide);
+        }
         self.tab = tab;
         cx.notify();
     }

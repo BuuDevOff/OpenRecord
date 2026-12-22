@@ -17,8 +17,12 @@ use crate::theme::ThemeSettings;
 const MOST_STOPS: usize = 300;
 
 fn open() -> (VisualTestContext, Entity<Shell>) {
+    open_with(UiServices::in_memory())
+}
+
+fn open_with(services: UiServices) -> (VisualTestContext, Entity<Shell>) {
     let mut app = TestAppContext::single();
-    app.set_global(UiServices::in_memory());
+    app.set_global(services);
     let window = app.open_window(size(px(1440.0), px(900.0)), |window, cx| {
         Shell::new(ThemeSettings::default(), window, cx)
     });
@@ -150,4 +154,35 @@ fn the_tab_bar_opens_settings_whose_stops_tab_walks_both_ways() {
     press(&mut cx, "left");
     press(&mut cx, "enter");
     assert_eq!(shell.read_with(&cx, |shell, _| shell.tab), Tab::Production);
+}
+
+#[test]
+fn a_quick_trip_to_settings_reads_the_channels_again() {
+    use openrecord_application::services::destinations::DestinationDraft;
+    use openrecord_domain::platform::PlatformId;
+    use openrecord_domain::stream::Protocol;
+
+    let services = UiServices::in_memory();
+    let draft = DestinationDraft {
+        platform: PlatformId::custom(),
+        channel: "Mine".to_owned(),
+        protocol: Protocol::Rtmps,
+        ingest_url: Some("rtmps://live.example.invalid/app".to_owned()),
+        enabled: false,
+    };
+    let id = services.destination_service.add(&draft, None).unwrap();
+    let (mut cx, shell) = open_with(services.clone());
+    let on = |cx: &VisualTestContext| {
+        shell.read_with(cx, |shell, cx| shell.production.read(cx).channels_on())
+    };
+    assert_eq!(on(&cx), 0);
+
+    // There and back with no time on the clock.
+    shell.update(&mut cx, |shell, cx| shell.select_tab(Tab::Settings, cx));
+    frame(&mut cx);
+    services.destination_service.set_enabled(id, true).unwrap();
+    shell.update(&mut cx, |shell, cx| shell.select_tab(Tab::Production, cx));
+    frame(&mut cx);
+    frame(&mut cx);
+    assert_eq!(on(&cx), 1);
 }
