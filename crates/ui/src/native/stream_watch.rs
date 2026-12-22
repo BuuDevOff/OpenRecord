@@ -293,6 +293,53 @@ mod tests {
         assert_eq!(note.details.as_deref(), Some(lost.message()));
     }
 
+    #[test]
+    fn the_notifications_of_the_services_take_their_inbox_and_their_stream() {
+        let stream = Arc::new(FakeStream::default());
+        *stream.0.lock().unwrap() = vec![live(1)];
+        let inbox = Arc::new(super::super::NotificationInbox::default());
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(crate::services::UiServices {
+                notifications: Some(Arc::clone(&inbox)),
+                stream_status: Arc::clone(&stream) as _,
+                ..crate::services::UiServices::in_memory()
+            });
+        });
+        let window = app.open_window(size(px(800.0), px(600.0)), |_, cx| {
+            Host(cx.new(Notifications::from_services))
+        });
+        let host = window.root(&mut app).unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), &app);
+        let notifications = host.read_with(&cx, |host, _| host.0.clone());
+        let titles = |cx: &mut VisualTestContext| -> Vec<String> {
+            notifications.read_with(cx, |n, _| {
+                n.centre()
+                    .all()
+                    .map(|posted| posted.notification.title.to_string())
+                    .collect()
+            })
+        };
+        // The stream's first read, then a channel that drops.
+        cx.executor()
+            .advance_clock(WATCH_PERIOD + Duration::from_millis(10));
+        cx.run_until_parked();
+        *stream.0.lock().unwrap() = vec![reconnecting(1, StreamFailure::Stalled)];
+        inbox.post(Notification::new(
+            NotificationTone::Done,
+            "The recording was converted to MP4.",
+        ));
+        cx.executor()
+            .advance_clock(WATCH_PERIOD + Duration::from_millis(10));
+        cx.run_until_parked();
+        let said = titles(&mut cx);
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said
+            .iter()
+            .any(|title| title.starts_with("A channel dropped: ")));
+        assert!(said.contains(&"The recording was converted to MP4.".to_owned()));
+    }
+
     /// A window holding the notifications.
     struct Host(Entity<Notifications>);
 
