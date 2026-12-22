@@ -154,7 +154,8 @@ pub fn is_text(text: &str) -> bool {
         && !text.chars().any(char::is_control)
 }
 
-fn is_key(key: &str) -> bool {
+/// Whether `key` may name a value of a plugin's storage.
+pub(crate) fn is_key(key: &str) -> bool {
     key.len() <= MAX_KEY_BYTES
         && key
             .bytes()

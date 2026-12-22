@@ -13,8 +13,9 @@
 //! - **notifications**: at most [`Quotas::notifications_per_minute`]; the
 //!   others are refused, not a fault, so a plugin cannot push Open
 //!   Record's own notices out of the user's sight;
-//! - **storage**: the bytes kept under all keys stay within the quota the
-//!   plugin was granted; a store beyond it is refused, not a fault;
+//! - **storage**: the bytes kept under all keys, those of earlier runs
+//!   included, stay within the quota the plugin was granted; a store
+//!   beyond it is refused, not a fault;
 //! - **time**: the handshake and every heartbeat are answered within
 //!   their deadlines, or the plugin is stopped as unresponsive.
 //!
@@ -133,6 +134,15 @@ impl QuotaMeter {
         }
     }
 
+    /// Count `stored`, the bytes kept under each key by earlier runs, as
+    /// used.
+    #[must_use]
+    pub fn with_stored(mut self, stored: BTreeMap<String, u64>) -> Self {
+        self.stored_bytes = stored.values().copied().fold(0, u64::saturating_add);
+        self.stored = stored;
+        self
+    }
+
     /// The limits checked.
     #[must_use]
     pub const fn quotas(&self) -> &Quotas {
@@ -185,13 +195,17 @@ impl QuotaMeter {
     }
 
     /// Whether `bytes` may be kept under `key`, replacing what it held;
-    /// if so, they are counted.
+    /// if so, they are counted. What does not grow a key is always
+    /// allowed: a plugin over its quota (an update may lower it) can still
+    /// shrink what it keeps.
     pub fn admit_store(&mut self, key: &str, bytes: u64) -> Result<(), QuotaExceeded> {
         let quota = self.quotas.storage_bytes.ok_or(QuotaExceeded::Storage)?;
         let previous = self.stored.get(key).copied().unwrap_or(0);
-        let total = (self.stored_bytes - previous)
+        let total = self
+            .stored_bytes
+            .saturating_sub(previous)
             .checked_add(bytes)
-            .filter(|&total| total <= quota)
+            .filter(|&total| total <= quota || (previous > 0 && bytes <= previous))
             .ok_or(QuotaExceeded::Storage)?;
         self.stored.insert(key.to_owned(), bytes);
         self.stored_bytes = total;
@@ -308,6 +322,21 @@ mod tests {
             meter.admit_store("c", u64::MAX),
             Err(QuotaExceeded::Storage)
         );
+        assert_eq!(meter.stored_bytes(), 10);
+    }
+
+    #[test]
+    fn what_earlier_runs_stored_counts_and_can_only_shrink_over_the_quota() {
+        let kept = BTreeMap::from([("old".to_owned(), 8), ("log".to_owned(), 4)]);
+        let mut meter = QuotaMeter::new(quotas(Some(10))).with_stored(kept);
+        assert_eq!(meter.stored_bytes(), 12);
+        assert_eq!(meter.admit_store("new", 1), Err(QuotaExceeded::Storage));
+        assert_eq!(meter.admit_store("new", 0), Err(QuotaExceeded::Storage));
+        assert_eq!(meter.admit_store("old", 9), Err(QuotaExceeded::Storage));
+        assert_eq!(meter.admit_store("old", 7), Ok(()));
+        assert_eq!(meter.stored_bytes(), 11);
+        assert_eq!(meter.admit_store("old", 0), Ok(()));
+        assert_eq!(meter.admit_store("new", 6), Ok(()));
         assert_eq!(meter.stored_bytes(), 10);
     }
 

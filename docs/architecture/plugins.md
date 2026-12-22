@@ -289,9 +289,10 @@ of the pipe.
 | Memory | the manifest's `memory_bytes`, for the process and its children | the allocation is refused; the plugin is stopped with a *limit* fault (Windows job object, ADR-0269) |
 | Processor | half the machine (`PROCESSOR_PERCENT`) | the process is made to wait (Windows job object's hard cap) |
 
-The storage ledger counts the bytes stored during a session; the bytes
-already on disk from earlier sessions are not counted yet, since nothing
-writes a plugin's storage to disk yet.
+The storage ledger starts, at each start of the plugin, from the sizes of
+the values its `store` folder already holds, so the quota bounds what is
+on disk and not what one run writes. A plugin over its quota can still
+shrink a value.
 
 ## 8. Compatibility checks *(built)*
 

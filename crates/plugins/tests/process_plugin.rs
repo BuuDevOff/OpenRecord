@@ -2,6 +2,7 @@
 //! input and output (ADR-0215): handshake, heartbeats, gated calls,
 //! quotas, and crash containment with restarts and a back-off.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -26,6 +27,8 @@ const PATIENCE: Duration = Duration::from_secs(30);
 struct Recorder {
     calls: Vec<Call>,
     logs: Vec<String>,
+    /// What the plugin's storage holds before it starts.
+    stored: BTreeMap<String, u64>,
 }
 
 impl CallHandler for Recorder {
@@ -37,6 +40,10 @@ impl CallHandler for Recorder {
 
     fn log(&mut self, _plugin: &PluginId, text: &str) {
         self.logs.push(text.to_owned());
+    }
+
+    fn stored(&mut self, _plugin: &PluginId) -> BTreeMap<String, u64> {
+        self.stored.clone()
     }
 }
 
@@ -199,6 +206,26 @@ fn a_store_beyond_the_storage_quota_is_refused() {
         }]
     );
     assert_eq!(supervisor.activity().refused, 1);
+    assert_eq!(supervisor.state(), PluginState::Running);
+}
+
+#[test]
+fn what_an_earlier_run_stored_counts_against_the_quota() {
+    let capabilities = [Capability::Storage { quota_bytes: 64 }];
+    let mut supervisor = supervisor("steady", &capabilities);
+    // The example stores 5 bytes: they do not fit beside the 60 kept.
+    let mut recorder = Recorder {
+        stored: BTreeMap::from([("log-1".to_owned(), 60)]),
+        ..Recorder::default()
+    };
+    supervisor.enable().unwrap();
+    poll_until(&mut supervisor, &mut recorder, |supervisor| {
+        let activity = supervisor.activity();
+        // The notification, not granted, and the store.
+        activity.done + activity.refused == 2
+    });
+    assert_eq!(supervisor.activity().refused, 2);
+    assert_eq!(recorder.calls, Vec::<Call>::new());
     assert_eq!(supervisor.state(), PluginState::Running);
 }
 

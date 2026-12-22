@@ -23,6 +23,7 @@
 //! called for a faulted plugin, and nothing here touches a recording or a
 //! stream.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -55,6 +56,13 @@ pub trait CallHandler {
     /// A log line within the rate. Open Record keeps it only in developer
     /// mode, since it may hold user content.
     fn log(&mut self, plugin: &PluginId, text: &str);
+
+    /// The bytes kept under each key of `plugin`'s storage before it
+    /// starts, which count against its quota: asked at each start of a
+    /// plugin that holds `storage`. None for a handler that keeps nothing.
+    fn stored(&mut self, _plugin: &PluginId) -> BTreeMap<String, u64> {
+        BTreeMap::new()
+    }
 }
 
 /// Why a plugin cannot be supervised.
@@ -237,7 +245,7 @@ impl Supervisor {
         }
         match self.lifecycle.state() {
             PluginState::Enabled if self.session.is_some() => self.greet(),
-            PluginState::Enabled => self.start(),
+            PluginState::Enabled => self.start(handler),
             PluginState::Running => self.serve(handler),
             PluginState::Installed | PluginState::Crashed { .. } | PluginState::Disabled(_) => {}
         }
@@ -246,7 +254,7 @@ impl Supervisor {
 
     /// Start the process and say hello; [`Self::greet`] takes the answer
     /// at a later poll.
-    fn start(&mut self) {
+    fn start(&mut self, handler: &mut dyn CallHandler) {
         self.activity.starts += 1;
         let Ok(process) = PluginProcess::spawn(self.launcher.as_ref(), &self.launch, self.limits())
         else {
@@ -263,11 +271,16 @@ impl Supervisor {
                 .map(|&capability| capability_key(capability).to_owned())
                 .collect(),
         };
+        let stored = if self.gate.storage_quota().is_some() {
+            handler.stored(&self.manifest.id)
+        } else {
+            BTreeMap::new()
+        };
         let now = Instant::now();
         let session = Session {
             process,
             welcome_by: now + self.quotas.handshake_deadline,
-            meter: QuotaMeter::new(self.quotas),
+            meter: QuotaMeter::new(self.quotas).with_stored(stored),
             next_ping: now,
             awaiting: None,
             seq: 0,

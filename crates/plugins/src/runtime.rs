@@ -14,7 +14,8 @@
 //!   the interface shows as a notification naming the plugin;
 //! - **store**: the value is written to the file named by its key in the
 //!   `store` folder of the plugin's data folder, through a temporary
-//!   file renamed over it;
+//!   file renamed over it. What the folder already holds as the plugin
+//!   starts counts against its quota;
 //! - **log lines** are dropped: developer mode, which would keep them, is
 //!   off.
 //!
@@ -23,7 +24,7 @@
 //! turned off after too many stops becomes an event the interface tells
 //! the user. Nothing here logs what a plugin says.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,7 +42,7 @@ use openrecord_domain::plugin::{Capability, PluginId};
 
 use crate::host::{PackageHost, PluginChange};
 use crate::lifecycle::{DisabledBy, PluginState};
-use crate::protocol::{Call, Outcome, Refusal};
+use crate::protocol::{is_key, Call, Outcome, Refusal};
 use crate::supervisor::CallHandler;
 
 /// How often the host is polled while a plugin runs.
@@ -297,6 +298,27 @@ impl CallHandler for AppCalls {
     }
 
     fn log(&mut self, _plugin: &PluginId, _text: &str) {}
+
+    fn stored(&mut self, plugin: &PluginId) -> BTreeMap<String, u64> {
+        kept(&self.host.data_folder(plugin).join(STORE_FOLDER))
+    }
+}
+
+/// The size of each value kept in `folder`, by key. Files that are not
+/// keys, such as a temporary file left by a crash, do not count.
+fn kept(folder: &Path) -> BTreeMap<String, u64> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        // Nothing was stored yet.
+        return BTreeMap::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let key = entry.file_name().into_string().ok()?;
+            let file = entry.metadata().ok()?;
+            (file.is_file() && is_key(&key)).then(|| (key, file.len()))
+        })
+        .collect()
 }
 
 /// Write `bytes` to `folder/key` through a temporary file renamed over
@@ -353,7 +375,9 @@ impl PluginHostPort for PluginRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::HostConfig;
     use crate::scratch::Scratch;
+    use crate::trust::TrustStore;
 
     #[test]
     fn storing_a_key_leaves_every_other_key_as_it_was() {
@@ -367,5 +391,42 @@ mod tests {
         assert_eq!(fs::read(folder.join("config")).unwrap(), b"C");
         // Nothing else is left behind.
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn what_a_folder_keeps_is_read_back_by_key() {
+        let scratch = Scratch::new("runtime-kept");
+        let folder = scratch.path().join(STORE_FOLDER);
+        assert_eq!(kept(&folder), BTreeMap::new());
+        store(&folder, "log-1", b"12345").unwrap();
+        store(&folder, "empty", b"").unwrap();
+        fs::write(folder.join(".log-2.new"), b"cut short").unwrap();
+        assert_eq!(
+            kept(&folder),
+            BTreeMap::from([("empty".to_owned(), 0), ("log-1".to_owned(), 5)])
+        );
+    }
+
+    #[test]
+    fn a_plugin_starts_with_what_its_earlier_runs_stored() {
+        let scratch = Scratch::new("runtime-stored");
+        let config = HostConfig::new(scratch.path().join("data"), TrustStore::default());
+        let host = Arc::new(PackageHost::open(config).unwrap());
+        let run = || AppCalls {
+            host: Arc::clone(&host),
+            events: Arc::default(),
+            names: HashMap::new(),
+        };
+        let plugin = PluginId::parse("org.example.notes").unwrap();
+        assert_eq!(run().stored(&plugin), BTreeMap::new());
+        let call = Call::Store {
+            key: "log-1".into(),
+            value: "12345".into(),
+        };
+        assert_eq!(run().call(&plugin, &call), Outcome::Done);
+        assert_eq!(
+            run().stored(&plugin),
+            BTreeMap::from([("log-1".to_owned(), 5)])
+        );
     }
 }
