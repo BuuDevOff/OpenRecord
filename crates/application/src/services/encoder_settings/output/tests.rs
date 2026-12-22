@@ -461,3 +461,33 @@ fn problems_read_as_sentences_naming_the_field() {
         "this encoder does not offer that rate control"
     );
 }
+
+#[test]
+fn kept_settings_hold_on_some_backend() {
+    let default = OutputVideoSettings::stream_default(&software());
+    assert!(default.is_valid());
+    for broken in [
+        OutputVideoSettings {
+            bitrate_kbps: 0,
+            ..default
+        },
+        OutputVideoSettings {
+            peak_kbps: 0,
+            ..default
+        },
+        OutputVideoSettings {
+            quality: 52,
+            ..default
+        },
+        OutputVideoSettings {
+            keyframe_seconds: 0,
+            ..default
+        },
+        OutputVideoSettings {
+            keyframe_seconds: MAX_KEYFRAME_SECONDS + 1,
+            ..default
+        },
+    ] {
+        assert!(!broken.is_valid(), "{broken:?}");
+    }
+}

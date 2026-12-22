@@ -179,6 +179,19 @@ impl OutputVideoSettings {
         }
     }
 
+    /// Whether these settings hold on some backend, whatever it offers:
+    /// a bitrate and a peak above zero, a quality of at most 51 and a
+    /// keyframe interval of 1 to [`MAX_KEYFRAME_SECONDS`]. Kept settings
+    /// are never otherwise; what one backend takes is
+    /// [`OutputForm::check`]'s.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        self.bitrate_kbps > 0
+            && self.peak_kbps > 0
+            && self.quality <= MAX_QUALITY.max(MAX_QP)
+            && (1..=MAX_KEYFRAME_SECONDS).contains(&self.keyframe_seconds)
+    }
+
     /// The port's rate control for these settings.
     #[must_use]
     pub fn rate_control_mode(&self) -> RateControlMode {

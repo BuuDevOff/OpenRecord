@@ -29,6 +29,7 @@ use crate::errors::ApplicationError;
 use crate::ports::muxing::Container;
 use crate::ports::recorder::{RecordingContainer, RecordingSelection};
 use crate::ports::virtual_camera::CameraName;
+use crate::services::encoder_settings::output::OutputVideoSettings;
 use crate::services::recording::SplitLimits;
 use crate::services::remux::AutoRemux;
 use crate::services::replay_buffer::ReplaySettings;
@@ -911,6 +912,25 @@ pub trait PreferencesStore: Send + Sync {
             "this preferences store does not keep the recovery settings",
         ))
     }
+
+    /// The video encoder settings of Settings > Output (ADR-0245), or
+    /// `None` when the user has not changed them: the stream default of
+    /// the encoder in use. Never invalid settings
+    /// ([`OutputVideoSettings::is_valid`]): an adapter refuses to store or
+    /// return them. A store that does not keep them reads as `None`.
+    fn output_video(&self) -> Result<Option<OutputVideoSettings>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `settings`. Fails without changing anything when they are not
+    /// [valid](OutputVideoSettings::is_valid), or when the store does not
+    /// keep them.
+    fn save_output_video(&self, settings: OutputVideoSettings) -> Result<(), ApplicationError> {
+        let _ = settings;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the output encoder settings",
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -1572,6 +1592,21 @@ mod tests {
         assert!(overrides.set("production::ToggleRecord", "f9"));
         assert!(matches!(
             Bare.save_hotkey_overrides(&overrides),
+            Err(ApplicationError::NotImplemented(_))
+        ));
+        assert_eq!(Bare.output_video().unwrap(), None);
+        let settings = OutputVideoSettings {
+            rate_control: crate::ports::encoding::RateControlModeKind::Cbr,
+            bitrate_kbps: 6_000,
+            peak_kbps: 6_000,
+            quality: 23,
+            keyframe_seconds: 2,
+            b_frames: 0,
+            low_latency: true,
+            preset: crate::ports::encoding::QualityPreset::Balanced,
+        };
+        assert!(matches!(
+            Bare.save_output_video(settings),
             Err(ApplicationError::NotImplemented(_))
         ));
     }
