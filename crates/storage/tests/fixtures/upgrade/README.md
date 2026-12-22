@@ -45,6 +45,7 @@ with that version's encoder. Nothing of today's code took part.
 | preferences | `v20.json` | 20 | the code of `a263080c`, unchanged until version 21: version 19's file with the documented `language` (`"fr"`) and `recovery` (`scan_at_start` false) added; decoding it and encoding it again with that code gives the same bytes |
 | preferences | `v21.json` | 21 | the code of `8a39d128`, unchanged until version 22: version 20's file opened and given the documented `background_hotkeys` (`["production::ToggleRecord"]`) through the port; decoding it and encoding it again with that code gives the same bytes |
 | preferences | `v22.json` | 22 | the code of `289de47a`, unchanged until version 23: version 21's file opened and given `system_notifications` false through the port; decoding it and encoding it again with that code gives the same bytes |
+| preferences | `v23.json` | 23 | the code of `7ce85e4c`, unchanged until version 24: version 22's file opened and given `output_video` (variable bitrate, 4500 and 9000 kbit/s, quality 23, keyframes every 4 s, 2 B-frames, no low latency, the high quality preset) through the port |
 | audio-routing, audio-routing-preset | `v1.json` to `v8.json` | 1 to 8 | `fc03908e`, `6f40e861`, `72b9968b`, `f5954d10`, `5732ddbc`, `90dba6fc`, `1e81efd1`, `c2517290` |
 | audio-routing | `v3-effect-presets.json` | 3 | `eff423e9`, the last commit of version 3 |
 | effect-preset | `v3.json` to `v8.json` | 3 to 8 | `eff423e9`, `f5954d10`, `5732ddbc`, `90dba6fc`, `1e81efd1`, `c2517290` |

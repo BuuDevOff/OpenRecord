@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 23:
+//! Format, version 24:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 23,
+//!   "version": 24,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -122,9 +122,25 @@
 //!     "b_frames": 0,
 //!     "low_latency": true,
 //!     "preset": "balanced"
+//!   },
+//!   "delay_plan": {
+//!     "per_destination": true,
+//!     "minimum_seconds": 120,
+//!     "destinations": [
+//!       { "id": 3, "seconds": 300, "below_minimum_allowed": false }
+//!     ]
 //!   }
 //! }
 //! ```
+//!
+//! `delay_plan` says which delay each destination plays (ADR-0282):
+//! one delay for all (the `instant_delay` target) or one each, the
+//! Competitive Protection minimum for public destinations in whole
+//! seconds (0 when off), and per destination by id its own delay and
+//! whether it may play below the minimum. It is `null` until the user
+//! changes it: one delay for all, no minimum. A delay outside 0 to 1200
+//! seconds or a destination listed twice makes the file corrupt. Version
+//! 23 is the same without it, which then reads as `null`.
 //!
 //! `output_video` holds the video encoder settings of Settings > Output
 //! (ADR-0245, ADR-0263): the rate control (`"cbr"`, `"vbr"`, `"cq"` or
@@ -221,7 +237,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 23. Every field is read
+//! versions are read and rewritten as version 24. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -268,8 +284,8 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{
     is_valid_auto_remux, is_valid_language_tag, is_valid_recordings_folder,
     AdaptivePolicyPreferences, AppearancePreferences, AppearanceTheme, AudioRoutingMode,
-    BackdropMaterial, BackgroundHotkeys, DelayPreferences, DiskSpaceLimits, DisplaySettings,
-    FileSplitting, HotkeyOverrides, MotionChoice, PreferencesStore, PreviewDetail,
+    BackdropMaterial, BackgroundHotkeys, DelayPlanPreferences, DelayPreferences, DiskSpaceLimits,
+    DisplaySettings, FileSplitting, HotkeyOverrides, MotionChoice, PreferencesStore, PreviewDetail,
     RecoveryPreferences, ReplayPreferences, UserDelayPreset, WindowPlacement,
 };
 use openrecord_application::ports::recorder::{
@@ -291,16 +307,36 @@ use thiserror::Error;
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
 use crate::claim::{set_aside, unix_seconds};
 
+mod delay_plan;
 mod output_video;
 
+use delay_plan::{decode_delay_plan, encode_delay_plan, StoredDelayPlan};
 use output_video::{decode_output_video, encode_output_video, StoredOutputVideo};
 
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 23;
+const VERSION: u64 = 24;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
+/// The largest file read, in bytes: far above what the settings fill, so
+/// a larger file is not one this build wrote and reads as corrupt rather
+/// than being held in memory whole.
+const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// The file's bytes, `None` when it is larger than [`MAX_FILE_BYTES`].
+fn read_capped(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let file = fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    Ok((u64::try_from(bytes.len()).unwrap_or(u64::MAX) <= MAX_FILE_BYTES).then_some(bytes))
+}
+
+/// [`decode`], with a file too large to read as corrupt.
+fn decode_capped(bytes: Option<&[u8]>) -> Result<Saved, DecodeError> {
+    bytes.map_or(Err(DecodeError::Corrupt), decode)
+}
 
 /// Why a preferences file could not be opened or written. The message
 /// names the file, not its folder; `path` holds the whole path.
@@ -386,6 +422,7 @@ struct Saved {
     background_hotkeys: BackgroundHotkeys,
     system_notifications: bool,
     output_video: Option<OutputVideoSettings>,
+    delay_plan: Option<DelayPlanPreferences>,
 }
 
 impl Default for Saved {
@@ -415,6 +452,7 @@ impl Default for Saved {
             background_hotkeys: BackgroundHotkeys::new(),
             system_notifications: true,
             output_video: None,
+            delay_plan: None,
         }
     }
 }
@@ -436,8 +474,8 @@ impl JsonPreferencesStore {
             path: path.to_path_buf(),
             source,
         })?;
-        let (saved, set_aside_to) = match fs::read(&path) {
-            Ok(bytes) => match decode(&bytes) {
+        let (saved, set_aside_to) = match read_capped(&path) {
+            Ok(bytes) => match decode_capped(bytes.as_deref()) {
                 Ok(saved) => (saved, None),
                 Err(DecodeError::Newer(found)) => {
                     return Err(PreferencesFileError::NewerSchema {
@@ -817,6 +855,24 @@ impl PreferencesStore for JsonPreferencesStore {
         self.write(&mut current, next)
     }
 
+    fn delay_plan(&self) -> Result<Option<DelayPlanPreferences>, ApplicationError> {
+        Ok(self.lock().delay_plan.clone())
+    }
+
+    fn save_delay_plan(&self, plan: &DelayPlanPreferences) -> Result<(), ApplicationError> {
+        if !plan.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the delay of each destination is not valid".to_owned(),
+            ));
+        }
+        let mut current = self.lock();
+        let next = Saved {
+            delay_plan: Some(plan.clone()),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
+
     fn delay_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
         Ok(self.lock().delay_folder.clone())
     }
@@ -955,7 +1011,8 @@ struct Envelope {
 /// `adaptive_policy`, versions 1 to 17 no `instant_delay`, versions 1
 /// to 18 no `delay_folder`, versions 1 to 19 no `language` or
 /// `recovery`, versions 1 to 20 no `background_hotkeys`, versions 1 to 21
-/// no `system_notifications` and versions 1 to 22 no `output_video`.
+/// no `system_notifications`, versions 1 to 22 no `output_video` and
+/// versions 1 to 23 no `delay_plan`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -1031,6 +1088,9 @@ struct File {
     /// Missing before version 23: the encoder's defaults.
     #[serde(default)]
     output_video: Option<StoredOutputVideo>,
+    /// Missing before version 24: one delay for all, no minimum.
+    #[serde(default)]
+    delay_plan: Option<StoredDelayPlan>,
 }
 
 /// What the startup recovery is told (ADR-0249).
@@ -1276,6 +1336,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         background_hotkeys: decode_background_hotkeys(&file.background_hotkeys)?,
         system_notifications: file.system_notifications,
         output_video: decode_output_video(file.output_video.as_ref())?,
+        delay_plan: decode_delay_plan(file.delay_plan.as_ref())?,
         window: file.window.map(decode_window).transpose()?,
         recording_selection: file.selection.as_ref().map(decode_selection).transpose()?,
         file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
@@ -1722,6 +1783,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
         background_hotkeys: saved.background_hotkeys.iter().map(str::to_owned).collect(),
         system_notifications: saved.system_notifications,
         output_video: saved.output_video.as_ref().map(encode_output_video),
+        delay_plan: saved.delay_plan.as_ref().map(encode_delay_plan),
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -1777,7 +1839,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 23";
+    const CURRENT_VERSION: &str = "\"version\": 24";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
