@@ -100,7 +100,8 @@ marker for good; ADR-0148 left "Move to the recycle bin" for later.
 - A large recording on a drive with a small Recycle Bin brings up the
   shell's own question; that window belongs to the shell, not to Open
   Record.
-- The `library.json` index of ADR-0063 is still not built.
+- The `library.json` index of ADR-0063 is still not built. (Built since,
+  behind a port of its own: ADR-0322.)
 
 ## Options considered
 

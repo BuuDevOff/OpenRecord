@@ -73,6 +73,45 @@ fn resolve_config_dir(
     }
 }
 
+/// Name of the data directory inside [`config_dir`], where the two share
+/// a folder.
+const DATA_DIR: &str = "data";
+
+/// Open Record's per-user data directory (ADR-0063): what it keeps for
+/// itself besides the settings, such as the library index. `None` when the
+/// system reports no home or profile directory.
+///
+/// | System  | Directory                                         |
+/// | ------- | ------------------------------------------------- |
+/// | Windows | `data` inside [`config_dir`]                      |
+/// | macOS   | `data` inside [`config_dir`]                      |
+/// | Linux   | `$XDG_DATA_HOME/openrecord` or `~/.local/share/openrecord` |
+///
+/// With [`CONFIG_DIR_ENV`] set, it is `data` inside that directory on
+/// every system. The directory is not created here.
+#[must_use]
+pub fn data_dir() -> Option<PathBuf> {
+    resolve_data_dir(
+        std::env::var_os(CONFIG_DIR_ENV),
+        dirs::config_local_dir(),
+        dirs::data_local_dir(),
+    )
+}
+
+/// [`data_dir`] with its inputs passed in.
+fn resolve_data_dir(
+    override_dir: Option<OsString>,
+    local_config: Option<PathBuf>,
+    local_data: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let overridden = override_dir.as_ref().is_some_and(|dir| !dir.is_empty());
+    if overridden || cfg!(any(windows, target_os = "macos")) {
+        resolve_config_dir(override_dir, local_config).map(|config| config.join(DATA_DIR))
+    } else {
+        local_data.map(|base| base.join(APP_DIR))
+    }
+}
+
 /// The folder recordings go to, [`RECORDINGS_FOLDER`] inside the user's
 /// Videos folder, or `None` when the system names no Videos folder.
 ///
@@ -120,6 +159,31 @@ mod tests {
             resolve_config_dir(Some("custom".into()), None),
             Some(PathBuf::from("custom"))
         );
+    }
+
+    #[test]
+    fn data_goes_beside_the_settings_or_to_the_system_s_data_folder() {
+        let (config, data) = (PathBuf::from("config"), PathBuf::from("share"));
+        assert_eq!(
+            resolve_data_dir(
+                Some("custom".into()),
+                Some(config.clone()),
+                Some(data.clone())
+            ),
+            Some(PathBuf::from("custom").join("data"))
+        );
+        let expected = if cfg!(any(windows, target_os = "macos")) {
+            config.join(APP_DIR).join("data")
+        } else {
+            data.join(APP_DIR)
+        };
+        for unset in [None, Some(OsString::new())] {
+            assert_eq!(
+                resolve_data_dir(unset, Some(config.clone()), Some(data.clone())),
+                Some(expected.clone())
+            );
+        }
+        assert_eq!(resolve_data_dir(None, None, None), None);
     }
 
     #[test]

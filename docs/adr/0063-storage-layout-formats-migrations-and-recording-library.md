@@ -17,7 +17,8 @@
 - **Amended by:** ADR-0159 (carries out "Backup, reset, import and
   export" and departs from it where it says so); ADR-0228 (writes the
   `RecordingLibrary` port as a list of a folder, without the index and
-  its `refresh`, with its adapter in `openrecord-recovery`).
+  its `refresh`, with its adapter in `openrecord-recovery`); ADR-0322
+  (proposed; builds the library index and `data_dir`).
 
 ## Context
 

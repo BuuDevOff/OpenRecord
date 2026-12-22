@@ -111,6 +111,19 @@ fn sort_names(names: &BTreeSet<String>) -> Listing {
     listing
 }
 
+/// A recording a scan did not read because its caller knows it as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KnownRecording {
+    /// The recording.
+    pub media: PathBuf,
+    /// Its repaired copies, not read either.
+    pub outputs: Vec<PathBuf>,
+}
+
+/// Whether the caller knows the recording at a path from an earlier
+/// scan, given its fingerprint and its journal's, `None` without one.
+pub(crate) type Known<'a> = &'a dyn Fn(&Path, FileFingerprint, Option<FileFingerprint>) -> bool;
+
 /// Scan `directory` and its subfolders. `now` is the time the recent
 /// window is measured from.
 pub(crate) fn scan(
@@ -119,6 +132,19 @@ pub(crate) fn scan(
     in_progress: &[PathBuf],
     now: SystemTime,
 ) -> Result<RecoveryScan, RecoveryError> {
+    scan_unknown(limits, directory, in_progress, now, &|_, _, _| false).map(|(scan, _)| scan)
+}
+
+/// [`scan`], without reading the recordings `known` says it knows: they
+/// are opened for their fingerprint only, are not in the scan and are
+/// returned beside it. One in progress is never asked about.
+pub(crate) fn scan_unknown(
+    limits: &Limits,
+    directory: &Path,
+    in_progress: &[PathBuf],
+    now: SystemTime,
+    known: Known<'_>,
+) -> Result<(RecoveryScan, Vec<KnownRecording>), RecoveryError> {
     let entries = fs::read_dir(directory).map_err(|error| RecoveryError::DirectoryUnreadable {
         name: display_name(directory),
         kind: error.kind(),
@@ -128,15 +154,18 @@ pub(crate) fn scan(
         ..RecoveryScan::default()
     };
     let mut folders = 1;
+    let mut left_out = Vec::new();
     let mut walk = FolderWalk {
         limits,
         in_progress,
         now,
+        known,
         found: &mut found,
+        left_out: &mut left_out,
         folders: &mut folders,
     };
     walk.folder(directory, entries, 0);
-    Ok(found)
+    Ok((found, left_out))
 }
 
 /// One scan going through a tree of folders.
@@ -144,7 +173,10 @@ struct FolderWalk<'a> {
     limits: &'a Limits,
     in_progress: &'a [PathBuf],
     now: SystemTime,
+    known: Known<'a>,
     found: &'a mut RecoveryScan,
+    /// The recordings the caller knows.
+    left_out: &'a mut Vec<KnownRecording>,
     /// Folders entered so far, the scanned directory included.
     folders: &'a mut usize,
 }
@@ -227,6 +259,13 @@ impl FolderWalk<'_> {
         for (media, has_journal) in listing.sessions {
             let copies = linked.remove(&media).unwrap_or_default();
             let in_progress = recording.contains(&media.to_ascii_lowercase());
+            if !in_progress && self.is_known(directory, &media, has_journal) {
+                self.left_out.push(KnownRecording {
+                    media: directory.join(&media),
+                    outputs: split_copies(directory, &copies).0,
+                });
+                continue;
+            }
             let mut session = read_session(
                 limits,
                 directory,
@@ -244,6 +283,24 @@ impl FolderWalk<'_> {
             }
             self.found.sessions.push(session);
         }
+    }
+
+    /// Whether the caller knows the recording `media` of `directory` as
+    /// it and its journal are now.
+    fn is_known(&self, directory: &Path, media: &str, has_journal: bool) -> bool {
+        let path = directory.join(media);
+        let Some(file) = fingerprint_of(&path) else {
+            return false;
+        };
+        let journal = if has_journal {
+            let Some(journal) = fingerprint_of(&journal_path_for(&path)) else {
+                return false;
+            };
+            Some(journal)
+        } else {
+            None
+        };
+        (self.known)(&path, file, journal)
     }
 }
 
@@ -277,6 +334,26 @@ fn file_len(path: &Path) -> Option<u64> {
         .and_then(|file| file.metadata())
         .ok()
         .map(|metadata| metadata.len())
+}
+
+/// The fingerprint of the file at `path`, when it can be opened.
+pub(crate) fn fingerprint_of(path: &Path) -> Option<FileFingerprint> {
+    File::open(path).and_then(|file| fingerprint(&file)).ok()
+}
+
+/// The names `copies` of `directory` as repaired copies, then as
+/// leftovers: unfinished files, and empty copies.
+fn split_copies(directory: &Path, copies: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (mut outputs, mut leftovers) = (Vec::new(), Vec::new());
+    for copy in copies {
+        let path = directory.join(copy);
+        if partial_of(copy).is_some() || file_len(&path) == Some(0) {
+            leftovers.push(path);
+        } else {
+            outputs.push(path);
+        }
+    }
+    (outputs, leftovers)
 }
 
 fn fingerprint(file: &File) -> io::Result<FileFingerprint> {
@@ -422,15 +499,7 @@ fn read_session(
 ) -> openrecord_application::ports::recovery::SessionScan {
     let media_path = directory.join(media);
     let journal_path = has_journal.then(|| directory.join(format!("{media}.{JOURNAL_EXTENSION}")));
-    let (mut outputs, mut leftovers) = (Vec::new(), Vec::new());
-    for copy in copies {
-        let path = directory.join(copy);
-        if partial_of(copy).is_some() || file_len(&path) == Some(0) {
-            leftovers.push(path);
-        } else {
-            outputs.push(path);
-        }
-    }
+    let (outputs, leftovers) = split_copies(directory, copies);
     let mut fingerprints = Fingerprints::default();
     let journal = match &journal_path {
         None => JournalRead::Missing,

@@ -12,7 +12,7 @@ use openrecord_application::ports::recovery::{
 
 use crate::dismissal;
 use crate::repair::{repair, RepairSettings};
-use crate::scanner::{scan, Limits};
+use crate::scanner::{scan, scan_unknown, Known, KnownRecording, Limits};
 use crate::space::{SpaceProbe, SystemSpace};
 use crate::validate::{discard, validate, Registry};
 use crate::walk::WalkLimits;
@@ -135,6 +135,18 @@ impl FileRecovery {
     #[must_use]
     pub fn config(&self) -> &RecoveryConfig {
         &self.config
+    }
+
+    /// A scan that does not read the recordings `known` says it knows,
+    /// which are returned beside it (ADR-0322).
+    pub(crate) fn scan_unknown(
+        &self,
+        directory: &Path,
+        in_progress: &[PathBuf],
+        now: SystemTime,
+        known: Known<'_>,
+    ) -> Result<(RecoveryScan, Vec<KnownRecording>), RecoveryError> {
+        scan_unknown(&self.config.limits(), directory, in_progress, now, known)
     }
 }
 

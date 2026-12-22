@@ -7,13 +7,16 @@
 mod support;
 
 use std::fs;
+use std::path::Path;
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use openrecord_application::cancellation::cancellation_pair;
 use openrecord_application::ports::remux::Remuxer;
 use openrecord_muxing::FileRemuxer;
 
+use openrecord_application::ports::library_index::{IndexedRecording, LibraryIndex};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recording_library::{
     LibraryEntry, LibraryState, RecordingLibrary,
@@ -34,6 +37,122 @@ fn entry<'a>(entries: &'a [LibraryEntry], name: &str) -> &'a LibraryEntry {
         .iter()
         .find(|entry| entry.name == name)
         .unwrap_or_else(|| panic!("no entry {name}"))
+}
+
+/// An index that holds what it is given, of one folder.
+#[derive(Debug, Default)]
+struct HeldIndex(Mutex<Vec<IndexedRecording>>);
+
+impl HeldIndex {
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|recording| recording.entry.name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Mark every recording kept, so that a list that takes it from here
+    /// can be told from one that reads the file.
+    fn mark(&self) {
+        for recording in self.0.lock().unwrap().iter_mut() {
+            recording.entry.codecs = vec!["kept".to_owned()];
+        }
+    }
+}
+
+impl LibraryIndex for HeldIndex {
+    fn recordings(&self, _: &Path) -> Vec<IndexedRecording> {
+        self.0.lock().unwrap().clone()
+    }
+
+    fn replace(&self, _: &Path, recordings: Vec<IndexedRecording>) {
+        *self.0.lock().unwrap() = recordings;
+    }
+}
+
+/// The names of the entries of `dir` that `library` took from the index.
+fn taken_from_the_index(library: &FileRecordingLibrary, dir: &Path) -> Vec<String> {
+    let listed = library.list(dir, &[]).unwrap();
+    let mut names: Vec<String> = listed
+        .entries
+        .iter()
+        .filter(|entry| entry.codecs == ["kept"])
+        .map(|entry| entry.name.clone())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn an_index_spares_reading_the_finished_recordings_that_did_not_change() {
+    let dir = fresh_dir("library-index");
+    record("done.mp4", 45, 15, End::Finalized).write(&dir, "done.mp4");
+    record("other.mp4", 30, 15, End::Finalized).write(&dir, "other.mp4");
+    let cut = record("cut.mp4", 45, 15, End::Cancelled);
+    cut.write(&dir, "cut.mp4");
+    fs::write(dir.join("cut.recovered.mp4"), &cut.media).unwrap();
+
+    let index = Arc::new(HeldIndex::default());
+    let indexed = library().with_index(Arc::clone(&index) as _);
+    let plain = library().list(&dir, &[]).unwrap();
+    assert_eq!(indexed.list(&dir, &[]).unwrap(), plain);
+    assert_eq!(
+        index.names(),
+        ["cut.recovered.mp4", "done.mp4", "other.mp4"],
+        "an interrupted recording is read each time"
+    );
+    // Taken from the index, the list is the same.
+    assert_eq!(indexed.list(&dir, &[]).unwrap(), plain);
+    index.mark();
+    assert_eq!(
+        taken_from_the_index(&indexed, &dir),
+        ["cut.recovered.mp4", "done.mp4", "other.mp4"]
+    );
+
+    // A recording that changed, or whose journal did, is read again; one
+    // that is gone is no longer listed nor kept.
+    index.mark();
+    let journal = dir.join("done.mp4.orjournal");
+    fs::remove_file(&journal).unwrap();
+    record("other.mp4", 60, 15, End::Finalized).write(&dir, "other.mp4");
+    fs::remove_file(dir.join("cut.recovered.mp4")).unwrap();
+    assert!(taken_from_the_index(&indexed, &dir).is_empty());
+    assert_eq!(index.names(), ["done.mp4", "other.mp4"]);
+    let listed = indexed.list(&dir, &[]).unwrap();
+    assert_eq!(listed, library().list(&dir, &[]).unwrap());
+    assert_eq!(
+        entry(&listed.entries, "other.mp4").duration,
+        Some(Duration::from_secs(2))
+    );
+
+    // One being recorded is never taken from the index.
+    index.mark();
+    let recording = indexed.list(&dir, &[dir.join("done.mp4")]).unwrap();
+    assert_eq!(
+        entry(&recording.entries, "done.mp4").state,
+        LibraryState::Recording
+    );
+    assert_eq!(index.names(), ["other.mp4"]);
+}
+
+#[test]
+fn a_recording_changed_just_now_is_not_kept_by_the_index() {
+    let dir = fresh_dir("library-index-recent");
+    record("done.mp4", 30, 15, End::Finalized).write(&dir, "done.mp4");
+    let index = Arc::new(HeldIndex::default());
+    // The app's scanner, whose recent window the file is still within.
+    let library = FileRecordingLibrary::new(FileRecovery::new(RecoveryConfig {
+        recent_window: Duration::from_secs(3_600),
+        ..RecoveryConfig::default()
+    }))
+    .with_index(Arc::clone(&index) as _);
+    assert_eq!(library.list(&dir, &[]).unwrap().entries.len(), 1);
+    assert!(index.names().is_empty());
 }
 
 #[test]

@@ -25,6 +25,9 @@
 //! - [`volume_space`] and [`emergency_reserve`]: free space on the volume
 //!   of an output folder and the reserve file held there while recording
 //!   (ADR-0063);
+//! - [`library_index`]: what the recordings library read of the finished
+//!   recordings, in a versioned JSON file that can always be rebuilt
+//!   (ADR-0063, ADR-0322);
 //! - [`png`] and [`screenshot`]: a minimal PNG encoder and the screenshot
 //!   files written with it (`TASK.md` 8.7);
 //! - [`settings_archive`]: export, import and reset of the settings, with
@@ -51,6 +54,7 @@ pub mod delay_ring;
 pub mod destinations;
 pub mod emergency_reserve;
 pub mod folder_check;
+pub mod library_index;
 pub mod oauth_providers;
 pub mod paths;
 pub mod png;
@@ -73,6 +77,7 @@ pub use credentials::OsCredentialStore;
 pub use destinations::{DestinationFileError, JsonDestinationRepository, Opened};
 pub use emergency_reserve::FsEmergencyReserve;
 pub use folder_check::FsFolderCheck;
+pub use library_index::{FsLibraryIndex, LIBRARY_INDEX_FILE};
 pub use oauth_providers::{load_oauth_providers, OAuthProvidersFileError, OAUTH_PROVIDERS_FILE};
 pub use paths::config_dir;
 pub use preferences::{JsonPreferencesStore, OpenedPreferences, PreferencesFileError};

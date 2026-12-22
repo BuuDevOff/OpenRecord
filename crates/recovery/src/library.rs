@@ -20,24 +20,33 @@
 //! whole file, are left to the recovery report. One another program is
 //! still writing (a second Open Record) is listed as being recorded.
 //!
-//! The folders are the truth: nothing is cached. Paths reach the UI,
+//! The folders are the truth. With a [`LibraryIndex`]
+//! ([`FileRecordingLibrary::with_index`], ADR-0322), a finished recording
+//! or a repaired copy whose length, modification time and journal are
+//! those of the last list is taken from the index instead of being read
+//! again, and the index is given what this list found. One changed within
+//! the scanner's recent window is read each time. Paths reach the UI,
 //! never the logs.
 
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
+use openrecord_application::ports::library_index::{IndexedRecording, LibraryIndex};
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recording_library::{
     Library, LibraryEntry, LibraryError, LibraryState, RecordingLibrary,
 };
 use openrecord_application::ports::recovery::{
-    display_name, Content, RecoveryPort, SessionScan, SessionStatus, TrackKind, UnrecoverableReason,
+    display_name, Content, FileFingerprint, SessionScan, SessionStatus, TrackKind,
+    UnrecoverableReason,
 };
 use tracing::{info, warn};
 
 use crate::adapter::{FileRecovery, RecoveryConfig};
-use crate::scanner::probe_file;
+use crate::scanner::{fingerprint_of, is_recent, probe_file};
 
 /// The extension a conversion adds to its file's name while it writes it
 /// (the remux of ADR-0122): the name itself is an empty file until then.
@@ -47,6 +56,7 @@ const CONVERTING_EXTENSION: &str = "partial";
 #[derive(Debug, Clone)]
 pub struct FileRecordingLibrary {
     recovery: FileRecovery,
+    index: Option<Arc<dyn LibraryIndex>>,
 }
 
 impl Default for FileRecordingLibrary {
@@ -63,37 +73,119 @@ impl FileRecordingLibrary {
     /// Lists folders with `recovery`'s scanner and its limits.
     #[must_use]
     pub fn new(recovery: FileRecovery) -> Self {
-        Self { recovery }
+        Self {
+            recovery,
+            index: None,
+        }
+    }
+
+    /// The same, keeping what it reads of the finished recordings in
+    /// `index` and reading again only those that changed.
+    #[must_use]
+    pub fn with_index(mut self, index: Arc<dyn LibraryIndex>) -> Self {
+        self.index = Some(index);
+        self
+    }
+}
+
+/// What the index keeps, by path.
+type Kept = HashMap<PathBuf, IndexedRecording>;
+
+/// Whether `kept` was read from the file and the journal as they are now.
+fn is_unchanged(
+    kept: &IndexedRecording,
+    file: FileFingerprint,
+    journal: Option<FileFingerprint>,
+) -> bool {
+    file.modified.is_some()
+        && kept.entry.bytes == Some(file.len)
+        && kept.entry.modified == file.modified
+        && kept.journal == journal
+}
+
+/// A list being made: its entries, and those the index can keep.
+#[derive(Debug, Default)]
+struct Listing {
+    entries: Vec<LibraryEntry>,
+    indexed: Vec<IndexedRecording>,
+}
+
+impl Listing {
+    /// List what `kept` says of a recording that did not change.
+    fn keep(&mut self, kept: &IndexedRecording) {
+        self.entries.push(kept.entry.clone());
+        self.indexed.push(kept.clone());
+    }
+
+    /// List a recording the scan read.
+    fn session(&mut self, session: &SessionScan) {
+        let Some(entry) = recording_entry(session) else {
+            return;
+        };
+        let journal = session.fingerprints.journal;
+        if entry.state == LibraryState::Complete
+            && !session.recently_modified
+            && journal.is_some() == session.journal.is_some()
+        {
+            self.indexed.push(IndexedRecording {
+                entry: entry.clone(),
+                journal,
+            });
+        }
+        self.entries.push(entry);
     }
 }
 
 impl RecordingLibrary for FileRecordingLibrary {
     fn list(&self, folder: &Path, in_progress: &[PathBuf]) -> Result<Library, LibraryError> {
-        let scan = self.recovery.scan(folder, in_progress).map_err(|error| {
-            warn!("the recordings folder could not be listed");
-            LibraryError::Scan(error.to_string())
-        })?;
-        let limits = self.recovery.config().walk_limits();
-        let mut entries = Vec::new();
-        for session in &scan.sessions {
-            if let Some(entry) = recording_entry(session) {
-                entries.push(entry);
+        let now = SystemTime::now();
+        let kept: Kept = self.index.as_ref().map_or_else(Kept::new, |index| {
+            index
+                .recordings(folder)
+                .into_iter()
+                .map(|recording| (recording.entry.path.clone(), recording))
+                .collect()
+        });
+        let known = |path: &Path, file, journal| {
+            kept.get(path).is_some_and(|kept| {
+                kept.entry.copy_of.is_none() && is_unchanged(kept, file, journal)
+            })
+        };
+        let (scan, unchanged) = self
+            .recovery
+            .scan_unknown(folder, in_progress, now, &known)
+            .map_err(|error| {
+                warn!("the recordings folder could not be listed");
+                LibraryError::Scan(error.to_string())
+            })?;
+        let mut listing = Listing::default();
+        for recording in &unchanged {
+            if let Some(kept) = kept.get(&recording.media) {
+                listing.keep(kept);
             }
-            entries.extend(session.outputs.iter().map(|copy| {
-                let (fingerprint, content) = probe_file(&limits, copy);
-                copy_entry(
-                    copy,
-                    session,
-                    fingerprint.map(|file| (file.len, file.modified)),
-                    content.as_ref(),
-                )
-            }));
+            for copy in &recording.outputs {
+                self.copy(copy, &recording.media, &kept, now, &mut listing);
+            }
+        }
+        for session in &scan.sessions {
+            listing.session(session);
+            for copy in &session.outputs {
+                self.copy(copy, &session.media, &kept, now, &mut listing);
+            }
+        }
+        let Listing {
+            mut entries,
+            indexed,
+        } = listing;
+        if let Some(index) = &self.index {
+            index.replace(folder, indexed);
         }
         entries.sort_by(|a, b| {
             (Reverse(a.modified), &a.name, &a.path).cmp(&(Reverse(b.modified), &b.name, &b.path))
         });
         info!(
             entries = entries.len(),
+            unchanged = unchanged.len(),
             unreadable_folders = scan.unreadable_folders.len(),
             "recordings listed"
         );
@@ -102,6 +194,38 @@ impl RecordingLibrary for FileRecordingLibrary {
             entries,
             unreadable_folders: scan.unreadable_folders.len(),
         })
+    }
+}
+
+impl FileRecordingLibrary {
+    /// List the repaired copy `copy` of `source`, from `kept` when it did
+    /// not change.
+    fn copy(
+        &self,
+        copy: &Path,
+        source: &Path,
+        kept: &Kept,
+        now: SystemTime,
+        listing: &mut Listing,
+    ) {
+        let unchanged = kept.get(copy).filter(|kept| {
+            kept.entry.copy_of.as_deref() == Some(source)
+                && fingerprint_of(copy).is_some_and(|file| is_unchanged(kept, file, None))
+        });
+        if let Some(kept) = unchanged {
+            listing.keep(kept);
+            return;
+        }
+        let config = self.recovery.config();
+        let (file, content) = probe_file(&config.walk_limits(), copy);
+        let entry = copy_entry(copy, source, file, content.as_ref());
+        if content.is_some() && !is_recent(file, config.recent_window, now) {
+            listing.indexed.push(IndexedRecording {
+                entry: entry.clone(),
+                journal: None,
+            });
+        }
+        listing.entries.push(entry);
     }
 }
 
@@ -190,13 +314,13 @@ fn is_being_written(_session: &SessionScan) -> bool {
     false
 }
 
-/// The entry of a repaired copy of `session`'s recording, with its
+/// The entry of a repaired copy of the recording `source`, with its
 /// length and modification time when it could be opened and what its
 /// headers say it holds.
 fn copy_entry(
     copy: &Path,
-    session: &SessionScan,
-    file: Option<(u64, Option<SystemTime>)>,
+    source: &Path,
+    file: Option<FileFingerprint>,
     content: Option<&Content>,
 ) -> LibraryEntry {
     let mut entry = described(
@@ -205,9 +329,9 @@ fn copy_entry(
         LibraryState::RepairedCopy,
         content,
     );
-    entry.bytes = file.map(|(len, _)| len);
-    entry.modified = file.and_then(|(_, modified)| modified);
-    entry.copy_of = Some(session.media.clone());
+    entry.bytes = file.map(|file| file.len);
+    entry.modified = file.and_then(|file| file.modified);
+    entry.copy_of = Some(source.to_path_buf());
     entry
 }
 

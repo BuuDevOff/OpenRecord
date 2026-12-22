@@ -5,9 +5,12 @@
 //!
 //! [`RecordingLibrary::list`] reads the folder and its subfolders. The
 //! adapter probes each container with the workspace's own readers (box
-//! and cluster headers, never a decode) and never writes. The folders are
-//! the truth: nothing is cached yet, so the `library.json` index and the
-//! `refresh` of ADR-0063 are not part of the port (ADR-0228).
+//! and cluster headers, never a decode) and never writes to the folder.
+//! The folders are the truth: what a list read of the finished recordings
+//! may be kept for the next one through
+//! [`LibraryIndex`](super::library_index::LibraryIndex) (ADR-0322), and
+//! every list is a refresh of it, so the port has no `refresh` of its own
+//! (ADR-0228).
 //!
 //! The port is synchronous and reads the disk: call it from a background
 //! thread. Paths reach the user's screen, never the logs.
