@@ -20,6 +20,7 @@ mod import;
 mod items;
 mod notify;
 mod service;
+mod transforms;
 
 pub use collections::{CollectionError, OpenedCollections, SceneCollections};
 pub use edit::Edit;
