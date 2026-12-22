@@ -33,7 +33,9 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use crossbeam_channel::{bounded, Sender};
 use futures::executor::block_on;
-use openrecord_application::ports::audio::{AudioFlow, NoRealtimeThreads, PacketFlags};
+use openrecord_application::ports::audio::{
+    AudioFlow, EndpointSelector, NoRealtimeThreads, PacketFlags,
+};
 use openrecord_application::ports::audio_engine::AudioEnginePort;
 use openrecord_application::ports::capture::{
     CaptureError, CaptureEvent, CaptureSourceId, CapturedVideoFrame, PermissionKind,
@@ -945,6 +947,109 @@ fn engine_tracks_are_recorded_next_to_the_video() {
         );
         return;
     }
+    check_clicks(&tracks, &starts, origin, len, None);
+}
+
+/// Sync offsets of each track's source, in milliseconds, in the order of
+/// [`TONES`]: none of them a multiple of the 100 ms click period, so a
+/// track recorded without its offset shows its clicks in the wrong place.
+const SYNC_OFFSETS_MS: [u64; 6] = [0, 13, 27, 41, 59, 263];
+
+/// Each input of the six-track routing gets its own sync offset in the
+/// routing document (ADR-0155): in the file, every click of a track sits
+/// that offset after its capture time on the video's timeline, to within
+/// ADR-0020's 1 ms, and the tracks still span the video to the sample
+/// and keep their tones.
+#[test]
+fn sync_offsets_move_each_recorded_track_by_its_own_offset() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let backend = tone_backend(true);
+    let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
+    let engine = engine(
+        Arc::new(backend.clone()),
+        &clock,
+        Duration::from_millis(100),
+    );
+    let offset_of = |endpoint: &str| {
+        let index = TONES.iter().position(|(id, _)| *id == endpoint).unwrap();
+        SYNC_OFFSETS_MS[index]
+    };
+    // The offsets are set in the routing document, as the mixer would.
+    let mut document = six_track_document();
+    for input in &mut document.inputs {
+        let endpoint = match &input.kind {
+            InputKind::DefaultLoopback => TONES[0].0,
+            InputKind::Loopback(device) => device.endpoint_id.as_str(),
+            other => panic!("unexpected input {other:?}"),
+        };
+        input.sync_offset_ms = u32::try_from(offset_of(endpoint)).unwrap();
+    }
+    let routing = validate(&document).unwrap();
+    let plan = build_plan(&routing);
+    assert_eq!(plan.sources.len(), TONES.len());
+    for source in &plan.sources {
+        let endpoint = match &source.endpoint {
+            EndpointSelector::Default(_) => TONES[0].0.to_owned(),
+            EndpointSelector::Device(device) => device.id.as_str().to_owned(),
+        };
+        assert_eq!(
+            source.sync_offset,
+            Duration::from_millis(offset_of(&endpoint))
+        );
+    }
+    engine.apply(plan).unwrap();
+    wait_for_streams(&backend, 6);
+    // Longer than the longest offset, so every track starts with audio.
+    std::thread::sleep(Duration::from_millis(400));
+
+    let recorded = record(
+        "av_multitrack_sync_offsets.mp4",
+        video_plan(pattern_descriptor(), SIZE),
+        SIZE,
+        &routing,
+        &engine,
+        Arc::new(PcmPort),
+        PCM_BACKEND,
+        &clock,
+        &PacedSource {
+            frames: 45,
+            clock: Arc::clone(&clock),
+        },
+        |_| std::thread::sleep(Duration::from_millis(1700)),
+    );
+    let clean = engine_was_clean(&engine);
+    engine.shutdown();
+    // A source delayed by D shows its device as if it had started D
+    // later.
+    let starts: HashMap<String, i64> = feeder
+        .starts()
+        .into_iter()
+        .map(|(endpoint, start)| {
+            let offset = i64::try_from(offset_of(&endpoint)).unwrap() * 1_000_000;
+            (endpoint, start + offset)
+        })
+        .collect();
+    drop(feeder);
+
+    let frames = check_recording(&recorded);
+    assert_eq!(frames, 45);
+    let audio = recorded.report.audio.as_ref().unwrap();
+    let origin = audio.gate.origin.unwrap();
+    let len = usize::try_from(audio.gate.end.unwrap() - origin).unwrap();
+    let tracks: Vec<Vec<f32>> = recorded
+        .movie
+        .audio()
+        .map(|track| pcm_track(track, len))
+        .collect();
+    check_tones(&tracks, false);
+    if !clean {
+        println!(
+            "SKIPPED click positions: the synthetic devices were not served on time \
+             (see the engine counters above)"
+        );
+        return;
+    }
+    println!("sync offsets per track (ms): {SYNC_OFFSETS_MS:?}");
     check_clicks(&tracks, &starts, origin, len, None);
 }
 
