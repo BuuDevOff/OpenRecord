@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 9:
+//! Format, version 10:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 9,
+//!   "version": 10,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -63,24 +63,27 @@
 //!         "enabled": true
 //!       }
 //!     ]
-//!   }
+//!   },
+//!   "audio_routing_mode": "simple"
 //! }
 //! ```
 //!
-//! Version 8 is the same without `canvases` (ADR-0130), which then reads
-//! as `null`: the standard set. Version 7 also lacks `disk_space`
+//! Version 9 is the same without `audio_routing_mode` (ADR-0153), which
+//! then reads as `null`: no mode chosen. Version 8 also lacks `canvases`
+//! (ADR-0130), which then reads as `null`: the standard set. Version 7 also lacks `disk_space`
 //! (ADR-0084), which then reads as `null`. Version 6 also lacks `file_name_template` (`TASK.md` 8.1f),
 //! which then reads as `null`. Version 5 also lacks `virtual_camera`
 //! (ADR-0033), which then reads as `null`. Version 4 also lacks `recordings_folder`, which then
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 9. Every field is read
+//! versions are read and rewritten as version 10. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
-//! `appearance`, `virtual_camera`, `disk_space` and `canvases` are `null`
-//! until the user changes them, `recordings_folder` while recordings go to the default folder,
+//! `appearance`, `virtual_camera`, `disk_space`, `canvases` and
+//! `audio_routing_mode` (`"simple"` or `"advanced"`) are `null` until the
+//! user changes them, `recordings_folder` while recordings go to the default folder,
 //! and `file_name_template` while recordings get the default names; a
 //! folder is an absolute path, stored as text. A camera name or a file
 //! name pattern that is not valid (`CameraName::parse`,
@@ -88,7 +91,8 @@
 //! (`DiskSpaceLimits::is_valid`) or canvases that do not make a valid set
 //! (`CanvasSet::from_stored`: a size, rate, color or shape outside the
 //! limits, a name or identifier twice, no canvas enabled, more than four,
-//! an unknown mode or color name) make the file corrupt, like a percentage
+//! an unknown mode or color name) or an unknown audio routing mode make
+//! the file corrupt, like a percentage
 //! above 100 or a relative folder. Unknown fields are ignored
 //! when reading and lost when the file is written again: a change that
 //! adds a field must therefore raise `version`. Every write holds every
@@ -102,8 +106,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::preferences::{
-    is_valid_recordings_folder, AppearancePreferences, AppearanceTheme, BackdropMaterial,
-    DiskSpaceLimits, PreferencesStore,
+    is_valid_recordings_folder, AppearancePreferences, AppearanceTheme, AudioRoutingMode,
+    BackdropMaterial, DiskSpaceLimits, PreferencesStore,
 };
 use openrecord_application::ports::virtual_camera::CameraName;
 use openrecord_domain::canvas::{CanvasMode, CanvasSet, CanvasSettings, ConfiguredCanvas, Size};
@@ -121,7 +125,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 9;
+const VERSION: u64 = 10;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -188,6 +192,7 @@ struct Saved {
     camera_name: Option<CameraName>,
     disk_space_limits: Option<DiskSpaceLimits>,
     canvas_set: Option<CanvasSet>,
+    audio_routing_mode: Option<AudioRoutingMode>,
 }
 
 impl Default for Saved {
@@ -200,6 +205,7 @@ impl Default for Saved {
             camera_name: None,
             disk_space_limits: None,
             canvas_set: None,
+            audio_routing_mode: None,
         }
     }
 }
@@ -394,6 +400,19 @@ impl PreferencesStore for JsonPreferencesStore {
         };
         self.write(&mut current, next)
     }
+
+    fn audio_routing_mode(&self) -> Result<Option<AudioRoutingMode>, ApplicationError> {
+        Ok(self.lock().audio_routing_mode)
+    }
+
+    fn save_audio_routing_mode(&self, mode: AudioRoutingMode) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        let next = Saved {
+            audio_routing_mode: Some(mode),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
 }
 
 /// Why a file could not be read.
@@ -412,11 +431,12 @@ struct Envelope {
     version: u64,
 }
 
-/// Versions 1 to 9: version 1 has no `opaque_canvases`, versions 1 and 2
+/// Versions 1 to 10: version 1 has no `opaque_canvases`, versions 1 and 2
 /// no `check_for_updates`, versions 1 to 3 no `pointer_sheen`, versions 1
 /// to 4 no `recordings_folder`, versions 1 to 5 no `virtual_camera`,
 /// versions 1 to 6 no `file_name_template`, versions 1 to 7 no
-/// `disk_space` and versions 1 to 8 no `canvases`.
+/// `disk_space`, versions 1 to 8 no `canvases` and versions 1 to 9 no
+/// `audio_routing_mode`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -441,7 +461,16 @@ struct File {
     /// Missing before version 9.
     #[serde(default)]
     canvases: Option<StoredCanvases>,
+    /// Missing before version 10.
+    #[serde(default)]
+    audio_routing_mode: Option<String>,
 }
+
+/// The names the audio routing modes are stored as (ADR-0153).
+const ROUTING_MODES: [(AudioRoutingMode, &str); 2] = [
+    (AudioRoutingMode::Simple, "simple"),
+    (AudioRoutingMode::Advanced, "advanced"),
+];
 
 /// The canvas set (ADR-0130): its canvases in order, and the identifier
 /// the next added canvas gets.
@@ -560,8 +589,14 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         None => None,
     };
     let canvas_set = file.canvases.as_ref().map(decode_canvases).transpose()?;
+    let audio_routing_mode = file
+        .audio_routing_mode
+        .as_deref()
+        .map(|name| value_of(&ROUTING_MODES, name))
+        .transpose()?;
     Ok(Saved {
         canvas_set,
+        audio_routing_mode,
         disk_space_limits,
         appearance: file
             .appearance
@@ -736,6 +771,9 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
             name: name.as_str().to_owned(),
         }),
         canvases: saved.canvas_set.as_ref().map(encode_canvases),
+        audio_routing_mode: saved
+            .audio_routing_mode
+            .map(|mode| name_of(&ROUTING_MODES, mode).to_owned()),
         disk_space: saved.disk_space_limits.map(|limits| StoredSpace {
             warn_below_gib: limits.warn_below_gib,
             stop_below_gib: limits.stop_below_gib,
@@ -785,6 +823,9 @@ mod tests {
         }
     }
 
+    /// How a file written by this build names its version.
+    const CURRENT_VERSION: &str = "\"version\": 10";
+
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
         assert_eq!(opened.set_aside, None);
@@ -820,7 +861,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_9() {
+    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_10() {
         let dir = TempDir::new("prefs-v1");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -837,7 +878,7 @@ mod tests {
         assert_eq!(store.recordings_folder().unwrap(), None);
         store.save_appearance(read).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 9"), "{text}");
+        assert!(text.contains(CURRENT_VERSION), "{text}");
         assert!(text.contains("\"opaque_canvases\": true"), "{text}");
         assert!(text.contains("\"check_for_updates\": true"), "{text}");
         assert!(text.contains("\"pointer_sheen\": false"), "{text}");
@@ -867,7 +908,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_9() {
+    fn a_version_3_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_10() {
         let dir = TempDir::new("prefs-v3");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -887,7 +928,7 @@ mod tests {
             })
             .unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 9"), "{text}");
+        assert!(text.contains(CURRENT_VERSION), "{text}");
         assert!(text.contains("\"pointer_sheen\": true"), "{text}");
         assert!(text.contains("\"check_for_updates\": false"), "{text}");
         drop(store);
@@ -895,7 +936,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_with_a_recordings_folder_keeps_it_and_is_rewritten_as_version_9() {
+    fn a_version_3_file_with_a_recordings_folder_keeps_it_and_is_rewritten_as_version_10() {
         // Builds of the recordings folder branch wrote the folder into
         // their version 3, before main's version 4 existed.
         let dir = TempDir::new("prefs-v3-folder");
@@ -919,12 +960,12 @@ mod tests {
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         assert_eq!(store.appearance().unwrap(), Some(sample()));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 9"), "{text}");
+        assert!(text.contains(CURRENT_VERSION), "{text}");
         assert!(text.contains("\"check_for_updates\": false"), "{text}");
     }
 
     #[test]
-    fn a_version_4_file_reads_with_the_default_folder_and_is_rewritten_as_version_9() {
+    fn a_version_4_file_reads_with_the_default_folder_and_is_rewritten_as_version_10() {
         let dir = TempDir::new("prefs-v4");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -944,7 +985,7 @@ mod tests {
         assert!(!store.checks_for_updates().unwrap());
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 9"), "{text}");
+        assert!(text.contains(CURRENT_VERSION), "{text}");
         assert!(text.contains("\"check_for_updates\": false"), "{text}");
     }
 
@@ -972,7 +1013,7 @@ mod tests {
         assert_eq!(store.appearance().unwrap(), Some(stored));
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 9"), "{text}");
+        assert!(text.contains(CURRENT_VERSION), "{text}");
     }
 
     #[test]
@@ -1037,7 +1078,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_5_file_reads_without_a_camera_name_and_is_rewritten_as_version_9() {
+    fn a_version_5_file_reads_without_a_camera_name_and_is_rewritten_as_version_10() {
         let dir = TempDir::new("prefs-v5");
         let path = dir.path().join(PREFERENCES_FILE);
         let folder = dir.path().join("Recordings");
@@ -1062,12 +1103,12 @@ mod tests {
         assert!(!store.checks_for_updates().unwrap());
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 9"), "{text}");
+        assert!(text.contains(CURRENT_VERSION), "{text}");
         assert!(text.contains("\"name\": \"Studio cam\""), "{text}");
     }
 
     #[test]
-    fn a_version_3_file_with_a_camera_name_keeps_it_and_is_rewritten_as_version_9() {
+    fn a_version_3_file_with_a_camera_name_keeps_it_and_is_rewritten_as_version_10() {
         // Builds of the virtual camera self-install branch wrote the name
         // into their version 3, before main's versions 4 and 5 existed.
         let dir = TempDir::new("prefs-v3-camera");
@@ -1092,7 +1133,7 @@ mod tests {
         assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
         assert_eq!(store.appearance().unwrap(), Some(stored));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 9"), "{text}");
+        assert!(text.contains(CURRENT_VERSION), "{text}");
     }
 
     #[test]
@@ -1122,7 +1163,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_6_file_reads_with_the_default_names_and_is_rewritten_as_version_9() {
+    fn a_version_6_file_reads_with_the_default_names_and_is_rewritten_as_version_10() {
         let dir = TempDir::new("prefs-v6");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -1145,7 +1186,7 @@ mod tests {
         assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
         assert!(!store.checks_for_updates().unwrap());
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 9"), "{text}");
+        assert!(text.contains(CURRENT_VERSION), "{text}");
         assert!(
             text.contains("\"file_name_template\": \"Take {counter}\""),
             "{text}"
@@ -1176,7 +1217,7 @@ mod tests {
         assert_eq!(store.disk_space_limits().unwrap(), Some(limits));
         assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 9"), "{text}");
+        assert!(text.contains(CURRENT_VERSION), "{text}");
         assert!(text.contains("\"warn_below_gib\": 20"), "{text}");
         store.save_disk_space_limits(None).unwrap();
         drop(store);
@@ -1278,7 +1319,7 @@ mod tests {
         assert_eq!(read.next_id(), set.next_id());
         assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 9"), "{text}");
+        assert!(text.contains(CURRENT_VERSION), "{text}");
         assert!(text.contains("\"mode\": \"mobile\""), "{text}");
         assert!(text.contains("\"num\": 30000"), "{text}");
         assert!(text.contains("\"transfer\": \"pq\""), "{text}");
@@ -1301,7 +1342,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_8_file_reads_with_the_standard_canvases_and_is_rewritten_as_version_9() {
+    fn a_version_8_file_reads_with_the_standard_canvases_and_is_rewritten_as_version_10() {
         let dir = TempDir::new("prefs-v8");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -1314,7 +1355,7 @@ mod tests {
         assert!(!store.checks_for_updates().unwrap());
         store.save_checks_for_updates(true).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 9"), "{text}");
+        assert!(text.contains(CURRENT_VERSION), "{text}");
         assert!(text.contains("\"canvases\": null"), "{text}");
         assert!(text.contains("\"warn_below_gib\": 20"), "{text}");
     }
@@ -1473,12 +1514,12 @@ mod tests {
     fn a_newer_file_is_refused_and_left_untouched() {
         let dir = TempDir::new("prefs-newer");
         let path = dir.path().join(PREFERENCES_FILE);
-        let bytes = br#"{"format":"openrecord.preferences","version":10,"language":"fr"}"#;
+        let bytes = br#"{"format":"openrecord.preferences","version":11,"language":"fr"}"#;
         fs::write(&path, bytes).unwrap();
         match JsonPreferencesStore::open(&path) {
             Err(PreferencesFileError::NewerSchema {
                 found, supported, ..
-            }) => assert_eq!((found, supported), (10, VERSION)),
+            }) => assert_eq!((found, supported), (11, VERSION)),
             other => panic!("{other:?}"),
         }
         assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -1526,5 +1567,89 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert!(names.is_empty(), "a temporary file was left: {names:?}");
+    }
+
+    #[test]
+    fn a_version_9_file_reads_with_no_routing_mode_and_keeps_the_rest() {
+        let dir = TempDir::new("prefs-v9");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let canvas = canvas_file(GOOD_CANVAS);
+        let with_rest = canvas.replace(
+            r#""appearance":null"#,
+            r#""appearance":null,"check_for_updates":false,"file_name_template":"Take {counter}","disk_space":{"warn_below_gib":20,"stop_below_gib":5}"#,
+        );
+        fs::write(&path, &with_rest).unwrap();
+        let store = open(&path);
+        assert_eq!(store.audio_routing_mode().unwrap(), None);
+        let canvases = store.canvas_set().unwrap().expect("the canvases");
+        assert!(!store.checks_for_updates().unwrap());
+        assert_eq!(
+            store.file_name_template().unwrap(),
+            Some(pattern("Take {counter}"))
+        );
+
+        store
+            .save_audio_routing_mode(AudioRoutingMode::Simple)
+            .unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(CURRENT_VERSION), "{text}");
+        assert!(
+            text.contains("\"audio_routing_mode\": \"simple\""),
+            "{text}"
+        );
+        let store = open(&path);
+        assert_eq!(
+            store.audio_routing_mode().unwrap(),
+            Some(AudioRoutingMode::Simple)
+        );
+        assert_eq!(store.canvas_set().unwrap(), Some(canvases));
+        assert!(!store.checks_for_updates().unwrap());
+        assert_eq!(
+            store.disk_space_limits().unwrap(),
+            Some(DiskSpaceLimits {
+                warn_below_gib: 20,
+                stop_below_gib: 5,
+            })
+        );
+    }
+
+    #[test]
+    fn the_routing_mode_is_saved_with_the_rest_and_read_back() {
+        let dir = TempDir::new("prefs-routing-mode");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let store = open(&path);
+        store.save_appearance(sample()).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"audio_routing_mode\": null"), "{text}");
+        for mode in AudioRoutingMode::ALL {
+            store.save_audio_routing_mode(mode).unwrap();
+            let reopened = open(&path);
+            assert_eq!(reopened.audio_routing_mode().unwrap(), Some(mode));
+            assert_eq!(reopened.appearance().unwrap(), Some(sample()));
+        }
+        // Another preference keeps the mode.
+        store.save_checks_for_updates(false).unwrap();
+        assert_eq!(
+            open(&path).audio_routing_mode().unwrap(),
+            Some(AudioRoutingMode::Advanced)
+        );
+    }
+
+    #[test]
+    fn an_unknown_routing_mode_makes_the_file_corrupt() {
+        for (n, mode) in ["\"expert\"", "\"Simple\"", "\"\"", "1"]
+            .into_iter()
+            .enumerate()
+        {
+            let dir = TempDir::new(&format!("prefs-routing-mode-{n}"));
+            let path = dir.path().join(PREFERENCES_FILE);
+            let bytes = format!(
+                r#"{{"format":"openrecord.preferences","version":10,"audio_routing_mode":{mode}}}"#
+            );
+            fs::write(&path, &bytes).unwrap();
+            let opened = JsonPreferencesStore::open(&path).unwrap();
+            assert!(opened.set_aside.is_some(), "{mode}");
+            assert_eq!(opened.store.audio_routing_mode().unwrap(), None, "{mode}");
+        }
     }
 }
