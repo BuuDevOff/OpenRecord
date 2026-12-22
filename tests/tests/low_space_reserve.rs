@@ -11,7 +11,8 @@
 //! - The disk filling up between two reads: a write fails as on a full
 //!   volume while the reserve is held. Through the `SpaceValve` the
 //!   reserve is given back, the write goes into its room, the recording
-//!   stops at once and its file reads back whole. Without the valve the
+//!   stops at once and its file reads back whole. The same for a journal
+//!   record refused on the full disk. Without the valve the
 //!   recording ends with the error, and its bytes stay as written for the
 //!   recovery to copy the complete fragments from (`recovery_repair.rs`
 //!   shows that copy).
@@ -63,8 +64,8 @@ use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, VideoFrame};
 use openrecord_muxing::Muxer;
 use openrecord_recovery::{
-    create_journal_file, create_recording_file, journal_container, journal_path_for, read_journal,
-    FileRecovery, JournalHeader, RecoveryConfig,
+    create_durable_file, create_recording_file, journal_container, journal_path_for, read_journal,
+    FileRecovery, JournalHeader, JournalWriter, RecoveryConfig,
 };
 
 const WIDTH: u32 = 160;
@@ -287,6 +288,15 @@ impl SyncWrite for FillingVolume {
     ) -> io::Result<Option<Box<dyn openrecord_application::ports::muxing::DataSync>>> {
         self.inner.sync_handle()
     }
+
+    // Overwrites take no new room: never refused.
+    fn can_rewrite(&self) -> bool {
+        self.inner.can_rewrite()
+    }
+
+    fn rewrite_behind(&mut self, distance: u64, bytes: &[u8]) -> io::Result<()> {
+        self.inner.rewrite_behind(distance, bytes)
+    }
 }
 
 /// What the launcher saw.
@@ -306,6 +316,8 @@ struct MuxLauncher {
     dir: PathBuf,
     valve: Option<SpaceValve>,
     full: Arc<AtomicBool>,
+    /// The same for the journal's writes.
+    journal_full: Arc<AtomicBool>,
     refused: Arc<AtomicU64>,
     seen: Arc<Mutex<Seen>>,
 }
@@ -331,8 +343,14 @@ impl RecordingLauncher for MuxLauncher {
         };
         let failed = |error: io::Error| LaunchError::Failed(error.to_string());
         let file = create_recording_file(path).map_err(failed)?;
-        let journal = create_journal_file(
-            path,
+        // As `create_journal_file` makes it, on a volume that fills up.
+        let journal = JournalWriter::new(
+            FillingVolume {
+                inner: Box::new(create_durable_file(&journal_path_for(path)).map_err(failed)?),
+                dir: self.dir.clone(),
+                full: Arc::clone(&self.journal_full),
+                refused: Arc::clone(&self.refused),
+            },
             &JournalHeader {
                 session: 1,
                 media: path.file_name().unwrap().to_string_lossy().into_owned(),
@@ -340,6 +358,11 @@ impl RecordingLauncher for MuxLauncher {
             },
         )
         .map_err(failed)?;
+        let journal = if container == Container::FMp4 {
+            journal.with_media(fs::File::open(path).map_err(failed)?)
+        } else {
+            journal
+        };
         let output = RecordingOutput {
             sink: Box::new(FillingVolume {
                 inner: Box::new(file),
@@ -490,6 +513,7 @@ struct Rig {
     dir: PathBuf,
     probe: Arc<InMemoryVolumeSpace>,
     full: Arc<AtomicBool>,
+    journal_full: Arc<AtomicBool>,
     refused: Arc<AtomicU64>,
     seen: Arc<Mutex<Seen>>,
     recorder: SpaceWatchedRecorder,
@@ -508,6 +532,7 @@ fn rig(name: &str, container: RecordingContainer, interval: Duration, valved: bo
     let dir = scratch(name);
     let probe = Arc::new(InMemoryVolumeSpace::new(Ok(free(100 * GIB))));
     let full = Arc::new(AtomicBool::new(false));
+    let journal_full = Arc::new(AtomicBool::new(false));
     let refused = Arc::new(AtomicU64::new(0));
     let seen = Arc::new(Mutex::new(Seen::default()));
     let valve = valved.then(SpaceValve::new);
@@ -515,6 +540,7 @@ fn rig(name: &str, container: RecordingContainer, interval: Duration, valved: bo
         dir: dir.clone(),
         valve: valve.clone(),
         full: Arc::clone(&full),
+        journal_full: Arc::clone(&journal_full),
         refused: Arc::clone(&refused),
         seen: Arc::clone(&seen),
     });
@@ -540,6 +566,7 @@ fn rig(name: &str, container: RecordingContainer, interval: Duration, valved: bo
         dir,
         probe,
         full,
+        journal_full,
         refused,
         seen,
         recorder,
@@ -660,6 +687,28 @@ fn a_disk_full_before_a_read_sees_it_finishes_in_the_reserve() {
         );
         reads_back(&rig.dir, &file);
     }
+}
+
+#[test]
+fn a_journal_record_refused_on_a_full_disk_is_written_in_the_reserve() {
+    // The recording's writes go through; the journal's next record finds
+    // the disk full.
+    let rig = rig(
+        "journal_mp4",
+        RecordingContainer::FragmentedMp4,
+        Duration::from_secs(3600),
+        true,
+    );
+    let media = record(&rig, 2);
+    rig.journal_full.store(true, Ordering::SeqCst);
+    let file = stopped_by_the_watch(&rig, &media);
+    assert!(
+        rig.refused.load(Ordering::SeqCst) >= 1,
+        "a record was refused"
+    );
+    // Written again whole: the journal reads to its final record, the
+    // retried record without the checksum its first try had read.
+    reads_back(&rig.dir, &file);
 }
 
 #[test]
