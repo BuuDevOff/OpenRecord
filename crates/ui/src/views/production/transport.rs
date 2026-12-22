@@ -8,7 +8,8 @@
 //! the focus where it is, as the layout buttons do. The disabled outputs
 //! (Go Live while it cannot start, Replay, Screenshot) say why in a
 //! tooltip, on hover after the delay and at once on keyboard focus, as
-//! well as in the status line. Go Live starts and ends the stream
+//! well as in the status line; an icon-only control that can be used
+//! shows its name there instead. Go Live starts and ends the stream
 //! (ADR-0072).
 //! While the stream runs, its time on air follows Go Live, kept through
 //! the channels' reconnections, with a summary of its channels
@@ -335,8 +336,24 @@ impl<'a> Pressed<'a> {
     }
 }
 
+/// What the tooltip of an output control says, if it has one: why it is
+/// disabled, or the name of a control shown by its icon alone, which
+/// nothing else on screen names (WCAG 2.2, 2.5.3 and 1.1.1).
+fn tooltip_text(
+    output: &Output,
+    label: &'static str,
+    availability: &Availability,
+) -> Option<SharedString> {
+    match &availability.reason {
+        Some(reason) => Some(reason.clone()),
+        None if output.icon_only => Some(SharedString::new_static(label)),
+        None => None,
+    }
+}
+
 /// An output control: its icon leading its label, or its icon alone.
-/// While it is disabled a tooltip says why, naming the control.
+/// While it is disabled a tooltip says why, naming the control; an
+/// icon-only control that can be used shows its name in its tooltip.
 fn output_button(
     output: &Output,
     pressed: Pressed<'_>,
@@ -374,18 +391,19 @@ fn output_button(
         None => element,
     };
     let element = match &availability.reason {
-        Some(reason) => {
-            let element = element.aria_description(reason.clone());
-            tooltip(
-                element,
-                output.tooltip_key,
-                reason.clone(),
-                focus,
-                palette,
-                window,
-                cx,
-            )
-        }
+        Some(reason) => element.aria_description(reason.clone()),
+        None => element,
+    };
+    let element = match tooltip_text(output, pressed.label, availability) {
+        Some(text) => tooltip(
+            element,
+            output.tooltip_key,
+            text,
+            focus,
+            palette,
+            window,
+            cx,
+        ),
         None => element,
     };
     div()
@@ -761,4 +779,37 @@ fn chat_button(
 /// A 1 px vertical separator.
 fn hairline(palette: &Palette) -> Div {
     div().flex_none().w(px(1.0)).h(px(20.0)).bg(palette.border)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_icon_only_output_that_can_be_used_is_named_by_its_tooltip() {
+        let ready = Availability::ready();
+        for output in [&REPLAY, &SCREENSHOT] {
+            assert_eq!(
+                tooltip_text(output, output.label, &ready).as_deref(),
+                Some(output.label),
+                "{}",
+                output.id
+            );
+        }
+        // Go Live shows its label: no tooltip while it can be used.
+        assert_eq!(tooltip_text(&GO_LIVE, GO_LIVE.label, &ready), None);
+    }
+
+    #[test]
+    fn a_disabled_output_says_why_in_its_tooltip() {
+        let blocked = Availability::blocked(REPLAY_UNWIRED);
+        for output in [&GO_LIVE, &REPLAY, &SCREENSHOT] {
+            assert_eq!(
+                tooltip_text(output, output.label, &blocked).as_deref(),
+                Some(REPLAY_UNWIRED),
+                "{}",
+                output.id
+            );
+        }
+    }
 }
