@@ -20,6 +20,7 @@
 //! and its errors never repeat one.
 
 mod channels;
+mod joining;
 mod lines;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,6 +43,7 @@ use openrecord_domain::stream::Destination;
 use crate::ports::chat::{ChatError, ChatEvent, ChatProvider, ChatStatus, WidgetLine};
 pub use channels::ChannelState;
 use channels::{ChannelKey, ChannelSink, Joined};
+pub use joining::JoinReport;
 pub use lines::{ChatLine, DISPLAY_AUTHOR_CHARS, DISPLAY_MESSAGE_CHARS};
 
 /// Messages a history holds when the caller has no preference.
