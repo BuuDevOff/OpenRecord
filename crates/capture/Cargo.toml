@@ -63,5 +63,12 @@ futures.workspace = true
 # compositor, end to end (ADR-0141).
 openrecord-compositor.workspace = true
 
+[target.'cfg(windows)'.dev-dependencies]
+# Whether the session a test runs in shows windows at all.
+windows = { workspace = true, features = [
+    "Win32_System_RemoteDesktop",
+    "Win32_System_StationsAndDesktops",
+] }
+
 [lints]
 workspace = true

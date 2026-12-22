@@ -3,7 +3,9 @@
 //! Every test uses a plain Win32 window of its own, a popup filled with
 //! one colour, never an Open Record window. The listing tests place it off
 //! the desktop, and so does the resize test, which reads the frames' sizes
-//! and not their pixels, on the WARP software device. The colour test
+//! and not their pixels, on the WARP software device. On a window station
+//! that shows no window, a service's, Windows may refuse to capture one:
+//! the resize test then says so and captures nothing. The colour test
 //! places it on the primary display behind every other window: GDI does
 //! not paint the parts of a window outside the desktop, so an off-desktop
 //! window is captured black. The tests that show nothing run by default;
@@ -19,6 +21,7 @@
 
 #![cfg(windows)]
 
+use std::io::Write;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -35,11 +38,15 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateSolidBrush, UpdateWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+use windows::Win32::System::StationsAndDesktops::{
+    GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SetWindowPos, ShowWindow, TranslateMessage, HWND_BOTTOM, MSG, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WM_CLOSE, WM_DESTROY,
-    WNDCLASSW, WS_EX_NOACTIVATE, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, IsWindowVisible, PostMessageW,
+    PostQuitMessage, RegisterClassW, SetWindowPos, ShowWindow, TranslateMessage, HWND_BOTTOM, MSG,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
+    WM_CLOSE, WM_DESTROY, WNDCLASSW, WS_EX_NOACTIVATE, WS_POPUP,
 };
 
 const CLASS: PCWSTR = w!("OpenRecordCaptureTestWindow");
@@ -215,6 +222,45 @@ fn is_fill(bgr: [u8; 3]) -> bool {
         .all(|(got, want)| got.abs_diff(want) <= 2)
 }
 
+/// The flag of a window station that shows its windows (`WSF_VISIBLE`,
+/// winuser.h).
+const STATION_VISIBLE: u32 = 1;
+
+/// Whether this process's window station shows windows: a service's does
+/// not.
+fn station_shows_windows() -> bool {
+    let mut flags = USEROBJECTFLAGS::default();
+    // SAFETY: the station's handle belongs to the process and is not
+    // closed; `flags` is the structure `UOI_FLAGS` writes, with its size.
+    unsafe {
+        let station = GetProcessWindowStation().expect("a window station");
+        GetUserObjectInformationW(
+            windows::Win32::Foundation::HANDLE(station.0),
+            UOI_FLAGS,
+            Some((&raw mut flags).cast()),
+            u32::try_from(std::mem::size_of::<USEROBJECTFLAGS>()).unwrap(),
+            None,
+        )
+        .expect("the window station's flags");
+    }
+    flags.dwFlags & STATION_VISIBLE != 0
+}
+
+/// What decides whether Windows captures `window`, for a message.
+fn seen(window: &TestWindow) -> String {
+    let mut session = 0;
+    // SAFETY: plain queries; the out-pointer is valid.
+    let visible = unsafe {
+        let _ = ProcessIdToSessionId(std::process::id(), &raw mut session);
+        IsWindowVisible(HWND(window.handle as *mut std::ffi::c_void)).as_bool()
+    };
+    format!(
+        "session {session}, its window station shows windows: {}, the test window is shown: \
+         {visible}",
+        station_shows_windows()
+    )
+}
+
 fn port() -> WindowsCapturePort {
     WindowsCapturePort::new(Arc::new(SystemMediaClock::new()))
 }
@@ -357,8 +403,20 @@ fn a_window_resized_while_captured_goes_on_at_its_new_size_until_it_closes() {
         WindowsCapturePort::describe_window(window.handle).expect("the window is described");
     let device = D3d11Device::create(AdapterPreference::Warp).expect("a WARP device");
     let port = WindowsCapturePort::with_gpu(Arc::new(SystemMediaClock::new()), device);
-    let mut opened =
-        block_on(port.open(&descriptor, VideoCaptureConfig::default())).expect("open the window");
+    let mut opened = match block_on(port.open(&descriptor, VideoCaptureConfig::default())) {
+        Ok(opened) => opened,
+        Err(error) if !station_shows_windows() => {
+            // Past the test harness, which keeps the output of a test that
+            // passes: a run that captured nothing must show in its log.
+            let _ = writeln!(
+                std::io::stderr(),
+                "SKIPPED the resized window: Windows captures none here: {error} ({})",
+                seen(&window)
+            );
+            return;
+        }
+        Err(error) => panic!("open the window: {error:?} ({})", seen(&window)),
+    };
     opened.session.start().expect("start capture");
 
     let mut last_pts = None;
