@@ -93,7 +93,9 @@ use openrecord_storage::{FsEmergencyReserve, FsFolderCheck, FsVolumeSpace};
 use replay::ReplaySaver;
 
 pub use auto_remux::RemuxJobs;
-pub use conditions::{follow_conditions, ConditionWatch, CONDITIONS_POLL};
+pub use conditions::{
+    follow_conditions, ArmedLive, ArmedRecorder, ConditionWatch, CONDITIONS_POLL,
+};
 
 /// How often a stop at exit asks again while a start or stop is in flight.
 const BUSY_RETRY: Duration = Duration::from_millis(50);

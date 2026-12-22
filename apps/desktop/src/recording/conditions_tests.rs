@@ -2,6 +2,7 @@
 //! live, from the controls' statuses (ADR-0200).
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,7 +19,7 @@ use openrecord_application::ports::recorder::{
 };
 use openrecord_domain::ids::DestinationId;
 
-use super::{follow_conditions, live_runs, recording_runs, Conditions};
+use super::{follow_conditions, live_runs, recording_runs, ArmedLive, ArmedRecorder, Conditions};
 
 /// An engine that reports each condition it is given.
 struct Engine {
@@ -149,16 +150,22 @@ fn only_changes_are_told_and_a_new_engine_is_told_everything() {
     assert_eq!(drain(&heard), []);
 }
 
-/// A Record control whose status the test sets.
-struct Record(Mutex<RecorderStatus>);
+/// A Record control whose status the test sets, counting the reads.
+struct Record {
+    status: Mutex<RecorderStatus>,
+    reads: AtomicUsize,
+}
 
 impl Recorder for Record {
     fn status(&self) -> RecorderStatus {
-        self.0.lock().unwrap().clone()
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.status.lock().unwrap().clone()
     }
 
+    /// Starts at once.
     fn start(&self) -> Result<PathBuf, RecorderError> {
-        Err(RecorderError::Busy)
+        *self.status.lock().unwrap() = recording();
+        Ok(PathBuf::from("take.mp4"))
     }
 
     fn stop(&self) -> Result<RecordedFile, RecorderError> {
@@ -174,8 +181,10 @@ impl GoLive for Live {
         self.0.lock().unwrap().clone()
     }
 
+    /// Goes live at once.
     fn start(&self) -> Result<usize, LiveError> {
-        Err(LiveError::Busy)
+        *self.0.lock().unwrap() = LiveStatus::Live { destinations: 1 };
+        Ok(1)
     }
 
     fn stop(&self) -> Result<(), LiveError> {
@@ -195,9 +204,12 @@ fn next(heard: &Receiver<(RoutingCondition, bool)>) -> (RoutingCondition, bool) 
 }
 
 #[test]
-fn the_engine_follows_a_recording_that_ends_on_its_own() {
+fn nothing_is_read_before_a_start_and_a_recording_that_ends_on_its_own_is_followed() {
     let (engine, heard) = Engine::new();
-    let record = Arc::new(Record(Mutex::new(ready())));
+    let record = Arc::new(Record {
+        status: Mutex::new(ready()),
+        reads: AtomicUsize::new(0),
+    });
     let live = Arc::new(Live(Mutex::new(LiveStatus::Ready { problem: None })));
     let given: Arc<dyn AudioEnginePort> = engine;
     let watch = follow_conditions(
@@ -206,19 +218,31 @@ fn the_engine_follows_a_recording_that_ends_on_its_own() {
         Box::new(move || Some(Arc::clone(&given))),
         Duration::from_millis(5),
     );
-    assert_eq!(next(&heard), (RoutingCondition::Recording, false));
-    assert_eq!(next(&heard), (RoutingCondition::Live, false));
+    let recorder = ArmedRecorder::new(Arc::clone(&record) as _, watch.arm());
+    let golive = ArmedLive::new(Arc::clone(&live) as _, watch.arm());
+    // No start yet: the statuses, which probe the hardware, are not read.
+    assert!(heard.recv_timeout(Duration::from_millis(50)).is_err());
+    assert_eq!(record.reads.load(Ordering::SeqCst), 0);
 
-    *record.0.lock().unwrap() = recording();
+    recorder.start().unwrap();
     assert_eq!(next(&heard), (RoutingCondition::Recording, true));
-    *live.0.lock().unwrap() = LiveStatus::Live { destinations: 1 };
+    assert_eq!(next(&heard), (RoutingCondition::Live, false));
+    golive.start().unwrap();
     assert_eq!(next(&heard), (RoutingCondition::Live, true));
-    // The space watch stopped it: no Stop was pressed.
-    *record.0.lock().unwrap() = ready();
+    // The space watch stopped the recording: no Stop was pressed.
+    *record.status.lock().unwrap() = ready();
     assert_eq!(next(&heard), (RoutingCondition::Recording, false));
-
-    drop(watch);
+    // The stream ends: nothing runs, so the statuses stop being read.
     *live.0.lock().unwrap() = LiveStatus::Ready { problem: None };
+    assert_eq!(next(&heard), (RoutingCondition::Live, false));
+    let reads = record.reads.load(Ordering::SeqCst);
+    assert!(heard.recv_timeout(Duration::from_millis(50)).is_err());
+    assert_eq!(record.reads.load(Ordering::SeqCst), reads, "idle again");
+
+    // A failed start wakes nothing.
+    assert!(golive.stop().is_err());
+    drop(watch);
+    recorder.start().unwrap();
     assert!(
         heard.recv_timeout(Duration::from_millis(50)).is_err(),
         "a dropped watch tells nothing more"

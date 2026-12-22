@@ -3,24 +3,32 @@
 //! the routing opens or closes with them.
 //!
 //! They are read from the statuses of the Record and Go Live controls,
-//! not from their buttons: a recording the space watch stops, or a stream
-//! whose every destination failed, turns its condition off too. A thread
-//! of its own reads both statuses every [`CONDITIONS_POLL`] and tells the
-//! engine what changed. An engine that starts (or starts again) after the
-//! thread is told both conditions, as every condition starts false.
+//! not from their buttons: a recording the space watch stops turns its
+//! condition off too. Reading a status probes the hardware the first
+//! time, which the app leaves until the Production tab asks, so nothing
+//! is read until a start succeeds: [`ArmedRecorder`] and [`ArmedLive`]
+//! wake the watch's thread then, and it reads both statuses every
+//! [`CONDITIONS_POLL`], telling the engine what changed, until neither
+//! runs. An engine that starts after a recording did is told both
+//! conditions once it runs, as every condition starts false.
 
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use openrecord_application::ports::audio_engine::{AudioEnginePort, RoutingCondition};
-use openrecord_application::ports::live::{GoLive, LiveStatus};
-use openrecord_application::ports::recorder::{Recorder, RecorderStatus};
+use openrecord_application::ports::live::upload::UploadCheck;
+use openrecord_application::ports::live::{GoLive, LiveError, LiveHealth, LiveStatus};
+use openrecord_application::ports::recorder::{
+    RecordedFile, Recorder, RecorderError, RecorderStatus,
+};
+use openrecord_domain::ids::DestinationId;
 use tracing::warn;
 
-/// How often the statuses are read: a conditional route opens at most
-/// this late after a recording or a stream starts.
+/// How often the statuses are read while something runs: a conditional
+/// route opens at most this late after a recording or a stream starts.
 pub const CONDITIONS_POLL: Duration = Duration::from_millis(100);
 
 /// The running engine, or `None` while it starts, when there is none or
@@ -79,16 +87,43 @@ impl Conditions {
     }
 }
 
+/// What the watch's thread is woken for.
+enum Wake {
+    /// A start succeeded: read the statuses until nothing runs.
+    Arm,
+    /// The watch is dropped.
+    Stop,
+}
+
+/// Wakes the watch when a start succeeded.
+#[derive(Clone)]
+pub struct Arm(Sender<Wake>);
+
+impl Arm {
+    fn wake(&self) {
+        // A watch already stopped has nothing left to tell.
+        let _ = self.0.send(Wake::Arm);
+    }
+}
+
 /// The thread of [`follow_conditions`]; dropping it stops the thread and
 /// waits for it.
 pub struct ConditionWatch {
-    stop: Option<Sender<()>>,
+    wake: Sender<Wake>,
     thread: Option<JoinHandle<()>>,
+}
+
+impl ConditionWatch {
+    /// What wakes it, for [`ArmedRecorder`] and [`ArmedLive`].
+    #[must_use]
+    pub fn arm(&self) -> Arm {
+        Arm(self.wake.clone())
+    }
 }
 
 impl Drop for ConditionWatch {
     fn drop(&mut self) {
-        drop(self.stop.take());
+        let _ = self.wake.send(Wake::Stop);
         if let Some(thread) = self.thread.take() {
             if thread.join().is_err() {
                 warn!("the routing conditions' thread panicked");
@@ -98,9 +133,11 @@ impl Drop for ConditionWatch {
 }
 
 /// Tell the engine `engine` gives whether `recorder` records and whether
-/// `live` streams, read every `every` on a thread of its own, until the
-/// returned watch is dropped. When the thread cannot start, a warning is
-/// logged and the conditions stay off.
+/// `live` streams, on a thread of its own, until the returned watch is
+/// dropped. The thread reads nothing until its [`ConditionWatch::arm`]
+/// wakes it, then reads both statuses every `every` until neither runs.
+/// When the thread cannot start, a warning is logged and the conditions
+/// stay off.
 #[must_use]
 pub fn follow_conditions(
     recorder: Arc<dyn Recorder>,
@@ -108,35 +145,142 @@ pub fn follow_conditions(
     engine: EngineOf,
     every: Duration,
 ) -> ConditionWatch {
-    let (stop, stopped) = mpsc::channel::<()>();
+    let (wake, woken) = mpsc::channel::<Wake>();
     let spawned = std::thread::Builder::new()
         .name("routing-conditions".into())
-        .spawn(move || {
-            let mut conditions = Conditions::default();
-            loop {
-                conditions.step(
-                    engine(),
-                    recording_runs(&recorder.status()),
-                    live_runs(&live.status()),
-                );
-                match stopped.recv_timeout(every) {
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
-                }
-            }
-        });
-    match spawned {
-        Ok(thread) => ConditionWatch {
-            stop: Some(stop),
-            thread: Some(thread),
-        },
+        .spawn(move || follow(&woken, recorder.as_ref(), live.as_ref(), &engine, every));
+    let thread = match spawned {
+        Ok(thread) => Some(thread),
         Err(error) => {
             warn!(%error, "the routing conditions' thread could not start; they stay off");
-            ConditionWatch {
-                stop: None,
-                thread: None,
+            None
+        }
+    };
+    ConditionWatch { wake, thread }
+}
+
+/// The watch's thread: idle until armed, then reading the statuses every
+/// `every` until neither runs.
+fn follow(
+    woken: &Receiver<Wake>,
+    recorder: &dyn Recorder,
+    live: &dyn GoLive,
+    engine: &EngineOf,
+    every: Duration,
+) {
+    let mut conditions = Conditions::default();
+    loop {
+        match woken.recv() {
+            Ok(Wake::Arm) => {}
+            Ok(Wake::Stop) | Err(_) => return,
+        }
+        loop {
+            let recording = recording_runs(&recorder.status());
+            let streaming = live_runs(&live.status());
+            conditions.step(engine(), recording, streaming);
+            if !recording && !streaming {
+                break;
+            }
+            match woken.recv_timeout(every) {
+                Ok(Wake::Arm) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Wake::Stop) | Err(RecvTimeoutError::Disconnected) => return,
             }
         }
+    }
+}
+
+/// A Record control that wakes the watch when a recording starts.
+pub struct ArmedRecorder {
+    inner: Arc<dyn Recorder>,
+    arm: Arm,
+}
+
+impl ArmedRecorder {
+    /// `inner`, waking `arm` after each start that succeeded.
+    #[must_use]
+    pub fn new(inner: Arc<dyn Recorder>, arm: Arm) -> Self {
+        Self { inner, arm }
+    }
+}
+
+impl Recorder for ArmedRecorder {
+    fn status(&self) -> RecorderStatus {
+        self.inner.status()
+    }
+
+    fn start(&self) -> Result<PathBuf, RecorderError> {
+        let started = self.inner.start();
+        if started.is_ok() {
+            self.arm.wake();
+        }
+        started
+    }
+
+    fn stop(&self) -> Result<RecordedFile, RecorderError> {
+        self.inner.stop()
+    }
+
+    fn pause(&self) -> Result<(), RecorderError> {
+        self.inner.pause()
+    }
+
+    fn resume(&self) -> Result<(), RecorderError> {
+        self.inner.resume()
+    }
+}
+
+/// A Go Live control that wakes the watch when a stream starts.
+pub struct ArmedLive {
+    inner: Arc<dyn GoLive>,
+    arm: Arm,
+}
+
+impl ArmedLive {
+    /// `inner`, waking `arm` after each start that succeeded.
+    #[must_use]
+    pub fn new(inner: Arc<dyn GoLive>, arm: Arm) -> Self {
+        Self { inner, arm }
+    }
+
+    fn woken<T>(&self, done: Result<T, LiveError>) -> Result<T, LiveError> {
+        if done.is_ok() {
+            self.arm.wake();
+        }
+        done
+    }
+}
+
+impl GoLive for ArmedLive {
+    fn status(&self) -> LiveStatus {
+        self.inner.status()
+    }
+
+    fn start(&self) -> Result<usize, LiveError> {
+        self.woken(self.inner.start())
+    }
+
+    fn stop(&self) -> Result<(), LiveError> {
+        self.inner.stop()
+    }
+
+    fn retry(&self, destination: DestinationId) -> Result<(), LiveError> {
+        self.woken(self.inner.retry(destination))
+    }
+
+    fn stop_destination(&self, destination: DestinationId) -> Result<(), LiveError> {
+        self.inner.stop_destination(destination)
+    }
+
+    fn start_destination(&self, destination: DestinationId) -> Result<(), LiveError> {
+        self.woken(self.inner.start_destination(destination))
+    }
+
+    fn health(&self) -> Option<LiveHealth> {
+        self.inner.health()
+    }
+
+    fn upload_check(&self) -> UploadCheck {
+        self.inner.upload_check()
     }
 }
 

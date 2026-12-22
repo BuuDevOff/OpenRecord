@@ -46,6 +46,9 @@
 //!   `upload.json` beside the saved destination list. Each destination's
 //!   stream profile is checked against the video encoders of this
 //!   computer, probed at startup on a thread of its own (ADR-0178).
+//! - Tell the audio engine whether a recording runs and whether the
+//!   program is live, read from the two controls once a start succeeded,
+//!   for the routing's conditional nodes (ADR-0200).
 //! - Wrap the Record launcher with the automatic remux, which copies each
 //!   recording that stopped cleanly into classic MP4 when the preferences
 //!   ask for it (ADR-0122). At exit no remux starts from the exit's own
@@ -275,7 +278,7 @@ fn main() {
     // The Go Live control (ADR-0072): the enabled destinations of the
     // destination service, over the program pipeline.
     let live = go_live(&mut services, program.outputs);
-    let conditions = routing_conditions(&recorder, &live, &audio);
+    let conditions = routing_conditions(&mut services, &recorder, &live, &audio);
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
     openrecord_ui::run(services);
@@ -368,14 +371,16 @@ fn record_control(
 /// Tell the engine of `audio` whether `recorder` records and whether
 /// `live` streams (ADR-0200), so a route of the routing that holds only
 /// while recording or live opens and closes with them, whatever stopped
-/// them. Until the returned watch is dropped.
+/// them. The controls of `services` become theirs woken by a start, so
+/// nothing is read before one. Until the returned watch is dropped.
 fn routing_conditions(
+    services: &mut UiServices,
     recorder: &Arc<dyn Recorder>,
     live: &Arc<LiveService>,
     audio: &Arc<sound::AppAudio>,
 ) -> recording::ConditionWatch {
     let audio = Arc::clone(audio);
-    recording::follow_conditions(
+    let watch = recording::follow_conditions(
         Arc::clone(recorder),
         Arc::clone(live) as _,
         Box::new(move || {
@@ -384,7 +389,16 @@ fn routing_conditions(
             Some(engine as Arc<dyn AudioEnginePort>)
         }),
         recording::CONDITIONS_POLL,
-    )
+    );
+    services.recorder = Arc::new(recording::ArmedRecorder::new(
+        Arc::clone(recorder),
+        watch.arm(),
+    ));
+    services.live = Arc::new(recording::ArmedLive::new(
+        Arc::clone(live) as _,
+        watch.arm(),
+    ));
+    watch
 }
 
 /// The Go Live control (ADR-0072) over `outputs`: the enabled
