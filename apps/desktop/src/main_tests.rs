@@ -359,8 +359,9 @@ fn the_record_control_hands_its_free_space_to_the_transport_bar() {
 }
 
 /// The R'G'B' of the middle pixel of the preview's newest frame.
-fn middle_pixel(preview: &ProgramPreviewService) -> Option<[u8; 3]> {
-    use openrecord_application::ports::program::ProgramPreview;
+fn middle_pixel(
+    preview: &dyn openrecord_application::ports::program::ProgramPreview,
+) -> Option<[u8; 3]> {
     let frame = preview.latest()?;
     let at = ((frame.height / 2 * frame.width + frame.width / 2) * 4) as usize;
     Some([frame.bgra[at + 2], frame.bgra[at + 1], frame.bgra[at]])
@@ -368,7 +369,10 @@ fn middle_pixel(preview: &ProgramPreviewService) -> Option<[u8; 3]> {
 
 /// Whether the middle pixel of the preview's newest frame is `rgb`, to
 /// within one step of rounding.
-fn middle_is(preview: &ProgramPreviewService, rgb: [u8; 3]) -> bool {
+fn middle_is(
+    preview: &dyn openrecord_application::ports::program::ProgramPreview,
+    rgb: [u8; 3],
+) -> bool {
     middle_pixel(preview).is_some_and(|got| got.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 1))
 }
 
@@ -501,6 +505,71 @@ fn the_record_control_hands_the_chosen_tracks_to_the_launcher() {
         outputs.in_progress().files,
         Vec::<std::path::PathBuf>::new()
     );
+}
+
+/// The studio row and its Program view share one studio over the scene
+/// service the Production tab edits (ADR-0194): in studio mode the
+/// Program view keeps drawing the Program while another scene is picked
+/// for the Preview, and draws that scene once it is sent on air.
+#[test]
+fn the_program_view_draws_the_program_of_the_shared_studio() {
+    use openrecord_domain::canvas::Size;
+    use openrecord_domain::source::SourceKind;
+    use openrecord_domain::studio::CanvasTarget;
+
+    let scenes = Arc::new(SceneService::in_memory());
+    let add = |name: &str, [r, g, b]: [u8; 3]| {
+        let scene = scenes.add_scene(Some(name)).unwrap();
+        let color = SourceKind::Color {
+            rgba: u32::from_be_bytes([r, g, b, 0xFF]),
+            size: Size::new(1920, 1080),
+        };
+        scenes.add_source(scene, color, None).unwrap();
+        scene
+    };
+    let red = add("Red", [255, 0, 0]);
+    let blue = add("Blue", [0, 0, 255]);
+    scenes.set_active(red).unwrap();
+    let mut services = UiServices::in_memory();
+    services.scenes.service = Arc::clone(&scenes);
+    // The CPU renderer: no GPU and no capture in this test.
+    let services = with_studio(
+        services,
+        PreviewPorts {
+            capture: None,
+            capture_unavailable: "No capture in this test.".to_owned(),
+            images: Arc::new(ImageFileLoader::new()),
+            renderer: Arc::new(openrecord_compositor::CpuPreviewRenderer::new()),
+        },
+        Arc::new(SystemMediaClock::new()),
+    );
+    let studio = Arc::clone(
+        services
+            .studio
+            .shared(&services.scenes.service)
+            .expect("the studio row drives the shared studio"),
+    );
+    assert!(services.studio.stingers.is_some());
+    let program = Arc::clone(&services.studio.program);
+    program.start(192, 108);
+    wait_for("the Program drawn", || {
+        middle_is(program.as_ref(), [255, 0, 0])
+    });
+
+    studio.enter();
+    studio.pick_scene(CanvasTarget::Both, blue).unwrap();
+    assert_eq!(studio.program(StudioCanvas::Pc), Some(red));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        middle_is(program.as_ref(), [255, 0, 0]),
+        "the Program view shows the Preview: {:?}",
+        middle_pixel(program.as_ref())
+    );
+    studio.transition(CanvasTarget::Both).unwrap();
+    wait_for("the new Program drawn", || {
+        middle_is(program.as_ref(), [0, 0, 255])
+    });
+    program.stop();
 }
 
 #[test]

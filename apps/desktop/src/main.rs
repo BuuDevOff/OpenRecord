@@ -19,6 +19,10 @@
 //!   collection once more when the window closes.
 //! - List the cameras and capture cards for the source menu through Media
 //!   Foundation on Windows (ADR-0164).
+//! - Share one studio over the scene service with the studio row, whose
+//!   Program view draws the PC canvas's Program through the preview's
+//!   captures, a stinger read from its folder played over its Program
+//!   changes (ADR-0194).
 //! - Draw the active scene for the preview stage, with display capture on
 //!   Windows (Windows.Graphics.Capture, or DXGI Desktop Duplication where
 //!   the system lacks it, ADR-0140), still images, text drawn with the
@@ -112,9 +116,15 @@ use openrecord_application::services::recorder_space::SpaceValve;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_application::services::scene::{SaveState, SceneCollections, SceneService};
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
+use openrecord_application::services::studio::shared_capture::SharedCapturePort;
+use openrecord_application::services::studio::stingers::StudioStingers;
+use openrecord_application::services::studio::StudioService;
 use openrecord_application::services::updates::{checks_for_updates, UpdateCheck, UpdatePlatform};
-use openrecord_capture::ImageFileLoader;
-use openrecord_compositor::{CpuSceneFilterer, SystemFontText};
+use openrecord_capture::{ImageFileLoader, ImageSequenceLoader};
+use openrecord_compositor::{
+    CpuPreviewRenderer, CpuSceneFilterer, FolderStingerLoader, SystemFontText,
+};
+use openrecord_domain::studio::StudioCanvas;
 use openrecord_domain::version::Version;
 use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_platform::{
@@ -823,25 +833,65 @@ fn with_scene_library(mut services: UiServices, dir: &Path) -> UiServices {
 }
 
 /// Draw the active scene of the wired collection for the preview stage
-/// (ADR-0028), text sources included (ADR-0139). The preview runs only
-/// while the stage is on screen. Its renders are timed on the capture's
-/// clock and summarised in the debug log (ADR-0030).
+/// (ADR-0028), text sources included (ADR-0139), and share one studio
+/// with the studio row and its Program view ([`with_studio`]). The
+/// previews run only while they are on screen, and open their captures
+/// through one [`SharedCapturePort`], so a source both show is captured
+/// once (ADR-0194). Their renders are timed on the capture's clock and
+/// summarised in the debug log (ADR-0030). Call it once the scene service
+/// is final: the studio is over it.
 fn with_program_preview(mut services: UiServices) -> UiServices {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let (capture, capture_unavailable) = display_capture(&clock);
-    let renderer = preview::renderer(clock);
+    let capture =
+        capture.map(|port| Arc::new(SharedCapturePort::new(port)) as Arc<dyn VideoCapturePort>);
+    let ports = |renderer| PreviewPorts {
+        capture: capture.clone(),
+        capture_unavailable: capture_unavailable.clone(),
+        images: Arc::new(ImageFileLoader::new()),
+        renderer,
+    };
     let preview = Arc::new(program_preview(
         Arc::clone(&services.scenes.service),
-        PreviewPorts {
-            capture,
-            capture_unavailable,
-            images: Arc::new(ImageFileLoader::new()),
-            renderer,
-        },
+        ports(preview::renderer(Arc::clone(&clock))),
     ));
     services.capture_targets = Arc::clone(&preview) as _;
     services.preview = preview;
-    services
+    let program = ports(preview::renderer(Arc::clone(&clock)));
+    with_studio(services, program, clock)
+}
+
+/// One studio over the scene service of `services` (TASK.md 5.7a,
+/// ADR-0194), shared with the studio row: the Program view draws the PC
+/// canvas's Program through `ports`, timed on `clock`, its fades and
+/// wipes mixed on the CPU (ADR-0195), and the stinger read for the PC
+/// canvas played over its Program changes (ADR-0141).
+fn with_studio(
+    services: UiServices,
+    ports: PreviewPorts,
+    clock: Arc<dyn MediaClock>,
+) -> UiServices {
+    let scenes = Arc::clone(&services.scenes.service);
+    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    let program = Arc::new(
+        program_preview(scenes, ports)
+            .with_program(Arc::clone(&studio), StudioCanvas::Pc, clock)
+            .with_transitions(Arc::new(CpuPreviewRenderer::new())),
+    );
+    let stingers = Arc::new(StudioStingers::new(
+        Arc::clone(&studio),
+        Arc::new(FolderStingerLoader::new(Arc::new(
+            ImageSequenceLoader::new(),
+        ))),
+    ));
+    let view = Arc::clone(&program);
+    // Called under the stingers' lock: it only hands the stinger over.
+    stingers.connect(Arc::new(move |canvas, stinger| {
+        if canvas == StudioCanvas::Pc {
+            view.set_stinger(stinger);
+        }
+    }));
+    services.with_studio(studio, program, stingers)
 }
 
 /// The cameras and capture cards the source menu lists, with their modes
