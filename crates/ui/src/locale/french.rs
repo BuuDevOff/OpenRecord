@@ -30,6 +30,8 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_plugins::TABLE,
     super::french_startup::TABLE,
     super::french_adaptive::TABLE,
+    super::french_panels::TABLE,
+    super::french_upload::TABLE,
 ];
 
 /// The keys spelled as in English of the areas with their own lists, beside

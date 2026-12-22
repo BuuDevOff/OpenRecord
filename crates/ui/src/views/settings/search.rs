@@ -276,6 +276,12 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     // Accounts.
     section(C::Accounts, Text::Key(Key::AccountsPlatforms), None),
+    // Destinations.
+    section(
+        C::Destinations,
+        Text::Key(Key::UploadSection),
+        Some(Key::SearchWordsUpload),
+    ),
     // Recording.
     section(C::Recording, Text::Key(Key::FolderSection), None),
     section(C::Recording, Text::Key(Key::NamesSection), None),
@@ -300,6 +306,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     // Audio.
     section(C::Audio, Text::Key(Key::AudioRecordedTracks), None),
     section(C::Audio, Text::Key(Key::AudioStreamMix), None),
+    section(C::Audio, Text::Key(Key::AudioChannelsTitle), None),
     section(C::Audio, Text::Key(Key::AudioRoutingTitle), None),
     section(
         C::Audio,

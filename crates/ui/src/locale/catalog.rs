@@ -2465,6 +2465,56 @@ keys! {
     /// The recording follows the stream's bitrate.
     AdaptiveRecordingFollows = "notice.adaptive.recording_follows",
 
+    // The upload and the relay on the Destinations page (ADR-0179).
+    /// The section's title.
+    UploadSection = "settings.destinations.upload.section",
+    /// The build keeps no upload settings.
+    UploadUnavailable = "settings.destinations.upload.unavailable",
+    /// Before the first read.
+    UploadReading = "settings.destinations.upload.reading",
+    /// The settings could not be read: `{reason}`.
+    UploadReadFailed = "settings.destinations.upload.read_failed",
+    /// The upload speed field's label.
+    UploadSpeed = "settings.destinations.upload.speed",
+    /// What the upload speed is for.
+    UploadSpeedHelp = "settings.destinations.upload.speed_help",
+    /// A speed that is not a whole number.
+    UploadSpeedNotANumber = "settings.destinations.upload.speed_not_a_number",
+    /// A speed out of its range, up to `{max}`.
+    UploadSpeedOutOfRange = "settings.destinations.upload.speed_out_of_range",
+    /// The button that saves the speed.
+    UploadSpeedSave = "settings.destinations.upload.speed_save",
+    /// The relay's title within the section.
+    UploadRelay = "settings.destinations.upload.relay",
+    /// What a relay is.
+    UploadRelayHelp = "settings.destinations.upload.relay_help",
+    /// The relay URL field's label.
+    UploadRelayUrl = "settings.destinations.upload.relay_url",
+    /// What the relay URL holds.
+    UploadRelayUrlHelp = "settings.destinations.upload.relay_url_help",
+    /// A relay URL that cannot be used: `{reason}`.
+    UploadRelayUrlRefused = "settings.destinations.upload.relay_url_refused",
+    /// The relay key field's label.
+    UploadRelayKeyField = "settings.destinations.upload.relay_key",
+    /// The relay key field's placeholder when no key is saved.
+    UploadRelayKeyNew = "settings.destinations.upload.relay_key_new",
+    /// The relay key field's placeholder when a key is saved.
+    UploadRelayKeySaved = "settings.destinations.upload.relay_key_saved",
+    /// The switch that sends the stream through the relay.
+    UploadRelaySwitch = "settings.destinations.upload.relay_switch",
+    /// What the switch off means.
+    UploadRelaySwitchHelp = "settings.destinations.upload.relay_switch_help",
+    /// The button that saves the relay.
+    UploadRelaySave = "settings.destinations.upload.relay_save",
+    /// The button that forgets the relay and its key.
+    UploadRelayRemove = "settings.destinations.upload.relay_remove",
+    /// After a change was saved.
+    UploadSaved = "settings.destinations.upload.saved",
+    /// A change was not saved: `{reason}`.
+    UploadNotSaved = "settings.destinations.upload.not_saved",
+    /// Words the Settings search finds the section by.
+    SearchWordsUpload = "settings.search.words.upload",
+
     // The window's tabs and the appearance's save.
     /// The Production tab.
     ShellTabProduction = "window.tab.production",

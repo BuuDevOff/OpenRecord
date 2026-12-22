@@ -135,7 +135,7 @@ impl SettingsView {
                 ))
                 .child(rows)
         };
-        page.child(panel)
+        page.child(panel).child(self.upload_panel(palette, cx))
     }
 
     fn destination_row(

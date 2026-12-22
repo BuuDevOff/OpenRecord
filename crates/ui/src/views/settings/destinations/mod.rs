@@ -30,6 +30,7 @@ mod stream_metadata;
 mod stream_profile;
 #[cfg(test)]
 mod tests_background;
+mod upload;
 
 use std::fmt;
 
@@ -104,6 +105,8 @@ pub(super) struct DestinationsPage {
     /// The press of Edit whose key check is running: its form opens when
     /// the check ends, unless the user did something else meanwhile.
     awaited_edit: Option<u64>,
+    /// The upload speed and the relay, under the list (ADR-0179).
+    upload: upload::UploadSection,
 }
 
 /// The destinations as read last, off the UI thread.
@@ -219,6 +222,7 @@ impl DestinationsPage {
         self.confirm_remove = None;
         self.awaited_edit = None;
         self.listing.stale = true;
+        self.upload.wipe(cx);
     }
 
     /// The destinations as read last: none before the first answer or
