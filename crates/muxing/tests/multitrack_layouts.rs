@@ -33,6 +33,8 @@
 //! `CARGO_TARGET_TMPDIR/multitrack-layouts` for the owner's checks in
 //! editors and players.
 
+mod support;
+
 use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -557,28 +559,26 @@ fn amplitude(samples: &[f32], frequency: f64) -> f64 {
     2.0 * power.max(0.0).sqrt() / n
 }
 
-/// Audio stream `stream` of `path` decoded by ffmpeg in its own channel
-/// order, one vector per channel.
-fn decode(path: &Path, stream: usize, channels: usize) -> Vec<Vec<f32>> {
+/// Run `ffmpeg` on `path`, a file of the video and `audio`, stopping at
+/// any error, with `output` after the input; its standard output.
+fn ffmpeg_on(path: &Path, audio: &[Audio], output: &[&str]) -> Vec<u8> {
+    let holds_opus = audio.iter().any(|a| a.track.codec == AudioCodec::Opus);
+    let mut args = vec!["-hide_banner", "-nostdin", "-v", "error", "-xerror"];
+    args.extend_from_slice(support::read_options(holds_opus));
+    args.extend_from_slice(&["-i", path.to_str().expect("UTF-8 test path")]);
+    args.extend_from_slice(output);
+    run("ffmpeg", &args)
+}
+
+/// Audio stream `stream` of `path`, a file of the video and `audio`,
+/// decoded by ffmpeg in its own channel order, one vector per channel.
+fn decode(path: &Path, stream: usize, audio: &[Audio]) -> Vec<Vec<f32>> {
+    let channels = usize::from(audio[stream].channels());
     let map = format!("0:a:{stream}");
-    let raw = run(
-        "ffmpeg",
-        &[
-            "-hide_banner",
-            "-nostdin",
-            "-v",
-            "error",
-            "-xerror",
-            "-i",
-            path.to_str().expect("UTF-8 test path"),
-            "-map",
-            &map,
-            "-f",
-            "f32le",
-            "-c:a",
-            "pcm_f32le",
-            "pipe:1",
-        ],
+    let raw = ffmpeg_on(
+        path,
+        audio,
+        &["-map", &map, "-f", "f32le", "-c:a", "pcm_f32le", "pipe:1"],
     );
     let samples: Vec<f32> = raw
         .as_chunks::<4>()
@@ -592,10 +592,12 @@ fn decode(path: &Path, stream: usize, channels: usize) -> Vec<Vec<f32>> {
         .collect()
 }
 
-/// Each decoded channel of `audio` (stream `stream` of `path`) holds its
-/// own tone, [`ISOLATION_DB`] above every other tone of the track.
-fn check_tones(label: &str, path: &Path, stream: usize, audio: &Audio) {
-    let channels = decode(path, stream, usize::from(audio.channels()));
+/// Each decoded channel of stream `stream` of `path`, a file of the video
+/// and `all`, holds its own tone, [`ISOLATION_DB`] above every other tone
+/// of the track.
+fn check_tones(label: &str, path: &Path, stream: usize, all: &[Audio]) {
+    let audio = &all[stream];
+    let channels = decode(path, stream, all);
     for (c, decoded) in channels.iter().enumerate() {
         // Half a second in, one second long: past any fade-in and
         // priming, before the end's padding.
@@ -751,32 +753,17 @@ fn check_file(label: &str, container: Container, path: &Path, audio: &[Audio]) {
         );
     }
     // Every audio stream decodes to its end without an error.
-    run(
-        "ffmpeg",
-        &[
-            "-hide_banner",
-            "-nostdin",
-            "-v",
-            "error",
-            "-xerror",
-            "-i",
-            path.to_str().expect("UTF-8 test path"),
-            "-map",
-            "0:a",
-            "-f",
-            "null",
-            "-",
-        ],
-    );
+    ffmpeg_on(path, audio, &["-map", "0:a", "-f", "null", "-"]);
     for (index, expected) in audio.iter().enumerate() {
         if !expected.tones.is_empty() {
-            check_tones(label, path, index, expected);
+            check_tones(label, path, index, audio);
         }
     }
 }
 
 /// The crate's own reader finds every audio track of a Matroska or WebM
-/// file with its codec, channel count and name.
+/// file with its codec, channel count and name, and its packets byte for
+/// byte.
 fn check_matroska_tracks(label: &str, bytes: &[u8], audio: &[Audio]) {
     let scan = scan_matroska(bytes).unwrap_or_else(|error| panic!("{label}: {error:?}"));
     assert_eq!(scan.tracks.len(), 1 + audio.len(), "{label}");
@@ -799,6 +786,19 @@ fn check_matroska_tracks(label: &str, bytes: &[u8], audio: &[Audio]) {
             "{label}"
         );
         assert_eq!(track.default, expected.track.default, "{label}");
+        let blocks: Vec<&[u8]> = scan
+            .blocks
+            .iter()
+            .filter(|block| block.track == track.number)
+            .map(|block| &bytes[block.payload.clone()])
+            .collect();
+        assert!(
+            blocks
+                .iter()
+                .eq(expected.packets.iter().map(|packet| &packet.data)),
+            "{label}: {:?} packets changed on the way",
+            track.name
+        );
     }
 }
 

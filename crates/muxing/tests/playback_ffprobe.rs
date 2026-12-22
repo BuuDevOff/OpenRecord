@@ -31,6 +31,8 @@
 //! Without ffprobe or ffmpeg on `PATH` each test prints `SKIPPED` and
 //! passes, unless `OPENRECORD_REQUIRE_FFPROBE=1` (the Linux CI runner).
 
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
@@ -989,8 +991,11 @@ fn every_file_decodes_to_the_end_without_an_error() {
         return;
     }
     for case in every_case("decode") {
+        let holds_opus = case.audio.iter().any(|audio| audio.codec == "opus");
         let output = Command::new("ffmpeg")
-            .args(["-v", "error", "-xerror", "-i"])
+            .args(["-v", "error", "-xerror"])
+            .args(support::read_options(holds_opus))
+            .arg("-i")
             .arg(&case.path)
             .args(["-map", "0", "-f", "null", "-"])
             .output()
