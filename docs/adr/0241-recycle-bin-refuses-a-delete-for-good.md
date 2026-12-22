@@ -31,9 +31,11 @@ thing the user cannot make again.
 
 ## Decision
 
-Open Record never deletes a file for good, and never reports a delete
-for good as a move to the Recycle Bin. Three guards stand in front of
-the shell, the first two Open Record's own:
+Open Record never asks for a delete for good, and never reports a
+delete for good as a move to the Recycle Bin. Three guards stand in
+front of the shell, the first two Open Record's own; only the first is
+known to prevent a loss, the second is unproven until the check by hand
+below has run:
 
 1. **The volume is checked first.** For each file, `GetVolumePathNameW`
    gives the root of its volume (a drive, a mounted folder or a share),
@@ -47,27 +49,38 @@ the shell, the first two Open Record's own:
    removes at once is refused; files whose total size exceeds the
    capacity (read as 10^6 bytes per megabyte, so it is never larger than
    the shell's) are refused, and a capacity of zero holds nothing. An
-   unknown capacity passes: the next two guards stay behind it. A root
-   the system cannot give is an unknown drive and is refused.
+   unknown capacity passes, else Delete would fail on every volume whose
+   bin was never opened in its properties; the next two guards stay
+   behind it, unproven as said. A root the system cannot give is an
+   unknown drive and is refused. Each file is probed in its folder with
+   links and junctions followed, so a recordings folder linked to a
+   removable drive is probed on that drive.
 
-2. **A progress sink stops a delete that would not recycle.** The
-   operation is advised with an `IFileOperationProgressSink` whose
+2. **A progress sink refuses a delete that does not ask for the bin.**
+   The operation is advised with an `IFileOperationProgressSink` whose
    `PreDeleteItem` answers `E_ABORT` to an item whose flags lack
    `TSF_DELETE_RECYCLE_IF_POSSIBLE`, which per the documentation cancels
-   that delete and every one after it, and notes the refusal.
+   that delete and every one after it, and notes the refusal. The flag's
+   name ("recycle if possible") leaves open whether the shell clears it
+   for an item it cannot recycle or only echoes the request; if it only
+   echoes it, this guard never fires and the volume check is the one
+   that prevents a loss.
    `PostDeleteItem` notes a successful delete whose `psiNewlyCreated` is
    NULL, which the documentation gives for an item "fully deleted". The
    COM object is written by hand over the `IFileOperationProgressSink_Vtbl`
    the `windows` crate publishes (a `#[repr(C)]` object, an atomic
    reference count, `QueryInterface` for `IUnknown` and the sink only):
    the crate's `#[implement]` macro expands to `::windows_core` paths,
-   which would need `windows-core` as a direct dependency.
+   which would need `windows-core` as a direct dependency. The sink also
+   counts the items it is asked about, the flags of the last one and the
+   items it is told are in the bin, for the log (numbers only).
 
 3. **`FOF_WANTNUKEWARNING` stays.** If the shell were to destroy a file
    the first two guards missed, its own question comes before.
 
-The answer puts a delete for good first: whenever the sink saw one, the
-port answers `DeletedForGood`, whatever the HRESULT and the file say. A
+A delete for good is never reported as a success. The answer puts it
+first: whenever the sink saw one, the port answers `DeletedForGood`,
+whatever the HRESULT and the file say. A
 delete the sink stopped is `NotRecyclable` while the recording is still
 there; when the recording went to the bin and only a companion was
 stopped, the move succeeded. Otherwise ADR-0228's reading stands.
@@ -98,6 +111,15 @@ added.
   an item it then destroys, the sink's `PostDeleteItem` turns the answer
   into `DeletedForGood`; the file is lost then, which is why the volume
   check comes first.
+- If the shell were to pass a NULL `psiNewlyCreated` for an item it did
+  recycle, every Delete would answer `DeletedForGood` although the file
+  is in the bin: a false alarm, never a false success.
+- `DeletedForGood` is the one error after which a file is gone: the
+  port's `# Errors` says so. The library reloads its list after every
+  Delete, so the row goes; its message reads "Could not delete {name}:"
+  followed by the sentence, which the UI's `RecordingFiles::delete`
+  documents as "why the file is still there" (to be reworded by the UI's
+  owner).
 - The sentences are English only, as every `RecycleError` before them;
   their French versions wait for the error to reach the UI as a key.
 
@@ -131,6 +153,10 @@ added.
 - `answer`: a delete for good is never a success, for every HRESULT,
   abort flag, file state and refusal (`recycle_bin/win32.rs`).
 - The sentences: `ports/recycle_bin.rs`, tests.
+- The live operation: `live_recycle_of_a_file_named_by_hand`,
+  `#[ignore]`, recycles the file `OPENRECORD_RECYCLE_CHECK` names and
+  logs the answer and the sink's numbers (`last_flags` 128 is the
+  recycle flag); never run by the suite or in this round.
 - Read-only probe, run by hand and `#[ignore]` in the suite
   (`probe_of_the_temporary_folder`): on the development machine the
   temporary folder's volume is fixed, has a bin, does not remove at once

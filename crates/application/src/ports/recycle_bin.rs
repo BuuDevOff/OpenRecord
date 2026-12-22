@@ -55,8 +55,8 @@ pub enum RecycleError {
          will not delete it. Delete it in File Explorer if you want it gone."
     )]
     TooLargeForRecycleBin,
-    /// The system was about to remove the files for good rather than
-    /// recycle them, and Open Record stopped it: the files stay.
+    /// The system's flags for a delete did not ask for the recycle bin,
+    /// and Open Record stopped it: the files stay.
     #[error(
         "This file cannot go to the Recycle Bin, so Open Record will not delete it. \
          Delete it in File Explorer if you want it gone."
@@ -84,8 +84,10 @@ pub trait RecycleBin: Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`RecycleError::Gone`] when none of `files` is there; otherwise
-    /// why the files that were there stay.
+    /// [`RecycleError::Gone`] when none of `files` is there;
+    /// [`RecycleError::DeletedForGood`] when the system removed one of
+    /// them although it was asked to recycle it (that file is gone);
+    /// otherwise why the files that were there stay.
     fn recycle(&self, files: &[PathBuf]) -> Result<(), RecycleError>;
 }
 
