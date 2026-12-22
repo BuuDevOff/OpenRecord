@@ -8,7 +8,9 @@
 //!
 //! - **Wire format.** The simple RTMP 1.0 handshake, chunking with full
 //!   headers, the publishing command sequence of FFmpeg's client, FLV tags
-//!   for H.264 and AAC, and Enhanced RTMP v2 tags for HEVC and AV1.
+//!   for H.264 and AAC, and Enhanced RTMP v2 tags for HEVC and AV1. A
+//!   platform whose catalog entry takes more than one audio track gets
+//!   the later ones as Enhanced RTMP multitrack audio (ADR-0181).
 //! - **RTMPS.** rustls with the operating system's verifier; validation
 //!   cannot be turned off ([`TlsTrust`]).
 //! - **Secrets.** The stream key and the server URL path never reach a

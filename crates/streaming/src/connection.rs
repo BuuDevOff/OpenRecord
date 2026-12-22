@@ -25,7 +25,7 @@ use openrecord_application::ports::encoding::{
 };
 use openrecord_application::ports::streaming::{
     AbortSignal, NalFraming, PublishConnection, PublishError, StreamFailure, StreamLayout,
-    StreamPacket, Track,
+    StreamPacket, Track, TransportCaps,
 };
 use openrecord_media_core::Timestamp;
 use rustls::ClientConfig;
@@ -70,9 +70,10 @@ enum VideoPlan {
 #[derive(Debug, Clone)]
 pub(crate) struct MediaPlan {
     video: VideoPlan,
-    /// `AudioSpecificConfig` of the first audio track, the only one RTMP
-    /// carries.
-    audio: Option<Bytes>,
+    /// `AudioSpecificConfig` of each audio track sent, in layout order:
+    /// the first in legacy tags, the others as Enhanced RTMP multitrack
+    /// audio with their index as track id (ADR-0181).
+    audio: Vec<Bytes>,
     metadata: MetadataPlan,
 }
 
@@ -87,16 +88,16 @@ struct MetadataPlan {
 }
 
 impl MediaPlan {
-    /// Check `layout` against what RTMP carries. Unsupported codecs fail
-    /// with [`StreamFailure::UnsupportedCodec`], malformed configuration
+    /// Check `layout` against what RTMP carries to the target, `caps`:
+    /// its first [`TransportCaps::carried_audio_tracks`] audio tracks are
+    /// sent. Unsupported codecs fail with
+    /// [`StreamFailure::UnsupportedCodec`], malformed configuration
     /// records with [`StreamFailure::Internal`]; neither is retried.
-    pub(crate) fn new(layout: &StreamLayout) -> Result<Self, PublishError> {
+    pub(crate) fn new(layout: &StreamLayout, caps: &TransportCaps) -> Result<Self, PublishError> {
         let unsupported = || PublishError::fatal(StreamFailure::UnsupportedCodec);
         let internal = || PublishError::fatal(StreamFailure::Internal);
         layout.validate().map_err(|_| internal())?;
-        crate::transport::RTMP_CAPS
-            .check(layout)
-            .map_err(PublishError::fatal)?;
+        caps.check(layout).map_err(PublishError::fatal)?;
         let video = &layout.video;
         let config = video.decoder_config.as_ref();
         let (plan, codec_id) = match video.codec {
@@ -125,17 +126,18 @@ impl MediaPlan {
             }
             VideoCodec::Vp8 | VideoCodec::Vp9 => return Err(unsupported()),
         };
-        let audio_track = layout.audio.first();
-        let audio = match audio_track {
-            Some(track) if track.codec == AudioCodec::Aac => {
-                if track.decoder_config.len() < 2 {
-                    return Err(internal());
-                }
-                Some(track.decoder_config.clone())
+        let carried = &layout.audio[..caps.carried_audio_tracks(layout)];
+        let mut audio = Vec::with_capacity(carried.len());
+        for track in carried {
+            if track.codec != AudioCodec::Aac {
+                return Err(unsupported());
             }
-            Some(_) => return Err(unsupported()),
-            None => None,
-        };
+            if track.decoder_config.len() < 2 {
+                return Err(internal());
+            }
+            audio.push(track.decoder_config.clone());
+        }
+        let audio_track = carried.first();
         Ok(Self {
             video: plan,
             audio,
@@ -152,6 +154,11 @@ impl MediaPlan {
                 }),
             },
         })
+    }
+
+    /// Whether audio tracks after the first are sent (ADR-0181).
+    fn multitrack_audio(&self) -> bool {
+        self.audio.len() > 1
     }
 
     fn fourcc(&self) -> Option<FourCc> {
@@ -343,6 +350,7 @@ impl RtmpConnection {
                 tc_url: self.endpoint.tc_url(),
                 flash_ver: FLASH_VER,
                 video_fourcc: self.plan.fourcc().map(FourCc::as_str),
+                multitrack_audio: self.plan.multitrack_audio(),
             },
         );
         self.send_body(CSID_COMMAND, message::COMMAND_AMF0, 0, true)?;
@@ -400,10 +408,10 @@ impl RtmpConnection {
                 frame_rate: metadata.frame_rate,
                 video_kbps: metadata.video_kbps,
                 video_codec_id: metadata.video_codec_id,
-                audio: if self.plan.audio.is_some() {
-                    metadata.audio
-                } else {
+                audio: if self.plan.audio.is_empty() {
                     None
+                } else {
+                    metadata.audio
                 },
                 encoder: ENCODER,
             },
@@ -604,8 +612,15 @@ impl RtmpConnection {
             }
         }
         self.send_body(CSID_VIDEO, message::VIDEO, self.stream_id, false)?;
-        if let Some(config) = &self.plan.audio {
-            flv::aac_sequence_header(&mut self.body, config);
+        for index in 0..self.plan.audio.len() {
+            let config = &self.plan.audio[index];
+            match u8::try_from(index) {
+                Ok(0) => flv::aac_sequence_header(&mut self.body, config),
+                Ok(track_id) => {
+                    flv::aac_multitrack_sequence_start(&mut self.body, track_id, config);
+                }
+                Err(_) => return Err(internal()),
+            }
             self.send_body(CSID_AUDIO, message::AUDIO, self.stream_id, false)?;
         }
         Ok(())
@@ -664,8 +679,13 @@ impl RtmpConnection {
                 }
                 (CSID_VIDEO, message::VIDEO)
             }
-            Track::Audio(_) => {
+            Track::Audio(0) => {
                 flv::aac_raw_header(&mut self.body);
+                self.runs.push(0..data.len());
+                (CSID_AUDIO, message::AUDIO)
+            }
+            Track::Audio(track_id) => {
+                flv::aac_multitrack_frame_header(&mut self.body, track_id);
                 self.runs.push(0..data.len());
                 (CSID_AUDIO, message::AUDIO)
             }
@@ -740,9 +760,9 @@ impl PublishConnection for RtmpConnection {
                     }
                 }
             }
-            // RTMP carries the first audio track only.
+            // The tracks past those the target takes are not sent.
             Track::Audio(index) => {
-                if index != 0 || self.plan.audio.is_none() {
+                if usize::from(index) >= self.plan.audio.len() {
                     return Ok(());
                 }
             }
@@ -852,34 +872,79 @@ mod tests {
         }
     }
 
+    fn plan(layout: &StreamLayout) -> Result<MediaPlan, PublishError> {
+        MediaPlan::new(layout, &crate::transport::RTMP_CAPS)
+    }
+
     #[test]
     fn media_plans_check_codecs_before_any_io() {
-        assert!(MediaPlan::new(&layout(VideoCodec::H264, AVCC, Some(AudioCodec::Aac))).is_ok());
+        assert!(plan(&layout(VideoCodec::H264, AVCC, Some(AudioCodec::Aac))).is_ok());
         assert_eq!(
-            MediaPlan::new(&layout(VideoCodec::Vp9, AVCC, None)).unwrap_err(),
+            plan(&layout(VideoCodec::Vp9, AVCC, None)).unwrap_err(),
             PublishError::fatal(StreamFailure::UnsupportedCodec)
         );
         assert_eq!(
-            MediaPlan::new(&layout(VideoCodec::H264, AVCC, Some(AudioCodec::Opus))).unwrap_err(),
+            plan(&layout(VideoCodec::H264, AVCC, Some(AudioCodec::Opus))).unwrap_err(),
             PublishError::fatal(StreamFailure::UnsupportedCodec)
         );
         assert_eq!(
-            MediaPlan::new(&layout(VideoCodec::H264, &[1, 2], None)).unwrap_err(),
+            plan(&layout(VideoCodec::H264, &[1, 2], None)).unwrap_err(),
             PublishError::fatal(StreamFailure::Internal)
         );
         assert_eq!(
-            MediaPlan::new(&layout(VideoCodec::Av1, &[0x01, 0, 0, 0], None)).unwrap_err(),
+            plan(&layout(VideoCodec::Av1, &[0x01, 0, 0, 0], None)).unwrap_err(),
             PublishError::fatal(StreamFailure::Internal)
         );
-        let av1 = MediaPlan::new(&layout(VideoCodec::Av1, &[0x81, 0, 0x0C, 0], None)).unwrap();
+        let av1 = plan(&layout(VideoCodec::Av1, &[0x81, 0, 0x0C, 0], None)).unwrap();
         assert_eq!(av1.fourcc(), Some(FourCc::Av1));
         assert!(av1.metadata.audio.is_none());
     }
 
     #[test]
+    fn plans_send_the_audio_tracks_the_target_takes() {
+        let mut stream = layout(VideoCodec::H264, AVCC, Some(AudioCodec::Aac));
+        let mut second = stream.audio[0].clone();
+        second.decoder_config = Bytes::from_static(&[0x12, 0x10]);
+        stream.audio.push(second);
+        let single = plan(&stream).unwrap();
+        assert_eq!(single.audio, [Bytes::from_static(&[0x11, 0x88])]);
+        assert!(!single.multitrack_audio());
+
+        let two = TransportCaps {
+            max_audio_tracks: 2,
+            ..crate::transport::RTMP_CAPS
+        };
+        let multitrack = MediaPlan::new(&stream, &two).unwrap();
+        assert_eq!(
+            multitrack.audio,
+            [
+                Bytes::from_static(&[0x11, 0x88]),
+                Bytes::from_static(&[0x12, 0x10])
+            ]
+        );
+        assert!(multitrack.multitrack_audio());
+        // The metadata describes the first track.
+        assert_eq!(multitrack.metadata.audio.map(|audio| audio.kbps), Some(64));
+
+        // Every carried track must be AAC with a configuration.
+        stream.audio[1].codec = AudioCodec::Opus;
+        assert_eq!(
+            MediaPlan::new(&stream, &two).unwrap_err(),
+            PublishError::fatal(StreamFailure::UnsupportedCodec)
+        );
+        assert!(plan(&stream).is_ok(), "a track not carried is not checked");
+        stream.audio[1].codec = AudioCodec::Aac;
+        stream.audio[1].decoder_config = Bytes::from_static(&[0x12]);
+        assert_eq!(
+            MediaPlan::new(&stream, &two).unwrap_err(),
+            PublishError::fatal(StreamFailure::Internal)
+        );
+    }
+
+    #[test]
     fn annex_b_plans_declare_four_byte_lengths() {
-        let plan = MediaPlan::new(&layout(VideoCodec::H264, AVCC, None)).unwrap();
-        let VideoPlan::H264 { config, .. } = plan.video else {
+        let media = plan(&layout(VideoCodec::H264, AVCC, None)).unwrap();
+        let VideoPlan::H264 { config, .. } = media.video else {
             panic!("not H.264");
         };
         assert_eq!(config[4], 0xFF);
@@ -890,15 +955,15 @@ mod tests {
         let length_prefixed = |config| {
             let mut layout = layout(VideoCodec::H264, config, None);
             layout.video.nal_framing = NalFraming::LengthPrefixed;
-            MediaPlan::new(&layout)
+            plan(&layout)
         };
         // AVCC declares 1-byte lengths (0xFC).
         assert_eq!(
             length_prefixed(AVCC).unwrap_err(),
             PublishError::fatal(StreamFailure::Internal)
         );
-        let plan = length_prefixed(&[1, 0x42, 0xC0, 0x1E, 0xFF, 0xE0]).unwrap();
-        let VideoPlan::H264 { config } = plan.video else {
+        let media = length_prefixed(&[1, 0x42, 0xC0, 0x1E, 0xFF, 0xE0]).unwrap();
+        let VideoPlan::H264 { config } = media.video else {
             panic!("not H.264");
         };
         assert_eq!(config, [1, 0x42, 0xC0, 0x1E, 0xFF, 0xE0], "sent as it is");

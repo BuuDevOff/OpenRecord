@@ -15,6 +15,14 @@
 //!   or `av1C`; HEVC CodedFrames (1) carry a composition time and
 //!   CodedFramesX (3), used when `pts == dts`, none; AV1 always uses
 //!   CodedFrames without a composition time.
+//! - **Enhanced RTMP multitrack audio (ADR-0181).** Audio tracks after the
+//!   first: `0x95` (SoundFormat 9, ExHeader, and AudioPacketType 5,
+//!   Multitrack), then the AvMultitrackType OneTrack (0) in the high
+//!   nibble and the AudioPacketType in the low one (0 SequenceStart with
+//!   the `AudioSpecificConfig`, 1 CodedFrames with one raw frame), the
+//!   FourCC `mp4a` and the track id (the track's index in the layout).
+//!   The first track stays in the legacy tag, as FFmpeg 9.1's FLV muxer
+//!   writes it.
 //! - **Metadata.** `@setDataFrame`, `onMetaData` and an ECMA array, as
 //!   FFmpeg's RTMP client sends it; `videocodecid` is the FourCC as a
 //!   number for enhanced codecs.
@@ -34,6 +42,21 @@ pub(crate) const AAC_FLAGS: u8 = 0xAF;
 
 /// Legacy codec id of AAC, for `audiocodecid`.
 const AAC_CODEC_ID: f64 = 10.0;
+
+/// SoundFormat ExHeader (9) in the high nibble with AudioPacketType
+/// Multitrack (5): an Enhanced RTMP multitrack audio header.
+const AUDIO_EX_MULTITRACK: u8 = 9 << 4 | 5;
+
+/// AvMultitrackType OneTrack, in the high nibble of the second byte.
+const MULTITRACK_ONE_TRACK: u8 = 0;
+
+/// Enhanced RTMP audio packet types, in the low nibble of the second
+/// byte of a multitrack header.
+const AUDIO_PACKET_SEQUENCE_START: u8 = 0;
+const AUDIO_PACKET_CODED_FRAMES: u8 = 1;
+
+/// FourCC of AAC in Enhanced RTMP audio.
+const AAC_FOURCC: [u8; 4] = *b"mp4a";
 
 /// Marks an Enhanced RTMP video header.
 const EX_HEADER: u8 = 0x80;
@@ -108,6 +131,26 @@ pub(crate) fn aac_sequence_header(out: &mut Vec<u8>, config: &[u8]) {
 /// Header of a raw AAC frame; the frame follows.
 pub(crate) fn aac_raw_header(out: &mut Vec<u8>) {
     out.extend_from_slice(&[AAC_FLAGS, 1]);
+}
+
+/// One multitrack audio header: the packet type and the track id.
+fn aac_multitrack_header(out: &mut Vec<u8>, packet_type: u8, track_id: u8) {
+    out.extend_from_slice(&[AUDIO_EX_MULTITRACK, MULTITRACK_ONE_TRACK << 4 | packet_type]);
+    out.extend_from_slice(&AAC_FOURCC);
+    out.push(track_id);
+}
+
+/// Enhanced RTMP multitrack SequenceStart of AAC track `track_id`, then
+/// its `AudioSpecificConfig`.
+pub(crate) fn aac_multitrack_sequence_start(out: &mut Vec<u8>, track_id: u8, config: &[u8]) {
+    aac_multitrack_header(out, AUDIO_PACKET_SEQUENCE_START, track_id);
+    out.extend_from_slice(config);
+}
+
+/// Header of one raw frame of AAC track `track_id` in an Enhanced RTMP
+/// multitrack CodedFrames packet; the frame follows.
+pub(crate) fn aac_multitrack_frame_header(out: &mut Vec<u8>, track_id: u8) {
+    aac_multitrack_header(out, AUDIO_PACKET_CODED_FRAMES, track_id);
 }
 
 /// Enhanced RTMP SequenceStart with the decoder configuration record.
@@ -240,6 +283,22 @@ mod tests {
         out.clear();
         aac_raw_header(&mut out);
         assert_eq!(out, [0xAF, 0x01]);
+    }
+
+    #[test]
+    fn multitrack_aac_headers_match_ffmpeg() {
+        // The bytes FFmpeg 9.1's FLV muxer wrote for the second AAC track
+        // of a file (ADR-0181): `95 00 'mp4a' 01 12 08` and
+        // `95 01 'mp4a' 01` before the frame.
+        let mut out = Vec::new();
+        aac_multitrack_sequence_start(&mut out, 1, &[0x12, 0x08]);
+        assert_eq!(out, [0x95, 0x00, b'm', b'p', b'4', b'a', 1, 0x12, 0x08]);
+        out.clear();
+        aac_multitrack_frame_header(&mut out, 1);
+        assert_eq!(out, [0x95, 0x01, b'm', b'p', b'4', b'a', 1]);
+        out.clear();
+        aac_multitrack_frame_header(&mut out, 255);
+        assert_eq!(out, [0x95, 0x01, b'm', b'p', b'4', b'a', 255]);
     }
 
     #[test]

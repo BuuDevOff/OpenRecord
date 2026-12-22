@@ -10,6 +10,7 @@ use openrecord_application::ports::streaming::{
     TransportCaps,
 };
 use openrecord_application::services::destinations::PublishTarget;
+use openrecord_domain::platform;
 use openrecord_domain::stream::Protocol;
 use rustls::ClientConfig;
 
@@ -17,13 +18,26 @@ use crate::connection::{MediaPlan, RtmpConnection};
 use crate::endpoint::Endpoint;
 use crate::tls::{self, TlsTrust};
 
-/// What RTMP and RTMPS carry: H.264 in legacy tags, HEVC and AV1 through
-/// Enhanced RTMP, and one AAC track.
+/// What RTMP and RTMPS carry to any server: H.264 in legacy tags, HEVC
+/// and AV1 through Enhanced RTMP, and one AAC track.
 pub(crate) const RTMP_CAPS: TransportCaps = TransportCaps {
     video: &[VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1],
     audio: &[AudioCodec::Aac],
     max_audio_tracks: 1,
 };
+
+/// What RTMP and RTMPS carry to `target`: [`RTMP_CAPS`], with as many
+/// AAC tracks as the catalog entry of its platform takes
+/// (`PlatformInfo::rtmp_audio_tracks`); the tracks after the first go
+/// out as Enhanced RTMP multitrack audio (ADR-0181). A platform outside
+/// the catalog, the custom server included, gets one track.
+fn target_caps(target: &PublishTarget) -> TransportCaps {
+    let tracks = platform::find(&target.platform).map_or(1, |info| info.rtmp_audio_tracks);
+    TransportCaps {
+        max_audio_tracks: tracks.max(1),
+        ..RTMP_CAPS
+    }
+}
 
 /// Smallest chunk size the transport sends with.
 pub const MIN_CHUNK_SIZE: u32 = 128;
@@ -126,16 +140,21 @@ impl PublishTransport for RtmpTransport {
         }
     }
 
+    fn target_capabilities(&self, target: &PublishTarget) -> Option<TransportCaps> {
+        self.capabilities(target.protocol)
+            .map(|_| target_caps(target))
+    }
+
     fn connect(
         &self,
         target: &PublishTarget,
         layout: &StreamLayout,
         abort: &AbortSignal,
     ) -> Result<Box<dyn PublishConnection>, PublishError> {
-        if self.capabilities(target.protocol).is_none() {
+        let Some(caps) = self.target_capabilities(target) else {
             return Err(PublishError::fatal(StreamFailure::UnsupportedProtocol));
-        }
-        let plan = MediaPlan::new(layout)?;
+        };
+        let plan = MediaPlan::new(layout, &caps)?;
         let endpoint = Endpoint::parse(
             target.protocol,
             &target.server_url,
@@ -203,6 +222,37 @@ mod tests {
         }
         assert_eq!(transport.capabilities(Protocol::Srt), None);
         assert_eq!(transport.capabilities(Protocol::Whip), None);
+    }
+
+    #[test]
+    fn a_second_audio_track_goes_to_the_platforms_that_take_one() {
+        let transport = RtmpTransport::default();
+        let mut twitch = target(Protocol::Rtmps, "rtmps://127.0.0.1:9/app/");
+        twitch.platform = PlatformId::new("twitch");
+        let caps = transport.target_capabilities(&twitch).unwrap();
+        assert_eq!(caps.max_audio_tracks, 2);
+        assert_eq!(caps.video, RTMP_CAPS.video);
+        assert_eq!(caps.audio, RTMP_CAPS.audio);
+        twitch.protocol = Protocol::Rtmp;
+        assert_eq!(
+            transport
+                .target_capabilities(&twitch)
+                .unwrap()
+                .max_audio_tracks,
+            2
+        );
+
+        // The custom server, another platform and one outside the catalog
+        // take one track; SRT is not RTMP's.
+        let custom = target(Protocol::Rtmp, "rtmp://127.0.0.1:9/live");
+        assert_eq!(transport.target_capabilities(&custom), Some(RTMP_CAPS));
+        for platform in ["youtube", "no-such-platform"] {
+            let mut other = target(Protocol::Rtmp, "rtmp://127.0.0.1:9/live");
+            other.platform = PlatformId::new(platform);
+            assert_eq!(transport.target_capabilities(&other), Some(RTMP_CAPS));
+        }
+        twitch.protocol = Protocol::Srt;
+        assert_eq!(transport.target_capabilities(&twitch), None);
     }
 
     #[test]

@@ -54,6 +54,9 @@ pub(crate) const TXN_DELETE_STREAM: f64 = 7.0;
 /// `FourCcInfoMask` bit "CanEncode" of Enhanced RTMP v2.
 const CAN_ENCODE: f64 = 2.0;
 
+/// `CapsExMask` bit "Multitrack" of Enhanced RTMP v2 (ADR-0181).
+const CAPS_EX_MULTITRACK: f64 = 2.0;
+
 // ---------------------------------------------------------------------------
 // Protocol and user control payloads
 // ---------------------------------------------------------------------------
@@ -97,10 +100,13 @@ pub(crate) struct ConnectParams<'a> {
     pub flash_ver: &'a str,
     /// The Enhanced RTMP FourCC of the video codec, for HEVC and AV1.
     pub video_fourcc: Option<&'a str>,
+    /// Whether audio tracks after the first are sent as Enhanced RTMP
+    /// multitrack audio (ADR-0181).
+    pub multitrack_audio: bool,
 }
 
 /// `connect(1, {app, type, flashVer, tcUrl[, fourCcList,
-/// videoFourCcInfoMap]})`.
+/// videoFourCcInfoMap][, audioFourCcInfoMap, capsEx]})`.
 pub(crate) fn connect(out: &mut Vec<u8>, params: &ConnectParams<'_>) {
     amf0::write_string(out, "connect");
     amf0::write_number(out, TXN_CONNECT);
@@ -122,6 +128,15 @@ pub(crate) fn connect(out: &mut Vec<u8>, params: &ConnectParams<'_>) {
         amf0::write_property_name(out, fourcc);
         amf0::write_number(out, CAN_ENCODE);
         amf0::write_object_end(out);
+    }
+    if params.multitrack_audio {
+        amf0::write_property_name(out, "audioFourCcInfoMap");
+        amf0::write_object_start(out);
+        amf0::write_property_name(out, "mp4a");
+        amf0::write_number(out, CAN_ENCODE);
+        amf0::write_object_end(out);
+        amf0::write_property_name(out, "capsEx");
+        amf0::write_number(out, CAPS_EX_MULTITRACK);
     }
     amf0::write_object_end(out);
 }
@@ -403,6 +418,7 @@ mod tests {
                 tc_url: "rtmp://h/live",
                 flash_ver: "FMLE/3.0 (compatible; OpenRecord/0.0.0)",
                 video_fourcc: None,
+                multitrack_audio: false,
             },
         );
         let mut expected = s("connect");
@@ -430,6 +446,7 @@ mod tests {
                 tc_url: "rtmp://h/a",
                 flash_ver: "F",
                 video_fourcc: Some("hvc1"),
+                multitrack_audio: false,
             },
         );
         let mut expected = s("connect");
@@ -451,6 +468,41 @@ mod tests {
         expected.extend(name("hvc1"));
         expected.extend(n(2.0));
         expected.extend(END);
+        expected.extend(END);
+        assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn connect_announcing_multitrack_audio() {
+        let mut out = Vec::new();
+        connect(
+            &mut out,
+            &ConnectParams {
+                app: "a",
+                tc_url: "rtmp://h/a",
+                flash_ver: "F",
+                video_fourcc: None,
+                multitrack_audio: true,
+            },
+        );
+        let mut expected = s("connect");
+        expected.extend(n(1.0));
+        expected.push(0x03);
+        expected.extend(name("app"));
+        expected.extend(s("a"));
+        expected.extend(name("type"));
+        expected.extend(s("nonprivate"));
+        expected.extend(name("flashVer"));
+        expected.extend(s("F"));
+        expected.extend(name("tcUrl"));
+        expected.extend(s("rtmp://h/a"));
+        expected.extend(name("audioFourCcInfoMap"));
+        expected.push(0x03);
+        expected.extend(name("mp4a"));
+        expected.extend(n(2.0));
+        expected.extend(END);
+        expected.extend(name("capsEx"));
+        expected.extend(n(2.0));
         expected.extend(END);
         assert_eq!(out, expected);
     }
