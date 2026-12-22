@@ -49,7 +49,7 @@ use openrecord_application::ports::muxing::{
 };
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp, VideoFrame};
-use openrecord_muxing::{finish_in_place, ClassicFlavor, Muxer};
+use openrecord_muxing::{finish_in_place, scan_matroska, ClassicFlavor, Muxer};
 use serde_json::Value;
 
 const WIDTH: u32 = 160;
@@ -471,6 +471,14 @@ struct Expected {
     /// For a tone, how far from the first picture its onset may be heard,
     /// in seconds.
     onset_within: Option<f64>,
+    /// The encoder's priming, in samples.
+    priming: u32,
+}
+
+impl Expected {
+    fn priming_seconds(&self) -> f64 {
+        f64::from(self.priming) / f64::from(AUDIO_RATE)
+    }
 }
 
 /// A written file and what it should hold.
@@ -516,37 +524,49 @@ const AAC_CONTAINERS: [Container; 4] = [
     Container::Mkv,
 ];
 
+/// Whether ffprobe may say that something with `priming` seconds of
+/// priming starts at `start`: at 0 where it hides the priming. ffprobe 8.0
+/// hides it in the MP4 family only; in Matroska it shows the priming where
+/// the file puts it (`CodecDelay` taken off the block times, as RFC 9559
+/// says), just before 0, so that what is heard starts at 0 all the same.
+fn starts_at_zero(case: &Case, start: f64, priming: f64) -> bool {
+    start.abs() < 1e-6 || (case.is_matroska() && priming > 0.0 && (start + priming).abs() < 1e-3)
+}
+
 /// Every file of a check, written under a name of its own: AV1 with two
 /// AAC tracks (a default French one and an English one) in every
 /// container that takes AAC, and AV1 with Opus in Matroska and WebM.
 fn every_case(test: &str) -> Vec<Case> {
     // ffmpeg's AAC with 1024 samples of priming: had the priming been
     // played, the tone would start 21 ms late.
-    const COMMENTARY: Expected = Expected {
+    let commentary = Expected {
         codec: "aac",
         name: "Commentary",
         language: "fra",
         default: true,
         onset_within: Some(0.005),
+        priming: ffmpeg_aac().priming,
     };
     // The platform's AAC. Media Foundation's encoder reports the delay
     // its own decoder adds (0 samples), and ffmpeg's decoder plays its
     // tone about 9.5 ms late: within a frame, not within 5 ms.
-    const MICROPHONE: Expected = Expected {
+    let microphone = Expected {
         codec: "aac",
         name: "Microphone",
         language: "eng",
         default: false,
         onset_within: Some(FRAME_SECONDS),
+        priming: platform_aac().priming,
     };
-    const SILENCE: Expected = Expected {
+    let opus = opus();
+    let silence = Expected {
         codec: "opus",
         name: "Silence",
         language: "deu",
         default: true,
         onset_within: None,
+        priming: opus.priming,
     };
-    let opus = opus();
     // One video track alone takes the single-track fragmented MP4 writer.
     let mut cases = vec![Case {
         label: "FMp4, video only".into(),
@@ -556,7 +576,7 @@ fn every_case(test: &str) -> Vec<Case> {
         finished: false,
     }];
     let tracks: Vec<(&Audio, TrackConfig)> =
-        [(COMMENTARY, ffmpeg_aac()), (MICROPHONE, platform_aac())]
+        [(commentary, ffmpeg_aac()), (microphone, platform_aac())]
             .iter()
             .map(|(expected, aac)| {
                 let language = expected.language.as_bytes().try_into().unwrap();
@@ -568,7 +588,7 @@ fn every_case(test: &str) -> Vec<Case> {
             label: format!("{container:?} + AAC"),
             container,
             path: write(container, &format!("{test}-{container:?}-aac"), &tracks),
-            audio: vec![COMMENTARY, MICROPHONE],
+            audio: vec![commentary, microphone],
             finished: false,
         });
     }
@@ -581,12 +601,12 @@ fn every_case(test: &str) -> Vec<Case> {
                 &format!("{test}-{container:?}-finished"),
                 &tracks,
             ),
-            audio: vec![COMMENTARY, MICROPHONE],
+            audio: vec![commentary, microphone],
             finished: true,
         });
     }
     for container in [Container::Mkv, Container::WebM] {
-        let track = opus.track(SILENCE.name, *b"deu", SILENCE.default);
+        let track = opus.track(silence.name, *b"deu", silence.default);
         cases.push(Case {
             label: format!("{container:?} + Opus"),
             container,
@@ -595,7 +615,7 @@ fn every_case(test: &str) -> Vec<Case> {
                 &format!("{test}-{container:?}-opus"),
                 &[(&opus, track)],
             ),
-            audio: vec![SILENCE],
+            audio: vec![silence],
             finished: false,
         });
     }
@@ -674,6 +694,27 @@ fn tone_onset(path: &Path, stream: usize, first_frame: f64) -> f64 {
 
 // ---------------------------------------------------------------- checks
 
+/// The crate's own reader finds each audio track's priming in its
+/// `CodecDelay`, to the nanosecond, and its first block at that much after
+/// the time it is played at, as RFC 9559 asks: taken off, the first sample
+/// after the priming plays with the first picture, at 0.
+fn check_matroska_delays(case: &Case) {
+    let label = &case.label;
+    let scan = scan_matroska(&std::fs::read(&case.path).unwrap()).expect("our own file");
+    for (track, expected) in scan.tracks[1..].iter().zip(&case.audio) {
+        let name = expected.name;
+        let priming_ns = u64::from(expected.priming) * 1_000_000_000 / u64::from(AUDIO_RATE);
+        assert_eq!(track.name.as_deref(), Some(name), "{label}");
+        assert_eq!(track.codec_delay_ns, priming_ns, "{label}, {name}");
+        let first = scan
+            .blocks
+            .iter()
+            .find(|block| block.track == track.number)
+            .expect("audio blocks");
+        assert_eq!(first.time, 0, "{label}, {name}");
+    }
+}
+
 #[test]
 fn every_stream_reports_its_codec_size_rate_language_name_and_default_flag() {
     if !tools_present("metadata") {
@@ -701,7 +742,18 @@ fn every_stream_reports_its_codec_size_rate_language_name_and_default_flag() {
             format["format_name"].as_str().unwrap().contains(family),
             "{label}: {format}"
         );
-        assert!(seconds(&format["start_time"]).abs() < 1e-6, "{label}");
+        let longest_priming = case
+            .audio
+            .iter()
+            .map(Expected::priming_seconds)
+            .fold(0.0, f64::max);
+        assert!(
+            starts_at_zero(&case, seconds(&format["start_time"]), longest_priming),
+            "{label}: {format}"
+        );
+        if case.is_matroska() {
+            check_matroska_delays(&case);
+        }
         // Three seconds of video. The audio runs on by its encoder's
         // padding, less than one packet, which the muxing port does not
         // know about and so cannot trim. In fragmented MP4 ffprobe also
@@ -756,7 +808,12 @@ fn every_stream_reports_its_codec_size_rate_language_name_and_default_flag() {
                 "{label}: {}",
                 expected.name
             );
-            assert!(seconds(&audio["start_time"]).abs() < 1e-6, "{label}");
+            let start = seconds(&audio["start_time"]);
+            assert!(
+                starts_at_zero(&case, start, expected.priming_seconds()),
+                "{label}, {}: starts at {start} s",
+                expected.name
+            );
         }
     }
 }
@@ -874,13 +931,17 @@ fn audio_and_video_start_together_and_the_priming_is_not_played() {
                 expected.name,
                 video[0].0
             );
-            // The priming is dropped: three seconds of audio come out,
-            // plus less than one packet of padding.
+            // The priming is dropped, or comes out before the first
+            // picture (ffmpeg 8.0 on Matroska): from the first picture on
+            // there are three seconds of audio, plus less than one packet
+            // of padding.
             let samples: u64 = frames.iter().map(|(_, samples)| samples).sum();
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let before = ((video[0].0 - first).max(0.0) * f64::from(AUDIO_RATE)).round() as u64;
             let wanted = u64::from(AUDIO_RATE) * 3;
             assert!(
-                (wanted..wanted + 1024).contains(&samples),
-                "{label}, {}: {samples} samples decoded",
+                (wanted..wanted + 1024).contains(&(samples - before)),
+                "{label}, {}: {samples} samples decoded, {before} before the first picture",
                 expected.name
             );
             if let Some(within) = expected.onset_within {
