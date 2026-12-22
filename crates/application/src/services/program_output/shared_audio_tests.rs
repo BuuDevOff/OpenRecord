@@ -48,6 +48,8 @@ fn a_recording_and_a_stream_of_the_same_track_share_one_audio_encode() {
         tracks: 1,
         recorded: 1,
         streamed: Some(0),
+        routed: None,
+        plan: None,
     }));
     let muxing = Arc::new(KeepingMuxing::default());
     let outputs = ProgramOutputs::new(

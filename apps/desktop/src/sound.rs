@@ -33,6 +33,7 @@ use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels}
 use openrecord_application::ports::encoding::{BackendId, EncodingPort};
 use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
 use openrecord_application::services::audio_plan::build_plan;
+use openrecord_application::services::audio_plan::outputs::add_stream_outputs;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::program_output::ProgramAudio;
 use openrecord_application::services::recording_audio::{AudioRecordingPlan, RecordingAudio};
@@ -187,6 +188,9 @@ pub struct AppAudio {
     /// Engine blocks a recording's gate may hold per track; `None` keeps
     /// the plan's default.
     hold_blocks: Option<usize>,
+    /// The taps the engine opens at most (`AudioEngineConfig::max_taps`):
+    /// a program's plan with a mix per destination stays within them.
+    max_taps: usize,
 }
 
 impl std::fmt::Debug for AppAudio {
@@ -212,6 +216,7 @@ impl AppAudio {
         routing: Option<Arc<AudioRoutingService>>,
         encoders: AudioEncoders,
     ) -> Self {
+        let max_taps = parts.config.max_taps;
         let shared = Arc::new(Shared {
             slot: Mutex::new(Slot::Starting),
             changed: Condvar::new(),
@@ -241,6 +246,7 @@ impl AppAudio {
             hub: Arc::new(AudioEncodeHub::new(Arc::clone(&encoders.port))),
             encoders,
             hold_blocks: None,
+            max_taps,
         }
     }
 
@@ -258,6 +264,7 @@ impl AppAudio {
             hub: Arc::new(AudioEncodeHub::new(Arc::clone(&encoders.port))),
             encoders,
             hold_blocks: None,
+            max_taps: AudioEngineConfig::default().max_taps,
         }
     }
 
@@ -276,6 +283,7 @@ impl AppAudio {
             hub: Arc::new(AudioEncodeHub::new(Arc::clone(&encoders.port))),
             encoders,
             hold_blocks: None,
+            max_taps: AudioEngineConfig::default().max_taps,
         }
     }
 
@@ -334,10 +342,12 @@ impl AppAudio {
     }
 
     /// The audio of a program pipeline Record does not run on (ADR-0075):
-    /// the streamed mix alone. With rav1e, Record runs a pipeline of its
-    /// own (ADR-0090), so the program encodes no recorded track: they
-    /// would cost an engine tap and an encoder each for nothing, and the
-    /// engine has room for 16 taps in all.
+    /// the streamed tracks alone, the streaming mix first, then each
+    /// destination's own mix and the VOD track (ADR-0136, ADR-0152). With
+    /// rav1e, Record runs a pipeline of its own (ADR-0090), so the
+    /// program encodes no recorded track it does not stream: they would
+    /// cost an engine tap and an encoder each for nothing, and the engine
+    /// has room for 16 taps in all.
     ///
     /// # Errors
     ///
@@ -346,9 +356,22 @@ impl AppAudio {
         let mut program = self.audio(wait, true)?;
         let index = program.streamed.ok_or(NoSound::Routing)?;
         let plan = &mut program.audio.plan;
-        let mut streamed = plan.tracks.swap_remove(index);
-        streamed.default = true;
-        plan.tracks = vec![streamed];
+        match program.routed.as_mut() {
+            // The streaming mix is the stream's first track.
+            Some(routed) => {
+                plan.tracks = routed
+                    .tracks
+                    .iter()
+                    .map(|track| plan.tracks[*track].clone())
+                    .collect();
+                routed.tracks = (0..plan.tracks.len()).collect();
+                routed.streaming = Some(0);
+            }
+            None => plan.tracks = vec![plan.tracks.swap_remove(index)],
+        }
+        for (at, track) in plan.tracks.iter_mut().enumerate() {
+            track.default = at == 0;
+        }
         plan.validate().map_err(|_| NoSound::Routing)?;
         program.recorded = 0;
         program.streamed = Some(0);
@@ -389,10 +412,25 @@ impl AppAudio {
             plan.hold_blocks = blocks;
         }
         let recorded = plan.tracks.len();
-        let streamed = if stream {
-            plan.add_stream(&routing)
+        let (streamed, routed) = if stream {
+            // A mix per destination and the VOD track (ADR-0136), each
+            // encoded once, while the plan fits the engine's taps; past
+            // them every destination streams the streaming mix.
+            let mut with_mixes = plan.clone();
+            let routed = add_stream_outputs(&mut with_mixes, &routing);
+            if with_mixes.tracks.len() <= self.max_taps {
+                plan = with_mixes;
+                (routed.streaming, Some(routed))
+            } else {
+                warn!(
+                    tracks = with_mixes.tracks.len(),
+                    taps = self.max_taps,
+                    "too many mixes for the engine's taps; every destination streams the streaming mix"
+                );
+                (plan.add_stream(&routing), None)
+            }
         } else {
-            None
+            (None, None)
         };
         // Validated by each caller on the tracks it keeps: a recorded
         // track the encoder refuses (ADR-0138) must not take the sound
@@ -405,6 +443,7 @@ impl AppAudio {
             },
             recorded,
             streamed,
+            routed,
         })
     }
 
@@ -594,12 +633,15 @@ fn start_engine(parts: EngineParts, routing: Option<&AudioRoutingService>) -> Sl
 mod tests {
     use openrecord_application::in_memory::InMemoryAudioRoutingRepository;
     use openrecord_application::ports::audio::{AudioFlow, NoRealtimeThreads, StreamMode};
+    use openrecord_application::ports::audio_engine::TapId;
     use openrecord_application::ports::audio_engine::{MeterTarget, SourceKey};
     use openrecord_audio::testing::fake_backend::{default_format, FakeDeviceBackend, FakeStream};
     use openrecord_audio_codecs::AudioCodecRegistry;
     use openrecord_domain::audio_routing::{
-        AudioRoutingState, InputKind, NodeRef, Strip, TapPoint,
+        AudioRoutingState, BusKind, ChannelLayout, CustomMixEntry, DestinationMix, InputKind,
+        MixRef, NodeRef, RoutingDocument, Strip, TapPoint,
     };
+    use openrecord_domain::ids::DestinationId;
     use openrecord_media_core::SystemMediaClock;
     use openrecord_storage::JsonAudioPresetCodec;
 
@@ -884,5 +926,147 @@ mod tests {
             Some(NoSound::NoDevices)
         );
         assert!(!none.stop());
+    }
+
+    /// A routing with a mix of its own for three destinations and the
+    /// VOD track on Track 4: the custom mix of Desktop Audio, an Aux bus
+    /// and recorded Track 1.
+    fn routing_with_destination_mixes() -> RoutingDocument {
+        let mut document = default_document();
+        let add = document.add_bus_command("Aux", BusKind::Aux, ChannelLayout::Stereo);
+        add.apply(&mut document).unwrap();
+        let aux = document.buses.last().unwrap().id;
+        let desktop = NodeRef::Input(document.inputs[0].id);
+        let connect = document.connect_command(desktop, NodeRef::Bus(aux), TapPoint::PreFader);
+        connect.apply(&mut document).unwrap();
+        document.routes.vod = Some(document.tracks[3].id);
+        document.routes.destination_mixes = vec![
+            (
+                DestinationId::from_raw(1),
+                DestinationMix::Custom(vec![CustomMixEntry {
+                    input: document.inputs[0].id,
+                    gain: 0.5,
+                    muted: false,
+                    tap: TapPoint::PostFader,
+                }]),
+            ),
+            (
+                DestinationId::from_raw(2),
+                DestinationMix::Follow(MixRef::Bus(aux)),
+            ),
+            (
+                DestinationId::from_raw(3),
+                DestinationMix::Follow(MixRef::Track(document.tracks[0].id)),
+            ),
+        ];
+        document
+    }
+
+    fn audio_of(document: RoutingDocument, config: AudioEngineConfig) -> AppAudio {
+        let backend = devices();
+        AppAudio::start(
+            parts(&backend, config),
+            Some(routing(AudioRoutingState {
+                document,
+                presets: Vec::new(),
+                effect_presets: Vec::new(),
+            })),
+            encoders(Some("test.aac")),
+        )
+    }
+
+    #[test]
+    fn go_live_encodes_each_destination_mix_once_and_selects_it_for_its_destination() {
+        let document = routing_with_destination_mixes();
+        let master = document.master().unwrap().id;
+        let aux = document.buses.last().unwrap().id;
+        let (first, fourth) = (document.tracks[0].id, document.tracks[3].id);
+        let custom = DestinationId::from_raw(1);
+        let audio = audio_of(document, AudioEngineConfig::default());
+        let wait = Duration::from_secs(10);
+
+        // Record and Go Live on one program: the six recorded tracks,
+        // then the Master bus, the custom mix and the Aux bus; Track 1
+        // and the VOD track are streamed as they are recorded.
+        let shared = audio.shared_audio(wait).expect("the shared sound");
+        assert_eq!(shared.recorded, 6);
+        assert_eq!(shared.streamed, Some(6));
+        let taps: Vec<TapId> = shared.audio.plan.tracks.iter().map(|t| t.tap).collect();
+        assert_eq!(
+            taps[6..],
+            [
+                TapId::Bus(master),
+                TapId::Destination(custom),
+                TapId::Bus(aux)
+            ]
+        );
+        let routed = shared.routed.as_ref().expect("a mix per destination");
+        assert_eq!(routed.tracks, [6, 3, 7, 8, 0]);
+        let selection = routed.audio_selection();
+        assert_eq!(selection.default.as_deref(), Some(&[0, 1][..]));
+        for (destination, own) in [(1, 2), (2, 3), (3, 4)] {
+            assert_eq!(
+                selection.of(DestinationId::from_raw(destination)),
+                Some(&[own, 1][..]),
+                "destination {destination}"
+            );
+        }
+        drop(shared);
+
+        // Go Live alone: the five streamed tracks and nothing else, the
+        // streaming mix first and the default.
+        let program = audio.program_audio(wait).expect("the program's sound");
+        assert_eq!((program.recorded, program.streamed), (0, Some(0)));
+        let taps: Vec<TapId> = program.audio.plan.tracks.iter().map(|t| t.tap).collect();
+        assert_eq!(
+            taps,
+            [
+                TapId::Bus(master),
+                TapId::Track(fourth),
+                TapId::Destination(custom),
+                TapId::Bus(aux),
+                TapId::Track(first),
+            ]
+        );
+        let defaults: Vec<bool> = program
+            .audio
+            .plan
+            .tracks
+            .iter()
+            .map(|t| t.default)
+            .collect();
+        assert_eq!(defaults, [true, false, false, false, false]);
+        let routed = program.routed.as_ref().expect("a mix per destination");
+        assert_eq!(routed.tracks, [0, 1, 2, 3, 4]);
+        assert_eq!(routed.streaming, Some(0));
+        assert_eq!(
+            routed.audio_selection().of(custom),
+            Some(&[2, 1][..]),
+            "the custom mix, then the VOD track"
+        );
+        drop(program);
+        assert!(audio.stop());
+    }
+
+    #[test]
+    fn mixes_past_the_engine_taps_fall_back_to_the_streaming_mix_for_everyone() {
+        let config = AudioEngineConfig {
+            max_taps: 8,
+            ..AudioEngineConfig::default()
+        };
+        let audio = audio_of(routing_with_destination_mixes(), config);
+        let wait = Duration::from_secs(10);
+        // Nine tracks would be needed: the six recorded and the Master
+        // bus are all that is encoded, and every destination streams it.
+        let shared = audio.shared_audio(wait).expect("the shared sound");
+        assert_eq!(shared.audio.plan.tracks.len(), 7);
+        assert_eq!(shared.streamed, Some(6));
+        assert!(shared.routed.is_none());
+        drop(shared);
+        let program = audio.program_audio(wait).expect("the program's sound");
+        assert_eq!(program.audio.plan.tracks.len(), 1);
+        assert!(program.routed.is_none());
+        drop(program);
+        assert!(audio.stop());
     }
 }

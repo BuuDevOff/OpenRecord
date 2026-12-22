@@ -24,7 +24,8 @@ use crate::services::streaming::StreamSink;
 /// The guard's track of the stream's video.
 const VIDEO: TrackIndex = 0;
 
-/// The guard's track of the stream's audio.
+/// The guard's track of the stream's first audio track; the others
+/// follow it, each judged on its own.
 const AUDIO: TrackIndex = 1;
 
 /// The stream the fan-out offers packets to, and its guard.
@@ -64,13 +65,19 @@ impl StreamBranch {
         true
     }
 
-    /// Offer audio `packet` to every destination when the guard lets it
-    /// through; whether it did.
-    pub(super) fn offer_audio(&mut self, packet: &EncodedPacket) -> bool {
-        if !self.guard.check(AUDIO, packet).writes() {
+    /// Offer `packet` of the stream's audio track `index` to every
+    /// destination when the guard lets it through; whether it did. Each
+    /// destination's lane keeps it, renumbered, only when it publishes
+    /// that track (ADR-0136); all of them hold the same bytes.
+    pub(super) fn offer_audio(&mut self, index: u8, packet: &EncodedPacket) -> bool {
+        if !self
+            .guard
+            .check(AUDIO + usize::from(index), packet)
+            .writes()
+        {
             return false;
         }
-        self.sink.push(StreamPacket::audio(0, packet.clone()));
+        self.sink.push(StreamPacket::audio(index, packet.clone()));
         true
     }
 

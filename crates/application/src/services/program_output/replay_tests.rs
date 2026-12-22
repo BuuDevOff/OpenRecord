@@ -112,6 +112,8 @@ fn a_replay_holds_the_recorded_audio_tracks_beside_the_video() {
         tracks: 3,
         recorded: 2,
         streamed: Some(2),
+        routed: None,
+        plan: None,
     }));
     let muxing = Arc::new(KeepingMuxing::default());
     let outputs = outputs(&launcher, &muxing);

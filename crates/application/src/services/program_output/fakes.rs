@@ -48,7 +48,9 @@ use crate::ports::streaming::{
     AbortSignal, NalFraming, PublishConnection, PublishError, PublishTransport, StreamFailure,
     StreamLayout, StreamPacket, TransportCaps,
 };
+use crate::services::audio_plan::outputs::StreamAudio;
 use crate::services::destinations::PublishTarget;
+use crate::services::recording_audio::AudioTrackPlan;
 use crate::services::streaming::{FixedJitter, StreamingConfig, StreamingService};
 
 /// Frames between scheduled keyframes: half a second at 30 fps.
@@ -380,7 +382,9 @@ impl EncodingPort for FakeEncoding {
     }
 }
 
-/// One packet per block it is given, presented at the block's time.
+/// One packet per block it is given, presented at the block's time: the
+/// block's samples per channel, then its first sample's bits, which the
+/// fake engine sets to its tap's [`tap_tag`].
 #[derive(Debug)]
 struct EchoAudio {
     config: AudioEncoderConfig,
@@ -389,10 +393,12 @@ struct EchoAudio {
 
 impl AudioEncoder for EchoAudio {
     fn feed(&mut self, frame: &AudioFrame) -> Result<(), EncoderError> {
+        let mut data = frame.samples_per_channel.to_le_bytes().to_vec();
+        data.extend_from_slice(frame.data.get(..4).unwrap_or(&[0; 4]));
         self.pending.push(EncodedPacket {
             video_codec: None,
             framing: PacketFraming::Raw,
-            data: Bytes::from(frame.samples_per_channel.to_le_bytes().to_vec()),
+            data: Bytes::from(data),
             pts: frame.pts,
             dts: frame.pts,
             is_keyframe: true,
@@ -425,11 +431,28 @@ impl AudioEncoder for EchoAudio {
 /// Samples per channel of each block the fake taps deliver: 10 ms.
 pub(crate) const AUDIO_BLOCK: i64 = 480;
 
+/// The value every sample of a fake tap's blocks holds, so that an
+/// encoded packet says which mix it came from: 1 to 99 for a track, 101
+/// up for a bus, 201 up for a destination's own mix.
+pub(crate) fn tap_tag(tap: TapId) -> f32 {
+    let (base, raw) = match tap {
+        TapId::Track(id) => (0, id.get()),
+        TapId::Bus(id) => (100, id.get()),
+        TapId::Destination(id) => (200, id.get()),
+        TapId::Master => (300, 0),
+    };
+    // Small identifiers in tests: exact in an f32.
+    #[allow(clippy::cast_precision_loss)]
+    let tag = (base + raw) as f32;
+    tag
+}
+
 /// An engine whose taps deliver the blocks the test feeds, stereo at
-/// 48 kHz, stamped from zero.
+/// 48 kHz, stamped from zero; every sample of a tap's blocks is its
+/// [`tap_tag`].
 #[derive(Debug, Default)]
 pub(crate) struct FakeEngine {
-    taps: Mutex<Vec<Sender<CapturedAudioFrame>>>,
+    taps: Mutex<Vec<(f32, Sender<CapturedAudioFrame>)>>,
     /// Samples fed to every tap so far.
     fed: AtomicI64,
 }
@@ -441,21 +464,25 @@ impl FakeEngine {
         while self.fed.load(Ordering::SeqCst) < samples {
             let at = self.fed.fetch_add(AUDIO_BLOCK, Ordering::SeqCst);
             let pts = Timestamp::new(at, 48_000);
-            let frame = CapturedAudioFrame {
-                frame: AudioFrame {
-                    format: SampleFormat::F32Interleaved,
-                    layout: ChannelLayout::Stereo,
-                    sample_rate: 48_000,
-                    samples_per_channel: u32::try_from(AUDIO_BLOCK).unwrap(),
-                    data: Arc::from(vec![0_u8; usize::try_from(AUDIO_BLOCK).unwrap() * 8]),
-                    pts,
-                },
-                source: CaptureSourceId::new("fake-tap"),
-                capture_pts: pts,
-                dropped_since_last: 0,
-            };
-            for tap in taps.iter() {
-                let _ = tap.send(frame.clone());
+            for (tag, tap) in taps.iter() {
+                let samples = usize::try_from(AUDIO_BLOCK).unwrap() * 2;
+                let data: Vec<u8> = std::iter::repeat_n(tag.to_le_bytes(), samples)
+                    .flatten()
+                    .collect();
+                let frame = CapturedAudioFrame {
+                    frame: AudioFrame {
+                        format: SampleFormat::F32Interleaved,
+                        layout: ChannelLayout::Stereo,
+                        sample_rate: 48_000,
+                        samples_per_channel: u32::try_from(AUDIO_BLOCK).unwrap(),
+                        data: Arc::from(data),
+                        pts,
+                    },
+                    source: CaptureSourceId::new("fake-tap"),
+                    capture_pts: pts,
+                    dropped_since_last: 0,
+                };
+                let _ = tap.send(frame);
             }
         }
     }
@@ -482,7 +509,7 @@ impl AudioEnginePort for FakeEngine {
 
     fn open_tap(&self, tap: TapId, _config: TapConfig) -> Result<AudioTapStream, AudioEngineError> {
         let (sender, frames) = bounded(4_096);
-        self.taps.lock().unwrap().push(sender);
+        self.taps.lock().unwrap().push((tap_tag(tap), sender));
         Ok(AudioTapStream {
             tap,
             sample_rate: 48_000,
@@ -505,37 +532,49 @@ impl AudioEnginePort for FakeEngine {
 }
 
 /// The audio a [`FakeLauncher`] gives each pipeline: `tracks` stereo
-/// AAC tracks at 160 kbps, the first `recorded` recorded, `streamed`
-/// streamed.
+/// AAC tracks at 160 kbps reading the taps of tracks 1 to `tracks`, the
+/// first `recorded` recorded, `streamed` streamed; or, with `plan`, the
+/// tracks of that plan.
 #[derive(Debug)]
 pub(crate) struct FakeAudio {
     pub(crate) engine: Arc<FakeEngine>,
     pub(crate) tracks: usize,
     pub(crate) recorded: usize,
     pub(crate) streamed: Option<usize>,
+    /// The stream's tracks per destination ([`ProgramAudio::routed`]).
+    pub(crate) routed: Option<StreamAudio>,
+    /// Tracks in place of the `tracks` default ones.
+    pub(crate) plan: Option<Vec<AudioTrackPlan>>,
 }
 
 impl FakeAudio {
+    /// The program audio a pipeline of this launcher gets.
+    pub(crate) fn program_for_tests(&self, encoding: &Arc<FakeEncoding>) -> ProgramAudio {
+        self.program(encoding)
+    }
+
     fn program(&self, encoding: &Arc<FakeEncoding>) -> ProgramAudio {
         use crate::services::audio_encode_hub::AudioEncodeHub;
         use crate::services::recording_audio::{
-            AudioRecordingPlan, AudioTrackPlan, RecordingAudio, AAC_FRAME_SAMPLES,
+            AudioRecordingPlan, RecordingAudio, AAC_FRAME_SAMPLES,
         };
-        let tracks = (1..=self.tracks)
-            .map(|number| AudioTrackPlan {
-                tap: TapId::Track(AudioTrackId::from_raw(u64::try_from(number).unwrap())),
-                name: format!("Track {number}"),
-                language: *b"und",
-                default: number == 1,
-                encoder: AudioEncoderConfig {
-                    codec: AudioCodec::Aac,
-                    sample_rate: 48_000,
-                    channels: 2,
-                    bitrate_kbps: 160,
-                },
-                frame_samples: AAC_FRAME_SAMPLES,
-            })
-            .collect();
+        let tracks = self.plan.clone().unwrap_or_else(|| {
+            (1..=self.tracks)
+                .map(|number| AudioTrackPlan {
+                    tap: TapId::Track(AudioTrackId::from_raw(u64::try_from(number).unwrap())),
+                    name: format!("Track {number}"),
+                    language: *b"und",
+                    default: number == 1,
+                    encoder: AudioEncoderConfig {
+                        codec: AudioCodec::Aac,
+                        sample_rate: 48_000,
+                        channels: 2,
+                        bitrate_kbps: 160,
+                    },
+                    frame_samples: AAC_FRAME_SAMPLES,
+                })
+                .collect()
+        });
         ProgramAudio {
             audio: RecordingAudio {
                 plan: AudioRecordingPlan::new(BackendId::new("fake"), tracks),
@@ -546,6 +585,7 @@ impl FakeAudio {
             },
             recorded: self.recorded,
             streamed: self.streamed,
+            routed: self.routed.clone(),
         }
     }
 }
@@ -554,7 +594,7 @@ impl FakeAudio {
 pub(crate) type Written = Arc<Mutex<Vec<(i64, bool)>>>;
 
 /// One audio packet as a fake output saw it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct AudioSeen {
     /// The track, in the container's numbering.
     pub(crate) track: TrackIndex,
@@ -562,6 +602,11 @@ pub(crate) struct AudioSeen {
     pub(crate) pts: i64,
     /// Samples per channel it carries.
     pub(crate) samples: i64,
+    /// The [`tap_tag`] of the mix it was encoded from.
+    pub(crate) tag: f32,
+    /// Where its bytes are: equal for two outputs that hold the same
+    /// encoded packet, not a copy.
+    pub(crate) bytes: usize,
 }
 
 impl AudioSeen {
@@ -571,10 +616,17 @@ impl AudioSeen {
             .get(..4)
             .and_then(|bytes| bytes.try_into().ok())
             .map_or(0, |bytes| i64::from(u32::from_le_bytes(bytes)));
+        let tag = packet
+            .data
+            .get(4..8)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map_or(0.0, f32::from_le_bytes);
         Self {
             track,
             pts: packet.pts.ticks,
             samples,
+            tag,
+            bytes: packet.data.as_ptr() as usize,
         }
     }
 }
@@ -825,6 +877,8 @@ pub(crate) struct LaneTransport {
     pub(crate) received: Received,
     /// The audio packets of each destination.
     pub(crate) received_audio: Arc<Mutex<HashMap<u64, Vec<AudioSeen>>>>,
+    /// Carry two audio tracks per destination rather than one.
+    pub(crate) two_audio_tracks: bool,
 }
 
 impl LaneTransport {
@@ -872,7 +926,11 @@ const CAPS: TransportCaps = TransportCaps {
 
 impl PublishTransport for LaneTransport {
     fn capabilities(&self, protocol: Protocol) -> Option<TransportCaps> {
-        matches!(protocol, Protocol::Rtmp | Protocol::Rtmps).then_some(CAPS)
+        let caps = TransportCaps {
+            max_audio_tracks: if self.two_audio_tracks { 2 } else { 1 },
+            ..CAPS
+        };
+        matches!(protocol, Protocol::Rtmp | Protocol::Rtmps).then_some(caps)
     }
 
     fn connect(
@@ -922,6 +980,10 @@ impl PublishConnection for LaneConnection {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
+        let track = match packet.track {
+            crate::ports::streaming::Track::Audio(index) => usize::from(index),
+            crate::ports::streaming::Track::Video => 0,
+        };
         if packet.track == crate::ports::streaming::Track::Video {
             self.received
                 .lock()
@@ -935,7 +997,7 @@ impl PublishConnection for LaneConnection {
                 .unwrap()
                 .entry(self.destination)
                 .or_default()
-                .push(AudioSeen::of(0, &packet.packet));
+                .push(AudioSeen::of(track, &packet.packet));
         }
         Ok(())
     }

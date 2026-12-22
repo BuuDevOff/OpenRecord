@@ -516,3 +516,95 @@ fn a_stalled_channel_reads_congested_while_the_others_and_the_recording_keep_eve
     );
     assert_eq!(rig.muxing.len(0), 300, "the recording kept every frame");
 }
+
+#[test]
+fn going_live_gives_each_destination_the_mix_the_program_selects_for_it() {
+    use crate::ports::audio_engine::TapId;
+    use crate::ports::encoding::{AudioCodec, AudioEncoderConfig};
+    use crate::services::audio_plan::outputs::StreamAudio;
+    use crate::services::program_output::fakes::{tap_tag, FakeAudio, FakeEngine};
+    use crate::services::recording_audio::{AudioTrackPlan, AAC_FRAME_SAMPLES};
+    use openrecord_domain::ids::AudioTrackId;
+
+    // The in-memory repository numbers destinations from 1, in order:
+    // the first streams the streaming mix (Track 1), the second a mix of
+    // its own.
+    let own = DestinationId::from_raw(2);
+    let track = |tap: TapId| AudioTrackPlan {
+        tap,
+        name: tap.to_string(),
+        language: *b"und",
+        default: false,
+        encoder: AudioEncoderConfig {
+            codec: AudioCodec::Aac,
+            sample_rate: 48_000,
+            channels: 2,
+            bitrate_kbps: 160,
+        },
+        frame_samples: AAC_FRAME_SAMPLES,
+    };
+    let (streaming_mix, own_mix) = (
+        TapId::Track(AudioTrackId::from_raw(1)),
+        TapId::Destination(own),
+    );
+    let engine = Arc::new(FakeEngine::default());
+    let rig = rig(FakeLauncher::with_audio(FakeAudio {
+        engine: Arc::clone(&engine),
+        tracks: 2,
+        recorded: 0,
+        streamed: Some(0),
+        routed: Some(StreamAudio {
+            tracks: vec![0, 1],
+            streaming: Some(0),
+            default: vec![0],
+            destinations: vec![(own, vec![1])],
+        }),
+        plan: Some(vec![track(streaming_mix), track(own_mix)]),
+    }));
+    let ids: Vec<DestinationId> = ["first", "second"]
+        .iter()
+        .map(|name| {
+            rig.destinations
+                .add(
+                    &draft("custom", Some(&format!("rtmp://127.0.0.1/{name}"))),
+                    Some(Secret::new("key")),
+                )
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(ids[1], own);
+
+    assert_eq!(rig.live.start(), Ok(2));
+    wait_until("both destinations to go live", || {
+        rig.streaming
+            .statuses()
+            .iter()
+            .all(|status| matches!(status.status, LinkStatus::Live { .. }))
+    });
+    // 1600 engine samples per frame at 30 fps.
+    for step in 1..=3 {
+        engine.feed_until(step * 10 * 1_600);
+        feed_in_steps(&rig, 10, &ids, usize::try_from((step - 1) * 10).unwrap());
+    }
+    assert_eq!(rig.live.stop(), Ok(()));
+
+    for (id, mix) in [(ids[0], streaming_mix), (ids[1], own_mix)] {
+        let audio = rig.transport.received_audio(id.get());
+        assert!(audio.len() > 20, "{audio:?}");
+        assert!(
+            audio
+                .iter()
+                .all(|seen| seen.track == 0 && seen.tag.to_bits() == tap_tag(mix).to_bits()),
+            "destination {} publishes its own mix alone: {audio:?}",
+            id.get()
+        );
+    }
+    // One encoder per mix.
+    assert_eq!(
+        rig.launcher
+            .encoding
+            .audio_opens
+            .load(std::sync::atomic::Ordering::SeqCst),
+        2
+    );
+}

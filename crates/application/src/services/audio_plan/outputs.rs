@@ -57,6 +57,10 @@ pub struct StreamAudio {
     /// Tracks of the plan the stream carries, in the order of the stream
     /// layout's audio tracks.
     pub tracks: Vec<usize>,
+    /// The plan track of the streaming mix, as
+    /// [`AudioRecordingPlan::add_stream`] chose it: the first of
+    /// [`Self::tracks`] when there is one.
+    pub streaming: Option<usize>,
     /// What a destination without a mix of its own publishes: indices
     /// into [`Self::tracks`], the streaming mix first, then the VOD
     /// track. Empty when the stream has no sound.
@@ -169,7 +173,10 @@ pub fn add_stream_outputs(
         track_for(plan, output_tap(mix), name, layout)
     });
 
-    let mut audio = StreamAudio::default();
+    let mut audio = StreamAudio {
+        streaming: streamed,
+        ..StreamAudio::default()
+    };
     let mut position = |index: usize| -> u8 {
         let at = audio
             .tracks
@@ -309,6 +316,7 @@ mod tests {
         assert!(plan.tracks[6..].iter().all(|t| !t.default));
 
         assert_eq!(audio.tracks, vec![6, 3, 7, 8, 0]);
+        assert_eq!(audio.streaming, Some(6));
         let vod = TapId::Track(fourth);
         for (destination, mix) in [
             (unlisted, TapId::Bus(master)),

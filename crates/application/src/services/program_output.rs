@@ -23,9 +23,16 @@
 //! With [`ProgramAudio`] the pipeline also encodes audio tracks (ADR-0075):
 //! each track reads its engine tap, is trimmed to the pipeline's video by
 //! the gate of ADR-0022 and is encoded once, through the shared encoder
-//! hub. The fan-out offers the stream's track to the stream and sends the
+//! hub. The fan-out offers the stream's tracks to the stream and sends the
 //! recorded tracks to the recording's muxer, from the recording's first
 //! keyframe on, on the same timeline as its video.
+//!
+//! A stream may carry several audio tracks: the streaming mix, a mix per
+//! destination and the VOD track ([`ProgramAudio::routed`], ADR-0136,
+//! ADR-0152). Each is encoded once however many destinations publish it;
+//! [`ProgramOutputs::start_stream_routed`] hands the streaming service
+//! what each destination publishes, and every destination of one mix
+//! receives the same encoded bytes.
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -57,6 +64,7 @@ use crate::ports::muxing::{
     VideoTrackConfig,
 };
 use crate::ports::streaming::{AudioTrackInfo, NalFraming, StreamLayout, VideoTrackInfo};
+use crate::services::audio_plan::outputs::StreamAudio;
 use crate::services::canvas_loop::{
     CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMeter, PacingMode,
     PacingStats,
@@ -81,7 +89,7 @@ use crate::services::recording_audio::{
 };
 use crate::services::replay_buffer::{spawn_save, ReplayBuffer, ReplayError};
 use crate::services::streaming::{
-    RetryError, StreamReport, StreamSession, StreamSink, StreamingError, TargetGate,
+    AudioSelection, RetryError, StreamReport, StreamSession, StreamSink, StreamingError, TargetGate,
 };
 
 /// Name of the fan-out thread.
@@ -156,8 +164,16 @@ pub struct ProgramAudio {
     pub audio: RecordingAudio,
     /// How many tracks, from the first, a recording holds.
     pub recorded: usize,
-    /// The track the stream carries, if any.
+    /// The track the stream carries, if any: the streaming mix. With
+    /// [`Self::routed`], the stream's first track when it is `Some`.
     pub streamed: Option<usize>,
+    /// The stream's tracks when each destination may publish its own mix
+    /// (ADR-0136, ADR-0152), as
+    /// [`add_stream_outputs`](crate::services::audio_plan::outputs::add_stream_outputs)
+    /// plans them: indices into the plan's tracks, and what each
+    /// destination publishes. `None`: the stream carries
+    /// [`Self::streamed`] alone, to every destination.
+    pub routed: Option<StreamAudio>,
 }
 
 impl fmt::Debug for ProgramAudio {
@@ -166,6 +182,7 @@ impl fmt::Debug for ProgramAudio {
             .field("audio", &self.audio)
             .field("recorded", &self.recorded)
             .field("streamed", &self.streamed)
+            .field("routed", &self.routed)
             .finish()
     }
 }
@@ -188,7 +205,49 @@ impl ProgramAudio {
                 "the streamed track is not one of the tracks".into(),
             ));
         }
+        let Some(routed) = &self.routed else {
+            return Ok(());
+        };
+        let invalid = |what: &str| Err(RecordingError::InvalidPlan(what.to_owned()));
+        if routed.tracks.len() > usize::from(u8::MAX) {
+            return invalid("the stream carries too many tracks");
+        }
+        for (at, track) in routed.tracks.iter().enumerate() {
+            if *track >= tracks || routed.tracks[..at].contains(track) {
+                return invalid("a streamed track is not one of the tracks, or is listed twice");
+            }
+        }
+        if self.streamed.is_some() && routed.tracks.first().copied() != self.streamed {
+            return invalid("the streaming mix is not the stream's first track");
+        }
+        let selections = std::iter::once(&routed.default)
+            .chain(routed.destinations.iter().map(|(_, selection)| selection));
+        for selection in selections {
+            for (at, index) in selection.iter().enumerate() {
+                if usize::from(*index) >= routed.tracks.len() || selection[..at].contains(index) {
+                    return invalid(
+                        "a destination publishes a track the stream lacks, or one twice",
+                    );
+                }
+            }
+        }
         Ok(())
+    }
+
+    /// The plan's tracks the stream carries, in the order of the stream
+    /// layout's audio tracks.
+    fn stream_tracks(&self) -> Vec<usize> {
+        match &self.routed {
+            Some(routed) => routed.tracks.clone(),
+            None => self.streamed.into_iter().collect(),
+        }
+    }
+
+    /// What each destination publishes of [`Self::stream_tracks`].
+    fn selection(&self) -> AudioSelection {
+        self.routed
+            .as_ref()
+            .map_or_else(AudioSelection::all, StreamAudio::audio_selection)
     }
 }
 
@@ -198,8 +257,14 @@ impl ProgramAudio {
 pub struct ProgramSound {
     /// The recorded tracks, in file order after the video.
     pub recorded: Vec<AudioTrackConfig>,
-    /// The streamed track.
+    /// The streamed track: the streaming mix, the first of
+    /// [`Self::stream`] when it is `Some`.
     pub streamed: Option<AudioTrackInfo>,
+    /// Every audio track a stream declares, in order: the streaming mix,
+    /// each destination's own mix and the VOD track (ADR-0136).
+    pub stream: Vec<AudioTrackInfo>,
+    /// What each destination publishes of [`Self::stream`].
+    pub selection: AudioSelection,
 }
 
 /// The encoded video every output of the pipeline receives.
@@ -461,12 +526,35 @@ pub struct FanOutReport {
 }
 
 /// Which audio track goes where.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct AudioRoutes {
     /// Tracks below this index are recorded.
     recorded: usize,
-    /// The track the stream carries.
-    streamed: Option<usize>,
+    /// For each track of the plan, its index among the stream's audio
+    /// tracks, or `None` when the stream does not carry it.
+    streamed: Box<[Option<u8>]>,
+}
+
+impl AudioRoutes {
+    /// Routes for `tracks` plan tracks, the first `recorded` recorded and
+    /// `stream` (plan indices) streamed in that order.
+    fn new(tracks: usize, recorded: usize, stream: &[usize]) -> Self {
+        let mut streamed = vec![None; tracks];
+        for (index, track) in stream.iter().enumerate() {
+            if let (Some(slot), Ok(index)) = (streamed.get_mut(*track), u8::try_from(index)) {
+                *slot = Some(index);
+            }
+        }
+        Self {
+            recorded,
+            streamed: streamed.into_boxed_slice(),
+        }
+    }
+
+    /// The stream's index of plan track `track`, if the stream carries it.
+    fn stream_index(&self, track: usize) -> Option<u8> {
+        self.streamed.get(track).copied().flatten()
+    }
 }
 
 /// Where the fan-out's next item comes from.
@@ -490,7 +578,7 @@ type Delivery = (
 fn run_fanout(
     input: &Receiver<EncodedPacket>,
     audio: Vec<Receiver<EncodedPacket>>,
-    routes: AudioRoutes,
+    routes: &AudioRoutes,
     branches: &Mutex<Branches>,
     keyframe: &AtomicBool,
     cancel: &CancellationToken,
@@ -620,20 +708,21 @@ fn fan_video(
     })
 }
 
-/// Offer audio `packet` of `track` to the stream when it carries that
-/// track; what to send to the recording when it records it.
+/// Offer audio `packet` of `track` to the stream, under the stream's
+/// index of the track, when it carries that track; what to send to the
+/// recording when it records it.
 fn fan_audio(
     track: usize,
     packet: &EncodedPacket,
-    routes: AudioRoutes,
+    routes: &AudioRoutes,
     branches: &Mutex<Branches>,
     report: &mut FanOutReport,
 ) -> Option<Delivery> {
     report.audio_packets += 1;
     let mut branches = lock(branches);
-    if routes.streamed == Some(track) {
+    if let Some(index) = routes.stream_index(track) {
         if let Some(stream) = &mut branches.stream {
-            if stream.offer_audio(packet) {
+            if stream.offer_audio(index, packet) {
                 report.audio_streamed += 1;
             }
         }
@@ -789,7 +878,7 @@ impl ProgramPipeline {
                         plan.container_track(index, config.clone(), *delay)
                     })
                     .collect();
-                sound.streamed = program.streamed.map(|index| {
+                let info = |index: usize| {
                     let encoder = &plan.tracks[index].encoder;
                     AudioTrackInfo {
                         codec: encoder.codec,
@@ -798,11 +887,12 @@ impl ProgramPipeline {
                         bitrate_kbps: encoder.bitrate_kbps,
                         decoder_config: configs[index].0.clone().unwrap_or_default(),
                     }
-                });
-                routes = AudioRoutes {
-                    recorded: program.recorded,
-                    streamed: program.streamed,
                 };
+                let stream = program.stream_tracks();
+                sound.streamed = program.streamed.map(info);
+                sound.stream = stream.iter().copied().map(info).collect();
+                sound.selection = program.selection();
+                routes = AudioRoutes::new(plan.tracks.len(), program.recorded, &stream);
                 Some(opened)
             }
             None => None,
@@ -898,7 +988,7 @@ impl ProgramPipeline {
                     run_fanout(
                         &packets_rx,
                         audio_packets,
-                        routes,
+                        &routes,
                         &branches,
                         &keyframe,
                         &token,
@@ -960,18 +1050,18 @@ impl ProgramPipeline {
         &self.video
     }
 
-    /// The encoded audio: the recorded tracks and the streamed one.
+    /// The encoded audio: the recorded tracks and the streamed ones.
     #[must_use]
     pub fn sound(&self) -> &ProgramSound {
         &self.sound
     }
 
-    /// What a stream of this pipeline carries: the video and, when the
-    /// pipeline has one, the streamed audio track.
+    /// What a stream of this pipeline carries: the video and the
+    /// streamed audio tracks, the streaming mix first when there is one.
     #[must_use]
     pub fn stream_layout(&self) -> StreamLayout {
         let mut layout = self.video.stream_layout();
-        layout.audio.extend(self.sound.streamed.clone());
+        layout.audio.extend(self.sound.stream.iter().cloned());
         layout
     }
 
@@ -1935,6 +2025,25 @@ impl ProgramOutputs {
         max_kbps: Option<u32>,
         start: impl FnOnce(StreamLayout) -> Result<StreamSession, StreamingError>,
     ) -> Result<ProgramVideo, OutputError> {
+        self.start_stream_routed(max_kbps, |layout, _| start(layout))
+    }
+
+    /// [`Self::start_stream`], where `start` also receives what each
+    /// destination publishes of the layout's audio tracks
+    /// ([`ProgramSound::selection`]), for
+    /// [`StreamingService::start_routed`](crate::services::streaming::StreamingService::start_routed):
+    /// with it each destination streams its own mix (ADR-0136,
+    /// ADR-0152). Without [`ProgramAudio::routed`] the selection gives
+    /// every destination every track.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_stream`].
+    pub fn start_stream_routed(
+        &self,
+        max_kbps: Option<u32>,
+        start: impl FnOnce(StreamLayout, AudioSelection) -> Result<StreamSession, StreamingError>,
+    ) -> Result<ProgramVideo, OutputError> {
         let mut outputs = lock(&self.outputs);
         if outputs.stream.is_some() {
             return Err(OutputError::AlreadyStreaming);
@@ -1962,7 +2071,7 @@ impl ProgramOutputs {
         &self,
         outputs: &mut Outputs,
         max_kbps: Option<u32>,
-        start: impl FnOnce(StreamLayout) -> Result<StreamSession, StreamingError>,
+        start: impl FnOnce(StreamLayout, AudioSelection) -> Result<StreamSession, StreamingError>,
     ) -> Result<ProgramVideo, OutputError> {
         let wanted = ProgramRate::Stream { max_kbps };
         self.pipeline(outputs, wanted)?;
@@ -1976,7 +2085,7 @@ impl ProgramOutputs {
         video.bitrate_kbps = bitrate_kbps;
         let mut layout = pipeline.stream_layout();
         layout.video.bitrate_kbps = bitrate_kbps;
-        let session = start(layout)?;
+        let session = start(layout, pipeline.sound().selection.clone())?;
         let Some(timestamps) = pipeline.attach_stream(session.sink()) else {
             let _ = session.abort();
             return Err(OutputError::PipelineEnded);
@@ -2101,6 +2210,8 @@ mod stream_branch;
 pub use stream_branch::StreamHealth;
 use stream_branch::{StreamBranch, StreamWatch};
 
+#[cfg(test)]
+mod destination_mix_tests;
 #[cfg(test)]
 mod ended_tests;
 #[cfg(test)]

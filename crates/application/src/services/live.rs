@@ -19,7 +19,15 @@
 //!
 //! # Audio
 //!
-//! The stream is video only: the app runs no audio engine yet.
+//! The stream carries the audio tracks of the program pipeline, if it
+//! has any (ADR-0075): the streaming mix, and with
+//! [`ProgramAudio::routed`] a mix per destination and the VOD track
+//! (ADR-0136, ADR-0152). Each destination publishes the tracks the
+//! pipeline selects for it, its own mix first
+//! ([`StreamingService::start_routed`]); each mix is encoded once, and
+//! the destinations that publish one share its packets.
+//!
+//! [`ProgramAudio::routed`]: crate::services::program_output::ProgramAudio::routed
 //!
 //! [`LinkStatus::Failed`]: crate::ports::streaming::LinkStatus::Failed
 
@@ -150,8 +158,8 @@ impl LiveService {
         let streaming = &self.streaming;
         let video = self
             .outputs
-            .start_stream(max_kbps, move |layout| {
-                streaming.start_gated(resolved, layout, &platform_gate)
+            .start_stream_routed(max_kbps, move |layout, audio| {
+                streaming.start_routed(resolved, layout, &audio, &platform_gate)
             })
             .map_err(|error| start_failure(&error))?;
         info!(

@@ -77,6 +77,8 @@ impl Rig {
             tracks,
             recorded,
             streamed,
+            routed: None,
+            plan: None,
         });
         Self::over(transport, launcher, engine)
     }
@@ -963,6 +965,8 @@ fn a_pause_cuts_the_same_span_out_of_every_audio_track() {
         tracks: 2,
         recorded: 2,
         streamed: Some(0),
+        routed: None,
+        plan: None,
     });
     launcher.clock = Some(Arc::clone(&clock));
     let rig = Rig::over(LaneTransport::default(), launcher, engine);
