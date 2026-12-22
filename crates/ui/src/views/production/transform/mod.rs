@@ -30,8 +30,8 @@ use std::sync::Arc;
 
 use gpui::{
     actions, div, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement,
-    KeyBinding, Keystroke, ParentElement as _, SharedString, Styled as _, Subscription, Task,
-    Window,
+    KeyBinding, Keystroke, ParentElement as _, ScrollHandle, SharedString, Styled as _,
+    Subscription, Task, Window,
 };
 use openrecord_application::services::program_preview::PreviewConfig;
 use openrecord_application::services::scene::{GestureId, SceneService};
@@ -175,8 +175,16 @@ pub struct TransformEditor {
     keyboard: bool,
     /// The arrow key held on a field, and its gesture.
     held: Option<(Field, GestureId)>,
-    /// A stop to focus once it is drawn.
+    /// A stop to focus once it is drawn; the first stop drawn when it is
+    /// not.
     pending_focus: Option<Stop>,
+    /// The panel's scrolling, so that the control Tab reaches shows.
+    scroll: ScrollHandle,
+    /// Which of the panel's children holds each stop, from the last
+    /// frame.
+    places: HashMap<Stop, usize>,
+    /// The child being drawn, while the panel is drawn.
+    section: usize,
     /// The language the fields were filled in.
     language: Language,
     subscriptions: Vec<Subscription>,
@@ -234,6 +242,9 @@ impl TransformEditor {
             keyboard: false,
             held: None,
             pending_focus: None,
+            scroll: ScrollHandle::new(),
+            places: HashMap::new(),
+            section: 0,
             language: locale::language(cx),
             subscriptions: vec![selection, language],
             _watch: watch,
@@ -258,7 +269,7 @@ impl TransformEditor {
 
     /// Open the editor on the selection, the focus on its first field.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.make_fields(cx);
+        self.make_fields(window, cx);
         self.open = true;
         self.opened = self.service.opened();
         self.notice = None;
@@ -283,8 +294,10 @@ impl TransformEditor {
         }
     }
 
-    /// Make the fields, once.
-    fn make_fields(&mut self, cx: &mut Context<'_, Self>) {
+    /// Make the fields, once. A number typed in a field and left without
+    /// Enter is applied when the focus leaves it, or put back when it is
+    /// not one.
+    fn make_fields(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if !self.inputs.is_empty() {
             return;
         }
@@ -301,7 +314,11 @@ impl TransformEditor {
                         TextInputEvent::Changed => editor.clear_invalid(field, cx),
                     },
                 );
-            self.subscriptions.push(events);
+            let focus = input.focus_handle(cx);
+            let left = cx.on_focus_out(&focus, window, move |editor, _, _, cx| {
+                editor.leave(field, cx);
+            });
+            self.subscriptions.extend([events, left]);
             self.inputs.insert(field, input);
         }
     }
@@ -445,6 +462,26 @@ impl TransformEditor {
         // Filled again with the value as the scene takes it.
         self.written.insert(field, typed);
         self.set_field(field, value, None, cx);
+    }
+
+    /// The focus left `field`: apply what was typed there, or put back
+    /// its value when it is not a number.
+    fn leave(&mut self, field: Field, cx: &mut Context<'_, Self>) {
+        let Some(input) = self.inputs.get(&field).cloned() else {
+            return;
+        };
+        let typed = input.read(cx).text().to_owned();
+        let written = self.written.get(&field).cloned().unwrap_or_default();
+        if !self.open || typed == written {
+            return;
+        }
+        if parse(&typed, self.language()).is_some() {
+            self.commit(field, cx);
+        } else {
+            input.update(cx, |input, cx| input.set_text(&written, cx));
+            self.clear_invalid(field, cx);
+            self.sync(cx);
+        }
     }
 
     /// Escape: put back the text of the field that has the focus, or

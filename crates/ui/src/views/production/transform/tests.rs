@@ -127,6 +127,11 @@ fn document() -> SceneDocument {
 /// Production over in-memory services holding one scene with two
 /// colours, the undo history empty.
 fn open() -> Rig {
+    open_sized(900.0)
+}
+
+/// [`open`] in a window `height` high.
+fn open_sized(height: f32) -> Rig {
     let mut app = TestAppContext::single();
     let repository = Arc::new(InMemorySceneRepository::with(document()));
     let service = Arc::new(SceneService::new(repository).expect("the scenes load"));
@@ -136,7 +141,9 @@ fn open() -> Rig {
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });
-    let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| ProductionView::new(cx));
+    let window = app.open_window(size(px(1440.0), px(height)), |_, cx| {
+        ProductionView::new(cx)
+    });
     let view = window
         .root(&mut app)
         .expect("the window's root is the view");
@@ -220,6 +227,18 @@ impl Rig {
         self.cx.simulate_click(at, Modifiers::none());
         self.cx.run_until_parked();
         frames(&mut self.cx, 2);
+    }
+
+    /// Whether the editor's Close button has the focus.
+    fn close_focused(&mut self) -> bool {
+        let editor = self.editor();
+        self.cx.update(|window, cx| {
+            editor
+                .read(cx)
+                .stops
+                .get(&super::Stop::Close)
+                .is_some_and(|focus| focus.is_focused(window))
+        })
     }
 
     fn drawn(&mut self, selector: &'static str) -> bool {
@@ -479,4 +498,95 @@ fn the_item_menu_entry_opens_the_editor_in_the_inspector_place() {
     rig.cx.dispatch_action(EditTransform);
     frames(&mut rig.cx, 2);
     assert!(rig.is_open());
+}
+
+#[test]
+fn a_locked_item_or_no_selection_gives_the_focus_to_close_and_escape_closes() {
+    let mut rig = open();
+    rig.service
+        .set_item_locked(SCENE, FIRST, true)
+        .expect("the item locks");
+    rig.select(&[FIRST]);
+    rig.open_editor();
+    assert_eq!(rig.focused(), None, "a locked item's fields take no focus");
+    assert!(rig.close_focused());
+    tap(&mut rig, "escape");
+    assert!(!rig.is_open());
+
+    rig.select(&[]);
+    rig.open_editor();
+    assert!(rig.close_focused());
+    // Unlocking an item later does not pull the focus into a field.
+    rig.service
+        .set_item_locked(SCENE, FIRST, false)
+        .expect("the item unlocks");
+    rig.select(&[FIRST]);
+    assert_eq!(rig.focused(), None);
+    tap(&mut rig, EDIT_KEYS[0]);
+    assert!(!rig.is_open());
+}
+
+#[test]
+fn a_number_typed_and_left_is_applied_and_a_word_is_put_back() {
+    let mut rig = open();
+    // GPUI tells a focus leaving only in an active window.
+    rig.cx.update(|window, _| window.activate_window());
+    frames(&mut rig.cx, 1);
+    rig.select(&[FIRST]);
+    rig.open_editor();
+    retype(&mut rig, "320");
+    tap(&mut rig, "tab");
+    assert_eq!(rig.position(FIRST), (320.0, 100.0));
+    assert_eq!(rig.service.undo_depth(), 1);
+    retype(&mut rig, "high");
+    tap(&mut rig, "tab");
+    assert_eq!(rig.text(Field::Y), "100");
+    assert_eq!(rig.service.undo_depth(), 1);
+    // The fields follow the scene again.
+    let mut moved = rig.transform(FIRST);
+    moved.position.y = 42.0;
+    rig.service
+        .set_item_transform(SCENE, FIRST, moved, None)
+        .expect("the item moves");
+    frames(&mut rig.cx, 2);
+    assert_eq!(rig.text(Field::Y), "42");
+}
+
+#[test]
+fn in_a_short_window_the_panel_fits_and_tab_brings_a_control_into_view() {
+    let mut rig = open_sized(560.0);
+    rig.select(&[FIRST]);
+    rig.open_editor();
+    let panel = rig.cx.debug_bounds("transform").expect("the panel");
+    assert!(f32::from(panel.bottom()) <= 560.0, "{panel:?}");
+    // Shift+Tab from X: Close, then round to Reset at the bottom.
+    tap(&mut rig, "shift-tab");
+    assert!(rig.close_focused());
+    tap(&mut rig, "shift-tab");
+    frames(&mut rig.cx, 2);
+    let panel = rig.cx.debug_bounds("transform").expect("the panel");
+    let reset = rig.cx.debug_bounds("transform-reset").expect("Reset");
+    assert!(
+        reset.bottom() <= panel.bottom() && reset.top() >= panel.top(),
+        "{reset:?} shows in {panel:?}"
+    );
+}
+
+#[test]
+fn every_stop_of_the_editor_has_a_role_and_a_name() {
+    use crate::views::a11y_audit::{tree, walk_tab_stops};
+
+    for items in [&[FIRST][..], &[FIRST, SECOND][..]] {
+        let mut rig = open();
+        rig.cx.simulate_accessibility_activation();
+        frames(&mut rig.cx, 2);
+        rig.select(items);
+        rig.open_editor();
+        let walk = walk_tab_stops(&mut rig.cx, "Transform editor");
+        let minimum = if items.len() == 1 { 32 } else { 12 };
+        assert!(walk.stops.len() >= minimum, "{:?}", walk.stops);
+        let mut problems = walk.problems;
+        problems.extend(tree(&mut rig.cx).unnamed_controls());
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
 }

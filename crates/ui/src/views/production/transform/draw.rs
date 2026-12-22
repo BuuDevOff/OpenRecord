@@ -15,6 +15,7 @@ use openrecord_domain::scene::Alignment;
 use super::model::{alignment_name, fit_name, Field, Target, FITS};
 use super::{
     CloseTransform, RedoTransform, Shown, Stop, TransformEditor, UndoTransform, KEY_CONTEXT,
+    OVERLAY_TOP,
 };
 use crate::components::{focus_ring, ghost_button, menu_fill};
 use crate::locale::{text, Key, Language};
@@ -95,6 +96,7 @@ impl TransformEditor {
     ) -> Stateful<Div> {
         let focus = self.stop(stop, cx);
         order.push(stop);
+        self.places.insert(stop, self.section);
         self.focus_if_pending(stop, &focus, window, cx);
         let element = element.relative().track_focus(&focus);
         if self.keyboard && focus.is_focused(window) {
@@ -135,6 +137,9 @@ impl TransformEditor {
                 (None, true) => count - 1,
             };
             window.focus(&handles[next], cx);
+            if let Some(&place) = self.places.get(&order[next]) {
+                self.scroll.scroll_to_item(place);
+            }
         }
         self.order = order;
         cx.notify();
@@ -234,6 +239,7 @@ impl TransformEditor {
         };
         if target.editable(field) {
             order.push(Stop::Field(field));
+            self.places.insert(Stop::Field(field), self.section);
             let focus = self.stop(Stop::Field(field), cx);
             self.focus_if_pending(Stop::Field(field), &focus, window, cx);
         }
@@ -507,6 +513,13 @@ impl TransformEditor {
         }
     }
 
+    /// `panel` with `child` as its next child: the stops drawn from now
+    /// on are in the one after it.
+    fn add(&mut self, panel: Stateful<Div>, child: impl IntoElement) -> Stateful<Div> {
+        self.section += 1;
+        panel.child(child)
+    }
+
     /// The sections of what is shown.
     fn sections(
         &mut self,
@@ -519,41 +532,29 @@ impl TransformEditor {
     ) -> Stateful<Div> {
         let language = self.language();
         let target = &shown.target;
-        panel = panel
-            .child(self.field_row(
-                Key::TransformPosition,
-                &[Field::X, Field::Y],
-                target,
-                order,
-                palette,
-                window,
-                cx,
-            ))
-            .child(self.field_row(
-                Key::TransformSize,
-                &[Field::Width, Field::Height],
-                target,
-                order,
-                palette,
-                window,
-                cx,
-            ));
         let (several, movable) = match target {
             Target::One(one) => (false, !one.locked),
             Target::Several(items) => (true, items.iter().any(|placed| !placed.locked)),
         };
+        let mut rows: Vec<(Key, &[Field])> = vec![
+            (Key::TransformPosition, &[Field::X, Field::Y]),
+            (Key::TransformSize, &[Field::Width, Field::Height]),
+        ];
+        if !several {
+            rows.push((Key::TransformRotation, &[Field::Rotation]));
+        }
+        for (title, fields) in rows {
+            let row = self.field_row(title, fields, target, order, palette, window, cx);
+            panel = self.add(panel, row);
+        }
+        let mut notes = Vec::new();
         if let Target::One(one) = target {
-            panel = panel.child(self.field_row(
-                Key::TransformRotation,
-                &[Field::Rotation],
-                target,
-                order,
-                palette,
-                window,
-                cx,
-            ));
             if !one.group {
                 let pins_enabled = movable && one.placed.is_some();
+                panel = self.add(
+                    panel,
+                    caption(text(Key::TransformAlignment, language), palette.text_muted),
+                );
                 let pins = self.pins(
                     "transform-pin",
                     one.transform.alignment,
@@ -564,55 +565,47 @@ impl TransformEditor {
                     window,
                     cx,
                 );
-                panel = panel
-                    .child(caption(
-                        text(Key::TransformAlignment, language),
-                        palette.text_muted,
-                    ))
-                    .child(pins)
-                    .child(self.field_row(
-                        Key::TransformCrop,
-                        &[
-                            Field::CropLeft,
-                            Field::CropTop,
-                            Field::CropRight,
-                            Field::CropBottom,
-                        ],
-                        target,
-                        order,
-                        palette,
-                        window,
-                        cx,
-                    ))
-                    .child(self.bounds_rows(target, pins_enabled, order, palette, window, cx));
+                panel = self.add(panel, pins);
+                let crop = self.field_row(
+                    Key::TransformCrop,
+                    &[
+                        Field::CropLeft,
+                        Field::CropTop,
+                        Field::CropRight,
+                        Field::CropBottom,
+                    ],
+                    target,
+                    order,
+                    palette,
+                    window,
+                    cx,
+                );
+                panel = self.add(panel, crop);
+                let bounds = self.bounds_rows(target, pins_enabled, order, palette, window, cx);
+                panel = self.add(panel, bounds);
             }
             if one.placed.is_none() {
-                panel = panel.child(caption(
-                    text(Key::TransformNotShown, language),
-                    palette.text_muted,
-                ));
+                notes.push(Key::TransformNotShown);
             }
             if one.locked {
-                panel = panel.child(caption(
-                    text(Key::TransformLockedNote, language),
-                    palette.text_muted,
-                ));
+                notes.push(Key::TransformLockedNote);
             }
         } else if let Target::Several(items) = target {
             if items.iter().any(|placed| placed.locked) {
-                panel = panel.child(caption(
-                    text(Key::TransformSomeLocked, language),
-                    palette.text_muted,
-                ));
+                notes.push(Key::TransformSomeLocked);
             }
+        }
+        for note in notes {
+            panel = self.add(panel, caption(text(note, language), palette.text_muted));
         }
         let aligns = match target {
             Target::One(one) => movable && one.placed.is_some(),
             Target::Several(_) => movable,
         };
-        panel
-            .child(self.align_rows(several, aligns, order, palette, window, cx))
-            .child(self.reset(movable, order, palette, window, cx))
+        let align = self.align_rows(several, aligns, order, palette, window, cx);
+        panel = self.add(panel, align);
+        let reset = self.reset(movable, order, palette, window, cx);
+        self.add(panel, reset)
     }
 }
 
@@ -641,8 +634,12 @@ impl Render for TransformEditor {
         }
         let palette = cx.global::<Appearance>().settings.palette();
         let language: Language = self.language();
+        // As high as the window leaves room for below the panel's top.
+        let room = window.viewport_size().height - px(OVERLAY_TOP + spacing::L);
         let shown = self.shown.clone();
         let mut order = Vec::new();
+        self.places.clear();
+        self.section = 0;
         let title = shown.as_ref().map_or_else(
             || text(Key::TransformTitle, language).to_owned(),
             |shown| shown.title.clone(),
@@ -662,7 +659,11 @@ impl Render for TransformEditor {
             .flex()
             .flex_col()
             .w(px(WIDTH))
-            .max_h(px(MAX_HEIGHT))
+            .max_h(if room < px(MAX_HEIGHT) {
+                room
+            } else {
+                px(MAX_HEIGHT)
+            })
             .gap(px(spacing::S))
             .p(px(spacing::S))
             .rounded(px(radius::MD))
@@ -670,6 +671,7 @@ impl Render for TransformEditor {
             .border_1()
             .border_color(palette.border)
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|editor, _: &MouseDownEvent, _, _| editor.keyboard = false),
@@ -687,6 +689,7 @@ impl Render for TransformEditor {
             .on_key_down(cx.listener(Self::on_key))
             .on_key_up(cx.listener(Self::on_key_up))
             .child(header);
+        self.section = 1;
         panel = match &shown {
             Some(shown) => self.sections(shown, panel, &mut order, &palette, window, cx),
             None => panel.child(caption(
@@ -694,6 +697,15 @@ impl Render for TransformEditor {
                 palette.text_muted,
             )),
         };
+        // The stop asked for is not drawn (a locked item's fields, or no
+        // selection): the first stop takes the focus, so the keys reach
+        // the panel.
+        if self.pending_focus.take().is_some() {
+            if let Some(first) = order.first().copied() {
+                let focus = self.stop(first, cx);
+                window.defer(cx, move |window, cx| window.focus(&focus, cx));
+            }
+        }
         if let Some(notice) = self.notice.clone() {
             panel = panel.child(
                 caption(notice, palette.error_text)
