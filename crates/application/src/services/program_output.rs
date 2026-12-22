@@ -29,7 +29,7 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -56,9 +56,7 @@ use crate::ports::muxing::{
     check_codecs, AudioTrackConfig, Codec, Container, MuxSink, MuxSummary, MuxingPort, TrackConfig,
     VideoTrackConfig,
 };
-use crate::ports::streaming::{
-    AudioTrackInfo, NalFraming, StreamLayout, StreamPacket, VideoTrackInfo,
-};
+use crate::ports::streaming::{AudioTrackInfo, NalFraming, StreamLayout, VideoTrackInfo};
 use crate::services::canvas_loop::{
     CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMeter, PacingMode,
     PacingStats,
@@ -418,12 +416,22 @@ fn rebased(packet: &EncodedPacket, origin: Timestamp) -> EncodedPacket {
 #[derive(Default)]
 struct Branches {
     recording: Option<RecordBranch>,
-    stream: Option<StreamSink>,
+    /// The stream, behind its own timestamp guard (ADR-0100).
+    stream: Option<StreamBranch>,
     /// The replay buffer (TASK.md 8.3, ADR-0121): fed the video and the
     /// recorded audio tracks while it is attached, nothing otherwise.
     replay: Option<Arc<ReplayBuffer>>,
     /// The fan-out ended: nothing can join any more.
     closed: bool,
+}
+
+impl Branches {
+    /// Take the stream off the fan-out and publish its guard's report.
+    fn end_stream(&mut self) {
+        if let Some(stream) = self.stream.take() {
+            stream.end();
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -572,7 +580,7 @@ fn run_fanout(
     let mut branches = lock(branches);
     // Closing the recording's queues lets its muxer finish.
     branches.recording = None;
-    branches.stream = None;
+    branches.end_stream();
     branches.replay = None;
     branches.closed = true;
     report
@@ -587,11 +595,12 @@ fn fan_video(
 ) -> Option<Delivery> {
     report.packets += 1;
     let mut branches = lock(branches);
-    if let Some(sink) = &branches.stream {
+    if let Some(stream) = &mut branches.stream {
         // Never waits: each destination queues or drops it alone.
-        sink.push(StreamPacket::video(packet.clone()));
-        report.streamed += 1;
-        if sink.wants_keyframe() {
+        if stream.offer_video(packet) {
+            report.streamed += 1;
+        }
+        if stream.wants_keyframe() {
             keyframe.store(true, Ordering::Release);
         }
     }
@@ -621,11 +630,12 @@ fn fan_audio(
     report: &mut FanOutReport,
 ) -> Option<Delivery> {
     report.audio_packets += 1;
-    let branches = lock(branches);
+    let mut branches = lock(branches);
     if routes.streamed == Some(track) {
-        if let Some(sink) = &branches.stream {
-            sink.push(StreamPacket::audio(0, packet.clone()));
-            report.audio_streamed += 1;
+        if let Some(stream) = &mut branches.stream {
+            if stream.offer_audio(packet) {
+                report.audio_streamed += 1;
+            }
         }
     }
     if track >= routes.recorded {
@@ -1052,21 +1062,23 @@ impl ProgramPipeline {
         lock(&self.branches).recording = None;
     }
 
-    /// Offer every later packet to `sink`, starting with a keyframe asked
-    /// for at once. `false` when the fan-out has ended.
-    fn attach_stream(&self, sink: StreamSink) -> bool {
+    /// Offer every later packet to `sink` through a timestamp guard of
+    /// its own, starting with a keyframe asked for at once; a view of the
+    /// guard's report. `None` when the fan-out has ended.
+    fn attach_stream(&self, sink: StreamSink) -> Option<TimestampReportHandle> {
         let mut branches = lock(&self.branches);
         if branches.closed {
-            return false;
+            return None;
         }
-        branches.stream = Some(sink);
+        let (branch, timestamps) = StreamBranch::new(sink);
+        branches.stream = Some(branch);
         self.keyframe.store(true, Ordering::Release);
-        true
+        Some(timestamps)
     }
 
     /// Stop offering packets to the stream.
     fn detach_stream(&self) {
-        lock(&self.branches).stream = None;
+        lock(&self.branches).end_stream();
     }
 
     /// Switch the encoder to `mode` before its next frame, which is a
@@ -1161,7 +1173,7 @@ impl ProgramPipeline {
             // The branches stay attached after a panic: close them here.
             let mut branches = lock(&self.branches);
             branches.recording = None;
-            branches.stream = None;
+            branches.end_stream();
             branches.replay = None;
             branches.closed = true;
             FanOutReport {
@@ -1480,6 +1492,8 @@ struct Outputs {
     rate: Option<(ProgramRate, Option<u32>)>,
     recording: Option<AttachedRecording>,
     stream: Option<StreamSession>,
+    /// What the running stream's health is read from.
+    stream_watch: Option<StreamWatch>,
     /// Identifier of the last recording, for its lifecycle.
     recordings: u64,
     /// The replay buffer fed by every pipeline while it is set. It rides
@@ -1496,6 +1510,9 @@ pub struct ProgramOutputs {
     launcher: Arc<dyn ProgramLauncher>,
     muxing: Arc<dyn MuxingPort>,
     outputs: Mutex<Outputs>,
+    /// The stream's health as last read, for reads made while a start
+    /// or a stop holds the outputs.
+    last_health: Mutex<Option<StreamHealth>>,
 }
 
 impl fmt::Debug for ProgramOutputs {
@@ -1513,6 +1530,7 @@ impl ProgramOutputs {
             launcher,
             muxing,
             outputs: Mutex::new(Outputs::default()),
+            last_health: Mutex::new(None),
         }
     }
 
@@ -1613,6 +1631,31 @@ impl ProgramOutputs {
     #[must_use]
     pub fn is_streaming(&self) -> bool {
         lock(&self.outputs).stream.is_some()
+    }
+
+    /// How the program side of the running stream fares: the frames the
+    /// program lost and what the stream's timestamp guard left out since
+    /// it started; `None` when no stream runs. Never waits: while a start,
+    /// a stop or a rate switch holds the outputs, it returns what it read
+    /// last.
+    #[must_use]
+    pub fn stream_health(&self) -> Option<StreamHealth> {
+        let mut outputs = match self.outputs.try_lock() {
+            Ok(outputs) => outputs,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return *lock(&self.last_health),
+        };
+        let lost = outputs
+            .pipeline
+            .as_ref()
+            .filter(|pipeline| pipeline.is_running())
+            .map(ProgramPipeline::frames_lost_so_far);
+        let health = outputs
+            .stream_watch
+            .as_mut()
+            .map(|watch| watch.health(lost));
+        *lock(&self.last_health) = health;
+        health
     }
 
     /// Feed `replay` from the running pipeline and every later one, or
@@ -1934,10 +1977,16 @@ impl ProgramOutputs {
         let mut layout = pipeline.stream_layout();
         layout.video.bitrate_kbps = bitrate_kbps;
         let session = start(layout)?;
-        if !pipeline.attach_stream(session.sink()) {
+        let Some(timestamps) = pipeline.attach_stream(session.sink()) else {
             let _ = session.abort();
             return Err(OutputError::PipelineEnded);
-        }
+        };
+        let lost_at_start = pipeline.frames_lost_so_far();
+        outputs.stream_watch = Some(StreamWatch {
+            timestamps,
+            lost_at_start,
+            lost: 0,
+        });
         info!(
             destinations = session.destinations().len(),
             "stream attached to the program pipeline"
@@ -2015,6 +2064,13 @@ impl ProgramOutputs {
     pub fn stop_stream(&self) -> Result<StreamReport, OutputError> {
         let mut outputs = lock(&self.outputs);
         let session = outputs.stream.take().ok_or(OutputError::NotStreaming)?;
+        let watch = outputs.stream_watch.take();
+        let lost = outputs
+            .pipeline
+            .as_ref()
+            .filter(|pipeline| pipeline.is_running())
+            .map(ProgramPipeline::frames_lost_so_far);
+        *lock(&self.last_health) = None;
         if let Some(report) = Self::stop_idle_pipeline(&mut outputs) {
             info!(healthy = report.healthy(), "the program pipeline stopped");
         } else {
@@ -2027,13 +2083,23 @@ impl ProgramOutputs {
         }
         drop(outputs);
         let report = session.stop();
-        info!("stream stopped");
+        // Read after the branch left the fan-out: its guard's final report.
+        let health = watch.map(|mut watch| watch.health(lost));
+        info!(
+            frames_lost = health.map(|health| health.frames_lost),
+            timestamps_rejected = health.map(|health| health.timestamps.rejected()),
+            "stream stopped"
+        );
         Ok(report)
     }
 }
 
 mod ended;
 pub use ended::RecordingEnd;
+
+mod stream_branch;
+pub use stream_branch::StreamHealth;
+use stream_branch::{StreamBranch, StreamWatch};
 
 #[cfg(test)]
 mod ended_tests;
@@ -2045,6 +2111,8 @@ mod pacing_tests;
 mod replay_tests;
 #[cfg(test)]
 mod shared_audio_tests;
+#[cfg(test)]
+mod stream_timestamps_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
