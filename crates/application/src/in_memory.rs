@@ -653,9 +653,7 @@ impl crate::ports::workspace::WorkspaceStore for InMemoryWorkspaceStore {
         Ok(())
     }
 
-    fn panel_windows(
-        &self,
-    ) -> Result<crate::ports::panel_windows::PanelWindows, ApplicationError> {
+    fn panel_windows(&self) -> Result<crate::ports::panel_windows::PanelWindows, ApplicationError> {
         Ok(self.panels.lock().map_err(|_| poisoned())?.clone())
     }
 

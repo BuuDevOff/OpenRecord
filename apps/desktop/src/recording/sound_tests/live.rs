@@ -132,7 +132,7 @@ fn a_replay_of_real_encoders_is_saved_while_the_recording_goes_on() {
     ));
     outputs.set_replay(Some(Arc::clone(&replay)));
     let folder = scratch.0.join("replays");
-    let saver = ReplaySaver::new(
+    let replays = ReplaySaver::new(
         Arc::clone(&outputs),
         folder_service(
             Arc::new(InMemoryPreferencesStore::default()),
@@ -159,7 +159,7 @@ fn a_replay_of_real_encoders_is_saved_while_the_recording_goes_on() {
         assert!(Instant::now() < deadline, "nothing to replay");
         std::thread::sleep(Duration::from_millis(50));
     }
-    let saved = saver.save().expect("a replay is saved");
+    let saved = replays.save().expect("a replay is saved");
     assert!(outputs.is_recording(), "the recording goes on");
     assert!(saved.duration >= Duration::from_secs(1), "{saved:?}");
     outputs.stop_recording().expect("it stops");
