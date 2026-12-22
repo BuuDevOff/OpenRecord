@@ -12,7 +12,8 @@ use crate::audio_routing::limits::{
     is_valid_gain, is_valid_name, MAX_CONNECTIONS, MAX_GROUPS, MAX_NAME_CHARS,
 };
 use crate::audio_routing::model::{
-    Bus, Connection, NodeGroup, NodeRef, Point, Rgb, RoutingDocument, TapPoint, Track,
+    Bus, Connection, Input, NodeGroup, NodeRef, Point, Processor, Rgb, RoutingDocument, Strip,
+    TapPoint, Track,
 };
 use crate::audio_routing::validate::{validate, RoutingIssue};
 
@@ -60,6 +61,9 @@ pub enum EditError {
     /// The node has no colour of its own (inputs and processors).
     #[error("{0} has no colour of its own")]
     NoColor(NodeRef),
+    /// The node has no fader to mute (processors).
+    #[error("{0} has no fader to mute")]
+    NoStrip(NodeRef),
     /// Nothing to act on.
     #[error("nothing is selected")]
     Empty,
@@ -298,6 +302,65 @@ pub fn node_color_command(
     }
 }
 
+/// Rename a node. The name is trimmed; the node keeps everything else.
+pub fn rename_node_command(
+    document: &RoutingDocument,
+    node: NodeRef,
+    name: &str,
+) -> Result<RoutingCommand, EditError> {
+    if !is_valid_name(name) {
+        return Err(EditError::InvalidName);
+    }
+    let name = name.trim().to_owned();
+    let missing = EditError::UnknownNode(node);
+    Ok(match node {
+        NodeRef::Input(id) => {
+            let input = document.input(id).ok_or(missing)?;
+            RoutingCommand::UpdateInput(Box::new(Input {
+                name,
+                ..input.clone()
+            }))
+        }
+        NodeRef::Bus(id) => {
+            let bus = document.bus(id).ok_or(missing)?;
+            RoutingCommand::UpdateBus(Box::new(Bus {
+                name,
+                ..bus.clone()
+            }))
+        }
+        NodeRef::Track(id) => {
+            let track = document.track(id).ok_or(missing)?;
+            RoutingCommand::UpdateTrack(Box::new(Track {
+                name,
+                ..track.clone()
+            }))
+        }
+        NodeRef::Processor(id) => {
+            let processor = document.processor(id).ok_or(missing)?;
+            RoutingCommand::UpdateProcessor(Box::new(Processor {
+                name,
+                ..processor.clone()
+            }))
+        }
+    })
+}
+
+/// Mute or unmute a node's strip, its fader, solo and pan kept.
+pub fn node_mute_command(
+    document: &RoutingDocument,
+    node: NodeRef,
+    muted: bool,
+) -> Result<RoutingCommand, EditError> {
+    match document.strip(node) {
+        Some(strip) => Ok(RoutingCommand::SetStrip {
+            node,
+            strip: Strip { muted, ..strip },
+        }),
+        None if document.contains(node) => Err(EditError::NoStrip(node)),
+        None => Err(EditError::UnknownNode(node)),
+    }
+}
+
 /// Put `nodes` in a new expanded group named `name`. They leave any
 /// group they were in; a group left empty is removed. Allocates the
 /// group's identifier from `document`.
@@ -405,7 +468,7 @@ pub fn group_color_command(
 mod tests {
     use super::*;
     use crate::audio_routing::defaults::default_document;
-    use crate::audio_routing::model::BusKind;
+    use crate::audio_routing::model::{BusKind, ProcessorKind};
     use crate::audio_routing::node_editor::geometry::point;
     use crate::audio_routing::validate::validate;
     use crate::audio_routing::ChannelLayout;
@@ -624,6 +687,73 @@ mod tests {
         assert_eq!(
             ungroup_command(&document, group),
             Err(EditError::UnknownGroup(group))
+        );
+        validate(&document).expect("still valid");
+    }
+
+    #[test]
+    fn nodes_are_renamed_and_muted_in_one_step_each() {
+        let mut document = default_document();
+        let add = document.add_processor_command(
+            "Gain",
+            ChannelLayout::Stereo,
+            ProcessorKind::Gain { gain: 1.0 },
+        );
+        add.apply(&mut document).expect("a processor");
+        let input = NodeRef::Input(document.inputs[0].id);
+        let master = NodeRef::Bus(document.master().unwrap().id);
+        let track = NodeRef::Track(document.tracks[0].id);
+        let processor = NodeRef::Processor(document.processors[0].id);
+        for (node, name) in [
+            (input, "Desk"),
+            (master, "Main"),
+            (track, "Voice"),
+            (processor, "Trim"),
+        ] {
+            let command = rename_node_command(&document, node, &format!("  {name} ")).unwrap();
+            round_trip(&mut document, &command);
+            let renamed = match node {
+                NodeRef::Input(id) => document.input(id).map(|n| n.name.clone()),
+                NodeRef::Bus(id) => document.bus(id).map(|n| n.name.clone()),
+                NodeRef::Track(id) => document.track(id).map(|n| n.name.clone()),
+                NodeRef::Processor(id) => document.processor(id).map(|n| n.name.clone()),
+            };
+            assert_eq!(renamed.as_deref(), Some(name));
+        }
+        assert_eq!(
+            rename_node_command(&document, input, " "),
+            Err(EditError::InvalidName)
+        );
+        let ghost = NodeRef::Track(crate::ids::AudioTrackId::from_raw(9999));
+        assert_eq!(
+            rename_node_command(&document, ghost, "Ghost"),
+            Err(EditError::UnknownNode(ghost))
+        );
+        let strip = Strip {
+            gain: 0.5,
+            muted: false,
+            solo: true,
+            pan: -0.25,
+        };
+        RoutingCommand::SetStrip { node: track, strip }
+            .apply(&mut document)
+            .unwrap();
+        let mute = node_mute_command(&document, track, true).unwrap();
+        round_trip(&mut document, &mute);
+        assert_eq!(
+            document.strip(track),
+            Some(Strip {
+                muted: true,
+                ..strip
+            })
+        );
+        assert_eq!(
+            node_mute_command(&document, processor, true),
+            Err(EditError::NoStrip(processor))
+        );
+        assert_eq!(
+            node_mute_command(&document, ghost, true),
+            Err(EditError::UnknownNode(ghost))
         );
         validate(&document).expect("still valid");
     }
