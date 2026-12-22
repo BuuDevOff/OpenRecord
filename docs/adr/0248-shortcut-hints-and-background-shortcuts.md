@@ -134,3 +134,11 @@ may be opened; a test never registers a real hotkey.
   with the Command or Super key, that the system keeps that key.
 - The page's new strings are English literals, as the rest of the
   Hotkeys page is.
+- The composition root installs `SystemGlobalHotkeys` from
+  `with_system_ports` (`apps/desktop/src/notices.rs`, `99ab0487`). It
+  registers nothing until a switch is on: with none saved, a start asks
+  the adapter for nothing
+  (`background_tests::with_no_switch_on_the_start_asks_the_system_for_nothing`).
+  The Instant Delay menu's Return to live and Emergency protection name
+  their keys bound now (`107bebb3`), and Settings search finds the first
+  "In background" switch (`a51ba239`).

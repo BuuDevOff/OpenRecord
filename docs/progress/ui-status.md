@@ -59,10 +59,10 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
 | 3.2 capability detection and fallback | 4 | the fallback plan is not applied by the pipelines |
 | 3.3 file dialogs | 2 | dialogs looked at; the Linux portal and macOS panels |
 | 3.3 clipboard | 2 | a real clipboard |
-| 3.3 notifications | 4 | no system notification adapter |
+| 3.3 notifications | 4 | the installer's shortcut carries no app id, so Windows refuses the toasts |
 | 3.3 shortcuts | 2 | a real keyboard (Shift with digits, AltGr) |
 | 3.3 shortcut hints after a change | 2 | a screen reader check |
-| 3.3 global shortcuts | 4 | the app installs no adapter |
+| 3.3 global shortcuts | 2 | a real registration with the system and a real keyboard |
 | 3.3 DPI scaling | 2 | real displays at 125 to 200 % |
 | 3.3 multi-monitor | 4 | projector windows have no caller; the display picker is being built this round |
 | 3.3 accessibility | 2 | a screen reader check |
@@ -209,7 +209,10 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
   (ADR-0248, round 5). Evidence:
   `production::hotkeys::shown_tests::every_control_names_the_keys_bound_now_not_the_defaults`,
   `production::hotkeys::shown_tests::the_record_description_and_the_hover_hints_name_the_keys_bound_now`.
-  Left: a screen reader; the Instant Delay controls name no keys.
+  The Instant Delay menu's Return to live and Emergency protection
+  name their keys bound now as well (`107bebb3`, evidence:
+  `production::delay_control::tests::return_to_live_and_emergency_name_the_keys_bound_now`).
+  Left: a screen reader.
 - **3.3 DPI scaling.** The system's scale applies through GPUI, and an
   interface scale of the app's own (80 to 150 %) sits on top (ADR-0161,
   `1619f8e`). Evidence: `shell::ui_scale_tests::every_tab_and_settings_page_fits_at_each_interface_scale`,
@@ -433,13 +436,15 @@ and `production::indicators::tests` (present).
   `settings/hotkeys/editor_tests.rs` with the in-memory stand-in, the
   pure tests of `crates/platform/src/hotkeys.rs` and
   `preferences::tests::a_version_20_file_reads_with_no_background_shortcut_and_keeps_them_once_on`.
-  Left:
-  `apps/desktop/src/main.rs` installs no adapter
-  (`services.global_hotkeys = Arc::new(openrecord_platform::SystemGlobalHotkeys::new());`
-  in `with_system_ports`), so the app says global shortcuts are not
-  available; the live registration test is
-  ignored and was not run; macOS and Linux register nothing; the
-  Instant Delay shortcuts have no switch.
+  The app installs the adapter (`99ab0487`, `apps/desktop/src/notices.rs`
+  from `with_system_ports`); it registers nothing until a shortcut is
+  switched on, so a start with no switch saved asks the system for
+  nothing (`production::hotkeys::background_tests::with_no_switch_on_the_start_asks_the_system_for_nothing`,
+  `notices::tests::the_start_opens_no_notifier_and_registers_no_hotkey`).
+  Settings search finds the "In background" switch (`a51ba239`).
+  Left: the live registration test is ignored and was not run, and no
+  real keyboard was used; macOS and Linux register nothing; the Instant
+  Delay shortcuts have no switch.
 
 ### 4.2 Not written, or not compiled
 
@@ -447,9 +452,26 @@ and `production::indicators::tests` (present).
   `capabilities::plan` chooses a capture, render, encoder and surface
   path, but no pipeline reads the plan; a missing GPU or encoder is met
   by each pipeline's own error, not by the planned fallback.
-- **3.3 notifications.** `ports/notifications.rs` (ADR-0065, `c23ab6a`)
-  has only the in-memory `InMemoryNotifier`; no Windows toast, macOS
-  user notification or freedesktop adapter, and nothing posts a notice.
+- **3.3 notifications.** The window's notification centre takes what
+  other threads post through the inbox the composition root hands it:
+  the low-space stop (`23df7d98`) and the end of an automatic remux that
+  wrote its copy (`99ab0487`). `openrecord_platform::SystemToasts`
+  (ADR-0247) is the system notifier on Windows, opened only the first
+  time the window tells the system of an event while it is behind, on a
+  thread of its own (`notices::LazyNotifier`), so the start asks Windows
+  nothing. Evidence:
+  `notices::tests::the_first_notice_opens_the_notifier_once_on_a_thread_and_what_waited_follows`,
+  `notices::tests::a_notifier_the_system_refuses_leaves_the_notifications_in_the_window`,
+  `notices::tests::a_remux_that_wrote_its_copy_posts_its_event_to_the_window`,
+  `recording::auto_remux::tests::the_hook_hears_of_each_copy_written_and_of_nothing_else`.
+  Settings search finds the switch (`a51ba239`). Left: the installer's
+  Start menu shortcut carries no `AppUserModelID` and the process does
+  not adopt it (`tools/release/windows/openrecord.iss` and
+  `openrecord_platform::toast::adopt_app_user_model_id()`, both for the
+  owner, ADR-0247 section 3), so Windows refuses the toasts and
+  notifications stay in the window; on Windows the General page offers
+  the switch even then, since the notifier is only asked once needed; no
+  toast was shown; macOS and Linux have no adapter.
 - **3.3 multi-monitor.** Projector windows on another display are built
   and tested (`projector::tests::a_projector_opens_a_fullscreen_window_and_draws_its_feed_at_the_picture_size`,
   re-run; ADR-0166, `8240e67`), but nothing in Production opens one and

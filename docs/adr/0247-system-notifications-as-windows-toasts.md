@@ -208,6 +208,21 @@ section says that this copy shows notifications in the window only.
   thread, the switch; the General page's switch saves the preference
   (`info_pages_tests.rs`). All with `InMemoryNotifier`.
 
+### Wiring in the app
+
+The composition root now hands the views the inbox (with the low-space
+stop's hook, `23df7d98`) and posts `RemuxFinished` when an automatic
+remux wrote its copy (`RemuxJobs::when_remuxed`, `99ab0487`). It does
+not call `SystemToasts::open` at the start, which may wait up to 5 s:
+`apps/desktop/src/notices.rs` sets `UiServices::system_notifier`, on
+Windows only, to a `LazyNotifier` that opens the toasts on a thread of
+its own the first time the window posts a notice, keeps what is posted
+meanwhile (at most 16) and answers `Unavailable` once Windows refused.
+So on Windows the General page offers the switch even where Windows
+will refuse the toasts; the "this copy shows notifications in the
+window only" line shows elsewhere. The installer line and
+`adopt_app_user_model_id()` of section 3 are still not made.
+
 ### Not verified
 
 - No toast was shown: the live test (`toast::tests::live_toast`) is
