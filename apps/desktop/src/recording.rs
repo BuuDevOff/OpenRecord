@@ -16,13 +16,16 @@
 //!
 //! The program feeds a replay buffer (ADR-0121) while a recording or a
 //! stream runs; [`Program::replay_saver`] gives it the saved settings and
-//! saves what it holds into the recordings folder.
+//! saves what it holds into the recordings folder. [`with_auto_remux`]
+//! copies each finished recording into classic MP4 when the preferences
+//! ask for it (ADR-0122).
 //!
 //! [`recordings_folder`] builds the one recordings folder the recorder,
 //! the Recording page of Settings and the startup recovery scanner share
 //! (the rule is the application's `RecordingsFolderService`). Nothing here
 //! logs a path: the folder holds the account name.
 
+mod auto_remux;
 #[cfg(windows)]
 mod launch;
 #[cfg(all(test, windows))]
@@ -48,7 +51,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::live::{GoLive, LiveError};
-use openrecord_application::ports::preferences::{DiskSpaceLimits, PreferencesStore};
+use openrecord_application::ports::preferences::{
+    is_valid_auto_remux, DiskSpaceLimits, PreferencesStore,
+};
 #[cfg(not(windows))]
 use openrecord_application::ports::recorder::{LaunchError, LaunchedRecording};
 use openrecord_application::ports::recorder::{
@@ -63,8 +68,9 @@ use openrecord_application::services::program_output::{
 };
 use openrecord_application::services::recorder_space::SpaceWatchedRecorder;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
+use openrecord_application::services::remux::{AutoRemux, RemuxService};
 use openrecord_media_core::MediaClock;
-use openrecord_muxing::Muxer;
+use openrecord_muxing::{FileRemuxer, Muxer};
 use openrecord_storage::{FsEmergencyReserve, FsFolderCheck, FsVolumeSpace};
 use replay::ReplaySaver;
 
@@ -248,6 +254,36 @@ impl Program {
         saver.apply_settings(preferences);
         saver
     }
+}
+
+/// `inner`, whose recordings are copied into classic MP4 after a clean
+/// stop when `preferences` ask for it (ADR-0122), on a thread of their
+/// own after a free-space check. The policy is read at each stop; one
+/// that cannot be read, or is not valid, leaves recordings as they are.
+// Used once the composition root wraps the launcher with it.
+#[cfg_attr(not(test), allow(dead_code))]
+#[must_use]
+pub fn with_auto_remux(
+    inner: Arc<dyn RecordingLauncher>,
+    preferences: Arc<dyn PreferencesStore>,
+) -> Arc<dyn RecordingLauncher> {
+    let policy = move || match preferences.auto_remux() {
+        Ok(policy) if is_valid_auto_remux(policy) => policy,
+        Ok(_) => {
+            tracing::warn!("the automatic remux setting is not valid; it is off");
+            AutoRemux::Off
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the automatic remux setting could not be read; it is off");
+            AutoRemux::Off
+        }
+    };
+    let service = RemuxService::new(Arc::new(FileRemuxer), Arc::new(FsVolumeSpace));
+    Arc::new(auto_remux::AutoRemuxLauncher::new(
+        inner,
+        Arc::new(service),
+        Arc::new(policy),
+    ))
 }
 
 /// The launcher of this system, which says recording is not available.
@@ -662,5 +698,59 @@ mod tests {
         // Nothing ran on the program yet: nothing to save, nothing made.
         assert_eq!(saver.save(), Err(ReplaySaveError::Empty));
         assert!(!scratch.0.exists());
+    }
+
+    /// A launcher that says what it was asked.
+    struct Asked(Mutex<Vec<openrecord_application::ports::recorder::RecordingContainer>>);
+
+    impl RecordingLauncher for Asked {
+        fn setup(&self) -> Result<String, String> {
+            Ok("asked".into())
+        }
+
+        fn launch(
+            &self,
+            _path: &std::path::Path,
+        ) -> Result<
+            Box<dyn openrecord_application::ports::recorder::LaunchedRecording>,
+            openrecord_application::ports::recorder::LaunchError,
+        > {
+            Err(openrecord_application::ports::recorder::LaunchError::Failed("launch".into()))
+        }
+
+        fn launch_in(
+            &self,
+            _path: &std::path::Path,
+            container: openrecord_application::ports::recorder::RecordingContainer,
+        ) -> Result<
+            Box<dyn openrecord_application::ports::recorder::LaunchedRecording>,
+            openrecord_application::ports::recorder::LaunchError,
+        > {
+            self.0.lock().unwrap().push(container);
+            Err(openrecord_application::ports::recorder::LaunchError::Failed("launch_in".into()))
+        }
+    }
+
+    #[test]
+    fn the_automatic_remux_wraps_the_launcher_and_forwards_the_container() {
+        use openrecord_application::ports::recorder::{LaunchError, RecordingContainer};
+        let inner = Arc::new(Asked(Mutex::new(Vec::new())));
+        let preferences = preferences();
+        preferences
+            .save_auto_remux(AutoRemux::To(
+                openrecord_application::ports::muxing::Container::Mp4,
+            ))
+            .unwrap();
+        let launcher = with_auto_remux(Arc::clone(&inner) as _, preferences);
+        assert_eq!(launcher.setup(), Ok("asked".to_owned()));
+        let refused = launcher
+            .launch_in(
+                std::path::Path::new("clip.mkv"),
+                RecordingContainer::Matroska,
+            )
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(refused, LaunchError::Failed("launch_in".into()));
+        assert_eq!(*inner.0.lock().unwrap(), vec![RecordingContainer::Matroska]);
     }
 }
