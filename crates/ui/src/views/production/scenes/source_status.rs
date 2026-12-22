@@ -39,17 +39,17 @@ const NO_RECONNECT: &str = "Reconnecting is not available in this build";
 
 /// The statuses of the sources, read from the preview and the scenes of
 /// [`UiServices`] (ADR-0197), a window that hides itself from capture
-/// told by its content protection probe. Reconnect is not wired in the
-/// app yet (the preview does not reopen a source on request), so it is
-/// greyed out with the reason; the tests give it, and their own probe,
-/// through [`TestWiring`].
+/// told by its content protection probe, and Reconnect sent where the
+/// services say; without that, Reconnect is greyed out with the reason.
+/// The tests may give both through [`TestWiring`] instead.
 pub(in crate::views::production) fn statuses_port(cx: &App) -> Arc<dyn SourceStatusPort> {
     let services = cx.global::<UiServices>();
     let port = PreviewSourceStatus::new(
         Arc::clone(&services.scenes.service),
         Arc::clone(&services.preview),
     )
-    .with_protection(Arc::clone(&services.content_protection));
+    .with_protection(Arc::clone(&services.content_protection))
+    .with_reconnects(services.source_reconnects.clone());
     #[cfg(test)]
     let port = match cx.try_global::<TestWiring>() {
         Some(wiring) => port

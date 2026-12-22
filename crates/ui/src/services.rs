@@ -61,6 +61,7 @@ use openrecord_application::services::destinations::DestinationService;
 use openrecord_application::services::encoder_settings::output::OutputEncoder;
 use openrecord_application::services::plugin_catalog::PluginCatalog;
 use openrecord_application::services::scene::{SceneCollections, SceneService};
+use openrecord_application::services::source_status::SourceReconnects;
 use openrecord_application::services::studio::stingers::StudioStingers;
 use openrecord_application::services::studio::StudioService;
 use openrecord_application::services::updates::UpdateCheck;
@@ -370,6 +371,10 @@ pub struct UiServices {
     /// itself from capture is said so in the source tree and the
     /// inspector (ADR-0132, ADR-0197).
     pub content_protection: Arc<dyn ContentProtectionProbe>,
+    /// Where Reconnect on a lost source is sent: the previews and the
+    /// program canvases open it again (ADR-0197). `None`: Reconnect is
+    /// greyed out with the reason.
+    pub source_reconnects: Option<Arc<SourceReconnects>>,
     /// The cameras and capture cards a video device source can use, and
     /// their modes (ADR-0164). Its calls block, so the source menu makes
     /// them on the background executor.
@@ -521,6 +526,7 @@ impl UiServices {
                 "The displays cannot be pictured in this build.",
             )),
             content_protection: Arc::new(NoContentProtectionProbe),
+            source_reconnects: None,
             video_devices: Arc::new(NoVideoDevices),
             recorder: Arc::new(UnavailableRecorder::new(
                 "Recording is not available in this build.",

@@ -140,6 +140,12 @@ impl Opened {
 /// Production over a scene showing a window and a display source, with
 /// `wiring` handed to the statuses.
 fn open(wiring: Option<TestWiring>) -> Opened {
+    open_over(wiring, None)
+}
+
+/// [`open`], the services sending Reconnect to `reconnects`, as the app
+/// wires them.
+fn open_over(wiring: Option<TestWiring>, reconnects: Option<Arc<SourceReconnects>>) -> Opened {
     let scenes = Arc::new(SceneService::in_memory());
     let scene = scenes.add_scene(Some("Main")).unwrap();
     scenes.set_active(scene).unwrap();
@@ -167,6 +173,7 @@ fn open(wiring: Option<TestWiring>) -> Opened {
     let mut services = UiServices::in_memory();
     services.scenes.service = scenes;
     services.preview = Arc::clone(&preview) as Arc<dyn ProgramPreview>;
+    services.source_reconnects = reconnects;
     let mut app = TestAppContext::single();
     app.set_global(services);
     if let Some(wiring) = wiring {
@@ -306,6 +313,25 @@ fn the_menu_of_a_lost_source_offers_reconnect_when_the_build_can() {
         reconnects: Some(hub),
         protection: Arc::new(NoContentProtectionProbe),
     }));
+    let (window, window_item) = f.window;
+    let (display, _) = f.display;
+    f.preview.set(vec![lost(window)], &[display]);
+    f.next_read();
+    assert_eq!(
+        f.menu(window_item),
+        ["(Lost: The window was closed.)", "Reconnect"]
+    );
+    f.rail.update_in(&mut f.cx, |rail, window_, cx| {
+        rail.run_command(Command::Reconnect(window), window_, cx);
+    });
+    assert_eq!(seen.take(), [window]);
+}
+
+#[test]
+fn reconnect_goes_where_the_services_send_it() {
+    let reconnects = Arc::new(SourceReconnects::new());
+    let mut seen = reconnects.cursor();
+    let mut f = open_over(None, Some(Arc::clone(&reconnects)));
     let (window, window_item) = f.window;
     let (display, _) = f.display;
     f.preview.set(vec![lost(window)], &[display]);
