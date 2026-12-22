@@ -76,6 +76,8 @@ pub struct ChatPanel {
     links: LinkFilter,
     /// The joined chats: how many, and how many are connected.
     joined: (usize, usize),
+    /// What is said of each joined chat that gave up.
+    failures: Vec<String>,
     /// The joined chats as last seen, to list the targets again when
     /// they change.
     channels_seen: Vec<(PlatformId, String)>,
@@ -153,6 +155,7 @@ impl ChatPanel {
             selected_platforms: BTreeSet::new(),
             links: LinkFilter::Any,
             joined: (0, 0),
+            failures: Vec::new(),
             channels_seen: Vec::new(),
             targets: Vec::new(),
             outcome: None,
@@ -226,6 +229,7 @@ impl ChatPanel {
                 .count(),
             view.channels.len(),
         );
+        self.failures = model::failures(&view, language);
         let channels: Vec<(PlatformId, String)> = view
             .channels
             .iter()
@@ -661,6 +665,16 @@ impl Render for ChatPanel {
             .gap(px(spacing::S))
             .child(filters)
             .children(status.map(caption))
+            .children(self.failures.iter().enumerate().map(|(index, failure)| {
+                div()
+                    .id(("chat-failure", index))
+                    .debug_selector(move || format!("chat-failure-{index}"))
+                    .role(Role::Alert)
+                    .aria_label(SharedString::from(failure.clone()))
+                    .text_size(px(font_size::CAPTION))
+                    .text_color(palette.error_text)
+                    .child(failure.clone())
+            }))
             .children(showing.map(caption))
             .child(
                 div()

@@ -34,6 +34,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::ChatChannelsJoined,
         "{joined} of {total} chats connected.",
     ),
+    (
+        Key::ChatFailed,
+        "{channel}: {reason} Close the chat and open it again to retry.",
+    ),
     // The filters.
     (Key::ChatAllPlatforms, "All platforms"),
     (Key::ChatSearch, "Search messages"),

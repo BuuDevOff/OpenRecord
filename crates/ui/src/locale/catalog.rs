@@ -1658,6 +1658,9 @@ keys! {
     ChatRemoved = "production.chat.removed",
     ChatShowingLast = "production.chat.showing_last",
     ChatChannelsJoined = "production.chat.channels_joined",
+    /// A chat whose connection was given up, `{channel}` and `{reason}`, a
+    /// whole sentence.
+    ChatFailed = "production.chat.failed",
     ChatAllPlatforms = "production.chat.all_platforms",
     ChatSearch = "production.chat.search",
     ChatUser = "production.chat.user",

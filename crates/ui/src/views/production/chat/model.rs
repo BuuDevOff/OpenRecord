@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use openrecord_application::ports::chat::ChatError;
+use openrecord_application::ports::chat::{ChatError, ChatStatus};
 use openrecord_application::services::chat::{ChatLine, ChatView, SendOutcome, TargetChoice};
 use openrecord_domain::chat::{ChatTitle, OutgoingError, Segment, UnixMillis};
 use openrecord_domain::ids::DestinationId;
@@ -135,6 +135,25 @@ pub fn empty_state(
             text(Key::ChatNoMessagesBody, language),
         )
     })
+}
+
+/// One line for each joined chat whose adapter gave up, with why and what
+/// to do: opening the chat again joins it anew.
+pub fn failures(view: &ChatView, language: Language) -> Vec<String> {
+    view.channels
+        .iter()
+        .filter_map(|channel| match &channel.status {
+            ChatStatus::Failed(error) => Some(fill(
+                Key::ChatFailed,
+                language,
+                &[
+                    ("channel", &channel.channel),
+                    ("reason", &reason(error, language)),
+                ],
+            )),
+            ChatStatus::Connecting | ChatStatus::Joined | ChatStatus::Reconnecting { .. } => None,
+        })
+        .collect()
 }
 
 /// The platforms the filter offers: those of the joined chats, of the
@@ -271,7 +290,6 @@ pub fn outcome(outcomes: &[SendOutcome], language: Language) -> (Vec<String>, bo
 mod tests {
     use std::time::Duration;
 
-    use openrecord_application::ports::chat::ChatStatus;
     use openrecord_application::services::chat::{ChannelState, ChatService};
     use openrecord_domain::chat::{ChatAuthor, ChatMessage, ChatTarget};
 
@@ -372,6 +390,33 @@ mod tests {
             empty_state(&chat.view(MAX_SHOWN), false, Language::English),
             None
         );
+    }
+
+    #[test]
+    fn a_chat_that_gave_up_says_why_and_what_to_do() {
+        let mut view = ChatService::default().view(MAX_SHOWN);
+        for (channel, status) in [
+            ("nova", ChatStatus::Failed(ChatError::Certificate)),
+            ("orion", ChatStatus::Joined),
+            (
+                "vega",
+                ChatStatus::Reconnecting {
+                    attempt: 1,
+                    cause: ChatError::Network,
+                },
+            ),
+        ] {
+            view.channels.push(ChannelState {
+                platform: PlatformId::new("twitch"),
+                channel: channel.into(),
+                status,
+            });
+        }
+        assert_eq!(
+            failures(&view, Language::English),
+            ["nova: The chat server’s certificate is not trusted. Close the chat and open it again to retry."]
+        );
+        assert!(failures(&view, Language::French)[0].starts_with("nova\u{a0}:"));
     }
 
     #[test]

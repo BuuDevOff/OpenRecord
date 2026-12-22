@@ -3,17 +3,18 @@
 //! chat joins each enabled destination of a provider's platform once, and
 //! a destination added later is joined at the next opening.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use openrecord_application::ports::chat::ChatStatus;
 
 use super::*;
 
 /// A read-only provider that counts its joins and leaves; its chats
-/// answer "joined" at once.
+/// answer "joined" at once, or give up while `untrusted`.
 #[derive(Default)]
 struct Counting {
     joins: AtomicUsize,
+    untrusted: AtomicBool,
     open: Arc<AtomicUsize>,
 }
 
@@ -43,7 +44,13 @@ impl ChatProvider for Counting {
     fn join(&self, _: &str, sink: Arc<dyn ChatSink>) -> Result<Box<dyn ChatConnection>, ChatError> {
         self.joins.fetch_add(1, Ordering::SeqCst);
         self.open.fetch_add(1, Ordering::SeqCst);
-        sink.deliver(ChatEvent::Status(ChatStatus::Joined));
+        sink.deliver(ChatEvent::Status(
+            if self.untrusted.load(Ordering::SeqCst) {
+                ChatStatus::Failed(ChatError::Certificate)
+            } else {
+                ChatStatus::Joined
+            },
+        ));
         Ok(Box::new(Counted(Arc::clone(&self.open))))
     }
 }
@@ -160,4 +167,22 @@ fn a_destination_turned_off_has_its_chat_left_at_the_next_opening() {
     toggle_chat(&mut rig);
     assert_eq!(rig.provider.open.load(Ordering::SeqCst), 0);
     assert_eq!(rig.chat.channels().len(), 0);
+}
+
+#[test]
+fn a_chat_that_gave_up_says_why_and_is_joined_at_the_next_opening() {
+    let mut rig = build();
+    rig.provider.untrusted.store(true, Ordering::SeqCst);
+    toggle_chat(&mut rig);
+    assert_eq!(joins(&rig), 1);
+    assert!(rig.cx.debug_bounds("chat-failure-0").is_some());
+
+    // The network is fixed: opening the chat again is enough.
+    rig.provider.untrusted.store(false, Ordering::SeqCst);
+    toggle_chat(&mut rig);
+    toggle_chat(&mut rig);
+    assert_eq!(joins(&rig), 2);
+    assert_eq!(rig.provider.open.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.chat.channels()[0].status, ChatStatus::Joined);
+    assert!(rig.cx.debug_bounds("chat-failure-0").is_none());
 }

@@ -9,7 +9,7 @@ use openrecord_domain::stream::{Destination, Protocol};
 
 use super::JoinReport;
 use crate::ports::chat::{
-    ChatCapabilities, ChatConnection, ChatError, ChatProvider, ChatSink, ChatStatus,
+    ChatCapabilities, ChatConnection, ChatError, ChatEvent, ChatProvider, ChatSink, ChatStatus,
 };
 use crate::services::chat::ChatService;
 
@@ -20,6 +20,7 @@ struct Counting {
     joins: AtomicUsize,
     open: Arc<AtomicUsize>,
     channels: Mutex<Vec<String>>,
+    sinks: Mutex<Vec<Arc<dyn ChatSink>>>,
 }
 
 impl Counting {
@@ -29,6 +30,7 @@ impl Counting {
             joins: AtomicUsize::new(0),
             open: Arc::new(AtomicUsize::new(0)),
             channels: Mutex::new(Vec::new()),
+            sinks: Mutex::new(Vec::new()),
         })
     }
 
@@ -67,7 +69,7 @@ impl ChatProvider for Counting {
     fn join(
         &self,
         channel: &str,
-        _: Arc<dyn ChatSink>,
+        sink: Arc<dyn ChatSink>,
     ) -> Result<Box<dyn ChatConnection>, ChatError> {
         if channel.contains(' ') {
             return Err(ChatError::InvalidChannel);
@@ -75,6 +77,7 @@ impl ChatProvider for Counting {
         self.joins.fetch_add(1, Ordering::SeqCst);
         self.open.fetch_add(1, Ordering::SeqCst);
         self.channels.lock().unwrap().push(channel.to_owned());
+        self.sinks.lock().unwrap().push(sink);
         Ok(Box::new(Connection(Arc::clone(&self.open))))
     }
 }
@@ -185,4 +188,34 @@ fn without_providers_nothing_is_joined() {
     let report = chat.join_destinations(&[], &[destination(1, "twitch", "nova", true)]);
     assert_eq!(report, JoinReport::default());
     assert_eq!(chat.channels().len(), 0);
+}
+
+#[test]
+fn a_chat_whose_adapter_gave_up_is_joined_again_when_asked() {
+    let chat = Arc::new(ChatService::default());
+    let twitch = Counting::new("twitch");
+    let destinations = [destination(1, "twitch", "nova", true)];
+    chat.join_destinations(&providers(&twitch), &destinations);
+    let first = Arc::clone(&twitch.sinks.lock().unwrap()[0]);
+
+    // Trying again by itself is not giving up: nothing is joined twice.
+    first.deliver(ChatEvent::Status(ChatStatus::Reconnecting {
+        attempt: 1,
+        cause: ChatError::Network,
+    }));
+    chat.join_destinations(&providers(&twitch), &destinations);
+    assert_eq!(twitch.joins(), 1);
+
+    first.deliver(ChatEvent::Status(ChatStatus::Failed(
+        ChatError::Certificate,
+    )));
+    assert_eq!(twitch.joins(), 1, "nothing retries on its own");
+    let report = chat.join_destinations(&providers(&twitch), &destinations);
+    assert_eq!(report.joined, 1);
+    assert_eq!((twitch.joins(), twitch.open()), (2, 1));
+    assert_eq!(chat.channels()[0].status, ChatStatus::Connecting);
+
+    // The adapter that gave up is heard no more.
+    first.deliver(ChatEvent::Status(ChatStatus::Failed(ChatError::Refused)));
+    assert_eq!(chat.channels()[0].status, ChatStatus::Connecting);
 }
