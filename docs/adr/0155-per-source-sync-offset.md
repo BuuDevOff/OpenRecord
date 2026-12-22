@@ -37,9 +37,10 @@ that much, in the recording and in the stream.
 
 Every broadcast tool answers this the same way: a per-source sync
 offset, set by the user until a clap and its sound line up. The engine
-had no such setting; the only workaround was a delay effect on the
-input, which delays the audio but also the meter and costs a delay
-line, and is not a setting the user would look for.
+had no such setting; the only workaround was a delay effect (ADR-0071)
+in the input's effect chain, set fully wet with no feedback: it costs a
+delay line and a copy of every sample, takes one of the chain's slots,
+and is not where a user would look for sync.
 
 Forces:
 
@@ -123,10 +124,12 @@ offset.
 
 ### A delay effect on the input
 
-Possible today, but it delays the input's meter too, sits after the
-input's own effects (so a gate opens late against the picture it
-gates), and costs a delay line per input. Rejected as the way to set
-sync; still available for creative delays.
+Possible today, but it costs a delay line per input and a copy of every
+sample, needs its mix and feedback set just so, takes a slot of the
+chain, and is replaced with the rest of the chain when an effect preset
+is applied to the strip. The sync offset needs none of that: the source
+ring already holds the audio. Rejected as the way to set sync; still
+available for creative delays.
 
 ### Delaying the video instead
 
