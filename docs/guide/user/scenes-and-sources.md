@@ -51,8 +51,8 @@ What each kind does in this build:
 | **Video device** | Preview, Record, Go Live | A camera or capture card. Its menu lists the devices, then **Format** with **Automatic** or one of the device's modes. If camera access is off in the Windows privacy settings, the source says so. A device runs in one format at a time: a second source that asks for another one shows the running picture and says in which format it is. Not tried with a real camera by the app. |
 | **Image** | Preview, Record, Go Live | **Choose image…** opens the file dialog. PNG and BMP have been tried; JPEG, GIF and WebP are accepted. |
 | **Slideshow** | Preview, Record, Go Live | **Choose images…** or **Choose folder…**, a **Duration** per image, a **Transition** (**Cut** or **Fade**), **At the end** (**Loop** or **Stop**) and **Shuffle**. |
-| **Video file** | Preview, Record, Go Live; picture only | **Choose video…**, **Pause** or **Play**, **At the end** and **When shown** (**Restart** or **Resume**). Read through Windows Media Foundation. The video's sound is not played in this build. |
-| **Media playlist** | Preview, Record, Go Live; picture only | **Add videos…**, **Play** or **Pause**, **Previous**, **At the end**, **Order** (**In order** or **Shuffled**), **When shown**, and commands that move or remove the video playing. |
+| **Video file** | Preview, Record, Go Live, with its sound | **Choose video…**, **Pause** or **Play**, **At the end** and **When shown** (**Restart** or **Resume**). Read through Windows Media Foundation. Its sound plays through an input of its own in the mixer, in time with the picture. |
+| **Media playlist** | Preview, Record, Go Live, with its sound | **Add videos…**, **Play** or **Pause**, **Previous**, **At the end**, **Order** (**In order** or **Shuffled**), **When shown**, and commands that move or remove the video playing. |
 | **Audio file** | Heard, not drawn | **Choose audio file…**, **At the end** and **When shown** (**Restart** or **Play on**). Each audio file source gets an input in the mixer, sent to the Master bus, and is heard while the active scene shows it. |
 | **Color** | Preview, Record, Go Live | A solid colour of a chosen size. |
 | **Text** | Preview, Record, Go Live | **Edit text…**, alignment, size, colour and outline, drawn with the system's fonts. |
@@ -71,6 +71,13 @@ The source tree shows a status badge for each source: **Open** (drawn),
 **Waiting** (no picture yet), **Protected**, **Excluded**, **Unplugged**,
 **Lost** or **Not shown**, with the reason in its tooltip. A lost source
 offers **Reconnect**.
+
+**When a file is not heard**, its item's menu says why: it has no sound,
+this computer has no decoder for it, or it is missing or cannot be read. In
+a playlist, the line names the video. Open Record knows it once the file
+was played. A video is heard while a view shows it: what is recorded or
+streamed first, then the virtual camera, then the preview. If you record
+several canvases, the sound follows the canvas started first.
 
 ### Browser sources
 

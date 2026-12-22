@@ -252,6 +252,7 @@ supersede an earlier one; we never edit history.
 | [0332](0332-one-set-of-scene-inputs-for-every-canvas.md) | One set of scene inputs for every canvas | proposed |
 | [0334](0334-projectors-opened-from-the-canvas-and-scene-menus.md) | Projectors opened from the canvas and scene menus | proposed |
 | [0340](0340-the-sound-of-a-program-recording-starts-and-ends-with-its-picture.md) | The sound of a program recording starts and ends with its picture | proposed |
+| [0333](0333-videos-heard-in-time-with-their-pictures.md) | Videos heard in time with their pictures | proposed |
 
 ## Writing a new ADR
 

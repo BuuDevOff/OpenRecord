@@ -62,6 +62,7 @@ use self::playlist::{PlaylistPlayer, PlaylistResume};
 use self::plugin::PluginFeed;
 use self::recovery::Recovery;
 use self::slideshow::Player;
+use self::sounds::{Playing, Sounds};
 use self::video_file::{Resume, VideoPlayer};
 
 use super::layers::FrameInfo;
@@ -76,6 +77,7 @@ use crate::ports::program::{ImageFolderReader, StillImageLoader, VideoFileReader
 use crate::ports::text::{TextLayout, TextRasterizer};
 use crate::services::browser_pages::{BrowserPages, PageFeed};
 use crate::services::scene::playlists::{PlaylistBoard, PlaylistPen};
+use crate::services::scene::sounds::SoundPen;
 use crate::services::video_devices::VideoDeviceFeeds;
 use crate::services::window_keys;
 
@@ -212,6 +214,9 @@ pub(crate) struct Inputs {
     /// Where the playlists say what they play; without it they say it to
     /// no one.
     playlists: Option<PlaylistPen>,
+    /// Where the videos and playlists say what they play, for their sound;
+    /// without it they are silent (ADR-0333).
+    sounds: Option<Sounds>,
     /// Whether what draws the inputs takes captured frames kept on the
     /// GPU.
     gpu_frames: bool,
@@ -242,6 +247,7 @@ impl Inputs {
             resume: HashMap::new(),
             playlist_resume: HashMap::new(),
             playlists: None,
+            sounds: None,
             gpu_frames: false,
             clock: Arc::new(SystemMediaClock::new()),
             entries: HashMap::new(),
@@ -265,6 +271,30 @@ impl Inputs {
     pub(crate) fn with_playlists(mut self, playlists: Arc<PlaylistBoard>) -> Self {
         self.playlists = Some(PlaylistBoard::pen(playlists));
         self
+    }
+
+    /// The same inputs, writing with `pen` what the videos and playlists
+    /// play, for the engine to play their sound (ADR-0333). The clock of
+    /// the inputs must be the engine's.
+    #[must_use]
+    pub(crate) fn with_sounds(mut self, pen: SoundPen) -> Self {
+        self.sounds = Some(Sounds::new(pen));
+        self
+    }
+
+    /// Say what plays now, when it changed.
+    fn tell_sounds(&mut self) {
+        let Some(sounds) = &mut self.sounds else {
+            return;
+        };
+        sounds.tell(self.entries.iter().filter_map(|(id, input)| {
+            let playing: Playing<'_> = match &input.state {
+                State::Video(player) => player.sounding(),
+                State::Playlist(player) => player.sounding(),
+                _ => return None,
+            };
+            Some((*id, playing))
+        }));
     }
 
     /// The same inputs, playing video files read by `videos` (ADR-0193).
@@ -365,6 +395,7 @@ impl Inputs {
         if self.recover_captures(now) || changed {
             self.generation += 1;
         }
+        self.tell_sounds();
     }
 
     /// Open again the captures whose graphics device was lost and that
@@ -512,6 +543,7 @@ impl Inputs {
         if changed {
             self.generation += 1;
         }
+        self.tell_sounds();
     }
 
     /// Size of the pixels `source` delivers, for the sources that are not
@@ -584,6 +616,7 @@ impl Inputs {
             input.close();
         }
         self.entries.clear();
+        self.tell_sounds();
     }
 }
 
@@ -1110,6 +1143,7 @@ mod playlist;
 mod plugin;
 mod recovery;
 mod slideshow;
+mod sounds;
 mod video_file;
 
 #[cfg(test)]

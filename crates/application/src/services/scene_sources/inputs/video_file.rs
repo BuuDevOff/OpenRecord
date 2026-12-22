@@ -37,6 +37,7 @@ use openrecord_media_core::{Timestamp, VideoFrame};
 use tracing::warn;
 
 use super::ending::Ending;
+use super::sounds::{Passes, Playing};
 use super::Opening;
 use crate::ports::program::{VideoFilePicture, VideoFileReader, VideoFileStream};
 
@@ -123,6 +124,8 @@ pub(super) struct VideoPlayer {
     problem: Option<String>,
     behind: Behind,
     ending: Ending,
+    /// What the helper plays, for its sound.
+    passes: Passes,
     stop: Arc<AtomicBool>,
 }
 
@@ -150,6 +153,7 @@ impl VideoPlayer {
         let stop = Arc::new(AtomicBool::new(false));
         let behind = Behind::default();
         let ending = Ending::new(video.looping);
+        let passes = Passes::default();
         let problem = match (&video.file, reader) {
             (None, _) => Some("Choose a video file.".to_owned()),
             (Some(_), None) => Some("Video files are not played in this build.".to_owned()),
@@ -159,7 +163,12 @@ impl VideoPlayer {
                 video.clone(),
                 from_ns,
                 sender,
-                (behind.clone(), ending.clone(), Arc::clone(&stop)),
+                (
+                    behind.clone(),
+                    ending.clone(),
+                    passes.clone(),
+                    Arc::clone(&stop),
+                ),
             )
             .err(),
         };
@@ -174,6 +183,7 @@ impl VideoPlayer {
             problem,
             behind,
             ending,
+            passes,
             stop,
         };
         if video.paused {
@@ -190,6 +200,14 @@ impl VideoPlayer {
     /// Why nothing is drawn.
     pub(super) fn problem(&self) -> Option<&str> {
         self.problem.as_deref()
+    }
+
+    /// What it plays, for its sound.
+    pub(super) fn sounding(&self) -> Playing<'_> {
+        Playing {
+            passes: &self.passes,
+            origin_ns: self.frozen_ns.is_none().then_some(self.origin_ns),
+        }
     }
 
     /// The playing time at clock time `now`, in nanoseconds.
@@ -321,7 +339,7 @@ fn spawn(
     video: VideoFile,
     from_ns: u64,
     sender: Sender<Delivery>,
-    (behind, ending, stop): (Behind, Ending, Arc<AtomicBool>),
+    (behind, ending, passes, stop): (Behind, Ending, Passes, Arc<AtomicBool>),
 ) -> Result<(), String> {
     std::thread::Builder::new()
         .name("openrecord-video-file".to_owned())
@@ -332,11 +350,12 @@ fn spawn(
                 &video,
                 from_ns,
                 &sender,
-                (&behind, &ending, &stop),
+                (&behind, &ending, &passes, &stop),
             ) {
                 Ok(()) => return,
                 Err(reason) => reason,
             };
+            passes.clear();
             let _ = deliver(&sender, &stop, Delivery::Failed(reason));
         })
         .map(drop)
@@ -368,7 +387,7 @@ fn play(
     video: &VideoFile,
     from_ns: u64,
     sender: &Sender<Delivery>,
-    (behind, ending, stop): (&Behind, &Ending, &AtomicBool),
+    (behind, ending, passes, stop): (&Behind, &Ending, &Passes, &AtomicBool),
 ) -> Result<(), String> {
     let mut stream = reader.open(file)?;
     let info = stream.info();
@@ -387,7 +406,13 @@ fn play(
     if !from_start {
         stream.seek(start.at_ns)?;
     }
+    let path = video.file.as_deref().unwrap_or_default();
+    let mut heard_from = from_ns;
     loop {
+        passes.begin(path, loop_base, heard_from);
+        if let Some(length) = info.duration_ns.filter(|_| video.looping) {
+            passes.expect(path, loop_base + length);
+        }
         let mut end_ns = 0_u64;
         let mut pictures = 0_u64;
         while let Some(picture) = stream.next_picture()? {
@@ -410,7 +435,9 @@ fn play(
         // and the last picture's end puts it.
         let length = info.duration_ns.unwrap_or(0).max(end_ns);
         loop_base += length;
+        heard_from = loop_base;
         if !ending.reached(loop_base) || length == 0 {
+            passes.expect_nothing();
             return Ok(());
         }
         from_start = true;

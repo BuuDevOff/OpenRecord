@@ -236,13 +236,15 @@ fn main() {
     // a thread of its own has probed them (ADR-0178).
     recording::hand_encoders(Arc::clone(&services.destination_service));
     let services = with_what_was_kept(services, run.mode());
-    let (services, studio) = studio_wiring::with_kept_studio(with_program_preview(services));
+    // One clock for the audio engine, the recordings and the previews: the
+    // engine's blocks and the captured frames share one timeline
+    // (ADR-0007, ADR-0022), and the sound of a video follows the picture
+    // shown (ADR-0333).
+    let media_clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let previewed = with_previews_on(services, Arc::clone(&media_clock));
+    let (services, studio) = studio_wiring::with_kept_studio(previewed);
     run.flush_at_exit("studio mode", studio);
     let mut services = with_video_devices(services);
-    // One clock for the audio engine and the recordings: the engine's
-    // blocks and the captured frames share one timeline (ADR-0007,
-    // ADR-0022).
-    let media_clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let audio = start_audio(&media_clock, routing.clone());
     // WHIP destinations stream their mix in Opus (ADR-0312).
     let destinations = Arc::clone(&services.destination_service);
@@ -1158,8 +1160,10 @@ fn with_scene_library(mut services: UiServices, dir: &Path) -> UiServices {
 /// summarised in the debug log (ADR-0030). Call it once the scene service
 /// is final: the studio is over it. The projectors draw through the same
 /// captures, once one is opened ([`projectors`]).
-fn with_program_preview(mut services: UiServices) -> UiServices {
-    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+///
+/// `clock` is the audio engine's: while nothing is recorded or streamed,
+/// the sound of the videos these views show is heard (ADR-0333).
+fn with_previews_on(mut services: UiServices, clock: Arc<dyn MediaClock>) -> UiServices {
     let (capture, capture_unavailable) = display_capture(&clock);
     services = with_display_pictures(services, &clock);
     services = with_content_protection(services);
@@ -1184,6 +1188,7 @@ fn with_program_preview(mut services: UiServices) -> UiServices {
             ports(preview::renderer(Arc::clone(&clock))),
             &media,
         )
+        .with_sound_clock(Arc::clone(&clock))
         .with_render_metrics(Arc::clone(stats::media_metrics()) as _, Arc::clone(&clock)),
     );
     services.capture_targets = Arc::clone(&preview) as _;
@@ -1195,6 +1200,12 @@ fn with_program_preview(mut services: UiServices) -> UiServices {
     let services = studio_wiring::with_mobile_program(services, mobile, Arc::clone(&clock), &media);
     // The projector menus open windows on the user's click (ADR-0334).
     projectors::with_projectors(services, clock, Box::new(ports), media)
+}
+
+/// [`with_previews_on`] a clock of its own, for the tests without sound.
+#[cfg(test)]
+fn with_program_preview(services: UiServices) -> UiServices {
+    with_previews_on(services, Arc::new(SystemMediaClock::new()))
 }
 
 /// One studio over the scene service of `services` (TASK.md 5.7a,
@@ -1212,7 +1223,8 @@ fn with_studio(
     let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
     let program = Arc::new(
         program_preview(scenes, ports, media)
-            .with_program(Arc::clone(&studio), StudioCanvas::Pc, clock)
+            .with_program(Arc::clone(&studio), StudioCanvas::Pc, Arc::clone(&clock))
+            .with_sound_clock(clock)
             .with_transitions(Arc::new(CpuPreviewRenderer::new())),
     );
     let stingers = Arc::new(StudioStingers::new(
@@ -1451,3 +1463,6 @@ mod transports_tests;
 #[cfg(test)]
 #[path = "upload_tests.rs"]
 mod upload_tests;
+// The clips are read by Media Foundation.
+#[cfg(all(test, windows))]
+mod video_sound_tests;

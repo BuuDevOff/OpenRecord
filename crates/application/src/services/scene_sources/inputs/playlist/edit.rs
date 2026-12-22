@@ -134,6 +134,11 @@ impl PlaylistPlayer {
         self.frame.is_some() && self.pending.is_some()
     }
 
+    /// The former player, while it still has the picture.
+    pub(super) fn former(&self) -> Option<&PlaylistPlayer> {
+        self.relay.as_ref().map(|relay| relay.former.as_ref())
+    }
+
     /// The frame of the former player, while it still has the picture.
     pub(super) fn relayed(&self) -> Option<&VideoFrame> {
         self.relay

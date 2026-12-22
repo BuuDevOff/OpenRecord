@@ -103,6 +103,7 @@ use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
 use crate::services::chat::ChatService;
+use crate::services::scene::sounds::{SoundBoard, SoundRank};
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
 use crate::services::scene_sources::inputs::chat_widget::{system_wall_clock, ChatPorts};
@@ -224,6 +225,9 @@ pub struct ProgramCanvas {
     /// Where frame times and capture-to-output latencies go (ADR-0240).
     metrics: Arc<dyn RenderMetrics>,
     shown: Arc<Mutex<CanvasShown>>,
+    /// How much its videos' sound matters beside the other views' of the
+    /// same videos (ADR-0333).
+    sound_rank: SoundRank,
 }
 
 impl fmt::Debug for ProgramCanvas {
@@ -268,7 +272,16 @@ impl ProgramCanvas {
             browsers: None,
             metrics: Arc::new(NoRenderMetrics),
             shown: Arc::default(),
+            sound_rank: SoundRank::Program,
         }
+    }
+
+    /// The same canvas, its videos heard as those of a view of `rank`
+    /// (ADR-0333): a canvas recorded or streamed unless said otherwise.
+    #[must_use]
+    pub fn with_sound_rank(mut self, rank: SoundRank) -> Self {
+        self.sound_rank = rank;
+        self
     }
 
     /// The same canvas, passing each layer's source through its item's
@@ -481,6 +494,7 @@ impl VideoCapturePort for ProgramCanvas {
             frames: frames_tx,
             source: source.id.clone(),
             shown: Arc::clone(&self.shown),
+            sound_rank: self.sound_rank,
             counts: Arc::default(),
         };
         Ok(VideoCaptureOpenResult {
@@ -528,6 +542,7 @@ struct Runner {
     frames: Sender<CapturedVideoFrame>,
     source: CaptureSourceId,
     shown: Arc<Mutex<CanvasShown>>,
+    sound_rank: SoundRank,
     counts: Arc<Counts>,
 }
 
@@ -608,6 +623,7 @@ impl Runner {
         .with_folders(self.folders.clone())
         .with_video_files(self.videos.clone())
         .with_playlists(self.scenes.playlists())
+        .with_sounds(SoundBoard::pen(self.scenes.sounds(), self.sound_rank))
         .with_regions(self.regions.clone())
         .with_video_devices(self.devices.clone())
         .with_plugins(self.plugins.clone())

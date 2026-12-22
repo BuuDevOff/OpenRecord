@@ -70,6 +70,7 @@ use crate::ports::text::TextRasterizer;
 use crate::services::alerts::AlertService;
 use crate::services::browser_pages::BrowserPages;
 use crate::services::chat::ChatService;
+use crate::services::scene::sounds::{SoundBoard, SoundRank};
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::alert_widget::AlertPorts;
 use crate::services::scene_sources::inputs::chat_widget::{system_wall_clock, ChatPorts};
@@ -182,6 +183,9 @@ struct Inner {
     program: Option<ProgramSource>,
     /// The one scene shown instead of the active one, if any (ADR-0334).
     only: Option<OnlyScene>,
+    /// The clock of the engine that plays the videos' sound (ADR-0333);
+    /// without it they are silent.
+    sound_clock: Option<Arc<dyn MediaClock>>,
     /// Where capture to preview is recorded (ADR-0240); nowhere by
     /// default.
     timings: PreviewTimings,
@@ -228,6 +232,7 @@ impl ProgramPreviewService {
                 reconnects: None,
                 program: None,
                 only: None,
+                sound_clock: None,
                 timings: PreviewTimings::default(),
                 config,
                 shared: Mutex::new(Shared {
@@ -329,6 +334,16 @@ impl ProgramPreviewService {
     #[must_use]
     pub fn with_image_folders(mut self, folders: Arc<dyn ImageFolderReader>) -> Self {
         self.inner_mut().folders = Some(folders);
+        self
+    }
+
+    /// The same preview, with the sound of its videos and playlists
+    /// (ADR-0333): they are timed on `clock`, the audio engine's. What a
+    /// recording or a stream shows is heard rather than what it shows. A
+    /// running preview is stopped first.
+    #[must_use]
+    pub fn with_sound_clock(mut self, clock: Arc<dyn MediaClock>) -> Self {
+        self.inner_mut().sound_clock = Some(clock);
         self
     }
 
@@ -602,6 +617,14 @@ impl Inner {
         .with_video_devices(devices)
         .with_plugins(self.plugins.clone())
         .with_browser_pages(self.browsers.clone());
+        if let Some(clock) = &self.sound_clock {
+            let rank = match self.program {
+                Some(_) => SoundRank::ProgramView,
+                None => SoundRank::Preview,
+            };
+            let pen = SoundBoard::pen(self.scenes.sounds(), rank);
+            inputs = inputs.with_clock(Arc::clone(clock)).with_sounds(pen);
+        }
         let interval = frame_interval(self.config.frame_rate);
         // Requests made while the preview was stopped are not looked at:
         // its inputs open afresh when it starts.

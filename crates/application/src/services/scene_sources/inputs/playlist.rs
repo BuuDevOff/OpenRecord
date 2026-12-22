@@ -33,6 +33,7 @@ use tracing::warn;
 
 use self::edit::Relay;
 use super::ending::Ending;
+use super::sounds::{Passes, Playing};
 use super::video_file::{Behind, LARGEST, QUEUED};
 use super::Opening;
 use crate::ports::program::VideoFileReader;
@@ -118,6 +119,8 @@ pub(super) struct PlaylistPlayer {
     /// Told the playing time, so the helper skips what it is late for.
     behind: Behind,
     ending: Ending,
+    /// What the helper plays, for its sound.
+    passes: Passes,
     stop: Arc<AtomicBool>,
 }
 
@@ -136,6 +139,7 @@ impl PlaylistPlayer {
         let stop = Arc::new(AtomicBool::new(false));
         let behind = Behind::default();
         let ending = Ending::new(false);
+        let passes = Passes::default();
         let problem = match reader {
             _ if playlist.is_empty() => Some("Add videos to the playlist.".to_owned()),
             None => Some("Video files are not played in this build.".to_owned()),
@@ -145,7 +149,12 @@ impl PlaylistPlayer {
                 position,
                 into_ns,
                 sender,
-                (behind.clone(), ending.clone(), Arc::clone(&stop)),
+                (
+                    behind.clone(),
+                    ending.clone(),
+                    passes.clone(),
+                    Arc::clone(&stop),
+                ),
             )
             .err(),
         };
@@ -163,6 +172,7 @@ impl PlaylistPlayer {
             problem,
             behind,
             ending,
+            passes,
             stop,
         }
     }
@@ -190,6 +200,20 @@ impl PlaylistPlayer {
     /// What the frame shown belongs to.
     pub(super) fn now_playing(&self) -> Option<NowPlaying> {
         self.playing.map(|(playing, _)| playing).or(self.expected)
+    }
+
+    /// What it plays, for its sound: what the former player of an edited
+    /// list does until this one opened its file.
+    pub(super) fn sounding(&self) -> Playing<'_> {
+        if self.passes.is_empty() {
+            if let Some(former) = self.former() {
+                return former.sounding();
+            }
+        }
+        Playing {
+            passes: &self.passes,
+            origin_ns: self.frozen_ns.is_none().then_some(self.origin_ns),
+        }
     }
 
     /// The playing time at clock time `now`, in nanoseconds.
@@ -294,7 +318,7 @@ fn spawn(
     position: u64,
     into_ns: u64,
     sender: Sender<Delivery>,
-    (behind, ending, stop): (Behind, Ending, Arc<AtomicBool>),
+    (behind, ending, passes, stop): (Behind, Ending, Passes, Arc<AtomicBool>),
 ) -> Result<(), String> {
     std::thread::Builder::new()
         .name("openrecord-media-playlist".to_owned())
@@ -305,9 +329,11 @@ fn spawn(
                 sender: &sender,
                 behind: &behind,
                 ending: &ending,
+                passes: &passes,
                 stop: &stop,
             };
             if let Err(reason) = walk.run(position, into_ns) {
+                passes.clear();
                 let _ = deliver(&sender, &stop, Delivery::Failed(reason));
             }
         })
@@ -348,6 +374,7 @@ struct Walk<'a> {
     sender: &'a Sender<Delivery>,
     behind: &'a Behind,
     ending: &'a Ending,
+    passes: &'a Passes,
     stop: &'a AtomicBool,
 }
 
@@ -367,6 +394,7 @@ impl Walk<'_> {
             let Some(item) = self.playlist.item_at(position) else {
                 // A playlist that does not loop keeps its last picture.
                 self.ending.reached(started_ns);
+                self.passes.expect_nothing();
                 return Ok(());
             };
             let playing = NowPlaying { position, item };
@@ -415,6 +443,13 @@ impl Walk<'_> {
         }
         if into_ns > 0 {
             stream.seek(into_ns)?;
+        }
+        self.passes
+            .begin(path, started_ns, started_ns.saturating_add(into_ns));
+        let next = self.playlist.item_at(playing.position.saturating_add(1));
+        if let (Some(length), Some(next)) = (info.duration_ns, next) {
+            let ends_ns = started_ns.saturating_add(length.max(SHORTEST_NS));
+            self.passes.expect(&self.playlist.files[next], ends_ns);
         }
         let mut end_ns = 0_u64;
         let mut pictures = 0_u64;

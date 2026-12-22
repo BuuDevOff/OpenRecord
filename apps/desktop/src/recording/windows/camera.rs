@@ -31,6 +31,7 @@ use openrecord_application::ports::virtual_camera::{CameraFeedFormat, VirtualCam
 use openrecord_application::services::program_canvas::{
     CanvasConfig, CanvasPorts, FollowedProgram, ProgramCanvas, TransitionComposerFactory,
 };
+use openrecord_application::services::scene::sounds::SoundRank;
 use openrecord_application::services::virtual_camera::feed::{CameraCanvas, FedVirtualCamera};
 use openrecord_compositor::{CpuSceneCompositor, CpuSceneFilterer};
 use openrecord_domain::studio::StudioCanvas;
@@ -136,7 +137,9 @@ pub(super) fn format_canvas(
         Arc::clone(clock),
     )
     .with_transitions(transitions)
-    .with_filterer(filterer);
+    .with_filterer(filterer)
+    // A recording or a stream of the same video is heard first (ADR-0333).
+    .with_sound_rank(SoundRank::Camera);
     with_scene_inputs(
         canvas,
         scene,
