@@ -11,6 +11,9 @@
 //! [`scan_matroska`] reads such a file back. [`FileRemuxer`] copies a
 //! finished fragmented MP4, Matroska or WebM recording into a classic MP4
 //! with its `moov` first, without decoding (`TASK.md` 8.7).
+//! [`FileStemExporter`] writes each audio track of a finished recording
+//! to a WAV file of its own, decoding through the decoders it is given
+//! (ADR-0204).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -32,6 +35,7 @@ mod remux;
 mod remux_file;
 mod sample_table;
 mod scan;
+mod stems;
 
 use std::time::Duration;
 
@@ -52,6 +56,7 @@ pub use remux::{
 };
 pub use remux_file::FileRemuxer;
 pub use scan::{scan_fragmented_mp4, FragmentScan, ScanError};
+pub use stems::FileStemExporter;
 
 /// [`MuxingPort`] for the containers this crate writes:
 ///
