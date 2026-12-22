@@ -155,7 +155,8 @@ Studio mode lets you prepare the next scene while another one is on air.
 
 1. Turn on **Studio mode** in the row above the preview (Ctrl+Shift+S).
 2. The stage now shows the **Preview** (the scene you edit) and, beside
-   it, the **Program** (what is on air) of the PC canvas.
+   it, the **Program** (what is on air) of the PC canvas and of the
+   Mobile canvas.
 3. Pick a scene in the scene list: it becomes the Preview. Edits you
    make to the Preview stay off the Program until a transition.
 4. Press **Transition** (Ctrl+Shift+T) to send the Preview to the
@@ -170,15 +171,43 @@ Record, Go Live and the virtual camera show the Program, so what studio
 mode puts on air is what gets recorded and streamed: the PC canvas's
 Program, and with NVENC the Mobile canvas's Program for a Mobile
 recording or a destination streamed from the Mobile canvas. Studio
-mode and its Preview and Program are kept in `studio.json` and put back
-at the next start.
+mode, its Preview and Program, the transitions and the preview switches
+are kept in `studio.json` and put back at the next start.
+
+### Choosing the transition
+
+The **Transition: Fade, 300 ms** button of the studio row says how the
+Program changes, and opens the settings under the row. They also apply
+outside studio mode, when you pick a scene.
+
+| Setting | Values |
+|---------|--------|
+| **Canvases these settings are for** | **Both canvases**, **PC** or **Mobile**: each canvas can have its own transition |
+| **Kind of transition** | **Cut**, **Fade**, **Wipe** or **Stinger** |
+| **Duration in milliseconds** (fade, wipe) | 50 to 20 000 |
+| **Where the wipe goes** | **To the left**, **To the right**, **Upwards** or **Downwards** |
+| **Choose folder…** (stinger) | The folder of the stinger's images, one per frame, played in the order of their names; use PNG for transparency |
+| **Images per second** (stinger) | 24, 25, 30, 50 or 60 |
+| **Cut point in milliseconds** (stinger) | When the new scene replaces the old one; halfway until you change it |
+
+With the keyboard, Tab reaches each setting, the arrow keys move in a
+choice or change a number by 50 ms (500 with Shift), Enter takes a typed
+number, and Escape puts it back or closes the settings.
+
+A stinger is read again at each start. If its folder is gone, the change
+is drawn as a cut and the settings say why; the folder stays chosen.
+
+### Turning a preview off
+
+The switch in the header of the preview turns off the PC canvas's
+previews, and the one in the header of the Mobile Program turns off the
+Mobile canvas's. A preview turned off draws nothing and captures nothing.
+Recordings, streams and the virtual camera go on.
 
 Limits in this build:
 
-- The transition is a 300 ms fade in the Program view. In recordings,
-  streams and the virtual camera the change is a cut.
-- No screen chooses another transition (cut, wipe or a stinger).
-- The Mobile canvas's Program is not drawn in the window.
+- The scene prepared for the Mobile canvas is not drawn, only its
+  Program.
 
 Not checked by hand: the Program path of Record and Go Live has not been
 run on NVENC hardware for this guide.

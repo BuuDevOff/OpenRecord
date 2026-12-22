@@ -73,7 +73,7 @@ sound, record and go live. It holds:
   the PC canvas draws a scene; the Mobile canvas stays empty in this
   build;
 - the **studio row** above the stage, with the **Studio mode** switch
-  (see [studio mode](user/scenes-and-sources.md#studio-mode));
+  and the transition used (see [studio mode](user/scenes-and-sources.md#studio-mode));
 - the **Audio mixer**, docked under the stage or on the right (**Dock
   below**, **Dock right**);
 - the **Channels** panel on the right, one row per destination;
@@ -117,10 +117,8 @@ These are not in the app, or are in the code but not reached by the app.
 Each topic page gives the details.
 
 - Linux and macOS capture, audio devices, recording and streaming.
-- The Mobile canvas in the preview (with NVENC it is recorded and
-  streamed, not drawn in the window).
-- Choosing the studio mode transition, and fades in recordings and
-  streams (they cut).
+- The Mobile canvas in the preview stage (its Program is drawn in studio
+  mode; with NVENC it is recorded and streamed).
 - Alerts for new followers and donations; the sound of video files.
 - The input device list and buffer sizes on the Audio page; sources for
   one application's sound.
