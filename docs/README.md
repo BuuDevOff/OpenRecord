@@ -13,6 +13,10 @@ This directory contains all non-code project documentation.
   which file format (MP4, MOV, MKV, WebM), and which format to choose.
 - [`architecture/threading.md`](architecture/threading.md) — pipeline
   threads, channels, backpressure, real-time rules and shutdown order.
+- [`architecture/multitrack-compatibility.md`](architecture/multitrack-compatibility.md)
+  — what each container carries for several audio tracks, what editors
+  and players are said to do with them (to be checked by the owner), and
+  the owner's manual checks.
 - [`research/`](research/) — the upstream audit with pinned reviewed
   versions and the index of official platform SDK documentation.
 - [`licensing/`](licensing/) — the dependency and licence matrix of the

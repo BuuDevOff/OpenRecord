@@ -66,3 +66,8 @@ MP4, MOV and MKV, and AV1 in WebM, were decoded back. Other players
 checked. See ADR-0070 for the details and the open questions, such as
 Media Foundation showing H.264 and HEVC with B-frames 66.7 ms late in MP4
 and MOV.
+
+How several audio tracks are named, flagged and laid out in each format,
+and the owner's checks in DaVinci Resolve, Premiere Pro, VLC and other
+applications, are in
+[`architecture/multitrack-compatibility.md`](architecture/multitrack-compatibility.md).
