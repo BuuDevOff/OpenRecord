@@ -37,7 +37,7 @@ pub use valve::{is_full, SpaceValve};
 use crate::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus, RecordingFolder,
 };
-use crate::ports::resources::FreeSpace;
+use crate::ports::resources::{FreeSpace, OutputMeters, OutputSnapshot};
 use crate::services::disk_space_guard::{SpaceAction, StartDecision};
 use crate::services::disk_space_monitor::DiskSpaceMonitor;
 
@@ -345,6 +345,18 @@ fn growth(before: (Instant, Option<u64>), after: (Instant, Option<u64>)) -> Opti
     (grown > 0 && millis > 0).then(|| grown.saturating_mul(1000) / millis)
 }
 
+/// The transport bar's meters of a watched recording (ADR-0162): its free
+/// space. Dropped frames and the encoder's load are the pipeline's, not
+/// the recorder's, so they are left out.
+impl OutputMeters for SpaceWatchedRecorder {
+    fn sample(&self) -> OutputSnapshot {
+        OutputSnapshot {
+            free_space: self.free_space(),
+            ..OutputSnapshot::default()
+        }
+    }
+}
+
 impl Recorder for SpaceWatchedRecorder {
     fn status(&self) -> RecorderStatus {
         let status = self.inner.status();
@@ -621,8 +633,14 @@ mod tests {
         assert_eq!(space.available, 3 * GIB);
         assert_eq!(space.total, 1024 * GIB);
         assert_eq!(space.level, SpaceLevel::Low);
+        assert_eq!(OutputMeters::sample(&rig.recorder).free_space, Some(space));
         rig.recorder.stop().expect("it stops");
         assert_eq!(rig.recorder.free_space(), None, "the watch ended");
+        assert_eq!(
+            OutputMeters::sample(&rig.recorder),
+            OutputSnapshot::default(),
+            "the meters report nothing either"
+        );
     }
 
     #[test]
