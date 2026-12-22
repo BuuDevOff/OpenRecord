@@ -125,12 +125,12 @@ fn a_ring_first_written_far_on_fills_its_file_from_the_start() {
         assert!((written + 1..8).all(|slot| block(slot) == zeros));
     }
     // Everything held reads back, and so does what comes after a wrap.
-    let held = usize::try_from(ring.capacity()).unwrap() - PAYLOAD;
+    let kept = usize::try_from(ring.capacity()).unwrap() - PAYLOAD;
     for lap in 0..20_u64 {
-        let oldest = head - held as u64;
+        let oldest = head - kept as u64;
         assert_eq!(
-            read(&ring, oldest, held),
-            bytes_at(oldest, held, 3),
+            read(&ring, oldest, kept),
+            bytes_at(oldest, kept, 3),
             "{lap}"
         );
         ring.write_at(head, &bytes_at(head, 5000, 3)).unwrap();
