@@ -396,14 +396,16 @@ impl TransformEditor {
             self.close(cx);
             return;
         }
-        let shown = self.read_target(cx);
+        let mut shown = self.read_target(cx);
         let reselected = shown.as_ref().map(|shown| &shown.selected)
             != self.shown.as_ref().map(|shown| &shown.selected);
         if reselected {
             self.end_held();
-            self.written.clear();
             self.invalid = None;
-            self.notice = None;
+            self.notice = self.apply_typed(cx);
+            self.written.clear();
+            // Read again: a member moves with its group.
+            shown = self.read_target(cx);
         }
         let language = self.language;
         for field in Field::ALL {
@@ -442,6 +444,39 @@ impl TransformEditor {
             self.shown = shown;
         }
         cx.notify();
+    }
+
+    /// The selection moves on from what the editor shows: give those
+    /// items the numbers typed in the fields and not applied yet, as
+    /// leaving the field does. A press on the canvas selects another item
+    /// before GPUI tells that the field lost the focus. Returns why a
+    /// number was refused.
+    fn apply_typed(&mut self, cx: &mut Context<'_, Self>) -> Option<SharedString> {
+        let before = self.shown.as_ref()?;
+        let mut refused = None;
+        for field in Field::ALL {
+            let typed = self.inputs.get(&field)?.read(cx).text();
+            if self
+                .written
+                .get(&field)
+                .is_none_or(|written| written == typed)
+            {
+                continue;
+            }
+            let Some(value) = parse(typed, self.language) else {
+                continue;
+            };
+            let changes = before.target.edit(field, value);
+            let made = !changes.is_empty()
+                && self
+                    .service
+                    .set_item_transforms(before.scene, &changes, None)
+                    .is_ok();
+            if !made {
+                refused = Some(text(Key::TransformNotApplied, self.language).into());
+            }
+        }
+        refused
     }
 
     fn language(&self) -> Language {

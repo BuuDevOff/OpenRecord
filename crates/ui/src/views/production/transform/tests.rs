@@ -552,6 +552,31 @@ fn a_number_typed_and_left_is_applied_and_a_word_is_put_back() {
     assert_eq!(rig.text(Field::Y), "42");
 }
 
+/// A press on the canvas gives the stage the focus and selects the item
+/// under it at once, before the field left is told: the number typed goes
+/// to the item it was typed for, as one undo step.
+#[test]
+fn a_number_typed_goes_to_its_item_when_another_is_pressed() {
+    let mut rig = open();
+    rig.cx.update(|window, _| window.activate_window());
+    frames(&mut rig.cx, 1);
+    rig.select(&[FIRST]);
+    rig.open_editor();
+    retype(&mut rig, "300");
+    let (rail, focus) = rig
+        .view
+        .read_with(&rig.cx, |view, _| (view.scenes.clone(), view.focus.clone()));
+    rig.cx.update(|window, cx| {
+        window.focus(&focus, cx);
+        rail.update(cx, |rail, cx| rail.select_from_canvas(SECOND, cx));
+    });
+    frames(&mut rig.cx, 2);
+    assert_eq!(rig.position(FIRST), (300.0, 100.0));
+    assert_eq!(rig.position(SECOND), (1000.0, 500.0));
+    assert_eq!(rig.text(Field::X), "1000");
+    assert_eq!(rig.service.undo_depth(), 1);
+}
+
 #[test]
 fn in_a_short_window_the_panel_fits_and_tab_brings_a_control_into_view() {
     let mut rig = open_sized(560.0);
