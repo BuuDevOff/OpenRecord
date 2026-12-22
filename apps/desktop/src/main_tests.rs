@@ -328,6 +328,7 @@ fn the_record_control_hands_its_free_space_to_the_transport_bar() {
         &recordings,
         &Arc::new(recovery::OutputsInUse::default()),
         SpaceValve::new(),
+        Arc::new(SceneService::in_memory()),
     );
     let meters = meters.expect("the space watch gives the output meters");
     assert_eq!(meters.sample().free_space, None, "nothing is recorded yet");
@@ -403,6 +404,39 @@ fn the_preview_passes_each_layer_through_its_filters() {
         middle_is(&preview, [200, 100, 50])
     });
     preview.stop();
+}
+
+/// A file name pattern's `{scene}` is the scene on air at the start: the
+/// active scene of the scene service the Production tab edits.
+#[test]
+fn the_record_control_names_files_after_the_scene_on_air() {
+    use openrecord_domain::naming::FileNameTemplate;
+
+    let scratch = Scratch::new("record-scene-name");
+    let (preferences, recordings) = recordings_in(&scratch.0);
+    preferences
+        .save_file_name_template(Some(&FileNameTemplate::parse("{scene} take").unwrap()))
+        .unwrap();
+    let scenes = Arc::new(SceneService::in_memory());
+    scenes.add_scene(Some("Intro")).unwrap();
+    let gameplay = scenes.add_scene(Some("Gameplay")).unwrap();
+    scenes.set_active(gameplay).unwrap();
+    let launcher = Arc::new(PathOnly::default());
+    let control = record_control(
+        Arc::clone(&launcher) as _,
+        &preferences,
+        &recordings,
+        &Arc::new(recovery::OutputsInUse::default()),
+        SpaceValve::new(),
+        Arc::clone(&scenes) as _,
+    );
+    let path = control.recorder.start().expect("the recording starts");
+    assert_eq!(
+        path.file_name().unwrap().to_string_lossy(),
+        "Gameplay take.mp4"
+    );
+    assert_eq!(launcher.launched.lock().unwrap().as_slice(), [path]);
+    control.recorder.stop().expect("the recording stops");
 }
 
 #[test]

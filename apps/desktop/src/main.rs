@@ -95,7 +95,7 @@ use openrecord_application::ports::capture::VideoCapturePort;
 use openrecord_application::ports::live::upload::{InMemoryUploadSettings, UploadSettingsStore};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::StillImageLoader;
-use openrecord_application::ports::recorder::{Recorder, RecordingLauncher};
+use openrecord_application::ports::recorder::{Recorder, RecordingLauncher, SceneOnAir};
 use openrecord_application::ports::resources::OutputMeters;
 use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::services::audio_routing::AudioRoutingService;
@@ -226,6 +226,7 @@ fn main() {
         &recordings,
         &outputs,
         valve,
+        Arc::clone(&services.scenes.service) as _,
     );
     services.recorder = Arc::clone(&recorder) as _;
     // The disk space left, in the transport bar while recording (ADR-0162).
@@ -296,19 +297,25 @@ struct RecordControl {
 /// returned for the exit to cancel (ADR-0177). The recorder stops before
 /// the disk is full and says when space is low, the space watch holding
 /// `valve`, the one `launcher` writes through (ADR-0084); that watch's
-/// free space is returned too, for the transport bar (ADR-0162).
+/// free space is returned too, for the transport bar (ADR-0162). A
+/// pattern's `{scene}` is the name of the scene `scene` says is on air
+/// at the start (TASK.md 8.1f).
 fn record_control(
     launcher: Arc<dyn RecordingLauncher>,
     preferences: &Arc<dyn PreferencesStore>,
     recordings: &Arc<RecordingsFolderService>,
     outputs: &Arc<recovery::OutputsInUse>,
     valve: SpaceValve,
+    scene: Arc<dyn SceneOnAir>,
 ) -> RecordControl {
     let (launcher, remux_jobs) = recording::with_auto_remux(launcher, Arc::clone(preferences));
-    let recorder = Arc::new(RecorderService::new(
-        recovery::track(launcher, outputs),
-        Arc::clone(recordings) as _,
-    ));
+    let recorder = Arc::new(
+        RecorderService::new(
+            recovery::track(launcher, outputs),
+            Arc::clone(recordings) as _,
+        )
+        .with_scene(scene),
+    );
     let (recorder, meters) = recording::watch_space(
         recorder,
         Arc::clone(recordings) as _,
