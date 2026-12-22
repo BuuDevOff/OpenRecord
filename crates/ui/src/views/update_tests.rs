@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use gpui::{px, size, Entity, TestAppContext, VisualTestContext, Window};
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::in_memory::InMemoryPreferencesStore;
+use openrecord_application::ports::live::{GoLive, LiveError, LiveStatus};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus,
@@ -17,6 +18,7 @@ use openrecord_application::ports::updates::{
     CheckedInstaller, PublishedRelease, ReleaseAsset, ReleaseFeed, UpdateInstaller, UpdatePackage,
 };
 use openrecord_application::services::updates::{UpdateCheck, UpdatePlatform};
+use openrecord_domain::ids::DestinationId;
 use openrecord_domain::version::Version;
 
 use super::{UpdateState, UpdateView};
@@ -121,6 +123,27 @@ impl Recorder for Recording {
 
     fn stop(&self) -> Result<RecordedFile, RecorderError> {
         Err(RecorderError::NotRecording)
+    }
+}
+
+/// A Go Live control that is always live.
+struct OnAir;
+
+impl GoLive for OnAir {
+    fn status(&self) -> LiveStatus {
+        LiveStatus::Live { destinations: 1 }
+    }
+
+    fn start(&self) -> Result<usize, LiveError> {
+        Err(LiveError::Busy)
+    }
+
+    fn stop(&self) -> Result<(), LiveError> {
+        Err(LiveError::Busy)
+    }
+
+    fn retry(&self, _: DestinationId) -> Result<(), LiveError> {
+        Err(LiveError::NotFailed)
     }
 }
 
@@ -265,6 +288,27 @@ fn nothing_downloads_or_starts_while_a_recording_runs() {
     assert_eq!(reason, "a recording is running. Stop it, then update.");
     assert!(drawn(&mut cx), "the notice says why");
     assert_eq!(cx.opened_url(), None, "no page opened either");
+}
+
+#[test]
+fn nothing_downloads_or_starts_while_a_stream_runs() {
+    let feed = Feed::new(Answer::Releases(vec![release()]));
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let installer = Arc::new(Installer::default());
+    let mut services = services(&feed, &preferences, Some(Arc::clone(&installer)));
+    services.live = Arc::new(OnAir);
+    let (view, mut cx) = notice(services);
+
+    view.update(&mut cx, UpdateView::update_now);
+    cx.run_until_parked();
+    assert_eq!(installer.prepared.load(Ordering::SeqCst), 0, "no download");
+    assert_eq!(installer.launched.load(Ordering::SeqCst), 0, "no installer");
+    let refused = state(&view, &cx);
+    let UpdateState::InstallFailed { reason, .. } = &refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(reason, "a stream is running. End it, then update.");
+    assert!(drawn(&mut cx), "the notice says why");
 }
 
 #[test]

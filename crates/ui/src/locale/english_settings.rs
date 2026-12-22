@@ -607,6 +607,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (Key::UpdateDidNotStart, "The update did not start: {reason}"),
     (
+        Key::UpdateWhileRecording,
+        "a recording is running. Stop it, then update.",
+    ),
+    (
+        Key::UpdateWhileLive,
+        "a stream is running. End it, then update.",
+    ),
+    (
         Key::UpdateUnchecked,
         "Not checked since Open Record started.",
     ),

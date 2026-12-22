@@ -673,6 +673,14 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "La mise à jour n’a pas démarré\u{a0}: {reason}",
     ),
     (
+        Key::UpdateWhileRecording,
+        "un enregistrement est en cours. Arrêtez-le, puis mettez à jour.",
+    ),
+    (
+        Key::UpdateWhileLive,
+        "un direct est en cours. Terminez-le, puis mettez à jour.",
+    ),
+    (
         Key::UpdateUnchecked,
         "Pas de recherche depuis le démarrage d’Open Record.",
     ),

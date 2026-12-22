@@ -666,6 +666,8 @@ keys! {
     UpdateAvailable = "update.available",
     UpdateInstalling = "update.installing",
     UpdateDidNotStart = "update.did_not_start",
+    UpdateWhileRecording = "update.while_recording",
+    UpdateWhileLive = "update.while_live",
     UpdateUnchecked = "update.unchecked",
     UpdateChecking = "update.checking",
     UpdateUpToDate = "update.up_to_date",

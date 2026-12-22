@@ -7,7 +7,7 @@
 //! release page), Update and Hide. Update, on Windows, downloads the
 //! installer, checks it and starts it, and Open Record quits so that the
 //! installer can replace it and open it again; elsewhere it opens the
-//! release page. Nothing is installed while a recording runs.
+//! release page. Nothing is installed while a recording or a stream runs.
 //!
 //! A check that fails shows no notice: the Updates page says why.
 
@@ -135,11 +135,12 @@ fn reason(error: &ApplicationError) -> String {
     }
 }
 
-/// What the user is told when an update did not start.
-fn install_reason(error: &InstallError) -> String {
+/// What the user is told in `language` when an update did not start.
+fn install_reason(error: &InstallError, language: Language) -> String {
     match error {
         InstallError::Failed(error) => reason(error),
-        InstallError::Recording => sentence(error),
+        InstallError::Recording => text(Key::UpdateWhileRecording, language).to_owned(),
+        InstallError::Live => text(Key::UpdateWhileLive, language).to_owned(),
     }
 }
 
@@ -257,16 +258,23 @@ impl UpdateView {
             return;
         };
         let recorder = Arc::clone(&services.recorder);
+        let live = Arc::clone(&services.live);
+        let language = locale::language(cx);
         self.state = UpdateState::Installing(update.clone());
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    // Asks the recorder before the download and again
-                    // before the installer starts.
-                    install_update(installer.as_ref(), recorder.as_ref(), &package)
-                        .map_err(|error| install_reason(&error))
+                    // Asks the recorder and Go Live before the download
+                    // and again before the installer starts.
+                    install_update(
+                        installer.as_ref(),
+                        recorder.as_ref(),
+                        live.as_ref(),
+                        &package,
+                    )
+                    .map_err(|error| install_reason(&error, language))
                 })
                 .await;
             let _ = this.update(cx, |view, cx| match result {
@@ -504,11 +512,15 @@ mod tests {
             "cannot list the releases on GitHub: offline."
         );
         assert_eq!(
-            install_reason(&InstallError::Recording),
+            install_reason(&InstallError::Recording, Language::English),
             "a recording is running. Stop it, then update."
         );
         assert_eq!(
-            install_reason(&InstallError::Failed(failed)),
+            install_reason(&InstallError::Live, Language::French),
+            "un direct est en cours. Terminez-le, puis mettez à jour."
+        );
+        assert_eq!(
+            install_reason(&InstallError::Failed(failed), Language::English),
             "cannot list the releases on GitHub: offline."
         );
     }

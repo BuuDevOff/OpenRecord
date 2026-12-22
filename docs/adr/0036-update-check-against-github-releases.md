@@ -88,7 +88,9 @@ Constraints that shaped the choice:
   then start, and `install_update` asks the recorder before the first
   and again between them, since the download can take minutes. Nothing
   is downloaded, and no installer starts, while a recording starts, runs
-  or stops; the notice says to stop it first.
+  or stops; the notice says to stop it first. Go Live is asked the same
+  way, twice, and a stream that starts, runs or stops refuses the update
+  too: Open Record quits for it, which would end the broadcast.
 - **The interface.** A notice docks above every tab, as the recovery
   notice does, only when a newer version is offered: What's new opens the
   release page, Update (or Download) acts, Hide hides it until the next
