@@ -43,6 +43,7 @@ pub mod safe_mode;
 pub mod scene;
 pub(crate) mod scene_sources;
 pub mod screenshot;
+pub mod shutdown;
 pub mod source_status;
 pub mod startup_recovery;
 pub mod stay_awake;
