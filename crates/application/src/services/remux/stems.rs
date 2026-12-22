@@ -13,7 +13,12 @@
 //!    recording to its low-space stop);
 //! 3. has the exporter write the files into a new folder next to the
 //!    recording, reporting its progress. The recording itself is never
-//!    changed or removed.
+//!    changed or removed. With a space watch
+//!    ([`StemExportService::with_space_watch`], ADR-0261) free space is
+//!    read every 2 seconds on a thread of its own while the files are
+//!    written: under the stop level the export is cancelled, the
+//!    exporter removes what it began, and the failure says why
+//!    ([`StemFailure::SpaceRanOut`]).
 //!
 //! Blocking: call it from a background thread. Logs never carry a path
 //! or a track label.
@@ -27,6 +32,7 @@ use tracing::{info, warn};
 use crate::cancellation::CancellationToken;
 use crate::ports::remux::stems::{StemError, StemExporter, StemProgress, StemsExported};
 use crate::ports::volume_space::{SpaceThresholds, VolumeSpaceError, VolumeSpaceProbe};
+use crate::services::recorder_space::{OutputSpaceWatch, WatchedOutput};
 
 /// Why an export did not happen.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -48,6 +54,13 @@ pub enum StemFailure {
         /// Bytes the files and the headroom need together.
         needed: u64,
     },
+    /// Free space fell under the stop level while the files were
+    /// written: the space watch stopped the export and the exporter
+    /// removed what it began.
+    #[error(
+        "Free space fell under the stop level, so the export stopped and its unfinished files were removed; the recording is unchanged."
+    )]
+    SpaceRanOut,
 }
 
 /// Exports the audio tracks of recordings after a free-space check.
@@ -55,6 +68,8 @@ pub struct StemExportService {
     exporter: Arc<dyn StemExporter>,
     space: Arc<dyn VolumeSpaceProbe>,
     headroom: u64,
+    /// Watches free space while the files are written.
+    watch: Option<Arc<OutputSpaceWatch>>,
 }
 
 impl std::fmt::Debug for StemExportService {
@@ -74,7 +89,16 @@ impl StemExportService {
             exporter,
             space,
             headroom: SpaceThresholds::DEFAULT.critical_floor,
+            watch: None,
         }
+    }
+
+    /// Watch free space with `watch` while each export is written, and
+    /// stop the export when it falls under the stop level (ADR-0261).
+    #[must_use]
+    pub fn with_space_watch(mut self, watch: Arc<OutputSpaceWatch>) -> Self {
+        self.watch = Some(watch);
+        self
     }
 
     /// Keep at least `bytes` free after an export, rather than the
@@ -119,13 +143,24 @@ impl StemExportService {
             );
             return Err(StemFailure::NotEnoughSpace { available, needed });
         }
-        let exported = self
-            .exporter
-            .export(&plan, progress, cancel)
-            .map_err(|error| {
-                warn!(%error, "stem export failed");
-                StemFailure::Stems(error)
-            })?;
+        let watched = self
+            .watch
+            .as_ref()
+            .map(|watch| watch.abandon(folder, plan.output_len(), cancel));
+        let token = watched.as_ref().map_or(cancel, WatchedOutput::cancel);
+        let exported = self.exporter.export(&plan, progress, token);
+        let ran_out = watched
+            .map(WatchedOutput::finish)
+            .is_some_and(|end| end.ran_out);
+        let exported = exported.map_err(|error| {
+            let stopped = matches!(error, StemError::Cancelled | StemError::Full);
+            if ran_out && stopped && !cancel.is_cancelled() {
+                warn!("stem export stopped: free space fell under the stop level");
+                return StemFailure::SpaceRanOut;
+            }
+            warn!(%error, "stem export failed");
+            StemFailure::Stems(error)
+        })?;
         info!(
             files = exported.files.len(),
             skipped = exported.skipped.len(),
@@ -334,6 +369,88 @@ mod tests {
             service.export(Path::new("clip.mkv"), &mut |_| {}, &cancel),
             Err(StemFailure::NoFolder)
         );
+    }
+
+    /// Writes until it is cancelled, as a long export does, after
+    /// telling the test it began.
+    struct Slow {
+        began: crossbeam_channel::Sender<()>,
+    }
+
+    impl StemExporter for Slow {
+        fn plan(&self, source: &Path) -> Result<StemPlan, StemError> {
+            Fake::new(10).plan(source)
+        }
+
+        fn export(
+            &self,
+            _: &StemPlan,
+            _: &mut dyn FnMut(StemProgress),
+            cancel: &CancellationToken,
+        ) -> Result<StemsExported, StemError> {
+            let _ = self.began.send(());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while !cancel.is_cancelled() {
+                assert!(std::time::Instant::now() < deadline, "never cancelled");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            Err(StemError::Cancelled)
+        }
+    }
+
+    fn watched(
+        probe: &Arc<InMemoryVolumeSpace>,
+    ) -> (StemExportService, crossbeam_channel::Receiver<()>) {
+        let (began, started) = crossbeam_channel::unbounded();
+        let watch = OutputSpaceWatch::new(
+            probe.clone(),
+            Arc::new(crate::stand_ins::InMemoryEmergencyReserve::new()),
+        )
+        .with_interval(std::time::Duration::from_millis(5));
+        let service = StemExportService::new(Arc::new(Slow { began }), probe.clone())
+            .with_space_watch(Arc::new(watch));
+        (service, started)
+    }
+
+    #[test]
+    fn an_export_under_the_stop_level_stops_and_says_why() {
+        let floor = SpaceThresholds::DEFAULT.critical_floor;
+        let probe = space(100 * floor);
+        let (service, begun) = watched(&probe);
+        let lower = {
+            let probe = probe.clone();
+            std::thread::spawn(move || {
+                begun.recv().unwrap();
+                probe.set(Ok(VolumeSpace {
+                    available: floor / 2,
+                    total: u64::MAX,
+                }));
+            })
+        };
+        let (_keep, cancel) = cancellation_pair();
+        assert_eq!(
+            service.export(&source(), &mut |_| {}, &cancel),
+            Err(StemFailure::SpaceRanOut)
+        );
+        lower.join().unwrap();
+        let said = StemFailure::SpaceRanOut.to_string();
+        assert!(said.contains("stop level") && said.ends_with("unchanged."));
+    }
+
+    #[test]
+    fn the_users_cancel_of_a_watched_export_stays_a_cancel() {
+        let probe = space(100 * SpaceThresholds::DEFAULT.critical_floor);
+        let (service, begun) = watched(&probe);
+        let (canceller, cancel) = cancellation_pair();
+        let user = std::thread::spawn(move || {
+            begun.recv().unwrap();
+            canceller.cancel();
+        });
+        assert_eq!(
+            service.export(&source(), &mut |_| {}, &cancel),
+            Err(StemFailure::Stems(StemError::Cancelled))
+        );
+        user.join().unwrap();
     }
 
     #[test]

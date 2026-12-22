@@ -30,8 +30,10 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{bounded, never, select, Sender};
 use tracing::{info, warn};
 
+mod outputs;
 mod valve;
 
+pub use outputs::{OnLowSpace, OutputEnd, OutputSpaceWatch, WatchedOutput};
 pub use valve::{is_full, SpaceValve};
 
 use crate::ports::recorder::{

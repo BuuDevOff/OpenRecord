@@ -10,7 +10,12 @@
 //!    critical level of ADR-0063, so a remux never brings a running
 //!    recording to its low-space stop);
 //! 3. has the remuxer write the new file next to the recording. The
-//!    recording itself is never changed or removed.
+//!    recording itself is never changed or removed. With a space watch
+//!    ([`RemuxService::with_space_watch`], ADR-0261) free space is read
+//!    every 2 seconds on a thread of its own while the copy is written:
+//!    under the stop level the copy is cancelled, the remuxer removes
+//!    what it began, and the failure says why
+//!    ([`RemuxFailure::SpaceRanOut`]).
 //!
 //! [`AutoRemux`] is the optional automatic remux: off by default, or one
 //! container every finished recording is copied to.
@@ -32,6 +37,7 @@ use crate::cancellation::CancellationToken;
 use crate::ports::muxing::Container;
 use crate::ports::remux::{RemuxError, Remuxed, Remuxer};
 use crate::ports::volume_space::{SpaceThresholds, VolumeSpaceError, VolumeSpaceProbe};
+use crate::services::recorder_space::{OutputSpaceWatch, WatchedOutput};
 
 /// Whether finished recordings are remuxed on their own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -63,6 +69,12 @@ pub enum RemuxFailure {
         /// Bytes the new file and the headroom need together.
         needed: u64,
     },
+    /// Free space fell under the stop level while the copy was written:
+    /// the space watch stopped it and the remuxer removed what it began.
+    #[error(
+        "Free space fell under the stop level, so the conversion stopped and its unfinished copy was removed; the recording is unchanged."
+    )]
+    SpaceRanOut,
 }
 
 /// Remuxes recordings after a free-space check.
@@ -70,6 +82,8 @@ pub struct RemuxService {
     remuxer: Arc<dyn Remuxer>,
     space: Arc<dyn VolumeSpaceProbe>,
     headroom: u64,
+    /// Watches free space while a copy is written.
+    watch: Option<Arc<OutputSpaceWatch>>,
 }
 
 impl std::fmt::Debug for RemuxService {
@@ -90,6 +104,7 @@ impl RemuxService {
             remuxer,
             space,
             headroom: SpaceThresholds::DEFAULT.critical_floor,
+            watch: None,
         }
     }
 
@@ -97,6 +112,14 @@ impl RemuxService {
     #[must_use]
     pub fn with_headroom(mut self, bytes: u64) -> Self {
         self.headroom = bytes;
+        self
+    }
+
+    /// Watch free space with `watch` while each copy is written, and
+    /// stop the copy when it falls under the stop level (ADR-0261).
+    #[must_use]
+    pub fn with_space_watch(mut self, watch: Arc<OutputSpaceWatch>) -> Self {
+        self.watch = Some(watch);
         self
     }
 
@@ -139,7 +162,21 @@ impl RemuxService {
             warn!(available, needed, "remux refused: not enough free space");
             return Err(RemuxFailure::NotEnoughSpace { available, needed });
         }
-        let remuxed = self.remuxer.remux(&plan, cancel).map_err(|error| {
+        let watched = self
+            .watch
+            .as_ref()
+            .map(|watch| watch.abandon(folder, plan.output_len, cancel));
+        let token = watched.as_ref().map_or(cancel, WatchedOutput::cancel);
+        let remuxed = self.remuxer.remux(&plan, token);
+        let ran_out = watched
+            .map(WatchedOutput::finish)
+            .is_some_and(|end| end.ran_out);
+        let remuxed = remuxed.map_err(|error| {
+            let stopped = matches!(error, RemuxError::Cancelled | RemuxError::Full);
+            if ran_out && stopped && !cancel.is_cancelled() {
+                warn!("remux stopped: free space fell under the stop level");
+                return RemuxFailure::SpaceRanOut;
+            }
             warn!(%error, "remux failed");
             RemuxFailure::Remux(error)
         })?;
@@ -344,6 +381,84 @@ mod tests {
             service.remux(&source(), Container::Mp4, &cancel),
             Err(RemuxFailure::Remux(RemuxError::Cancelled))
         );
+    }
+
+    /// Copies until it is cancelled, as a long remux does, after telling
+    /// the test it began.
+    struct Slow {
+        began: crossbeam_channel::Sender<()>,
+    }
+
+    impl Remuxer for Slow {
+        fn targets(&self) -> Vec<Container> {
+            vec![Container::Mp4]
+        }
+        fn plan(&self, source: &Path, target: Container) -> Result<RemuxPlan, RemuxError> {
+            Fake::new(10).plan(source, target)
+        }
+        fn remux(&self, _: &RemuxPlan, cancel: &CancellationToken) -> Result<Remuxed, RemuxError> {
+            let _ = self.began.send(());
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            while !cancel.is_cancelled() {
+                assert!(std::time::Instant::now() < deadline, "never cancelled");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(RemuxError::Cancelled)
+        }
+    }
+
+    fn watched(
+        probe: &Arc<InMemoryVolumeSpace>,
+    ) -> (RemuxService, crossbeam_channel::Receiver<()>) {
+        let (began, started) = crossbeam_channel::unbounded();
+        let watch = OutputSpaceWatch::new(
+            probe.clone(),
+            Arc::new(crate::stand_ins::InMemoryEmergencyReserve::new()),
+        )
+        .with_interval(Duration::from_millis(5));
+        let service = RemuxService::new(Arc::new(Slow { began }), probe.clone())
+            .with_space_watch(Arc::new(watch));
+        (service, started)
+    }
+
+    #[test]
+    fn a_copy_under_the_stop_level_stops_and_says_why() {
+        let probe = space(100 * SpaceThresholds::DEFAULT.critical_floor);
+        let (service, begun) = watched(&probe);
+        let lower = {
+            let probe = probe.clone();
+            std::thread::spawn(move || {
+                begun.recv().unwrap();
+                probe.set(Ok(VolumeSpace {
+                    available: SpaceThresholds::DEFAULT.critical_floor / 2,
+                    total: u64::MAX,
+                }));
+            })
+        };
+        let (_keep, cancel) = cancellation_pair();
+        assert_eq!(
+            service.remux(&source(), Container::Mp4, &cancel),
+            Err(RemuxFailure::SpaceRanOut)
+        );
+        lower.join().unwrap();
+        let said = RemuxFailure::SpaceRanOut.to_string();
+        assert!(said.contains("stop level") && said.ends_with("unchanged."));
+    }
+
+    #[test]
+    fn the_users_cancel_of_a_watched_copy_stays_a_cancel() {
+        let probe = space(100 * SpaceThresholds::DEFAULT.critical_floor);
+        let (service, begun) = watched(&probe);
+        let (canceller, cancel) = cancellation_pair();
+        let user = std::thread::spawn(move || {
+            begun.recv().unwrap();
+            canceller.cancel();
+        });
+        assert_eq!(
+            service.remux(&source(), Container::Mp4, &cancel),
+            Err(RemuxFailure::Remux(RemuxError::Cancelled))
+        );
+        user.join().unwrap();
     }
 
     #[test]
