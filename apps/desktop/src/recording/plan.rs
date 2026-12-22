@@ -225,8 +225,9 @@ impl VideoPath {
 
     /// How the encoder's rate is controlled for the output that starts
     /// the pipeline: constant quality for a recording, as recordings always
-    /// had; for a stream, NVENC's constant bitrate or rav1e's average
-    /// bitrate (it has no constant-bitrate mode), at most `max_kbps`.
+    /// had; for a stream, NVENC's constant bitrate or, by default, rav1e's
+    /// capped average (it takes a constant bitrate too, ADR-0245), at most
+    /// `max_kbps`.
     #[must_use]
     pub fn rate_control(self, rate: ProgramRate) -> RateControlMode {
         match (self, rate) {
@@ -673,7 +674,7 @@ mod tests {
                 buffer_ms: 1_000
             }
         );
-        // rav1e refuses constant bitrate: a capped average instead.
+        // rav1e streams at a capped average unless Settings say otherwise.
         assert_eq!(
             stream(VideoPath::SoftwareAv1, Some(800)),
             RateControlMode::VariableBitrate {

@@ -111,19 +111,10 @@ folders.
 
 ## Consequences
 
-- Import and reset take effect only once the composition root calls
-  `apply_pending` before it opens the settings and gives `UiServices`
-  an `FsSettingsArchive`; until then the section shows
-  `UnavailableSettingsArchive`'s reason. The two lines belong to
-  `apps/desktop/src/main.rs`.
-- The section (`backup.rs`) and its tests are committed but not yet
-  reachable: `UiServices::settings_archive` (defaulting to
-  `UnavailableSettingsArchive`), `mod backup;` and the `backup` field
-  in `views/settings/mod.rs`, and the `backup_panel` child of the
-  Advanced page in `info_pages.rs` wait for those shared files to be
-  free of other changes in progress. Until then `cargo test -p
-  openrecord-ui backup` runs none of the section's tests; they passed
-  with the three hooks applied in the working tree.
+- The app calls `apply_pending` before it opens the settings and gives
+  `UiServices` an `FsSettingsArchive`
+  (`apps/desktop/src/settings_backup.rs`); without a settings folder the
+  section shows `UnavailableSettingsArchive`'s reason.
 - A preferences save still waiting for its 400 ms delay is not in an
   export made within that time.
 - A URL the user pasted into a destination's ingest field is part of

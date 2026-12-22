@@ -69,12 +69,10 @@ back. The checks, the files and the measured values are in
 ## Consequences
 
 - A file says when it was made once the application passes a clock.
-  The desktop app builds its muxers with `Muxer::default()` in
-  `apps/desktop/src/recording/launch.rs` (a recording, and the parts of
-  a split one) and `apps/desktop/src/recording.rs` (the program outputs
-  and the replay saver); each needs
-  `Muxer::default().with_clock(SystemTime::now)`. Those files belong to
-  the app-wiring lane, so recordings do not carry the time yet.
+  The desktop app makes every muxer that writes a recording, a split
+  part or a replay with `stamped_muxer`
+  (`apps/desktop/src/recording/stamp.rs`), those of the canvases beside
+  the program included.
 - A creation time is personal data of a kind: it says when the user
   recorded. Every recorder writes it, and it is what users expect to see;
   it is the start of the recording, not the time zone or the place.

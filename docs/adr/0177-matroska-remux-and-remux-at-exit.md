@@ -106,8 +106,9 @@ nanoseconds rather than an edit list.
   within 1 ms, and its MP4 demuxer reports nothing. The samples are
   synthetic, so nothing was decoded. No real recording was remuxed, and
   no player or editor opened the result.
-- The exit call and the up-front sound check are not wired in the app
-  yet. Their lines belong to the app-wiring and program-recorder lanes.
+- The app makes the exit call (`apps/desktop/src/lifecycle.rs`) and
+  checks the sound up front (`ProgramSide::audio_codecs`, from the
+  routing's recorded tracks); neither was run in the app's window.
 - A real recording of several gigabytes has not been remuxed. The plan
   reads two small pieces per block (about 550,000 reads for an hour of
   30 fps video with one AAC track). Its time was not measured, and the

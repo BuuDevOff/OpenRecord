@@ -136,16 +136,16 @@ time. Startup only reads that small file.
 - A stinger transition put back without its folder plays as a cut until
   a stinger is read (the folder is not saved here: TASK.md 5.7b's
   stinger setting).
-- `studio.json` is not part of the settings archive of Settings >
-  Advanced yet. An import or a reset that replaces the scene collections
-  moves it aside as a copy, as it does theirs: collection keys and scene
-  identifiers start again from 1, so the saved Program would name another
-  scene of the new collections.
+- `studio.json` goes with the scene collections in the settings archive
+  of Settings > Advanced (ADR-0159). An import or a reset that replaces
+  the collections moves the one saved here aside as a copy, as it does
+  theirs: collection keys and scene identifiers start again from 1, so
+  the saved Program would name another scene of the new collections.
 
 ## Not done here
 
-- Each canvas pipeline of ADR-0276 beyond the first should follow
-  `followed.on(StudioCanvas::of_mode(mode))` of its own canvas; that is
-  left to the wiring of those launchers.
+- Done since: each canvas pipeline of ADR-0276 beyond the first follows
+  the Program of its own canvas's mode (`followed_beside` in
+  `apps/desktop/src/recording/windows/canvases.rs`).
 - No Mobile Program view beside the Preview, and no per-canvas preview
   switch (ADR-0166) in the app.
