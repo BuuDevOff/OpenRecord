@@ -86,9 +86,10 @@ pub(super) fn put_back(
         .map(|url| with_latency(&url, latency))
 }
 
-/// Why the options of the address `url` are refused, if they are.
+/// Why the address `url`, or one of its options, is refused, if it is.
 pub(super) fn options_error(url: &str, language: Language) -> Option<String> {
     let key = match SrtOptions::of_url(url).err()? {
+        SrtOptionProblem::Server => Key::TransportSrtServer,
         SrtOptionProblem::Latency => Key::TransportLatencyWrong,
         SrtOptionProblem::KeyLength => Key::TransportSrtKeyLength,
         SrtOptionProblem::Mode => Key::TransportSrtMode,
@@ -253,6 +254,16 @@ mod tests {
         for typed in ["19", "8001", "200000", "2 s", "-5"] {
             let error = check(typed, language).unwrap_err();
             assert!(error.contains("20") && error.contains("8000"), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_address_without_a_port_is_said_before_going_live() {
+        for language in [Language::English, Language::French] {
+            for url in ["srt://ingest.example", "srt://ingest.example:9000/live"] {
+                let message = options_error(url, language).unwrap();
+                assert!(message.contains("srt://"), "{message}");
+            }
         }
     }
 

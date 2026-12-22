@@ -21,7 +21,8 @@ Destinations:
    **Show**, never copied, never written to the logs, and kept in the
    Windows credential store, not in the settings files. **Open the
    platform guide** opens the platform's own help in your browser.
-   For **SRT**, the address is `srt://host:port`; the stream ID goes in
+   For **SRT**, the address is `srt://host:port`, the port included and
+   nothing after it but options; the stream ID goes in
    the key field, the passphrase in its own, and **Latency (ms)** says
    how long the server waits for lost packets to be sent again (120 when
    empty). For **WHIP**, the address starts with `https://` and the

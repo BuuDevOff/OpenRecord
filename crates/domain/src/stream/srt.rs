@@ -42,6 +42,9 @@ pub struct SrtOptions {
 /// Why the options of an address were refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SrtOptionProblem {
+    /// The address has no port, which SRT has no default for, or it has a
+    /// path, which SRT has no use for.
+    Server,
     /// The latency is not a whole number of milliseconds in range.
     Latency,
     /// The key length is not 16, 24 or 32 bytes.
@@ -56,6 +59,7 @@ pub enum SrtOptionProblem {
 impl fmt::Display for SrtOptionProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Server => "the SRT address is not srt://host:port",
             Self::Latency => "the SRT latency is not a number of milliseconds from 20 to 8000",
             Self::KeyLength => "the SRT key length is not 16, 24 or 32",
             Self::Mode => "the SRT address asks for another mode than a live caller",
@@ -82,11 +86,28 @@ pub fn parse_latency(value: &str) -> Option<u32> {
         .then_some(latency)
 }
 
+/// Whether `address` is `scheme://host:port`, with nothing after it but a
+/// lone slash.
+fn is_host_and_port(address: &str) -> bool {
+    let server = address
+        .split_once("://")
+        .map_or(address, |(_, server)| server);
+    let server = server.strip_suffix('/').unwrap_or(server);
+    // An IPv6 address keeps its own colons between brackets.
+    server
+        .rsplit_once(':')
+        .is_some_and(|(_, port)| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 impl SrtOptions {
-    /// The options of `url`, an SRT server address checked to have a host
-    /// and a port. Without a query, or with an empty one, there are none.
+    /// The options of `url`, an SRT server address checked to be a URL
+    /// with a host: here it must also have a port and no path. Without a
+    /// query, or with an empty one, there are none.
     pub fn of_url(url: &str) -> Result<Self, SrtOptionProblem> {
-        let query = url.split_once('?').map_or("", |(_, query)| query);
+        let (address, query) = url.split_once('?').unwrap_or((url, ""));
+        if !is_host_and_port(address) {
+            return Err(SrtOptionProblem::Server);
+        }
         let mut options = Self::default();
         for option in query.split('&').filter(|option| !option.is_empty()) {
             let (name, value) = option.split_once('=').unwrap_or((option, ""));
@@ -205,6 +226,28 @@ mod tests {
         }
         assert_eq!(parse_latency("20"), Some(20));
         assert_eq!(parse_latency("8000"), Some(8_000));
+    }
+
+    #[test]
+    fn an_address_needs_a_port_and_has_no_path() {
+        for url in [
+            "srt://h",
+            "srt://h/",
+            "srt://h:",
+            "srt://h?latency=200",
+            "srt://[2001:db8::1]",
+            "srt://h:1/app",
+            "srt://h:1//",
+        ] {
+            assert_eq!(
+                SrtOptions::of_url(url),
+                Err(SrtOptionProblem::Server),
+                "{url}"
+            );
+        }
+        for url in ["srt://h:1", "srt://h:1/", "srt://[2001:db8::1]:9000/?"] {
+            assert_eq!(SrtOptions::of_url(url), Ok(SrtOptions::default()), "{url}");
+        }
     }
 
     #[test]

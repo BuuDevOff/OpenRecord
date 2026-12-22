@@ -17,6 +17,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Type a latency from {min} to {max} ms, or leave it out.",
     ),
     (
+        Key::TransportSrtServer,
+        "Write the address as srt://server:port. SRT has no usual port, and no path.",
+    ),
+    (
         Key::TransportSrtKeyLength,
         "Use 16, 24 or 32 for pbkeylen, or leave it out.",
     ),

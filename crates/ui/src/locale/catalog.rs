@@ -4393,6 +4393,8 @@ keys! {
     TransportLatencyHelp = "settings.destinations.transport.latency_help",
     /// A latency that is no number from `{min}` to `{max}`.
     TransportLatencyWrong = "settings.destinations.transport.latency_wrong",
+    /// An SRT address without a port, or with a path.
+    TransportSrtServer = "settings.destinations.transport.srt_server",
     /// An SRT key length that does not exist.
     TransportSrtKeyLength = "settings.destinations.transport.srt_key_length",
     /// An SRT address that asks for another mode than calling live.
