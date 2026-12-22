@@ -39,6 +39,7 @@ use crate::errors::ApplicationError;
 
 pub mod endpoint_details;
 pub mod render;
+pub mod stream_request;
 
 pub use endpoint_details::{
     BufferSize, BufferSizeError, BufferSizeRange, EndpointDetails, PhysicalDeviceId,
@@ -47,6 +48,7 @@ pub use render::{
     AudioOutputSource, AudioRenderHandle, AudioRenderMetrics, PendingAudioRender, RenderBuffer,
     RenderFormat,
 };
+pub use stream_request::StreamRequest;
 
 /// Audio engine adapter port, kept from the first scaffold.
 #[async_trait]
@@ -564,6 +566,54 @@ pub trait AudioDeviceBackend: Send + Sync + fmt::Debug {
         &self,
         capture: &AudioEndpointId,
     ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError>;
+
+    /// Negotiate a `mode` stream on `endpoint` as `request` asks
+    /// (ADR-0201): at the device period closest to the one asked that the
+    /// device takes, or at its own when it cannot ask for one. The
+    /// stream's `StreamFormat::device_period` is the period it got. The
+    /// default ignores the request and opens the stream with
+    /// [`open_loopback`](Self::open_loopback) or
+    /// [`open_capture`](Self::open_capture).
+    fn open_stream(
+        &self,
+        endpoint: &AudioEndpointId,
+        mode: StreamMode,
+        request: StreamRequest,
+    ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+        let _ = request;
+        match mode {
+            StreamMode::Loopback => self.open_loopback(endpoint),
+            StreamMode::Capture => self.open_capture(endpoint),
+        }
+    }
+
+    /// The applications whose audio can be captured on their own, as
+    /// capture sources (ADR-0201). Reads only: no stream is opened. The
+    /// default, for backends that capture no application, fails with
+    /// [`AudioDeviceError::Unsupported`].
+    fn application_sources(
+        &self,
+    ) -> Result<Vec<crate::ports::capture::AudioCaptureSourceDescriptor>, AudioDeviceError> {
+        Err(AudioDeviceError::Unsupported(format!(
+            "the {} audio backend captures no application",
+            self.backend_id()
+        )))
+    }
+
+    /// Negotiate a stream of the audio of the application `source` (an
+    /// id [`application_sources`](Self::application_sources) gave) and
+    /// its child processes (ADR-0201). The default fails with
+    /// [`AudioDeviceError::Unsupported`].
+    fn open_application(
+        &self,
+        source: &crate::ports::capture::CaptureSourceId,
+    ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+        let _ = source;
+        Err(AudioDeviceError::Unsupported(format!(
+            "the {} audio backend captures no application",
+            self.backend_id()
+        )))
+    }
 
     /// Negotiate a shared-mode playback stream on the render endpoint
     /// `render` that takes `format` (ADR-0199). Fails with
