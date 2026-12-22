@@ -15,7 +15,15 @@
 //! Both sides go through their device's context guard, one after the
 //! other, never both at once. The keyed mutex orders the GPU work of the
 //! two devices: key 0 lets the source write, key 1 lets the target read.
-//! Every wait on it is bounded.
+//! Every wait on it is bounded, and each side flushes its copy before it
+//! releases the key.
+//!
+//! The key wait runs while the waiting side holds its own context guard,
+//! since the keyed mutex orders that context's commands. This is an
+//! exception to ADR-0017's rule against holding a guard across a wait on
+//! another stage: the wait is bounded by the sync timeout, and in a single
+//! bridge the key is always free by the time it is asked for, because the
+//! same call released it just before.
 
 use std::sync::Arc;
 
@@ -338,15 +346,18 @@ impl SharedSlot {
             } else {
                 KEY_SOURCE
             };
+            // Submit the copy before the other device may take the key,
+            // whether or not the release flushes by itself.
+            guard.flush();
             release(&guard, &self.source_mutex, next)?;
             copied?;
         }
         let guard = target.lock_context();
         acquire(&guard, &self.target_mutex, KEY_TARGET, timeout_ms)?;
         let copied = copy_region(&guard, output, &self.on_target, width, height);
+        guard.flush();
         release(&guard, &self.target_mutex, KEY_SOURCE)?;
         copied?;
-        guard.flush();
         Ok(())
     }
 }

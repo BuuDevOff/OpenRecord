@@ -14,8 +14,8 @@ use openrecord_application::ports::encoding::{
     BackendId, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
     VideoEncoderConfig,
 };
-use openrecord_application::ports::muxing::Container;
-use openrecord_application::ports::recorder::{LaunchError, RecordedFile};
+use openrecord_application::ports::muxing::{Codec, Container, Incompatibility};
+use openrecord_application::ports::recorder::{LaunchError, RecordedFile, RecordingContainer};
 use openrecord_application::ports::streaming::NalFraming;
 use openrecord_application::services::mux_loop::{MuxLoopExit, SyncPolicy};
 use openrecord_application::services::program_output::{ProgramPlan, ProgramRate};
@@ -84,10 +84,12 @@ const MUX_FAILED: &str = "The file could not be written.";
 const THREAD_FAILED: &str = "The threads could not start.";
 /// The plan was refused.
 const PLAN_INVALID: &str = "The settings are not valid.";
+/// The file's extension is not the one of the container asked for.
+pub const WRONG_EXTENSION: &str = "The name has another file type.";
 
 /// Every sentence a launch can fail with.
 #[cfg(test)]
-pub const LAUNCH_FAILURES: [&str; 10] = [
+pub const LAUNCH_FAILURES: [&str; 12] = [
     NO_DISPLAY,
     NO_CANVAS,
     WRITE_DENIED,
@@ -98,6 +100,8 @@ pub const LAUNCH_FAILURES: [&str; 10] = [
     MUX_FAILED,
     THREAD_FAILED,
     PLAN_INVALID,
+    openrecord_application::ports::recorder::ONLY_FRAGMENTED_MP4,
+    WRONG_EXTENSION,
 ];
 
 /// How a recording goes from the screen to the file.
@@ -343,6 +347,21 @@ pub fn recorded_file(
     }
 }
 
+/// The sentence for a recording container that does not take a codec of
+/// the recording (ADR-0123), such as `WebM cannot hold AAC sound.`: the
+/// container and the codec by name, within the 31 characters a launch
+/// failure has. The full reason, with what to use instead, is logged.
+#[must_use]
+pub fn container_refusal(refused: &Incompatibility) -> String {
+    let container = RecordingContainer::try_from(refused.container)
+        .map_or(refused.container.name(), RecordingContainer::short_name);
+    let what = match refused.codec {
+        Codec::Video(_) => "video",
+        Codec::Audio(_) => "sound",
+    };
+    format!("{container} cannot hold {} {what}.", refused.codec)
+}
+
 /// The launch error for a file or journal that could not be created. A
 /// name that is taken moves the recorder to the next one.
 #[must_use]
@@ -392,6 +411,7 @@ mod tests {
     use openrecord_application::ports::capture::{
         CaptureError, CaptureSourceId, VideoCaptureMetricsSnapshot, VideoSourceKind,
     };
+    use openrecord_application::ports::encoding::AudioCodec;
     use openrecord_application::ports::muxing::{MuxError, MuxSummary};
     use openrecord_application::services::canvas_loop::{
         CanvasLoopExit, CanvasLoopReport, PacingStats,
@@ -768,6 +788,46 @@ mod tests {
         let file = recorded_file(PathBuf::from("clip.mp4"), &cancelled, None);
         assert_eq!(file.bytes, 0);
         assert!(!file.complete);
+    }
+
+    #[test]
+    fn every_container_refusal_names_both_and_fits_the_status_line() {
+        let mut refusals = 0;
+        for container in RecordingContainer::ALL {
+            for codec in Codec::ALL {
+                let checked = match codec {
+                    Codec::Video(video) => container.check(video, &[]),
+                    Codec::Audio(audio) => container.check(VideoCodec::Av1, &[audio]),
+                };
+                let Err(refused) = checked else { continue };
+                let sentence = container_refusal(&refused);
+                println!("{container} + {codec}: {sentence}");
+                assert!(sentence.starts_with(container.short_name()), "{sentence}");
+                assert!(sentence.contains(codec.name()), "{sentence}");
+                let shown = problem(Outcome::Refused(leak(sentence)), Ok("Open Record".into()));
+                assert!(
+                    shown.chars().count() <= STATUS_BUDGET,
+                    "{shown:?} is longer than {STATUS_BUDGET} characters"
+                );
+                refusals += 1;
+            }
+        }
+        // fMP4: VP8, VP9, Opus, FLAC, PCM; MKV: none; WebM: H.264, HEVC,
+        // AAC, FLAC, PCM.
+        assert_eq!(refusals, 10);
+        let refused = RecordingContainer::WebM
+            .check(VideoCodec::Av1, &[AudioCodec::Aac])
+            .unwrap_err();
+        assert_eq!(container_refusal(&refused), "WebM cannot hold AAC sound.");
+        let refused = RecordingContainer::WebM
+            .check(VideoCodec::H264, &[])
+            .unwrap_err();
+        assert_eq!(container_refusal(&refused), "WebM cannot hold H.264 video.");
+    }
+
+    /// A sentence the fake launcher can hold.
+    fn leak(sentence: String) -> &'static str {
+        Box::leak(sentence.into_boxed_str())
     }
 
     #[test]

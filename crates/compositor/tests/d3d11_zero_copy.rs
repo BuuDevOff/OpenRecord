@@ -11,8 +11,8 @@ use std::time::Duration;
 use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter, Layer, Rect, Scene};
 use openrecord_compositor::D3d11Compositor;
 use openrecord_gpu::d3d11::{
-    copy_region_from, read_texture, upload_image, AdapterPreference, D3d11Device, PooledTexture,
-    TexturePool, TexturePoolConfig,
+    copy_region_from, read_texture, upload_image, AdapterPreference, BridgeMode, D3d11Device,
+    DeviceBridge, PooledTexture, TexturePool, TexturePoolConfig,
 };
 use openrecord_gpu::TransferStats;
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
@@ -214,4 +214,57 @@ fn cpu_frames_cost_one_counted_upload_each() {
         "CPU fallback on WARP: {:.0} bytes and {:?} of upload per {width}x{height} frame",
         per_frame.cpu_bytes, per_frame.cpu_time
     );
+}
+
+#[test]
+fn frames_bridged_from_a_capture_device_reach_nv12_on_another_device_without_cpu_transfer() {
+    let (capture_device, compositor_device) = (warp(), warp());
+    let surface = surface(&capture_device);
+    let pool = TexturePool::new(Arc::clone(&capture_device), TexturePoolConfig::bgra8(4)).unwrap();
+    let mut bridge = DeviceBridge::new(
+        Arc::clone(&capture_device),
+        Arc::clone(&compositor_device),
+        4,
+    )
+    .unwrap();
+    assert_eq!(bridge.mode(), &BridgeMode::SharedTexture);
+    let mut compositor = D3d11Compositor::new(Arc::clone(&compositor_device), canvas()).unwrap();
+    let before = (capture_device.transfers(), compositor_device.transfers());
+
+    for frame in 0..FRAMES {
+        let captured = capture(&capture_device, &pool, &surface, (0, 0), SURFACE, frame);
+        let VideoFrame::Gpu {
+            format,
+            width,
+            height,
+            handle,
+            color_space,
+            pts,
+        } = captured
+        else {
+            unreachable!("capture delivers GPU frames");
+        };
+        let texture = PooledTexture::from_handle(&handle, &capture_device).unwrap();
+        let bridged = VideoFrame::Gpu {
+            format,
+            width,
+            height,
+            handle: bridge.transfer(texture).expect("bridge").into_handle(),
+            color_space,
+            pts,
+        };
+        let output = compositor.convert(&bridged).expect("fit to the canvas");
+        assert_nv12_on(&compositor_device, &output);
+    }
+
+    let frame_bytes = u64::from(SURFACE.0 * SURFACE.1 * 4);
+    let on_capture = capture_device.transfers().since(&before.0);
+    let on_compositor = compositor_device.transfers().since(&before.1);
+    // The capture copy and the copy into the shared texture.
+    assert_eq!(on_capture.gpu_copies, 2 * FRAMES, "{on_capture:?}");
+    assert_eq!(on_capture.gpu_copy_bytes, 2 * FRAMES * frame_bytes);
+    // The copy out of the shared texture.
+    assert_eq!(on_compositor.gpu_copies, FRAMES, "{on_compositor:?}");
+    assert!(on_capture.is_zero_copy(), "{on_capture:?}");
+    assert!(on_compositor.is_zero_copy(), "{on_compositor:?}");
 }

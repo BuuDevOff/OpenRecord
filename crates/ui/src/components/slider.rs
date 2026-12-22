@@ -1,7 +1,11 @@
 //! Percentage slider.
 //!
 //! The visible parts are one continuous rail with a 3:1 outline, a lit
-//! violet fill and a pearl thumb that catches a specular highlight.
+//! violet fill and a pearl thumb that catches a specular highlight. The
+//! fill keeps an outline in `lit_edge` (3:1 against every panel, where
+//! the violet alone can fall near 1:1), so the rail stays outlined from
+//! end to end; the thumb, with the control outline, and the readout show
+//! the value too (WCAG 2.2, 1.4.11).
 //! Pressing anywhere on the slider takes the value under the pointer;
 //! dragging follows the pointer, beyond the rail too, until the button is
 //! released, and a bubble over the thumb shows the value meanwhile.
@@ -318,15 +322,18 @@ fn glide(is_fill: bool, fraction: f32, element: Div) -> impl IntoElement {
     )
 }
 
-/// The lit part of the rail, from its start to the value.
+/// The lit part of the rail, from its start to the value, outlined like
+/// the rest of the rail but in the lit outline.
 fn fill(rail_top: f32, palette: &Palette) -> Div {
     let shared = palette.shared;
-    div()
+    let fill = div()
         .absolute()
         .left_0()
         .top(px(rail_top))
         .h(px(RAIL))
         .rounded_full()
+        .border_1()
+        .border_color(palette.lit_edge)
         .bg(linear_gradient(
             90.0,
             linear_color_stop(shared.accent_bottom, 0.0),
@@ -335,7 +342,10 @@ fn fill(rail_top: f32, palette: &Palette) -> Div {
         .shadow(vec![
             gpui::BoxShadow::new(px(0.0), px(1.0), shared.accent_rim).inset(),
             halo(&shared, glow::REST),
-        ])
+        ]);
+    #[cfg(test)]
+    let fill = fill.debug_selector(|| "slider-fill".to_owned());
+    fill
 }
 
 /// The pearl thumb with its highlight and violet core, centred on the
@@ -562,6 +572,28 @@ mod tests {
             assert!((f32::from(band.size.height) - control::SM).abs() < 0.01);
             assert!(f32::from(band.size.height) >= control::MIN_TARGET);
             assert!(f32::from(band.size.width) >= control::MIN_TARGET);
+        }
+    }
+
+    #[test]
+    fn the_outlined_fill_runs_from_the_rail_start_to_the_thumb() {
+        // The fill carries the lit outline (`lit_edge`, 3:1 on every
+        // panel), so the rail is outlined end to end: the control outline
+        // past the thumb, the lit outline before it.
+        for value in [25_u8, 75] {
+            let (mut cx, _) = open(Percent::new(value));
+            let band = bounds(&mut cx, "test");
+            let fill = bounds(&mut cx, "slider-fill");
+            let thumb = bounds(&mut cx, "slider-thumb");
+            let start = f32::from(fill.origin.x - band.origin.x);
+            assert!((start - THUMB / 2.0).abs() < 0.01, "fill starts at {start}");
+            let end = f32::from(fill.right());
+            let centre = f32::from(thumb.origin.x) + THUMB / 2.0;
+            assert!(
+                (end - centre).abs() < 0.51,
+                "value {value}: fill ends at {end}, thumb centre {centre}"
+            );
+            assert!((f32::from(fill.size.height) - RAIL).abs() < 0.01);
         }
     }
 

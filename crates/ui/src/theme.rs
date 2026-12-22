@@ -203,10 +203,12 @@ pub struct Appearance {
 impl Global for Appearance {}
 
 /// Panels that hold text never get thinner than this, whatever the window
-/// opacity, so text keeps its contrast (visual direction, Accessibility).
-/// At this density every text colour keeps 4.5:1, and borders and the
-/// focus ring 3:1, over any backdrop (the contrast sweep in the tests).
-/// The default window opacity (70 %) gives panels 0.82, above it.
+/// opacity, so text keeps its contrast (visual direction, Accessibility);
+/// where the window tint is thin they thicken further, to
+/// [`MAX_BACKDROP_SHARE`]. Then every text colour keeps 4.5:1, and
+/// outlines and the focus ring 3:1, on every panel over any backdrop
+/// (`tokens::contrast`). The default window opacity (70 %) gives panels
+/// 0.82, above it.
 pub const MIN_TEXT_PANEL_ALPHA: f32 = 0.80;
 
 /// Density of the frost veil at full blur intensity.
@@ -215,6 +217,133 @@ pub const MAX_FROST_ALPHA: f32 = 0.35;
 /// Opacity of the violet fill of a selected row, as in the scene list of
 /// Production.
 const SELECTED_ALPHA: f32 = 0.22;
+
+/// The most of the backdrop that may show through a panel that holds
+/// text: what the window tint and the panel leave. Where the tint is thin
+/// (under 30 % opacity without blur, under 11 % at the default blur),
+/// panels thicken past [`MIN_TEXT_PANEL_ALPHA`] to keep to it, up to 86 %
+/// with the window clear. At 20 % (an 80 % panel on a clear window) a
+/// hovered raised panel over white let the control outline fall to
+/// 2.78:1 and error text to 4.10:1 on Dark Glass, and a selected row over
+/// black let accent text fall to 4.25:1 on Light Glass.
+pub const MAX_BACKDROP_SHARE: f32 = 0.14;
+
+/// How the secondary text colours brighten (Dark) or darken (Light) as
+/// more of the backdrop shows through the panels, so that each keeps
+/// 4.5:1 over any backdrop at any window opacity and blur.
+///
+/// Up to `faint_holds` of the backdrop, faint text keeps its own colour;
+/// from there it moves to the muted colour, reached at `muted_holds`.
+/// Up to `muted_holds`, muted text keeps its own colour; from there both
+/// move to the primary text colour, reached at [`MAX_BACKDROP_SHARE`].
+/// The default settings let 4.3 % of the backdrop through, under both
+/// thresholds: there the three colours are the tokens themselves.
+/// `tokens::contrast` sweeps opacity and blur over 517 backdrops.
+#[derive(Clone, Copy)]
+struct TextRamp {
+    faint_holds: f32,
+    muted_holds: f32,
+}
+
+/// Dark Glass: faint text (`INK_400`) holds 4.5:1 up to about 6 % of a
+/// white backdrop on a hovered raised panel, muted text up to about 14 %.
+const DARK_RAMP: TextRamp = TextRamp {
+    faint_holds: 0.05,
+    muted_holds: 0.13,
+};
+
+/// Light Glass: faint text (`SLATE_500`) holds up to about 8 % of a black
+/// backdrop on a selected row, muted text up to about 17 %, past
+/// [`MAX_BACKDROP_SHARE`]: muted text keeps its token.
+const LIGHT_RAMP: TextRamp = TextRamp {
+    faint_holds: 0.07,
+    muted_holds: 0.16,
+};
+
+/// Where `share` lies from `from` (0) to `to` (1), clamped: 0 up to
+/// `from`, 1 from `to` on.
+fn ramp(share: f32, from: f32, to: f32) -> f32 {
+    if share <= from {
+        0.0
+    } else if share >= to {
+        1.0
+    } else {
+        (share - from) / (to - from)
+    }
+}
+
+/// `from` moved `t` of the way to `to`, alpha included; `from` or `to`
+/// themselves at the ends.
+fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
+    if t <= 0.0 {
+        return from;
+    }
+    if t >= 1.0 {
+        return to;
+    }
+    let (from, to) = (Rgba::from(from), Rgba::from(to));
+    let lerp = |a: f32, b: f32| a + (b - a) * t;
+    Rgba {
+        r: lerp(from.r, to.r),
+        g: lerp(from.g, to.g),
+        b: lerp(from.b, to.b),
+        a: lerp(from.a, to.a),
+    }
+    .into()
+}
+
+/// Primary, muted and faint text of `theme` for panels that let `share`
+/// of the backdrop through.
+fn text_colors(theme: ThemeKind, share: f32) -> (Hsla, Hsla, Hsla) {
+    let (ramp_at, text, muted, faint) = match theme {
+        ThemeKind::DarkGlass => (
+            DARK_RAMP,
+            with_alpha(tokens::WHITE, 0.95),
+            tokens::INK_200,
+            tokens::INK_400,
+        ),
+        ThemeKind::LightGlass => (
+            LIGHT_RAMP,
+            with_alpha(tokens::SLATE_900, 1.0),
+            tokens::SLATE_700,
+            tokens::SLATE_500,
+        ),
+    };
+    let (muted, faint) = secondary_text(
+        ramp_at,
+        share,
+        text,
+        with_alpha(muted, 1.0),
+        with_alpha(faint, 1.0),
+    );
+    (text, muted, faint)
+}
+
+/// Muted and faint text for panels that let `share` of the backdrop
+/// through: the tokens, or moved towards `text` (see [`TextRamp`]).
+fn secondary_text(
+    ramp_at: TextRamp,
+    share: f32,
+    text: Hsla,
+    muted: Hsla,
+    faint: Hsla,
+) -> (Hsla, Hsla) {
+    let lifted = mix(
+        muted,
+        text,
+        ramp(share, ramp_at.muted_holds, MAX_BACKDROP_SHARE),
+    );
+    let faint = mix(
+        faint,
+        muted,
+        ramp(share, ramp_at.faint_holds, ramp_at.muted_holds),
+    );
+    if share > ramp_at.muted_holds {
+        (lifted, lifted)
+    } else {
+        (lifted, faint)
+    }
+}
 
 /// `top` (alpha `top_alpha`) composited over `bottom` (alpha
 /// `bottom_alpha`), both 0xRRGGBB: the single color that looks the same
@@ -260,6 +389,36 @@ impl ThemeSettings {
         }
     }
 
+    /// The share of the backdrop that shows through a glass panel: what
+    /// the window tint and the panel over it leave. 0 in opaque mode;
+    /// at most [`MAX_BACKDROP_SHARE`].
+    pub fn backdrop_share(&self) -> f32 {
+        (1.0 - self.window_alpha()) * (1.0 - self.panel_alpha())
+    }
+
+    /// Density of the window tint: the frost veil over the tint, 1 in
+    /// opaque mode.
+    fn window_alpha(&self) -> f32 {
+        let frost = self.frost_alpha();
+        frost + self.effective_opacity() * (1.0 - frost)
+    }
+
+    /// Density of glass panels: 12 points over the window opacity, never
+    /// under [`MIN_TEXT_PANEL_ALPHA`], and thick enough that at most
+    /// [`MAX_BACKDROP_SHARE`] of the backdrop shows through.
+    fn panel_alpha(&self) -> f32 {
+        let clear = 1.0 - self.window_alpha();
+        let needed = if clear > MAX_BACKDROP_SHARE {
+            1.0 - MAX_BACKDROP_SHARE / clear
+        } else {
+            0.0
+        };
+        (self.effective_opacity() + 0.12)
+            .max(MIN_TEXT_PANEL_ALPHA)
+            .max(needed)
+            .min(1.0)
+    }
+
     /// The backdrop the window asks the OS for.
     pub fn background_appearance(&self) -> WindowBackgroundAppearance {
         if self.opaque {
@@ -278,7 +437,8 @@ impl ThemeSettings {
     pub fn palette(&self) -> Palette {
         let opacity = self.effective_opacity();
         let frost = self.frost_alpha();
-        let panel = (opacity + 0.12).clamp(MIN_TEXT_PANEL_ALPHA, 1.0);
+        let panel = self.panel_alpha();
+        let (text, text_muted, text_faint) = text_colors(self.theme, self.backdrop_share());
         let panel_strong = (panel + 0.15).min(1.0);
         let glow = self.glow.fraction();
         let light = self.light.fraction();
@@ -315,11 +475,12 @@ impl ThemeSettings {
                     panel_strong: with_alpha(tokens::GRAPHITE_700, panel_strong),
                     border: with_alpha(tokens::WHITE, 0.10),
                     control_border: with_alpha(tokens::WHITE, 0.50),
-                    text: with_alpha(tokens::WHITE, 0.95),
-                    text_muted: with_alpha(tokens::INK_200, 1.0),
-                    text_faint: with_alpha(tokens::INK_400, 1.0),
+                    text,
+                    text_muted,
+                    text_faint,
                     error_text: with_alpha(tokens::RED_200, 1.0),
                     accent_text: with_alpha(tokens::VIOLET_200, 1.0),
+                    lit_edge: with_alpha(tokens::VIOLET_200, 1.0),
                     focus_ring: with_alpha(tokens::VIOLET_300, 1.0),
                     selected: with_alpha(tokens::VIOLET_600, SELECTED_ALPHA),
                     track: with_alpha(tokens::WHITE, 0.12),
@@ -350,11 +511,12 @@ impl ThemeSettings {
                     // A slate hairline: white edges vanish on white panels.
                     border: with_alpha(tokens::SLATE_900, 0.10),
                     control_border: with_alpha(tokens::SLATE_900, 0.56),
-                    text: with_alpha(tokens::SLATE_900, 1.0),
-                    text_muted: with_alpha(tokens::SLATE_700, 1.0),
-                    text_faint: with_alpha(tokens::SLATE_500, 1.0),
+                    text,
+                    text_muted,
+                    text_faint,
                     error_text: with_alpha(tokens::RED_900, 1.0),
                     accent_text: with_alpha(tokens::VIOLET_800, 1.0),
+                    lit_edge: with_alpha(tokens::VIOLET_800, 1.0),
                     // The dark theme's lighter violet reaches only 2.6:1 on
                     // white; the brand violet falls under 3:1 on a well
                     // over a bright backdrop.
@@ -464,9 +626,14 @@ pub struct Palette {
     pub control_border: Hsla,
     /// Primary text.
     pub text: Hsla,
-    /// Secondary text.
+    /// Secondary text. Brighter (Dark) or darker (Light) than its token
+    /// when the panels let much of the backdrop through, so it keeps
+    /// 4.5:1 on every panel at any window opacity and blur.
     pub text_muted: Hsla,
-    /// Captions and placeholders.
+    /// Captions and placeholders, on panels only: never on the bare
+    /// window. Moves towards muted, then primary text as the panels thin
+    /// (like `text_muted`), so it keeps 4.5:1 on every panel at any
+    /// window opacity and blur.
     pub text_faint: Hsla,
     /// Validation errors and invalid field borders. Red is a functional
     /// signal, never decoration; it keeps WCAG AA contrast (4.5:1) on the
@@ -474,6 +641,13 @@ pub struct Palette {
     pub error_text: Hsla,
     /// Accent-colored text.
     pub accent_text: Hsla,
+    /// Outline of a lit control: a switch that is on and the fill of a
+    /// slider. The violet fill itself falls under 3:1 against a panel
+    /// over some backdrops (near 1:1 on Dark Glass over white); this
+    /// outline keeps 3:1 against every panel over any backdrop, so the
+    /// lit part shows whatever the fill does (WCAG 2.2, 1.4.11;
+    /// `tokens/contrast.rs`).
+    pub lit_edge: Hsla,
     /// Keyboard focus ring. Keeps 3:1 contrast against the window and
     /// panels of its theme, so a focused control stands out (WCAG 2.x
     /// non-text contrast).
@@ -690,7 +864,8 @@ mod tests {
         };
         let palette = clear.palette();
         assert!(palette.window.a.abs() < f32::EPSILON);
-        assert!((palette.panel.a - MIN_TEXT_PANEL_ALPHA).abs() < 1e-6);
+        assert!(palette.panel.a >= MIN_TEXT_PANEL_ALPHA);
+        assert!((clear.backdrop_share() - MAX_BACKDROP_SHARE).abs() < 1e-4);
         assert!(palette.panel_strong.a > palette.panel.a);
     }
 
@@ -926,19 +1101,6 @@ mod tests {
         backdrop: Hsla,
     }
 
-    /// WCAG 2.2 text contrast (1.4.3) and non-text contrast (1.4.11)
-    /// over any backdrop. With the window at 0 % opacity, panels sit at
-    /// their floor ([`MIN_TEXT_PANEL_ALPHA`]); blur off and at its limit
-    /// ([`MAX_FROST_ALPHA`]), the window tint lies between the backdrop
-    /// and the panels. Over every backdrop, through the tint, on a panel,
-    /// a raised panel and a well on a panel: text, muted text, accent
-    /// text and error text keep 4.5:1; control outlines and the focus
-    /// ring keep 3:1. The panel hairline (`border`) is decorative and
-    /// faint text is not covered (it is used for captions on solid
-    /// panels; `faint_text_keeps_aa_contrast_on_panels`). Text drawn
-    /// straight on the window, without a panel, is not covered either.
-    /// `cargo test -p openrecord-ui --lib contrast_sweep -- --nocapture`
-    /// prints the lowest ratio of each pair.
     #[test]
     fn white_text_keeps_four_and_a_half_to_one_on_every_lit_fill() {
         // Primary buttons and the segmented thumb (violet 600 to 700, 700
@@ -958,6 +1120,20 @@ mod tests {
         }
     }
 
+    /// WCAG 2.2 text contrast (1.4.3) and non-text contrast (1.4.11)
+    /// over any backdrop. With the window at 0 % opacity, panels let the
+    /// most of the backdrop through ([`MAX_BACKDROP_SHARE`]); blur off
+    /// and at its limit ([`MAX_FROST_ALPHA`]), the window tint lies
+    /// between the backdrop and the panels. Over every backdrop, through
+    /// the tint, on a panel, a dense panel and a well on a panel: text,
+    /// muted, faint, accent and error text keep 4.5:1; control outlines,
+    /// the focus ring and the outline of a lit control keep 3:1. The
+    /// panel hairline (`border`) is decorative. Text drawn straight on
+    /// the window, without a panel, is not covered: at 0 % opacity
+    /// nothing lies between it and the backdrop. `tokens::contrast`
+    /// sweeps every surface over the whole range of opacity and blur.
+    /// `cargo test -p openrecord-ui --lib contrast_sweep -- --nocapture`
+    /// prints the lowest ratio of each pair.
     #[test]
     fn contrast_sweep_over_any_backdrop() {
         let backdrops = backdrops();
@@ -971,14 +1147,16 @@ mod tests {
                     ..ThemeSettings::default()
                 };
                 let palette = settings.palette();
-                assert!((palette.panel.a - MIN_TEXT_PANEL_ALPHA).abs() < 1e-6);
+                assert!(palette.panel.a >= MIN_TEXT_PANEL_ALPHA);
                 let required = [
                     ("text", palette.text, 4.5),
                     ("text_muted", palette.text_muted, 4.5),
+                    ("text_faint", palette.text_faint, 4.5),
                     ("accent_text", palette.accent_text, 4.5),
                     ("error_text", palette.error_text, 4.5),
                     ("control_border", palette.control_border, 3.0),
                     ("focus_ring", palette.focus_ring, 3.0),
+                    ("lit_edge", palette.lit_edge, 3.0),
                 ];
                 for backdrop in &backdrops {
                     let tinted = flatten(palette.window, *backdrop);
@@ -1032,6 +1210,93 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn secondary_text_keeps_its_tokens_at_the_default_settings() {
+        let defaults = ThemeSettings::default();
+        assert!(defaults.backdrop_share() < DARK_RAMP.faint_holds);
+        assert!(defaults.backdrop_share() < LIGHT_RAMP.faint_holds);
+        let dark = defaults.palette();
+        let light = ThemeSettings {
+            theme: ThemeKind::LightGlass,
+            ..defaults
+        }
+        .palette();
+        let same = |a: Hsla, hex: u32| a == tokens::with_alpha(hex, 1.0);
+        assert!(same(dark.text_muted, tokens::INK_200));
+        assert!(same(dark.text_faint, tokens::INK_400));
+        assert!(same(light.text_muted, tokens::SLATE_700));
+        assert!(same(light.text_faint, tokens::SLATE_500));
+    }
+
+    #[test]
+    fn secondary_text_moves_towards_primary_text_as_the_panels_thin() {
+        for theme in ThemeKind::ALL {
+            for blur in [0, 60, 100] {
+                let at = |opacity| {
+                    ThemeSettings {
+                        theme,
+                        window_opacity: Percent::new(opacity),
+                        blur: Percent::new(blur),
+                        ..ThemeSettings::default()
+                    }
+                    .palette()
+                };
+                // Faint text never outshines muted text, and muted text
+                // never moves away from primary text as the panels thin.
+                let gap = |a: Hsla, b: Hsla| (a.l - b.l).abs();
+                let opaque_muted = gap(at(100).text_muted, at(100).text);
+                for opacity in 0..=100 {
+                    let palette = at(opacity);
+                    let faint = gap(palette.text_faint, palette.text);
+                    let muted = gap(palette.text_muted, palette.text);
+                    assert!(faint + 1e-4 >= muted, "{theme:?} {opacity} % {blur} %");
+                    assert!(
+                        muted <= opaque_muted + 1e-4,
+                        "{theme:?} {opacity} % {blur} %"
+                    );
+                }
+                // With the window clear, faint text has left its token.
+                if blur == 0 {
+                    assert_ne!(at(0).text_faint, at(100).text_faint, "{theme:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn panels_thicken_where_the_window_tint_is_thin() {
+        for theme in ThemeKind::ALL {
+            for opacity in 0..=100 {
+                for blur in [0, 10, 60, 100] {
+                    let settings = ThemeSettings {
+                        theme,
+                        window_opacity: Percent::new(opacity),
+                        blur: Percent::new(blur),
+                        ..ThemeSettings::default()
+                    };
+                    let share = settings.backdrop_share();
+                    assert!(share <= MAX_BACKDROP_SHARE + 1e-6, "{opacity} % {blur} %");
+                    assert!(settings.palette().panel.a >= MIN_TEXT_PANEL_ALPHA - 1e-6);
+                }
+            }
+        }
+        let at = |opacity, blur| ThemeSettings {
+            window_opacity: Percent::new(opacity),
+            blur: Percent::new(blur),
+            ..ThemeSettings::default()
+        };
+        // A clear window: 86 % panels. The default settings and a clear
+        // window at full blur keep the density they had.
+        assert!((at(0, 0).palette().panel.a - 0.86).abs() < 1e-4);
+        assert!((at(70, 60).palette().panel.a - 0.82).abs() < 1e-4);
+        assert!((at(0, 100).palette().panel.a - MIN_TEXT_PANEL_ALPHA).abs() < 1e-4);
+        let opaque = ThemeSettings {
+            opaque: true,
+            ..at(0, 0)
+        };
+        assert!(opaque.backdrop_share().abs() < f32::EPSILON);
     }
 
     #[test]

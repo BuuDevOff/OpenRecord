@@ -3,6 +3,11 @@
 //! audio from the application's engine, open the video side and start
 //! the pipeline; without the audio when it cannot have any, saying why.
 //!
+//! A launch writes the container the recorder asks for (ADR-0123): the
+//! plan's container, the file and the journal header follow it, and a
+//! container that does not take the picture's or the sound's codec is
+//! refused by name before any file is created.
+//!
 //! The video side is a [`VideoSide`]: the Windows display capture with
 //! NVENC or rav1e in the app, a paced synthetic source in tests.
 
@@ -16,8 +21,10 @@ use futures::executor::block_on;
 use openrecord_application::ports::capture::VideoCapturePort;
 use openrecord_application::ports::compositor::FrameConverter;
 use openrecord_application::ports::encoding::EncodingPort;
+use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::{
-    LaunchError, LaunchedRecording, RecordedFile, RecordingLauncher,
+    LaunchError, LaunchedRecording, RecordedFile, RecordingContainer, RecordingLauncher,
+    ONLY_FRAGMENTED_MP4,
 };
 use openrecord_application::services::recording::{
     Recording, RecordingError, RecordingOutput, RecordingPlan, RecordingReport,
@@ -28,13 +35,13 @@ use openrecord_application::services::recording_audio::RecordingAudio;
 use openrecord_media_core::MediaClock;
 use openrecord_muxing::Muxer;
 use openrecord_recovery::{
-    create_journal_file, create_recording_file, journal_path_for, JournalHeader,
+    create_journal_file, create_recording_file, journal_container, journal_path_for, JournalHeader,
 };
 use tracing::{info, warn};
 
 use super::plan::{
-    create_failure, failed_stage, lost_frames, recorded_file, start_failure, PAUSE_FAILED,
-    RESUME_FAILED, STOP_FAILED,
+    container_refusal, create_failure, failed_stage, lost_frames, recorded_file, start_failure,
+    PAUSE_FAILED, RESUME_FAILED, STOP_FAILED, WRONG_EXTENSION,
 };
 use crate::sound::{AppAudio, NoSound};
 
@@ -103,11 +110,34 @@ impl Drop for Created {
     }
 }
 
-/// Create the recording and its journal next to it. The recording file
-/// has a second handle, so its syncs run beside the writes (ADR-0051).
+/// Create a fragmented MP4 recording and its journal next to it, as
+/// [`create_output_in`] does. `path` must end in `.mp4`: a launcher that
+/// writes fragmented MP4 only never writes it under another extension.
 pub(super) fn create_output(
     path: &Path,
     session: u64,
+    created: &mut Created,
+) -> Result<RecordingOutput, LaunchError> {
+    if !has_extension(path, RecordingContainer::FragmentedMp4) {
+        warn!("a fragmented MP4 recording was asked under another extension");
+        return Err(LaunchError::Failed(ONLY_FRAGMENTED_MP4.into()));
+    }
+    create_output_in(path, session, Container::FMp4, created)
+}
+
+/// Whether `path` ends in the extension of `container`, case aside.
+fn has_extension(path: &Path, container: RecordingContainer) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(container.extension()))
+}
+
+/// Create the recording and its journal next to it, the journal header
+/// naming `container`. The recording file has a second handle, so its
+/// syncs run beside the writes (ADR-0051).
+pub(super) fn create_output_in(
+    path: &Path,
+    session: u64,
+    container: Container,
     created: &mut Created,
 ) -> Result<RecordingOutput, LaunchError> {
     let file = create_recording_file(path).map_err(|error| create_failure(&error))?;
@@ -118,7 +148,7 @@ pub(super) fn create_output(
     let header = JournalHeader {
         session,
         media,
-        container: "fmp4".into(),
+        container: journal_container(container).into(),
     };
     // A journal left under this name makes the name taken, as the file.
     let journal = create_journal_file(path, &header).map_err(|error| create_failure(&error))?;
@@ -186,18 +216,35 @@ impl<V: VideoSide> AvLauncher<V> {
         self
     }
 
-    /// Start recording `session` into `path` with `audio`.
+    /// Start recording `session` into `path` in `container` with `audio`.
+    /// A container that does not take the picture's codec or a track's is
+    /// refused by name before the file is created: never by dropping the
+    /// sound.
     fn attempt(
         &self,
         path: &Path,
         session: u64,
+        container: RecordingContainer,
         audio: Option<RecordingAudio>,
     ) -> Result<Recording, Attempt> {
-        let mut created = Created::default();
-        let output = create_output(path, session, &mut created).map_err(Attempt::Launch)?;
-        let parts = self
+        let mut parts = self
             .video
             .open(&self.clock, session)
+            .map_err(Attempt::Launch)?;
+        let audio_codecs: Vec<_> = audio
+            .iter()
+            .flat_map(|audio| audio.plan.tracks.iter())
+            .map(|track| track.encoder.codec)
+            .collect();
+        if let Err(refused) = container.check(parts.plan.encoder.codec, &audio_codecs) {
+            warn!(%refused, "the recording container does not take the codecs");
+            return Err(Attempt::Launch(LaunchError::Failed(container_refusal(
+                &refused,
+            ))));
+        }
+        parts.plan.container = container.container();
+        let mut created = Created::default();
+        let output = create_output_in(path, session, container.container(), &mut created)
             .map_err(Attempt::Launch)?;
         let recording = block_on(Recording::start_with_audio(
             parts.plan,
@@ -233,6 +280,21 @@ impl<V: VideoSide> RecordingLauncher for AvLauncher<V> {
     }
 
     fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        self.launch_in(path, RecordingContainer::FragmentedMp4)
+    }
+
+    fn launch_in(
+        &self,
+        path: &Path,
+        container: RecordingContainer,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        if !has_extension(path, container) {
+            warn!(
+                container = container.short_name(),
+                "a recording was asked under another extension"
+            );
+            return Err(LaunchError::Failed(WRONG_EXTENSION.into()));
+        }
         if name_taken(path) {
             return Err(LaunchError::FileExists);
         }
@@ -250,7 +312,7 @@ impl<V: VideoSide> RecordingLauncher for AvLauncher<V> {
             }
         };
         let tracks = audio.as_ref().map_or(0, |audio| audio.plan.tracks.len());
-        let recording = match self.attempt(path, session, audio) {
+        let recording = match self.attempt(path, session, container, audio) {
             Ok(recording) => recording,
             Err(Attempt::Launch(error)) => return Err(error),
             Err(Attempt::Pipeline(error)) if tracks == 0 => {
@@ -263,7 +325,7 @@ impl<V: VideoSide> RecordingLauncher for AvLauncher<V> {
             Err(Attempt::Pipeline(error)) => {
                 log_start_failure(&error, true);
                 note = Some(NoSound::TracksFailed);
-                match self.attempt(path, session, None) {
+                match self.attempt(path, session, container, None) {
                     Ok(recording) => recording,
                     Err(Attempt::Launch(error)) => return Err(error),
                     Err(Attempt::Pipeline(error)) => {
@@ -276,6 +338,7 @@ impl<V: VideoSide> RecordingLauncher for AvLauncher<V> {
         let tracks = if note.is_some() { 0 } else { tracks };
         info!(
             video = self.video.name(),
+            container = container.short_name(),
             audio_tracks = tracks,
             "recording started"
         );

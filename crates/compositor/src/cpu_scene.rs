@@ -12,7 +12,9 @@
 
 use std::sync::Arc;
 
-use openrecord_application::ports::compositor::{CanvasFormat, CompositorError, SceneComposer};
+use openrecord_application::ports::compositor::{
+    CanvasFormat, CompositorError, LayerFilter, SceneComposer,
+};
 use openrecord_media_core::{PixelFormat, Timestamp, VideoFrame};
 
 use crate::blend::{blend, check_blends, LayerBlend};
@@ -155,10 +157,36 @@ impl CpuSceneCompositor {
         Ok(canvas.iter().map(|pixel| quantize(*pixel)).collect())
     }
 
+    /// [`compose`](Self::compose) with every layer's source passed through
+    /// its chain of `filters` first, one chain per layer of `scene` in
+    /// order, or none at all (ADR-0127). Image masks name their image
+    /// among `sources`. See [`crate::filters::filter_scene`].
+    pub fn compose_filtered(
+        &self,
+        scene: &Scene,
+        filters: &[Vec<LayerFilter>],
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        let rgb = self.compose_filtered_rgb(scene, filters, sources)?;
+        Ok(self.to_frame(&rgb, pts))
+    }
+
+    /// The canvas of [`compose_filtered`](Self::compose_filtered) before
+    /// the conversion to Y'CbCr: quantized R'G'B', row by row.
+    pub fn compose_filtered_rgb(
+        &self,
+        scene: &Scene,
+        filters: &[Vec<LayerFilter>],
+        sources: &[VideoFrame],
+    ) -> Result<Vec<[u8; 3]>, CompositorError> {
+        let (scene, sources) = crate::filters::filter_scene(scene, filters, sources)?;
+        self.compose_rgb(&scene, &sources)
+    }
+
     /// [`compose`](Self::compose) with the blend mode of every layer given
     /// in `blends`, one per layer of `scene` in order; empty `blends` keeps
-    /// each layer's own (ADR-0103). Additive, Multiply and Screen reach the
-    /// compositor this way until the port's `BlendMode` carries them.
+    /// each layer's own (ADR-0103), which the port's `BlendMode` carries.
     pub fn compose_blended(
         &self,
         scene: &Scene,

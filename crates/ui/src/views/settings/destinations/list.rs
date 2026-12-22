@@ -17,7 +17,9 @@ use crate::components::{
 };
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
-use crate::views::settings::page::{column, error_note, header_with_action, note, page_header};
+use crate::views::settings::page::{
+    column, error_note, header_with_action, page_header, page_note,
+};
 use crate::views::settings::{SettingsCategory, SettingsView};
 
 /// Height of a destination row.
@@ -83,7 +85,7 @@ impl SettingsView {
             None => {
                 return page
                     .child(header)
-                    .child(note(current_persistence_note(cx), palette));
+                    .child(page_note(current_persistence_note(cx), palette));
             }
             Some(Err(error)) => {
                 return page.child(header).child(error_note(
@@ -100,7 +102,7 @@ impl SettingsView {
         } else {
             page.child(header_with_action(header, self.add_button(palette, cx)))
         };
-        page = page.child(note(current_persistence_note(cx), palette));
+        page = page.child(page_note(current_persistence_note(cx), palette));
         if let Some(notice) = &self.destinations.notice {
             page = page.child(error_note("destinations-notice", notice.clone(), palette));
         }

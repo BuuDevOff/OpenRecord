@@ -84,6 +84,10 @@ impl ScenesRail {
             .min_h(px(0.0))
             .max_h(relative(MAX_SHARE))
             .child(header);
+        #[cfg(test)]
+        {
+            panel = panel.debug_selector(|| "scenes-panel".to_owned());
+        }
         if let SaveState::Failed(reason) = &self.save {
             panel = panel.child(error_line(
                 format!(
@@ -265,6 +269,8 @@ impl ScenesRail {
             .on_drop(cx.listener(move |rail, dragged: &DraggedScene, _, cx| {
                 rail.drop_scene(dragged.id, id, cx);
             }));
+        #[cfg(test)]
+        let base = base.debug_selector(move || format!("scene-row-{}", id.get()));
         let base = if row.active {
             let base = base
                 .aria_active_descendant()

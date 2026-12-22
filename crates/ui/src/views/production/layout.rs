@@ -171,6 +171,8 @@ impl Parts {
                 .flex_none()
                 .flex()
                 .flex_col()
+                // Headless tests find the dock by it.
+                .debug_selector(|| "mixer-dock".to_owned())
                 .child(mixer_bar)
                 .child(panel)
         });
@@ -200,6 +202,10 @@ impl Parts {
                 .flex()
                 .flex_col()
                 .child(rail.flex_1());
+            #[cfg(test)]
+            {
+                column = column.debug_selector(|| "right-rail".to_owned());
+            }
             if let MixerPlace::Right(_) = arranged.mixer {
                 column = column.children(mixer.take());
             }

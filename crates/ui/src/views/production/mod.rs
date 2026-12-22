@@ -12,6 +12,8 @@
 //! shows changes: no animation, no continuous repaint.
 
 mod actions;
+#[cfg(all(test, debug_assertions))]
+mod anatomy_tests;
 mod arrange;
 mod camera_setup;
 mod channels;

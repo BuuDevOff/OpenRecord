@@ -6,7 +6,7 @@ use gpui::{div, prelude::*, AnyElement, Context, FontWeight, Role};
 use openrecord_domain::platform::{AuthMethod, PlatformInfo};
 
 use super::destinations::catalog::{auth_label, category_label, is_custom};
-use super::page::{column, note, page_header};
+use super::page::{column, page_header, page_note};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{button, glass_panel, platform_badge, section_header, ButtonKind};
 use crate::theme::Palette;
@@ -65,7 +65,7 @@ impl SettingsView {
         };
         column()
             .child(page_header(category.label(), category.summary(), palette))
-            .child(note("Sign-in is not available yet.", palette))
+            .child(page_note("Sign-in is not available yet.", palette))
             .child(panel)
             .into_any_element()
     }

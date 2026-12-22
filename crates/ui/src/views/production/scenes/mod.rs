@@ -16,7 +16,7 @@
 #[cfg(all(test, debug_assertions))]
 mod accessible_names_tests;
 #[cfg(debug_assertions)]
-mod demo;
+pub(super) mod demo;
 mod files;
 pub(super) mod keys;
 mod menus;

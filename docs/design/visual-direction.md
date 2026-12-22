@@ -132,12 +132,19 @@ sliders, switches and buttons.
     16 px icon, an accessible name and a tooltip. Disabled: 45 %
     opacity; Enter and Space never click it, even focused, and callers
     give it no click handler.
-  - *Switch.* A 44 × 24 px track and an 18 px pearl knob with a specular
-    highlight, 3 px from every edge (20 px of travel), on the snap
-    spring. Off: a sunken well with the control outline. On: violet 700
-    to 500 with the resting glow; under the pointer its edge lights.
+  - *Switch.* A 44 × 24 px track and an 18 px knob, 3 px from every
+    edge (20 px of travel), on the snap spring. Off: a sunken well with
+    the control outline and a flat knob at the left end (pale grey in
+    Dark, slate in Light). On: violet 700 to 500 with the resting glow,
+    a pearl knob with a specular highlight at the right end, and the lit
+    outline (`lit_edge`: violet 200 in Dark, 800 in Light); under the
+    pointer the edge takes the muted (off) or primary (on) text colour.
+    The violet alone falls to about 1:1 against a Dark panel over a
+    white backdrop, so the state is carried by the knob's end of a
+    track whose outline keeps 3:1 on every panel.
   - *Slider.* A 24 px band holds a 6 px rail with the control outline, a
-    fill from violet 700 to 400 with the resting glow, and an 18 px pearl
+    fill from violet 700 to 400 with the resting glow and the lit outline
+    (so the rail is outlined end to end at 3:1), and an 18 px pearl
     thumb with a specular highlight, the outline, the knob shadow and the
     glow, brighter while dragged. The thumb travels the band width less
     one thumb. While the thumb is dragged, a 48 × 24 px bubble 6 px above
@@ -160,33 +167,53 @@ sliders, switches and buttons.
   - *Motion.* Springs run only while something moves: a settled control
     asks for no frame, and with reduced motion none animates (measured,
     `docs/benchmarks.md`).
-- **Contrast over any backdrop.** Computed, not captured: a test
-  (`theme::tests::contrast_sweep_over_any_backdrop`) composites 517
-  backdrops (an 8 × 8 × 8 RGB grid, black, white and saturated
-  primaries) under the window tint and `panel`, `panel_strong` and
-  `well`, at the minimum panel density (`MIN_TEXT_PANEL_ALPHA`, now 80 %)
-  and at the frost limit, in both themes. Lowest ratios, Dark / Light:
-  text 7.18 / 9.96, muted text 4.84 / 5.07, accent text 5.57 / 4.89,
-  error text 5.35 / 5.46, control outline 3.28 / 3.45, focus ring
-  4.19 / 3.87. Faint text is not held to 4.5:1 over every backdrop
-  at that density (lowest 3.65 / 4.08).
-- **Contrast of every token pair.** A second test
-  (`tokens::contrast`) computes the WCAG 2.2 ratio of every text colour
-  and every identifying control colour on every surface it is drawn on
-  (window, panel, panel_strong, raised and hovered glass, a selected row
-  on a panel and in a menu, a well on a panel and in a menu), in both
+- **Contrast over any backdrop.** Computed, not captured. Panels never
+  get thinner than 80 % (`MIN_TEXT_PANEL_ALPHA`), and where the window
+  tint is thin they thicken until at most 14 % of the backdrop shows
+  through (`MAX_BACKDROP_SHARE`: 86 % panels on a clear window; the
+  default settings let 4.3 % through and keep their 82 % panels). As more
+  of the backdrop shows, muted and faint text move towards the primary
+  text colour: faint text keeps its token up to 5 % (Dark) or 7 % (Light)
+  of the backdrop, then moves to the muted colour, reached at 13 % /
+  16 %; past that Dark muted text moves on towards primary text. At the
+  default settings all three are their tokens.
+  A test (`tokens::contrast`) composites 517 backdrops (an 8 × 8 × 8 RGB
+  grid, black, white and saturated primaries) under the window tint at
+  every window opacity (every 5 points) and blur (every 10), on every
+  panel surface (panel, panel_strong, raised and hovered glass, a
+  selected row on a panel and in a menu, a well on a panel and in a
+  menu), in both themes. Lowest ratios, Dark / Light: text 6.60 / 9.74,
+  muted text 4.71 / 4.96, faint text 4.66 / 4.55, accent text
+  5.11 / 4.78, error text 4.90 / 5.34, control outline 3.11 / 3.41,
+  focus ring 3.84 / 3.78, the knob of a switch that is off 5.49 / 3.29,
+  the lit outline 5.11 / 4.78. `theme::tests::contrast_sweep_over_any_backdrop`
+  keeps the narrower sweep (panel, panel_strong and well at the clearest
+  window, blur off and at the frost limit).
+- **Lit controls.** The violet of a switch that is on and of a slider's
+  fill falls under 3:1 against a panel over some backdrops (lowest
+  1.00:1 Dark over white, 1.45:1 Light over black). Both carry the lit
+  outline (`lit_edge`: violet 200 in Dark, 800 in Light, at least 3:1 on
+  every panel), so the switch's state shows by its knob's end of an
+  outlined track and the slider's rail is outlined end to end, with the
+  thumb and the readout giving the value.
+- **Contrast of every token pair.** The same test computes each pair
+  on every surface it is drawn on, the bare window included, in both
   themes, opaque and as glass at the default settings over 27
   backdrops. Text, muted, faint, accent and error text keep 4.5:1 (no
-  text is large enough for 3:1); control outlines, the focus ring and
-  the knob of a switch that is off keep 3:1. Faint, accent and error
-  text are measured on panels only: the bare window carries the
-  title bar and page headers, in primary and muted text. Lowest ratios,
-  Dark / Light: text 9.13 / 8.93, muted 6.19 / 4.55, faint 4.78 / 4.65,
-  accent 7.29 / 5.58, error 7.00 / 6.22, control outline 3.83 / 3.31,
-  focus ring 5.36 / 3.47, knob off 6.60 / 3.90. Faint text was lightened
-  in Dark (#B3B0C2) and darkened in Light (#57516D) to get there, and the
-  off knob of a Light switch is slate (#6E6884): a white knob vanished on
-  its light well (1.15:1).
+  text is large enough for 3:1); control outlines, the focus ring, the
+  knob of a switch that is off and the lit outline keep 3:1. Faint and
+  accent text are measured on panels only: the bare window carries the
+  title bar, page headers and page notes in primary and muted text
+  (Settings notes outside a panel use `page_note`, in muted text), and
+  the errors of a Settings page. Lowest ratios, Dark / Light: text
+  9.13 / 8.93, muted 6.19 / 4.55, faint 4.78 / 4.65, accent 7.29 / 5.58,
+  error 6.84 / 4.89, control outline 3.83 / 3.31, focus ring
+  5.36 / 3.47, knob off 6.60 / 3.90, lit outline 7.29 / 5.58. Faint text
+  was lightened in Dark (#B3B0C2) and darkened in Light (#57516D) to get
+  there, and the off knob of a Light switch is slate (#6E6884): a white
+  knob vanished on its light well (1.15:1). Text on the bare window is
+  not held over every backdrop: with the window at 0 % opacity nothing
+  lies between it and the backdrop.
 - **Type.** Panel titles are in sentence case, not capitals.
 
 ## Production workspace

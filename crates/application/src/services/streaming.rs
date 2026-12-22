@@ -15,6 +15,14 @@
 //! the recording or another destination; it drops its own packets
 //! instead ([`CongestionPolicy`]) and resumes at a keyframe.
 //!
+//! # Audio per destination
+//!
+//! [`StreamingService::start_routed`] lets each destination publish its
+//! own selection of the layout's audio tracks ([`AudioSelection`]): its
+//! own mix first, then the VOD track (TASK.md 6.1j, ADR-0136). Its
+//! connection opens with the video and those tracks only, renumbered from
+//! 0, and packets of the other tracks never enter its queue.
+//!
 //! # Reconnects
 //!
 //! A failed connection is retried with the [`ReconnectPolicy`]'s capped
@@ -50,6 +58,7 @@
 //! [`DestinationService::resolve_enabled`]: crate::services::destinations::DestinationService::resolve_enabled
 //! [`DestinationState`]: openrecord_domain::stream::DestinationState
 
+mod audio;
 mod jitter;
 mod lane;
 mod queue;
@@ -71,9 +80,11 @@ use openrecord_domain::stream::ReconnectPolicy;
 use thiserror::Error;
 use tracing::{info, warn};
 
+pub use audio::{AudioSelection, SelectionProblem};
 pub use jitter::{FixedJitter, JitterSource, RandomJitter};
 pub use queue::CongestionPolicy;
 
+use audio::LaneAudio;
 use lane::{Lane, StatusHub};
 use queue::{PacketQueue, Pushed};
 use worker::{DoneSignal, Worker, WorkerSettings};
@@ -150,6 +161,9 @@ pub enum StreamingError {
     /// A worker thread could not be started.
     #[error("could not start a stream worker thread: {0}")]
     Spawn(#[source] std::io::Error),
+    /// An audio selection names a track the layout lacks, or one twice.
+    #[error("an audio selection names audio track {} the stream lacks or twice", .0.track)]
+    InvalidAudioSelection(SelectionProblem),
 }
 
 /// Publishes one stream to many destinations; see the module
@@ -236,7 +250,30 @@ impl StreamingService {
         layout: StreamLayout,
         gate: &TargetGate<'_>,
     ) -> Result<StreamSession, StreamingError> {
+        self.start_routed(resolved, layout, &AudioSelection::all(), gate)
+    }
+
+    /// [`Self::start_gated`], where each destination publishes the audio
+    /// tracks `audio` selects for it, in that order, as a stream of its
+    /// own: the transport's and the gate's checks and the connection see
+    /// the video and those tracks only.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_gated`], and
+    /// [`StreamingError::InvalidAudioSelection`] before anything starts
+    /// when a selection names a track the layout lacks, or one twice.
+    pub fn start_routed(
+        &self,
+        resolved: Vec<ResolvedTarget>,
+        layout: StreamLayout,
+        audio: &AudioSelection,
+        gate: &TargetGate<'_>,
+    ) -> Result<StreamSession, StreamingError> {
         layout.validate().map_err(StreamingError::InvalidLayout)?;
+        audio
+            .check(&layout)
+            .map_err(StreamingError::InvalidAudioSelection)?;
         let mut seen = HashSet::new();
         if let Some((duplicate, _)) = resolved.iter().find(|(id, _)| !seen.insert(*id)) {
             return Err(StreamingError::DuplicateDestination(*duplicate));
@@ -250,13 +287,16 @@ impl StreamingService {
         }
         let layout = Arc::new(layout);
         let mut lanes = Vec::with_capacity(resolved.len());
+        let mut layouts = Vec::with_capacity(resolved.len());
         let mut pending = Vec::new();
         for (destination, result) in resolved {
-            let (lane, target) = self.lane(destination, result, &layout, gate);
+            let own = LaneAudio::new(&layout, audio.of(destination));
+            let (lane, target) = self.lane(destination, result, &own, gate);
             if let Some(target) = target {
                 pending.push((lanes.len(), target));
             }
             lanes.push(lane);
+            layouts.push(own.layout);
         }
         self.hub.replace(lanes.clone());
         for lane in &lanes {
@@ -280,7 +320,7 @@ impl StreamingService {
                 transport: Arc::clone(&self.transport),
                 hub: Arc::clone(&self.hub),
                 jitter: Arc::clone(&self.jitter),
-                layout,
+                layouts,
                 settings: WorkerSettings {
                     reconnect: self.config.reconnect,
                     stable_after: self.config.stable_after,
@@ -327,14 +367,16 @@ fn plan_target(
 }
 
 impl StreamingService {
-    /// The lane of one destination, and its target when it can connect.
+    /// The lane of one destination, publishing `audio`, and its target
+    /// when it can connect.
     fn lane(
         &self,
         destination: DestinationId,
         resolved: Result<PublishTarget, DestinationError>,
-        layout: &StreamLayout,
+        audio: &LaneAudio,
         gate: &TargetGate<'_>,
     ) -> (Arc<Lane>, Option<PublishTarget>) {
+        let layout = audio.layout.as_ref();
         let plan = plan_target(self.transport.as_ref(), resolved, layout, gate);
         let (status, carried, target) = match plan {
             Ok((target, carried)) => (LinkStatus::Connecting, carried, Some(target)),
@@ -349,7 +391,8 @@ impl StreamingService {
             }
         };
         let queue = PacketQueue::new(self.config.congestion, layout.audio.len(), carried);
-        (Arc::new(Lane::new(destination, queue, status)), target)
+        let lane = Lane::new(destination, queue, status).with_audio_map(audio.map.clone());
+        (Arc::new(lane), target)
     }
 }
 
@@ -435,7 +478,8 @@ struct Spawner {
     transport: Arc<dyn PublishTransport>,
     hub: Arc<StatusHub>,
     jitter: Arc<dyn JitterSource>,
-    layout: Arc<StreamLayout>,
+    /// The layout each lane publishes, by lane index.
+    layouts: Vec<Arc<StreamLayout>>,
     settings: WorkerSettings,
     /// Receives a worker's generation when it ends.
     done: Sender<u64>,
@@ -584,7 +628,8 @@ impl StreamSession {
             return Err(RetryError::NotFailed);
         }
         let spawner = &self.spawner;
-        let plan = plan_target(spawner.transport.as_ref(), resolved, &spawner.layout, gate);
+        let layout = &spawner.layouts[index];
+        let plan = plan_target(spawner.transport.as_ref(), resolved, layout, gate);
         let (target, carried) = match plan {
             Ok(plan) => plan,
             Err(reason) => {
@@ -628,7 +673,7 @@ impl StreamSession {
             hub: Arc::clone(&spawner.hub),
             transport: Arc::clone(&spawner.transport),
             target,
-            layout: Arc::clone(&spawner.layout),
+            layout: Arc::clone(&spawner.layouts[index]),
             abort: abort.clone(),
             settings: spawner.settings,
             jitter: Arc::clone(&spawner.jitter),
