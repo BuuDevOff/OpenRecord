@@ -1,6 +1,9 @@
 //! The shared pages over a fake engine (ADR-0313): no browser runs.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use openrecord_domain::canvas::Size;
 use openrecord_domain::source::BrowserPage;
@@ -108,6 +111,56 @@ fn the_switch_closes_every_page_at_once_and_is_kept() {
     pages.set_on(false).unwrap();
     let next = BrowserPages::new(Some(Arc::new(fake.clone()))).with_switch(kept);
     assert!(!next.is_on());
+}
+
+/// A disk slow to save "off": it is still writing when the next choice is
+/// made.
+#[derive(Debug)]
+struct SlowDisk {
+    kept: AtomicBool,
+    begun: Mutex<mpsc::Sender<()>>,
+    /// Told when "on" is saved.
+    on_saved: (Mutex<mpsc::Sender<()>>, Mutex<mpsc::Receiver<()>>),
+}
+
+impl BrowserSwitchStore for SlowDisk {
+    fn load(&self) -> bool {
+        self.kept.load(Ordering::Acquire)
+    }
+
+    fn save(&self, on: bool) -> Result<(), String> {
+        if on {
+            self.kept.store(true, Ordering::Release);
+            let _ = lock(&self.on_saved.0).send(());
+        } else {
+            let _ = lock(&self.begun).send(());
+            // The other save goes past this one only if nothing holds it.
+            let _ = lock(&self.on_saved.1).recv_timeout(Duration::from_millis(200));
+            self.kept.store(false, Ordering::Release);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn of_two_choices_in_a_row_the_last_one_is_kept() {
+    let (begun, off_begun) = mpsc::channel();
+    let (saved, on_saved) = mpsc::channel();
+    let disk = Arc::new(SlowDisk {
+        kept: AtomicBool::new(true),
+        begun: Mutex::new(begun),
+        on_saved: (Mutex::new(saved), Mutex::new(on_saved)),
+    });
+    let pages =
+        BrowserPages::new(None).with_switch(Arc::clone(&disk) as Arc<dyn BrowserSwitchStore>);
+    thread::scope(|scope| {
+        scope.spawn(|| pages.set_on(false));
+        off_begun.recv().unwrap();
+        assert!(!pages.is_on(), "off before the disk answered");
+        pages.set_on(true).unwrap();
+    });
+    assert!(pages.is_on());
+    assert!(disk.load(), "the next run has the last choice");
 }
 
 #[test]

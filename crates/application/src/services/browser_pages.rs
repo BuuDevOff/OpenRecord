@@ -41,6 +41,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug)]
 struct State {
     on: bool,
+    /// The last choice made with the switch, the one to keep.
+    chosen: bool,
     pages: HashMap<PageRequest, Weak<Page>>,
 }
 
@@ -52,6 +54,9 @@ pub struct BrowserPages {
     /// Where the switch is kept; without it, it holds until the app
     /// closes.
     store: Option<Arc<dyn BrowserSwitchStore>>,
+    /// Held while the switch is saved: of two choices in a row on a slow
+    /// disk, the last one is kept.
+    saving: Mutex<()>,
     state: Mutex<State>,
 }
 
@@ -62,8 +67,10 @@ impl BrowserPages {
         Self {
             engine,
             store: None,
+            saving: Mutex::new(()),
             state: Mutex::new(State {
                 on: true,
+                chosen: true,
                 pages: HashMap::new(),
             }),
         }
@@ -129,6 +136,7 @@ impl BrowserPageControl for BrowserPages {
     }
 
     fn set_on(&self, on: bool) -> Result<(), String> {
+        lock(&self.state).chosen = on;
         let mut state = lock(&self.state);
         if state.on != on {
             state.on = on;
@@ -143,9 +151,13 @@ impl BrowserPageControl for BrowserPages {
         }
         drop(state);
         match &self.store {
-            Some(store) => store.save(on).inspect_err(|error| {
-                warn!(%error, "the browser source switch was not saved");
-            }),
+            Some(store) => {
+                let _one_at_a_time = lock(&self.saving);
+                let chosen = lock(&self.state).chosen;
+                store.save(chosen).inspect_err(|error| {
+                    warn!(%error, "the browser source switch was not saved");
+                })
+            }
             None => Ok(()),
         }
     }
