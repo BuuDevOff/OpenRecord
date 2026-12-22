@@ -54,6 +54,26 @@ the quick control changes the delay. The page keeps:
   1 to 64 GB (0 for none but the free space). The page says what your
   longest delay takes at most, and warns when it does not fit: Go Live
   then refuses to start, with the reason.
+- **While the delay builds and when it shrinks**: what your viewers see
+  beside the delayed stream. The profile above decides what is offered.
+  - **Competitive** replays the last moments your viewers saw. The delay
+    itself keeps only a few seconds more than its own length: turn the
+    replay buffer on to have moments to replay when you turn a delay on or
+    raise it. Without any, a plain picture with a pause sign plays.
+  - **Balanced** also lets you show a **picture or video** (its first
+    30 seconds, in a loop) or a **scene** (10 seconds of it, in a loop,
+    without sound), and choose how often the same moment may be replayed.
+    These leave without delay, so choose nothing private; a scene is shown
+    without its displays, windows, cameras and capture cards.
+  - **Cinematic** can also write **REPLAY** on replays, play them in slow
+    motion (0.75x to 0.25x) and lower a delay by playing faster (1.05x to
+    2x) instead of dropping frames, with the sound at its own pitch. It
+    needs Windows and an H.264 stream, a second encoder session and
+    processor time while it plays: one to two cores at 1080p60 with the
+    software encoder. When the computer cannot keep up, or without these,
+    the stream plays at its own speed.
+  - **Jump over what you marked** skips marked moments first when a delay
+    goes down little by little.
 - **Delay file folder**: while a delay runs, the stream waits in a file
   in this folder. The default is Open Record's cache folder; **Choose
   folder** picks another one (for example on a larger drive) and **Use
@@ -72,6 +92,11 @@ reads as protected. Pressing it opens a menu with the delay now and
 where it goes, how many public channels play below the minimum and how
 many were suspended, the built-in **Presets** and yours, **Return to live** and
 **Emergency protection**.
+
+While a stream is delayed, the menu also marks what you play now: **Menu**,
+**Matchmaking**, **Loading** or **Away** until you press it again, for the
+delay to jump over, and **Never replay** for moments that must not come
+back in a replay.
 
 Before you go live, choosing a preset there sets the delay for the next
 Go Live, after a check that the delay file folder has room for it. The
@@ -127,10 +152,10 @@ The connections, the encoder and the stream go on through every change.
   before any channel connects, when it has not.
 - **Everything in the stream is held back together.** The video and the
   streamed audio are stored and sent the same delay later, to every
-  channel. Each channel connects at once and shows the grey picture with
-  the pause sign until the delay has built up, plus up to one keyframe
-  interval, or nothing when that picture could not be made. The control
-  reads **Protected** only once every channel
+  channel. Each channel connects at once. Until the delay has built up,
+  plus up to one keyframe interval, it shows what you chose to show, or
+  the grey picture with the pause sign, or nothing when that picture could
+  not be made. The control reads **Protected** only once every channel
   is sending delayed content.
 - **The leak guard.** Every packet is checked just before it goes to a
   channel, against the clock the capture is stamped on and separately
@@ -138,10 +163,11 @@ The connections, the encoder and the stream go on through every change.
   send something early: such a packet is refused, not sent.
 - **Faults never fall back to live.** When the encoder restarts behind
   the delay, a stored block is damaged or the content stops arriving,
-  viewers see again what they have already seen, then the grey picture,
-  until the content is good again; when nothing can play, the channel is
-  suspended until the stream stops. The control says **Degraded** or that
-  it is suspended, and there is no step back to live.
+  viewers see again what they have already seen, then what you chose to
+  show or the grey picture, until the content is good again; when nothing
+  can play, the channel is suspended until the stream stops. The control
+  says **Degraded** or that it is suspended, and there is no step back to
+  live.
 - **Emergency protection** is refused, with the reason in words.
 - **The temporary file stays private.** The delayed content is kept in a
   file in the delay file folder, never in the recordings folder. It is

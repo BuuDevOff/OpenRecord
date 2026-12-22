@@ -703,8 +703,8 @@ checked.
 
 Code: `crates/application/src/services/delay_flashback` (ADR-0244,
 proposed). Pure selection over the store's keyframe index
-(`PacketStore::held_keyframes`); nothing is wired to the controller or
-the UI yet, which still play their own Replay Loop and Instant Skip.
+(`PacketStore::held_keyframes`). `director.rs` answers the controller with
+it, one director per destination (§ 6.7).
 
 - **Smart Flashback.** `choose` picks whole GOPs of the connection's
   epoch with no gap inside, all captured before the horizon
@@ -726,9 +726,37 @@ the UI yet, which still play their own Replay Loop and Instant Skip.
   to the limit.
 
 Verified by unit tests and seeded random runs against oracles (see
-ADR-0244). Not verified: playback through the controller and a lane,
-the composed marker. Later: Custom Media and a BRB scene (17.7b),
-detected spans, time-stretch and slow motion (17.7d).
+ADR-0244). Nothing detects a span: the user marks them.
+
+### 6.7 Clips, replays and content at another speed as built (17.7)
+
+Code: `delay_flashback/director.rs`, `delay_protection/clip.rs`,
+`delay_fillers.rs`, `delay_cinema` and `live/delay/fillers.rs` in
+`crates/application/src/services` (ADR-0301, proposed).
+
+- **What the user chooses** is `DelayEffectsPreferences`, on the page
+  Instant Delay, bounded by the profile: Competitive replays the last
+  moments and jumps over marks; Balanced adds a clip and chosen replays;
+  Cinematic adds the REPLAY sign, slow motion and a faster catch-up.
+- **Marks** are toggled in the quick control's menu while a stream is
+  delayed, on the media clock: one span to jump over at a time, and
+  "Never replay". They are forgotten when the stream ends.
+- **The user's clip** (a picture, 30 s of a video, 10 s of a scene without
+  its captures) is encoded when the stream starts delayed, by a second
+  session of the stream's encoders, on the thread
+  `openrecord-delay-clips`. It fills a delay being built and stands in for
+  the slate. A clip whose codec record is not the connection's is not
+  played.
+- **Content at another speed.** `Retimer` decodes stored packets, leaves
+  pictures out or shows them again at the stream's rate, stretches the
+  sound with its pitch kept (WSOLA) and encodes both with the stream's
+  settings, on the thread `openrecord-delay-cinema`, at most 3 s ahead.
+  Each packet made carries the newest capture time it holds, which the
+  lane's guard judges. Channels in step share one run. Late, failed or cut
+  by an encoder restart, it gives way to the stored packets.
+
+Decoding is written for H.264 and AAC on Windows: other streams play their
+replays and catch-ups from stored packets.
 
 ## 7. State machine
 

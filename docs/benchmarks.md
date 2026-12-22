@@ -265,6 +265,33 @@ frame time or a cost: S-09 above measures those, and has not run.
 | Any AAC encoder | Linux, macOS | untested | no AAC adapter exists there |
 | Any hardware encoder (VA-API, VideoToolbox) | Linux, macOS | untested | no adapter exists |
 
+## Instant Delay: content at another speed (ADR-0301)
+
+What the Cinematic effects cost while they play (`TASK.md` 17.7d): stored
+packets decoded, retimed, their sound stretched, and both encoded again.
+1920 by 1080 at 60 fps, 6 Mbit/s, one stereo AAC track, 3 s of content.
+2026-12-22, Windows 11 Pro 10.0.26300, AMD Ryzen 7 7800X3D (16 logical
+processors), Microsoft's **software** H.264 encoder and decoder and its AAC
+codecs, one run of a debug build with the crates measured at `opt-level`
+3, on a machine whose processor was busy with other builds:
+
+| Effect | Output | Pictures | Processor time | Cores while it plays | Wall time |
+|---|---|---|---|---|---|
+| Catch-up at 1.10x | 2.73 s | 164 | 5.44 s | 1.99 | 6.99 s |
+| Catch-up at 2.00x | 1.50 s | 90 | 3.30 s | 2.20 | 6.54 s |
+| Slow motion at 0.50x with the sign | 6.00 s | 360 | 6.88 s | 1.15 | 9.81 s |
+
+The processor time holds opening the codecs. On that busy machine none of
+the three was made as fast as it plays: a live stream would have gone back
+to the stored packets, as it does when a run is late. An idle machine, an
+NVENC session, which takes the encoding off the processor and adds an
+upload and a conversion per picture, and the effect on a game were not
+measured. To run it:
+
+```text
+cargo test --release -p openrecord-tests --test instant_delay_cinema -- --ignored --nocapture
+```
+
 ## Goals and budgets (ADR-0326)
 
 The goals of `TASK.md` 15.7, what shows each today, and its number. The
