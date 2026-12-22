@@ -19,6 +19,7 @@ use openrecord_application::ports::capture::RegionCapturePort;
 use openrecord_application::ports::plugin_pictures::PluginPictures;
 use openrecord_application::ports::program::{ImageFolderReader, VideoFileReader};
 use openrecord_application::ports::text::TextRasterizer;
+use openrecord_application::services::browser_pages::BrowserPages;
 #[cfg(windows)]
 use openrecord_application::services::program_canvas::ProgramCanvas;
 use openrecord_application::services::program_preview::ProgramPreviewService;
@@ -45,6 +46,9 @@ pub(crate) struct SceneInputs {
     /// Cameras and capture cards, through sessions every canvas shares
     /// (ADR-0271); `None` where this build has no camera capture.
     pub(crate) devices: Option<Arc<VideoDeviceFeeds>>,
+    /// Web pages, each drawn once for every canvas by a process of its own
+    /// (ADR-0313).
+    pub(crate) pages: Arc<BrowserPages>,
     /// Where Reconnect on a lost source is asked (ADR-0197); `None`: a
     /// lost source stays lost until the scene stops showing it.
     pub(crate) reconnects: Option<Arc<SourceReconnects>>,
@@ -72,6 +76,7 @@ impl SceneInputs {
             videos: video_files(),
             regions,
             devices,
+            pages: crate::browser_pages::pages(),
             reconnects,
             widgets,
             plugins: crate::plugin_pictures::shared(),
@@ -86,11 +91,16 @@ impl SceneInputs {
             videos,
             regions,
             devices,
+            pages,
             reconnects,
             widgets,
             plugins,
         } = self;
-        let view = view.text(text).folders(folders).plugins(plugins);
+        let view = view
+            .text(text)
+            .folders(folders)
+            .pages(pages)
+            .plugins(plugins);
         let view = given(view, videos, V::videos);
         let view = given(view, regions, V::regions);
         let view = given(view, devices, V::devices);
@@ -115,6 +125,7 @@ pub(crate) trait SceneView: Sized {
     fn videos(self, videos: Arc<dyn VideoFileReader>) -> Self;
     fn regions(self, regions: Arc<dyn RegionCapturePort>) -> Self;
     fn devices(self, devices: Arc<VideoDeviceFeeds>) -> Self;
+    fn pages(self, pages: Arc<BrowserPages>) -> Self;
     fn reconnects(self, reconnects: Arc<SourceReconnects>) -> Self;
     fn widgets(self, widgets: Widgets) -> Self;
     fn plugins(self, plugins: Arc<dyn PluginPictures>) -> Self;
@@ -143,6 +154,10 @@ macro_rules! scene_view {
 
             fn devices(self, devices: Arc<VideoDeviceFeeds>) -> Self {
                 self.with_video_devices(&devices)
+            }
+
+            fn pages(self, pages: Arc<BrowserPages>) -> Self {
+                self.with_browser_pages(pages)
             }
 
             fn reconnects(self, reconnects: Arc<SourceReconnects>) -> Self {

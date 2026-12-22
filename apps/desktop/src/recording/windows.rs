@@ -53,6 +53,8 @@ use openrecord_media_core::{FrameRate, FrameStorage, MediaClock, PixelFormat};
 use openrecord_nvenc::NvencBackend;
 use tracing::{info, warn};
 
+#[cfg(test)]
+mod browser_inputs_tests;
 pub mod camera;
 #[cfg(test)]
 mod camera_steady_tests;

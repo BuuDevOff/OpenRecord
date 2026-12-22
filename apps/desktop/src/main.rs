@@ -92,6 +92,10 @@
 //!   running when the window closes is stopped. Started as that
 //!   elevated step (`--vcam-install`, `--vcam-uninstall`), the process
 //!   does only the step and exits, before anything else runs.
+//! - Share the pages of browser sources, each drawn by a process of its
+//!   own, between the previews, Record, Go Live and the virtual camera
+//!   (ADR-0313, [`browser_pages`]). Started as such a process, the program
+//!   draws its page and does nothing else.
 //! - Open the plugin host and hand the Plugins page of Settings its
 //!   catalog; start the plugins the user turned on before, never in safe
 //!   mode, and stop them at exit (ADR-0256, [`plugins`]).
@@ -114,6 +118,7 @@
 
 mod accounts;
 mod adaptive;
+mod browser_pages;
 mod chat_wiring;
 mod delay_clips;
 mod instant_delay;
@@ -205,7 +210,12 @@ use tracing_subscriber::EnvFilter;
 const EXIT_WAIT: Duration = Duration::from_secs(60);
 
 fn main() {
-    // First of all: a redacted crash log for every panic, then this start
+    // Before anything of the app: this program may have been started to
+    // draw the page of a browser source, in a job of its own (ADR-0313).
+    if let Some(code) = openrecord_platform::browser_source::run_host_step() {
+        std::process::exit(code);
+    }
+    // Then: a redacted crash log for every panic, then this start
     // counted before anything opens, safe or not (ADR-0219, ADR-0265).
     let first = lifecycle::crash_logs_first();
     // Then, before logging or any window: the elevated install step of
@@ -229,6 +239,7 @@ fn main() {
     recording::hand_encoders(Arc::clone(&services.destination_service));
     let services = with_persistent_preferences(services);
     let services = lifecycle::with_saved_state(services, run.mode());
+    let services = browser_pages::at_launch(services, run.mode());
     let (services, studio) = studio_wiring::with_kept_studio(with_program_preview(services));
     run.flush_at_exit("studio mode", studio);
     let mut services = with_video_devices(services);

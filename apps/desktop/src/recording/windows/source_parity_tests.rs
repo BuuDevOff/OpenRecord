@@ -37,6 +37,7 @@ use openrecord_application::services::studio::StudioService;
 use openrecord_application::services::video_devices::{DeviceProblem, VideoDeviceFeeds};
 use openrecord_capture::ImageFileLoader;
 use openrecord_compositor::CpuPreviewRenderer;
+use openrecord_domain::canvas::Size;
 use openrecord_domain::chat::{ChatAuthor, ChatMessage, Segment, UnixMillis};
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::platform::PlatformId;
@@ -85,6 +86,8 @@ fn shows(tag: SourceKindTag) -> Shows {
         | SourceKindTag::Slideshow
         | SourceKindTag::VideoFile
         | SourceKindTag::MediaPlaylist
+        // Its page's process is a thread of the tests.
+        | SourceKindTag::Browser
         // The chat of the views holds a message.
         | SourceKindTag::ChatWidget => Shows::Drawn,
         // No alert is waiting.
@@ -207,6 +210,10 @@ fn sources(
                 mode: None,
             };
             vec![("video device", camera, None)]
+        }
+        SourceKindTag::Browser => {
+            let page = crate::browser_pages::tests::page(Size::new(640, 360));
+            vec![("browser", page, None)]
         }
         SourceKindTag::Plugin => {
             let plugin = SourceKind::Plugin {
