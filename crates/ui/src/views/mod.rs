@@ -25,4 +25,5 @@ pub use routing_matrix::RoutingMatrixView;
 pub use routing_modes::RoutingModesView;
 pub use settings::SettingsView;
 
+pub(crate) use shell::as_the_system_asks;
 pub use shell::{Shell, Tab};

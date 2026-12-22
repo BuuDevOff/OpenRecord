@@ -8,8 +8,8 @@
 //! window's blurred backdrop ([`SystemWindowBackdrop`]) and the tracker
 //! that tells whether a part of a window can be seen
 //! ([`SystemExposureTracker`]), the display languages the user prefers
-//! ([`SystemDisplayLanguages`]), the system's high-contrast setting
-//! ([`SystemHighContrast`]), its animation setting
+//! ([`SystemDisplayLanguages`]), the system's high-contrast and
+//! transparency settings ([`SystemHighContrast`]), its animation setting
 //! ([`SystemAnimations`]), the system's version and window
 //! transparency for the capability report ([`SystemPlatformCapabilities`]),
 //! the recycle bin the recordings library deletes to
@@ -27,8 +27,8 @@
 //! monitor (`resources/windows/ffi.rs`, `resources/macos/ffi.rs`), of the
 //! clock (`clock/win32.rs`), of the window backdrop (`backdrop/win32.rs`),
 //! of the exposure tracker (`exposure/windows/ffi.rs`), of the display
-//! languages (`languages/win32.rs`), of the high-contrast setting
-//! (`contrast/win32.rs`), of the animation setting (`motion/win32.rs`),
+//! languages (`languages/win32.rs`), of the high-contrast and
+//! transparency settings (`contrast/win32.rs`), of the animation setting (`motion/win32.rs`),
 //! of the capability probe (`capabilities/win32.rs`) and of the recycle
 //! bin (`recycle_bin/win32.rs` with its `volume.rs` and `sink.rs`), of
 //! the toasts' app id (`toast/win32.rs`), of the global hotkeys

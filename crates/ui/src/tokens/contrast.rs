@@ -267,7 +267,7 @@ fn check(pair: &Pair, theme: ThemeKind, failures: &mut Vec<String>) -> f32 {
     for (mode, settings) in settings(theme) {
         let palette = settings.palette();
         // Opaque, the backdrop does not show: one is enough.
-        let backdrops = if settings.opaque {
+        let backdrops = if settings.draws_opaque() {
             vec![with_alpha(0, 1.0)]
         } else {
             backdrops()

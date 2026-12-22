@@ -206,6 +206,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AppearanceLightGlass, "Verre clair"),
     (Key::AppearanceGlassTitle, "Verre"),
     (Key::AppearanceHighContrast, "Le contraste élevé est activé dans les paramètres de cet ordinateur\u{a0}: Open Record dessine des couleurs opaques à contraste élevé, sans lumières, et les réglages du verre ci-dessous sont sans effet. Ils s’appliquent de nouveau une fois le contraste élevé désactivé."),
+    (Key::AppearanceNoTransparency, "Les effets de transparence sont désactivés dans les paramètres de cet ordinateur\u{a0}: Open Record dessine des surfaces opaques, et l’opacité et le flou ci-dessous sont sans effet. Ils s’appliquent de nouveau une fois les effets activés."),
     (Key::AppearanceOpacity, "Opacité de la fenêtre"),
     (Key::AppearanceOpacityCaption, "La part du bureau visible au travers."),
     (Key::AppearanceBlur, "Flou de l’arrière-plan"),

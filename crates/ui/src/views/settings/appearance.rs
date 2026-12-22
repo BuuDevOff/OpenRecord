@@ -122,6 +122,10 @@ const MOTION_CAPTION_UNREAD: Key = Key::AppearanceMotionCaptionUnread;
 /// settings, kept as they are, show again once it is off.
 const HIGH_CONTRAST_NOTE: Key = Key::AppearanceHighContrast;
 
+/// What the Glass section says while the system's transparency effects
+/// are off: opaque surfaces, whatever the switches below say (ADR-0157).
+const NO_TRANSPARENCY_NOTE: Key = Key::AppearanceNoTransparency;
+
 /// The titles of the sections and of the rows that are not sliders or
 /// switches, which Settings search finds (`search.rs`).
 pub(super) const THEME_TITLE: Key = Key::AppearanceThemeTitle;
@@ -313,6 +317,12 @@ impl SettingsView {
             section = section.child(
                 note(say(HIGH_CONTRAST_NOTE), palette)
                     .debug_selector(|| "appearance-high-contrast".to_owned()),
+            );
+        }
+        if settings.reduce_transparency {
+            section = section.child(
+                note(say(NO_TRANSPARENCY_NOTE), palette)
+                    .debug_selector(|| "appearance-no-transparency".to_owned()),
             );
         }
         for (index, row) in SLIDERS.iter().enumerate() {
@@ -862,8 +872,9 @@ mod tests {
     }
 
     /// Whether the Appearance page, drawn beside a shell over a system
-    /// whose high contrast is `high`, says that high contrast is on.
-    fn says_high_contrast(high: bool) -> bool {
+    /// whose high contrast is `high` and whose transparency effects are
+    /// off when `opaque`, says each of the two.
+    fn says(high: bool, opaque: bool) -> (bool, bool) {
         use std::sync::Arc;
 
         use gpui::{px, size, TestAppContext, VisualTestContext, Window};
@@ -874,6 +885,7 @@ mod tests {
         } else {
             FixedContrast::standard()
         };
+        contrast.set_reduces_transparency(opaque);
         let mut app = TestAppContext::single();
         app.set_global(UiServices {
             system_contrast: Arc::new(contrast),
@@ -892,19 +904,31 @@ mod tests {
         cx.run_until_parked();
         cx.update(Window::simulate_next_frame);
         cx.run_until_parked();
-        let shown = cx.update(|_, cx| cx.global::<Appearance>().settings.contrast);
+        let shown = cx.update(|_, cx| cx.global::<Appearance>().settings);
         assert_eq!(
-            shown == Contrast::High,
-            high,
+            (shown.contrast == Contrast::High, shown.reduce_transparency),
+            (high, opaque),
             "the shell follows the system"
         );
-        cx.debug_bounds("appearance-high-contrast").is_some()
+        (
+            cx.debug_bounds("appearance-high-contrast").is_some(),
+            cx.debug_bounds("appearance-no-transparency").is_some(),
+        )
+    }
+
+    #[test]
+    fn the_glass_section_says_when_the_system_transparency_is_off() {
+        assert_eq!(says(false, true), (false, true));
+        assert_eq!(says(true, true), (true, true));
+        assert_eq!(says(false, false), (false, false));
+        assert!(text(NO_TRANSPARENCY_NOTE, Language::English).starts_with("Transparency effects"));
+        assert!(text(NO_TRANSPARENCY_NOTE, Language::French).starts_with("Les effets"));
     }
 
     #[test]
     fn the_glass_section_says_when_the_system_high_contrast_is_on() {
-        assert!(says_high_contrast(true), "said under high contrast");
-        assert!(!says_high_contrast(false), "not said otherwise");
+        assert!(says(true, false).0, "said under high contrast");
+        assert!(!says(false, false).0, "not said otherwise");
         assert!(text(HIGH_CONTRAST_NOTE, Language::English).starts_with("High contrast is on"));
         assert!(text(HIGH_CONTRAST_NOTE, Language::French).starts_with("Le contraste élevé"));
     }

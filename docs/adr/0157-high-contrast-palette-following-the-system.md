@@ -63,6 +63,23 @@ work: changing it is out of scope here.
    activated and when the window is told its appearance changed; a change
    redraws every view through the global and is never saved.
 
+6. **The transparency switch answers through the same port** (added
+   2026-12-22, once the owner allowed the backdrop to follow it).
+   `SystemContrast::reduces_transparency()`, `false` by default, says
+   whether the user turned the system's transparency effects off. On
+   Windows it is the switch "Transparency effects" of Settings >
+   Personalization > Colors, read (never written) as the current user's
+   `Themes\Personalize\EnableTransparency`; a value never written means
+   on. The documented way, `UISettings.AdvancedEffectsEnabled`, reads the
+   same switch through WinRT and another feature of the `windows` crate.
+   `ThemeSettings::reduce_transparency` holds it, kept out of the
+   preferences like the contrast, and `ThemeSettings::draws_opaque` is
+   then true: the window asks for an opaque backdrop and draws what the
+   Opaque mode switch draws. The shell reads it with the contrast, and
+   before the window is made, so it opens opaque; the Appearance page
+   says why the opacity and blur have no effect. With the effects on,
+   nothing drawn changes.
+
 ## Consequences
 
 - Users of a Windows contrast theme get an opaque, unlit palette that
@@ -78,10 +95,6 @@ work: changing it is out of scope here.
 
 ## Not done
 
-- The system's reduce-transparency setting ("Transparency effects" off on
-  Windows, "Reduce transparency" on macOS) changes the window's backdrop,
-  which this decision does not touch.
-- macOS and Linux detection; the Appearance page does not say yet that
-  the system's high contrast is in force.
+- macOS and Linux detection, "Reduce transparency" on macOS included.
 - No check in a real window, with a real contrast theme, or with a
   screen reader.

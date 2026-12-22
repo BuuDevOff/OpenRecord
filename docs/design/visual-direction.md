@@ -591,8 +591,11 @@ lists it. Other scales, macOS and Linux are not checked.
   sheen or glow, text at 7:1 or more and outlines and the focus ring at
   4.5:1 or more on every surface (`tokens::contrast`, ADR-0157). It is
   never saved. Not checked in a real window or with a real contrast
-  theme. Following the reduce-transparency setting changes the backdrop
-  and is not done.
+  theme.
+- With the transparency effects of Windows turned off, the window opens
+  with an opaque backdrop and draws the opaque fallback, whatever the
+  opacity and blur, until they are turned on again (ADR-0157). It is
+  never saved. Not checked in a real window; macOS is not read yet.
 
 ## Mockups
 

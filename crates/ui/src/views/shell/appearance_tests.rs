@@ -3,7 +3,8 @@
 //! preferences port and a window opened over the same store comes back in
 //! it, and the palette follows the system's high-contrast setting, when
 //! the window opens and when it comes back to the front, without saving
-//! it. An edit still waiting for its delayed save is saved when the app
+//! it; its surfaces turn opaque the same way while the system's
+//! transparency effects are off (ADR-0157). An edit still waiting for its delayed save is saved when the app
 //! quits. Over in-memory services in GPUI's test window (ADR-0040),
 //! nothing on screen; the file format itself is tested in
 //! `openrecord-storage`.
@@ -80,6 +81,7 @@ fn edited() -> ThemeSettings {
         opaque_canvases: false,
         pointer_sheen: true,
         contrast: Contrast::Standard,
+        reduce_transparency: false,
     }
 }
 
@@ -203,4 +205,44 @@ fn the_palette_follows_the_system_high_contrast_and_saves_nothing() {
         store.appearance().expect("the store answers"),
         Some(glow.to_preferences())
     );
+}
+
+#[test]
+fn the_window_follows_the_system_transparency_effects_and_saves_nothing() {
+    let store = Arc::new(InMemoryPreferencesStore::default());
+    let system = Arc::new(FixedContrast::standard());
+    let glass = ThemeSettings::default();
+    let opaque = ThemeSettings {
+        reduce_transparency: true,
+        ..glass
+    };
+    // Off before the start: opaque from the first frame.
+    system.set_reduces_transparency(true);
+    let (mut cx, shell) = open(&store, &system);
+    assert_eq!(shown(&shell, &mut cx), (opaque, opaque));
+    let animates = |cx: &mut VisualTestContext, shell: &Entity<Shell>| {
+        crate::backdrop::animate_resizes(shown(shell, cx).0)
+    };
+    assert!(animates(&mut cx, &shell), "nothing is blurred any more");
+    let window = cx.update(|_, cx| cx.global::<Appearance>().settings.palette().window);
+    assert!((window.a - 1.0).abs() < f32::EPSILON, "drawn opaque");
+
+    // Turned on in the system, then back to the window: the glass the
+    // user had, and off again.
+    system.set_reduces_transparency(false);
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    frame(&mut cx);
+    assert_eq!(shown(&shell, &mut cx), (glass, glass));
+    assert!(!animates(&mut cx, &shell));
+    system.set_reduces_transparency(true);
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    frame(&mut cx);
+    assert_eq!(shown(&shell, &mut cx), (opaque, opaque));
+
+    // Nothing of it is the user's edit.
+    settle_save(&mut cx);
+    assert_eq!(store.appearance().expect("the store answers"), None);
+    assert_eq!(shell.read_with(&cx, |shell, _| shell.edits), 0);
 }

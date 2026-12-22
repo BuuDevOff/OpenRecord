@@ -4,8 +4,9 @@
 //! [`ThemeSettings`] is what the Appearance page of Settings edits. It resolves into a
 //! [`Palette`] for the views and a [`WindowBackgroundAppearance`] for the
 //! window, and is kept through the preferences port as
-//! [`AppearancePreferences`]. Its [`Contrast`] follows the system's
-//! high-contrast setting instead (ADR-0157) and is never saved.
+//! [`AppearancePreferences`]. Its [`Contrast`] and
+//! [`ThemeSettings::reduce_transparency`] follow the system's settings
+//! instead (ADR-0157) and are never saved.
 
 use gpui::{Global, Hsla, Pixels, Rgba, WindowBackgroundAppearance};
 use openrecord_application::ports::preferences::{
@@ -131,9 +132,8 @@ pub struct ThemeSettings {
     /// Strength of the coloured lights behind the glass and of the
     /// reflections on its edges.
     pub light: Percent,
-    /// Draw opaque surfaces instead of glass. Detecting the system
-    /// "transparency off" setting automatically needs the platform adapter
-    /// and is not wired yet; this switch is the manual fallback.
+    /// Draw opaque surfaces instead of glass, by the user's choice in Open
+    /// Record; [`ThemeSettings::draws_opaque`] also counts the system's.
     pub opaque: bool,
     /// Draw the preview canvases opaque, so the desktop never shows
     /// through them whatever the window opacity. On by default.
@@ -149,6 +149,11 @@ pub struct ThemeSettings {
     /// [`Contrast::Standard`]. It changes the palette only, never the
     /// backdrop the window asks for.
     pub contrast: Contrast,
+    /// The user turned the system's transparency effects off, which the
+    /// shell follows (ADR-0157): surfaces and backdrop as with
+    /// [`ThemeSettings::opaque`]. Not a choice of the Appearance page and
+    /// never saved, like [`ThemeSettings::contrast`].
+    pub reduce_transparency: bool,
 }
 
 impl Default for ThemeSettings {
@@ -164,14 +169,15 @@ impl Default for ThemeSettings {
             opaque_canvases: true,
             pointer_sheen: false,
             contrast: Contrast::Standard,
+            reduce_transparency: false,
         }
     }
 }
 
 impl ThemeSettings {
     /// The settings `saved` describes. Percentages above 100 are clamped;
-    /// the contrast is [`Contrast::Standard`] until the shell reads the
-    /// system's.
+    /// the contrast is [`Contrast::Standard`] and the transparency whole
+    /// until the shell reads the system's.
     #[must_use]
     pub fn from_preferences(saved: AppearancePreferences) -> Self {
         Self {
@@ -191,11 +197,12 @@ impl ThemeSettings {
             opaque_canvases: saved.opaque_canvases,
             pointer_sheen: saved.pointer_sheen,
             contrast: Contrast::Standard,
+            reduce_transparency: false,
         }
     }
 
     /// The settings as the preferences port keeps them, without the
-    /// contrast, which is the system's.
+    /// contrast and the reduced transparency, which are the system's.
     #[must_use]
     pub fn to_preferences(self) -> AppearancePreferences {
         AppearancePreferences {
@@ -354,9 +361,15 @@ fn over(top: u32, top_alpha: f32, bottom: u32, bottom_alpha: f32) -> Hsla {
 }
 
 impl ThemeSettings {
+    /// Whether surfaces and the window's backdrop are opaque: the user
+    /// asked Open Record for it, or the system for no transparency.
+    pub fn draws_opaque(&self) -> bool {
+        self.opaque || self.reduce_transparency
+    }
+
     /// Effective opacity of the window tint: 1 in opaque mode.
     pub fn effective_opacity(&self) -> f32 {
-        if self.opaque {
+        if self.draws_opaque() {
             1.0
         } else {
             self.window_opacity.fraction()
@@ -365,7 +378,7 @@ impl ThemeSettings {
 
     /// Density of the frost veil: 0 without blur and in opaque mode.
     pub fn frost_alpha(&self) -> f32 {
-        if self.opaque {
+        if self.draws_opaque() {
             0.0
         } else {
             MAX_FROST_ALPHA * self.blur.fraction()
@@ -408,7 +421,7 @@ impl ThemeSettings {
 
     /// The backdrop the window asks the OS for.
     pub fn background_appearance(&self) -> WindowBackgroundAppearance {
-        if self.opaque {
+        if self.draws_opaque() {
             return WindowBackgroundAppearance::Opaque;
         }
         if self.blur.get() == 0 {
@@ -789,6 +802,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn no_system_transparency_draws_as_the_opaque_choice_and_is_never_saved() {
+        for theme in ThemeKind::ALL {
+            let glass = ThemeSettings {
+                theme,
+                ..ThemeSettings::default()
+            };
+            let asked = ThemeSettings {
+                opaque: true,
+                ..glass
+            };
+            let followed = ThemeSettings {
+                reduce_transparency: true,
+                ..glass
+            };
+            assert_eq!(
+                followed.background_appearance(),
+                WindowBackgroundAppearance::Opaque
+            );
+            assert_eq!(
+                format!("{:?}", followed.palette()),
+                format!("{:?}", asked.palette())
+            );
+            assert!(followed.backdrop_share().abs() < f32::EPSILON);
+            // With the effects on, the glass is the one there was before,
+            // and the user's own choice is not touched.
+            assert_ne!(
+                glass.background_appearance(),
+                WindowBackgroundAppearance::Opaque
+            );
+            assert_eq!(followed.to_preferences(), glass.to_preferences());
+            assert!(!followed.to_preferences().opaque);
+        }
+    }
+
+    #[test]
     fn percent_clamps_and_steps() {
         assert_eq!(Percent::new(250).get(), 100);
         assert_eq!(Percent::new(40).stepped(1).get(), 41);
@@ -811,6 +859,7 @@ mod tests {
             opaque_canvases: false,
             pointer_sheen: true,
             contrast: Contrast::Standard,
+            reduce_transparency: false,
         };
         for each in [settings, ThemeSettings::default()] {
             let saved = each.to_preferences();

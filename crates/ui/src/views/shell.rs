@@ -135,12 +135,9 @@ impl fmt::Debug for Shell {
 
 impl Shell {
     /// A shell showing the Production tab with `settings`, in `window`,
-    /// in the contrast the system asks for (ADR-0157).
+    /// in the contrast and transparency the system asks for (ADR-0157).
     pub fn new(settings: ThemeSettings, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        let settings = ThemeSettings {
-            contrast: system_contrast(cx),
-            ..settings
-        };
+        let settings = as_the_system_asks(settings, cx);
         cx.set_global(Appearance { settings });
         // The language: the system's, read once through the services.
         crate::locale::init(cx);
@@ -205,16 +202,16 @@ impl Shell {
                 .note(window, |shell: &mut Self| &mut shell.placement, cx);
         })
         .detach();
-        // A contrast theme is turned on in the system's settings, away from
-        // this window: read it again when the window comes back to the
-        // front, and when the system tells the window its appearance
-        // changed.
-        cx.observe_window_activation(window, |shell, _, cx| {
-            shell.follow_system_contrast(cx);
+        // A contrast theme is turned on, and the transparency effects off,
+        // in the system's settings, away from this window: read them again
+        // when the window comes back to the front, and when the system
+        // tells the window its appearance changed.
+        cx.observe_window_activation(window, |shell, window, cx| {
+            shell.follow_system_surfaces(window, cx);
         })
         .detach();
-        cx.observe_window_appearance(window, |shell, _, cx| {
-            shell.follow_system_contrast(cx);
+        cx.observe_window_appearance(window, |shell, window, cx| {
+            shell.follow_system_surfaces(window, cx);
         })
         .detach();
         // The system's animation setting is changed away from this window
@@ -393,18 +390,16 @@ impl Shell {
         cx.notify();
     }
 
-    /// Take the system's contrast again, and redraw in it if it changed.
-    /// Not an edit of the user's: nothing is saved.
-    fn follow_system_contrast(&mut self, cx: &mut Context<'_, Self>) {
-        let contrast = system_contrast(cx);
-        if contrast == self.settings.contrast {
+    /// Take the system's contrast and transparency again, and redraw in
+    /// them if they changed. Not an edit of the user's: nothing is saved.
+    fn follow_system_surfaces(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let followed = as_the_system_asks(self.settings, cx);
+        if followed == self.settings {
             return;
         }
-        self.settings.contrast = contrast;
-        cx.set_global(Appearance {
-            settings: self.settings,
-        });
-        cx.notify();
+        let before = self.settings.background_appearance();
+        self.settings = followed;
+        self.show_settings(before, window, cx);
     }
 
     /// Apply `change` to the settings and update the live window: the
@@ -422,6 +417,17 @@ impl Shell {
             self.edits += 1;
             self.schedule_save(cx);
         }
+        self.show_settings(before, window, cx);
+    }
+
+    /// Draw the window in the current settings: the colours through the
+    /// global, and the backdrop when it is no longer `before`.
+    fn show_settings(
+        &mut self,
+        before: WindowBackgroundAppearance,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         cx.set_global(Appearance {
             settings: self.settings,
         });
@@ -622,16 +628,20 @@ fn leave_focus_in_notices(
     });
 }
 
-/// The contrast the system asks for, through the services; standard
-/// without them.
-fn system_contrast(cx: &App) -> Contrast {
-    let high = cx
+/// `settings` in the contrast and the transparency the system asks for,
+/// through the services; the standard glass without them.
+pub(crate) fn as_the_system_asks(settings: ThemeSettings, cx: &App) -> ThemeSettings {
+    let system = cx
         .try_global::<UiServices>()
-        .is_some_and(|services| services.system_contrast.high_contrast());
-    if high {
-        Contrast::High
-    } else {
-        Contrast::Standard
+        .map(|services| &services.system_contrast);
+    ThemeSettings {
+        contrast: if system.is_some_and(|system| system.high_contrast()) {
+            Contrast::High
+        } else {
+            Contrast::Standard
+        },
+        reduce_transparency: system.is_some_and(|system| system.reduces_transparency()),
+        ..settings
     }
 }
 

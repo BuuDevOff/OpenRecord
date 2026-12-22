@@ -190,6 +190,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::AppearanceLightGlass, "Light Glass"),
     (Key::AppearanceGlassTitle, "Glass"),
     (Key::AppearanceHighContrast, "High contrast is on in this computer's settings, so Open Record draws opaque high-contrast colours without lights, and the glass settings below have no effect. They apply again once you turn it off."),
+    (Key::AppearanceNoTransparency, "Transparency effects are off in this computer's settings, so Open Record draws opaque surfaces, and the opacity and blur below have no effect. They apply again once you turn the effects on."),
     (Key::AppearanceOpacity, "Window opacity"),
     (Key::AppearanceOpacityCaption, "How much of the desktop shows through."),
     (Key::AppearanceBlur, "Background blur"),

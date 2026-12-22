@@ -28,6 +28,8 @@ Marketplace tab is not available yet.
 While high contrast is on in the Windows settings, Open Record draws
 opaque high-contrast colours without lights, the glass settings have no
 effect, and the page says so. They apply again once you turn it off.
+With **Transparency effects** off in the Windows settings (Personalization
+> Colors), Open Record draws opaque surfaces the same way.
 
 ## Display
 

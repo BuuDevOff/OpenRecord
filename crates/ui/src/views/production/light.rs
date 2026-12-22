@@ -49,7 +49,7 @@ impl PointerLight {
     /// unlit (ADR-0157), and no request from the system to reduce motion.
     pub(super) fn is_on(settings: &ThemeSettings, cx: &App) -> bool {
         settings.pointer_sheen
-            && !settings.opaque
+            && !settings.draws_opaque()
             && settings.contrast == Contrast::Standard
             && !cx.reduce_motion()
     }
@@ -251,6 +251,11 @@ mod tests {
             cx.set_reduce_motion(false);
             let opaque = ThemeSettings { opaque: true, ..on };
             assert!(!light.begin(&opaque, cx));
+            let reduced = ThemeSettings {
+                reduce_transparency: true,
+                ..on
+            };
+            assert!(!light.begin(&reduced, cx));
             let high = ThemeSettings {
                 contrast: Contrast::High,
                 ..on

@@ -9,6 +9,7 @@ use gpui_platform::application;
 use crate::assets::Assets;
 use crate::services::UiServices;
 use crate::theme::ThemeSettings;
+use crate::views::as_the_system_asks;
 use crate::views::Shell;
 
 /// The smallest window the layout is drawn for, in logical pixels.
@@ -32,6 +33,9 @@ pub fn run(services: UiServices) {
             Ok(None) => (ThemeSettings::default(), None),
             Err(error) => (ThemeSettings::default(), Some(error.to_string())),
         };
+        // An opaque window from the start when the system's transparency
+        // effects are off (ADR-0157).
+        let settings = as_the_system_asks(settings, cx);
         let (bounds, display_id) = opening_place(cx);
         let options = WindowOptions {
             window_bounds: Some(bounds),

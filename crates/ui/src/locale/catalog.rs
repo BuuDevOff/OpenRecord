@@ -2388,6 +2388,9 @@ keys! {
     AppearanceGlassTitle = "settings.appearance.glass",
     /// Said in the Glass section while the system's high contrast is on.
     AppearanceHighContrast = "settings.appearance.high_contrast",
+    /// In the Glass section while the system's transparency effects are
+    /// off.
+    AppearanceNoTransparency = "settings.appearance.no_transparency",
     /// The window opacity slider.
     AppearanceOpacity = "settings.appearance.opacity",
     /// Under the window opacity slider.
