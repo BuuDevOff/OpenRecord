@@ -121,6 +121,7 @@ supersede an earlier one; we never edit history.
 | [0156](0156-third-party-audio-plugins-out-of-process.md) | Third-party audio plugins out of process, and latency compensation | proposed |
 | [0157](0157-high-contrast-palette-following-the-system.md) | High-contrast palette following the system | proposed |
 | [0159](0159-settings-archive-export-import-and-reset.md) | Settings archive: export, import and reset | proposed |
+| [0161](0161-interface-scale-and-motion-in-the-display-settings.md) | Interface scale and motion in the display settings | proposed |
 | [0162](0162-transport-bar-resource-and-output-indicators.md) | Transport bar resource and output indicators | proposed |
 
 ## Writing a new ADR
