@@ -49,6 +49,7 @@ use thiserror::Error;
 use tracing::{info, warn};
 
 use crate::cancellation::{cancellation_pair, CancellationToken, Canceller};
+use crate::ports::audio_engine::TapId;
 use crate::ports::capture::{
     open_with_consent, CaptureEvent, CapturedVideoFrame, VideoCaptureConfig,
     VideoCaptureMetricsSnapshot, VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession,
@@ -63,6 +64,7 @@ use crate::ports::muxing::{
     check_codecs, AudioTrackConfig, Codec, Container, MuxSink, MuxSummary, MuxingPort, TrackConfig,
     VideoTrackConfig,
 };
+use crate::ports::recorder::RecordedTracks;
 use crate::ports::streaming::{AudioTrackInfo, NalFraming, StreamLayout, VideoTrackInfo};
 use crate::services::audio_plan::outputs::StreamAudio;
 use crate::services::canvas_loop::{
@@ -417,8 +419,9 @@ struct BranchCounters {
 /// The recording side of the fan-out.
 struct RecordBranch {
     sender: Sender<EncodedPacket>,
-    /// The muxer's queue of each recorded audio track.
-    audio: Vec<Sender<EncodedPacket>>,
+    /// The muxer's queue of each recorded audio track, `None` for a
+    /// track this recording leaves out (ADR-0191).
+    audio: Vec<Option<Sender<EncodedPacket>>>,
     /// Decode time of the first packet sent, subtracted from every packet.
     origin: Option<Timestamp>,
     counters: Arc<BranchCounters>,
@@ -735,7 +738,7 @@ fn fan_audio(
         replay.push(track + 1, packet);
     }
     branches.recording.as_ref().and_then(|branch| {
-        let sender = branch.audio.get(track)?.clone();
+        let sender = branch.audio.get(track)?.as_ref()?.clone();
         branch
             .take_audio(packet)
             .map(|packet| (sender, Arc::clone(&branch.counters), packet, true))
@@ -800,6 +803,8 @@ pub struct ProgramPipeline {
     canceller: Canceller,
     video: ProgramVideo,
     sound: ProgramSound,
+    /// The engine tap of each recorded track, in file order.
+    recorded_taps: Vec<TapId>,
     audio: Option<AudioRuntime>,
     packet_queue_capacity: usize,
     drain_timeout: Duration,
@@ -866,6 +871,16 @@ impl ProgramPipeline {
         let video = ProgramVideo::of(&plan, encoder.codec_config());
         let mut routes = AudioRoutes::default();
         let mut sound = ProgramSound::default();
+        let recorded_taps: Vec<TapId> = audio.as_ref().map_or_else(Vec::new, |program| {
+            program
+                .audio
+                .plan
+                .tracks
+                .iter()
+                .take(program.recorded)
+                .map(|track| track.tap)
+                .collect()
+        });
         let opened = match &audio {
             Some(program) => {
                 let opened = OpenedAudio::open("program", &program.audio).await?;
@@ -1039,6 +1054,7 @@ impl ProgramPipeline {
             canceller,
             video,
             sound,
+            recorded_taps,
             audio: audio_runtime,
             packet_queue_capacity: plan.packet_queue_capacity,
             drain_timeout: plan.drain_timeout,
@@ -1055,6 +1071,13 @@ impl ProgramPipeline {
     #[must_use]
     pub fn sound(&self) -> &ProgramSound {
         &self.sound
+    }
+
+    /// The engine tap of each recorded track, in file order: which
+    /// routing track each of [`ProgramSound::recorded`] is.
+    #[must_use]
+    pub fn recorded_taps(&self) -> &[TapId] {
+        &self.recorded_taps
     }
 
     /// What a stream of this pipeline carries: the video and the
@@ -1868,7 +1891,33 @@ impl ProgramOutputs {
     /// codec or the muxer did not start. A pipeline started for this
     /// recording is stopped again on failure.
     pub fn start_recording(&self, target: RecordingTarget) -> Result<RecordingClock, OutputError> {
-        self.start_recording_with(target, None)
+        self.start_recording_with(target, None, &RecordedTracks::All)
+    }
+
+    /// [`Self::start_recording`], or [`Self::start_split_recording`] with
+    /// `split`, writing only the recorded tracks `tracks` keeps (TASK.md
+    /// 8.1f, ADR-0191). The pipeline still encodes every track, since a
+    /// stream or the replay buffer may carry them; the recording's file
+    /// declares and receives the kept ones, in their order. A choice that
+    /// keeps none records the picture alone.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_split_recording`]; the container is checked
+    /// against the kept tracks only.
+    pub fn start_recording_of(
+        &self,
+        target: RecordingTarget,
+        split: Option<RecordingSplit>,
+        tracks: &RecordedTracks,
+    ) -> Result<RecordingClock, OutputError> {
+        if let Some(split) = &split {
+            split
+                .limits
+                .validate()
+                .map_err(|reason| OutputError::Recording(RecordingError::InvalidPlan(reason)))?;
+        }
+        self.start_recording_with(target, split, tracks)
     }
 
     /// [`Self::start_recording`] into consecutive files (TASK.md 8.1f,
@@ -1893,19 +1942,20 @@ impl ProgramOutputs {
             .limits
             .validate()
             .map_err(|reason| OutputError::Recording(RecordingError::InvalidPlan(reason)))?;
-        self.start_recording_with(target, Some(split))
+        self.start_recording_with(target, Some(split), &RecordedTracks::All)
     }
 
     fn start_recording_with(
         &self,
         target: RecordingTarget,
         split: Option<RecordingSplit>,
+        tracks: &RecordedTracks,
     ) -> Result<RecordingClock, OutputError> {
         let mut outputs = lock(&self.outputs);
         if outputs.recording.is_some() {
             return Err(OutputError::AlreadyRecording);
         }
-        let attached = self.attach_recording(&mut outputs, target, split);
+        let attached = self.attach_recording(&mut outputs, target, split, tracks);
         if attached.is_err() {
             if let Some(report) = Self::stop_idle_pipeline(&mut outputs) {
                 info!(
@@ -1923,6 +1973,7 @@ impl ProgramOutputs {
         outputs: &mut Outputs,
         target: RecordingTarget,
         split: Option<RecordingSplit>,
+        chosen: &RecordedTracks,
     ) -> Result<RecordingClock, OutputError> {
         let RecordingTarget {
             container,
@@ -1934,10 +1985,14 @@ impl ProgramOutputs {
         let pipeline = self.pipeline(outputs, ProgramRate::Recording)?;
         let video = pipeline.video();
         let sound = pipeline.sound();
+        // The recorded tracks this file holds, by their place among them.
+        let kept = chosen.kept_positions(pipeline.recorded_taps());
+        let kept_tracks: Vec<&AudioTrackConfig> =
+            kept.iter().map(|&at| &sound.recorded[at]).collect();
         check_codecs(
             container,
             std::iter::once(Codec::Video(video.codec))
-                .chain(sound.recorded.iter().map(|track| Codec::Audio(track.codec))),
+                .chain(kept_tracks.iter().map(|track| Codec::Audio(track.codec))),
         )
         .map_err(|refused| RecordingError::InvalidPlan(refused.to_string()))?;
         let clock = Arc::clone(pipeline.clock());
@@ -1947,7 +2002,11 @@ impl ProgramOutputs {
             .map_err(RecordingError::from)?;
         let RecordingOutput { sink, journal } = output;
         let tracks: Vec<TrackConfig> = std::iter::once(TrackConfig::Video(video.track()))
-            .chain(sound.recorded.iter().cloned().map(TrackConfig::Audio))
+            .chain(
+                kept_tracks
+                    .iter()
+                    .map(|&track| TrackConfig::Audio(track.clone())),
+            )
             .collect();
         let split_tracks = split.is_some().then(|| tracks.clone());
         let writer = self
@@ -1960,7 +2019,14 @@ impl ProgramOutputs {
             policy: sync_policy,
             journal,
         };
-        let mut audio_senders = Vec::with_capacity(sound.recorded.len());
+        let mut audio_senders: Vec<Option<Sender<EncodedPacket>>> =
+            vec![None; sound.recorded.len()];
+        let mut audio_inputs = Vec::with_capacity(kept.len());
+        for (order, &at) in kept.iter().enumerate() {
+            let (sender, packets) = bounded(pipeline.packet_queue_capacity);
+            audio_senders[at] = Some(sender);
+            audio_inputs.push((order + 1, packets));
+        }
         let guard = TimestampGuard::default();
         let timestamps = guard.handle();
         let split_log = split
@@ -1969,11 +2035,7 @@ impl ProgramOutputs {
         let mux = if let (Some(split), Some(tracks), Some(log)) = (split, split_tracks, &split_log)
         {
             let mut inputs = vec![(0, packets)];
-            for index in 0..sound.recorded.len() {
-                let (sender, packets) = bounded(pipeline.packet_queue_capacity);
-                audio_senders.push(sender);
-                inputs.push((index + 1, packets));
-            }
+            inputs.append(&mut audio_inputs);
             let setup = SplitSetup {
                 plan: SplitPlan {
                     limits: split.limits,
@@ -1989,15 +2051,11 @@ impl ProgramOutputs {
                 log: Arc::clone(log),
             };
             spawn_split_mux_loop(MUX_THREAD, setup, writer, durability, inputs, token, guard)
-        } else if sound.recorded.is_empty() {
+        } else if kept.is_empty() {
             spawn_guarded_mux_loop(MUX_THREAD, writer, 0, packets, durability, token, guard)
         } else {
             let mut inputs = vec![(0, packets)];
-            for index in 0..sound.recorded.len() {
-                let (sender, packets) = bounded(pipeline.packet_queue_capacity);
-                audio_senders.push(sender);
-                inputs.push((index + 1, packets));
-            }
+            inputs.append(&mut audio_inputs);
             spawn_guarded_multitrack_mux_loop(MUX_THREAD, writer, inputs, durability, token, guard)
         }
         .map_err(|error| RecordingError::Thread(error.to_string()))?;
@@ -2300,6 +2358,8 @@ mod stream_branch;
 pub use stream_branch::StreamHealth;
 use stream_branch::{StreamBranch, StreamWatch};
 
+#[cfg(test)]
+mod chosen_tracks_tests;
 #[cfg(test)]
 mod destination_mix_tests;
 #[cfg(test)]
