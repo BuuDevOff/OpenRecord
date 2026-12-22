@@ -387,6 +387,8 @@ jobs:
           python3 tools/release/release.py notes --section "$section" --label "$LABEL" --out notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
 
+      # With two paths, the artifact keeps them as they are here: the files
+      # of the release in dist/, and notes.md beside that folder.
       - name: Keep the archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -421,6 +423,8 @@ jobs:
           PRERELEASE: ${{ needs.plan.outputs.prerelease }}
         run: |
           set -euo pipefail
+          # Only complete files, under the names the update check looks for.
+          (cd release/dist && sha256sum --check --strict SHA256SUMS.txt)
           # A draft left by a failed run is replaced; a published release
           # is never touched.
           if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
@@ -434,12 +438,6 @@ jobs:
           if [ "$PRERELEASE" = true ]; then
             flags+=(--prerelease)
           fi
-          files=()
-          for file in release/*; do
-            if [ "$(basename "$file")" != notes.md ]; then
-              files+=("$file")
-            fi
-          done
-          gh release create "$TAG" "${flags[@]}" "${files[@]}"
+          gh release create "$TAG" "${flags[@]}" release/dist/*
           gh release edit "$TAG" --draft=false
           gh release view "$TAG" --json url,isPrerelease,assets --jq '{url, isPrerelease, assets: [.assets[].name]}'
