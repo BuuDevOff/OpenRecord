@@ -2,17 +2,19 @@
 //! the sources of the items edited are sampled at another size.
 //!
 //! It is offered for the items showing a source: one, or all of those
-//! among several, changed together as one undo step. A locked item keeps
-//! it editable, as its blend mode: a lock holds the transform only.
+//! selected, changed together as one undo step. A locked item keeps
+//! it editable, as its blend mode: a lock holds the transform only. So
+//! does one that is not drawn, hidden or of a source with no size yet,
+//! which the transform of several leaves out.
 
 use gpui::{div, prelude::*, ClickEvent, Context, Div, Role, Toggled, Window};
 use openrecord_domain::ids::{SceneId, SceneItemId};
-use openrecord_domain::scene::{ItemContent, ScaleFilter, SceneCollection};
+use openrecord_domain::scene::{ItemContent, ScaleFilter, SceneCollection, SceneItem};
 
-use super::super::model::Target;
+use super::super::model::{item_name, several_title};
 use super::super::{Stop, TransformEditor};
 use super::{caption, keep_press, text_button};
-use crate::locale::{text, Key};
+use crate::locale::{text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{px, spacing};
 use crate::views::production::scenes::filter_name;
@@ -23,6 +25,9 @@ pub(in crate::views::production::transform) struct Scaled {
     items: Vec<SceneItemId>,
     /// `None` when they do not share one.
     filter: Option<ScaleFilter>,
+    /// Whose filter it is when several items are selected, since the
+    /// panel's title names only those laid out.
+    whose: Option<String>,
 }
 
 impl Scaled {
@@ -31,32 +36,40 @@ impl Scaled {
     pub(in crate::views::production::transform) fn shared(&self) -> Option<ScaleFilter> {
         self.filter
     }
+
+    /// The items named beside the caption.
+    #[cfg(test)]
+    pub(in crate::views::production::transform) fn whose(&self) -> Option<String> {
+        self.whose.clone()
+    }
 }
 
-/// The items of `target` in `scene` that show a source; `None` without
-/// one.
+/// The items of `scene` among `selected` that show a source, named in
+/// `language` when several are selected; `None` without one.
 pub(in crate::views::production::transform) fn scaled(
     collection: &SceneCollection,
     scene: SceneId,
-    target: &Target,
+    selected: &[SceneItemId],
+    language: Language,
 ) -> Option<Scaled> {
-    let edited: Vec<SceneItemId> = match target {
-        Target::One(one) => vec![one.item],
-        Target::Several(items) => items.iter().map(|placed| placed.id).collect(),
-    };
-    let found: Vec<(SceneItemId, ScaleFilter)> = edited
-        .into_iter()
-        .filter_map(|id| collection.item(scene, id))
+    let found: Vec<&SceneItem> = selected
+        .iter()
+        .filter_map(|&id| collection.item(scene, id))
         .filter(|item| matches!(item.content, ItemContent::Source(_)))
-        .map(|item| (item.id, item.scale_filter))
         .collect();
-    let (_, first) = *found.first()?;
+    let first = found.first()?;
+    let filter = first.scale_filter;
+    let whose = (selected.len() > 1).then(|| match found.as_slice() {
+        [item] => item_name(collection, item, language),
+        _ => several_title(found.len(), language),
+    });
     Some(Scaled {
         filter: found
             .iter()
-            .all(|(_, filter)| *filter == first)
-            .then_some(first),
-        items: found.into_iter().map(|(id, _)| id).collect(),
+            .all(|item| item.scale_filter == filter)
+            .then_some(filter),
+        items: found.iter().map(|item| item.id).collect(),
+        whose,
     })
 }
 
@@ -90,7 +103,11 @@ impl TransformEditor {
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let language = self.language();
-        let title = text(Key::ScaleFilterTitle, language);
+        let mut title = text(Key::ScaleFilterTitle, language).to_owned();
+        if let Some(whose) = &scaled.whose {
+            title.push_str(" · ");
+            title.push_str(whose);
+        }
         let mut choices = div()
             .id("transform-scales")
             .flex()
@@ -98,7 +115,7 @@ impl TransformEditor {
             .flex_wrap()
             .gap(px(2.0))
             .role(Role::RadioGroup)
-            .aria_label(title);
+            .aria_label(title.clone());
         for (index, filter) in ScaleFilter::ALL.into_iter().enumerate() {
             let chosen = scaled.filter == Some(filter);
             let name = filter_name(filter, language);

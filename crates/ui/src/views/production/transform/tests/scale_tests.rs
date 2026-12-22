@@ -77,6 +77,44 @@ fn several_items_take_one_filter_together_locked_ones_too() {
     assert_eq!(scale(&rig, SECOND), ScaleFilter::Area);
 }
 
+/// A hidden item, or one whose source has no size yet, is not laid out:
+/// it has no part in the extent, but its filter changes with the others.
+#[test]
+fn a_selected_item_that_is_not_drawn_takes_the_filter_too() {
+    let mut rig = open();
+    let third = rig
+        .service
+        .duplicate_item(SCENE, FIRST)
+        .expect("a third item");
+    let everyone = [FIRST, SECOND, third];
+    rig.service
+        .set_item_visible(SCENE, third, false)
+        .expect("it hides");
+    rig.select(&everyone);
+    rig.open_editor();
+    rig.click(SCALES[1]);
+    assert_eq!(
+        everyone.map(|item| scale(&rig, item)),
+        [ScaleFilter::Nearest; 3]
+    );
+    // One left drawn: the title is its name, the filter says for whom.
+    rig.service
+        .set_item_visible(SCENE, SECOND, false)
+        .expect("it hides");
+    frames(&mut rig.cx, 2);
+    rig.click(SCALES[4]);
+    assert_eq!(
+        everyone.map(|item| scale(&rig, item)),
+        [ScaleFilter::Area; 3]
+    );
+    let editor = rig.editor();
+    let whose = editor.read_with(&rig.cx, |editor, _| {
+        let shown = editor.shown.as_ref().expect("something is shown");
+        shown.scale.as_ref().expect("a scale filter").whose()
+    });
+    assert_eq!(whose.as_deref(), Some("3 items"));
+}
+
 #[test]
 fn a_group_offers_no_filter() {
     let mut rig = open();

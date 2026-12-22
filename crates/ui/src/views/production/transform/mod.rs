@@ -385,10 +385,10 @@ impl TransformEditor {
             }
         };
         Some(Shown {
+            scale: scaled(&snapshot, scene, &selected, language),
             scene,
             selected,
             title,
-            scale: scaled(&snapshot, scene, &target),
             target,
         })
     }

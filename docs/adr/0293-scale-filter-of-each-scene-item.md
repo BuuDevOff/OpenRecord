@@ -72,7 +72,10 @@ show a control that would do nothing.
    pixel is taken, so no hole is left.
 8. **Where it is chosen.** The transform editor has the five as a row, for
    one item or for all the selected ones that show a source (none is
-   marked when they differ). The item's menu has one **Scale filter**
+   marked when they differ), hidden and not yet drawn ones too, which the
+   transform of several leaves out: the row says how many it changes.
+   When none of several is drawn, the editor has nothing to show and the
+   menu of each item is left. The item's menu has one **Scale filter**
    entry under Transform, which shows the one in use and moves to the next,
    as a slideshow's settings do: five entries more pushed Group and Move
    out of the menu's height. Both are in English and French.

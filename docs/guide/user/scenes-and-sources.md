@@ -141,8 +141,9 @@ undo step.
 
 **Scale filter.** How a source is drawn at another size than its own,
 for each item that shows a source. The transform editor lists the
-choices, for one item or for all those selected; **Scale filter** in the
-item's menu shows the one in use and moves to the next:
+choices, for one item or for all those selected, hidden ones too;
+**Scale filter** in the item's menu shows the one in use and moves to the
+next:
 
 - **Automatic** suits most sources: smooth when enlarged, averaged when
   reduced;
