@@ -157,8 +157,11 @@ const WARM_UP: usize = 300;
 const MANUAL_BLOCKS: usize = 12_000;
 const THREADED_WARM_UP: Duration = Duration::from_secs(2);
 const THREADED_RUN: Duration = Duration::from_secs(15);
-/// A click reaches every tap at 0.4 or more; the tones stay under 0.13.
-const THRESHOLD: f32 = 0.25;
+/// A click reaches every tap at about 0.4, or down to about 0.26 when
+/// the drift-correcting resampler puts it between two samples (the
+/// threaded engine's clock steers the read position, so that happens
+/// there); the four tones together stay under 0.1.
+const THRESHOLD: f32 = 0.15;
 /// The first microphone, which carries the noise suppressor.
 const MIC: SourceKey = SourceKey(3);
 /// The source that clicks.
