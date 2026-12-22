@@ -32,6 +32,7 @@ pub mod settings_archive;
 pub mod startup_recovery;
 pub mod storage;
 pub mod streaming;
+pub mod system_capabilities;
 pub mod system_contrast;
 pub mod system_languages;
 pub mod system_motion;
