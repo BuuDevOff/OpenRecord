@@ -180,6 +180,10 @@ pub(crate) struct Inputs {
     /// Times slideshows and videos.
     clock: Arc<dyn MediaClock>,
     entries: HashMap<SourceId, Input>,
+    /// The scene service's `opened()` of the collection to reconcile
+    /// with, and of the one reconciled last.
+    opened: u64,
+    reconciled: u64,
     /// Grows whenever a frame, a state or the set of inputs changes.
     generation: u64,
 }
@@ -200,6 +204,8 @@ impl Inputs {
             gpu_frames: false,
             clock: Arc::new(SystemMediaClock::new()),
             entries: HashMap::new(),
+            opened: 0,
+            reconciled: 0,
             generation: 0,
         }
     }
@@ -298,8 +304,17 @@ impl Inputs {
         }
     }
 
+    /// Say which collection the next [`reconcile`](Self::reconcile) is
+    /// given, by the scene service's `opened()`. Source identifiers are
+    /// per collection (ADR-0129): a text or an image of another one keeps
+    /// no picture of the source that had its identifier.
+    pub(crate) fn follow_collection(&mut self, opened: u64) {
+        self.opened = opened;
+    }
+
     /// Keep exactly the inputs of `needed`, built from their settings in
-    /// `collection`.
+    /// `collection`. A text or an image changed shows its last picture
+    /// until the new one is ready, so an edit never takes it off the air.
     pub(crate) fn reconcile(&mut self, collection: &SceneCollection, needed: &HashSet<SourceId>) {
         let before = self.entries.len();
         let now = self.clock.now();
@@ -307,6 +322,10 @@ impl Inputs {
         let resume = &mut self.resume;
         let playlist_resume = &mut self.playlist_resume;
         let (playlists, videos) = (self.playlists.as_ref(), self.videos.as_ref());
+        // The pictures of the texts and images drawn again.
+        let mut former: HashMap<SourceId, VideoFrame> = HashMap::new();
+        let same_collection = self.reconciled == self.opened;
+        self.reconciled = self.opened;
         self.entries.retain(|id, input| {
             let source = collection
                 .source(*id)
@@ -333,6 +352,9 @@ impl Inputs {
                         changed = true;
                         return true;
                     }
+                }
+                if same_collection && input.redraws(kind) {
+                    former.extend(input.frame.take().map(|frame| (*id, frame)));
                 }
             }
             if let State::Playlist(player) = &input.state {
@@ -384,7 +406,10 @@ impl Inputs {
                 playlist_resume: self.playlist_resume.get(id),
                 now: self.clock.now(),
             };
-            let input = Input::open(&source.kind, &self.ports, &opening);
+            let mut input = Input::open(&source.kind, &self.ports, &opening);
+            if matches!(input.state, State::Waiting(_)) {
+                input.frame = former.remove(id);
+            }
             self.entries.insert(*id, input);
             changed = true;
         }
@@ -592,6 +617,16 @@ impl Input {
         input
     }
 
+    /// Whether `kind` is this input's text or image with other settings,
+    /// drawn or decoded again on a helper thread.
+    fn redraws(&self, kind: &SourceKind) -> bool {
+        matches!(
+            (&self.kind, kind),
+            (SourceKind::Text { .. }, SourceKind::Text { .. })
+                | (SourceKind::Image { .. }, SourceKind::Image { .. })
+        )
+    }
+
     /// The pause switch of `kind`, when it differs from this input's
     /// video by that switch alone.
     fn pause_switch(&self, kind: &SourceKind) -> Option<bool> {
@@ -647,10 +682,12 @@ impl Input {
             State::Waiting(receiver) => match receiver.try_recv() {
                 Err(TryRecvError::Empty) => false,
                 Err(TryRecvError::Disconnected) => {
+                    self.frame = None;
                     self.state = State::Problem("The source stopped before it was ready.".into());
                     true
                 }
                 Ok(Err(reason)) => {
+                    self.frame = None;
                     self.state = State::Problem(reason);
                     true
                 }

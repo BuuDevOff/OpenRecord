@@ -146,7 +146,9 @@ fn a_text_source_is_drawn_once_and_again_when_its_settings_change() {
     };
     service.set_source_kind(source, changed, None).unwrap();
     inputs.reconcile(&service.snapshot(), &needed);
-    poll_until(&mut inputs, |inputs| inputs.size_of(source).is_some());
+    poll_until(&mut inputs, |inputs| {
+        inputs.size_of(source) != Some(Size::new(4, 40))
+    });
     assert_eq!(inputs.size_of(source), Some(Size::new(8, 50)));
     let asked = fake.asked.lock().unwrap().clone();
     assert_eq!(asked.len(), 2);
@@ -156,6 +158,54 @@ fn a_text_source_is_drawn_once_and_again_when_its_settings_change() {
     assert_eq!(asked[0].outline, None);
     assert_eq!(asked[1].align, TextAlign::Center);
     assert_eq!(asked[1].outline, Some(outline));
+}
+
+/// An edit of a text on air: its last picture is drawn until the new one
+/// is ready, so no frame goes out without it. A text that cannot be drawn
+/// any more leaves none, and neither does one of another collection that
+/// has the same identifier.
+#[test]
+fn a_text_changed_keeps_its_last_picture_until_the_new_one_is_ready() {
+    let service = SceneService::in_memory();
+    let scene = service.add_scene(Some("Main")).unwrap();
+    let (source, _) = service
+        .add_source(scene, text_kind("1", 40), Some("Score"))
+        .unwrap();
+    let mut inputs = inputs(Some(Arc::new(FakeText::default())));
+    let needed = HashSet::from([source]);
+    inputs.reconcile(&service.snapshot(), &needed);
+    poll_until(&mut inputs, |inputs| inputs.size_of(source).is_some());
+
+    // Nothing is polled between the edit and the frame drawn from it.
+    let edit = |inputs: &mut Inputs, text: &str| {
+        let kind = text_kind(text, 40);
+        service.set_source_kind(source, kind, None).unwrap();
+        inputs.reconcile(&service.snapshot(), &needed);
+    };
+    edit(&mut inputs, "10");
+    assert_eq!(inputs.size_of(source), Some(Size::new(1, 40)));
+    assert_eq!(inputs.frames().0.len(), 1);
+    // Changed again before the second picture is taken.
+    edit(&mut inputs, "100");
+    assert_eq!(inputs.frames().0.len(), 1);
+    poll_until(&mut inputs, |inputs| {
+        inputs.size_of(source) == Some(Size::new(3, 40))
+    });
+
+    // Refused: not drawn, and the reason is said.
+    edit(&mut inputs, "");
+    poll_until(&mut inputs, |inputs| problem(inputs, source).is_some());
+    assert_eq!(inputs.frames().0.len(), 0);
+
+    edit(&mut inputs, "1000");
+    poll_until(&mut inputs, |inputs| inputs.size_of(source).is_some());
+    inputs.follow_collection(1);
+    edit(&mut inputs, "2");
+    assert_eq!(
+        inputs.frames().0.len(),
+        0,
+        "the former collection's picture is not kept"
+    );
 }
 
 #[test]

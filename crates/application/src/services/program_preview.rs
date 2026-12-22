@@ -563,6 +563,7 @@ impl Inner {
                     revision: wanted.revision,
                     asked: &asked,
                 };
+                inputs.follow_collection(self.scenes.opened());
                 self.draw(&mut inputs, &mut masks, &frame, shot);
                 drawn = Some(Drawn {
                     generation: inputs.generation(),

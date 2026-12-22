@@ -569,6 +569,7 @@ impl Runner {
                 (Some(program), Some(track)) => program.shot(track, pts, self.composer.mixes()),
                 _ => Shot::of(self.scenes.active()),
             };
+            inputs.follow_collection(self.scenes.opened());
             let (mut laid, waiting) =
                 self.lay_out(&mut inputs, &mut masks, holding.is_some(), &showing);
             if let Some(until) = holding {
