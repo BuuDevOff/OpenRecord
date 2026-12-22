@@ -17,8 +17,9 @@
 //!   scene files (ADR-0026), and save the collection once more when the
 //!   window closes.
 //! - Draw the active scene for the preview stage, with display capture on
-//!   Windows, still images, and the Direct3D 11 preview renderer on
-//!   Windows or the CPU one (ADR-0028, ADR-0030).
+//!   Windows (Windows.Graphics.Capture, or DXGI Desktop Duplication where
+//!   the system lacks it, ADR-0140), still images, and the Direct3D 11
+//!   preview renderer on Windows or the CPU one (ADR-0028, ADR-0030).
 //! - Wire the Record control (ADR-0027): on Windows the primary display,
 //!   NVENC H.264 or the software AV1 encoder, with the routed audio tracks
 //!   in AAC (ADR-0074), into the folder chosen in Settings or the user's
@@ -591,12 +592,14 @@ fn with_program_preview(mut services: UiServices) -> UiServices {
     services
 }
 
-/// Display capture through Windows.Graphics.Capture, frames on the CPU,
-/// stamped on `clock`.
+/// Display and window capture through Windows.Graphics.Capture, or DXGI
+/// Desktop Duplication (displays only, the pointer drawn in) where this
+/// Windows build lacks WGC (ADR-0140); frames on the CPU, stamped on
+/// `clock`.
 #[cfg(windows)]
 fn display_capture(clock: &Arc<dyn MediaClock>) -> (Option<Arc<dyn VideoCapturePort>>, String) {
-    let port = openrecord_capture::windows::WindowsCapturePort::new(Arc::clone(clock));
-    (Some(Arc::new(port)), String::new())
+    let port = openrecord_capture::windows::duplication::display_capture_port(Arc::clone(clock));
+    (Some(port), String::new())
 }
 
 /// Display capture is wired on Windows only so far.
