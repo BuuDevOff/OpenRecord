@@ -27,7 +27,7 @@ use crate::ports::live::upload::{InMemoryUploadSettings, UploadSettingsStore, RE
 use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::muxing::MuxingPort;
 use crate::ports::packet_store::{DelaySizing, DelayStorage, MediumError, PacketMedium};
-use crate::ports::preferences::{DelayPreferences, PreferencesStore};
+use crate::ports::preferences::{DelayPlanPreferences, DelayPreferences, PreferencesStore};
 use crate::ports::streaming::{LinkStatus, StreamFailure, StreamStatusPort};
 use crate::services::destinations::{
     DestinationDraft, DestinationService, StreamKeyChange, StreamProfiles,
@@ -318,6 +318,29 @@ fn with_a_delay_set_every_destination_streams_the_delayed_program() {
     assert_eq!(kept.len(), 2, "both on the program");
     assert!(rig.made.lock().unwrap().is_empty(), "no Mobile pipeline");
     assert!(!rig.streams.holds(vertical));
+}
+
+#[test]
+fn a_minimum_that_delays_none_of_the_channels_leaves_each_on_its_canvas() {
+    // Competitive Protection is set but only custom servers start: the
+    // plan delays none of them, so none loses its own canvas (ADR-0282).
+    let rig = rig();
+    let pc = add(&rig, "pc", None);
+    let vertical = add(&rig, "vertical", Some(mobile()));
+    rig.preferences
+        .save_delay_plan(&DelayPlanPreferences {
+            minimum: StreamDelay::from_seconds(120).unwrap(),
+            ..DelayPlanPreferences::DEFAULT
+        })
+        .unwrap();
+    assert_eq!(rig.live.start(), Ok(2));
+    let second = second(&rig);
+    wait_live(&rig, &[pc, vertical]);
+    assert_eq!(second.capture.feed(3), 3);
+    wait_until("the Mobile canvas on its destination", || {
+        rig.transport.received(vertical.get()).len() == 3
+    });
+    assert_eq!(rig.live.stop(), Ok(()));
 }
 
 /// The destinations the interface lists, in its order.

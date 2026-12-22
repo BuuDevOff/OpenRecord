@@ -446,7 +446,8 @@ impl LiveService {
         let resolved = profiles.check(resolved);
         let count = resolved.len();
         let armed = self.armed_delay()?;
-        let resolved = self.split_by_canvas(resolved, &profiles, armed.is_some())?;
+        let delayed = self.delays_any(&resolved, armed)?;
+        let resolved = self.split_by_canvas(resolved, &profiles, delayed)?;
         if resolved.is_empty() {
             return Ok(Started {
                 destinations: count,
@@ -483,6 +484,24 @@ impl LiveService {
         }
     }
 
+    /// Whether the plan of the delay `armed` delays any of `resolved`
+    /// (ADR-0282): a Competitive Protection minimum that only exempt
+    /// destinations meet, or a delay saved for a channel not starting,
+    /// delays none of them, and they stream their own canvases.
+    fn delays_any(
+        &self,
+        resolved: &[ResolvedTarget],
+        armed: Option<StreamDelay>,
+    ) -> Result<bool, LiveError> {
+        let (Some(instant), Some(_)) = (&self.delay, armed) else {
+            return Ok(false);
+        };
+        let streamed: Vec<StreamedDestination> =
+            resolved.iter().map(streamed_destination).collect();
+        let plan = instant.resolve(&streamed).map_err(LiveError::Failed)?;
+        Ok(!delay_plan::longest(&plan).is_off())
+    }
+
     /// Start the stream to `resolved` on the program pipeline, at most
     /// `max_kbps`. With a delay `armed`, the delay of each destination is
     /// resolved (ADR-0282), every destination with one is handed over to
@@ -497,23 +516,19 @@ impl LiveService {
         armed: Option<StreamDelay>,
     ) -> Result<ProgramVideo, LiveError> {
         let streaming = &self.streaming;
-        let armed = match &self.delay {
-            Some(instant) => match armed {
-                Some(_) => {
-                    let streamed: Vec<StreamedDestination> =
-                        resolved.iter().map(streamed_destination).collect();
-                    let plan = instant.resolve(&streamed).map_err(LiveError::Failed)?;
-                    let delay = delay_plan::longest(&plan);
-                    if delay.is_off() {
-                        instant.show_plan(plan);
-                        None
-                    } else {
-                        Some((instant, delay, plan))
-                    }
+        let (armed, undelayed_plan) = match (&self.delay, armed) {
+            (Some(instant), Some(_)) => {
+                let streamed: Vec<StreamedDestination> =
+                    resolved.iter().map(streamed_destination).collect();
+                let plan = instant.resolve(&streamed).map_err(LiveError::Failed)?;
+                let delay = delay_plan::longest(&plan);
+                if delay.is_off() {
+                    (None, Some(plan))
+                } else {
+                    (Some((instant, delay, plan)), None)
                 }
-                None => None,
-            },
-            None => None,
+            }
+            _ => (None, None),
         };
         let Some((instant, delay, plan)) = armed else {
             let video = self
@@ -524,6 +539,10 @@ impl LiveService {
                 .map_err(|error| start_failure(&error))?;
             if let Some(instant) = &self.delay {
                 instant.start_undelayed();
+                // Only once the stream runs: a failed start shows nothing.
+                if let Some(plan) = undelayed_plan {
+                    instant.show_plan(plan);
+                }
             }
             return Ok(video);
         };
