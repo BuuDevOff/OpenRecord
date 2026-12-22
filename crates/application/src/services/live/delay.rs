@@ -19,7 +19,10 @@
 //! one [`CursorFeed`] per destination ([`pumps`]) on the media clock the
 //! capture stamps frames on. Each feed splices at a stored keyframe
 //! captured at least the delay ago, so nothing reaches a destination
-//! before its capture time plus the delay (ADR-0231). When the stream
+//! before its capture time plus the delay (ADR-0231). Every lane sits
+//! behind a leak guard of its own, which reads the media clock itself and
+//! suspends the lane rather than send a packet it cannot prove the delay
+//! old ([`protected`], ADR-0282). When the stream
 //! stops, [`InstantDelay::end`] stops the thread, closes the cursors and
 //! lets go of the store: the ring file is deleted.
 //!
@@ -34,6 +37,7 @@
 //! [`StreamingService::start_fed`]: crate::services::streaming::StreamingService::start_fed
 //! [`CursorFeed`]: crate::services::delay_timeline::feed::CursorFeed
 
+pub mod protected;
 pub mod pumps;
 
 #[cfg(test)]
@@ -340,7 +344,7 @@ impl InstantDelay {
         let store = hold
             .store()
             .ok_or_else(|| "The delay could not start.".to_owned())?;
-        let mut pumps = DelayPumps::new(store, sizing.delay, lanes);
+        let mut pumps = DelayPumps::new(store, sizing.delay, lanes, &self.clock);
         let stop = Arc::new(AtomicBool::new(false));
         let readout = Arc::new(Mutex::new(DelayReadout {
             state: DelayState {

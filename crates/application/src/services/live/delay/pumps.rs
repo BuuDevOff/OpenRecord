@@ -3,25 +3,34 @@
 //! every feed at the media clock's `now`, and say what the quick control
 //! shows (TASK.md 17.4c and 17.5, ADR-0231).
 //!
-//! Sans I/O: no thread and no clock of its own. The scheduler thread of
-//! [`super::InstantDelay`] calls [`DelayPumps::step`]; tests call it with
-//! a simulated clock.
+//! Every lane is put behind the leak guard ([`ProtectedLane`]) when the
+//! pumps are made, before any feed exists; a fault that leaves a lane's
+//! delayed data unusable takes the fail-closed order of spec § 8.2
+//! (TASK.md 17.6a, 17.6b; ADR-0282).
+//!
+//! Sans I/O: no thread. The scheduler thread of [`super::InstantDelay`]
+//! calls [`DelayPumps::step`]; tests call it with a simulated clock. The
+//! guards read the media clock they are given, never the step's `now`.
 
 #[cfg(test)]
 mod tests;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use openrecord_domain::stream::delay::state::{
     DelayState, OutputState, ProtectionState, StorageHealth,
 };
 use openrecord_domain::stream::delay::StreamDelay;
-use openrecord_media_core::Timestamp;
+use openrecord_media_core::{MediaClock, Timestamp};
 use tracing::warn;
+
+use super::protected::ProtectedLane;
 
 use crate::ports::encoding::AudioCodec;
 use crate::ports::instant_delay::DelayReadout;
 use crate::ports::muxing::TrackConfig;
+use crate::services::delay_protection::fallback::Fault;
 use crate::services::delay_timeline::feed::{CursorFeed, FedLane, FeedError, FeedState};
 use crate::services::delay_timeline::{TimelineLayout, TrackTiming};
 use crate::services::packet_store::{Cursor, Epoch, PacketStore};
@@ -67,11 +76,11 @@ pub struct DelayPumps<L> {
     from: u64,
     /// Lanes whose feed waits for the stream's first keyframe to be the
     /// delay old.
-    waiting: Vec<L>,
+    waiting: Vec<ProtectedLane<L>>,
     /// Keeps the delay of content in the store until the feeds' cursors
     /// do.
     keep: Option<Cursor>,
-    feeds: Vec<CursorFeed<L>>,
+    feeds: Vec<CursorFeed<ProtectedLane<L>>>,
     /// Capture time of the stream's first stored keyframe, in ns.
     first_ns: Option<i64>,
     /// No feed can be made or one cannot go on: nothing is sent.
@@ -93,30 +102,45 @@ impl<L> std::fmt::Debug for DelayPumps<L> {
 
 impl<L: FedLane> DelayPumps<L> {
     /// The pumps of `lanes`, delayed by `delay` from `store`, reading only
-    /// what the store takes from now on.
+    /// what the store takes from now on. Each lane is put behind a leak
+    /// guard reading `clock`, the media clock the capture stamps frames
+    /// on. A delay of 0 protects nothing: nothing is sent then.
     #[must_use]
-    pub fn new(store: PacketStore, delay: StreamDelay, lanes: Vec<L>) -> Self {
+    pub fn new(
+        store: PacketStore,
+        delay: StreamDelay,
+        lanes: Vec<L>,
+        clock: &Arc<dyn MediaClock>,
+    ) -> Self {
         let from = store.stats().newest;
         let keep = store
             .open_cursor(delay)
             .inspect_err(|error| warn!(%error, "the delay store keeps no content yet"))
             .ok();
+        let waiting: Option<Vec<_>> = lanes
+            .into_iter()
+            .map(|lane| ProtectedLane::new(lane, delay, Arc::clone(clock)).ok())
+            .collect();
+        let failed = waiting.is_none();
+        if failed {
+            warn!("a delay of 0 protects nothing: nothing is sent");
+        }
         Self {
             store,
             delay,
             from,
-            waiting: lanes,
+            waiting: waiting.unwrap_or_default(),
             keep,
             feeds: Vec::new(),
             first_ns: None,
-            failed: false,
+            failed,
             store_failed: false,
         }
     }
 
-    /// The feeds made so far.
+    /// The feeds made so far, each pushing to its lane behind the guard.
     #[must_use]
-    pub fn feeds(&self) -> &[CursorFeed<L>] {
+    pub fn feeds(&self) -> &[CursorFeed<ProtectedLane<L>>] {
         &self.feeds
     }
 
@@ -169,16 +193,37 @@ impl<L: FedLane> DelayPumps<L> {
         }
         self.store_failed = false;
         for feed in &mut self.feeds {
+            if feed.lane().suspended().is_some() {
+                continue;
+            }
             match feed.pump(now) {
-                Ok(_) => {}
-                Err(FeedError::Store(error)) => {
-                    warn!(%error, "the delay store could not be read; the channel waits");
-                    self.store_failed = true;
+                Ok(pumped) => {
+                    if matches!(pumped.state, FeedState::EpochEnded { .. }) {
+                        // The connection's sequence headers no longer
+                        // describe what the store holds.
+                        feed.lane().fault(Fault::ProfileChanged);
+                    }
                 }
+                Err(FeedError::Store(error)) => {
+                    warn!(%error, "the delay store could not be read");
+                    self.store_failed = true;
+                    feed.lane().fault(Fault::of_store_error(&error));
+                }
+                // The feed seeks a stored keyframe again: the delayed data
+                // stays valid.
                 Err(error) => warn!(%error, "a delayed channel skipped what it could not send"),
             }
         }
         self.readout(now)
+    }
+
+    /// The faults that suspended lanes, one per suspended lane, waiting
+    /// lanes included.
+    pub fn suspended(&self) -> impl Iterator<Item = Fault> + '_ {
+        self.waiting
+            .iter()
+            .chain(self.feeds.iter().map(CursorFeed::lane))
+            .filter_map(ProtectedLane::suspended)
     }
 
     fn storage(&self) -> StorageHealth {
@@ -210,7 +255,7 @@ impl<L: FedLane> DelayPumps<L> {
             .feeds
             .iter()
             .any(|feed| matches!(feed.state(), FeedState::EpochEnded { .. }));
-        if self.failed || ended {
+        if self.failed || ended || self.suspended().next().is_some() {
             return DelayReadout {
                 state: state(OutputState::Failed, ProtectionState::Active),
                 target: self.delay,

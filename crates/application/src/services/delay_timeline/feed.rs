@@ -68,6 +68,16 @@ pub trait FedLane {
     /// or rejects it on its own and counts what it did.
     fn push(&self, packet: StreamPacket);
 
+    /// Offer `packet`, whose content was captured at `capture_ns` on the
+    /// media clock. The feed pushes every packet through this method, so
+    /// a lane that checks capture times (the leak guard in front of a
+    /// delayed lane, ADR-0282) sees each one; a lane that does not
+    /// pushes it as [`Self::push`] does.
+    fn push_captured(&self, packet: StreamPacket, capture_ns: i64) {
+        let _ = capture_ns;
+        self.push(packet);
+    }
+
     /// Whether the lane went live, reconnected or cleared its queue since
     /// the last call, so the feed must seek a stored keyframe. Reading
     /// clears it.
@@ -469,8 +479,8 @@ impl<L: FedLane> CursorFeed<L> {
             .iter()
             .take_while(|(capture, _)| *capture <= due)
             .count();
-        for (_, audio) in self.preroll.drain(..ready) {
-            self.lane.push(audio);
+        for (capture_ns, audio) in self.preroll.drain(..ready) {
+            self.lane.push_captured(audio, capture_ns);
             self.stats.audio_sent += 1;
         }
         ready
@@ -521,7 +531,8 @@ impl<L: FedLane> CursorFeed<L> {
         };
         match track {
             Track::Video => {
-                self.lane.push(StreamPacket::video(encoded));
+                self.lane
+                    .push_captured(StreamPacket::video(encoded), packet.capture_ns);
                 self.stats.video_sent += 1;
                 let mut sent = 1;
                 if self.pending.take().is_some() {
@@ -535,7 +546,7 @@ impl<L: FedLane> CursorFeed<L> {
                     self.preroll.push((packet.capture_ns, audio));
                     return Ok(0);
                 }
-                self.lane.push(audio);
+                self.lane.push_captured(audio, packet.capture_ns);
                 self.stats.audio_sent += 1;
                 Ok(1)
             }

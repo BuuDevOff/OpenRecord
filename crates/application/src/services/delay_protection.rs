@@ -12,9 +12,10 @@
 //!   encoded with the live stream's settings when the profile is set
 //!   (17.6c).
 //!
-//! Pure application code: no clock, no thread, no I/O of its own. Not
-//! wired yet: no cursor feeds a lane (17.4c), no controller holds a
-//! guard (17.5a), and the composition root does not prepare the slate.
+//! Pure application code: no clock, no thread, no I/O of its own. The
+//! guard and the fallback order sit in front of every lane Go Live feeds
+//! from the store ([`crate::services::live::delay::protected`],
+//! ADR-0282); the composition root does not prepare the slate.
 
 pub mod fallback;
 pub mod guard;

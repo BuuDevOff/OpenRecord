@@ -2,17 +2,21 @@
 //! media clock: nothing leaves before the delay is built, everything that
 //! leaves is at least the delay old, and the readout says so.
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
 use openrecord_domain::stream::delay::state::{OutputState, ProtectionState, StorageHealth};
 use openrecord_domain::stream::delay::StreamDelay;
-use openrecord_media_core::Timestamp;
+use openrecord_media_core::{ManualMediaClock, MediaClock, Timestamp};
 
 use super::{timeline_layout, DelayPumps};
 use crate::ports::encoding::AudioCodec;
 use crate::ports::muxing::TrackConfig;
-use crate::services::delay_multistream::test_support::{FakeLane, Format, Program};
+use crate::services::delay_multistream::test_support::{
+    FailingMedium, FakeLane, Format, Program, Received,
+};
+use crate::services::delay_protection::fallback::Fault;
 use crate::services::packet_store::StoreSettings;
 
 const DELAY_SECONDS: u32 = 3;
@@ -20,6 +24,48 @@ const CAPACITY: u64 = 16 * 1024 * 1024;
 
 fn delay() -> StreamDelay {
     StreamDelay::from_seconds(DELAY_SECONDS).expect("delay")
+}
+
+/// The media clock the guards read, set by the test.
+struct Clock(Arc<ManualMediaClock>);
+
+impl Clock {
+    fn new() -> Self {
+        Self(Arc::new(ManualMediaClock::new()))
+    }
+
+    fn dyn_clock(&self) -> Arc<dyn MediaClock> {
+        Arc::clone(&self.0) as Arc<dyn MediaClock>
+    }
+
+    /// Set the clock to `now` (ns) and return it as a time.
+    fn at(&self, now: i64) -> Timestamp {
+        let at = Timestamp::from_nanos(now);
+        self.0.set(at).expect("time");
+        at
+    }
+}
+
+/// The capture time of what `packet` carries.
+fn capture_of(program: &Program, packet: &Received) -> i64 {
+    let (track, frame) = packet.content;
+    if track == 0 {
+        program.video_capture(frame)
+    } else {
+        program.audio_capture(frame)
+    }
+}
+
+/// Every packet `lane` got left at least the delay after its capture.
+fn assert_never_early(program: &Program, lane: &FakeLane) {
+    for packet in lane.received() {
+        let capture = capture_of(program, &packet);
+        assert!(
+            packet.at_ns - capture >= i64::from(DELAY_SECONDS) * 1_000_000_000,
+            "{packet:?} left {} ns after its capture",
+            packet.at_ns - capture
+        );
+    }
 }
 
 #[test]
@@ -46,10 +92,16 @@ fn a_stream_whose_audio_is_not_aac_or_has_no_video_first_cannot_be_timed() {
 fn every_lane_waits_for_the_delay_then_gets_only_content_at_least_the_delay_old() {
     let mut program = Program::new(Format::DEFAULT, CAPACITY, StoreSettings::default());
     let lanes = [Arc::new(FakeLane::default()), Arc::new(FakeLane::default())];
-    let mut pumps = DelayPumps::new(program.store.clone(), delay(), lanes.to_vec());
+    let clock = Clock::new();
+    let mut pumps = DelayPumps::new(
+        program.store.clone(),
+        delay(),
+        lanes.to_vec(),
+        &clock.dyn_clock(),
+    );
 
     // Nothing stored yet: building, nothing sent, never protected.
-    let readout = pumps.step(Timestamp::from_nanos(0));
+    let readout = pumps.step(clock.at(0));
     assert_eq!(readout.state.output, OutputState::Priming);
     assert_eq!(readout.state.protection, ProtectionState::Requested);
     assert_eq!(readout.build_left, Some(delay().duration()));
@@ -63,7 +115,7 @@ fn every_lane_waits_for_the_delay_then_gets_only_content_at_least_the_delay_old(
         for lane in &lanes {
             lane.set_now(now);
         }
-        let readout = pumps.step(Timestamp::from_nanos(now));
+        let readout = pumps.step(clock.at(now));
         assert_eq!(readout.target, delay());
         assert_eq!(readout.state.storage, StorageHealth::Healthy);
         match readout.state.output {
@@ -118,14 +170,20 @@ fn content_stored_before_the_delay_started_is_never_read() {
         program.step();
     }
     let lane = Arc::new(FakeLane::default());
-    let mut pumps = DelayPumps::new(program.store.clone(), delay(), vec![Arc::clone(&lane)]);
+    let clock = Clock::new();
+    let mut pumps = DelayPumps::new(
+        program.store.clone(),
+        delay(),
+        vec![Arc::clone(&lane)],
+        &clock.dyn_clock(),
+    );
     let first_frame = program.video;
     let started = program.now(first_frame);
     let mut now = started;
     while now - started < i64::from(DELAY_SECONDS + 2) * 1_000_000_000 {
         now = program.step();
         lane.set_now(now);
-        pumps.step(Timestamp::from_nanos(now));
+        pumps.step(clock.at(now));
     }
     let received = lane.received();
     assert_ne!(received.len(), 0);
@@ -157,7 +215,13 @@ fn tracks_a_lane_cannot_carry_say_the_delay_failed_and_nothing_leaves() {
         StoreSettings::default(),
     );
     let lane = Arc::new(FakeLane::default());
-    let mut pumps = DelayPumps::new(store.clone(), delay(), vec![Arc::clone(&lane)]);
+    let clock = Clock::new();
+    let mut pumps = DelayPumps::new(
+        store.clone(),
+        delay(),
+        vec![Arc::clone(&lane)],
+        &clock.dyn_clock(),
+    );
     let mut program = Program {
         epoch: writer.begin_epoch(tracks).expect("epoch"),
         format,
@@ -169,10 +233,169 @@ fn tracks_a_lane_cannot_carry_say_the_delay_failed_and_nothing_leaves() {
     let mut readout = None;
     for _ in 0..(5 * format.gop) {
         let now = program.step();
-        readout = Some(pumps.step(Timestamp::from_nanos(now)));
+        readout = Some(pumps.step(clock.at(now)));
     }
     let readout = readout.expect("a step");
     assert_eq!(readout.state.output, OutputState::Failed);
     assert_eq!(readout.current, Duration::ZERO);
     assert_eq!(lane.received().len(), 0);
+}
+
+#[test]
+fn a_scheduler_running_ahead_of_the_clock_sends_nothing_early_and_suspends_the_lane() {
+    let mut program = Program::new(Format::DEFAULT, CAPACITY, StoreSettings::default());
+    let lane = Arc::new(FakeLane::default());
+    let clock = Clock::new();
+    let mut pumps = DelayPumps::new(
+        program.store.clone(),
+        delay(),
+        vec![Arc::clone(&lane)],
+        &clock.dyn_clock(),
+    );
+    // The scheduler believes the clock is ten seconds later than it is:
+    // the feeds splice and release by that time, the guards by the clock.
+    let ahead = 10_000_000_000;
+    let mut last = None;
+    for _ in 0..(3 * Format::DEFAULT.gop) {
+        let now = program.step();
+        lane.set_now(now);
+        clock.at(now);
+        last = Some(pumps.step(Timestamp::from_nanos(now + ahead)));
+    }
+    let readout = last.expect("a step");
+    assert_never_early(&program, &lane);
+    assert_eq!(lane.received().len(), 0, "a packet left early");
+    assert_eq!(pumps.feeds().len(), 1);
+    let guarded = pumps.feeds()[0].lane();
+    assert_eq!(guarded.suspended(), Some(Fault::GuardRefused));
+    assert_eq!(guarded.counts().cleared, 0);
+    assert!(guarded.counts().refused > 0);
+    assert!(guarded.withheld() > 0, "the feed went on pushing");
+    assert_eq!(readout.state.output, OutputState::Failed);
+    assert_eq!(readout.state.protection, ProtectionState::Active);
+    assert_eq!(pumps.suspended().collect::<Vec<_>>(), [Fault::GuardRefused]);
+}
+
+#[test]
+fn a_scheduler_in_step_with_the_clock_is_never_refused() {
+    let mut program = Program::new(Format::DEFAULT, CAPACITY, StoreSettings::default());
+    let lanes = [Arc::new(FakeLane::default()), Arc::new(FakeLane::default())];
+    let clock = Clock::new();
+    let mut pumps = DelayPumps::new(
+        program.store.clone(),
+        delay(),
+        lanes.to_vec(),
+        &clock.dyn_clock(),
+    );
+    for _ in 0..(i64::from(DELAY_SECONDS + 4) * Format::DEFAULT.gop) {
+        let now = program.step();
+        for lane in &lanes {
+            lane.set_now(now);
+        }
+        pumps.step(clock.at(now));
+    }
+    for (feed, lane) in pumps.feeds().iter().zip(&lanes) {
+        let counts = feed.lane().counts();
+        assert_eq!(counts.refused, 0);
+        assert_eq!(feed.lane().suspended(), None);
+        assert_eq!(
+            counts.cleared,
+            u64::try_from(lane.received().len()).expect("count")
+        );
+        assert_ne!(counts.cleared, 0);
+        assert_never_early(&program, lane);
+    }
+}
+
+#[test]
+fn a_new_encoder_session_behind_the_delay_suspends_the_lane_and_sends_none_of_it() {
+    let mut program = Program::new(Format::DEFAULT, CAPACITY, StoreSettings::default());
+    let lane = Arc::new(FakeLane::default());
+    let clock = Clock::new();
+    let mut pumps = DelayPumps::new(
+        program.store.clone(),
+        delay(),
+        vec![Arc::clone(&lane)],
+        &clock.dyn_clock(),
+    );
+    let run = |program: &mut Program, pumps: &mut DelayPumps<Arc<FakeLane>>, frames| {
+        let mut readout = None;
+        for _ in 0..frames {
+            let now = program.step();
+            lane.set_now(now);
+            readout = Some(pumps.step(clock.at(now)));
+        }
+        readout.expect("a step")
+    };
+    let readout = run(
+        &mut program,
+        &mut pumps,
+        i64::from(DELAY_SECONDS + 2) * Format::DEFAULT.gop,
+    );
+    assert_eq!(readout.state.output, OutputState::Delayed);
+    let first_epoch = lane.received().len();
+    assert_ne!(first_epoch, 0);
+    // The encoder restarts: a new epoch, with its own sequence headers.
+    let switched_at = program.video;
+    program.epoch = program
+        .writer
+        .begin_epoch(Format::DEFAULT.tracks())
+        .expect("epoch");
+    let readout = run(
+        &mut program,
+        &mut pumps,
+        i64::from(DELAY_SECONDS + 3) * Format::DEFAULT.gop,
+    );
+    assert_eq!(readout.state.output, OutputState::Failed);
+    assert_eq!(
+        pumps.suspended().collect::<Vec<_>>(),
+        [Fault::ProfileChanged]
+    );
+    assert_never_early(&program, &lane);
+    for packet in lane.received() {
+        let (track, frame) = packet.content;
+        if track == 0 {
+            assert!(frame < switched_at, "frame {frame} of the new session left");
+        }
+    }
+}
+
+#[test]
+fn a_store_that_cannot_be_read_suspends_the_lane_for_good() {
+    let (medium, fail) = FailingMedium::new(CAPACITY);
+    let mut program = Program::over(Format::DEFAULT, Box::new(medium), StoreSettings::default());
+    let lane = Arc::new(FakeLane::default());
+    let clock = Clock::new();
+    let mut pumps = DelayPumps::new(
+        program.store.clone(),
+        delay(),
+        vec![Arc::clone(&lane)],
+        &clock.dyn_clock(),
+    );
+    for _ in 0..(i64::from(DELAY_SECONDS + 2) * Format::DEFAULT.gop) {
+        let now = program.step();
+        lane.set_now(now);
+        pumps.step(clock.at(now));
+    }
+    assert_ne!(lane.received().len(), 0);
+    fail.store(true, Ordering::SeqCst);
+    let mut readout = None;
+    for _ in 0..Format::DEFAULT.gop {
+        let now = program.step();
+        lane.set_now(now);
+        readout = Some(pumps.step(clock.at(now)));
+    }
+    assert_eq!(pumps.suspended().collect::<Vec<_>>(), [Fault::DiskLost]);
+    // The disk answers again: the lane stays suspended until the stream
+    // stops.
+    fail.store(false, Ordering::SeqCst);
+    let before = lane.received().len();
+    for _ in 0..(2 * Format::DEFAULT.gop) {
+        let now = program.step();
+        lane.set_now(now);
+        readout = Some(pumps.step(clock.at(now)));
+    }
+    assert_eq!(lane.received().len(), before);
+    assert_eq!(readout.expect("a step").state.output, OutputState::Failed);
+    assert_never_early(&program, &lane);
 }
