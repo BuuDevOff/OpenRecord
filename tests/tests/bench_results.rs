@@ -77,6 +77,24 @@ fn the_obs_log_gives_its_version_and_every_kind_of_lost_frame() {
 }
 
 #[test]
+fn a_recording_and_a_stream_at_once_do_not_count_obs_frames_twice() {
+    let both = OBS_LOG.replace(
+        "10:05:00.300: Output 'adv_stream': Number of dropped",
+        "10:05:00.300: Output 'adv_stream': Total frames output: 17000
+10:05:00.300: Output 'adv_stream': Total drawn frames: 17002
+10:05:00.300: Output 'adv_stream': Number of lagged frames due to rendering lag/stalls: 3 (0.0%)
+10:05:00.300: Output 'second_stream': Number of dropped frames due to insufficient bandwidth/connection stalls: 5 (0.1%)
+10:05:00.300: Output 'adv_stream': Number of dropped",
+    );
+    let counts = results::obs_log(&both);
+    assert_eq!(counts["frames_encoded"], 17998.0);
+    assert_eq!(counts["frames_drawn"], 18000.0);
+    assert_eq!(counts["frames_missed_rendering"], 4.0);
+    // Each stream's own loss.
+    assert_eq!(counts["frames_dropped_network"], 17.0);
+}
+
+#[test]
 fn obs_logs_no_line_for_a_loss_that_did_not_happen_and_another_log_counts_nothing() {
     let clean: String = OBS_LOG
         .lines()
@@ -267,5 +285,11 @@ fn the_obs_profile_holds_the_settings_of_the_protocol() {
     ] {
         assert!(ini.lines().any(|found| found == line), "{line}");
     }
-    assert!(ini.contains("RecEncoder=obs_nvenc_h264_tex"));
+    assert!(ini.contains("Encoder=obs_nvenc_h264_tex"));
+    // One encoder for a recording and a stream at once, as in Open Record.
+    assert!(ini.contains("RecEncoder=@RECORD_ENCODER@"));
+    let script = std::fs::read_to_string(folder.join("../obs-profiles.ps1")).expect("the script");
+    assert!(
+        script.contains("if ($Scenarios[$name].Streams) { 'none' } else { 'obs_nvenc_h264_tex' }")
+    );
 }

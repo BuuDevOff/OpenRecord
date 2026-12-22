@@ -239,15 +239,21 @@ fn number_after(line: &str, message: &str) -> Option<f64> {
 }
 
 /// What OBS Studio counted, from the lines it logs when an output and the
-/// video stop. The counts of the outputs are summed.
+/// video stop. Each output repeats the frames that were drawn, late or
+/// encoded while it ran, so a recording and a stream at once say them
+/// twice: those are the longest output's. What the network dropped is each
+/// stream's own, and summed.
 pub fn obs_log(text: &str) -> Value {
-    let sum = |message: &str| -> Option<f64> {
-        let found: Vec<f64> = text
-            .lines()
+    let found = |message: &str| -> Vec<f64> {
+        text.lines()
             .filter_map(|line| number_after(line, message))
-            .collect();
+            .collect()
+    };
+    let sum = |message: &str| -> Option<f64> {
+        let found = found(message);
         (!found.is_empty()).then(|| found.iter().sum())
     };
+    let largest = |message: &str| found(message).into_iter().reduce(f64::max);
     // OBS logs its version first: "OBS 33.0.3 (64-bit, windows)".
     let version = text.lines().find_map(|line| {
         let rest = &line[line.find("OBS ")? + 4..];
@@ -258,10 +264,10 @@ pub fn obs_log(text: &str) -> Value {
     json!({
         "from": "the OBS log",
         "obs_version": version,
-        "frames_encoded": sum("Total frames output:"),
-        "frames_drawn": sum("Total drawn frames:"),
+        "frames_encoded": largest("Total frames output:"),
+        "frames_drawn": largest("Total drawn frames:"),
         "frames_missed_rendering":
-            sum("Number of lagged frames due to rendering lag/stalls:")
+            largest("Number of lagged frames due to rendering lag/stalls:")
                 .or_else(|| sum("Total drawn frames:").map(|_| 0.0)),
         "frames_skipped_encoding":
             sum("number of skipped frames due to encoding lag:")

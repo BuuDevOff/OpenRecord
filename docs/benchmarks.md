@@ -95,7 +95,9 @@ same canvas and output size (no scaling unless the scenario scales),
 preset P4, low-latency tuning, the same rate control and bitrate, a 2 s
 keyframe interval, no B-frames, look-ahead off, spatial AQ on, the
 same container (fragmented MP4) on the same drive, audio off in both
-(or the same single source in both, written down). Bitrates for the
+(or the same single source in both, written down). A recording made
+while streaming (S-03) uses the stream's encoder in both: Open Record
+encodes once for the two, and the profile sets OBS to do the same. Bitrates for the
 recording scenarios: 12000 kb/s at 1920×1080, 24000 kb/s at 2560×1440,
 40000 kb/s at 3840×2160 (the same values through
 `OPENRECORD_BENCH_KBPS` for Open Record's own tests); 6000 kb/s per

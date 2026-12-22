@@ -118,6 +118,7 @@ function Measure-Application([string]$Application, [scriptblock]$Start, [scriptb
     Write-Host "$Scenario, $Application, run $Run"
     Write-Host "  Canvas and output $($settings.Size), 60 fps, NVENC H.264 P4, low latency, CBR $($settings.Kbps) kb/s, 2 s keyframes, no B-frames, fragmented MP4."
     Write-Host '  Source: display capture of the clip of the step ''clip'', full screen, looping.'
+    Write-Host '  Audio: none in either. In OBS, Settings > Audio: Desktop Audio and Mic/Aux on Disabled.'
     $receivers = @()
     if ($settings.Streams) { $receivers = @(Start-Receivers $settings.Streams) }
     $process = & $Start
