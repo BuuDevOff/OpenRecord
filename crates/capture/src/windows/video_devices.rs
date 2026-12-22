@@ -39,7 +39,7 @@ use windows::Win32::System::Com::{
 };
 
 /// Backend identifier.
-const BACKEND: &str = "media-foundation";
+pub(super) const BACKEND: &str = "media-foundation";
 
 /// Tail shared by every FOURCC-based Media Foundation subtype:
 /// `XXXXXXXX-0000-0010-8000-00AA00389B71`.
@@ -162,7 +162,7 @@ fn read_modes(source: &IMFMediaSource) -> Result<Vec<VideoDeviceMode>, VideoDevi
 
 /// The mode a video media type describes, or `None` for another major
 /// type, a subtype that is not a FOURCC, or a missing size or rate.
-fn mode_of(media_type: &IMFMediaType) -> Option<VideoDeviceMode> {
+pub(super) fn mode_of(media_type: &IMFMediaType) -> Option<VideoDeviceMode> {
     // SAFETY: reads of attributes of a live media type, with valid keys.
     let (major, subtype, size, rate) = unsafe {
         (
@@ -228,7 +228,7 @@ fn format_from_fourcc(code: u32) -> DevicePixelFormat {
 }
 
 /// The port error for a failed Media Foundation call.
-fn device_error(action: &str, code: HRESULT) -> VideoDeviceError {
+pub(super) fn device_error(action: &str, code: HRESULT) -> VideoDeviceError {
     if code == E_ACCESSDENIED {
         return VideoDeviceError::AccessDenied;
     }
@@ -255,7 +255,7 @@ fn device_error(action: &str, code: HRESULT) -> VideoDeviceError {
 }
 
 /// Read a string attribute, or `None` when it is missing.
-fn read_string(attributes: &IMFAttributes, key: &GUID) -> Option<String> {
+pub(super) fn read_string(attributes: &IMFAttributes, key: &GUID) -> Option<String> {
     let mut value = PWSTR::null();
     let mut length = 0_u32;
     // SAFETY: both out pointers point to locals; on success `value` is a
@@ -274,14 +274,14 @@ fn read_string(attributes: &IMFAttributes, key: &GUID) -> Option<String> {
 
 /// The array of activation objects `MFEnumDeviceSources` returns, released
 /// on drop.
-struct DeviceSources {
+pub(super) struct DeviceSources {
     items: *mut Option<IMFActivate>,
     count: u32,
 }
 
 impl DeviceSources {
     /// Every video capture source.
-    fn enumerate() -> Result<Self, VideoDeviceError> {
+    pub(super) fn enumerate() -> Result<Self, VideoDeviceError> {
         let mut attributes: Option<IMFAttributes> = None;
         // SAFETY: the out pointer points to a local.
         unsafe { MFCreateAttributes(&raw mut attributes, 1) }
@@ -305,7 +305,7 @@ impl DeviceSources {
         Ok(Self { items, count })
     }
 
-    fn as_slice(&self) -> &[Option<IMFActivate>] {
+    pub(super) fn as_slice(&self) -> &[Option<IMFActivate>] {
         if self.items.is_null() {
             return &[];
         }
@@ -332,12 +332,12 @@ impl Drop for DeviceSources {
 }
 
 /// A share of Media Foundation and of the process MTA, released on drop.
-struct MfRuntime {
+pub(super) struct MfRuntime {
     cookie: CO_MTA_USAGE_COOKIE,
 }
 
 impl MfRuntime {
-    fn acquire() -> Result<Self, VideoDeviceError> {
+    pub(super) fn acquire() -> Result<Self, VideoDeviceError> {
         // SAFETY: no arguments; balanced by `CoDecrementMTAUsage` in drop.
         let cookie = unsafe { CoIncrementMTAUsage() }
             .map_err(|error| device_error("joining the COM MTA", error.code()))?;

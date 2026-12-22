@@ -31,6 +31,7 @@
 
 mod capabilities;
 mod d3d;
+pub mod device_capture;
 mod displays;
 pub mod duplication;
 mod gpu_delivery;

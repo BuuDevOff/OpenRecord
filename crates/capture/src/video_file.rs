@@ -55,7 +55,7 @@ use windows::Win32::System::Com::StructuredStorage::{
 use windows::Win32::System::Com::{CoDecrementMTAUsage, CoIncrementMTAUsage, CO_MTA_USAGE_COOKIE};
 use windows::Win32::System::Variant::{VT_I8, VT_UI8};
 
-mod yuv;
+pub(crate) mod yuv;
 
 use self::yuv::{nv12_to_bgra, Area, Nv12, YuvMatrix};
 
@@ -123,7 +123,7 @@ impl Drop for MfRuntime {
 
 /// The pixels the reader hands over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Output {
+pub(crate) enum Output {
     Nv12,
     /// BGRX rows; `bottom_up` when the first row in memory is the last
     /// one of the picture.
@@ -134,14 +134,14 @@ enum Output {
 
 /// Where the picture is in the reader's buffers, and how to read it.
 #[derive(Debug, Clone, Copy)]
-struct Geometry {
-    output: Output,
+pub(crate) struct Geometry {
+    pub(crate) output: Output,
     /// Size of the decoded buffers.
-    coded: (u32, u32),
+    pub(crate) coded: (u32, u32),
     /// The part of them that shows.
-    area: Area,
-    matrix: YuvMatrix,
-    full_range: bool,
+    pub(crate) area: Area,
+    pub(crate) matrix: YuvMatrix,
+    pub(crate) full_range: bool,
 }
 
 /// A sample read, not yet converted.
@@ -431,7 +431,7 @@ fn ns(units: i64) -> u64 {
 }
 
 /// Ask for NV12, or for RGB32 when the decoder gives no NV12.
-fn choose_output(
+pub(crate) fn choose_output(
     reader: &IMFSourceReader,
     native: Option<&IMFMediaType>,
 ) -> Result<Output, String> {
@@ -468,7 +468,7 @@ fn choose_output(
 }
 
 /// Read the size, display area and colour of the current output type.
-fn geometry(reader: &IMFSourceReader, output: Output) -> Result<Geometry, String> {
+pub(crate) fn geometry(reader: &IMFSourceReader, output: Output) -> Result<Geometry, String> {
     let failed = || "The video file could not be read.".to_owned();
     // SAFETY: the reader is live and the stream index names its first video
     // stream.
@@ -575,7 +575,7 @@ fn picture(raw: &Raw) -> Result<VideoFilePicture, String> {
 
 /// BGRA rows of the display area of a locked buffer, or `None` when the
 /// buffer is too short.
-fn convert(bytes: &[u8], geometry: &Geometry) -> Option<Vec<u8>> {
+pub(crate) fn convert(bytes: &[u8], geometry: &Geometry) -> Option<Vec<u8>> {
     let (coded_width, coded_height) = (geometry.coded.0 as usize, geometry.coded.1 as usize);
     match geometry.output {
         Output::Nv12 => {

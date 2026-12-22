@@ -10,7 +10,7 @@
 
 /// Which coefficients turn Y'CbCr into R'G'B'.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum YuvMatrix {
+pub(crate) enum YuvMatrix {
     /// ITU-R BT.601 (standard definition).
     Bt601,
     /// ITU-R BT.709 (high definition).
@@ -21,7 +21,7 @@ impl YuvMatrix {
     /// The matrix a picture of `height` rows most likely uses when its
     /// file does not say: BT.709 from 720 rows up, BT.601 below.
     #[must_use]
-    pub(super) const fn guess(height: u32) -> Self {
+    pub(crate) const fn guess(height: u32) -> Self {
         if height >= 720 {
             Self::Bt709
         } else {
@@ -39,29 +39,29 @@ impl YuvMatrix {
 
 /// An NV12 picture in memory.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Nv12<'a> {
+pub(crate) struct Nv12<'a> {
     /// The luma plane, `luma_pitch` bytes per row.
-    pub(super) luma: &'a [u8],
+    pub(crate) luma: &'a [u8],
     /// Bytes from one luma row to the next.
-    pub(super) luma_pitch: usize,
+    pub(crate) luma_pitch: usize,
     /// The interleaved Cb Cr plane, `chroma_pitch` bytes per row of two
     /// luma rows.
-    pub(super) chroma: &'a [u8],
+    pub(crate) chroma: &'a [u8],
     /// Bytes from one chroma row to the next.
-    pub(super) chroma_pitch: usize,
+    pub(crate) chroma_pitch: usize,
 }
 
 /// The part of a picture to convert, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Area {
+pub(crate) struct Area {
     /// Left edge.
-    pub(super) x: u32,
+    pub(crate) x: u32,
     /// Top edge.
-    pub(super) y: u32,
+    pub(crate) y: u32,
     /// Width.
-    pub(super) width: u32,
+    pub(crate) width: u32,
     /// Height.
-    pub(super) height: u32,
+    pub(crate) height: u32,
 }
 
 /// Fixed-point coefficients, 16 fractional bits.
@@ -115,7 +115,7 @@ impl Coefficients {
 /// Convert `area` of `picture` to opaque BGRA rows, `area.width * 4`
 /// bytes each, or `None` when the planes are too short for the area.
 #[must_use]
-pub(super) fn nv12_to_bgra(
+pub(crate) fn nv12_to_bgra(
     picture: &Nv12<'_>,
     area: Area,
     matrix: YuvMatrix,

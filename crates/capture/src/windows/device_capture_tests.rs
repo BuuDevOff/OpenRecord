@@ -1,0 +1,148 @@
+//! The Media Foundation device capture without a device: synthetic
+//! buffers laid out as a camera's `IMFSample` hands them (NV12 rows with
+//! a padded pitch, RGB32 stored bottom-up) become BGRA frames, and the
+//! errors of an unplugged or held device become port errors.
+
+use windows::Win32::Foundation::{ERROR_DEVICE_REMOVED, E_ACCESSDENIED, E_FAIL};
+use windows::Win32::Media::MediaFoundation::{
+    MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED, MF_E_VIDEO_RECORDING_DEVICE_PREEMPTED,
+};
+
+use super::*;
+use crate::video_file::yuv::YuvMatrix;
+use crate::video_file::Output;
+
+fn area(width: u32, height: u32) -> Area {
+    Area {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    }
+}
+
+fn pixels(frame: &VideoFrame) -> (u32, u32, Vec<u8>, i64) {
+    match frame {
+        VideoFrame::Cpu {
+            format,
+            width,
+            height,
+            stride,
+            data,
+            pts,
+            ..
+        } => {
+            assert_eq!(*format, PixelFormat::Bgra8);
+            assert_eq!(*stride, width * 4);
+            (*width, *height, data.to_vec(), pts.as_nanos().unwrap())
+        }
+        VideoFrame::Gpu { .. } => panic!("a device frame must be on the CPU"),
+    }
+}
+
+#[test]
+fn an_nv12_sample_with_a_padded_pitch_becomes_bgra() {
+    // 4 × 2 NV12 as a camera hands it: luma rows of 8 bytes (4 used),
+    // then one chroma row of 8 bytes. Left half black, right half white,
+    // no colour, limited range.
+    let mut bytes = vec![0_u8; 8 * 2 + 8];
+    for row in 0..2 {
+        bytes[row * 8..row * 8 + 4].copy_from_slice(&[16, 16, 235, 235]);
+    }
+    bytes[16..20].copy_from_slice(&[128, 128, 128, 128]);
+    let geometry = Geometry {
+        output: Output::Nv12,
+        coded: (4, 2),
+        area: area(4, 2),
+        matrix: YuvMatrix::Bt601,
+        full_range: false,
+    };
+    let frame = frame_of(&bytes, &geometry, 333_667).unwrap();
+    let (width, height, data, pts) = pixels(&frame);
+    assert_eq!((width, height), (4, 2));
+    assert_eq!(pts, 33_366_700, "100 ns units become nanoseconds");
+    for row in data.as_chunks::<16>().0 {
+        assert_eq!(&row[..8], &[0, 0, 0, 255, 0, 0, 0, 255]);
+        assert_eq!(&row[8..], &[255, 255, 255, 255, 255, 255, 255, 255]);
+    }
+}
+
+#[test]
+fn an_rgb32_sample_stored_bottom_up_is_turned_upright_and_opaque() {
+    // 2 × 2 BGRX, the bottom row first in memory.
+    let bytes = [
+        1, 2, 3, 0, 4, 5, 6, 0, // bottom row
+        7, 8, 9, 0, 10, 11, 12, 0, // top row
+    ];
+    let geometry = Geometry {
+        output: Output::Rgb32 { bottom_up: true },
+        coded: (2, 2),
+        area: area(2, 2),
+        matrix: YuvMatrix::Bt709,
+        full_range: false,
+    };
+    let (_, _, data, _) = pixels(&frame_of(&bytes, &geometry, 0).unwrap());
+    assert_eq!(
+        data,
+        [7, 8, 9, 255, 10, 11, 12, 255, 1, 2, 3, 255, 4, 5, 6, 255]
+    );
+}
+
+#[test]
+fn a_sample_too_short_for_its_format_gives_no_frame() {
+    let geometry = Geometry {
+        output: Output::Rgb32 { bottom_up: false },
+        coded: (4, 4),
+        area: area(4, 4),
+        matrix: YuvMatrix::Bt709,
+        full_range: false,
+    };
+    assert!(frame_of(&[0; 12], &geometry, 0).is_none());
+}
+
+#[test]
+fn a_negative_sample_time_is_stamped_at_zero() {
+    let geometry = Geometry {
+        output: Output::Rgb32 { bottom_up: false },
+        coded: (1, 1),
+        area: area(1, 1),
+        matrix: YuvMatrix::Bt709,
+        full_range: false,
+    };
+    let (_, _, _, pts) = pixels(&frame_of(&[1, 2, 3, 0], &geometry, -5).unwrap());
+    assert_eq!(pts, 0);
+}
+
+#[test]
+fn a_device_held_elsewhere_unplugged_or_refused_maps_to_port_errors() {
+    for held in [
+        MF_E_VIDEO_RECORDING_DEVICE_PREEMPTED,
+        MF_E_HW_MFT_FAILED_START_STREAMING,
+        MF_E_VIDEO_DEVICE_LOCKED,
+        ERROR_SHARING_VIOLATION.to_hresult(),
+    ] {
+        assert_eq!(capture_error("x", held), VideoDeviceError::Busy, "{held:?}");
+    }
+    for gone in [
+        MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED,
+        ERROR_DEVICE_REMOVED.to_hresult(),
+    ] {
+        assert_eq!(capture_error("x", gone), VideoDeviceError::NotFound);
+    }
+    assert_eq!(
+        capture_error("x", E_ACCESSDENIED),
+        VideoDeviceError::AccessDenied
+    );
+    assert_eq!(
+        capture_error("reading the device", E_FAIL).to_string(),
+        "media-foundation failed: reading the device failed with HRESULT 0x80004005"
+    );
+}
+
+#[test]
+fn the_capture_names_its_backend() {
+    assert_eq!(
+        MediaFoundationVideoCapture::new().backend_id(),
+        "media-foundation"
+    );
+}
