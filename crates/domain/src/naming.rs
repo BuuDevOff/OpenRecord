@@ -30,6 +30,10 @@
 //! The rendering never decides whether a name is free: the recorder tries
 //! [`FileNameTemplate::file_name`] with attempt 1, 2 … and the launcher
 //! refuses a name that exists, so nothing is ever overwritten.
+//!
+//! A recording split into several files (ADR-0176) keeps its first file's
+//! name; every later file is named by [`part_file_name`] from that name
+//! and a part number: `Open Record 2026-12-13 14-05-09 part 002.mp4`.
 
 use std::fmt::{self, Write as _};
 
@@ -53,6 +57,10 @@ pub const TIMED_ATTEMPTS: u32 = 99;
 /// How many names any other template may try, so that `Take {counter}`
 /// or a fixed name can be recorded thousands of times into one folder.
 pub const UNTIMED_ATTEMPTS: u32 = 9_999;
+
+/// How many names a later part of a split recording may try when its name
+/// is taken: ` (2)` up to ` (99)` after the part number.
+pub const PART_ATTEMPTS: u32 = 99;
 
 /// Characters no file name may hold on Windows; `/` is also the separator
 /// of macOS and Linux.
@@ -270,6 +278,32 @@ impl fmt::Display for FileNameTemplate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.text)
     }
+}
+
+/// The name of part `part` (2 for the file that follows the first) of a
+/// split recording whose first file is named `first_stem` (its name
+/// without the extension), the `attempt`-th try (1 for the first) and
+/// `extension` (without its dot).
+///
+/// The part number has three digits at least, as `{counter}` has, so the
+/// parts sort in order: `<first_stem> part 002`, then ` (2)` … when that
+/// name is taken. The first file's stem is already safe; a part number
+/// at the end keeps it from reading as a repaired copy, and the stem stays
+/// under 255 bytes with a repair's suffix and the journal's extension:
+/// at most [`MAX_STEM_BYTES`] + ` (9999)` + ` part 9999` + ` (99)`.
+#[must_use]
+pub fn part_file_name(first_stem: &str, part: u32, attempt: u32, extension: &str) -> String {
+    let mut name = String::with_capacity(first_stem.len() + 24);
+    name.push_str(first_stem);
+    let _ = write!(name, " part {part:03}");
+    if attempt > 1 {
+        let _ = write!(name, " ({attempt})");
+    }
+    if !extension.is_empty() {
+        name.push('.');
+        name.push_str(extension);
+    }
+    name
 }
 
 /// Split checked text into literal text and tokens.
@@ -716,6 +750,50 @@ mod tests {
             "Open Record 2026-12-13 14-05-09.mp4"
         );
         assert_eq!(name("Take {counter}", &FIELDS, 0), "Take 001.mp4");
+    }
+
+    #[test]
+    fn a_later_part_is_named_after_the_first_file_with_its_number() {
+        let first = "Open Record 2026-12-13 14-05-09";
+        assert_eq!(
+            part_file_name(first, 2, 1, "mp4"),
+            "Open Record 2026-12-13 14-05-09 part 002.mp4"
+        );
+        assert_eq!(
+            part_file_name(first, 2, 2, "mkv"),
+            "Open Record 2026-12-13 14-05-09 part 002 (2).mkv"
+        );
+        assert_eq!(
+            part_file_name("Take 004", 1_234, 0, ""),
+            "Take 004 part 1234"
+        );
+        // Parts sort in order, as long as they keep three digits.
+        let mut names: Vec<String> = (2..=120)
+            .map(|part| part_file_name(first, part, 1, "mp4"))
+            .collect();
+        let sorted = {
+            let mut sorted = names.clone();
+            sorted.sort();
+            sorted
+        };
+        assert_eq!(names, sorted);
+        names.dedup();
+        assert_eq!(names.len(), 119);
+    }
+
+    #[test]
+    fn a_part_name_fits_in_a_file_name_with_every_suffix() {
+        // The longest first stem a recording can have: a full stem and a
+        // ` (9999)` after it.
+        let long = format!("{} (9999)", "é".repeat(MAX_STEM_BYTES / 2));
+        let name = part_file_name(&long, 9_999, PART_ATTEMPTS, "webm");
+        let journal = format!("{name}.recovered-99.orjournal");
+        assert!(journal.len() <= 255, "{} bytes", journal.len());
+        assert!(journal.encode_utf16().count() <= 255);
+        // A first stem that would read as a repaired copy once a part
+        // number follows it does not: the number ends the name.
+        let part = part_file_name("clip.recovered", 2, 1, "mp4");
+        assert!(part.ends_with(" part 002.mp4"), "{part}");
     }
 
     #[test]
