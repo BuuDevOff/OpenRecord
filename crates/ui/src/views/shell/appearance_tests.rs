@@ -19,7 +19,9 @@ use openrecord_application::ports::system_contrast::FixedContrast;
 
 use super::{Shell, SAVE_DELAY};
 use crate::services::UiServices;
-use crate::theme::{Appearance, BlurMaterial, Contrast, Percent, ThemeKind, ThemeSettings};
+use crate::theme::{
+    Appearance, BlurMaterial, Contrast, Percent, ThemeKind, ThemeSettings, Transparency,
+};
 
 fn frame(cx: &mut VisualTestContext) {
     cx.run_until_parked();
@@ -81,7 +83,7 @@ fn edited() -> ThemeSettings {
         opaque_canvases: false,
         pointer_sheen: true,
         contrast: Contrast::Standard,
-        reduce_transparency: false,
+        transparency: Transparency::Standard,
     }
 }
 
@@ -213,7 +215,7 @@ fn the_window_follows_the_system_transparency_effects_and_saves_nothing() {
     let system = Arc::new(FixedContrast::standard());
     let glass = ThemeSettings::default();
     let opaque = ThemeSettings {
-        reduce_transparency: true,
+        transparency: Transparency::Reduced,
         ..glass
     };
     // Off before the start: opaque from the first frame.

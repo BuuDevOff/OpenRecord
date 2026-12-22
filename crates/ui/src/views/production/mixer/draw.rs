@@ -949,6 +949,32 @@ fn measure(low: bool, sends: f32, cx: &mut Context<'_, MixerPanel>) -> impl Into
     .size_full()
 }
 
+impl MixerPanel {
+    /// The effects editor, open: it floats over what is above the mixer,
+    /// from its top left corner.
+    fn floating_editor(
+        &self,
+        keyboard: bool,
+        palette: &Palette,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Div> {
+        self.effects.as_ref().map(|editor| {
+            let editor = super::draw_effects::editor(editor, keyboard, palette, window, cx);
+            div().absolute().top_0().left_0().child(
+                deferred(
+                    anchored()
+                        .anchor(Anchor::BottomLeft)
+                        .offset(point(px(0.0), px(-EDITOR_OFFSET)))
+                        .snap_to_window_with_margin(px(EDITOR_MARGIN))
+                        .child(editor),
+                )
+                .with_priority(1),
+            )
+        })
+    }
+}
+
 impl Render for MixerPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let _probe = probe::enter(probe::View::MixerPanel);
@@ -1017,21 +1043,7 @@ impl Render for MixerPanel {
                 )
             })
             .collect();
-        // The effects editor floats over what is above the mixer, from its
-        // top left corner.
-        let editor = self.effects.as_ref().map(|editor| {
-            let editor = super::draw_effects::editor(editor, keyboard, &palette, window, cx);
-            div().absolute().top_0().left_0().child(
-                deferred(
-                    anchored()
-                        .anchor(Anchor::BottomLeft)
-                        .offset(point(px(0.0), px(-EDITOR_OFFSET)))
-                        .snap_to_window_with_margin(px(EDITOR_MARGIN))
-                        .child(editor),
-                )
-                .with_priority(1),
-            )
-        });
+        let editor = self.floating_editor(keyboard, &palette, window, cx);
         root.children(error.map(|error| {
             div()
                 .id("mixer-error")

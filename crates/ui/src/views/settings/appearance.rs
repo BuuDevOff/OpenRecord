@@ -22,7 +22,7 @@ use crate::locale::{self, text, Key, Language};
 use crate::preview_quality::PreviewQuality;
 use crate::services::{Persistence, UiServices};
 use crate::theme::{
-    Appearance, BlurMaterial, Contrast, Palette, Percent, ThemeKind, ThemeSettings,
+    Appearance, BlurMaterial, Contrast, Palette, Percent, ThemeKind, ThemeSettings, Transparency,
 };
 use crate::tokens::{self, font_size, line_height, px, radius, spacing, with_alpha};
 use crate::views::shell::display_settings as display;
@@ -319,7 +319,7 @@ impl SettingsView {
                     .debug_selector(|| "appearance-high-contrast".to_owned()),
             );
         }
-        if settings.reduce_transparency {
+        if settings.transparency == Transparency::Reduced {
             section = section.child(
                 note(say(NO_TRANSPARENCY_NOTE), palette)
                     .debug_selector(|| "appearance-no-transparency".to_owned()),
@@ -906,7 +906,10 @@ mod tests {
         cx.run_until_parked();
         let shown = cx.update(|_, cx| cx.global::<Appearance>().settings);
         assert_eq!(
-            (shown.contrast == Contrast::High, shown.reduce_transparency),
+            (
+                shown.contrast == Contrast::High,
+                shown.transparency == Transparency::Reduced,
+            ),
             (high, opaque),
             "the shell follows the system"
         );

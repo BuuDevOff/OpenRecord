@@ -121,7 +121,7 @@ fn an_index_spares_reading_the_finished_recordings_that_did_not_change() {
     fs::remove_file(&journal).unwrap();
     record("other.mp4", 60, 15, End::Finalized).write(&dir, "other.mp4");
     fs::remove_file(dir.join("cut.recovered.mp4")).unwrap();
-    assert!(taken_from_the_index(&indexed, &dir).is_empty());
+    assert_eq!(taken_from_the_index(&indexed, &dir), Vec::<String>::new());
     assert_eq!(index.names(), ["done.mp4", "other.mp4"]);
     let listed = indexed.list(&dir, &[]).unwrap();
     assert_eq!(listed, library().list(&dir, &[]).unwrap());
@@ -152,7 +152,7 @@ fn a_recording_changed_just_now_is_not_kept_by_the_index() {
     }))
     .with_index(Arc::clone(&index) as _);
     assert_eq!(library.list(&dir, &[]).unwrap().entries.len(), 1);
-    assert!(index.names().is_empty());
+    assert_eq!(index.names(), Vec::<String>::new());
 }
 
 #[test]

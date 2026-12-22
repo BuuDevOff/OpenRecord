@@ -21,7 +21,7 @@ use crate::components::{motion, tab_bar, OnChange};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::native::notifications::{centre_button, on_shortcut, Notifications};
 use crate::services::UiServices;
-use crate::theme::{Appearance, Contrast, ThemeSettings};
+use crate::theme::{Appearance, Contrast, ThemeSettings, Transparency};
 use crate::tokens::{font_size, px, radius, spacing};
 
 const LOGO_PNG: &[u8] = include_bytes!("../../assets/logo-96.png");
@@ -488,6 +488,22 @@ mod ui_scale_tests;
 
 pub(super) mod display_settings;
 
+impl Shell {
+    /// The scale and the opacity the surface is drawn at now: whole, but
+    /// while it settles after a maximize or a restore.
+    fn settled(&mut self, window: &Window, cx: &App) -> (f32, f32) {
+        let large = window.is_maximized() || window.is_fullscreen();
+        // Nothing settles where the compositor animates the change itself:
+        // on Windows while the backdrop is opaque or clear.
+        let hold = cx.reduce_motion() || self.resize_animation == Some(true);
+        let settle = self.settle.note(large, Instant::now(), hold);
+        if settle.is_some() {
+            window.request_animation_frame();
+        }
+        settle.unwrap_or((1.0, 1.0))
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         // Before any size is drawn: the interface scale this window has
@@ -524,15 +540,7 @@ impl Render for Shell {
         // What a screen reader says before the tab: the tab list's name.
         .aria_label(text(TABS_NAME, language));
 
-        let large = window.is_maximized() || window.is_fullscreen();
-        // Nothing settles where the compositor animates the change itself:
-        // on Windows while the backdrop is opaque or clear.
-        let hold = cx.reduce_motion() || self.resize_animation == Some(true);
-        let settle = self.settle.note(large, Instant::now(), hold);
-        if settle.is_some() {
-            window.request_animation_frame();
-        }
-        let (scale, opacity) = settle.unwrap_or((1.0, 1.0));
+        let (scale, opacity) = self.settled(window, cx);
         let viewport = window.viewport_size();
 
         let [violet, indigo] = palette.lights;
@@ -648,7 +656,11 @@ pub(crate) fn as_the_system_asks(settings: ThemeSettings, cx: &App) -> ThemeSett
         } else {
             Contrast::Standard
         },
-        reduce_transparency: system.is_some_and(|system| system.reduces_transparency()),
+        transparency: if system.is_some_and(|system| system.reduces_transparency()) {
+            Transparency::Reduced
+        } else {
+            Transparency::Standard
+        },
         ..settings
     }
 }

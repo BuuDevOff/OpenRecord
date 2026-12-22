@@ -252,7 +252,7 @@ mod tests {
             let opaque = ThemeSettings { opaque: true, ..on };
             assert!(!light.begin(&opaque, cx));
             let reduced = ThemeSettings {
-                reduce_transparency: true,
+                transparency: crate::theme::Transparency::Reduced,
                 ..on
             };
             assert!(!light.begin(&reduced, cx));

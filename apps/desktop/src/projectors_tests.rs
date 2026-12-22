@@ -140,7 +140,9 @@ fn colour(preview: &dyn ProgramPreview) -> Option<[u8; 3]> {
     let frame = preview.latest()?;
     frame
         .bgra
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|pixel| [pixel[2], pixel[1], pixel[0]])
         .find(|rgb| *rgb != [0, 0, 0])
 }

@@ -824,8 +824,7 @@ impl WindowsProgram {
     pub fn recorded_codecs(&self, tracks: &RecordedTracks) -> Vec<AudioCodec> {
         self.sound
             .as_ref()
-            .map(|sound| sound.recorded_codecs(tracks))
-            .unwrap_or_default()
+            .map_or_default(|sound| sound.recorded_codecs(tracks))
     }
 
     /// Why the pipeline last started has no sound; `None` when it has.

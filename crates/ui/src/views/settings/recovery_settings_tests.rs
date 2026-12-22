@@ -298,7 +298,7 @@ fn a_look_is_no_longer_just_now_once_the_page_was_left() {
     // To another tab and back.
     press(&view, &mut cx, "recovery-scan");
     assert!(said(&view, &port, &mut cx).starts_with("Looked again just now."));
-    view.update(&mut cx, |view, cx| view.leave(cx));
+    view.update(&mut cx, super::SettingsView::leave);
     let line = said(&view, &port, &mut cx);
     assert!(line.starts_with("One recording needs attention"), "{line}");
 

@@ -599,21 +599,7 @@ impl Inner {
                 .program
                 .as_ref()
                 .map_or(0, |program| program.studio.revision());
-            let (shot, collection) =
-                if let (Some(program), Some(track)) = (&self.program, &mut track) {
-                    program.on_air(track, self.transitions.is_some())
-                } else {
-                    let (scene, collection) = CollectionOnAir::live(&self.scenes);
-                    let shot = Shot {
-                        scene,
-                        ..Shot::default()
-                    };
-                    (shot, collection)
-                };
-            let shot = match &self.only {
-                Some(only) if self.program.is_none() => only.shot(&collection),
-                _ => shot,
-            };
+            let (shot, collection) = self.shown(track.as_mut());
             let wanted = Drawn {
                 revision,
                 size: self.shared().size,
@@ -652,6 +638,24 @@ impl Inner {
             }
         }
         inputs.close_all();
+    }
+
+    /// What to show now, with the collection its scenes are of: the
+    /// Program as `track` follows it, or else the one scene this preview
+    /// is of, or the active one.
+    fn shown(&self, track: Option<&mut ProgramTrack>) -> (Shot, CollectionOnAir) {
+        if let (Some(program), Some(track)) = (&self.program, track) {
+            return program.on_air(track, self.transitions.is_some());
+        }
+        let (scene, collection) = CollectionOnAir::live(&self.scenes);
+        let shot = match &self.only {
+            Some(only) => only.shot(&collection),
+            None => Shot {
+                scene,
+                ..Shot::default()
+            },
+        };
+        (shot, collection)
     }
 
     /// Draw what `shot` shows at the size of `frame` and publish it.

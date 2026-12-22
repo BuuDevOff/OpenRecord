@@ -40,7 +40,7 @@ fn document(sends: usize) -> RoutingDocument {
     let input = NodeRef::Input(document.inputs[0].id);
     for index in 0..sends {
         document
-            .add_bus_command(&format!("Aux {index}"), BusKind::Aux, ChannelLayout::Stereo)
+            .add_bus_command(format!("Aux {index}"), BusKind::Aux, ChannelLayout::Stereo)
             .apply(&mut document)
             .expect("a bus");
         let aux = document.buses.last().expect("the bus").id;

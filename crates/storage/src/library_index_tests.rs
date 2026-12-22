@@ -4,8 +4,8 @@
 use super::*;
 use crate::test_support::TempDir;
 
-fn at(seconds: u64) -> Option<SystemTime> {
-    Some(UNIX_EPOCH + Duration::new(seconds, 123_456_700))
+fn at(seconds: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::new(seconds, 123_456_700)
 }
 
 fn recording(folder: &Path, name: &str) -> IndexedRecording {
@@ -16,7 +16,7 @@ fn recording(folder: &Path, name: &str) -> IndexedRecording {
             path,
             container: Some(Container::FMp4),
             bytes: Some(1_048_576),
-            modified: at(1_766_400_000),
+            modified: Some(at(1_766_400_000)),
             duration: Some(Duration::from_millis(1_500)),
             video_tracks: 1,
             audio_tracks: 2,
@@ -26,7 +26,7 @@ fn recording(folder: &Path, name: &str) -> IndexedRecording {
         },
         journal: Some(FileFingerprint {
             len: 512,
-            modified: at(1_766_400_001),
+            modified: Some(at(1_766_400_001)),
         }),
     }
 }
@@ -68,7 +68,7 @@ fn what_was_kept_comes_back_in_the_next_run() {
         recording(&folder.join("2026"), "a.mp4"),
     ];
     let index = FsLibraryIndex::new(path.clone());
-    assert!(index.recordings(&folder).is_empty());
+    assert_eq!(index.recordings(&folder), []);
     assert!(!dir.path().join("data").exists(), "reading creates nothing");
     index.replace(&folder, kept.clone());
 
@@ -79,7 +79,7 @@ fn what_was_kept_comes_back_in_the_next_run() {
     for recording in &kept {
         assert!(read.contains(recording), "{recording:?}");
     }
-    assert!(again.recordings(&dir.path().join("other")).is_empty());
+    assert_eq!(again.recordings(&dir.path().join("other")), []);
 
     // The same recordings are not written again.
     fs::remove_file(&path).unwrap();
@@ -140,7 +140,7 @@ fn a_damaged_index_is_set_aside_and_started_again() {
         let folder = dir.path().join("videos");
         fs::write(&path, damaged).unwrap();
         let index = FsLibraryIndex::new(path.clone());
-        assert!(index.recordings(&folder).is_empty());
+        assert_eq!(index.recordings(&folder), []);
         let aside = files(dir.path());
         assert_eq!(aside.len(), 1);
         assert!(aside[0].starts_with("library.json.corrupt-"), "{aside:?}");
@@ -211,7 +211,7 @@ fn the_folders_listed_last_are_kept() {
     for n in 0..=MAX_FOLDERS {
         index.replace(&folder(n), vec![recording(&folder(n), "a.mp4")]);
     }
-    assert!(index.recordings(&folder(0)).is_empty());
+    assert_eq!(index.recordings(&folder(0)), []);
     for n in 1..=MAX_FOLDERS {
         assert_eq!(index.recordings(&folder(n)).len(), 1, "{n}");
     }

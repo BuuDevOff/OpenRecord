@@ -5,7 +5,7 @@
 //! [`Palette`] for the views and a [`WindowBackgroundAppearance`] for the
 //! window, and is kept through the preferences port as
 //! [`AppearancePreferences`]. Its [`Contrast`] and
-//! [`ThemeSettings::reduce_transparency`] follow the system's settings
+//! [`ThemeSettings::transparency`] follow the system's settings
 //! instead (ADR-0157) and are never saved.
 
 use gpui::{Global, Hsla, Pixels, Rgba, WindowBackgroundAppearance};
@@ -82,6 +82,18 @@ pub enum Contrast {
     High,
 }
 
+/// Whether surfaces may let the desktop through: the system's
+/// transparency effects, followed (ADR-0157).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Transparency {
+    /// As the Appearance page says.
+    #[default]
+    Standard,
+    /// The user turned the system's effects off: surfaces and backdrop as
+    /// with [`ThemeSettings::opaque`].
+    Reduced,
+}
+
 /// A whole percentage, always within 0..=100.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Percent(u8);
@@ -153,7 +165,7 @@ pub struct ThemeSettings {
     /// shell follows (ADR-0157): surfaces and backdrop as with
     /// [`ThemeSettings::opaque`]. Not a choice of the Appearance page and
     /// never saved, like [`ThemeSettings::contrast`].
-    pub reduce_transparency: bool,
+    pub transparency: Transparency,
 }
 
 impl Default for ThemeSettings {
@@ -169,7 +181,7 @@ impl Default for ThemeSettings {
             opaque_canvases: true,
             pointer_sheen: false,
             contrast: Contrast::Standard,
-            reduce_transparency: false,
+            transparency: Transparency::Standard,
         }
     }
 }
@@ -197,7 +209,7 @@ impl ThemeSettings {
             opaque_canvases: saved.opaque_canvases,
             pointer_sheen: saved.pointer_sheen,
             contrast: Contrast::Standard,
-            reduce_transparency: false,
+            transparency: Transparency::Standard,
         }
     }
 
@@ -378,7 +390,7 @@ impl ThemeSettings {
     /// Whether surfaces and the window's backdrop are opaque: the user
     /// asked Open Record for it, or the system for no transparency.
     pub fn draws_opaque(&self) -> bool {
-        self.opaque || self.reduce_transparency
+        self.opaque || self.transparency == Transparency::Reduced
     }
 
     /// Effective opacity of the window tint: 1 in opaque mode.
@@ -467,18 +479,11 @@ impl ThemeSettings {
         }
     }
 
-    /// The Glass palette of the current settings.
-    fn glass_palette(&self) -> Palette {
-        let opacity = self.effective_opacity();
-        let frost = self.frost_alpha();
-        let panel = self.panel_alpha();
-        let (text, text_muted, text_faint) = text_colors(self.theme, self.backdrop_share());
-        let panel_strong = (panel + 0.15).min(1.0);
-        let plate = self.plate_alpha();
+    /// The colors both themes of the Glass palette share.
+    fn shared_colors(&self) -> Shared {
         let glow = self.glow.fraction();
-        let light = self.light.fraction();
         let accent = with_alpha(tokens::VIOLET_600, 1.0);
-        let shared = Shared {
+        Shared {
             accent,
             accent_hover: with_alpha(tokens::VIOLET_400, 1.0),
             accent_top: with_alpha(tokens::VIOLET_500, 1.0),
@@ -497,7 +502,19 @@ impl ThemeSettings {
             meter_ok: with_alpha(tokens::METER_OK, 1.0),
             meter_warn: with_alpha(tokens::METER_WARN, 1.0),
             meter_clip: with_alpha(tokens::METER_CLIP, 1.0),
-        };
+        }
+    }
+
+    /// The Glass palette of the current settings.
+    fn glass_palette(&self) -> Palette {
+        let opacity = self.effective_opacity();
+        let frost = self.frost_alpha();
+        let panel = self.panel_alpha();
+        let (text, text_muted, text_faint) = text_colors(self.theme, self.backdrop_share());
+        let panel_strong = (panel + 0.15).min(1.0);
+        let plate = self.plate_alpha();
+        let light = self.light.fraction();
+        let shared = self.shared_colors();
         match self.theme {
             ThemeKind::DarkGlass => {
                 let well = with_alpha(tokens::BLACK, 0.30);
@@ -849,7 +866,7 @@ mod tests {
                 ..glass
             };
             let followed = ThemeSettings {
-                reduce_transparency: true,
+                transparency: Transparency::Reduced,
                 ..glass
             };
             assert_eq!(
@@ -895,7 +912,7 @@ mod tests {
             opaque_canvases: false,
             pointer_sheen: true,
             contrast: Contrast::Standard,
-            reduce_transparency: false,
+            transparency: Transparency::Standard,
         };
         for each in [settings, ThemeSettings::default()] {
             let saved = each.to_preferences();

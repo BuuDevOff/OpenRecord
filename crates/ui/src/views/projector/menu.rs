@@ -12,6 +12,7 @@ use gpui::{
     actions, anchored, deferred, div, point, prelude::*, Anchor, App, ClickEvent, Context, Div,
     Entity, FocusHandle, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point, Role, Window,
 };
+use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::projector::{ProjectorSource, ScreenKey};
 
 use super::{control, ProjectorHost};
@@ -105,7 +106,7 @@ fn lines(cx: &App) -> Vec<Line> {
     if let Some(preview) = control::preview_source(cx) {
         offer(text(Key::ProjectorPreview, language).to_owned(), preview);
     }
-    for canvas in control::canvases(cx).iter().flat_map(|set| set.enabled()) {
+    for canvas in control::canvases(cx).iter().flat_map(CanvasSet::enabled) {
         offer(
             fill(
                 Key::ProjectorProgram,
