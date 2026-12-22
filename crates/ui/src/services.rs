@@ -50,6 +50,7 @@ use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::capabilities::CapabilityService;
 use openrecord_application::services::chat::ChatService;
 use openrecord_application::services::destinations::DestinationService;
+use openrecord_application::services::encoder_settings::output::OutputEncoder;
 use openrecord_application::services::scene::{SceneCollections, SceneService};
 use openrecord_application::services::studio::stingers::StudioStingers;
 use openrecord_application::services::studio::StudioService;
@@ -431,6 +432,10 @@ pub struct UiServices {
     /// The time zone the chat's timestamps are drawn in; one that knows
     /// none draws them in UTC, said so.
     pub local_clock: Arc<dyn LocalClock>,
+    /// The video encoder Settings > Output sets (ADR-0245): what the
+    /// encoder the recorder and Go Live open offers, at the frame rate it
+    /// is fed. `None`: the page says the build does not name it.
+    pub output_encoder: Option<OutputEncoder>,
 }
 
 impl UiServices {
@@ -497,6 +502,7 @@ impl UiServices {
             notifications: None,
             chat: Arc::new(ChatService::default()),
             local_clock: Arc::new(UnknownLocalClock),
+            output_encoder: None,
         }
     }
 
