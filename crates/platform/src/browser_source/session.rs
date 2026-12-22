@@ -88,7 +88,8 @@ struct HostProgram {
     /// Where the profile folders are made.
     profiles: PathBuf,
     timings: Timings,
-    /// Whether folders left by a crash were removed.
+    /// Whether the folders left behind, by a crash or by a browser slow to
+    /// end, were removed.
     swept: AtomicBool,
 }
 
@@ -358,6 +359,8 @@ impl Watch {
         drop(child);
         if !profile.remove() {
             warn!("the profile folder of a browser source was not removed yet");
+            // Looked for again when the next page opens.
+            self.host.swept.store(false, Ordering::Release);
         }
         end
     }

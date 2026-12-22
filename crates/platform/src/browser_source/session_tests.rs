@@ -375,3 +375,47 @@ fn a_local_page_opens_by_itself_once_its_file_is_there() {
     wait_for("the picture", || shade(session.as_ref()) == Some(1));
     assert_eq!(played.seen().started, 1);
 }
+
+/// A file of the profile another program still has open, as a browser's
+/// process slow to end or an antivirus does.
+#[cfg(windows)]
+#[test]
+fn a_profile_folder_that_stayed_goes_when_the_next_page_opens() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let played = Played::new("stayed", &[Act::Paint(1), Act::Paint(2)], TIMINGS);
+    let session = played.open();
+    wait_for("the picture", || shade(session.as_ref()) == Some(1));
+    let folder = PathBuf::from(&played.seen().openings[0].profile);
+    let held = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(folder.join("Cookies"))
+        .unwrap();
+    drop(session);
+    // Its lock is let go once the removal was given up.
+    let lock_file = folder.with_extension("lock");
+    wait_for("the removal given up", || {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&lock_file)
+            .is_ok_and(|file| file.try_lock().is_ok())
+    });
+    assert!(folder.exists());
+    drop(held);
+
+    wait_for("the folder gone with another page", || {
+        let next = played.open();
+        wait_for("a page", || session_ended_or_shown(next.as_ref()));
+        !folder.exists()
+    });
+}
+
+/// Whether a page came to something, a picture or a reason.
+#[cfg(windows)]
+fn session_ended_or_shown(session: &dyn BrowserPageSession) -> bool {
+    session
+        .shown_since(0)
+        .is_some_and(|shown| shown.picture.is_some() || shown.problem.is_some())
+}
