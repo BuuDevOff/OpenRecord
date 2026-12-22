@@ -60,11 +60,24 @@ pub(super) fn header_with_action(header: Div, action: impl IntoElement) -> Div {
         .child(action)
 }
 
-/// A caption in faint text.
+/// A caption in faint text, inside a panel: faint text keeps 4.5:1 on
+/// panels only.
 pub(super) fn note(text: impl Into<SharedString>, palette: &Palette) -> Div {
+    caption(text, palette.text_faint)
+}
+
+/// A caption straight on the page, outside any panel: on the bare
+/// window, so in muted text, which keeps 4.5:1 there where faint text
+/// does not (`tokens/contrast.rs`).
+pub(super) fn page_note(text: impl Into<SharedString>, palette: &Palette) -> Div {
+    caption(text, palette.text_muted)
+}
+
+/// A caption in `color`.
+fn caption(text: impl Into<SharedString>, color: gpui::Hsla) -> Div {
     div()
         .text_size(px(font_size::CAPTION))
-        .text_color(palette.text_faint)
+        .text_color(color)
         .child(text.into())
 }
 
