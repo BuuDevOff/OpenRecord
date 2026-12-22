@@ -9,12 +9,16 @@
 //! throttled destination drops whole groups of pictures, then resumes on
 //! a keyframe once its server reads again, without reconnecting; the
 //! refusing one fails; and ending the stream takes less than 2 s.
+//!
+//! A recording whose disk stops taking data while live is cut off after
+//! the stall limit (ADR-0246), and the healthy server still gets every
+//! frame.
 #![allow(clippy::too_many_lines)]
 
 mod support;
 
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -43,7 +47,8 @@ use openrecord_application::ports::streaming::{
 use openrecord_application::services::destinations::{PublishTarget, ResolvedTarget};
 use openrecord_application::services::mux_loop::SyncPolicy;
 use openrecord_application::services::program_output::{
-    ProgramLauncher, ProgramOutputs, ProgramPipeline, ProgramPlan, ProgramRate, RecordingTarget,
+    ProgramLauncher, ProgramOutputs, ProgramPipeline, ProgramPlan, ProgramRate, RecordingEnd,
+    RecordingTarget,
 };
 use openrecord_application::services::recording::RecordingOutput;
 use openrecord_application::services::streaming::{FixedJitter, StreamingConfig, StreamingService};
@@ -336,6 +341,88 @@ impl MuxingPort for KeepingMuxing {
         _sink: MuxSink,
     ) -> Result<Box<dyn ContainerWriter>, MuxError> {
         Ok(Box::new(KeepingWriter(Arc::clone(&self.0))))
+    }
+}
+
+/// A disk that stops taking data at packet `block_at` until released.
+#[derive(Debug, Default)]
+struct DiskGate {
+    open: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl DiskGate {
+    fn pass(&self) {
+        let mut open = self.open.lock().unwrap();
+        while !*open {
+            open = self.changed.wait(open).unwrap();
+        }
+    }
+
+    fn release(&self) {
+        *self.open.lock().unwrap() = true;
+        self.changed.notify_all();
+    }
+}
+
+#[derive(Debug)]
+struct StallingWriter {
+    written: Written,
+    block_at: usize,
+    gate: Arc<DiskGate>,
+}
+
+impl ContainerWriter for StallingWriter {
+    fn write_packet(&mut self, _track: TrackIndex, packet: &EncodedPacket) -> Result<(), MuxError> {
+        if self.written.lock().unwrap().len() >= self.block_at {
+            self.gate.pass();
+        }
+        self.written
+            .lock()
+            .unwrap()
+            .push((packet.dts.ticks, packet.is_keyframe));
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<MuxSummary, MuxError> {
+        Ok(MuxSummary {
+            samples: self.written.lock().unwrap().len() as u64,
+            ..MuxSummary::default()
+        })
+    }
+
+    fn checkpoint(&self) -> Checkpoint {
+        Checkpoint::default()
+    }
+
+    fn sync(&mut self) -> Result<(), MuxError> {
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default)]
+struct StallingMuxing {
+    written: Written,
+    block_at: usize,
+    gate: Arc<DiskGate>,
+}
+
+impl MuxingPort for StallingMuxing {
+    fn supported_containers(&self) -> Vec<Container> {
+        vec![Container::FMp4]
+    }
+
+    fn open(
+        &self,
+        _container: Container,
+        _tracks: Vec<TrackConfig>,
+        _sink: MuxSink,
+    ) -> Result<Box<dyn ContainerWriter>, MuxError> {
+        Ok(Box::new(StallingWriter {
+            written: Arc::clone(&self.written),
+            block_at: self.block_at,
+            gate: Arc::clone(&self.gate),
+        }))
     }
 }
 
@@ -689,4 +776,97 @@ fn a_throttled_destination_never_costs_the_recording_or_the_healthy_one_a_frame(
     assert_eq!(*launcher.rates.lock().unwrap(), [ProgramRate::Recording]);
     assert!(stop_took < Duration::from_secs(2), "{stop_took:?}");
     assert!(slowest < Duration::from_millis(500), "{slowest:?}");
+}
+
+#[test]
+fn a_recording_whose_disk_stalls_is_cut_off_and_the_rtmp_stream_keeps_every_frame() {
+    let healthy = FakeRtmp::start(vec![Behavior::default()]);
+    let service = StreamingService::new(
+        Arc::new(RtmpTransport::new(config(TlsTrust::Platform))),
+        StreamingConfig {
+            status_interval: Duration::from_millis(100),
+            idle_interval: Duration::from_millis(50),
+            ..StreamingConfig::DEFAULT
+        },
+    );
+    let launcher = Arc::new(Launcher::default());
+    let muxing = Arc::new(StallingMuxing {
+        block_at: 10,
+        ..StallingMuxing::default()
+    });
+    // A short limit keeps the frames the stall holds back, which reach
+    // the server in one burst once the recording is cut off, well under
+    // the lane's drop level.
+    let outputs = ProgramOutputs::new(
+        Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
+        Arc::clone(&muxing) as Arc<dyn MuxingPort>,
+    )
+    .with_recording_stall(Duration::from_millis(300));
+
+    // Live first, then Record joins the stream's encoder.
+    let target = vec![resolved(HEALTHY, healthy.url("rtmp", "127.0.0.1", "live"))];
+    outputs
+        .start_stream(Some(6_000), |layout| service.start(target, layout))
+        .expect("the stream starts");
+    wait_until("the server to accept", Duration::from_secs(10), || {
+        matches!(status_of(&service, HEALTHY).status, LinkStatus::Live { .. })
+    });
+    let recording = outputs
+        .start_recording(RecordingTarget {
+            container: Container::FMp4,
+            sync_policy: SyncPolicy::Never,
+            output: RecordingOutput {
+                sink: Box::new(Vec::<u8>::new()),
+                journal: None,
+            },
+        })
+        .expect("the recording starts");
+
+    // In real time: the file takes 10 packets, then its queue fills, the
+    // fan-out waits the stall limit and cuts the recording off.
+    let started = Instant::now();
+    let mut frames = 0_u64;
+    while recording.ended().is_none() || frames < 150 {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "after {frames} frames the recording still runs"
+        );
+        assert!(launcher.capture.feed_one(), "the capture is open");
+        frames += 1;
+        let next = started + Duration::from_millis(frames * 1_000 / 30);
+        if let Some(wait) = next.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+    }
+    assert_eq!(recording.ended(), Some(RecordingEnd::Stalled));
+    assert_eq!(
+        status_of(&service, HEALTHY).counters.dropped_frames(),
+        0,
+        "the stream never noticed"
+    );
+
+    // The disk comes back: the file keeps what its queue held, in order.
+    muxing.gate.release();
+    let report = outputs.stop_recording().expect("the recording stops");
+    assert_eq!(report.state, RecordingState::Failed, "{report:?}");
+    let written = muxing.written.lock().unwrap().clone();
+    assert!(written.len() > 10, "{} packets written", written.len());
+    assert!(written.len() < usize::try_from(frames).unwrap());
+    assert!(written[0].1, "the file starts with a keyframe");
+    let first = written[0].0;
+    assert!(written
+        .iter()
+        .enumerate()
+        .all(|(index, &(dts, _))| dts == first + i64::try_from(index).unwrap()));
+
+    // The stream: every frame fed, none dropped, on one connection.
+    let stream = outputs.stop_stream().expect("the stream stops");
+    let status = stream.destinations[0];
+    assert_eq!(status.status, LinkStatus::Stopped);
+    assert_eq!(status.counters.dropped_frames(), 0);
+    assert_eq!(status.counters.reconnects, 0);
+    assert_eq!(status.counters.video_frames_sent, frames);
+    let sessions = healthy.wait_until(Duration::from_secs(10), |s| s.len() == 1 && s[0].ended);
+    assert_eq!(coded(&sessions[0]).len(), usize::try_from(frames).unwrap());
+    assert_eq!(launcher.encoding.opens.load(Ordering::SeqCst), 1);
 }
