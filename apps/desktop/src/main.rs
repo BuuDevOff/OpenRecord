@@ -529,8 +529,10 @@ fn go_live(
     let on_canvases = recording::canvases::canvas_live(canvases, &streaming, rtmp);
     services.stream_status = Arc::clone(&on_canvases.status);
     // The Stats panel's media figures, over these destinations, `audio`'s
-    // engine and the program pipeline (ADR-0267).
-    stats::with_media_meters(services, audio, &outputs);
+    // engine, the program pipeline and those of the canvases beside it
+    // (ADR-0267).
+    let beside = canvases.map(recording::canvases::Canvases::outputs);
+    stats::with_media_meters(services, audio, &outputs, beside);
     // Saved beside the destination list when it is the saved one.
     let upload_dir = (services.persistence == Persistence::Saved)
         .then(openrecord_storage::config_dir)

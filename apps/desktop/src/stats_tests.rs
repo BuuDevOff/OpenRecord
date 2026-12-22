@@ -72,6 +72,14 @@ fn outputs(launcher: &Arc<CountingLauncher>) -> Arc<ProgramOutputs> {
     ))
 }
 
+/// `outputs` with no canvas beside them.
+fn alone(outputs: &Arc<ProgramOutputs>) -> Pipelines {
+    Pipelines {
+        program: Arc::clone(outputs),
+        beside: None,
+    }
+}
+
 /// An engine that never finishes starting: a read that waited for it
 /// would never return.
 fn starting_audio() -> Arc<AppAudio> {
@@ -85,7 +93,7 @@ fn wiring_and_sampling_the_stats_panel_start_nothing_and_probe_no_gpu() {
     let outputs = outputs(&launcher);
     let mut services = UiServices::in_memory();
     services.resources = Arc::clone(&resources) as _;
-    with_media_meters(&mut services, &starting_audio(), &outputs);
+    with_media_meters(&mut services, &starting_audio(), &outputs, None);
     // Wiring samples nothing.
     assert_eq!(resources.samples.load(Ordering::SeqCst), 0);
     assert_eq!(launcher.setups.load(Ordering::SeqCst), 0);
@@ -110,7 +118,7 @@ fn a_sample_reads_what_the_destinations_dropped_and_no_running_pipeline() {
         Arc::new(MediaMetrics::new()),
         &starting_audio(),
         Arc::clone(&statuses) as _,
-        &outputs(&launcher),
+        &alone(&outputs(&launcher)),
     );
     let first = reader.sample();
     assert_eq!(first.drops.network, 0);
@@ -172,11 +180,14 @@ mod pipeline {
     };
     use openrecord_application::ports::muxing::Container;
     use openrecord_application::ports::streaming::NalFraming;
+    use openrecord_application::services::multi_canvas::CanvasRefusal;
     use openrecord_application::services::mux_loop::SyncPolicy;
     use openrecord_application::services::program_output::{ProgramPlan, RecordingTarget};
     use openrecord_application::services::recording::RecordingOutput;
     use openrecord_application::ApplicationError;
     use openrecord_compositor::CpuConverter;
+    use openrecord_domain::canvas::CanvasSet;
+    use openrecord_domain::ids::CanvasId;
     use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
     use openrecord_media_core::{
         ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, VideoFrame,
@@ -364,20 +375,63 @@ mod pipeline {
         }
     }
 
+    /// A canvas beside the program, whose outputs were made.
+    struct Beside(Arc<ProgramOutputs>);
+
+    impl CanvasOutputs for Beside {
+        fn canvas_set(&self) -> Option<CanvasSet> {
+            Some(CanvasSet::standard())
+        }
+
+        fn primary(&self) -> Option<CanvasId> {
+            CanvasSet::standard().canvases().first().map(|pc| pc.id())
+        }
+
+        fn outputs(&self, _canvas: CanvasId) -> Result<Arc<ProgramOutputs>, CanvasRefusal> {
+            Ok(Arc::clone(&self.0))
+        }
+
+        fn beside(&self) -> Vec<Arc<ProgramOutputs>> {
+            vec![Arc::clone(&self.0)]
+        }
+
+        fn on_pipelines_stopped(&self, hook: Arc<PipelineReports>) -> bool {
+            self.0.on_pipeline_stopped(hook)
+        }
+    }
+
     #[test]
     fn a_running_pipeline_reads_its_encode_latency_and_its_stop_adds_its_report() {
+        read_live_then_once_stopped(|running| Pipelines {
+            program: running,
+            beside: None,
+        });
+    }
+
+    #[test]
+    fn a_canvas_beside_an_idle_program_is_read_and_counted_the_same_way() {
+        read_live_then_once_stopped(|running| Pipelines {
+            program: outputs(&Arc::default()),
+            beside: Some(Arc::new(Beside(running))),
+        });
+    }
+
+    /// Record on a pipeline `placed` among the panel's, reading the panel
+    /// while it runs and after it stopped.
+    fn read_live_then_once_stopped(placed: impl Fn(Arc<ProgramOutputs>) -> Pipelines) {
         let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
         let outputs = Arc::new(ProgramOutputs::new(
             Arc::new(Rav1eProgram { clock }),
             Arc::new(Muxer::default()),
         ));
         let metrics = Arc::new(MediaMetrics::new());
-        feed_stopped_pipelines(&outputs, &metrics);
+        let pipelines = placed(Arc::clone(&outputs));
+        feed_stopped_pipelines(&pipelines.program, pipelines.beside.as_deref(), &metrics);
         let reader = meter_reader(
             Arc::clone(&metrics),
             &starting_audio(),
             Arc::new(Statuses::default()),
-            &outputs,
+            &pipelines,
         );
         outputs
             .start_recording(RecordingTarget {

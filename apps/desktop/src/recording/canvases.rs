@@ -37,6 +37,12 @@ impl std::fmt::Debug for Canvases {
 }
 
 impl Canvases {
+    /// Their outputs, for the Stats panel to read (ADR-0267).
+    #[must_use]
+    pub fn outputs(&self) -> Arc<dyn CanvasOutputs> {
+        Arc::clone(&self.outputs)
+    }
+
     /// What Record records a canvas beside the program on.
     #[cfg(windows)]
     pub(super) fn recording(&self) -> Arc<dyn super::program_record::canvases::CanvasRecording> {

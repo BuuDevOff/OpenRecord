@@ -24,7 +24,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use openrecord_domain::canvas::{CanvasMode, CanvasSet, ConfiguredCanvas};
 use openrecord_domain::ids::CanvasId;
@@ -33,7 +33,7 @@ use tracing::{info, warn};
 
 use crate::ports::muxing::MuxingPort;
 use crate::ports::preferences::PreferencesStore;
-use crate::services::program_output::{ProgramLauncher, ProgramOutputs};
+use crate::services::program_output::{PipelineReports, ProgramLauncher, ProgramOutputs};
 
 /// Why a canvas has no pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -104,6 +104,20 @@ pub trait CanvasOutputs: Send + Sync {
     ///
     /// Why the canvas has none.
     fn outputs(&self, canvas: CanvasId) -> Result<Arc<ProgramOutputs>, CanvasRefusal>;
+
+    /// The outputs made so far beside the primary program, for the Stats
+    /// panel to read (ADR-0267). Makes none.
+    fn beside(&self) -> Vec<Arc<ProgramOutputs>> {
+        Vec::new()
+    }
+
+    /// Hand the report of every pipeline that stops beside the primary
+    /// program to `hook`, once each, as
+    /// [`ProgramOutputs::on_pipeline_stopped`] does for one. Only the
+    /// first hook is kept: returns whether this one was.
+    fn on_pipelines_stopped(&self, _hook: Arc<PipelineReports>) -> bool {
+        false
+    }
 }
 
 /// A canvas's pipeline, kept with the mode it was made for.
@@ -122,6 +136,8 @@ pub struct CanvasPipelines<L> {
     others: Mutex<BTreeMap<CanvasId, Kept<L>>>,
     /// The canvas the primary program was last launched with.
     launched: Arc<Mutex<Option<CanvasId>>>,
+    /// Where the reports of the pipelines beside the primary go.
+    stopped: OnceLock<Arc<PipelineReports>>,
 }
 
 impl<L> fmt::Debug for CanvasPipelines<L> {
@@ -167,6 +183,7 @@ impl<L: ProgramLauncher + 'static> CanvasPipelines<L> {
             make,
             others: Mutex::new(BTreeMap::new()),
             launched,
+            stopped: OnceLock::new(),
         }
     }
 
@@ -217,6 +234,9 @@ impl<L: ProgramLauncher + 'static> CanvasPipelines<L> {
             Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
             Arc::clone(&self.muxing),
         ));
+        if let Some(hook) = self.stopped.get() {
+            outputs.on_pipeline_stopped(Arc::clone(hook));
+        }
         info!(canvas = canvas.get(), "a canvas got a pipeline of its own");
         let pipeline = CanvasPipeline {
             canvas,
@@ -268,5 +288,24 @@ impl<L: ProgramLauncher + 'static> CanvasOutputs for CanvasPipelines<L> {
 
     fn outputs(&self, canvas: CanvasId) -> Result<Arc<ProgramOutputs>, CanvasRefusal> {
         self.pipeline(canvas).map(|pipeline| pipeline.outputs)
+    }
+
+    fn beside(&self) -> Vec<Arc<ProgramOutputs>> {
+        lock(&self.others)
+            .values()
+            .map(|kept| Arc::clone(&kept.pipeline.outputs))
+            .collect()
+    }
+
+    fn on_pipelines_stopped(&self, hook: Arc<PipelineReports>) -> bool {
+        // Held so that no outputs are made between the two.
+        let others = lock(&self.others);
+        let first = self.stopped.set(Arc::clone(&hook)).is_ok();
+        if first {
+            for kept in others.values() {
+                kept.pipeline.outputs.on_pipeline_stopped(Arc::clone(&hook));
+            }
+        }
+        first
     }
 }

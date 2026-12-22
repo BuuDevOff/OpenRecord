@@ -203,6 +203,6 @@ fn the_app_hands_its_program_to_the_previews_and_no_pipeline_is_no_pressure() {
     // What the composition root does with the program it streams from.
     let mut services = openrecord_ui::UiServices::in_memory();
     let audio = Arc::new(AppAudio::still_starting(AudioEncoders::platform()));
-    crate::stats::with_media_meters(&mut services, &audio, &outputs);
+    crate::stats::with_media_meters(&mut services, &audio, &outputs, None);
     assert!(program_load().watching());
 }

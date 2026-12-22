@@ -243,3 +243,31 @@ fn a_canvas_turned_off_while_the_program_runs_leaves_the_next_one_beside_it() {
     rig.primary.capture.feed(2);
     rig.primary_outputs.stop_recording().unwrap();
 }
+
+#[test]
+fn the_reports_of_the_canvases_beside_the_program_reach_one_hook() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let rig = rig();
+    let (_, mobile) = ids();
+    assert!(rig.pipelines.beside().is_empty(), "asking makes none");
+    let stops = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&stops);
+    // Set before the canvas has outputs, as the app does at launch.
+    assert!(rig.pipelines.on_pipelines_stopped(Arc::new(move |_| {
+        seen.fetch_add(1, Ordering::SeqCst);
+    })));
+    let pipeline = rig.pipelines.pipeline(mobile).unwrap();
+    let beside = rig.pipelines.beside();
+    assert_eq!(beside.len(), 1);
+    assert!(Arc::ptr_eq(&beside[0], &pipeline.outputs));
+    pipeline.outputs.start_recording(target()).unwrap();
+    pipeline.launcher.capture.feed(3);
+    wait_until("the Mobile canvas's frames recorded", || {
+        pipeline.outputs.is_recording()
+    });
+    pipeline.outputs.stop_recording().unwrap();
+    assert_eq!(stops.load(Ordering::SeqCst), 1);
+    // Only the first hook is kept.
+    assert!(!rig.pipelines.on_pipelines_stopped(Arc::new(|_| {})));
+}

@@ -122,6 +122,15 @@ impl LatencyHistogram {
         self.max_nanos = self.max_nanos.max(nanos);
     }
 
+    /// Add the samples of `other`.
+    pub fn merge(&mut self, other: &Self) {
+        for (count, more) in self.counts.iter_mut().zip(other.counts) {
+            *count += more;
+        }
+        self.total_nanos = self.total_nanos.saturating_add(other.total_nanos);
+        self.max_nanos = self.max_nanos.max(other.max_nanos);
+    }
+
     /// Samples recorded.
     #[must_use]
     pub fn count(&self) -> u64 {

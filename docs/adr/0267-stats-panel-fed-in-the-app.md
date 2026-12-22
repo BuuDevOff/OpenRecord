@@ -90,7 +90,10 @@ left open:
   records on a rav1e pipeline at 160x90 on the CPU: the latency is read
   while it runs, and once it stops the figures hold its report alone.
 - The canvases other than the program's (ADR-0276) have outputs of
-  their own, which neither report to the hook nor are read live.
+  their own. Since 2026-12-22 `CanvasOutputs::on_pipelines_stopped` hands
+  their reports to the same hook, whenever their outputs are made, and a
+  sample adds the frames lost and the encode latency of every running
+  pipeline (`CanvasOutputs::beside`, which makes none).
 - Capture to preview measures until publication, not until the stage
   has painted the frame.
 - A recording on a pipeline of its own (rav1e without NVENC) has no
