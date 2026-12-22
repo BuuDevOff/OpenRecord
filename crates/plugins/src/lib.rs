@@ -24,6 +24,7 @@
 
 pub mod compatibility;
 pub mod gate;
+pub mod lifecycle;
 pub mod manifest;
 pub mod protocol;
 
