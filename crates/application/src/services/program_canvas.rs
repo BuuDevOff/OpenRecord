@@ -21,7 +21,9 @@
 //! the filters go through the [`SceneFilterer`] given with
 //! [`ProgramCanvas::with_filterer`] before the scene is composed. Without
 //! one, or when it fails, the layers are drawn unfiltered, in their blend
-//! modes. Image masks are left out: the layer is drawn unmasked.
+//! modes. The images of image masks are decoded on helper threads by the
+//! canvas's still image loader; a layer is drawn unmasked until its mask
+//! image is ready, or when it cannot be read.
 //!
 //! Given a [`FollowedProgram`] ([`ProgramCanvas::with_program`]), the
 //! canvas composes that studio canvas's Program instead of the active
@@ -34,6 +36,9 @@
 //! composed frame delivered with it (ADR-0240).
 
 mod effects;
+#[cfg(test)]
+mod mask_tests;
+mod masks;
 mod program;
 #[cfg(test)]
 mod program_tests;
@@ -74,6 +79,7 @@ use crate::services::scene_sources::inputs::{InputPorts, Inputs};
 use crate::services::scene_sources::layers::Skipped;
 use crate::services::scene_sources::{frame_interval, reasons};
 
+use self::masks::Masks;
 pub use self::program::FollowedProgram;
 use self::program::Shot;
 use crate::services::source_status::{ReconnectCursor, SourceReconnects};
@@ -459,6 +465,7 @@ impl Runner {
         .with_video_files(self.videos.clone())
         // Slideshows and videos run on the clock that stamps the frames.
         .with_clock(Arc::clone(&self.clock));
+        let mut masks = Masks::new(Arc::clone(&self.ports.images), self.filterer.is_some());
         let interval = frame_interval(self.frame_rate);
         let mut dropped_since_last = 0_u32;
         let mut failed = false;
@@ -470,12 +477,14 @@ impl Runner {
         loop {
             let began = Instant::now();
             inputs.poll();
+            masks.poll();
             let pts = self.clock.now();
             let showing = match (&self.program, track.as_mut()) {
                 (Some(program), Some(track)) => program.shot(track, pts),
                 _ => Shot::of(self.scenes.active()),
             };
-            let (mut laid, waiting) = self.lay_out(&mut inputs, holding.is_some(), &showing);
+            let (mut laid, waiting) =
+                self.lay_out(&mut inputs, &mut masks, holding.is_some(), &showing);
             if let Some(until) = holding {
                 if waiting > 0 && Instant::now() < until {
                     // The first frame waits for the sources still opening.
@@ -490,7 +499,7 @@ impl Runner {
                     warn!(waiting, "the program canvas starts without every source");
                     // Laid out again, so the missing sources are said not
                     // drawn from the first frame on.
-                    (laid, _) = self.lay_out(&mut inputs, false, &showing);
+                    (laid, _) = self.lay_out(&mut inputs, &mut masks, false, &showing);
                 }
                 slot = Instant::now();
             }
@@ -612,11 +621,17 @@ impl Runner {
     }
 
     /// The scene of `shot` laid out on the canvas with its sources' frames
-    /// and its layers' filters, and how many of its sources are still
-    /// opening. While `holding`, such sources are said to be waiting;
-    /// after, not drawn. The sources of the other scene of a stinger
-    /// playing stay open.
-    fn lay_out(&self, inputs: &mut Inputs, holding: bool, shot: &Shot) -> (Laid, usize) {
+    /// and its layers' filters, the mask images `masks` holds appended to
+    /// the sources, and how many of its sources are still opening. While
+    /// `holding`, such sources are said to be waiting; after, not drawn.
+    /// The sources of the other scene of a stinger playing stay open.
+    fn lay_out(
+        &self,
+        inputs: &mut Inputs,
+        masks: &mut Masks,
+        holding: bool,
+        shot: &Shot,
+    ) -> (Laid, usize) {
         let background = Laid {
             scene: Scene {
                 background: self.config.background,
@@ -671,7 +686,9 @@ impl Runner {
             lock(reconnects).close_asked(inputs, &collection, &needed);
         }
         inputs.reconcile(&collection, &needed);
-        let (sources, infos) = inputs.frames();
+        let (mut sources, infos) = inputs.frames();
+        masks.want(&layer_effects);
+        let mask_indices = masks.append(&mut sources);
         let effects::EffectScene {
             scene,
             chains,
@@ -681,8 +698,7 @@ impl Runner {
             &layer_effects,
             self.config.background,
             &|source| infos.get(&source).copied(),
-            // Mask images are not loaded: such layers are drawn unmasked.
-            &|_| None,
+            &|path| mask_indices.get(path).copied(),
         );
         let mut not_drawn = reasons(inputs, &skipped);
         let not_sized = list.unsized_sources.iter().copied();
