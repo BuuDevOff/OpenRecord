@@ -89,6 +89,10 @@
 //! - Open the plugin host and hand the Plugins page of Settings its
 //!   catalog; start the plugins the user turned on before, never in safe
 //!   mode, and stop them at exit (ADR-0256, [`plugins`]).
+//! - Install the crash log hook before anything else, decide whether this
+//!   start is a safe one, which opens no saved scene, layout, audio
+//!   routing or plugin, and end the run in four phases within one budget
+//!   ([`lifecycle`], ADR-0219, ADR-0265).
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
 //!
 //! See `docs/adr/0002-hexagonal-architecture.md`.
@@ -102,6 +106,7 @@
 mod accounts;
 mod adaptive;
 mod instant_delay;
+mod lifecycle;
 mod media;
 mod notices;
 mod plugins;
@@ -179,7 +184,10 @@ use tracing_subscriber::EnvFilter;
 const EXIT_WAIT: Duration = Duration::from_secs(60);
 
 fn main() {
-    // First, before logging or any window: the elevated install step of
+    // First of all: a redacted crash log for every panic, then this start
+    // counted before anything opens, safe or not (ADR-0219, ADR-0265).
+    let first = lifecycle::crash_logs_first();
+    // Then, before logging or any window: the elevated install step of
     // the virtual camera relaunches this executable (ADR-0033).
     if let Some(code) = openrecord_virtual_camera::run_setup_step() {
         std::process::exit(code);
@@ -189,9 +197,10 @@ fn main() {
         version = env!("CARGO_PKG_VERSION"),
         "openrecord desktop starting"
     );
+    let run = first.begin_run();
     // Adapters replace the remaining in-memory services as they are wired.
     let (services, persistent) = with_persistent_destinations(UiServices::in_memory());
-    let (services, routing) = if persistent {
+    let (services, routing) = if lifecycle::opens_saved_routing(run.mode(), persistent) {
         with_audio_routing(services)
     } else {
         (services, None)
@@ -201,8 +210,7 @@ fn main() {
     // a thread of its own has probed them (ADR-0178).
     recording::hand_encoders(Arc::clone(&services.destination_service));
     let services = with_persistent_preferences(services);
-    let services = with_persistent_workspace(services);
-    let services = with_persistent_scenes(services);
+    let services = lifecycle::with_saved_state(services, run.mode());
     let (services, _studio) = studio_wiring::with_kept_studio(with_program_preview(services));
     let mut services = with_video_devices(services);
     // One clock for the audio engine and the recordings: the engine's
@@ -220,9 +228,7 @@ fn main() {
             unavailable: String::new(),
             preset_files: Arc::new(JsonEffectPresetFiles),
         },
-        None => AudioServices::unavailable(
-            "The audio routing could not be loaded or saved: see the log.",
-        ),
+        None => AudioServices::unavailable(lifecycle::routing_unavailable(run.mode())),
     };
     // The playback devices the Monitor bus may be given (ADR-0254).
     services.playback_devices = audio.playback_devices();
@@ -304,20 +310,13 @@ fn main() {
     let adaptive = adaptive::start(&mut services, program.outputs);
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
+    services.startup = run.window_opens();
     openrecord_ui::run(services);
     // The adaptive policy's thread first, then the followers, in order.
     drop((adaptive, replay_settings, conditions));
-    // Skipped when the operating system ends the process instead. The
-    // stream ends first: it takes at most its drain time.
-    recording::stop_live_on_exit(live.as_ref(), EXIT_WAIT);
-    // No automatic remux starts from the exit's Stop; one still running
-    // is cancelled and removes its files.
-    remux_jobs.cancel_on_exit(EXIT_WAIT);
-    recording::stop_camera_on_exit(camera.as_ref());
-    stop_media_on_exit(recorder.as_ref(), &audio, EXIT_WAIT);
-    if let Some(scenes) = saved_scenes {
-        flush_scenes_on_exit(&scenes);
-    }
+    // Skipped when the operating system ends the process instead; in four
+    // phases within one budget (ADR-0265).
+    run.exit(live, remux_jobs, camera, recorder, saved_scenes, audio);
     info!("openrecord desktop exiting");
 }
 
@@ -560,6 +559,7 @@ fn open_audio_routing(path: &Path) -> Option<Arc<AudioRoutingService>> {
 /// stops, waiting up to `wait` for a start or stop in flight; then the
 /// audio engine and every device stream (ADR-0074). Returns whether a
 /// recording was stopped and whether an engine was running.
+#[cfg(test)]
 fn stop_media_on_exit(
     recorder: &dyn openrecord_application::ports::recorder::Recorder,
     audio: &sound::AppAudio,

@@ -1,0 +1,381 @@
+//! The run's start and its end (ADR-0219, ADR-0265): redacted crash logs,
+//! safe mode, the telemetry consent and the graceful exit.
+//!
+//! - [`install_crash_logs`] is the first thing `main` does: every panic
+//!   from then on, on any thread, leaves a redacted crash log in the
+//!   `crash-logs` folder of the per-user config directory.
+//! - [`Run::begin`] reads the start history and the `--safe-mode`
+//!   argument, decides the [`StartupMode`] and counts this start as
+//!   unfinished until [`Run::settle_after`] or the exit settles it. It
+//!   reads the kept telemetry consent too. It only reads and writes two
+//!   small files of the config directory: no device, no GPU, no network.
+//! - [`with_saved_state`] opens the saved scenes and layout only on a
+//!   normal start; a safe start keeps both in memory and never writes over
+//!   the saved files.
+//! - [`graceful_exit`] stops the outputs, finishes the files, flushes the
+//!   journals and releases the devices, in that order, within one budget
+//!   and a limit per step.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use openrecord_application::ports::live::GoLive;
+use openrecord_application::ports::recorder::Recorder;
+use openrecord_application::ports::start_history::{InMemoryStartHistory, StartHistory};
+use openrecord_application::ports::telemetry_consent::{
+    InMemoryTelemetryConsent, TelemetryConsentStore,
+};
+use openrecord_application::ports::virtual_camera::VirtualCameraPort;
+use openrecord_application::services::safe_mode::{
+    safe_mode_asked, StartGuard, StartupMode, SETTLE_AFTER,
+};
+use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::shutdown::{GracefulShutdown, ShutdownPhase};
+use openrecord_storage::JsonSceneFiles;
+use openrecord_telemetry::crash_log::CRASH_LOG_DIR;
+use openrecord_telemetry::state_files::{START_HISTORY_FILE, TELEMETRY_CONSENT_FILE};
+use openrecord_telemetry::{
+    install_panic_hook, CrashLogFolder, FileStartHistory, FileTelemetryConsent, Redactor,
+};
+use openrecord_ui::{StartupServices, UiServices};
+use tracing::{info, warn};
+
+use crate::recording::RemuxJobs;
+use crate::sound::AppAudio;
+
+/// The whole exit, every step together. A design choice, not a measured
+/// figure: long enough for a stream to drain and a recording to finish,
+/// short enough that a hung step does not keep the process alive for
+/// minutes.
+pub const EXIT_BUDGET: Duration = Duration::from_secs(90);
+
+/// What `main` does first of all: the per-user config directory, and the
+/// crash logs written into it.
+#[derive(Debug)]
+pub struct FirstSteps {
+    config_dir: Option<PathBuf>,
+    crash_logs: bool,
+}
+
+/// Find the per-user config directory and [`install_crash_logs`] there.
+/// It only resolves a path and lists the crash logs to keep ten.
+pub fn crash_logs_first() -> FirstSteps {
+    let config_dir = openrecord_storage::config_dir();
+    let crash_logs = install_crash_logs(config_dir.as_deref());
+    FirstSteps {
+        config_dir,
+        crash_logs,
+    }
+}
+
+impl FirstSteps {
+    /// [`Run::begin`] in the config directory, with this process's
+    /// arguments.
+    pub fn begin_run(&self) -> Run {
+        Run::begin(
+            self.config_dir.as_deref(),
+            std::env::args_os(),
+            self.crash_logs,
+        )
+    }
+}
+
+/// Write a redacted crash log of every panic into the `crash-logs` folder
+/// of `config_dir`, keeping the newest ten; the panic then goes on to the
+/// hook that was there before. Without a config directory nothing is
+/// installed. Returns whether the hook was installed.
+pub fn install_crash_logs(config_dir: Option<&Path>) -> bool {
+    let Some(dir) = config_dir else {
+        return false;
+    };
+    install_panic_hook(
+        CrashLogFolder::new(dir.join(CRASH_LOG_DIR)),
+        Redactor::from_environment(),
+        env!("CARGO_PKG_VERSION"),
+    );
+    true
+}
+
+/// This run's start: its mode, its entry in the start history and the
+/// telemetry consent kept for it.
+pub struct Run {
+    guard: Arc<StartGuard>,
+    consent: Arc<dyn TelemetryConsentStore>,
+    crash_logs: bool,
+}
+
+impl std::fmt::Debug for Run {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Run")
+            .field("guard", &self.guard)
+            .field("crash_logs", &self.crash_logs)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Run {
+    /// Read the start history and the telemetry consent of `config_dir`
+    /// (in memory without one), decide the mode with `args`, the process
+    /// arguments, and count this start. `crash_logs` says whether
+    /// [`install_crash_logs`] installed its hook.
+    pub fn begin(
+        config_dir: Option<&Path>,
+        args: impl IntoIterator<Item = OsString>,
+        crash_logs: bool,
+    ) -> Self {
+        let (history, consent): (Arc<dyn StartHistory>, Arc<dyn TelemetryConsentStore>) =
+            match config_dir {
+                Some(dir) => (
+                    Arc::new(FileStartHistory::new(dir.join(START_HISTORY_FILE))),
+                    Arc::new(FileTelemetryConsent::new(dir.join(TELEMETRY_CONSENT_FILE))),
+                ),
+                None => (
+                    Arc::new(InMemoryStartHistory::default()),
+                    Arc::new(InMemoryTelemetryConsent::default()),
+                ),
+            };
+        let guard = Arc::new(StartGuard::begin(history, safe_mode_asked(args)));
+        Self {
+            guard,
+            consent,
+            crash_logs,
+        }
+    }
+
+    /// This start's mode.
+    #[must_use]
+    pub fn mode(&self) -> StartupMode {
+        self.guard.mode()
+    }
+
+    /// What the interface is told of this start: the mode, whether crash
+    /// logs are written, and the telemetry consent as it is kept now.
+    #[must_use]
+    pub fn startup_services(&self) -> StartupServices {
+        let consent = self.consent.consent().unwrap_or_else(|error| {
+            warn!(%error, "the telemetry consent could not be read; it stays off");
+            openrecord_application::ports::telemetry_consent::TelemetryConsent::Off
+        });
+        StartupServices {
+            mode: self.mode(),
+            crash_logs: self.crash_logs,
+            consent,
+            consent_store: Arc::clone(&self.consent),
+        }
+    }
+
+    /// The window is about to open: settle this start once it has been up
+    /// for [`SETTLE_AFTER`], and tell the interface of this start.
+    #[must_use]
+    pub fn window_opens(&self) -> StartupServices {
+        self.settle_after(SETTLE_AFTER);
+        self.startup_services()
+    }
+
+    /// Settle this start once the run has been up for `delay`, on a
+    /// thread of its own: a crash after that is not counted as a failed
+    /// start.
+    pub fn settle_after(&self, delay: Duration) {
+        let guard = Arc::clone(&self.guard);
+        let spawned = std::thread::Builder::new()
+            .name("start settle".into())
+            .spawn(move || {
+                std::thread::sleep(delay);
+                settle(&guard);
+            });
+        if let Err(error) = spawned {
+            warn!(%error, "no thread to settle the start; it settles at exit");
+        }
+    }
+
+    /// Settle this start now: the run went well.
+    pub fn settled(&self) {
+        settle(&self.guard);
+    }
+}
+
+fn settle(guard: &StartGuard) {
+    if let Err(error) = guard.settled() {
+        warn!(%error, "the start could not be marked as settled");
+    }
+}
+
+/// `services` with the saved layout and scenes on a normal start. A safe
+/// start opens neither: the default layout and an empty scene collection
+/// in memory, which never write over the saved files; only the import and
+/// export of scene files the user picks stay.
+pub fn with_saved_state(services: UiServices, mode: StartupMode) -> UiServices {
+    saved_state_by(
+        services,
+        mode,
+        crate::with_persistent_workspace,
+        crate::with_persistent_scenes,
+    )
+}
+
+/// [`with_saved_state`], the layout opened by `layout` and the scenes by
+/// `scenes`.
+fn saved_state_by(
+    mut services: UiServices,
+    mode: StartupMode,
+    layout: impl FnOnce(UiServices) -> UiServices,
+    scenes: impl FnOnce(UiServices) -> UiServices,
+) -> UiServices {
+    if mode.is_safe() {
+        info!("safe mode: the saved layout and scenes are not opened");
+        services.scenes.files = Arc::new(JsonSceneFiles::new());
+        return services;
+    }
+    scenes(layout(services))
+}
+
+/// Whether the saved audio routing, and so the devices it names, is
+/// opened: on a normal start beside a saved destination list.
+#[must_use]
+pub fn opens_saved_routing(mode: StartupMode, saved_destinations: bool) -> bool {
+    saved_destinations && mode.opens_saved_sources()
+}
+
+/// Why the mixer is unavailable when the routing was not opened.
+#[must_use]
+pub fn routing_unavailable(mode: StartupMode) -> &'static str {
+    if mode.is_safe() {
+        "Safe mode: the saved audio routing is not opened in this session."
+    } else {
+        "The audio routing could not be loaded or saved: see the log."
+    }
+}
+
+/// Something that cancels its work at exit, waiting up to the time given.
+pub trait CancelledAtExit: Send + Sync {
+    /// Cancel, waiting up to `wait`; whether everything ended in time.
+    fn cancel_at_exit(&self, wait: Duration) -> bool;
+}
+
+impl CancelledAtExit for RemuxJobs {
+    fn cancel_at_exit(&self, wait: Duration) -> bool {
+        self.cancel_on_exit(wait)
+    }
+}
+
+/// A device that is let go at exit.
+pub trait ReleasedAtExit: Send + Sync {
+    /// Let it go.
+    fn release_at_exit(&self);
+}
+
+impl ReleasedAtExit for AppAudio {
+    fn release_at_exit(&self) {
+        self.stop();
+    }
+}
+
+/// What the exit stops, finishes, flushes and releases.
+pub struct ExitParts {
+    /// The Go Live control.
+    pub live: Arc<dyn GoLive>,
+    /// The automatic remuxes.
+    pub remux: Arc<dyn CancelledAtExit>,
+    /// The virtual camera.
+    pub camera: Arc<dyn VirtualCameraPort>,
+    /// The Record control.
+    pub recorder: Arc<dyn Recorder>,
+    /// The scene collection to save, when it is the saved one.
+    pub scenes: Option<Arc<SceneService>>,
+    /// The audio engine.
+    pub audio: Arc<dyn ReleasedAtExit>,
+}
+
+/// The exit of `parts` within `budget`, each step waited for `limit` at
+/// most:
+///
+/// 1. stop the outputs: the stream ends, no automatic remux starts any
+///    more and those running are cancelled, the virtual camera stops;
+/// 2. finish the files: the recording stops and its file is finished;
+/// 3. flush the journals: the scene collection is saved;
+/// 4. release the devices: the audio engine stops, after the recording
+///    that reads it.
+///
+/// A step that hangs is left behind once its limit is up; the next steps
+/// still run.
+#[must_use]
+pub fn graceful_exit(parts: ExitParts, budget: Duration, limit: Duration) -> GracefulShutdown {
+    let ExitParts {
+        live,
+        remux,
+        camera,
+        recorder,
+        scenes,
+        audio,
+    } = parts;
+    let mut exit = GracefulShutdown::new(budget)
+        .step(ShutdownPhase::StopOutputs, "live", limit, move |wait| {
+            crate::recording::stop_live_on_exit(live.as_ref(), wait);
+            Ok(())
+        })
+        // Before the recording stops, so its stop starts no remux.
+        .step(ShutdownPhase::StopOutputs, "remux", limit, move |wait| {
+            if remux.cancel_at_exit(wait) {
+                Ok(())
+            } else {
+                Err("a remux did not end in time".to_owned())
+            }
+        })
+        .step(ShutdownPhase::StopOutputs, "virtual camera", limit, move |_| {
+            crate::recording::stop_camera_on_exit(camera.as_ref());
+            Ok(())
+        })
+        .step(ShutdownPhase::FinishFiles, "recording", limit, move |wait| {
+            crate::recording::stop_on_exit(recorder.as_ref(), wait);
+            Ok(())
+        });
+    if let Some(scenes) = scenes {
+        exit = exit.step(ShutdownPhase::FlushJournals, "scenes", limit, move |_| {
+            crate::flush_scenes_on_exit(&scenes);
+            Ok(())
+        });
+    }
+    exit.step(
+        ShutdownPhase::ReleaseDevices,
+        "audio engine",
+        limit,
+        move |_| {
+            audio.release_at_exit();
+            Ok(())
+        },
+    )
+}
+
+impl Run {
+    /// The run ends: settle it, then run [`graceful_exit`] of the parts
+    /// within [`EXIT_BUDGET`], each step waited for [`crate::EXIT_WAIT`]
+    /// at most.
+    pub fn exit(
+        &self,
+        live: Arc<dyn GoLive>,
+        remux: Arc<dyn CancelledAtExit>,
+        camera: Arc<dyn VirtualCameraPort>,
+        recorder: Arc<dyn Recorder>,
+        scenes: Option<Arc<SceneService>>,
+        audio: Arc<dyn ReleasedAtExit>,
+    ) {
+        self.settled();
+        let parts = ExitParts {
+            live,
+            remux,
+            camera,
+            recorder,
+            scenes,
+            audio,
+        };
+        let report = graceful_exit(parts, EXIT_BUDGET, crate::EXIT_WAIT).run();
+        if !report.is_clean() {
+            warn!(?report, "the exit did not finish every step");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -16,7 +16,9 @@ Related: [`threat-model.md`](threat-model.md),
 1. **Local first.** Open Record has no server and no account of its own.
    Everything it keeps stays on the computer, in the places listed below.
 2. **No telemetry.** It sends no usage data, crash report or log
-   anywhere. There is no opt-in either: nothing to send is built. If
+   anywhere: nothing to send is built. Settings > Privacy shows a
+   telemetry consent, off unless the user turns it on, which sends
+   nothing either way while no endpoint exists (ADR-0219, ADR-0265). If
    opt-in crash reports are added later (`TASK.md` section 13), they will
    be off by default, ask first, and be listed here before they ship.
 3. **Nothing leaves without an action of the user or a setting they can
@@ -74,7 +76,9 @@ atomically, so a crash leaves the old or the new contents.
 | `oauth-providers.json` | The owner's platform registrations (client identifier, possibly a client secret) | None about the user | Written and removed by hand; Open Record only reads it | No |
 | `pending-settings.json` | An import or reset waiting for the next start | As the files it holds | Applied and removed at the next start | No |
 | `<file>.corrupt-<seconds>`, `<file>.import-<seconds>`, `<file>.reset-<seconds>` | A damaged file moved aside, or the copy kept before an import or a reset | As the file it copies | Never deleted by Open Record: they are the user's backup | No |
-| `crash-logs/crash-<ms>-<pid>-<n>.log` | One redacted report per crash: version, system, thread, place, message, backtrace (`crates/telemetry/src/crash_log.rs`). The desktop app does not write them yet. | What redaction misses: a name or title written into a panic message as plain words | The newest 10 are kept; older ones are removed | No |
+| `crash-logs/crash-<ms>-<pid>-<n>.log` | One redacted report per crash: version, system, thread, place, message, backtrace (`crates/telemetry/src/crash_log.rs`), written by the hook the desktop app installs first thing at start (ADR-0265). | What redaction misses: a name or title written into a panic message as plain words | The newest 10 are kept; older ones are removed | No |
+| `start-history.txt` | How many starts in a row did not settle, for safe mode (ADR-0219) | None | Set back to zero once a run has been up 30 s or exits cleanly | No |
+| `telemetry-consent.txt` | The answer of Settings > Privacy's telemetry switch, `on` or `off` | None | Changed by the switch | No |
 | `<file>.tmp-<pid>-<n>` | A temporary file a crash left during a save | As the file it was replacing | Never read; not deleted, since another instance could still be writing it | No |
 
 The settings archive (Settings > Advanced, ADR-0159) copies the files
