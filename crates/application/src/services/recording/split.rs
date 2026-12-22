@@ -55,6 +55,7 @@ use crate::ports::muxing::{
     AudioTrackConfig, Container, ContainerWriter, MuxError, MuxSummary, MuxingPort, TrackConfig,
     TrackIndex,
 };
+use crate::services::mux_loop::timestamp_guard::TimestampGuard;
 use crate::services::mux_loop::{
     Durability, DurabilityStats, Durable, MuxLoopExit, MuxLoopReport, SyncPolicy,
 };
@@ -113,7 +114,7 @@ pub struct SplitLimits {
 
 impl SplitLimits {
     /// Check that a limit is set and that none is zero.
-    pub(super) fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         if self.max_bytes.is_none() && self.max_duration.is_none() {
             return Err("splitting needs a size or a duration limit".into());
         }
@@ -187,7 +188,7 @@ pub struct SplitRecordingReport {
     pub open_failures: u32,
 }
 
-pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -224,14 +225,29 @@ fn floor_nanos(at: Timestamp) -> i128 {
 
 /// What the mux thread tells the encoder of a split recording.
 #[derive(Debug, Default)]
-pub(super) struct KeyframeSignal {
+pub(crate) struct KeyframeSignal {
     /// A size limit was reached: the next frame should be a keyframe.
-    wanted: AtomicBool,
+    wanted: Arc<AtomicBool>,
     /// A new file started at this time: the duration limit counts from it.
     started: Mutex<Option<Timestamp>>,
+    /// The mux thread asks for a keyframe too once the video reaches the
+    /// duration limit: no encoder wrapper sees the frames (the program
+    /// pipeline's encoder is shared, ADR-0176).
+    at_duration: bool,
 }
 
 impl KeyframeSignal {
+    /// A signal that raises `flag`, the keyframe request an encoder
+    /// shared with other outputs reads, for a size limit and once the
+    /// video reaches the duration limit.
+    pub(crate) fn sharing(flag: Arc<AtomicBool>) -> Self {
+        Self {
+            wanted: flag,
+            started: Mutex::new(None),
+            at_duration: true,
+        }
+    }
+
     fn want(&self) {
         self.wanted.store(true, Ordering::SeqCst);
     }
@@ -434,13 +450,13 @@ fn later_tracks(tracks: &[TrackConfig]) -> Vec<TrackConfig> {
 }
 
 /// Everything the split mux thread needs besides the packets.
-pub(super) struct SplitSetup {
-    pub(super) plan: SplitPlan,
-    pub(super) container: Container,
-    pub(super) tracks: Vec<TrackConfig>,
-    pub(super) policy: SyncPolicy,
-    pub(super) signal: Arc<KeyframeSignal>,
-    pub(super) log: Arc<Mutex<SplitLog>>,
+pub(crate) struct SplitSetup {
+    pub(crate) plan: SplitPlan,
+    pub(crate) container: Container,
+    pub(crate) tracks: Vec<TrackConfig>,
+    pub(crate) policy: SyncPolicy,
+    pub(crate) signal: Arc<KeyframeSignal>,
+    pub(crate) log: Arc<Mutex<SplitLog>>,
 }
 
 impl std::fmt::Debug for SplitSetup {
@@ -453,7 +469,7 @@ impl std::fmt::Debug for SplitSetup {
 }
 
 /// Writes the packets of a recording into consecutive files.
-pub(super) struct SplitMux {
+pub(crate) struct SplitMux {
     limits: SplitLimits,
     next: Box<dyn NextRecordingFile>,
     muxing: Arc<dyn MuxingPort>,
@@ -477,6 +493,9 @@ pub(super) struct SplitMux {
     size_reached_at: Option<Timestamp>,
     /// The latest presentation time of the video.
     video_newest: Option<Timestamp>,
+    /// A keyframe was asked for because the current file reached the
+    /// duration limit ([`KeyframeSignal::sharing`]).
+    duration_asked: bool,
     /// The number of the next file.
     next_number: u32,
     packets_written: u64,
@@ -554,6 +573,7 @@ impl SplitMux {
             overflowed: false,
             size_reached_at: None,
             video_newest: None,
+            duration_asked: false,
             next_number: 2,
             packets_written: 0,
             stats: DurabilityStats::default(),
@@ -586,6 +606,7 @@ impl SplitMux {
             self.split(packet)?;
         } else {
             self.current().write(VIDEO, packet)?;
+            self.ask_at_duration(packet.pts);
         }
         self.packets_written += 1;
         if self
@@ -624,6 +645,24 @@ impl SplitMux {
                 .limits
                 .max_duration
                 .is_some_and(|limit| reaches(start, pts, limit))
+    }
+
+    /// With a shared encoder, ask it for a keyframe once a frame reaches
+    /// the duration limit: the file ends at the keyframe that follows.
+    fn ask_at_duration(&mut self, pts: Timestamp) {
+        if !self.signal.at_duration || self.duration_asked {
+            return;
+        }
+        let (Some(limit), Some(start)) = (
+            self.limits.max_duration,
+            self.open.back().and_then(|file| file.start),
+        ) else {
+            return;
+        };
+        if reaches(start, pts, limit) {
+            self.duration_asked = true;
+            self.signal.want();
+        }
     }
 
     fn check_size(&mut self) {
@@ -727,6 +766,7 @@ impl SplitMux {
                 self.current().end = Some(at);
                 self.open.push_back(file);
                 self.size_reached_at = None;
+                self.duration_asked = false;
                 self.overflowed = false;
                 self.signal.started(at);
                 info!(file = number, "the recording goes on in the next file");
@@ -883,15 +923,17 @@ fn error_kind(error: &MuxError) -> Option<io::ErrorKind> {
 }
 
 /// Write the packets of every `(track, stream)` pair through `mux` until
-/// every stream has closed, then finish every file.
-pub(super) fn run_split_mux_loop(
+/// every stream has closed, then finish every file. Packets pass `guard`
+/// first (ADR-0100), as in the other mux loops.
+pub(crate) fn run_split_mux_loop(
     mut mux: SplitMux,
     mut inputs: Vec<(TrackIndex, Receiver<EncodedPacket>)>,
     cancel: &CancellationToken,
+    guard: &mut TimestampGuard,
 ) -> MuxLoopReport {
-    loop {
+    let report = loop {
         if inputs.is_empty() {
-            return mux.finish();
+            break mux.finish();
         }
         let mut select = Select::new();
         for (_, packets) in &inputs {
@@ -902,39 +944,52 @@ pub(super) fn run_split_mux_loop(
         let index = operation.index();
         if index == cancelled {
             let _ = operation.recv(cancel.receiver());
-            return mux.cancel();
+            break mux.cancel();
         }
         let track = inputs[index].0;
         let written = if let Ok(packet) = operation.recv(&inputs[index].1) {
+            if !guard.check(track, &packet).writes() {
+                continue;
+            }
             mux.write(track, packet)
         } else {
             debug!(track, "track stream closed");
             inputs.remove(index);
+            guard.close(track);
             mux.close_track(track)
         };
         if let Err(error) = written {
-            return mux.fail(error);
+            break mux.fail(error);
         }
-    }
+    };
+    guard.finish();
+    report
 }
 
-/// Run [`run_split_mux_loop`] on a new named thread, writing first into
-/// `first`.
-pub(super) fn spawn_split_mux_loop(
+/// Run [`run_split_mux_loop`] with `guard` on a new named thread, writing
+/// first into `first`.
+pub(crate) fn spawn_split_mux_loop(
     thread_name: impl Into<String>,
     setup: SplitSetup,
     first: Box<dyn ContainerWriter>,
     durability: Durability,
     inputs: Vec<(TrackIndex, Receiver<EncodedPacket>)>,
     cancel: CancellationToken,
+    mut guard: TimestampGuard,
 ) -> io::Result<JoinHandle<MuxLoopReport>> {
     std::thread::Builder::new()
         .name(thread_name.into())
         .spawn(move || {
             let mux = SplitMux::new(setup, first, durability);
-            run_split_mux_loop(mux, inputs, &cancel)
+            run_split_mux_loop(mux, inputs, &cancel, &mut guard)
         })
 }
+
+mod parts;
+mod writer;
+
+pub use parts::PartFiles;
+pub use writer::SplitWriter;
 
 #[cfg(test)]
 mod tests;

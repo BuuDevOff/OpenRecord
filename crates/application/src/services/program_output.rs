@@ -82,7 +82,8 @@ use crate::services::mux_loop::{
 };
 use crate::services::pause::{PauseError, PauseTimeline, PausedSession, PausedSpan};
 use crate::services::recording::{
-    RecordingError, RecordingOutput, CANVAS_QUEUE_CAPACITY, RECORDING_TIMESCALE,
+    spawn_split_mux_loop, KeyframeSignal, NextRecordingFile, RecordingError, RecordingOutput,
+    SplitLimits, SplitLog, SplitPlan, SplitSetup, CANVAS_QUEUE_CAPACITY, RECORDING_TIMESCALE,
 };
 use crate::services::recording_audio::{
     timeline, AudioRecordingReport, AudioRuntime, OpenedAudio, OriginProbe, RecordingAudio,
@@ -1411,6 +1412,23 @@ pub struct RecordingTarget {
     pub output: RecordingOutput,
 }
 
+/// How a recording on the program is split into consecutive files
+/// (TASK.md 8.1f, ADR-0083, ADR-0176).
+pub struct RecordingSplit {
+    /// When the recording moves on to its next file.
+    pub limits: SplitLimits,
+    /// Where each file after the first goes.
+    pub next: Box<dyn NextRecordingFile>,
+}
+
+impl fmt::Debug for RecordingSplit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RecordingSplit")
+            .field("limits", &self.limits)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The time a recording has run, readable without any lock.
 #[derive(Clone)]
 pub struct RecordingClock {
@@ -1505,6 +1523,9 @@ pub struct ProgramRecordingReport {
     /// recording (no stream was running) or had ended on its own under
     /// it, an encoder or capture failure, which cut the recording short.
     pub pipeline: Option<PipelineReport>,
+    /// Every file of a split recording, in order, and the times the next
+    /// one could not be opened; `None` when the recording was not split.
+    pub split: Option<SplitLog>,
 }
 
 /// A recording attached to the pipeline.
@@ -1526,6 +1547,8 @@ struct AttachedRecording {
     /// its own and a stream start replaced it before the recording
     /// stopped.
     ended: Option<PipelineReport>,
+    /// The files of a split recording; `None` when not split.
+    split: Option<Arc<Mutex<SplitLog>>>,
 }
 
 impl AttachedRecording {
@@ -1571,6 +1594,7 @@ impl AttachedRecording {
             pauses: self.pause.spans().split_off(self.earlier_pauses),
             timestamps: self.timestamps.get(),
             pipeline,
+            split: self.split.map(|log| lock(&log).clone()),
         })
     }
 }
@@ -1844,11 +1868,44 @@ impl ProgramOutputs {
     /// codec or the muxer did not start. A pipeline started for this
     /// recording is stopped again on failure.
     pub fn start_recording(&self, target: RecordingTarget) -> Result<RecordingClock, OutputError> {
+        self.start_recording_with(target, None)
+    }
+
+    /// [`Self::start_recording`] into consecutive files (TASK.md 8.1f,
+    /// ADR-0176): `target` takes the first file and, once a file reaches
+    /// one of `split`'s limits, the recording goes on at the next video
+    /// keyframe in the file `split.next` gives, each a whole container
+    /// with its own journal, opened through this service's muxer. The
+    /// shared encoder is asked for that keyframe; while live, the stream
+    /// gets it too. [`Self::stop_recording`] lists every file.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_recording`]; [`OutputError::Recording`] with
+    /// [`RecordingError::InvalidPlan`] when no limit is set or a limit is
+    /// zero, before anything starts.
+    pub fn start_split_recording(
+        &self,
+        target: RecordingTarget,
+        split: RecordingSplit,
+    ) -> Result<RecordingClock, OutputError> {
+        split
+            .limits
+            .validate()
+            .map_err(|reason| OutputError::Recording(RecordingError::InvalidPlan(reason)))?;
+        self.start_recording_with(target, Some(split))
+    }
+
+    fn start_recording_with(
+        &self,
+        target: RecordingTarget,
+        split: Option<RecordingSplit>,
+    ) -> Result<RecordingClock, OutputError> {
         let mut outputs = lock(&self.outputs);
         if outputs.recording.is_some() {
             return Err(OutputError::AlreadyRecording);
         }
-        let attached = self.attach_recording(&mut outputs, target);
+        let attached = self.attach_recording(&mut outputs, target, split);
         if attached.is_err() {
             if let Some(report) = Self::stop_idle_pipeline(&mut outputs) {
                 info!(
@@ -1860,10 +1917,12 @@ impl ProgramOutputs {
         attached
     }
 
+    #[allow(clippy::too_many_lines)]
     fn attach_recording(
         &self,
         outputs: &mut Outputs,
         target: RecordingTarget,
+        split: Option<RecordingSplit>,
     ) -> Result<RecordingClock, OutputError> {
         let RecordingTarget {
             container,
@@ -1887,9 +1946,10 @@ impl ProgramOutputs {
             .apply(RecordingCommand::Start, clock.now())
             .map_err(RecordingError::from)?;
         let RecordingOutput { sink, journal } = output;
-        let tracks = std::iter::once(TrackConfig::Video(video.track()))
+        let tracks: Vec<TrackConfig> = std::iter::once(TrackConfig::Video(video.track()))
             .chain(sound.recorded.iter().cloned().map(TrackConfig::Audio))
             .collect();
+        let split_tracks = split.is_some().then(|| tracks.clone());
         let writer = self
             .muxing
             .open(container, tracks, sink)
@@ -1903,7 +1963,33 @@ impl ProgramOutputs {
         let mut audio_senders = Vec::with_capacity(sound.recorded.len());
         let guard = TimestampGuard::default();
         let timestamps = guard.handle();
-        let mux = if sound.recorded.is_empty() {
+        let split_log = split
+            .is_some()
+            .then(|| Arc::new(Mutex::new(SplitLog::default())));
+        let mux = if let (Some(split), Some(tracks), Some(log)) = (split, split_tracks, &split_log)
+        {
+            let mut inputs = vec![(0, packets)];
+            for index in 0..sound.recorded.len() {
+                let (sender, packets) = bounded(pipeline.packet_queue_capacity);
+                audio_senders.push(sender);
+                inputs.push((index + 1, packets));
+            }
+            let setup = SplitSetup {
+                plan: SplitPlan {
+                    limits: split.limits,
+                    next: split.next,
+                    muxing: Arc::clone(&self.muxing),
+                },
+                container,
+                tracks,
+                policy: sync_policy,
+                // The encoder is shared: the split asks through the flag
+                // every output raises.
+                signal: Arc::new(KeyframeSignal::sharing(Arc::clone(&pipeline.keyframe))),
+                log: Arc::clone(log),
+            };
+            spawn_split_mux_loop(MUX_THREAD, setup, writer, durability, inputs, token, guard)
+        } else if sound.recorded.is_empty() {
             spawn_guarded_mux_loop(MUX_THREAD, writer, 0, packets, durability, token, guard)
         } else {
             let mut inputs = vec![(0, packets)];
@@ -1951,6 +2037,7 @@ impl ProgramOutputs {
             pause: Arc::clone(&pause),
             earlier_pauses,
             ended: None,
+            split: split_log,
         });
         Ok(RecordingClock {
             clock,
@@ -2206,6 +2293,9 @@ impl ProgramOutputs {
 mod ended;
 pub use ended::RecordingEnd;
 
+mod planned;
+pub use planned::PlannedStream;
+
 mod stream_branch;
 pub use stream_branch::StreamHealth;
 use stream_branch::{StreamBranch, StreamWatch};
@@ -2222,6 +2312,8 @@ mod pacing_tests;
 mod replay_tests;
 #[cfg(test)]
 mod shared_audio_tests;
+#[cfg(test)]
+mod split_tests;
 #[cfg(test)]
 mod stream_timestamps_tests;
 #[cfg(test)]

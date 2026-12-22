@@ -40,6 +40,7 @@ use crate::services::encode_loop::{
     spawn_encode_loop_with, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport,
 };
 use crate::services::multitrack_mux::spawn_multitrack_mux_loop;
+use crate::services::mux_loop::timestamp_guard::TimestampGuard;
 use crate::services::mux_loop::{
     spawn_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
 };
@@ -51,9 +52,10 @@ use crate::services::recording_audio::{
 
 mod split;
 
+pub(crate) use split::{spawn_split_mux_loop, KeyframeSignal, SplitSetup};
 pub use split::{
-    NextRecordingFile, RecordedFile, SplitLimits, SplitLog, SplitPlan, SplitRecordingReport,
-    MAX_HELD_AUDIO,
+    NextRecordingFile, PartFiles, RecordedFile, SplitLimits, SplitLog, SplitPlan,
+    SplitRecordingReport, SplitWriter, MAX_HELD_AUDIO,
 };
 
 /// Timescale of recorded video tracks: the customary 90 kHz, which
@@ -499,6 +501,7 @@ impl Recording {
                 durability,
                 inputs,
                 token,
+                TimestampGuard::default(),
             ),
             None if inputs.len() == 1 => {
                 let (track, packets) = inputs.into_iter().next().expect("one input");
