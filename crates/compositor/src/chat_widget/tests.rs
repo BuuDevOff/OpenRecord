@@ -150,6 +150,30 @@ fn messages_are_drawn_inside_the_padding_newest_at_the_bottom() {
 }
 
 #[test]
+fn a_right_to_left_message_ends_at_its_left() {
+    let Some(renderer) = renderer() else { return };
+    let settings = widget(400, 200);
+    // Whether the underscores, the only ink under the baseline, are the
+    // last ink on the right.
+    let underscores_last = |message: &str| {
+        let frame = renderer
+            .render(&settings, &[line("twitch", "Al", message)])
+            .unwrap();
+        let pixels = Pixels::of(&frame);
+        assert!(
+            pixels.inked(10, 186, 390, 190) > 0,
+            "underscores: {message}"
+        );
+        let right = (0..400)
+            .rfind(|&x| pixels.inked(x, 160, x + 1, 190) > 0)
+            .unwrap();
+        pixels.inked(right - 5, 186, right + 1, 190) > 0
+    };
+    assert!(!underscores_last("שלום ____"));
+    assert!(underscores_last("hello ____"));
+}
+
+#[test]
 fn lines_that_do_not_fit_leave_from_the_top() {
     let Some(renderer) = renderer() else { return };
     // Room for two 25 px lines and their 8 px spacing in 80 - 2 × 10.

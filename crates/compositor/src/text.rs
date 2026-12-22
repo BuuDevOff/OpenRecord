@@ -15,6 +15,10 @@
 //! that nothing is clipped and the frame does not change size as letters
 //! with descenders come and go. Lines are 1.2 font sizes apart.
 //!
+//! A line whose first letter is of a right-to-left script is laid out
+//! right to left ([`directed`]): `usvg` takes every line as a
+//! left-to-right one otherwise.
+//!
 //! The frame is RGBA8 with straight alpha, as still images are, and
 //! transparent where there is no ink. The text is the user's content: it
 //! is never logged and never repeated in an error.
@@ -100,7 +104,11 @@ impl TextRasterizer for SystemFontText {
         }
         let size = float(layout.size_px.max(1));
         let pitch = size * LINE_PITCH;
-        let lines: Vec<String> = layout.text.split('\n').map(clean).collect();
+        let lines: Vec<String> = layout
+            .text
+            .split('\n')
+            .map(|line| directed(clean(line)))
+            .collect();
         let outline = layout.outline.map(|o| (float(o.width_px.max(1)), o.rgba));
 
         // First pass: every line at the left edge.
@@ -233,6 +241,40 @@ pub(crate) fn clean(line: &str) -> String {
     line.chars()
         .filter(|c| !c.is_control() && !matches!(c, '\u{FFFE}' | '\u{FFFF}'))
         .collect()
+}
+
+/// Whether `text` reads right to left: its first letter, digits and
+/// punctuation passed over, is of a right-to-left script (the first strong
+/// character of the Unicode bidirectional algorithm, rules P2 and P3).
+pub(crate) fn reads_right_to_left(text: &str) -> bool {
+    text.chars().find(|c| c.is_alphabetic()).is_some_and(|c| {
+        matches!(
+            c,
+            // Hebrew to Arabic Extended-A, the Hebrew and Arabic
+            // presentation forms, and the right-to-left blocks of the
+            // supplementary plane.
+            '\u{0590}'..='\u{08FF}'
+                | '\u{FB1D}'..='\u{FDFF}'
+                | '\u{FE70}'..='\u{FEFF}'
+                | '\u{10800}'..='\u{10FFF}'
+                | '\u{1E800}'..='\u{1EFFF}'
+        )
+    })
+}
+
+/// Starts a part laid out right to left on its own, ended by
+/// [`END_ISOLATE`]. Neither character draws anything.
+pub(crate) const RIGHT_TO_LEFT_ISOLATE: char = '\u{2067}';
+/// Ends the part [`RIGHT_TO_LEFT_ISOLATE`] started.
+pub(crate) const END_ISOLATE: char = '\u{2069}';
+
+/// `line` marked to be laid out right to left when it reads so.
+pub(crate) fn directed(line: String) -> String {
+    if reads_right_to_left(&line) {
+        format!("{RIGHT_TO_LEFT_ISOLATE}{line}{END_ISOLATE}")
+    } else {
+        line
+    }
 }
 
 /// `text` escaped for an XML text node or attribute.

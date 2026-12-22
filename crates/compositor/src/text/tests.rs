@@ -170,6 +170,53 @@ fn ink_has_the_fill_colour_and_the_margin_is_transparent() {
     }
 }
 
+/// Whether the underscores of a line, the ink under its letters, lie at
+/// its left end.
+fn underscores_lead(drawn: &Pixels) -> bool {
+    let [left, _, right, bottom] = drawn.ink_box().expect("ink");
+    let of_columns = |columns: std::ops::Range<usize>| {
+        let low = bottom - 1..bottom + 1;
+        columns
+            .flat_map(|x| low.clone().map(move |y| (x, y)))
+            .map(|(x, y)| u32::from(drawn.at(x, y)[3]))
+            .sum::<u32>()
+    };
+    let middle = usize::midpoint(left, right);
+    of_columns(left..middle) > of_columns(middle..right + 1)
+}
+
+#[test]
+fn a_line_that_reads_right_to_left_ends_at_its_left() {
+    let Some(text) = rasterizer() else { return };
+    let drawn = |line: &str| draw(text, &layout(line, 48, 0xFFFF_FFFF));
+    // Hebrew letters stand on the baseline, underscores below it. The
+    // line ends with neutral characters, then with them after a Latin
+    // word, and starts with digits.
+    for line in ["שלום ____", "שלום Hi ____", "12 שלום ____"] {
+        assert!(underscores_lead(&drawn(line)), "{line}");
+    }
+    // Each line has its own direction, and a Latin line keeps its own.
+    assert!(!underscores_lead(&drawn("Hello ____")));
+    assert!(!underscores_lead(&drawn("Hello שלום ____")));
+    // The marks that say the direction take no room.
+    let (plain, padded) = (drawn("שלום"), drawn("שלום\u{2067}\u{2069}"));
+    assert_eq!((plain.width, plain.height), (padded.width, padded.height));
+}
+
+#[test]
+fn the_first_letter_says_which_way_a_line_reads() {
+    for (line, right_to_left) in [
+        ("", false),
+        ("24/7!", false),
+        ("Hello שלום", false),
+        ("שלום Hello", true),
+        ("... 24 مباشر LIVE", true),
+        ("配信中", false),
+    ] {
+        assert_eq!(super::reads_right_to_left(line), right_to_left, "{line}");
+    }
+}
+
 #[test]
 fn coverage_grows_with_the_square_of_the_size() {
     let Some(text) = rasterizer() else { return };

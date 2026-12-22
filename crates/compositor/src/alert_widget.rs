@@ -25,7 +25,7 @@ use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{Options, Tree};
 
 use crate::chat_widget::{badge, families, float, is_light};
-use crate::text::{clean, escape, frame, paint, system_fonts};
+use crate::text::{clean, directed, escape, frame, paint, system_fonts};
 
 /// The size of the viewer's message, in font sizes of the sentence.
 const MESSAGE_SCALE: f32 = 0.6;
@@ -152,14 +152,14 @@ fn svg(widget: &AlertWidget, card: &AlertCard, look: AlertLook) -> String {
     let _ = write!(
         svg,
         "<text x=\"{x}\" y=\"{baseline}\" font-size=\"{size}\" font-weight=\"bold\">{}</text>",
-        escape(&clean(&card.headline))
+        escape(&directed(clean(&card.headline)))
     );
     if let Some(message) = &card.message {
         let _ = write!(
             svg,
             "<text x=\"{x}\" y=\"{}\" font-size=\"{small}\">{}</text>",
             baseline + size * 0.25 + small * 1.25,
-            escape(&clean(message))
+            escape(&directed(clean(message)))
         );
     }
     svg.push_str("</g></g></svg>");

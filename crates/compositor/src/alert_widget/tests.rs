@@ -161,6 +161,28 @@ fn the_card_has_its_background_band_and_text_inside_the_padding() {
 }
 
 #[test]
+fn a_right_to_left_message_ends_at_its_left() {
+    let Some(renderer) = renderer() else { return };
+    let settings = widget(400, 120);
+    // Whether the underscores, the only ink under the baseline of the
+    // message (84), are the last ink on the right.
+    let underscores_last = |message: &str| {
+        let alert = card("ada", Some(message));
+        let frame = renderer
+            .render(&settings, Some(&alert), AlertLook::FULL)
+            .unwrap();
+        let pixels = Pixels::of(&frame);
+        assert!(pixels.inked(20, 85, 380, 90) > 0, "underscores: {message}");
+        let right = (0..400)
+            .rfind(|&x| pixels.inked(x, 72, x + 1, 90) > 0)
+            .unwrap();
+        pixels.inked(right - 5, 85, right + 1, 90) > 0
+    };
+    assert!(!underscores_last("שלום ____"));
+    assert!(underscores_last("hello ____"));
+}
+
+#[test]
 fn the_look_fades_moves_and_scales_the_card() {
     let Some(renderer) = renderer() else { return };
     let mut settings = widget(200, 100);

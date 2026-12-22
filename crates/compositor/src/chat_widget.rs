@@ -28,7 +28,10 @@ use openrecord_media_core::VideoFrame;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{Options, Tree};
 
-use crate::text::{clean, escape, frame, paint, system_fonts};
+use crate::text::{
+    clean, escape, frame, paint, reads_right_to_left, system_fonts, END_ISOLATE,
+    RIGHT_TO_LEFT_ISOLATE,
+};
 
 /// Distance between baselines, in font sizes.
 const LINE_PITCH: f32 = 1.25;
@@ -185,6 +188,12 @@ fn svg(widget: &ChatWidget, lines: &[WidgetLine]) -> String {
              <tspan>: </tspan>",
             escape(&clean(&line.author))
         );
+        // A message read right to left is laid out so after its author.
+        let message: String = line.segments.iter().map(Segment::as_text).collect();
+        let right_to_left = reads_right_to_left(&message);
+        if right_to_left {
+            let _ = write!(svg, "<tspan>{RIGHT_TO_LEFT_ISOLATE}</tspan>");
+        }
         for segment in &line.segments {
             let text = escape(&clean(segment.as_text()));
             match segment {
@@ -195,6 +204,9 @@ fn svg(widget: &ChatWidget, lines: &[WidgetLine]) -> String {
                     let _ = write!(svg, "<tspan font-style=\"italic\">{text}</tspan>");
                 }
             }
+        }
+        if right_to_left {
+            let _ = write!(svg, "<tspan>{END_ISOLATE}</tspan>");
         }
         svg.push_str("</text>");
     }
