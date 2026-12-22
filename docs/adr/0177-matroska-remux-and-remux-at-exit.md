@@ -101,9 +101,11 @@ nanoseconds rather than an edit list.
 
 ## Not verified
 
-- No remuxed Matroska file has been opened in a player or an editor, or
-  decoded by ffprobe or Media Foundation. The tests read it back with the
-  in-repo reader only.
+- ffprobe 9.1 (Windows) reads a remuxed MKV with the same streams and
+  packet counts as the remuxed fMP4 of the same packets, durations
+  within 1 ms, and its MP4 demuxer reports nothing. The samples are
+  synthetic, so nothing was decoded. No real recording was remuxed, and
+  no player or editor opened the result.
 - The exit call and the up-front sound check are not wired in the app
   yet. Their lines belong to the app-wiring and program-recorder lanes.
 - A real recording of several gigabytes has not been remuxed. The plan

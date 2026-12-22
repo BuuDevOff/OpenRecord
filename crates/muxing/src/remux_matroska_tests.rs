@@ -426,3 +426,78 @@ fn the_reader_reads_no_block_payload() {
         );
     }
 }
+
+/// ffprobe's view of `bytes`, written to `name` in `dir`: per stream, its
+/// type, the packets read and its duration in seconds, and whatever it
+/// says is wrong.
+fn ffprobe(dir: &std::path::Path, name: &str, bytes: &[u8]) -> (Vec<(String, u64, f64)>, String) {
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    let output = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-count_packets",
+            "-show_entries",
+            "stream=codec_type,nb_read_packets,duration",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{name}");
+    let streams = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| {
+            let fields: Vec<&str> = line.trim().split(',').collect();
+            (
+                fields[0].to_owned(),
+                fields[2].parse().unwrap(),
+                fields[1].parse().unwrap(),
+            )
+        })
+        .collect();
+    (
+        streams,
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn ffprobe_reads_a_remuxed_matroska_file_as_the_remuxed_fragmented_one() {
+    let present = std::process::Command::new("ffprobe")
+        .arg("-version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !present {
+        println!("SKIPPED: ffprobe is not on the PATH");
+        return;
+    }
+    let (tracks, packets) = av1_and_audio();
+    let (from_fmp4, _) = remuxed(&fragmented(&tracks, &packets));
+    let from_mkv = remuxed_matroska(&matroska(MatroskaFlavor::Matroska, &tracks, &packets));
+    let dir = std::env::temp_dir().join(format!("openrecord-remux-mkv-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (found, complaints) = ffprobe(&dir, "from-mkv.mp4", &from_mkv);
+    let (expected, _) = ffprobe(&dir, "from-fmp4.mp4", &from_fmp4);
+    println!("from MKV: {found:?}");
+    // The synthetic samples are no real pictures or sound, so the
+    // decoders complain of both files; the MP4 demuxer must not.
+    let demuxer: Vec<&str> = complaints
+        .lines()
+        .filter(|line| line.starts_with("[mov,"))
+        .collect();
+    assert_eq!(demuxer, Vec::<&str>::new(), "the demuxer complains");
+    assert_eq!(found.len(), 3);
+    for ((kind, packets, duration), (want_kind, want_packets, want_duration)) in
+        found.iter().zip(&expected)
+    {
+        assert_eq!((kind, packets), (want_kind, want_packets));
+        assert!(
+            (duration - want_duration).abs() <= 0.001,
+            "{kind}: {duration} s, not {want_duration} s"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
