@@ -173,6 +173,33 @@ impl AudioCodecRegistry {
         });
         flac.chain(pcm).collect()
     }
+
+    /// The backend that encodes `codec` (FLAC or PCM) in samples of
+    /// `bits` bits, and the samples per channel of its packets: FLAC of
+    /// 16 or 24 bits in blocks of [`FLAC_BLOCK_SAMPLES`](flac::FLAC_BLOCK_SAMPLES),
+    /// PCM of 16 or 24-bit integers or 32-bit floats in packets of
+    /// [`PCM_PACKET_SAMPLES`](lpcm::PCM_PACKET_SAMPLES). `None` for
+    /// another codec or size. A recording's lossless tracks are planned
+    /// with it (ADR-0226).
+    #[must_use]
+    pub fn lossless_backend(codec: AudioCodec, bits: u32) -> Option<(BackendId, u32)> {
+        match codec {
+            AudioCodec::Flac => FlacDepth::ALL
+                .into_iter()
+                .find(|depth| depth.bits() == bits)
+                .map(|depth| (BackendId::new(depth.backend_id()), flac::FLAC_BLOCK_SAMPLES)),
+            AudioCodec::Pcm => PcmFormat::ALL
+                .into_iter()
+                .find(|format| format.bits() == bits)
+                .map(|format| {
+                    (
+                        BackendId::new(format.backend_id()),
+                        lpcm::PCM_PACKET_SAMPLES,
+                    )
+                }),
+            _ => None,
+        }
+    }
 }
 
 fn software_descriptor(id: &str, display_name: String, codec: AudioCodec) -> BackendDescriptor {
@@ -333,6 +360,69 @@ mod tests {
             let refused = block_on(registry.open_audio_encoder(&BackendId::new(id), wrong));
             assert!(matches!(refused, Err(EncoderError::UnsupportedConfig(_))));
         }
+    }
+
+    #[test]
+    fn lossless_backends_follow_the_sample_size() {
+        let registry = AudioCodecRegistry::new();
+        for (codec, bits, id, samples) in [
+            (
+                AudioCodec::Flac,
+                16,
+                flac::FLAC_S16_BACKEND,
+                flac::FLAC_BLOCK_SAMPLES,
+            ),
+            (
+                AudioCodec::Flac,
+                24,
+                flac::FLAC_S24_BACKEND,
+                flac::FLAC_BLOCK_SAMPLES,
+            ),
+            (
+                AudioCodec::Pcm,
+                16,
+                PcmFormat::S16Le.backend_id(),
+                lpcm::PCM_PACKET_SAMPLES,
+            ),
+            (
+                AudioCodec::Pcm,
+                24,
+                PcmFormat::S24Le.backend_id(),
+                lpcm::PCM_PACKET_SAMPLES,
+            ),
+            (
+                AudioCodec::Pcm,
+                32,
+                PcmFormat::F32Le.backend_id(),
+                lpcm::PCM_PACKET_SAMPLES,
+            ),
+        ] {
+            let (backend, frame) = AudioCodecRegistry::lossless_backend(codec, bits).unwrap();
+            assert_eq!((backend.as_str(), frame), (id, samples), "{codec:?} {bits}");
+            let config = AudioEncoderConfig {
+                codec,
+                sample_rate: 48_000,
+                channels: 8,
+                bitrate_kbps: 0,
+            };
+            assert!(block_on(registry.open_audio_encoder(&backend, config)).is_ok());
+        }
+        assert_eq!(
+            AudioCodecRegistry::lossless_backend(AudioCodec::Flac, 32),
+            None
+        );
+        assert_eq!(
+            AudioCodecRegistry::lossless_backend(AudioCodec::Pcm, 8),
+            None
+        );
+        assert_eq!(
+            AudioCodecRegistry::lossless_backend(AudioCodec::Aac, 16),
+            None
+        );
+        assert_eq!(
+            AudioCodecRegistry::lossless_backend(AudioCodec::Opus, 16),
+            None
+        );
     }
 
     /// Poll a future that never waits (the registry's do not).
