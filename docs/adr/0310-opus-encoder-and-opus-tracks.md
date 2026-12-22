@@ -93,7 +93,11 @@ it. Only the Opus encoder sends one; AAC is written as before.
   also stops where the sound does; the movie's timescale is 48 kHz in a
   file with an Opus track, since milliseconds cannot say it. The last
   sample keeps its whole length: FFmpeg, which writes such files the same
-  way, does not cut the sound of a shorter one. A fragmented MP4 writes its
+  way, does not cut the sound of a shorter one, and the example file of
+  "Encapsulation of Opus in ISO Base Media File Format" does the same
+  (4.4 and 4.7). FFmpeg reads that end from version 9 on; 8.0 and 8.1
+  play the last packet whole, so up to 20 ms of silence more, from a file
+  that is right. A fragmented MP4 writes its
   edit list before the sound is known, so its last sample is shorter
   instead, and FFmpeg 9.1 plays that packet whole: up to 20 ms of silence
   after the picture. The finish in place and the remux (from fragments and
@@ -159,7 +163,9 @@ On Windows 11 x64, on synthetic tones, with ffmpeg 9.1:
   samples given, 47 123 played by ffmpeg, in Matroska, WebM, classic MP4,
   the MP4 remuxed from fragments, the one finished in place and the one
   remuxed from Matroska; mono and 5.1 channel by channel. A fragmented MP4
-  plays 47 688, as said above. FFmpeg also plays the padding of a Matroska
+  plays 47 688, as said above, and so does a classic one before FFmpeg 9:
+  the test reads the record, the pre-skip, the mapping and the end of the
+  sound from the file's boxes, and takes both counts from FFmpeg. FFmpeg also plays the padding of a Matroska
   file whose sound is one packet.
 - **The app** (`apps/desktop/src/recording/sound_tests/opus.rs`): the
   routing's tracks set to Opus as Settings does, on the application's
