@@ -1808,6 +1808,9 @@ struct Outputs {
     /// Set while the stream is sent below its configured bitrate
     /// (ADR-0220).
     lowered: Option<LoweredStream>,
+    /// The rate control the running stream started at, when its encoder
+    /// can switch: settings saved while live are for the next start.
+    stream_rate: Option<RateControlMode>,
 }
 
 /// One program pipeline shared by a recording and a stream; see the
@@ -2432,6 +2435,7 @@ impl ProgramOutputs {
         let wanted = ProgramRate::Stream { max_kbps };
         self.pipeline(outputs, wanted)?;
         self.switch_to(outputs, wanted)?;
+        outputs.stream_rate = self.launcher.rate_control(wanted);
         let bitrate_kbps = outputs.rate.and_then(|(_, kbps)| kbps);
         let pipeline = outputs
             .pipeline
@@ -2531,6 +2535,7 @@ impl ProgramOutputs {
         let session = outputs.stream.take().ok_or(OutputError::NotStreaming)?;
         let watch = outputs.stream_watch.take();
         outputs.lowered = None;
+        outputs.stream_rate = None;
         let lost = outputs
             .pipeline
             .as_ref()

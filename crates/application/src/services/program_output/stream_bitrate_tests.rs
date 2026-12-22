@@ -3,7 +3,7 @@
 //! without leave, and one that joins a lowered stream starts at the
 //! configured bitrate.
 
-use std::sync::atomic::{AtomicBool, AtomicI64};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -303,4 +303,95 @@ fn an_encoder_that_cannot_switch_keeps_its_bitrate() {
         Some(CONFIGURED)
     );
     rig.outputs.stop_stream().expect("the stream stops");
+}
+
+/// A launcher whose stream bitrate is the one saved now, as the app's
+/// is, kept under the limit asked for.
+#[derive(Debug)]
+struct SavedLauncher {
+    inner: FakeLauncher,
+    saved_kbps: AtomicU32,
+}
+
+impl SavedLauncher {
+    fn settled(&self, rate: ProgramRate) -> ProgramRate {
+        let saved = self.saved_kbps.load(Ordering::SeqCst);
+        match rate {
+            ProgramRate::Recording => rate,
+            ProgramRate::Stream { max_kbps } => ProgramRate::Stream {
+                max_kbps: Some(max_kbps.map_or(saved, |max| max.min(saved))),
+            },
+        }
+    }
+}
+
+impl ProgramLauncher for SavedLauncher {
+    fn setup(&self) -> Result<String, String> {
+        self.inner.setup()
+    }
+
+    fn launch(&self, rate: ProgramRate) -> Result<ProgramPipeline, String> {
+        self.inner.launch(self.settled(rate))
+    }
+
+    fn rate_control(&self, rate: ProgramRate) -> Option<RateControlMode> {
+        self.inner.rate_control(self.settled(rate))
+    }
+}
+
+#[test]
+fn a_bitrate_saved_while_live_never_raises_the_running_stream() {
+    let launcher = Arc::new(SavedLauncher {
+        inner: FakeLauncher::new(VideoCodec::H264),
+        saved_kbps: AtomicU32::new(6_000),
+    });
+    let outputs = ProgramOutputs::new(
+        Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
+        Arc::new(KeepingMuxing::default()) as Arc<dyn MuxingPort>,
+    );
+    let service = streaming(Arc::new(LaneTransport::default()));
+    outputs
+        .start_stream(None, |layout| service.start(vec![target()], layout))
+        .expect("the stream starts");
+    launcher.saved_kbps.store(9_000, Ordering::SeqCst);
+    assert_eq!(
+        outputs.stream_bitrate().map(|rate| rate.configured_kbps),
+        Some(6_000)
+    );
+
+    let set = |percent| {
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    launcher.inner.capture.feed(1);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+            let set = outputs.set_stream_percent(percent, false);
+            done.store(true, Ordering::SeqCst);
+            set.expect("the bitrate changes").current_kbps
+        })
+    };
+    assert_eq!(set(85), 5_100, "85 % of the bitrate it started at");
+    assert_eq!(set(100), 6_000, "back to the bitrate it started at");
+    let switched: Vec<RateControlMode> = launcher
+        .inner
+        .encoding
+        .switched()
+        .into_iter()
+        .map(|switched| switched.mode)
+        .collect();
+    assert_eq!(switched, [cbr(5_100), cbr(6_000)]);
+
+    // The next stream starts at the saved bitrate.
+    outputs.stop_stream().expect("the stream stops");
+    outputs
+        .start_stream(None, |layout| service.start(vec![target()], layout))
+        .expect("the stream starts again");
+    assert_eq!(
+        outputs.stream_bitrate().map(|rate| rate.configured_kbps),
+        Some(9_000)
+    );
+    outputs.stop_stream().expect("the stream stops");
 }

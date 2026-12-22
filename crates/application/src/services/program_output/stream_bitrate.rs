@@ -8,7 +8,9 @@
 //! stream first gives the stream its configured bitrate back, under the
 //! same lock, so it never records a frame at the lowered rate. The
 //! bitrate never goes above the one the stream started at, which already
-//! keeps within the destinations' documented limits.
+//! keeps within the destinations' documented limits: that one is kept
+//! from the start, as a bitrate saved in the settings while live is for
+//! the next start.
 
 use thiserror::Error;
 use tracing::info;
@@ -65,7 +67,7 @@ impl ProgramOutputs {
         if !matches!(rate, ProgramRate::Stream { .. }) {
             return None;
         }
-        let configured = target_kbps(self.launcher.rate_control(rate)?)?;
+        let configured = target_kbps(outputs.stream_rate?)?;
         Some(StreamBitrate {
             configured_kbps: configured,
             current_kbps: current.unwrap_or(configured),
@@ -93,9 +95,8 @@ impl ProgramOutputs {
         let Some((rate @ ProgramRate::Stream { .. }, current)) = outputs.rate else {
             return Err(StreamBitrateError::NotStreaming);
         };
-        let full = self
-            .launcher
-            .rate_control(rate)
+        let full = outputs
+            .stream_rate
             .ok_or(StreamBitrateError::CannotSwitch)?;
         let configured = target_kbps(full).ok_or(StreamBitrateError::CannotSwitch)?;
         let lowering = percent < 100;
@@ -173,7 +174,7 @@ impl ProgramOutputs {
             return Ok(());
         };
         let not_switched = || OutputError::RateSwitch(RATE_NOT_SWITCHED.to_owned());
-        let mode = self.launcher.rate_control(rate).ok_or_else(not_switched)?;
+        let mode = outputs.stream_rate.ok_or_else(not_switched)?;
         let pipeline = outputs.pipeline.as_ref().ok_or_else(not_switched)?;
         pipeline
             .switch_rate(mode, false, Some(SWITCH_WAIT))
