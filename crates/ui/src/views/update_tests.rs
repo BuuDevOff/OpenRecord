@@ -3,7 +3,7 @@
 //! fakes: no test opens a network connection or starts a program.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gpui::{px, size, Entity, TestAppContext, VisualTestContext, Window};
@@ -88,6 +88,8 @@ fn release() -> PublishedRelease {
 struct Installer {
     prepared: AtomicUsize,
     launched: AtomicUsize,
+    /// Whether an earlier start ended without replacing the program.
+    ended_early: AtomicBool,
 }
 
 impl UpdateInstaller for Installer {
@@ -101,6 +103,10 @@ impl UpdateInstaller for Installer {
     fn launch(&self, _: &CheckedInstaller) -> Result<(), ApplicationError> {
         self.launched.fetch_add(1, Ordering::SeqCst);
         Ok(())
+    }
+
+    fn ended_early(&self, _: &UpdatePackage) -> bool {
+        self.ended_early.swap(false, Ordering::SeqCst)
     }
 }
 
@@ -288,6 +294,36 @@ fn nothing_downloads_or_starts_while_a_recording_runs() {
     assert_eq!(reason, "a recording is running. Stop it, then update.");
     assert!(drawn(&mut cx), "the notice says why");
     assert_eq!(cx.opened_url(), None, "no page opened either");
+}
+
+/// Open Record quits for the installer, which may end without installing:
+/// the user refused the administrator prompt, or a file was in use.
+#[test]
+fn an_installer_that_ended_early_is_said_at_the_next_start() {
+    let feed = Feed::new(Answer::Releases(vec![release()]));
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let installer = Arc::new(Installer::default());
+    installer.ended_early.store(true, Ordering::SeqCst);
+    let (view, mut cx) = notice(services(&feed, &preferences, Some(installer)));
+    let failed = state(&view, &cx);
+    assert!(
+        matches!(failed, UpdateState::InstallFailed { .. }),
+        "{failed:?}"
+    );
+    assert_eq!(
+        failed.summary(crate::locale::Language::English),
+        "The update did not start: the installer ended without replacing Open Record. The \
+         Windows permission prompt may have been refused."
+    );
+    assert!(drawn(&mut cx), "the notice says why");
+    assert!(failed.update().is_some(), "Update is offered again");
+
+    view.update(&mut cx, UpdateView::check_now);
+    cx.run_until_parked();
+    assert!(
+        matches!(state(&view, &cx), UpdateState::Available(_)),
+        "said once"
+    );
 }
 
 /// The Updates page has its own Update button, which works after Hide.

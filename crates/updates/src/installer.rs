@@ -8,13 +8,12 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::updates::{CheckedInstaller, UpdateInstaller, UpdatePackage};
 use ring::digest::{Context, SHA256};
-use tracing::info;
+use tracing::{info, warn};
 use ureq::Agent;
 
 use crate::checksums::sha256_of;
@@ -24,6 +23,10 @@ use crate::http::agent;
 const SUMS_LIMIT: u64 = 64 * 1024;
 /// The largest installer downloaded.
 const INSTALLER_LIMIT: u64 = 1024 * 1024 * 1024;
+
+/// Names the last installer started, in the download folder: the file is
+/// still there, and the program still the old one, when it ended early.
+const STARTED_FILE: &str = "started.txt";
 
 /// How an installer is started once it is checked.
 type Launch = Box<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
@@ -163,9 +166,27 @@ impl UpdateInstaller for DownloadingInstaller {
 
     fn launch(&self, installer: &CheckedInstaller) -> Result<(), ApplicationError> {
         info!("starting the update's installer");
+        let started = self.folder.join(STARTED_FILE);
+        if let Some(name) = installer.path.file_name().and_then(|name| name.to_str()) {
+            // Without the note the update still installs; only the reason
+            // of an early end would not be said.
+            if let Err(error) = fs::write(&started, name) {
+                warn!(%error, "cannot note which installer was started");
+            }
+        }
         (self.launch)(&installer.path).map_err(|error| {
+            let _ = fs::remove_file(&started);
             ApplicationError::Adapter(format!("cannot start the installer: {error}"))
         })
+    }
+
+    fn ended_early(&self, package: &UpdatePackage) -> bool {
+        let started = self.folder.join(STARTED_FILE);
+        let Ok(name) = fs::read_to_string(&started) else {
+            return false;
+        };
+        let _ = fs::remove_file(&started);
+        name == package.installer.name
     }
 }
 
@@ -206,12 +227,64 @@ fn is_plain_file_name(name: &str) -> bool {
 /// Start the release's Inno Setup installer (`tools/release/windows`): a
 /// progress window only, no questions; it closes Open Record if it still
 /// runs, replaces it in the folder of the previous install, and starts it
-/// again when done (`/RELAUNCH=1`).
+/// again when done (`/RELAUNCH=1`). When it ends without installing, this
+/// program is opened again.
+#[cfg(windows)]
 fn start_windows_setup(installer: &Path) -> io::Result<()> {
-    Command::new(installer)
-        .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH=1"])
-        .spawn()
-        .map(drop)
+    run_then_reopen(
+        installer,
+        "/SILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1",
+        &std::env::current_exe()?,
+    )
+    .map(drop)
+}
+
+/// The Windows setup runs on Windows only.
+#[cfg(not(windows))]
+fn start_windows_setup(_: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Run `installer` with `arguments`, open `program` again if it fails, and
+/// delete `installer`.
+///
+/// Open Record quits so that its files can be replaced, so it cannot wait
+/// for the installer itself. The setup of an all-users install asks for
+/// administrator rights once it runs, and the user may refuse: it then
+/// ends with a non-zero exit code, as after any other failure. The
+/// system's command interpreter waits for it, without a window. The paths
+/// reach it as environment variables, inside quotes, so that nothing in
+/// them is read as a command.
+#[cfg(windows)]
+fn run_then_reopen(
+    installer: &Path,
+    arguments: &str,
+    program: &Path,
+) -> io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    // By its full path: a program of that name elsewhere is never run.
+    let system = std::env::var_os("SystemRoot").ok_or(io::ErrorKind::NotFound)?;
+    let mut command = Command::new(Path::new(&system).join("System32").join("cmd.exe"));
+    command
+        .raw_arg(format!(
+            "/D /S /C \"\"%OPENRECORD_SETUP%\" {arguments} \
+             || start \"\" /B \"%OPENRECORD_PROGRAM%\" \
+             & del /Q \"%OPENRECORD_SETUP%\"\""
+        ))
+        .env("OPENRECORD_SETUP", installer)
+        .env("OPENRECORD_PROGRAM", program)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(folder) = program.parent() {
+        command.current_dir(folder);
+    }
+    command.spawn()
 }
 
 #[cfg(test)]
@@ -483,6 +556,71 @@ mod tests {
             let trimmed = shown.trim_end_matches(['/', '\\']);
             assert!(!error.contains(trimmed), "{error}");
         }
+    }
+
+    #[test]
+    fn an_installer_that_ended_early_is_told_once_and_for_its_release_only() {
+        let f = fixture("ended", vec![]);
+        fs::create_dir_all(&f.folder).unwrap();
+        let package = package(&f.server, "/setup.exe");
+        assert!(!f.installer.ended_early(&package), "none was started");
+
+        let started = |name: &str| CheckedInstaller {
+            path: f.folder.join(name),
+        };
+        f.installer.launch(&started(NAME)).unwrap();
+        assert!(f.installer.ended_early(&package));
+        assert!(!f.installer.ended_early(&package), "said once");
+
+        // The installer of 0.1.0 did its work: 0.2.0 is offered next.
+        f.installer
+            .launch(&started("OpenRecord-0.1.0-windows-x64-setup.exe"))
+            .unwrap();
+        assert!(!f.installer.ended_early(&package));
+    }
+
+    #[test]
+    fn an_installer_that_cannot_start_did_not_end_early() {
+        let mut f = fixture("cannot-start", vec![]);
+        fs::create_dir_all(&f.folder).unwrap();
+        f.installer.launch = Box::new(|_: &Path| Err(io::ErrorKind::PermissionDenied.into()));
+        let checked = CheckedInstaller {
+            path: f.folder.join(NAME),
+        };
+        assert!(f.installer.launch(&checked).is_err());
+        assert!(!f.installer.ended_early(&package(&f.server, "/setup.exe")));
+    }
+
+    /// The setup of an all-users install whose permission prompt is
+    /// refused ends with an error once Open Record has quit. This test
+    /// program stands in for the setup: it ends with 0 when asked to list
+    /// its tests, and with an error for an option it does not know.
+    #[cfg(windows)]
+    #[test]
+    fn a_setup_that_fails_opens_the_program_again_and_is_deleted() {
+        let folder =
+            std::env::temp_dir().join(format!("openrecord-update-reopen-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let downloads = folder.join("a user & co (100%)");
+        fs::create_dir_all(&downloads).unwrap();
+        let setup = downloads.join(NAME);
+        let program = folder.join("open record.cmd");
+        let opened = folder.join("opened.txt");
+        fs::write(&program, "@echo opened>\"%~dp0opened.txt\"\r\n@exit\r\n").unwrap();
+        for (arguments, reopens) in [("--list", false), ("--no-such-option", true)] {
+            fs::copy(std::env::current_exe().unwrap(), &setup).unwrap();
+            run_then_reopen(&setup, arguments, &program)
+                .unwrap()
+                .wait()
+                .unwrap();
+            assert!(!setup.exists(), "{arguments}: the setup is deleted");
+            let deadline = std::time::Instant::now() + Duration::from_mins(1);
+            while reopens && !opened.exists() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(opened.exists(), reopens, "{arguments}");
+        }
+        let _ = fs::remove_dir_all(&folder);
     }
 
     #[test]

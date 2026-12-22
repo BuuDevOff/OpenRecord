@@ -638,6 +638,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "a stream is running. End it, then update.",
     ),
     (
+        Key::UpdateEndedEarly,
+        "the installer ended without replacing Open Record. The Windows permission prompt \
+         may have been refused.",
+    ),
+    (
         Key::UpdateUnchecked,
         "Not checked since Open Record started.",
     ),

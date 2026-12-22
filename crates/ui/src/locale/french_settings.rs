@@ -713,6 +713,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "un direct est en cours. Terminez-le, puis mettez à jour.",
     ),
     (
+        Key::UpdateEndedEarly,
+        "le programme d’installation s’est arrêté sans remplacer Open Record. La demande \
+         d’autorisation de Windows a peut-être été refusée.",
+    ),
+    (
         Key::UpdateUnchecked,
         "Pas de recherche depuis le démarrage d’Open Record.",
     ),

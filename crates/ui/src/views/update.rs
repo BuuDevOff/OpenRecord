@@ -222,17 +222,35 @@ impl UpdateView {
         let Some(check) = update_check(cx) else {
             return;
         };
+        let installer = cx
+            .try_global::<UiServices>()
+            .and_then(|services| services.updates.installer.clone());
+        let language = locale::language(cx);
         self.state = UpdateState::Checking;
         self.hidden = false;
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { check.check() })
+                .spawn(async move {
+                    let found = check.check()?;
+                    // Open Record quit for this installer, which did not
+                    // replace it: the user is told only now.
+                    let ended_early = found
+                        .as_ref()
+                        .and_then(|update| update.package.as_ref())
+                        .zip(installer)
+                        .is_some_and(|(package, installer)| installer.ended_early(package));
+                    Ok(found.map(|update| (update, ended_early)))
+                })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.state = match result {
-                    Ok(Some(update)) => UpdateState::Available(update),
+                    Ok(Some((update, true))) => UpdateState::InstallFailed {
+                        update,
+                        reason: text(Key::UpdateEndedEarly, language).to_owned(),
+                    },
+                    Ok(Some((update, false))) => UpdateState::Available(update),
                     Ok(None) => UpdateState::UpToDate,
                     Err(error) => UpdateState::CheckFailed(reason(&error)),
                 };

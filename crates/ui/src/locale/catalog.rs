@@ -698,6 +698,7 @@ keys! {
     UpdateDidNotStart = "update.did_not_start",
     UpdateWhileRecording = "update.while_recording",
     UpdateWhileLive = "update.while_live",
+    UpdateEndedEarly = "update.ended_early",
     UpdateUnchecked = "update.unchecked",
     UpdateChecking = "update.checking",
     UpdateUpToDate = "update.up_to_date",
@@ -2755,6 +2756,7 @@ mod tests {
         Key::StreamDriftedMany,
         Key::UpdateWhileRecording,
         Key::UpdateWhileLive,
+        Key::UpdateEndedEarly,
     ];
 
     #[test]

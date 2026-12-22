@@ -77,6 +77,13 @@ pub trait UpdateInstaller: Send + Sync {
 
     /// Start `installer`. On success it is running and replaces the
     /// program: the app must quit at once, and the installer starts it
-    /// again.
+    /// again, also when it ends without replacing it.
     fn launch(&self, installer: &CheckedInstaller) -> Result<(), ApplicationError>;
+
+    /// Whether the installer of `package`, a release newer than this
+    /// program, was started before: it then ended without replacing the
+    /// program. Answers `true` once for each start.
+    fn ended_early(&self, _package: &UpdatePackage) -> bool {
+        false
+    }
 }

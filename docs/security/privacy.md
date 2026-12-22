@@ -116,7 +116,7 @@ user's Videos folder.
 
 | What | Where | Kept until |
 |---|---|---|
-| A downloaded installer | `%TEMP%\OpenRecord-update` | The next update removes it, as Windows' temporary file clean-up or the user may |
+| A downloaded installer | `%TEMP%\OpenRecord-update` | Deleted once it has run. One that was downloaded and not started stays until the next update, Windows' temporary file clean-up or the user removes it. `started.txt` there names the last installer started; no path or account |
 | The virtual camera's last frames | A shared memory section, while the camera runs | The camera stops |
 | The camera's allowed users | `HKLM\SOFTWARE\OpenRecord\VirtualCamera` (`AllowedUsers`: account SIDs) | The camera component is removed |
 | Replay buffer; chat history | Memory only | Open Record closes, or the buffer is emptied |
