@@ -13,7 +13,10 @@
 //!
 //! The camera's canvas is its own: it opens its own captures and is not
 //! the program pipeline that Record and Go Live run, so the camera shows
-//! the program whether or not they run (ADR-0180 says why).
+//! the program whether or not they run (ADR-0180 says why). Given the
+//! studio's Program, it composes that Program, as Record and Go Live do:
+//! the Mobile canvas's when the watching application asks for a
+//! portrait picture, the PC canvas's otherwise (ADR-0273).
 
 use std::sync::Arc;
 
@@ -21,9 +24,12 @@ use openrecord_application::ports::compositor::{
     CanvasFormat, CompositorError, Scene, SceneComposer,
 };
 use openrecord_application::ports::virtual_camera::{CameraFeedFormat, VirtualCameraPort};
-use openrecord_application::services::program_canvas::{CanvasConfig, CanvasPorts, ProgramCanvas};
+use openrecord_application::services::program_canvas::{
+    CanvasConfig, CanvasPorts, FollowedProgram, ProgramCanvas,
+};
 use openrecord_application::services::virtual_camera::feed::{CameraCanvas, FedVirtualCamera};
 use openrecord_compositor::{CpuSceneCompositor, D3d11Compositor};
+use openrecord_domain::studio::StudioCanvas;
 use openrecord_gpu::d3d11::{read_texture, AdapterPreference, D3d11Device, PooledTexture};
 use openrecord_media_core::{ColorSpace, MediaClock, PixelFormat, Timestamp, VideoFrame};
 use tracing::{info, warn};
@@ -31,19 +37,31 @@ use tracing::{info, warn};
 use super::{with_scene_inputs, DisplayBackend, SceneSource};
 use crate::recording::plan::{CAPTURE_UNSUPPORTED, NO_CANVAS};
 
-/// `camera` fed with the active scene of `scene`, composed for it on the
-/// default adapter and stamped on `clock`. It is the camera port the UI
-/// drives; [`FedVirtualCamera::feed`] tells what its feed does.
+/// `camera` fed with the active scene of `scene`, or the Program of
+/// `program` when given, composed for it on the default adapter and
+/// stamped on `clock`. It is the camera port the UI drives;
+/// [`FedVirtualCamera::feed`] tells what its feed does.
 #[must_use]
 pub fn fed_camera(
     camera: Arc<dyn VirtualCameraPort>,
     scene: SceneSource,
     clock: Arc<dyn MediaClock>,
+    program: Option<FollowedProgram>,
 ) -> Arc<FedVirtualCamera> {
     Arc::new(FedVirtualCamera::new(
         camera,
-        camera_canvas(AdapterPreference::Default, scene, clock),
+        camera_canvas(AdapterPreference::Default, scene, clock, program),
     ))
+}
+
+/// The studio canvas whose Program a camera picture of `format` shows:
+/// the Mobile canvas's for a portrait picture, the PC canvas's otherwise.
+fn studio_canvas_of(format: CameraFeedFormat) -> StudioCanvas {
+    if format.height > format.width {
+        StudioCanvas::Mobile
+    } else {
+        StudioCanvas::Pc
+    }
 }
 
 /// Makes the camera's canvases on the adapter `preference` picks.
@@ -51,6 +69,7 @@ pub(super) fn camera_canvas(
     preference: AdapterPreference,
     scene: SceneSource,
     clock: Arc<dyn MediaClock>,
+    program: Option<FollowedProgram>,
 ) -> CameraCanvas {
     Arc::new(move |format: CameraFeedFormat| {
         let canvas = CanvasFormat {
@@ -77,6 +96,10 @@ pub(super) fn camera_canvas(
             },
             Arc::clone(&clock),
         );
+        let canvas = match &program {
+            Some(program) => canvas.with_program(program.on(studio_canvas_of(format))),
+            None => canvas,
+        };
         let canvas = with_scene_inputs(
             canvas,
             &scene,
@@ -278,6 +301,7 @@ mod tests {
             Arc::clone(&camera) as _,
             empty_scene(),
             Arc::new(SystemMediaClock::new()),
+            None,
         );
         assert_eq!(fed.status(), VirtualCameraStatus::Ready);
         fed.start(&CameraName::default()).unwrap();
@@ -298,7 +322,7 @@ mod tests {
         let camera = Arc::new(Watched::default());
         let program_feed = CameraFeed::new(
             Arc::clone(&camera) as _,
-            camera_canvas(AdapterPreference::Warp, source, clock),
+            camera_canvas(AdapterPreference::Warp, source, clock, None),
         )
         .with_timing(FeedTiming {
             poll: Duration::from_millis(10),
@@ -358,5 +382,73 @@ mod tests {
         for pair in frames.windows(2) {
             assert!(pair[0].pts().as_nanos().unwrap() <= pair[1].pts().as_nanos().unwrap());
         }
+    }
+
+    #[test]
+    fn a_portrait_picture_shows_the_mobile_program() {
+        let format = |width, height| CameraFeedFormat {
+            width,
+            height,
+            frame_rate: FrameRate::FPS_30,
+        };
+        assert_eq!(studio_canvas_of(format(640, 360)), StudioCanvas::Pc);
+        assert_eq!(studio_canvas_of(format(360, 640)), StudioCanvas::Mobile);
+        assert_eq!(studio_canvas_of(format(480, 480)), StudioCanvas::Pc);
+    }
+
+    /// Given the studio's Program, the camera shows it rather than the
+    /// active scene (ADR-0273): the active scene is empty, the Program a
+    /// white colour over the whole picture. Composed on WARP.
+    #[test]
+    fn the_camera_shows_the_studio_program_rather_than_the_active_scene() {
+        use openrecord_application::services::studio::StudioService;
+        use openrecord_domain::canvas::Size;
+        use openrecord_domain::source::SourceKind;
+        use openrecord_domain::studio::CanvasTarget;
+
+        let source = empty_scene();
+        let lit = source.scenes.add_scene(Some("Lit")).unwrap();
+        let white = SourceKind::Color {
+            rgba: 0xFFFF_FFFF,
+            size: Size::new(1920, 1080),
+        };
+        source.scenes.add_source(lit, white, None).unwrap();
+        let studio = Arc::new(StudioService::new(Arc::clone(&source.scenes)));
+        studio.set_program(CanvasTarget::Both, lit).unwrap();
+        let program = FollowedProgram::new(studio, StudioCanvas::Pc);
+        let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+        let camera = Arc::new(Watched::default());
+        let program_feed = CameraFeed::new(
+            Arc::clone(&camera) as _,
+            camera_canvas(AdapterPreference::Warp, source, clock, Some(program)),
+        )
+        .with_timing(FeedTiming {
+            poll: Duration::from_millis(10),
+            retry: Duration::from_secs(1),
+        });
+        let fed = FedVirtualCamera::with_feed(Arc::clone(&camera) as _, program_feed);
+        fed.start(&CameraName::default()).unwrap();
+        // The luma in the middle of the last frame.
+        let middle = || {
+            let frames = camera.frames.lock().unwrap();
+            match frames.last() {
+                Some(VideoFrame::Cpu { stride, data, .. }) => {
+                    Some(data[180 * (*stride as usize) + 320])
+                }
+                _ => None,
+            }
+        };
+        // Generous: WARP is slow on a loaded machine.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while middle().is_none_or(|luma| luma < 200) {
+            assert!(
+                Instant::now() < deadline,
+                "no white frame; last luma {:?}, the feed is {:?}",
+                middle(),
+                fed.feed().status()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        fed.stop().unwrap();
     }
 }

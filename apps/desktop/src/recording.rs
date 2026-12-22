@@ -340,7 +340,8 @@ fn build_program(
 /// adapter with captures of their own, stamped on `clock`, and nothing is
 /// composed while no application watches. It is the camera port the UI
 /// drives. A source asked for through `reconnects` is opened again
-/// (ADR-0197).
+/// (ADR-0197). With `followed`, the camera shows the studio's Program
+/// rather than the active scene, as Record and Go Live do (ADR-0273).
 #[cfg(windows)]
 #[must_use]
 pub fn fed_camera(
@@ -349,13 +350,14 @@ pub fn fed_camera(
     images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     clock: Arc<dyn MediaClock>,
     reconnects: Option<Arc<SourceReconnects>>,
+    followed: Option<FollowedProgram>,
 ) -> Arc<dyn VirtualCameraPort> {
     let scene = windows::SceneSource {
         scenes,
         images,
         reconnects,
     };
-    windows::camera::fed_camera(camera, scene, clock)
+    windows::camera::fed_camera(camera, scene, clock, followed)
 }
 
 /// No program canvas for the camera on this system yet: `camera` as it
@@ -368,6 +370,7 @@ pub fn fed_camera(
     _images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
     _clock: Arc<dyn MediaClock>,
     _reconnects: Option<Arc<SourceReconnects>>,
+    _followed: Option<FollowedProgram>,
 ) -> Arc<dyn VirtualCameraPort> {
     camera
 }
@@ -1333,6 +1336,7 @@ mod tests {
             scenes,
             Arc::new(openrecord_capture::ImageFileLoader::new()),
             Arc::new(openrecord_media_core::SystemMediaClock::new()),
+            None,
             None,
         );
         assert_eq!(fed.status(), VirtualCameraStatus::Ready);

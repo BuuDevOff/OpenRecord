@@ -324,6 +324,7 @@ fn main() {
 /// The virtual camera, composing the program of the scenes of
 /// `services` while an application watches it (ADR-0180), with `images`
 /// and stamped on `clock`; Reconnect reopens its sources too (ADR-0197).
+/// It shows the studio's Program, as Record and Go Live do (ADR-0273).
 fn fed_camera(
     services: &UiServices,
     images: Arc<dyn StillImageLoader>,
@@ -335,6 +336,7 @@ fn fed_camera(
         images,
         Arc::clone(clock),
         services.source_reconnects.clone(),
+        followed_program(services),
     )
 }
 
@@ -350,8 +352,9 @@ struct RecordControl {
 }
 
 /// The PC canvas's Program of the studio the studio row drives, for
-/// Record and Go Live to compose instead of the active scene (TASK.md
-/// 5.7b), with the PC stinger the studio's stingers read; `None` without
+/// Record, Go Live and the virtual camera to compose instead of the
+/// active scene (TASK.md 5.7b), with each canvas's stinger the studio's
+/// stingers read, for a follower of the Mobile canvas; `None` without
 /// a shared studio. Outside studio mode the row puts each scene picked
 /// on air, so the program follows the scene shown in Production.
 fn followed_program(services: &UiServices) -> Option<FollowedProgram> {
@@ -361,9 +364,7 @@ fn followed_program(services: &UiServices) -> Option<FollowedProgram> {
         let canvas = followed.clone();
         // Called under the stingers' lock: it only hands the stinger over.
         stingers.connect(Arc::new(move |on, stinger| {
-            if on == canvas.canvas() {
-                canvas.set_stinger(stinger);
-            }
+            canvas.on(on).set_stinger(stinger);
         }));
     }
     Some(followed)
