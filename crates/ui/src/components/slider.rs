@@ -15,6 +15,10 @@
 //! Page, Home and End keys move the value when the slider has focus, and
 //! the shared focus ring shows it.
 //!
+//! A screen reader meets a slider from 0 to 100 by 1, with its value as
+//! a number and as the readout's text ("72 %"); its increment and
+//! decrement actions move the value by one, as the arrow keys do.
+//!
 //! Drawing a slider formats nothing: the readout and the bubble take
 //! their text from a table built at compile time, and the springs have
 //! fixed names under the slider's own id.
@@ -23,9 +27,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, prelude::*, relative, AnimationExt,
-    AnyElement, App, Bounds, Div, ElementId, FocusHandle, Global, Hsla, KeyDownEvent, MouseButton,
-    Pixels, Render, SharedString, SpringAnimation, Window,
+    canvas, div, linear_color_stop, linear_gradient, prelude::*, relative, AccessibleAction,
+    AnimationExt, AnyElement, App, Bounds, Div, ElementId, FocusHandle, Global, Hsla, KeyDownEvent,
+    MouseButton, Pixels, Render, Role, SharedString, SpringAnimation, Window,
 };
 
 use super::focus_ring::focus_ring;
@@ -177,10 +181,30 @@ pub fn slider(
 ) -> AnyElement {
     let id: SharedString = id.into();
     let on_key = on_change.clone();
+    let on_increment = on_change.clone();
+    let on_decrement = on_change.clone();
     let dragged = dragging(&id, cx);
     let slider = div()
         .id(ElementId::from((id.clone(), usize::MAX)))
         .track_focus(focus)
+        .role(Role::Slider)
+        .aria_numeric_value(f64::from(value.get()))
+        .aria_min_numeric_value(0.0)
+        .aria_max_numeric_value(100.0)
+        .aria_numeric_value_step(1.0)
+        .aria_value(readout_text(value))
+        .on_a11y_action(AccessibleAction::Increment, move |_, window, cx| {
+            let next = value.stepped(1);
+            if next != value {
+                on_increment(next, window, cx);
+            }
+        })
+        .on_a11y_action(AccessibleAction::Decrement, move |_, window, cx| {
+            let next = value.stepped(-1);
+            if next != value {
+                on_decrement(next, window, cx);
+            }
+        })
         .group(id.clone())
         .relative()
         .flex()
@@ -448,6 +472,7 @@ mod tests {
 
     use super::super::headless::{self, bounds, centre, frames};
     use super::*;
+    use crate::views::a11y_audit;
 
     #[test]
     fn keys_move_the_value_by_one_and_clamp() {
@@ -552,6 +577,23 @@ mod tests {
                     .into_any_element()
             },
         )
+    }
+
+    #[test]
+    fn a_screen_reader_reads_a_slider_with_its_value() {
+        let (mut cx, _) = open(Percent::new(72));
+        cx.simulate_accessibility_activation();
+        frames(&mut cx, 2);
+        let tree = a11y_audit::tree(&mut cx);
+        let slider = tree
+            .nodes
+            .iter()
+            .find(|node| node.role == "Slider")
+            .expect("the slider is a node");
+        assert!(slider.numeric, "it carries its value as a number");
+        assert_eq!(slider.value.as_deref(), Some("72 %"));
+        assert!(slider.actions.iter().any(|action| action == "Increment"));
+        assert!(slider.actions.iter().any(|action| action == "Decrement"));
     }
 
     #[test]

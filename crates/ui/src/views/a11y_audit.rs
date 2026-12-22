@@ -206,6 +206,8 @@ pub(crate) struct Node {
     pub role: String,
     /// The name a screen reader reads.
     pub label: Option<String>,
+    /// The text value (a slider's readout, a text field's text).
+    pub value: Option<String>,
     /// Whether it carries a number (sliders).
     pub numeric: bool,
     /// Whether it says whether it is on (switches).
@@ -336,6 +338,7 @@ pub(crate) fn tree(cx: &mut VisualTestContext) -> Tree {
                     .to_owned(),
                 role: field("role").unwrap_or_default(),
                 label: field("label"),
+                value: field("value"),
                 numeric: has("numeric_value"),
                 toggled: has("toggled"),
                 actions: aria
