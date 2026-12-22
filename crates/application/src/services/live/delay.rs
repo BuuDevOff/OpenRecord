@@ -732,15 +732,17 @@ impl InstantDelay {
     /// storage check.
     fn set_target(&self, target: StreamDelay, confirmed: bool) -> Result<(), DelayCommandError> {
         let mut settings = self.settings().map_err(DelayCommandError::Refused)?;
-        if settings.target == target {
-            return Ok(());
-        }
+        // Before the saved target is looked at: it is not what a stream
+        // starts with then.
         if self
             .plan_settings()
             .map_err(DelayCommandError::Refused)?
             .per_destination
         {
             return Err(DelayCommandError::Refused(PER_DESTINATION.to_owned()));
+        }
+        if settings.target == target {
+            return Ok(());
         }
         if settings.confirm_large_drop && !confirmed && is_large_drop(settings.target, target) {
             return Err(DelayCommandError::NeedsConfirmation);

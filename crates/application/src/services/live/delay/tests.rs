@@ -15,7 +15,7 @@ use super::plan::StreamedDestination;
 use super::pumps::PlannedLane;
 use super::{
     InstantDelay, SchedulerThreads, StreamShape, CHECK_VIDEO_KBPS, EMERGENCY_UNAVAILABLE,
-    SET_BEFORE_LIVE,
+    PER_DESTINATION, SET_BEFORE_LIVE,
 };
 use crate::in_memory::InMemoryPreferencesStore;
 use crate::ports::instant_delay::{
@@ -24,7 +24,9 @@ use crate::ports::instant_delay::{
 use crate::ports::packet_store::{
     DelaySizing, DelayStorage, MediumError, PacketMedium, PacketMediumSource,
 };
-use crate::ports::preferences::{DelayPlanPreferences, DelayPreferences, PreferencesStore};
+use crate::ports::preferences::{
+    DelayPlanPreferences, DelayPreferences, DestinationDelaySetting, PreferencesStore,
+};
 use crate::services::delay_multistream::test_support::FakeLane;
 use crate::services::delay_multistream::Exposure;
 use crate::services::packet_store::hook::fakes::{CountingMedia, CountingThreads};
@@ -237,6 +239,37 @@ fn a_large_drop_asks_first_unless_confirmed() {
         .command(DelayCommand::Target(seconds(60)), true)
         .expect("confirmed");
     assert_eq!(saved_target(&rig), seconds(60));
+}
+
+/// The delay all destinations share is not what the next stream starts
+/// with while each has its own: a command that finds it unchanged changes
+/// nothing, and says so.
+#[test]
+fn a_delay_for_all_is_refused_in_words_while_each_destination_has_its_own() {
+    let rig = rig();
+    let mut plan = DelayPlanPreferences {
+        per_destination: true,
+        ..DelayPlanPreferences::DEFAULT
+    };
+    plan.set(DestinationDelaySetting {
+        destination: openrecord_domain::ids::DestinationId::from_raw(1),
+        delay: seconds(300),
+        below_minimum_allowed: false,
+        protected: None,
+    });
+    rig.preferences.save_delay_plan(&plan).expect("saved");
+    for command in [
+        DelayCommand::ReturnToLive,
+        DelayCommand::Target(StreamDelay::OFF),
+        DelayCommand::Target(seconds(30)),
+    ] {
+        assert_eq!(
+            rig.delay.command(command, true),
+            Err(DelayCommandError::Refused(PER_DESTINATION.to_owned())),
+            "{command:?}"
+        );
+    }
+    assert_eq!(rig.delay.armed(), Ok(Some(seconds(300))));
 }
 
 #[test]
