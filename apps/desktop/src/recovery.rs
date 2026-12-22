@@ -8,9 +8,9 @@
 //!   validation it made itself.
 //! - [`OutputsInUse`] lists the files the Record control is writing, from
 //!   before each file is created until it is closed ([`track`] wraps the
-//!   launcher). Every scan passes them as in progress, so a later scan
-//!   never reads, repairs or removes a file being written. None is being
-//!   written at startup.
+//!   launcher), and each replay while it is saved. Every scan passes them
+//!   as in progress, so a later scan never reads, repairs or removes a
+//!   file being written. None is being written at startup.
 //!
 //! Logs carry counts and states only, never a path or a file name: the
 //! folder holds the account name.
@@ -98,7 +98,7 @@ impl OutputsInUse {
     }
 
     /// List `path` until the returned guard is dropped.
-    fn begin(self: &Arc<Self>, path: &Path) -> InUse {
+    pub fn begin(self: &Arc<Self>, path: &Path) -> InUse {
         let mut state = self.lock();
         state.generation += 1;
         state.files.push(path.to_owned());
@@ -116,7 +116,8 @@ impl ActiveOutputs for OutputsInUse {
 }
 
 /// A file listed as being recorded while this lives.
-struct InUse {
+#[derive(Debug)]
+pub struct InUse {
     outputs: Arc<OutputsInUse>,
     path: PathBuf,
 }

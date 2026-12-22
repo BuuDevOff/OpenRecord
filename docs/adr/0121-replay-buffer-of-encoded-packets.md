@@ -155,7 +155,9 @@ and `replay_buffer/store_tests.rs`.
   `Program::replay_saver` (`apps/desktop/src/recording.rs`) gives it the
   replay settings of the preferences and saves `Replay <date> <time>`
   into the recordings folder in the recording container, after a
-  free-space check against the critical level. The composition root does
+  free-space check against the critical level, with a recovery journal
+  next to it as a recording has (ADR-0025): a save cut short is listed as
+  interrupted, never as a finished replay. The composition root does
   not hand that save to the Replay control yet, and there is no hotkey;
   a settings change applies through `ReplaySaver::apply_settings`.
 

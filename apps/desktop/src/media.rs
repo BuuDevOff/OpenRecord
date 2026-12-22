@@ -86,7 +86,8 @@ pub fn services(
     let watch = output_space_watch(Arc::clone(&services.preferences));
     let replay = program
         .replay_saver(Arc::clone(folder) as _, services.preferences.as_ref())
-        .with_space_watch(Arc::clone(&watch));
+        .with_space_watch(Arc::clone(&watch))
+        .with_outputs_in_use(Arc::clone(outputs));
     MediaServices {
         replay: Some(Arc::new(ReplayControl::new(move || {
             replay

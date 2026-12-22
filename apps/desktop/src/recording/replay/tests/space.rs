@@ -175,7 +175,7 @@ fn a_disk_full_mid_save_gives_the_reserve_back_and_the_replay_is_whole() {
     assert_eq!(video_lines(&saved.path), 60, "{text}");
     assert_eq!(
         scratch.files(),
-        vec!["Replay 2026-12-22 14-03-05.mp4".to_owned()]
+        with_journal("Replay 2026-12-22 14-03-05.mp4")
     );
 }
 

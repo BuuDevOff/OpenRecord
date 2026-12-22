@@ -21,18 +21,28 @@
 //!    the disk full gives the reserve back so the file finishes, and a
 //!    save the full disk still stops says so ([`ReplaySaveError::Full`]).
 //!
+//! A replay has a recovery journal next to it, as a recording does
+//! (ADR-0025), with its final record once the file is whole and synced: a
+//! save cut short by a crash or a kill is listed as interrupted and can be
+//! repaired, never shown as a finished replay, and one finished in place
+//! as classic MP4 or MOV is known for a recording. While it is written the
+//! file is listed in progress ([`ReplaySaver::with_outputs_in_use`]).
+//!
 //! Blocking: call it from a background executor. Logs never carry the
 //! folder or the file name.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use openrecord_application::ports::muxing::{Codec, MuxError, MuxSink, MuxingPort, TrackConfig};
+use openrecord_application::ports::muxing::{
+    Codec, Container, MuxError, MuxSink, MuxSummary, MuxingPort, SyncWrite, TrackConfig,
+};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::recorder::{LocalTime, RecordingContainer, RecordingFolder};
+use openrecord_application::ports::recovery::RecoveryJournal;
 use openrecord_application::ports::volume_space::{
     SpaceThresholds, VolumeSpaceError, VolumeSpaceProbe,
 };
@@ -41,7 +51,13 @@ use openrecord_application::services::recorder_space::{is_full, OutputSpaceWatch
 use openrecord_application::services::replay_buffer::{
     ReplayBuffer, ReplayError, ReplaySettings, PACKET_OVERHEAD,
 };
+use openrecord_recovery::{
+    create_journal_file, create_recording_file, journal_container, journal_path_for, JournalHeader,
+    JournalWriter, RecordingFile,
+};
 use tracing::{info, warn};
+
+use crate::recovery::{InUse, OutputsInUse};
 
 /// Names tried per save: the stem, then `-2` up to this.
 const MAX_NAMES: u32 = 99;
@@ -146,6 +162,8 @@ pub struct ReplaySaver {
     headroom: u64,
     /// Watches free space while a save writes.
     watch: Option<Arc<OutputSpaceWatch>>,
+    /// Lists the replay while it is written.
+    in_use: Arc<OutputsInUse>,
     /// Tests: the volume the replay's file is written on.
     #[cfg(test)]
     volume: Option<Box<dyn Fn(MuxSink) -> MuxSink + Send + Sync>>,
@@ -177,6 +195,7 @@ impl ReplaySaver {
             muxing,
             headroom: SpaceThresholds::DEFAULT.critical_floor,
             watch: None,
+            in_use: Arc::default(),
             #[cfg(test)]
             volume: None,
         }
@@ -188,6 +207,14 @@ impl ReplaySaver {
     #[must_use]
     pub fn with_space_watch(mut self, watch: Arc<OutputSpaceWatch>) -> Self {
         self.watch = Some(watch);
+        self
+    }
+
+    /// List each replay in `outputs` while it is written, so that no scan
+    /// reads, repairs or removes it meanwhile.
+    #[must_use]
+    pub fn with_outputs_in_use(mut self, outputs: Arc<OutputsInUse>) -> Self {
+        self.in_use = outputs;
         self
     }
 
@@ -255,8 +282,13 @@ impl ReplaySaver {
             return Err(ReplaySaveError::NotEnoughSpace { available, needed });
         }
         let stem = replay_stem(self.folder.local_time());
-        let (path, file) = create_new(&directory, &stem, container.extension())?;
-        let synced = file.try_clone();
+        let NewReplay {
+            path,
+            file,
+            journal,
+            _in_use,
+        } = create_new(&directory, &stem, container, &self.in_use)?;
+        let synced = file.sync_handle();
         let watched = self
             .watch
             .as_ref()
@@ -272,9 +304,11 @@ impl ReplaySaver {
             None => sink,
         };
         let written = clip.write(self.muxing.as_ref(), container.container(), sink);
-        let summary = match (written, synced) {
-            (Ok(summary), Ok(synced)) if synced.sync_all().is_ok() => summary,
-            (written, _) => {
+        let synced = written.is_ok()
+            && synced.is_ok_and(|file| file.is_some_and(|mut file| file.sync_data().is_ok()));
+        let summary = match written {
+            Ok(summary) if synced => summary,
+            written => {
                 let full = matches!(
                     &written,
                     Err(ReplayError::Mux(MuxError::Io(error))) if is_full(error)
@@ -284,6 +318,7 @@ impl ReplaySaver {
                 } else {
                     warn!("the replay could not be synced");
                 }
+                drop(journal);
                 remove(&path);
                 let ran_out = watched
                     .map(WatchedOutput::finish)
@@ -302,10 +337,13 @@ impl ReplaySaver {
             warn!("the replay was finished in the room of its emergency reserve");
         }
         // A replay saved as classic MP4 or MOV is written as fragmented MP4
-        // and finished in place (ADR-0264); a finish that fails leaves it
-        // fragmented, which players read too.
-        if let Some(flavor) = super::finish::flavor(container) {
-            super::finish::finish(&path, flavor);
+        // and finished in place (ADR-0264), once its journal says it is
+        // whole; a finish that fails leaves it fragmented, which players
+        // read too.
+        if record_end(&path, journal, &summary) {
+            if let Some(flavor) = super::finish::flavor(container) {
+                super::finish::finish(&path, flavor);
+            }
         }
         let bytes = fs::metadata(&path).map_or(summary.bytes_written, |meta| meta.len());
         info!(
@@ -364,41 +402,114 @@ pub fn replay_stem(time: LocalTime) -> String {
     )
 }
 
-/// A new file `stem.extension` in `directory`, or `stem-2` up to
-/// `stem-99`: an existing file is never opened.
+/// A replay about to be written.
+struct NewReplay {
+    path: PathBuf,
+    file: RecordingFile,
+    journal: JournalWriter<File>,
+    /// Lists the file while it is written.
+    _in_use: InUse,
+}
+
+/// A new file `stem.extension` in `directory` and its journal, or
+/// `stem-2` up to `stem-99`: an existing file is never opened, and a
+/// journal left alone keeps its name taken.
 fn create_new(
     directory: &Path,
     stem: &str,
-    extension: &str,
-) -> Result<(PathBuf, File), ReplaySaveError> {
+    container: RecordingContainer,
+    outputs: &Arc<OutputsInUse>,
+) -> Result<NewReplay, ReplaySaveError> {
+    let extension = container.extension();
     for attempt in 1..=MAX_NAMES {
-        let name = if attempt == 1 {
+        let media = if attempt == 1 {
             format!("{stem}.{extension}")
         } else {
             format!("{stem}-{attempt}.{extension}")
         };
-        let path = directory.join(name);
-        match OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(file) => return Ok((path, file)),
+        let path = directory.join(&media);
+        if path.exists() || journal_path_for(&path).exists() {
+            continue;
+        }
+        let in_use = outputs.begin(&path);
+        match create_files(&path, media, container.journaled()) {
+            Ok((file, journal)) => {
+                return Ok(NewReplay {
+                    path,
+                    file,
+                    journal,
+                    _in_use: in_use,
+                })
+            }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => {
                 warn!(kind = ?error.kind(), "the replay file could not be created");
-                return Err(ReplaySaveError::Write);
+                return Err(if is_full(&error) {
+                    ReplaySaveError::Full
+                } else {
+                    ReplaySaveError::Write
+                });
             }
         }
     }
     Err(ReplaySaveError::Names)
 }
 
-/// Remove a replay that was not written whole.
+/// The replay's file at `path`, named `media`, and its journal naming
+/// `container`; neither is left when one cannot be made.
+fn create_files(
+    path: &Path,
+    media: String,
+    container: Container,
+) -> io::Result<(RecordingFile, JournalWriter<File>)> {
+    let file = create_recording_file(path)?;
+    let header = JournalHeader {
+        session: 0,
+        media,
+        container: journal_container(container).into(),
+    };
+    match create_journal_file(path, &header) {
+        Ok(journal) => Ok((file, journal)),
+        Err(error) => {
+            drop(file);
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                // Someone else's journal: only the new, empty file goes.
+                remove_file(path);
+            } else {
+                remove(path);
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Write the final record of the replay at `path`, whole and synced with
+/// `summary`, in its journal. When it cannot be, the journal goes: left
+/// without its end it would say the replay was cut. Returns whether the
+/// journal says the replay is whole.
+fn record_end(path: &Path, mut journal: JournalWriter<File>, summary: &MuxSummary) -> bool {
+    let recorded = journal.finalize(summary, true);
+    drop(journal);
+    if let Err(error) = &recorded {
+        warn!(kind = ?error.kind(), "the end of a replay could not be journaled");
+        remove_file(&journal_path_for(path));
+    }
+    recorded.is_ok()
+}
+
+/// Remove a replay that was not written whole, with its journal.
 fn remove(path: &Path) {
-    if let Err(error) = fs::remove_file(path) {
-        warn!(kind = ?error.kind(), "a replay that was not written could not be removed");
+    remove_file(path);
+    remove_file(&journal_path_for(path));
+}
+
+/// Remove one file of a replay; one already gone is fine.
+fn remove_file(path: &Path) {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            warn!(kind = ?error.kind(), "a file of a replay could not be removed");
+        }
+        _ => {}
     }
 }
 
@@ -414,12 +525,15 @@ mod tests {
         AudioTrackConfig, Checkpoint, Container, ContainerWriter, MuxError, MuxSink, MuxSummary,
         TrackIndex, VideoTrackConfig,
     };
+    use openrecord_application::ports::recording_library::{LibraryState, RecordingLibrary};
+    use openrecord_application::ports::startup_recovery::ActiveOutputs;
     use openrecord_application::ports::volume_space::VolumeSpace;
     use openrecord_application::services::program_output::{
         ProgramLauncher, ProgramPipeline, ProgramRate,
     };
     use openrecord_application::stand_ins::InMemoryVolumeSpace;
     use openrecord_media_core::{ColorSpace, FrameRate, Timestamp};
+    use openrecord_recovery::FileRecordingLibrary;
 
     use super::*;
 
@@ -481,6 +595,11 @@ mod tests {
         fn recording_container(&self) -> RecordingContainer {
             self.container
         }
+    }
+
+    /// `name` and its journal, as [`Scratch::files`] lists them.
+    fn with_journal(name: &str) -> Vec<String> {
+        vec![name.to_owned(), format!("{name}.orjournal")]
     }
 
     fn folder(dir: &Path, container: RecordingContainer) -> Arc<Folder> {
@@ -731,7 +850,7 @@ mod tests {
             let written = saver.save().expect("the replay is saved");
             let name = format!("Replay 2026-12-22 14-03-05.{}", container.extension());
             assert_eq!(written.path, scratch.0.join(&name));
-            assert_eq!(scratch.files(), vec![name]);
+            assert_eq!(scratch.files(), with_journal(&name));
             assert_eq!(*muxer.opened.lock().unwrap(), vec![container.container()]);
             let text = fs::read_to_string(&written.path).unwrap();
             assert_eq!(written.bytes, text.len() as u64);
@@ -811,7 +930,7 @@ mod tests {
             let written = saver.save().expect("the replay is saved");
             let name = format!("Replay 2026-12-22 14-03-05.{}", container.extension());
             assert_eq!(written.path, scratch.0.join(&name));
-            assert_eq!(scratch.files(), vec![name]);
+            assert_eq!(scratch.files(), with_journal(&name));
             let data = fs::read(&written.path).unwrap();
             assert_eq!(written.bytes, data.len() as u64);
             assert_eq!(&data[8..12], brand, "{container}");
@@ -824,6 +943,144 @@ mod tests {
             .unwrap();
             assert_eq!(&data[ftyp + mdat + 4..ftyp + mdat + 8], b"moov");
         }
+    }
+
+    /// What the recordings library lists of `scratch`.
+    fn listed(scratch: &Scratch) -> Vec<(String, LibraryState)> {
+        FileRecordingLibrary::default()
+            .list(&scratch.0, &[])
+            .expect("listed")
+            .entries
+            .into_iter()
+            .map(|entry| (entry.name, entry.state))
+            .collect()
+    }
+
+    #[test]
+    fn a_saved_replay_is_listed_as_finished_in_every_mp4_container() {
+        for container in [
+            RecordingContainer::FragmentedMp4,
+            RecordingContainer::ClassicMp4,
+            RecordingContainer::Mov,
+            RecordingContainer::Matroska,
+        ] {
+            let scratch = Scratch::new(&format!("listed-{container:?}"));
+            let saver = ReplaySaver::new(
+                outputs_with(Some(real_clip())),
+                folder(&scratch.0, container),
+                space(PLENTY),
+                Arc::new(openrecord_muxing::Muxer::default()),
+            );
+            saver.save().expect("the replay is saved");
+            let name = format!("Replay 2026-12-22 14-03-05.{}", container.extension());
+            assert_eq!(
+                listed(&scratch),
+                [(name, LibraryState::Complete)],
+                "{container:?}"
+            );
+        }
+    }
+
+    /// The real muxer, copying the folder it writes into to `cut` once a
+    /// fragment boundary is reached before the end: what a process killed
+    /// there leaves.
+    struct KilledMidway {
+        dir: PathBuf,
+        cut: PathBuf,
+        in_use: Arc<OutputsInUse>,
+    }
+
+    struct KilledWriter {
+        inner: Box<dyn ContainerWriter>,
+        dir: PathBuf,
+        cut: PathBuf,
+        in_use: Arc<OutputsInUse>,
+        done: bool,
+    }
+
+    impl std::fmt::Debug for KilledWriter {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("KilledWriter").finish_non_exhaustive()
+        }
+    }
+
+    impl ContainerWriter for KilledWriter {
+        fn write_packet(
+            &mut self,
+            track: TrackIndex,
+            packet: &EncodedPacket,
+        ) -> Result<(), MuxError> {
+            self.inner.write_packet(track, packet)?;
+            if !self.done && self.inner.checkpoint().committed.fragments == 1 {
+                self.done = true;
+                assert_eq!(self.in_use.in_progress().files.len(), 1, "listed");
+                for entry in fs::read_dir(&self.dir).unwrap() {
+                    let entry = entry.unwrap();
+                    fs::copy(entry.path(), self.cut.join(entry.file_name())).unwrap();
+                }
+            }
+            Ok(())
+        }
+
+        fn finish(&mut self) -> Result<MuxSummary, MuxError> {
+            self.inner.finish()
+        }
+
+        fn checkpoint(&self) -> Checkpoint {
+            self.inner.checkpoint()
+        }
+
+        fn sync(&mut self) -> Result<(), MuxError> {
+            self.inner.sync()
+        }
+    }
+
+    impl MuxingPort for KilledMidway {
+        fn supported_containers(&self) -> Vec<Container> {
+            openrecord_muxing::Muxer::default().supported_containers()
+        }
+
+        fn open(
+            &self,
+            container: Container,
+            tracks: Vec<TrackConfig>,
+            sink: MuxSink,
+        ) -> Result<Box<dyn ContainerWriter>, MuxError> {
+            Ok(Box::new(KilledWriter {
+                inner: openrecord_muxing::Muxer::default().open(container, tracks, sink)?,
+                dir: self.dir.clone(),
+                cut: self.cut.clone(),
+                in_use: Arc::clone(&self.in_use),
+                done: false,
+            }))
+        }
+    }
+
+    #[test]
+    fn a_save_killed_between_two_fragments_is_never_listed_as_finished() {
+        let scratch = Scratch::new("killed");
+        let cut = Scratch::new("killed-left");
+        let in_use = Arc::new(OutputsInUse::default());
+        let saver = ReplaySaver::new(
+            outputs_with(Some(real_clip())),
+            folder(&scratch.0, RecordingContainer::FragmentedMp4),
+            space(PLENTY),
+            Arc::new(KilledMidway {
+                dir: scratch.0.clone(),
+                cut: cut.0.clone(),
+                in_use: Arc::clone(&in_use),
+            }),
+        )
+        .with_outputs_in_use(Arc::clone(&in_use));
+        saver.save().expect("the replay is saved");
+        assert_eq!(
+            listed(&cut),
+            [(
+                "Replay 2026-12-22 14-03-05.mp4".to_owned(),
+                LibraryState::Interrupted
+            )]
+        );
+        assert_eq!(in_use.in_progress().files, Vec::<PathBuf>::new());
     }
 
     #[test]
@@ -841,7 +1098,7 @@ mod tests {
             second.path,
             scratch.0.join("Replay 2026-12-22 14-03-05-2.mp4")
         );
-        assert_eq!(scratch.files().len(), 2);
+        assert_eq!(scratch.files().len(), 4, "each with its journal");
     }
 
     #[test]

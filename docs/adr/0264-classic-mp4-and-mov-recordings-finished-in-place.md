@@ -91,7 +91,8 @@ may hold bytes no table points to.
    left to the recovery. A finish that fails is logged and leaves the
    recording fragmented, which players read too. The automatic remux skips
    classic recordings. A replay saved while classic MP4 or MOV is chosen
-   is finished the same way. The launchers name the classic container in
+   is finished the same way, under a journal of its own that names the
+   classic container, so that the library lists it. The launchers name the classic container in
    the journals of the file and of each part.
 
 ## Consequences
