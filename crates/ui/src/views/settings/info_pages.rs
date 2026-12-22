@@ -208,6 +208,7 @@ impl SettingsView {
                     &said(ADVANCED_FACTS, language),
                     palette,
                 ))
+                .child(self.system_panel(palette, cx))
                 .child(fact_list(
                     coming_later,
                     &said(ADVANCED_LATER, language),

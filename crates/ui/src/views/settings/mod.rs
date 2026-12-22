@@ -31,6 +31,7 @@ mod recording;
 mod recording_names;
 mod recording_space;
 mod status_pages;
+mod system_report;
 #[cfg(any(test, debug_assertions))]
 mod test_catalog;
 mod updates;
@@ -80,6 +81,8 @@ pub struct SettingsView {
     canvases: video::CanvasSection,
     /// The Virtual camera page (ADR-0033).
     camera: virtual_camera::CameraPage,
+    /// The Advanced page: the capability report (ADR-0167).
+    system: system_report::SystemSection,
     /// The Audio page: the applied audio routing, once read.
     audio_summary: status_pages::AudioSummary,
     /// The Audio page: the edit being applied and why the last one was
@@ -119,6 +122,7 @@ impl SettingsView {
             space: recording_space::SpaceSection::default(),
             canvases: video::CanvasSection::default(),
             camera: virtual_camera::CameraPage::default(),
+            system: system_report::SystemSection::default(),
             audio_summary: status_pages::AudioSummary::default(),
             audio_edits: audio_settings::AudioEdits::default(),
             routing_modes: None,

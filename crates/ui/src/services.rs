@@ -36,6 +36,7 @@ use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCa
 use openrecord_application::ports::window_backdrop::{ToolkitBackdrop, WindowBackdrop};
 use openrecord_application::ports::workspace::WorkspaceStore;
 use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_application::services::capabilities::CapabilityService;
 use openrecord_application::services::destinations::DestinationService;
 use openrecord_application::services::scene::{SceneCollections, SceneService};
 use openrecord_application::services::updates::UpdateCheck;
@@ -283,6 +284,11 @@ pub struct UiServices {
     /// Whether parts of the window can be seen (ADR-0034), through
     /// `crate::exposure::Exposed`.
     pub exposure: Arc<dyn ExposureTracker>,
+    /// The capability probes of the Advanced page's System section
+    /// (ADR-0167). Its report blocks while drivers load, so the page asks
+    /// for it on the background executor. `None`: the section says this
+    /// build does not check the computer.
+    pub capabilities: Option<CapabilityService>,
     /// The display languages the system prefers, which the interface
     /// follows unless the user picks one in Settings (ADR-0118).
     pub system_languages: Arc<dyn SystemLanguages>,
@@ -345,6 +351,7 @@ impl UiServices {
             workspace: Arc::new(InMemoryWorkspaceStore::default()),
             recordings_folder: Arc::new(UnavailableRecordingsFolder),
             exposure: Arc::new(UnknownExposure),
+            capabilities: None,
             system_languages: Arc::new(FixedLanguages::none()),
             system_contrast: Arc::new(FixedContrast::standard()),
             audio: AudioServices::unavailable("Audio is not available in this build."),
