@@ -22,10 +22,12 @@
 
 use std::cmp::Ordering;
 
-use openrecord_application::ports::audio::AudioEndpointId;
+use openrecord_application::ports::audio::{AudioDeviceError, AudioEndpointId};
 use openrecord_application::ports::capture::{
     AudioCaptureSourceDescriptor, AudioSourceKind, CaptureSourceId,
 };
+
+use crate::format::{WAVEFORMATEX_SIZE, WAVE_FORMAT_PCM};
 
 /// The first Windows build Microsoft documents for process loopback
 /// (`AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS`: "Windows 10 Build 20348").
@@ -397,6 +399,69 @@ pub const fn process_loopback_documented(build: u32) -> bool {
     build >= PROCESS_LOOPBACK_MIN_BUILD
 }
 
+/// Whether per-application audio may be offered on Windows build `build`
+/// (`None` when it could not be read): only from the build Microsoft
+/// documents process loopback for ([`process_loopback_documented`]),
+/// never on a build that cannot be told (ADR-0201).
+///
+/// # Errors
+///
+/// [`AudioDeviceError::Unsupported`] saying which build is needed.
+pub fn process_loopback_gate(build: Option<u32>) -> Result<(), AudioDeviceError> {
+    match build {
+        Some(build) if process_loopback_documented(build) => Ok(()),
+        Some(build) => Err(AudioDeviceError::Unsupported(format!(
+            "per-application audio needs Windows build {PROCESS_LOOPBACK_MIN_BUILD} or later; \
+             this is build {build}"
+        ))),
+        None => Err(AudioDeviceError::Unsupported(
+            "per-application audio needs a Windows build that could not be read".into(),
+        )),
+    }
+}
+
+/// The capture sources of `applications` that may be offered on Windows
+/// build `build`: one per application, in their order, once
+/// [`process_loopback_gate`] lets them through.
+///
+/// # Errors
+///
+/// What [`process_loopback_gate`] refuses; no source is offered then.
+pub fn offerable_application_sources(
+    build: Option<u32>,
+    applications: &[ApplicationAudio],
+) -> Result<Vec<AudioCaptureSourceDescriptor>, AudioDeviceError> {
+    process_loopback_gate(build)?;
+    Ok(applications.iter().map(application_source).collect())
+}
+
+/// Bits per sample asked of a process loopback stream: 16-bit PCM, as in
+/// Microsoft's application loopback sample, converted by the engine
+/// (`AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM`).
+pub const PROCESS_LOOPBACK_BITS: u16 = 16;
+
+/// The `WAVEFORMATEX` bytes passed to `Initialize` for a process
+/// loopback stream: PCM, [`PROCESS_LOOPBACK_CHANNELS`] channels at
+/// [`PROCESS_LOOPBACK_SAMPLE_RATE`], [`PROCESS_LOOPBACK_BITS`] bits, no
+/// extra bytes. The virtual device has no mix format to read, so the
+/// client names its own; which formats the engine accepts beyond the
+/// sample's 44.1 kHz is not verified.
+#[must_use]
+pub fn process_loopback_wave_format() -> [u8; WAVEFORMATEX_SIZE] {
+    let channels = u16::from(PROCESS_LOOPBACK_CHANNELS);
+    let block_align = channels * PROCESS_LOOPBACK_BITS / 8;
+    let bytes_per_second = PROCESS_LOOPBACK_SAMPLE_RATE * u32::from(block_align);
+    let mut bytes = [0; WAVEFORMATEX_SIZE];
+    bytes[0..2].copy_from_slice(&WAVE_FORMAT_PCM.to_le_bytes());
+    bytes[2..4].copy_from_slice(&channels.to_le_bytes());
+    bytes[4..8].copy_from_slice(&PROCESS_LOOPBACK_SAMPLE_RATE.to_le_bytes());
+    bytes[8..12].copy_from_slice(&bytes_per_second.to_le_bytes());
+    bytes[12..14].copy_from_slice(&block_align.to_le_bytes());
+    bytes[14..16].copy_from_slice(&PROCESS_LOOPBACK_BITS.to_le_bytes());
+    // `cbSize` stays 0.
+    bytes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -669,5 +734,60 @@ mod tests {
         assert!(!process_loopback_documented(19_045));
         assert!(process_loopback_documented(20_348));
         assert!(process_loopback_documented(26_100));
+    }
+
+    #[test]
+    fn the_gate_lets_documented_builds_through_and_refuses_the_rest() {
+        assert_eq!(process_loopback_gate(Some(20_348)), Ok(()));
+        assert_eq!(process_loopback_gate(Some(26_100)), Ok(()));
+        let Err(AudioDeviceError::Unsupported(old)) = process_loopback_gate(Some(19_045)) else {
+            panic!("build 19045 is refused");
+        };
+        assert_eq!(
+            old,
+            "per-application audio needs Windows build 20348 or later; this is build 19045"
+        );
+        assert!(matches!(
+            process_loopback_gate(None),
+            Err(AudioDeviceError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn applications_are_offered_only_where_the_gate_lets_them_through() {
+        let apps = group_sessions(
+            &[
+                row("speakers", 20, SessionState::Active, ""),
+                row("speakers", 10, SessionState::Inactive, ""),
+            ],
+            0,
+            executables,
+        );
+        let offered = offerable_application_sources(Some(22_631), &apps).unwrap();
+        let ids: Vec<&str> = offered.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "wasapi-process:include:20:Game.exe",
+                "wasapi-process:include:10:player.EXE"
+            ]
+        );
+        assert!(offerable_application_sources(Some(19_045), &apps).is_err());
+        assert!(offerable_application_sources(None, &apps).is_err());
+    }
+
+    #[test]
+    fn the_process_loopback_format_is_48_khz_stereo_16_bit_pcm() {
+        let bytes = process_loopback_wave_format();
+        let wave = crate::format::parse_wave_format(&bytes).unwrap();
+        assert_eq!(wave.sample_rate, 48_000);
+        assert_eq!(wave.channels, 2);
+        assert_eq!(
+            wave.encoding,
+            openrecord_application::ports::audio::SampleEncoding::Int16
+        );
+        assert_eq!(wave.block_align, 4);
+        assert_eq!(bytes[8..12], 192_000_u32.to_le_bytes(), "bytes per second");
+        assert_eq!(bytes[16..18], [0, 0], "no extra bytes");
     }
 }
