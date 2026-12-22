@@ -1076,10 +1076,9 @@ pub trait AudioEnginePort: Send + Sync {
     }
 
     /// Ask the device of source `key` for `request` (ADR-0285): a stream
-    /// of that source already open is opened again with it and the mix
-    /// switches to the new one once it runs, as on a format change; a
-    /// source not open yet, or not in the plan yet, gets it at its next
-    /// open. [`StreamRequest::DEFAULT`] goes back to the device's own
+    /// of that source already open is closed and opened again with it,
+    /// the source silent in between; a source not open yet, or not in
+    /// the plan yet, gets it at its next open. [`StreamRequest::DEFAULT`] goes back to the device's own
     /// period. The default, for an engine that opens no device stream,
     /// ignores it.
     fn set_stream_request(&self, key: SourceKey, request: StreamRequest) {

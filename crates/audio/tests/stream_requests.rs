@@ -1,7 +1,7 @@
 //! A source's buffer size asked of its device through the engine
 //! (ADR-0285): the engine opens the source's stream with the request, a
-//! running stream is opened again with a new one and the old one stopped
-//! once the new one runs, the same request again opens nothing, and a
+//! running stream is closed and opened again with a new one (retried
+//! when that open fails), the same request again opens nothing, and a
 //! request made before the source is in the plan is used at its first
 //! open.
 
@@ -41,15 +41,26 @@ fn microphone(backend: &FakeDeviceBackend) {
 }
 
 fn engine(backend: &FakeDeviceBackend) -> (AudioEngine, ManualDriver) {
+    engine_on(backend, &clock())
+}
+
+fn clock() -> Arc<ManualMediaClock> {
     let clock = Arc::new(ManualMediaClock::new());
     clock.set(Timestamp::from_nanos(10_000_000_000)).unwrap();
+    clock
+}
+
+fn engine_on(
+    backend: &FakeDeviceBackend,
+    clock: &Arc<ManualMediaClock>,
+) -> (AudioEngine, ManualDriver) {
     AudioEngine::manual(
         &AudioEngineConfig {
             drift_correction: false,
             ..AudioEngineConfig::default()
         },
         Arc::new(backend.clone()),
-        clock as Arc<dyn MediaClock>,
+        Arc::clone(clock) as Arc<dyn MediaClock>,
     )
     .unwrap()
 }
@@ -150,5 +161,26 @@ fn a_request_is_kept_while_the_source_leaves_the_plan_and_comes_back() {
     assert!(running(&backend).is_empty(), "the source left the plan");
     engine.apply(plan()).unwrap();
     assert_eq!(period(&backend), Duration::from_millis(2));
+    engine.shutdown();
+}
+
+#[test]
+fn a_new_request_closes_the_stream_before_it_opens_the_next_and_retries_a_failure() {
+    let backend = FakeDeviceBackend::new();
+    microphone(&backend);
+    let clock = clock();
+    let (engine, mut driver) = engine_on(&backend, &clock);
+    engine.apply(plan()).unwrap();
+    assert_eq!(period(&backend), Duration::from_millis(10));
+
+    backend.fail_next_opens(1);
+    engine.set_stream_request(MIC, frames(240));
+    assert!(
+        running(&backend).is_empty(),
+        "the old stream closed before the new one was opened"
+    );
+    clock.set(Timestamp::from_nanos(15_000_000_000)).unwrap();
+    driver.control_tick();
+    assert_eq!(period(&backend), Duration::from_millis(5));
     engine.shutdown();
 }

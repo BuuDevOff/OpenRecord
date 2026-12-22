@@ -32,10 +32,14 @@ reached a device.
 method with a default that ignores it. The engine keeps one
 `StreamRequest` per source, apart from the plan, and opens every stream
 of that source through `open_stream` with it. A source that streams
-when its request changes is opened again and the mix switches to the
-new stream once it runs, the same path a device format change takes
-(ADR-0019). A source not open yet, or not in the plan yet, gets the
-request at its next open; the request outlives the source leaving the
+when its request changes has its stream closed first, then opened again
+with the new request, so the source is silent for that open. It cannot
+switch over as on a device format change (ADR-0019): while one stream
+holds a WASAPI engine period, a second stream asking another one is
+refused (`AUDCLNT_E_ENGINE_PERIODICITY_LOCKED`) and would fall back to
+the device's default period (ADR-0201). A failed open is retried as a
+failed switch is. A source not open yet, or not in the plan yet, gets
+the request at its next open; the request outlives the source leaving the
 plan. The same request again opens nothing. `SourcePlan` is not
 changed: a field there would touch every plan literal of the workspace,
 and a buffer size is a device setting, not part of the mix.
@@ -71,7 +75,16 @@ effect latencies) is the app's `AudioDeviceSettings`:
   records (ADR-0201): such an input is offered its device's default
   alone, and a size asked for it is neither kept nor sent.
 
-### 4. Startup stays light
+### 4. The monitor latency counts the compensation delays
+
+Latency compensation delays every path into the Monitor bus to meet the
+slowest one (ADR-0200), so a dry input beside a limited one is heard a
+lookahead late. `AudioEngine::monitor_latencies`, which the report
+uses, raises each path's effect latency to the Monitor bus's
+compensated latency (`path_latency`); ADR-0200 had left Settings
+counting only the chains on each input's own route.
+
+### 5. Startup stays light
 
 Creating the adapter reads nothing. `AppAudio::start_keeping` attaches
 it on the engine's start thread, after the engine starts and before the
@@ -94,15 +107,23 @@ input's label.
 - A size chosen for a source whose device does not take it exactly is
   given the closest period the device takes (ADR-0201); the panel shows
   the size chosen, the stream's format the period obtained.
+- Changing a running input's size leaves it silent while its stream
+  opens again.
 - Nothing has been run on a real device: the WASAPI period path is
-  covered only by its ignored live test (ADR-0201).
+  covered only by its ignored live test (ADR-0201), and the report
+  reads `endpoint_details` of real endpoints every second while the
+  Audio page is shown, which has not run on hardware either.
 
 ## Evidence
 
 - `crates/audio/tests/stream_requests.rs`: a request made before the
   plan opens the first stream with it; a new request reopens a running
   stream and stops the old one, the same one opens nothing, the default
-  comes back; a request survives the source leaving the plan.
+  comes back; the old stream is closed before the new one opens and a
+  failed open is retried; a request survives the source leaving the
+  plan.
+- `crates/audio/tests/monitor_latency_aligned.rs`: a dry input beside a
+  limited one on the Monitor bus is reported one lookahead late.
 - `crates/audio/src/device_settings/tests.rs`: nothing is listed before
   the report and no report comes before the engine; each input's state
   and sizes (one size for a loopback); a chosen size reopens the input,

@@ -304,9 +304,12 @@ impl ControlCore {
     }
 
     /// Ask the device of source `key` for `request` (ADR-0285). A source
-    /// that streams now opens a new stream with it and switches to it
-    /// once it runs, as on a format change; any other source gets it at
-    /// its next open. The same request again changes nothing.
+    /// that streams now has its stream closed, then opened again with
+    /// it: a device whose period one stream holds refuses another period
+    /// to a second one (WASAPI's engine periodicity lock, ADR-0201), so
+    /// the old stream cannot run while the new one opens. A failed open
+    /// is retried as a failed switch is. Any other source gets the
+    /// request at its next open. The same request again changes nothing.
     pub(crate) fn set_stream_request(&mut self, key: SourceKey, request: StreamRequest) {
         let previous = if request == StreamRequest::DEFAULT {
             self.requests.remove(&key)
@@ -327,7 +330,7 @@ impl ControlCore {
             "audio source buffer size changed"
         );
         if streaming {
-            self.run(vec![Action::Open(key)]);
+            self.run(vec![Action::Close(key), Action::Open(key)]);
         }
     }
 
