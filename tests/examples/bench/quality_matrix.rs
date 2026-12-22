@@ -28,7 +28,7 @@ use openrecord_muxing::Muxer;
 use openrecord_tests::quality::Y4mHeader;
 use serde_json::{json, Value};
 
-use crate::{environment, number, quality, value};
+use crate::{environment, number, quality, results, value};
 
 /// Side of the crop kept for the eye, before it is doubled.
 const CROP: (usize, usize) = (480, 270);
@@ -621,7 +621,80 @@ fn markdown(results: &[Value]) -> String {
             cell(&result["vmaf"]["min_frame"], 2),
         );
     }
+    text + &at_equal_bitrate(results)
+}
+
+/// A score, and where it is in a result.
+type Score = (&'static str, fn(&Value) -> Option<f64>);
+
+/// The scores compared.
+const SCORES: [Score; 3] = [
+    ("PSNR all, dB", |result| result["psnr_db"]["all"].as_f64()),
+    ("SSIM all", |result| result["ssim"]["all"].as_f64()),
+    ("VMAF mean", |result| result["vmaf"]["mean"].as_f64()),
+];
+
+/// The other encoders at the very bitrates the first one reached. An
+/// encoder misses the bitrate it is asked by a few percent, each in its
+/// own way, so the rows above are near one bitrate, not at one.
+fn at_equal_bitrate(measured: &[Value]) -> String {
+    let name = |result: &Value| result["encoder"].as_str().unwrap_or("?").to_owned();
+    let Some(first) = measured.first().map(name) else {
+        return String::new();
+    };
+    let mut others: Vec<String> = Vec::new();
+    for result in measured {
+        let other = name(result);
+        if other != first && !others.contains(&other) {
+            others.push(other);
+        }
+    }
+    let mut text = String::new();
+    for other in others {
+        let _ = write!(
+            text,
+            "\n`{other}` minus `{first}` at the bitrates `{first}` reached, read between the \
+             measured points of `{other}` on a logarithmic scale (– outside them):\n\n| kb/s |"
+        );
+        for (heading, _) in SCORES {
+            let _ = write!(text, " {heading} |");
+        }
+        let _ = writeln!(text, "\n|---|---|---|---|");
+        for reached in measured.iter().filter(|result| name(result) == first) {
+            let Some(kbps) = reached["kbps_reached"].as_f64() else {
+                continue;
+            };
+            let _ = write!(text, "| {kbps:.0} |");
+            for (_, score) in SCORES {
+                let points: Vec<(f64, f64)> = measured
+                    .iter()
+                    .filter(|result| name(result) == other)
+                    .filter_map(|result| Some((result["kbps_reached"].as_f64()?, score(result)?)))
+                    .collect();
+                let difference = results::score_at(&points, kbps)
+                    .zip(score(reached))
+                    .map(|(theirs, ours)| theirs - ours);
+                let _ = match difference {
+                    Some(difference) => write!(text, " {difference:+.4} |"),
+                    None => write!(text, " – |"),
+                };
+            }
+            text.push('\n');
+        }
+    }
     text
+}
+
+/// `quality-table`: the tables of a `quality.json` again.
+pub fn table(file: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(file)
+        .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
+    let report: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+    let measured = report["results"]
+        .as_array()
+        .ok_or("not a file of quality-matrix")?;
+    println!("{}", markdown(measured));
+    Ok(())
 }
 
 /// `quality-matrix`.

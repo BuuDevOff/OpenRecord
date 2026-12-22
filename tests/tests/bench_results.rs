@@ -226,6 +226,19 @@ fn the_report_compares_the_runs_and_names_those_to_redo() {
     );
 }
 
+#[test]
+fn scores_are_compared_at_one_bitrate_only_between_measured_ones() {
+    // Halfway between 1000 and 4000 on a logarithmic scale is 2000.
+    let points = [(4000.0, 40.0), (1000.0, 30.0)];
+    let at = |kbps| results::score_at(&points, kbps);
+    assert!((at(2000.0).unwrap() - 35.0).abs() < 1e-9);
+    assert_eq!((at(1000.0), at(4000.0)), (Some(30.0), Some(40.0)));
+    // Never guessed outside what was measured.
+    assert_eq!((at(999.0), at(4001.0)), (None, None));
+    assert_eq!(results::score_at(&points[..1], 4000.0), Some(40.0));
+    assert_eq!(results::score_at(&[], 1000.0), None);
+}
+
 /// The OBS profile the owner's script fills in is the encoder of the
 /// app's own NVENC runs: the two are compared at the same settings.
 #[test]

@@ -31,3 +31,6 @@ ffmpeg -i page-1080.y4m -frames:v 180 -vf "scale=1280:720:flags=lanczos,format=y
 bench quality-matrix --reference motion.y4m --kbps 1500,3000,6000,12000 --out motion --frame 90
 bench quality-matrix --reference page.y4m --kbps 300,600,1200 --out page --frame 90
 ```
+
+`bench quality-table motion.json` prints the tables again, the scores at
+equal bitrates included.

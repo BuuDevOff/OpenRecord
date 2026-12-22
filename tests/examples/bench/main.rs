@@ -31,6 +31,7 @@
 //!                              decode it with the installed ffmpeg, and write
 //!                              PSNR, SSIM, VMAF (when that ffmpeg has it), the
 //!                              bitrate reached and pictures to look at
+//!   quality-table FILE.json    the tables of such a result again
 //!   watch --pid N --application NAME --scenario S-02 --run N --out DIR
 //!         [--seconds 300] [--warmup 30] [--interval-ms N]
 //!                              sample another process (the app, OBS) from outside
@@ -108,6 +109,10 @@ fn main() -> ExitCode {
             _ => Err("quality takes REFERENCE.y4m DISTORTED.y4m".into()),
         },
         Some("quality-matrix") => quality_matrix::run(&args[1..]),
+        Some("quality-table") => match &args[1..] {
+            [file] => quality_matrix::table(file.as_ref()),
+            _ => Err("quality-table takes a quality.json".into()),
+        },
         Some("watch") => watch::watch(&args[1..]),
         Some("attach-log") => match &args[1..] {
             [run, log] => watch::attach_log(run.as_ref(), log.as_ref()),

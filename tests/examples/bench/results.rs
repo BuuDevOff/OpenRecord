@@ -381,6 +381,26 @@ pub fn verdicts_markdown(verdicts: &[Verdict]) -> String {
     text
 }
 
+// --- quality at one bitrate ------------------------------------------------
+
+/// The score an encoder has at `kbps`, read between the two measured
+/// bitrates around it on a logarithmic scale, as rate and distortion
+/// curves are drawn. `None` outside the measured ones: nothing is
+/// extrapolated.
+pub fn score_at(points: &[(f64, f64)], kbps: f64) -> Option<f64> {
+    let mut sorted = points.to_vec();
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if let Some(exact) = sorted.iter().find(|point| (point.0 - kbps).abs() < 1e-9) {
+        return Some(exact.1);
+    }
+    let pair = sorted
+        .windows(2)
+        .find(|pair| pair[0].0 < kbps && kbps < pair[1].0)?;
+    let (low, high) = (pair[0], pair[1]);
+    let share = (kbps / low.0).ln() / (high.0 / low.0).ln();
+    Some(low.1 + share * (high.1 - low.1))
+}
+
 // --- several applications side by side --------------------------------------
 
 /// The rows of the comparison: what to call the figure, and where it is
