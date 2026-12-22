@@ -53,6 +53,7 @@ use crate::ports::virtual_camera::{
     CameraName, SetupAvailability, SetupError, VirtualCameraPort, VirtualCameraSetup,
     VirtualCameraStatus,
 };
+use crate::services::encoder_settings::output::OutputVideoSettings;
 use crate::services::remux::AutoRemux;
 
 fn poisoned() -> ApplicationError {
@@ -228,9 +229,24 @@ pub struct InMemoryPreferencesStore {
     recovery: Mutex<Option<RecoveryPreferences>>,
     /// `None` until the user changes it: on.
     system_notifications: Mutex<Option<bool>>,
+    output_video: Mutex<Option<OutputVideoSettings>>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
+    fn output_video(&self) -> Result<Option<OutputVideoSettings>, ApplicationError> {
+        Ok(*self.output_video.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_output_video(&self, settings: OutputVideoSettings) -> Result<(), ApplicationError> {
+        if !settings.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the output encoder settings are not valid".into(),
+            ));
+        }
+        *self.output_video.lock().map_err(|_| poisoned())? = Some(settings);
+        Ok(())
+    }
+
     fn interface_language(&self) -> Result<Option<String>, ApplicationError> {
         Ok(self.language.lock().map_err(|_| poisoned())?.clone())
     }
@@ -1351,6 +1367,32 @@ mod tests {
             Some(placement),
             "unchanged"
         );
+    }
+
+    #[test]
+    fn the_preferences_keep_the_output_encoder_settings_and_refuse_invalid_ones() {
+        use crate::ports::encoding::{QualityPreset, RateControlModeKind};
+
+        let store = InMemoryPreferencesStore::default();
+        assert_eq!(store.output_video().unwrap(), None);
+        let settings = OutputVideoSettings {
+            rate_control: RateControlModeKind::Vbr,
+            bitrate_kbps: 4_000,
+            peak_kbps: 6_000,
+            quality: 23,
+            keyframe_seconds: 2,
+            b_frames: 2,
+            low_latency: false,
+            preset: QualityPreset::HighQuality,
+        };
+        store.save_output_video(settings).unwrap();
+        assert_eq!(store.output_video().unwrap(), Some(settings));
+        let broken = OutputVideoSettings {
+            keyframe_seconds: 0,
+            ..settings
+        };
+        assert!(store.save_output_video(broken).is_err());
+        assert_eq!(store.output_video().unwrap(), Some(settings), "unchanged");
     }
 
     #[test]
